@@ -14,7 +14,7 @@ import type { CallAbort } from './CallAbort.js'
 import { ConnectionError } from '../ConnectionError.js'
 import { loadClientCode } from './loadClientCode.js'
 import { ownValue } from '../../wire-protocol/values/ownValue.js'
-import type { RequestValue } from '../../wire-protocol/values/client/request/registry.js'
+import type { OpenedRequestValue, RequestValues } from '../../wire-protocol/values/client/request/registry.js'
 import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
 import type { Session } from '../../wire-protocol/channel/client/Session.js'
 import { SESSION_HOME_HEADER, type ChannelTransports } from '../../wire-protocol/constants.js'
@@ -41,14 +41,11 @@ type CallContext = {
   session: Session
   abort: CallAbort
   channel: { transports: ChannelTransports }
-  requestValues: RequestValue[]
+  requestValues: RequestValues
   extensionResponseTypes: ReviverType<TypeContract, ClientReviverContext>[]
   connectionKey?: string
   channelIdleTimeout?: number
 }
-
-/** A value the call sends that has no channel left to open. */
-type OwnedValue = Extract<RequestValue, { open?: undefined }>
 
 async function makeHttpRequest(callContext: CallContext): Promise<unknown> {
   const isBinaryFrame = typeof callContext.httpRequestBody !== 'string'
@@ -72,14 +69,14 @@ async function makeHttpRequest(callContext: CallContext): Promise<unknown> {
     }
   } catch {
     // The call isn't made: abort channels created for its arguments.
-    for (const { abort } of callContext.requestValues) abort?.(makeAbortError(undefined, callContext))
+    for (const { abort } of callContext.requestValues.opened) abort(makeAbortError(undefined, callContext))
     throwRequestFailed(callContext)
   }
-  const { requestValues } = callContext
   // With no channel to open, `fetch()` runs as the call is made: the app may change what its `fetch` reads right after.
-  const requestCloseHandlers = requestValues.every((requestValue): requestValue is OwnedValue => !requestValue.open)
-    ? ownRequestValues(requestValues, callContext)
-    : await openRequestValues(callContext)
+  const requestCloseHandlers =
+    callContext.requestValues.pending.length === 0
+      ? ownRequestValues(callContext.requestValues.opened, callContext)
+      : await openRequestValues(callContext)
   let response: Response
   try {
     const fetch = callContext.fetch ?? globalThis.fetch
@@ -156,17 +153,12 @@ async function makeHttpRequest(callContext: CallContext): Promise<unknown> {
 /** Opens the channels of the values the call sends, then owns every value. Owned after its channel opened, as a
  *  channel's transports must hear `pagehide` before the page's GC registry does. */
 async function openRequestValues(callContext: CallContext): Promise<CloseHandler[]> {
-  const opened: OwnedValue[] = []
-  const toOpen: Extract<RequestValue, { open: unknown }>[] = []
-  for (const requestValue of callContext.requestValues) {
-    if (requestValue.open) toOpen.push(requestValue)
-    else opened.push(requestValue)
-  }
+  const { opened, pending } = callContext.requestValues
   try {
     const { channels } = await loadClientCode(callContext.abort, { channels: true })
     assert(channels)
     const connection = getConnectionOptions(callContext)
-    for (const { value, open } of toOpen) opened.push({ value, ...open(channels, connection) })
+    for (const { value, open } of pending) opened.push({ value, ...open(channels, connection) })
   } catch (err) {
     // The call isn't made: abort the channels of its arguments.
     for (const { abort } of opened) abort(makeAbortError(undefined, callContext))
@@ -176,15 +168,17 @@ async function openRequestValues(callContext: CallContext): Promise<CloseHandler
 }
 
 /** Owns the values the call sends: once the app lets one go, it closes. */
-function ownRequestValues(owned: OwnedValue[], callContext: CallContext): CloseHandler[] {
-  for (const { value, close, abort } of owned) {
+function ownRequestValues(opened: OpenedRequestValue[], callContext: CallContext): CloseHandler[] {
+  const closeHandlers: CloseHandler[] = []
+  for (const { value, close, abort } of opened) {
     // Track the user's actual value — when they drop all references to it, close.
     // (Unlike the response side, we don't create a value here; the user already
     //  holds the original, so it serves as its own GC anchor.)
     assert(isObjectOrFunction(value))
     ownValue(value, { close, abort }, { abort: callContext.abort, gcRegistry: callContext.session.gcRegistry })
+    closeHandlers.push(close)
   }
-  return owned.map(({ close }) => close)
+  return closeHandlers
 }
 
 /** Fails a call whose request didn't reach the server: as its abort, if it was aborted. */

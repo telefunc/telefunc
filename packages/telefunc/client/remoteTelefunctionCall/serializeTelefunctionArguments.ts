@@ -5,7 +5,7 @@ import { formatTelefuncId } from '../../shared/TelefuncId.js'
 import { assert, assertUsage } from '../../utils/assert.js'
 import { hasProp } from '../../utils/hasProp.js'
 import { lowercaseFirstLetter } from '../../utils/lowercaseFirstLetter.js'
-import { createRequestReplacer, type RequestValue } from '../../wire-protocol/values/client/request/registry.js'
+import { createRequestReplacer, type RequestValues } from '../../wire-protocol/values/client/request/registry.js'
 import { encodeRequestEnvelope } from '../../wire-protocol/wire/envelope.js'
 import { getConnectionOptions } from './getConnectionOptions.js'
 import { makeAbortError } from './errors.js'
@@ -34,7 +34,7 @@ type CallContext = {
 type SerializeResult = {
   httpRequestBody: string | Blob
   /** The values the request carries, which the call opens and owns before it sends the request. */
-  requestValues: RequestValue[]
+  requestValues: RequestValues
 }
 
 /** `telefunctionArgs` stay out of `callContext`, which what the call returns may keep long after the call. */
@@ -63,7 +63,7 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
 
   const connection = getConnectionOptions(callContext)
   const files: Blob[] = []
-  const requestValues: RequestValue[] = []
+  const requestValues: RequestValues = { opened: [], pending: [] }
 
   const replacer = createRequestReplacer(
     {
@@ -81,7 +81,7 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
         return pumpClientProducerToChannel(createProducer, { channelId: randomUuid(), connection })
       },
     },
-    (requestValue) => requestValues.push(requestValue),
+    requestValues,
     callContext.extensionRequestTypes,
   )
   let dataMainSerialized: string
@@ -89,7 +89,7 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
     dataMainSerialized = serialize(dataMain, callContext, replacer)
   } catch (err) {
     // The call won't be made: abort channels created for arguments serialized before the failure.
-    for (const { abort } of requestValues) abort?.(makeAbortError(undefined, callContext))
+    for (const { abort } of requestValues.opened) abort(makeAbortError(undefined, callContext))
     throw err
   }
   const httpRequestBody = files.length > 0 ? encodeRequestEnvelope(dataMainSerialized, files) : dataMainSerialized

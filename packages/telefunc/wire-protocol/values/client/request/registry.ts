@@ -1,5 +1,5 @@
 export { createRequestReplacer }
-export type { RequestValue, ChannelReplacerType }
+export type { RequestValues, OpenedRequestValue, ChannelReplacerType }
 
 import type { ClientReplacerContext, ReplacerType, TypeContract } from '../../types.js'
 import type { AbortError } from '../../../../shared/Abort.js'
@@ -13,11 +13,13 @@ import { readableStreamReplacer } from './readableStream.js'
 
 type Lifetime = { close: () => Promise<void> | void; abort: (abortError: AbortError) => void }
 
-/** A value the call sends: one that ends by its `close()` and `abort()`, or one that rides a channel, which `open()`
- *  opens once the page has the channels code. */
-type RequestValue =
-  | { value: unknown; close: Lifetime['close']; abort: Lifetime['abort']; open?: undefined }
-  | { value: unknown; open: OpenChannel; close?: undefined; abort?: undefined }
+/** A value the call sends that ends by its `close()` and `abort()`. */
+type OpenedRequestValue = { value: unknown } & Lifetime
+
+/** A value the call sends that rides a channel, which `open()` opens once the page has the channels code. */
+type PendingRequestValue = { value: unknown; open: OpenChannel }
+
+type RequestValues = { opened: OpenedRequestValue[]; pending: PendingRequestValue[] }
 
 type OpenChannel = (channels: typeof Channels, connection: ConnectionOptions) => Lifetime
 
@@ -37,7 +39,7 @@ const immediateRequestTypes: ReplacerType<TypeContract, ClientReplacerContext>[]
 
 function createRequestReplacer(
   context: ClientReplacerContext,
-  onReplaced: (requestValue: RequestValue) => void,
+  requestValues: RequestValues,
   extensionTypes: ReplacerType<TypeContract, ClientReplacerContext>[],
 ) {
   const immediateTypes =
@@ -62,7 +64,7 @@ function createRequestReplacer(
         `Request wire type ${type.prefix} cannot be nested inside another request type's metadata.`,
       )
       const { metadata, open } = type.replace(value)
-      onReplaced({ value, open })
+      requestValues.pending.push({ value, open })
       return serializeMetadata(type.prefix, metadata, serializer)
     }
     for (const type of immediateTypes) {
@@ -72,7 +74,7 @@ function createRequestReplacer(
         `Request wire type ${type.prefix} cannot be nested inside another request type's metadata.`,
       )
       const { metadata, close, abort } = type.replace(value, context)
-      onReplaced({ value, close, abort })
+      requestValues.opened.push({ value, close, abort })
       return serializeMetadata(type.prefix, metadata, serializer)
     }
     return undefined
