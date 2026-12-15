@@ -92,7 +92,7 @@ function closeBestEffort(close: CloseHandler): void {
   } catch {}
 }
 
-/** A response whose value carries streams or channels comes as `[carries, value]`, a plain one as its value. */
+/** Only responses with staged channels come as `[carries, value]`; inline streams are identified by content type. */
 function splitCarries(raw: unknown): [Carries, unknown] {
   return isRichEnvelope(raw) ? raw : [{}, raw]
 }

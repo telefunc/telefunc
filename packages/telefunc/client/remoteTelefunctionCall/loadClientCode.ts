@@ -6,7 +6,7 @@ import type { CallAbort } from './CallAbort.js'
 import type * as Streams from '../../wire-protocol/values/client/streams.js'
 import type * as Channels from '../../wire-protocol/values/client/channels.js'
 
-/** The code of streams and of channels, which a page loads only for a call that needs it. */
+/** The code of streams and of channels, loaded on demand unless linked upfront. */
 type ClientCode = { streams?: typeof Streams; channels?: typeof Channels }
 
 /** The channels code an extension's import of `telefunc/__internal/channels` linked: an extension that opens channels
@@ -39,7 +39,7 @@ async function importChannels(): Promise<typeof Channels> {
   return loadedChannels
 }
 
-/** A failed import is retried by the next call that needs it (whatwg/html#10327). */
+/** The next call asks the loader again after a failed import (whatwg/html#10327). */
 async function load<Code>(importCode: () => Promise<Code>): Promise<Code> {
   try {
     return await importCode()
