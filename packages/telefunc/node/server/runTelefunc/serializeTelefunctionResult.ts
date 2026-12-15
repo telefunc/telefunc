@@ -25,9 +25,7 @@ import { restoreContext, type Context } from '../context/context.js'
 import type { Readable } from 'node:stream'
 import { formatTelefuncId, type TelefuncId } from '../../../shared/TelefuncId.js'
 
-function serializeTelefunctionResult(
-  runContext: ResponseValuesRun & { telefunctionReturn: unknown; telefunctionAborted: boolean },
-): SerializeResult {
+function serializeTelefunctionResult(runContext: ResponseValuesRun & { telefunctionReturn: unknown }): SerializeResult {
   const bodyValue = runContext.telefunctionAborted
     ? { ret: runContext.telefunctionReturn, abort: true }
     : { ret: runContext.telefunctionReturn }
@@ -68,6 +66,7 @@ type ResponseValuesRun = TelefuncId & {
   requestContext: RequestContext
   streamTransport: StreamTransport
   useNodeStream: boolean
+  telefunctionAborted: boolean
   serverConfig: { log: { shieldErrors: ShieldLogConfig } }
   valueShields?: ValueShields
 }
@@ -136,14 +135,19 @@ class ResponseValues {
     for (const staged of this.staged ?? []) this.start(staged)
     const streams = this.inline !== null || Boolean(this.staged?.some((staged) => staged.producer))
     const channels = this.staged !== null
+    // The client reads an aborted call's response as it is: `{ ret, abort: true }`.
+    const namesCarried = !run.telefunctionAborted
     if (this.inline === null) {
-      return { type: 'text', body: streams || channels ? withCarried(text, { streams, channels }) : text }
+      return {
+        type: 'text',
+        body: namesCarried && (streams || channels) ? withCarried(text, { streams, channels }) : text,
+      }
     }
     return {
       type: 'streaming',
       body: buildInlineResponseBody({
         // A streamed response always carries streams.
-        metadataSerialized: channels ? withCarried(text, { streams, channels }) : text,
+        metadataSerialized: namesCarried && channels ? withCarried(text, { streams, channels }) : text,
         producers: this.inline,
         telefuncId: run,
         abortSignal: requestContext.abortSignal,
