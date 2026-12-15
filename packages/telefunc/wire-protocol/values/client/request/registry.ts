@@ -15,9 +15,12 @@ type Lifetime = { close: () => Promise<void> | void; abort: (abortError: AbortEr
 
 /** A value the call sends: one that ends by its `close()` and `abort()`, or one that rides a channel, which `open()`
  *  opens once the page has the channels code. */
-type RequestValue =
-  | { value: unknown; close: Lifetime['close']; abort: Lifetime['abort']; open?: undefined }
-  | { value: unknown; open: OpenChannel; close?: undefined; abort?: undefined }
+type RequestValue = { value: unknown } & Handles
+
+/** What a replacer returns beside the metadata. */
+type Handles =
+  | { close: Lifetime['close']; abort: Lifetime['abort']; open?: undefined }
+  | { open: OpenChannel; close?: undefined; abort?: undefined }
 
 type OpenChannel = (channels: typeof Channels, connection: ConnectionOptions) => Lifetime
 
@@ -52,12 +55,15 @@ function createRequestReplacer(
         !serializingMetadata,
         `Request wire type ${type.prefix} cannot be nested inside another request type's metadata.`,
       )
-      const { metadata, ...lifetime } = type.replace(value, context)
-      onReplaced({ value, ...lifetime })
+      const replaced: { metadata: unknown } & Handles = type.replace(value, context)
+      // Read by name: an extension's `close()` and `abort()` may be methods of a class.
+      onReplaced(
+        replaced.open ? { value, open: replaced.open } : { value, close: replaced.close, abort: replaced.abort },
+      )
       serializingMetadata = true
       try {
         return {
-          replacement: type.prefix + serializer(metadata),
+          replacement: type.prefix + serializer(replaced.metadata),
           resolved: true,
         }
       } finally {
