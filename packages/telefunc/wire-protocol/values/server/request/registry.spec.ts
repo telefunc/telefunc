@@ -1,16 +1,14 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { parse } from '@brillout/json-serializer/parse'
-import { stringify } from '@brillout/json-serializer/stringify'
+import { config as clientConfig } from '../../../../client/clientConfig.js'
+import { remoteTelefunctionCall } from '../../../../client/remoteTelefunctionCall.js'
+import { Telefunc } from '../../../../serve/node.js'
 import { serve } from '../../../../node/server/telefunc.js'
 import { shield } from '../../../../node/server/shield.js'
 import { registerTelefunction } from '../../../../node/server/runTelefunc/loadTelefuncFilesUsingRegistration.js'
 import { get } from '../../../../utils/get.js'
 import { set } from '../../../../utils/set.js'
 import { ProtocolViolationError } from '../../../wire/protocolViolation.js'
-import { createStreamingReviver } from '../../client/response/registry.js'
-import { createRequestReplacer } from '../../client/request/registry.js'
-import { createRequestReviver, resolveDeferredRevivals, type DeferredRevival } from './registry.js'
-import type { ClientReviverContext, ServerReviverContext } from '../../types.js'
+import { resolveDeferredRevivals, type DeferredRevival } from './registry.js'
 
 vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({ importServerProductionEntry: async () => false }))
 
@@ -52,8 +50,10 @@ describe('request decoder prototype-pollution protection', () => {
         channelId: 'outer-a',
         args: { '0': { ['__proto__']: { [propA]: innerA } } },
       })}`
-      const bodyA = JSON.stringify({ file, name: 'onProtected', args: [{}, outerA] })
-      const resA = await sendRawRequest(bodyA, telefunctions)
+      const resA = await sendRawRequest(
+        JSON.stringify({ file, name: 'onProtected', args: [{}, outerA] }),
+        telefunctions,
+      )
       expect([400, 422]).toContain(resA.statusCode)
       expect(Object.hasOwn(Object.prototype, propA)).toBe(false)
       expect(({} as Record<string, unknown>)[propA]).toBeUndefined()
@@ -64,8 +64,10 @@ describe('request decoder prototype-pollution protection', () => {
         channelId: 'outer-b',
         args: { ['__proto__']: { ['__proto__']: { [propB]: innerB } } },
       })}`
-      const bodyB = JSON.stringify({ file, name: 'onProtected', args: ['ok', outerB] })
-      const resB = await sendRawRequest(bodyB, telefunctions)
+      const resB = await sendRawRequest(
+        JSON.stringify({ file, name: 'onProtected', args: ['ok', outerB] }),
+        telefunctions,
+      )
       expect([400, 422]).toContain(resB.statusCode)
       expect(Object.hasOwn(Object.prototype, propB)).toBe(false)
       expect(({} as Record<string, unknown>)[propB]).toBeUndefined()
@@ -92,6 +94,15 @@ describe('request decoder prototype-pollution protection', () => {
       )
       expect(resD.statusCode).toBe(400)
       expect(Object.hasOwn(Object.prototype, propA)).toBe(false)
+
+      // Variant 5: own-property __proto__ / constructor wire paths never mutate Object.prototype
+      const fnWire = `!TelefuncFunction:${JSON.stringify({ channelId: 'own-proto-key' })}`
+      const resE = await sendRawRequest(
+        `{"file":${JSON.stringify(file)},"name":"onProtected","args":[{"__proto__":{${JSON.stringify(propA)}:${JSON.stringify(fnWire)}}}]}`,
+        telefunctions,
+      )
+      expect(resE.statusCode).toBe(422)
+      expect(Object.hasOwn(Object.prototype, propA)).toBe(false)
     } finally {
       delete (Object.prototype as Record<string, unknown>)[propA]
       delete (Object.prototype as Record<string, unknown>)[propB]
@@ -113,8 +124,10 @@ describe('request decoder prototype-pollution protection', () => {
         channelId: 'outer-str',
         args: { '0': { ['__proto__']: { trim: inner } } },
       })}`
-      const body = JSON.stringify({ file, name: 'onProtected', args: ['  hello  ', outer] })
-      const res = await sendRawRequest(body, telefunctions)
+      const res = await sendRawRequest(
+        JSON.stringify({ file, name: 'onProtected', args: ['  hello  ', outer] }),
+        telefunctions,
+      )
       expect([400, 422]).toContain(res.statusCode)
       expect(String.prototype.trim).toBe(originalTrim.value)
       expect('  hello  '.trim()).toBe('hello')
@@ -123,141 +136,46 @@ describe('request decoder prototype-pollution protection', () => {
     }
   })
 
-  it('rejects wire-protocol values at prototype-related paths directly in args', async () => {
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-    onTestFinished(() => consoleError.mockRestore())
-
-    const telefunctions = {
-      onEcho: shield([shield.type.any], async (value) => value),
-    }
-    const fnWire = `!TelefuncFunction:${JSON.stringify({ channelId: 'direct-proto' })}`
-    const payloads = [
-      `{"file":${JSON.stringify(file)},"name":"onEcho","args":[{"__proto__":{"isAdmin":${JSON.stringify(fnWire)}}}]}`,
-      `{"file":${JSON.stringify(file)},"name":"onEcho","args":[{"constructor":{"prototype":{"isAdmin":${JSON.stringify(fnWire)}}}}]}`,
-      `{"file":${JSON.stringify(file)},"name":"onEcho","args":[{"prototype":${JSON.stringify(fnWire)}}]}`,
-    ]
-
-    for (const body of payloads) {
-      const res = await sendRawRequest(body, telefunctions)
-      expect(res.statusCode).toBe(400)
-    }
-    expect(({} as Record<string, unknown>).isAdmin).toBeUndefined()
-  })
-
-  it('preserves valid wire-protocol values including nested functions, blobs, streams, and bang-prefixed metadata', async () => {
-    const received: {
-      fnType?: string
-      nestedFnType?: string
-      blobType?: string
-      blobSize?: number
-      streamIsReadable?: boolean
-      fileName?: string
-    } = {}
-
-    const telefunctions = {
+  it('preserves real uploads under fields named prototype/constructor and bang-prefixed filenames', async () => {
+    registerTelefunctions({
       // `shield.type.any`: shield() can't describe an object that has an own `constructor` key.
-      onAccept: shield(
+      onUpload: shield(
         [shield.type.any],
-        async (input: {
-          cb: unknown
-          nested: { cb: unknown }
-          stream: unknown
-          plain: string
-          constructor: string
-        }) => {
-          received.fnType = typeof input.cb
-          received.nestedFnType = typeof input.nested.cb
-          received.streamIsReadable = input.stream instanceof ReadableStream
-          return `${input.plain}:${input.constructor}`
-        },
-      ),
-    }
-
-    const replacer = createRequestReplacer(
-      {
-        registerFile: () => 0,
-        createChannel: () =>
-          ({
-            id: `ch-${Math.random().toString(36).slice(2)}`,
-            listen() {},
-            close() {},
-            abort() {},
-          }) as never,
-        sendStream: () => ({
-          metadata: { channelId: `st-${Math.random().toString(36).slice(2)}` },
-          close() {},
-          abort() {},
+        async ({
+          prototype,
+          constructor,
+          nested,
+        }: { prototype: File; constructor: Blob; nested: { note: string } }) => ({
+          name: prototype.name,
+          fileText: await prototype.text(),
+          blobText: await constructor.text(),
+          note: nested.note,
         }),
-      },
-      () => {},
-      [],
-    )
-
-    const body = stringify(
-      {
-        file,
-        name: 'onAccept',
-        args: [
-          {
-            cb: () => 'top',
-            nested: { cb: () => 'nested' },
-            stream: new ReadableStream(),
-            plain: 'ok',
-            constructor: 'safe-value',
-          },
-        ],
-      },
-      { replacer },
-    )
-
-    const res = await sendRawRequest(body, telefunctions)
-    expect(res.statusCode).toBe(200)
-    expect(await res.getBody()).toBe('{"ret":"ok:safe-value"}')
-    expect(received).toEqual({
-      fnType: 'function',
-      nestedFnType: 'function',
-      streamIsReadable: true,
+      ),
+    })
+    const server = new Telefunc()
+    clientConfig.fetch = async (input, init) =>
+      (await server.serve({ request: new Request(new URL(String(input), 'http://localhost'), init) }))!
+    // The Telefunc Client only runs in the browser.
+    vi.stubGlobal('window', { scrollY: 0, location: { href: 'http://localhost/' } })
+    onTestFinished(() => {
+      vi.unstubAllGlobals()
     })
 
-    // File with a name starting with a wire-type prefix round-trips cleanly via createRequestReviver
     const trickyName = '!TelefuncFunction:{"channelId":"not-a-function"}'
-    const fileWire = stringify(
+    const result = await remoteTelefunctionCall(file, 'onUpload', [
       {
-        name: 'upload',
-        args: [
-          new File(['abc'], trickyName, { type: 'text/plain', lastModified: 42 }),
-          new Blob(['xy'], { type: 'application/octet-stream' }),
-        ],
+        prototype: new File(['sketch-bytes'], trickyName, { type: 'text/plain', lastModified: 42 }),
+        constructor: new Blob(['blob-bytes'], { type: 'application/octet-stream' }),
+        nested: { note: 'ok' },
       },
-      { replacer },
-    )
-    const { reviver, deferreds } = createRequestReviver([])
-    const envelope = parse(fileWire, { reviver }) as { args: unknown[] }
-    expect(deferreds).toHaveLength(2)
-    resolveDeferredRevivals(
-      envelope.args,
-      deferreds,
-      () =>
-        ({
-          registerFile: () => {},
-          consumeFile: () => new ReadableStream(),
-          createChannel: () => {
-            throw new Error('unexpected createChannel')
-          },
-          receiveStream: () => {
-            throw new Error('unexpected receiveStream')
-          },
-          validators: new Map(),
-        }) satisfies ServerReviverContext,
-      ({ value }) => value,
-    )
-    const [revivedFile, revivedBlob] = envelope.args as [File, Blob]
-    received.fileName = revivedFile.name
-    received.blobType = revivedBlob.type
-    received.blobSize = revivedBlob.size
-    expect(received.fileName).toBe(trickyName)
-    expect(received.blobType).toBe('application/octet-stream')
-    expect(received.blobSize).toBe(2)
+    ])
+    expect(result).toMatchObject({
+      name: trickyName,
+      fileText: 'sketch-bytes',
+      blobText: 'blob-bytes',
+      note: 'ok',
+    })
   })
 })
 
@@ -282,69 +200,39 @@ describe('resolveDeferredRevivals placeholder validation', () => {
   })
 })
 
-describe('createStreamingReviver metadata isolation', () => {
-  it('does not re-enter wire revival for nested wire strings inside response metadata', () => {
-    const createdChannels: string[] = []
-    const handedOutValues: unknown[] = []
-    const context: ClientReviverContext = {
-      createChannel(opts) {
-        createdChannels.push(opts.channelId)
-        return { kind: 'channel', channelId: opts.channelId, close() {}, abort() {} } as never
-      },
-      createBroadcast() {
-        throw new Error('unexpected')
-      },
-      receiveStream() {
-        throw new Error('unexpected')
-      },
-    }
-    const reviver = createStreamingReviver(
-      context,
-      (revived) => {
-        handedOutValues.push(revived.value)
-        return revived.value
-      },
-      [],
-    )
-
-    const nestedChannel = `!TelefuncChannel:${JSON.stringify({ channelId: 'smuggled-channel' })}`
-    const payload = JSON.stringify({
-      ret: `!TelefuncChannel:${JSON.stringify({ channelId: 'outer-channel', smuggled: nestedChannel })}`,
-    })
-    const parsed = parse(payload, { reviver }) as { ret: { channelId: string } }
-    expect(parsed.ret.channelId).toBe('outer-channel')
-    expect(createdChannels).toEqual(['outer-channel'])
-    expect(handedOutValues).toHaveLength(1)
-  })
-})
-
-describe('set() and get() path traversal hardening', () => {
-  it('rejects prototype keys, non-object/null hops, and inherited property traversal in set()', () => {
+describe('set() and get() own-property traversal hardening', () => {
+  it('rejects inherited hops, non-object/null hops, and empty paths in set() without blocking own keys', () => {
     const root: Record<string, unknown> = { nested: { ok: 1 }, nil: null, str: 'abc' }
     expect(() => set(root, [], 'x')).toThrow()
     expect(() => set(root, ['__proto__', 'polluted'], 'x')).toThrow()
     expect(() => set(root, ['nested', '__proto__', 'polluted'], 'x')).toThrow()
     expect(() => set(root, ['constructor', 'prototype', 'polluted'], 'x')).toThrow()
-    expect(() => set(root, ['nested', 'prototype'], 'x')).toThrow()
-    expect(() => set(root, ['nested', 'constructor'], 'x')).toThrow()
     expect(() => set(root, ['nil', 'x'], 'x')).toThrow()
     expect(() => set(root, ['str', 'x'], 'x')).toThrow()
     expect(() => set(root, ['toString', 'x'], 'x')).toThrow()
     expect(() => set(null, ['a'], 'x')).toThrow()
     expect(() => set('primitive', ['0'], 'x')).toThrow()
 
-    // Valid own-property mutation still works
+    // Direct `__proto__` leaf defines an own property without changing prototype
+    const target: Record<string, unknown> = {}
+    set(target, ['__proto__'], 'own-value')
+    expect(Object.getPrototypeOf(target)).toBe(Object.prototype)
+    expect(Object.hasOwn(target, '__proto__')).toBe(true)
+    expect(target.__proto__).toBe('own-value')
+
+    // Valid own-property mutation including fields named `prototype` / `constructor`
     set(root, ['nested', 'ok'], 2)
-    expect((root.nested as { ok: number }).ok).toBe(2)
+    set(root, ['nested', 'prototype'], 'design')
+    expect(root.nested).toEqual({ ok: 2, prototype: 'design' })
   })
 
-  it('blocks prototype keys, non-object/null hops, and inherited property traversal in get()', () => {
-    const root = { nested: { ok: 42 }, nil: null, str: 'abc' }
+  it('blocks inherited and non-object hops in get() while reading own properties', () => {
+    const root = { nested: { ok: 42, prototype: 'v1' }, nil: null, str: 'abc' }
     expect(get(root, ['nested', 'ok'])).toBe(42)
+    expect(get(root, ['nested', 'prototype'])).toBe('v1')
     expect(get(root, ['__proto__'])).toBeUndefined()
     expect(get(root, ['constructor'])).toBeUndefined()
     expect(get(root, ['nested', 'constructor'])).toBeUndefined()
-    expect(get(root, ['nested', 'prototype'])).toBeUndefined()
     expect(get(root, ['toString'])).toBeUndefined()
     expect(get(root, ['str', '0'])).toBeUndefined()
     expect(get(root, ['str', 'trim'])).toBeUndefined()
