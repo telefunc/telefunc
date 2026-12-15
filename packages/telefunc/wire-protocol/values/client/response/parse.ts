@@ -1,6 +1,6 @@
 export { parseResponse }
 
-import { parse } from '@brillout/json-serializer/parse'
+import { parseTransform } from '@brillout/json-serializer/parse'
 import { assert } from '../../../../utils/assert.js'
 import { isObject } from '../../../../utils/isObject.js'
 import { hasProp } from '../../../../utils/hasProp.js'
@@ -10,16 +10,14 @@ import type { ClientReviverContext, ReviverType, TypeContract } from '../../type
 import { setAbortController } from '../../../../client/abort.js'
 import { setCloseHandlers, addExtraCloseHandlers, type CloseHandler } from '../../../../client/close.js'
 import type { CallAbort } from '../../../../client/remoteTelefunctionCall/CallAbort.js'
+import { loadClientCode, type ClientCode } from '../../../../client/remoteTelefunctionCall/loadClientCode.js'
 import { ownValue } from '../../ownValue.js'
-import { InlineStreamReader } from './InlineStreamReader.js'
-import { FrameDemuxer } from './FrameDemuxer.js'
+import type { InlineStreamReader } from './InlineStreamReader.js'
+import type { FrameDemuxer } from './FrameDemuxer.js'
 import { PendingValue, resolvePendingValues } from './PendingValue.js'
-import { ClientChannel, type ConnectionOptions } from '../../../channel/client/ClientChannel.js'
-import { ClientBroadcast } from '../../../channel/client/ClientBroadcast.js'
+import type { ConnectionOptions } from '../../../channel/client/ClientChannel.js'
 import { tetherResolved, wrapProxy } from '../../../../utils/wrapProxy.js'
 import { isPendingCall } from '../../../../utils/isAsyncGenerator.js'
-import { ChannelStreamSource } from '../../ChannelStreamSource.js'
-import { throwStreamError } from '../throwStreamError.js'
 import { textDecoder } from '../../../wire/envelope.js'
 
 // ===== Types =====
@@ -31,6 +29,9 @@ type CallContext = {
   requestCloseHandlers: CloseHandler[]
   extensionResponseTypes: ReviverType<TypeContract, ClientReviverContext>[]
 }
+
+/** What a response's value carries beside plain data, which the server names before it. */
+type Carries = { streams?: true; channels?: true }
 
 // ===== Public entry point =====
 
@@ -48,39 +49,77 @@ async function parseResponse(
   callContext: CallContext,
   connection: ConnectionOptions,
 ): Promise<unknown> {
+  const { raw, code, bodyStreamReader } = await readResponse(response, callContext)
+  return reviveResponse(raw, { callContext, connection, bodyStreamReader, code })
+}
+
+/** The response's value, not yet revived, with the code that revives what it carries. */
+async function readResponse(response: Response, callContext: CallContext) {
   const contentType = response.headers.get('content-type') ?? ''
-  const isStreaming = contentType.includes('application/octet-stream') || contentType.includes('text/event-stream')
-
-  // HTTP streaming (binary / SSE)
-  if (isStreaming) {
-    assert(response.body)
-    const reader = response.body.getReader() as ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>
-    const streamReader = new InlineStreamReader(reader, callContext, contentType.includes('text/event-stream'))
-    const metaText = textDecoder.decode(await streamReader.readMetadata())
-    return reviveResponse(metaText, callContext, connection, streamReader)
+  const isSse = contentType.includes('text/event-stream')
+  const isStreaming = isSse || contentType.includes('application/octet-stream')
+  const body = isStreaming ? response.body : null
+  let bodyStreamReader: InlineStreamReader | null = null
+  try {
+    if (!isStreaming) {
+      // Text response: plain or channel-pump streaming (each streaming value owns its own channel).
+      const [carries, raw] = splitCarries(JSON.parse(await response.text()))
+      return { raw, code: await loadClientCode(callContext.abort, carries), bodyStreamReader }
+    }
+    // HTTP streaming (binary / SSE)
+    assert(body)
+    const { streams } = await loadClientCode(callContext.abort, { streams: true })
+    assert(streams)
+    const reader = body.getReader() as ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>
+    bodyStreamReader = new streams.InlineStreamReader(reader, callContext, isSse)
+    const [carries, raw] = splitCarries(JSON.parse(textDecoder.decode(await bodyStreamReader.readMetadata())))
+    const { channels } = await loadClientCode(callContext.abort, { channels: carries.channels })
+    return { raw, code: { streams, channels }, bodyStreamReader }
+  } catch (err) {
+    // The call fails before it hands out anything: what it sent and got ends.
+    if (bodyStreamReader) bodyStreamReader.cancel()
+    else body?.cancel().catch(() => {})
+    for (const close of callContext.requestCloseHandlers) close()
+    throw err
   }
+}
 
-  // Text response: plain or channel-pump streaming (each streaming value owns its own channel).
-  const body = await response.text()
-  return reviveResponse(body, callContext, connection, null)
+/** A response whose value carries streams or channels comes as `[carries, value]`, a plain one as its value. */
+function splitCarries(raw: unknown): [Carries, unknown] {
+  return isRichEnvelope(raw) ? raw : [{}, raw]
+}
+
+function isRichEnvelope(raw: unknown): raw is [Carries, unknown] {
+  if (!Array.isArray(raw) || raw.length !== 2) return false
+  const [carries, value] = raw
+  return isObject(carries) && isObject(value) && (hasProp(carries, 'streams') || hasProp(carries, 'channels'))
 }
 
 // ===== Response revival =====
 
 async function reviveResponse(
-  body: string,
-  callContext: CallContext,
-  connection: ConnectionOptions,
-  bodyStreamReader: InlineStreamReader | null,
+  raw: unknown,
+  {
+    callContext,
+    connection,
+    bodyStreamReader,
+    code,
+  }: {
+    callContext: CallContext
+    connection: ConnectionOptions
+    bodyStreamReader: InlineStreamReader | null
+    code: ClientCode
+  },
 ): Promise<unknown> {
-  const { extensionResponseTypes } = callContext
+  const { streams, channels } = code
   const closeHandlers = new WeakMap<object, () => void>()
 
   const pendingValues: PendingValue<unknown>[] = []
   let demuxer: FrameDemuxer | undefined
   const context: ClientReviverContext = {
     createChannel(opts) {
-      return new ClientChannel({
+      assert(channels)
+      return new channels.ClientChannel({
         channelId: opts.channelId,
         ack: opts.ack,
         maxFrameBytes: opts.maxFrameBytes,
@@ -88,7 +127,8 @@ async function reviveResponse(
       })
     },
     createBroadcast(opts) {
-      return new ClientBroadcast({
+      assert(channels)
+      return new channels.ClientBroadcast({
         channelId: opts.channelId,
         key: opts.key,
         lossy: opts.lossy,
@@ -99,12 +139,16 @@ async function reviveResponse(
     receiveStream(metadata) {
       if (hasProp(metadata, 'channelId')) {
         assert(hasProp(metadata, 'channelId', 'string'))
-        const channel = new ClientChannel({ channelId: metadata.channelId, connection })
-        return new ChannelStreamSource(channel, { throwError: (payload) => throwStreamError(payload, callContext) })
+        assert(channels)
+        const channel = new channels.ClientChannel({ channelId: metadata.channelId, connection })
+        return new channels.ChannelStreamSource(channel, {
+          throwError: (payload) => channels.throwStreamError(payload, callContext),
+        })
       }
       assert(hasProp(metadata, '__index', 'number'))
       assert(bodyStreamReader, 'Unexpected receiveStream call in non-streaming response')
-      demuxer ??= new FrameDemuxer(bodyStreamReader, callContext.telefunctionName)
+      assert(streams)
+      demuxer ??= new streams.FrameDemuxer(bodyStreamReader, callContext.telefunctionName)
       return demuxer.create(metadata.__index)
     },
   }
@@ -139,12 +183,12 @@ async function reviveResponse(
       // This is what the user gets
       return wrapper
     },
-    extensionResponseTypes,
+    [...(streams?.responseTypes ?? []), ...(channels?.responseTypes ?? []), ...callContext.extensionResponseTypes],
   )
 
   let parsed: unknown
   try {
-    parsed = parse(body, { reviver })
+    parsed = parseTransform(raw, { reviver })
     if (pendingValues.length > 0) {
       parsed = await resolvePendingValues(parsed, pendingValues, (value) => closeHandlers.has(value))
     }

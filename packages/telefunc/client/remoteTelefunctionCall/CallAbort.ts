@@ -1,8 +1,9 @@
 export { CallAbort }
 
 import type { TelefuncId } from '../../shared/TelefuncId.js'
-import type { AbortError } from '../../shared/Abort.js'
+import { AbortError } from '../../shared/Abort.js'
 import { makeAbortError, throwAbortError } from './errors.js'
+import { callOnAbortListeners } from './onAbort.js'
 
 /** A call's abort: by the caller's `signal`, or by `abort(call)`. */
 class CallAbort {
@@ -43,6 +44,17 @@ class CallAbort {
       return await Promise.race([aborted, value])
     } finally {
       forgetAbort()
+    }
+  }
+
+  /** `value`, or the call's Abort error if the call aborts first, which the app's `onAbort()` listeners get as for an
+   *  abort that cuts the call's request. */
+  async raceCall<T>(value: T | PromiseLike<T>): Promise<T> {
+    try {
+      return await this.race(value)
+    } catch (err) {
+      if (err instanceof AbortError) callOnAbortListeners(err)
+      throw err
     }
   }
 
