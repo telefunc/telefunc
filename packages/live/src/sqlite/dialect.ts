@@ -75,26 +75,39 @@ const SQLITE: Dialect = {
   // a number in an `INTEGER` one) compares with the column's other values by its class first: it comes as `0`.
   text: (expression, column) => {
     const classes = column && STORAGE_CLASSES[column.sqlType]
-    const text = `CAST(${expression} AS TEXT)`
+    const text = classes && NUMBER_TYPES.has(column.sqlType) ? numberText(expression) : `CAST(${expression} AS TEXT)`
     return classes ? `CASE WHEN typeof(${expression}) IN ('null', ${classes}) THEN ${text} ELSE 0 END` : text
   },
   jsonArray: (expressions) => `json_array(${expressions.join(', ')})`,
   jsonAgg: (expression) => `coalesce(json_group_array(${expression}), '[]')`,
   // SQLite converts an operand to the affinity of the column it's compared with as it compares: the value it ends up
-  // with has the text form `CAST` gives the operand (a REAL bound to a TEXT column compares as `'10.0'`).
+  // with has the text form the column's values get (a REAL bound to a TEXT column compares as `'10.0'`).
   operand: (expression, _node, { as, form }) => {
     if (form === 'list') return undefined
     if (form === 'nullness') return `CASE WHEN (${expression}) IS NULL THEN NULL ELSE '' END`
     // `LIKE` ignores ASCII case, unless the connection turned `PRAGMA case_sensitive_like` on, which can't be read:
     // there, the pattern comes as `0`, which the matcher takes as unknown.
     if (form === 'pattern') return `CASE WHEN 'a' LIKE 'A' THEN CAST((${expression}) AS TEXT) ELSE 0 END`
-    if (!as || !['integer', 'real', 'numeric'].includes(as.sqlType)) return `CAST((${expression}) AS TEXT)`
+    if (!as || !NUMBER_TYPES.has(as.sqlType)) return `CAST((${expression}) AS TEXT)`
     // A number column converts only text that is a number (not `''`, nor `'0x1'`): `CAST(… AS NUMERIC)` compares with
     // the operand as the column does. Text it leaves as text equals no number: it comes as `0`, which the matcher takes
     // as unknown.
     const number = `CAST((${expression}) AS NUMERIC)`
-    return `CASE WHEN (${expression}) IS NULL THEN NULL WHEN (${expression}) = ${number} THEN CAST(${number} AS TEXT) ELSE 0 END`
+    return `CASE WHEN (${expression}) IS NULL THEN NULL WHEN (${expression}) = ${number} THEN ${numberText(number)} ELSE 0 END`
   },
+}
+
+/** The types of the columns with a number affinity. */
+const NUMBER_TYPES = new Set(['integer', 'real', 'numeric'])
+
+/**
+ * The text of a number that tells every REAL apart: `CAST(… AS TEXT)` rounds a REAL to 15 digits on older SQLite
+ * (libSQL, D1), so `0.1 + 0.2` and `0.3` both come as `'0.3'`. A REAL its 17 digits don't give back (`Inf`) comes as
+ * `0`, which the matcher takes as unknown.
+ */
+function numberText(expression: string): string {
+  const digits = `printf('%!.17g', ${expression})`
+  return `CASE typeof(${expression}) WHEN 'real' THEN CASE WHEN CAST(${digits} AS REAL) = ${expression} THEN ${digits} ELSE 0 END ELSE CAST(${expression} AS TEXT) END`
 }
 
 /** The storage classes of the values a column's affinity gives; `blob` gives any. */

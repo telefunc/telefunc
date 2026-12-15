@@ -109,6 +109,15 @@ describe('SQLite capture', () => {
     expect([await hex(), await otherId()]).toEqual([1, 0])
   })
 
+  it('compares an INTEGER past 2^53 with a REAL as SQLite does', async () => {
+    const { db } = open('create table t (id integer primary key, x text)')
+    const below = await watch(db, 'select x from t where id < ?', '9223372036854775808')
+    const other = await watch(db, 'select x from t where id = ?', '9223372036854775806')
+    db.exec("insert into t values (9223372036854775807, 'a')")
+    expect(db.prepare('select x from t where id < ?').all('9223372036854775808')).toEqual([{ x: 'a' }])
+    expect([await below(), await other()]).toEqual([1, 0])
+  })
+
   it('matches LIKE with case on a connection whose case_sensitive_like is on, and ignoring case otherwise', async () => {
     const insensitive = open('create table t (x text)')
     const sensitive = open('pragma case_sensitive_like = on; create table t (x text)', 'later')

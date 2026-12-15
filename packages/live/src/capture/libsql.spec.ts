@@ -80,11 +80,49 @@ describe('a libSQL delete cascading two levels', () => {
     await client.execute({ sql: 'delete from users where id = ?', args: [1] })
     // As libSQL sends a write without a RETURNING of its own: then what it changed.
     expect(sent).toEqual([
-      'delete from users where id = ? RETURNING json_array(CASE WHEN typeof("id") IN (\'null\', \'integer\', \'real\') THEN CAST("id" AS TEXT) ELSE 0 END) AS "__live_0"',
+      'delete from users where id = ? RETURNING json_array(CASE WHEN typeof("id") IN (\'null\', \'integer\', \'real\') THEN CASE typeof("id") WHEN \'real\' THEN CASE WHEN CAST(printf(\'%!.17g\', "id") AS REAL) = "id" THEN printf(\'%!.17g\', "id") ELSE 0 END ELSE CAST("id" AS TEXT) END ELSE 0 END) AS "__live_0"',
       'SELECT CAST(changes() AS TEXT), CAST(last_insert_rowid() AS TEXT)',
     ])
     client.close()
   })
+})
+
+describe('numbers libSQL writes with 15 digits', () => {
+  it.each([
+    { where: 'amount < ?', arg: '0.30000000000000004', insert: '0.3', signals: 1 },
+    { where: 'amount < ?', arg: 0.1 + 0.2, insert: '0.3', signals: 1 },
+    { where: 'amount <> ?', arg: '0.30000000000000004', insert: '0.3', signals: 1 },
+    { where: 'amount <> ?', arg: '19.990000000000002', insert: '19.99', signals: 1 },
+    { where: 'amount = ?', arg: '0.3333333333333333', insert: '1.0 / 3', signals: 1 },
+    { where: 'amount = ?', arg: '123.4500000000000001', insert: '123.45', signals: 1 },
+    { where: 'amount = ?', arg: '19.99', insert: '20.0', signals: 0 },
+    { where: 'id = ?', arg: '9007199254740993', insert: '9007199254740993', signals: 1 },
+    { where: 'id = ?', arg: '9007199254740992', insert: '9007199254740993', signals: 0 },
+    { where: 'id <> ?', arg: '', insert: '0', signals: 1 },
+  ])(
+    '$where with $arg gets $signals stale signal(s) from inserting $insert',
+    async ({ where, arg, insert, signals }) => {
+      const folder = mkdtempSync(join(tmpdir(), 'live-libsql-'))
+      folders.push(folder)
+      const client = createClient({ url: `file:${join(folder, 'db')}`, intMode: 'bigint' })
+      await client.execute('create table m (id integer primary key, amount real)')
+      liveDatabaseOf(client, {})
+      const text = `select * from m where ${where}`
+      const store = ((globalThis as any)._telefunc['getContext/async.ts'].asyncStore ??= new AsyncLocalStorage())
+      const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+        readLive(async () => (await client.execute({ sql: text, args: [arg] })).rows, 'the spec'),
+      )
+      let stale = 0
+      cell.onStale(() => stale++)
+      cell.send()
+      const column = where.split(' ')[0]
+      await client.execute(`insert into m (${column}) values (${insert})`)
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect((await client.execute({ sql: text, args: [arg] })).rows).toHaveLength(signals)
+      expect(stale).toBe(signals)
+      client.close()
+    },
+  )
 })
 
 describe('two writes at once through one libSQL client', () => {

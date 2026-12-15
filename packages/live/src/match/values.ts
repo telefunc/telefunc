@@ -178,13 +178,21 @@ const DECIMAL = /^\s*([+-]?)0*(\d*)(?:\.(\d*?)0*)?\s*$/
 function compareNumbers(a: string, b: string): -1 | 0 | 1 | undefined {
   const x = DECIMAL.exec(a)
   const y = DECIMAL.exec(b)
-  if (!x || !y) return compareOrdered(finiteNumber(a), finiteNumber(b))
+  if (!x || !y) {
+    // A JavaScript number rounds an integer past 2^53: SQLite's exact INTEGER against a REAL written with an exponent.
+    if (isUnsafeInteger(x) || isUnsafeInteger(y)) return undefined
+    return compareOrdered(finiteNumber(a), finiteNumber(b))
+  }
   const signX = isZero(x) ? 0 : x[1] === '-' ? -1 : 1
   const signY = isZero(y) ? 0 : y[1] === '-' ? -1 : 1
   if (signX !== signY) return signX < signY ? -1 : 1
   if (signX === 0) return 0
   const magnitude = compareMagnitudes(x[2]!, x[3] ?? '', y[2]!, y[3] ?? '')
   return (magnitude * signX) as -1 | 0 | 1
+}
+
+function isUnsafeInteger(match: RegExpExecArray | null): boolean {
+  return match !== null && !Number.isSafeInteger(Number(match[2]))
 }
 
 function isZero(match: RegExpExecArray): boolean {
