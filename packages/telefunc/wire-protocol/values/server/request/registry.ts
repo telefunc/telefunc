@@ -11,7 +11,6 @@ import type { AbortError } from '../../../../shared/Abort.js'
 import { assertIsNotBrowser } from '../../../../utils/assertIsNotBrowser.js'
 import { get } from '../../../../utils/get.js'
 import { isObject } from '../../../../utils/isObject.js'
-import { isPrototypeKey } from '../../../../utils/isPrototypeKey.js'
 import { set } from '../../../../utils/set.js'
 import { assertProtocol } from '../../../wire/protocolViolation.js'
 assertIsNotBrowser()
@@ -40,7 +39,6 @@ function createRequestReviver(extensionTypes: ReviverType<TypeContract, ServerRe
     for (const type of allTypes) {
       if (!value.startsWith(type.prefix)) continue
       assertProtocol(path.length >= 2 && path[0] === 'args', `a value outside the call's arguments: ${path.join('.')}`)
-      assertProtocol(!path.some(isPrototypeKey), `a value at a forbidden path: ${path.join('.')}`)
       // Parse metadata without this reviver so nested wire strings cannot re-enter and enqueue into `deferreds`.
       const metadata = parse(value.slice(type.prefix.length))
       assertProtocol(isObject(metadata), `${type.prefix} metadata is not an object`)
