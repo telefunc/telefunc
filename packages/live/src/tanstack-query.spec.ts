@@ -513,4 +513,93 @@ describe('watch()', () => {
     shared.set(client, { version: 2 })
     await expect(client.fetchQuery({ queryKey: ['todos'], queryFn: watch(call) })).rejects.toThrow('[Wrong Usage]')
   })
+
+  it('fetches again on remount when a refetch is cancelled before returning after the previous value closed', async () => {
+    for (const rejects of [false, true]) {
+      client = new QueryClient()
+      const { call, values, returns, hold } = telefunction()
+      const options = {
+        queryKey: ['todos'],
+        queryFn: watch(async () => {
+          const value = await call()
+          if (rejects && values.length === 2) throw Abort('cancelled')
+          return value
+        }),
+        staleTime: Infinity,
+      }
+      const observer = new QueryObserver(client, options)
+      const stop = observer.subscribe(() => {})
+      await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(1))
+      hold()
+      void observer.refetch()
+      await vi.waitFor(() => expect(values).toHaveLength(2))
+      void values[0]!.end(Abort('denied'))
+      // Its last observer leaves before the refetch's call returns: TanStack Query cancels the refetch.
+      stop()
+      returns[1]!()
+      if (!rejects) await vi.waitFor(() => expect(values[1]!.isClosed).toBe(true))
+      const remounted = new QueryObserver(client, options)
+      const stopRemounted = remounted.subscribe(() => {})
+      await vi.waitFor(() => expect(values).toHaveLength(3))
+      returns[2]!()
+      await vi.waitFor(() => expect(remounted.getCurrentResult().data).toBe(3))
+      values[2]!.change(9)
+      await vi.waitFor(() => expect(remounted.getCurrentResult().data).toBe(9))
+      stopRemounted()
+      client.clear()
+    }
+  })
+
+  it('does not subscribe for hydration after a cancelled or removed SSR fetch returns late', async () => {
+    vi.stubGlobal('window', undefined)
+    try {
+      client = new QueryClient()
+      const gate = Promise.withResolvers<void>()
+      const pending = client
+        .fetchQuery({
+          queryKey: ['later'],
+          queryFn: watch(async () => {
+            await gate.promise
+            return new StandInLive(1)
+          }),
+        })
+        .catch(() => {})
+      await nextTask()
+      await client.cancelQueries()
+      gate.resolve()
+      await pending
+      await nextTask()
+      await client.fetchQuery({ queryKey: ['later'], queryFn: async () => 2, staleTime: Infinity })
+      let calls = 0
+      await client.fetchQuery({
+        queryKey: ['later'],
+        queryFn: async () => {
+          calls++
+          return 2
+        },
+        staleTime: Infinity,
+      })
+      expect(calls).toBe(0)
+
+      // Removal before a late SSR fetch resolves leaves no cache listener behind.
+      const removeGate = Promise.withResolvers<void>()
+      const removed = client
+        .fetchQuery({
+          queryKey: ['removed'],
+          queryFn: watch(async () => {
+            await removeGate.promise
+            return new StandInLive(1)
+          }),
+        })
+        .catch(() => {})
+      await nextTask()
+      client.removeQueries({ queryKey: ['removed'] })
+      removeGate.resolve()
+      await removed
+      await nextTask()
+      expect((client.getQueryCache() as unknown as { listeners: Set<unknown> }).listeners.size).toBe(0)
+    } finally {
+      vi.stubGlobal('window', globalThis)
+    }
+  })
 })
