@@ -1,3 +1,14 @@
+## [0.4.2](https://github.com/telefunc/telefunc/compare/v0.4.1...v0.4.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* prevent prototype pollution in request wire-protocol decoder ([7984213](https://github.com/telefunc/telefunc/commit/79842133883e61d5cd0a2e6cafab5bf31904a5cb))
+* reject nested request wire types inside request metadata on the client ([99231e0](https://github.com/telefunc/telefunc/commit/99231e08886c5ef85065515e68c287f8d97f0bdf))
+* replace prototype-key blocklist with own-property defineProperty and preserve composed response extensions ([844a02a](https://github.com/telefunc/telefunc/commit/844a02a98482b2d4ffd6855496ae7a74c8f58a62))
+
+
+
 ## [0.4.1](https://github.com/telefunc/telefunc/compare/v0.4.0...v0.4.1) (2026-11-29)
 
 
