@@ -1,4 +1,5 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { stringify } from '@brillout/json-serializer/stringify'
 import { createClient } from '../../../../client/createClient.js'
 import { Telefunc } from '../../../../serve/node.js'
 import { serve } from '../../../../node/server/telefunc.js'
@@ -7,8 +8,9 @@ import type { Telefunctions } from '../../../../node/server/runTelefunc/telefunc
 import { get } from '../../../../utils/get.js'
 import { set } from '../../../../utils/set.js'
 import { ProtocolViolationError } from '../../../wire/protocolViolation.js'
+import { createRequestReplacer } from '../../client/request/registry.js'
 import { resolveDeferredRevivals, type DeferredRevival } from './registry.js'
-import type { ServerReviverContext } from '../../types.js'
+import type { ClientReplacerContext, ReplacerType, ServerReviverContext, TypeContract } from '../../types.js'
 
 vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({ importServerProductionEntry: async () => false }))
 
@@ -173,6 +175,33 @@ describe('resolveDeferredRevivals placeholder validation', () => {
     )
     expect(revive).not.toHaveBeenCalled()
     expect(args[0]).toEqual({ target: 'not-the-placeholder' })
+  })
+
+  it('rejects nesting a request wire type inside another request type metadata on the sender', () => {
+    const outerType: ReplacerType<
+      TypeContract<{ __outer: true; inner: unknown }, unknown, { inner: unknown }>,
+      ClientReplacerContext
+    > = {
+      prefix: '!TestOuter:',
+      detect: (v): v is { __outer: true; inner: unknown } => typeof v === 'object' && v !== null && '__outer' in v,
+      replace: (v) => ({ metadata: { inner: v.inner }, close() {}, abort() {} }),
+    }
+    const replacer = createRequestReplacer(
+      {
+        registerFile: () => 0,
+        createChannel: () => {
+          throw new Error('unexpected')
+        },
+        sendStream: () => {
+          throw new Error('unexpected')
+        },
+      },
+      () => {},
+      [outerType as ReplacerType<TypeContract, ClientReplacerContext>],
+    )
+    expect(() => stringify({ name: 'f', args: [{ __outer: true, inner: new Blob(['x']) }] }, { replacer })).toThrow(
+      /cannot be nested inside another request type's metadata/,
+    )
   })
 })
 
