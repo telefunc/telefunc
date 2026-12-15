@@ -35,9 +35,10 @@ function watch<T, TArgs extends unknown[]>(
     typeof telefunction === 'function',
     'watch() takes a telefunction and its arguments, e.g. watch(onGetTodos, userId).',
   )
-  return async (context) => {
+  const queryFn = async (context: QueryFunctionContext): Promise<T> => {
+    const query = queryOf(context.client, context.queryKey, queryFn)
     assertUsage(
-      !isStatic(queryOf(context.client, context.queryKey)),
+      !isStatic(query),
       "watch() can't keep a query with `staleTime: 'static'` up to date: TanStack Query never refetches it. Give the query a `staleTime` in milliseconds, e.g. `staleTime: Infinity`.",
     )
     if (context.signal.aborted) throw abortError()
@@ -45,7 +46,7 @@ function watch<T, TArgs extends unknown[]>(
     const value = await withContext(telefunction, { signal: context.signal })(...args)
     if (typeof window === 'undefined') {
       // The telefunction ran here, on the server (SSR): the value reaches the browser with the HTML, not live.
-      refetchAfterHydration(context.client, context.queryKey)
+      if (query) refetchAfterHydration(context.client, query)
       return value.data
     }
     assertUsage(
@@ -56,12 +57,33 @@ function watch<T, TArgs extends unknown[]>(
       void value.close()
       throw abortError()
     }
-    const query = queryOf(context.client, context.queryKey)
     // Left the cache while it fetched: no removal will close it.
-    if (!query) void value.close()
-    else bind(context.client, query, value)
+    if (!query || !isCached(context.client, query)) void value.close()
+    else void commit(context.client, query, value, context.signal)
     return value.data
   }
+  return queryFn
+}
+
+/** Binds `value` once its fetch stored its data (a persister saved it, retries ended). A fetch TanStack Query cancels
+ *  (its last observer unmounted, a newer fetch replaced it) keeps the value of the fetch before it. */
+async function commit(client: QueryClient, query: Query, value: Live<unknown>, signal: AbortSignal): Promise<void> {
+  const data = value.data
+  await query.promise?.catch(() => {})
+  if (!isCached(client, query)) {
+    void value.close()
+    return
+  }
+  if (signal.aborted) {
+    void value.close()
+    const previous = registries.get(client)?.queries.get(query.queryHash)
+    // No value keeps the data up to date: the next mount fetches it again.
+    if (!previous || previous.value.isClosed) query.invalidate()
+    return
+  }
+  bind(client, query, value)
+  // It changed while its fetch was being saved.
+  if (value.data !== data) query.setData(value.data)
 }
 
 /** Sets the query's data each time `value` changes, and its error if `value` ends with one. */
@@ -75,17 +97,25 @@ function bind(client: QueryClient, query: Query, value: Live<unknown>): void {
   value.onChange(() => void setData(), { signal })
   value.onClose(
     (err) => {
-      if (err && registry.queries.get(query.queryHash) === watched) {
-        query.setState({ ...query.state, status: 'error', error: err, fetchStatus: 'idle', errorUpdatedAt: Date.now() })
-      }
+      if (err) void setError(err)
     },
     { signal },
   )
 
+  function isOwner(): boolean {
+    return registry.queries.get(query.queryHash) === watched && isCached(client, query)
+  }
+  // A running fetch (its persister saving, its retries) may hold data read before the value changed or closed: wait it
+  // out, else it overwrites what is set here.
   async function setData() {
-    // A running fetch (its persister saving, its retries) may hold data read before the value changed: wait it out.
     await query.promise?.catch(() => {})
-    if (registry.queries.get(query.queryHash) === watched) query.setData(value.data)
+    if (isOwner() && !value.isClosed) query.setData(value.data)
+  }
+  async function setError(err: Error) {
+    await query.promise?.catch(() => {})
+    if (isOwner()) {
+      query.setState({ ...query.state, status: 'error', error: err, fetchStatus: 'idle', errorUpdatedAt: Date.now() })
+    }
   }
 }
 
@@ -118,9 +148,7 @@ function unbind(registry: Registry, queryHash: string): void {
 
 /** Marks a query fetched on the server stale once its value is in: the browser then fetches it again on mount, whatever
  *  its `staleTime` in milliseconds, and that fetch opens the channel. TanStack's dehydrated state carries the mark. */
-function refetchAfterHydration(client: QueryClient, queryKey: QueryKey): void {
-  const query = queryOf(client, queryKey)
-  if (!query) return
+function refetchAfterHydration(client: QueryClient, query: Query): void {
   const stop = client.getQueryCache().subscribe((event) => {
     if (event.query !== query || event.type !== 'updated') return
     if (event.action.type === 'success' || event.action.type === 'error') stop()
@@ -140,12 +168,24 @@ function isStatic(query: Query | undefined): boolean {
 }
 
 /** The query a fetch with `queryKey` is for: TanStack passes a query's own key to its `queryFn`, whatever hashes it
- *  (`queryHash`, `queryKeyHashFn`). `undefined` once it left the cache. */
-function queryOf(client: QueryClient, queryKey: QueryKey): Query | undefined {
-  return client
+ *  (`queryHash`, `queryKeyHashFn`). Queries sharing one key array are told apart by their `queryFn`. `undefined` once
+ *  it left the cache. */
+function queryOf(client: QueryClient, queryKey: QueryKey, queryFn: unknown): Query | undefined {
+  const queries = client
     .getQueryCache()
     .getAll()
-    .find((query) => query.queryKey === queryKey)
+    .filter((query) => query.queryKey === queryKey)
+  if (queries.length <= 1) return queries[0]
+  const own = queries.filter((query) => query.options.queryFn === queryFn)
+  assertUsage(
+    own.length === 1,
+    'watch() needs each query to have its own `queryKey` array: queries with different `queryHash` share one.',
+  )
+  return own[0]
+}
+
+function isCached(client: QueryClient, query: Query): boolean {
+  return client.getQueryCache().get(query.queryHash) === query
 }
 
 /** The rejection TanStack expects from a cancelled fetch. */
