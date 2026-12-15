@@ -134,11 +134,16 @@ class ResponseValues {
     }
     this.started = true
     for (const staged of this.staged ?? []) this.start(staged)
-    if (this.inline === null) return { type: 'text', body: text }
+    const streams = this.inline !== null || Boolean(this.staged?.some((staged) => staged.producer))
+    const channels = this.staged !== null
+    if (this.inline === null) {
+      return { type: 'text', body: streams || channels ? withCarried(text, { streams, channels }) : text }
+    }
     return {
       type: 'streaming',
       body: buildInlineResponseBody({
-        metadataSerialized: text,
+        // A streamed response always carries streams.
+        metadataSerialized: channels ? withCarried(text, { streams, channels }) : text,
         producers: this.inline,
         telefuncId: run,
         abortSignal: requestContext.abortSignal,
@@ -208,6 +213,12 @@ class ResponseValues {
       shieldErrors: serverConfig.log.shieldErrors,
     })
   }
+}
+
+/** The response's text behind what it carries: the client loads the code of streams and channels only for a response
+ *  that names them. */
+function withCarried(text: string, { streams, channels }: { streams: boolean; channels: boolean }): string {
+  return `[${JSON.stringify({ streams: streams || undefined, channels: channels || undefined })},${text}]`
 }
 
 /** The pumps pull and cancel a generator or stream the telefunction returned in its request's context: each pull may
