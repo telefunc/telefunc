@@ -138,10 +138,13 @@ async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
       resolveDeferredRevivals(
         resolvedEnvelope.args,
         deferreds,
-        (segments) => ({
-          ...baseContext,
-          validators: buildShieldValidators(shields[toPathKey(segments)] ?? {}, shieldCtx),
-        }),
+        (segments) => {
+          const shieldKey = toPathKey(segments)
+          return {
+            ...baseContext,
+            validators: buildShieldValidators(Object.hasOwn(shields, shieldKey) ? shields[shieldKey]! : {}, shieldCtx),
+          }
+        },
         ({ value, close, abort }) => {
           assert(isObjectOrFunction(value))
           // Holder side: the telefunction gets a GC-anchor wrapper; once it drops it, the

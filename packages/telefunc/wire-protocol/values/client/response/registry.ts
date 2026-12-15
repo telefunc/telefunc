@@ -1,6 +1,6 @@
 export { createStreamingReviver }
 
-import type { Reviver } from '@brillout/json-serializer/parse'
+import { parse, type Reviver } from '@brillout/json-serializer/parse'
 import { asyncGeneratorReviver } from './asyncGenerator.js'
 import { readableStreamReviver } from './readableStream.js'
 import { fileReviver } from './file.js'
@@ -41,11 +41,12 @@ function createStreamingReviver(
 ) {
   const allTypes = [...clientTypes, ...extensionTypes]
   const revivedByWireString = new Map<string, unknown>()
-  const reviver: Reviver = (_path, value, parser) => {
+  const reviver: Reviver = (_path, value) => {
     if (revivedByWireString.has(value)) return { replacement: revivedByWireString.get(value) }
     for (const type of allTypes) {
       if (value.startsWith(type.prefix)) {
-        const metadata = parser(value.slice(type.prefix.length))
+        // Parse metadata without this reviver so nested wire strings cannot trigger re-entrant revivals.
+        const metadata = parse(value.slice(type.prefix.length))
         assert(isObject(metadata))
         const revived = type.revive(metadata as never, context)
         // Duplicates resolve to the exact object the first occurrence handed out.
