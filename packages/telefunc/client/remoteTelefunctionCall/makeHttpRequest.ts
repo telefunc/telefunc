@@ -14,7 +14,11 @@ import type { CallAbort } from './CallAbort.js'
 import { ConnectionError } from '../ConnectionError.js'
 import { loadClientCode } from './loadClientCode.js'
 import { ownValue } from '../../wire-protocol/values/ownValue.js'
-import type { OpenedRequestValue, RequestValues } from '../../wire-protocol/values/client/request/registry.js'
+import {
+  abortRequestValues,
+  type OpenedRequestValue,
+  type RequestValues,
+} from '../../wire-protocol/values/client/request/registry.js'
 import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
 import type { Session } from '../../wire-protocol/channel/client/Session.js'
 import { SESSION_HOME_HEADER, type ChannelTransports } from '../../wire-protocol/constants.js'
@@ -69,7 +73,7 @@ async function makeHttpRequest(callContext: CallContext): Promise<unknown> {
     }
   } catch {
     // The call isn't made: abort channels created for its arguments.
-    for (const { abort } of callContext.requestValues.opened) abort(makeAbortError(undefined, callContext))
+    abortRequestValues(callContext.requestValues.opened, makeAbortError(undefined, callContext))
     throwRequestFailed(callContext)
   }
   // With no channel to open, `fetch()` runs as the call is made: the app may change what its `fetch` reads right after.
@@ -161,7 +165,7 @@ async function openRequestValues(callContext: CallContext): Promise<CloseHandler
     for (const { value, open } of pending) opened.push({ value, ...open(channels, connection) })
   } catch (err) {
     // The call isn't made: abort the channels of its arguments.
-    for (const { abort } of opened) abort(makeAbortError(undefined, callContext))
+    abortRequestValues(opened, makeAbortError(undefined, callContext))
     throw err
   }
   return ownRequestValues(opened, callContext)

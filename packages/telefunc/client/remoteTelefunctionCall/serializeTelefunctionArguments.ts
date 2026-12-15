@@ -5,7 +5,11 @@ import { formatTelefuncId } from '../../shared/TelefuncId.js'
 import { assert, assertUsage } from '../../utils/assert.js'
 import { hasProp } from '../../utils/hasProp.js'
 import { lowercaseFirstLetter } from '../../utils/lowercaseFirstLetter.js'
-import { createRequestReplacer, type RequestValues } from '../../wire-protocol/values/client/request/registry.js'
+import {
+  createRequestReplacer,
+  abortRequestValues,
+  type RequestValues,
+} from '../../wire-protocol/values/client/request/registry.js'
 import { encodeRequestEnvelope } from '../../wire-protocol/wire/envelope.js'
 import { getConnectionOptions } from './getConnectionOptions.js'
 import { makeAbortError } from './errors.js'
@@ -89,7 +93,7 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
     dataMainSerialized = serialize(dataMain, callContext, replacer)
   } catch (err) {
     // The call won't be made: abort channels created for arguments serialized before the failure.
-    for (const { abort } of requestValues.opened) abort(makeAbortError(undefined, callContext))
+    abortRequestValues(requestValues.opened, makeAbortError(undefined, callContext))
     throw err
   }
   const httpRequestBody = files.length > 0 ? encodeRequestEnvelope(dataMainSerialized, files) : dataMainSerialized

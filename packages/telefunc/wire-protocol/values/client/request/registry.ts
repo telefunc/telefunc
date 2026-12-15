@@ -1,4 +1,4 @@
-export { createRequestReplacer }
+export { createRequestReplacer, abortRequestValues }
 export type { RequestValues, OpenedRequestValue, ChannelReplacerType }
 
 import type { ClientReplacerContext, ReplacerType, TypeContract } from '../../types.js'
@@ -80,4 +80,16 @@ function createRequestReplacer(
     return undefined
   }
   return replacer
+}
+
+/** Aborts the values a call opened before it failed: one that fails to abort mustn't keep the next open or replace the
+ *  call's error. */
+function abortRequestValues(opened: OpenedRequestValue[], abortError: AbortError): void {
+  for (const { abort } of opened) void abortBestEffort(abort, abortError)
+}
+
+async function abortBestEffort(abort: Lifetime['abort'], abortError: AbortError): Promise<void> {
+  try {
+    await abort(abortError)
+  } catch {}
 }
