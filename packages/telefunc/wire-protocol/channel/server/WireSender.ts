@@ -4,6 +4,7 @@ import { WIRE_SEND_AHEAD_MIN_BYTES } from '../../constants.js'
 import { encode, type Receipt } from '../../wire/frame.js'
 import { TAG } from '../../wire/tags.js'
 import { assertProtocol } from '../../wire/protocolViolation.js'
+import { heartbeatHold } from '../../wire/pingDeadline.js'
 import { assert } from '../../../utils/assert.js'
 import { SocketSender, type SocketSenderOwner } from '../../wire/SocketSender.js'
 import type { ServerChannel } from './ServerChannel.js'
@@ -11,15 +12,11 @@ import type { PeerSender } from './IndexedPeer.js'
 import type { ServerTransport, Wire } from './ChannelMux.js'
 import type { ChannelHandle } from './SessionRegistry.js'
 import { WireMux, lossyOf, type BufferedWireQueue, type WireQueue } from '../../flowControl/WireMux.js'
-import {
-  Demands,
-  Ingress,
-  eventBytes,
-  recordBytes,
-  type IngressOwner,
-  type PathEstimate,
-} from '../../flowControl/PathEstimate.js'
-import type { Urgency } from '../../flowControl/credit.js'
+import { Demands } from '../../flowControl/Demands.js'
+import { TaskEnd } from '../../flowControl/TaskEnd.js'
+import { Ingress, type IngressOwner } from '../../flowControl/Ingress.js'
+import type { PathEstimate } from '../../flowControl/PathEstimate.js'
+import { eventBytes, recordBytes } from '../../wire/carrierBytes.js'
 import { MemoryAccount, channelMemory } from './channelMemory.js'
 import { RoomWakes } from '../LossyStream.js'
 import { Fifo } from '../../../utils/Fifo.js'
@@ -45,6 +42,7 @@ type WireSenderOptions = {
 class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   private readonly wire: Wire
   private readonly transport: ServerTransport<unknown>
+  private readonly pingInterval: number
   private readonly mode: { kind: 'socket'; sender: SocketSender } | { kind: 'buffered'; queue: BufferedWireQueue }
   readonly ingress = new Ingress(this)
   /** The copies a WebSocket holds that the page hasn't read: where each ends, of what counts, and its bytes. */
@@ -52,6 +50,16 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   /** What waits for the path to take more: lossy values (`LossyStream`). */
   private readonly roomWakes = new RoomWakes()
   private readonly demands: Demands
+  /** What the wire's parts owe goes as the task ends: the credit demands, the receipt owed, then the message. */
+  private readonly taskEnd = new TaskEnd([
+    () => this.demands.endTask(),
+    () => this.ingress.endTask(),
+    () => {
+      const { mode } = this
+      if (mode.kind === 'socket') mode.sender.endTask()
+      else mode.queue.endTask()
+    },
+  ])
   private readonly heldChannels: () => ReadonlyMap<number, ChannelHandle> | undefined
   private readonly attaching: ReadonlySet<ServerChannel>
   private readonly onPastBacklog: () => void
@@ -77,18 +85,27 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   constructor({ wire, transport, pingInterval, heldChannels, attaching, onPastBacklog }: WireSenderOptions) {
     this.wire = wire
     this.transport = transport
+    this.pingInterval = pingInterval
     if (transport.wholeMessages) {
       const socket = {
-        send: (message: Uint8Array<ArrayBuffer>) => transport.sendNow(wire, message),
+        send: (message: Uint8Array<ArrayBuffer>) => this.transport.sendNow(this.wire, message),
         copiesOnSend: transport.copiesOnSend === true,
       }
-      this.mode = { kind: 'socket', sender: new SocketSender({ socket, owner: this, pingInterval, gathersData: true }) }
+      const sender = new SocketSender({ socket, owner: this, pingInterval, touchTaskEnd: this.touchTaskEnd })
+      this.mode = { kind: 'socket', sender }
     } else {
       const queue = transport.queueOf(wire)
       this.mode = { kind: 'buffered', queue }
-      queue.whenTaken(this.rebalanceMemory)
+      queue.bind({
+        onTaken: () => {
+          this.rebalanceMemory()
+          this.onRoom()
+        },
+        rider: () => this.ingress.takeRider(),
+        touchTaskEnd: this.touchTaskEnd,
+      })
     }
-    this.demands = new Demands(this.path, (frame) => this.send(frame))
+    this.demands = new Demands({ path: this.path, send: (frame) => this.send(frame), touchTaskEnd: this.touchTaskEnd })
     this.heldChannels = heldChannels
     this.attaching = attaching
     this.onPastBacklog = onPastBacklog
@@ -115,15 +132,14 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     return this.mode.kind === 'socket' ? bytes : recordBytes(bytes)
   }
 
-  /** Takes the page's RECEIPT, which arrived at `at` on a carrier of `feedbackFloor`: what it read frees room, and
-   *  copies. */
-  receipt(receipt: Receipt, at: number, feedbackFloor: number): void {
+  /** Takes the page's RECEIPT, which arrived at `at`: what it read frees room, and copies. */
+  receipt(receipt: Receipt, at: number): void {
     // Its wire's turns stop as it closes (`runInboundTurn`).
     assert(this.state !== 'closed')
     const { mode } = this
     if (mode.kind === 'socket') mode.sender.receipt(receipt, at)
     else {
-      mode.queue.receipt(receipt, at, feedbackFloor)
+      mode.queue.receipt(receipt, at)
       this.onRoom()
     }
     this.releaseCopies()
@@ -132,11 +148,13 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
 
   /** `SocketSenderOwner`: the path took more. */
   onRoom(): void {
+    if (this.state !== 'open' || this.owed) return
     this.roomWakes.wakeAll()
   }
 
   wakeOnRoom(wake: () => void): void {
     if (this.state === 'closed' || this.roomWakes.add(wake, this.path.lossyWaitMs(performance.now()))) return
+    if (this.owed) return
     const { mode } = this
     if (mode.kind === 'socket') mode.sender.waitsForRoom()
     else mode.queue.waitsForRoom()
@@ -147,10 +165,24 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     this.demands.add(ix, axes)
   }
 
-  /** `IngressOwner`: a RECEIPT goes as any frame of the wire does; an acknowledgement rides the next message. */
-  sendReceipt(frame: Uint8Array<ArrayBuffer>, urgency: Urgency): void {
-    if (urgency === 'acknowledgement') this.carry(frame)
-    else this.send(frame)
+  /** In ms, how long a riding frame waits for the page's next PING to draw a PONG: the heartbeat interval (plus any
+   *  SSE batch hold) and the round trip, bounded by a second interval before a round trip is measured. */
+  rideMs(): number {
+    const rtt = Number.isFinite(this.path.baseRtt) ? this.path.baseRtt : this.pingInterval
+    return this.pingInterval + heartbeatHold(this.pingInterval, this.transport.type) + rtt
+  }
+
+  /** `IngressOwner`: a RECEIPT owed past riding goes as any frame of the wire does. */
+  sendReceipt(frame: Uint8Array<ArrayBuffer>): void {
+    this.send(frame)
+  }
+
+  /** `IngressOwner`: what the wire's parts owe goes as this task ends. */
+  readonly touchTaskEnd = (): void => this.taskEnd.touch()
+
+  /** `SocketSenderOwner`: the RECEIPT that rides each message the wire forms. */
+  rider(): Uint8Array<ArrayBuffer> | null {
+    return this.ingress.takeRider()
   }
 
   /** `SocketSenderOwner`: copies the ledger has no room for wait once a send-ahead's worth is unread. */
@@ -211,9 +243,10 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
 
   /** The RECONCILED goes ahead of what was held, and that follows, in order. */
   sendReconciled(reconciled: Uint8Array<ArrayBuffer>): void {
-    this.owed = false
     if (this.admit(reconciled)) this.hand(reconciled)
     for (const frame of this.held.clear()) this.hand(frame)
+    this.owed = false
+    this.onRoom()
   }
 
   waitingPublishes(ix: number): number {
@@ -268,7 +301,7 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   carry(frame: Uint8Array<ArrayBuffer>): void {
     const { mode } = this
     if (mode.kind !== 'socket') return this.send(frame)
-    if (this.admit(frame)) mode.sender.carry(() => frame)
+    if (this.admit(frame)) mode.sender.carry(frame)
   }
 
   /** Whether channel `ix`'s next lossy value, of `bytes`, goes on the wire now: nothing of the channel waits ahead of

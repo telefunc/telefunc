@@ -7,18 +7,17 @@ import { assert } from '../../../utils/assert.js'
 import { seqNear, seqThrough } from '../../wire/seq.js'
 import type { SequencedFrame } from '../../wire/frame.js'
 
-/** `closed`: unregistered, and kept till released, as the RECONCILE releasing it, or a new wire's leaving it out, ends
- *  it on the server. */
+/** `closed`: unregistered, and kept till the server lets go of it (a RECEIPT's `released`, or the answer to a
+ *  RECONCILE), so what it sent can go again; releasing it, the RECONCILE that says so, or a new wire's leaving it out,
+ *  ends it on the server. */
 type ChannelState =
   | { tag: 'pending' }
   | { tag: 'open' }
   | {
       tag: 'closed'
       initial: boolean
-      /** The server has all the page sent on it, or ended it. */
+      /** The server has all the page sent on it. */
       delivered: boolean
-      /** A PING named it. */
-      reported: boolean
     }
 
 type ClosedState = Extract<ChannelState, { tag: 'closed' }>
@@ -59,7 +58,7 @@ class ChannelTable {
     return this.byChannel.size === 0
   }
 
-  /** Every closed channel kept has at the server all the page sent on it, or the server ended it. */
+  /** Every closed channel kept has at the server all the page sent on it. */
   get delivered(): boolean {
     for (const { state } of this.closed) {
       assert(state.tag === 'closed')
@@ -165,7 +164,7 @@ class ChannelTable {
   close(record: ChannelRecord): void {
     assert(record.state.tag !== 'closed')
     this.byChannel.delete(record.channel)
-    record.state = { tag: 'closed', initial: record.state.tag === 'pending', delivered: false, reported: false }
+    record.state = { tag: 'closed', initial: record.state.tag === 'pending', delivered: false }
     this.closed.add(record)
   }
 
@@ -174,17 +173,6 @@ class ChannelTable {
     state.initial = false
     replay.acknowledge(lastSeq)
     if (lastSeq >= replay.seq) state.delivered = true
-  }
-
-  /** The server ended the closed channel: none of what the page sent on it goes again. */
-  serverEnded({ replay }: ChannelRecord, state: ClosedState): void {
-    state.delivered = true
-    replay.dispose()
-  }
-
-  /** A PING named the closed channel. */
-  reported(state: ClosedState): void {
-    state.reported = true
   }
 
   /** Drops all the channel holds, its ATTACH_RESULT wait too. */
