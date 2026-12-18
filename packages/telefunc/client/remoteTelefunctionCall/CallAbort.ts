@@ -47,18 +47,17 @@ class CallAbort {
     }
   }
 
-  /** `value`, or the call's Abort error if the call aborts first, which the app's `onAbort()` listeners get as for an
-   *  abort that cuts the call's request. */
-  async raceCall<T>(value: T | PromiseLike<T>): Promise<T> {
+  /** A remote call reports an abort to the app's listeners. */
+  async raceCall<T>(work: () => Promise<T>): Promise<T> {
+    this.throwIfAborted()
     try {
-      return await this.race(value)
+      return await this.race(work())
     } catch (err) {
       if (err instanceof AbortError) callOnAbortListeners(err)
       throw err
     }
   }
 
-  /** Throws the call's Abort error if the call aborted. */
   throwIfAborted(): void {
     if (this.signal.aborted) throwAbortError(this.id.telefunctionName, this.id.telefuncFilePath, undefined)
   }

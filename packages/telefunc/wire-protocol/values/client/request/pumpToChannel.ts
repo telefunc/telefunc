@@ -8,8 +8,6 @@ import { channelLifetime } from './channelLifetime.js'
 
 const NO_DETAIL = textEncoder.encode('{}')
 
-/** Opens the ClientChannel `channelId` for a producer, pumps its chunks to the server, and returns its metadata and
- *  lifetime handles. */
 function pumpClientProducerToChannel(
   createProducer: () => StreamingProducer,
   { channelId, connection }: { channelId: string; connection: ConnectionOptions },

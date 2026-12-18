@@ -35,7 +35,6 @@ type CallContext = {
   extensionResponseTypes: ReviverType<TypeContract, ClientReviverContext>[]
 }
 
-/** What a response's value carries beside plain data, which the server names before it. */
 type Carries = { streams?: true; channels?: true }
 
 // ===== Public entry point =====
@@ -58,7 +57,6 @@ async function parseResponse(
   return reviveResponse(raw, { callContext, connection, bodyStreamReader, code })
 }
 
-/** The response's value, not yet revived, with the code that revives what it carries. */
 async function readResponse(response: Response, callContext: CallContext) {
   const contentType = response.headers.get('content-type') ?? ''
   const isSse = contentType.includes('text/event-stream')
@@ -67,12 +65,10 @@ async function readResponse(response: Response, callContext: CallContext) {
   let bodyStreamReader: InlineStreamReader | null = null
   try {
     if (!isStreaming) {
-      // Text response: plain or channel-pump streaming (each streaming value owns its own channel).
       const [carries, raw] = splitCarries(JSON.parse(await response.text()))
       const code = await loadClientCode(callContext.abort, carries)
       return { raw, code, bodyStreamReader }
     }
-    // HTTP streaming (binary / SSE)
     assert(body)
     const streams = await loadStreams(callContext.abort)
     const reader = body.getReader() as ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>
@@ -81,7 +77,6 @@ async function readResponse(response: Response, callContext: CallContext) {
     const channels = carries.channels ? await loadChannels(callContext.abort) : undefined
     return { raw, code: { streams, channels }, bodyStreamReader }
   } catch (err) {
-    // The call fails before it hands out anything: what it sent and got ends.
     if (bodyStreamReader) bodyStreamReader.cancel()
     else body?.cancel().catch(() => {})
     closeValues(callContext.requestCloseHandlers)
@@ -89,7 +84,7 @@ async function readResponse(response: Response, callContext: CallContext) {
   }
 }
 
-/** Closes the values of a failing call: one that fails to close mustn't keep the next open or replace the call's error. */
+/** One failed close must never hide the call error or skip another value. */
 function closeValues(closeHandlers: CloseHandler[]): void {
   for (const close of closeHandlers) void closeBestEffort(close)
 }
@@ -179,8 +174,7 @@ async function reviveResponse(
 
       if (isPendingValue(value)) {
         const forgetAbort = callContext.abort.onAbort(abort)
-        // Settled, it has nothing left to abort. (Handling its rejection also suppresses unhandled-rejection noise if
-        //  `parse()` throws before the pending values are awaited.)
+        // Observe both outcomes in case revival fails before the eager reads are awaited.
         value.promise.then(forgetAbort, forgetAbort)
         pendingValues.push(value)
         return value
@@ -196,7 +190,6 @@ async function reviveResponse(
         { abort: callContext.abort, gcRegistry: connection.session.gcRegistry },
       )
       closeHandlers.set(wrapper, closeCall ?? close)
-      // This is what the user gets
       return wrapper
     },
     [...(streams?.responseTypes ?? []), ...(channels?.responseTypes ?? []), ...callContext.extensionResponseTypes],

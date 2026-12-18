@@ -8,30 +8,27 @@ import type { CallAbort } from './CallAbort.js'
 import type * as Streams from '../../wire-protocol/values/client/chunks/streams.js'
 import type * as Channels from '../../wire-protocol/values/client/channels.js'
 
-/** The code of streams and of channels, loaded on demand unless linked upfront. */
 type ClientCode = { streams?: typeof Streams; channels?: typeof Channels }
 
-/** `channelsLinked`: an extension's import of `telefunc/__internal/channels` linked the channels code, which the
- *  extension needs as its values are serialized, before any call loads it. */
+/** An extension must link channels before synchronous argument serialization. */
 const globalObject = getGlobalObject<ClientCode & { channelsLinked: boolean }>('client/loadClientCode.ts', () => ({
   channelsLinked: false,
 }))
 
-/** Loads the code a call needs, or fails the call as its abort or a failed request does. */
 async function loadClientCode(abort: CallAbort, needs: { streams?: boolean; channels?: boolean }): Promise<ClientCode> {
   if (!needs.streams && !needs.channels) return {}
-  const [streams, channels] = await runLoad(abort, () =>
+  const [streams, channels] = await abort.raceCall(() =>
     Promise.all([needs.streams ? importStreams() : undefined, needs.channels ? importChannels() : undefined]),
   )
   return { streams, channels }
 }
 
 function loadStreams(abort: CallAbort): Promise<typeof Streams> {
-  return runLoad(abort, importStreams)
+  return abort.raceCall(importStreams)
 }
 
 function loadChannels(abort: CallAbort): Promise<typeof Channels> {
-  return runLoad(abort, importChannels)
+  return abort.raceCall(importChannels)
 }
 
 function linkChannels(channels: typeof Channels): void {
@@ -39,12 +36,10 @@ function linkChannels(channels: typeof Channels): void {
   globalObject.channelsLinked = true
 }
 
-/** The channels code the page has, linked or loaded: a call that sends a channel opens it without waiting. */
 function getLoadedChannels(): typeof Channels | undefined {
   return globalObject.channels
 }
 
-/** The channels code an extension opens channels with as its values are serialized. */
 function getLinkedChannels(): typeof Channels {
   assertUsage(
     globalObject.channelsLinked,
@@ -53,12 +48,6 @@ function getLinkedChannels(): typeof Channels {
   const { channels } = globalObject
   assert(channels)
   return channels
-}
-
-async function runLoad<Code>(abort: CallAbort, work: () => Promise<Code>): Promise<Code> {
-  // Aborted, the call loads nothing.
-  abort.throwIfAborted()
-  return abort.raceCall(work())
 }
 
 async function importStreams(): Promise<typeof Streams> {
@@ -71,7 +60,7 @@ async function importChannels(): Promise<typeof Channels> {
   return globalObject.channels
 }
 
-/** A failed import isn't kept: the next call asks the loader again (whatwg/html#10327). */
+/** After a failed import the next call asks the loader again. */
 async function loadChunk<Chunk>(importChunk: () => Promise<Chunk>): Promise<Chunk> {
   try {
     return await importChunk()

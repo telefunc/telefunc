@@ -10,7 +10,6 @@ import { fileDownloadReviver } from '../response/fileDownload.js'
 import { blobDownloadReviver } from '../response/blobDownload.js'
 import { promiseReviver } from '../response/promise.js'
 
-/** The revivers of the streams, files and promises a response carries. */
 const responseTypes = [
   asyncGeneratorReviver,
   readableStreamReviver,

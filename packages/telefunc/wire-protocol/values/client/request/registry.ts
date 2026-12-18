@@ -1,5 +1,5 @@
 export { createRequestReplacer, abortRequestValues }
-export type { RequestValues, OpenedRequestValue, PendingRequestValue, ChannelReplacerType }
+export type { RequestValues, ChannelReplacerType }
 
 import type { ClientReplacerContext, ReplacerType, TypeContract } from '../../types.js'
 import type { AbortError } from '../../../../shared/Abort.js'
@@ -13,25 +13,21 @@ import { readableStreamReplacer } from './readableStream.js'
 
 type Lifetime = { close: () => Promise<void> | void; abort: (abortError: AbortError) => void }
 
-/** A value the call sends that ends by its `close()` and `abort()`. */
 type OpenedRequestValue = { value: unknown } & Lifetime
 
-/** A value the call sends that rides a channel, which `open()` opens once the page has the channels code. */
 type PendingRequestValue = { value: unknown; open: OpenChannel }
 
 type RequestValues = { opened: OpenedRequestValue[]; pending: PendingRequestValue[] }
 
 type OpenChannel = (channels: typeof Channels, connection: ConnectionOptions) => Lifetime
 
-/** The replacer of a built-in value that rides a channel: its metadata names the channel, which opens once the call
- *  has the channels code. */
+/** Built-ins serialize the final channel ID before opening the channel. */
 type ChannelReplacerType<C extends TypeContract> = {
   prefix: string
   detect(value: unknown): value is C['value']
   replace(value: C['value']): { metadata: C['metadata']; open: OpenChannel }
 }
 
-/** ReadableStream before Function — ReadableStream is an object with methods, not a function. */
 const channelRequestTypes: ChannelReplacerType<TypeContract>[] = [readableStreamReplacer, functionReplacer]
 
 /** File before Blob — File extends Blob, so must be checked first. */
@@ -81,8 +77,7 @@ function createRequestReplacer(
   return replacer
 }
 
-/** Aborts the values a call opened before it failed: one that fails to abort mustn't keep the next open or replace the
- *  call's error. */
+/** One failed abort must never hide the call error or skip another value. */
 function abortRequestValues(opened: OpenedRequestValue[], abortError: AbortError): void {
   for (const { abort } of opened) void abortBestEffort(abort, abortError)
 }

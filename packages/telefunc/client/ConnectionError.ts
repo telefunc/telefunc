@@ -4,7 +4,7 @@ import { NetworkError } from '../shared/NetworkError.js'
 import { markErrorClass } from '../shared/markErrorClass.js'
 
 /**
- * Thrown when a regular telefunction call can't reach the server.
+ * A regular call failed to reach the server or load the client code it needed.
  * @deprecated Catch `NetworkError` instead — `ConnectionError` is a `NetworkError` with `isChannel: false`.
  */
 class ConnectionError extends NetworkError {

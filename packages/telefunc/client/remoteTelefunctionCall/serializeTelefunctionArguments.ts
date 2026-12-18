@@ -14,7 +14,6 @@ import { encodeRequestEnvelope } from '../../wire-protocol/wire/envelope.js'
 import { getConnectionOptions } from './getConnectionOptions.js'
 import { makeAbortError } from './errors.js'
 import { getLinkedChannels } from './loadClientCode.js'
-import type { CallAbort } from './CallAbort.js'
 import type { ChannelTransports, StreamTransport } from '../../wire-protocol/constants.js'
 import type { ReplacerType, TypeContract, ClientReplacerContext } from '../../wire-protocol/values/types.js'
 import type { Session } from '../../wire-protocol/channel/client/Session.js'
@@ -25,7 +24,6 @@ type CallContext = {
   telefunctionName: string
   stream?: { transport?: StreamTransport }
   channel: { transports: ChannelTransports }
-  abort: CallAbort
   extensions?: Record<string, unknown>
   extensionRequestTypes: ReplacerType<TypeContract, ClientReplacerContext>[]
   connectionKey?: string
@@ -37,7 +35,6 @@ type CallContext = {
 
 type SerializeResult = {
   httpRequestBody: string | Blob
-  /** The values the request carries, which the call opens and owns before it sends the request. */
   requestValues: RequestValues
 }
 

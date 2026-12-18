@@ -15,12 +15,7 @@ import type * as Channels from '../../wire-protocol/values/client/channels.js'
 import { ConnectionError } from '../ConnectionError.js'
 import { getLoadedChannels, loadChannels } from './loadClientCode.js'
 import { ownValue } from '../../wire-protocol/values/ownValue.js'
-import {
-  abortRequestValues,
-  type OpenedRequestValue,
-  type PendingRequestValue,
-  type RequestValues,
-} from '../../wire-protocol/values/client/request/registry.js'
+import { abortRequestValues, type RequestValues } from '../../wire-protocol/values/client/request/registry.js'
 import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
 import type { Session } from '../../wire-protocol/channel/client/Session.js'
 import { SESSION_HOME_HEADER, type ChannelTransports } from '../../wire-protocol/constants.js'
@@ -79,16 +74,13 @@ async function makeHttpRequest(callContext: CallContext): Promise<unknown> {
     } catch {
       throwRequestFailed(callContext)
     }
-    // Unless it waits for the channels code, `fetch()` runs as the call is made: the app may change what its `fetch`
-    // reads right after.
-    if (pending.length === 0) {
-      requestCloseHandlers = ownRequestValues(opened, callContext)
-    } else {
+    // Only a missing channel module may delay fetch past this turn.
+    if (pending.length > 0) {
       const channels = getLoadedChannels() ?? (await loadChannels(callContext.abort))
-      requestCloseHandlers = openRequestValues(opened, pending, channels, callContext)
+      openRequestValues(callContext, channels)
     }
+    requestCloseHandlers = ownRequestValues(callContext)
   } catch (err) {
-    // The call isn't made: abort the values of its arguments.
     abortRequestValues(opened, makeAbortError(undefined, callContext))
     throw err
   } finally {
@@ -169,28 +161,18 @@ async function makeHttpRequest(callContext: CallContext): Promise<unknown> {
 
 // ===== Helpers =====
 
-/** Opens the channels of the values the call sends, then owns every value. Owned after its channel opened, as a
- *  channel's transports must hear `pagehide` before the page's GC registry does. */
-function openRequestValues(
-  opened: OpenedRequestValue[],
-  pending: PendingRequestValue[],
-  channels: typeof Channels,
-  callContext: CallContext,
-): CloseHandler[] {
-  // Aborted, the call opens no channel.
+function openRequestValues(callContext: CallContext, channels: typeof Channels): void {
   callContext.abort.throwIfAborted()
+  const { opened, pending } = callContext.requestValues
   const connection = getConnectionOptions(callContext)
   for (const { value, open } of pending) opened.push({ value, ...open(channels, connection) })
-  return ownRequestValues(opened, callContext)
 }
 
-/** Owns the values the call sends: once the app lets one go, it closes. */
-function ownRequestValues(opened: OpenedRequestValue[], callContext: CallContext): CloseHandler[] {
+/** Owned after channels open, as transports must hear `pagehide` before the page's GC registry does. */
+function ownRequestValues(callContext: CallContext): CloseHandler[] {
   const closeHandlers: CloseHandler[] = []
-  for (const { value, close, abort } of opened) {
-    // Track the user's actual value — when they drop all references to it, close.
-    // (Unlike the response side, we don't create a value here; the user already
-    //  holds the original, so it serves as its own GC anchor.)
+  for (const { value, close, abort } of callContext.requestValues.opened) {
+    // The original argument is the GC anchor.
     assert(isObjectOrFunction(value))
     ownValue(value, { close, abort }, { abort: callContext.abort, gcRegistry: callContext.session.gcRegistry })
     closeHandlers.push(close)
@@ -198,7 +180,6 @@ function ownRequestValues(opened: OpenedRequestValue[], callContext: CallContext
   return closeHandlers
 }
 
-/** Reports an aborted call as Abort and other fetch failures as ConnectionError. */
 function throwRequestFailed(callContext: CallContext): never {
   callContext.abort.throwIfAborted()
   throw new ConnectionError()

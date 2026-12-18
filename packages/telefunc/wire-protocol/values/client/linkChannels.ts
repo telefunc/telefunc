@@ -1,5 +1,4 @@
-// An extension that opens channels as its values are serialized imports this where it's registered: Telefunc has the
-// channels code before the extension's first value.
+// Import this when registering an extension that opens channels during serialization.
 import * as channels from './channels.js'
 import { linkChannels } from '../../../client/remoteTelefunctionCall/loadClientCode.js'
 
