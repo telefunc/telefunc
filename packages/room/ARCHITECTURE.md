@@ -45,7 +45,8 @@ this one too, applies the event to its model, and its views tell their listeners
   reads, then applies it in one Lua script, which checks that the cells read are unchanged. If one changed, the
   operation is planned again from the start (`RedisRoomDriver.runOperation()`).
 - **lane**: an ordered stream of an incarnation's commits, each with a seq: one semantic (messages), one control
-  (membership, meta, close), one demand, one inbox per member (DMs), one binary per (member, track).
+  (membership, meta, close), one demand, one inbox per member (DMs), one binary per (member, track). The presence lane
+  carries relays instead of commits: kept in memory only, in no order.
 - **retained**: a lane's last frame, replayed to a holder when it starts wanting that lane
   (`publish(…, { retain: true })`).
 - **directory**: the listing `Room.list()` pages through, and the due-check index that closes lapsed rooms.
@@ -65,7 +66,8 @@ this one too, applies the event to its model, and its views tell their listeners
   (`RoomView` over `RoomRemotes`).
 - **stub**: the server end of a client's room: what the client wants, and the members it joined (`RoomStub`).
 - **holder**: anything lanes replay into: a stub, or the handle's own listeners (`LaneHolder`).
-- **wants**: the lanes a holder asks for: text, and binary per member and track (`WantsIndex`).
+- **wants**: what a holder asks for: text and binary per member and track (`WantsIndex`), and presence
+  (`PresenceExchange`).
 - **tail**: the recent messages a handle holds between its serialization and its client's first subscribe
   (`TailHold`).
 - **admission**: a join under way through one handle: its guard, then its inbox, then its record and join event
@@ -128,7 +130,9 @@ and returns the refusal its result type names (`conflict`, `stale-incarnation` o
 
 The other calls are each atomic only on their own. A cell read, and each page of `readCellPages()`, is taken at once,
 but nothing holds between two of them. `subscribe()` delivers each lane's commits in seq order from when it confirms;
-a frame retained before that is read with `readRetained()`. `dropIncarnation()` returns quietly for an incarnation
+a frame retained before that is read with `readRetained()`. The presence lane gets relays as they come, unordered:
+`relay()` hands a batch of presence to its subscriptions without committing or retaining it, and rejects when it
+couldn't. Room retries a failed relay once; further failures wait for another change or request. `dropIncarnation()` returns quietly for an incarnation
 already dropped, because a close, a create and the directory's due check can each drop one that was left over. In
 memory the head's exchange ends the incarnation it stops naming. In every store a drop leaves what a live head names,
 as its caller may have read the head before a turn that named it: Redis checks the head in each page's script. An

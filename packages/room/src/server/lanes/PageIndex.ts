@@ -24,8 +24,8 @@ interface PageEnd {
   selfSuppressed?(): Iterable<string>
   /** Whether `member` is one of `selfSuppressed()`. */
   suppresses?(member: string): boolean
-  /** Its page's members whose own messages it doesn't get back: one set for every end of the page, kept current. */
-  atPage?(suppressed: ReadonlySet<string>): void
+  /** Its page's members whose own messages it doesn't get back, and all members its page holds: live sets kept current. */
+  atPage?(suppressed: ReadonlySet<string>, held: ReadonlySet<string>): void
   /** Its page's last participant of the room was removed, with `cause`. */
   pageRemoved?(cause: LeaveCause): void
 }
@@ -87,7 +87,7 @@ class PageIndex {
     const page = key === undefined ? newPage(key) : getOrCreate(this.pageOfKey, key, () => newPage(key))
     this.pageOf.set(end, page)
     page.ends.add(end)
-    end.atPage?.(page.suppressed)
+    end.atPage?.(page.suppressed, page.held)
     for (const member of page.suppressed) suppressed.add(member)
     this.reportAgain(page)
     this.readHolders(page, suppressed)
@@ -164,9 +164,16 @@ class PageIndex {
       for (const member of end.heldMembers()) held.add(member)
       for (const member of end.selfSuppressed?.() ?? []) suppressed.add(member)
     }
-    for (const member of page.held) if (!held.has(member)) toggleEntry(this.heldAt, member, page, false)
-    for (const member of held) toggleEntry(this.heldAt, member, page, true)
-    page.held = held
+    for (const member of page.held) {
+      if (held.has(member)) continue
+      page.held.delete(member)
+      toggleEntry(this.heldAt, member, page, false)
+    }
+    for (const member of held) {
+      if (page.held.has(member)) continue
+      page.held.add(member)
+      toggleEntry(this.heldAt, member, page, true)
+    }
     for (const member of page.suppressed) {
       if (suppressed.has(member)) continue
       page.suppressed.delete(member)

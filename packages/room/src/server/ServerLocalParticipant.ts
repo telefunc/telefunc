@@ -75,6 +75,10 @@ class ServerLocalParticipant extends ParticipantBase {
     this.holder?.demandChanged(track, change)
   }
 
+  protected override _onPresenceWritten(): void {
+    this.holder?.presenceChanged()
+  }
+
   /** No wire stands between it and a listener here. */
   protected override _ownMessage(data: unknown): unknown {
     return ownMessage(data)
@@ -107,16 +111,17 @@ class ServerLocalParticipant extends ParticipantBase {
   _openStub({
     end,
     publishShield,
+    presenceShield,
     page,
   }: Omit<RoomParticipantStubOptions, 'room' | 'participant'> & { page: string }): ParticipantStubMetadata {
     // A LocalParticipant has one holder; rebinding would overwrite its inbox forwarder and let either close drop it.
     assertUsage(this.holder === null, 'This participant already belongs to a client: call join() for each client')
-    this.holder = new RoomParticipantStub({ room: this.room, participant: this, end, publishShield })
+    this.holder = new RoomParticipantStub({ room: this.room, participant: this, end, publishShield, presenceShield })
     // It is at the holder's page from now on, not at its server-side room's.
     this.room.replica.placeAtPage(this.holder, page)
     this.room.replica.pageEndChanged(this.room.local, this.id)
     this._flushHeld(this.holder)
-    return {
+    const metadata: ParticipantStubMetadata = {
       channelId: end.id,
       roomId: this.room.id,
       id: this.id,
@@ -124,6 +129,9 @@ class ServerLocalParticipant extends ParticipantBase {
       selfDelivery: this.selfDelivery,
       identity: this.identity,
     }
+    if (this.room.model.memberHidden(this.id) === true) metadata.hidden = true
+    if (this._presenceSerialized !== null) metadata.presence = this._presenceSerialized
+    return metadata
   }
 
   /** @internal Each meta update this participant applies, and each failover rewind of its seq, which a client holding

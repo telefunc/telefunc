@@ -4,6 +4,7 @@ import { RoomModel } from '../../shared/RoomModel.js'
 import { ROOM_HEARTBEAT_INTERVAL_MS } from '../constants.js'
 import { DemandExchange } from '../lanes/DemandExchange.js'
 import { LanePlan } from '../lanes/LanePlan.js'
+import { PresenceExchange } from '../lanes/PresenceExchange.js'
 import { encodeRoomRecord } from '../lanes/lanes.js'
 import { PageIndex } from '../lanes/PageIndex.js'
 import { PublishedTracks } from '../lanes/PublishedTracks.js'
@@ -26,9 +27,19 @@ function replicaParts(incarnation: RoomIncarnation, applyControl: (change: Autho
   const incomingDemand = new RoomDemand({ ownedMembers: new Map(), publishedTracks: new PublishedTracks() })
   const demandExchange = new DemandExchange({ incarnation, incomingDemand })
   const { outgoingDemand } = demandExchange
+  const presenceExchange = new PresenceExchange({ incarnation, model, instance: outgoingDemand.instance })
   const pages = new PageIndex({ model })
-  const roles = { observed: false, listened: false, tailHeld: false, owned: new Map() }
-  const lanePlan = new LanePlan({ owner, roles, incarnation, model, outgoingDemand, demandExchange, pages })
+  const roles = { observed: false, listened: false, presenceListened: false, tailHeld: false, owned: new Map() }
+  const lanePlan = new LanePlan({
+    owner,
+    roles,
+    incarnation,
+    model,
+    outgoingDemand,
+    demandExchange,
+    presenceExchange,
+    pages,
+  })
   const roster = new RosterStream({ model, clients: new Set() })
   const authority = new AuthoritySync({ owner, incarnation, roster, model, lanePlan })
   const hosting = new RoomHosting({ incarnation })

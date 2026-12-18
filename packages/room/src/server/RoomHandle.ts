@@ -5,7 +5,7 @@ import { type ChannelPublishAck, handleCallbackBug, MemoryAccount, type Ordering
 import { assert, assertUsage } from '../utils/assert.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { decodeBinaryFrame, decodeFrameMessage, type BinaryWantChange } from '../shared/binary.js'
-import { RoomError, roomClosedError } from '../shared/errors.js'
+import { HIDDEN_PRESENCE_MESSAGE, RoomError, roomClosedError } from '../shared/errors.js'
 import { normalizeJoinOptions, ownMetadata, type NormalizedJoinOptions } from '../shared/arguments.js'
 import {
   inboxMessageFromWire,
@@ -193,6 +193,12 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
     return this.writes.publishText(from, data, retain)
   }
 
+  /** A participant's presence here, which the exchange sends at its tick. */
+  presenceChanged(from: string, serialized: string | null): void {
+    assertUsage(this.model.memberHidden(from) !== true, HIDDEN_PRESENCE_MESSAGE)
+    this.replica.presenceExchange.set(from, serialized)
+  }
+
   /** A frame of a participant here, decoded as a holder elsewhere decodes it. */
   publishFrame(framed: Uint8Array): Promise<ChannelPublishAck> {
     const frame = decodeBinaryFrame(framed)
@@ -312,10 +318,14 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
   openStub({
     end,
     publishShield,
+    presenceShield,
     grantedHidden,
     page,
   }: Omit<RoomStubOptions, 'room' | 'roster'> & { page: string }): RoomSnapshotMetadata {
-    this.attachStub(new RoomStub({ room: this, roster: this.roster, end, publishShield, grantedHidden }), page)
+    this.attachStub(
+      new RoomStub({ room: this, roster: this.roster, end, publishShield, presenceShield, grantedHidden }),
+      page,
+    )
     const model = this.model
     const members = model.visibleEntries().map((entry) => model.memberSnapshot(entry.id))
     return {
@@ -399,6 +409,9 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
         return this.onHolderTextChanged(this.local, this.local.textChanged(change.member, change.on))
       case 'track':
         if (this.local.applyBinary(change.change)) this.onHolderBinaryChanged(this.local, change.change)
+        return
+      case 'presence':
+        return this.replica.presenceListened(this)
     }
   }
 

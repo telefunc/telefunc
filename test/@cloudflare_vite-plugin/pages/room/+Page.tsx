@@ -9,6 +9,8 @@ import {
   onListen,
   onPublishFrom,
   onReceived,
+  onSetPresence,
+  onPresence,
   onListInOrder,
   onCreateRoom,
   onListRooms,
@@ -99,6 +101,8 @@ function Page() {
       {card('listen', () => onListen(param('id'), param('page')))}
       {card('publish', () => onPublishFrom(param('id'), 'hello'))}
       {card('received', () => onReceived(param('id'), param('page')))}
+      {card('set-presence', () => onSetPresence(param('id'), param('page')))}
+      {card('presence', () => onPresence(param('id'), param('page')))}
       {card('list', () => onListInOrder())}
       {card('create', () => onCreateRoom(param('id'), param('page')))}
       {card('list-created', () => onListRooms(param('id')))}
