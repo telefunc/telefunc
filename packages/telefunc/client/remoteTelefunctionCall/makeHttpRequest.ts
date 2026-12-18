@@ -81,15 +81,12 @@ async function makeHttpRequest(callContext: CallContext): Promise<unknown> {
     }
     // Unless it waits for the channels code, `fetch()` runs as the call is made: the app may change what its `fetch`
     // reads right after.
-    requestCloseHandlers =
-      pending.length === 0
-        ? ownRequestValues(opened, callContext)
-        : openRequestValues(
-            opened,
-            pending,
-            getLoadedChannels() ?? (await loadChannels(callContext.abort)),
-            callContext,
-          )
+    if (pending.length === 0) {
+      requestCloseHandlers = ownRequestValues(opened, callContext)
+    } else {
+      const channels = getLoadedChannels() ?? (await loadChannels(callContext.abort))
+      requestCloseHandlers = openRequestValues(opened, pending, channels, callContext)
+    }
   } catch (err) {
     // The call isn't made: abort the values of its arguments.
     abortRequestValues(opened, makeAbortError(undefined, callContext))
