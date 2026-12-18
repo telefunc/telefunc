@@ -18,7 +18,7 @@ config.broadcast.onDeliveryLost = ({ key, reason }) => console.warn(`Missed mess
 
 Broadcast uses your installed backend, such as <Link href="/redis" />, and works on one server by default. Use <Link href="#custom-transports">`transport`</Link> for a custom broadcast broker. To use Room alongside it, install <Link href="/redis" /> or the <Link href="/stream/cloudflare">Cloudflare adapter</Link>.
 
-> `onDeliveryLost` runs on a server that missed messages with Redis or Cloudflare. The default logs the loss. Use the callback to refresh state when needed.
+> Use `onDeliveryLost` to refresh state after Redis misses messages or Cloudflare detects an expired subscription during renewal. By default, Telefunc logs the loss.
 
 <ConfigWhereServer />
 

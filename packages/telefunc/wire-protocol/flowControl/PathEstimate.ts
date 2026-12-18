@@ -19,6 +19,7 @@ import { TAG } from '../wire/tags.js'
 import { assertProtocol } from '../wire/protocolViolation.js'
 import { assert } from '../../utils/assert.js'
 import type { Urgency } from './credit.js'
+import { RecentLeast } from './RecentLeast.js'
 
 // Both ends count a direction's bytes the same way: what each record costs on its carrier, less the feedback that
 // says what arrived, which would otherwise count itself forever. A WebSocket record costs its frame's bytes, without
@@ -421,26 +422,6 @@ class PathEstimate {
     if (now - oldestAt > round + feedbackGap + LOSSY_CONFIRM_SLACK_MS) return true
     const budget = this.queued > 0 ? LOSSY_CONFIRM_SLACK_MS : feedbackGap + LOSSY_CONFIRM_SLACK_MS
     return this.measured && bytes / this.capacity >= budget
-  }
-}
-
-/** The least of the values of the last `LOSSY_RTT_WINDOW_MS`. */
-class RecentLeast {
-  /** The values of the window that no later one undercuts, least first. */
-  private readonly values: { value: number; at: number }[] = []
-
-  get least(): number {
-    return this.values[0]?.value ?? Number.POSITIVE_INFINITY
-  }
-
-  add(value: number, at: number): void {
-    while ((this.values[0]?.at ?? at) < at - LOSSY_RTT_WINDOW_MS) this.values.shift()
-    while ((this.values.at(-1)?.value ?? Number.NEGATIVE_INFINITY) >= value) this.values.pop()
-    this.values.push({ value, at })
-  }
-
-  clear(): void {
-    this.values.length = 0
   }
 }
 
