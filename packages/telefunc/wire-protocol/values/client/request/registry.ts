@@ -1,5 +1,5 @@
 export { createRequestReplacer, abortRequestValues }
-export type { RequestValues, OpenedRequestValue, ChannelReplacerType }
+export type { RequestValues, OpenedRequestValue, PendingRequestValue, ChannelReplacerType }
 
 import type { ClientReplacerContext, ReplacerType, TypeContract } from '../../types.js'
 import type { AbortError } from '../../../../shared/Abort.js'

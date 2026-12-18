@@ -10,7 +10,12 @@ import type { ClientReviverContext, ReviverType, TypeContract } from '../../type
 import { setAbortController } from '../../../../client/abort.js'
 import { setCloseHandlers, addExtraCloseHandlers, type CloseHandler } from '../../../../client/close.js'
 import type { CallAbort } from '../../../../client/remoteTelefunctionCall/CallAbort.js'
-import { loadClientCode, type ClientCode } from '../../../../client/remoteTelefunctionCall/loadClientCode.js'
+import {
+  loadClientCode,
+  loadStreams,
+  loadChannels,
+  type ClientCode,
+} from '../../../../client/remoteTelefunctionCall/loadClientCode.js'
 import { ownValue } from '../../ownValue.js'
 import type { InlineStreamReader } from './InlineStreamReader.js'
 import type { FrameDemuxer } from './FrameDemuxer.js'
@@ -64,17 +69,16 @@ async function readResponse(response: Response, callContext: CallContext) {
     if (!isStreaming) {
       // Text response: plain or channel-pump streaming (each streaming value owns its own channel).
       const [carries, raw] = splitCarries(JSON.parse(await response.text()))
-      const code = carries.streams || carries.channels ? await loadClientCode(callContext.abort, carries) : {}
+      const code = await loadClientCode(callContext.abort, carries)
       return { raw, code, bodyStreamReader }
     }
     // HTTP streaming (binary / SSE)
     assert(body)
-    const { streams } = await loadClientCode(callContext.abort, { streams: true })
-    assert(streams)
+    const streams = await loadStreams(callContext.abort)
     const reader = body.getReader() as ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>
     bodyStreamReader = new streams.InlineStreamReader(reader, callContext, isSse)
     const [carries, raw] = splitCarries(JSON.parse(textDecoder.decode(await bodyStreamReader.readMetadata())))
-    const { channels } = carries.channels ? await loadClientCode(callContext.abort, { channels: true }) : {}
+    const channels = carries.channels ? await loadChannels(callContext.abort) : undefined
     return { raw, code: { streams, channels }, bodyStreamReader }
   } catch (err) {
     // The call fails before it hands out anything: what it sent and got ends.

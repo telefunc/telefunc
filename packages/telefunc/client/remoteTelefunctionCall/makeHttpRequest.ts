@@ -13,11 +13,12 @@ import type { CloseHandler } from '../close.js'
 import type { CallAbort } from './CallAbort.js'
 import type * as Channels from '../../wire-protocol/values/client/channels.js'
 import { ConnectionError } from '../ConnectionError.js'
-import { loadClientCode, loadedChannels } from './loadClientCode.js'
+import { getLoadedChannels, loadChannels } from './loadClientCode.js'
 import { ownValue } from '../../wire-protocol/values/ownValue.js'
 import {
   abortRequestValues,
   type OpenedRequestValue,
+  type PendingRequestValue,
   type RequestValues,
 } from '../../wire-protocol/values/client/request/registry.js'
 import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
@@ -58,35 +59,46 @@ async function makeHttpRequest(callContext: CallContext): Promise<unknown> {
   const requestUrl = callContext.session.requestUrl(requestKind)
   const contentType = isBinaryFrame ? { 'Content-Type': 'application/octet-stream' } : { 'Content-Type': 'text/plain' }
   const requestKindHeader = { [REQUEST_KIND_HEADER]: requestKind }
-  let requestInit: RequestInit
-  try {
-    // Read as the call is made: the app may change its headers right after.
-    requestInit = {
-      method,
-      body: callContext.httpRequestBody,
-      credentials: 'same-origin',
-      headers: {
-        ...contentType,
-        ...requestKindHeader,
-        ...callContext.headers,
-      },
-      signal: callContext.abort.signal,
-    }
-  } catch {
-    // The call isn't made: abort channels created for its arguments.
-    abortRequestValues(callContext.requestValues.opened, makeAbortError(undefined, callContext))
-    throwRequestFailed(callContext)
-  }
   const { opened, pending } = callContext.requestValues
-  // Unless it waits for the channels code, `fetch()` runs as the call is made: the app may change what its `fetch` reads
-  // right after.
-  const requestCloseHandlers =
-    pending.length === 0
-      ? ownRequestValues(opened, callContext)
-      : openRequestValues(loadedChannels ?? (await loadChannels(callContext)), callContext)
-  // Release strong references to sent arguments while awaiting the HTTP response.
-  opened.length = 0
-  pending.length = 0
+  let requestInit: RequestInit
+  let requestCloseHandlers: CloseHandler[]
+  try {
+    try {
+      // Read as the call is made: the app may change its headers right after.
+      requestInit = {
+        method,
+        body: callContext.httpRequestBody,
+        credentials: 'same-origin',
+        headers: {
+          ...contentType,
+          ...requestKindHeader,
+          ...callContext.headers,
+        },
+        signal: callContext.abort.signal,
+      }
+    } catch {
+      throwRequestFailed(callContext)
+    }
+    // Unless it waits for the channels code, `fetch()` runs as the call is made: the app may change what its `fetch`
+    // reads right after.
+    requestCloseHandlers =
+      pending.length === 0
+        ? ownRequestValues(opened, callContext)
+        : openRequestValues(
+            opened,
+            pending,
+            getLoadedChannels() ?? (await loadChannels(callContext.abort)),
+            callContext,
+          )
+  } catch (err) {
+    // The call isn't made: abort the values of its arguments.
+    abortRequestValues(opened, makeAbortError(undefined, callContext))
+    throw err
+  } finally {
+    // Release strong references to sent arguments while awaiting the HTTP response.
+    opened.length = 0
+    pending.length = 0
+  }
   let response: Response
   try {
     const fetch = callContext.fetch ?? globalThis.fetch
@@ -162,32 +174,17 @@ async function makeHttpRequest(callContext: CallContext): Promise<unknown> {
 
 /** Opens the channels of the values the call sends, then owns every value. Owned after its channel opened, as a
  *  channel's transports must hear `pagehide` before the page's GC registry does. */
-function openRequestValues(channels: typeof Channels, callContext: CallContext): CloseHandler[] {
-  const { opened, pending } = callContext.requestValues
-  try {
-    // Aborted, the call opens no channel.
-    callContext.abort.throwIfAborted()
-    const connection = getConnectionOptions(callContext)
-    for (const { value, open } of pending) opened.push({ value, ...open(channels, connection) })
-  } catch (err) {
-    // The call isn't made: abort the channels of its arguments.
-    abortRequestValues(opened, makeAbortError(undefined, callContext))
-    throw err
-  }
+function openRequestValues(
+  opened: OpenedRequestValue[],
+  pending: PendingRequestValue[],
+  channels: typeof Channels,
+  callContext: CallContext,
+): CloseHandler[] {
+  // Aborted, the call opens no channel.
+  callContext.abort.throwIfAborted()
+  const connection = getConnectionOptions(callContext)
+  for (const { value, open } of pending) opened.push({ value, ...open(channels, connection) })
   return ownRequestValues(opened, callContext)
-}
-
-/** The channels code, which the page loads with the first call that sends a channel. */
-async function loadChannels(callContext: CallContext): Promise<typeof Channels> {
-  try {
-    const { channels } = await loadClientCode(callContext.abort, { channels: true })
-    assert(channels)
-    return channels
-  } catch (err) {
-    // The call isn't made: abort the values of its arguments.
-    abortRequestValues(callContext.requestValues.opened, makeAbortError(undefined, callContext))
-    throw err
-  }
 }
 
 /** Owns the values the call sends: once the app lets one go, it closes. */

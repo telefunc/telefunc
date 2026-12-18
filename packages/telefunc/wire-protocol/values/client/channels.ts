@@ -9,4 +9,5 @@ import { broadcastReviver } from './response/broadcast.js'
 import { channelReviver } from './response/channel.js'
 import { functionReviver } from './response/function.js'
 
+/** The revivers of the channels, broadcasts and functions a response carries. */
 const responseTypes = [broadcastReviver, channelReviver, functionReviver]

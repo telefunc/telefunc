@@ -13,7 +13,7 @@ import {
 import { encodeRequestEnvelope } from '../../wire-protocol/wire/envelope.js'
 import { getConnectionOptions } from './getConnectionOptions.js'
 import { makeAbortError } from './errors.js'
-import { linkedChannels } from './loadClientCode.js'
+import { getLinkedChannels } from './loadClientCode.js'
 import type { CallAbort } from './CallAbort.js'
 import type { ChannelTransports, StreamTransport } from '../../wire-protocol/constants.js'
 import type { ReplacerType, TypeContract, ClientReplacerContext } from '../../wire-protocol/values/types.js'
@@ -98,16 +98,6 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
   }
   const httpRequestBody = files.length > 0 ? encodeRequestEnvelope(dataMainSerialized, files) : dataMainSerialized
   return { httpRequestBody, requestValues }
-}
-
-/** The channels code an extension links at registration so it can open channels synchronously during serialization. */
-function getLinkedChannels() {
-  const channels = linkedChannels
-  assertUsage(
-    channels,
-    "A request extension that opens channels must import 'telefunc/__internal/channels' where it is registered.",
-  )
-  return channels
 }
 
 type Replacer = Parameters<typeof stringify>[1] extends infer O ? (O extends { replacer?: infer R } ? R : never) : never
