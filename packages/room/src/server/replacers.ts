@@ -39,6 +39,7 @@ const roomReplacer: ReplacerType<RoomReplacerContract, ServerReplacerContext> = 
     const metadata = handleOf(serverRoom).openStub({
       end,
       publishShield: context.validators.get('data'),
+      presenceShield: context.validators.get('presence'),
       grantedHidden: responseHidden(context, serverRoom.id),
       page: context.page,
     })
@@ -102,6 +103,7 @@ const roomParticipantReplacer: ReplacerType<RoomParticipantReplacerContract, Ser
     const metadata = participant._openStub({
       end,
       publishShield: context.validators.get('data'),
+      presenceShield: context.validators.get('presence'),
       page: context.page,
     })
     if (context.maxFrameBytes) metadata.maxFrameBytes = context.maxFrameBytes

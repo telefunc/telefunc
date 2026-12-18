@@ -48,6 +48,7 @@ const RAW_COMMANDS = {
   hgetBytes: raw('hget', true, bytesOrNull),
   hkeys: raw('hkeys', false, texts),
   hmget: raw('hmget', false, textsOrNulls),
+  publish: raw('publish', false, number),
   smembers: raw('smembers', false, texts),
   sscan: raw('sscan', false, scanPage),
   unlink: raw('unlink', false, number),

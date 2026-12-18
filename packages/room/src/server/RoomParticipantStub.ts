@@ -13,7 +13,7 @@ import type { ShieldValidator } from 'telefunc'
 import type { RoomHandle } from './RoomHandle.js'
 import type { ServerLocalParticipant } from './ServerLocalParticipant.js'
 import {
-  decodeParticipantDeclaration,
+  decodeRoomDeclaration,
   decodeParticipantFrame,
   decodeParticipantRequest,
   isRoomRequest,
@@ -30,12 +30,15 @@ import {
   type ParticipantStubRequest,
   type InboxMessage,
   type MemberSnapshot,
+  type PresenceEntry,
   type RoomResult,
 } from '../shared/protocol.js'
-import { unorderedEventBody } from './publishBodies.js'
+import { presenceBody, unorderedEventBody } from './publishBodies.js'
+import { PresenceTick } from '../shared/PresenceTick.js'
 import { reportRoomError } from './reportRoomError.js'
 import {
   PendingDmReplies,
+  admitsPresence,
   assertPublishShield,
   closeAfterReconnectWindow,
   receiveFromPage,
@@ -50,6 +53,7 @@ type RoomParticipantStubOptions = {
   participant: ServerLocalParticipant
   end: ServerBroadcastEnd
   publishShield?: ShieldValidator
+  presenceShield?: ShieldValidator
 }
 
 /** One client's hold on a server participant: its requests act as that participant, whose inbox, demand, meta and leave
@@ -60,14 +64,21 @@ class RoomParticipantStub implements BroadcastEndOwner {
   private readonly room: RoomHandle
   private readonly participant: ServerLocalParticipant
   private readonly publishShield: ShieldValidator | undefined
+  private readonly presenceShield: ShieldValidator | undefined
   private readonly dmReplies = new PendingDmReplies()
+  private readonly presenceTick = new PresenceTick(() => this.flushPresence())
+  /** Highest client presence `seq` received from the holding page, stamped on server notices as `after`. */
+  private acceptedPresenceSeq = 0
+  /** Whether the latest presence came from server code rather than the holding page, so a reconnect re-syncs it. */
+  private serverOriginatedPresence = false
   /** Whether its participant left, which its page then holds no more. */
   private left = false
 
-  constructor({ room, participant, end, publishShield }: RoomParticipantStubOptions) {
+  constructor({ room, participant, end, publishShield, presenceShield }: RoomParticipantStubOptions) {
     this.room = room
     this.participant = participant
     this.publishShield = publishShield
+    this.presenceShield = presenceShield
     this.end = end
     end.setOwner(this)
     end.listen((message) => receiveFromPage(end, () => this.receive(message)))
@@ -99,14 +110,31 @@ class RoomParticipantStub implements BroadcastEndOwner {
     this.notify({ __r: 'p-meta', id: participant.id, ...participant._acceptedMeta })
     if (participant._watches.size > 0) this.followRoster()
     this.notify({ __r: 'demand-state', tracks: watchStates(participant._watches) })
+    if (this.serverOriginatedPresence) this.presenceChanged()
   }
 
-  /** A request, sent with an ack, answers with its result; an ack DM's reply, sent without one, settles that DM. */
+  /** A request, sent with an ack, answers with its result; a declaration, sent without one, applies at once. */
   private receive(message: unknown): Promise<RoomResult> | undefined {
     if (isRoomRequest(message)) return roomResult(this.handleRequest(decodeParticipantRequest(message)))
-    const { ackId, reply } = decodeParticipantDeclaration(message)
-    this.dmReplies.settle(ackId, reply)
+    const declaration = decodeRoomDeclaration(message)
+    if (declaration.__r === 'presence') this.takePresence(declaration.entries, declaration.seq)
+    else this.dmReplies.settle(declaration.ackId, declaration.reply)
     return undefined
+  }
+
+  /** Its participant's presence, as a room stub takes its members': a hidden participant has none. */
+  private takePresence(entries: PresenceEntry[], seq: number | undefined): void {
+    const { id } = this.participant
+    if (this.left || this.room.model.memberHidden(id) !== false) return
+    for (const [of, presence] of entries) {
+      if (of !== id) continue
+      if (seq !== undefined && seq > this.acceptedPresenceSeq) this.acceptedPresenceSeq = seq
+      if (!admitsPresence(this.presenceShield, presence)) continue
+      this.serverOriginatedPresence = false
+      this.presenceTick.stop()
+      this.participant._acceptPresence(presence)
+      this.room.replica.presenceExchange.set(id, presence)
+    }
   }
 
   /** Performed as its participant, and not copied: what it decoded from the wire is its own. */
@@ -139,6 +167,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
 
     const unlistenLeave = participant.onLeave((cause) => {
       this.left = true
+      this.presenceTick.stop()
       this.room.replica.pageEndChanged(this, participant.id)
       this.notify({ __r: 'left', ...leaveCauseToWire(cause) })
       closeAfterReconnectWindow(this.end)
@@ -147,6 +176,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
     this.end.onDisconnect(() => participant._setHolderConnected(false))
     this.end.onReconnect(() => participant._setHolderConnected(true))
     this.end.onClose(() => {
+      this.presenceTick.stop()
       this.room.replica.leavePage(this)
       this.room.replica.unfollowRoster(this)
       unlistenMeta()
@@ -160,6 +190,24 @@ class RoomParticipantStub implements BroadcastEndOwner {
   demandChanged(track: TrackKey, change: DemandChange): void {
     this.followRoster()
     this.notify({ __r: 'demand', track, ...change })
+  }
+
+  /** Server code changed this participant's presence: coalesce at the presence interval and mirror to the holder. */
+  presenceChanged(): void {
+    if (this.left) return
+    this.serverOriginatedPresence = true
+    this.presenceTick.due()
+  }
+
+  private flushPresence(): void {
+    if (this.left) return
+    this.relayEventBody(
+      presenceBody({
+        __r: 'presence',
+        presence: this.participant._presenceSerialized,
+        after: this.acceptedPresenceSeq,
+      }),
+    )
   }
 
   /** Its client names who receives its participant's tracks from the room's roster from now on. */
@@ -214,11 +262,14 @@ class RoomParticipantStub implements BroadcastEndOwner {
     return visible
   }
 
+  /** `RosterClient`: holder presence notices need no roster, so nothing waits for it. */
+  rosterSettled(): void {}
+
   relayControl(body: PublishBody, hiddenMember: string | null): void {
     if (hiddenMember === null) this.relayEventBody(body)
   }
 
-  private notify(notice: ParticipantStubNotice): void {
+  private notify(notice: Exclude<ParticipantStubNotice, { __r: 'presence' }>): void {
     this.relayEventBody(unorderedEventBody(notice))
   }
 }
