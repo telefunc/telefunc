@@ -88,9 +88,8 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
 
   if (!isDev) {
     test('a plain call loads no more script, and reading a stream loads the streams code without the channels code', async () => {
-      // Only channel code holds this text, and only stream code the other.
       const channelCodeText = 'new WebSocket('
-      const streamCodeText = 'with 1 MiB unread'
+      const streamCodeTexts = ['with 1 MiB unread', 'server closed the SSE stream']
       const hasText = (script: string, text: string) => readClientFile(script).includes(text)
       expect(clientScripts().some((script) => hasText(script, channelCodeText))).toBe(true)
       const requested: string[] = []
@@ -107,7 +106,10 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
         })
         const call = requested.indexOf('/_telefunc')
         expect(requested.slice(call)).deep.equal(['/_telefunc'])
-        for (const script of requested.slice(0, call)) expect(hasText(script, channelCodeText)).toBe(false)
+        for (const script of requested.slice(0, call)) {
+          expect(hasText(script, channelCodeText)).toBe(false)
+          for (const text of streamCodeTexts) expect(hasText(script, text)).toBe(false)
+        }
 
         requested.length = 0
         await page.getByRole('button', { name: 'Read stream' }).click()
@@ -115,7 +117,7 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
           expect(await page.textContent('output')).toBe('hello stream')
         })
         const scripts = requested.filter((path) => path.endsWith('.js'))
-        expect(scripts.some((script) => hasText(script, streamCodeText))).toBe(true)
+        for (const text of streamCodeTexts) expect(scripts.some((script) => hasText(script, text))).toBe(true)
         for (const script of scripts) expect(hasText(script, channelCodeText)).toBe(false)
       } finally {
         page.off('request', onRequest)

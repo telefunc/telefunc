@@ -558,7 +558,6 @@ function testStreaming(lane: LaneView) {
   })
 }
 
-/** A call that fails to load the streams code, then a call that loads it. */
 async function retryStreamCall() {
   await page.click('#test-readable-stream')
   await autoRetry(async () => {
