@@ -19,7 +19,7 @@ import {
 import { ownValue } from '../../ownValue.js'
 import type { InlineStreamReader } from './InlineStreamReader.js'
 import type { FrameDemuxer } from './FrameDemuxer.js'
-import { PendingValue, resolvePendingValues } from './PendingValue.js'
+import { isPendingValue, resolvePendingValues, type PendingValue } from './PendingValue.js'
 import type { ConnectionOptions } from '../../../channel/client/ClientChannel.js'
 import { tetherResolved, wrapProxy } from '../../../../utils/wrapProxy.js'
 import { isPendingCall } from '../../../../utils/isAsyncGenerator.js'
@@ -177,7 +177,7 @@ async function reviveResponse(
       const { value, abort, close, closeCall, onEnd } = revived
       allCloseHandlers.push(close)
 
-      if (value instanceof PendingValue) {
+      if (isPendingValue(value)) {
         const forgetAbort = callContext.abort.onAbort(abort)
         // Settled, it has nothing left to abort. (Handling its rejection also suppresses unhandled-rejection noise if
         //  `parse()` throws before the pending values are awaited.)
