@@ -209,6 +209,7 @@ async function sendOrdered(channel: ChannelBase<any, any>, frame: Uint8Array): P
 /** Wires a client `Y.Doc` to its binary Telefunc channel without strongly rooting the document from transport callbacks. */
 function wireChannelDoc(doc: Y.Doc, channel: ChannelBase<any, any>, isReadOnly: boolean) {
   let closing = false
+  const inboundOrigin = Symbol('@telefunc/yjs/inbound')
   const docRef = new WeakRef(doc)
   const sender = createReliableSender(channel, () => {
     detach()
@@ -216,7 +217,7 @@ function wireChannelDoc(doc: Y.Doc, channel: ChannelBase<any, any>, isReadOnly: 
   })
 
   const onUpdate = (update: Uint8Array, origin: unknown) => {
-    if (closing || isReadOnly || origin === 'remote' || channel.isClosed) return
+    if (closing || isReadOnly || origin === inboundOrigin || channel.isClosed) return
     sender.send(packFrame(TAG_SYNC_STEP_2, update))
   }
 
@@ -232,7 +233,7 @@ function wireChannelDoc(doc: Y.Doc, channel: ChannelBase<any, any>, isReadOnly: 
       return
     }
     if (tag === TAG_SYNC_STEP_2 && payload.byteLength > 0) {
-      Y.applyUpdate(current, payload, 'remote')
+      Y.applyUpdate(current, payload, inboundOrigin)
     }
   })
 
@@ -291,6 +292,7 @@ function wireChannelDoc(doc: Y.Doc, channel: ChannelBase<any, any>, isReadOnly: 
 function wireChannelAwareness(awareness: Awareness, channel: ChannelBase<any, any>) {
   let closing = false
   let disposed = false
+  const inboundOrigin = Symbol('@telefunc/yjs/inbound')
   const awarenessRef = new WeakRef(awareness)
 
   const onAwarenessUpdate = (
@@ -298,7 +300,7 @@ function wireChannelAwareness(awareness: Awareness, channel: ChannelBase<any, an
     origin: unknown,
   ) => {
     const current = awarenessRef.deref()
-    if (closing || !current || origin === 'remote' || channel.isClosed) return
+    if (closing || !current || origin === inboundOrigin || channel.isClosed) return
     const changed = added.concat(updated, removed)
     if (changed.length === 0) return
     void sendLossy(channel, packFrame(TAG_AWARENESS, encodeAwarenessUpdate(current, changed)))
@@ -310,7 +312,7 @@ function wireChannelAwareness(awareness: Awareness, channel: ChannelBase<any, an
     const tag = frame[0]
     const payload = frame.subarray(1)
     if (tag === TAG_AWARENESS && payload.byteLength > 0) {
-      applyAwarenessUpdate(current, payload, 'remote')
+      applyAwarenessUpdate(current, payload, inboundOrigin)
     }
   })
 

@@ -1,5 +1,6 @@
 export { wrapProxy, untether, tetherTo, tetherWrapperTo, tetherResolved }
 
+import { getGlobalObject } from './getGlobalObject.js'
 import { isAsyncGenerator } from './isAsyncGenerator.js'
 import { isObjectOrFunction } from './isObjectOrFunction.js'
 
@@ -12,12 +13,17 @@ import { isObjectOrFunction } from './isObjectOrFunction.js'
  *
  *  WeakMap semantics: as long as the derived object (key) is reachable, the
  *  wrapper (value) is held strongly, so FinalizationRegistry won't collect it. */
-const keepWrapperAlive = new WeakMap<object, unknown>()
-const untethered = new WeakSet<object>()
-/** Each wrapped value's wrapper, which only its user's references keep alive. */
-const wrappers = new WeakMap<object, WeakRef<object>>()
-const pendingAsOwner = new WeakMap<object, WeakRef<object>[]>()
-const pendingAsOwned = new WeakMap<object, WeakRef<object>[]>()
+const { keepWrapperAlive, untethered, wrappers, pendingAsOwner, pendingAsOwned } = getGlobalObject(
+  'utils/wrapProxy.ts',
+  () => ({
+    keepWrapperAlive: new WeakMap<object, unknown>(),
+    untethered: new WeakSet<object>(),
+    /** Each wrapped value's wrapper, which only its user's references keep alive. */
+    wrappers: new WeakMap<object, WeakRef<object>>(),
+    pendingAsOwner: new WeakMap<object, WeakRef<object>[]>(),
+    pendingAsOwned: new WeakMap<object, WeakRef<object>[]>(),
+  }),
+)
 
 function registerWrapper(target: object, wrapper: object): void {
   wrappers.set(target, new WeakRef(wrapper))

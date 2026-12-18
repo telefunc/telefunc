@@ -390,7 +390,7 @@ const awarenessReplacer: ReplacerType<AwarenessContract, ServerReplacerContext> 
       channelId: channel.id,
       guid: awareness.doc.guid,
       docKey: getResponseDocKey(awareness.doc, context),
-      ...(localState !== null ? { localState } : {}),
+      localState,
     }
     const wire = wireServerAwareness(awareness, channel)
     return { metadata, close: wire.close, abort: wire.abort }
