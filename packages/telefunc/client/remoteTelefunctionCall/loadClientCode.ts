@@ -6,7 +6,7 @@ import { assert, assertUsage } from '../../utils/assert.js'
 import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import type { CallAbort } from './CallAbort.js'
 import type * as Streams from '../../wire-protocol/values/client/chunks/streams.js'
-import type * as Channels from '../../wire-protocol/values/client/chunks/channels.js'
+import type * as Channels from '../../wire-protocol/values/client/channels.js'
 
 /** The code of streams and of channels, loaded on demand unless linked upfront. */
 type ClientCode = { streams?: typeof Streams; channels?: typeof Channels }

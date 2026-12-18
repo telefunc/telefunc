@@ -1,8 +1,8 @@
 export { testRun }
 
+import { readdirSync, readFileSync } from 'node:fs'
 import { page, test, expect, expectLog, run, getServerUrl, autoRetry, fetchHtml } from '@brillout/test-e2e'
 import { testCounter } from '../utils'
-import { readdirSync, readFileSync } from 'node:fs'
 
 function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
   run(cmd, {
