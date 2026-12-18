@@ -166,9 +166,7 @@ function openRequestValues(channels: typeof Channels, callContext: CallContext):
   const { opened, pending } = callContext.requestValues
   try {
     // Aborted, the call opens no channel.
-    if (callContext.abort.signal.aborted) {
-      throwAbortError(callContext.telefunctionName, callContext.telefuncFilePath, undefined)
-    }
+    callContext.abort.throwIfAborted()
     const connection = getConnectionOptions(callContext)
     for (const { value, open } of pending) opened.push({ value, ...open(channels, connection) })
   } catch (err) {
@@ -208,9 +206,7 @@ function ownRequestValues(opened: OpenedRequestValue[], callContext: CallContext
 
 /** Reports an aborted call as Abort and other fetch failures as ConnectionError. */
 function throwRequestFailed(callContext: CallContext): never {
-  if (callContext.abort.signal.aborted) {
-    throwAbortError(callContext.telefunctionName, callContext.telefuncFilePath, undefined)
-  }
+  callContext.abort.throwIfAborted()
   throw new ConnectionError()
 }
 

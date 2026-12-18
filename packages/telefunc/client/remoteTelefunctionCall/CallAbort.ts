@@ -58,6 +58,11 @@ class CallAbort {
     }
   }
 
+  /** Throws the call's Abort error if the call aborted. */
+  throwIfAborted(): void {
+    if (this.signal.aborted) throwAbortError(this.id.telefunctionName, this.id.telefuncFilePath, undefined)
+  }
+
   /** Fails the call as `makeHttpRequest()` fails one its abort cut. */
   async rejectCall(): Promise<never> {
     throwAbortError(this.id.telefunctionName, this.id.telefuncFilePath, undefined)

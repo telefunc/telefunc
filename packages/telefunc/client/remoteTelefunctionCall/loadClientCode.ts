@@ -24,7 +24,7 @@ function linkChannels(channels: typeof Channels): void {
 /** Loads the code a call needs, or fails the call as its abort or a failed request does. */
 async function loadClientCode(abort: CallAbort, needs: { streams?: boolean; channels?: boolean }): Promise<ClientCode> {
   // Aborted, the call loads nothing.
-  if (abort.signal.aborted) return abort.rejectCall()
+  abort.throwIfAborted()
   const [streams, channels] = await abort.raceCall(
     Promise.all([
       needs.streams ? load(() => import('../../wire-protocol/values/client/streams.js')) : undefined,

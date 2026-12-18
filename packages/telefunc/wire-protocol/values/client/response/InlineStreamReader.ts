@@ -2,7 +2,6 @@ export { InlineStreamReader }
 
 import { decodeIndexedFrame, decodeU32, splitOwned } from '../../../wire/envelope.js'
 import { STREAMING_ERROR_FRAME_MARKER } from '../../../constants.js'
-import { throwAbortError } from '../../../../client/remoteTelefunctionCall/errors.js'
 import { throwStreamError } from '../throwStreamError.js'
 import { SseEvents } from '../../../wire/SseEvents.js'
 import { assert } from '../../../../utils/assert.js'
@@ -111,9 +110,7 @@ class InlineStreamReader {
     } catch (err) {
       readError = err
     }
-    if (this.callContext.abort.signal.aborted) {
-      throwAbortError(this.callContext.telefunctionName, this.callContext.telefuncFilePath, undefined)
-    }
+    this.callContext.abort.throwIfAborted()
     if (this.cancelled) return CANCELLED
     throw (
       readError ??
