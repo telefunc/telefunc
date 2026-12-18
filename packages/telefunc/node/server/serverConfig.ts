@@ -6,7 +6,7 @@ export { getServerExtensionTypes }
 export { setAdapterLimits }
 export { getAdapterMaxFrameBytes }
 export { setRootFromVite }
-export { getChannelConfig, enableWebSocket, isWebSocketEnabled }
+export { getChannelConfig, enableWebSocket, isWebSocketEnabled, onBroadcastTransportChange }
 export { getAllowedOrigins }
 export { reconnectWindow }
 export type { ConfigUser, ConfigResolved }
@@ -21,11 +21,7 @@ import type { TelefuncServerExtension } from './extensions.js'
 import { registerShieldType } from './shield.js'
 import { isTelefuncFilePath } from '../../utils/isTelefuncFilePath.js'
 import { toPosixPath, pathIsAbsolute, assertPosixPath } from '../../utils/path.js'
-import {
-  installBroadcastAdapter,
-  DefaultBroadcastAdapter,
-  type BroadcastTransport,
-} from '../../wire-protocol/broadcast/broadcastAdapter.js'
+import type { BroadcastTransport } from '../../wire-protocol/backend/broadcast/TransportBroadcastDriver.js'
 import {
   CHANNEL_CONNECT_TTL_MS,
   CHANNEL_HOLD_MAX_BYTES,
@@ -74,6 +70,13 @@ type StreamConfigUser = {
 type BroadcastConfigUser = {
   /** Transport for cross-node `Broadcast` delivery. */
   transport?: BroadcastTransport
+  /**
+   * Called when messages published to a key never reached a server subscribed to it, though `publish()` resolved. They
+   * aren't sent again.
+   *
+   * @default ({ key, reason }) => console.error(`Broadcast delivery of '${key}' lost: ${reason}`)
+   */
+  onDeliveryLost?: (lost: { key: string; reason: string }) => void
 }
 
 type ChannelConfigUser = {
@@ -204,6 +207,7 @@ type ServerConfigState = {
   defaultMaxMemory: number | undefined
   channelConfigInUse: boolean
   rootFromVite: string | null
+  broadcastTransportChange?: (transport: BroadcastTransport) => void
   webSocketEnabled: boolean
   allowedOrigins: readonly AllowedOrigin[]
 }
@@ -609,19 +613,34 @@ function parseMemorySize(value: unknown): number | null {
 
 function applyBroadcastConfig(val: unknown): void {
   assertUsage(isObject(val), 'config.broadcast should be an object')
+  const next: BroadcastConfigUser = {}
   for (const [key, value] of Object.entries(val)) {
-    assertUsage(key === 'transport', `Unknown config.broadcast.${key}`)
-    assertUsage(
-      hasProp(value, 'send', 'function') &&
-        hasProp(value, 'listen', 'function') &&
-        hasProp(value, 'sendBinary', 'function') &&
-        hasProp(value, 'listenBinary', 'function'),
-      'config.broadcast.transport must be a BroadcastTransport with send(), listen(), sendBinary() and listenBinary() methods',
-    )
-    const transport = value as BroadcastTransport
-    configState.broadcast.transport = transport
-    installBroadcastAdapter(() => new DefaultBroadcastAdapter(transport))
+    if (key === 'transport') {
+      assertUsage(
+        hasProp(value, 'send', 'function') &&
+          hasProp(value, 'listen', 'function') &&
+          hasProp(value, 'sendBinary', 'function') &&
+          hasProp(value, 'listenBinary', 'function'),
+        'config.broadcast.transport must be a BroadcastTransport with send(), listen(), sendBinary() and ' +
+          'listenBinary() methods',
+      )
+      // A runtime check proves each method is a function, never its signature.
+      next.transport = value as BroadcastTransport
+    } else if (key === 'onDeliveryLost') {
+      assertUsage(typeof value === 'function', 'config.broadcast.onDeliveryLost should be a function')
+      // `typeof` narrows to `Function`, never to the listener's signature.
+      next.onDeliveryLost = value as BroadcastConfigUser['onDeliveryLost']
+    } else {
+      assertUsage(false, `Unknown config.broadcast.${key}`)
+    }
   }
+  configState.broadcast = next
+  if (next.transport) globalObject.broadcastTransportChange?.(next.transport)
+}
+
+function onBroadcastTransportChange(listener: (transport: BroadcastTransport) => void): void {
+  globalObject.broadcastTransportChange = listener
+  if (configState.broadcast.transport) listener(configState.broadcast.transport)
 }
 
 function setRootFromVite(root: string) {

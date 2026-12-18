@@ -86,6 +86,17 @@ function testFileUpload(lane: LaneView) {
     })
   })
 
+  test('file upload: multiple files', async () => {
+    await page.click('#test-multiple-only')
+    await autoRetry(async () => {
+      const result = await getResult('#upload-result')
+      expect(result).deep.equal({
+        file1: { name: 'a.txt', content: 'aaa' },
+        file2: { name: 'b.txt', content: 'bbb' },
+      })
+    })
+  })
+
   test('file upload: multiple files read in parallel', async () => {
     await page.click('#test-multiple')
     await autoRetry(async () => {
@@ -148,6 +159,14 @@ function testFileUpload(lane: LaneView) {
       const result = await getResult('#upload-result')
       expect(result.text2).toBe('BBB')
       expect(result.file1Error).toBeTruthy()
+    })
+  })
+
+  test('file upload: the second file cancelled while the first still arrives, the third reads its own bytes', async () => {
+    await page.click('#test-cancel-second-only')
+    await autoRetry(async () => {
+      const result = await getResult('#upload-result')
+      expect(result.text3).toBe('CCC')
     })
   })
 
@@ -310,6 +329,17 @@ function testFileUpload(lane: LaneView) {
       const result = await getResult('#upload-result')
       expect(result).deep.equal({ ok: true })
     })
+  })
+
+  test('file upload: a call that returns a Channel and never reads its 32 KiB File is answered, and its channel opens on the page', async () => {
+    await page.click('#test-channel-unread-file')
+    await autoRetry(
+      async () => {
+        const result = await getResult('#upload-result')
+        expect(result).deep.equal({ received: 'open' })
+      },
+      { timeout: 10_000 },
+    )
   })
 
   test('file upload: reading a discarded file after its call ends reports server truncation', async () => {

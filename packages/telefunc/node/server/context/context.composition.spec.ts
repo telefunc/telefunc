@@ -4,12 +4,8 @@ import { Telefunc } from '../../../serve/node.js'
 import { createClient } from '../../../client/createClient.js'
 import { getContext, provideTelefuncContext } from './getContext.js'
 import { Broadcast, BroadcastChannel } from '../../../wire-protocol/channel/server/ServerBroadcast.js'
-import {
-  DefaultBroadcastAdapter,
-  getBroadcastAdapter,
-  _resetBroadcastAdapterForTesting,
-  type BroadcastTransport,
-} from '../../../wire-protocol/broadcast/broadcastAdapter.js'
+import { configureBroadcastTransport, disposeBackend } from '../../../wire-protocol/backend/install.js'
+import type { BroadcastTransport } from '../../../wire-protocol/backend/broadcast/TransportBroadcastDriver.js'
 
 // After an e2e build, `node_modules` points to that app's server entry, whose `.telefunc.js` files would replace these.
 vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({ importServerProductionEntry: async () => false }))
@@ -224,11 +220,10 @@ it("runs Broadcast callbacks without the context of the request that opened the 
     }
     return { transport, connect }
   }
-  const previous = getBroadcastAdapter()
   try {
     for (const connectedBy of ['bob', 'dave']) {
       const broker = createBroker()
-      _resetBroadcastAdapterForTesting(new DefaultBroadcastAdapter(broker.transport))
+      configureBroadcastTransport(broker.transport)
       // As an app whose module creating the Redis client first loads in Dave's request, under a middleware.
       if (connectedBy === 'dave') provideTelefuncContext({ user: 'dave' }, () => void broker.connect())
       const heard: Record<string, string[]> = {}
@@ -249,6 +244,6 @@ it("runs Broadcast callbacks without the context of the request that opened the 
       await vi.waitFor(() => expect(heard).toEqual({ subscribe: ['none'], subscribeBinary: ['none'] }))
     }
   } finally {
-    _resetBroadcastAdapterForTesting(previous)
+    disposeBackend()
   }
 })

@@ -39,7 +39,8 @@ interface LossyHost<U> {
  *  in order, a healthy burst too: it empties the mailbox. One whose mailbox stays full past a round trip and its slack,
  *  however fast values go out of it, or that granted no more credit, skips: the mailbox keeps only the newest value,
  *  which goes once the path takes it. A value is committed only as it goes, so until then a newer one can take its
- *  place; once its first bytes went, it goes whole. */
+ *  place; once its first bytes went, it goes whole. Where the server needs the room, only the newest waits
+ *  (`dropStale`). */
 class LossyStream<U> {
   private readonly host: LossyHost<U>
   /** Its values, oldest first, and the bytes each holds. */
@@ -123,6 +124,15 @@ class LossyStream<U> {
   /** Those that wait go, uncommitted. */
   dispose(): void {
     for (let unit = this.shift(); unit !== undefined; unit = this.shift()) this.host.letGo(unit)
+  }
+
+  /** Those that wait go, uncommitted, but the newest, which takes their place. */
+  dropStale(): void {
+    while (this.mailbox.length > 1) {
+      const unit = this.shift()
+      assert(unit !== undefined)
+      this.host.letGo(unit)
+    }
   }
 
   private commitOldest(): void {

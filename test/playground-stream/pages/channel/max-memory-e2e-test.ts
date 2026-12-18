@@ -381,9 +381,16 @@ function testMaxMemory(lane: LaneView) {
     await page.click('#channel-test-broadcast-away-shared')
     await autoRetry(
       async () => {
-        const { received, closed } = defined((await stateOf()).broadcastAwayShared, 'broadcastAwayShared')
+        const { received, firstBytes, closed } = defined((await stateOf()).broadcastAwayShared, 'broadcastAwayShared')
         expect(closed).deep.equal(['open', 'open'])
-        expect(received).deep.equal([[18], [18]])
+        expect(received).deep.equal([
+          [1, 19, 20],
+          [1, 19, 20],
+        ])
+        expect(firstBytes).deep.equal([
+          [0, 0, 0],
+          [0, 0, 0],
+        ])
       },
       { timeout: 30_000 },
     )
@@ -526,6 +533,23 @@ function testMaxMemory(lane: LaneView) {
     })
   }
 
+  test('channel: an upload skips the cancelled first file, streams the later files, and leaves room for an answer', async () => {
+    await navigate(`${getServerUrl()}/channel`)
+    await page.click('#channel-test-kept-upload')
+    await autoRetry(
+      async () => {
+        const result = defined((await stateOf()).keptUpload, 'keptUpload')
+        expect(result).deep.equal({
+          next: 'hello',
+          answer: `${512 * 1024} bytes`,
+          second: 'bytes match',
+          third: `read ${1536 * 1024} bytes`,
+        })
+      },
+      { timeout: 30_000 },
+    )
+  })
+
   // Over SSE what the server sends a page waits in its event stream's response once the kernel's buffers are full.
   if (lane.channel === 'sse') {
     for (const count of [1, 4])
@@ -601,5 +625,7 @@ function testMaxMemory(lane: LaneView) {
       await page.goto('about:blank')
       await proxy.close()
     }
+    // Those pages are gone for good. Release the replay kept for their reconnect window.
+    await runServerAction('unreadSendsGone')
   })
 }

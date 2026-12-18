@@ -137,8 +137,8 @@ class EventStream implements BufferedWireQueue {
     return this.sender.waiting.publishesOf(ix)
   }
 
-  dropWaitingPublishes(ix: number, keep: number, upTo?: number): void {
-    this.sender.waiting.dropPublishes(ix, keep, upTo)
+  dropWaitingPublishes(ix: number, seqs: readonly number[]): void {
+    this.sender.waiting.dropPublishes(ix, seqs)
   }
 
   dropWaitingFrom(ix: number, from: 'publish' | 'start'): void {

@@ -30,7 +30,7 @@ function handleTelefunctionBug(err: unknown): void {
   handleError(err)
 }
 
-/** Reports what a user's callback threw or rejected with, which may be no `Error`. */
+/** Reports what a user's callback threw or rejected with, which may be no `Error`, nor convert to a string. */
 function handleCallbackBug(err: unknown): void {
   handleTelefunctionBug(toError(err))
 }

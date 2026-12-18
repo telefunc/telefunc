@@ -1,5 +1,6 @@
 export {
-  makePublishInfo,
+  invokeChannelListener,
+  invokeChannelListeners,
   stringifyValue,
   serializeAbortReason,
   serializeBoundedAbortReason,
@@ -21,10 +22,14 @@ export type {
   ChannelAck,
   ChannelPublishAck,
   ChannelPublishInfo,
+  BroadcastPublishOptions,
+  ChannelListenReturn,
   ChannelListener,
   ChannelBinaryListener,
   BroadcastListener,
   BroadcastBinaryListener,
+  BroadcastListenerByKind,
+  BroadcastListeners,
   Unsubscribe,
 }
 
@@ -33,24 +38,73 @@ import { stringify } from '@brillout/json-serializer/stringify'
 import { isObject } from '../../utils/isObject.js'
 import { toError } from '../../utils/toError.js'
 import { assertUsage } from '../../utils/assert.js'
+import { isPromise } from '../../utils/isPromise.js'
+import type { Listeners, Registration } from '../../utils/Listeners.js'
 import { ChannelOverflowError } from './channelErrors.js'
 import { createDeferred, type Deferred } from '../../utils/createDeferred.js'
 
 type ChannelData<T> = [T] extends [never] ? never : T extends (data: infer D) => any ? D : T
 type ChannelAck<T> = [T] extends [never] ? never : T extends (data: any) => infer R ? Awaited<R> : unknown
-type ChannelPublishMeta = Record<string, unknown>
 /** Metadata delivered to broadcast subscribers alongside each message. */
 type ChannelPublishInfo = {
   key: string
-  /** Per-key counter: 1 more per publish while the key has a subscriber. A jump means missed messages. */
+  /** Per-key counter: 1 more per publish while the key has a subscriber. A jump means missed messages. It starts at 1 (in
+   *  memory, again after a restart); on Redis a key starts at the Redis clock in microseconds, so a lost counter never
+   *  goes backwards. */
   seq: number
   /** Server timestamp, Unix epoch milliseconds. */
   timestamp: number
 }
-type ChannelPublishAck = ChannelPublishInfo & { meta?: ChannelPublishMeta }
+type ChannelPublishAck = ChannelPublishInfo
 
-function makePublishInfo(key: string, seq: number, timestamp: number): ChannelPublishInfo {
-  return { key, seq, timestamp }
+/** The options of a broadcast's `publish()` and `publishBinary()`. */
+type BroadcastPublishOptions = {
+  /**
+   * Where only the newest message matters: a client that keeps up gets every message, and one that falls behind misses
+   * older queued messages to make room for newer ones, with `info.seq` jumping over what it missed. Its channel closes
+   * with `ChannelOverflowError` if even the newest message cannot fit. A message without it reaches every client, after
+   * the lossy ones published on the key before it.
+   *
+   * https://telefunc.com/channel#lossy-broadcast
+   *
+   * @default false
+   */
+  lossy?: boolean
+}
+
+/** Invoke a fire-and-forget listener while routing both thrown and rejected failures. Returns what `handleError`
+ *  returned for a synchronous throw only, which a caller can use to stop iterating; a rejection can't stop it. */
+function invokeChannelListener<Args extends unknown[]>(
+  listener: (...args: Args) => unknown,
+  args: Args,
+  handleError: (error: unknown) => boolean | void,
+): boolean | void {
+  try {
+    const result = listener(...args)
+    if (isPromise(result)) void result.catch(handleError)
+  } catch (error) {
+    return handleError(error)
+  }
+}
+
+/** `call(listener, arg)` for each of `listeners` still registered, each failure routed as `invokeChannelListener` routes
+ *  it. True where `handleError` returned true for a synchronous throw, which ends the walk. */
+function invokeChannelListeners<L, A>(
+  listeners: readonly Registration<L>[],
+  call: (listener: L, arg: A) => unknown,
+  arg: A,
+  handleError: (error: unknown) => boolean | void,
+): boolean {
+  for (const { listener } of listeners) {
+    if (listener === null) continue
+    try {
+      const result = call(listener, arg)
+      if (isPromise(result)) void result.catch(handleError)
+    } catch (error) {
+      if (handleError(error)) return true
+    }
+  }
+  return false
 }
 
 /** What `send(data, { lossy: true, ack: true })` throws, on either end. */
@@ -158,9 +212,14 @@ type ChannelBinaryListener = (data: Uint8Array) => unknown | Promise<unknown>
 type BroadcastListener<T> = (data: ChannelData<T>, info: ChannelPublishInfo) => ChannelListenReturn<T>
 /** Callback for `Broadcast.subscribeBinary()` — receives raw binary data and publish info. */
 type BroadcastBinaryListener = (data: Uint8Array, info: ChannelPublishInfo) => unknown | Promise<unknown>
-/** Removes the listener. `opened` resolves when the listener is ready or removed while the channel is open, and rejects if the channel closes first.
- * https://telefunc.com/channel#broadcastchannel-methods
- */
+type BroadcastListenerByKind<T> = { text: BroadcastListener<T>; binary: BroadcastBinaryListener }
+/** A broadcast's local listeners, by kind. */
+type BroadcastListeners<T> = { [K in keyof BroadcastListenerByKind<T>]: Listeners<BroadcastListenerByKind<T>[K]> }
+/** Removes the listener, as aborting its `signal` does. `opened` resolves once the listener is in effect, at once for
+ *  `listen()`, or once you remove it while its channel is open, and rejects where its channel closes before the
+ *  subscription takes effect.
+ *
+ *  https://telefunc.com/channel#broadcastchannel-methods */
 type Unsubscribe = (() => void) & { readonly opened: Promise<void> }
 type ChannelCloseOptions = {
   timeout?: number
@@ -179,6 +238,8 @@ type ChannelCloseCallback = (err: Error | null) => void | Promise<void>
 type ChannelBase<TOut = unknown, TIn = unknown, TDefault extends boolean = false> = {
   readonly id: string
   readonly isClosed: boolean
+  /** True from open until close, except while the other side can't be reached. */
+  readonly isConnected: boolean
   readonly opened: Promise<void>
   /** Resolves with `null` after a graceful close or with the error that ended the channel.
    * https://telefunc.com/channel#errors
@@ -216,6 +277,10 @@ type ChannelBase<TOut = unknown, TIn = unknown, TDefault extends boolean = false
   onClose(callback: ChannelCloseCallback, options?: { signal?: AbortSignal }): () => void
   /** Called when the channel opens. Returns a function that removes the callback. */
   onOpen(callback: () => void, options?: { signal?: AbortSignal }): () => void
+  /** The other side became unreachable: the channel stays open, and what it sends waits. */
+  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): void
+  /** The other side is back, and what waited is sent. */
+  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): void
   /** Closes gracefully, within `timeout` (5 s by default), and resolves with how the channel ended, as `closed` does. */
   close(opts?: ChannelCloseOptions): Promise<ChannelCloseResult>
   abort(): void

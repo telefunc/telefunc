@@ -1,8 +1,8 @@
-export { onBroadcastKeys, onUnreadSends, onUnreadEventStream, onChannelPair }
+export { onBroadcastKeys, onUnreadSends, onKeptUpload, onUnreadEventStream, onChannelPair, onHello }
 
-import { Channel, BroadcastChannel } from 'telefunc'
+import { Channel, BroadcastChannel, ChannelPageLeftError } from 'telefunc'
 import { cleanupState } from '../../cleanup-state'
-import { onServerAction } from '../../server-actions'
+import { forgetServerAction, onServerAction } from '../../server-actions'
 import { watchChannelMemory, channelMemoryHeld } from '../../channel-memory'
 
 /** Two broadcasts of keys of their own. Once the page asks, a publish on the first larger than the server may hold,
@@ -44,6 +44,10 @@ function sendToUnread() {
     },
     { once: false },
   )
+  onServerAction('unreadSendsGone', () => {
+    forgetServerAction('unreadSendsPeak')
+    for (const { channel } of pages) endChannelForPageDeparture(channel)
+  })
   const text = 'x'.repeat(15 * 1024)
   for (const { channel, outcomes } of pages) {
     const count = (outcome: string) => void (outcomes[outcome] = (outcomes[outcome] ?? 0) + 1)
@@ -58,6 +62,29 @@ function sendToUnread() {
         (err: Error) => count(err.name),
       )
   }
+}
+
+async function onKeptUpload(first: File, second: File, third: File) {
+  const reader = first.stream().getReader()
+  try {
+    const { value } = await reader.read()
+    if (!value?.length || value.length >= first.size) throw new Error('expected a partial read of the first file')
+    await reader.cancel()
+  } finally {
+    reader.releaseLock()
+  }
+  const secondBytes = new Uint8Array(await second.arrayBuffer())
+  const secondResult =
+    secondBytes.length === 768 * 1024 && secondBytes.every((byte, i) => byte === i % 251)
+      ? 'bytes match'
+      : `read ${secondBytes.length} bytes`
+  const thirdResult = `read ${(await third.arrayBuffer()).byteLength} bytes`
+  const channel = new Channel<(msg: 'answer' | 'second' | 'third') => string, never>()
+  channel.listen((msg) => {
+    if (msg === 'answer') return 'x'.repeat(512 * 1024)
+    return msg === 'second' ? secondResult : thirdResult
+  })
+  return channel.client
 }
 
 /** A channel for a page of the test's own, which reads nothing of its event stream. How it ends goes in
@@ -89,4 +116,14 @@ async function onChannelPair() {
   const [first, second] = channels
   first.listen((msg) => void first.send(`back: ${msg}`))
   return { ids: channels.map(({ id }) => id), first: first.client, second: second.client }
+}
+
+async function onHello() {
+  return 'hello'
+}
+
+/** Ends `channel` as the server does once its page left for good. */
+function endChannelForPageDeparture(channel: Channel<never, string>) {
+  const end = channel as unknown as { _onPeerGone(err: Error): void }
+  end._onPeerGone(new ChannelPageLeftError())
 }

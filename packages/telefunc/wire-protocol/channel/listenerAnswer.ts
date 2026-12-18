@@ -1,4 +1,4 @@
-export { listenerAnswer, forListener }
+export { listenerAnswer, forListener, soleAnswer, TWO_ANSWERS }
 
 import { HEADER } from '../wire/header.js'
 import type { Registration } from '../../utils/Listeners.js'
@@ -13,21 +13,35 @@ function forListener<T>(value: T, listeners: readonly unknown[], i: number, ahea
   return ownsBuffer ? value : (new Uint8Array(value) as T)
 }
 
-/** Calls each of `listeners` with `data` in turn, awaiting each, and returns the serialized value of the one that
+/** What `soleAnswer` returns once two listeners answered. */
+const TWO_ANSWERS = Symbol.for('telefunc.twoAnswers')
+
+/** Calls each of `listeners` with `data` and `args` in turn, awaiting each, and returns the value of the one that
  *  returned something: `undefined` answers nothing, so listeners that only observe can stand beside the one that
- *  answers. Null once two listeners answered. What a listener throws propagates, and so does the refusal of an answer
- *  JSON can't hold: bytes in it, which it would turn into an object. */
-async function listenerAnswer<T>(
-  listeners: readonly Registration<(data: T) => unknown>[],
+ *  answers. `TWO_ANSWERS` once two answered. What a listener throws propagates. */
+async function soleAnswer<T, A extends unknown[]>(
+  listeners: readonly Registration<(data: T, ...args: A) => unknown>[],
   data: T,
-): Promise<string | null> {
+  ...args: A
+): Promise<unknown> {
   let answer: unknown
   for (const [i, { listener }] of listeners.entries()) {
     if (!listener) continue
-    const value = await listener(forListener(data, listeners, i))
+    const value = await listener(forListener(data, listeners, i), ...args)
     if (value === undefined) continue
-    if (answer !== undefined) return null
+    if (answer !== undefined) return TWO_ANSWERS
     answer = value
   }
-  return stringifyValue(answer, 'answer')
+  return answer
+}
+
+/** `soleAnswer`, as `serialize` writes it: null once two listeners answered. What `serialize` throws propagates: by
+ *  default, the refusal of bytes in the answer, which JSON would turn into an object. */
+async function listenerAnswer<T>(
+  listeners: readonly Registration<(data: T) => unknown>[],
+  data: T,
+  serialize: (answer: unknown) => string = (answer) => stringifyValue(answer, 'answer'),
+): Promise<string | null> {
+  const answer = await soleAnswer(listeners, data)
+  return answer === TWO_ANSWERS ? null : serialize(answer)
 }
