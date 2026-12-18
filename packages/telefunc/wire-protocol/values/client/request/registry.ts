@@ -45,6 +45,11 @@ function createRequestReplacer(
   const immediateTypes =
     extensionTypes.length > 0 ? [...immediateRequestTypes, ...extensionTypes] : immediateRequestTypes
   let serializingMetadata = false
+  const assertNotNested = (prefix: string) =>
+    assertUsage(
+      !serializingMetadata,
+      `Request wire type ${prefix} cannot be nested inside another request type's metadata.`,
+    )
   const serializeMetadata = (prefix: string, metadata: unknown, serializer: (v: unknown) => string) => {
     serializingMetadata = true
     try {
@@ -59,20 +64,14 @@ function createRequestReplacer(
   const replacer = (_key: string, value: unknown, serializer: (v: unknown) => string) => {
     for (const type of channelRequestTypes) {
       if (!type.detect(value)) continue
-      assertUsage(
-        !serializingMetadata,
-        `Request wire type ${type.prefix} cannot be nested inside another request type's metadata.`,
-      )
+      assertNotNested(type.prefix)
       const { metadata, open } = type.replace(value)
       requestValues.pending.push({ value, open })
       return serializeMetadata(type.prefix, metadata, serializer)
     }
     for (const type of immediateTypes) {
       if (!type.detect(value)) continue
-      assertUsage(
-        !serializingMetadata,
-        `Request wire type ${type.prefix} cannot be nested inside another request type's metadata.`,
-      )
+      assertNotNested(type.prefix)
       const { metadata, close, abort } = type.replace(value, context)
       requestValues.opened.push({ value, close, abort })
       return serializeMetadata(type.prefix, metadata, serializer)
