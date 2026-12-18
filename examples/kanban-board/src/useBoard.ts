@@ -21,13 +21,9 @@ function useBoard(boardId: string) {
   const inFlight = useRef(0)
   const queue = useRef(Promise.resolve())
   const boardStateRef = useRef({
-    boardId,
     confirmed: queryClient.getQueryData<Task[]>(queryKey),
     pending: [] as Array<(list: Task[]) => Task[]>,
   })
-  if (boardStateRef.current.boardId !== boardId) {
-    boardStateRef.current = { boardId, confirmed: queryClient.getQueryData<Task[]>(queryKey), pending: [] }
-  }
   const liveQueryFn = live(api.getTasks, boardId)
 
   const {
