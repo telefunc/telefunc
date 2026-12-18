@@ -1,4 +1,4 @@
-import { assertUsage } from '../utils/assert.js'
+import { assert, assertUsage } from '../utils/assert.js'
 import { isObject } from '../utils/isObject.js'
 
 export const SERIALIZER_PREFIX_FILE = '!TelefuncFile:'
@@ -87,7 +87,7 @@ export const WS_CLOSE_PAGE_LEFT = 4000
 /** The version of the channel wire, which each channel request names in its URL. A server on another version refuses
  *  the page's channels with `WS_CLOSE_WIRE_VERSION` or `STATUS_CODE_WIRE_VERSION`, which the page reports as a page to
  *  reload: those two never change. */
-export const WIRE_VERSION = 8
+export const WIRE_VERSION = 9
 export const WS_CLOSE_WIRE_VERSION = 4001
 export const STATUS_CODE_WIRE_VERSION = 409
 
@@ -302,3 +302,18 @@ export const FC_PAGE_YIELD_BYTES = 64 * 1024
  *  hogging the loop doesn't affect this value, so we don't falsely throttle
  *  telefunc when the choke is elsewhere. */
 export const FC_SELF_UTIL_THRESHOLD = 0.5
+
+// ===== Cloudflare streaming upload chain =====
+
+/** Request rotation at 56 MiB or 40,000 messages. Cap each POST at 92 MiB and 50,000 messages. */
+export const UPLOAD_ROTATE_BYTES = 56 * 1024 * 1024
+export const UPLOAD_MAX_BODY_BYTES = 92 * 1024 * 1024
+export const UPLOAD_HANDOFF_MAX_BYTES = 36 * 1024 * 1024
+export const MAX_RETIRING_UPLOADS = 4
+export const UPLOAD_LOSS_CLOSE_GRACE_MS = 2_000
+/** Small messages can exhaust the CPU budget before the byte limit. */
+export const UPLOAD_ROTATE_MESSAGES = 40_000
+export const UPLOAD_MAX_MESSAGES = 50_000
+
+assert(UPLOAD_ROTATE_BYTES + UPLOAD_HANDOFF_MAX_BYTES <= UPLOAD_MAX_BODY_BYTES)
+assert(UPLOAD_ROTATE_MESSAGES <= UPLOAD_MAX_MESSAGES)
