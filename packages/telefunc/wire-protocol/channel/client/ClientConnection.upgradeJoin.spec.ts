@@ -417,7 +417,7 @@ describe('SSE→WS switch', () => {
     expect(texts(granted.probe.sent.filter((frame) => frame.tag === TAG.TEXT))).toEqual(['"up-1"'])
   })
 
-  test('a PING naming a closed channel waits behind the data held for the COMMITTED, and a bare one goes ahead of it', async () => {
+  test('a RECEIPT letting a channel go waits behind the data held for the COMMITTED, and a PING goes ahead of it', async () => {
     const { harness: h } = await connectAndProbe({ pingInterval: 20_000 })
     const closing = fakeMuxChannel()
     h.register(closing)
@@ -430,20 +430,20 @@ describe('SSE→WS switch', () => {
       h.probe.deliver(encode.ready({ earlyBytes: 0 }))
       await vi.advanceTimersByTimeAsync(0)
       h.connection.sendSequenced(h.channel, 'data', encode.text, '"up-1"')
-      h.connection.unregister(closing)
+      await vi.advanceTimersByTimeAsync(0)
+      h.connection.serverEnded(closing)
       const before = h.probe.sent.length
       await vi.advanceTimersByTimeAsync(20_000)
-      const pings = h.probe.sent.slice(before).filter((frame) => frame.tag === TAG.PING)
-      expect(pings.map(({ ended }) => ended)).toEqual([[]])
+      expect(tagsOf(h.probe.sent.slice(before))).toEqual([TAG.PING])
       expect(tagsOf(h.probe.sent)).not.toContain(TAG.TEXT)
       h.probe.deliver(encode.committed())
-      await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(20_000)
       const order = h.probe.sent.flatMap((frame) => {
         if (frame.tag === TAG.TEXT) return [frame.text]
-        if (frame.tag === TAG.PING && frame.ended.length > 0) return [`ping ${frame.ended.map(({ ix }) => ix).join()}`]
+        if (frame.tag === TAG.RECEIPT && frame.released.length > 0) return [`release ${frame.released.join()}`]
         return []
       })
-      expect(order).toEqual(['"up-1"', `ping ${open.ix}`])
+      expect(order).toEqual(['"up-1"', `release ${open.ix}`])
     } finally {
       vi.useRealTimers()
     }
@@ -573,14 +573,14 @@ describe('SSE→WS switch', () => {
     vi.spyOn(performance, 'now').mockImplementation(() => now)
     deliver('"new-1"')
     deliver('"new-2"')
-    // The frames that came as they arrived are done first, the held one after them.
+    demand(1, BYTES_AXIS)
+    // Their consumption, a fifth of the sender's round in: the frames that came as they arrived are done first, the held
+    // one after them.
+    now += 10
     for (const i of [1, 2, 0]) defined(settles[i])()
     await delay(0)
-    // Their consumption, a fifth of the sender's round in.
-    now += 10
-    demand(1, BYTES_AXIS)
     expect(credit.byteWindow).toBe(CREDIT_WINDOW_INITIAL_BYTES)
-    expect(credit.limits().msgLimit, 'the held message was consumed').toBe(3 + CREDIT_MSG_WINDOW_INITIAL)
+    expect(credit.limits().msgLimit - credit.msgWindow, 'the held message was consumed').toBe(3)
 
     for (let i = 0; i < 10; i++) deliver('"new"')
     for (const done of settles.slice(3)) done()
@@ -735,7 +735,7 @@ describe('SSE→WS handoff over batch POSTs', () => {
       for (let at = 0; at < 90_000; at += 500) {
         await vi.advanceTimersByTimeAsync(500)
         for (; answered < tagsOf(h.probe.sent).filter((tag) => tag === TAG.PING).length; answered++)
-          h.probe.deliver(encode.pong([]))
+          h.probe.deliver(encode.pong())
       }
       expect(tagsOf(h.upstream)).not.toContain(TAG.BARRIER)
       expect(tagsOf(h.probe.sent)).not.toContain(TAG.TEXT)

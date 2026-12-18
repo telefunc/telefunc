@@ -138,11 +138,13 @@ function nameOf(raw: Uint8Array): string {
 
 describe('SSE batch POSTs behind a size cap', () => {
   const limit = 16 * 1024
-  const grant = encode.receipt({
-    frontier: 0,
-    timing: null,
-    rows: [{ ix: 1, lastSeq: 1, byteLimit: 2_500_000, msgLimit: 101 }],
-  })
+  /** Channel 1's grant, which rides the next POST. */
+  const grant = (transport: SseTransport) =>
+    transport.link.ingress.grant(
+      1,
+      () => ({ ix: 1, lastSeq: 1, byteLimit: 2_500_000, msgLimit: 101 }),
+      'acknowledgement',
+    )
   /** Channel 2's data that fills a POST alone. */
   const fillingPost = (postBytes: (frames: Uint8Array<ArrayBuffer>[]) => number) =>
     encode.binary(2, new Uint8Array(limit - postBytes([encode.binary(2, new Uint8Array(0), 1)])), 1)
@@ -153,7 +155,7 @@ describe('SSE batch POSTs behind a size cap', () => {
       transport.start()
       await opened
       const data = fillingPost(postBytes)
-      transport.sendFrame({ kind: 'acknowledgement', frame: grant })
+      grant(transport)
       transport.sendFrame({ kind: 'data', frame: data })
       await vi.waitFor(() => expect(posts).toHaveLength(2))
       await new Promise((resolve) => setTimeout(resolve, 450))
@@ -175,7 +177,7 @@ describe('SSE batch POSTs behind a size cap', () => {
       transport.start()
       await opened
       refuseNext({ status: 503, headers: { 'Retry-After': '1' } })
-      transport.sendFrame({ kind: 'acknowledgement', frame: grant })
+      grant(transport)
       transport.sendFrame({ kind: 'data', frame: encode.binary(2, new Uint8Array(1), 1) })
       await vi.waitFor(() => expect(posts).toHaveLength(1))
       // Past the throttle and the idle delay, within the second the answer asked to wait.
@@ -203,7 +205,7 @@ describe('SSE batch POSTs behind a size cap', () => {
       transport.start()
       await opened
       refuseNext({ status: 422 })
-      transport.sendFrame({ kind: 'acknowledgement', frame: grant })
+      grant(transport)
       transport.sendFrame({ kind: 'data', frame: encode.binary(2, new Uint8Array(1), 1) })
       await vi.waitFor(() => expect(posts).toHaveLength(2))
       // Past the throttle and the idle delay: a POST the grant caused would be out.
@@ -219,11 +221,8 @@ describe('SSE batch POSTs behind a size cap', () => {
 
   test('an upgrade whose barrier passes a POST beside a grant waiting to ride puts it through', async () => {
     const barrier = encode.barrier(2)
-    const grant = encode.receipt({
-      frontier: 0,
-      timing: null,
-      rows: Array.from({ length: 25 }, (_, ix) => ({ ix, lastSeq: 1, byteLimit: 2_500_000, msgLimit: 101 })),
-    })
+    const rows = Array.from({ length: 25 }, (_, ix) => ({ ix, lastSeq: 1, byteLimit: 2_500_000, msgLimit: 101 }))
+    const grant = encode.receipt({ frontier: 0, timing: null, released: [], rows })
     // The proxy takes a POST of the grant or of the barrier, not of both.
     const bytesOf = (frames: Uint8Array<ArrayBuffer>[]) =>
       encodeSseRequest({ connId: crypto.randomUUID() }, frames).size
@@ -231,7 +230,7 @@ describe('SSE batch POSTs behind a size cap', () => {
     try {
       transport.start()
       await opened
-      transport.sendFrame({ kind: 'acknowledgement', frame: grant })
+      for (const row of rows) transport.link.ingress.grant(row.ix, () => row, 'acknowledgement')
       transport.seal(barrier)
       await vi.waitFor(() => expect(posts.some(({ tags }) => tags.includes(TAG.BARRIER))).toBe(true))
       expect(posts.map(({ status, frames }) => [status, frames.map(nameOf)])).toEqual([
@@ -243,28 +242,23 @@ describe('SSE batch POSTs behind a size cap', () => {
     }
   })
 
-  test('grants that each fit a POST alone, ahead of a sealed barrier, go in POSTs of their own', async () => {
+  test('grants that fit a POST only in halves, ahead of a sealed barrier, go in POSTs of their own', async () => {
     const barrier = encode.barrier(2)
-    const grant = encode.receipt({
-      frontier: 0,
-      timing: null,
-      rows: Array.from({ length: 25 }, (_, ix) => ({ ix, lastSeq: 1, byteLimit: 2_500_000, msgLimit: 101 })),
-    })
-    // The proxy takes a POST of one grant or of the barrier, not of two of them.
+    const rows = Array.from({ length: 50 }, (_, ix) => ({ ix, lastSeq: 1, byteLimit: 2_500_000, msgLimit: 101 }))
+    const half = encode.receipt({ frontier: 0, timing: null, released: [], rows: rows.slice(0, 25) })
+    // The proxy takes a POST of half the grants and the barrier, not of more: the barrier waits for the other half.
     const bytesOf = (frames: Uint8Array<ArrayBuffer>[]) =>
       encodeSseRequest({ connId: crypto.randomUUID() }, frames).size
-    const { transport, opened, posts } = cappedTransport(bytesOf([grant, barrier]) - 1)
+    const { transport, opened, posts } = cappedTransport(bytesOf([half, barrier]))
     try {
       transport.start()
       await opened
-      transport.sendFrame({ kind: 'acknowledgement', frame: grant })
-      transport.sendFrame({ kind: 'acknowledgement', frame: grant })
+      for (const row of rows) transport.link.ingress.grant(row.ix, () => row, 'acknowledgement')
       transport.seal(barrier)
       await vi.waitFor(() => expect(posts.some(({ tags }) => tags.includes(TAG.BARRIER))).toBe(true))
       expect(posts.map(({ status, frames }) => [status, frames.map(nameOf)])).toEqual([
         [200, ['grant']],
-        [200, ['grant']],
-        [200, ['barrier']],
+        [200, ['grant', 'barrier']],
       ])
     } finally {
       transport.dispose()

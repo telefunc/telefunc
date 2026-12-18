@@ -14,7 +14,7 @@ import type { BroadcastTransport, Listening } from './broadcastAdapter.js'
 /** The adapter's subscription as the function that stops it. */
 const stopOf = (subscription: Listening) => subscription.unsubscribe
 import type { Unsubscribe } from '../channel/channel.js'
-import { Ingress } from '../flowControl/PathEstimate.js'
+import { Ingress } from '../flowControl/Ingress.js'
 import { getChannelMux } from '../channel/server/ChannelMux.js'
 
 const previousBroadcastAdapter = getBroadcastAdapter()
@@ -170,9 +170,9 @@ describe('keyed in-process broadcast', () => {
             frames.push(frame)
           },
           send() {},
-          carry() {},
+          rideMs: () => 0,
           bufferedAmount: () => 0,
-          ingress: new Ingress({ sendReceipt() {} }),
+          ingress: new Ingress({ sendReceipt() {}, touchTaskEnd() {} }),
           lossyTakes: () => true,
           lossyFallsBehind: () => false,
           wakeOnRoom() {},
@@ -204,9 +204,9 @@ describe('keyed in-process broadcast', () => {
           send(frame) {
             frames.push(decode(frame) as ChannelFrame)
           },
-          carry() {},
+          rideMs: () => 0,
           bufferedAmount: () => 0,
-          ingress: new Ingress({ sendReceipt() {} }),
+          ingress: new Ingress({ sendReceipt() {}, touchTaskEnd() {} }),
           lossyTakes: () => true,
           lossyFallsBehind: () => false,
           wakeOnRoom() {},
@@ -729,9 +729,9 @@ describe('Broadcast shield validation', () => {
           send: (frame) => {
             frames.push(frame)
           },
-          carry() {},
+          rideMs: () => 0,
           bufferedAmount: () => 0,
-          ingress: new Ingress({ sendReceipt() {} }),
+          ingress: new Ingress({ sendReceipt() {}, touchTaskEnd() {} }),
           lossyTakes: () => true,
           lossyFallsBehind: () => false,
           wakeOnRoom() {},
@@ -774,9 +774,9 @@ describe('Broadcast shield validation', () => {
         sender: {
           sendPublish() {},
           send: () => {},
-          carry() {},
+          rideMs: () => 0,
           bufferedAmount: () => 0,
-          ingress: new Ingress({ sendReceipt() {} }),
+          ingress: new Ingress({ sendReceipt() {}, touchTaskEnd() {} }),
           lossyTakes: () => true,
           lossyFallsBehind: () => false,
           wakeOnRoom() {},

@@ -123,9 +123,9 @@ const UNHELD_MESSAGE_TEXT =
 
 /** A `sendAck` awaiting the peer's ACK_RES. */
 type PendingAck<T> = { resolve: (result: ChannelAck<T>) => void; reject: (err: Error) => void }
-/** A `send(data, { lossy: true })` to an attached page, text or a copy of its bytes once held; `held` is what it holds
- *  while it waits. */
-type LossySend = { data: EntryData; held: number }
+/** A `send(data, { lossy: true })` to an attached page, text or a copy of its bytes once held; `bytes` is its frame's,
+ *  which its path carries, and `held` what it holds while it waits. */
+type LossySend = { data: EntryData; bytes: number; held: number }
 /** A lossy send, and what it holds. */
 type LossyBehind = { tag: typeof TAG.TEXT | typeof TAG.BINARY; data: EntryData; bytes: number; held: number }
 /** Whether a reliable send is admitted now. At most one reliable send waits for memory: while it waits, later reliable
@@ -275,6 +275,8 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
         this.peer?.grant(() => ({ ...this.receiveCredit.limits(), lastSeq: this._lastClientSeq >>> 0 }), urgency),
       demand: (axes) => this.peer?.demand(axes),
       holdsEnough: channelMemory.holdsEnough,
+      // A channel with no page attached grants nothing, so nothing of its grants rides.
+      rideMs: () => this.peer?.sender.rideMs() ?? 0,
     }
     this.sendCredit = new SendCredit({ owner, selfTime: this.selfTime })
     this.receiveCredit = new ReceiveCredit({ owner, selfTime: this.selfTime })
@@ -430,7 +432,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   private makeLossy({ tag, data, bytes, held }: LossyBehind): void | Promise<void> {
     if (!this.peer) return this.offlineBuffer.pushLossy(tag, data, bytes)
     if (typeof data !== 'string') assertNotDetached(data)
-    this.lossyDelivery().send({ data, held })
+    this.lossyDelivery().send({ data, bytes: HEADER + bytes, held })
   }
 
   /** Reserves the newest lossy send to follow the reliable send already waiting for memory. */
@@ -450,7 +452,9 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     // Made before the first attached lossy send is measured: the attach may have handed lossy sends that still wait.
     const sends = this.lossyDelivery()
     if (!sends.replaces()) return 0
-    return sends.waitingBytes + this.peer.replaceableHeld()
+    let held = this.peer.replaceableHeld()
+    for (const send of sends.waiting()) held += send.held
+    return held
   }
 
   private lossyDelivery(): LossyStream<LossySend> {
@@ -485,7 +489,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
       letGo: ({ held }) => this._letGoOffline(held),
       dropReplaceable: () => this.dropReplaceable(),
       outOfCredit: () => this.sendCredit.isOutOfCredit(),
-      bytes: ({ held }) => held,
+      bytes: ({ bytes }) => bytes,
     }
   }
 
@@ -756,9 +760,12 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
       if (frame.seq !== 0 && frame.seq <= this._lastClientSeq) return
       if (frame.seq > this._lastClientSeq) this._lastClientSeq = frame.seq
     }
-    // An ended channel tracks the page's last seq and lets go of what its page confirms; it acts on nothing else.
+    // An ended channel tracks the page's last seq and lets go of what its page confirms; it acts on nothing else. Once
+    // the page ended its side too, or read all the server sent on it, it is kept for nothing.
     if (this._phase === 'ended') {
       if (tellsLastRead(frame)) this.onPageHasThrough(frame.lastSeq)
+      else if (frame.tag === TAG.ABORT || frame.tag === TAG.ERROR) this.pageClosed = true
+      this.letGoIfNeedless()
       return
     }
     if (isChannelCtrlTag(frame.tag)) {
@@ -1045,7 +1052,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.lifecycle.connectionLost(err)
   }
 
-  /** @internal Called on each of the page's heartbeats; see `ReceiveCredit.acknowledge`. */
+  /** @internal Called each ping interval by its wire's beat; see `ReceiveCredit.acknowledge`. */
   _acknowledge(): void {
     this.receiveCredit.acknowledge()
   }
@@ -1075,13 +1082,6 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.pageClosed = true
   }
 
-  /** @internal The page closed its end after receiving this channel's frames through `lastSeq`, the low 32 bits a PING
-   *  carries. */
-  _onPageClosed(lastSeq: number): void {
-    this.pageClosed = true
-    this.onPageHasThrough(lastSeq)
-  }
-
   /** As `onPageHas`, from the low 32 bits of `lastSeq` the wire carries. */
   private onPageHasThrough(lastSeq: number): void {
     this.onPageHas(seqThrough(lastSeq, this._replayBuffer?.seq ?? 0))
@@ -1099,6 +1099,13 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     if (replay === null) return false
     if (this.pageClosed) return true
     return replay.isEmpty && this.nothingPending()
+  }
+
+  /** Kept for its page, it goes once the page needs nothing more of it. */
+  private letGoIfNeedless(): void {
+    const { attachment } = this
+    if (attachment.tag === 'retained' && this.pageNeedsNothing(attachment.replay))
+      attachment.reg.mux.letGoEnded(this.id)
   }
 
   /** Whether the offline send, answer, and end queues are empty. */
