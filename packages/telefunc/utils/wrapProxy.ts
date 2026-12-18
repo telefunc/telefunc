@@ -1,5 +1,4 @@
-export { wrapProxy, untether, tetherTo }
-export { tetherResolved }
+export { wrapProxy, untether, tetherTo, tetherWrapperTo, tetherResolved }
 
 import { isAsyncGenerator } from './isAsyncGenerator.js'
 import { isObjectOrFunction } from './isObjectOrFunction.js'
@@ -17,6 +16,30 @@ const keepWrapperAlive = new WeakMap<object, unknown>()
 const untethered = new WeakSet<object>()
 /** Each wrapped value's wrapper, which only its user's references keep alive. */
 const wrappers = new WeakMap<object, WeakRef<object>>()
+const pendingAsOwner = new WeakMap<object, WeakRef<object>[]>()
+const pendingAsOwned = new WeakMap<object, WeakRef<object>[]>()
+
+function registerWrapper(target: object, wrapper: object): void {
+  wrappers.set(target, new WeakRef(wrapper))
+  const ownedRefs = pendingAsOwner.get(target)
+  if (ownedRefs) {
+    pendingAsOwner.delete(target)
+    for (const ref of ownedRefs) {
+      const owned = ref.deref()
+      const ownedWrapper = owned && wrappers.get(owned)?.deref()
+      if (ownedWrapper) tether(wrapper, ownedWrapper)
+    }
+  }
+  const ownerRefs = pendingAsOwned.get(target)
+  if (ownerRefs) {
+    pendingAsOwned.delete(target)
+    for (const ref of ownerRefs) {
+      const owner = ref.deref()
+      const ownerWrapper = owner && wrappers.get(owner)?.deref()
+      if (ownerWrapper) tether(ownerWrapper, wrapper)
+    }
+  }
+}
 
 /** Wrap a value in a transparent proxy so it can be GC'd independently.
  *
@@ -31,7 +54,7 @@ function wrapProxy<T extends object>(target: T): T {
       return result
     }
     Object.assign(wrapper, target)
-    wrappers.set(target, new WeakRef(wrapper))
+    registerWrapper(target, wrapper)
     return wrapper as unknown as T
   }
 
@@ -39,7 +62,9 @@ function wrapProxy<T extends object>(target: T): T {
   const wrapper: T = new Proxy({} as T, {
     get(_proxy, prop) {
       const property = Reflect.get(target, prop, target)
-      if (typeof property !== 'function') return property
+      if (typeof property !== 'function') {
+        return isObjectOrFunction(property) ? (wrappers.get(property)?.deref() ?? property) : property
+      }
       // One forwarder per method, so identity holds like on the target; it tethers any returned object to the wrapper.
       const cached = forwarders.get(prop)
       if (cached?.property === property) return cached.forward
@@ -69,7 +94,7 @@ function wrapProxy<T extends object>(target: T): T {
       return Reflect.getPrototypeOf(target)
     },
   })
-  wrappers.set(target, new WeakRef(wrapper))
+  registerWrapper(target, wrapper)
   return wrapper
 }
 
@@ -86,6 +111,26 @@ function tether(derived: unknown, wrapper: unknown): void {
 function tetherTo(derived: object, target: object): void {
   const wrapper = wrappers.get(target)?.deref()
   if (wrapper) tether(derived, wrapper)
+}
+
+/** Pin `ownerTarget`'s wrapper to keep `ownedTarget`'s wrapper alive, regardless of which target is wrapped first. */
+function tetherWrapperTo(ownerTarget: object, ownedTarget: object): void {
+  const owner = wrappers.get(ownerTarget)?.deref()
+  const owned = wrappers.get(ownedTarget)?.deref()
+  if (owner && owned) {
+    tether(owner, owned)
+    return
+  }
+  if (!owner) {
+    let list = pendingAsOwner.get(ownerTarget)
+    if (!list) pendingAsOwner.set(ownerTarget, (list = []))
+    list.push(new WeakRef(ownedTarget))
+  }
+  if (!owned) {
+    let list = pendingAsOwned.get(ownedTarget)
+    if (!list) pendingAsOwned.set(ownedTarget, (list = []))
+    list.push(new WeakRef(ownerTarget))
+  }
 }
 
 /** `derived` never pins a wrapper: a terminal child no longer owns its parent's lifetime. */
