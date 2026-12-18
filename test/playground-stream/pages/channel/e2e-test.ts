@@ -8,7 +8,7 @@ export {
   SHORT_RECONNECT,
 }
 
-import { page, test, expect, expectLog, autoRetry, getServerUrl } from '@brillout/test-e2e'
+import { page, test, expect, expectLog, autoRetry, getServerUrl, sleep } from '@brillout/test-e2e'
 import type { Page, Request, Response, WebSocket, WebSocketRoute } from 'playwright-chromium'
 import { navigate, withPacedLink, getResult, countConnections, defined, withRoute } from '../../e2e-utils'
 import { serverState, cutWire, closeAllConnections, runServerAction } from '../../control'
@@ -19,6 +19,32 @@ import type { ChannelState } from './Channel'
 import { WIRE_VERSION } from '../../../../packages/telefunc/wire-protocol/constants'
 import { decode, messageFrames } from '../../../../packages/telefunc/wire-protocol/wire/frame'
 import { TAG } from '../../../../packages/telefunc/wire-protocol/wire/tags'
+
+/** The page's text burst once it ended; until then, a failure that says where the page got to. */
+async function endedTextBurst() {
+  const { textBurst, textBurstProgress } = await getResult<ChannelState>('#channel-state')
+  if (textBurst === null) throw new Error(`The page's text burst hasn't ended: ${JSON.stringify(textBurstProgress)}`)
+  return textBurst
+}
+
+/** The page's text burst once it ended, however long that takes on the machine's link, as long as the page gets further:
+ *  one that got no further in `stalledAfter` ms fails, saying where it got to. */
+async function textBurstEnded(stalledAfter: number) {
+  let progress = ''
+  let progressedAt = Date.now()
+  while (true) {
+    const { textBurst, textBurstProgress } = await getResult<ChannelState>('#channel-state')
+    if (textBurst !== null) return textBurst
+    const now = JSON.stringify(textBurstProgress)
+    if (now !== progress) {
+      progress = now
+      progressedAt = Date.now()
+    } else if (Date.now() - progressedAt > stalledAfter) {
+      throw new Error(`The page's text burst got no further in ${stalledAfter} ms: ${now}`)
+    }
+    await sleep(500)
+  }
+}
 
 /** Opens /channel and connects its main channel, which the page's ack-default tests run on. */
 async function connectMain() {
@@ -1109,6 +1135,30 @@ function testChannel(lane: LaneView) {
     )
   })
 
+  // The page publishes as its connection drops: the server gets the newest of ten lossy ones, the plain one after them,
+  // and the newest of the ten after that. Preview only, as the other offline tests.
+  if (!isDev)
+    test('channel: a lossy publish from a page that is away waits as the newest, and a plain one arrives after it', async () => {
+      const lossyBeforePlain = async () =>
+        (
+          await getResult<{
+            lossyBeforePlain: 'listening' | { received: unknown[]; seqsAhead: number[] } | null
+          }>('#channel-state')
+        ).lossyBeforePlain
+      await navigate(`${getServerUrl()}/channel`)
+      await page.click('#channel-test-lossy-before-plain')
+      await autoRetry(async () => expect(await lossyBeforePlain()).toBe('listening'))
+      if (inDocker) stopProxy()
+      else await page.context().setOffline(true)
+      await page.waitForTimeout(3000)
+      if (inDocker) startProxy()
+      else await page.context().setOffline(false)
+      await autoRetry(
+        async () => expect(await lossyBeforePlain()).deep.equal({ received: [10, 'plain', 20], seqsAhead: [0, 1, 2] }),
+        { timeout: 30_000 },
+      )
+    })
+
   test('channel: the page lets go of a channel and a broadcast it closed and a generator it read to the end', async () => {
     await navigate(`${getServerUrl()}/channel`)
     await page.click('#channel-test-ended-values')
@@ -1223,6 +1273,14 @@ function testChannel(lane: LaneView) {
     expectLog(sendRefusedWarning)
     const paced = defined((await getResult<ChannelState>('#channel-state')).paced, 'the paced row')
     expect(paced.ended).toBe(false)
+    // What it holds counts against the next test's `maxMemory` until it closes, as a page that left is waited for.
+    await page.click('#channel-test-paced-close')
+    await autoRetry(
+      async () => {
+        expect((await serverState())[`paced_${paced.channelId}_closed`]).toBe('yes')
+      },
+      { timeout: 30_000 },
+    )
   })
 
   test('channel: an 8 MiB burst nobody awaits, then small sends while a 1 MB/s page takes it, all reach the page with no warning', async () => {
@@ -1273,7 +1331,7 @@ function testChannel(lane: LaneView) {
     await page.click('#channel-test-text-burst-awaited-6000')
     await autoRetry(
       async () => {
-        const burst = (await getResult<ChannelState>('#channel-state')).textBurst!
+        const burst = await endedTextBurst()
         expect(burst.received).toBe(6000)
         expect(burst.inOrder).toBe(true)
         expect(burst.closeErr).toBe(null)
@@ -1285,20 +1343,18 @@ function testChannel(lane: LaneView) {
   test('channel: of 18,000 acknowledgement requests of 64 KiB the server sends in one loop, those past maxMemory are refused and the channel stays open', async () => {
     await navigate(`${getServerUrl()}/channel`)
     await page.click('#channel-test-text-burst-acks-18000')
-    await autoRetry(
-      async () => {
-        const burst = (await getResult<ChannelState>('#channel-state')).textBurst!
-        expect(burst.closeErr).toBe(null)
-        // Cloudflare's `maxMemory`, 64 MiB, holds 1,024 of them.
-        expect(burst.received).greaterThan(lane.runtime === 'cloudflare' ? 500 : 3000)
-        expect(burst.received).lessThan(18000)
-        expect(burst.inOrder).toBe(true)
-        const ss = await serverState()
-        expect(ss[`textBurst_${burst.channelId}_error`]).toContain('config.channel.maxMemory')
-        expect(ss[`textBurst_${burst.channelId}_acked`]).toBe(String(burst.received))
-      },
-      { timeout: 60_000 },
-    )
+    // What the page receives is about 444 MB of events, so how long it takes is the link's: the card waits while the
+    // page gets further (it says so each 50 messages, about 4.4 MB).
+    const burst = await textBurstEnded(30_000)
+    expect(burst.closeErr).toBe(null)
+    // Cloudflare's `maxMemory`, 64 MiB, holds 1,024 of them.
+    expect(burst.received).greaterThan(lane.runtime === 'cloudflare' ? 500 : 3000)
+    expect(burst.received).lessThan(18000)
+    expect(burst.inOrder).toBe(true)
+    // The server records these before it sends the page its 'end'.
+    const ss = await serverState()
+    expect(ss[`textBurst_${burst.channelId}_error`]).toContain('config.channel.maxMemory')
+    expect(ss[`textBurst_${burst.channelId}_acked`]).toBe(String(burst.received))
     expectLog(sendRefusedWarning)
   })
 

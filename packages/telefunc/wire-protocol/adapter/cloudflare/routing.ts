@@ -1,13 +1,13 @@
 /// <reference types="@cloudflare/workers-types" />
 export {
   DEFAULT_BROADCAST_BUCKETS,
-  KNOWN_BROADCAST_BUCKETS,
   TELEFUNC_BROADCAST_BUCKET_HEADER,
   TELEFUNC_SHARD_HEADER,
   assertLocationFallbackIsScaled,
   getBucketCoordinatorScale,
   getDeterministicKeyBucketIndex,
   readForwardedTarget,
+  readLocationBucket,
   resolveCloudflareLocationHint,
   resolveSessionRoutingTarget,
 }
@@ -31,13 +31,15 @@ const DEFAULT_BROADCAST_BUCKETS = [
   'oc',
 ] as const satisfies readonly DurableObjectLocationHint[]
 const TELEFUNC_BROADCAST_BUCKET_HEADER = 'x-telefunc-broadcast-bucket'
-/** Internal: forwarded to the DO so it knows its own instance name. */
+/** The session Durable Object's name. */
 const TELEFUNC_SHARD_HEADER = 'x-telefunc-shard'
-const KNOWN_BROADCAST_BUCKETS = new Set<string>(DEFAULT_BROADCAST_BUCKETS as readonly string[])
+/** Each bucket Broadcast places members in, by its name. */
+const BROADCAST_BUCKETS_BY_NAME = new Map<string, LocationBucket>(
+  DEFAULT_BROADCAST_BUCKETS.map((bucket) => [bucket, bucket]),
+)
 
-type LocationBucket = DurableObjectLocationHint
-type CloudflareScale = number | Partial<Record<DurableObjectLocationHint, number>>
-type CloudflareRequest = Request & { cf?: { colo?: string; continent?: string } }
+type LocationBucket = (typeof DEFAULT_BROADCAST_BUCKETS)[number]
+type CloudflareScale = number | Partial<Record<LocationBucket, number>>
 type SessionRoutingTarget = {
   sessionInstanceName: string
   locationBucket: LocationBucket
@@ -51,7 +53,17 @@ const CLOUDFLARE_CONTINENT_LOCATION_HINT_MAP = {
   OC: 'oc',
   SA: 'enam',
   AN: 'oc',
-} as const satisfies Partial<Record<string, DurableObjectLocationHint>>
+} as const satisfies Partial<Record<string, LocationBucket>>
+/** Each colo's bucket, and each continent's, by its code. */
+const BUCKETS_BY_COLO = new Map<string, LocationBucket>(Object.entries(CLOUDFLARE_COLO_LOCATION_HINT_MAP))
+const BUCKETS_BY_CONTINENT = new Map<string, LocationBucket>(Object.entries(CLOUDFLARE_CONTINENT_LOCATION_HINT_MAP))
+
+/** `bucket` as it was stored or sent, once checked as one of the buckets Broadcast places members in. */
+function readLocationBucket(bucket: string): LocationBucket {
+  const known = BROADCAST_BUCKETS_BY_NAME.get(bucket)
+  if (known === undefined) assert(false, `Invalid Broadcast location bucket "${bucket}".`)
+  return known
+}
 
 /** Builds the concrete session Durable Object name for one bucket-local shard ordinal. */
 function getSessionShardName(baseInstanceName: string, locationBucket: LocationBucket, shardOrdinal: number): string {
@@ -70,15 +82,13 @@ function resolveSessionRoutingTarget(
   baseInstanceName: string,
   scale: CloudflareScale | undefined,
   request: Request,
-  locationFallback: DurableObjectLocationHint,
+  locationFallback: LocationBucket,
   token: string,
   home: string | null,
 ): SessionRoutingTarget {
   // The region its session Durable Object named, from any region the page roams to.
   let locationBucket =
-    home !== null && KNOWN_BROADCAST_BUCKETS.has(home)
-      ? (home as LocationBucket)
-      : resolveCloudflareLocationHint(request, locationFallback)
+    (home !== null && BROADCAST_BUCKETS_BY_NAME.get(home)) || resolveCloudflareLocationHint(request, locationFallback)
   // With a per-region `scale` map, a recognized region the user didn't list has no Durable Objects
   // of its own — route those requests to the `locationFallback` region instead of failing.
   if (getScaleCountForBucket(scale, locationBucket) === 0) {
@@ -94,8 +104,10 @@ function resolveSessionRoutingTarget(
 /** The session Durable Object and region the Worker forwarded `request` to, as its routing headers name them. */
 function readForwardedTarget(request: Request): SessionRoutingTarget | null {
   const sessionInstanceName = request.headers.get(TELEFUNC_SHARD_HEADER)
-  const locationBucket = request.headers.get(TELEFUNC_BROADCAST_BUCKET_HEADER) as LocationBucket | null
-  return sessionInstanceName && locationBucket ? { sessionInstanceName, locationBucket } : null
+  const locationBucket = request.headers.get(TELEFUNC_BROADCAST_BUCKET_HEADER)
+  return sessionInstanceName && locationBucket
+    ? { sessionInstanceName, locationBucket: readLocationBucket(locationBucket) }
+    : null
 }
 
 /** Deterministically maps a key, a broadcast's channel key or a session's token, into one bucket index. */
@@ -115,25 +127,14 @@ function getDeterministicKeyBucketIndex(key: string, bucketCount: number): numbe
 }
 
 /** Resolves the canonical Cloudflare location hint for one request, or the explicit user fallback when no precise hint exists. */
-function resolveCloudflareLocationHint(
-  request: Request,
-  locationFallback: DurableObjectLocationHint,
-): DurableObjectLocationHint {
-  assert(
-    KNOWN_BROADCAST_BUCKETS.has(locationFallback),
-    `Cloudflare locationFallback must be one of ${DEFAULT_BROADCAST_BUCKETS.join(', ')}. Received ${String(locationFallback)}.`,
-  )
+function resolveCloudflareLocationHint(request: Request, locationFallback: LocationBucket): LocationBucket {
+  const { cf } = request
+  return bucketOf(BUCKETS_BY_COLO, cf?.colo) ?? bucketOf(BUCKETS_BY_CONTINENT, cf?.continent) ?? locationFallback
+}
 
-  const cf = (request as CloudflareRequest).cf
-  const colo = cf?.colo?.trim().toUpperCase()
-
-  return (
-    (colo && CLOUDFLARE_COLO_LOCATION_HINT_MAP[colo as keyof typeof CLOUDFLARE_COLO_LOCATION_HINT_MAP]) ||
-    CLOUDFLARE_CONTINENT_LOCATION_HINT_MAP[
-      cf?.continent?.trim().toUpperCase() as keyof typeof CLOUDFLARE_CONTINENT_LOCATION_HINT_MAP
-    ] ||
-    locationFallback
-  )
+/** The bucket `code`, a colo or a continent as Cloudflare names it on a request, maps to in `buckets`. */
+function bucketOf(buckets: Map<string, LocationBucket>, code: unknown): LocationBucket | undefined {
+  return typeof code === 'string' ? buckets.get(code.trim().toUpperCase()) : undefined
 }
 
 /**
@@ -154,10 +155,11 @@ function getBucketScale(scale: CloudflareScale | undefined, locationBucket: Loca
  * That only works when `locationFallback` itself is scaled — otherwise the fallback lands on a bucket
  * with no shards and routing throws at request time. Enforce it once, at config time.
  */
-function assertLocationFallbackIsScaled(
-  scale: CloudflareScale | undefined,
-  locationFallback: DurableObjectLocationHint,
-): void {
+function assertLocationFallbackIsScaled(scale: CloudflareScale | undefined, locationFallback: LocationBucket): void {
+  assertUsage(
+    BROADCAST_BUCKETS_BY_NAME.has(locationFallback),
+    `Cloudflare locationFallback must be one of ${DEFAULT_BROADCAST_BUCKETS.join(', ')}. Received ${String(locationFallback)}.`,
+  )
   if (typeof scale !== 'object') return
   assertUsage(
     getScaleCountForBucket(scale, locationFallback) > 0,

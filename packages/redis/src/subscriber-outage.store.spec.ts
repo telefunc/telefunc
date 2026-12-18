@@ -1,0 +1,177 @@
+// A server-side room view whose subscriber connection is down while something happens to its room, on each Redis and
+// Valkey the store specs run: once the subscriber is back, each lane's start read decides.
+// - The room ended on purpose (closed, closed then created again, more than once too, or lapsed): its head still says
+//   so, so the view closes and no lane is reported closed.
+// - Nothing happened: the view receives what is published after.
+// - The store lost its data (`FLUSHALL`), whether or not the room is created again: no head says the room ended, so
+//   the view closes and at least one of its lanes is reported closed, as Redis may have lost what it delivers.
+import { execFile } from 'node:child_process'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
+import { afterAll, describe, expect, it, vi } from 'vitest'
+import { Room } from '@telefunc/room'
+import { getRoomPlane } from '@telefunc/room/backend'
+import { standaloneRows, type StandaloneRow } from '../test/endpoints.js'
+import { runs, STORES } from '../test/stores.js'
+
+const CLOSED = 'Backend subscription closed'
+
+const rows = standaloneRows()
+afterAll(() => rows.end())
+
+const OUTAGES = [
+  {
+    name: 'the room closed on purpose: the view closes, and no lane is reported closed',
+    during: (_at: StandaloneRow, id: string) => Room.close(id),
+    closes: true,
+    reported: false,
+  },
+  {
+    name: 'the room closed and was created again: the view closes, and no lane is reported closed',
+    during: async (_at: StandaloneRow, id: string) => {
+      await Room.close(id)
+      await Room.create(id)
+    },
+    closes: true,
+    reported: false,
+  },
+  {
+    name: 'the room closed, was created again, closed again and created a third time: the view closes, and no lane is reported closed',
+    during: async (_at: StandaloneRow, id: string) => {
+      await Room.close(id)
+      await Room.create(id)
+      await Room.close(id)
+      await Room.create(id)
+    },
+    closes: true,
+    reported: false,
+  },
+  {
+    name: 'nothing happened: the view receives what is published after, and no lane is reported closed',
+    during: async () => {},
+    closes: false,
+    reported: false,
+  },
+  {
+    name: 'the store lost its data: the view closes, and a lane is reported closed',
+    during: (at: StandaloneRow) => at.admin.flushall(),
+    closes: true,
+    reported: true,
+  },
+  {
+    name: 'the store lost its data and the room was created again: the view closes, and a lane is reported closed',
+    during: async (at: StandaloneRow, id: string) => {
+      await at.admin.flushall()
+      await Room.create(id)
+    },
+    closes: true,
+    reported: true,
+  },
+]
+
+describe.runIf(runs)("a room view's subscriber connection that is down a moment", () => {
+  for (const [i, store] of STORES.entries()) {
+    for (const [j, outage] of OUTAGES.entries()) {
+      it(`${store.name}: ${outage.name}`, async () => {
+        const at = await rows.reached(store)
+        const id = `outage-${i}-${j}`
+        const view = await Room.create(id)
+        const texts: unknown[] = []
+        const frames: number[] = []
+        const unsubscribe = [
+          view.subscribe((data) => void texts.push(data)),
+          view.subscribeBinary((data) => void frames.push(data[0] ?? -1), { track: 'cam' }),
+        ]
+        const member = await Room.join(id)
+        await member.publish('before')
+        await member.publishBinary(new Uint8Array([1]), { track: 'cam' })
+        await vi.waitFor(() => expect({ texts, frames }).toEqual({ texts: ['before'], frames: [1] }), {
+          timeout: 10_000,
+        })
+
+        const reports: string[] = []
+        const errors = vi.spyOn(console, 'error').mockImplementation((error) => void reports.push(String(error)))
+        try {
+          at.subscriber.to('')
+          await outage.during(at, id)
+          at.subscriber.to(at.host)
+          if (outage.closes) {
+            await vi.waitFor(() => expect(view.isClosed).toBe(true), { timeout: 10_000 })
+            // The room the outage created again, if any.
+            await Room.close(id)
+          } else {
+            // What is published before the subscriber is subscribed again is lost, as pub/sub keeps nothing.
+            for (let tries = 0; !texts.includes('after') && tries < 50; tries++) {
+              await member.publish('after')
+              await sleep(200)
+            }
+            expect(texts).toContain('after')
+            for (const stop of unsubscribe) stop()
+            await member.leave()
+          }
+        } finally {
+          errors.mockRestore()
+          at.admin.disconnect()
+        }
+
+        const closed = reports.filter((report) => report.includes(CLOSED))
+        expect({
+          reported: closed.length > 0,
+          allNotOpen: closed.every((report) => report.includes("' is not open")),
+        }).toEqual({ reported: outage.reported, allNotOpen: true })
+      }, 60_000)
+    }
+
+    it(`${store.name}: the room lapsed, as the server that created it is gone: the view closes, and no lane is reported closed`, async () => {
+      const at = await rows.reached(store)
+      const id = `outage-${i}-lapse`
+      // Its head lapses 2.5 s, plus the 5 s past an unheld room's close, after its creation.
+      await createdElsewhere(at.host, id, 2_500)
+      const view = await Room.get(id)
+      const texts: unknown[] = []
+      const unsubscribe = view.subscribe((data) => void texts.push(data))
+      for (let tries = 0; !texts.includes('before') && tries < 25; tries++) {
+        await Room.publish(id, 'before')
+        await sleep(200)
+      }
+      expect(texts).toContain('before')
+
+      const reports: string[] = []
+      const errors = vi.spyOn(console, 'error').mockImplementation((error) => void reports.push(String(error)))
+      try {
+        at.subscriber.to('')
+        await vi.waitFor(async () => expect(await getRoomPlane().direct.reads.readHead(id)).toBeNull(), {
+          timeout: 15_000,
+          interval: 250,
+        })
+        at.subscriber.to(at.host)
+        await vi.waitFor(() => expect(view.isClosed).toBe(true), { timeout: 10_000 })
+      } finally {
+        unsubscribe()
+        errors.mockRestore()
+        at.admin.disconnect()
+      }
+
+      expect(reports.filter((report) => report.includes(CLOSED))).toEqual([])
+    }, 60_000)
+  }
+})
+
+/** Creates room `id`, with `emptyTimeout`, on a server of its own that then stops, on the built packages: no server is
+ *  left to close it once nothing holds it, so its head lapses. */
+async function createdElsewhere(host: string, id: string, emptyTimeout: number): Promise<void> {
+  const server = `
+import { Redis } from 'ioredis'
+import { Room } from '@telefunc/room'
+import { installRedis } from '@telefunc/redis'
+const [host, id, emptyTimeout] = process.argv.slice(1)
+installRedis(new Redis({ host, username: 'telefunc', password: 'pw' }))
+await Room.create(id, { emptyTimeout: Number(emptyTimeout) })
+process.exit(0)
+`
+  const cwd = fileURLToPath(new URL('..', import.meta.url))
+  await promisify(execFile)(process.execPath, ['--input-type=module', '-e', server, host, id, String(emptyTimeout)], {
+    cwd,
+  })
+}

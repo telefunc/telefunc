@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 
-import { decodeClientFrame, encode } from '../wire/frame.js'
+import { decodeClientFrame, encode, isOneFrame, lengthBytes, messageFrames, writeMessageFrame } from '../wire/frame.js'
 import { WIRE_ERROR_CODE, TAG } from '../wire/tags.js'
 import { PREPARE_MAX_FRAME_BYTES, type ReconcilePayload, type ReconciledPayload } from '../wire/payloads.js'
 import { ProtocolViolationError } from '../wire/protocolViolation.js'
@@ -20,6 +20,21 @@ const reconciled = (extra: Partial<ReconciledPayload> = {}): ReconciledPayload =
   ssePostIdleFlushDelay: 7,
   transports: [CHANNEL_TRANSPORT.SSE, CHANNEL_TRANSPORT.WS],
   ...extra,
+})
+
+test('a WANT with subscription parts fits in a WebSocket message alone or followed by another frame', () => {
+  const want = { version: 1, text: false, binary: true, parts: { tracks: ['cursor'] } }
+  const subscribe = encode.want(2, want)
+  const next = encode.close(2, 100, 5)
+  const message = new Uint8Array(lengthBytes(TAG.WANT) + subscribe.byteLength + next.byteLength)
+  const at = writeMessageFrame(message, 0, subscribe, true)
+  writeMessageFrame(message, at, next, false)
+
+  const wanted = { tag: TAG.WANT, index: 2, want }
+  expect(isOneFrame(subscribe)).toBe(true)
+  expect(decodeClientFrame(subscribe)).toEqual(wanted)
+  expect(isOneFrame(message)).toBe(false)
+  expect([...messageFrames(message)].map(decodeClientFrame)).toEqual([wanted, decodeClientFrame(next)])
 })
 
 test('a PREPARE with its session id at the length Telefunc issues them and its attempt at its widest is under its cap', () => {

@@ -26,7 +26,7 @@ const END_CAUSE = {
     scope: 'channel',
     error: () =>
       new ChannelOverflowError(
-        `Channel closed: messages the client hadn't received or the server was still handling exceeded config.channel.maxChannelMemory (${CHANNEL_HOLD_MAX_BYTES / 2 ** 20} MiB by default) or the shared config.channel.maxMemory budget. Read messages faster, send less or await each send and publish(), or raise the budget that was exceeded. For broadcasts that can drop older queued messages to make room for newer ones, use \`lossy: true\`.`,
+        `Channel closed: messages the client hadn't received or the server was still handling exceeded config.channel.maxChannelMemory (${CHANNEL_HOLD_MAX_BYTES / 2 ** 20} MiB by default) or the shared config.channel.maxMemory budget. Read messages faster, send less or await each send and publish(), or raise the budget that was exceeded. For broadcasts that can drop older queued messages to make room for newer ones, publish with \`lossy: true\`.`,
       ),
   },
   /** A reconnect needed frames its sender's replay buffer had dropped to stay within its size. */
@@ -45,6 +45,15 @@ const END_CAUSE = {
     error: () =>
       new ChannelClosedError(
         'Broadcast closed: its subscription did not take effect on the server. Get the broadcast from a telefunction again to subscribe again.',
+      ),
+  },
+  /** A broadcast's subscription that was in effect ended: its backend ended it for good. What the backend said stays on
+   *  the server. */
+  ended: {
+    code: WIRE_ERROR_CODE.ENDED,
+    error: () =>
+      new ChannelClosedError(
+        'Broadcast closed: its subscription was in effect on the server until its backend ended it. Get the broadcast from a telefunction again to subscribe again.',
       ),
   },
   /** A graceful close's deadline passed before both ends were done: from the end that decides the close. */

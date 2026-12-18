@@ -1,4 +1,11 @@
-export { ChannelClosedError, ChannelOverflowError, ChannelCloseUnknownError, ChannelPageLeftError }
+export {
+  ChannelClosedError,
+  ChannelOverflowError,
+  ChannelCloseUnknownError,
+  ChannelPageLeftError,
+  isChannelOverflowError,
+  isExpectedChannelFailure,
+}
 
 import { NetworkError } from '../../shared/NetworkError.js'
 import { markErrorClass } from '../../shared/markErrorClass.js'
@@ -23,9 +30,17 @@ class ChannelOverflowError extends Error {
   }
 }
 
-/** The connection dropped before both ends could confirm the outcome of a channel close.
- * https://telefunc.com/channel#errors
- */
+function isChannelOverflowError(thing: unknown): thing is ChannelOverflowError {
+  return thing instanceof ChannelOverflowError
+}
+
+function isExpectedChannelFailure(err: unknown): err is ChannelClosedError | ChannelOverflowError | NetworkError {
+  return err instanceof ChannelClosedError || err instanceof ChannelOverflowError || err instanceof NetworkError
+}
+
+/** A channel whose connection was lost during its close, on either end: the verdict that both ends' cleanups finished
+ *  within the timeout couldn't cross, so whether they did can't be known. It is a channel `NetworkError`, so code that
+ *  handles a lost connection handles it; where a lost connection is why, `cause` is its error. */
 class ChannelCloseUnknownError extends NetworkError {
   constructor(options?: { cause?: unknown }) {
     super(

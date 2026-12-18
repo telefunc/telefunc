@@ -7,8 +7,9 @@ export default {
   // cert from Caddy's auto-generated local CA — Chromium has no reason to trust that CA, so
   // we tell it to skip cert validation. Same flag is harmless for non-docker tests that
   // already speak HTTP or have a real cert chain.
+  // The fake camera, granted without a prompt, feeds the playground's video chat page.
   chromiumLaunchOptions: {
-    args: ['--ignore-certificate-errors'],
+    args: ['--ignore-certificate-errors', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'],
   },
 }
 
@@ -41,6 +42,17 @@ function getCiJobs() {
     {
       name: 'TypeScript',
       command: 'pnpm run test:types',
+      setups: [ubuntu],
+    },
+    {
+      name: 'Released API',
+      command: 'pnpm run test:released-api',
+      setups: [ubuntu],
+    },
+    // @telefunc/redis against Redis 7.0.0 and 7.4.12, Valkey 7.2.5 and 8.1.1, each store in Docker
+    {
+      name: 'Redis stores',
+      command: 'pnpm run test:redis-stores',
       setups: [ubuntu],
     },
 
@@ -85,7 +97,17 @@ function getCiJobs() {
           '.test-preview.channel-slow-ping.ws.test.ts',
           '.test-preview.channel-max-memory.ws.test.ts',
         ],
-        'Bun and Deno': ['.test-preview.channel.bun.test.ts', '.test-preview.channel.deno.test.ts'],
+        'Bun and Deno': [
+          '.test-preview.channel.bun.test.ts',
+          '.test-preview.channel.deno.test.ts',
+          '.test-preview.room.bun.test.ts',
+          '.test-preview.room.deno.test.ts',
+        ],
+        'Room and publish': [
+          '.test-preview.room-redis.ws.test.ts',
+          '.test-preview.room-timeouts.ws.test.ts',
+          '.test-preview.publish.ws.test.ts',
+        ],
         'Cloudflare, SSE': [
           '.test-preview.binary-inline.sse.cloudflare.test.ts',
           '.test-preview.channel.sse.cloudflare.test.ts',
@@ -96,6 +118,7 @@ function getCiJobs() {
           '.test-preview.channel.ws.cloudflare.test.ts',
         ],
         Docker: ['.test-docker.binary-inline.sse.test.ts', '.test-docker.binary-inline.ws.test.ts'],
+        'Docker, Redis': ['.test-docker.redis-room.test.ts', '.test-docker.redis-cluster.test.ts'],
       },
     },
     {
@@ -131,7 +154,7 @@ function tolerateError({ logSource, logText }) {
       //   - vite:css (7%)
       //   - ud:catch-all (7%)
       // See https://rolldown.rs/options/checks#plugintimings for more details.
-      '[PLUGIN_TIMINGS] Your build spent significant time in plugins.',
+      '[PLUGIN_TIMINGS] Your build spent significant time in plugin',
       // [22:41:29.864][\examples\next][npm run dev][stderr] Watchpack Error (initial scan): Error: EINVAL: invalid argument, lstat 'D:\DumpStack.log.tmp'
       'Watchpack Error (initial scan)',
       // Error: [DocPress][Warning] prop `text` is deprecated

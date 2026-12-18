@@ -3,6 +3,7 @@ import * as path from 'node:path'
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from 'node:http'
 import { Hono } from 'hono'
 import vike from '@vikejs/hono'
+import { Cluster, type Redis } from 'ioredis'
 import { installRedis } from '@telefunc/redis'
 import { config, onBug, serve } from 'telefunc'
 import { Telefunc } from 'telefunc/node'
@@ -10,8 +11,10 @@ import { Telefunc as TelefuncBun } from 'telefunc/bun'
 import { Telefunc as TelefuncDeno } from 'telefunc/deno'
 import { cleanupState } from './cleanup-state'
 import { redis } from './redis'
+import { installFailingBackend } from './failing-backend'
 import { PING_INTERVAL_MS } from './laneEnv'
 import { mountTestControl, onTelefuncRequest, controlNodeServer } from './testControl'
+import { mountBackendControl } from './backendTestControl'
 import { telefunctions as rxjsTelefunctions } from './pages/rxjs/client/telefunctions'
 
 config.channel.pingInterval = PING_INTERVAL_MS
@@ -30,9 +33,25 @@ onBug((err) => {
   cleanupState[`bug:${err instanceof Error ? err.message : String(err)}`] = 'reported'
 })
 
-if (redis) {
+// The Redis nodes the instances share, for the test routes below.
+let redisNodes = (): Redis[] => (redis ? [redis] : [])
+
+if (process.env.REDIS_CLUSTER_NODES) {
+  const nodes = process.env.REDIS_CLUSTER_NODES.split(',').map((entry) => {
+    const separator = entry.lastIndexOf(':')
+    const host = entry.slice(0, separator)
+    const port = Number(entry.slice(separator + 1))
+    return { host, port }
+  })
+  const cluster = new Cluster(nodes)
+  installRedis(cluster)
+  redisNodes = () => cluster.nodes('master')
+  console.log(`[INST=${INST}] Redis Cluster backend installed (${nodes.length} seeds)`)
+} else if (redis) {
   installRedis(redis)
-  console.log(`[INST=${INST}] Redis broadcast transport installed`)
+  console.log(`[INST=${INST}] Redis backend installed`)
+} else {
+  installFailingBackend()
 }
 
 // Translate Ctrl-C / docker-stop into a clean `process.exit(0)`. Without this, Node's
@@ -52,6 +71,8 @@ const tfDeno = 'Deno' in globalThis ? new TelefuncDeno({ telefunctions }) : unde
 // On Bun and Deno, fetch() answers /_telefunc before the app's route.
 const tf = tfBun || tfDeno ? undefined : new Telefunc({ telefunctions })
 const app = new Hono()
+// Vike's middlewares go before the app's routes, its handlers and pages after them.
+vike(app)
 
 // Bench toggle: when `TELEFUNC_NATIVE=1` the `/_telefunc` route feeds the raw
 // Node `IncomingMessage` / `ServerResponse` into `tf.serve({ req, res })`,
@@ -66,6 +87,7 @@ console.log(
 )
 
 mountTestControl(app)
+mountBackendControl(app, { instance: INST, redisNodes: () => redisNodes() })
 
 function testUserContext(request: Request) {
   const user = request.headers.get('x-test-user')
@@ -96,8 +118,6 @@ app.all('/_telefunc', async (c) => {
   const response = await tf!.serve({ request: c.req.raw, context: testUserContext(c.req.raw) })
   return response ?? c.text('Not found', 404)
 })
-
-vike(app)
 
 // HTTPS via `certs/localhost.{pem,-key.pem}` next to the playground root (resolved
 // from `process.cwd()` — start the server from `test/playground-stream/`). Generate:

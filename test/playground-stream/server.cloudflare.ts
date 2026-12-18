@@ -1,14 +1,11 @@
 // `pnpm preview:cloudflare`'s server entry, in place of +server.ts (vite.config.ts): the same telefunctions and test routes
 // on Cloudflare Workers.
 export { TelefuncDurableObject }
-export default { fetch }
+// A Hono app is a module Worker: its `fetch` answers each request.
+export { worker as default }
 
-import type {
-  DurableObjectNamespace,
-  DurableObjectState,
-  ExecutionContext,
-} from '@cloudflare/workers-types/experimental'
-import vike from 'vike/fetch'
+import type { DurableObjectNamespace, DurableObjectState } from '@cloudflare/workers-types/experimental'
+import vike from '@vikejs/hono'
 import { Hono } from 'hono'
 import { config, onBug } from 'telefunc'
 import { Telefunc } from 'telefunc/cloudflare'
@@ -47,6 +44,8 @@ const SESSIONS_OBJECT = 'telefunc-shard-weur-0'
 /** Another Durable Object of the same isolate, whose `/api/other-object/*` routes the GC test reaches. */
 const OTHER_OBJECT = 'telefunc-shard-weur-other'
 
+const worker = workerApp()
+
 class TelefuncDurableObject extends tf.TelefuncDurableObject {
   private readonly app = new Hono()
   /** What this object's GcRegistry waits on, and what forgets it. */
@@ -81,16 +80,20 @@ class TelefuncDurableObject extends tf.TelefuncDurableObject {
   }
 }
 
-// vike/fetch is typed for universal-middleware, and is a Cloudflare handler at runtime.
-const vikeFetch = vike.fetch as unknown as (request: Request, env: Env, ctx: ExecutionContext) => Promise<Response>
-
-async function fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-  const { pathname } = new URL(request.url)
-  if (pathname.startsWith('/api/')) {
-    const name = pathname.startsWith('/api/other-object/') ? OTHER_OBJECT : SESSIONS_OBJECT
-    const object = env.TelefuncDurableObject.get(env.TelefuncDurableObject.idFromName(name))
+function workerApp() {
+  const app = new Hono<{ Bindings: Env }>()
+  app.all('/api/*', async (c) => {
+    const name = c.req.path.startsWith('/api/other-object/') ? OTHER_OBJECT : SESSIONS_OBJECT
+    const object = c.env.TelefuncDurableObject.get(c.env.TelefuncDurableObject.idFromName(name))
     // The Workers types' own `Request` and `Response`, which are the DOM's at runtime.
-    return (await object.fetch(request as never)) as unknown as Response
-  }
-  return (await tf.serve({ request, env })) ?? vikeFetch(request, env, ctx)
+    return (await object.fetch(c.req.raw as never)) as unknown as Response
+  })
+  // Telefunc answers its requests and WebSocket upgrades; Vike renders the rest.
+  app.use(async (c, next) => {
+    const response = await tf.serve({ request: c.req.raw, env: c.env })
+    if (response) return response
+    await next()
+  })
+  vike(app)
+  return app
 }
