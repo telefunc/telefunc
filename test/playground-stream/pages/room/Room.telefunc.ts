@@ -23,6 +23,10 @@ export {
   onWatchRoom,
   onWatchRoomAsSelf,
   onGetWatched,
+  onWatchRoomPresence,
+  onJoinPresenceActors,
+  onSetActorPresence,
+  onLeavePresenceActors,
   onWatchRoomTrack,
   onGetWatchedTrack,
   onHoldRetainedReads,
@@ -273,7 +277,9 @@ type ChatMsg = { kind: 'chat'; text: string }
 
 async function onCreateTypedRoom(roomId: string) {
   return anyoneCanJoin(
-    await Room.create<{ topic: string }, { name: string }, ChatMsg>(roomId, { meta: { topic: 'typed' } }),
+    await Room.create<{ topic: string }, { name: string }, ChatMsg, { x: number }>(roomId, {
+      meta: { topic: 'typed' },
+    }),
   )
 }
 
@@ -422,6 +428,46 @@ async function watchRoom(roomId: string) {
 
 async function onGetWatched(roomId: string) {
   return watched.get(roomId) ?? []
+}
+
+const presenceActors = new Map<string, Map<string, LocalParticipant>>()
+
+/** A server-side view watching a room's presence, kept like `onWatchRoom()`'s: `onGetWatched('presence:<roomId>')`. */
+async function onWatchRoomPresence(roomId: string) {
+  const room = await Room.get(roomId)
+  const key = `presence:${roomId}`
+  watchedRooms.set(key, room)
+  room.onPresence((list) => {
+    watched.set(
+      key,
+      list.map(({ participant, state }) => [String(participant.meta.name), state]),
+    )
+  })
+}
+
+/** Joins named server-side participants (outside any browser tab's page) and returns their ids. */
+async function onJoinPresenceActors(roomId: string, names: string[]) {
+  const room = await Room.get(roomId)
+  const map = new Map<string, LocalParticipant>()
+  presenceActors.set(roomId, map)
+  const ids: Record<string, string> = {}
+  for (const name of names) {
+    const member = await room.join({ meta: { name } })
+    map.set(name, member)
+    ids[name] = member.id
+  }
+  return ids
+}
+
+async function onSetActorPresence(roomId: string, updates: Array<[string, Record<string, unknown> | null]>) {
+  const actors = presenceActors.get(roomId)
+  for (const [name, state] of updates) actors?.get(name)?.setPresence(state)
+}
+
+async function onLeavePresenceActors(roomId: string) {
+  const actors = presenceActors.get(roomId)
+  presenceActors.delete(roomId)
+  for (const actor of actors?.values() ?? []) await actor.leave()
 }
 
 const watchedTracks = new Map<string, { frames: number[]; lossy: number[] }>()

@@ -1,10 +1,11 @@
-export { PendingDmReplies, roomResult, receiveFromPage, assertPublishShield, closeAfterReconnectWindow }
+export { PendingDmReplies, roomResult, receiveFromPage, assertPublishShield, admitsPresence, closeAfterReconnectWindow }
 
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { ROOM_DM_ACK_TIMEOUT_MS } from './constants.js'
-import { ProtocolViolationError, reconnectWindow, type ServerBroadcastEnd } from 'telefunc/__internal'
+import { ProtocolViolationError, parsePeerText, reconnectWindow, type ServerBroadcastEnd } from 'telefunc/__internal'
 import { ShieldValidationError, type ShieldValidator } from 'telefunc'
 import { reportRoomError } from './reportRoomError.js'
+import { isRecord } from '../shared/arguments.js'
 import { DM_FAILURE, ROOM_BUG_MESSAGE, toRoomFailure } from '../shared/errors.js'
 import type { RoomFailure, RoomResult } from '../shared/protocol.js'
 assertIsNotBrowser()
@@ -69,4 +70,13 @@ function assertPublishShield(validate: ShieldValidator | undefined, data: unknow
   if (!validate) return
   const result = validate(data)
   if (result !== true) throw new ShieldValidationError(result)
+}
+
+/** Whether the presence shield admits a page's presence, `null` for none; one no client library sends ends the page's
+ *  wire. */
+function admitsPresence(validate: ShieldValidator | undefined, presence: string | null): boolean {
+  if (presence === null) return true
+  const state = parsePeerText(presence)
+  if (!isRecord(state)) throw new ProtocolViolationError('malformed Room presence')
+  return validate === undefined || validate(state) === true
 }

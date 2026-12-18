@@ -15,11 +15,13 @@ type RosterPart = { index: number; ids: string[]; more: boolean }
 /** A part's body for the clients that see no hidden member, and whether the part holds a hidden member. */
 type PartBody = { body: PublishBody; hidden: boolean }
 
-/** A client the view's roster and presence events reach. */
+/** A client the view's roster and its events reach. */
 interface RosterClient {
   relayEventBody(body: PublishBody): void
   /** A roster part's members this client gets: `visible`, or with the hidden members of `part` it was handed. */
   rosterMembers(part: MemberSnapshot[], visible: MemberSnapshot[]): MemberSnapshot[]
+  /** It was sent every member, as the view holds them. */
+  rosterSettled(): void
 }
 
 type RosterStreamOptions = {
@@ -75,6 +77,7 @@ class RosterStream {
       return true
     } finally {
       this.reconciling = false
+      for (const client of this.clients) if (this.sentTo(client)) client.rosterSettled()
     }
   }
 
@@ -140,7 +143,9 @@ class RosterStream {
   /** `body` to `client`, whose stream ends with the part's last. */
   private relay(client: RosterClient, part: RosterPart, body: PartBody['body']): void {
     client.relayEventBody(body)
-    if (!part.more) this.streamOf.delete(client)
+    if (part.more) return
+    this.streamOf.delete(client)
+    if (this.settled) client.rosterSettled()
   }
 }
 

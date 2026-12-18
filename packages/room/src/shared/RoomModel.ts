@@ -41,13 +41,15 @@ type MemberEntry = {
   meta: MemberMeta
   joinedAt: number
   identity: string | null
-  /** An off-presence participant: a member for routing/discovery, excluded from every presence read (`count`,
+  /** A hidden participant: a member for routing/discovery, excluded from every roster read (`count`,
    *  `snapshot`, `onJoin`/`onLeave`/`onEmpty`). Any number per room. */
   hidden: boolean
   left: boolean
   leaveCause?: LeaveCause
   /** The values packages set on the member (`defineParticipantField()`), replaced whole on each set. */
   fields: Readonly<Record<string, unknown>>
+  /** Its presence, serialized as it is sent; `null` for none. */
+  presence: string | null
 }
 
 /** A message's sender: the member's entry, or the snapshot of a sender this model doesn't have. */
@@ -91,6 +93,8 @@ interface RoomModelOwner {
   /** This side's own connection to a member it holds, shown in place of the room's record of it; `null` for one it
    *  doesn't hold. */
   heldConnection?(id: string): boolean | null
+  /** This side's own presence for a member it holds, seeded when the member enters the model; `null` for none. */
+  heldPresence?(id: string): string | null
   /** A known member's meta update applied, from an event, an accepted write, a stamp or a roster: the side hands it to
    *  the participant it holds of that member. */
   onMemberMeta(id: string, update: MemberMetaUpdate): void
@@ -200,7 +204,7 @@ class RoomModel {
     return this.members.values()
   }
 
-  /** Every member's entry but the hidden ones', which no presence read lists. */
+  /** Every member's entry but the hidden ones', which no roster read lists. */
   visibleEntries(): MemberEntry[] {
     return [...this.members.values()].filter((entry) => !entry.hidden)
   }
@@ -219,6 +223,17 @@ class RoomModel {
   /** Bumped on every observable change: a roster read at one version lists the same members as any other read at it. */
   get version(): number {
     return this.stateVersion
+  }
+
+  /** A member's presence, serialized, or `null` for none; returns whether it changed. One for a member this model doesn't
+   *  know is dropped: a leave took it with the member, and one another process relayed before the member's join reached
+   *  this one shows at the member's next change. */
+  setPresence(id: string, serialized: string | null): boolean {
+    const entry = this.members.get(id)
+    if (!entry || entry.presence === serialized) return false
+    entry.presence = serialized
+    for (const state of [...this.states]) state.presenceChanged(entry)
+    return true
   }
 
   /** The entry of a revived `RemoteParticipant`: the member's, where this room has it. A room arrives with its whole
@@ -306,7 +321,7 @@ class RoomModel {
     // A known member's join echo has nothing new: its meta is the admission meta, frozen before any guard.
     if (this.members.has(member.id)) return false
     const entry = this.createEntry(member)
-    // A hidden participant is no presence event (no count, no `onJoin`), but the roster changed, so `onChange` fires.
+    // A hidden participant is no join event (no count, no `onJoin`), but the roster changed, so `onChange` fires.
     if (entry.hidden) {
       this.bumpState()
       return true
@@ -329,7 +344,7 @@ class RoomModel {
     entry.leaveCause = cause
     this.members.delete(entry.id)
     if (entry.hidden) this.hiddenMembers--
-    // A hidden participant's leave is no presence event either; its own handlers and listener release still run.
+    // A hidden participant's leave is no leave event either; its own handlers and listener release still run.
     if (!entry.hidden && !this._rosterKnown) this.seedCount = Math.max(0, this.seedCount - 1)
     this.bumpState()
     for (const state of [...this.states]) state.left(entry, cause)
@@ -513,6 +528,7 @@ class RoomModel {
 
   private createEntry(entrySeed: MemberSnapshot): MemberEntry {
     const entry = newEntry(entrySeed, this.metaRewinds)
+    entry.presence = this.owner.heldPresence?.(entry.id) ?? null
     this.members.set(entry.id, entry)
     if (entry.hidden) this.hiddenMembers++
     return entry
@@ -531,6 +547,7 @@ function newEntry(
     hidden: hidden === true,
     left: false,
     fields: NO_FIELDS,
+    presence: null,
   }
 }
 

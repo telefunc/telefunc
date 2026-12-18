@@ -14,6 +14,8 @@ export type {
   JoinOptions,
   PublishOptions,
   ParticipantMeta,
+  PresenceState,
+  ParticipantPresence,
   ReadonlyMeta,
   LocalParticipant,
   RemoteParticipant,

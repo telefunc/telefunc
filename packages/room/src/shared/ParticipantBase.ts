@@ -1,6 +1,7 @@
 export { ParticipantBase }
 export type { ParticipantBaseOptions, MemberLink }
 
+import { parse } from '@brillout/json-serializer/parse'
 import { stringify } from '@brillout/json-serializer/stringify'
 import {
   invokeChannelListener,
@@ -16,11 +17,13 @@ import {
 } from 'telefunc/__internal'
 import { Abort } from 'telefunc/client'
 import { assert, assertUsage } from '../utils/assert.js'
+import { ROOM_PRESENCE_MAX_BYTES } from './constants.js'
 import { makeDisposer, replayToLateListener, type ListenerOptions } from './disposer.js'
 import { DM_FAILURE, participantLeftError } from './errors.js'
 import {
   assertKnownOptions,
   assertPublishOptions,
+  mergeAttributes,
   ownLeaveCause,
   ownDelivered,
   ownMetaArgument,
@@ -29,6 +32,8 @@ import {
   senderSnapshot,
 } from './arguments.js'
 import { MemberMeta, type MetaRewinds, type MetaWrite } from './MemberMeta.js'
+import { freezeMeta } from './freezeMeta.js'
+import { metaOf } from './readers.js'
 import { localParticipantKey, type LocalBacking } from './participantFields.js'
 import type { RoomRemotes } from './RoomView.js'
 import { DEFAULT_TRACK, encodeBinaryFrame, encodeMessageFrame, publicTrack, trackKey, type TrackKey } from './binary.js'
@@ -45,6 +50,7 @@ import type {
   LeaveCause,
   LocalParticipant,
   ParticipantMeta,
+  PresenceState,
   PublishOptions,
   RoomSendReceipt,
   Sender,
@@ -73,10 +79,12 @@ interface MemberLink {
   /** Resolves once the room performed it and this side applied what it changed for the member: its accepted meta, or
    *  its leave, which ends the participant. */
   request(from: string, req: MemberRequest): Promise<unknown>
+  /** `from`'s presence changed to `serialized` (`null`: none), which the link sends at its tick. */
+  presenceChanged(from: string, serialized: string | null): void
 }
 
 type ParticipantBaseOptions<Link extends MemberLink = MemberLink> = {
-  participant: { id: string; meta: ParticipantMeta; selfDelivery: boolean; identity: string | null }
+  participant: { id: string; meta: ParticipantMeta; selfDelivery: boolean; identity: string | null; presence?: string }
   /** Shared with its room view's members; a participant a client holds without a room view has its own. */
   rewinds: MetaRewinds
   link: Link
@@ -86,7 +94,7 @@ type ParticipantBaseOptions<Link extends MemberLink = MemberLink> = {
  *  supplies its link and what it reads its room through. */
 abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements LocalParticipant {
   /** Phantom: the publish shield rides the type only (see `RoomShield`), never a runtime field. */
-  declare readonly [TELEFUNC_SHIELDS]: { data: unknown }
+  declare readonly [TELEFUNC_SHIELDS]: { data: unknown; presence: PresenceState }
   readonly id: string
   readonly identity: string | null
   readonly selfDelivery: boolean
@@ -122,6 +130,7 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
   private pendingInboxBytes = 0
   /** Its meta writes the room hasn't answered yet. */
   private metaWrites = 0
+  private _presence: { state: PresenceState; serialized: string } | null = null
   protected readonly link: Link
 
   constructor({ participant, rewinds, link }: ParticipantBaseOptions<Link>) {
@@ -130,6 +139,7 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     this.selfDelivery = participant.selfDelivery
     this.identity = participant.identity
     this.link = link
+    if (participant.presence !== undefined) this._acceptPresence(participant.presence)
   }
 
   get meta(): ParticipantMeta {
@@ -247,6 +257,49 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     } finally {
       this.metaWrites--
     }
+  }
+
+  get presence(): PresenceState | null {
+    return this._presence?.state ?? null
+  }
+
+  setPresence(presence: PresenceState | null): void {
+    this.writePresence(presence === null ? null : ownMetaArgument(presence, 'setPresence() presence'))
+  }
+
+  updatePresence(presence: PresenceState): void {
+    this.writePresence(mergeAttributes(this.presence ?? {}, ownMetaArgument(presence, 'updatePresence() presence')))
+  }
+
+  /** A participant that left has no presence to change, and a presence equal to its own changes nothing. */
+  private writePresence(state: PresenceState | null): void {
+    if (this._left) return
+    const next = state === null ? null : { state, serialized: stringify(state) }
+    const serialized = next?.serialized ?? null
+    if (serialized === this._presenceSerialized) return
+    assertUsage(
+      serialized === null || utf8ByteLength(serialized) <= ROOM_PRESENCE_MAX_BYTES,
+      `Presence exceeds ${ROOM_PRESENCE_MAX_BYTES / 1024} KiB serialized: send larger values in messages`,
+    )
+    this.link.presenceChanged(this.id, serialized)
+    this._presence = next
+    this._onPresenceWritten()
+  }
+
+  /** @internal Presence applied from the other end (initial handoff, server write, or client declaration): updates local
+   *  state without feeding back into `link.presenceChanged()`. */
+  _acceptPresence(serialized: string | null): void {
+    if (serialized === this._presenceSerialized) return
+    this._presence =
+      serialized === null ? null : { state: freezeMeta(metaOf(parse(serialized), 'A presence')), serialized }
+  }
+
+  /** Subclass hook after a local `setPresence()`/`updatePresence()` took effect. */
+  protected _onPresenceWritten(): void {}
+
+  /** @internal Its presence as its link sends it. */
+  get _presenceSerialized(): string | null {
+    return this._presence?.serialized ?? null
   }
 
   async leave(): Promise<void> {
@@ -541,6 +594,7 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     if (this.leftCause) return
     const ownedCause = ownLeaveCause(cause)
     this.leftCause = ownedCause
+    this._presence = null
     this.releaseDemand()
     // Held ack DMs will never be handled now, so fail their senders instead of hanging them.
     const held = this.pendingInbox
