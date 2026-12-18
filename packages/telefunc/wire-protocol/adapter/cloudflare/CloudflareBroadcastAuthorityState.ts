@@ -1,22 +1,12 @@
 /// <reference types="@cloudflare/workers-types" />
 export { CloudflareBroadcastAuthorityState }
 
-import { integerColumn, type DurableStorage, type SqlStore } from './sqlStorage.js'
+import type { DurableStorage } from './sqlStorage.js'
+import { SequenceBlocks } from './SequenceBlocks.js'
 import { broadcastRouteKey } from '../../backend/broadcast/routeKey.js'
-import {
-  grantHolder,
-  initLeaseSchema,
-  leaseRegistered,
-  liveLeases,
-  nextLeaseSweep,
-  registerLease,
-  removeLease,
-  renewLease,
-  sweepLeases,
-  type LeaseRegistered,
-  type LeaseRemoved,
-  type LeaseRenewed,
-} from './leases.js'
+import type { BroadcastRoute } from '../../backend/driver.js'
+import type { OrderingInfo } from '../../backend/driverOrdering.js'
+import { leaseRegistered, Leases, type LeaseRegistered, type LeaseRemoved, type LeaseRenewed } from './leases.js'
 import type {
   MemberPlacement,
   BroadcastLeaseRequest,
@@ -24,33 +14,24 @@ import type {
   BroadcastReleaseRequest,
 } from './broadcastRpc.js'
 
-const AUTHORITY_SCHEMA = 'CREATE TABLE IF NOT EXISTS broadcast_key (key TEXT PRIMARY KEY, seq INTEGER NOT NULL)'
-
 /** The Broadcast state of a key authority DO, in its SQLite storage: each key's `seq` and each route's member presence.
  *  The tables are created on first use, so a DO in another role never has them. */
 class CloudflareBroadcastAuthorityState {
   private readonly storage: DurableStorage
-  private schema = false
+  private readonly leases: Leases<MemberPlacement>
+  private readonly sequences: SequenceBlocks
   /** The alarm this run of the object set, null for none; undefined until it first sets or clears it. */
   private alarmAt: number | null | undefined = undefined
 
   constructor(state: { storage: DurableStorage }) {
     this.storage = state.storage
-  }
-
-  nextSequence(key: string): number {
-    const sql = this.sql()
-    return this.storage.transactionSync(() => {
-      const row = sql.exec('SELECT seq FROM broadcast_key WHERE key = ?', key).toArray()[0]
-      const seq = (row === undefined ? 0 : integerColumn(row, 'seq')) + 1
-      sql.exec('INSERT OR REPLACE INTO broadcast_key (key, seq) VALUES (?, ?)', key, seq)
-      return seq
-    })
+    this.sequences = new SequenceBlocks(this.storage.sql)
+    this.leases = new Leases(this.storage.sql)
   }
 
   /** A grant for a member DO's writes of presence here; a member DO that holds no presence lapses with its grant. */
   async grant(member: string): Promise<number> {
-    const grant = this.transaction((sql) => grantHolder(sql, member, Date.now()))
+    const grant = this.storage.transactionSync(() => this.leases.grant(member, Date.now()))
     await this.scheduleSweep()
     return grant
   }
@@ -58,8 +39,8 @@ class CloudflareBroadcastAuthorityState {
   /** The RPC reply waits for the write. A hold that came before is answered as it was. */
   async hold({ key, kind, member, lease, bucket, order }: BroadcastHoldRequest): Promise<LeaseRegistered> {
     const scope = broadcastRouteKey({ key, kind })
-    const held = this.transaction((sql) =>
-      registerLease(sql, { scope, holder: member, lease, bucket }, order, Date.now()),
+    const held = this.storage.transactionSync(() =>
+      this.leases.register({ scope, holder: member, lease, bucket }, order, Date.now()),
     )
     await this.scheduleSweep()
     return leaseRegistered(held)
@@ -67,37 +48,38 @@ class CloudflareBroadcastAuthorityState {
 
   renew({ key, kind, member, lease }: BroadcastLeaseRequest): LeaseRenewed {
     const scope = broadcastRouteKey({ key, kind })
-    return this.transaction((sql) => renewLease(sql, scope, member, lease, Date.now()))
+    return this.leases.renew(scope, member, lease, Date.now())
   }
 
   async release({ key, kind, member, lease, order }: BroadcastReleaseRequest): Promise<LeaseRemoved> {
     const scope = broadcastRouteKey({ key, kind })
-    const removed = this.transaction((sql) => removeLease(sql, scope, member, lease, order, Date.now()))
+    const removed = this.storage.transactionSync(() => this.leases.remove(scope, member, lease, order, Date.now()))
     await this.scheduleSweep()
     return removed
   }
 
-  /** Drops the holders that went idle, so a key nobody holds stores no lease row once `LEASE_TTL_MS` passed. */
+  /** Reclaims expired holders and reschedules for the next deadline. */
   async alarm(): Promise<void> {
     this.alarmAt = null
-    this.transaction((sql) => sweepLeases(sql, Date.now()))
+    this.storage.transactionSync(() => this.leases.sweep(Date.now()))
     await this.scheduleSweep()
+  }
+
+  /** The next `seq` of a publish of `route`'s key, and the route's live presence then. */
+  sequencedPresence(route: BroadcastRoute, now: number): { info: OrderingInfo; presence: MemberPlacement[] } {
+    const info = this.sequences.next(route.key, now)
+    return { info, presence: this.livePresence(broadcastRouteKey(route), info.timestamp) }
   }
 
   /** The route's member DOs whose presence is unexpired, each with its bucket. */
   livePresence(routeKey: string, now: number): MemberPlacement[] {
-    return liveLeases(this.sql(), [routeKey], now, (member, bucket) => ({ member, bucket }))
-  }
-
-  private transaction<T>(fn: (sql: SqlStore) => T): T {
-    const sql = this.sql()
-    return this.storage.transactionSync(() => fn(sql))
+    return this.leases.live([routeKey], now, (member, bucket) => ({ member, bucket }))
   }
 
   /** Sets the alarm to when a holder may next go idle in the turn of the write that changed it, with no `await`
    *  between them, so both are stored or neither. An earlier alarm sets the next one when it fires. */
   private scheduleSweep(): Promise<void> {
-    const next = nextLeaseSweep(this.sql())
+    const next = this.leases.nextSweep(Date.now())
     const current = this.alarmAt
     if (next === null) {
       if (current === null) return Promise.resolve()
@@ -107,14 +89,5 @@ class CloudflareBroadcastAuthorityState {
     if (current !== undefined && current !== null && current <= next) return Promise.resolve()
     this.alarmAt = next
     return this.storage.setAlarm(next)
-  }
-
-  private sql(): SqlStore {
-    if (!this.schema) {
-      this.storage.sql.exec(AUTHORITY_SCHEMA)
-      initLeaseSchema(this.storage.sql)
-      this.schema = true
-    }
-    return this.storage.sql
   }
 }

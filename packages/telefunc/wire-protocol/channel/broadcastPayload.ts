@@ -1,4 +1,4 @@
-export { textPayload, binaryPayload, isLossy, binaryData, publishedData }
+export { textPayload, binaryPayload, ownBinaryPayload, isLossy, binaryData, publishedData }
 
 import { assertUsage } from '../../utils/assert.js'
 
@@ -26,6 +26,11 @@ function binaryPayload(data: Uint8Array, lossy = false): Uint8Array {
   payload[0] = lossy ? LOSSY : ESCAPE
   payload.set(data, 1)
   return payload
+}
+
+/** Takes ownership of a `binaryPayload()` result, which already owns its buffer when marked. */
+function ownBinaryPayload(payload: Uint8Array): Uint8Array {
+  return isMarked(payload) ? payload : new Uint8Array(payload)
 }
 
 function isLossy(payload: string | Uint8Array): boolean {

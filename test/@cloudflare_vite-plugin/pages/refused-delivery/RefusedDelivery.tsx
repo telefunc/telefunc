@@ -1,12 +1,13 @@
 export { RefusedDelivery }
 
 import React, { useEffect, useState } from 'react'
-import { onReceived, onSubscribe } from './RefusedDelivery.telefunc'
+import { onHold, onReceived, onRelease, onSubscribe } from './RefusedDelivery.telefunc'
 
 /** Its server subscribes on the broadcast key `?key=` names, as the page `?page=` names; the Worker publishes to it. */
 function RefusedDelivery() {
-  const [state, setState] = useState<{ subscribed: boolean; received: string[] | null }>({
+  const [state, setState] = useState<{ subscribed: boolean; held: boolean; received: unknown[] | null }>({
     subscribed: false,
+    held: false,
     received: null,
   })
   const [hydrated, setHydrated] = useState(false)
@@ -22,6 +23,16 @@ function RefusedDelivery() {
     setState((s) => ({ ...s, subscribed: true }))
   }
 
+  const hold = async () => {
+    await onHold(param('key'))
+    setState((s) => ({ ...s, held: true }))
+  }
+
+  const release = async () => {
+    await onRelease(param('key'))
+    setState((s) => ({ ...s, held: false }))
+  }
+
   const read = async () => {
     const received = await onReceived(param('key'), param('page'))
     setState((s) => ({ ...s, received }))
@@ -33,6 +44,12 @@ function RefusedDelivery() {
       <pre id="refused-delivery-state">{JSON.stringify(state)}</pre>
       <button type="button" id="subscribe" onClick={subscribe}>
         Subscribe
+      </button>
+      <button type="button" id="hold" onClick={hold}>
+        Hold the deliveries to this page's session
+      </button>
+      <button type="button" id="release" onClick={release}>
+        Release them
       </button>
       <button type="button" id="read" onClick={read}>
         Read what the server's subscriber got
