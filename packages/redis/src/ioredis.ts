@@ -189,8 +189,9 @@ type SubscriberSocket = {
   on(event: 'close', listener: () => void): unknown
 }
 
+/** Read from the client, as a client made by another loaded copy of ioredis fails `instanceof Cluster`. */
 function isCluster(redis: RedisClient): redis is Cluster {
-  return redis instanceof Cluster
+  return redis.isCluster
 }
 
 /** What a client connects to: a Cluster's startup nodes, or a server's address, database and Sentinel name. */
