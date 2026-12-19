@@ -1,6 +1,6 @@
 export { planStatement }
 
-import { writesOfCalls, type Catalog } from '../../core/catalog.js'
+import { union, writesOfCalls, type Catalog, type Table, type Write, type Written } from '../../core/catalog.js'
 import { tablesChangedBy, alsoWrites, cascadesOf } from '../../core/effects.js'
 import { names, quote, walk, type Node } from '../../core/tree.js'
 import { HIDDEN_PREFIX, type TableSet } from '../../core/vocabulary.js'
@@ -80,7 +80,7 @@ function planOne(statement: Node, text: string | undefined, names: Names): Plan 
   const ofCalls = setsSession ? { role: UNKNOWN_ROLE, settings: ANY_SETTINGS } : {}
   const setConfigs = setConfigsOf(node)
   if (writing || writingCte || setConfigs.length > 0) {
-    const tables = writing ? written : writtenTables(node, names)
+    const tables = writing ? written : writtenTables(statement, names)
     return {
       kind: 'unknownWrite',
       tables: DATA_STATEMENTS.has(kind) ? ofRows(tables) : 'all',
@@ -109,7 +109,7 @@ function planOne(statement: Node, text: string | undefined, names: Names): Plan 
       if (kind === 'CopyStmt' && !node.is_from) return { kind: 'none' }
       // `TRUNCATE … CASCADE` empties the tables referencing them, whatever their foreign keys' actions.
       if (node.behavior === 'DROP_CASCADE') return { kind: 'unknownWrite', tables: 'unnamed', schemaChange: false }
-      return { kind: 'unknownWrite', tables: ofRows(writtenTables(node, names)), schemaChange: false }
+      return { kind: 'unknownWrite', tables: ofRows(writtenTables(statement, names)), schemaChange: false }
     case 'VariableSetStmt': {
       const role = roleChangeOf(node)
       return { kind: 'session', settings: settingsChangeOf(node), ...(role && { role }) }
@@ -165,7 +165,7 @@ function planWrite(kind: string, node: Node, text: string | undefined, names: Na
   const also = table ? alsoWrites(table, upsert ? ['insert', 'update'] : [statement], assigned, catalog) : 'all'
   // Sent as written when the catalog can't name what else it changes: the locks naming that name its table too.
   if (!table || !text || also === 'all')
-    return { kind: 'unknownWrite', tables: ofRows(writtenTables(node, names)), schemaChange: false }
+    return { kind: 'unknownWrite', tables: ofRows(writtenTables({ [kind]: node }, names)), schemaChange: false }
   const hasOld = catalog.serverVersion >= 180000
   const target = quote(node.relation.alias?.aliasname ?? node.relation.relname)
   // `RETURNING WITH (OLD AS o)` renames the old row: `old` no longer names it.
@@ -289,20 +289,43 @@ function argumentOf(node: Node | undefined): Argument {
   return { kind: 'constant', value: constant.sval?.sval ?? null }
 }
 
-/** The tables a statement may write, with what their writes reach (tables it only reads are included too). */
-function writtenTables(node: Node, { catalog, searchPath }: Names): TableSet {
-  const ids = new Set<string>()
-  const targets: Node[] = []
-  walk({ node }, (key, value) => {
-    if (key === 'relation' || (key === 'RangeVar' && value.relname)) targets.push(value)
+/** The tables a statement may write: those its `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY` and `TRUNCATE` write, with
+ *  what their writes reach, and what reading the tables it names writes (`Table.writes`). */
+function writtenTables(statement: Node, { catalog, searchPath }: Names): TableSet {
+  const written: Written[] = []
+  const read: Table[] = []
+  const queries = new Set<string>()
+  const named: { name: Node; writes?: (Write | undefined)[] }[] = []
+  walk(statement, (key, value) => {
+    if (key === 'CommonTableExpr') queries.add(value.ctename)
+    else if (key === 'RangeVar' && value.relname) named.push({ name: value })
+    else if (key === 'TruncateStmt') {
+      for (const name of value.relations as Node[]) named.push({ name: name.RangeVar, writes: ['truncate'] })
+    } else if (value.relation && key in TARGET_WRITES)
+      named.push({ name: value.relation, writes: TARGET_WRITES[key]!(value) })
   })
-  for (const target of targets) {
-    const named = catalog.named(target as never, searchPath)
-    if (named.length === 0) return 'all'
-    for (const table of named) ids.add(table.id)
+  for (const { name, writes } of named) {
+    const tables = catalog.named(name as never, searchPath)
+    // A name the catalog doesn't know may be a `WITH` query's, which writes nothing.
+    if (tables.length === 0 && !writes && !name.schemaname && queries.has(name.relname)) continue
+    if (tables.length === 0) return 'all'
+    read.push(...tables)
+    for (const table of tables) for (const write of writes ?? []) written.push([table.id, write])
   }
-  return tablesChangedBy(
-    [...ids].map((id) => [id, undefined]),
-    catalog,
+  // A read of a view or of a table with row level security policies calls the functions they call.
+  const reached = read.flatMap((table) =>
+    table.alsoReads === 'all'
+      ? [...catalog.tables.values()]
+      : [table, ...[...table.alsoReads].flatMap((id) => catalog.tables.get(id) ?? [])],
   )
+  return union([tablesChangedBy(written, catalog), ...reached.flatMap((table) => table.writes ?? [])])
+}
+
+/** The writes of each statement writing the rows of its `relation`: any kind (`undefined`) when unknown. */
+const TARGET_WRITES: Record<string, (node: Node) => (Write | undefined)[]> = {
+  InsertStmt: (node) => (node.onConflictClause?.action === 'ONCONFLICT_UPDATE' ? ['insert', 'update'] : ['insert']),
+  UpdateStmt: () => ['update'],
+  DeleteStmt: () => ['delete'],
+  MergeStmt: () => [undefined],
+  CopyStmt: () => ['insert'],
 }
