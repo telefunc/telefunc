@@ -444,7 +444,7 @@ function inherit(rows: CatalogRow['tables'], tables: Map<string, Table>): void {
  *  and any table written for one whose defaults don't parse (`unreadDefaults`). An aggregate reads and writes what its
  *  support functions do, and is one of `Catalog.writingFunctions` when it writes a table: Postgres records every
  *  aggregate as written in C. Calls may go round: each function's tables grow from none until no call adds one. And
- *  which of them may set their session's settings (`Catalog.functionsSettingSession`). */
+ *  which of them may set their session's settings (`functionsSettingSession()`). */
 function effectsOfFunctions(
   functions: CatalogRow['functions'],
   unreadDefaults: ReadonlySet<string>,
@@ -455,21 +455,12 @@ function effectsOfFunctions(
   const writes = new Map<string, TableSet>()
   /** What each function reads and writes, given what the functions it calls read and write so far. */
   const effects: [name: string, read: () => TableSet, written: () => TableSet][] = []
-  /** The functions each of the others calls, by name. */
-  const calls = new Map<string, string[]>()
-  const settingSession = new Set<string>()
+  const bodies: Parsed[] = []
   for (const [name, writing, , , , , , definition, support, plpgsql] of functions) {
     // Parsed once: each pass walks them again.
     const body =
       definition !== null ? bodyOf(definition) : plpgsql !== null ? statementsOfBody('plpgsql', plpgsql) : null
-    const called = support
-      ? support.flatMap(([called, ownC]) => (ownC ? [] : [called]))
-      : writing && body && !unreadDefaults.has(name) && !setsSettings(body.statements)
-        ? catalog.calls(body.statements)
-        : undefined
-    // In C, it computes a value (`Catalog.writingFunctions`).
-    if (called) calls.set(name, [...(calls.get(name) ?? []), ...called])
-    else if (writing) settingSession.add(name)
+    bodies.push({ name, writing, body, support })
     const read = support ? () => readBySupport(support, reads) : () => tablesReadByBody(body, named, catalog, reads)
     const written: () => TableSet = unreadDefaults.has(name)
       ? () => 'all'
@@ -494,6 +485,37 @@ function effectsOfFunctions(
       }
     }
   }
+  return { reads, writes, settingSession: functionsSettingSession(bodies, unreadDefaults, catalog) }
+}
+
+/** A function of the app's, its body parsed (`effectsOfFunctions()`). */
+type Parsed = {
+  name: string
+  writing: boolean
+  body: Body | null
+  support: CatalogRow['functions'][number][8]
+}
+
+/** The functions whose call may set their session's settings (`Catalog.functionsSettingSession`): a writing one whose
+ *  body does or can't be read, or whose defaults don't parse, and one calling such a function. An aggregate calls its
+ *  support functions; in C, a function computes a value (`Catalog.writingFunctions`). */
+function functionsSettingSession(
+  bodies: readonly Parsed[],
+  unreadDefaults: ReadonlySet<string>,
+  catalog: Catalog,
+): Set<string> {
+  const settingSession = new Set<string>()
+  /** The functions each of the others calls, by name. */
+  const calls = new Map<string, string[]>()
+  for (const { name, writing, body, support } of bodies) {
+    const called = support
+      ? support.flatMap(([called, ownC]) => (ownC ? [] : [called]))
+      : writing && body && !unreadDefaults.has(name) && !setsSettings(body.statements)
+        ? catalog.calls(body.statements)
+        : undefined
+    if (called) calls.set(name, [...(calls.get(name) ?? []), ...called])
+    else if (writing) settingSession.add(name)
+  }
   for (let grew = true; grew; ) {
     grew = false
     for (const [name, called] of calls) {
@@ -502,7 +524,7 @@ function effectsOfFunctions(
       grew = true
     }
   }
-  return { reads, writes, settingSession }
+  return settingSession
 }
 
 /** Whether `statements` may set their session's settings: `SET`, `RESET`, `DISCARD`, `set_config()`, or code run as

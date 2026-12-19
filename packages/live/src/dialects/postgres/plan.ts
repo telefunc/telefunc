@@ -132,16 +132,18 @@ function planOne(statement: Node, text: string | undefined, names: Names): Plan 
       const analyze = ((node.options ?? []) as Node[]).some((o) => o.DefElem?.defname === 'analyze')
       return analyze ? planOne(node.query, undefined, names) : { kind: 'none' }
     }
-    default: {
+    default:
       // Schema changes, `CALL`, `DO`, `EXECUTE`, `REFRESH MATERIALIZED VIEW`, ...: anything may have changed.
-      const sets = SETS_SESSIONS.has(kind)
-        ? { settings: ANY_SETTINGS, role: UNKNOWN_ROLE }
-        : SETS_SESSION_STARTS.has(kind)
-          ? { settings: SESSION_STARTS, role: UNKNOWN_ROLE }
-          : {}
-      return { kind: 'unknownWrite', tables: 'all', schemaChange: true, ...sets }
-    }
+      return { kind: 'unknownWrite', tables: 'all', schemaChange: true, ...sessionSetBy(kind) }
   }
+}
+
+/** What a statement of `kind` the planner doesn't follow may set of its session: anything (`SETS_SESSIONS`), or what
+ *  sessions start with (`SETS_SESSION_STARTS`). */
+function sessionSetBy(kind: string): { settings?: SettingsChange; role?: RoleChange } {
+  if (SETS_SESSIONS.has(kind)) return { settings: ANY_SETTINGS, role: UNKNOWN_ROLE }
+  if (SETS_SESSION_STARTS.has(kind)) return { settings: SESSION_STARTS, role: UNKNOWN_ROLE }
+  return {}
 }
 
 function planWrite(kind: string, node: Node, text: string | undefined, names: Names): Plan {
