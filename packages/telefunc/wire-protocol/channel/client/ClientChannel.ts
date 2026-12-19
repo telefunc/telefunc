@@ -350,11 +350,6 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     if (!this.stopped) this.receiveCredit.onDemand(axes, round)
   }
 
-  /** @internal */
-  _acknowledge(): void {
-    this.receiveCredit.acknowledge()
-  }
-
   protected onPeerMessage(data: string, bytes: number): void {
     const t0 = performance.now()
     try {

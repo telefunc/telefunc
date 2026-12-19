@@ -572,7 +572,8 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
 
   /** Each open channel acknowledges what arrived since its last grant, which rides. */
   onBeat(): void {
-    for (const { channel, state } of this.channels.values()) if (state.tag !== 'closed') channel._acknowledge()
+    for (const { channel, state } of this.channels.values())
+      if (state.tag !== 'closed') channel._attach.receiveCredit.acknowledge()
   }
 
   onTransportClosed(transport: ClientChannelTransport, end: TransportEnd = { kind: 'lost' }): void {

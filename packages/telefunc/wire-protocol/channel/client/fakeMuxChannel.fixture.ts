@@ -23,7 +23,6 @@ function fakeMuxChannel(
     _dispatchFrame() {},
     _onGrant() {},
     _onDemand() {},
-    _acknowledge() {},
     _onEnded() {},
     _onConnectionLost() {},
     _attach: new ChannelAttach({

@@ -53,8 +53,6 @@ interface MuxChannel {
   _onGrant(row: GrantRow): void
   /** The server's credit for this channel ran out on `axes`, in rounds of `round` ms (`Infinity`: unmeasured). */
   _onDemand(axes: number, round: number): void
-  /** It acknowledges what arrived since its last grant, which rides. */
-  _acknowledge(): void
   _onEnded(err?: Error): void
   /** Its connection is gone for good. */
   _onConnectionLost(err: Error): void
