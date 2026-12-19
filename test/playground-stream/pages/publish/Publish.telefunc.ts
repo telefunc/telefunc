@@ -343,6 +343,7 @@ async function onServerBroadcastChecks() {
   const firstSeen = Promise.withResolvers<void>()
 
   const received: string[] = []
+  let unsubscribeRejoined: (() => void) | undefined
   const unsubscribeLeaving = Broadcast.subscribe<string>(`${key}:leaving`, (msg) => {
     received.push(msg)
     unsubscribeLeaving()
@@ -351,7 +352,7 @@ async function onServerBroadcastChecks() {
   const unsubscribeJoining = Broadcast.subscribe<string>(`${key}:joining`, (msg) => {
     received.push(msg)
     unsubscribeJoining()
-    Broadcast.subscribe(`${key}:joining`, () => {})
+    unsubscribeRejoined = Broadcast.subscribe(`${key}:joining`, () => {})
     joiningSeen.resolve()
   })
   await Broadcast.publish(`${key}:leaving`, 'leaving')
@@ -365,6 +366,7 @@ async function onServerBroadcastChecks() {
   await Broadcast.publish(`${key}:static`, 'first')
   await within10s(Promise.all([liveSeen.promise, leavingSeen.promise, joiningSeen.promise, firstSeen.promise]))
   unsubscribeLive()
+  unsubscribeRejoined?.()
   unsubscribe()
   await Broadcast.publish(`${key}:static`, 'second')
 

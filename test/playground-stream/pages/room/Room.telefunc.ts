@@ -1375,12 +1375,15 @@ async function onSubscriberDropped(roomId: string) {
     if (whileDown) publishedWhileDown += count
     await Promise.all(sent)
   }
-  await publish(200, false)
-  await whileRedisSubscribersDown(() => publish(200, true))
-  await publish(200, false)
-  // Until each publish arrived or was reported: the subscription is back and has read each lane's start.
-  for (let tries = 1; received + reported < published && tries <= 200; tries++) await sleep(50)
-  stopReporting()
+  try {
+    await publish(200, false)
+    await whileRedisSubscribersDown(() => publish(200, true))
+    await publish(200, false)
+    // Until each publish arrived or was reported: the subscription is back and has read each lane's start.
+    for (let tries = 1; received + reported < published && tries <= 200; tries++) await sleep(50)
+  } finally {
+    stopReporting()
+  }
   if (reported === 0)
     console.log(`subscriber-dropped: the room reported nothing lost: ${JSON.stringify({ published, received })}`)
   return { published, publishedWhileDown, received, reported }
@@ -1419,105 +1422,142 @@ function reportOf(roomId: string, report: (reason: string) => void) {
   }
 }
 
-const atRest = new Map<
-  string,
-  { reported: string[]; arrived: () => number; send: () => Promise<void>; stopReporting: () => void }
->()
+/** What a case's lanes received so far, and a commit on each. */
+type Lanes = { arrived: () => number; send: () => Promise<void> }
+
+/** A case of the connections to Redis dropped under lanes at rest, from its first telefunction to its last. */
+type AtRest = Lanes & {
+  reported: string[]
+  /** Aborted at its end, which ends its Broadcast subscriptions. */
+  signal: AbortSignal
+  /** Ends it: its reports and its subscriptions. */
+  end: () => void
+}
+
+const atRest = new Map<string, AtRest>()
+
+/** Keeps the case of `roomId`, whose lanes `setUp` makes, its Broadcast subscriptions ended by `signal`: once that
+ *  throws, the case ends. */
+async function keepAtRest(roomId: string, setUp: (signal: AbortSignal) => Promise<Lanes>): Promise<void> {
+  const reported: string[] = []
+  const stopReporting = reportOf(roomId, (reason) => reported.push(reason))
+  // We restore the previous value because other cases, such as RedisReconnect.telefunc.ts's, install their own.
+  const { onDeliveryLost } = config.broadcast
+  config.broadcast.onDeliveryLost = ({ reason }) => reported.push(reason)
+  const ended = new AbortController()
+  const end = () => {
+    stopReporting()
+    config.broadcast = onDeliveryLost ? { onDeliveryLost } : {}
+    ended.abort()
+    atRest.delete(roomId)
+  }
+  try {
+    atRest.set(roomId, { reported, signal: ended.signal, end, ...(await setUp(ended.signal)) })
+  } catch (error) {
+    end()
+    throw error
+  }
+}
 
 /** A subscription of each kind this server makes, and a commit on each lane, before the page drops its connections to
  *  Redis. */
 async function onBusyLanes(roomId: string) {
-  const room = anyoneCanJoin(await Room.get(roomId))
-  const alice = await room.join({ meta: { name: 'Alice' } })
-  const bob = await room.join({ meta: { name: 'Bob' } })
-  const view = await Room.get(roomId)
-  const reported: string[] = []
-  const stopReporting = reportOf(roomId, (reason) => reported.push(reason))
-  config.broadcast.onDeliveryLost = ({ reason }) => reported.push(reason)
-  let arrived = 0
-  const arrives = () => arrived++
-  room.subscribe(arrives)
-  room.subscribeBinary(arrives, { track: 'shared' })
-  present(view.getParticipant(alice.id), 'Alice').subscribeBinary(arrives)
-  present(view.getParticipant(bob.id), 'Bob').subscribeBinary(arrives, { track: 'named' })
-  alice.listen(() => 'read')
-  const key = `room:at-rest:${roomId}`
-  Broadcast.subscribe(key, arrives)
-  Broadcast.subscribeBinary(key, arrives)
-  const bytes = new Uint8Array(1)
-  const send = async () => {
-    await alice.publish('text')
-    await alice.publishBinary(bytes, { track: 'own' })
-    await bob.publishBinary(bytes, { track: 'named' })
-    await bob.publishBinary(bytes, { track: 'shared' })
-    await bob.send(alice.id, 'private', { ack: true })
-    await Broadcast.publish(key, 'text')
-    await Broadcast.publishBinary(key, bytes)
-  }
-  await send()
-  // Its lane on the track has no start once it left.
-  const carol = await room.join({ meta: { name: 'Carol' } })
-  await carol.publishBinary(bytes, { track: 'shared' })
-  await carol.leave()
-  atRest.set(roomId, { reported, arrived: () => arrived, send, stopReporting })
+  await keepAtRest(roomId, async (signal) => {
+    const room = anyoneCanJoin(await Room.get(roomId))
+    const alice = await room.join({ meta: { name: 'Alice' } })
+    const bob = await room.join({ meta: { name: 'Bob' } })
+    const view = await Room.get(roomId)
+    let arrived = 0
+    const arrives = () => arrived++
+    room.subscribe(arrives)
+    room.subscribeBinary(arrives, { track: 'shared' })
+    present(view.getParticipant(alice.id), 'Alice').subscribeBinary(arrives)
+    present(view.getParticipant(bob.id), 'Bob').subscribeBinary(arrives, { track: 'named' })
+    alice.listen(() => 'read')
+    const key = `room:at-rest:${roomId}`
+    Broadcast.subscribe(key, arrives, { signal })
+    Broadcast.subscribeBinary(key, arrives, { signal })
+    const bytes = new Uint8Array(1)
+    const send = async () => {
+      await alice.publish('text')
+      await alice.publishBinary(bytes, { track: 'own' })
+      await bob.publishBinary(bytes, { track: 'named' })
+      await bob.publishBinary(bytes, { track: 'shared' })
+      await bob.send(alice.id, 'private', { ack: true })
+      await Broadcast.publish(key, 'text')
+      await Broadcast.publishBinary(key, bytes)
+    }
+    await send()
+    // Its lane on the track has no start once it left.
+    const carol = await room.join({ meta: { name: 'Carol' } })
+    await carol.publishBinary(bytes, { track: 'shared' })
+    await carol.leave()
+    return { arrived: () => arrived, send }
+  })
 }
 
 /** Nothing was published while the connections were down, so nothing is reported, and the lanes deliver again. */
 async function onLanesAfterDrop(roomId: string) {
-  const { reported, arrived, send, stopReporting } = entryOf(atRest, roomId)
-  // Long enough to reconnect and read each lane's start.
-  await sleep(1_000)
-  const before = arrived()
-  await send()
-  await sleep(200)
-  stopReporting()
-  config.broadcast.onDeliveryLost = ({ key, reason }) => console.error(`Broadcast delivery of '${key}' lost: ${reason}`)
-  return { reported, arrivedAfter: arrived() - before }
+  const { reported, arrived, send, end } = entryOf(atRest, roomId)
+  try {
+    // Long enough to reconnect and read each lane's start.
+    await sleep(1_000)
+    const before = arrived()
+    await send()
+    await sleep(200)
+    return { reported, arrivedAfter: arrived() - before }
+  } finally {
+    end()
+  }
 }
 
 /** Lanes the page then rewinds Redis under, as a failover onto a replica that missed the latest writes does: a track and
  *  a key that have a commit on the replica, and the room's lane and a key that don't. */
 async function onLanesBeforeRewind(roomId: string) {
-  const room = anyoneCanJoin(await Room.get(roomId))
-  const alice = await room.join({ meta: { name: 'Alice' } })
-  const reported: string[] = []
-  const stopReporting = reportOf(roomId, (reason) => reported.push(reason))
-  config.broadcast.onDeliveryLost = ({ reason }) => reported.push(reason)
-  let arrived = 0
-  const arrives = () => arrived++
-  room.subscribe(arrives)
-  room.subscribeBinary(arrives, { track: 'shared' })
-  const key = `room:rewound:${roomId}`
-  Broadcast.subscribe(key, arrives)
-  const bytes = new Uint8Array(1)
-  await alice.publishBinary(bytes, { track: 'shared' })
-  await Broadcast.publish(key, 'on the replica')
-  // Long enough to arrive, so the store holds what the snapshot takes.
-  await sleep(200)
-  const send = async () => {
-    await alice.publish('text')
+  await keepAtRest(roomId, async (signal) => {
+    const room = anyoneCanJoin(await Room.get(roomId))
+    const alice = await room.join({ meta: { name: 'Alice' } })
+    let arrived = 0
+    const arrives = () => arrived++
+    room.subscribe(arrives)
+    room.subscribeBinary(arrives, { track: 'shared' })
+    const key = `room:rewound:${roomId}`
+    Broadcast.subscribe(key, arrives, { signal })
+    const bytes = new Uint8Array(1)
     await alice.publishBinary(bytes, { track: 'shared' })
-    await Broadcast.publish(key, 'text')
-  }
-  atRest.set(roomId, { reported, arrived: () => arrived, send, stopReporting })
+    await Broadcast.publish(key, 'on the replica')
+    // Long enough to arrive, so the store holds what the snapshot takes.
+    await sleep(200)
+    const send = async () => {
+      await alice.publish('text')
+      await alice.publishBinary(bytes, { track: 'shared' })
+      await Broadcast.publish(key, 'text')
+    }
+    return { arrived: () => arrived, send }
+  })
 }
 
 /** This server delivers past what the page's snapshot holds. */
 async function onLanesPastRewind(roomId: string) {
   const entry = entryOf(atRest, roomId)
-  const onlyHere = `room:flushed:${roomId}`
-  Broadcast.subscribe(onlyHere, () => {})
-  await Broadcast.publish(onlyHere, 'not on the replica')
-  await entry.send()
-  // The rewind takes its record: what it delivered is lost only once a publish of the new history reaches it.
-  atRest.set(roomId, {
-    ...entry,
-    send: async () => {
-      await entry.send()
-      await Broadcast.publish(onlyHere, 'text')
-    },
-  })
-  await sleep(200)
+  try {
+    const onlyHere = `room:flushed:${roomId}`
+    Broadcast.subscribe(onlyHere, () => {}, { signal: entry.signal })
+    await Broadcast.publish(onlyHere, 'not on the replica')
+    await entry.send()
+    // The rewind takes its record: what it delivered is lost only once a publish of the new history reaches it.
+    atRest.set(roomId, {
+      ...entry,
+      send: async () => {
+        await entry.send()
+        await Broadcast.publish(onlyHere, 'text')
+      },
+    })
+    await sleep(200)
+  } catch (error) {
+    entry.end()
+    throw error
+  }
 }
 
 /** A loop of awaited publishes: other work still gets its turns. */
