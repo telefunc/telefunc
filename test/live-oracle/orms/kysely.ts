@@ -4,6 +4,7 @@ import { Kysely, PostgresDialect, sql } from 'kysely'
 import { jsonArrayFrom } from 'kysely/helpers/postgres'
 import { liveKysely } from '@telefunc/live/kysely'
 import type { BroadcastTransport } from 'telefunc'
+import { POSTGRES_RAW_READS, RAW_READS, rawReads } from '../rawReads.ts'
 import { arrayOf, CODES, COLUMN_TYPES, METRICS, REFS, type Spelling } from '../spellings.ts'
 import { EVENT_TAG, eventQuery } from './eventQuery.ts'
 import { exclaim } from './exclaim.ts'
@@ -215,6 +216,8 @@ function createKysely(client: any, kind: 'pg' | 'pglite', transport?: BroadcastT
         (await sql`select kind, count(*)::int as n from event_log group by kind order by kind`.execute(db)).rows,
       counters: async () => (await sql`select id, n from counters order by id`.execute(db)).rows,
       chained: async () => (await sql`select n from chained`.execute(db)).rows,
+      ...rawReads(RAW_READS, sql, async (query) => (await query.execute(db)).rows),
+      ...rawReads(POSTGRES_RAW_READS, sql, async (query) => (await query.execute(db)).rows),
       exclaimed: ({ user }) =>
         db.selectFrom('todos').select(['id', 'text']).where('user_id', '=', user).orderBy('id').execute().then(exclaim),
       metricIs: async ({ low }) =>

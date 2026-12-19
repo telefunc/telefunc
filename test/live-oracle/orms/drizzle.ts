@@ -38,6 +38,7 @@ import { drizzle as drizzlePglite } from 'drizzle-orm/pglite'
 import { drizzle as drizzlePostgresJs } from 'drizzle-orm/postgres-js'
 import { liveDrizzle } from '@telefunc/live/drizzle'
 import type { BroadcastTransport } from 'telefunc'
+import { POSTGRES_RAW_READS, RAW_READS, rawReads } from '../rawReads.ts'
 import { arrayOf, CODES, COLUMN_TYPES, METRICS, REFS, type Spelling } from '../spellings.ts'
 import { cursorRead } from './cursorRead.ts'
 import { EVENT_TAG, eventQuery } from './eventQuery.ts'
@@ -243,6 +244,8 @@ function createDrizzle(
         db.execute(sql`select kind, count(*)::int as n from event_log group by kind order by kind`).then(rowsOf),
       counters: () => db.execute(sql`select id, n from counters order by id`).then(rowsOf),
       chained: () => db.execute(sql`select n from chained`).then(rowsOf),
+      ...rawReads(RAW_READS, sql, (query) => db.execute(query).then(rowsOf)),
+      ...rawReads(POSTGRES_RAW_READS, sql, (query) => db.execute(query).then(rowsOf)),
       exclaimed: ({ user }) =>
         db.execute(sql`select id, text from todos where user_id = ${user} order by id`).then(rowsOf).then(exclaim),
       metricIs: ({ low }) =>

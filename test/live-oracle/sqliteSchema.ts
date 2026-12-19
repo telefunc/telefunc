@@ -19,6 +19,7 @@ create table todos (
   due int
 );
 create table tags (id integer primary key, todo_id int not null references todos (id) on delete cascade, name text not null);
+create view open_todos as select id, user_id, priority from todos where not done;
 -- Written by a trigger, also when a user's deletion cascades to their todos.
 create table deleted_todos (id integer primary key, user_id int not null, todo_id int not null);
 create trigger todos_deleted after delete on todos begin

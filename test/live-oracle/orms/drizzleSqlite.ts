@@ -21,6 +21,7 @@ import {
 } from 'drizzle-orm'
 import { except, integer, real, sqliteTable, text, union } from 'drizzle-orm/sqlite-core'
 import { liveDrizzle } from '@telefunc/live/drizzle'
+import { RAW_READS, rawReads, SQLITE_RAW_READS } from '../rawReads.ts'
 import type { OrmDriver } from './types.ts'
 
 const users = sqliteTable('users', {
@@ -252,6 +253,8 @@ function createDrizzleSqlite(
       textIsNumber: () => db.all(sql`select id from todos where text = ${10.5}`),
       // A text bound to an integer column compares as a number.
       priorityIsText: ({ low }) => db.all(sql`select id from todos where priority = ${String(low)} order by id`),
+      ...rawReads(RAW_READS, sql, (query) => db.all(query)),
+      ...rawReads(SQLITE_RAW_READS, sql, (query) => db.all(query)),
       settings: () => db.select().from(settings).orderBy(settings.id),
     },
     writes: {
