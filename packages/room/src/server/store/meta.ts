@@ -456,21 +456,14 @@ async function readMembersMetaCells(
     room,
     id === undefined ? MEMBER_META_CELL_PREFIX : memberMetaCellPrefix(id),
   )
-  await eachInFlight(cut, (member) => settleCutMember(store, room, records, byMember, member))
+  // A member is cut once, so only its own settle writes its entry.
+  await eachInFlight(cut, async (id) => {
+    const seq = metaSeqOf(records.get(memberCellKey(id)))
+    const cells = byMember.get(id)
+    assert(cells !== undefined)
+    byMember.set(id, await settleMemberMetaCells(store, room, { id, seq, cells }))
+  })
   return byMember
-}
-
-async function settleCutMember(
-  store: RoomStore,
-  room: RoomIncarnationId,
-  records: ReadonlyMap<string, Uint8Array>,
-  byMember: Map<string, MemberMetaCells>,
-  member: string,
-): Promise<void> {
-  const seq = metaSeqOf(records.get(memberCellKey(member)))
-  const cells = byMember.get(member)
-  assert(cells !== undefined)
-  byMember.set(member, await settleMemberMetaCells(store, room, member, seq, cells))
 }
 
 /** The meta cells under `prefix` by member, a page and a `ROOM_PLAN_SLICE_MS` slice at a time, and the members that
@@ -496,15 +489,18 @@ async function readMetaCellPages(
   return { byMember, cut }
 }
 
-/** Member `id`'s `cells`, which a page boundary cut, read after its record was at `seq`: kept while the record is still
- *  at it, as every meta write moves it, else read again, up to `META_PAGED_READS` times, then in one call. */
+/** Member `id`'s `cells`, which a page boundary cut, read after its record was at `seq`. */
+type CutMember = { id: string; seq: number | undefined; cells: MemberMetaCells }
+
+/** A cut member's cells: kept while its record is still at the `seq` they were read after, as every meta write moves
+ *  it, else read again, up to `META_PAGED_READS` times, then in one call. */
 async function settleMemberMetaCells(
   store: RoomStore,
   room: RoomIncarnationId,
-  id: string,
-  seq: number | undefined,
-  cells: MemberMetaCells,
+  member: CutMember,
 ): Promise<MemberMetaCells> {
+  const { id } = member
+  let { seq, cells } = member
   const memberKey = memberCellKey(id)
   for (let reads = 0; ; reads++) {
     const now = metaSeqOf((await readOpenCells(store, room, [memberKey])).cells.get(memberKey))
