@@ -104,16 +104,13 @@ class CloudflareRoomDriver implements RoomDriver {
     return rowLimited(this.stub(roomId).compareExchangeCells(inc, exchange))
   }
 
-  async commitLane(
-    { roomId, inc, lane }: CommitTarget,
-    payload: Uint8Array,
-    opts?: CommitOptions,
-  ): Promise<CommitResult> {
-    const commit = (stub: CloudflareRoomAuthorityStub) => stub.commitLane(roomId, inc, lane, payload, opts)
+  async commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult> {
+    const commit = (stub: CloudflareRoomAuthorityStub) => stub.commitLane(target, payload, opts)
     // From a session DO, through its ordered stub, so its commits to a room keep the order Room sent them in.
     const session = currentRoomSessionSubscriptions(this)
+    const { roomId } = target
     const wire = await rowLimited(session ? session.callAuthority(roomId, commit) : commit(this.stub(roomId)))
-    return wire.kind === 'accepted' ? acceptedCommit(lane, wire) : wire
+    return wire.kind === 'accepted' ? acceptedCommit(target.lane, wire) : wire
   }
 
   /** A delivered payload is handed on and kept in no row, or in chunks of up to 1.5 MB where it is retained, so the

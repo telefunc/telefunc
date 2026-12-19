@@ -435,8 +435,10 @@ async function onBesideRead() {
 const PAST_LEASE_MS = 121_000
 
 /** A commit to a member's inbox. */
-function isInboxCommit(method: string, [, , lane]: unknown[]): boolean {
-  return method === 'commitLane' && typeof lane === 'object' && lane !== null && 'kind' in lane && lane.kind === 'inbox'
+function isInboxCommit(method: string, [target]: unknown[]): boolean {
+  if (method !== 'commitLane' || typeof target !== 'object' || target === null || !('lane' in target)) return false
+  const { lane } = target
+  return typeof lane === 'object' && lane !== null && 'kind' in lane && lane.kind === 'inbox'
 }
 
 /** A member's leave. */

@@ -251,15 +251,10 @@ class RoomAuthority {
     return this.transaction((sql) => compareExchangeCells(sql, inc, exchange, now))
   }
 
-  async commitLane(
-    roomId: string,
-    inc: string,
-    lane: LaneId,
-    payload: Uint8Array,
-    opts?: CommitOptions,
-  ): Promise<CommitWire> {
+  async commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitWire> {
     const now = Date.now()
     const outcome = this.transaction((sql): StaleCommit | AcceptedCommit => {
+      const { inc, lane } = target
       const commit = { inc, laneKind: lane.kind, closingLease: opts?.closingLease, now }
       if (!commitPreconditionHolds(readLiveHead(sql, now), commit)) {
         return { kind: 'stale-incarnation' }
@@ -269,7 +264,7 @@ class RoomAuthority {
       return commitIn(sql, { inc, lane, payload, retain: opts?.retain, owner: opts?.owner, now })
     })
     if (outcome.kind !== 'accepted') return outcome
-    return await this.deliver({ target: { roomId, inc, lane }, payload, accepted: outcome })
+    return await this.deliver({ target, payload, accepted: outcome })
   }
 
   /** Runs the operation `request` names in one transaction, which a plan that throws rolls back, then hands its commit
