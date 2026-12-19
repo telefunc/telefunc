@@ -5,7 +5,14 @@ import { alsoWrites, cascadesOf, tablesChangedBy } from '../../core/effects.js'
 import { topLevel } from '../../core/dialect.js'
 import { quote } from '../../core/tree.js'
 import { HIDDEN_PREFIX, type TableSet } from '../../core/vocabulary.js'
-import { planRead, READS_EVERYTHING, type ChangedTables, type Plan, type WritePlan } from '../../engine/plan.js'
+import {
+  planRead,
+  READS_EVERYTHING,
+  type ChangedTables,
+  type Plan,
+  type PositionalWrite,
+  type WritePlan,
+} from '../../engine/plan.js'
 import { SQLITE, numberParams, tokensOf } from './dialect.js'
 import { CannotLower, identifier, Lowering, objectName, variant, writeTarget } from './lower.js'
 import { parseSqlite, type Ast } from './parser.js'
@@ -193,7 +200,7 @@ function widenedWrite(statement: Ast, text: string, table: Table, catalog: Catal
   const hadReturning = write.returning?.length > 0
   const appended = `${hadReturning ? ',' : ' RETURNING'} ${image}`
   const sent = SQLITE.bindParams(SQLITE.splice(text, SQLITE.statementEnd(text), appended))
-  const positional = positionally(write, text, table, image)
+  let cut: PositionalWrite | undefined
   return {
     kind: 'write',
     table,
@@ -205,7 +212,7 @@ function widenedWrite(statement: Ast, text: string, table: Table, catalog: Catal
     assigned,
     alsoWrites: also,
     alsoWritesPerRow: true,
-    ...(positional && { positional }),
+    positional: () => (cut ??= positionally(write, text, table, image)),
     ...(where !== undefined &&
       written !== 'delete' && { readsFirst: SQLITE.bindParams(`SELECT ${image} FROM ${where}`) }),
     ...(update && { conflictTarget: conflictTargetOf(write) }),
@@ -216,7 +223,7 @@ function widenedWrite(statement: Ast, text: string, table: Table, catalog: Catal
 /** `write` with each column of its own `RETURNING` aliased by its position (a `*` spelled out, an alias dropped), then
  *  `image`, and a read of no rows giving the names SQLite gives those columns; `undefined` when the list can't be cut
  *  into its items. */
-function positionally(write: Ast, text: string, table: Table, image: string): WritePlan['positional'] {
+function positionally(write: Ast, text: string, table: Table, image: string): PositionalWrite | undefined {
   const items = (write.returning ?? []) as Ast[]
   const end = SQLITE.statementEnd(text)
   const pieces: string[] = []

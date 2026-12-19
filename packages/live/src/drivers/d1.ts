@@ -3,7 +3,7 @@ export type { D1 }
 
 import { assertUsage } from '../util/assert.js'
 import { readsFirst, runFollowUps, settleUnavailable } from '../engine/followUps.js'
-import type { FollowUp, LiveDatabase, AppStatement } from '../engine/liveDatabase.js'
+import type { FollowUp, LiveDatabase, AppStatement, Positional } from '../engine/liveDatabase.js'
 import { batchCommitted, batched, batchFailed } from './batch.js'
 import { hiddenNames, takeHiddenValues } from './hiddenColumns.js'
 
@@ -83,21 +83,23 @@ function captureSession(session: D1Session, db: D1, live: LiveDatabase): () => P
   /** The statement `planned` as sent: our text, with the values it takes. */
   const sent = (planned: AppStatement, values: unknown[]) => prepare(planned.text).bind(...(planned.values ?? values))
   /** Runs `planned` through `raw()`: its column names, then its rows as arrays. A query of ours it reads first goes in
-   *  one `batch()` with it, whose rows come as objects: the statement is then sent with its columns aliased by
-   *  position, which rebuild the arrays, and comes back without names (`batched`). */
+   *  one `batch()` with it, whose rows come as objects: a statement returning rows of its own is then sent with its
+   *  columns aliased by position, which rebuild the arrays, and comes back without names (`names` reads them). */
   const rawRows = async (
     planned: AppStatement,
     values: unknown[],
-  ): Promise<{ rows: unknown[][]; batched: boolean }> => {
+  ): Promise<{ rows: unknown[][]; names?: Positional['names'] }> => {
     const { first: before } = planned
-    if (before?.kind !== 'reads' || !before.positional)
-      return { rows: await sent(planned, values).raw({ columnNames: true }), batched: false }
-    const { query, positional } = before
-    const [first, result] = await batch([ours(query), prepare(positional.text).bind(...positional.values)])
-    query.done(rowsOf(first!))
-    const keys = [...positional.keys, ...hiddenNames(planned)]
+    const positional = before?.kind === 'reads' && planned.returnsRows ? before.positional?.() : undefined
+    // Its own columns can't be cut into their items: sent alone, it reads nothing first.
+    if (before?.kind !== 'reads' || (planned.returnsRows && !positional))
+      return { rows: await sent(planned, values).raw({ columnNames: true }) }
+    const statement = positional ? prepare(positional.text).bind(...positional.values) : sent(planned, values)
+    const [first, result] = await batch([ours(before.query), statement])
+    before.query.done(rowsOf(first!))
+    const keys = [...(positional?.keys ?? []), ...hiddenNames(planned)]
     const rows = result!.results.map((row) => keys.map((key) => (row as Record<string, unknown>)[key]))
-    return { rows: [hiddenNames(planned), ...rows], batched: true }
+    return { rows: [hiddenNames(planned), ...rows], ...(positional?.names && { names: positional.names }) }
   }
   const send = async <T>(planned: AppStatement, request: () => Promise<T>): Promise<T> => {
     try {
@@ -139,14 +141,13 @@ function captureSession(session: D1Session, db: D1, live: LiveDatabase): () => P
       raw: async (options) => {
         await ready()
         const planned = live.statementFor(db, text, values)
-        const { rows: answer, batched } = await send(planned, () => rawRows(planned, values))
+        const { rows: answer, names: named } = await send(planned, () => rawRows(planned, values))
         const [returned = [], ...rows] = answer
         const hiddenRows = takeHiddenValues(rows, hiddenNames(planned), true)
         await runFollowUps(planned.succeeded(hiddenRows), arrays)
         const kept = planned.returnsRows ? rows : []
         if (!options?.columnNames) return kept
         // Rows that came as objects came without names: SQLite's, from a query of ours reading no rows.
-        const named = batched && planned.first?.kind === 'reads' ? planned.first.positional?.names : undefined
         if (!named) return [returned.slice(0, returned.length - planned.hiddenColumns), ...kept]
         const [names = []] = await prepare(named.text)
           .bind(...named.values)

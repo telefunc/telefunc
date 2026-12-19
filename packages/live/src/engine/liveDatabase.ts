@@ -30,6 +30,7 @@ import {
   plansOf,
   READS_EVERYTHING,
   type Plan,
+  type PositionalWrite,
   type ReadPlan,
   type UnknownWritePlan,
   type WritePlan,
@@ -67,10 +68,13 @@ type AppStatement = {
   /** A query of ours to send on the connection first.
    *  - `reads`: right before `text`, in the same transaction with nothing between: its rows go to `done` before
    *    `succeeded` (a write's rows before it). A driver that doesn't send it makes the write count less precisely.
-   *    `positional`: the statement as a driver whose rows come as objects sends it with it (D1's `batch()`).
+   *    `positional`: the statement as a driver whose rows come as objects sends it with it (D1's `batch()`), when it
+   *    returns rows of its own (`WritePlan.positional`).
    *  - `asks`: the role of a write's connection, unknown yet: plan the statement again once it ran, which may then
    *    capture its rows. A driver that doesn't sends it as is. */
-  first?: { kind: 'reads'; query: FollowUp; positional?: Positional } | { kind: 'asks'; query: FollowUp }
+  first?:
+    | { kind: 'reads'; query: FollowUp; positional?: () => Positional | undefined }
+    | { kind: 'asks'; query: FollowUp }
   /** Identical reads: `joined`, one is running: don't send this one, give the caller a copy of that one's result;
    *  `leads`, they wait for this one's: give it to them with `answered()`, `copy` making each its own, or `undefined`
    *  when it can't (they then run their own). */
@@ -747,10 +751,10 @@ class LiveDatabase {
       ...(plan.params && { values: plan.params.map((i) => values[i]) }),
       returnsRows: plan.hadReturning,
     }
-    const positional = plan.positional && bound(plan.positional, values)
+    const { positional } = plan
     const reads = (query: FollowUp): AppStatement => ({
       ...sent,
-      first: { kind: 'reads', query, ...(positional && { positional }) },
+      first: { kind: 'reads', query, ...(positional && { positional: () => bound(positional(), values) }) },
     })
     if (plan.readsFirst) {
       const { text, params } = plan.readsFirst
@@ -984,7 +988,8 @@ function cascadesFirst(
 }
 
 /** `positional` with the app's `values` its texts take. */
-function bound(positional: NonNullable<WritePlan['positional']>, values: readonly unknown[]): Positional {
+function bound(positional: PositionalWrite | undefined, values: readonly unknown[]): Positional | undefined {
+  if (!positional) return undefined
   const { text, params, keys, names } = positional
   const of = (params: number[]) => params.map((i) => values[i])
   return { text, values: of(params), keys, ...(names && { names: { text: names.text, values: of(names.params) } }) }
