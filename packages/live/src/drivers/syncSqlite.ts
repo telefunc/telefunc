@@ -89,7 +89,7 @@ function captureSyncSqlite(driver: SyncSqlite, live: LiveDatabase) {
    *  read after each write, before the transaction statements after it. */
   const exec = (text: string, params: unknown[], send: (text: string) => unknown): unknown => {
     ready()
-    const steps = params.length === 0 ? live.transactionSteps(text) : undefined
+    const steps = params.length === 0 ? live.split(text, 'transaction') : undefined
     if (!steps)
       return run(live.statementFor(db, text, valuesOf(text, params) ?? [], { rewrite: false }), () => send(text))
     let result: unknown

@@ -181,7 +181,7 @@ async function run(
     return query.reject(err as Error)
   }
   const known = textOf(query)
-  const steps = known && query.options.simple && live.oneTransactionSteps(known.text)
+  const steps = known && query.options.simple && live.split(known.text, 'oneTransaction')
   if (steps) return runSteps(query, steps, { live, sql, pool, client, connection, shared })
   const plan = (text: NonNullable<typeof known>) => {
     const statement = rewritten(query, text, live, connection, client)

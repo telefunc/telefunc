@@ -167,7 +167,7 @@ function captureLibsql(client: Libsql, live: LiveDatabase): void {
 
   client.executeMultiple = async (text) => {
     await ready()
-    const statements = live.statementsOf(text)
+    const statements = live.split(text, 'independent')
     if (!statements)
       return await turns.take(client, () =>
         sendAsWritten(live.statementFor(client, text, [], { rewrite: false }), () => executeMultiple(text)),
@@ -223,7 +223,7 @@ function captureTransaction(tx: Transaction, live: LiveDatabase): void {
   }
   tx.executeMultiple = async (text) => {
     await ready()
-    const statements = live.statementsOf(text)
+    const statements = live.split(text, 'independent')
     if (!statements)
       return await sendAsWritten(live.statementFor(tx, text, [], { rewrite: false }), () => executeMultiple(text))
     for (const statement of statements) await tx.execute(statement)

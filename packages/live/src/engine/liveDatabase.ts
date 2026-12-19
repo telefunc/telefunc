@@ -233,33 +233,20 @@ class LiveDatabase {
     session.changeLog = { generation: this.generation, upTo: count }
   }
 
-  /** The statements of `text`, once `isReady()`, when sent one by one on any connection they do what `text` does: each
-   *  reads or writes rows, none begins a transaction, changes the schema or sets a `PRAGMA`. */
-  statementsOf(text: string): string[] | undefined {
+  /** The statements of `text`, once `isReady()`, when running them one by one does what `text` does; `undefined`
+   *  otherwise. `as`:
+   *  - `'independent'`: on any connection, each reads or writes rows, none begins a transaction, changes the schema or
+   *    sets a `PRAGMA`;
+   *  - `'transaction'`: a text that holds both writes and transaction statements, each write's changes going to the
+   *    transaction and the savepoint it was made in;
+   *  - `'oneTransaction'`: a text that writes rows, which Postgres runs as one transaction: none begins or ends a
+   *    transaction, or changes the schema, which some statements can't do in one. */
+  split(text: string, as: 'independent' | 'transaction' | 'oneTransaction'): string[] | undefined {
+    const path = this.catalog!.defaultSearchPath
+    if (as !== 'independent') return splits(this.planOf(text, path), as) ? this.engine.split?.(text) : undefined
+    // Each planned alone, as it is then sent.
     const statements = this.engine.split?.(text)
-    return statements?.every((statement) => readsOrWritesRows(this.planOf(statement, this.catalog!.defaultSearchPath)))
-      ? statements
-      : undefined
-  }
-
-  /** The statements of `text`, once `isReady()`, when it holds both writes and transaction statements: run one by one,
-   *  each write's changes go to the transaction and the savepoint it was made in. */
-  transactionSteps(text: string): string[] | undefined {
-    const plan = this.planOf(text, this.catalog!.defaultSearchPath)
-    if (plan.kind !== 'several' || !plan.plans.some((p) => p.kind === 'transaction')) return undefined
-    const writes = plan.plans.some((p) => p.kind === 'logged' || p.kind === 'write' || p.kind === 'unknownWrite')
-    return writes ? this.engine.split?.(text) : undefined
-  }
-
-  /** The statements of a text of several that writes rows, once `isReady()`, when one by one in a transaction they do
-   *  what the text does (Postgres runs it as one transaction): none begins or ends a transaction, or changes the
-   *  schema, which some statements can't do in one. */
-  oneTransactionSteps(text: string): string[] | undefined {
-    const plan = this.planOf(text, this.catalog!.defaultSearchPath)
-    if (plan.kind !== 'several' || !plan.plans.some((p) => p.kind === 'write' || p.kind === 'unknownWrite'))
-      return undefined
-    const inOne = plan.plans.every((p) => readsOrWritesRows(p) || p.kind === 'session' || p.kind === 'none')
-    return inOne ? this.engine.split?.(text) : undefined
+    return statements?.every((statement) => readsOrWritesRows(this.planOf(statement, path))) ? statements : undefined
   }
 
   /** `connection`'s session, as its statements told: its transaction, and the transaction statements a driver runs
@@ -996,6 +983,25 @@ function bound(positional: NonNullable<WritePlan['positional']>, values: readonl
   const { text, params, keys, names } = positional
   const of = (params: number[]) => params.map((i) => values[i])
   return { text, values: of(params), keys, ...(names && { names: { text: names.text, values: of(names.params) } }) }
+}
+
+/** Whether a text planned as `plan` runs as its statements one by one in a transaction (`LiveDatabase.split()`). */
+function splits(plan: Plan, as: 'transaction' | 'oneTransaction'): boolean {
+  const plans = plansOf(plan)
+  switch (as) {
+    case 'transaction':
+      return (
+        plan.kind === 'several' &&
+        plans.some((p) => p.kind === 'transaction') &&
+        plans.some((p) => p.kind === 'logged' || p.kind === 'write' || p.kind === 'unknownWrite')
+      )
+    case 'oneTransaction':
+      return (
+        plan.kind === 'several' &&
+        plans.some((p) => p.kind === 'write' || p.kind === 'unknownWrite') &&
+        plans.every((p) => readsOrWritesRows(p) || p.kind === 'session' || p.kind === 'none')
+      )
+  }
 }
 
 /** Queries naming the tables a transaction changed, for `Statement.beforeCommit`: `named` gets them. */

@@ -238,7 +238,7 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
   ): Promise<PgResult | PgResult[]> {
     await free()
     // Its steps run on this client, in this turn: nothing the caller sends next comes between them.
-    const steps = !queryConfig.values?.length && live.oneTransactionSteps(queryConfig.text)
+    const steps = !queryConfig.values?.length && live.split(queryConfig.text, 'oneTransaction')
     if (steps)
       return inOneTransaction(
         live,

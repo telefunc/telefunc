@@ -159,7 +159,7 @@ function captureExecutor(
   }
   async function runExec(text: string, options: unknown): Promise<Results[]> {
     await ready()
-    const steps = live.oneTransactionSteps(text)
+    const steps = live.split(text, 'oneTransaction')
     if (steps)
       return inOneTransaction(live, connection, steps, (step) => runQuery(step, [], options as QueryOptions, () => {}))
     // Several statements, possibly: run as written, and count every write as a change to its whole table.

@@ -30,7 +30,7 @@ async function sendWithBeforeCommit<R>(
   return result
 }
 
-/** Sends the statements of a text of several (`LiveDatabase.oneTransactionSteps()`) one by one through `send`, which
+/** Sends the statements of a text of several (`LiveDatabase.split()`) one by one through `send`, which
  *  captures each as on its own: in a transaction of ours unless `connection` is in one, as Postgres runs the text in
  *  one. Gives each statement's result; when one fails, rolls ours back and throws its error. */
 async function inOneTransaction<R>(
