@@ -238,8 +238,10 @@ async function prismaOnSqlite() {
   same<typeof filtered, Live<{ id: number; text: string }[]>>(true)
   // @ts-expect-error The rows are typed, not `any`.
   same<typeof filtered, Live<{ id: string }[]>>(true)
-  const raw = await rawSqlite.orm.Todo.include('notes').select('id').all()
-  const included = await liveSqlite.orm.Todo.include('notes').select('id').live()
+  const [raw, included] = await Promise.all([
+    rawSqlite.orm.Todo.include('notes').select('id').all(),
+    liveSqlite.orm.Todo.include('notes').select('id').live(),
+  ])
   same<typeof included, Live<typeof raw>>(true)
   const inTransaction = await liveSqlite.transaction((tx) => tx.orm.Note.where((n) => n.todoId.eq(1)).live())
   same<typeof inTransaction, Live<{ id: number; todoId: number; text: string }[]>>(true)
@@ -251,10 +253,10 @@ async function onGetSummary(userId: number) {
   return derived(() => ({ open: list.data.filter((t) => !t.done).length }))
 }
 async function onGetTodos(userId: number) {
-  return db.select().from(todos).where(eq(todos.userId, userId)).live()
+  return await db.select().from(todos).where(eq(todos.userId, userId)).live()
 }
 async function onGetTodosPlain(userId: number) {
-  return db.select().from(todos).where(eq(todos.userId, userId))
+  return await db.select().from(todos).where(eq(todos.userId, userId))
 }
 
 // ── Client ──
@@ -268,7 +270,6 @@ async function client() {
   const isClosed: boolean = todos.isClosed
   // @ts-expect-error `data` is read-only.
   todos.data = []
-  void [subscribe, stop, closed, isClosed]
 }
 const queryFn = watch(onGetTodos, 1)
 same<Awaited<ReturnType<typeof queryFn>>, Todo[]>(true)
@@ -278,15 +279,3 @@ same<Awaited<ReturnType<typeof summaryFn>>, { open: number }>(true)
 watch(onGetTodosPlain, 1)
 // @ts-expect-error The arguments are the telefunction's.
 watch(onGetTodos, 'one')
-
-void [
-  drizzleReads,
-  drizzleSqliteReads,
-  kyselyReads,
-  prismaReads,
-  prismaSteps,
-  prismaSelectKeepsSteps,
-  prismaScope,
-  prismaOnSqlite,
-  client,
-]
