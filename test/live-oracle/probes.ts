@@ -234,14 +234,12 @@ const probes: Record<string, () => void> = {
   },
   /** A row leaving an `EXISTS` or a `DISTINCT` is never the last one. */
   counts() {
-    // Each takes the old row after the result, the alias, and for `distinctChanged()` the distinct columns.
-    for (const [method, oldAt] of [
-      ['existsChanged', 2],
-      ['distinctChanged', 3],
-    ] as const) {
+    for (const method of ['existsChanged', 'distinctChanged']) {
       const original = live[method]
+      // The change's rows come last (`Matching`).
       live[method] = function (...args: unknown[]) {
-        return original.apply(this, args.with(oldAt, undefined))
+        const matching = args.at(-1) as object
+        return original.apply(this, [...args.slice(0, -1), { ...matching, old: undefined }])
       }
     }
   },

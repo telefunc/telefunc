@@ -6,7 +6,7 @@ import type { Change, Row } from '../core/vocabulary.js'
 import { isTrue, mayBeTrue } from './condition.js'
 import { SEED_LIMIT } from './instrument.js'
 import type { OperandValue } from './operands.js'
-import type { Alias, AntiAlias, ChildAlias, ExistsAlias, Join, ReadShape, TopAlias } from './readShape.js'
+import type { Alias, AntiAlias, ChildAlias, ExistsAlias, Join, ReadShape, SortKey, TopAlias } from './readShape.js'
 import { Tally } from './tally.js'
 
 /** What the read returned, as far as the matcher needs it. */
@@ -27,6 +27,18 @@ type Result = {
   counts: Map<number, Map<string | undefined, number>>
   /** For a `SELECT DISTINCT`: how many rows have each result row's values, by `rowKey()`; it only goes down. */
   tuples: Map<string, number>
+}
+
+/** A change's rows as an alias of the read sees them: `old` and `now` when they may match its condition, whether each
+ *  surely does were it not for the other tables, the limit and the offset, whether `several` rows had the old one's
+ *  values (a delete of several), and whether the change `inserted` the row. */
+type Matching = {
+  old: Row | undefined
+  now: Row | undefined
+  oldSurely: boolean
+  newSurely: boolean
+  several: boolean
+  inserted: boolean
 }
 
 /** One `SELECT` a telefunction ran, while a client watches its result: decides which changes can alter it. */
@@ -101,6 +113,28 @@ class LiveRead {
   }
 
   private affectsThrough(alias: Alias, change: Change & { kind: 'insert' | 'update' | 'delete' }): boolean {
+    const matching = this.matchingOf(alias, change)
+    if (!matching) return false
+    const { old, now, oldSurely, newSurely, several } = matching
+    if (this.tally) return this.tally.changed(alias, old, now, oldSurely && newSurely, several)
+    const result = this.result
+    if (!result) return true
+    switch (alias.role) {
+      case 'other':
+        return true
+      case 'child':
+        return this.childChanged(result, alias, matching)
+      case 'exists':
+        return this.existsChanged(result, alias, matching)
+      case 'anti':
+        return this.antiChanged(result, alias, matching)
+      case 'top':
+        return this.topChanged(result, alias, matching)
+    }
+  }
+
+  /** `change`'s rows as `alias` sees them; `undefined` when neither may match, or nothing the read uses changed. */
+  private matchingOf(alias: Alias, change: Change & { kind: 'insert' | 'update' | 'delete' }): Matching | undefined {
     const old = change.kind === 'insert' ? undefined : change.old
     const now = change.kind === 'delete' ? undefined : change.new
     const operands = this.operands ?? []
@@ -108,39 +142,34 @@ class LiveRead {
     const newTruth = now && alias.condition(now, operands)
     const oldMatches = oldTruth !== undefined && mayBeTrue(oldTruth)
     const newMatches = newTruth !== undefined && mayBeTrue(newTruth)
-    // Surely part of the result, were it not for the other tables, the limit and the offset.
-    const oldSurely = oldTruth !== undefined && isTrue(oldTruth)
-    const newSurely = newTruth !== undefined && isTrue(newTruth)
-    if (!oldMatches && !newMatches) return false
-    if (old && now && unchanged(alias, old, now)) return false
-    const several = change.kind === 'delete' && change.several === true
-    const [before, after] = [oldMatches ? old : undefined, newMatches ? now : undefined]
-    if (this.tally) return this.tally.changed(alias, before, after, oldSurely && newSurely, several)
-    const result = this.result
-    if (!result) return true
-    switch (alias.role) {
-      case 'other':
-        return true
-      case 'child':
-        return this.childChanged(result, alias, before, after)
-      case 'exists':
-        return this.existsChanged(result, alias, before, after, newSurely, several)
-      case 'anti':
-        return this.antiChanged(result, alias, before, after, newSurely)
+    if (!oldMatches && !newMatches) return undefined
+    if (old && now && unchanged(alias, old, now)) return undefined
+    return {
+      old: oldMatches ? old : undefined,
+      now: newMatches ? now : undefined,
+      oldSurely: oldTruth !== undefined && isTrue(oldTruth),
+      newSurely: newTruth !== undefined && isTrue(newTruth),
+      several: change.kind === 'delete' && change.several === true,
+      inserted: change.kind === 'insert',
     }
-    if (after) growSeeds(result, alias, after)
-    const { distinct } = this.shape
-    if (distinct) return this.distinctChanged(result, distinct.columns, alias, before, after, newSurely, several)
-    if (old && now && oldSurely && newSurely && this.staysOutside(result, alias, old, now)) return false
-    if (before && wasInResult(result, alias, before)) return true
-    if (after && this.mayEnter(result, alias, after, change.kind === 'insert')) return true
+  }
+
+  /** A row of a table in the outer `FROM`: it changes the result when it was in it, may enter it, or leaves from before
+   *  the page. */
+  private topChanged(result: Result, alias: TopAlias, matching: Matching): boolean {
+    const { old, now } = matching
+    if (now) growSeeds(result.seeds, alias, now)
+    const { distinct, offset } = this.shape
+    if (distinct) return this.distinctChanged(result, alias, distinct.columns, matching)
+    if (this.staysOutside(result, alias, matching)) return false
+    if (old && wasInResult(result, alias, old)) return true
+    if (now && this.mayEnter(result, alias, now, matching.inserted)) return true
     // A row leaving from before the page moves the page.
-    if (before && this.shape.offset && this.sortsBefore(alias, before, result.first)) return true
-    return false
+    return old !== undefined && offset !== undefined && this.sortsBefore(alias, old, result.first)
   }
 
   /** A row of a subquery filling columns of the outer rows: it changes them when it was or is tied to one. */
-  private childChanged(result: Result, alias: ChildAlias, old: Row | undefined, now: Row | undefined): boolean {
+  private childChanged(result: Result, alias: ChildAlias, { old, now }: Matching): boolean {
     return alias.correlations.some(
       ({ column, hidden }) =>
         (old !== undefined && inResult(result, old[column.name], column, hidden)) ||
@@ -150,7 +179,8 @@ class LiveRead {
 
   /** A row of a one-table read that surely matches before and after, sorting the same, and wasn't in the result: it
    *  neither enters nor moves the page. */
-  private staysOutside(result: Result, alias: TopAlias, old: Row, now: Row): boolean {
+  private staysOutside(result: Result, alias: TopAlias, { old, now, oldSurely, newSurely }: Matching): boolean {
+    if (!old || !now || !(oldSurely && newSurely)) return false
     const { aliases, sort } = this.shape
     if (aliases.length !== 1 || !sort || wasInResult(result, alias, old)) return false
     return sort.every((key) => old[key.column.name] !== undefined && old[key.column.name] === now[key.column.name])
@@ -167,16 +197,13 @@ class LiveRead {
     return this.sortsBefore(alias, row, result.last, true)
   }
 
-  /** A row of a `SELECT DISTINCT` (`old` and `now` when they may match it; `several` rows matching `old`): its values
-   *  enter when no row had them, leave when it was their last row. */
+  /** A row of a `SELECT DISTINCT` of `columns`: its values enter when no row had them, leave when it was their last
+   *  row. */
   private distinctChanged(
     result: Result,
-    columns: { column: Column }[],
     alias: TopAlias,
-    old: Row | undefined,
-    now: Row | undefined,
-    newSurely: boolean,
-    several: boolean,
+    columns: { column: Column }[],
+    { old, now, newSurely, several }: Matching,
   ): boolean {
     const { tuples, first } = result
     const before = old && rowKey(columns, old)
@@ -193,16 +220,8 @@ class LiveRead {
     return left <= 0
   }
 
-  /** A row of an `EXISTS` subquery (`old` and `now` when they may match it; `several` rows matching `old`): its outer
-   *  row may enter when it is the first found, leave when it was the last. */
-  private existsChanged(
-    result: Result,
-    alias: ExistsAlias,
-    old: Row | undefined,
-    now: Row | undefined,
-    newSurely: boolean,
-    several: boolean,
-  ): boolean {
+  /** A row of an `EXISTS` subquery: its outer row may enter when it is the first found, leave when it was the last. */
+  private existsChanged(result: Result, alias: ExistsAlias, { old, now, newSurely, several }: Matching): boolean {
     const { column, hidden } = alias.correlation
     const before = old?.[column.name]
     const after = now?.[column.name]
@@ -219,15 +238,9 @@ class LiveRead {
     return key === undefined || left <= 0
   }
 
-  /** A row of a `NOT EXISTS` subquery (`old` and `now` when they may match it): its outer row leaves when it is found
-   *  for it, and may enter when it was the last found for it. */
-  private antiChanged(
-    result: Result,
-    alias: AntiAlias,
-    old: Row | undefined,
-    now: Row | undefined,
-    newSurely: boolean,
-  ): boolean {
+  /** A row of a `NOT EXISTS` subquery: its outer row leaves when it is found for it, and may enter when it was the last
+   *  found for it. */
+  private antiChanged(result: Result, alias: AntiAlias, { old, now, newSurely }: Matching): boolean {
     const { column, hidden } = alias.correlation
     const before = old?.[column.name]
     const after = now?.[column.name]
@@ -241,18 +254,9 @@ class LiveRead {
   private sortsBefore(alias: Alias, row: Row, boundary: HiddenValue[] | undefined, orEqual = false): boolean {
     const keys = this.shape.sort
     if (!keys || !boundary || keys.some((k) => k.alias !== alias)) return true
-    for (let i = 0; i < keys.length; i++) {
-      const key = keys[i]!
-      const a = row[key.column.name]
-      const b = boundary[i]
-      if (a === undefined || b === undefined) return true
-      let order: number
-      if (a === null || b === null) order = a === b ? 0 : (a === null) === key.nullsFirst ? -1 : 1
-      else {
-        const compared = compareValues(a, b, key.column)
-        if (compared === undefined) return true
-        order = key.descending ? -compared : compared
-      }
+    for (const [i, key] of keys.entries()) {
+      const order = orderOf(key, row[key.column.name], boundary[i])
+      if (order === undefined) return true
       if (order !== 0) return order < 0
     }
     return orEqual
@@ -260,51 +264,87 @@ class LiveRead {
 
   /** `seedRow`: the seeds, when no row carries them. */
   private resultOf(rows: HiddenValue[][], seedRow: (string | null)[] | undefined): Result {
-    const { sort, limit } = this.shape
+    const { sort, aliases, hiddenColumns, distinct } = this.shape
     const keyed = new Map<number, Set<string | undefined>>()
     const values = (hidden: number) => {
       let keys = keyed.get(hidden)
-      if (!keys) keyed.set(hidden, (keys = keysOf(rows, hidden, this.shape.hiddenColumns[hidden]?.column)))
+      if (!keys) keyed.set(hidden, (keys = keysOf(rows, hidden, hiddenColumns[hidden]?.column)))
       return keys
     }
+    const sortTexts = (row: HiddenValue[] | undefined) => (row && sort ? sort.map((k) => row[k.hidden]!) : undefined)
+    return {
+      ...this.pageOf(rows.length),
+      values,
+      first: sortTexts(rows[0]),
+      last: sortTexts(rows.at(-1)),
+      seeds: seedsOf(aliases, rows[0] ?? seedRow),
+      counts: existsCounts(aliases, rows),
+      tuples: distinct ? distinctCounts(distinct.columns, distinct.countHidden, rows) : new Map(),
+    }
+  }
+
+  /** Whether the page of `returned` rows is full, and whether its limit may have left rows out. */
+  private pageOf(returned: number): { full: boolean; cut: boolean } {
+    const { limit } = this.shape
     const limitText =
       limit?.kind === 'param' ? paramText(this.params[limit.index]) : limit?.kind === 'const' ? limit.text : undefined
     // `LIMIT NULL` is no limit, and so is a negative one on SQLite.
     const count = limitText === null ? -1 : Number(limitText)
     const known = limit !== undefined && !Number.isNaN(count)
-    const full = known && count >= 0 && rows.length >= count
-    const cut = full || (limit !== undefined && !known)
-    const sortTexts = (row: HiddenValue[] | undefined) => (row && sort ? sort.map((k) => row[k.hidden]!) : undefined)
-    const seeds: Result['seeds'] = new Map()
-    const counts: Result['counts'] = new Map()
-    for (const alias of this.shape.aliases) {
-      if (alias.role === 'top') {
-        for (const { seed, partnerColumn } of alias.joins) {
-          if (seed !== undefined) seeds.set(seed, seedKeys((rows[0] ?? seedRow)?.[seed], partnerColumn))
-        }
-      }
-      if (alias.role !== 'exists') continue
-      const { parentColumn, hidden } = alias.correlation
-      const found = new Map<string | undefined, number>()
-      for (const row of rows) {
-        const parent = row[hidden]
-        if (parent != null) found.set(valueKey(parent, parentColumn), Number(row[alias.countHidden]))
-      }
-      counts.set(alias.countHidden, found)
-    }
-    const tuples = new Map<string, number>()
-    const { distinct } = this.shape
-    if (distinct) {
-      for (const row of rows) {
-        const key = rowKey(
-          distinct.columns,
-          Object.fromEntries(distinct.columns.map((c) => [c.column.name, row[c.hidden]!])),
-        )
-        if (key !== undefined) tuples.set(key, Number(row[distinct.countHidden]))
-      }
-    }
-    return { full, cut, values, first: sortTexts(rows[0]), last: sortTexts(rows.at(-1)), seeds, counts, tuples }
+    const full = known && count >= 0 && returned >= count
+    return { full, cut: full || (limit !== undefined && !known) }
   }
+}
+
+/** How a row's value `a` sorts against `b` by `key`: below 0 before it, above 0 after it; `undefined` when unknown. */
+function orderOf(key: SortKey, a: HiddenValue, b: HiddenValue): number | undefined {
+  if (a === undefined || b === undefined) return undefined
+  if (a === null || b === null) return a === b ? 0 : (a === null) === key.nullsFirst ? -1 : 1
+  const compared = compareValues(a, b, key.column)
+  if (compared === undefined) return undefined
+  return key.descending ? -compared : compared
+}
+
+/** Each join seed's keys, from the row carrying them. */
+function seedsOf(aliases: Alias[], row: readonly HiddenValue[] | undefined): Result['seeds'] {
+  const seeds: Result['seeds'] = new Map()
+  for (const alias of aliases) {
+    if (alias.role !== 'top') continue
+    for (const { seed, partnerColumn } of alias.joins) {
+      if (seed !== undefined) seeds.set(seed, seedKeys(row?.[seed], partnerColumn))
+    }
+  }
+  return seeds
+}
+
+/** Per `EXISTS`, how many rows it found for each outer row of `rows`, by correlation key. */
+function existsCounts(aliases: Alias[], rows: HiddenValue[][]): Result['counts'] {
+  const counts: Result['counts'] = new Map()
+  for (const alias of aliases) {
+    if (alias.role !== 'exists') continue
+    const { parentColumn, hidden } = alias.correlation
+    const found = new Map<string | undefined, number>()
+    for (const row of rows) {
+      const parent = row[hidden]
+      if (parent != null) found.set(valueKey(parent, parentColumn), Number(row[alias.countHidden]))
+    }
+    counts.set(alias.countHidden, found)
+  }
+  return counts
+}
+
+/** For a `SELECT DISTINCT` of `columns`: how many rows have each result row's values (`countHidden`). */
+function distinctCounts(
+  columns: { column: Column; hidden: number }[],
+  countHidden: number,
+  rows: HiddenValue[][],
+): Map<string, number> {
+  const tuples = new Map<string, number>()
+  for (const row of rows) {
+    const key = rowKey(columns, Object.fromEntries(columns.map((c) => [c.column.name, row[c.hidden]!])))
+    if (key !== undefined) tuples.set(key, Number(row[countHidden]))
+  }
+  return tuples
 }
 
 /** A key for a row's values of `columns`; `undefined` when one is missing or can't be keyed. */
@@ -367,8 +407,7 @@ function mayHavePartner(result: Result, join: Join, row: Row, inserted: boolean)
 }
 
 /** A matching row of `alias` may be a partner of rows written later: its value joins the seeds. */
-function growSeeds(result: Result, alias: TopAlias, row: Row): void {
-  const { seeds } = result
+function growSeeds(seeds: Result['seeds'], alias: TopAlias, row: Row): void {
   for (const { column, seed } of alias.seeds) {
     const value = row[column.name]
     if (value === undefined) seeds.set(seed, undefined)
