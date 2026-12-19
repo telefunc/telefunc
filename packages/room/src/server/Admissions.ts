@@ -11,8 +11,7 @@ import type { RoomModel } from '../shared/RoomModel.js'
 import type { RoomReplica } from './RoomReplica.js'
 import type { LanePlan } from './lanes/LanePlan.js'
 import type { RoomHosting } from './lifecycle/RoomHosting.js'
-import type { RoomGuardHooks } from './roomStatics.js'
-import { runAfterHook } from './RoomWrites.js'
+import { runAfterHook, type RoomWritesOwner } from './RoomWrites.js'
 import { readOpenConfig } from './lanes/lanes.js'
 import { reportRoomError } from './common/reportRoomError.js'
 import { evictMember, joinMember } from './store/members.js'
@@ -21,8 +20,7 @@ import type { LeaveCause } from '../types.js'
 assertIsNotBrowser()
 
 /** What a handle's joins ask of it. */
-interface AdmissionsOwner {
-  readonly guards: Partial<RoomGuardHooks> | null
+interface AdmissionsOwner extends RoomWritesOwner {
   /** Whether a holder here holds member `id`. */
   holds(id: string): boolean
   /** Member `id`'s join applied. */

@@ -11,6 +11,7 @@ import {
 } from 'telefunc/__internal'
 import type { ShieldValidator } from 'telefunc'
 import type { RoomHandle } from './RoomHandle.js'
+import type { FramedPublish } from './RoomWrites.js'
 import type { ServerLocalParticipant } from './ServerLocalParticipant.js'
 import {
   decodeRoomDeclaration,
@@ -19,7 +20,7 @@ import {
   isRoomRequest,
   pageFrameMessage,
 } from './requests.js'
-import type { BinaryFrame, TrackKey } from '../shared/binary.js'
+import type { TrackKey } from '../shared/binary.js'
 import { DM_FAILURE, participantLeftError } from '../shared/errors.js'
 import {
   leaveCauseToWire,
@@ -84,14 +85,14 @@ class RoomParticipantStub implements BroadcastEndOwner {
   _onPagePublishBinary(framed: Uint8Array): Promise<RoomResult> {
     return receiveFromPage(this.end, () => {
       const frame = decodeParticipantFrame(framed, this.participant.id)
-      return roomResult(this.publishFrame(frame, framed, pageFrameMessage(frame)))
+      return roomResult(this.publishFrame({ frame, framed, message: pageFrameMessage(frame) }))
     })
   }
 
-  private async publishFrame(frame: BinaryFrame, framed: Uint8Array, message: unknown): Promise<ChannelPublishAck> {
-    if (frame.text) assertPublishShield(this.publishShield, message)
+  private async publishFrame(publish: FramedPublish): Promise<ChannelPublishAck> {
+    if (publish.frame.text) assertPublishShield(this.publishShield, publish.message)
     this.assertActive()
-    return await this.room.writes.publishBinaryFrame(frame, framed, message)
+    return await this.room.writes.publishBinaryFrame(publish)
   }
 
   _onPageAttach(): void {

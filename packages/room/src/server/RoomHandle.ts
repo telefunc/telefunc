@@ -101,14 +101,7 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
     this.remotes = new RoomRemotes({ state: this.state, adder: 'app' })
     this.local = new LocalHolder({ state: this.state, participants: this.localParticipants })
     this.admissions = new Admissions({ owner: this, replica, lanePlan, hosting })
-    this.writes = new RoomWrites({
-      owner: this,
-      incarnation: this.incarnation,
-      model: replica.model,
-      replica,
-      acks,
-      localParticipants: this.localParticipants,
-    })
+    this.writes = new RoomWrites({ owner: this, replica, acks, localParticipants: this.localParticipants })
   }
 
   messageMemory(): MemoryAccount {
@@ -192,7 +185,11 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
   publishFrame(framed: Uint8Array): Promise<ChannelPublishAck> {
     const frame = decodeBinaryFrame(framed)
     assert(frame !== null)
-    return this.writes.publishBinaryFrame(frame, framed, frame.text ? decodeFrameMessage(frame) : frame.payload)
+    return this.writes.publishBinaryFrame({
+      frame,
+      framed,
+      message: frame.text ? decodeFrameMessage(frame) : frame.payload,
+    })
   }
 
   async removeMember(id: string, cause: LeaveCause): Promise<void> {

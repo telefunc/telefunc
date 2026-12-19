@@ -15,6 +15,7 @@ import {
 } from 'telefunc/__internal'
 import type { ShieldValidator } from 'telefunc'
 import type { RoomHandle } from './RoomHandle.js'
+import type { FramedPublish } from './RoomWrites.js'
 import type { RosterStream } from './lifecycle/RosterStream.js'
 import { reportRoomError } from './common/reportRoomError.js'
 import {
@@ -126,7 +127,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   _onPagePublishBinary(framed: Uint8Array): Promise<RoomResult> {
     return receiveFromPage(this.end, () => {
       const frame = decodeStubBinaryFrame(framed)
-      return roomResult(this.publishBinary(frame, framed, pageFrameMessage(frame)))
+      return roomResult(this.publishBinary({ frame, framed, message: pageFrameMessage(frame) }))
     })
   }
 
@@ -209,10 +210,10 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
     return await this.room.writes.publishText(publish.from, publish.data, publish.retain)
   }
 
-  private async publishBinary(frame: BinaryFrame, framed: Uint8Array, message: unknown): Promise<ChannelPublishAck> {
-    this.requireMember(frame.from)
-    if (frame.text) assertPublishShield(this.publishShield, message)
-    return await this.room.writes.publishBinaryFrame(frame, framed, message)
+  private async publishBinary(publish: FramedPublish): Promise<ChannelPublishAck> {
+    this.requireMember(publish.frame.from)
+    if (publish.frame.text) assertPublishShield(this.publishShield, publish.message)
+    return await this.room.writes.publishBinaryFrame(publish)
   }
 
   // Membership

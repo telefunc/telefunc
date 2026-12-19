@@ -1,8 +1,8 @@
 export { RoomWrites, runAfterHook }
-export type { RoomWritesOwner }
+export type { RoomWritesOwner, FramedPublish }
 
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
-import type { CommitAccepted, LaneId } from '../backend/contract.js'
+import type { LaneId } from '../backend/contract.js'
 import { getRoomPlane } from '../backend/plane.js'
 import type { RoomStore } from '../backend/RoomStore.js'
 import { encodeLaneKey } from '../backend/laneKey.js'
@@ -66,8 +66,6 @@ interface RoomWritesOwner {
 
 type RoomWritesOptions = {
   owner: RoomWritesOwner
-  incarnation: RoomIncarnation
-  model: RoomModel
   /** The view the writes commit through: it applies a member's committed meta or connection event at once, and admits
    *  a binary publish's track. */
   replica: RoomReplica
@@ -79,6 +77,14 @@ type RoomWritesOptions = {
     { meta: ParticipantMeta; identity: string | null; _acceptedMeta: WholeMemberUpdate }
   >
 }
+
+/** A binary frame to publish: `frame` is `framed` decoded, and `message` what its guards see, its bytes or a text
+ *  frame's message. */
+type FramedPublish = { frame: BinaryFrame; framed: Uint8Array; message: unknown }
+
+type PublishInput =
+  | { kind: 'text'; from: string; data: unknown; retain: boolean }
+  | ({ kind: 'framed' } & FramedPublish)
 
 /** A member's writes through one handle: each passes its guard, carries its sender's stamp, commits its cells with its
  *  event in one exchange, then runs its after-hook. */
@@ -94,10 +100,10 @@ class RoomWrites {
   private readonly acks: PendingDmAcks
   private readonly localParticipants: RoomWritesOptions['localParticipants']
 
-  constructor({ owner, incarnation, model, replica, acks, localParticipants }: RoomWritesOptions) {
+  constructor({ owner, replica, acks, localParticipants }: RoomWritesOptions) {
     this.owner = owner
-    this.incarnation = incarnation
-    this.model = model
+    this.incarnation = replica.incarnation
+    this.model = replica.model
     this.replica = replica
     this.acks = acks
     this.localParticipants = localParticipants
@@ -133,42 +139,39 @@ class RoomWrites {
   }
 
   async publishText(from: string, data: unknown, retain = false): Promise<ChannelPublishAck> {
-    // One call: the guard, then the commit; the after-hook runs once it answered.
-    const { sender, commit } = await this.inCallOrder(from, (sent) =>
-      getRoomPlane().call(async (store) => {
-        const { sender, stamp } = await this.admitPublish(from, data, null)
-        const envelope: RoomDataEnvelope = { __r: 'data', from, data, ...stamp }
-        const record = encodeRoomRecord(envelope)
-        const target = { roomId: this.incarnation.id, inc: this.incarnation.inc, lane: SEMANTIC_LANE }
-        const opts = { retain, owner: from, required: hostedMembers(from) }
-        const committing = commitLane(store, target, record, opts)
-        sent()
-        return { sender, commit: acceptedOrThrow(this.incarnation.id, await committing) }
-      }),
-    )
-    return await this.finishPublish(sender, data, null, commit)
+    return await this.publish({ kind: 'text', from, data, retain })
   }
 
-  /** `frame` is `framed` decoded, and `message` what its guards see: its bytes, or a text frame's message. Receivers
-   *  trust its sender id, which every caller checked is the publisher's. */
-  async publishBinaryFrame(frame: BinaryFrame, framed: Uint8Array, message: unknown): Promise<ChannelPublishAck> {
-    const { from } = frame
-    const track = publicTrack(frame.track)
-    const lane = { kind: 'binary', member: from, track: frame.track } as const
-    // One call: the guard, the track's admission, then the commit; the after-hook runs once it answered.
-    const { sender, commit } = await this.inCallOrder(encodeLaneKey(lane), (sent) =>
+  /** Receivers trust the frame's sender id, which every caller checked is the publisher's. */
+  async publishBinaryFrame(publish: FramedPublish): Promise<ChannelPublishAck> {
+    return await this.publish({ kind: 'framed', ...publish })
+  }
+
+  /** One call: the guard, a binary track's admission, then the commit; the after-hook runs once it answered. */
+  private async publish(input: PublishInput): Promise<ChannelPublishAck> {
+    const { from, message, retain, lane, key, track } = publishedAs(input)
+    const { sender, commit } = await this.inCallOrder(key, (sent) =>
       getRoomPlane().call(async (store) => {
-        const { sender } = await this.admitPublish(from, message, track)
-        const admitted = this.replica.admitTrack(from, lane.track)
-        if (admitted !== null) await admitted
+        const { sender, stamp } = await this.admitPublish(from, message, track)
+        let payload: Uint8Array
+        if (input.kind === 'text') {
+          const envelope: RoomDataEnvelope = { __r: 'data', from, data: message, ...stamp }
+          payload = encodeRoomRecord(envelope)
+        } else {
+          const admitted = this.replica.admitTrack(from, input.frame.track)
+          if (admitted !== null) await admitted
+          payload = input.framed
+        }
         const target = { roomId: this.incarnation.id, inc: this.incarnation.inc, lane }
-        const opts = { retain: frame.retain, owner: from, required: hostedMembers(from) }
-        const committing = commitLane(store, target, framed, opts)
+        const committing = commitLane(store, target, payload, { retain, owner: from, required: hostedMembers(from) })
         sent()
         return { sender, commit: acceptedOrThrow(this.incarnation.id, await committing) }
       }),
     )
-    return await this.finishPublish(sender, message, track, commit)
+    const receipt: Omit<ChannelPublishAck, 'key'> = { seq: commit.seq, timestamp: commit.timestamp }
+    const onAfterPublish = this.owner.guards?.onAfterPublish
+    if (onAfterPublish) await runAfterHook(() => onAfterPublish(sender, message, { ...receipt, track }))
+    return { key: this.incarnation.id, ...receipt }
   }
 
   /** A member's publishes on one lane leave in call order: each starts once the one before it was sent to the backend
@@ -199,18 +202,6 @@ class RoomWrites {
     const onBeforePublish = this.owner.guards?.onBeforePublish
     if (onBeforePublish) await onBeforePublish(sender, payload, { track })
     return { sender, stamp }
-  }
-
-  private async finishPublish(
-    sender: Sender,
-    payload: unknown,
-    track: string | null,
-    commit: CommitAccepted,
-  ): Promise<ChannelPublishAck> {
-    const receipt: Omit<ChannelPublishAck, 'key'> = { seq: commit.seq, timestamp: commit.timestamp }
-    const onAfterPublish = this.owner.guards?.onAfterPublish
-    if (onAfterPublish) await runAfterHook(() => onAfterPublish(sender, payload, { ...receipt, track }))
-    return { key: this.incarnation.id, ...receipt }
   }
 
   /** `sender` with the meta seq it reflects, read before a guard waits: a meta write meanwhile takes the next seq. */
@@ -388,6 +379,24 @@ class ParticipantDm implements CommitsOf {
     this.message ??= this.envelope()
     this.encoded ??= encodeRoomRecord(this.message)
     return this.encoded
+  }
+}
+
+/** What `input` publishes and where: its lane, and the key its publishes keep call order by. */
+function publishedAs(input: PublishInput) {
+  if (input.kind === 'text') {
+    const { from, data, retain } = input
+    return { from, message: data, retain, lane: SEMANTIC_LANE, key: from, track: null }
+  }
+  const { frame, message } = input
+  const lane = { kind: 'binary', member: frame.from, track: frame.track } as const
+  return {
+    from: frame.from,
+    message,
+    retain: frame.retain,
+    lane,
+    key: encodeLaneKey(lane),
+    track: publicTrack(frame.track),
   }
 }
 
