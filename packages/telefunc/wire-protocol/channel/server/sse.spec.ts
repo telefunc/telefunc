@@ -273,18 +273,21 @@ test.each(['web', 'node'] as const)(
     })
     getChannelMux().registerChannel(channel)
     const body = opening(crypto.randomUUID(), { open: [{ id: channel.id, ix: 1, lastSeq: 0 }] })
-    const seqs: number[] = []
+    // Each event is one frame (`EventStream`).
+    const texts: [seq: number, text: string][] = []
+    const held = [
+      [1, '"one"'],
+      [2, '"two"'],
+      [3, '"three"'],
+    ]
     const decoder = new SseEvents()
-    const takeChunk = (chunk: Uint8Array) => {
-      decoder.push(chunk, (event) => {
-        for (const raw of isOneFrame(event) ? [event] : messageFrames(event)) {
-          const frame = decode(raw)
-          if (frame.tag === TAG.TEXT && frame.index === 1) seqs.push(frame.seq)
-        }
-      })
+    const takeEvent = (event: Uint8Array<ArrayBuffer>) => {
+      const frame = decode(event)
+      if (frame.tag === TAG.TEXT && frame.index === 1) texts.push([frame.seq, frame.text])
     }
+    const takeChunk = (chunk: Uint8Array) => decoder.push(chunk, takeEvent)
     const readUntil = async (reader: ReadableStreamDefaultReader<Uint8Array>, count: number) => {
-      while (seqs.length < count) {
+      while (texts.length < count) {
         const { done, value } = await reader.read()
         expect(done).toBe(false)
         if (value) takeChunk(value)
@@ -301,9 +304,9 @@ test.each(['web', 'node'] as const)(
         assert(stream && typeof stream !== 'string' && !(stream instanceof ReadableStream))
         for await (const chunk of stream) {
           takeChunk(chunk as Uint8Array)
-          if (seqs.length >= 3) break
+          if (texts.length >= 3) break
         }
-        expect(seqs.slice(0, 3)).toEqual([1, 2, 3])
+        expect(texts.slice(0, 3)).toEqual(held)
       } else {
         const reader = (await openWire(body)).getReader()
         try {
@@ -314,7 +317,8 @@ test.each(['web', 'node'] as const)(
         } finally {
           await reader.cancel()
         }
-        expect(seqs).toEqual(Array.from({ length: 35 }, (_, i) => i + 1))
+        const burst = Array.from({ length: 32 }, (_, i) => [i + 4, `"burst-${i}"`])
+        expect(texts).toEqual([...held, ...burst])
       }
     } finally {
       channel.close()
