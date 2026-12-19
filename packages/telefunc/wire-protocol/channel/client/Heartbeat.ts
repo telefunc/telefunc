@@ -10,8 +10,8 @@ type HeartbeatOptions = {
 }
 
 /** One timer per wire, which checks it each interval: a wire that delivered nothing for the pong timeout is dead, and
- *  one that either sent nothing or received nothing for an interval gets a PING. Each transport owns one for its wire;
- *  the upgrade probe flow constructs a transient instance for the probed wire until the swap commits. */
+ *  one that either sent nothing or received nothing for an interval gets a PING. Each transport owns one for its wire,
+ *  and an upgrade's probe one of its own through PREPARE/READY. */
 class Heartbeat {
   readonly intervalMs: number
   readonly pongTimeoutMs: number

@@ -124,12 +124,12 @@ class PathEstimate {
   /** How many receipts in a row saw a forward queue. */
   private queued = 0
 
-  /** `feedbackFloor`: in ms, the least gap between the receipts that answer its marks: 0 where marks and receipts each
-   *  go as they are written, and a flush throttle where a page's batch POSTs, one out at a time, each a throttle after
-   *  the last, carry the marks or the receipts. The carrier says it again as it changes (`setFeedbackFloor`). */
+  /** `feedbackFloor`: in ms, how far apart the receipts to its marks are expected: a flush throttle where a page's batch
+   *  POSTs carry the marks or the receipts, else 0. It spaces the prompt marks, not the receipts. The carrier says it
+   *  again as it changes (`setFeedbackFloor`). */
   constructor(private feedbackFloor = 0) {}
 
-  /** The receiver's receipts now come on a carrier whose least gap between them is `ms` (see the constructor). */
+  /** The receipts to its marks are now expected `ms` apart (see the constructor). */
   setFeedbackFloor(ms: number): void {
     this.feedbackFloor = ms
   }
@@ -226,8 +226,8 @@ class PathEstimate {
     return unmarked >= WIRE_MARK_MIN_BYTES && since >= WIRE_MARK_GAP_MS && 2 * unmarked >= this.room() + this.flight
   }
 
-  /** Whether a mark as urgent as `blocked` calls for is unanswered: an ask where data waits on a batched uplink, else
-   *  any mark that doesn't ride. */
+  /** Whether a mark as urgent as `blocked` calls for is unanswered: an ask where data waits and the receipts come by
+   *  batch POST, else any mark that doesn't ride. */
   private answering(blocked: 'data' | 'lossy'): boolean {
     return this.marks.some(
       (mark) =>

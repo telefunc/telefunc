@@ -204,10 +204,9 @@ class SseTransport implements UpgradeSource {
   }
 
   /** Ends the wire's uplink with `last`, behind everything it holds, at once: on the streaming upload, behind what its
-   *  lanes hold; in batch POSTs, in the one that takes the last of the outbox and of the held data, as POSTs go one at a
-   *  time. The wire sends nothing else from here but its link's receipts, ahead of `last`: its heartbeat stops. While the
-   *  sealed batch uplink waits for its `BARRIER` POST to be answered, a bare PING each interval keeps the server from
-   *  taking the wire for dead. */
+   *  lanes hold; in batch POSTs, in the one that takes the last of the outbox and of the held data. From here the wire
+   *  sends only its link's receipts ahead of `last`: its demands moved with the swap, and its heartbeat stops. A bare
+   *  PING each interval keeps the server from taking it for dead while its `BARRIER` POST waits for an answer. */
   seal(last: Uint8Array<ArrayBuffer>): void {
     const pingIntervalMs = this.heartbeat?.intervalMs ?? CHANNEL_PING_INTERVAL_MS
     this.detachHeartbeat()
@@ -339,7 +338,7 @@ class SseTransport implements UpgradeSource {
   /** The link of a new wire: its RECEIPTs and RECEIPT_REQs go as its other frames do. */
   private newLink(): WireLink {
     // A wire the page left sends nothing on the next: its receipts say what that one read. What the page sends waits for
-    // a batch POST's turn, a throttle apart, till its upload carries it.
+    // a batch POST, till its upload carries it.
     const link: WireLink = new WireLink({
       path: new PathEstimate(this.flushThrottleMs),
       send: (frame, kind) => {
@@ -487,8 +486,8 @@ class SseTransport implements UpgradeSource {
       if (abortController === this.transportAbort) this.heartbeat?.noteSent()
       queueMicrotask(() => this.onUploadRead(upload))
     })
-    // Metadata header first — the server classifies the POST by it; `streamRequest: true`
-    // makes it emit `reconciled` inline (the body never ends, can't defer to body-end).
+    // Its metadata first, which the server classifies the POST by: `streamRequest: true` has it acknowledge the upload
+    // with a STREAM_REQUEST_OPEN_ACK on the event stream.
     const asking = body.push(encodeSseRequestMetadata({ connId: this.connId, streamRequest: true }))
     const fetch = this.postAndRead(body.readable, abort.signal, { duplex: 'half' })
     // The POST ends with its body or when cut on the way; `ended` handles its rejection if openStream exits. Its records
@@ -724,7 +723,8 @@ class SseTransport implements UpgradeSource {
   }
 
   /** Isolate stalled data. Count metadata and record lengths against the POST limit (only a single oversized first entry
-   *  may pass it). Place riders before demands and send BARRIER only after all held and owed work fits. */
+   *  may pass it). Budget data, then demands, then riders, but write riders ahead of demands; BARRIER goes last, once
+   *  nothing else waits. */
   private takeOutboxHead(): { queued: OutboxEntry[]; rode: OutboxEntry[]; ask: BatchAsk | null } {
     const post: PostFill = { body: encodeSseRequestMetadata({ connId: this.connId }).byteLength, frames: 0 }
     const { uplinkEnd } = this
@@ -867,7 +867,7 @@ class SseTransport implements UpgradeSource {
     const batch = { bytes: 0 }
     this.batch = batch
     const now = performance.now()
-    // Every POST starts the throttle, whatever made it go: the next waits for it.
+    // Every POST, whatever made it go, starts the throttle a regular frame's next POST waits out (`getFrameDeadline`).
     this.lastPostStartedAt = now
     const head = this.foldHeading(queued)
     this.folded = null
@@ -1057,8 +1057,8 @@ class SseTransport implements UpgradeSource {
     return this.postBytes - (this.batch?.bytes ?? 0) - this.outboxBytes
   }
 
-  /** A batch POST out past its deadline is given up, as a wire that missed its pong: its wire reconnects, resending what
-   *  it carried. */
+  /** A batch POST out past its deadline is given up, as on a silent wire: its wire reconnects, resending what it
+   *  carried. */
   private async postWithDeadline(body: Blob, wireSignal: AbortSignal): Promise<Response> {
     const post = new AbortController()
     const abort = () => post.abort()
@@ -1233,8 +1233,8 @@ class SseTransport implements UpgradeSource {
     this.setFeedbackFloor()
   }
 
-  /** The server's receipts answer the page's marks as they come: each as it is written on its upload, else on batch
-   *  POSTs a throttle apart. */
+  /** How far apart the page expects the server's receipts to its marks: a throttle, as batch POSTs carry them, and 0 on
+   *  the upload, which carries each as it is written. */
   private setFeedbackFloor(): void {
     this.link.path.setFeedbackFloor(this.streamRequest.tag === 'active' ? 0 : this.flushThrottleMs)
   }

@@ -25,7 +25,7 @@ const URGENCY_RANK: Record<Urgency, number> = { acknowledgement: 0, 'flow-contro
 type Read = { n: number; at: number }
 
 /** One direction of a wire as its receiver reads it: the bytes read, when its marks arrived, and the grants its
- *  channels owe the sender. Its RECEIPTs carry all three. */
+ *  channels owe the sender. Its RECEIPTs carry them, and the channels its side let go. */
 class Ingress {
   private readonly owner: IngressOwner
   /** The bytes read that count (`countsFrontier`), and those the last receipt said. */
