@@ -339,7 +339,7 @@ class RedisSubscriptions {
     try {
       await Promise.all([...this.attempts()].map(follow))
     } finally {
-      for (const node of nodes.values()) void node.then((old) => old?.close())
+      for (const node of nodes.values()) void closeFormerMaster(node)
     }
   }
 
@@ -715,7 +715,14 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
       if (this.state() !== 'ready') return
       const lane = this.laneOf(laneKey)
       const pass = (frame: LaneFrame) => this.pass(lane, frame)
-      lane.history.establish(this, starts.get(laneKey), early.get(laneKey) ?? [], resuming, pass, now, before ?? now)
+      lane.history.establish(this, {
+        start: starts.get(laneKey),
+        early: early.get(laneKey) ?? [],
+        resuming,
+        passed: pass,
+        history: now,
+        resumedFrom: before ?? now,
+      })
     }
   }
 
@@ -900,6 +907,12 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
  *  `old` gave the slot away by resharding, as master of that history (the slot took its keys, and the bus delivers);
  *  where it rejoined the new master by a partial resync, which Redis grants only to a node with nothing the new master
  *  lacks; and where, not yet resynced, each lane got all its record holds there. */
+/** Closes the connection `node` opened to a former master, if it opened one. */
+async function closeFormerMaster(node: Promise<FormerMaster | null>): Promise<void> {
+  const former = await node
+  former?.close()
+}
+
 async function lostNothing(attempt: RedisAttempt, old: FormerMaster | null, history: string): Promise<Starts | null> {
   const here = await attempt.readStarts()
   if (here === null || here === 'ended') return null
