@@ -1,6 +1,7 @@
 export { Admissions }
 export type { AdmissionsOwner }
 
+import { markHandled } from 'telefunc/__internal'
 import { getRoomPlane } from '../backend/plane.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { roomClosedError } from '../shared/errors.js'
@@ -112,7 +113,7 @@ class Admissions {
       // The member's inbox delivers (within the horizon) before its join applies, which the driver sees to.
       const inbox = { member: id, ready: this.replica.openInbox(id) }
       // Awaited once the join applied; where the join fails, that failure is the admission's.
-      inbox.ready.catch(() => {})
+      markHandled(inbox.ready)
       admission.assertLive(this.model)
       // The member's record and its join event are one write, so its leave always follows its join. Not sent once the
       // admission was abandoned, whose own error it then rejects with.

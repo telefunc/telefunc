@@ -2,7 +2,7 @@ export { LaneSubscription }
 export type { LaneAddress, LaneSubscriptionOwner }
 
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
-import { BackendError, createDeferred, type Deferred } from 'telefunc/__internal'
+import { BackendError, createDeferred, markHandled, type Deferred } from 'telefunc/__internal'
 import type { BackendListener, BackendSubscription, OrderingInfo } from 'telefunc/__internal'
 import type { RoomSubscriptionSource } from '../../backend/contract.js'
 import { roomClosedError } from '../../shared/errors.js'
@@ -151,7 +151,7 @@ class LaneSubscription {
     if (this.pendingReady !== null) return this.pendingReady
     const pending = createDeferred()
     // A failure is reported once by core; a consumer that waits on `ready` gets it too.
-    void pending.promise.catch(() => {})
+    markHandled(pending.promise)
     this.pendingReady = pending
     this.readyPromise = pending.promise
     this.owner.onLanePending(this, true)
