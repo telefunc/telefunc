@@ -590,7 +590,8 @@ for (let step = 0; step < STEPS; step++) {
 let burstMisses = 0
 let burstRefetches = 0
 let refetching = 0
-let lastRefetch = 0
+// A `Refetcher` counts its creation as its first fetch's start: a stale signal right after it waits out the window.
+let lastRefetch = performance.now()
 const refetchers = subscribers.map((sub) => {
   const refetcher = new Refetcher(async () => {
     burstRefetches++
