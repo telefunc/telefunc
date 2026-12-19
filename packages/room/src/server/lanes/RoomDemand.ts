@@ -144,15 +144,13 @@ class RoomDemand {
 
   /** A member this process owns from now on is received on each track reported of every member, unless excepted. */
   owned(member: string): void {
-    for (const track of this.tracks.keys()) this.queue(track, member)
-    this.settle()
+    for (const track of this.tracks.keys()) this.queueAndSettle(track, member)
   }
 
   /** The member publishes on a named track it didn't before, which a report of its every track covers from now on. */
   published(member: string, track: string): void {
     if (!this.members.has(member)) return
-    this.queue(track, member)
-    this.settle()
+    this.queueAndSettle(track, member)
   }
 
   /** Drops the reporters whose lease lapsed, and all they told: a step per entry once one did. */
@@ -332,6 +330,11 @@ class RoomDemand {
     if (member === EVERY_MEMBER) this.due.set(track, EVERY_MEMBER)
     else if (due) due.add(member)
     else this.due.set(track, new Set([member]))
+  }
+
+  private queueAndSettle(track: string, member: string): void {
+    this.queue(track, member)
+    this.settle()
   }
 
   /** Tells what is due a slice at a time, from the next microtask on, so the entries told in one turn are told as one

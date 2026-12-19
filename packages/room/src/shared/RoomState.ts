@@ -52,14 +52,20 @@ type TrackListener = { track: TrackFilter } & (
  *  listeners make a server's view observed. */
 type Adder = 'app' | 'field'
 
-/** The listeners on one member, each list made when its first listener is added: most members never get one. */
-type MemberListeners = {
-  data: Listeners<MessageListener<ResolvedSender>> | null
+/** The listener of each of a member's events. */
+type MemberEventListener = {
+  data: MessageListener<ResolvedSender>
+  change: () => void
+  disconnect: () => void
+  reconnect: () => void
+  leave: (cause: LeaveCause) => void
+}
+type MemberEvent = keyof MemberEventListener
+type MemberEventLists = { [E in MemberEvent]: Listeners<MemberEventListener[E]> }
+
+/** The listeners on one member, made when its first listener is added: most members never get one. */
+type MemberListeners = MemberEventLists & {
   tracks: { listeners: Listeners<TrackListener>; counts: TrackCounts } | null
-  change: Listeners<() => void> | null
-  disconnect: Listeners<() => void> | null
-  reconnect: Listeners<() => void> | null
-  leave: Listeners<(cause: LeaveCause) => void> | null
   /** What removes each of them, run when the member leaves. */
   disposers: Set<() => void>
 }
@@ -164,8 +170,8 @@ class RoomState {
     // Attaching adds listeners, which can bring the owner back here: the fields run already.
     this.stopFields = () => {}
     const room = (this.fieldView ??= new RoomView(new RoomRemotes({ state: this, adder: 'field' })))
-    const detaches = Array.from(participantFields(), ([name, { attach }]) =>
-      attach({
+    const detaches = Array.from(participantFields(), ([name, field]) =>
+      field.attach({
         room,
         set: (id, value) => this.model.setField(id, name, value),
         onPrivate: (cb) =>
@@ -248,11 +254,8 @@ class RoomState {
     adder: Adder,
   ): () => void {
     if (entry.left) return makeDisposer()
-    const listeners = this.listenersOf(entry)
-    if (opts?.track === undefined) {
-      return this.register((listeners.data ??= new Listeners()), cb, { adder, options: opts, entry })
-    }
-    return this.registerMemberTrack(entry, listeners, textListener(cb, opts.track), opts, adder)
+    if (opts?.track === undefined) return this.registerMember(entry, 'data', cb, opts, adder)
+    return this.registerMemberTrack(entry, textListener(cb, opts.track), opts, adder)
   }
 
   subscribeMemberBinary(
@@ -262,7 +265,7 @@ class RoomState {
     adder: Adder,
   ): () => void {
     if (entry.left) return makeDisposer()
-    return this.registerMemberTrack(entry, this.listenersOf(entry), binaryListener(cb, opts), opts, adder)
+    return this.registerMemberTrack(entry, binaryListener(cb, opts), opts, adder)
   }
 
   onMember(
@@ -273,8 +276,7 @@ class RoomState {
     adder: Adder,
   ): () => void {
     if (entry.left) return makeDisposer()
-    const listeners = this.listenersOf(entry)
-    return this.register((listeners[event] ??= new Listeners()), cb, { adder, options: opts, entry })
+    return this.registerMember(entry, event, cb, opts, adder)
   }
 
   /** A member that left already tells a late listener its leave at once. */
@@ -284,10 +286,7 @@ class RoomState {
     opts: ListenerOptions | undefined,
     adder: Adder,
   ): () => void {
-    if (!entry.left) {
-      const listeners = this.listenersOf(entry)
-      return this.register((listeners.leave ??= new Listeners()), cb, { adder, options: opts, entry })
-    }
+    if (!entry.left) return this.registerMember(entry, 'leave', cb, opts, adder)
     assert(entry.leaveCause)
     return replayToLateListener(cb, [entry.leaveCause], opts, this.reportError)
   }
@@ -351,7 +350,7 @@ class RoomState {
   applyData(event: RoomDataEvent, info: ChannelPublishInfo): void {
     const from = event.from === '' ? null : this.model.resolveSender(event)
     this.fireAll(this.roomDataListeners, event.data, info, from)
-    if (from === null || from.kind !== 'member') return
+    if (from?.kind !== 'member') return
     const dataListeners = this.memberListeners.get(from.entry)?.data
     if (dataListeners) this.fireAll(dataListeners, event.data, info, from)
   }
@@ -392,12 +391,12 @@ class RoomState {
     const existing = this.memberListeners.get(entry)
     if (existing !== undefined) return existing
     const listeners: MemberListeners = {
-      data: null,
+      data: new Listeners(),
       tracks: null,
-      change: null,
-      disconnect: null,
-      reconnect: null,
-      leave: null,
+      change: new Listeners(),
+      disconnect: new Listeners(),
+      reconnect: new Listeners(),
+      leave: new Listeners(),
       disposers: new Set(),
     }
     this.memberListeners.set(entry, listeners)
@@ -409,14 +408,24 @@ class RoomState {
     return this.register(this.roomTrackListeners, listener, { adder, options: opts, filter })
   }
 
+  private registerMember<E extends MemberEvent>(
+    entry: MemberEntry,
+    event: E,
+    cb: MemberEventListener[E],
+    opts: ListenerOptions | undefined,
+    adder: Adder,
+  ): () => void {
+    const lists: MemberEventLists = this.listenersOf(entry)
+    return this.register(lists[event], cb, { adder, options: opts, entry })
+  }
+
   private registerMemberTrack(
     entry: MemberEntry,
-    listeners: MemberListeners,
     listener: TrackListener,
     opts: ListenerOptions | undefined,
     adder: Adder,
   ): () => void {
-    const tracks = (listeners.tracks ??= { listeners: new Listeners(), counts: newTrackCounts() })
+    const tracks = (this.listenersOf(entry).tracks ??= { listeners: new Listeners(), counts: newTrackCounts() })
     const filter: CountedTrack = { counts: tracks.counts, track: listener.track }
     return this.register(tracks.listeners, listener, { adder, options: opts, entry, filter })
   }

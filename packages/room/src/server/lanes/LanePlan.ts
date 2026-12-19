@@ -147,8 +147,7 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
   /** Plans everything in the next planning pass, resolving once it ends. */
   replan(): Promise<void> {
     this.queued.all = true
-    this.schedulePlan()
-    this.syncLanes()
+    this.updateLanes()
     assert(this.planning !== null)
     return this.planning
   }
@@ -158,16 +157,14 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
   holderChanged(holder: LaneHolder, members?: Iterable<string>): void {
     runAll(this.indexHolder(holder, { members }))
     this.pages.endChanged(holder)
-    this.schedulePlan()
-    this.syncLanes()
+    this.updateLanes()
   }
 
   /** A holder is gone. A planning pass in a later turn drops its wants, so the holders gone in one turn (the clients of
    *  a mass expiry) are dropped together, a slice at a time. */
   holderGone(holder: LaneHolder): void {
     this.gone.add(holder)
-    this.schedulePlan()
-    this.syncLanes()
+    this.updateLanes()
   }
 
   /** A holder's text wants changed: its room-wide ones, and those of `members`. */
@@ -188,8 +185,7 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
       if (affected === 'all') this.queued.all = true
       else for (const member of affected) this.queued.members.add(member)
     }
-    this.schedulePlan()
-    this.syncLanes()
+    this.updateLanes()
   }
 
   /** A want of one named track: each member it affects is recounted and its pairs of the track replanned. */
@@ -224,8 +220,7 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
   memberChanged(member: string): void {
     this.forgetCount(member)
     this.queued.members.add(member)
-    this.schedulePlan()
-    this.syncLanes()
+    this.updateLanes()
   }
 
   /** A member this instance admits gets its inbox, which the member's join registers. */
@@ -238,8 +233,7 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
   memberReleased(member: string): void {
     this.queued.members.add(member)
     this.closeInbox(member)
-    this.schedulePlan()
-    this.syncLanes()
+    this.updateLanes()
   }
 
   /** The planning pass under way, while a holder here receives the member's `track` and no lane here carries it yet;
@@ -276,9 +270,10 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     if (open && (this.roles.tailHeld || this.wants.wantsText)) this.semantic.start()
     else this.semantic.stop()
     const needsRoster = this.roles.listened || (open && this.wants.wantsBinary)
-    if ((becomesObserved && model.rosterKnown) || (open && !model.rosterKnown && needsRoster)) {
-      this.owner.laneEvent('roster-needed')
-    }
+    // A known roster is read again for a new observer; an unknown one, once something here needs it.
+    const rereadsRoster = becomesObserved && model.rosterKnown
+    const readsRoster = open && !model.rosterKnown && needsRoster
+    if (rereadsRoster || readsRoster) this.owner.laneEvent('roster-needed')
     this.syncDemandLane()
     this.owner.laneEvent('lanes-changed')
   }
@@ -314,6 +309,17 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     this.planning ??= this.runPlan().catch(reportRoomError)
   }
 
+  /** A planning pass follows the binary wants, and the room-wide lanes follow at once. */
+  private updateLanes(): void {
+    this.schedulePlan()
+    this.syncLanes()
+  }
+
+  /** Tells the demand lane who is at each page that changed, a slice at a time. */
+  private async reportPages(slice: Slice): Promise<void> {
+    for (const _ of this.pages.report(this.outgoingDemand)) if (slice.over) await slice.next()
+  }
+
   /** Plans what is queued once the current turn's changes are in, then who is at the pages that changed, then tells
    *  the changed demand. Each round runs in `ROOM_PLAN_SLICE_MS` slices, so timers and I/O run between slices; what is
    *  queued meanwhile waits for the next round. No other demand is told until the pass ends, so no owner sees the
@@ -331,7 +337,7 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
         } else if (!isEmpty(plan)) {
           await this.planRound(slice, plan)
         } else if (this.pages.changed) {
-          for (const _ of this.pages.report(this.outgoingDemand)) if (slice.over) await slice.next()
+          await this.reportPages(slice)
         } else if (this.outgoingDemand.changed) {
           while (!this.outgoingDemand.tellUntil(slice.end)) await slice.next()
         } else {

@@ -13,7 +13,7 @@ import type { ShieldValidator } from 'telefunc'
 import type { RoomHandle } from './RoomHandle.js'
 import type { ServerLocalParticipant } from './ServerLocalParticipant.js'
 import {
-  decodeParticipantDeclaration,
+  decodeRoomDeclaration,
   decodeParticipantFrame,
   decodeParticipantRequest,
   isRoomRequest,
@@ -104,7 +104,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
   /** A request, sent with an ack, answers with its result; an ack DM's reply, sent without one, settles that DM. */
   private receive(message: unknown): Promise<RoomResult> | undefined {
     if (isRoomRequest(message)) return roomResult(this.handleRequest(decodeParticipantRequest(message)))
-    const { ackId, reply } = decodeParticipantDeclaration(message)
+    const { ackId, reply } = decodeRoomDeclaration(message)
     this.dmReplies.settle(ackId, reply)
     return undefined
   }

@@ -8,7 +8,6 @@ export {
   pageFrameMessage,
   decodeParticipantRequest,
   decodeParticipantFrame,
-  decodeParticipantDeclaration,
 }
 export type { RoomRequest, RoomDeclaration }
 
@@ -114,13 +113,11 @@ function decodeRoomRequest(value: unknown): RoomRequest {
   return malformed('request')
 }
 
+/** A declaration on a room or participant stub: an ack DM's reply. */
 function decodeRoomDeclaration(value: unknown): RoomDeclaration {
   const decl = record(value, 'declaration')
-  switch (decl.__r) {
-    case 'dm-reply':
-      return decodeDmReplyDeclaration(decl)
-  }
-  return malformed('declaration')
+  if (decl.__r !== 'dm-reply') malformed('declaration')
+  return { __r: 'dm-reply', ackId: text(decl.ackId, 'DM reply'), reply: decodeDmReply(decl.reply) }
 }
 
 /** A page's `RoomWantParts`, none before its first member or track want: the members, and the pairs as wants to turn
@@ -139,16 +136,6 @@ function decodeRoomWantParts(value: unknown): { members: Set<string>; tracks: Bi
     return { member: member ?? EVERY_MEMBER, track: track ?? EVERY_TRACK, on: true }
   })
   return { members, tracks }
-}
-
-function decodeParticipantDeclaration(value: unknown): Extract<RoomDeclaration, { __r: 'dm-reply' }> {
-  const decl = record(value, 'declaration')
-  if (decl.__r !== 'dm-reply') malformed('declaration')
-  return decodeDmReplyDeclaration(decl)
-}
-
-function decodeDmReplyDeclaration(decl: Record<string, unknown>): Extract<RoomDeclaration, { __r: 'dm-reply' }> {
-  return { __r: 'dm-reply', ackId: text(decl.ackId, 'DM reply'), reply: decodeDmReply(decl.reply) }
 }
 
 /** A client-supplied reply, rebuilt field by field so no other key rides into the `dm-ack` envelope. */
