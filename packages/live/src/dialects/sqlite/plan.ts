@@ -128,13 +128,14 @@ function planWrite(statement: Ast, text: string | undefined, catalog: Catalog): 
   const target = writeTarget(statement)
   const table = target && catalog.find(target, catalog.defaultSearchPath)
   const [, write] = variant(statement)
-  const replaces = write.or === 'Replace' || !table || table.conflictReplace === true
   const whole: ChangedTables = table ? tablesChangedBy([[table.id, undefined]], catalog) : 'all'
+  // A write to a table the catalog can't name may write any.
+  const replaces = !table || write.or === 'Replace' || table.conflictReplace === true
   if (catalog.changeLog)
-    return { kind: 'logged', tables: whole, also: replaces || table?.virtual ? whole : replacedBy(whole, catalog) }
-  const widened =
-    !replaces && table && text && !table.virtual && !table.isView && widenedWrite(statement, text, table, catalog)
-  const plan = widened || { kind: 'unknownWrite' as const, tables: whole, schemaChange: false }
+    return { kind: 'logged', tables: whole, also: replaces || table.virtual ? whole : replacedBy(whole, catalog) }
+  const widens = !replaces && text !== undefined && !table.virtual && !table.isView
+  const widened = widens ? widenedWrite(statement, text, table, catalog) : undefined
+  const plan = widened ?? { kind: 'unknownWrite' as const, tables: whole, schemaChange: false }
   return failureKeeps(write, whole, catalog) ? plan : { ...plan, undoneByFailure: true }
 }
 
