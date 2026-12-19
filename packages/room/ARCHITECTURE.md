@@ -30,69 +30,42 @@ this one too, applies the event to its model, and its views tell their listeners
 
 ## Glossary
 
-**Room's state at its authority** (the driver's; `backend/contract.ts`):
-- **authority**: where a room's state lives and is ordered: the memory driver's maps, Redis, or the room's Durable
-  Object on Cloudflare (`cloudflare/RoomAuthority.ts`).
-- **head**: a room's root record: which incarnation is current, its state (`open`, `closing`, `closed`), its config,
-  and when it lapses. Only compare-exchanged.
-- **incarnation** (`inc`): one life of a room, from create to close. A room recreated under the same id is a new
-  incarnation, and everything below is scoped to one.
-- **cell**: a versioned key-value entry of an incarnation: a member's record, its meta keys, the hold counters, a
-  lease, a view. Read in pages, written by compare-exchange or by an operation.
-- **operation**: a whole write (join, leave, a member's or the room's meta write) as one pure plan whose writes the
-  driver applies atomically (`backend/operation.ts`, `server/store/roomOperations.ts`). Memory runs it inline, and
-  Cloudflare in one transaction in the authority. Redis plans it in the process, a round trip per step of cells it
-  reads, then applies it in one Lua script, which checks that the cells read are unchanged. If one changed, the
-  operation is planned again from the start (`RedisRoomDriver.runOperation()`).
-- **lane**: an ordered stream of an incarnation's commits, each with a seq: one semantic (messages), one control
-  (membership, meta, close), one demand, one inbox per member (DMs), one binary per (member, track).
-- **retained**: a lane's last frame, replayed to a holder when it starts wanting that lane
-  (`publish(…, { retain: true })`).
-- **directory**: the listing `Room.list()` pages through, and the due-check index that closes lapsed rooms.
-- **fence** (Redis): a token a commit carries so the committer knows when its own subscriptions saw it.
+Room's state at its authority (the driver's; `backend/contract.ts`):
 
-**A room in one process** (`server/`):
-- **handle**: one `Room.get()`'s `RoomHandle`: its guards, tail, stubs, participants and listeners. The user gets
-  `ServerRoom`, a facade over it; Room's own code gets the handle (`handleOf(room)`).
-- **replica**: the one `RoomReplica` per room per process that every handle shares: the model, the lane plan, the
-  lease, the heartbeat and the demand. It keeps the handles it serves, and what they are to the room (observed,
-  listened, a tail held, the members owned), in the methods each change of a handle goes through; the lane plan reads
-  those roles as data.
-- **model**: a room's members, meta and closure as one side knows them (`RoomModel`).
-- **state**: one side's listeners on a model, the app's and the package fields', and the wants they amount to
-  (`RoomState`).
-- **view**: the public room for one adder, the app or a package's field, with the participants it hands out
-  (`RoomView` over `RoomRemotes`).
-- **stub**: the server end of a client's room: what the client wants, and the members it joined (`RoomStub`).
-- **holder**: anything lanes replay into: a stub, or the handle's own listeners (`LaneHolder`).
-- **wants**: the lanes a holder asks for: text, and binary per member and track (`WantsIndex`).
-- **tail**: the recent messages a handle holds between its serialization and its client's first subscribe
-  (`TailHold`).
-- **admission**: a join under way through one handle: its guard, then its inbox, then its record and join event
-  (`Admission`).
-- **lease**: a process's claim on the members and views it hosts, a cell that lapses unless its heartbeat renews it.
-  The next process that finds it lapsed claims it, moving it to a claim cell of its own, and reaps its members
-  (`store/lease.ts`). A member hosts while its lease is there and not lapsed, as reads and commits judge it.
-- **hold**: what keeps a room open: its holders and members are counted, and once nothing holds it, it closes after
-  its timeout (`lifecycle/hold.ts`).
-- **roster**: the members as the authority lists them, read to correct a view that drifted (`store/roster.ts`,
-  `RosterStream`).
-- **page**: one tab's Room ends in a process: its views' and participants' stubs (`PageIndex`). An end is at the page
-  of the response that returned it, which core names by the session the page's client sends with every call
-  (`context.page`), so one page holds the ends of all its calls and connections; a request that names no session is a
-  page of its own. Each server-side room is its own page. No end of a page gets back the messages of a participant it
-  holds that joined with `selfDelivery: false`, and a removal closes the views of each page that held the removed
-  participant and holds no other one of the room. A delivery asks the page as it is then, so what such a participant
-  published before the response that placed it reaches the page's other ends only if it arrives first: on one server it
-  does, through Redis or another Durable Object it may not.
-- **demand**: who receives a member's track. Each process tells on the demand lane what each page here receives and
-  who is at it (`PageIndex`), and the member's owner tells the member the people named and, by its token, each page with
-  nobody to name (`RoomDemand`, `DemandExchange`, `GossipOutbox`); the member's side counts them.
-- **horizon**: `ROOM_HORIZON_MS`, how long Room waits for a lane to be ready, a delivery handoff or a lost lane's read.
-- **plane**: what Room's server code calls instead of the driver: its writes' orderings checked, its subscriptions
-  shared (`backend/RoomPlane.ts`). The **kit** is the lane keys and page sizes a driver is built with.
-- **mirror** / **rewind**: a client's copy of a participant's meta (`metaMirrors`); a failover that resets meta seqs
-  (`MetaRewinds`).
+| Term | Meaning |
+| --- | --- |
+| authority | where a room's state lives and is ordered: the memory driver's maps, Redis, or the room's Durable Object on Cloudflare (`cloudflare/RoomAuthority.ts`). |
+| head | a room's root record: which incarnation is current, its state (`open`, `closing`, `closed`), its config, and when it lapses. Only compare-exchanged. |
+| incarnation (`inc`) | one life of a room, from create to close. A room recreated under the same id is a new incarnation, and everything below is scoped to one. |
+| cell | a versioned key-value entry of an incarnation: a member's record, its meta keys, the hold counters, a lease, a view. Read in pages, written by compare-exchange or by an operation. |
+| operation | a whole write (join, leave, a member's or the room's meta write) as one pure plan whose writes the driver applies atomically (`backend/operation.ts`, `server/store/roomOperations.ts`). Memory runs it inline, and Cloudflare in one transaction in the authority. Redis plans it in the process, a round trip per step of cells it reads, then applies it in one Lua script, which checks that the cells read are unchanged. If one changed, the operation is planned again from the start (`RedisRoomDriver.runOperation()`). |
+| lane | an ordered stream of an incarnation's commits, each with a seq: one semantic (messages), one control (membership, meta, close), one demand, one inbox per member (DMs), one binary per (member, track). |
+| retained | a lane's last frame, replayed to a holder when it starts wanting that lane (`publish(…, { retain: true })`). |
+| directory | the listing `Room.list()` pages through, and the due-check index that closes lapsed rooms. |
+| fence (Redis) | a token a commit carries so the committer knows when its own subscriptions saw it. |
+
+A room in one process (`server/`):
+
+| Term | Meaning |
+| --- | --- |
+| handle | one `Room.get()`'s `RoomHandle`: its guards, tail, stubs, participants and listeners. The user gets `ServerRoom`, a facade over it; Room's own code gets the handle (`handleOf(room)`). |
+| replica | the one `RoomReplica` per room per process that every handle shares: the model, the lane plan, the lease, the heartbeat and the demand. It keeps the handles it serves, and what they are to the room (observed, listened, a tail held, the members owned), in the methods each change of a handle goes through; the lane plan reads those roles as data. |
+| model | a room's members, meta and closure as one side knows them (`RoomModel`). |
+| state | one side's listeners on a model, the app's and the package fields', and the wants they amount to (`RoomState`). |
+| view | the public room for one adder, the app or a package's field, with the participants it hands out (`RoomView` over `RoomRemotes`). |
+| stub | the server end of a client's room: what the client wants, and the members it joined (`RoomStub`). |
+| holder | anything lanes replay into: a stub, or the handle's own listeners (`LaneHolder`). |
+| wants | the lanes a holder asks for: text, and binary per member and track (`WantsIndex`). |
+| tail | the recent messages a handle holds between its serialization and its client's first subscribe (`TailHold`). |
+| admission | a join under way through one handle: its guard, then its inbox, then its record and join event (`Admission`). |
+| lease | a process's claim on the members and views it hosts, a cell that lapses unless its heartbeat renews it. The next process that finds it lapsed claims it, moving it to a claim cell of its own, and reaps its members (`store/lease.ts`). A member hosts while its lease is there and not lapsed, as reads and commits judge it. |
+| hold | what keeps a room open: its holders and members are counted, and once nothing holds it, it closes after its timeout (`lifecycle/hold.ts`). |
+| roster | the members as the authority lists them, read to correct a view that drifted (`store/roster.ts`, `RosterStream`). |
+| page | one tab's Room ends in a process: its views' and participants' stubs (`PageIndex`). An end is at the page of the response that returned it, which core names by the session the page's client sends with every call (`context.page`), so one page holds the ends of all its calls and connections; a request that names no session is a page of its own. Each server-side room is its own page. No end of a page gets back the messages of a participant it holds that joined with `selfDelivery: false`, and a removal closes the views of each page that held the removed participant and holds no other one of the room. A delivery asks the page as it is then, so what such a participant published before the response that placed it reaches the page's other ends only if it arrives first: on one server it does, through Redis or another Durable Object it may not. |
+| demand | who receives a member's track. Each process tells on the demand lane what each page here receives and who is at it (`PageIndex`), and the member's owner tells the member the people named and, by its token, each page with nobody to name (`RoomDemand`, `DemandExchange`, `GossipOutbox`); the member's side counts them. |
+| horizon | `ROOM_HORIZON_MS`, how long Room waits for a lane to be ready, a delivery handoff or a lost lane's read. |
+| plane | what Room's server code calls instead of the driver: its writes' orderings checked, its subscriptions shared (`backend/RoomPlane.ts`). The **kit** is the lane keys and page sizes a driver is built with. |
+| mirror / rewind | a client's copy of a participant's meta (`metaMirrors`); a failover that resets meta seqs (`MetaRewinds`). |
 
 ## Implementing a backend
 

@@ -348,7 +348,7 @@ class MemoryRoomDriver implements RoomDriver {
     return { kind: 'committed', head: publicHead(head, copyBytes(head.config)) }
   }
 
-  /** The head's turn: an incarnation it no longer names ends in it, whatever call about it comes later. */
+  /** The head's turn: an incarnation the head stops naming ends in it, whatever call about it comes later. */
   private storeHead(roomId: string, room: RoomRecord, next: HeadNext): StoredHead {
     const materialized = materializeHead(next, Date.now())
     const stored = { ...materialized, config: copyBytes(materialized.config) }

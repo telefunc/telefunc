@@ -110,7 +110,7 @@ const CLAIM_LEASE: RoomOperation<'claimLease', LeaseCleanArgs, boolean> = {
   },
 }
 
-/** Writes `cleaner`'s claim again; false once it no longer names `cleaner`. */
+/** Writes `cleaner`'s claim again; false where the claim doesn't name `cleaner`. */
 const RENEW_CLAIM: RoomOperation<'renewClaim', LeaseCleanArgs, boolean> = {
   name: 'renewClaim',
   plan(tx, { lease, cleaner }) {

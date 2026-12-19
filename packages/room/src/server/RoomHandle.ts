@@ -429,7 +429,7 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
     return this.stubs.size > 0 || this.localParticipants.size > 0 || this.state.ownListenerCount > 0
   }
 
-  /** Runs the package fields on the handle's view while it is observed, and stops them when it no longer is. */
+  /** Runs the package fields on the handle's view while it is observed, and stops them once it isn't. */
   syncFields(): void {
     if (this.isObserved()) this.state.attachFields()
     else this.state.detachFields()
