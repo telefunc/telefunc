@@ -184,7 +184,7 @@ describe('ReceiveCredit — demand', () => {
     for (let i = 0; i < 21; i++) flow.receive.onConsumed(64 * 1024)
     flow.receive.onDemand(BYTES_AXIS, Number.POSITIVE_INFINITY)
     expect(flow.receive.byteWindow).toBe(CREDIT_WINDOW_INITIAL_BYTES)
-    for (let i = 21; i < 32; i++) flow.receive.onConsumed(64 * 1024)
+    flow.receive.onConsumed(64 * 1024)
     flow.receive.onDemand(BYTES_AXIS, Number.POSITIVE_INFINITY)
     expect(flow.receive.byteWindow).toBe(2 * CREDIT_WINDOW_INITIAL_BYTES)
     expect(emit.urgencies.at(-1)).toBe('urgent-flow-control')
