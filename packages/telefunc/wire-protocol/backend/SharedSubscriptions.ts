@@ -134,7 +134,6 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
   private unobserve: (() => void) | null = null
   /** Allocated on the first early message. Null once startup ends, including the drain of messages listeners add. */
   private early: { messages: Fifo<EarlyMessage<Kind>>; memory: MemoryAccount } | null | undefined
-  private drainingStartup = false
   private startupFailure?: { error: unknown }
   /** It stopped or closed: what the attempt says from here on is ignored. */
   private finished = false
@@ -258,9 +257,7 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
   }
 
   private becameReady(): void {
-    if (this.current === 'ready') return
-    const drain = this.early !== null && !this.drainingStartup
-    if (drain) this.drainingStartup = true
+    const drain = this.early !== null
     this.latestReadiness.resolve()
     this.enter('ready')
     if (!drain) return
@@ -293,7 +290,6 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
   }
 
   private lost(): void {
-    if (this.current === 'lost') return
     if (this.current === 'ready') this.latestReadiness = createReadiness()
     this.enter('lost')
   }
