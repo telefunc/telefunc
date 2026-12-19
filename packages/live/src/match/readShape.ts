@@ -163,11 +163,17 @@ type Scope = {
   aliases: Map<string, Scoped>
   /** Names in `FROM` that aren't tables: subqueries, functions, CTEs. Their columns are unknown here. */
   opaque: Set<string>
+  /** Subqueries in `FROM` listing columns of one table they filter (`pullUp()`), by name. */
+  lineages: Map<string, Lineage>
   ctes: Set<string>
   outputOnly: boolean
   /** Equalities tying an alias of this scope to another, of this scope or an outer one. */
   edges: Edge[]
 }
+
+/** A subquery's rows as rows of the one table it reads, `alias`: `columns` are the table's columns by the names the
+ *  subquery gives them. */
+type Lineage = { alias: Scoped; columns: Map<string, Column> }
 
 /** `alias.column = other.otherColumn` holds on every row of `alias` that can be part of the result. */
 type Edge = { alias: Scoped; column: Column; other: Scoped; otherColumn: Column }
@@ -235,7 +241,8 @@ function analyzeRead(
 /** The columns of a plain `SELECT DISTINCT` listing only columns of its one table. */
 function distinctColumns(select: Node, top: Scope, analysis: Analysis): Column[] | undefined {
   const [alias] = analysis.aliases
-  if (analysis.aliases.length !== 1 || top.opaque.size > 0 || Object.keys(select.distinctClause[0]).length > 0) return
+  if (analysis.aliases.length !== 1 || top.aliases.get(alias!.name) !== alias || top.opaque.size > 0) return
+  if (Object.keys(select.distinctClause[0]).length > 0) return
   const columns: Column[] = []
   for (const target of select.targetList as Node[]) {
     const ref = target.ResTarget.val
@@ -264,6 +271,7 @@ function analyzeSelect(
     parent,
     aliases: new Map(),
     opaque: new Set(),
+    lineages: new Map(),
     ctes: new Set(),
     outputOnly: flags.outputOnly,
     edges: [],
@@ -386,7 +394,8 @@ function analyzeIn(sublink: Node, scope: Scope, flags: { top: boolean; outputOnl
 
 /** The one table of a subquery of `sub`'s scope, from a plain `FROM` of it. */
 function oneTableOf(subquery: Node, sub: Scope | undefined): { alias: Scoped; sub: Scope } | undefined {
-  if (!sub || sub.aliases.size !== 1 || sub.opaque.size > 0 || subquery.groupClause || subquery.havingClause) return
+  if (!sub || sub.aliases.size !== 1 || sub.opaque.size > 0 || sub.lineages.size > 0) return
+  if (subquery.groupClause || subquery.havingClause) return
   // A sample (`TABLESAMPLE`) may keep other rows when the count runs it again.
   if (!subquery.fromClause[0].RangeVar) return
   return { alias: [...sub.aliases.values()][0]!, sub }
@@ -448,7 +457,7 @@ function applyFilters(filters: Filter[], scope: Scope, operands: Operands): Edge
   for (const { conjunct, nullableOnly } of filters) {
     markReferenced(conjunct, scope)
     if (hasSublink(conjunct)) continue
-    const own = (alias: Scoped) => scope.aliases.get(alias.name) === alias && appliesTo(alias, nullableOnly)
+    const own = (alias: Scoped) => ownAliases(scope).includes(alias) && appliesTo(alias, nullableOnly)
     const equalities = equalityEdges(conjunct, scope)
     for (const edge of equalities) if (own(edge.alias)) edges.push(edge)
     // An equality of two tables' columns is their join. Any other conjunct tests each of its tables' rows as true for
@@ -457,14 +466,16 @@ function applyFilters(filters: Filter[], scope: Scope, operands: Operands): Edge
     for (const alias of aliasesOf(conjunct, scope))
       if (own(alias)) ownFilters.set(alias, [...(ownFilters.get(alias) ?? []), conjunct])
   }
-  for (const alias of scope.aliases.values()) {
+  for (const alias of ownAliases(scope)) {
     const conjuncts = ownFilters.get(alias) ?? []
     const resolve = (ref: Node) => {
       const found = resolveColumn(ref, scope)
       return found?.alias === alias ? found.column : undefined
     }
-    alias.condition = allOf(conjuncts.map((c) => compileCondition(c, resolve, operands)))
-    alias.routes = conjuncts.flatMap((c) => routeOf(c, resolve, operands) ?? [])
+    const conditions = conjuncts.map((c) => compileCondition(c, resolve, operands))
+    // A pulled up subquery's table already has the subquery's own conditions.
+    alias.condition = allOf(scope.aliases.get(alias.name) === alias ? conditions : [alias.condition, ...conditions])
+    alias.routes = [...alias.routes, ...conjuncts.flatMap((c) => routeOf(c, resolve, operands) ?? [])]
   }
   deriveRoutes(edges)
   return edges
@@ -529,6 +540,17 @@ function addFromItem(
   }
   if (item.RangeSubselect) {
     const sub = item.RangeSubselect
+    if (!sub.lateral && sub.alias && !sub.alias.colnames && filtersOneTable(sub.subquery.SelectStmt)) {
+      const subFlags = { top: false, outputOnly: flags.outputOnly }
+      const lineage = pullUp(sub.subquery.SelectStmt, scope.parent, subFlags, analysis)
+      if (!lineage) {
+        scope.opaque.add(sub.alias.aliasname)
+        return []
+      }
+      lineage.alias.nullable = nullable
+      scope.lineages.set(sub.alias.aliasname, lineage)
+      return [lineage.alias]
+    }
     const lateralOutput = sub.lateral && nullable && (flags.top || flags.outputOnly)
     const subFlags = { top: false, outputOnly: flags.outputOnly || lateralOutput }
     subqueries.push(() =>
@@ -557,6 +579,41 @@ function addFromItem(
   }
   readsEverything(analysis)
   return []
+}
+
+/** Whether a `SELECT` only filters one table's rows and lists its columns: `SELECT a, b AS c FROM t WHERE …`. */
+function filtersOneTable(select: Node): boolean {
+  if ((select.op && select.op !== 'SETOP_NONE') || select.withClause || select.valuesLists) return false
+  if (select.groupClause || select.havingClause || select.distinctClause || select.windowClause) return false
+  if (select.limitCount || select.limitOffset || select.fromClause?.length !== 1 || !select.fromClause[0].RangeVar)
+    return false
+  return (select.targetList as Node[]).every((target) => target.ResTarget.val.ColumnRef)
+}
+
+/** A subquery of `filtersOneTable()`, analyzed in `parent`: its rows are rows of its table, so a condition on its
+ *  columns is one on the table's. `undefined` when it names no one table, or two columns alike. */
+function pullUp(
+  select: Node,
+  parent: Scope | undefined,
+  flags: { top: boolean; outputOnly: boolean },
+  analysis: Analysis,
+): Lineage | undefined {
+  const scope = analyzeSelect(select, parent, flags, analysis)!
+  const [alias, ...more] = scope.aliases.values()
+  if (!alias || more.length > 0 || scope.opaque.size > 0) return undefined
+  const columns = new Map<string, Column>()
+  for (const target of select.targetList as Node[]) {
+    const { name, val } = target.ResTarget
+    const found = resolveColumn(val, scope)
+    const listed = names(val.ColumnRef.fields).at(-1) === '*' ? alias.table.columns : [found?.column]
+    if (!listed.every((column) => column && (found?.alias ?? alias) === alias)) return undefined
+    for (const column of listed as Column[]) {
+      const as = (name as string | undefined) ?? column.name
+      if (columns.has(as)) return undefined
+      columns.set(as, column)
+    }
+  }
+  return { alias, columns }
 }
 
 function analyzeOrdering(stmt: Node, scope: Scope, flags: { outputOnly: boolean }, analysis: Analysis) {
@@ -591,17 +648,23 @@ function resolveColumn(ref: Node, scope: Scope): { alias: Scoped; column: Column
     for (let s: Scope | undefined = scope; s; s = s.parent) {
       if (s.opaque.has(qualifier)) return undefined
       const alias = s.aliases.get(qualifier)
-      if (alias) {
-        const column = alias.table.column.get(name)
-        return column ? { alias, column } : undefined
-      }
+      const lineage = s.lineages.get(qualifier)
+      const column = alias ? alias.table.column.get(name) : lineage?.columns.get(name)
+      if (alias || lineage) return column && { alias: (alias ?? lineage!.alias)!, column }
     }
     return undefined
   }
   for (let s: Scope | undefined = scope; s; s = s.parent) {
-    const candidates = [...s.aliases.values()].filter((a) => a.table.column.has(name))
-    if (candidates.length === 1 && s.opaque.size === 0)
-      return { alias: candidates[0]!, column: candidates[0]!.table.column.get(name)! }
+    const candidates: { alias: Scoped; column: Column }[] = []
+    for (const alias of s.aliases.values()) {
+      const column = alias.table.column.get(name)
+      if (column) candidates.push({ alias, column })
+    }
+    for (const { alias, columns } of s.lineages.values()) {
+      const column = columns.get(name)
+      if (column) candidates.push({ alias, column })
+    }
+    if (candidates.length === 1 && s.opaque.size === 0) return candidates[0]
     if (candidates.length > 0 || s.opaque.size > 0) return undefined
   }
   return undefined
@@ -753,7 +816,8 @@ function sortKeys(select: Node, scope: Scope): ScopedSortKey[] | undefined {
   for (const item of select.sortClause as Node[]) {
     const sortBy = item.SortBy
     const found = sortColumn(sortBy.node, select, scope)
-    if (!found || sortBy.useOp) return undefined
+    // A pulled up subquery's table can't be named in the select list.
+    if (!found || sortBy.useOp || scope.aliases.get(found.alias.name) !== found.alias) return undefined
     const descending = sortBy.sortby_dir === 'SORTBY_DESC'
     const nullsFirst =
       sortBy.sortby_nulls === 'SORTBY_NULLS_DEFAULT' ? descending : sortBy.sortby_nulls === 'SORTBY_NULLS_FIRST'
@@ -785,6 +849,11 @@ function hasSublink(node: Node): boolean {
     if (key === 'SubLink') found = true
   })
   return found
+}
+
+/** The tables of `scope`'s own `FROM`, those of the subqueries it pulls up included. */
+function ownAliases(scope: Scope): Scoped[] {
+  return [...scope.aliases.values(), ...[...scope.lineages.values()].map((lineage) => lineage.alias)]
 }
 
 function appliesTo(alias: Scoped, nullableOnly: Scoped[] | undefined): boolean {
