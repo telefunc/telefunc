@@ -167,44 +167,12 @@ function catalogOf(answer: string, changeLog: boolean): Catalog {
     },
     changeLog,
   }
-  const definitions = new Map<string, Definition>()
+  /** The tables whose foreign keys may be deferred, as one whose definition can't be read may. */
+  const deferring = new Set<string>()
   for (const t of row.tables) {
-    const name = lowerCase(t.name)
     const definition = t.type === 'table' ? definitionOf(t.sql) : undefined
-    definitions.set(`main.${name}`, definition ?? { deferred: true })
-    const columns = t.columns.map(([column, type, , hidden]) =>
-      columnOf(
-        lowerCase(column),
-        type,
-        definition ? (definition.collations?.get(lowerCase(column)) ?? 'binary') : 'unknown',
-        {
-          // A table whose definition can't be read may be `STRICT`.
-          strict: definition?.strict !== false,
-          generated: hidden === 2 || hidden === 3,
-        },
-      ),
-    )
-    const table: Table = {
-      id: `main.${name}`,
-      sqlName: `${quote('main')}.${quote(name)}`,
-      columns,
-      column: new Map(columns.map((c) => [c.name, c])),
-      primaryKey: t.columns
-        .filter(([, , primaryKey]) => primaryKey > 0)
-        .sort(([, , a], [, , b]) => a - b)
-        .map(([column]) => lowerCase(column)),
-      isView: t.type === 'view',
-      alsoReads: new Set(),
-      alsoWrites: { insert: new Set(), update: new Set(), delete: new Set(), truncate: new Set() },
-      referencedBy: [],
-      ancestors: [],
-      descendants: [],
-      references: [],
-      updateChangesOtherColumns: false,
-      conflictReplace: definition?.conflictReplace !== false,
-      failKeepsChanges: definition?.conflictFail !== false,
-      virtual: definition?.virtual === true,
-    }
+    const table = tableOf(t, definition)
+    if (!definition || definition.deferred) deferring.add(table.id)
     tables.set(table.id, table)
     catalog.access.set(table.id, READABLE)
   }
@@ -224,34 +192,76 @@ function catalogOf(answer: string, changeLog: boolean): Catalog {
       const columns = key.column && parentColumn ? { column: key.column, parentColumn } : {}
       parent.referencedBy.push({ table: table.id, ...columns, onDelete: key.onDelete, onUpdate: key.onUpdate })
       // A deferred key is checked when its transaction commits: until then a row may reference one not inserted yet.
-      if (row.foreignKeys && columns.column && !definitions.get(table.id)?.deferred)
+      if (row.foreignKeys && columns.column && !deferring.has(table.id))
         table.references.push({ column: columns.column, parent: parent.id, parentColumn: columns.parentColumn })
     }
   }
   for (const [tableName, sql] of row.triggers) {
     const table = tables.get(`main.${lowerCase(tableName)}`)
-    if (!table) continue
-    const { events, written, replaced } = triggerOf(sql, catalog)
-    if (wordsAfter(wordsOf(sql), 'raise').includes('fail')) table.failKeepsChanges = true
-    table.alsoReplaces = union([table.alsoReplaces ?? new Set(), replaced])
-    for (const write of events) table.alsoWrites[write] = union([table.alsoWrites[write], written])
-    if (events.includes('update') && written !== 'all' && written.has(table.id)) table.updateChangesOtherColumns = true
+    if (table) addTrigger(table, sql, catalog)
   }
   return catalog
 }
 
-type Definition = {
-  collations?: Map<string, string>
-  /** A constraint's conflict clause is `REPLACE`: an `INSERT` or `UPDATE` may delete the rows it conflicts with. */
-  conflictReplace?: boolean
-  /** A constraint's conflict clause is `FAIL`: a write that fails keeps the rows it changed before. */
-  conflictFail?: boolean
-  virtual?: boolean
-  /** A foreign key may be `DEFERRABLE INITIALLY DEFERRED`. */
-  deferred?: boolean
-  /** `STRICT`: an `ANY` column has no affinity. */
-  strict?: boolean
+/** A table or view as `pragma_table_xinfo` and its `CREATE TABLE` (`definition`, when read) tell. */
+function tableOf(t: CatalogRow['tables'][number], definition: Definition | undefined): Table {
+  const name = lowerCase(t.name)
+  const columns = t.columns.map(([column, type, , hidden]) =>
+    columnOf(lowerCase(column), type, collationOf(definition, lowerCase(column)), {
+      // A table whose definition can't be read may be `STRICT`.
+      strict: definition?.kind !== 'ordinary' || definition.strict,
+      generated: hidden === 2 || hidden === 3,
+    }),
+  )
+  return {
+    id: `main.${name}`,
+    sqlName: `${quote('main')}.${quote(name)}`,
+    columns,
+    column: new Map(columns.map((c) => [c.name, c])),
+    primaryKey: t.columns
+      .filter(([, , primaryKey]) => primaryKey > 0)
+      .sort(([, , a], [, , b]) => a - b)
+      .map(([column]) => lowerCase(column)),
+    isView: t.type === 'view',
+    alsoReads: new Set(),
+    alsoWrites: { insert: new Set(), update: new Set(), delete: new Set(), truncate: new Set() },
+    referencedBy: [],
+    ancestors: [],
+    descendants: [],
+    references: [],
+    updateChangesOtherColumns: false,
+    conflictReplace: definition?.conflictReplace !== false,
+    failKeepsChanges: definition?.conflictFail !== false,
+    virtual: definition?.kind === 'virtual',
+  }
 }
+
+/** The collation of `column`: `unknown` when the definition can't be read. */
+function collationOf(definition: Definition | undefined, column: string): string {
+  if (!definition) return 'unknown'
+  if (definition.kind === 'virtual') return 'binary'
+  return definition.collations.get(column) ?? 'binary'
+}
+
+/** What `table`'s trigger `sql` writes, and how. */
+function addTrigger(table: Table, sql: string, catalog: Catalog): void {
+  const { events, written, replaced } = triggerOf(sql, catalog)
+  if (wordsAfter(wordsOf(sql), 'raise').includes('fail')) table.failKeepsChanges = true
+  table.alsoReplaces = union([table.alsoReplaces ?? new Set(), replaced])
+  for (const write of events) table.alsoWrites[write] = union([table.alsoWrites[write], written])
+  if (events.includes('update') && written !== 'all' && written.has(table.id)) table.updateChangesOtherColumns = true
+}
+
+/** A table's `CREATE TABLE`: a virtual table's, whose module tells its columns, or an ordinary table's, with its
+ *  columns' collations, and whether it's `STRICT` (an `ANY` column has no affinity). */
+type Definition = {
+  /** A constraint's conflict clause is `REPLACE`: an `INSERT` or `UPDATE` may delete the rows it conflicts with. */
+  conflictReplace: boolean
+  /** A constraint's conflict clause is `FAIL`: a write that fails keeps the rows it changed before. */
+  conflictFail: boolean
+  /** A foreign key may be `DEFERRABLE INITIALLY DEFERRED`. */
+  deferred: boolean
+} & ({ kind: 'virtual' } | { kind: 'ordinary'; collations: Map<string, string>; strict: boolean })
 
 /** What a table's `CREATE TABLE` tells beyond the pragmas; `undefined` when it can't be read. */
 function definitionOf(sql: string | null): Definition | undefined {
@@ -261,7 +271,7 @@ function definitionOf(sql: string | null): Definition | undefined {
   const conflictReplace = conflicts.includes('replace')
   const conflictFail = conflicts.includes('fail')
   const deferred = words.includes('deferred')
-  if (words[1] === 'virtual') return { virtual: true, conflictReplace, conflictFail, deferred }
+  if (words[1] === 'virtual') return { kind: 'virtual', conflictReplace, conflictFail, deferred }
   const table = parseSqlite(sql)?.[0]?.CreateTable
   if (!table) return undefined
   const collations = new Map<string, string>()
@@ -270,7 +280,7 @@ function definitionOf(sql: string | null): Definition | undefined {
       if (option.Collation) collations.set(identifier(column.name), objectName(option.Collation).join('.'))
     }
   }
-  return { collations, conflictReplace, conflictFail, deferred, strict: table.strict === true }
+  return { kind: 'ordinary', collations, conflictReplace, conflictFail, deferred, strict: table.strict === true }
 }
 
 /** The words of `sql`, in lower case. */
