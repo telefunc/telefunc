@@ -61,7 +61,8 @@ function planStatement(text: string, catalog: Catalog, searchPath: readonly stri
 /** `text` is set when the statement is the whole text, so that it can be rewritten. */
 function planOne(statement: Node, text: string | undefined, names: Names): Plan {
   const { catalog, searchPath } = names
-  const [kind, node] = Object.entries(statement)[0] as [string, Node]
+  // A statement's node has one key: its kind.
+  const [[kind, node]] = Object.entries(statement) as [[string, Node]]
   // Without the catalog, which a schema change just before may have dropped: a driver's own `COMMIT` doesn't load it.
   if (kind === 'TransactionStmt') return planTransaction(node)
   const functions = catalog.calls(node)
