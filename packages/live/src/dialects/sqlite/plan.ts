@@ -191,15 +191,13 @@ function widenedWrite(statement: Ast, text: string, table: Table, catalog: Catal
   const cascades =
     written === 'delete' &&
     where !== undefined &&
-    cascadesOf(
-      table,
-      catalog,
-      (column) => `IN (SELECT ${quote(column)} FROM ${where})`,
-      (child, alias, from) => {
+    cascadesOf(table, catalog, {
+      rows: (column) => `IN (SELECT ${quote(column)} FROM ${where})`,
+      read: (child, alias, from) => {
         const columns = child.columns.map((c) => SQLITE.text(`${alias}.${quote(c.name)}`, c))
         return SQLITE.bindParams(`json_array(${columns.join(', ')}) AS "${HIDDEN_PREFIX}i" ${from}`)
       },
-    )
+    })
   const hadReturning = write.returning?.length > 0
   const appended = `${hadReturning ? ',' : ' RETURNING'} ${image}`
   const sent = SQLITE.bindParams(SQLITE.insertAt(text, SQLITE.statementEnd(text), appended))

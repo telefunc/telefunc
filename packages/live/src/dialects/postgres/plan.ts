@@ -191,15 +191,13 @@ function planWrite(kind: string, node: Node, text: string | undefined, names: Na
   // A cascade's rows, aggregated for each deleted row: a column of their images, or `NULL`.
   const cascades =
     statement === 'delete' &&
-    cascadesOf(
-      table,
-      catalog,
-      (column) => `= ${target}.${quote(column)}`,
-      (child, alias, from) => {
+    cascadesOf(table, catalog, {
+      rows: (column) => `= ${target}.${quote(column)}`,
+      read: (child, alias, from) => {
         const columns = child.columns.map((c) => `${alias}.${quote(c.name)}::text`)
         return { text: `(SELECT json_agg(ARRAY[${columns.join(', ')}]) ${from})::text`, params: [] }
       },
-    )
+    })
   return {
     kind: 'write',
     table,

@@ -81,39 +81,54 @@ function alsoWrites(
   catalog: Catalog,
 ): TableSet {
   const written: Written[] = []
+  // A trigger or a generated column may change a key the `SET` list doesn't name.
+  const keyMayChange = table.updateChangesOtherColumns || table.columns.some((c) => c.generated)
   for (const write of writes) {
     const also = table.alsoWrites[write]
     if (also === 'all') return 'all'
     for (const id of also) written.push([id, undefined])
-    for (const key of table.referencedBy) {
-      const child = catalog.tables.get(key.table)!
-      if (write === 'delete' && key.onDelete === 'c' && key.column) {
-        // Its deleted rows are found by key; what deleting them changes counts as a whole.
-        const effects = sideEffects(child, 'delete')
-        if (effects === 'all') return 'all'
-        written.push(...effects)
-        continue
-      }
-      // A trigger or a generated column may change a key the `SET` list doesn't name.
-      const keyMayChange = table.updateChangesOtherColumns || table.columns.some((c) => c.generated)
-      const action = actionOf(key, write, keyMayChange ? undefined : assigned)
-      if (action) written.push([child.id, action])
-    }
+    const byKeys = keyActions(table, write, keyMayChange ? undefined : assigned, catalog)
+    if (byKeys === 'all') return 'all'
+    written.push(...byKeys)
   }
   return tablesChangedBy(written, catalog)
+}
+
+/** What `write` to `table` changes through the foreign keys referencing it (`assigned`: the columns an update assigns,
+ *  when known); `'all'` when the catalog can't name it. */
+function keyActions(table: Table, write: Write, assigned: string[] | undefined, catalog: Catalog): Written[] | 'all' {
+  const written: Written[] = []
+  for (const key of table.referencedBy) {
+    const child = catalog.tables.get(key.table)!
+    if (write === 'delete' && key.onDelete === 'c' && key.column) {
+      // Its deleted rows are found by key; what deleting them changes counts as a whole.
+      const effects = sideEffects(child, 'delete')
+      if (effects === 'all') return 'all'
+      written.push(...effects)
+      continue
+    }
+    const action = actionOf(key, write, assigned)
+    if (action) written.push([child.id, action])
+  }
+  return written
 }
 
 /** How many levels of cascades a delete reads: past them, a cycle of keys (a tree's) counts whole. */
 const CASCADE_DEPTH = 4
 
+/** How a dialect writes the SQL of cascades: `rows`, the rows a key references among the deleted ones, `IN (…)` or
+ *  `= …`, from their `column`; `read`, reading the images of a table's rows, named `alias`, `from` its rows. */
+type CascadeSql = {
+  rows: (column: string) => string
+  read: (table: Table, alias: string, from: string) => Cascade['read']
+}
+
 /** The cascades of deleting rows of `table` (`Cascade`), and what the delete changes besides their rows; `undefined`
- *  when the catalog can't name it. `rows`: SQL for the rows a key references among the deleted ones, `IN (…)` or
- *  `= …`, from their `column`; `read`: SQL reading the images of a table's rows, named `alias`, `from` its rows. */
+ *  when the catalog can't name it. */
 function cascadesOf(
   table: Table,
   catalog: Catalog,
-  rows: (column: string) => string,
-  read: (table: Table, alias: string, from: string) => Cascade['read'],
+  sql: CascadeSql,
   depth = 1,
 ): { of: Cascade[]; alsoWrites: ReadonlySet<string> } | undefined {
   const named = (written: Written[] | 'all') => {
@@ -133,10 +148,11 @@ function cascadesOf(
       continue
     }
     const alias = `"${HIDDEN_PREFIX}c${depth}"`
-    const from = `FROM ${child.sqlName} AS ${alias} WHERE ${alias}.${quote(key.column)} ${rows(key.parentColumn)}`
+    const from = `FROM ${child.sqlName} AS ${alias} WHERE ${alias}.${quote(key.column)} ${sql.rows(key.parentColumn)}`
+    const rows = (column: string) => `IN (SELECT ${alias}.${quote(column)} ${from})`
     const next =
       write === 'delete'
-        ? cascadesOf(child, catalog, (column) => `IN (SELECT ${alias}.${quote(column)} ${from})`, read, depth + 1)
+        ? cascadesOf(child, catalog, { ...sql, rows }, depth + 1)
         : { of: [], alsoWrites: named(sideEffects(child, 'update')) }
     // The rows a first-level `CASCADE` deletes are found by key, unread (`cascadedDeletes()`).
     const whole = named(depth === 1 && write === 'delete' ? sideEffects(child, 'delete') : [[child.id, write]])
@@ -146,7 +162,7 @@ function cascadesOf(
       table: child,
       key,
       write,
-      read: read(child, alias, from),
+      read: sql.read(child, alias, from),
       next: next.of,
       reach,
       alsoWrites: next.alsoWrites,
