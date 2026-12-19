@@ -65,19 +65,16 @@ class NewSubscriptionWait {
     return this.subscriptions.establishing || this.waitsByQueue.size > 0
   }
 
-  /** A send's turn, with the copy `own(payload)` makes of `payload`: the caller reuses its bytes. Null when it has
-   *  nothing to wait for. Throws `ChannelOverflowError` when others wait and the server's memory ledger doesn't admit
-   *  it. */
-  waitTurn<Payload extends string | Uint8Array>(
-    rule: WaitRule,
-    payload: Payload,
-    own: (payload: Payload) => Payload,
-  ): WaitingSend<Payload> | null {
+  /** A send's turn, with its own copy of `payload`: the caller reuses its bytes. Null when it has nothing to wait for.
+   *  Throws `ChannelOverflowError` when others wait and the server's memory ledger doesn't admit it. */
+  waitTurn(rule: WaitRule, payload: Uint8Array): WaitingSend<Uint8Array> | null
+  waitTurn(rule: WaitRule, payload: string | Uint8Array): WaitingSend<string | Uint8Array> | null
+  waitTurn(rule: WaitRule, payload: string | Uint8Array): WaitingSend<string | Uint8Array> | null {
     const { queue, channels, failsOn, budget } = rule
     const current = this.waitsByQueue.get(queue)
     if (current === undefined && this.subscriptions.establishingOn(channels).length === 0) return null
     // Copied before the send takes a place in the wait: a payload it can't copy (a detached buffer) throws with none.
-    const owned = own(payload)
+    const owned = typeof payload === 'string' ? payload : new Uint8Array(payload)
     const bytes = heldFrameBytes(typeof owned === 'string' ? Buffer.byteLength(owned, 'utf8') : owned.byteLength)
     const others = this.budgetsByKey.get(budget)
     const waiting = others ?? { sends: 0, memory: new MemoryAccount() }
@@ -146,17 +143,21 @@ class NewSubscriptionWait {
     close()
   }
 
-  /** Once each of ours on `channels` that is new was ready once, ended or was refused. */
+  /** Once each of ours on `channels` that is new, including ones made meanwhile, was ready once, ended or was
+   *  refused. */
   private async readyOn(
     channels: readonly string[],
     onRefused: (channel: string, refusal: unknown) => void,
   ): Promise<void> {
-    const settledOn = () =>
-      channels.flatMap((channel) =>
-        this.subscriptions
-          .establishingOn([channel])
-          .map((firstReady) => firstReady.catch((refusal: unknown) => onRefused(channel, refusal))),
-      )
-    for (let left = settledOn(); left.length > 0; left = settledOn()) await Promise.all(left)
+    for (;;) {
+      const pending: Promise<void>[] = []
+      for (const channel of channels) {
+        for (const firstReady of this.subscriptions.establishingOn([channel])) {
+          pending.push(firstReady.catch((refusal: unknown) => onRefused(channel, refusal)))
+        }
+      }
+      if (pending.length === 0) return
+      await Promise.all(pending)
+    }
   }
 }

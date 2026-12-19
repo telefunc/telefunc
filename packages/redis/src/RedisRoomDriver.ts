@@ -286,7 +286,7 @@ class RedisRoomDriver implements RoomDriver {
         throw error
       }
     }
-    const waiting = sends.sendsMayWait ? sends.waitTurn(commitWaitRule(channels), writes.commit, ownBytes) : null
+    const waiting = sends.sendsMayWait ? sends.waitTurn(commitWaitRule(channels), writes.commit) : null
     const { fence, outcome } = await (waiting === null ? operate(writes.commit) : waiting.run(operate))
     if (outcome.kind !== 'done') {
       fence.cancel()
@@ -305,7 +305,7 @@ class RedisRoomDriver implements RoomDriver {
     const commit: LaneCommit = { target, route: commitRoute(prefix, target, this.kit), opts }
     // A close commits under its lease, which would lapse before the wait ends.
     const waits = sends.sendsMayWait && opts?.closingLease === undefined
-    const waiting = waits ? sends.waitTurn(commitWaitRule(commit.route.channels), payload, ownBytes) : null
+    const waiting = waits ? sends.waitTurn(commitWaitRule(commit.route.channels), payload) : null
     if (waiting === null) return this.commitNow(commit, payload)
     return waiting.run((owned) => this.commitNow(commit, owned))
   }
@@ -588,11 +588,6 @@ function fencedCommit(reply: CommitReply | CommitResult | null, fence: DeliveryF
   const accepted: CommitAccepted = { kind: 'accepted', seq: reply.seq, timestamp: reply.timestamp }
   if (fence !== null) accepted.delivery = fence.delivery
   return accepted
-}
-
-/** A waiting commit's own copy of its payload, which its caller may reuse. */
-function ownBytes(payload: Uint8Array): Uint8Array {
-  return new Uint8Array(payload)
 }
 
 /** The turn a Cluster's commits to one lane take. */
