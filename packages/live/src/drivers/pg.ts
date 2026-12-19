@@ -111,7 +111,7 @@ function shareReadsBeforeConnecting(pool: PgPool, live: LiveDatabase, rowForm: s
     if (!shared) return query(...args)
     const done = typeof values === 'function' ? (values as PgCallback) : (callback as PgCallback | undefined)
     const own = { ...queryConfig, ...(Array.isArray(values) ? { values } : {}) }
-    if ('joined' in shared)
+    if (shared.kind === 'joined')
       return answer(
         joinedResult(shared.joined, own, () => query(own)),
         done,

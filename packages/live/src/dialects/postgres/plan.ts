@@ -220,7 +220,7 @@ function planWrite(
 }
 
 function planTransaction(node: Node): Plan {
-  const savepoint = node.savepoint_name as string | undefined
+  const savepoint = node.savepoint_name as string
   switch (node.kind) {
     case 'TRANS_STMT_BEGIN':
     case 'TRANS_STMT_START':

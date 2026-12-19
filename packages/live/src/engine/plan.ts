@@ -1,9 +1,10 @@
-export { planRead, writesReached, ofRows, setConfigsChange, READS_EVERYTHING, ROLE_SETTINGS, UNKNOWN_ROLE }
+export { planRead, plansOf, writesReached, ofRows, setConfigsChange, READS_EVERYTHING, ROLE_SETTINGS, UNKNOWN_ROLE }
 export type {
   Plan,
   ReadPlan,
   WritePlan,
-  TransactionAction,
+  TransactionPlan,
+  UnknownWritePlan,
   ChangedTables,
   RoleChange,
   SearchPath,
@@ -19,7 +20,27 @@ import { HIDDEN_PREFIX, type TableSet } from '../core/vocabulary.js'
 import { instrument } from '../match/instrument.js'
 import { analyzeRead, type ReadShape } from '../match/readShape.js'
 
-type TransactionAction = 'begin' | 'commit' | 'rollback' | 'savepoint' | 'release' | 'rollbackTo'
+/** `chain`: a `COMMIT` or `ROLLBACK` `AND CHAIN`, which starts the next transaction at once. */
+type TransactionPlan =
+  | { kind: 'transaction'; action: 'begin' }
+  | { kind: 'transaction'; action: 'commit' | 'rollback'; chain: boolean }
+  | { kind: 'transaction'; action: 'savepoint' | 'release' | 'rollbackTo'; savepoint: string }
+
+/** A statement whose changes aren't captured row by row: every listed table may have changed. `settings`: how it may
+ *  also change settings of its session (`DO`, `DISCARD`, a function of the app's setting them), or those new sessions
+ *  start with; `role`: its role among them, or `setConfigs`: the `set_config()` calls it makes, which may set them.
+ *  `unread`: the parser couldn't read it, so it may be a read too. */
+type UnknownWritePlan = {
+  kind: 'unknownWrite'
+  tables: ChangedTables
+  schemaChange: boolean
+  settings?: SettingsChange
+  role?: RoleChange
+  setConfigs?: SetConfig[]
+  unread?: true
+  /** As `WritePlan.undoneByFailure`. */
+  undoneByFailure?: true
+}
 
 type ReadPlan = {
   kind: 'read'
@@ -83,23 +104,8 @@ type ChangedTables = TableSet | 'unnamed'
 type Plan =
   | ReadPlan
   | WritePlan
-  /** `chain`: a `COMMIT` or `ROLLBACK` `AND CHAIN`, which starts the next transaction at once. */
-  | { kind: 'transaction'; action: TransactionAction; savepoint?: string; chain?: boolean }
-  /** A statement whose changes aren't captured row by row: every listed table may have changed. `settings`: how it
-   *  may also change settings of its session (`DO`, `DISCARD`, a function of the app's setting them), or those new
-   *  sessions start with; `role`: its role among them, or `setConfigs`: the `set_config()` calls it makes, which may
-   *  set them. `unread`: the parser couldn't read it, so it may be a read too. */
-  | {
-      kind: 'unknownWrite'
-      tables: ChangedTables
-      schemaChange: boolean
-      settings?: SettingsChange
-      role?: RoleChange
-      setConfigs?: SetConfig[]
-      unread?: true
-      /** As `WritePlan.undoneByFailure`. */
-      undoneByFailure?: true
-    }
+  | TransactionPlan
+  | UnknownWritePlan
   /** `SET`, `SET LOCAL`, `RESET`: the settings of its session change (a role, a `search_path`, what a row level
    *  security policy reads). `role`: how its role changes. */
   | { kind: 'session'; settings: SettingsChange; role?: RoleChange }
@@ -184,6 +190,11 @@ function reachesVolatile(shape: ReadShape, catalog: Catalog): boolean {
 function writesReached(shape: ReadShape, catalog: Catalog): TableSet | undefined {
   const writes = tablesReached(shape, catalog).flatMap((table) => table.writes ?? [])
   return writes.length > 0 ? union(writes) : undefined
+}
+
+/** The statements of `plan`: those of a text of several, or itself. */
+function plansOf(plan: Plan): Plan[] {
+  return plan.kind === 'several' ? plan.plans : [plan]
 }
 
 /** What a statement that changes rows only may change: `'unnamed'` for every table. */

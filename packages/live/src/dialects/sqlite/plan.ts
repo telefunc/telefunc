@@ -78,9 +78,9 @@ function planOne(statement: Ast, text: string | undefined, lowering: Lowering, c
     case 'StartTransaction':
       return { kind: 'transaction', action: 'begin' }
     case 'Commit':
-      return { kind: 'transaction', action: 'commit' }
+      return { kind: 'transaction', action: 'commit', chain: false }
     case 'Rollback':
-      if (!node.savepoint) return { kind: 'transaction', action: 'rollback' }
+      if (!node.savepoint) return { kind: 'transaction', action: 'rollback', chain: false }
       return { kind: 'transaction', action: 'rollbackTo', savepoint: identifier(node.savepoint) }
     case 'Savepoint':
       return { kind: 'transaction', action: 'savepoint', savepoint: identifier(node.name) }

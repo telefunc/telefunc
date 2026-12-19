@@ -21,14 +21,25 @@ import { Router } from '../match/router.js'
 import { currentQuery, type LiveQuery } from './liveQuery.js'
 import { ConnectionSession, named, type Pool, type SessionOwner } from './connection.js'
 import {
+  apply,
+  changesOf,
+  changesPath,
+  decide,
+  eventsOf,
+  keptPlans,
+  readsOrWritesRows,
+  unknownChanges,
+  unloggedChanges,
+  withSessionSet,
+  type Decision,
+} from './decide.js'
+import {
   ofRows,
+  plansOf,
   READS_EVERYTHING,
-  setConfigsChange,
-  type ChangedTables,
   type Plan,
-  type RoleChange,
-  type SettingsChange,
-  type TransactionAction,
+  type ReadPlan,
+  type UnknownWritePlan,
   type WritePlan,
 } from './plan.js'
 import { keyOfValues, SharedReads, WatchedRead, type Joined } from './sharedReads.js'
@@ -293,7 +304,7 @@ class LiveDatabase {
     text: string,
     values: readonly unknown[],
     rowForm: string,
-  ): { joined: Joined } | { reservation: Reservation } | undefined {
+  ): { kind: 'joined'; joined: Joined } | { kind: 'reserved'; reservation: Reservation } | undefined {
     const live = currentQuery()
     const { diverged, always } = this.poolOf(pool)
     if (!live || !this.isReady() || diverged > 0 || always) return undefined
@@ -302,7 +313,7 @@ class LiveDatabase {
     if (!key || plan.kind !== 'read') return undefined
     const { shared } = this.host()
     const joined = shared.join(key, live)
-    if (joined) return { joined }
+    if (joined) return { kind: 'joined', joined }
     const read = this.watched(plan.shape, text, values, live, undefined)
     const lead = shared.lead(key, read)
     let settled = false
@@ -312,7 +323,7 @@ class LiveDatabase {
       read.drop()
       lead.failed()
     }
-    return { reservation: { read, lead, generation: this.generation, failed } }
+    return { kind: 'reserved', reservation: { read, lead, generation: this.generation, failed } }
   }
 
   /** For a statement whose text is known only once it was sent (a postgres.js template with helpers): until then, the
@@ -342,111 +353,105 @@ class LiveDatabase {
     live: LiveQuery | undefined,
     sharing: Sharing | undefined,
   ): Statement {
-    const searchPath = this.searchPathOf(this.session(connection))
+    const session = this.session(connection)
+    const searchPath = this.searchPathOf(session)
     let plan = withSessionSet(this.planOf(text, searchPath), values)
     // A read planned after it on its connection runs after it: it doesn't join a read running before it.
     if (plan.kind !== 'read' || plan.role) this.host().shared.stopJoining(connection)
     // The text's other statements may name tables by a `search_path` it changes.
     if (searchPath !== undefined && changesPath(plan)) plan = withSessionSet(this.planOf(text, undefined), values)
-    switch (plan.kind) {
+    const facts = {
+      rewrite,
+      live,
+      asksSession: this.engine.session !== undefined,
+      logged: this.engine.changeLog !== undefined,
+      access: this.access,
+    }
+    const decision = decide(plan, session, facts)
+    switch (decision.kind) {
       case 'read':
-        return this.read(rewrite ? plan : { ...plan, liveText: undefined }, text, values, connection, live, sharing)
-      case 'write':
-        // Sent as written, a write changes its table as a whole.
-        if (!rewrite || !this.widens(plan, connection)) break
-        return this.widenedWrite(connection, plan, values)
-      case 'transaction':
-        if (plan.action === 'commit') return this.commit(connection, text, plan.chain)
-        break
-      case 'unknownWrite':
-        if (plan.unread && live) return this.readOfAnything(connection, text, plan, live)
-        if (rewrite && isUnnamed(plan) && this.engine.session && !this.session(connection).isOpen())
-          return this.inOwnTransaction(connection, text, plan)
+        return this.read(decision.plan, text, values, connection, live, sharing)
+      case 'widenedWrite':
+        return this.widenedWrite(session, decision.plan, values)
+      case 'commit':
+        return this.commit(session, text, decision.chain)
+      case 'readOfAnything':
+        return this.readOfAnything(session, text, decision.plan, decision.live)
+      case 'ownTransaction':
+        return this.inOwnTransaction(session, text, decision.plan)
+      case 'asWritten':
+        return this.asWritten(session, text, decision)
     }
-    const sent = this.statement(
-      connection,
-      text,
-      0,
-      () => this.changesOf(plan, connection),
-      () => this.keptChanges(plan, connection),
-    )
-    const statement = this.learningAccess(connection, this.withChangeLog(connection, sent, plan))
-    const session = this.engine.session
-    if (!session || plan.kind !== 'write' || !rewrite || this.session(connection).role() !== null) return statement
-    // The role, and what it sees unless known: one round trip.
-    const known = JSON.stringify([...this.access.keys()])
-    const { generation } = this
-    const asks = {
-      text: session.role,
-      values: [known],
-      done: (rows: Rows | undefined) => this.roleAnswered(connection, rows, generation),
-    }
-    return { ...statement, asks }
   }
 
-  /** On a connection with a change log (SQLite): a write reads the rows logged since the last ones read, once it ran,
-   *  whether it succeeded or failed. Not read, the write changed what it may have changed. */
-  private withChangeLog(connection: object, statement: Statement, plan: Plan): Statement {
-    const log = this.engine.changeLog
-    if (!log || !(plan.kind === 'logged' || plan.kind === 'unknownWrite' || plan.kind === 'several')) return statement
+  /** A statement sent as written (`Decision`), with the queries of ours it needs after it: the change log's rows, and
+   *  what its connection's role sees unless known. */
+  private asWritten(
+    session: ConnectionSession,
+    text: string,
+    { plan, readsLog, asksRole }: Decision & { kind: 'asWritten' },
+  ): Statement {
     const catalog = this.catalog!
-    const session = this.session(connection)
-    const read = (): FollowUp => {
-      const after = session.changeLog?.upTo ?? 0
-      return {
-        text: log.read,
-        values: [after],
-        done: (rows) => {
-          this.record(connection, (rows && log.changesOf(rows, after, catalog)) ?? unloggedChanges(plan))
-          // Unless the write changed the schema: the log is set up again, from the count then.
-          if (rows?.length && session.changeLog?.generation === this.generation)
-            session.changeLog.upTo = Number(rows.at(-1)![5])
-        },
-      }
-    }
+    const logRead = (): FollowUp[] => (readsLog ? [this.logRead(session, plan, catalog)] : [])
     return {
-      ...statement,
-      writes: true,
-      succeeded: (rows, command) => [...statement.succeeded(rows, command), read()],
-      failed: () => [...statement.failed(), read()],
+      ...this.sent(session, text, { done: () => {}, kept: [] }),
+      succeeded: () => {
+        this.applied(session, plan, catalog)
+        return [...logRead(), ...this.accessToLearn(session)]
+      },
+      failed: () => {
+        this.statementFailed(session, keptPlans(plan), catalog)
+        return logRead()
+      },
+      ...(readsLog && { writes: true }),
+      ...(asksRole && { asks: this.roleQuery(session) }),
+    }
+  }
+
+  /** A query of ours reading the rows the connection's change log holds since the last ones read (SQLite). */
+  private logRead(session: ConnectionSession, plan: Plan, catalog: Catalog): FollowUp {
+    const log = this.engine.changeLog!
+    const after = session.changeLog?.upTo ?? 0
+    return {
+      text: log.read,
+      values: [after],
+      done: (rows) => {
+        this.record(session, (rows && log.changesOf(rows, after, catalog)) ?? unloggedChanges(plan))
+        // Unless the write changed the schema: the log is set up again, from the count then.
+        if (rows?.length && session.changeLog?.generation === this.generation)
+          session.changeLog.upTo = Number(rows.at(-1)![5])
+      },
+    }
+  }
+
+  /** A query of ours asking the connection's role, and what it sees unless known: one round trip. */
+  private roleQuery(session: ConnectionSession): FollowUp {
+    const known = JSON.stringify([...this.access.keys()])
+    const { generation } = this
+    return {
+      text: this.engine.session!.role,
+      values: [known],
+      done: (rows: Rows | undefined) => this.roleAnswered(session, rows, generation),
     }
   }
 
   /** Files `ROLE_QUERY`'s answer; nothing when it failed (the role stays unknown, and the next write asks again), or
    *  the schema changed since it was asked (`generation`). */
-  private roleAnswered(connection: object, rows: Rows | undefined, generation: number): void {
+  private roleAnswered(session: ConnectionSession, rows: Rows | undefined, generation: number): void {
     const answer = rows?.[0]?.[0]
     if (!answer || generation !== this.generation) return
     const { role, access } = accessAnswered(answer)
-    this.session(connection).roleAnswered(role)
+    session.roleAnswered(role)
     if (access) this.access.set(role, access)
   }
 
-  /** Whether `plan`'s widened `RETURNING` gives the same answer as the write alone, run as its connection's role: the
-   *  role may `SELECT` what it adds (the whole table for an upsert's `xmax` before Postgres 18), and row level security
-   *  doesn't filter it, unless the write has a `RETURNING` of its own, filtered the same. */
-  private widens(plan: WritePlan, connection: object): boolean {
-    const role = this.session(connection).role()
-    const access = role === null ? undefined : this.access.get(role)?.get(plan.table.id)
-    if (!access) return false
-    const readable = access.readable === 'table' || (access.readable === 'columns' && !plan.images.includes('inserted'))
-    return readable && (!access.rowSecurity || plan.hadReturning)
-  }
-
-  /** Learns what its connection's role sees of the tables, right after `statement`, when that isn't known yet. */
-  private learningAccess(connection: object, statement: Statement): Statement {
-    const session = this.engine.session
-    if (!session) return statement
-    return {
-      ...statement,
-      succeeded: (rows, command) => {
-        const followUps = statement.succeeded(rows, command)
-        const role = this.session(connection).role()
-        if (role === null || this.access.has(role)) return followUps
-        const { generation } = this
-        return [...followUps, { text: session.access, values: [], done: (rows) => this.learnAccess(rows, generation) }]
-      },
-    }
+  /** A query of ours learning what the connection's role sees of the tables, when that isn't known yet (Postgres). */
+  private accessToLearn(session: ConnectionSession): FollowUp[] {
+    const asked = this.engine.session
+    const role = session.role()
+    if (!asked || role === null || this.access.has(role)) return []
+    const { generation } = this
+    return [{ text: asked.access, values: [], done: (rows) => this.learnAccess(rows, generation) }]
   }
 
   /** Files `ACCESS_QUERY`'s answer under the role it ran as; nothing when it failed (the next statement asks again), or
@@ -460,15 +465,14 @@ class LiveDatabase {
 
   /** A `COMMIT`: when its transaction changed tables the catalog can't name, queries of ours name them first. `chain`:
    *  the next transaction starts once it succeeds (a `COMMIT AND CHAIN` that fails ends without one). */
-  private commit(connection: object, text: string, chain = false): Statement {
+  private commit(session: ConnectionSession, text: string, chain: boolean): Statement {
     let locked: string[] | undefined
-    const session = this.session(connection)
     const queries =
       this.engine.session && session.hasUnnamed()
         ? namingQueries(this.engine.session, (tables) => (locked = tables))
         : undefined
     return {
-      ...this.statement(connection, text, 0, () => []),
+      ...this.sent(session, text, { done: () => {}, kept: [] }),
       ...(queries ? { beforeCommit: { queries, ownTransaction: false } } : {}),
       succeeded: (_, command) => {
         if (locked) session.name(locked)
@@ -486,14 +490,16 @@ class LiveDatabase {
 
   /** A statement outside a transaction that may change tables the catalog can't name: it runs in a transaction of
    *  ours, whose locks name them. */
-  private inOwnTransaction(connection: object, text: string, plan: Plan & { kind: 'unknownWrite' }): Statement {
+  private inOwnTransaction(session: ConnectionSession, text: string, plan: UnknownWritePlan): Statement {
     let locked: string[] | undefined
-    const statement = this.statement(connection, text, 0, () => {
-      const changes = this.changesOf(plan, connection)
-      return locked ? named(changes, locked) : changes
-    })
+    const catalog = this.catalog!
+    const done = () => {
+      for (const event of eventsOf(plan)) apply(event, session, this.owner)
+      const changes = changesOf(plan, catalog)
+      this.record(session, locked ? named(changes, locked) : changes)
+    }
     return {
-      ...statement,
+      ...this.sent(session, text, { done, kept: [] }),
       beforeCommit: {
         queries: namingQueries(this.engine.session!, (tables) => (locked = tables)),
         ownTransaction: true,
@@ -502,7 +508,7 @@ class LiveDatabase {
   }
 
   private read(
-    plan: Plan & { kind: 'read' },
+    plan: ReadPlan,
     text: string,
     values: readonly unknown[],
     connection: object,
@@ -512,19 +518,18 @@ class LiveDatabase {
     const session = this.session(connection)
     const keepsSession = !plan.role && !session.isOpen()
     // A read outside `.live()` is sent as written.
-    if (!live)
-      return {
-        ...this.statement(connection, text, 0, () => this.changesOf(plan, connection)),
-        keepsSession,
-        unwatched: true,
-      }
+    if (!live) {
+      const catalog = this.catalog!
+      const done = () => this.applied(session, plan, catalog)
+      return { ...this.sent(session, text, { done, kept: [] }), keepsSession, unwatched: true }
+    }
     const key =
       sharing && !sharing.reservation && plan.shareable
         ? this.shareKey(text, values, session, sharing.rowForm)
         : undefined
     const { shared } = this.host()
     const joined = key ? shared.join(key, live) : undefined
-    if (joined) return { ...this.statement(connection, text, 0, () => []), joined, keepsSession }
+    if (joined) return { ...this.sent(session, text, { done: () => {}, kept: [] }), joined, keepsSession }
     const reservation = sharing?.reservation
     const watched = reservation?.read ?? this.watched(plan.shape, text, values, live, session)
     const lead = reservation
@@ -538,7 +543,7 @@ class LiveDatabase {
       hiddenColumns: plan.liveText ? plan.shape.hiddenColumns.length : 0,
       returnsRows: true,
       succeeded: (hiddenRows) => {
-        this.sessionChanged(this.session(connection), plan)
+        for (const event of eventsOf(plan)) apply(event, session, this.owner)
         const rows = plan.liveText && hiddenRows && hiddenRows.length <= PRECISION_BUDGET ? hiddenRows : undefined
         return this.resolve(watched, plan.shape, rows, text, values, session)
       },
@@ -548,7 +553,7 @@ class LiveDatabase {
           watched.drop()
           lead?.failed()
         }
-        this.statementFailed(connection)
+        this.statementFailed(session, [], this.catalog)
         return []
       },
       leads: lead !== undefined,
@@ -559,29 +564,20 @@ class LiveDatabase {
 
   /** A statement of a `.live()` query the parser can't read: watched as reading every table, so that any committed
    *  write refetches it. It isn't announced as a write as well: its own change would refetch it, again and again. */
-  private readOfAnything(
-    connection: object,
-    text: string,
-    plan: Plan & { kind: 'unknownWrite' },
-    live: LiveQuery,
-  ): Statement {
+  private readOfAnything(session: ConnectionSession, text: string, plan: UnknownWritePlan, live: LiveQuery): Statement {
     const watched = this.watched(READS_EVERYTHING, '', [], live, undefined)
     return {
-      text,
-      hiddenColumns: 0,
-      returnsRows: true,
+      ...this.sent(session, text, { done: () => {}, kept: [] }),
       succeeded: () => {
-        this.sessionChanged(this.session(connection), plan)
+        for (const event of eventsOf(plan)) apply(event, session, this.owner)
         watched.resolve(undefined)
         return []
       },
       failed: () => {
         watched.drop()
-        this.statementFailed(connection)
+        this.statementFailed(session, [], this.catalog)
         return []
       },
-      leads: false,
-      answered: () => {},
     }
   }
 
@@ -686,24 +682,24 @@ class LiveDatabase {
     return valuesKey === undefined ? undefined : `${this.generation}\0${rowForm}\0${valuesKey}\0${text}`
   }
 
-  /** `kept`: what the statement may have changed when it failed on SQLite (`keptChanges()`). */
-  private statement(
-    connection: object,
+  /** A statement sent as `text`, giving the caller its rows: once it succeeded, `done` records what it did; failed on
+   *  SQLite, it did what the statements `kept` do (`keptPlans()`). */
+  private sent(
+    session: ConnectionSession,
     text: string,
-    hiddenColumns: number,
-    changesOf: (rows: (string | null)[][] | undefined) => Change[],
-    kept: () => Change[] = () => [],
+    { done, kept }: { done: (rows: Rows | undefined) => void; kept: Plan[] },
   ): Statement {
+    const catalog = this.catalog
     return {
       text,
-      hiddenColumns,
+      hiddenColumns: 0,
       returnsRows: true,
       succeeded: (rows) => {
-        this.record(connection, changesOf(rows))
+        done(rows)
         return []
       },
       failed: () => {
-        this.statementFailed(connection, kept)
+        this.statementFailed(session, kept, catalog)
         return []
       },
       leads: false,
@@ -711,11 +707,19 @@ class LiveDatabase {
     }
   }
 
-  /** Records `changes` on `connection`, each also as a change to the tables its table's rows are rows of too
+  /** Applies to `session` what `plan`'s statements did, in order, and records what they changed, once they succeeded.
+   *  `catalog`: the one they were planned with. */
+  private applied(session: ConnectionSession, plan: Plan, catalog: Catalog): void {
+    for (const each of plansOf(plan)) {
+      for (const event of eventsOf(each)) apply(event, session, this.owner)
+      this.record(session, changesOf(each, catalog))
+    }
+  }
+
+  /** Records `changes` on `session`, each also as a change to the tables its table's rows are rows of too
    *  (`Table.ancestors`), or may be (`Table.descendants`), by the columns of the same names. */
-  private record(connection: object, changes: Change[]): void {
+  private record(session: ConnectionSession, changes: Change[]): void {
     const catalog = this.catalog
-    const session = this.session(connection)
     // Without a catalog, a schema change just forgot it: it changed any table.
     if (!catalog) return session.record(changes)
     const recorded: Change[] = []
@@ -729,70 +733,28 @@ class LiveDatabase {
     session.record(recorded)
   }
 
-  private statementFailed(connection: object, kept: () => Change[] = () => []): void {
-    if (this.engine.failureAbortsTransaction) this.session(connection).failed()
-    else this.record(connection, kept())
-  }
-
-  /** What a statement that failed on SQLite may still have changed: what the statements before the one that failed in
-   *  a text did, and the rows a statement changed before its conflict when an `OR FAIL` kept them. Any other failure
-   *  undid the statement (`undoneByFailure`). */
-  private keptChanges(plan: Plan, connection: object, inText = false): Change[] {
-    if (plan.kind === 'several') return plan.plans.flatMap((p) => this.keptChanges(p, connection, true))
-    const writes = plan.kind === 'logged' || plan.kind === 'write' || plan.kind === 'unknownWrite'
-    const undone = !inText && 'undoneByFailure' in plan
-    return writes && !undone ? this.changesOf(plan, connection) : []
-  }
-
-  /** Changes of a statement that isn't a single captured write; applies transaction statements and role changes. */
-  private changesOf(plan: Plan, connection: object): Change[] {
-    const session = this.session(connection)
-    this.sessionChanged(session, plan)
-    switch (plan.kind) {
-      case 'transaction':
-        transition(session, plan.action, plan.savepoint, plan.chain === true)
-        return []
-      case 'unknownWrite':
-        if (!plan.schemaChange) return unknownChanges(plan.tables)
-        this.forgetSchema()
-        session.schemaChanged()
-        return [SCHEMA_CHANGE]
-      case 'write':
-        return unknownChanges(ofRows(tablesChangedBy([[plan.table.id, undefined]], this.catalog!)))
-      case 'logged':
-        return unknownChanges(plan.also)
-      case 'several':
-        // Applied in order, after the whole text succeeded.
-        return plan.plans.flatMap((p) => {
-          const changes = this.changesOf(p, connection)
-          this.record(connection, changes)
-          return []
-        })
-      default:
-        return []
-    }
+  /** A statement failed: on Postgres, its transaction rolls back; on SQLite, it did what the statements `kept` do. */
+  private statementFailed(session: ConnectionSession, kept: Plan[], catalog: Catalog | undefined): void {
+    if (this.engine.failureAbortsTransaction) session.failed()
+    else for (const plan of kept) this.applied(session, plan, catalog!)
   }
 
   /** `plan`, sent with images of the rows it writes, and the rows it will write as they are before it when the driver
    *  sends `readsFirst`; a delete with the rows of the cascades a live read here reads (`WritePlan.cascades`). */
-  private widenedWrite(connection: object, plan: WritePlan, values: readonly unknown[]): Statement {
-    const cascades = plan.cascades ? this.cascadesRead(plan.cascades.of, connection) : []
+  private widenedWrite(session: ConnectionSession, plan: WritePlan, values: readonly unknown[]): Statement {
+    const cascades = plan.cascades ? this.cascadesRead(plan.cascades.of, session) : []
     const inReturning = plan.cascades?.at === undefined ? [] : cascades
     let before: Rows | undefined
     let cascaded: unknown[][][] | undefined
+    const done = (rows: Rows | undefined) => {
+      // An array of images for each row deleted, in the columns past the write's own images.
+      if (rows && inReturning.length > 0)
+        cascaded = inReturning.map((_, i) => rows.flatMap((row) => JSON.parse(row[plan.images.length + i] ?? '[]')))
+      this.record(session, this.changesOfWrite(plan, rows, before, cascaded && { of: cascades, rows: cascaded }))
+    }
     const sent = {
-      ...this.statement(
-        connection,
-        withColumns(plan, inReturning),
-        plan.images.length + inReturning.length,
-        (rows) => {
-          // An array of images for each row deleted, in the columns past the write's own images.
-          if (rows && inReturning.length > 0)
-            cascaded = inReturning.map((_, i) => rows.flatMap((row) => JSON.parse(row[plan.images.length + i] ?? '[]')))
-          return this.changesOfWrite(plan, rows, before, cascaded && { of: cascades, rows: cascaded })
-        },
-        () => this.keptChanges(plan, connection),
-      ),
+      ...this.sent(session, withColumns(plan, inReturning), { done, kept: keptPlans(plan) }),
+      hiddenColumns: plan.images.length + inReturning.length,
       ...(plan.params && { values: plan.params.map((i) => values[i]) }),
       returnsRows: plan.hadReturning,
       ...(plan.positional && { positional: bound(plan.positional, values) }),
@@ -808,14 +770,14 @@ class LiveDatabase {
 
   /** Of `cascades`, those to read: a live read here reads their table or one past it, and the connection's role reads
    *  their rows unfiltered, as the cascades before them, which they're read through. */
-  private cascadesRead(cascades: Cascade[], connection: object): Cascade[] {
-    const role = this.session(connection).role()
+  private cascadesRead(cascades: Cascade[], session: ConnectionSession): Cascade[] {
+    const role = session.role()
     const access = role === null ? undefined : this.access.get(role)
     const { router } = this.host()
     return cascades.flatMap((cascade) => {
       const seen = access?.get(cascade.table.id)
       if (!seen?.readable || seen.rowSecurity || !cascade.reach.some((table) => router.watches(table))) return []
-      return [cascade, ...this.cascadesRead(cascade.next, connection)]
+      return [cascade, ...this.cascadesRead(cascade.next, session)]
     })
   }
 
@@ -874,13 +836,6 @@ class LiveDatabase {
       feed: undefined,
       loadingCatalog: undefined,
     }))
-  }
-
-  /** After a statement that succeeded on `session`: how it changed its role and settings. */
-  private sessionChanged(session: ConnectionSession, plan: Plan): void {
-    const { role, settings } = sessionChangeOf(plan)
-    if (role) session.roleChanged(role)
-    if (settings) session.settingsChanged(settings)
   }
 
   /** `host`'s feed, once the catalog named the database. */
@@ -1052,29 +1007,6 @@ function namingQueries(session: NonNullable<Engine['session']>, named: (tables: 
   ]
 }
 
-function readsOrWritesRows(plan: Plan): boolean {
-  return plan.kind === 'read' || plan.kind === 'write' || (plan.kind === 'unknownWrite' && !plan.schemaChange)
-}
-
-/** Whether `plan` changes rows of tables the catalog can't name: its transaction then reads its locks before it
- *  commits, and one sent on its own runs in a transaction of ours. */
-function isUnnamed(plan: Plan): boolean {
-  return plan.kind === 'unknownWrite' && plan.tables === 'unnamed'
-}
-
-/** Changes to any row of each of `tables`: of the tables the transaction locked, once known, for `'unnamed'`. */
-/** The changes of a write whose rows in the change log weren't read: any row of the tables it may change. */
-function unloggedChanges(plan: Plan): Change[] {
-  if (plan.kind === 'several') return plan.plans.flatMap(unloggedChanges)
-  return plan.kind === 'logged' || plan.kind === 'unknownWrite' ? unknownChanges(plan.tables) : []
-}
-
-function unknownChanges(tables: ChangedTables): Change[] {
-  if (tables === 'unnamed') return [UNNAMED]
-  if (tables === 'all') return [{ table: '*', kind: 'unknown' }]
-  return [...tables].map((table) => ({ table, kind: 'unknown' }))
-}
-
 function imageOf(text: string | null | undefined, table: Table): Row | undefined {
   if (typeof text !== 'string') return undefined
   const values = JSON.parse(text) as unknown[]
@@ -1108,55 +1040,4 @@ function assumedOld(now: Row, { table, assigned }: WritePlan): Row {
   if (table.updateChangesOtherColumns) return {}
   const kept = table.columns.filter((c) => !c.generated && !assigned.includes(c.name))
   return Object.fromEntries(kept.map((c) => [c.name, now[c.name]!]))
-}
-
-/** Applies a transaction statement that succeeded to `session`. */
-function transition(
-  session: ConnectionSession,
-  action: TransactionAction,
-  savepoint: string | undefined,
-  chain: boolean,
-) {
-  switch (action) {
-    case 'begin':
-      return session.begin()
-    case 'commit':
-      return session.commit(chain)
-    case 'rollback':
-      return session.rollback(chain)
-    case 'savepoint':
-      return session.savepoint(savepoint!)
-    case 'release':
-      return session.release(savepoint!)
-    case 'rollbackTo':
-      return session.rollbackTo(savepoint!)
-  }
-}
-
-/** How a statement changes its session's role and settings. */
-function sessionChangeOf(plan: Plan): { role?: RoleChange; settings?: SettingsChange } {
-  switch (plan.kind) {
-    case 'read':
-    case 'session':
-    case 'unknownWrite':
-      return plan
-    default:
-      return {}
-  }
-}
-
-/** A statement that may set its session's `search_path`, if only until its transaction ends. */
-function changesPath(plan: Plan): boolean {
-  if (plan.kind === 'several') return plan.plans.some(changesPath)
-  const { settings } = sessionChangeOf(plan)
-  return settings !== undefined && (settings.searchPath !== undefined || settings.scope === 'reset')
-}
-
-/** `plan` with how its `set_config()` calls change its session, from the values they're given (`Plan.setConfigs`). */
-function withSessionSet(plan: Plan, values: readonly unknown[]): Plan {
-  // Several statements in one text take no parameters.
-  if (plan.kind === 'several') return { ...plan, plans: plan.plans.map((p) => withSessionSet(p, [])) }
-  if (plan.kind !== 'unknownWrite' || !plan.setConfigs) return plan
-  const { role, settings } = setConfigsChange(plan.setConfigs, values)
-  return { ...(role && { role }), ...plan, settings: plan.settings ?? settings }
 }
