@@ -97,37 +97,15 @@ function analyzeTally(select: Node, context: TallyContext): TallyAnalysis | unde
 /** A grouped (or whole-table) aggregate of one table, whose `HAVING` and outputs the counts decide. */
 function analyzeGroups(select: Node, context: TallyContext): TallyAnalysis | undefined {
   const alias = context.tableOf(select)
-  if (!alias || context.aliases.length !== 1 || select.distinctClause || select.windowClause) return undefined
-  if (select.limitCount || select.limitOffset || select.withClause) return undefined
-  const column = (node: Node | undefined) => (node?.ColumnRef ? context.columnOf(select, node) : undefined)
+  if (!alias || context.aliases.length !== 1 || distinctOrWindowed(select) || limitedOrWith(select)) return undefined
+  const columnOf = (node: Node | undefined) => (node?.ColumnRef ? context.columnOf(select, node) : undefined)
   const columns: Column[] = []
   for (const item of (select.groupClause ?? []) as Node[]) {
-    const c = column(item)
+    const c = columnOf(item)
     if (!c) return undefined
     columns.push(c)
   }
-  const groupColumns = columns.length
-  const aggregateOf = (node: Node): { kind: 'count' } | ColumnAggregate | undefined => {
-    const call = node.FuncCall
-    if (!call || call.over || call.agg_filter || call.agg_order) return undefined
-    const name = names(call.funcname).at(-1)
-    if (name === 'count' && call.agg_star) return { kind: 'count' }
-    const [arg, ...more] = (call.args ?? []) as Node[]
-    const c = more.length === 0 ? column(arg) : undefined
-    const kind = name === 'min' || name === 'max' ? name : name === 'count' && call.agg_distinct ? 'countDistinct' : ''
-    if (!c || !kind) return undefined
-    const known = columns.indexOf(c, groupColumns)
-    return { kind, column: known !== -1 ? known : columns.push(c) - 1 }
-  }
-  const sumOf = (node: Node): Aggregate | undefined => {
-    const call = node.FuncCall
-    if (!call || call.over || call.agg_filter || call.agg_order || call.agg_distinct || call.agg_star) return
-    const [arg, ...more] = (call.args ?? []) as Node[]
-    const c = more.length === 0 ? column(arg) : undefined
-    if (names(call.funcname).at(-1) !== 'sum' || !c || !INTEGERS.has(c.base.join('.'))) return undefined
-    const known = columns.indexOf(c, groupColumns)
-    return { kind: 'sum', column: known !== -1 ? known : columns.push(c) - 1 }
-  }
+  const counted: Counted = { columns, groupColumns: columns.length, columnOf }
 
   const { dialect } = context
   const qualified = (c: Column) => `${quote(alias.name)}.${quote(c.name)}`
@@ -136,38 +114,25 @@ function analyzeGroups(select: Node, context: TallyContext): TallyAnalysis | und
   let otherOutputs = false
   for (const target of select.targetList as Node[]) {
     const value = target.ResTarget.val
-    const aggregate = aggregateOf(value)
+    const aggregate = aggregateOf(value, counted)
     if (aggregate && aggregate.kind !== 'count') {
       const c = qualified(columns[aggregate.column]!)
       const call = aggregate.kind === 'countDistinct' ? `count(DISTINCT ${c})` : `${aggregate.kind}(${c})`
       outputs.push({ aggregate, hidden: hiddenColumns.push(dialect.text(call)) - 1 })
       continue
     }
-    let window = false
-    walk(value, (key, node) => {
-      if (key !== 'FuncCall') return
-      if (node.over) window = true
-      if (isAggregateCall(node, context.aggregates)) otherOutputs = true
-    })
-    if (window) return undefined
+    const calls = callsIn(value, context.aggregates)
+    if (calls.window) return undefined
+    otherOutputs ||= calls.aggregate
   }
-
-  const having: GroupRule['having'] = []
-  for (const conjunct of splitAnd(select.havingClause)) {
-    const expr = conjunct.A_Expr
-    const operator = expr?.kind === 'AEXPR_OP' ? names(expr.name)[0]! : ''
-    const aggregate = expr && (aggregateOf(expr.lexpr) ?? sumOf(expr.lexpr))
-    if (!aggregate || !(operator in COMPARISONS) || !isOperand(expr.rexpr)) return
-    const as = typeOf(aggregate, columns)
-    const operand = context.operands.of(expr.rexpr, { as, form: 'computed' })
-    if (operand === undefined) return
-    having.push({ aggregate, operator, operand })
-  }
+  const having = havingOf(select, counted, context.operands)
+  if (!having) return undefined
   // `count`, `sum` and `avg` alone change with any row of their group: the counts can't rule anything out.
   if (having.length === 0 && outputs.length === 0) return undefined
 
   const from = dialect.fromClauseAt(context.text, select.fromClause[0].RangeVar.location)
   if (!from) return undefined
+  const { groupColumns } = counted
   const source = { alias, columns, groupColumns }
   const groupHidden = columns.slice(0, groupColumns).map((_, i) => i)
   return {
@@ -180,7 +145,76 @@ function analyzeGroups(select: Node, context: TallyContext): TallyAnalysis | und
   }
 }
 
-/** `UNION`, `INTERSECT` and `EXCEPT` (without `ALL`) of plain `SELECT`s of one table's columns. */
+/** The columns a grouped read's rows are counted by: its `GROUP BY` columns (`groupColumns` of them), then each column
+ *  an aggregate reads, added as found; `columnOf`, the column a node names. */
+type Counted = { columns: Column[]; groupColumns: number; columnOf: (node: Node | undefined) => Column | undefined }
+
+/** `count(*)`, or a `min`, `max` or `count(DISTINCT)` of a column, which joins the counted columns. */
+function aggregateOf(node: Node, counted: Counted): { kind: 'count' } | ColumnAggregate | undefined {
+  const call = node.FuncCall
+  if (!call || !isPlainCall(call)) return undefined
+  const name = names(call.funcname).at(-1)
+  if (name === 'count' && call.agg_star) return { kind: 'count' }
+  const c = onlyColumnOf(call, counted)
+  const kind = name === 'min' || name === 'max' ? name : name === 'count' && call.agg_distinct ? 'countDistinct' : ''
+  if (!c || !kind) return undefined
+  return { kind, column: countedIndex(c, counted) }
+}
+
+/** A `sum` of an integer column, which joins the counted columns. */
+function sumOf(node: Node, counted: Counted): Aggregate | undefined {
+  const call = node.FuncCall
+  if (!call || !isPlainCall(call) || call.agg_distinct || call.agg_star) return undefined
+  const c = onlyColumnOf(call, counted)
+  if (names(call.funcname).at(-1) !== 'sum' || !c || !INTEGERS.has(c.base.join('.'))) return undefined
+  return { kind: 'sum', column: countedIndex(c, counted) }
+}
+
+/** A call neither windowed, filtered nor ordered. */
+function isPlainCall(call: Node): boolean {
+  return !call.over && !call.agg_filter && !call.agg_order
+}
+
+/** The column a call's one argument names. */
+function onlyColumnOf(call: Node, counted: Counted): Column | undefined {
+  const [arg, ...more] = (call.args ?? []) as Node[]
+  return more.length === 0 ? counted.columnOf(arg) : undefined
+}
+
+/** The index of `c` among the counted columns after the group's, added when it isn't one yet. */
+function countedIndex(c: Column, { columns, groupColumns }: Counted): number {
+  const known = columns.indexOf(c, groupColumns)
+  return known !== -1 ? known : columns.push(c) - 1
+}
+
+/** Whether `node` calls a window function, and whether it calls an aggregate. */
+function callsIn(node: Node, aggregates: ReadonlySet<string>): { window: boolean; aggregate: boolean } {
+  const calls = { window: false, aggregate: false }
+  walk(node, (key, call) => {
+    if (key !== 'FuncCall') return true
+    if (call.over) calls.window = true
+    if (isAggregateCall(call, aggregates)) calls.aggregate = true
+    return true
+  })
+  return calls
+}
+
+/** `HAVING` as comparisons of aggregates with operands; `undefined` when one isn't. */
+function havingOf(select: Node, counted: Counted, operands: Operands): Comparison[] | undefined {
+  const having: Comparison[] = []
+  for (const conjunct of splitAnd(select.havingClause)) {
+    const expr = conjunct.A_Expr
+    const operator = expr?.kind === 'AEXPR_OP' ? names(expr.name)[0]! : ''
+    const aggregate = expr && (aggregateOf(expr.lexpr, counted) ?? sumOf(expr.lexpr, counted))
+    if (!aggregate || !(operator in COMPARISONS) || !isOperand(expr.rexpr)) return undefined
+    const as = typeOf(aggregate, counted.columns)
+    const operand = operands.of(expr.rexpr, { as, form: 'computed' })
+    if (operand === undefined) return undefined
+    having.push({ aggregate, operator, operand })
+  }
+  return having
+}
+
 /** The type an untyped operand compared with `aggregate` is read as, the aggregate's: `count` is a `bigint`, `min` and
  *  `max` the column's, and `sum` a `bigint`, or a `numeric` of `bigint`s. */
 function typeOf(aggregate: Aggregate, columns: Column[]): Pick<Column, 'sqlType' | 'base' | 'category'> {
@@ -190,37 +224,24 @@ function typeOf(aggregate: Aggregate, columns: Column[]): Pick<Column, 'sqlType'
   return column.base[1] === 'int8' ? NUMERIC : COUNT
 }
 
+/** Whether `select` has a `LIMIT`, an `OFFSET` or a `WITH`, which the counts don't follow. */
+function limitedOrWith(select: Node): boolean {
+  return Boolean(select.limitCount || select.limitOffset || select.withClause)
+}
+
+function distinctOrWindowed(select: Node): boolean {
+  return Boolean(select.distinctClause || select.windowClause)
+}
+
+/** A branch of a set operation: its source, its `FROM` clause and the hidden columns inserted before it. */
+type SetBranch = { source: TallySource; from: { start: number; text: string }; hidden: string[] }
+
+/** `UNION`, `INTERSECT` and `EXCEPT` (without `ALL`) of plain `SELECT`s of one table's columns. */
 function analyzeSetOperation(select: Node, context: TallyContext): TallyAnalysis | undefined {
-  if (select.limitCount || select.limitOffset || select.withClause) return undefined
-  const sources: TallySource[] = []
-  const fromClauses: string[] = []
-  const hiddenAt: { from: number; columns: string[] }[] = []
-  const treeOf = (node: Node): SetTree | undefined => {
-    if (node.limitCount || node.limitOffset || node.withClause) return undefined
-    if (node.op !== 'SETOP_NONE') {
-      // spellcheck-ignore: `larg` and `rarg` are the parse tree's names
-      const [left, right] = [treeOf(node.larg), treeOf(node.rarg)]
-      const op = SET_OPERATIONS[node.op]
-      return op && !node.all && left !== undefined && right !== undefined ? { op, left, right } : undefined
-    }
-    const alias = context.tableOf(node)
-    if (!alias || node.groupClause || node.havingClause || node.distinctClause || node.windowClause) return undefined
-    const columns: Column[] = []
-    for (const target of node.targetList as Node[]) {
-      const value = target.ResTarget.val
-      const c = value.ColumnRef ? context.columnOf(node, value) : undefined
-      // The hidden columns are part of each output row: rows the database calls equal must stay equal.
-      if (!c || !hasCanonicalText(c)) return undefined
-      columns.push(c)
-    }
-    const from = context.dialect.fromClauseAt(context.text, node.fromClause[0].RangeVar.location)
-    if (!from) return undefined
-    fromClauses.push(from.text)
-    const hidden = columns.map((c) => context.dialect.text(`${quote(alias.name)}.${quote(c.name)}`, c))
-    hiddenAt.push({ from: from.start, columns: hidden })
-    return sources.push({ alias, columns, groupColumns: columns.length }) - 1
-  }
-  const tree = treeOf(select)
+  if (limitedOrWith(select)) return undefined
+  const branches: SetBranch[] = []
+  const tree = setTreeOf(select, context, branches)
+  const sources = branches.map((branch) => branch.source)
   // A subquery in a branch reads tables the counts don't follow.
   if (tree === undefined || context.aliases.length !== sources.length) return undefined
   // A `date` and a `timestamp` of one instant are one row, but their texts differ.
@@ -228,10 +249,45 @@ function analyzeSetOperation(select: Node, context: TallyContext): TallyAnalysis
   if (sources.some((s) => s.columns.some((c, i) => !compareAlike(c, first[i]!)))) return undefined
   return {
     shape: { sources, rule: { kind: 'set', tree } },
-    hiddenColumns: hiddenAt[0]!.columns,
-    hiddenAt,
-    query: countsQuery(sources, fromClauses, context.dialect),
+    hiddenColumns: branches[0]!.hidden,
+    hiddenAt: branches.map(({ from, hidden }) => ({ from: from.start, columns: hidden })),
+    query: countsQuery(
+      sources,
+      branches.map((branch) => branch.from.text),
+      context.dialect,
+    ),
   }
+}
+
+/** `node` as a tree of its branches, each added to `branches`; `undefined` when the counts can't decide it. */
+function setTreeOf(node: Node, context: TallyContext, branches: SetBranch[]): SetTree | undefined {
+  if (limitedOrWith(node)) return undefined
+  if (node.op === 'SETOP_NONE') {
+    const branch = setBranchOf(node, context)
+    return branch && branches.push(branch) - 1
+  }
+  // spellcheck-ignore: `larg` and `rarg` are the parse tree's names
+  const [left, right] = [setTreeOf(node.larg, context, branches), setTreeOf(node.rarg, context, branches)]
+  const op = SET_OPERATIONS[node.op]
+  return op && !node.all && left !== undefined && right !== undefined ? { op, left, right } : undefined
+}
+
+/** A plain `SELECT` of one table's columns, as a branch of a set operation. */
+function setBranchOf(select: Node, context: TallyContext): SetBranch | undefined {
+  const alias = context.tableOf(select)
+  if (!alias || select.groupClause || select.havingClause || distinctOrWindowed(select)) return undefined
+  const columns: Column[] = []
+  for (const target of select.targetList as Node[]) {
+    const value = target.ResTarget.val
+    const c = value.ColumnRef ? context.columnOf(select, value) : undefined
+    // The hidden columns are part of each output row: rows the database calls equal must stay equal.
+    if (!c || !hasCanonicalText(c)) return undefined
+    columns.push(c)
+  }
+  const from = context.dialect.fromClauseAt(context.text, select.fromClause[0].RangeVar.location)
+  if (!from) return undefined
+  const hidden = columns.map((c) => context.dialect.text(`${quote(alias.name)}.${quote(c.name)}`, c))
+  return { source: { alias, columns, groupColumns: columns.length }, from, hidden }
 }
 
 function countsQuery(sources: TallySource[], fromClauses: string[], dialect: Dialect): string {
