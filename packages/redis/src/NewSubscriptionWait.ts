@@ -31,8 +31,7 @@ type Wait = {
 /** How many sends of one budget wait, and the ledger's holder for their bytes. */
 type WaitingBudget = { sends: number; readonly memory: QueueMemory }
 
-/** A send's place in its queue's wait: `run(send)` sends its own copy of the payload in its turn, and the send leaves
- *  the wait once `send` settled or the turn failed. */
+/** A send's place in its queue's wait: `run(send)` sends its own copy of the payload in its turn. */
 type WaitingSend<Payload> = { run<Result>(send: (payload: Payload) => Promise<Result>): Promise<Result> }
 
 type NewSubscriptionWaitOptions = { subscriptions: RedisSubscriptions }
@@ -47,20 +46,15 @@ type WhenReadyOptions = {
 
 /**
  * Our PUBLISH and COMMIT go out on the command connection, so one can reach Redis before the SUBSCRIBE our subscriber
- * connection sent just before it, and our own new subscription would miss it. So a send waits, at most SEND_WAIT_MS,
- * until our subscriptions on its channels were ready once, and a later send of its queue waits behind it; past that, it
- * goes out, and each of them tells once ready that it may have missed some. Each budget's waiting sends are held on the
- * server's memory ledger, within what `config.channel.maxMemory` admits, though one send alone waits whatever its size.
- * When Redis refuses a subscription it waits for, a send fails with that reason rather than go out unseen by our own
- * subscription; a send made after it has no subscription of ours to miss. A subscription that ends any other way only
- * ends the wait.
+ * connection sent first, and our new subscription would miss it. So a send waits, in its queue's order and at most
+ * SEND_WAIT_MS, until our new subscriptions on its channels were ready once; past that it goes, and they report they
+ * may have missed it. Where Redis refuses one, the send fails with that refusal. Waiting bytes count against
+ * `config.channel.maxMemory`, though a send waiting alone waits whatever its size.
  */
 class NewSubscriptionWait {
   private readonly subscriptions: RedisSubscriptions
-  /** By queue. */
-  private readonly waits = new Map<string, Wait>()
-  /** By budget. */
-  private readonly budgets = new Map<string, WaitingBudget>()
+  private readonly waitsByQueue = new Map<string, Wait>()
+  private readonly budgetsByKey = new Map<string, WaitingBudget>()
 
   constructor({ subscriptions }: NewSubscriptionWaitOptions) {
     this.subscriptions = subscriptions
@@ -68,7 +62,7 @@ class NewSubscriptionWait {
 
   /** False on the fast path, read before a send builds anything: none of ours is new and no send waits. */
   get sendsMayWait(): boolean {
-    return this.subscriptions.establishing || this.waits.size > 0
+    return this.subscriptions.establishing || this.waitsByQueue.size > 0
   }
 
   /** A send's turn, with the copy `own(payload)` makes of `payload`: the caller reuses its bytes. Null when it has
@@ -80,12 +74,12 @@ class NewSubscriptionWait {
     own: (payload: Payload) => Payload,
   ): WaitingSend<Payload> | null {
     const { queue, channels, failsOn, budget } = rule
-    const current = this.waits.get(queue)
+    const current = this.waitsByQueue.get(queue)
     if (current === undefined && this.subscriptions.establishingOn(channels).length === 0) return null
     // Copied before the send takes a place in the wait: a payload it can't copy (a detached buffer) throws with none.
     const owned = own(payload)
     const bytes = heldFrameBytes(typeof owned === 'string' ? Buffer.byteLength(owned, 'utf8') : owned.byteLength)
-    const others = this.budgets.get(budget)
+    const others = this.budgetsByKey.get(budget)
     const waiting = others ?? { sends: 0, memory: new MemoryAccount() }
     // The first waiting send goes whatever the ledger says, charged only where it admits it.
     const charged = waiting.memory.tryHold(bytes) ? bytes : 0
@@ -96,11 +90,11 @@ class NewSubscriptionWait {
     }
     // Behind a closed wait, a send opens a new one: it checks our subscriptions made since.
     const wait = current?.open ? current : this.openWait(channels, current)
-    this.waits.set(queue, wait)
+    this.waitsByQueue.set(queue, wait)
     for (const channel of failsOn) wait.passed.add(channel)
     wait.sends++
     waiting.sends++
-    this.budgets.set(budget, waiting)
+    this.budgetsByKey.set(budget, waiting)
     return {
       run: async (send) => {
         try {
@@ -116,12 +110,11 @@ class NewSubscriptionWait {
     }
   }
 
-  /** A waiting send went out: the last of its wait's sends unmaps it, so a send made before then still queues behind
-   *  the rest, and the last of its budget's unmaps that. */
+  /** The send's turn ended: the last send of its wait, and of its budget, unmaps each. */
   private endWait(queue: string, wait: Wait, budget: string, waiting: WaitingBudget, bytes: number): void {
-    if (--wait.sends === 0 && this.waits.get(queue) === wait) this.waits.delete(queue)
+    if (--wait.sends === 0 && this.waitsByQueue.get(queue) === wait) this.waitsByQueue.delete(queue)
     waiting.memory.letGo(bytes)
-    if (--waiting.sends === 0) this.budgets.delete(budget)
+    if (--waiting.sends === 0) this.budgetsByKey.delete(budget)
   }
 
   /** A wait for our new subscriptions on `channels`, including ones made meanwhile, behind the queue's wait it replaces.

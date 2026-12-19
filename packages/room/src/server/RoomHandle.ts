@@ -71,12 +71,7 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
   readonly incarnation: RoomIncarnation
   /** What this process shares of the incarnation. */
   readonly replica: RoomReplica
-  // What the handle is to the room: its tail, its stubs, its listeners and the members it owns (`localParticipants`,
-  // `stubOf`). The replica derives the lanes' roles from them (`RoomReplica.reconsider()`), so each change is one
-  // transition: the handle changes the collection, then tells the replica in the same turn, through `own()`,
-  // `release()`, `attachStub()`, `detachStub()`, `tailChanged()` or `listenersChanged()`. A leave or a close the
-  // replica applies runs the other way: the replica disowns the member, the handle forgets it (`memberLeft()`,
-  // `teardown()`), and the replica reconsiders the handle.
+  // Update handle ownership and reconsider lanes in the same turn: the replica derives the lanes from it.
   /** `Room.get({ tail: true })`'s hold until a stub attaches and takes it. */
   private tail: TailHold | null = null
   private declaredGuards: RoomGuards | null = null
