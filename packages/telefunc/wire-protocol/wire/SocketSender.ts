@@ -336,12 +336,23 @@ class SocketSender implements WireQueue {
     if (this.closed) return
     const full = this.gatheredBytes >= WIRE_GATHER_BYTES
     if (!full) this.takeCarried()
+    if (this.gathered.length === 0) return
+    // Ahead of the frames: a PIECE descriptor ends its message, where the body's own bytes are next.
+    const rider = full ? null : this.owner.rider()
+    if (rider !== null) this.gathered.unshift(rider)
+    this.giveGathered()
+    if (!full || this.closed) return
+    this.takeCarried()
+    const follow = this.owner.rider()
+    if (follow !== null) this.gathered.unshift(follow)
+    this.giveGathered()
+  }
+
+  /** Hands the socket the frames gathered, if any, in one message. */
+  private giveGathered(): void {
     const frames = this.gathered
     const [first] = frames
     if (first === undefined) return
-    // Ahead of the frames: a PIECE descriptor ends its message, where the body's own bytes are next.
-    const rider = full ? null : this.owner.rider()
-    if (rider !== null) frames.unshift(rider)
     let message = first
     if (frames.length > 1) {
       const last = frames.length - 1
@@ -358,12 +369,6 @@ class SocketSender implements WireQueue {
     this.gatheredBytes = 0
     this.gatheredAtOnce = false
     this.give(message, message !== first || readTag(first) === TAG.PIECE, counted, early)
-    if (full && !this.closed) {
-      this.takeCarried()
-      const follow = this.owner.rider()
-      if (follow !== null) this.gathered.unshift(follow)
-      this.flush()
-    }
   }
 
   /** Hands the socket `message`: a copy it leaves (`copies`) counts against the owner's room till a receipt says the
