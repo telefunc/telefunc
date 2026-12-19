@@ -18,12 +18,14 @@ type WaitRule = {
 }
 
 /** The sends of one queue, waiting for our new subscriptions on their channels; `refused` holds Redis's refusal of each
- *  channel it refused meanwhile, and `passed` the channels its sends deliver on (their `failsOn`). */
+ *  channel it refused meanwhile, and `passed` the channels its sends deliver on (their `failsOn`). It takes sends while
+ *  `open`: until it is ready, timed out or refused. */
 type Wait = {
   readonly ready: Promise<void>
   readonly refused: Map<string, unknown>
   readonly passed: Set<string>
   sends: number
+  open: boolean
 }
 
 /** How many sends of one budget wait, and the ledger's holder for their bytes. */
@@ -34,6 +36,14 @@ type WaitingBudget = { sends: number; readonly memory: QueueMemory }
 type WaitingSend<Payload> = { run<Result>(send: (payload: Payload) => Promise<Result>): Promise<Result> }
 
 type NewSubscriptionWaitOptions = { subscriptions: RedisSubscriptions }
+
+type WhenReadyOptions = {
+  channels: readonly string[]
+  passed: ReadonlySet<string>
+  behind: Wait | undefined
+  refuse: (channel: string, refusal: unknown) => void
+  close: () => void
+}
 
 /**
  * Our PUBLISH and COMMIT go out on the command connection, so one can reach Redis before the SUBSCRIBE our subscriber
@@ -70,8 +80,8 @@ class NewSubscriptionWait {
     own: (payload: Payload) => Payload,
   ): WaitingSend<Payload> | null {
     const { queue, channels, failsOn, budget } = rule
-    let wait = this.waits.get(queue)
-    if (wait === undefined && this.subscriptions.establishingOn(channels).length === 0) return null
+    const current = this.waits.get(queue)
+    if (current === undefined && this.subscriptions.establishingOn(channels).length === 0) return null
     // Copied before the send takes a place in the wait: a payload it can't copy (a detached buffer) throws with none.
     const owned = own(payload)
     const bytes = heldFrameBytes(typeof owned === 'string' ? Buffer.byteLength(owned, 'utf8') : owned.byteLength)
@@ -84,7 +94,8 @@ class NewSubscriptionWait {
         "Publish rejected: the publishes waiting for this server's new Redis subscription would pass the most it holds for one channel, or config.channel.maxMemory; await each publish",
       )
     }
-    wait ??= this.openWait(queue, channels)
+    // Behind a closed wait, a send opens a new one: it checks our subscriptions made since.
+    const wait = current?.open ? current : this.openWait(channels, current)
     this.waits.set(queue, wait)
     for (const channel of failsOn) wait.passed.add(channel)
     wait.sends++
@@ -113,29 +124,33 @@ class NewSubscriptionWait {
     if (--waiting.sends === 0) this.budgets.delete(budget)
   }
 
-  /** A wait for our new subscriptions on `channels`, including ones made meanwhile. Where Redis refuses one, the wait
-   *  leaves its queue at once, so the next send there doesn't join it. */
-  private openWait(queue: string, channels: readonly string[]): Wait {
+  /** A wait for our new subscriptions on `channels`, including ones made meanwhile, behind the queue's wait it replaces.
+   *  Where Redis refuses one, it closes at once. */
+  private openWait(channels: readonly string[], behind: Wait | undefined): Wait {
     const refused = new Map<string, unknown>()
     const passed = new Set<string>()
-    const leave = (channel: string, refusal: unknown) => {
-      refused.set(channel, refusal)
-      if (this.waits.get(queue) === wait) this.waits.delete(queue)
+    const close = () => {
+      wait.open = false
     }
-    const wait: Wait = { ready: this.whenReady(channels, passed, leave), refused, passed, sends: 0 }
+    const refuse = (channel: string, refusal: unknown) => {
+      refused.set(channel, refusal)
+      close()
+    }
+    const ready = this.whenReady({ channels, passed, behind, refuse, close })
+    const wait: Wait = { ready, refused, passed, sends: 0, open: true }
     return wait
   }
 
   /** Once ours on `channels` were ready once, or past SEND_WAIT_MS, where ours on the `passed` channels may have missed
-   *  the sends. */
-  private async whenReady(
-    channels: readonly string[],
-    passed: ReadonlySet<string>,
-    onRefused: (channel: string, refusal: unknown) => void,
-  ): Promise<void> {
-    await raceTimeout(this.readyOn(channels, onRefused), SEND_WAIT_MS, () => {
+   *  the sends; and not before the wait it replaces, so a queue's sends go in order. It closes as it settles. */
+  private async whenReady({ channels, passed, behind, refuse, close }: WhenReadyOptions): Promise<void> {
+    await raceTimeout(this.readyOn(channels, refuse), SEND_WAIT_MS, () => {
+      // Closed before telling: a send made now waits anew rather than miss its report.
+      close()
       this.subscriptions.passedBySends([...passed])
     })
+    await behind?.ready
+    close()
   }
 
   /** Once each of ours on `channels` that is new was ready once, ended or was refused. */
