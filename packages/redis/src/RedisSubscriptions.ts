@@ -699,8 +699,7 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
     const before = resuming ? this.history : null
     this.authority = authority
     const now = historyOf(authority)
-    const early = new Map<string, LaneFrame[]>()
-    for (const frame of this.takeEarly()) getOrCreate(early, frame.lane, () => []).push(frame)
+    const early = this.takeEarlyByLane()
     const lanes = new Set([...starts.keys(), ...early.keys()])
     if (resuming) this.settleMissingLanes(lanes)
     this.transition('ready')
@@ -807,6 +806,13 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
     return frames
   }
 
+  /** `takeEarly()`'s frames by lane, each lane's in the order they came. */
+  private takeEarlyByLane(): Map<string, LaneFrame[]> {
+    const byLane = new Map<string, LaneFrame[]>()
+    for (const frame of this.takeEarly()) getOrCreate(byLane, frame.lane, () => []).push(frame)
+    return byLane
+  }
+
   /** `LaneRoute`: a frame its lane delivers. */
   deliver({ payload, info, token }: LaneFrame, rewound: boolean): void {
     try {
@@ -886,8 +892,7 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
   }
 
   private forgetFrames(): void {
-    const early = new Map<string, LaneFrame[]>()
-    for (const frame of this.takeEarly()) getOrCreate(early, frame.lane, () => []).push(frame)
+    const early = this.takeEarlyByLane()
     for (const [laneKey, { history }] of this.lanes) {
       this.holder.leaveLane(this.laneName(laneKey), history, this)
     }

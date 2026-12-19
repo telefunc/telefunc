@@ -1,18 +1,6 @@
-// Two paths where a refused size could leave a Room call's own effect half applied, on Redis and Valkey. - A DM's
-// acknowledged reply from a server recipient, over the size the store commits: the stored reply and the frame are the
-// same bytes, the small overflow in the reply's place, and the sender is told that, by the frame, or by the stored
-// reply once its wait times out with the frame lost. A timeout read before the reply is stored stays a timeout. A reply
-// whose value changes between reads is stored as the frame carries it, and one that throws at a read after its first
-// encode is stored and sent as that encode took it. A reply, a listener's failure and an overflow whose frame was lost
-// are settled from the store by the next frame in the sender's inbox, which shows the skip. A timeout's read that finds
-// nothing doesn't settle the sender ahead of a frame that settles it first. A sender removed, or a room closed, before
-// the reply is stored is told that, with no reply left stored. A reply changed after its encode is stored, sent and
-// told as encoded. The DM's own send failing after its reply's frame was committed is what the sender is told, not the
-// reply. - A removal by identity of a visible and a hidden tab, whose reason puts only the hidden tab's leave over the
-// size: no tab goes, and nothing in the store changes. Its arguments are read once, before its first await: a reason
-// the caller changes afterwards isn't the one committed, a reason that can't be serialized is refused when no tab
-// matches too, and the ref is read once. The size is checked as of the removal's read of the tabs: a tab that left, or
-// a room that closed, after that read doesn't change the refusal.
+// Two paths where a refused size could leave a Room call's own effect half applied, on Redis and Valkey: a DM's
+// acknowledged reply over the size the store commits, and a removal by identity whose reason puts a hidden tab's leave
+// over it.
 import { randomBytes } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Redis } from 'ioredis'
