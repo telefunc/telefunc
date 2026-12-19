@@ -104,16 +104,17 @@ function liveDatabaseOf(client: DatabaseClient, options: LiveOptions): LiveDatab
   return database.live
 }
 
-/** The live database of the SQLite file at `path`, which captures the statements of every node:sqlite connection on
- *  it from now on, whoever opens it. */
-function liveDatabaseOfFile(path: string, options: LiveOptions): LiveDatabase {
+/** Makes a live database of the SQLite file at `path` capture the statements of every node:sqlite connection on it
+ *  from now on, whoever opens it. */
+function liveDatabaseOfFile(path: string, options: LiveOptions): void {
   const target = fileTarget(locationOf(path))
   const known = targets.get(target)
-  if (known) return sameDatabase(known, options)
-  const live = new LiveDatabase(options, LOGGED_SQLITE_ENGINE)
-  targets.set(target, { live, options })
+  if (known) {
+    sameDatabase(known, options)
+    return
+  }
+  targets.set(target, { live: new LiveDatabase(options, LOGGED_SQLITE_ENGINE), options })
   captureNodeSqliteFiles((location) => targets.get(fileTarget(location))?.live)
-  return live
 }
 
 function fileTarget(location: string): string {

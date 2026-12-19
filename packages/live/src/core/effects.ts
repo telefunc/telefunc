@@ -1,4 +1,4 @@
-export { sideEffects, actionOf, tablesChangedBy, alsoWrites, cascadesOf, WRITES_OF_ANY_KIND }
+export { tablesChangedBy, alsoWrites, cascadesOf, WRITES_OF_ANY_KIND }
 export type { Cascade }
 
 // What a write changes besides its own rows: what its table's triggers, rules and foreign key actions change, in turn.
