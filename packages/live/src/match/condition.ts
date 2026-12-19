@@ -126,11 +126,19 @@ function compileExpression(
       }
     }
     case 'AEXPR_BETWEEN':
-    case 'AEXPR_NOT_BETWEEN': {
+    case 'AEXPR_NOT_BETWEEN':
+    case 'AEXPR_BETWEEN_SYM':
+    case 'AEXPR_NOT_BETWEEN_SYM': {
       const [low, high] = (expr.rexpr.List.items as Node[]).map((bound) => scalar(bound, { as }))
-      const between: Condition = (row, operands) =>
-        and(compare('>=', left, low!, row, operands), compare('<=', left, high!, row, operands))
-      return expr.kind === 'AEXPR_BETWEEN' ? between : (row, operands) => not(between(row, operands))
+      const within = (from: ValueSource, to: ValueSource, row: Row, operands: readonly OperandValue[]) =>
+        and(compare('>=', left, from, row, operands), compare('<=', left, to, row, operands))
+      const symmetric = expr.kind.endsWith('_SYM')
+      // `BETWEEN SYMMETRIC a AND b` is `BETWEEN a AND b OR BETWEEN b AND a`.
+      const between: Condition = (row, operands) => {
+        const forward = within(low!, high!, row, operands)
+        return symmetric ? or(forward, within(high!, low!, row, operands)) : forward
+      }
+      return expr.kind.startsWith('AEXPR_BETWEEN') ? between : (row, operands) => not(between(row, operands))
     }
     case 'AEXPR_LIKE':
     case 'AEXPR_ILIKE':
