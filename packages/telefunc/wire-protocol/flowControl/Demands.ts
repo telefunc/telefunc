@@ -62,7 +62,7 @@ class Demands {
   }
 
   /** Whether a channel's credit is still out, but for bytes alone while its frames are `stuck`. */
-  pending(stuck: (ix: number) => boolean = never): boolean {
+  pending(stuck: (ix: number) => boolean): boolean {
     for (const [ix, row] of this.starved) {
       const axes = row.starved()
       if (axes !== 0 && (axes !== BYTES_AXIS || !stuck(ix))) return true
