@@ -385,12 +385,14 @@ function applyFilters(filters: Filter[], scope: Scope, operands: Operands): Edge
   for (const { conjunct, nullableOnly } of filters) {
     markReferenced(conjunct, scope)
     if (hasSublink(conjunct)) continue
-    const aliases = aliasesOf(conjunct, scope)
-    if (!aliases) continue
     const own = (alias: Scoped) => scope.aliases.get(alias.name) === alias && appliesTo(alias, nullableOnly)
-    for (const edge of equalityEdges(conjunct, scope)) if (own(edge.alias)) edges.push(edge)
-    const [alias] = aliases
-    if (aliases.size === 1 && own(alias!)) ownFilters.set(alias!, [...(ownFilters.get(alias!) ?? []), conjunct])
+    const equalities = equalityEdges(conjunct, scope)
+    for (const edge of equalities) if (own(edge.alias)) edges.push(edge)
+    // An equality of two tables' columns is their join. Any other conjunct tests each of its tables' rows as true for
+    // some values of the other tables' columns: `(a.x = 1 AND b.y = 2) OR a.x = 3` holds only for `a.x` 1 or 3.
+    if (equalities.length > 0) continue
+    for (const alias of aliasesOf(conjunct, scope))
+      if (own(alias)) ownFilters.set(alias, [...(ownFilters.get(alias) ?? []), conjunct])
   }
   for (const alias of scope.aliases.values()) {
     const conjuncts = ownFilters.get(alias) ?? []
@@ -568,16 +570,15 @@ function markReferenced(node: unknown, scope: Scope): void {
   })
 }
 
-function aliasesOf(node: Node, scope: Scope): Set<Scoped> | undefined {
+/** The aliases whose columns `node` names, as far as its column references resolve. */
+function aliasesOf(node: Node, scope: Scope): Set<Scoped> {
   const aliases = new Set<Scoped>()
-  let resolved = true
   walk(node, (key, value) => {
     if (key !== 'ColumnRef') return
     const found = resolveColumn({ ColumnRef: value }, scope)
     if (found) aliases.add(found.alias)
-    else resolved = false
   })
-  return resolved ? aliases : undefined
+  return aliases
 }
 
 /** `a.x = b.y` as an edge from each side to the other. */
