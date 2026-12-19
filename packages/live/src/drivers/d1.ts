@@ -2,6 +2,7 @@ export { captureD1, isD1 }
 export type { D1 }
 
 import { assertUsage } from '../util/assert.js'
+import { runFollowUps, settleUnavailable } from '../engine/followUps.js'
 import type { FollowUp, LiveDatabase, Statement } from '../engine/liveDatabase.js'
 import { hiddenNames, takeHiddenValues } from './hiddenColumns.js'
 
@@ -44,10 +45,10 @@ function captureD1(db: D1, live: LiveDatabase): void {
     try {
       result = await exec(text)
     } catch (err) {
-      statement.failed()
+      settleUnavailable(statement.failed())
       throw err
     }
-    statement.succeeded([])
+    settleUnavailable(statement.succeeded([]))
     return result
   }
   const withSession = db.withSession?.bind(db)
@@ -72,15 +73,11 @@ function captureSession(session: D1Session, db: D1, live: LiveDatabase): () => P
     if (live.isReady()) return
     await live.ready(async (text) => (await prepare(text).raw())[0]![0] as string)
   }
-  const runFollowUps = async (followUps: FollowUp[]) => {
-    for (const { text, values, done } of followUps) {
-      const rows = await prepare(text)
-        .bind(...values)
-        .raw()
-        .catch(() => undefined)
-      done(rows as (string | null)[][] | undefined)
-    }
-  }
+  /** Sends a query of ours: its rows, as arrays. */
+  const arrays = async (text: string, values: unknown[]) =>
+    (await prepare(text)
+      .bind(...values)
+      .raw()) as (string | null)[][]
   const ours = ({ text, values }: FollowUp) => prepare(text).bind(...values)
   /** The statement `planned` as sent: our text, with the values it takes. */
   const sent = (planned: Statement, values: unknown[]) => prepare(planned.text).bind(...(planned.values ?? values))
@@ -101,7 +98,7 @@ function captureSession(session: D1Session, db: D1, live: LiveDatabase): () => P
     try {
       return await request()
     } catch (err) {
-      planned.failed()
+      settleUnavailable(planned.failed())
       throw err
     }
   }
@@ -118,7 +115,7 @@ function captureSession(session: D1Session, db: D1, live: LiveDatabase): () => P
     })
     const hidden = hiddenNames(planned)
     const hiddenRows = takeHiddenValues(result.results, hidden, false)
-    await runFollowUps(planned.succeeded(hiddenRows))
+    await runFollowUps(planned.succeeded(hiddenRows), arrays)
     return planned.returnsRows ? result : { ...result, results: [] }
   }
   const statementOf = (text: string, values: unknown[]): D1Statement => {
@@ -139,7 +136,7 @@ function captureSession(session: D1Session, db: D1, live: LiveDatabase): () => P
         const { rows: answer, batched } = await send(planned, () => rawRows(planned, values))
         const [returned = [], ...rows] = answer
         const hiddenRows = takeHiddenValues(rows, hiddenNames(planned), true)
-        await runFollowUps(planned.succeeded(hiddenRows))
+        await runFollowUps(planned.succeeded(hiddenRows), arrays)
         const kept = planned.returnsRows ? rows : []
         if (!options?.columnNames) return kept
         // Rows that came as objects came without names: SQLite's, from a query of ours reading no rows.
@@ -175,7 +172,7 @@ function captureSession(session: D1Session, db: D1, live: LiveDatabase): () => P
     } catch (err) {
       // It rolled back whole.
       database.begin()
-      for (const { statement } of planned) statement.failed()
+      for (const { statement } of planned) settleUnavailable(statement.failed())
       database.rollback()
       throw err
     }
@@ -188,7 +185,7 @@ function captureSession(session: D1Session, db: D1, live: LiveDatabase): () => P
       return statement.returnsRows ? result : { ...result, results: [] }
     })
     database.commit()
-    await runFollowUps(followUps)
+    await runFollowUps(followUps, arrays)
     return answers
   }
   return ready

@@ -2,7 +2,8 @@ export { capturePostgresJs, isPostgresJs, postgresJsConnectionTarget }
 export type { PostgresJs }
 
 import { HIDDEN_PREFIX } from '../core/vocabulary.js'
-import type { FollowUp, LiveDatabase, Statement } from '../engine/liveDatabase.js'
+import { runFollowUps, settleUnavailable } from '../engine/followUps.js'
+import type { LiveDatabase, Statement } from '../engine/liveDatabase.js'
 import { copyRows } from '../engine/sharedReads.js'
 import { processWide } from '../util/processWide.js'
 import { inOneTransaction, sendWithBeforeCommit } from './beforeCommit.js'
@@ -195,7 +196,7 @@ async function run(
     statement = plan(known!)
   }
   if (statement && statement.asks) {
-    await runFollowUp(sql, statement.asks)
+    await runFollowUps([statement.asks], oursOn(sql))
     statement = plan(known!)
   }
   // A template with helpers: its text is known once built.
@@ -223,7 +224,7 @@ async function run(
       (text) => sendOurs(on, text),
     )
   } catch (err) {
-    sent().failed()
+    settleUnavailable(sent().failed())
     return reject(err as Error)
   } finally {
     reserved?.release()
@@ -232,7 +233,7 @@ async function run(
   const followUps = done.succeeded(takeHidden(query, result, done), result.command)
   done.answered(result, copyResult)
   resolve(result)
-  for (const followUp of followUps) void runFollowUp(sql, followUp)
+  void runFollowUps(followUps, oursOn(sql))
 }
 
 /** Loads what capturing needs, through a query of ours on `sql`, unless loaded. */
@@ -331,11 +332,9 @@ function copyResult(result: Result): Result | undefined {
   return copy
 }
 
-function runFollowUp(sql: PostgresJs, { text, values, done }: FollowUp): Promise<void> {
-  return ours(sql, text, values).then(
-    (rows) => done(rows as (string | null)[][]),
-    () => done(undefined),
-  )
+/** Sends a query of ours on `sql`: its rows, as arrays of text. */
+function oursOn(sql: PostgresJs): (text: string, values: unknown[]) => Promise<(string | null)[][]> {
+  return async (text, values) => (await ours(sql, text, values)) as unknown[] as (string | null)[][]
 }
 
 async function sendOurs(sql: PostgresJs, text: string): Promise<(string | null)[][]> {

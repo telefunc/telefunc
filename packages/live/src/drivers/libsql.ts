@@ -2,6 +2,7 @@ export { captureLibsql, isLibsql }
 export type { Libsql }
 
 import { assertUsage } from '../util/assert.js'
+import { runFollowUps, settleUnavailable } from '../engine/followUps.js'
 import type { FollowUp, LiveDatabase, Statement } from '../engine/liveDatabase.js'
 import { paramValues } from '../dialects/sqlite/dialect.js'
 import { Turns } from './turns.js'
@@ -100,11 +101,11 @@ function captureLibsql(client: Libsql, live: LiveDatabase): void {
         tx.close()
       }
     } catch (err) {
-      planned.failed()
+      settleUnavailable(planned.failed())
       throw err
     }
     planned.readsFirst?.done(before)
-    await runFollowUps(planned.succeeded(result.hiddenRows), execute)
+    await runFollowUps(planned.succeeded(result.hiddenRows), arraysThrough(execute))
     return result.answer
   }
 
@@ -121,7 +122,7 @@ function captureLibsql(client: Libsql, live: LiveDatabase): void {
     } catch (err) {
       // It rolled back whole.
       session.begin()
-      for (const { statement } of planned) statement.failed()
+      for (const { statement } of planned) settleUnavailable(statement.failed())
       session.rollback()
       throw withAppIndex(err, appIndex)
     }
@@ -138,7 +139,7 @@ function captureLibsql(client: Libsql, live: LiveDatabase): void {
       return answer
     })
     session.commit()
-    await runFollowUps(followUps, execute)
+    await runFollowUps(followUps, arraysThrough(execute))
     return answers
   }
 
@@ -155,12 +156,12 @@ function captureLibsql(client: Libsql, live: LiveDatabase): void {
       results = await migrate(statements)
     } catch (err) {
       session.begin()
-      for (const statement of planned) statement.failed()
+      for (const statement of planned) settleUnavailable(statement.failed())
       session.rollback()
       throw err
     }
     session.begin()
-    for (const statement of planned) statement.succeeded([])
+    for (const statement of planned) settleUnavailable(statement.succeeded([]))
     session.commit()
     return results
   }
@@ -286,10 +287,10 @@ async function runOn(
   try {
     result = await sent(planned, app, send, execute)
   } catch (err) {
-    planned.failed()
+    settleUnavailable(planned.failed())
     throw err
   }
-  await runFollowUps(planned.succeeded(result.hiddenRows), execute)
+  await runFollowUps(planned.succeeded(result.hiddenRows), arraysThrough(execute))
   return result.answer
 }
 
@@ -308,10 +309,10 @@ async function sendAsWritten(statement: Statement, send: () => Promise<void>): P
   try {
     await send()
   } catch (err) {
-    statement.failed()
+    settleUnavailable(statement.failed())
     throw err
   }
-  statement.succeeded([])
+  settleUnavailable(statement.succeeded([]))
 }
 
 /** The app's statements with the queries of ours each needs on either side, and the app's index of each sent one. */
@@ -382,11 +383,11 @@ async function readRows(
   }
 }
 
-async function runFollowUps(
-  followUps: FollowUp[],
+/** Sends queries of ours through `execute`: their rows, as arrays. */
+function arraysThrough(
   execute: (statement: InStatement) => Promise<ResultSet>,
-): Promise<void> {
-  for (const followUp of followUps) followUp.done(await readRows(execute, followUp))
+): (text: string, values: unknown[]) => Promise<Rows> {
+  return async (text, values) => rowsOf(await execute({ sql: text, args: values }))
 }
 
 function rowsOf(result: ResultSet): Rows {

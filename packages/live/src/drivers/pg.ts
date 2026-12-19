@@ -3,6 +3,7 @@ export type { PgPool, PgClient }
 
 import { AsyncResource } from 'node:async_hooks'
 import { HIDDEN_PREFIX, PRECISION_BUDGET } from '../core/vocabulary.js'
+import { runFollowUps, settleUnavailable } from '../engine/followUps.js'
 import type { FollowUp, LiveDatabase, Reservation, Statement } from '../engine/liveDatabase.js'
 import { processWide } from '../util/processWide.js'
 import { inOneTransaction, sendWithBeforeCommit } from './beforeCommit.js'
@@ -261,7 +262,7 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
       statement = plan()
     }
     if (statement.asks) {
-      await sendFollowUp(statement.asks)
+      await runFollowUps([statement.asks], arrays)
       statement = plan()
     }
     const config = statement.leads ? { ...queryConfig, rowMode: 'array' as const, types: AS_TEXT } : queryConfig
@@ -269,16 +270,18 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
     try {
       result = await sendWithBeforeCommit(statement, () => query(sent(config, statement)), sendOurs)
     } catch (err) {
-      statement.failed()
+      settleUnavailable(statement.failed())
       throw err
     }
     // Several statements in one text: nothing was rewritten.
     if (Array.isArray(result)) {
-      statement.succeeded([])
+      settleUnavailable(statement.succeeded([]))
       return result
     }
     const hidden = takeHiddenFields(result.fields, statement)
-    runFollowUps(statement.succeeded(takeHiddenValues(result.rows, hidden, config.rowMode === 'array'), result.command))
+    queueFollowUps(
+      statement.succeeded(takeHiddenValues(result.rows, hidden, config.rowMode === 'array'), result.command),
+    )
     if (!statement.returnsRows) result.rows.length = 0
     if (!statement.leads) return result
     // Text values, parsed by each caller: nothing they parse is shared.
@@ -289,26 +292,22 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
 
   /** Sent one after the other, after those still running, and before anything the caller sends next (`free()`): the
    *  caller's result doesn't wait for them. */
-  function runFollowUps(followUps: FollowUp[]): void {
+  function queueFollowUps(followUps: FollowUp[]): void {
     if (followUps.length === 0) return
     const previous = followingUp.get(client)
     const running = sendInOrder()
     followingUp.set(client, running)
     async function sendInOrder() {
       await previous
-      for (const followUp of followUps) await sendFollowUp(followUp)
+      await runFollowUps(followUps, arrays)
       // None were queued after these: what the caller sends next waits for nothing.
       if (followingUp.get(client) === running) followingUp.delete(client)
     }
   }
 
-  /** Runs a query of ours: `done` gets its rows, or `undefined` when it failed. */
-  async function sendFollowUp({ text, values, done }: FollowUp): Promise<void> {
-    try {
-      done(((await query({ text, values, rowMode: 'array' })) as PgResult).rows as (string | null)[][])
-    } catch {
-      done(undefined)
-    }
+  /** Sends a query of ours: its rows, as arrays of text. */
+  async function arrays(text: string, values: unknown[]): Promise<(string | null)[][]> {
+    return ((await query({ text, values, rowMode: 'array' })) as PgResult).rows as (string | null)[][]
   }
 
   function submit(submittable: Submittable): Submittable {
@@ -323,7 +322,7 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
       }
       let statement = live.statementFor(client, submittable.text, values)
       if (statement.asks) {
-        await sendFollowUp(statement.asks)
+        await runFollowUps([statement.asks], arrays)
         statement = live.statementFor(client, submittable.text, values)
       }
       if (statement.text !== submittable.text) {
@@ -361,11 +360,11 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
     let failed = false
     submittable.handleError = (err, connection) => {
       failed = true
-      statement.failed()
+      settleUnavailable(statement.failed())
       handleError?.(err, connection)
     }
     submittable.handleReadyForQuery = (connection) => {
-      if (!failed) runFollowUps(statement.succeeded([]))
+      if (!failed) queueFollowUps(statement.succeeded([]))
       handleReadyForQuery?.(connection)
     }
   }
@@ -389,8 +388,8 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
       if (!ended || !statement) return
       ended()
       ended = undefined
-      if (err) return statement.failed()
-      runFollowUps(statement.succeeded(rowsRead === 'some' ? undefined : hiddenRows))
+      if (err) return settleUnavailable(statement.failed())
+      queueFollowUps(statement.succeeded(rowsRead === 'some' ? undefined : hiddenRows))
     }
     cursor.read = (count, callback) => {
       if (!callback)

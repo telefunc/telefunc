@@ -1,7 +1,8 @@
 export { capturePglite }
 export type { Pglite }
 
-import type { FollowUp, LiveDatabase, Statement } from '../engine/liveDatabase.js'
+import type { LiveDatabase, Statement } from '../engine/liveDatabase.js'
+import { runFollowUps, settleUnavailable } from '../engine/followUps.js'
 import { copyRows } from '../engine/sharedReads.js'
 import { inOneTransaction, runInOrder, sendWithBeforeCommit } from './beforeCommit.js'
 import { takeHiddenFields, takeHiddenValues } from './hiddenColumns.js'
@@ -61,11 +62,11 @@ function capturePglite(pglite: Pglite, live: LiveDatabase): void {
         return result
       })
     } catch (err) {
-      if (commit) commit.failed()
+      if (commit) settleUnavailable(commit.failed())
       else session.rollback()
       throw err
     }
-    commit?.succeeded([])
+    if (commit) settleUnavailable(commit.succeeded([]))
     return result
   }
 }
@@ -107,11 +108,8 @@ function captureExecutor(
     await live.ready(async (text) => firstValue(await query(text)))
   }
   /** Queued on the database now: it runs before anything the caller sends next. */
-  const runFollowUp = ({ text, values, done }: FollowUp): Promise<void> =>
-    query(text, values, ARRAYS).then(
-      (result) => done(result.rows as (string | null)[][]),
-      () => done(undefined),
-    )
+  const arrays = async (text: string, values: unknown[]) =>
+    (await query(text, values, ARRAYS)).rows as (string | null)[][]
   executor.query = (text, params = [], options) => {
     if (isStarting()) return query(text, params, options)
     return turns.take(executor, (planned) => runQuery(text, params, options, planned))
@@ -138,14 +136,13 @@ function captureExecutor(
       statement = plan()
     }
     if (statement.asks) {
-      await runFollowUp(statement.asks)
+      await runFollowUps([statement.asks], arrays)
       statement = plan()
     }
     const sent = statement
     const result = await run(sent, () => withBeforeCommit(sent, (send) => send(sent.text, params, options)))
     const hidden = takeHiddenFields(result.fields, sent)
-    for (const followUp of sent.succeeded(takeHiddenValues(result.rows, hidden, options?.rowMode === 'array')))
-      void runFollowUp(followUp)
+    void runFollowUps(sent.succeeded(takeHiddenValues(result.rows, hidden, options?.rowMode === 'array')), arrays)
     if (!sent.returnsRows) result.rows.length = 0
     sent.answered(result, (r) => {
       const rows = copyRows(r.rows)
@@ -165,7 +162,7 @@ function captureExecutor(
     // Several statements, possibly: run as written, and count every write as a change to its whole table.
     const statement = live.statementFor(connection, text, [], { rewrite: false })
     const results = await run(statement, () => exec(text, options))
-    statement.succeeded([])
+    settleUnavailable(statement.succeeded([]))
     return results
   }
   /** Sends `statement` through `send` with the queries of ours its commit needs (`Statement.beforeCommit`). */
@@ -196,7 +193,7 @@ async function run<T>(statement: Statement, send: () => Promise<T>): Promise<T> 
   try {
     return await send()
   } catch (err) {
-    statement.failed()
+    settleUnavailable(statement.failed())
     throw err
   }
 }
