@@ -481,7 +481,6 @@ function cellVersion(sql: SqlStore, inc: string, key: string): string | null {
   return row === undefined ? null : String(integerColumn(row, 'version'))
 }
 
-/** `lapsesAt`: null for a cell that never lapses. */
 /** A cell's write: `bytes` null deletes it, and `lapsesAt` is null for a cell that never lapses. */
 type CellWrite = { inc: string; key: string; bytes: Uint8Array | null; version: number; lapsesAt: number | null }
 

@@ -70,8 +70,6 @@ type MemberListeners = MemberEventLists & {
   disposers: Set<() => void>
 }
 
-/** One listener's registration: who adds it, its options, the member whose list it joins (none: the room's), and a
- *  track listener's filter, counted in its list's counts. */
 /** A listener that came or went, of `list` (of `entry`, if it is a member's), and the track want it turned on or off. */
 type ListenerCountChange = {
   list: { readonly size: number }
@@ -80,6 +78,9 @@ type ListenerCountChange = {
   delta: 1 | -1
   track: BinaryWantChange | null
 }
+
+/** One listener's registration: who adds it, its options, the member whose list it joins (none: the room's), and a
+ *  track listener's filter, counted in its list's counts. */
 type Registration = {
   adder: Adder
   options: ListenerOptions | undefined

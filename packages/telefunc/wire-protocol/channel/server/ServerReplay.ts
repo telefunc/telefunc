@@ -248,7 +248,6 @@ class ServerReplay {
     return owedCount > 1 && this.account.heldBytes - replaceableBytes > toBytes
   }
 
-  /** Takes out the publishes at `indices`, newest first. */
   /** Takes those of its newest `count` publishes that `pick` says go, visiting them newest first until it says stop. */
   private takeNewest(count: number, pick: (body: PublishBody, owed: boolean) => 'take' | 'keep' | 'stop'): Dropped {
     const goes: number[] = []
@@ -260,6 +259,7 @@ class ServerReplay {
     return this.take(goes)
   }
 
+  /** Takes out the publishes at `indices`, newest first. */
   private take(indices: readonly number[]): Dropped {
     const dropped: Dropped = { seqs: [], bytes: 0 }
     for (const index of indices) {

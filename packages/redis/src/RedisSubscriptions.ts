@@ -902,17 +902,17 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
   }
 }
 
-/** The starts of `attempt`'s key's master now, where the attempt follows that master's history already, or `old`, the
- *  master its slot had, shows that it lost nothing of `history`, its own, in the move; else null. It lost nothing where
- *  `old` gave the slot away by resharding, as master of that history (the slot took its keys, and the bus delivers);
- *  where it rejoined the new master by a partial resync, which Redis grants only to a node with nothing the new master
- *  lacks; and where, not yet resynced, each lane got all its record holds there. */
 /** Closes the connection `node` opened to a former master, if it opened one. */
 async function closeFormerMaster(node: Promise<FormerMaster | null>): Promise<void> {
   const former = await node
   former?.close()
 }
 
+/** The starts of `attempt`'s key's master now, where the attempt follows that master's history already, or `old`, the
+ *  master its slot had, shows that it lost nothing of `history`, its own, in the move; else null. It lost nothing where
+ *  `old` gave the slot away by resharding, as master of that history (the slot took its keys, and the bus delivers);
+ *  where it rejoined the new master by a partial resync, which Redis grants only to a node with nothing the new master
+ *  lacks; and where, not yet resynced, each lane got all its record holds there. */
 async function lostNothing(attempt: RedisAttempt, old: FormerMaster | null, history: string): Promise<Starts | null> {
   const here = await attempt.readStarts()
   if (here === null || here === 'ended') return null
