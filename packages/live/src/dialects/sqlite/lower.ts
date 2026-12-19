@@ -195,12 +195,8 @@ class Lowering {
         return this.value(value.value)
       case 'Nested':
         return this.expression(value)
-      case 'UnaryOp': {
-        if (value.op === 'Not') return { BoolExpr: { boolop: 'NOT_EXPR', args: [this.expression(value.expr)] } }
-        const number = value.expr.Value?.value?.Number
-        if (value.op === 'Minus' && number) return this.number(`-${number[0]}`)
-        return this.unknown(value.op, [value.expr])
-      }
+      case 'UnaryOp':
+        return this.unary(value)
       case 'BinaryOp':
         return this.binary(value)
       case 'IsNull':
@@ -219,26 +215,20 @@ class Lowering {
       }
       case 'InSubquery': {
         const any = this.sublink('ANY_SUBLINK', value.subquery, this.expression(value.expr))
-        return value.negated ? { BoolExpr: { boolop: 'NOT_EXPR', args: [any] } } : any
+        return value.negated ? not(any) : any
       }
       case 'Between': {
         const bounds = { List: { items: [this.expression(value.low), this.expression(value.high)] } }
         const kindOf = value.negated ? 'AEXPR_NOT_BETWEEN' : 'AEXPR_BETWEEN'
         return expression(kindOf, 'BETWEEN', this.expression(value.expr), bounds)
       }
-      case 'Like': {
-        if (value.any) throw new CannotLower('like any')
-        // `LIKE p ESCAPE e`: the pattern is a call the matcher doesn't evaluate.
-        const pattern = value.escape_char
-          ? this.unknown('like_escape', [value.pattern, value.escape_char])
-          : this.expression(value.pattern)
-        return expression('AEXPR_ILIKE', value.negated ? '!~~*' : '~~*', this.expression(value.expr), pattern)
-      }
+      case 'Like':
+        return this.like(value)
       case 'Function':
         return this.function(value)
       case 'Exists': {
         const exists = this.sublink('EXISTS_SUBLINK', value.subquery)
-        return value.negated ? { BoolExpr: { boolop: 'NOT_EXPR', args: [exists] } } : exists
+        return value.negated ? not(exists) : exists
       }
       case 'Subquery':
         return this.sublink('EXPR_SUBLINK', value)
@@ -247,11 +237,7 @@ class Lowering {
       case 'Collate':
         return this.unknown('collate', [value.expr])
       case 'Case':
-        return this.unknown('case', [
-          ...(value.operand ? [value.operand] : []),
-          ...(value.conditions as Ast[]).flatMap((c) => [c.condition, c.result]),
-          ...(value.else_result ? [value.else_result] : []),
-        ])
+        return this.unknown('case', casePartsOf(value))
       case 'Tuple':
         return this.unknown('row', value)
       case 'RLike':
@@ -259,6 +245,22 @@ class Lowering {
       default:
         throw new CannotLower(kind)
     }
+  }
+
+  private unary(value: Ast): Node {
+    if (value.op === 'Not') return not(this.expression(value.expr))
+    const number = value.expr.Value?.value?.Number
+    if (value.op === 'Minus' && number) return this.number(`-${number[0]}`)
+    return this.unknown(value.op, [value.expr])
+  }
+
+  private like(value: Ast): Node {
+    if (value.any) throw new CannotLower('like any')
+    // `LIKE p ESCAPE e`: the pattern is a call the matcher doesn't evaluate.
+    const pattern = value.escape_char
+      ? this.unknown('like_escape', [value.pattern, value.escape_char])
+      : this.expression(value.pattern)
+    return expression('AEXPR_ILIKE', value.negated ? '!~~*' : '~~*', this.expression(value.expr), pattern)
   }
 
   private value(value: Ast | string): Node {
@@ -408,6 +410,19 @@ const AGGREGATES: Record<string, string> = {
 
 function expression(kind: string, name: string, lexpr: Node, rexpr: Node): Node {
   return { A_Expr: { kind, name: [{ String: { sval: name } }], lexpr, rexpr } }
+}
+
+function not(node: Node): Node {
+  return { BoolExpr: { boolop: 'NOT_EXPR', args: [node] } }
+}
+
+/** A `CASE`'s operand, conditions with their results, and `ELSE`, in order. */
+function casePartsOf(value: Ast): Ast[] {
+  return [
+    ...(value.operand ? [value.operand] : []),
+    ...(value.conditions as Ast[]).flatMap((c) => [c.condition, c.result]),
+    ...(value.else_result ? [value.else_result] : []),
+  ]
 }
 
 /** Whether serde wrote a field the statement has: an absent one is `null`, `false` or empty. */
