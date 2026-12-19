@@ -1719,7 +1719,7 @@ function testRoomDemand(lane: LaneView) {
   )
   testRoomScenario<Record<'docsPage' | 'twoOnOnePage' | 'nameless' | 'hidden' | 'oneTask', NamedDemand[][]>>(
     'watchers',
-    "room: me.demand lists the people at each page that receives a track and counts them: `me` beside the page's watching view, two people on one page, one for a page with nobody to name, a hidden one never named; changes of one task call onChange once",
+    "room: me.demand lists the people at each page that receives a track and counts them: `me` beside the page's watching view, two people on one page, one for a page with nobody to name, a hidden one never named; synchronous changes call onChange once",
     (r) => {
       expect(r.docsPage.at(-1)).deep.equal([cam(['Me'], 1)])
       expect(r.twoOnOnePage.at(-1)).deep.equal([cam(['Ann', 'Bob'], 2)])
@@ -1840,7 +1840,7 @@ function testRoomDemand(lane: LaneView) {
   })
   testRoomScenario<{ changes: number; changed: boolean }>(
     'change-once',
-    'room: room.onChange is called once for the changes of one task, and me.onChange works unbound',
+    'room: synchronous changes call room.onChange once, and me.onChange works unbound',
     (r) => {
       expect(r).deep.equal({ changes: 1, changed: true })
     },

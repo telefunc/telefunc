@@ -146,7 +146,7 @@ async function onBroadcastRightAfterSubscribe() {
   for (let i = 0; i < 2000; i++) void busy.publish(i)
   const room = new BroadcastChannel<string>({ key: `room:right-after-test:${crypto.randomUUID()}` })
   const seen: unknown[] = []
-  // publish() resolves once the message is accepted: a store like Redis delivers it to local subscribers after that.
+  // publish() resolves once the message is accepted: a store like Redis may deliver it to local subscribers after that.
   const sawAll = Promise.withResolvers<void>()
   const see = (entry: unknown) => {
     seen.push(entry)
@@ -217,7 +217,7 @@ async function onBroadcastAnsweringLoop(paceMs: number) {
 async function onBroadcastWhileEstablishing(count: number, bytes: number) {
   const room = new BroadcastChannel<string>({ key: `room:held-test:${crypto.randomUUID()}` })
   const seen: string[] = []
-  // publish() resolves once the message is accepted: a store like Redis delivers it to local subscribers after that.
+  // publish() resolves once the message is accepted: a store like Redis may deliver it to local subscribers after that.
   const sawAll = Promise.withResolvers<void>()
   room.subscribe((data) => {
     seen.push(data.charAt(0))
@@ -269,7 +269,7 @@ async function onDeliveredBeforeReady() {
 }
 
 /** The store delivers two messages on this key before it acknowledges the subscription, and a second listener joins
- *  between them; like Redis, the store leaves it to core to keep the first message from that listener. */
+ *  between them: the test driver sends before ready, and core keeps each message to its original recipients. */
 async function onJoinedBeforeReady() {
   const key = `room:joined-before-ready:${crypto.randomUUID()}`
   addBackendFault({ op: 'early', key, times: 2 })
@@ -338,7 +338,7 @@ async function onServerBroadcastChecks() {
   await Broadcast.publishBinary(key, new Uint8Array([1]))
   await Broadcast.publish(key, 'after-abort')
 
-  // publish() resolves once the message is accepted: a store like Redis delivers it to local subscribers after that.
+  // publish() resolves once the message is accepted: a store like Redis may deliver it to local subscribers after that.
   const leavingSeen = Promise.withResolvers<void>()
   const joiningSeen = Promise.withResolvers<void>()
   const firstSeen = Promise.withResolvers<void>()
@@ -486,7 +486,7 @@ declare global {
 async function onBroadcastAnswerOrder() {
   const key = `room:answer-order:${crypto.randomUUID()}`
   const seen: string[] = []
-  // publish() resolves once the message is accepted: a store like Redis delivers it to local subscribers after that.
+  // publish() resolves once the message is accepted: a store like Redis may deliver it to local subscribers after that.
   const sawAnswer = Promise.withResolvers<void>()
   const offFirst = Broadcast.subscribe<number>(key, (n) => {
     seen.push(`first:${n}`)
