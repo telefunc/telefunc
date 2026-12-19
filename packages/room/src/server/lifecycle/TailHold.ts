@@ -3,8 +3,8 @@ export type { TailEntry, TailHoldOwner }
 
 import { unrefTimer } from 'telefunc/__internal'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
-import { ROOM_TAIL_ATTACH_TIMEOUT_MS, ROOM_TAIL_HOLD_CODE_UNITS_MAX, ROOM_TAIL_HOLD_MAX } from '../constants.js'
-import { reportDeliveryLost } from '../config.js'
+import { ROOM_TAIL_ATTACH_TIMEOUT_MS, ROOM_TAIL_HOLD_CODE_UNITS_MAX, ROOM_TAIL_HOLD_MAX } from '../common/constants.js'
+import { reportDeliveryLost } from '../common/config.js'
 import type { OrderingInfo } from 'telefunc/__internal'
 assertIsNotBrowser()
 

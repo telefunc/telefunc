@@ -2,8 +2,8 @@ export { unorderedEventBody, orderedBody, trackFrameBody, MemberMessageBodies }
 
 import { stringify } from '@brillout/json-serializer/stringify'
 import { PublishBody, type OrderingInfo, type ServerBroadcastEnd } from 'telefunc/__internal'
-import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
-import type { BinaryFrame } from '../shared/binary.js'
+import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
+import type { BinaryFrame } from '../../shared/binary.js'
 import type {
   ParticipantStubNotice,
   RoomCtrlEnvelope,
@@ -11,9 +11,9 @@ import type {
   RoomDmEnvelope,
   RoomJoinedEvent,
   RoomRosterEvent,
-} from '../shared/protocol.js'
+} from '../../shared/protocol.js'
 import type { RoomDataEnvelope } from './protocol.js'
-import { encodeLaneKey } from '../backend/laneKey.js'
+import { encodeLaneKey } from '../../backend/laneKey.js'
 assertIsNotBrowser()
 
 /** An event an instance originates, outside any lane's order, which a page never misses. */

@@ -9,7 +9,7 @@ import type { RoomStore } from '../backend/RoomStore.js'
 import { RoomError, isRoomError, messageLostError, participantGoneError, roomClosedError } from '../shared/errors.js'
 import { assertKnownOptions, type NormalizedJoinOptions, type OwnedParticipantRef } from '../shared/arguments.js'
 import type { MemberSnapshot } from '../shared/protocol.js'
-import type { RoomConfigRecord, RoomDataEnvelope, RoomIncarnation } from './protocol.js'
+import type { RoomConfigRecord, RoomDataEnvelope, RoomIncarnation } from './common/protocol.js'
 import type {
   AfterJoinHook,
   AfterPublishHook,
@@ -27,7 +27,7 @@ import type {
   SendGuard,
 } from '../types.js'
 import { hostedMembers } from './store/cells.js'
-import { tryCreateRoom } from './lifecycle/create.js'
+import { tryCreateRoom } from './createRoom.js'
 import { allSettledOrThrow, eachInFlight } from './store/inFlight.js'
 import { evictMember, leaveCommits } from './store/members.js'
 import {
@@ -59,12 +59,12 @@ import {
   type RoomMetaWrite,
   type StoredRoomMeta,
 } from './store/meta.js'
-import { reportRoomError } from './reportRoomError.js'
+import { reportRoomError } from './common/reportRoomError.js'
 import { metaObject } from '../shared/RoomMetaState.js'
 import { closeIncarnation } from './lifecycle/close.js'
 import { cancelClose } from './lifecycle/hold.js'
 import { repairRoomIndex } from './store/directory.js'
-import { ROOM_GUARD_USAGE } from './constants.js'
+import { ROOM_GUARD_USAGE } from './common/constants.js'
 import type { NormalizedRoomOptions } from './lazyRoom.js'
 
 /** A participant as `Room.getParticipants(id)` reads it from the store: its fields, with no room view to act through. */

@@ -2,7 +2,7 @@ export { laneRoute, routeLease, routeScope, incarnationScopes }
 export type { RouteInstallation }
 
 import type { BroadcastRoute } from 'telefunc/__internal'
-import { ROOM_CLOUDFLARE_PREFIX } from '../server/constants.js'
+import { ROOM_CLOUDFLARE_PREFIX } from '../server/common/constants.js'
 
 // A session's subscription to a lane is its lease on the lane's scope at the room's authority (core's `leases.ts`),
 // held by its session DO. Scopes are an incarnation's, so a recreated room fences off surviving old subscriptions.

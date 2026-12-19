@@ -11,8 +11,8 @@ export type {
   RoomDmAckEnvelope,
 }
 
-import type { RoomResult, SenderStamp } from '../shared/protocol.js'
-import type { RoomMeta } from '../types.js'
+import type { RoomResult, SenderStamp } from '../../shared/protocol.js'
+import type { RoomMeta } from '../../types.js'
 
 /** The head's config. `meta` is the one the room was created with, until its first meta write (see `meta.ts`). `inc`
  *  is random, not a counter: a room recreated after its tombstone lapses can't reuse an id a stale handle holds. */

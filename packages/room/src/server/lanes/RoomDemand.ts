@@ -2,8 +2,8 @@ export { RoomDemand }
 
 import { EVERY_MEMBER, DEFAULT_TRACK, type EveryMember } from '../../shared/binary.js'
 import { getOrCreate } from 'telefunc/__internal'
-import { ROOM_DEMAND_TTL_MS } from '../constants.js'
-import type { DemandEntry, RoomDemandPage, WhoEntry } from '../protocol.js'
+import { ROOM_DEMAND_TTL_MS } from '../common/constants.js'
+import type { DemandEntry, RoomDemandPage, WhoEntry } from '../common/protocol.js'
 import { runAll, setChange, toggle } from '../../utils/sets.js'
 import { Slice } from '../../shared/Slice.js'
 import type { PublishedTracks } from './PublishedTracks.js'

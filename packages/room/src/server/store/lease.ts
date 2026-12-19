@@ -20,9 +20,9 @@ export {
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import type { CellMutation, OperationTx, RoomOperation } from '../../backend/contract.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
-import { ROOM_CLOSE_LEASE_MS } from '../constants.js'
+import { ROOM_CLOSE_LEASE_MS } from '../common/constants.js'
 import { afterHoldChange, holdDelta } from '../lifecycle/hold.js'
-import type { HoldConfig, RoomIncarnation } from '../protocol.js'
+import type { HoldConfig, RoomIncarnation } from '../common/protocol.js'
 import {
   LEASE_CELL_PREFIX,
   leaseCellKey,

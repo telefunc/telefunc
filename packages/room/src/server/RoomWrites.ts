@@ -14,7 +14,7 @@ import {
   unrefTimer,
 } from 'telefunc/__internal'
 import { publicTrack, type BinaryFrame } from '../shared/binary.js'
-import { ROOM_DM_ACK_TIMEOUT_MS } from './constants.js'
+import { ROOM_DM_ACK_TIMEOUT_MS } from './common/constants.js'
 import {
   DM_FAILURE,
   messageLostError,
@@ -34,11 +34,11 @@ import type {
   SenderStamp,
   MemberSnapshot,
 } from '../shared/protocol.js'
-import type { RoomDataEnvelope, RoomDmAckEnvelope, RoomIncarnation } from './protocol.js'
+import type { RoomDataEnvelope, RoomDmAckEnvelope, RoomIncarnation } from './common/protocol.js'
 import type { RoomModel } from '../shared/RoomModel.js'
 import type { ParticipantMeta, RoomSendReceipt, Sender } from '../types.js'
 import { hostedMembers } from './store/cells.js'
-import { reportRoomError } from './reportRoomError.js'
+import { reportRoomError } from './common/reportRoomError.js'
 import {
   SEMANTIC_LANE,
   acceptedOrThrow,

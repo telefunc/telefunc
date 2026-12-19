@@ -16,7 +16,7 @@ import {
 import { ParticipantBase, type ParticipantBaseOptions } from '../shared/ParticipantBase.js'
 import { RoomParticipantStub, type RoomParticipantStubOptions } from './RoomParticipantStub.js'
 import type { RoomDemand } from './lanes/RoomDemand.js'
-import { reportRoomError } from './reportRoomError.js'
+import { reportRoomError } from './common/reportRoomError.js'
 import type { Sender } from '../types.js'
 import type { RoomHandle } from './RoomHandle.js'
 import type { RoomRemotes } from '../shared/RoomView.js'

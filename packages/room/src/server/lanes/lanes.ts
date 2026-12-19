@@ -65,11 +65,11 @@ import type {
   RoomDmAckEnvelope,
   RoomIncarnation,
   RoomMemberRecord,
-} from '../protocol.js'
+} from '../common/protocol.js'
 import { RoomError, participantGoneError, roomClosedError } from '../../shared/errors.js'
 import { assert } from '../../utils/assert.js'
-import { ROOM_HORIZON_MS } from '../constants.js'
-import { reportDeliveryLost } from '../config.js'
+import { ROOM_HORIZON_MS } from '../common/constants.js'
+import { reportDeliveryLost } from '../common/config.js'
 import { memberIdOfCellKey } from '../store/cells.js'
 
 const roomTextEncoder = new TextEncoder()

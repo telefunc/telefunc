@@ -32,8 +32,8 @@ import {
   type MemberSnapshot,
   type RoomResult,
 } from '../shared/protocol.js'
-import { unorderedEventBody } from './publishBodies.js'
-import { reportRoomError } from './reportRoomError.js'
+import { unorderedEventBody } from './common/publishBodies.js'
+import { reportRoomError } from './common/reportRoomError.js'
 import {
   PendingDmReplies,
   assertPublishShield,

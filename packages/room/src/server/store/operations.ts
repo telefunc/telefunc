@@ -11,7 +11,7 @@ import type {
 import type { RoomStore } from '../../backend/RoomStore.js'
 import { roomClosedError } from '../../shared/errors.js'
 import { handoffLost } from '../lanes/lanes.js'
-import type { RoomIncarnation } from '../protocol.js'
+import type { RoomIncarnation } from '../common/protocol.js'
 
 /** Runs `operation` where the room's state lives, in one atomic step, as `settledOperation()` settles it. */
 async function runOperation<N extends OperationName>(

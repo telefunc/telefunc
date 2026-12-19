@@ -16,12 +16,12 @@ import { PageIndex, type PageEnd } from './lanes/PageIndex.js'
 import { DM_FAILURE, RoomError } from '../shared/errors.js'
 import { joinedMember, leaveCauseFromWire, leaveCauseToWire, watchStates } from '../shared/protocol.js'
 import type { MemberMetaUpdate, RoomCtrlEnvelope, SenderStamp } from '../shared/protocol.js'
-import type { RoomConfigRecord, RoomDmAckEnvelope, RoomIncarnation } from './protocol.js'
+import type { RoomConfigRecord, RoomDmAckEnvelope, RoomIncarnation } from './common/protocol.js'
 import { RoomModel, type RoomSeed, type ServerModelOwner } from '../shared/RoomModel.js'
 import type { LeaveCause } from '../types.js'
 import { AuthoritySync, type AuthorityChange, type AuthoritySyncOwner } from './lifecycle/AuthoritySync.js'
 import { PendingDmAcks } from './PendingDmAcks.js'
-import { reportRoomError } from './reportRoomError.js'
+import { reportRoomError } from './common/reportRoomError.js'
 import {
   SEMANTIC_LANE,
   decodeCtrlEnvelope,
@@ -42,7 +42,7 @@ import { StaleReads } from './lifecycle/StaleReads.js'
 import { toggle } from '../utils/sets.js'
 import type { RoomStub } from './RoomStub.js'
 import type { RoomParticipantStub } from './RoomParticipantStub.js'
-import { MemberMessageBodies, orderedBody, trackFrameBody, unorderedEventBody } from './publishBodies.js'
+import { MemberMessageBodies, orderedBody, trackFrameBody, unorderedEventBody } from './common/publishBodies.js'
 import { LanePlan, type LaneDelivery, type LaneEvent, type LanePlanOwner } from './lanes/LanePlan.js'
 import { RoomHeartbeat } from './lifecycle/RoomHeartbeat.js'
 assertIsNotBrowser()
@@ -253,7 +253,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.reconsider(handle)
     this.stubs.add(stub)
     this.rosterClients.add(stub)
-    this.hosting.hostView(stub)
+    this.hosting.hostView(stub.end)
     this.placeAtPage(stub, page)
     this.lanePlan.holderChanged(stub)
   }
@@ -274,7 +274,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.leavePage(stub)
     this.stubs.delete(stub)
     this.rosterClients.delete(stub)
-    void this.hosting.dropView(stub)
+    void this.hosting.dropView(stub.end)
     this.lanePlan.holderGone(stub)
   }
 

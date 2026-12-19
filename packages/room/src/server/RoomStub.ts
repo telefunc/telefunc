@@ -16,7 +16,7 @@ import {
 import type { ShieldValidator } from 'telefunc'
 import type { RoomHandle } from './RoomHandle.js'
 import type { RosterStream } from './lifecycle/RosterStream.js'
-import { reportRoomError } from './reportRoomError.js'
+import { reportRoomError } from './common/reportRoomError.js'
 import {
   decodeRoomDeclaration,
   decodeRoomWantParts,
@@ -50,10 +50,10 @@ import {
   type RoomResult,
   type RoomRosterEvent,
 } from '../shared/protocol.js'
-import type { RoomDataEnvelope } from './protocol.js'
+import type { RoomDataEnvelope } from './common/protocol.js'
 import type { LeaveCause } from '../types.js'
 import { toggle } from '../utils/sets.js'
-import { MemberMessageBodies, orderedBody, trackFrameBody, unorderedEventBody } from './publishBodies.js'
+import { MemberMessageBodies, orderedBody, trackFrameBody, unorderedEventBody } from './common/publishBodies.js'
 import {
   PendingDmReplies,
   assertPublishShield,

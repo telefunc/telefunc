@@ -7,9 +7,9 @@ import type { ChannelPublishInfo, OrderingInfo } from 'telefunc/__internal'
 import { EVERY_MEMBER, EVERY_TRACK, type BinaryFrame, type BinaryWantChange } from '../../shared/binary.js'
 import { applyBinaryWantChange, binaryWantsCovers, emptyBinaryWants, type BinaryWants } from '../lanes/binaryWants.js'
 import type { MemberWants } from '../../shared/protocol.js'
-import type { RoomDataEnvelope } from '../protocol.js'
+import type { RoomDataEnvelope } from '../common/protocol.js'
 import type { RoomState } from '../../shared/RoomState.js'
-import { ROOM_REPLAY_HOLD_BYTES_MAX, ROOM_REPLAY_HOLD_ENTRY_BYTES } from '../constants.js'
+import { ROOM_REPLAY_HOLD_BYTES_MAX, ROOM_REPLAY_HOLD_ENTRY_BYTES } from '../common/constants.js'
 assertIsNotBrowser()
 
 type HeldFrame = { from: string; bytes: number; relay: () => void }

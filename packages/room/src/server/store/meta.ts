@@ -26,7 +26,7 @@ import { compareMetaEntries, metaEntriesAt } from '../../shared/RoomMetaState.js
 import { mergeAttributes } from '../../shared/arguments.js'
 import { freezeMeta } from '../../shared/freezeMeta.js'
 import type { MemberMetaUpdate, RoomCtrlEnvelope, RoomMetaEntry, RoomMetaUpdate } from '../../shared/protocol.js'
-import type { RoomConfigRecord, RoomMemberRecord, RoomIncarnation } from '../protocol.js'
+import type { RoomConfigRecord, RoomMemberRecord, RoomIncarnation } from '../common/protocol.js'
 import type { ParticipantMeta, RoomMeta } from '../../types.js'
 import {
   MEMBER_META_CELL_PREFIX,

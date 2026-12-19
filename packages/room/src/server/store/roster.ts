@@ -2,7 +2,7 @@ export { reapAndReadRoster, readLeaveCauses, reapAndReadMembersById, reapAndCoun
 
 import { assert } from '../../utils/assert.js'
 import type { MemberSnapshot } from '../../shared/protocol.js'
-import type { RoomMemberRecord, RoomIncarnation } from '../protocol.js'
+import type { RoomMemberRecord, RoomIncarnation } from '../common/protocol.js'
 import type { LeaveCause, ParticipantMeta } from '../../types.js'
 import { memberMetaOf, readMembersMetaCells, type MemberMetaCells } from './meta.js'
 import { readOpenCells, readPrefix, readPrefixAt, type Kept } from './cellStore.js'
