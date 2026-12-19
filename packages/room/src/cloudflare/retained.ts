@@ -13,19 +13,14 @@ import {
 } from 'telefunc/__internal'
 import { keyRange } from './storage.js'
 
+type RetainedInstall = { inc: string; lane: LaneId; payload: Uint8Array; mark: OrderingInfo; owner: string | undefined }
+
 /** Retained payloads are internally chunked to 1.5 MB rows below workerd's 2 MB cap. */
 const MAX_RETAINED_CHUNK_BYTES = 1_500_000
 
 /** Install retained state inside the acceptance `transactionSync`; partial chunk replacement rolls back. `owner` is the
  *  member the frame is from. */
-function installRetained(
-  sql: SqlStore,
-  inc: string,
-  lane: LaneId,
-  payload: Uint8Array,
-  mark: OrderingInfo,
-  owner: string | undefined,
-): void {
+function installRetained(sql: SqlStore, { inc, lane, payload, mark, owner }: RetainedInstall): void {
   const key = encodeLaneKey(lane)
   sql.exec('DELETE FROM rt_chunk WHERE inc = ? AND lane_key = ?', inc, key)
   const chunkCount = Math.max(1, Math.ceil(payload.byteLength / MAX_RETAINED_CHUNK_BYTES))

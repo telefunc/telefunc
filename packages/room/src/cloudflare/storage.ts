@@ -348,13 +348,14 @@ function cellRecord(row: SqlRow): CellRow {
 /** A prefix read's page, with the cursor its next page reads after while cells may remain. */
 type CellPage = (Extract<CellsRead, { kind: 'read' }> & { cursor?: string }) | StaleIncarnation
 
+/** Rows of `inc` read at `now`. */
+type RowsAt = { inc: string; rows: CellRow[]; now: number }
+
 function cellPage(
   sql: SqlStore,
-  inc: string,
-  rows: CellRow[],
-  now: number,
-  beside?: CellsBeside,
+  read: RowsAt & { beside: CellsBeside | undefined },
 ): Extract<CellPage, { kind: 'read' }> {
+  const { rows, now, beside } = read
   const page: Extract<CellPage, { kind: 'read' }> = {
     kind: 'read',
     cells: new Map(rows.map((row) => [row.key, new Uint8Array(row.bytes)])),
@@ -362,19 +363,13 @@ function cellPage(
     now,
     lapsed: new Set(rows.filter((row) => rowLapsed(row, now)).map((row) => row.key)),
   }
-  if (beside !== undefined) page.beside = cellsBeside(sql, inc, rows, beside, now)
+  if (beside !== undefined) page.beside = cellsBeside(sql, read, beside)
   return page
 }
 
 /** By the key of each row under `beside.of` whose reference is there, the cell it names, `null` where it is absent or
  *  lapsed. */
-function cellsBeside(
-  sql: SqlStore,
-  inc: string,
-  rows: CellRow[],
-  beside: CellsBeside,
-  now: number,
-): Map<string, Uint8Array | null> {
+function cellsBeside(sql: SqlStore, { inc, rows, now }: RowsAt, beside: CellsBeside): Map<string, Uint8Array | null> {
   const besides = new Map<string, Uint8Array | null>()
   for (const { key } of rows) {
     if (!key.startsWith(beside.of)) continue
@@ -416,7 +411,7 @@ function selectCellRows(sql: SqlStore, inc: string, sel: CellSelection): CellRow
 function readCells(sql: SqlStore, inc: string, sel: CellSelection, now: number): CellsRead {
   const head = readLiveHead(sql, now)
   if (head === null || head.currentInc !== inc) return { kind: 'stale-incarnation' }
-  return cellPage(sql, inc, selectCellRows(sql, inc, sel), now, sel.beside)
+  return cellPage(sql, { inc, rows: selectCellRows(sql, inc, sel), now, beside: sel.beside })
 }
 
 /** The expiring cells of `keys` that haven't expired; the alarm deletes the others. */
@@ -433,7 +428,8 @@ function readExpiringCells(sql: SqlStore, inc: string, keys: readonly string[], 
   return { kind: 'read', cells }
 }
 
-function writeExpiringCell(sql: SqlStore, inc: string, { key, bytes, ttlMs }: ExpiringCell, now: number): void {
+function writeExpiringCell(sql: SqlStore, { inc, cell, now }: { inc: string; cell: ExpiringCell; now: number }): void {
+  const { key, bytes, ttlMs } = cell
   sql.exec(
     'INSERT OR REPLACE INTO expiring_cell (inc, key, bytes, expires_at) VALUES (?, ?, ?, ?)',
     inc,
@@ -447,14 +443,16 @@ function deleteExpiredCells(sql: SqlStore, now: number): void {
   sql.exec('DELETE FROM expiring_cell WHERE expires_at <= ?', now)
 }
 
-function readCellPage(
-  sql: SqlStore,
-  inc: string,
-  prefix: string,
-  cursor: string | undefined,
-  now: number,
-  beside?: CellsBeside,
-): CellPage {
+/** A page of the cells under `prefix`, after `cursor`. */
+type CellPageRead = {
+  inc: string
+  prefix: string
+  cursor: string | undefined
+  now: number
+  beside: CellsBeside | undefined
+}
+
+function readCellPage(sql: SqlStore, { inc, prefix, cursor, now, beside }: CellPageRead): CellPage {
   const head = readLiveHead(sql, now)
   if (head === null || head.currentInc !== inc) return { kind: 'stale-incarnation' }
   const range = keyRange('key', prefix, cursor)
@@ -467,7 +465,7 @@ function readCellPage(
     )
     .toArray()
     .map(cellRecord)
-  const page = cellPage(sql, inc, rows, now, beside)
+  const page = cellPage(sql, { inc, rows, now, beside })
   const last = rows[CELL_PAGE_SIZE - 1]
   if (last !== undefined) page.cursor = last.key
   return page
@@ -484,14 +482,10 @@ function cellVersion(sql: SqlStore, inc: string, key: string): string | null {
 }
 
 /** `lapsesAt`: null for a cell that never lapses. */
-function writeCell(
-  sql: SqlStore,
-  inc: string,
-  key: string,
-  bytes: Uint8Array | null,
-  version: number,
-  lapsesAt: number | null,
-): void {
+/** A cell's write: `bytes` null deletes it, and `lapsesAt` is null for a cell that never lapses. */
+type CellWrite = { inc: string; key: string; bytes: Uint8Array | null; version: number; lapsesAt: number | null }
+
+function writeCell(sql: SqlStore, { inc, key, bytes, version, lapsesAt }: CellWrite): void {
   if (bytes === null) sql.exec('DELETE FROM cell WHERE inc = ? AND key = ?', inc, key)
   else {
     sql.exec(
@@ -519,14 +513,16 @@ function compareExchangeCells(sql: SqlStore, inc: string, exchange: CellsExchang
   sql.exec('UPDATE gen SET revision = revision + 1 WHERE inc = ?', inc)
   const version = readRevision(sql, inc)
   for (const { key, bytes, lapsesInMs } of exchange.mutations) {
-    writeCell(sql, inc, key, bytes, version, lapsesInMs === undefined ? null : now + lapsesInMs)
+    writeCell(sql, { inc, key, bytes, version, lapsesAt: lapsesInMs === undefined ? null : now + lapsesInMs })
   }
   const counters = new Map<string, CellCounter>()
   for (const count of exchange.counts ?? []) {
     const current = cellRow(sql, inc, count.key)
     const counted = countCell(current === undefined ? undefined : new Uint8Array(current.bytes), count, now)
     if (counted === null) continue
-    if (counted.written) writeCell(sql, inc, count.key, encodeCellCounter(counted.counter), version, null)
+    if (counted.written) {
+      writeCell(sql, { inc, key: count.key, bytes: encodeCellCounter(counted.counter), version, lapsesAt: null })
+    }
     counters.set(count.key, counted.counter)
   }
   return { kind: 'committed', counters }
@@ -571,7 +567,8 @@ function dropIncarnationRows(sql: SqlStore, inc: string): void {
 /** A commit stored with its transaction until it was handed on, so a restart in between hands it on still. */
 type Handoff = { inc: string; laneKey: string; seq: number; timestamp: number; payload: Uint8Array }
 
-function storeHandoff(sql: SqlStore, { inc, laneKey, seq, timestamp, payload }: Handoff, resumeAt: number): void {
+function storeHandoff(sql: SqlStore, handoff: Handoff, resumeAt: number): void {
+  const { inc, laneKey, seq, timestamp, payload } = handoff
   sql.exec(
     'INSERT INTO handoff (inc, seq, lane_key, ts, payload, resume_at) VALUES (?, ?, ?, ?, ?, ?)',
     inc,
@@ -607,13 +604,11 @@ type AnswerKey = { scope: string; holder: string; order: LeaseOrder }
 /** What that operation answered, its commit's `seq` if it committed, and why the commit's hand-on lost it, if it did. */
 type KeptAnswer = { answer: Uint8Array; lost: string | null }
 
-function storeAnswer(
-  sql: SqlStore,
-  { scope, holder, order }: AnswerKey,
-  inc: string,
-  { answer, commitSeq }: { answer: Uint8Array; commitSeq: number | null },
-  keptUntil: number,
-): void {
+/** An operation's answer, kept by `key` until `keptUntil`, with its commit's `seq` if it committed. */
+type StoredAnswerRow = { key: AnswerKey; inc: string; answer: Uint8Array; commitSeq: number | null; keptUntil: number }
+
+function storeAnswer(sql: SqlStore, { key, inc, answer, commitSeq, keptUntil }: StoredAnswerRow): void {
+  const { scope, holder, order } = key
   sql.exec(
     'INSERT INTO stored_answer (scope, holder, grant_id, seq, inc, commit_seq, answer, kept_until) ' +
       'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
