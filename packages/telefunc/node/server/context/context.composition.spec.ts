@@ -5,7 +5,7 @@ import { createClient } from '../../../client/createClient.js'
 import { getContext, provideTelefuncContext } from './getContext.js'
 import { Broadcast, BroadcastChannel } from '../../../wire-protocol/channel/server/ServerBroadcast.js'
 import { configureBroadcastTransport, disposeBackend } from '../../../wire-protocol/backend/install.js'
-import type { BroadcastTransport } from '../../../wire-protocol/backend/broadcast/TransportBroadcastDriver.js'
+import type { BroadcastTransport } from '../../../wire-protocol/backend/TransportBroadcastDriver.js'
 
 // After an e2e build, `node_modules` points to that app's server entry, whose `.telefunc.js` files would replace these.
 vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({ importServerProductionEntry: async () => false }))

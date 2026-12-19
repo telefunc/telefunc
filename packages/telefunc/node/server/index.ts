@@ -16,7 +16,7 @@ export type { ShieldValidator, ShieldValidators, BuiltinShield } from './shield.
 export { onBug } from './runTelefunc/onBug.js'
 export { Channel } from '../../wire-protocol/channel/server/ServerChannel.js'
 export { Broadcast, BroadcastChannel } from '../../wire-protocol/channel/server/ServerBroadcast.js'
-export type { BroadcastTransport } from '../../wire-protocol/backend/broadcast/TransportBroadcastDriver.js'
+export type { BroadcastTransport } from '../../wire-protocol/backend/TransportBroadcastDriver.js'
 export {
   ChannelClosedError,
   ChannelOverflowError,

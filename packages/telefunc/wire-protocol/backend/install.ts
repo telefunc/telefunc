@@ -11,9 +11,9 @@ export type { PlaneDefinition }
 import { onBroadcastTransportChange } from '../../node/server/serverConfig.js'
 import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import type { BroadcastDriver, PlaneKey, SubscriptionDriver } from './driver.js'
-import { BroadcastPlane } from './broadcast/BroadcastPlane.js'
-import { TransportBroadcastDriver, type BroadcastTransport } from './broadcast/TransportBroadcastDriver.js'
-import { MemoryBackend } from './memory/MemoryBackend.js'
+import { BroadcastPlane } from './BroadcastPlane.js'
+import { TransportBroadcastDriver, type BroadcastTransport } from './TransportBroadcastDriver.js'
+import { MemoryBackend } from './MemoryBackend.js'
 import { assertUsage } from '../../utils/assert.js'
 import { getOrCreate } from '../../utils/getOrCreate.js'
 

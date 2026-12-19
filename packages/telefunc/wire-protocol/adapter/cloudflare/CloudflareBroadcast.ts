@@ -10,7 +10,7 @@ import {
 } from './routing.js'
 import type { CallOptions, Invoke } from './OrderedStubs.js'
 import type { BroadcastPayload, BroadcastRoute, PublishResult } from '../../backend/driver.js'
-import { broadcastRouteKey } from '../../backend/broadcast/routeKey.js'
+import { broadcastRouteKey } from '../../backend/routeKey.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { currentCloudflareSession } from './session.js'

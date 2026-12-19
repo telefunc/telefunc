@@ -1,8 +1,8 @@
 export { addSubscriber, removeSubscriber, deliverTo }
 export type { Subscribers }
 
-import type { BackendPayload, BackendReceiver } from '../driver.js'
-import type { OrderingInfo } from '../driverOrdering.js'
+import type { BackendPayload, BackendReceiver } from './driver.js'
+import type { OrderingInfo } from './driverOrdering.js'
 
 /** Receivers by key; a change replaces a key's array, so an array read at a publish or commit is its targets. */
 type Subscribers = Map<string, readonly BackendReceiver[]>

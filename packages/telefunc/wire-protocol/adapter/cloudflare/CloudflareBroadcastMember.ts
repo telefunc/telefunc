@@ -6,8 +6,8 @@ import { CallNotSent, type CallOptions, type Invoke } from './OrderedStubs.js'
 import { TransientRetry } from './transientRetry.js'
 import { assert } from '../../../utils/assert.js'
 import { DriverAttempt, type BackendReceiver, type BroadcastRoute } from '../../backend/driver.js'
-import { broadcastRouteKey } from '../../backend/broadcast/routeKey.js'
-import { reportBroadcastDeliveryLost } from '../../backend/broadcast/reportBroadcastDeliveryLost.js'
+import { broadcastRouteKey } from '../../backend/routeKey.js'
+import { reportBroadcastDeliveryLost } from '../../backend/reportBroadcastDeliveryLost.js'
 import type { BroadcastDelivery } from './extensions.js'
 import {
   HolderGrants,

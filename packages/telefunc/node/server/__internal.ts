@@ -59,14 +59,14 @@ export { BackendCall } from '../../wire-protocol/backend/BackendCall.js'
 export type { BackendSubscription, SourceRules } from '../../wire-protocol/backend/SharedSubscriptions.js'
 export { SharedSubscriptions } from '../../wire-protocol/backend/SharedSubscriptions.js'
 export { assertDriverOrdering, isOrdering } from '../../wire-protocol/backend/driverOrdering.js'
-export { reportBroadcastDeliveryLost } from '../../wire-protocol/backend/broadcast/reportBroadcastDeliveryLost.js'
-export { MemoryBackend } from '../../wire-protocol/backend/memory/MemoryBackend.js'
+export { reportBroadcastDeliveryLost } from '../../wire-protocol/backend/reportBroadcastDeliveryLost.js'
+export { MemoryBackend } from '../../wire-protocol/backend/MemoryBackend.js'
 export {
   addSubscriber,
   removeSubscriber,
   deliverTo,
   type Subscribers,
-} from '../../wire-protocol/backend/memory/memorySubscribers.js'
+} from '../../wire-protocol/backend/memorySubscribers.js'
 export { isCloudflareWorkers } from '../../utils/isCloudflareWorkers.js'
 export { ChannelOverflowError } from '../../wire-protocol/channel/channelErrors.js'
 

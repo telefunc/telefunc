@@ -10,14 +10,14 @@ import {
   type BroadcastPayload,
   type BroadcastRoute,
   type PublishResult,
-} from '../driver.js'
-import type { OrderingInfo } from '../driverOrdering.js'
-import type { BroadcastKind } from '../../wire/payloads.js'
-import { Fifo } from '../../../utils/Fifo.js'
-import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
-import { CHANNEL_HOLD_MAX_BYTES } from '../../constants.js'
-import { ChannelOverflowError } from '../../channel/channelErrors.js'
-import { channelMemory } from '../../channel/server/channelMemory.js'
+} from './driver.js'
+import type { OrderingInfo } from './driverOrdering.js'
+import type { BroadcastKind } from '../wire/payloads.js'
+import { Fifo } from '../../utils/Fifo.js'
+import { utf8ByteLength } from '../../utils/utf8ByteLength.js'
+import { CHANNEL_HOLD_MAX_BYTES } from '../constants.js'
+import { ChannelOverflowError } from '../channel/channelErrors.js'
+import { channelMemory } from '../channel/server/channelMemory.js'
 import { addSubscriber, deliverTo, removeSubscriber, type Subscribers } from './memorySubscribers.js'
 
 /** How deep in-memory publishes in answer to answers may go. */

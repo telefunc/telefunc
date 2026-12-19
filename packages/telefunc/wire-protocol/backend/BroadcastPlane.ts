@@ -1,12 +1,12 @@
 export { BroadcastPlane }
 
-import { SharedSubscriptions, type BackendSubscription, type SourceRules } from '../SharedSubscriptions.js'
-import type { BackendListener, BroadcastDriver, BroadcastPayload, BroadcastRoute, PublishResult } from '../driver.js'
-import type { BroadcastKind } from '../../wire/payloads.js'
-import type { ChannelPublishAck } from '../../channel/channel.js'
+import { SharedSubscriptions, type BackendSubscription, type SourceRules } from './SharedSubscriptions.js'
+import type { BackendListener, BroadcastDriver, BroadcastPayload, BroadcastRoute, PublishResult } from './driver.js'
+import type { BroadcastKind } from '../wire/payloads.js'
+import type { ChannelPublishAck } from '../channel/channel.js'
 import { broadcastRouteKey } from './routeKey.js'
-import { assertDriverOrdering } from '../driverOrdering.js'
-import { isPromise } from '../../../utils/isPromise.js'
+import { assertDriverOrdering } from './driverOrdering.js'
+import { isPromise } from '../../utils/isPromise.js'
 
 type BroadcastPlaneOptions = { driver: BroadcastDriver }
 

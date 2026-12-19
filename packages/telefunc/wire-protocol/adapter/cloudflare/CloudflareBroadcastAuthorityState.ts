@@ -2,7 +2,7 @@
 export { CloudflareBroadcastAuthorityState }
 
 import { integerColumn, type DurableStorage, type SqlStore } from './sqlStorage.js'
-import { broadcastRouteKey } from '../../backend/broadcast/routeKey.js'
+import { broadcastRouteKey } from '../../backend/routeKey.js'
 import {
   grantHolder,
   initLeaseSchema,
