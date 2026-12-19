@@ -242,11 +242,12 @@ describe('SSE batch POSTs behind a size cap', () => {
     }
   })
 
-  test('grants that fit a POST only in halves, ahead of a sealed barrier, go in POSTs of their own', async () => {
+  test('grants that fit a POST only in halves, ahead of a sealed barrier, go in POSTs of their own, the release last', async () => {
     const barrier = encode.barrier(2)
-    const rows = Array.from({ length: 50 }, (_, ix) => ({ ix, lastSeq: 1, byteLimit: 2_500_000, msgLimit: 101 }))
+    const rows = Array.from({ length: 49 }, (_, ix) => ({ ix, lastSeq: 1, byteLimit: 2_500_000, msgLimit: 101 }))
     const half = encode.receipt({ frontier: 0, timing: null, released: [], rows: rows.slice(0, 25) })
-    // The proxy takes a POST of half the grants and the barrier, not of more: the barrier waits for the other half.
+    // The proxy takes a POST of 25 grants and the barrier, not of more: the barrier waits for the rest, and the release,
+    // which fits beside 24 of them, for the last of them.
     const bytesOf = (frames: Uint8Array<ArrayBuffer>[]) =>
       encodeSseRequest({ connId: crypto.randomUUID() }, frames).size
     const { transport, opened, posts } = cappedTransport(bytesOf([half, barrier]))
@@ -254,12 +255,17 @@ describe('SSE batch POSTs behind a size cap', () => {
       transport.start()
       await opened
       for (const row of rows) transport.link.ingress.grant(row.ix, () => row, 'acknowledgement')
+      transport.link.ingress.release(77)
       transport.seal(barrier)
       await vi.waitFor(() => expect(posts.some(({ tags }) => tags.includes(TAG.BARRIER))).toBe(true))
       expect(posts.map(({ status, frames }) => [status, frames.map(nameOf)])).toEqual([
         [200, ['grant']],
         [200, ['grant', 'barrier']],
       ])
+      const receipts = posts.map(({ frames }) => decode(frames[0] as Uint8Array<ArrayBuffer>))
+      assert(receipts.every((receipt) => receipt.tag === TAG.RECEIPT))
+      expect(receipts.flatMap((receipt) => receipt.rows)).toEqual(rows)
+      expect(receipts.map((receipt) => receipt.released)).toEqual([[], [77]])
     } finally {
       transport.dispose()
     }
