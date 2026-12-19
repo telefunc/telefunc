@@ -8,6 +8,7 @@ import { copyRows } from '../engine/sharedReads.js'
 import { processWide } from '../util/processWide.js'
 import { inOneTransaction, sendWithBeforeCommit } from './beforeCommit.js'
 import { takeHiddenFields, takeHiddenValues } from './hiddenColumns.js'
+import { plannedToSend } from './pgAsync.js'
 import { Turns } from './turns.js'
 
 // The parts of postgres.js used here, so that `postgres` stays the app's dependency.
@@ -184,21 +185,14 @@ async function run(
   const known = textOf(query)
   const steps = known && query.options.simple && live.split(known.text, 'oneTransaction')
   if (steps) return runSteps(query, steps, { live, sql, pool, client, connection, shared })
-  const plan = (text: NonNullable<typeof known>) => {
+  const plan = (text: NonNullable<typeof known>) => () => {
     const statement = rewritten(query, text, live, connection, client)
     planned(statement)
     return statement
   }
-  let statement = known && plan(known)
-  while (statement && statement.joined) {
-    const joined = await statement.joined
-    if (joined) return query.resolve(joined.result as Result)
-    statement = plan(known!)
-  }
-  if (statement && statement.asks) {
-    await runFollowUps([statement.asks], oursOn(sql))
-    statement = plan(known!)
-  }
+  const toSend = known && (await plannedToSend(plan(known), oursOn(sql)))
+  if (toSend && toSend.kind === 'joined') return query.resolve(toSend.result as Result)
+  const statement = toSend && toSend.statement
   // A template with helpers: its text is known once built.
   const opaque = known ? undefined : live.statementWithTextLater(connection)
   const sent = () => statement || opaque!.sent(query.string ?? '', query.parameters ?? [])

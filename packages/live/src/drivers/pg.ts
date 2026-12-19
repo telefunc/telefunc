@@ -9,6 +9,7 @@ import { assertUsage } from '../util/assert.js'
 import { processWide } from '../util/processWide.js'
 import { inOneTransaction, sendWithBeforeCommit } from './beforeCommit.js'
 import { takeHiddenFields, takeHiddenValues } from './hiddenColumns.js'
+import { plannedToSend } from './pgAsync.js'
 import { Turns } from './turns.js'
 
 // The parts of `pg` (node-postgres) used here, so that `pg` stays the app's dependency.
@@ -263,17 +264,9 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
       planned(statement)
       return statement
     }
-    let statement = plan()
-    while (statement.joined) {
-      const joined = await statement.joined
-      if (joined) return parsedFor(joined.result as SharedPgResult, queryConfig)
-      // The read it joined failed: it runs on its own.
-      statement = plan()
-    }
-    if (statement.asks) {
-      await runFollowUps([statement.asks], arrays)
-      statement = plan()
-    }
+    const toSend = await plannedToSend(plan, arrays)
+    if (toSend.kind === 'joined') return parsedFor(toSend.result as SharedPgResult, queryConfig)
+    const { statement } = toSend
     const config = statement.leads ? { ...queryConfig, rowMode: 'array' as const, types: AS_TEXT } : queryConfig
     let result: PgResult | PgResult[]
     try {
