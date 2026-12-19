@@ -161,7 +161,7 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
     const consumer = new Consumer({ slot: this, listener })
     this.attached.add(consumer)
     this.snapshot = null
-    if (this.attached.size === 1 && !this.finished) this.start()
+    if (this.attached.size === 1) this.start()
     return consumer
   }
 
