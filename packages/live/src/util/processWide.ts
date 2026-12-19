@@ -8,6 +8,6 @@ const GLOBAL = Symbol.for('@telefunc/live')
  * copy captures, a `derived()` of one reads values of another, and two copies wrap one database client.
  */
 function processWide<T>(name: string, create: () => T): T {
-  const shared: Record<string, unknown> = ((globalThis as any)[GLOBAL] ??= {})
+  const shared = ((globalThis as { [GLOBAL]?: Record<string, unknown> })[GLOBAL] ??= {})
   return (shared[name] ??= create()) as T
 }

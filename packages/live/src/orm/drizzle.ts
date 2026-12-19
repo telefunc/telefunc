@@ -32,5 +32,5 @@ function liveDrizzle<TDb extends DrizzleDatabase>(db: TDb, options: LiveOptions 
         return readLive(() => this.execute(), 'liveDrizzle()')
       },
     })
-  return db as unknown as LiveDrizzle<TDb>
+  return db as LiveDrizzle<TDb>
 }

@@ -179,5 +179,5 @@ function isClientLive(value: unknown): value is ClientLive<unknown> {
 if (!config.extensions.some((extension) => extension.name === EXTENSION_NAME))
   config.extensions.push({
     name: EXTENSION_NAME,
-    responseTypes: [liveReviver as unknown as ReviverType<TypeContract, ClientReviverContext>],
+    responseTypes: [liveReviver as ReviverType<TypeContract, ClientReviverContext>],
   })
