@@ -125,7 +125,7 @@ class RoomState {
   /** By the model's entry, so a remote still held keeps its own, and a member's leave forgets it. */
   private readonly memberListeners = new WeakMap<MemberEntry, MemberListeners>()
   private readonly changeListeners: Listeners<() => void> = new Listeners()
-  /** A change waits for the end of its task, so the changes of one task call `onChange` once. */
+  /** A change waits until the queued notification runs, so the changes made until then call `onChange` once. */
   private changeDue = false
   private readonly owner: RoomStateOwner
   /** The owner's `reportCallbackError`, bound once for every listener call. */

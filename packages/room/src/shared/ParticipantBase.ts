@@ -487,8 +487,8 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     )
   }
 
-  /** @internal What it shows may have changed: its `onChange` listeners hear it once the current task's changes are
-   *  in, if it did. */
+  /** @internal What it shows may have changed: if it did, its `onChange` listeners hear it once, when the queued
+   *  notification runs. */
   _changed(): void {
     if (this.changeDue || !this.changeListeners?.size) return
     this.changeDue = true
