@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BroadcastTransport } from 'telefunc'
+import type { Change } from '../core/vocabulary.js'
 import { ChangeFeed } from './changeFeed.js'
-import type { Change } from '../match/liveRead.js'
 
 type Listener = (payload: string, info: { seq: number; timestamp: number }) => void
 

@@ -1,11 +1,10 @@
 export { catalogQuery, catalogOf, changeLogSetup, CHANGE_LOG_TRIGGERS, CHANGE_COUNT, READ_CHANGES, changesOfLog }
 
-import type { Access, Catalog, Table, TableSet } from '../../core/catalog.js'
-import { callsVolatile, tablesChangedBy, union } from '../../core/catalog.js'
-import { rowOf } from '../../match/condition.js'
-import type { Change } from '../../match/liveRead.js'
-import type { Column } from '../../core/types.js'
+import type { Access, Catalog, Table, Column } from '../../core/catalog.js'
+import { callsVolatile, union } from '../../core/catalog.js'
+import { tablesChangedBy } from '../../core/effects.js'
 import { names, quote, tablesIn, walk } from '../../core/tree.js'
+import { rowOf, type Change, type TableSet } from '../../core/vocabulary.js'
 import { SQLITE, tokensOf } from './dialect.js'
 import { AGGREGATES, CannotLower, identifier, Lowering, objectName, variant, writeTarget } from './lower.js'
 import { parseSqlite, type Ast } from './parser.js'

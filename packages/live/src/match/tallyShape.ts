@@ -1,12 +1,13 @@
 export { analyzeTally, MAX_TALLY_ROWS }
 export type { TallyShape, TallyContext, ColumnAggregate, Comparison, SetTree }
 
+import type { Column } from '../core/catalog.js'
 import type { Dialect } from '../core/dialect.js'
 import { isAggregateCall, names, quote, splitAnd, walk, type Node } from '../core/tree.js'
+import { compareAlike, hasCanonicalText } from '../core/types.js'
 import { COMPARISONS } from './condition.js'
 import { isOperand, type Operands } from './operands.js'
 import type { Alias } from './readShape.js'
-import { compareAlike, hasCanonicalText, type Column } from '../core/types.js'
 
 /** A read decided by how many matching rows have which values: a grouped aggregate with `HAVING`, `min`, `max` or
  *  `count(DISTINCT)`, or a set operation (`UNION`, `INTERSECT`, `EXCEPT`). A query run right after the read counts

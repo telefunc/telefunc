@@ -1,26 +1,9 @@
-export {
-  accessAnswered,
-  accessOf,
-  actionOf,
-  callsVolatile,
-  readsOfCalls,
-  writesOfCalls,
-  sideEffects,
-  tablesChangedBy,
-  union,
-  ACCESS_QUERY,
-  ROLE_QUERY,
-  LOCKED_TABLES,
-}
-export { ACCESS_ROWS, WRITES_OF_ANY_KIND }
-export type { Access, AccessRow, Catalog, Table, TableSet, ForeignKey, Write, Written }
+export { accessAnswered, accessOf, callsVolatile, readsOfCalls, writesOfCalls, union }
+export type { Access, AccessRow, Catalog, Column, Table, ForeignKey, Write, Written }
 
 import type { Dialect } from './dialect.js'
-import type { Column } from './types.js'
 import type { RangeVar } from './tree.js'
-
-/** Tables by id (`schema.name`), or every table. */
-type TableSet = ReadonlySet<string> | 'all'
+import type { TableSet } from './vocabulary.js'
 
 /** The kinds of write that fire a table's triggers and rules. */
 type Write = 'insert' | 'update' | 'delete' | 'truncate'
@@ -32,6 +15,29 @@ type Written = readonly [table: string, write: Write | undefined]
  *  `xmax` aren't among them), and whether row level security filters the rows it reads, and so those a `RETURNING`
  *  gives it. */
 type Access = { readable: 'table' | 'columns' | undefined; rowSecurity: boolean }
+
+type Column = {
+  name: string
+  /** `pg_type.typcategory`: N numeric, S string, B boolean, D date/time, U user-defined, E enum, ... */
+  category: string
+  type: string
+  /** Its type as SQL, schema-qualified, without modifiers (`pg_catalog.bpchar`): what an untyped value compared
+   *  with it is read as. */
+  sqlType: string
+  /** Its type after domains, through domains over domains, `[schema, name]` (`['pg_catalog', 'numeric']`): a typed
+   *  operand, a cast or a number, is compared with it only when it has this type after domains too. */
+  base: readonly [schema: string, name: string]
+  /** A `char(n)`'s `n`. Postgres pads its values with spaces to that length, and their text form drops the padding. */
+  charLength?: number
+  /** Text order is reproducible in JavaScript only under the `C` (or `POSIX`) collation. */
+  orderableText: boolean
+  /** A nondeterministic collation can call different strings equal. */
+  deterministic: boolean
+  /** Text compares as if its ASCII letters were lower case (SQLite's `NOCASE`). */
+  fold?: 'ascii'
+  /** Computed from the row's other columns (`GENERATED ALWAYS AS`): an `UPDATE` changes it without assigning it. */
+  generated?: true
+}
 
 type Table = {
   id: string
@@ -131,78 +137,6 @@ type Catalog = {
 }
 
 type AccessRow = [table: string, readable: 'table' | 'columns' | null, rowSecurity: boolean]
-
-/** What the current role sees of each table (`AccessRow`). */
-const ACCESS_ROWS = `select coalesce(json_agg(json_build_array(n.nspname || '.' || c.relname,
-    case when has_table_privilege(c.oid, 'SELECT') then 'table'
-      when not exists (select from pg_attribute a where a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
-        and not has_column_privilege(c.oid, a.attnum, 'SELECT')) then 'columns' end,
-    row_security_active(c.oid))), '[]')
-  from pg_class c join pg_namespace n on n.oid = c.relnamespace
-  where c.relkind in ('r', 'p', 'v', 'm', 'f') and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname !~ '^pg_toast'`
-
-/** The current role, and what it sees of each table: run as the role it asks about (`row_security_active()` takes
- *  none). */
-const ACCESS_QUERY = `select json_build_object('role', current_user, 'access', (${ACCESS_ROWS}))::text`
-
-/** `ACCESS_QUERY`, without what the role sees when it's one of those its parameter lists (a JSON array): `null`. */
-const ROLE_QUERY = `select json_build_object('role', current_user, 'access', case when current_user::text in
-  (select json_array_elements_text($1::json)) then null else (${ACCESS_ROWS}) end)::text`
-
-/** The tables the transaction locked as a write does, or more strongly (`TRUNCATE`): an explicit `LOCK TABLE`, which
- *  writes nothing, lists its table too. */
-const LOCKED_TABLES = `select n.nspname || '.' || c.relname from pg_locks l
-  join pg_class c on c.oid = l.relation join pg_namespace n on n.oid = c.relnamespace
-  where l.locktype = 'relation' and l.pid = pg_backend_pid() and c.relkind in ('r', 'p', 'v', 'm', 'f')
-    and l.mode in ('RowExclusiveLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')`
-
-const WRITES_OF_ANY_KIND: Write[] = ['insert', 'update', 'delete', 'truncate']
-
-/** What writing `table` changes at once besides its own rows: the tables its triggers and rules write, and the
- *  referencing tables whose foreign key actions change rows. `'all'` when the catalog can't name them. */
-function sideEffects(table: Table, write: Write | undefined): Written[] | 'all' {
-  const effects: Written[] = []
-  for (const kind of write ? [write] : WRITES_OF_ANY_KIND) {
-    const also = table.alsoWrites[kind]
-    if (also === 'all') return 'all'
-    for (const id of also) effects.push([id, undefined])
-    for (const key of table.referencedBy) {
-      const action = actionOf(key, kind)
-      if (action) effects.push([key.table, action])
-    }
-  }
-  return effects
-}
-
-/** What a foreign key's action does to the referencing rows when their parent gets `write` (`assigned`: the columns
- *  an update assigns, when known). */
-function actionOf(key: ForeignKey, write: Write, assigned?: string[]): 'delete' | 'update' | undefined {
-  if (write === 'delete')
-    return key.onDelete === 'c' ? 'delete' : ['n', 'd'].includes(key.onDelete) ? 'update' : undefined
-  const keyAssigned = !assigned || !key.parentColumn || assigned.includes(key.parentColumn)
-  return write === 'update' && keyAssigned && ['c', 'n', 'd'].includes(key.onUpdate) ? 'update' : undefined
-}
-
-/** The tables of `written`, and every table writing them may change: their side effects, then those of writing those,
- *  and so on. */
-function tablesChangedBy(written: Written[], catalog: Catalog): TableSet {
-  const reached = new Set<string>()
-  const seen = new Set<string>()
-  const pending = [...written]
-  while (pending.length > 0) {
-    const [id, write] = pending.pop()!
-    const key = `${write}\0${id}`
-    if (seen.has(key)) continue
-    seen.add(key)
-    reached.add(id)
-    const table = catalog.tables.get(id)
-    if (!table) continue
-    const effects = sideEffects(table, write)
-    if (effects === 'all') return 'all'
-    pending.push(...effects)
-  }
-  return reached
-}
 
 function union(sets: TableSet[]): TableSet {
   if (sets.includes('all')) return 'all'

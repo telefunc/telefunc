@@ -1,12 +1,12 @@
 export { capturePostgresJs, isPostgresJs, postgresJsConnectionTarget }
 export type { PostgresJs }
 
+import { HIDDEN_PREFIX } from '../core/vocabulary.js'
 import type { FollowUp, LiveDatabase, Statement } from '../engine/liveDatabase.js'
-import { processWide } from '../util/processWide.js'
 import { copyRows } from '../engine/sharedReads.js'
+import { processWide } from '../util/processWide.js'
 import { inOneTransaction, sendWithBeforeCommit } from './beforeCommit.js'
 import { takeHiddenFields, takeHiddenValues } from './hiddenColumns.js'
-import { HIDDEN_PREFIX } from '../engine/plan.js'
 import { Turns } from './turns.js'
 
 // The parts of postgres.js used here, so that `postgres` stays the app's dependency.

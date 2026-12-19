@@ -1,17 +1,10 @@
 export { planSqlite }
 
-import { tablesChangedBy, type Catalog, type Table, type TableSet, type Written } from '../../core/catalog.js'
-import {
-  alsoWrites,
-  cascadesOf,
-  HIDDEN_PREFIX,
-  planRead,
-  READS_EVERYTHING,
-  type ChangedTables,
-  type Plan,
-  type WritePlan,
-} from '../../engine/plan.js'
+import type { Catalog, Table, Written } from '../../core/catalog.js'
+import { alsoWrites, cascadesOf, tablesChangedBy } from '../../core/effects.js'
 import { quote } from '../../core/tree.js'
+import { HIDDEN_PREFIX, type TableSet } from '../../core/vocabulary.js'
+import { planRead, READS_EVERYTHING, type ChangedTables, type Plan, type WritePlan } from '../../engine/plan.js'
 import { SQLITE, numberParams, tokensOf } from './dialect.js'
 import { CannotLower, identifier, Lowering, objectName, variant, writeTarget } from './lower.js'
 import { parseSqlite, type Ast } from './parser.js'

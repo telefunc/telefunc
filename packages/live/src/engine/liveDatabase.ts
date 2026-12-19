@@ -3,26 +3,18 @@ export type { Statement, FollowUp, LiveOptions, Sharing, Reservation, Engine }
 
 import type { BroadcastTransport } from 'telefunc'
 import { hostLocal } from 'telefunc/__internal'
-import { accessAnswered, tablesChangedBy, type Access, type Catalog, type Table } from '../core/catalog.js'
+import { accessAnswered, type Access, type Catalog, type Table } from '../core/catalog.js'
+import { tablesChangedBy, type Cascade } from '../core/effects.js'
+import { HIDDEN_PREFIX, rowOf, type Row, type Change } from '../core/vocabulary.js'
 import { ChangeFeed } from '../feed/changeFeed.js'
-import {
-  ofRows,
-  HIDDEN_PREFIX,
-  READS_EVERYTHING,
-  type Cascade,
-  type ChangedTables,
-  type Plan,
-  type WritePlan,
-} from './plan.js'
-import { ConnectionRoles, roleChangeOf } from './roles.js'
-import { named, Transactions, UNNAMED_TABLES } from './transactions.js'
-import { currentQuery, type LiveQuery } from './liveQuery.js'
-import { rowOf, type Row } from '../match/condition.js'
-import type { Change } from '../match/liveRead.js'
 import { operandValues, type OperandValue } from '../match/operands.js'
 import type { ReadShape } from '../match/readShape.js'
 import { Router } from '../match/router.js'
+import { currentQuery, type LiveQuery } from './liveQuery.js'
+import { ofRows, READS_EVERYTHING, type ChangedTables, type Plan, type WritePlan } from './plan.js'
+import { ConnectionRoles, roleChangeOf } from './roles.js'
 import { keyOfValues, SharedReads, WatchedRead, type Joined } from './sharedReads.js'
+import { named, Transactions, UNNAMED_TABLES } from './transactions.js'
 
 type LiveOptions = {
   /** Carries changes to the other servers.

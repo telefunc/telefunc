@@ -2,7 +2,7 @@ export { ChangeFeed }
 
 import type { BroadcastTransport } from 'telefunc'
 import { getBroadcastPlane, getOrCreate, markHandled, unrefTimer, type BackendSubscription } from 'telefunc/__internal'
-import type { Change } from '../match/liveRead.js'
+import type { Change } from '../core/vocabulary.js'
 
 type Message = { origin: string; changes: Change[] }
 

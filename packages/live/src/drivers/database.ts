@@ -2,8 +2,11 @@ export { liveDatabaseOf, liveDatabaseOfFile, isDatabaseClient, usePostgres }
 export type { DatabaseClient }
 
 import { importPostgres } from '#postgres'
+import { ACCESS_QUERY, LOCKED_TABLES, ROLE_QUERY } from '../dialects/postgres/access.js'
+import { D1_ENGINE, LOGGED_SQLITE_ENGINE, RETURNING_SQLITE_ENGINE } from '../dialects/sqlite/engine.js'
+import { LiveDatabase, type Engine, type LiveOptions } from '../engine/liveDatabase.js'
 import { assertUsage } from '../util/assert.js'
-import { ACCESS_QUERY, LOCKED_TABLES, ROLE_QUERY } from '../core/catalog.js'
+import { processWide } from '../util/processWide.js'
 import { captureBetterSqlite3, isBetterSqlite3, type BetterSqlite3 } from './betterSqlite3.js'
 import { captureBunSqlite, isBunSqlite, type BunSqlite } from './bunSqlite.js'
 import { captureD1, isD1, type D1 } from './d1.js'
@@ -12,9 +15,6 @@ import { captureNodeSqliteFile, wrappedFile } from './nodeSqlite.js'
 import { capturePg, pgConnectionTarget, type PgClient, type PgPool } from './pg.js'
 import { capturePglite, type Pglite } from './pglite.js'
 import { capturePostgresJs, isPostgresJs, postgresJsConnectionTarget, type PostgresJs } from './postgresJs.js'
-import { LiveDatabase, type Engine, type LiveOptions } from '../engine/liveDatabase.js'
-import { processWide } from '../util/processWide.js'
-import { D1_ENGINE, LOGGED_SQLITE_ENGINE, RETURNING_SQLITE_ENGINE } from '../dialects/sqlite/engine.js'
 
 /** What an ORM sends its SQL through: a `pg.Pool` or `pg.Client`, a postgres.js `sql`, a PGlite instance, a
  *  better-sqlite3 or bun:sqlite database, a local libSQL client, a D1 binding. */

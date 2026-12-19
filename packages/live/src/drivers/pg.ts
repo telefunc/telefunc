@@ -2,6 +2,7 @@ export { capturePg, pgConnectionTarget }
 export type { PgPool, PgClient }
 
 import { AsyncResource } from 'node:async_hooks'
+import { HIDDEN_PREFIX } from '../core/vocabulary.js'
 import {
   MAX_RESULT_ROWS,
   type FollowUp,
@@ -12,7 +13,6 @@ import {
 import { processWide } from '../util/processWide.js'
 import { inOneTransaction, sendWithBeforeCommit } from './beforeCommit.js'
 import { takeHiddenFields, takeHiddenValues } from './hiddenColumns.js'
-import { HIDDEN_PREFIX } from '../engine/plan.js'
 import { Turns } from './turns.js'
 
 // The parts of `pg` (node-postgres) used here, so that `pg` stays the app's dependency.

@@ -1,8 +1,6 @@
-export type { Dialect }
+export type { Dialect, Comparison }
 
-import type { Catalog } from './catalog.js'
-import type { Comparison } from '../match/operands.js'
-import type { Column } from './types.js'
+import type { Catalog, Column } from './catalog.js'
 import type { Node } from './tree.js'
 
 /**
@@ -47,3 +45,9 @@ type Dialect = {
     catalog: Pick<Catalog, 'domainBases'>,
   ): string | undefined
 }
+
+/** How a predicate compares an operand: with a value of `as`'s type, as a `LIKE` pattern, element by element
+ *  (`= ANY(…)`), or only for `NULL`. An untyped operand, a parameter or a quoted constant, is read as `as`'s type. A
+ *  typed one, a cast or a number, is compared with it only when it has that type: otherwise Postgres compares both as
+ *  some other type (a `numeric` column with a `float8` as `float8`), which the matcher doesn't reproduce. */
+type Comparison = { as?: Pick<Column, 'sqlType' | 'base'>; form?: 'pattern' | 'list' | 'nullness' }

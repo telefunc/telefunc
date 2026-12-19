@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import type { Column } from '../core/catalog.js'
 import type { Alias } from './readShape.js'
 import { Tally } from './tally.js'
 import type { TallyShape } from './tallyShape.js'
-import type { Column } from '../core/types.js'
 
 const userId: Column = {
   name: 'user_id',

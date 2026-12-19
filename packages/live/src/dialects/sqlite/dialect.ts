@@ -1,7 +1,7 @@
 export { SQLITE, numberParams, paramValues, tokensOf }
 
+import type { Column } from '../../core/catalog.js'
 import type { Dialect } from '../../core/dialect.js'
-import type { Column } from '../../core/types.js'
 
 /**
  * SQLite's SQL. Offsets are JavaScript string offsets into the text with its parameters numbered (`numberParams()`),

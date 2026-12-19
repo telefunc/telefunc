@@ -1,18 +1,11 @@
 export { planStatement }
 
-import { tablesChangedBy, writesOfCalls, type Catalog, type TableSet } from '../../core/catalog.js'
-import {
-  alsoWrites,
-  cascadesOf,
-  HIDDEN_PREFIX,
-  ofRows,
-  planRead,
-  writesReached,
-  type Plan,
-  type WritePlan,
-} from '../../engine/plan.js'
-import { ROLE_SETTINGS, type RoleChange, type SettingName } from '../../engine/roles.js'
+import { writesOfCalls, type Catalog } from '../../core/catalog.js'
+import { tablesChangedBy, alsoWrites, cascadesOf } from '../../core/effects.js'
 import { names, quote, walk, type Node } from '../../core/tree.js'
+import { HIDDEN_PREFIX, type TableSet } from '../../core/vocabulary.js'
+import { ofRows, planRead, writesReached, type Plan, type WritePlan } from '../../engine/plan.js'
+import { ROLE_SETTINGS, type RoleChange, type SettingName } from '../../engine/roles.js'
 import { parseStatements, spliceBytes, statementEnd } from './sql.js'
 
 /** Statements that change rows only, and can run in a transaction of ours. */

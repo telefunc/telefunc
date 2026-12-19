@@ -2,23 +2,22 @@ export { loadCatalog }
 
 import { parsePlPgSQLSync } from 'libpg-query'
 import {
-  ACCESS_ROWS,
   accessOf,
   callsVolatile,
   readsOfCalls,
-  tablesChangedBy,
   writesOfCalls,
   union,
-  WRITES_OF_ANY_KIND,
   type AccessRow,
   type Catalog,
   type Table,
-  type TableSet,
   type Write,
   type Written,
+  type Column,
 } from '../../core/catalog.js'
-import type { Column } from '../../core/types.js'
+import { tablesChangedBy, WRITES_OF_ANY_KIND } from '../../core/effects.js'
 import { names, quote, tablesIn, walk, type Node, type RangeVar } from '../../core/tree.js'
+import type { TableSet } from '../../core/vocabulary.js'
+import { ACCESS_ROWS } from './access.js'
 import { POSTGRES } from './dialect.js'
 import { loadParser, parseStatements } from './sql.js'
 

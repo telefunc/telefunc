@@ -1,21 +1,12 @@
 export { LiveRead }
-export type { Change }
 
-import { isTrue, mayBeTrue, type Row } from './condition.js'
+import type { Column } from '../core/catalog.js'
+import { compareValues, paramText, tupleKey, valueKey, type HiddenValue } from '../core/types.js'
+import type { Change, Row } from '../core/vocabulary.js'
+import { isTrue, mayBeTrue } from './condition.js'
+import type { OperandValue } from './operands.js'
 import { SEED_LIMIT, type Alias, type Join, type ReadShape } from './readShape.js'
 import { Tally } from './tally.js'
-import type { OperandValue } from './operands.js'
-import { compareValues, paramText, tupleKey, valueKey, type Column, type HiddenValue } from '../core/types.js'
-
-/** A committed change to a table, with the images of the rows it wrote. `old` may lack columns: an `UPDATE` on
- *  Postgres < 18 only tells which columns it assigned. */
-type Change =
-  | { table: string; kind: 'insert'; new: Row }
-  | { table: string; kind: 'update'; old: Row; new: Row }
-  /** `several`: every row matching `old` (the columns it has) may have been deleted, by a foreign key's cascade. */
-  | { table: string; kind: 'delete'; old: Row; several?: true }
-  /** Any row of `table` may have changed in any way; `*`: any table. */
-  | { table: string; kind: 'unknown' }
 
 /** What the read returned, as far as the matcher needs it. */
 type Result = {

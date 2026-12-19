@@ -1,7 +1,7 @@
 export { hiddenNames, takeHiddenFields, takeHiddenValues }
 
+import { HIDDEN_PREFIX } from '../core/vocabulary.js'
 import type { Statement } from '../engine/liveDatabase.js'
-import { HIDDEN_PREFIX } from '../engine/plan.js'
 
 /** The names of the statement's hidden columns, in order. */
 function hiddenNames(statement: Statement): string[] {

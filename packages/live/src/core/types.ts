@@ -1,31 +1,10 @@
 export { compareValues, valueKey, tupleKey, hasCanonicalText, comparesAsText, compareAlike, paramText }
-export type { Column, HiddenValue }
+export type { HiddenValue }
+
+import type { Column } from './catalog.js'
 
 /** A value of a read's hidden column: its text, `null`, or `undefined` when unknown. */
 type HiddenValue = string | null | undefined
-
-type Column = {
-  name: string
-  /** `pg_type.typcategory`: N numeric, S string, B boolean, D date/time, U user-defined, E enum, ... */
-  category: string
-  type: string
-  /** Its type as SQL, schema-qualified, without modifiers (`pg_catalog.bpchar`): what an untyped value compared
-   *  with it is read as. */
-  sqlType: string
-  /** Its type after domains, through domains over domains, `[schema, name]` (`['pg_catalog', 'numeric']`): a typed
-   *  operand, a cast or a number, is compared with it only when it has this type after domains too. */
-  base: readonly [schema: string, name: string]
-  /** A `char(n)`'s `n`. Postgres pads its values with spaces to that length, and their text form drops the padding. */
-  charLength?: number
-  /** Text order is reproducible in JavaScript only under the `C` (or `POSIX`) collation. */
-  orderableText: boolean
-  /** A nondeterministic collation can call different strings equal. */
-  deterministic: boolean
-  /** Text compares as if its ASCII letters were lower case (SQLite's `NOCASE`). */
-  fold?: 'ascii'
-  /** Computed from the row's other columns (`GENERATED ALWAYS AS`): an `UPDATE` changes it without assigning it. */
-  generated?: true
-}
 
 /** Compares two values in Postgres's text form the way Postgres compares them, or returns `undefined` when this can't
  *  be reproduced exactly (then the caller treats the comparison as possibly true either way). */

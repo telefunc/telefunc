@@ -1,20 +1,11 @@
-export { planRead, writesReached, alsoWrites, cascadesOf, ofRows, HIDDEN_PREFIX, READS_EVERYTHING }
-export type { Cascade, Plan, ReadPlan, WritePlan, TransactionAction, ChangedTables }
+export { planRead, writesReached, ofRows, READS_EVERYTHING }
+export type { Plan, ReadPlan, WritePlan, TransactionAction, ChangedTables }
 
-import {
-  actionOf,
-  callsVolatile,
-  sideEffects,
-  tablesChangedBy,
-  union,
-  type Catalog,
-  type ForeignKey,
-  type Table,
-  type TableSet,
-  type Written,
-} from '../core/catalog.js'
+import { callsVolatile, union, type Catalog, type Table } from '../core/catalog.js'
+import type { Cascade } from '../core/effects.js'
+import type { Node } from '../core/tree.js'
+import { HIDDEN_PREFIX, type TableSet } from '../core/vocabulary.js'
 import { analyzeRead, type ReadShape } from '../match/readShape.js'
-import { quote, type Node } from '../core/tree.js'
 import type { RoleChange, SettingName } from './roles.js'
 
 type TransactionAction = 'begin' | 'commit' | 'rollback' | 'savepoint' | 'release' | 'rollbackTo'
@@ -72,24 +63,6 @@ type WritePlan = {
   cascades?: { of: Cascade[]; alsoWrites: ReadonlySet<string>; at?: number }
 }
 
-/** The rows of a table that a delete's foreign key actions change: those whose `key.column` is the `parentColumn` of
- *  a row deleted, by the statement or the cascade before. They're deleted (`CASCADE`), or their key set to `NULL` or
- *  its default (`SET NULL`, `SET DEFAULT`): an `update`. */
-type Cascade = {
-  table: Table
-  key: ForeignKey
-  write: 'delete' | 'update'
-  /** SQL reading its rows' images: `rows()` given the alias and the images' text. */
-  read: { text: string; params: number[] }
-  /** The cascades of the rows it deletes. */
-  next: Cascade[]
-  /** Its table and those of the cascades past it: a live read of one of them has its rows read. */
-  reach: string[]
-  /** What changing its rows changes besides those of `next`, read; `whole`: what counts as changed when they aren't. */
-  alsoWrites: ReadonlySet<string>
-  whole: ReadonlySet<string>
-}
-
 /** What a statement may have changed: rows of these tables, or anything (`'all'`, schema changes included).
  *  `'unnamed'`: rows only, of tables the catalog can't name (what a rule or a function of the app's writes); the locks
  *  its transaction holds name them (`isUnnamed()`). */
@@ -124,8 +97,6 @@ type Plan =
   /** A write whose rows its connection's change log holds (SQLite): those of `tables`; `also`: the tables it may
    *  change besides. */
   | { kind: 'logged'; tables: ChangedTables; also: ChangedTables }
-
-const HIDDEN_PREFIX = '__live_'
 
 /** A read of every table, whose result can't be bounded. */
 const READS_EVERYTHING: ReadShape = { kind: 'other', aliases: [], alsoReads: 'all', hiddenColumns: [], operands: [] }
@@ -164,90 +135,6 @@ function reachesVolatile(shape: ReadShape, catalog: Catalog): boolean {
 function writesReached(shape: ReadShape, catalog: Catalog): TableSet | undefined {
   const writes = tablesReached(shape, catalog).flatMap((table) => table.writes ?? [])
   return writes.length > 0 ? union(writes) : undefined
-}
-
-/** What `writes` to `table` change besides their rows: `WritePlan.alsoWrites`. */
-function alsoWrites(
-  table: Table,
-  writes: ('insert' | 'update' | 'delete')[],
-  assigned: string[],
-  catalog: Catalog,
-): TableSet {
-  const written: Written[] = []
-  for (const write of writes) {
-    const also = table.alsoWrites[write]
-    if (also === 'all') return 'all'
-    for (const id of also) written.push([id, undefined])
-    for (const key of table.referencedBy) {
-      const child = catalog.tables.get(key.table)!
-      if (write === 'delete' && key.onDelete === 'c' && key.column) {
-        // Its deleted rows are found by key; what deleting them changes counts as a whole.
-        const effects = sideEffects(child, 'delete')
-        if (effects === 'all') return 'all'
-        written.push(...effects)
-        continue
-      }
-      // A trigger or a generated column may change a key the `SET` list doesn't name.
-      const keyMayChange = table.updateChangesOtherColumns || table.columns.some((c) => c.generated)
-      const action = actionOf(key, write, keyMayChange ? undefined : assigned)
-      if (action) written.push([child.id, action])
-    }
-  }
-  return tablesChangedBy(written, catalog)
-}
-
-/** How many levels of cascades a delete reads: past them, a cycle of keys (a tree's) counts whole. */
-const CASCADE_DEPTH = 4
-
-/** The cascades of deleting rows of `table` (`Cascade`), and what the delete changes besides their rows; `undefined`
- *  when the catalog can't name it. `rows`: SQL for the rows a key references among the deleted ones, `IN (…)` or
- *  `= …`, from their `column`; `read`: SQL reading the images of a table's rows, named `alias`, `from` its rows. */
-function cascadesOf(
-  table: Table,
-  catalog: Catalog,
-  rows: (column: string) => string,
-  read: (table: Table, alias: string, from: string) => Cascade['read'],
-  depth = 1,
-): { of: Cascade[]; alsoWrites: ReadonlySet<string> } | undefined {
-  const named = (written: Written[] | 'all') => {
-    const tables = written === 'all' ? 'all' : tablesChangedBy(written, catalog)
-    return tables === 'all' ? undefined : tables
-  }
-  const triggers = table.alsoWrites.delete
-  if (triggers === 'all') return undefined
-  const of: Cascade[] = []
-  const written: Written[] = [...triggers].map((id) => [id, undefined])
-  for (const key of table.referencedBy) {
-    const write = actionOf(key, 'delete')
-    const child = catalog.tables.get(key.table)
-    if (!write) continue
-    if (!child || !key.column || !key.parentColumn || depth > CASCADE_DEPTH) {
-      written.push([key.table, write])
-      continue
-    }
-    const alias = `"${HIDDEN_PREFIX}c${depth}"`
-    const from = `FROM ${child.sqlName} AS ${alias} WHERE ${alias}.${quote(key.column)} ${rows(key.parentColumn)}`
-    const next =
-      write === 'delete'
-        ? cascadesOf(child, catalog, (column) => `IN (SELECT ${alias}.${quote(column)} ${from})`, read, depth + 1)
-        : { of: [], alsoWrites: named(sideEffects(child, 'update')) }
-    // The rows a first-level `CASCADE` deletes are found by key, unread (`cascadedDeletes()`).
-    const whole = named(depth === 1 && write === 'delete' ? sideEffects(child, 'delete') : [[child.id, write]])
-    if (!next?.alsoWrites || !whole) return undefined
-    const reach = [child.id, ...next.of.flatMap((c) => c.reach)]
-    of.push({
-      table: child,
-      key,
-      write,
-      read: read(child, alias, from),
-      next: next.of,
-      reach,
-      alsoWrites: next.alsoWrites,
-      whole,
-    })
-  }
-  const alsoWrites = named(written)
-  return alsoWrites && { of, alsoWrites }
 }
 
 /** What a statement that changes rows only may change: `'unnamed'` for every table. */

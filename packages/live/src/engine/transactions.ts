@@ -1,6 +1,6 @@
 export { Transactions, UNNAMED_TABLES, named }
 
-import type { Change } from '../match/liveRead.js'
+import type { Change } from '../core/vocabulary.js'
 import type { TransactionAction } from './plan.js'
 
 /** A part of a transaction's changes: those made before its first savepoint, or after a savepoint and before the
