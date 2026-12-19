@@ -75,7 +75,7 @@ function operandValues(operands: Operand[], row: readonly (string | null)[]): Op
 /** A parameter or constant, under casts or not. */
 function isOperand(node: Node): boolean {
   if (node.TypeCast) return isOperand(node.TypeCast.arg)
-  return Boolean(node.ParamRef || node.A_Const)
+  return Boolean(node.ParamRef ?? node.A_Const)
 }
 
 /** `node` as SQL, when it's a parameter, a constant or a cast of one; `param` names a parameter. Printed here for both

@@ -131,7 +131,7 @@ function paramValues(
   const names: (string | undefined)[] = []
   for (const { token, number } of paramsOf(text)) {
     names.length = Math.max(names.length, number)
-    if (token.text[0] !== '?') names[number - 1] = token.text
+    if (!token.text.startsWith('?')) names[number - 1] = token.text
   }
   const values: unknown[] = []
   let next = 0
@@ -156,7 +156,7 @@ function* paramsOf(text: string): Generator<{ token: Token; number: number }> {
     if (!token.param) continue
     let number: number
     if (token.text === '?') number = largest + 1
-    else if (token.text[0] === '?') number = Number(token.text.slice(1))
+    else if (token.text.startsWith('?')) number = Number(token.text.slice(1))
     else {
       number = names.get(token.text) ?? largest + 1
       names.set(token.text, number)

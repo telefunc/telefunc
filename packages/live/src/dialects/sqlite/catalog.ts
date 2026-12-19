@@ -225,7 +225,7 @@ function catalogOf(answer: string, changeLog: boolean): Catalog {
       parent.referencedBy.push({ table: table.id, ...columns, onDelete: key.onDelete, onUpdate: key.onUpdate })
       // A deferred key is checked when its transaction commits: until then a row may reference one not inserted yet.
       if (row.foreignKeys && columns.column && !definitions.get(table.id)?.deferred)
-        table.references.push({ column: columns.column, parent: parent.id, parentColumn: columns.parentColumn! })
+        table.references.push({ column: columns.column, parent: parent.id, parentColumn: columns.parentColumn })
     }
   }
   for (const [tableName, sql] of row.triggers) {

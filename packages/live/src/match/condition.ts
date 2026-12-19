@@ -77,7 +77,7 @@ function compileCondition(node: Node, resolve: (columnRef: Node) => Column | und
   }
   if (n(node, 'ColumnRef')) {
     const column = resolve(node)
-    if (!column || column.category !== 'B') return ALWAYS
+    if (column?.category !== 'B') return ALWAYS
     return (row) => {
       const value = row[column.name]
       if (value === undefined) return ALWAYS(row, [])
@@ -403,6 +403,6 @@ function booleanTest(kind: string): (x: number) => number {
   }
 }
 
-function n(node: Node, kind: string): boolean {
+function n(node: unknown, kind: string): boolean {
   return node !== null && typeof node === 'object' && kind in node
 }

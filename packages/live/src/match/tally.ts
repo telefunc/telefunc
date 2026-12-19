@@ -309,8 +309,9 @@ function total(counts: Count[]): { lo: number; hi: number } {
 
 /** Whether `row`, of which some columns may be unknown, may have the values `texts` of `columns`. */
 function mayHave(row: Row, columns: Column[], texts: (string | null)[]): boolean {
-  return columns.every((column, i) => {
-    const [a, b] = [row[column.name], texts[i]!]
+  return texts.every((b, i) => {
+    const column = columns[i]!
+    const a = row[column.name]
     if (a === undefined) return true
     return a === null || b === null ? a === b : valueKey(a, column) === valueKey(b, column)
   })

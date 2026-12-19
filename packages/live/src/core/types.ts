@@ -304,5 +304,5 @@ function microseconds(text: string, withZone: boolean, dateOnly: boolean): bigin
   if (!withZone || zone!.toUpperCase() === 'Z') return micros
   const [h = '0', mm = '0', ss = '0'] = zone!.slice(1).split(':')
   const offset = BigInt((Number(h) * 3600 + Number(mm) * 60 + Number(ss)) * 1_000_000)
-  return zone![0] === '-' ? micros + offset : micros - offset
+  return zone!.startsWith('-') ? micros + offset : micros - offset
 }

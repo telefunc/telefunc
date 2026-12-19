@@ -263,7 +263,7 @@ class Lowering {
 
   private value(value: Ast | string): Node {
     if (value === 'Null') return { A_Const: { isnull: true } }
-    const [kind, inner] = variant(value as Ast)
+    const [kind, inner] = variant(value)
     switch (kind) {
       case 'Placeholder':
         if (!NUMBERED_PARAM.test(inner)) throw new CannotLower('parameter')
@@ -323,7 +323,7 @@ class Lowering {
     if (spec.window_name) tree.refname = identifier(spec.window_name)
     // `n PRECEDING` and `n FOLLOWING`; `UNBOUNDED` has no `n`.
     const [start, end] = [spec.window_frame?.start_bound, spec.window_frame?.end_bound].map(
-      (bound: Ast) => bound?.Preceding ?? bound?.Following,
+      (bound: Ast | undefined) => bound?.Preceding ?? bound?.Following,
     )
     if (start) tree.startOffset = this.expression(start)
     if (end) tree.endOffset = this.expression(end)
@@ -445,7 +445,7 @@ function writeTarget(statement: Ast): { schemaname?: string; relname: string } |
 }
 
 /** A name as SQLite matches it: ASCII letters in any case are the same. */
-function identifier(ident: Ast): string {
+function identifier(ident: Ast | undefined): string {
   if (typeof ident?.value !== 'string') throw new CannotLower('name')
   return ident.value.replace(/[A-Z]/g, (c: string) => c.toLowerCase())
 }
