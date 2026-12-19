@@ -2,14 +2,8 @@ export { capturePg, pgConnectionTarget }
 export type { PgPool, PgClient }
 
 import { AsyncResource } from 'node:async_hooks'
-import { HIDDEN_PREFIX } from '../core/vocabulary.js'
-import {
-  MAX_RESULT_ROWS,
-  type FollowUp,
-  type LiveDatabase,
-  type Reservation,
-  type Statement,
-} from '../engine/liveDatabase.js'
+import { HIDDEN_PREFIX, PRECISION_BUDGET } from '../core/vocabulary.js'
+import type { FollowUp, LiveDatabase, Reservation, Statement } from '../engine/liveDatabase.js'
 import { processWide } from '../util/processWide.js'
 import { inOneTransaction, sendWithBeforeCommit } from './beforeCommit.js'
 import { takeHiddenFields, takeHiddenValues } from './hiddenColumns.js'
@@ -403,7 +397,7 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
         hidden ??= takeHiddenFields(cursor._result?.fields ?? [], statement!)
         const values = takeHiddenValues(rows, hidden, Array.isArray(rows[0]))
         // Past the limit they aren't kept: a cursor reads rows a batch at a time to keep memory low.
-        if (hiddenRows.length <= MAX_RESULT_ROWS) hiddenRows.push(...values)
+        if (hiddenRows.length <= PRECISION_BUDGET) hiddenRows.push(...values)
         rowsRead = rows.length < count || rows.length === 0 ? 'all' : 'some'
         if (rowsRead === 'all') settle()
         callback(err, statement!.returnsRows ? rows : [], result)

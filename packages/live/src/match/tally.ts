@@ -2,11 +2,11 @@ export { Tally }
 
 import type { Column } from '../core/catalog.js'
 import { compareValues, tupleKey, valueKey, type HiddenValue } from '../core/types.js'
-import type { Row } from '../core/vocabulary.js'
+import { PRECISION_BUDGET, type Row } from '../core/vocabulary.js'
 import { and, COMPARISONS, FALSE, isTrue, mayBeTrue, not, NULL, or, TRUE, type Truth } from './condition.js'
 import type { OperandValue } from './operands.js'
 import type { Alias } from './readShape.js'
-import { MAX_TALLY_ROWS, type ColumnAggregate, type Comparison, type SetTree, type TallyShape } from './tallyShape.js'
+import type { ColumnAggregate, Comparison, SetTree, TallyShape } from './tallyShape.js'
 
 /** How many matching rows of `source` have some values (`texts`, the source's columns): at least `lo`, at most `hi`.
  *  A change may be counted already, by the counts query that ran after the read, or not: an insert raises `hi`, a
@@ -32,7 +32,7 @@ class Tally {
   private readonly groups = new Map<string, Group>()
   private counts = 0
   /** Counts aren't dropped once down to 0: a change may be counted already (`Count`), so the count may be wrong. Past
-   *  this many, twice those the counts query gave (within `MIN_MAX_COUNTS` and `MAX_TALLY_ROWS`), the read goes stale
+   *  this many, twice those the counts query gave (within `MIN_MAX_COUNTS` and `PRECISION_BUDGET`), the read goes stale
    *  once, and its refetch counts afresh. */
   private maxCounts = Number.POSITIVE_INFINITY
 
@@ -43,7 +43,7 @@ class Tally {
     hiddenRows: HiddenValue[][],
     countRows: (string | null)[][],
   ): Tally | undefined {
-    if (countRows.length > MAX_TALLY_ROWS) return undefined
+    if (countRows.length > PRECISION_BUDGET) return undefined
     const tally = new Tally(shape, operands)
     for (const [json, count] of countRows) {
       const [source, ...values] = JSON.parse(json!) as [string, ...(string | number | null)[]]
@@ -57,7 +57,7 @@ class Tally {
       counted.lo += Number(count)
       counted.hi += Number(count)
     }
-    tally.maxCounts = Math.max(MIN_MAX_COUNTS, Math.min(2 * tally.counts, MAX_TALLY_ROWS))
+    tally.maxCounts = Math.max(MIN_MAX_COUNTS, Math.min(2 * tally.counts, PRECISION_BUDGET))
     const { columns, groupColumns } = shape.sources[0]!
     const shownHidden = shape.rule.kind === 'set' ? columns.map((_, i) => i) : shape.rule.groupHidden
     for (const row of hiddenRows) {

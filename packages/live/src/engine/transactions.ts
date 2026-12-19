@@ -1,6 +1,6 @@
-export { Transactions, UNNAMED_TABLES, named }
+export { Transactions, named }
 
-import type { Change } from '../core/vocabulary.js'
+import { coarsen, PRECISION_BUDGET, UNNAMED, type Change } from '../core/vocabulary.js'
 import type { TransactionAction } from './plan.js'
 
 /** A part of a transaction's changes: those made before its first savepoint, or after a savepoint and before the
@@ -17,16 +17,10 @@ type OpenTransaction = Part & {
   savepointBegan: boolean
 }
 
-/** Past this many changes, a statement's changes count as changes to any row of their tables, and so do a
+/** Holds each connection's changes until its transaction commits; drops them when it rolls back. Past
+ *  `PRECISION_BUDGET` changes, a statement's changes count as changes to any row of their tables, and so do a
  *  transaction's since its latest savepoint, which a `ROLLBACK TO SAVEPOINT` still drops whole: a part only gets rows
- *  while it's the latest, so a transaction holds the rows of at most this many changes. */
-const MAX_CHANGES = 10_000
-
-/** A change to rows of tables the catalog can't name (what a rule or a function of the app's wrote). Before the
- *  transaction commits, the tables it locked name them (`named()`); otherwise it counts as a change to any table. */
-const UNNAMED_TABLES: Change = { table: '*', kind: 'unknown' }
-
-/** Holds each connection's changes until its transaction commits; drops them when it rolls back. */
+ *  while it's the latest, so a transaction holds the rows of at most that many changes. */
 class Transactions {
   private readonly open = new WeakMap<object, OpenTransaction>()
   private readonly announce: (changes: Change[]) => void
@@ -38,12 +32,12 @@ class Transactions {
   record(connection: object, changes: Change[]): void {
     if (changes.length === 0) return
     const transaction = this.open.get(connection)
-    if (!transaction) return this.announce(changes.length > MAX_CHANGES ? wholeTables(changes) : changes)
+    if (!transaction) return this.announce(changes.length > PRECISION_BUDGET ? coarsen(changes) : changes)
     const parts = partsOf(transaction)
     const latest = parts.at(-1)!
     latest.changes.push(...changes)
-    if (parts.reduce((count, part) => count + part.changes.length, 0) > MAX_CHANGES)
-      latest.changes = wholeTables(latest.changes)
+    if (parts.reduce((count, part) => count + part.changes.length, 0) > PRECISION_BUDGET)
+      latest.changes = coarsen(latest.changes)
   }
 
   /** After a transaction statement succeeded on `connection`. */
@@ -86,7 +80,7 @@ class Transactions {
     return (
       transaction !== undefined &&
       !transaction.failed &&
-      partsOf(transaction).some((part) => part.changes.includes(UNNAMED_TABLES))
+      partsOf(transaction).some((part) => part.changes.includes(UNNAMED))
     )
   }
 
@@ -123,17 +117,10 @@ function partsOf(transaction: OpenTransaction): Part[] {
   return [transaction, ...transaction.savepoints]
 }
 
-/** `changes`, with the tables its transaction locked (`locked`) for `UNNAMED_TABLES`: every row of each may have
+/** `changes`, with the tables its transaction locked (`locked`) for `UNNAMED`: every row of each may have
  *  changed. */
 function named(changes: Change[], locked: string[]): Change[] {
-  if (!changes.includes(UNNAMED_TABLES)) return changes
+  if (!changes.includes(UNNAMED)) return changes
   const lockedChanges = locked.map((table): Change => ({ table, kind: 'unknown' }))
-  return [...changes.filter((change) => change !== UNNAMED_TABLES), ...lockedChanges]
-}
-
-/** `changes`, as changes to any row of their tables; `UNNAMED_TABLES` stays itself, for the locks to name. */
-function wholeTables(changes: Change[]): Change[] {
-  const tables = new Set(changes.filter((c) => c !== UNNAMED_TABLES).map((c) => c.table))
-  const whole = [...tables].map((table): Change => ({ table, kind: 'unknown' }))
-  return changes.includes(UNNAMED_TABLES) ? [...whole, UNNAMED_TABLES] : whole
+  return [...changes.filter((change) => change !== UNNAMED), ...lockedChanges]
 }

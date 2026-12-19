@@ -9,7 +9,8 @@ import { PGlite } from '@electric-sql/pglite'
 import '../../packages/live/dist/live/live.js'
 import { LiveDatabase } from '../../packages/live/dist/engine/liveDatabase.js'
 import { ConnectionRoles } from '../../packages/live/dist/engine/roles.js'
-import { Transactions, UNNAMED_TABLES } from '../../packages/live/dist/engine/transactions.js'
+import { UNNAMED } from '../../packages/live/dist/core/vocabulary.js'
+import { Transactions } from '../../packages/live/dist/engine/transactions.js'
 import { EVENT_TAG } from './orms/eventQuery.ts'
 import Cursor from 'pg-cursor'
 import { LiveRead } from '../../packages/live/dist/match/liveRead.js'
@@ -337,7 +338,7 @@ const probes: Record<string, () => void> = {
     for (const method of ['changesOf', 'changesOfWrite']) {
       const original = database[method]
       database[method] = function (...args: unknown[]) {
-        return original.apply(this, args).filter((change: unknown) => change !== UNNAMED_TABLES)
+        return original.apply(this, args).filter((change: unknown) => change !== UNNAMED)
       }
     }
   },

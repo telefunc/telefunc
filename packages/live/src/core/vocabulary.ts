@@ -1,4 +1,4 @@
-export { rowOf, HIDDEN_PREFIX }
+export { rowOf, coarsen, HIDDEN_PREFIX, PRECISION_BUDGET, UNNAMED }
 export type { Change, Row, TableSet }
 
 // The words every layer exchanges: rows, the changes a write makes to them, and sets of tables.
@@ -22,6 +22,22 @@ type TableSet = ReadonlySet<string> | 'all'
 
 /** The prefix of the names of our own columns and aliases in the queries we send. */
 const HIDDEN_PREFIX = '__live_'
+
+/** Past this many rows or changes, detail is dropped rather than kept: a read's result keys, a write's rows, a
+ *  transaction's or a feed's waiting changes, a tally's counts. Any change to a matching row then counts, which keeps
+ *  the memory and the time each write spends matching bounded (a 100,000-row `UPDATE` took twice as long). */
+const PRECISION_BUDGET = 10_000
+
+/** A change to rows of tables the catalog can't name (what a rule or a function of the app's wrote). Before the
+ *  transaction commits, the tables it locked name them; otherwise it counts as a change to any table. */
+const UNNAMED: Change = { table: '*', kind: 'unknown' }
+
+/** `changes`, as changes to any row of their tables; `UNNAMED` stays itself, for the locks to name. */
+function coarsen(changes: Change[]): Change[] {
+  const tables = new Set(changes.filter((c) => c !== UNNAMED).map((c) => c.table))
+  const whole = [...tables].map((table): Change => ({ table, kind: 'unknown' }))
+  return changes.includes(UNNAMED) ? [...whole, UNNAMED] : whole
+}
 
 /** A row image from its `[column, value]` pairs: a value other than text or `null` is unknown, left out. */
 function rowOf(values: [string, unknown][]): Row {

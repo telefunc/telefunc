@@ -1,10 +1,11 @@
-export { analyzeTally, MAX_TALLY_ROWS }
+export { analyzeTally }
 export type { TallyShape, TallyContext, ColumnAggregate, Comparison, SetTree }
 
 import type { Column } from '../core/catalog.js'
 import type { Dialect } from '../core/dialect.js'
 import { isAggregateCall, names, quote, splitAnd, walk, type Node } from '../core/tree.js'
 import { compareAlike, hasCanonicalText } from '../core/types.js'
+import { PRECISION_BUDGET } from '../core/vocabulary.js'
 import { COMPARISONS } from './condition.js'
 import { isOperand, type Operands } from './operands.js'
 import type { Alias } from './readShape.js'
@@ -74,9 +75,6 @@ type TallyAnalysis = {
   /** Counts the matching rows of each source by its columns: `[source, ...texts]` as JSON, and a count. */
   query: string
 }
-
-/** More rows of counts aren't kept: any change to a matching row counts. */
-const MAX_TALLY_ROWS = 10_000
 
 /** The type of `count`: an operand compared with it is read as a `bigint`. */
 const COUNT = { sqlType: 'pg_catalog.int8', base: ['pg_catalog', 'int8'] } as const
@@ -219,5 +217,5 @@ function countsQuery(sources: TallySource[], fromClauses: string[], dialect: Dia
     const texts = source.columns.map((c) => dialect.text(`${quote(source.alias.name)}.${quote(c.name)}`, c))
     return `SELECT ${dialect.jsonArray([`'${i}'`, ...texts])}, ${dialect.text('count(*)')} ${fromClauses[i]} GROUP BY 1`
   })
-  return `${counts.join(' UNION ALL ')} LIMIT ${MAX_TALLY_ROWS + 1}`
+  return `${counts.join(' UNION ALL ')} LIMIT ${PRECISION_BUDGET + 1}`
 }

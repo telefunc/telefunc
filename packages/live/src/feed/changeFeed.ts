@@ -2,7 +2,7 @@ export { ChangeFeed }
 
 import type { BroadcastTransport } from 'telefunc'
 import { getBroadcastPlane, getOrCreate, markHandled, unrefTimer, type BackendSubscription } from 'telefunc/__internal'
-import type { Change } from '../core/vocabulary.js'
+import { coarsen, PRECISION_BUDGET, type Change } from '../core/vocabulary.js'
 
 type Message = { origin: string; changes: Change[] }
 
@@ -13,8 +13,6 @@ const PUBLISH_DEADLINE_MS = 10_000
 /** After a message was lost, the pause before it's sent again: it doubles on each loss in a row, up to the last. */
 const RETRY_FIRST_MS = 100
 const RETRY_LAST_MS = 10_000
-/** Past this many changes of a table waiting to be sent, they're sent as a change to any of its rows. */
-const MAX_WAITING_CHANGES = 10_000
 /** How far below a table's highest sequence number a message is still told apart from one received already: a
  *  transport of the app's may reorder or repeat messages. */
 const RECEIVED_WINDOW = 64
@@ -149,11 +147,10 @@ class ChangeFeed {
   }
 }
 
-/** Adds `changes` to those of a table waiting to be sent; past `MAX_WAITING_CHANGES`, any row of it may have changed. */
+/** Adds `changes` to those of a table waiting to be sent; past `PRECISION_BUDGET`, any row of it may have changed. */
 function enqueue(waiting: Change[], changes: Change[]): void {
   for (const change of changes) waiting.push(change)
-  if (waiting.length > MAX_WAITING_CHANGES)
-    waiting.splice(0, waiting.length, { table: waiting[0]!.table, kind: 'unknown' })
+  if (waiting.length > PRECISION_BUDGET) waiting.splice(0, waiting.length, ...coarsen(waiting))
 }
 
 function pause(ms: number): Promise<void> {

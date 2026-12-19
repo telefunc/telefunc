@@ -1,11 +1,11 @@
-export { LiveDatabase, MAX_RESULT_ROWS }
+export { LiveDatabase }
 export type { Statement, FollowUp, LiveOptions, Sharing, Reservation, Engine }
 
 import type { BroadcastTransport } from 'telefunc'
 import { hostLocal } from 'telefunc/__internal'
 import { accessAnswered, type Access, type Catalog, type Table } from '../core/catalog.js'
 import { tablesChangedBy, type Cascade } from '../core/effects.js'
-import { HIDDEN_PREFIX, rowOf, type Row, type Change } from '../core/vocabulary.js'
+import { HIDDEN_PREFIX, PRECISION_BUDGET, rowOf, UNNAMED, type Change, type Row } from '../core/vocabulary.js'
 import { ChangeFeed } from '../feed/changeFeed.js'
 import { operandValues, type OperandValue } from '../match/operands.js'
 import type { ReadShape } from '../match/readShape.js'
@@ -14,7 +14,7 @@ import { currentQuery, type LiveQuery } from './liveQuery.js'
 import { ofRows, READS_EVERYTHING, type ChangedTables, type Plan, type WritePlan } from './plan.js'
 import { ConnectionRoles, roleChangeOf } from './roles.js'
 import { keyOfValues, SharedReads, WatchedRead, type Joined } from './sharedReads.js'
-import { named, Transactions, UNNAMED_TABLES } from './transactions.js'
+import { named, Transactions } from './transactions.js'
 
 type LiveOptions = {
   /** Carries changes to the other servers.
@@ -123,11 +123,6 @@ type Engine = {
 
 const MAX_PLANS = 10_000
 const MAX_KNOWN_OPERANDS = 10_000
-/** A read returning more rows keeps no result keys: any change to a matching row counts. */
-const MAX_RESULT_ROWS = 10_000
-/** A write changing more rows counts as changing any row of its table: matching each row against the live reads
- *  would cost the writer more than the refetches it spares (a 100,000-row `UPDATE` took twice as long). */
-const MAX_CHANGED_ROWS = 10_000
 
 /** A host's part of a database (`LiveDatabase.host()`): one per process, one per session Durable Object on Cloudflare. */
 type Host = {
@@ -499,7 +494,7 @@ class LiveDatabase {
       returnsRows: true,
       succeeded: (hiddenRows) => {
         if (plan.role) this.roles!.changed(connection, plan.role)
-        const rows = plan.liveText && hiddenRows && hiddenRows.length <= MAX_RESULT_ROWS ? hiddenRows : undefined
+        const rows = plan.liveText && hiddenRows && hiddenRows.length <= PRECISION_BUDGET ? hiddenRows : undefined
         return this.resolve(watched, plan.shape, rows, text, values, connection)
       },
       failed: () => {
@@ -782,13 +777,13 @@ class LiveDatabase {
     cascaded?: { of: Cascade[]; rows: unknown[][][] },
   ): Change[] {
     const whole = () => unknownChanges(ofRows(tablesChangedBy([[plan.table.id, undefined]], this.catalog!)))
-    if (!rows || rows.length > MAX_CHANGED_ROWS || (before?.length ?? 0) > MAX_CHANGED_ROWS) return whole()
+    if (!rows || rows.length > PRECISION_BUDGET || (before?.length ?? 0) > PRECISION_BUDGET) return whole()
     // An upsert's `RETURNING` doesn't tell an inserted row from an updated one: the rows it conflicted with do.
     if (plan.readsFirst && plan.statement === 'insert' && !before) return whole()
     const changes = before ? pairedChanges(plan, rows, before) : this.returnedChanges(plan, rows)
     // A write that changed no row fired no row trigger and no foreign key action.
     if (plan.alsoWritesPerRow && rows.length === 0) return changes
-    const read = cascaded && cascaded.rows.flat().length <= MAX_CHANGED_ROWS ? cascaded : undefined
+    const read = cascaded && cascaded.rows.flat().length <= PRECISION_BUDGET ? cascaded : undefined
     if (!read) return [...changes, ...cascadedDeletes(plan, changes), ...unknownChanges(plan.alsoWrites)]
     return [...changes, ...cascadeChanges(plan.cascades!, read), ...cascadedDeletes(plan, changes, read.of)]
   }
@@ -1008,7 +1003,7 @@ function unloggedChanges(plan: Plan): Change[] {
 }
 
 function unknownChanges(tables: ChangedTables): Change[] {
-  if (tables === 'unnamed') return [UNNAMED_TABLES]
+  if (tables === 'unnamed') return [UNNAMED]
   if (tables === 'all') return [{ table: '*', kind: 'unknown' }]
   return [...tables].map((table) => ({ table, kind: 'unknown' }))
 }
