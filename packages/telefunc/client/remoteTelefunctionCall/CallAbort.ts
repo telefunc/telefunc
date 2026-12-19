@@ -1,9 +1,8 @@
 export { CallAbort }
 
 import type { TelefuncId } from '../../shared/TelefuncId.js'
-import { AbortError } from '../../shared/Abort.js'
+import type { AbortError } from '../../shared/Abort.js'
 import { makeAbortError, throwAbortError } from './errors.js'
-import { callOnAbortListeners } from './onAbort.js'
 
 /** A call's abort: by the caller's `signal`, or by `abort(call)`. */
 class CallAbort {
@@ -53,7 +52,7 @@ class CallAbort {
     try {
       return await this.race(work())
     } catch (err) {
-      if (err instanceof AbortError) callOnAbortListeners(err)
+      this.throwIfAborted()
       throw err
     }
   }
