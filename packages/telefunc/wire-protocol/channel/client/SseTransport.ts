@@ -910,7 +910,6 @@ class SseTransport implements UpgradeSource {
     // Nothing of it is counted as a refusal of the data.
     const refusedBy = telefuncEndOf(answer)
     if (refusedBy) {
-      this.requeue(this.giveBack(post))
       this.abandonActiveTransport()
       this.owner.onTransportClosed(this, refusedBy)
       return
@@ -951,7 +950,6 @@ class SseTransport implements UpgradeSource {
         Math.max(this.owner.onStalledPostLost(cause), answer?.tag === 'refused' ? answer.retryAfterMs : 0),
       )
     }
-    this.requeue(this.giveBack(post))
     this.abandonActiveTransport()
     this.owner.onTransportClosed(this, endOf(answer))
   }
