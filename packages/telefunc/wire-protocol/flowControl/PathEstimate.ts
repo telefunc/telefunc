@@ -42,7 +42,7 @@ type Start = { sent: number; at: number }
 /** How a sender cuts what it hands (`PathEstimate.sizes`). */
 type Sizes = { piece: number; turn: number; whole: number }
 
-/** How many marks a sender remembers: a receipt names the newest and an earlier one, never an older one than this. */
+/** How many marks a sender remembers: a receipt that names an older one times nothing. */
 const MARKS_KEPT = 16
 /** How many delivery rates the capacity keeps the fastest of. */
 const BUSY_ROUNDS = 10
@@ -51,12 +51,12 @@ const CLOCK_MS = 1
 /** A forward leg this much past its least, or a quarter of the base round trip if more, is a queue where the arrivals
  *  between two marks fell this much further behind their sends. */
 const QUEUE_SLACK_MS = 5
-/** The gains on a contested path's lossy pace, a round trip each: past the capacity to probe for more, under it to drain
+/** The gains on a contested path's lossy pace, a cadence each: past the capacity to probe for more, under it to drain
  *  the probe's queue, then at it. */
 const LOSSY_GAIN = 1.25
 const LOSSY_DRAIN_GAIN = 0.75
 const GAIN_CYCLE = [LOSSY_GAIN, LOSSY_DRAIN_GAIN, 1, 1, 1, 1, 1, 1]
-/** How many quiet rounds in a row, a round trip apart with no value held, bring a contested path back to calm. */
+/** How many quiet rounds in a row, a cadence apart with no value held, bring a contested path back to calm. */
 const QUIET_ROUNDS = 4
 
 /** One direction of a wire as its sender knows it: what it handed, what the receiver said it read, the round trip of

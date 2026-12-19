@@ -134,7 +134,7 @@ class ReceiveCredit {
     this.asked = { bytes: this.grantedBytes, messages: this.grantedMessages }
     this.senderRound = round
     const grew = this.grow()
-    // It sent all it was granted, so a grant past what arrived never reached it.
+    // It sent all it was granted: a grant past what arrived is missing, or the data it sent against it is still to come.
     const lacksBytes = (axes & BYTES_AXIS) !== 0 && this.grantedBytes > this.receivedBytes
     const lacksMessages = (axes & MESSAGES_AXIS) !== 0 && this.grantedMessages > this.receivedMessages
     if (grew || lacksBytes || lacksMessages) this.advertise('urgent-flow-control')

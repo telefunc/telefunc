@@ -49,7 +49,8 @@ class Ingress {
     this.owner = owner
   }
 
-  /** A physical read at `at`: a WebSocket message, or a chunk of an event stream or a POST; its records share its time. */
+  /** A read at `at`, whose records share its time: a WebSocket message, a chunk of the event stream the page reads, or
+   *  each record of an upload or a batch POST as the server dispatches it. */
   arrived(at: number): void {
     this.read = { n: this.read.n + 1, at }
   }
