@@ -1386,7 +1386,6 @@ async function onSubscriberDropped(roomId: string) {
   return { published, publishedWhileDown, received, reported }
 }
 
-/** One byte more than the largest message Telefunc's Redis backend takes. */
 /** The largest message Telefunc's Redis backend takes from a member, binary and text, and a binary one past it by a
  *  byte: the ceiling counts the member's data, not what Room sends beside it. */
 async function onPublishOverRedisLimit(roomId: string) {
