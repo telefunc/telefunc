@@ -825,3 +825,45 @@ describe('a live read of a function in its FROM', () => {
     await pglite.close()
   })
 })
+
+describe('a live read of a partitioned table or one of its partitions', () => {
+  it.each([
+    ['the partitioned table', 'a partition', 'select x from p where id = 5', 'insert into p1 values (5, 0)', 1],
+    [
+      'the partitioned table',
+      'a partition, of another row',
+      'select x from p where id = 150',
+      'insert into p1 values (5, 0)',
+      0,
+    ],
+    ['a partition', 'the partitioned table', 'select x from p1 where id = 1', 'update p set x = 1 where id = 1', 1],
+    [
+      'a partition',
+      'the partitioned table, of a row of another partition',
+      'select x from p1 where id = 1',
+      'update p set x = 1 where id = 150',
+      0,
+    ],
+    [
+      'a table a trigger of a partition writes',
+      'the partitioned table',
+      'select n from audit',
+      'insert into p values (5, 0)',
+      1,
+    ],
+  ])('of %s gets a write to %s', async (_, __, text, write, stale) => {
+    const pglite = await emptyPGlite()
+    await pglite.exec(`create table p (id int, x int) partition by range (id);
+      create table p1 partition of p for values from (1) to (100);
+      create table p2 partition of p for values from (100) to (200);
+      insert into p values (1, 0), (150, 0);
+      create table audit (n int); insert into audit values (0);
+      create function audited() returns trigger language plpgsql as 'begin update audit set n = n + 1; return null; end';
+      create trigger audits after insert on p1 for each row execute function audited();`)
+    liveDatabaseOf(pglite, {})
+    const read = await watched(pglite, text)
+    await written(pglite, write)
+    expect(read.stale()).toBe(stale)
+    await pglite.close()
+  })
+})

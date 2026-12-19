@@ -55,6 +55,11 @@ type Table = {
   alsoWrites: Record<Write, TableSet>
   /** Foreign keys of other tables referencing this one with an action that changes them (`ON DELETE CASCADE`, ...). */
   referencedBy: ForeignKey[]
+  /** Postgres: the tables it inherits from, theirs too (a partition's partitioned tables): its rows are theirs. */
+  ancestors: string[]
+  /** Postgres: the tables inheriting from it, theirs too: a write to it may change their rows, and fire their triggers
+   *  and their foreign keys' actions (`alsoWrites` and `referencedBy` hold theirs). */
+  descendants: string[]
   /** Single-column foreign keys checked at the end of each statement: every non-`NULL` `column` value is the
    *  `parentColumn` of a row of `parent`. */
   references: { column: string; parent: string; parentColumn: string }[]

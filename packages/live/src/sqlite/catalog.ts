@@ -197,6 +197,8 @@ function catalogOf(answer: string, changeLog: boolean): Catalog {
       alsoReads: new Set(),
       alsoWrites: { insert: new Set(), update: new Set(), delete: new Set(), truncate: new Set() },
       referencedBy: [],
+      ancestors: [],
+      descendants: [],
       references: [],
       updateChangesOtherColumns: false,
       conflictReplace: definition?.conflictReplace !== false,

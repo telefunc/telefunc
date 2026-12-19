@@ -77,6 +77,8 @@ type CatalogRow = {
       | [table: string, columns: string[], parentColumns: string[], onDelete: string, onUpdate: string][]
       | null
     references: [column: string, parent: string, parentColumn: string][] | null
+    /** The tables it inherits from (`pg_inherits`). */
+    parents: string[] | null
   }[]
 }
 
@@ -164,7 +166,9 @@ select json_build_object(
       from pg_constraint f join pg_class p on p.oid = f.confrelid join pg_namespace ps on ps.oid = p.relnamespace
       join pg_attribute a on a.attrelid = f.conrelid and a.attnum = f.conkey[1]
       join pg_attribute pa on pa.attrelid = f.confrelid and pa.attnum = f.confkey[1]
-      where f.conrelid = c.oid and f.contype = 'f' and not f.condeferrable and cardinality(f.conkey) = 1)
+      where f.conrelid = c.oid and f.contype = 'f' and not f.condeferrable and cardinality(f.conkey) = 1),
+    'parents', (select json_agg(ps.nspname || '.' || p.relname) from pg_inherits i
+      join pg_class p on p.oid = i.inhparent join pg_namespace ps on ps.oid = p.relnamespace where i.inhrelid = c.oid)
   )), '[]') from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where c.relkind in ('r', 'p', 'v', 'm', 'f') and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname !~ '^pg_toast')
 )::text as catalog`
@@ -339,6 +343,8 @@ async function loadCatalog(query: (text: string) => Promise<string>): Promise<Ca
         onUpdate,
       })),
       references: (t.references ?? []).map(([column, parent, parentColumn]) => ({ column, parent, parentColumn })),
+      ancestors: [],
+      descendants: [],
       updateChangesOtherColumns: triggers.some(
         ([type]) => (type & TRIGGER_ROW) !== 0 && (type & TRIGGER_BEFORE) !== 0 && (type & TRIGGER_UPDATE) !== 0,
       ),
@@ -381,6 +387,7 @@ async function loadCatalog(query: (text: string) => Promise<string>): Promise<Ca
     // A write to a view writes its tables, or what its rules and `INSTEAD OF` triggers write.
     if (t.view) for (const write of WRITES_OF_ANY_KIND) alsoWrites[write] = 'all'
   }
+  inherit(row.tables, tables)
   // A function's writes change what writing those tables changes, as a write of the app's does: what their triggers and
   // rules write, and the rows their foreign keys' actions change. The views and policies calling one write that too.
   for (const [name, written] of functionWrites) {
@@ -399,6 +406,33 @@ async function loadCatalog(query: (text: string) => Promise<string>): Promise<Ca
     if (writes === 'all' || writes.size > 0) table.writes = writes
   }
   return catalog
+}
+
+/** Fills in each table's `ancestors` and `descendants` from its parents (`pg_inherits`), and gives each table what writing
+ *  its descendants changes besides their rows: a write to it reaches theirs. */
+function inherit(rows: CatalogRow['tables'], tables: Map<string, Table>): void {
+  const parentsOf = new Map(rows.map((t) => [`${t.schema}.${t.name}`, t.parents ?? []]))
+  for (const table of tables.values()) {
+    const pending = [...parentsOf.get(table.id)!]
+    while (pending.length > 0) {
+      const ancestor = tables.get(pending.pop()!)
+      if (!ancestor || table.ancestors.includes(ancestor.id)) continue
+      table.ancestors.push(ancestor.id)
+      ancestor.descendants.push(table.id)
+      pending.push(...parentsOf.get(ancestor.id)!)
+    }
+  }
+  for (const table of tables.values()) {
+    // A partitioned table's foreign keys are copied to its partitions: each counts once.
+    const keys = new Map(table.referencedBy.map((key) => [JSON.stringify(key), key]))
+    for (const descendant of table.descendants.map((id) => tables.get(id)!)) {
+      for (const write of WRITES_OF_ANY_KIND)
+        table.alsoWrites[write] = union([table.alsoWrites[write], descendant.alsoWrites[write]])
+      for (const key of descendant.referencedBy) keys.set(JSON.stringify(key), key)
+      if (descendant.updateChangesOtherColumns) table.updateChangesOtherColumns = true
+    }
+    table.referencedBy = [...keys.values()]
+  }
 }
 
 /** What a call of each function of the app's reads and writes (`Catalog.functionReads`, `Catalog.functionWrites`):

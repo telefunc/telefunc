@@ -375,7 +375,7 @@ class LiveDatabase {
         text: log.read,
         values: [after],
         done: (rows) => {
-          this.transactions.record(connection, (rows && log.changesOf(rows, after, catalog)) ?? unloggedChanges(plan))
+          this.record(connection, (rows && log.changesOf(rows, after, catalog)) ?? unloggedChanges(plan))
           // Unless the write changed the schema: the log is set up again, from the count then.
           if (rows?.length && this.loggedUpTo.has(connection)) this.loggedUpTo.set(connection, Number(rows.at(-1)![5]))
         },
@@ -642,7 +642,7 @@ class LiveDatabase {
       hiddenColumns,
       returnsRows: true,
       succeeded: (rows) => {
-        this.transactions.record(connection, changesOf(rows))
+        this.record(connection, changesOf(rows))
         return []
       },
       failed: () => {
@@ -654,9 +654,26 @@ class LiveDatabase {
     }
   }
 
+  /** Records `changes` on `connection`, each also as a change to the tables its table's rows are rows of too
+   *  (`Table.ancestors`), or may be (`Table.descendants`), by the columns of the same names. */
+  private record(connection: object, changes: Change[]): void {
+    const catalog = this.catalog
+    // Without a catalog, a schema change just forgot it: it changed any table.
+    if (!catalog) return this.transactions.record(connection, changes)
+    const recorded: Change[] = []
+    for (const change of changes) {
+      recorded.push(change)
+      const table = catalog.tables.get(change.table)
+      if (!table) continue
+      for (const id of table.ancestors) recorded.push({ ...change, table: id })
+      for (const id of table.descendants) recorded.push({ ...change, table: id })
+    }
+    this.transactions.record(connection, recorded)
+  }
+
   private statementFailed(connection: object, kept: () => Change[] = () => []): void {
     if (this.engine.failureAbortsTransaction) this.transactions.failed(connection)
-    else this.transactions.record(connection, kept())
+    else this.record(connection, kept())
   }
 
   /** What a statement that failed on SQLite may still have changed: what the statements before the one that failed in
@@ -695,7 +712,7 @@ class LiveDatabase {
         // Applied in order, after the whole text succeeded.
         return plan.plans.flatMap((p) => {
           const changes = this.changesOf(p, connection)
-          this.transactions.record(connection, changes)
+          this.record(connection, changes)
           return []
         })
       default:
