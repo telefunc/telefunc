@@ -74,6 +74,7 @@ export {
   onKick,
   onKickByIdentity,
   onCloseRoom,
+  onCloseAfterSeries,
   onWatchRoomBinary,
   onGetWatchedBinary,
   onPublishBufferAsServer,
@@ -1008,6 +1009,20 @@ async function onKickByIdentity(roomId: string, identity: string) {
 
 async function onCloseRoom(roomId: string) {
   await Room.close(roomId)
+}
+
+/** A new room's server view, and the last messages published just before the room closes: what the view reads. */
+async function onCloseAfterSeries() {
+  const roomId = `e2e-close-after-series:${crypto.randomUUID()}`
+  const room = await Room.create(roomId)
+  const subscribed: unknown[] = []
+  room.subscribe((data) => subscribed.push(data))
+  const messages = room.messages()
+  const first = messages.next()
+  for (const value of ['a', 'b', 'c']) await Room.publish(roomId, value)
+  await Room.close(roomId)
+  const reads = await Promise.all([first, messages.next(), messages.next(), messages.next()])
+  return { iterated: reads.map((read) => (read.done ? 'done' : read.value.data)), subscribed }
 }
 
 /** Two server listeners on one room view: the first writes into the bytes it gets, the second records what it got. */

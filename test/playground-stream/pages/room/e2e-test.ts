@@ -469,10 +469,11 @@ function testRoom(lane: LaneView) {
     snapshots: boolean[]
     lateOnClose: unknown
     lateAbortListeners: number
+    closedAfterSeries: { iterated: unknown[]; subscribed: unknown[] }
     isClosed: boolean[]
   }>(
     'close-handles',
-    'room: a leave or kick that empties a room onEmpty closes resolves, and Room.close() ends every handle: the leave callback sees the room closed and empty, onChange sees it closed once, an unsubscribe in onClose returns, an onClose added after fires, and an onChange or subscribe added after holds nothing',
+    'room: a leave or kick that empties a room onEmpty closes resolves, and Room.close() ends every handle: the leave callback sees the room closed and empty, onChange sees it closed once, an unsubscribe in onClose returns, an onClose added after fires, an onChange or subscribe added after holds nothing, and a server view reads what was published just before the close',
     (r) => {
       expect(r.leave).toBe('resolved')
       expect(r.kick).toBe('resolved')
@@ -484,6 +485,7 @@ function testRoom(lane: LaneView) {
       expect(r.snapshots).deep.equal([true])
       expect(r.lateOnClose).deep.equal({ type: 'closed' })
       expect(r.lateAbortListeners).toBe(0)
+      expect(r.closedAfterSeries).deep.equal({ iterated: ['a', 'b', 'c', 'done'], subscribed: ['a', 'b', 'c'] })
     },
   )
   testRoomScenario<{

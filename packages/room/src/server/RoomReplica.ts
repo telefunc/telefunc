@@ -385,6 +385,9 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
         if (this.model.metaWaiting) this.authority.metaWaiting()
         return
       case 'closed':
+        // What the replays hold came before the close: it goes out while the views that want it are open.
+        for (const handle of this.receivers) handle.local.replay.flushAll()
+        for (const stub of this.stubs) stub.replay.flushAll()
         if (!this.model.applyClosed()) return
         relay()
         this.teardown()

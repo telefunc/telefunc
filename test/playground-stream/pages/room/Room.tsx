@@ -94,6 +94,7 @@ import {
   onKick,
   onKickByIdentity,
   onCloseRoom,
+  onCloseAfterSeries,
   onWatchRoomBinary,
   onGetWatchedBinary,
   onPublishBufferAsServer,
@@ -1404,6 +1405,8 @@ function Room() {
           })
           closed.onChange(() => {}, { signal })
           closed.subscribe(() => {}, { signal })
+          // A server view reads what was published to a new room just before it closed.
+          const closedAfterSeries = await onCloseAfterSeries()
 
           await pollUntil(() => ({
             result: {
@@ -1416,6 +1419,7 @@ function Room() {
               snapshots,
               lateOnClose,
               lateAbortListeners,
+              closedAfterSeries,
               isClosed: [left.isClosed, kicked.isClosed],
             },
             done:
