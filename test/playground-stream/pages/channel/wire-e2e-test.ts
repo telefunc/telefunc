@@ -11,7 +11,8 @@ import { page, test, expect, expectLog, autoRetry, getServerUrl, sleep } from '@
 import { startFaultyLink } from '../../faulty-link'
 import type { Response, WebSocket } from 'playwright-chromium'
 import { WIRE_VERSION } from '../../../../packages/telefunc/wire-protocol/constants'
-import { messageFrames } from '../../../../packages/telefunc/wire-protocol/wire/frame'
+import { encode, messageFrames } from '../../../../packages/telefunc/wire-protocol/wire/frame'
+import { sseEvent } from '../../../../packages/telefunc/wire-protocol/wire/SseEvents'
 import { TAG } from '../../../../packages/telefunc/wire-protocol/wire/tags'
 import { navigate, getResult, countConnections, defined, withRoute, goAwayForGood } from '../../e2e-utils'
 import {
@@ -747,8 +748,8 @@ declare global {
     sendUnreadableOnUpload?: () => boolean
     /** The kind of each request the page made, in order. */
     requestKinds?: RequestKind[]
-    /** How many requests the page had made when its network last came back. */
-    onlineAt?: number
+    /** The index in `requestKinds` of the page's first streaming upload. */
+    firstUploadAt?: number
     /** The index in `requestKinds` of each SSE open whose event stream acknowledged a streaming upload. */
     uploadAcks?: number[]
     /** Resolves once the browser may send the upload the page is about to make. */
@@ -758,8 +759,10 @@ declare global {
 
 type RequestKind = 'open' | 'upload' | 'post'
 
-/** Record requests and the opens that acknowledge an upload. */
-function watchRequestKinds() {
+/** For `addInitScript`: `window.requestKinds` gets the kind of each request the page makes, its SSE opens, streaming
+ *  uploads and batch POSTs; each upload waits for `window.beforeUpload()` where the test exposes it. `uploadAcks` gets
+ *  each open whose event stream carries `ack`, the SSE event of an upload's ACK, as the page reads it. */
+function watchRequestKinds(ack: string) {
   const kinds: RequestKind[] = []
   const acks: number[] = []
   window.requestKinds = kinds
@@ -769,6 +772,7 @@ function watchRequestKinds() {
     const upload = init?.body instanceof ReadableStream
     const kind = upload ? 'upload' : new Headers(init?.headers).get('accept') === 'text/event-stream' ? 'open' : 'post'
     const n = kinds.push(kind) - 1
+    if (upload) window.firstUploadAt ??= n
     if (upload && window.beforeUpload) await window.beforeUpload()
     const response = await fetchPage(input, init)
     if (kind !== 'open' || response.body === null) return response
@@ -782,44 +786,24 @@ function watchRequestKinds() {
   function trackAcks(body: ReadableStream<Uint8Array>, n: number) {
     const reader = body.getReader()
     const decoder = new TextDecoder()
-    // Each event's data is one frame in base64url, whose first byte is its tag; a line may span reads, and the blank
-    // line after it ends the event.
-    let line = ''
-    let ack = false
-    /** Whether `chunk` ends an event that carries an ACK. */
-    const endsAck = (chunk: Uint8Array) => {
-      const lines = (line + decoder.decode(chunk, { stream: true })).split('\n')
-      line = lines.pop() ?? ''
-      let acked = false
-      for (const event of lines) {
-        const trimmed = event.endsWith('\r') ? event.slice(0, -1) : event
-        if (trimmed === '' && ack) {
-          acked = true
-          ack = false
-        } else if (trimmed.startsWith('data: ') && trimmed.length >= 10) {
-          ack = atob(trimmed.slice(6, 10).replaceAll('-', '+').replaceAll('_', '/')).charCodeAt(0) === 0x06
-        }
-      }
-      return acked
-    }
+    // The end of what was read, too short to hold a whole ACK: one may span reads.
+    let tail = ''
     return new ReadableStream<Uint8Array>(
       {
         pull: async (controller) => {
           const { done, value } = await reader.read()
           if (done) return controller.close()
-          const acked = endsAck(value)
+          const text = tail + decoder.decode(value, { stream: true }).replaceAll('\r', '')
+          tail = text.slice(1 - ack.length)
           // The page reads each chunk as it comes (no read-ahead), so the ACK counts once its reader has run.
           controller.enqueue(value)
-          if (acked) queueMicrotask(() => acks.push(n))
+          if (text.includes(ack)) queueMicrotask(() => acks.push(n))
         },
         cancel: (reason) => reader.cancel(reason),
       },
       { highWaterMark: 0 },
     )
   }
-  addEventListener('online', () => {
-    window.onlineAt = kinds.length
-  })
 }
 
 /** For `addInitScript`: `window.sendUnreadableOnUpload()` writes a frame of a tag no version has on the page's newest
@@ -933,24 +917,29 @@ function testUploadAfterNetworkLoss() {
     const context = await browser.newContext({ ignoreHTTPSErrors: true })
     // Stay offline through the first held PING.
     let networkLost = false
+    let back: ReturnType<typeof setTimeout> | undefined
     await context.exposeBinding('beforeUpload', async () => {
       if (networkLost) return
       networkLost = true
       await context.setOffline(true)
-      setTimeout(() => void context.setOffline(false), 2_000)
+      back = setTimeout(() => void context.setOffline(false), 2_000)
     })
     try {
       const own = await context.newPage()
-      await own.addInitScript(watchRequestKinds)
+      await own.addInitScript(watchRequestKinds, sseEvent(encode.streamRequestOpenAck()))
       await navigate(`${getServerUrl()}/channel`, undefined, own)
       await own.click('#wire-upload-refused-open')
       await autoRetry(async () => {
         expect((await cardOf(own))?.kept.close).toBe('open')
       })
-      // Wait for an upload ACK on a new connection.
+      // After the upload the network failed, an open acknowledges an upload, and the page uploads again.
       await autoRetry(async () => {
-        const acked = await own.evaluate(() => window.uploadAcks?.some((n) => n >= (window.onlineAt ?? Infinity)))
-        expect(acked).toBe(true)
+        const { failed, kinds, acks } = await own.evaluate(() => ({
+          failed: window.firstUploadAt ?? Infinity,
+          kinds: window.requestKinds ?? [],
+          acks: window.uploadAcks ?? [],
+        }))
+        expect([acks.some((n) => n > failed), kinds.includes('upload', failed + 1)]).deep.equal([true, true])
       })
       const before = (await own.evaluate(() => window.requestKinds?.length)) ?? 0
       for (let i = 0; i < 10; i++) {
@@ -966,6 +955,7 @@ function testUploadAfterNetworkLoss() {
       const reopened = second === -1 ? [] : kinds.slice(second)
       expect([networkLost, reopened.includes('upload'), kinds.slice(before)]).deep.equal([true, true, []])
     } finally {
+      clearTimeout(back)
       await context.close()
     }
   })
