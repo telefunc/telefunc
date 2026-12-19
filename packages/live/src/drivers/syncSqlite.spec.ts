@@ -158,11 +158,11 @@ describe('SQLite capture', () => {
   })
 
   it.each([
-    { order: 'A then B, which turned it on once wrapped', wrap: 'before', reads: ['a', 'b'] },
-    { order: 'A then B, which turned it on before wrapping', wrap: 'after', reads: ['a', 'b'] },
-    { order: 'B then A', wrap: 'before', reads: ['b', 'a'] },
-    { order: 'B alone', wrap: 'before', reads: ['b'] },
-  ] as const)("matches LIKE on one file by each connection's case_sensitive_like: $order", async ({ wrap, reads }) => {
+    { order: 'A then B, which turned it on once wrapped', wrap: 'before', told: { a: 0, b: 1 } },
+    { order: 'A then B, which turned it on before wrapping', wrap: 'after', told: { a: 0, b: 1 } },
+    { order: 'B then A', wrap: 'before', told: { b: 1, a: 0 } },
+    { order: 'B alone', wrap: 'before', told: { b: 1 } },
+  ] as const)("matches LIKE on one file by each connection's case_sensitive_like: $order", async ({ wrap, told }) => {
     const a = open('create table t (x text)', 'later')
     if (wrap === 'before') liveDatabaseOfFile(a.path, {})
     const b = new DatabaseSync(a.path)
@@ -170,11 +170,12 @@ describe('SQLite capture', () => {
     if (wrap === 'after') liveDatabaseOfFile(a.path, {})
     const text = "select * from t where x not like 'A%'"
     const stale: Record<string, () => Promise<number>> = {}
-    for (const read of reads) stale[read] = await watch(read === 'a' ? a.db : b, text)
+    for (const read of Object.keys(told)) stale[read] = await watch(read === 'a' ? a.db : b, text)
     a.db.prepare("insert into t values ('apple')").run()
     expect([a.db.prepare(text).all(), b.prepare(text).all()]).toEqual([[], [{ x: 'apple' }]])
-    expect(await stale.b!()).toBe(1)
-    if (stale.a) expect(await stale.a()).toBe(0)
+    const counted: Record<string, number> = {}
+    for (const read of Object.keys(told)) counted[read] = await stale[read]!()
+    expect(counted).toEqual(told)
   })
 
   it('asks for the value of an operand once for the connections of one file', async () => {
