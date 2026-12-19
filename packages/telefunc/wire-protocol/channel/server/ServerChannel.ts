@@ -452,9 +452,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     // Made before the first attached lossy send is measured: the attach may have handed lossy sends that still wait.
     const sends = this.lossyDelivery()
     if (!sends.replaces()) return 0
-    let held = this.peer.replaceableHeld()
-    for (const send of sends.waiting()) held += send.held
-    return held
+    return this.peer.replaceableHeld() + channelMemory.heldFrameBytes(sends.queuedBytes, sends.queuedCount)
   }
 
   private lossyDelivery(): LossyStream<LossySend> {

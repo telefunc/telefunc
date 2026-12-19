@@ -57,9 +57,14 @@ class LossyStream<U> {
     return this.mailbox.at(this.mailbox.length - 1)?.unit ?? null
   }
 
-  /** The sends waiting in the mailbox, oldest first. */
-  *waiting(): Iterable<U> {
-    for (const { unit } of this.mailbox) yield unit
+  /** The frame bytes of the sends waiting in the mailbox. */
+  get queuedBytes(): number {
+    return this.mailboxBytes
+  }
+
+  /** How many sends wait in the mailbox. */
+  get queuedCount(): number {
+    return this.mailbox.length
   }
 
   /** Whether a send made now takes the place of those waiting: its page is away, granted no more credit, or those
