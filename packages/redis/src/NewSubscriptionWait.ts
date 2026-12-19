@@ -101,17 +101,13 @@ class NewSubscriptionWait {
           if (refusedOn !== undefined) throw wait.refused.get(refusedOn)
           return await send(owned)
         } finally {
-          this.endWait(queue, wait, budget, waiting, charged)
+          // The last send of its wait, and of its budget, unmaps each.
+          if (--wait.sends === 0 && this.waitsByQueue.get(queue) === wait) this.waitsByQueue.delete(queue)
+          waiting.memory.letGo(charged)
+          if (--waiting.sends === 0) this.budgetsByKey.delete(budget)
         }
       },
     }
-  }
-
-  /** The send's turn ended: the last send of its wait, and of its budget, unmaps each. */
-  private endWait(queue: string, wait: Wait, budget: string, waiting: WaitingBudget, bytes: number): void {
-    if (--wait.sends === 0 && this.waitsByQueue.get(queue) === wait) this.waitsByQueue.delete(queue)
-    waiting.memory.letGo(bytes)
-    if (--waiting.sends === 0) this.budgetsByKey.delete(budget)
   }
 
   /** A wait for our new subscriptions on `channels`, including ones made meanwhile, behind the queue's wait it replaces.
