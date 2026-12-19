@@ -313,13 +313,14 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
   }
 
   function submit(submittable: Submittable): Submittable {
+    const observer = observe(submittable)
     // Wrapped now: the caller may read before the statement is planned, and rows only come after.
-    const cursor = isCursor(submittable) ? captureCursor(submittable) : undefined
+    const cursor = isCursor(submittable) ? captureCursor(submittable, observer) : undefined
     const send = async () => {
       const values = submittable.values ?? []
       if (!cursor) {
         // Rows reach the caller as events (an event-based `pg.Query`): run as written, nothing to strip.
-        settleWhenDone(submittable, live.statementFor(client, submittable.text, values, { rewrite: false }))
+        settleWhenDone(observer, live.statementFor(client, submittable.text, values, { rewrite: false }))
         return query(submittable)
       }
       let statement = live.statementFor(client, submittable.text, values)
@@ -334,15 +335,15 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
       cursor.begin(statement)
       return query(submittable)
     }
-    void turns.take(client, () => sendInTurn(submittable, send, cursor?.settled))
+    void turns.take(client, () => sendInTurn(submittable, send, cursor?.settled ?? observer.done))
     return submittable
   }
 
-  /** Sends `submittable` with `send`; its turn ends once its statement `settled`, else once the client is done with it. */
+  /** Sends `submittable` with `send`; its turn ends once its statement `settled`. */
   async function sendInTurn(
     submittable: Submittable,
     send: () => Promise<unknown>,
-    settled = doneWith(submittable),
+    settled: Promise<void>,
   ): Promise<void> {
     try {
       // A `pg-cursor` queues reads until it is submitted.
@@ -354,30 +355,28 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
     await settled
   }
 
-  /** Tells `statement` how a submittable that isn't a cursor ended: the client calls `handleReadyForQuery()` once it
-   *  did, after `handleError()` when it failed. */
-  function settleWhenDone(submittable: Submittable, statement: Statement): void {
-    const handleError = submittable.handleError?.bind(submittable)
-    const handleReadyForQuery = submittable.handleReadyForQuery?.bind(submittable)
+  /** Tells `statement` how a submittable that isn't a cursor ended: the client is ready for the next query once it did,
+   *  after it failed when it failed. */
+  function settleWhenDone(observer: Observer, statement: Statement): void {
     let failed = false
-    submittable.handleError = (err, connection) => {
+    observer.failed = () => {
       failed = true
       settleUnavailable(statement.failed())
-      handleError?.(err, connection)
     }
-    submittable.handleReadyForQuery = (connection) => {
+    observer.ready = () => {
       if (!failed) queueFollowUps(statement.succeeded([]))
-      handleReadyForQuery?.(connection)
     }
   }
 
   /** Strips the hidden columns from the rows of a cursor as they are read; returns how to give it its statement, and
    *  when the statement settled: once its last rows were read (`pg` is ready for the next query before they are), it
    *  was closed, or it failed. */
-  function captureCursor(cursor: Cursor): { begin: (statement: Statement) => void; settled: Promise<void> } {
+  function captureCursor(
+    cursor: Cursor,
+    observer: Observer,
+  ): { begin: (statement: Statement) => void; settled: Promise<void> } {
     const read = cursor.read.bind(cursor)
     const close = cursor.close.bind(cursor)
-    const handleError = cursor.handleError?.bind(cursor)
     let statement: Statement | undefined
     const hiddenRows: (string | null)[][] = []
     let hidden: string[] | undefined
@@ -417,10 +416,7 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
       return close(callback)
     }
     // Also when no read waits for its rows.
-    cursor.handleError = (err, connection) => {
-      settle(err)
-      handleError?.(err, connection)
-    }
+    observer.failed = settle
     const begin = (s: Statement) => {
       statement = s
       // Closed before it was sent: it returns nothing.
@@ -430,19 +426,26 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
   }
 }
 
-/** Settles once the client is done with `submittable`: it's ready for the next query, or its connection failed. */
-function doneWith(submittable: Submittable): Promise<void> {
-  return new Promise((resolve) => {
-    const { handleReadyForQuery, handleError } = submittable
-    submittable.handleReadyForQuery = (connection) => {
-      resolve()
-      handleReadyForQuery?.call(submittable, connection)
-    }
-    submittable.handleError = (err, connection) => {
-      resolve()
-      handleError?.call(submittable, err, connection)
-    }
-  })
+/** How the client is done with a submittable, as its handlers tell: `failed` when it failed, `ready` once the client
+ *  is ready for the next query (after `failed` when it failed); `done` settles at either. */
+type Observer = { done: Promise<void>; failed?: (err: Error) => void; ready?: () => void }
+
+/** Observes `submittable`, through its handlers, wrapped once. */
+function observe(submittable: Submittable): Observer {
+  const { handleReadyForQuery, handleError } = submittable
+  let settle = () => {}
+  const observer: Observer = { done: new Promise((resolve) => (settle = resolve)) }
+  submittable.handleError = (err, connection) => {
+    observer.failed?.(err)
+    settle()
+    handleError?.call(submittable, err, connection)
+  }
+  submittable.handleReadyForQuery = (connection) => {
+    observer.ready?.()
+    settle()
+    handleReadyForQuery?.call(submittable, connection)
+  }
+  return observer
 }
 
 function sent(config: PgQueryConfig, statement: Statement): PgQueryConfig {
