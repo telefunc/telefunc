@@ -196,7 +196,7 @@ describe('resolveDeferredRevivals placeholder validation', () => {
           throw new Error('unexpected')
         },
       },
-      { opened: [], pending: [] },
+      () => {},
       [outerType as ReplacerType<TypeContract, ClientReplacerContext>],
     )
     expect(() => stringify({ name: 'f', args: [{ __outer: true, inner: new Blob(['x']) }] }, { replacer })).toThrow(

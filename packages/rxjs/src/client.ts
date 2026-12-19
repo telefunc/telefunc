@@ -1,6 +1,4 @@
 import { config } from 'telefunc/client'
-// The extension opens channels as its values are serialized.
-import 'telefunc/__internal/channels'
 import type {
   TelefuncClientExtension,
   ReplacerType,

@@ -101,10 +101,6 @@
     "./__internal": {
       "types": "./dist/node/server/__internal.d.ts",
       "default": "./dist/node/server/__internal.js"
-    },
-    "./__internal/channels": {
-      "types": "./dist/wire-protocol/values/client/linkChannels.d.ts",
-      "default": "./dist/wire-protocol/values/client/linkChannels.js"
     }
   },
   "type": "module",

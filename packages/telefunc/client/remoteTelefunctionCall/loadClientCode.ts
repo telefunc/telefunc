@@ -1,19 +1,15 @@
-export { loadClientCode, loadStreams, loadChannels, linkChannels, getLoadedChannels, getLinkedChannels }
+export { loadClientCode, loadStreams, loadChannels, getLoadedChannels }
 export type { ClientCode }
 
 import { ConnectionError } from '../ConnectionError.js'
-import { assert, assertUsage } from '../../utils/assert.js'
 import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import type { CallAbort } from './CallAbort.js'
 import type * as Streams from '../../wire-protocol/values/client/chunks/streams.js'
-import type * as Channels from '../../wire-protocol/values/client/channels.js'
+import type * as Channels from '../../wire-protocol/values/client/chunks/channels.js'
 
 type ClientCode = { streams?: typeof Streams; channels?: typeof Channels }
 
-/** An extension must link channels before synchronous argument serialization. */
-const globalObject = getGlobalObject<ClientCode & { channelsLinked: boolean }>('client/loadClientCode.ts', () => ({
-  channelsLinked: false,
-}))
+const globalObject = getGlobalObject<ClientCode>('client/loadClientCode.ts', () => ({}))
 
 async function loadClientCode(abort: CallAbort, needs: { streams?: boolean; channels?: boolean }): Promise<ClientCode> {
   if (!needs.streams && !needs.channels) return {}
@@ -31,23 +27,8 @@ function loadChannels(abort: CallAbort): Promise<typeof Channels> {
   return abort.raceCall(importChannels)
 }
 
-function linkChannels(channels: typeof Channels): void {
-  globalObject.channels = channels
-  globalObject.channelsLinked = true
-}
-
 function getLoadedChannels(): typeof Channels | undefined {
   return globalObject.channels
-}
-
-function getLinkedChannels(): typeof Channels {
-  assertUsage(
-    globalObject.channelsLinked,
-    "A request extension that opens channels must import 'telefunc/__internal/channels' where it is registered.",
-  )
-  const { channels } = globalObject
-  assert(channels)
-  return channels
 }
 
 async function importStreams(): Promise<typeof Streams> {
