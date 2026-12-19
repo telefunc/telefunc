@@ -3,6 +3,7 @@ export type { CallOptions, Invoke, StubCall }
 
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
 import { hasProp } from '../../../utils/hasProp.js'
+import { markHandled } from '../../../utils/markHandled.js'
 
 /** Cloudflare's runtime starts none of a call's own retries more than 10 s after the call. A retry of ours starts none
  *  later either, from the first attempt; an overload pause and a lease write's deadline last as long. */
@@ -78,7 +79,7 @@ class OrderedStubs<Stub> {
   call<T>({ target, open, invoke, options = {} }: StubCall<Stub, T>): Promise<T> {
     this.sweepPauses()
     // Awaited once the calls ahead of it were sent, or never: a rejection before then is this call's to report.
-    if (typeof invoke !== 'function') invoke.catch(() => {})
+    if (typeof invoke !== 'function') markHandled(invoke)
     let line: Line<Stub>
     try {
       line = this.lineTo(target, open)

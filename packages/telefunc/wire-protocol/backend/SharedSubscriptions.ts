@@ -4,6 +4,7 @@ export type { BackendSubscription, SourceRules }
 import { assert } from '../../utils/assert.js'
 import { createDeferred, type Deferred } from '../../utils/createDeferred.js'
 import { Fifo } from '../../utils/Fifo.js'
+import { markHandled } from '../../utils/markHandled.js'
 import { utf8ByteLength } from '../../utils/utf8ByteLength.js'
 import { ChannelOverflowError } from '../channel/channelErrors.js'
 import { channelMemory } from '../channel/server/channelMemory.js'
@@ -405,6 +406,6 @@ class Consumer<Kind extends BroadcastKind> implements BackendSubscription {
 
 function createReadiness(): Deferred<void> {
   const readiness = createDeferred()
-  void readiness.promise.catch(() => {})
+  markHandled(readiness.promise)
   return readiness
 }

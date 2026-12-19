@@ -7,6 +7,7 @@ import {
   createDeferred,
   getOrCreate,
   heldFrameBytes,
+  markHandled,
   MemoryAccount,
   unrefTimer,
   type Deferred,
@@ -223,9 +224,8 @@ class RedisSubscriptions {
     const everyTrack = arm(channels.everyTrack)
     const everyMember = arm(channels.everyMember)
     const all = [lane, everyTrack, everyMember]
-    const delivery = Promise.all(all.flatMap((channel) => channel.armed)).then(() => {})
     // The subscriber connection can drop before the commit awaiting this delivery returns.
-    void delivery.catch(() => {})
+    const delivery = markHandled(Promise.all(all.flatMap((channel) => channel.armed)).then(() => {}))
     const tokenOf = (channel: { armed: unknown[] }) => (channel.armed.length === 0 ? '' : token)
     return {
       tokens: { lane: tokenOf(lane), everyTrack: tokenOf(everyTrack), everyMember: tokenOf(everyMember) },
