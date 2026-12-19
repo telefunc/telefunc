@@ -150,7 +150,6 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
   private unobserve: (() => void) | null = null
   /** Allocated on the first early message. Null once startup ends, including the drain of messages listeners add. */
   private early: { messages: Fifo<EarlyMessage<Kind>>; memory: MemoryAccount } | null | undefined
-  private startupFailure?: { error: unknown }
   /** It stopped or closed: what the attempt says from here on is ignored. */
   private finished = false
 
@@ -249,14 +248,12 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
     try {
       attempt = this.owner.driver.subscribe(this.source, this, this.holder)
     } catch (error) {
-      if (this.startupFailure) this.reportClosed(this.startupFailure.error)
-      else if (!this.finished) this.close(error)
+      if (!this.finished) this.close(error)
       return
     }
     // A driver can deliver synchronously inside subscribe(), before there is an attempt to stop.
     if (this.finished) {
       if (attempt.state() !== 'closed') stopLogged(() => attempt.unsubscribe())
-      if (this.startupFailure) this.reportClosed(this.startupFailure.error)
       return
     }
     this.attempt = attempt
@@ -289,16 +286,11 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
     this.clearEarly()
   }
 
+  /** Closed first: stopping its attempt may remove a consumer, which then still gets the failure. */
   private failStartup(error: unknown): void {
     const attempt = this.attempt
-    this.finish()
-    if (attempt === null) {
-      // A synchronous delivery can overflow before subscribe() returns its attempt to stop.
-      this.startupFailure = { error }
-      return
-    }
-    stopLogged(() => attempt.unsubscribe())
-    this.reportClosed(error)
+    this.close(error)
+    if (attempt !== null) stopLogged(() => attempt.unsubscribe())
   }
 
   private clearEarly(): void {
@@ -311,16 +303,11 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
     this.enter('lost')
   }
 
-  private close(reason: unknown): void {
-    this.finish()
-    this.reportClosed(reason)
-  }
-
   /** Its consumers' `ready` rejects: with the store's `BackendError` itself where the store refused it, else with this
    *  error, the driver's `reason` as its cause. Closed with a `reason`, it failed, which is reported once as this error,
    *  however many consumers share it; without one, the backend ended it on purpose. */
-  private reportClosed(reason: unknown): void {
-    this.startupFailure = undefined
+  private close(reason: unknown): void {
+    this.finish()
     const error = new Error(`Backend subscription closed: ${this.key}`, reason === undefined ? {} : { cause: reason })
     // Known before any consumer hears of the close.
     this.failure = reason instanceof BackendError ? reason : error
