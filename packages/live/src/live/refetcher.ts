@@ -38,7 +38,10 @@ class Refetcher {
       return
     }
     const wait = Math.max(this.lastStart + this.window, this.retry?.at ?? 0) - performance.now()
-    if (wait <= 0) return this.start()
+    if (wait <= 0) {
+      this.start()
+      return
+    }
     this.waiting = setTimeout(() => {
       this.waiting = undefined
       this.start()

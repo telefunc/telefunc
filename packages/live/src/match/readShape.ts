@@ -213,7 +213,8 @@ function analyzeRead(
   const tableOf = (select: Node) => {
     const scope = analysis.scopes.get(select)
     const [item, ...more] = (select.fromClause ?? []) as Node[]
-    if (!scope || scope.opaque.size > 0 || scope.aliases.size !== 1 || !item?.RangeVar || more.length > 0) return
+    if (!scope || scope.opaque.size > 0 || scope.aliases.size !== 1 || !item?.RangeVar || more.length > 0)
+      return undefined
     return [...scope.aliases.values()][0]
   }
   return {
@@ -642,7 +643,7 @@ function analyzeSublinks(
   flags: { top: boolean; outputOnly: boolean },
 ) {
   walk(node, (key, value) => {
-    if (key !== 'SubLink') return
+    if (key !== 'SubLink') return true
     analyzeSelect(value.subselect.SelectStmt, scope, analysis, flags)
     if (value.testexpr) markReferenced(value.testexpr, scope)
     return false
@@ -686,26 +687,30 @@ function resolveColumn(ref: Node, scope: Scope): { alias: Scoped; column: Column
  *  them all. */
 function markReferenced(node: unknown, scope: Scope): void {
   walk(node, (key, value) => {
-    if (key === 'SubLink') return false
-    if (key !== 'ColumnRef') return
-    const ref = { ColumnRef: value }
-    const found = resolveColumn(ref, scope)
-    if (found) {
-      if (found.alias.referenced !== 'all') found.alias.referenced.add(found.column.name)
-      return
-    }
-    const fields = names(value.fields)
-    const name = fields.at(-1)!
-    for (let s: Scope | undefined = scope; s; s = s.parent) {
-      for (const alias of s.aliases.values()) {
-        const qualifierMatches = fields.length >= 2 ? fields.at(-2) === alias.name : true
-        const wholeRow = fields.length === 1 && name === alias.name
-        if (!qualifierMatches && !wholeRow) continue
-        if (name === '*' || wholeRow) alias.referenced = 'all'
-        else if (alias.referenced !== 'all' && alias.table.column.has(name)) alias.referenced.add(name)
-      }
-    }
+    if (key === 'ColumnRef') markColumnRef(value, scope)
+    return key !== 'SubLink'
   })
+}
+
+/** Marks the column a `ColumnRef` names on its alias; one it can't resolve, or a whole row, on every alias it may be
+ *  of. */
+function markColumnRef(columnRef: Node, scope: Scope): void {
+  const found = resolveColumn({ ColumnRef: columnRef }, scope)
+  if (found) {
+    if (found.alias.referenced !== 'all') found.alias.referenced.add(found.column.name)
+    return
+  }
+  const fields = names(columnRef.fields)
+  const name = fields.at(-1)!
+  for (let s: Scope | undefined = scope; s; s = s.parent) {
+    for (const alias of s.aliases.values()) {
+      const qualifierMatches = fields.length >= 2 ? fields.at(-2) === alias.name : true
+      const wholeRow = fields.length === 1 && name === alias.name
+      if (!qualifierMatches && !wholeRow) continue
+      if (name === '*' || wholeRow) alias.referenced = 'all'
+      else if (alias.referenced !== 'all' && alias.table.column.has(name)) alias.referenced.add(name)
+    }
+  }
 }
 
 /** The aliases whose columns `node` names, as far as its column references resolve. */
@@ -808,8 +813,8 @@ function isRowsRead(select: Node, catalog: Pick<Catalog, 'aggregates'>): boolean
   if (select.groupClause || select.havingClause || select.windowClause) return false
   let rows = true
   walk(select.targetList, (key, value) => {
-    if (key === 'SubLink') return false
     if (key === 'FuncCall' && (value.over || isAggregateCall(value, catalog.aggregates))) rows = false
+    return key !== 'SubLink'
   })
   return rows
 }
