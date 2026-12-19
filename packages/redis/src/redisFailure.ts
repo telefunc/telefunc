@@ -13,6 +13,7 @@ import {
   isTimedOut,
   isUnsent,
   lastClusterReply,
+  REDIRECTION,
   type RedisClient,
 } from './ioredis.js'
 
@@ -84,12 +85,6 @@ const CODES: Readonly<Record<string, { code: Code; notRun: boolean; toDo?: strin
 /** How Redis 5 and 6 and Dragonfly wrap the reply to a call a script makes; such a reply proves nothing about running. */
 const IN_SCRIPT = /^ERR Error running script \(call to (?:f_)?[0-9a-f]+\): @user_script:\d+: (?:@user_script: \d+: )?-?/
 
-/** A Cluster's redirection, which ioredis follows until its redirections run out. */
-const REDIRECTION = /^(MOVED|ASK) /
-/** A node's answer while the command's slot is busy, which names no other node: ioredis tries again until its
- *  redirections run out. */
-const BUSY_SLOT = /^TRYAGAIN /
-
 /** A write script's guard's refusal before its first write (`refuseLua`, commands.ts), by its word: WRONGTYPE for a
  *  key of another type, ERR for a value, an order record too. Only the guard puts TFNOTRUN at the start of a reply. It
  *  stands until an operator changes the key. */
@@ -97,6 +92,11 @@ const GUARD_REFUSAL = /^TFNOTRUN (WRONGTYPE|ERR) /
 
 /** A subscription's start script's refusal before anything else, as its user's ACL denies the `INFO` it reads first. */
 const TF_INFO = /^TFINFO (.+)$/
+
+/** A reply's code: its first word, in capitals. */
+const REPLY_CODE = /^[A-Z][A-Z_]*$/
+/** A failed connection's system code, such as `ECONNREFUSED`. */
+const CONNECTION_CODE = /^E[A-Z]+$/
 
 /** What the backend reports of an error ioredis gave on a connection of `redis`'s, for a command that may write
  *  (`writes`) or one that can't: the one place a failure of Redis becomes Telefunc's `BackendError`, which says what
@@ -107,20 +107,34 @@ const TF_INFO = /^TFINFO (.+)$/
 function redisFailure(error: unknown, redis: RedisClient, writes: boolean): unknown {
   if (error instanceof BackendError || isBug(error)) return error
   if (error instanceof ClusterNodesFailed) {
-    // A refusal stands for the Cluster once every node it tried refused: a node that is only unreachable may let the
-    // backend in once it is back.
-    const failures = error.nodeErrors.map((nodeError) => redisFailure(nodeError, redis, writes))
-    const [first] = failures
-    if (first !== undefined && failures.every(isRefusal)) return first
+    const refusal = clusterRefusal(error, redis, writes)
+    if (refusal !== undefined) return refusal
   }
-  const where = addressOf(redis)
-  const outcome = (proof: boolean): BackendError['outcome'] => (!writes || proof ? 'not-run' : 'may-have-run')
   // A Cluster command ioredis gave up is told by the reply that ended it, as if that reply had come on its own: every
   // try before it was a redirection, MOVED, ASK, TRYAGAIN or CLUSTERDOWN, which ran nothing, as ioredis tries a command
   // again on those only and counts its redirections down before it reads a reply, so at an app's `maxRedirections: 0`
   // the first reply, whatever it is, ends it.
   const last = lastClusterReply(error)
-  const redirection = last === undefined ? undefined : REDIRECTION.exec(last)?.[1]
+  const gaveUp = last === undefined ? null : clusterGaveUp(last, redis)
+  if (gaveUp !== null) return gaveUp
+  const message = last ?? (isReplyError(error) ? error.message : undefined)
+  if (message === undefined) return unreachable(error, redis, writes)
+  return replyFailure(message, redis, writes)
+}
+
+/** A refusal stands for the Cluster once every node it tried refused: a node that is only unreachable may let the
+ *  backend in once it is back. */
+function clusterRefusal(error: ClusterNodesFailed, redis: RedisClient, writes: boolean): unknown {
+  const failures = error.nodeErrors.map((nodeError) => redisFailure(nodeError, redis, writes))
+  const [first] = failures
+  return first !== undefined && failures.every(isRefusal) ? first : undefined
+}
+
+/** The failure of a Cluster command ioredis gave up on, as `last`, the reply that ended it, was a redirection or a busy
+ *  slot; null for another reply. */
+function clusterGaveUp(last: string, redis: RedisClient): BackendError | null {
+  const where = addressOf(redis)
+  const redirection = REDIRECTION.exec(last)?.[1]
   if (redirection !== undefined) {
     // The reply says the node doesn't serve the slot now, not why: a reshard and a failover both answer it.
     return new BackendError({
@@ -132,34 +146,41 @@ function redisFailure(error: unknown, redis: RedisClient, writes: boolean): unkn
         "the command's slot",
     })
   }
-  if (last !== undefined && BUSY_SLOT.test(last)) {
-    return new BackendError({
-      code: 'unavailable',
-      outcome: 'not-run',
-      message: `The Redis Cluster at ${where} answered a command of Telefunc's Redis backend with TRYAGAIN more times than ioredis tries again, as the command's slot was busy, so it didn't run: a later call may succeed`,
-    })
-  }
-  const message = last ?? (isReplyError(error) ? error.message : undefined)
-  if (message === undefined && isTimedOut(error)) {
+  // A busy slot names no other node: ioredis tries the node again until its redirections run out.
+  if (!last.startsWith('TRYAGAIN ')) return null
+  return new BackendError({
+    code: 'unavailable',
+    outcome: 'not-run',
+    message: `The Redis Cluster at ${where} answered a command of Telefunc's Redis backend with TRYAGAIN more times than ioredis tries again, as the command's slot was busy, so it didn't run: a later call may succeed`,
+  })
+}
+
+/** A command Redis didn't answer: it timed out, or the connection failed. */
+function unreachable(error: unknown, redis: RedisClient, writes: boolean): BackendError {
+  const where = addressOf(redis)
+  if (isTimedOut(error)) {
     return new BackendError({
       code: 'unreachable',
-      outcome: outcome(false),
+      outcome: outcomeOf(writes, false),
       message: `Redis at ${where} didn't answer a command of Telefunc's Redis backend within ${commandTimeoutOf(redis)} ms: a later call may succeed once it answers`,
     })
   }
-  if (message === undefined) {
-    const code = connectionCode(error)
-    return new BackendError({
-      code: 'unreachable',
-      outcome: outcome(isUnsent(error)),
-      message: `Telefunc's Redis backend can't reach Redis at ${where}${code === undefined ? '' : ` (${code})`}`,
-    })
-  }
+  const code = connectionCode(error)
+  return new BackendError({
+    code: 'unreachable',
+    outcome: outcomeOf(writes, isUnsent(error)),
+    message: `Telefunc's Redis backend can't reach Redis at ${where}${code === undefined ? '' : ` (${code})`}`,
+  })
+}
+
+/** A command Redis answered with an error reply, `message`. */
+function replyFailure(message: string, redis: RedisClient, writes: boolean): BackendError {
+  const where = addressOf(redis)
   const info = TF_INFO.exec(message)?.[1]
   if (info !== undefined) {
     const failure = new BackendError({
       code: 'denied',
-      outcome: outcome(true),
+      outcome: outcomeOf(writes, true),
       message:
         `Redis at ${where} refused Telefunc's Redis backend ${info} by its user's ACL: allow that user +info, and ` +
         '+cluster|info on a Cluster, see https://telefunc.com/redis#a-redis-user-of-its-own',
@@ -168,32 +189,17 @@ function redisFailure(error: unknown, redis: RedisClient, writes: boolean): unkn
     return failure
   }
   if (message.startsWith('TFSTALE ')) return staleStart(where)
-  const guarded = GUARD_REFUSAL.exec(message)
-  if (guarded !== null) {
-    // In Telefunc's own words, as for every reply: the reply's text names the key.
-    const [word, held] =
-      guarded[1] === 'WRONGTYPE'
-        ? ['WRONGTYPE', 'a key of another type than Telefunc keeps there']
-        : ['ERR', "a value Telefunc didn't write"]
-    const failure = new BackendError({
-      code: 'failed',
-      outcome: outcome(true),
-      message:
-        `Redis at ${where} holds, under Telefunc's prefix, ${held}, so Telefunc's Redis backend changed nothing ` +
-        `(${word}): keep that prefix to Telefunc`,
-    })
-    refusals.set(failure, 'guard')
-    return failure
-  }
+  const guarded = GUARD_REFUSAL.exec(message)?.[1]
+  if (guarded !== undefined) return guardRefusal(guarded, where, writes)
   const wrapper = IN_SCRIPT.exec(message)
   const reply = wrapper === null ? message : message.slice(wrapper[0].length)
-  const shown = [reply, message].map((text) => text.split(' ', 1)[0]).find((word) => /^[A-Z][A-Z_]*$/.test(word ?? ''))
+  const shown = [reply, message].map((text) => text.split(' ', 1)[0]).find((word) => REPLY_CODE.test(word ?? ''))
   const tagged = shown === undefined ? '' : ` (${shown})`
   const row = REPLIES.find(({ wording }) => wording.test(reply))
   if (row !== undefined) {
     const failure = new BackendError({
       code: row.code,
-      outcome: outcome(row.notRun && wrapper === null),
+      outcome: outcomeOf(writes, row.notRun && wrapper === null),
       message: sentence(row.kind, where, tagged, isCluster(redis)),
     })
     if (row.stands) refusals.set(failure, row.kind)
@@ -202,11 +208,32 @@ function redisFailure(error: unknown, redis: RedisClient, writes: boolean): unkn
   const known = shown === undefined ? undefined : CODES[shown]
   return new BackendError({
     code: known?.code ?? 'failed',
-    outcome: outcome(known !== undefined && known.notRun && wrapper === null),
+    outcome: outcomeOf(writes, known !== undefined && known.notRun && wrapper === null),
     message:
       `Redis at ${where} failed a command of Telefunc's Redis backend${tagged}` +
       (known?.toDo === undefined ? ": Redis's log may say why" : `: ${known.toDo}`),
   })
+}
+
+/** A write script's guard's refusal, by its word, in Telefunc's own words, as for every reply: the reply's text names
+ *  the key. */
+function guardRefusal(word: string, where: string, writes: boolean): BackendError {
+  const held =
+    word === 'WRONGTYPE' ? 'a key of another type than Telefunc keeps there' : "a value Telefunc didn't write"
+  const failure = new BackendError({
+    code: 'failed',
+    outcome: outcomeOf(writes, true),
+    message:
+      `Redis at ${where} holds, under Telefunc's prefix, ${held}, so Telefunc's Redis backend changed nothing ` +
+      `(${word}): keep that prefix to Telefunc`,
+  })
+  refusals.set(failure, 'guard')
+  return failure
+}
+
+/** A command that can't write didn't run; one that may write didn't run only with `proof`. */
+function outcomeOf(writes: boolean, proof: boolean): BackendError['outcome'] {
+  return !writes || proof ? 'not-run' : 'may-have-run'
 }
 
 /** A record at `key`, read for a subscription's start, that the backend can't go on from: another client wrote it, or
@@ -275,7 +302,7 @@ function sentence(kind: Kind, where: string, tagged: string, cluster: boolean): 
 /** The system's code of a failed connection, such as `ECONNREFUSED`. */
 function connectionCode(error: unknown): string | undefined {
   if (!(error instanceof Error) || !('code' in error) || typeof error.code !== 'string') return undefined
-  return /^E[A-Z]+$/.test(error.code) ? error.code : undefined
+  return CONNECTION_CODE.test(error.code) ? error.code : undefined
 }
 
 /** A refusal that stands until an operator changes something: a row of `REPLIES` that `stands`, an ACL refusal, a

@@ -23,6 +23,7 @@ export {
   lastClusterReply,
   slotOf,
   formerMaster,
+  REDIRECTION,
 }
 export type { RedisClient, SubscriberSocket, FormerMaster }
 
@@ -248,10 +249,12 @@ function addressOf(redis: RedisClient): string {
   return sentinels?.length ? `Sentinel master ${name}` : `${host}:${port}`
 }
 
+const PORT_ONLY = /^\d+$/
+
 /** A Cluster startup node's host and port as ioredis reads it (an object, a port, a URL or `host:port`, with its
  *  defaults), or its socket path. */
 function nodeAddress(node: unknown): string {
-  if (typeof node === 'number' || (typeof node === 'string' && /^\d+$/.test(node))) return `127.0.0.1:${node}`
+  if (typeof node === 'number' || (typeof node === 'string' && PORT_ONLY.test(node))) return `127.0.0.1:${node}`
   if (typeof node === 'string') {
     if (node.startsWith('/') && !node.startsWith('//')) return node
     try {
@@ -403,6 +406,15 @@ type FormerMaster = {
 /** How long the backend waits on the master a slot had, which a failover may have taken down. */
 const FORMER_MASTER_MS = 2_000
 
+// The lines of `INFO replication` a former master is judged by.
+const REPLICATION_ID = /^master_replid:(\w+)/m
+const PREVIOUS_REPLICATION_ID = /^master_replid2:(\w+)/m
+const MASTER_ROLE = /^role:master\r?$/m
+/** The all-zero replication ID of a replica that never followed another history. */
+const NO_REPLICATION_ID = /^0+$/
+/** A Cluster's redirection of a command to another node, which ioredis follows until its redirections run out. */
+const REDIRECTION = /^(MOVED|ASK) /
+
 /** `node`, a Cluster node as the slot map named it; null where it can't be reached or answers otherwise. */
 async function formerMaster(cluster: Cluster, node: string): Promise<FormerMaster | null> {
   const at = node.lastIndexOf(':')
@@ -418,24 +430,24 @@ async function formerMaster(cluster: Cluster, node: string): Promise<FormerMaste
   })
   redis.on('error', () => {})
   const info = await readReplication(redis)
-  const history = info === null ? undefined : /^master_replid:(\w+)/m.exec(info)?.[1]
+  const history = info === null ? undefined : REPLICATION_ID.exec(info)?.[1]
   if (info === null || history === undefined) {
     redis.disconnect()
     return null
   }
-  const previous = /^master_replid2:(\w+)/m.exec(info)?.[1]
+  const previous = PREVIOUS_REPLICATION_ID.exec(info)?.[1]
   let reader: Promise<Redis | null> | undefined
   return {
-    master: /^role:master\r?$/m.test(info),
+    master: MASTER_ROLE.test(info),
     history,
     // A replica that never followed another history has an all-zero one.
-    previous: previous === undefined || /^0+$/.test(previous) ? null : previous,
+    previous: previous === undefined || NO_REPLICATION_ID.test(previous) ? null : previous,
     async serves(key) {
       try {
         await redis.exists(key)
         return true
       } catch (error) {
-        return error instanceof Error && /^(?:MOVED|ASK) /.test(error.message) ? false : null
+        return error instanceof Error && REDIRECTION.test(error.message) ? false : null
       }
     },
     replicaReader() {

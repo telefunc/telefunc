@@ -141,11 +141,13 @@ function heldReplyLua(reply: string, holds: Hold, key: string, otherwise?: strin
 end`
 }
 
+const LOCAL_PREFIX = /^local /
+
 /** Lua that makes `call`, the first command on the key `key` names, with its arguments as Lua expressions, by
  *  `redis.pcall` into `target` (a Lua name, `local` or not), checked by `heldReplyLua`. */
 function heldCallLua(target: string, holds: Hold, call: string, key: string): string {
   return `${target} = redis.pcall(${call})
-${heldReplyLua(target.replace(/^local /, ''), holds, key)}`
+${heldReplyLua(target.replace(LOCAL_PREFIX, ''), holds, key)}`
 }
 
 /** Lua that declares `name`, the table `raw` decodes to, refused where `raw` isn't the JSON Telefunc writes; `what`

@@ -702,23 +702,9 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
     const early = new Map<string, LaneFrame[]>()
     for (const frame of this.takeEarly()) getOrCreate(early, frame.lane, () => []).push(frame)
     const lanes = new Set([...starts.keys(), ...early.keys()])
-    for (const [laneKey, { history }] of resuming ? this.lanes : []) {
-      if (lanes.has(laneKey)) continue
-      // A member's lane missing from the starts left with its member; any other lane's order went with Redis's data.
-      if (!this.frames.lanesEndWithMembers) {
-        lanes.add(laneKey)
-      } else {
-        this.holder.leaveLane(this.laneName(laneKey), history, this)
-        this.lanes.delete(laneKey)
-      }
-    }
+    if (resuming) this.settleMissingLanes(lanes)
     this.transition('ready')
-    const left = new Set<string>()
-    if (before !== null && before !== now) left.add(before)
-    for (const laneKey of lanes) {
-      const follows = this.laneOf(laneKey).history.follows
-      if (follows !== null && follows !== now) left.add(follows)
-    }
+    const left = this.historiesLeft(lanes, before, now)
     let news = this.passedBySend || this.earlyOverflow
     this.passedBySend = false
     this.earlyOverflow = false
@@ -731,6 +717,31 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
       const pass = (frame: LaneFrame) => this.pass(lane, frame)
       lane.history.establish(this, starts.get(laneKey), early.get(laneKey) ?? [], resuming, pass, now, before ?? now)
     }
+  }
+
+  /** The lanes it had before it was lost that `lanes` misses. Where lanes end with their members, such a lane left with
+   *  its member and goes; otherwise its order went with Redis's data, and it joins `lanes`. */
+  private settleMissingLanes(lanes: Set<string>): void {
+    for (const [laneKey, { history }] of this.lanes) {
+      if (lanes.has(laneKey)) continue
+      if (!this.frames.lanesEndWithMembers) {
+        lanes.add(laneKey)
+        continue
+      }
+      this.holder.leaveLane(this.laneName(laneKey), history, this)
+      this.lanes.delete(laneKey)
+    }
+  }
+
+  /** The histories other than `now` that the attempt, from `before`, or one of `lanes` followed. */
+  private historiesLeft(lanes: Set<string>, before: string | null, now: string): Set<string> {
+    const left = new Set<string>()
+    if (before !== null && before !== now) left.add(before)
+    for (const laneKey of lanes) {
+      const follows = this.laneOf(laneKey).history.follows
+      if (follows !== null && follows !== now) left.add(follows)
+    }
+    return left
   }
 
   fail(error: unknown): void {
