@@ -18,22 +18,13 @@ async function staleAfterInsert(
   filter: (table: typeof b) => SQL,
   { held, inserted }: { held: string; inserted: string },
 ) {
-  const pglite = await emptyPGlite()
-  await pglite.exec(`create table a (id int primary key, v ${types.a});
-    create table b (id int primary key, v ${types.b}); insert into b values (1, ${held})`)
-  const db = liveDrizzle(drizzle(pglite))
-  const read = () => db.select({ id: a.id }).from(a).innerJoin(b, sql`${a.v} = ${b.v}`).where(filter(b))
-  // A telefunction call, as telefunc's server runs one: the response sends the `Live`.
-  const store = ((globalThis as any)._telefunc['getContext/async.ts'].asyncStore ??= new AsyncLocalStorage())
-  const live = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => read().live())
-  expect(live.send()).toEqual([])
-  let stale = false
-  live.onStale(() => (stale = true))
-  await db.execute(sql.raw(`insert into a values (1, ${inserted})`))
-  await new Promise((resolve) => setTimeout(resolve, 50))
-  const after = await read()
-  live.release()
-  await pglite.close()
+  const { sent, stale, after } = await liveAfter(
+    `create table a (id int primary key, v ${types.a});
+    create table b (id int primary key, v ${types.b}); insert into b values (1, ${held})`,
+    (db) => db.select({ id: a.id }).from(a).innerJoin(b, sql`${a.v} = ${b.v}`).where(filter(b)),
+    `insert into a values (1, ${inserted})`,
+  )
+  expect(sent).toEqual([])
   return { stale, after }
 }
 
@@ -105,6 +96,7 @@ async function liveAfter(schema: string, read: (db: ReturnType<typeof liveDb>) =
   const pglite = await emptyPGlite()
   await pglite.exec(schema)
   const db = liveDb(pglite)
+  // A telefunction call, as telefunc's server runs one: the response sends the `Live`.
   const store = ((globalThis as any)._telefunc['getContext/async.ts'].asyncStore ??= new AsyncLocalStorage())
   const live = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => read(db).live())
   const [sent, before] = [live.send(), await read(db)]
