@@ -1,22 +1,23 @@
-export { analyzeRead, SEED_LIMIT }
-export type { ReadShape, Alias, Join, Route, SortKey }
+export { analyzeRead }
+export type { ReadShape, Alias, TopAlias, ChildAlias, ExistsAlias, Join, Correlation, Route, SortKey, Bound }
+export type { HiddenColumn, ScopedRead, Scoped, ScopedJoin, ScopedCorrelation }
 
-import { readsOfCalls, type Catalog, type Table, type Column } from '../core/catalog.js'
-import type { Dialect } from '../core/dialect.js'
-import { isAggregateCall, names, quote, splitAnd, walk, type Node, type RangeVar } from '../core/tree.js'
+import { readsOfCalls, type Catalog, type Column, type Table } from '../core/catalog.js'
+import { isAggregateCall, names, splitAnd, walk, type Node, type RangeVar } from '../core/tree.js'
 import { compareAlike } from '../core/types.js'
 import type { TableSet } from '../core/vocabulary.js'
 import { allOf, ALWAYS, compileCondition, inListCondition, type Condition, type ValueSource } from './condition.js'
 import { isOperand, Operands, type Operand } from './operands.js'
-import { analyzeTally, type TallyContext, type TallyShape } from './tallyShape.js'
+import type { TallyShape } from './tallyShape.js'
 
-/** What a `SELECT` reads, from its text alone: one entry per table occurrence, and how to bound it by its result. */
+/** What a `SELECT` reads, from its text alone: one entry per table occurrence, and how to bound it by its result
+ *  (`instrument()`). */
 type ReadShape = {
   aliases: Alias[]
   /** Tables read without a known filter: views' tables, row-level security policies' tables, user functions. */
   alsoReads: TableSet
   /** Expressions appended to the select list, each in its text form (`Dialect.text()`). */
-  hiddenColumns: string[]
+  hiddenColumns: HiddenColumn[]
   /** For a set operation: each branch's own hidden columns, inserted before its `FROM` (a byte offset). */
   hiddenAt?: { from: number; columns: string[] }[]
   /** A query to run right after the read, on its connection, with the read's parameters at `params`: a tally's
@@ -33,10 +34,16 @@ type ReadShape = {
    *  several tables). */
   sort?: SortKey[]
   /** A `SELECT DISTINCT` of one table's columns: each result row carries those columns and how many rows have them. */
-  distinct?: { columns: Column[]; hidden: number[]; countHidden: number }
+  distinct?: { columns: { column: Column; hidden: number }[]; countHidden: number }
 }
 
-type Alias = {
+/** `column`: the column whose values it holds, which keys them; `undefined` for a count or a seed. */
+type HiddenColumn = { expression: string; column: Column | undefined }
+
+/** A table occurrence of the read, by how a change to its rows may alter the result. */
+type Alias = TopAlias | ChildAlias | ExistsAlias | (AliasOf & { role: 'other' })
+
+type AliasOf = {
   name: string
   table: Table
   /** On the null-extended side of an outer join: its rows don't decide which rows of the other side appear. */
@@ -45,39 +52,45 @@ type Alias = {
   condition: Condition
   routes: Route[]
   /** The columns the statement uses; `all` for `*` or a whole-row reference. */
-  referenced: Set<string> | 'all'
-  /** `top`: in the outer `FROM` of a read returning rows; `child`: in a subquery that only fills columns of the outer rows (a
-   *  relational include), tied to an outer row by `correlations`; `exists`: the table of an `EXISTS` filtering the
-   *  outer rows, tied to them by its one correlation; `other`: changes to matching rows always count. */
-  role: 'top' | 'child' | 'exists' | 'other'
-  /** Indexes into the hidden columns: this table's primary key, for `top`. */
-  primaryKeyHidden?: number[]
-  correlations: Correlation[]
-  /** For a `top` alias on the null-extended side: the outer rows it attaches to. */
-  partners: Correlation[]
-  /** For a `top` alias: the rows of other tables each of its result rows needs. */
-  joins: Join[]
-  /** For `exists`: the subquery, parenthesized; each result row carries how many rows it finds for it. */
-  existsQuery?: string
-  existsCountHidden?: number
+  referenced: ReadonlySet<string> | 'all'
 }
 
-/** `column = partner.partnerColumn` holds on every result row, and `partner` is an inner join or an `EXISTS`. */
+/** In the outer `FROM` of a read returning rows. */
+type TopAlias = AliasOf & {
+  role: 'top'
+  /** Its primary key's columns, and the hidden columns holding them; none for a `SELECT DISTINCT`. */
+  primaryKey: { column: Column; hidden: number }[]
+  /** On the null-extended side: the outer rows it attaches to. */
+  partners: Correlation[]
+  /** The rows of other tables each of its result rows needs. */
+  joins: Join[]
+  /** The hidden columns listing its `column` values for the joins of other tables (`Join.seed`). */
+  seeds: { column: Column; seed: number }[]
+}
+
+/** In a subquery that only fills columns of the outer rows (a relational include), tied to an outer row by
+ *  `correlations`. */
+type ChildAlias = AliasOf & { role: 'child'; correlations: Correlation[] }
+
+/** The table of an `EXISTS` filtering the outer rows, tied to them by `correlation`; each result row carries how many
+ *  rows it finds for it (`countHidden`). */
+type ExistsAlias = AliasOf & { role: 'exists'; correlation: Correlation; countHidden: number }
+
+/** `column = partner.partnerColumn` holds on every result row, and the partner is an inner join or an `EXISTS`. */
 type Join = {
   column: Column
-  partner: Alias
   partnerColumn: Column
   /** A foreign key of the partner table references `column`: a row just inserted has no partner yet. */
   referenced: boolean
-  /** For a `top` partner: index of the hidden column holding `partnerColumn`. */
-  hidden?: number
-  /** Index of the hidden column listing, as a JSON array, the `partnerColumn` values of the rows the partner's
-   *  routes allow; more than `SEED_LIMIT` aren't kept. */
-  seed?: number
+  /** For a `top` partner: the hidden column holding `partnerColumn`. */
+  hidden: number | undefined
+  /** For a `top` partner its routes filter: the hidden column listing, as a JSON array, the `partnerColumn` values of
+   *  the rows they allow; more than `SEED_LIMIT` aren't kept. */
+  seed: number | undefined
 }
 
-/** `column = parent.parentColumn`, with `hidden` the index of the parent column among the hidden columns. */
-type Correlation = { column: Column; parent: Alias; parentColumn: Column; hidden?: number }
+/** `column = parent.parentColumn`, with `hidden` the hidden column holding `parentColumn`. */
+type Correlation = { column: Column; parentColumn: Column; hidden: number }
 
 /** `column = value` or `column IN (values)`, or `column = ANY(operand)`: a row whose value isn't listed can't be part of
  *  the result. `derived`: from another table's route, through a join. */
@@ -90,9 +103,53 @@ type Bound = { kind: 'param'; index: number } | { kind: 'const'; text: string } 
 
 type SortKey = { column: Column; alias: Alias; descending: boolean; nullsFirst: boolean; hidden: number }
 
+/** What the scopes of a `SELECT` tell, before `instrument()` bounds it by its result. */
+type ScopedRead = {
+  select: Node
+  /** The statement's text, when it is the whole text sent. */
+  text: string | undefined
+  catalog: Catalog
+  aliases: Scoped[]
+  alsoReads: TableSet
+  operands: Operands
+  /** A read returning rows of its tables; `undefined` for any other. */
+  rows:
+    | {
+        sort: ScopedSortKey[] | undefined
+        /** A `SELECT DISTINCT`'s columns. */
+        distinct: Column[] | undefined
+        limit: Bound | undefined
+        offset: Bound | undefined
+      }
+    | undefined
+  /** The one table a plain `SELECT` reads, without subqueries or functions in its `FROM` (`TallyContext.tableOf()`). */
+  tableOf(select: Node): Scoped | undefined
+  /** The column of that table `ref` names. */
+  columnOf(select: Node, ref: Node): Column | undefined
+}
+
+type ScopedSortKey = { column: Column; alias: Scoped; descending: boolean; nullsFirst: boolean }
+
+/** A table occurrence as the scopes find it: its role may change until the whole statement is analyzed. */
+type Scoped = Omit<AliasOf, 'referenced'> & {
+  referenced: Set<string> | 'all'
+  role: Alias['role']
+  /** For `child` and `exists` (one): the outer rows it is tied to. */
+  correlations: ScopedCorrelation[]
+  /** For `top`: as `TopAlias`. */
+  partners: ScopedCorrelation[]
+  joins: ScopedJoin[]
+  /** For `exists`: the subquery, parenthesized. */
+  existsQuery?: string
+}
+
+type ScopedJoin = { column: Column; partner: Scoped; partnerColumn: Column; referenced: boolean }
+
+type ScopedCorrelation = { column: Column; parent: Scoped; parentColumn: Column }
+
 type Scope = {
   parent: Scope | undefined
-  aliases: Map<string, Alias>
+  aliases: Map<string, Scoped>
   /** Names in `FROM` that aren't tables: subqueries, functions, CTEs. Their columns are unknown here. */
   opaque: Set<string>
   ctes: Set<string>
@@ -102,11 +159,11 @@ type Scope = {
 }
 
 /** `alias.column = other.otherColumn` holds on every row of `alias` that can be part of the result. */
-type Edge = { alias: Alias; column: Column; other: Alias; otherColumn: Column }
+type Edge = { alias: Scoped; column: Column; other: Scoped; otherColumn: Column }
 
 type Analysis = {
   catalog: Catalog
-  aliases: Alias[]
+  aliases: Scoped[]
   alsoReads: Set<string> | 'all'
   /** The statement's text, when it is the whole text sent. */
   text: string | undefined
@@ -115,10 +172,8 @@ type Analysis = {
   operands: Operands
 }
 
-const SEED_LIMIT = 100
-
 /** `text`: the statement's text, when it is the whole text sent. */
-function analyzeRead(select: Node, catalog: Catalog, text?: string): ReadShape {
+function analyzeRead(select: Node, catalog: Catalog, text?: string): ScopedRead {
   const analysis: Analysis = {
     catalog,
     aliases: [],
@@ -127,54 +182,37 @@ function analyzeRead(select: Node, catalog: Catalog, text?: string): ReadShape {
     scopes: new Map(),
     operands: new Operands(catalog),
   }
-  const shape = shapeOf(select, analysis)
-  // Every operand is known once the whole statement is analyzed.
-  return { ...shape, operandQuery: analysis.operands.query() }
-}
-
-function shapeOf(select: Node, analysis: Analysis): ReadShape {
-  const { text } = analysis
   const top = analyzeSelect(select, undefined, { top: true, outputOnly: false }, analysis)
-  const returnsRows = top && isRowsRead(select, analysis.catalog)
+  const returnsRows = top && isRowsRead(select, catalog)
   const distinct = returnsRows && select.distinctClause ? distinctColumns(select, top, analysis) : undefined
   const rows = returnsRows && (!select.distinctClause || distinct) ? top : undefined
-  const shape: ReadShape = {
-    aliases: analysis.aliases,
-    alsoReads: analysis.alsoReads,
-    hiddenColumns: [],
-    operands: analysis.operands.list,
-  }
-  if (rows) {
-    addResultKeys(shape, select, rows, distinct, analysis)
-    return shape
-  }
-  for (const alias of shape.aliases) alias.role = 'other'
-  const tally = text ? analyzeTally(select, tallyContext(analysis, text)) : undefined
-  if (!tally) return shape
-  return {
-    ...shape,
-    tally: tally.shape,
-    hiddenColumns: tally.hiddenColumns,
-    hiddenAt: tally.hiddenAt,
-    state: { ...analysis.catalog.dialect.bindParams(tally.query), onlyWhenEmpty: false },
-  }
-}
-
-/** The scopes as the tally analysis needs them: a plain `SELECT` of one table, and its columns. */
-function tallyContext(analysis: Analysis, text: string): TallyContext {
+  if (!rows) for (const alias of analysis.aliases) alias.role = 'other'
   const tableOf = (select: Node) => {
     const scope = analysis.scopes.get(select)
     const [item, ...more] = (select.fromClause ?? []) as Node[]
     if (!scope || scope.opaque.size > 0 || scope.aliases.size !== 1 || !item?.RangeVar || more.length > 0) return
     return [...scope.aliases.values()][0]
   }
-  const columnOf = (select: Node, ref: Node) => {
-    const alias = tableOf(select)
-    const found = alias && resolveColumn(ref, analysis.scopes.get(select)!)
-    return alias && found?.alias === alias ? found.column : undefined
+  return {
+    select,
+    text,
+    catalog,
+    aliases: analysis.aliases,
+    alsoReads: analysis.alsoReads,
+    operands: analysis.operands,
+    rows: rows && {
+      sort: sortKeys(select, rows),
+      distinct,
+      limit: limitValue(select.limitCount),
+      offset: limitValue(select.limitOffset),
+    },
+    tableOf,
+    columnOf(select, ref) {
+      const alias = tableOf(select)
+      const found = alias && resolveColumn(ref, analysis.scopes.get(select)!)
+      return alias && found?.alias === alias ? found.column : undefined
+    },
   }
-  const { dialect, aggregates } = analysis.catalog
-  return { text, dialect, aggregates, aliases: analysis.aliases, tableOf, columnOf, operands: analysis.operands }
 }
 
 /** The columns of a plain `SELECT DISTINCT` listing only columns of its one table. */
@@ -302,7 +340,7 @@ function analyzeExists(
 }
 
 /** `table`'s `column` joined to `partnerColumn` of `partner`. */
-function joinOf(table: Table, column: Column, partner: Alias, partnerColumn: Column): Join {
+function joinOf(table: Table, column: Column, partner: Scoped, partnerColumn: Column): ScopedJoin {
   const referenced = partner.table.references.some(
     (key) => key.parent === table.id && key.column === partnerColumn.name && key.parentColumn === column.name,
   )
@@ -322,18 +360,18 @@ function outerReferences(node: unknown, scope: Scope): number {
   return count
 }
 
-type Filter = { conjunct: Node; nullableOnly?: Alias[] }
+type Filter = { conjunct: Node; nullableOnly?: Scoped[] }
 
 /** Compiles each alias's own conditions and routes; returns the equalities tying an alias to another. */
 function applyFilters(filters: Filter[], scope: Scope, operands: Operands): Edge[] {
   const edges: Edge[] = []
-  const ownFilters = new Map<Alias, Node[]>()
+  const ownFilters = new Map<Scoped, Node[]>()
   for (const { conjunct, nullableOnly } of filters) {
     markReferenced(conjunct, scope)
     if (hasSublink(conjunct)) continue
     const aliases = aliasesOf(conjunct, scope)
     if (!aliases) continue
-    const own = (alias: Alias) => scope.aliases.get(alias.name) === alias && appliesTo(alias, nullableOnly)
+    const own = (alias: Scoped) => scope.aliases.get(alias.name) === alias && appliesTo(alias, nullableOnly)
     for (const edge of equalityEdges(conjunct, scope)) if (own(edge.alias)) edges.push(edge)
     const [alias] = aliases
     if (aliases.size === 1 && own(alias!)) ownFilters.set(alias!, [...(ownFilters.get(alias!) ?? []), conjunct])
@@ -359,7 +397,7 @@ function addFromItem(
   analysis: Analysis,
   filters: Filter[],
   subqueries: (() => void)[],
-): Alias[] {
+): Scoped[] {
   if (item.RangeVar) {
     const rv = item.RangeVar as RangeVar
     const name = rv.alias?.aliasname ?? rv.relname
@@ -374,7 +412,7 @@ function addFromItem(
       return []
     }
     addAlsoReads(table, analysis)
-    const alias: Alias = {
+    const alias: Scoped = {
       name,
       table,
       nullable,
@@ -455,7 +493,7 @@ function analyzeSublinks(
 
 // ── Columns ──
 
-function resolveColumn(ref: Node, scope: Scope): { alias: Alias; column: Column } | undefined {
+function resolveColumn(ref: Node, scope: Scope): { alias: Scoped; column: Column } | undefined {
   const fields = names(ref.ColumnRef.fields)
   const name = fields.at(-1)!
   if (name === '*') return undefined
@@ -506,8 +544,8 @@ function markReferenced(node: unknown, scope: Scope): void {
   })
 }
 
-function aliasesOf(node: Node, scope: Scope): Set<Alias> | undefined {
-  const aliases = new Set<Alias>()
+function aliasesOf(node: Node, scope: Scope): Set<Scoped> | undefined {
+  const aliases = new Set<Scoped>()
   let resolved = true
   walk(node, (key, value) => {
     if (key !== 'ColumnRef') return
@@ -532,7 +570,7 @@ function equalityEdges(conjunct: Node, scope: Scope): Edge[] {
   ]
 }
 
-function usingEquality(column: string, left: Alias[], right: Alias[]): Node | undefined {
+function usingEquality(column: string, left: Scoped[], right: Scoped[]): Node | undefined {
   const l = left.find((a) => a.table.column.has(column))
   const r = right.find((a) => a.table.column.has(column))
   if (!l || !r) return undefined
@@ -611,71 +649,6 @@ function isRowsRead(select: Node, catalog: Pick<Catalog, 'aggregates'>): boolean
   return rows
 }
 
-function addResultKeys(
-  shape: ReadShape,
-  select: Node,
-  top: Scope,
-  distinct: Column[] | undefined,
-  { operands, catalog: { dialect } }: Analysis,
-): void {
-  const add = (expression: string) => {
-    const known = shape.hiddenColumns.indexOf(expression)
-    if (known !== -1) return known
-    shape.hiddenColumns.push(expression)
-    return shape.hiddenColumns.length - 1
-  }
-  const hidden = (alias: Alias, column: Column) =>
-    add(dialect.text(`${quote(alias.name)}.${quote(column.name)}`, column))
-  if (distinct) {
-    // A function of the distinct columns: it leaves which rows are distinct as it was.
-    const alias = shape.aliases[0]!
-    const partition = distinct.map((c) => `${quote(alias.name)}.${quote(c.name)}`).join(', ')
-    shape.distinct = {
-      columns: distinct,
-      hidden: distinct.map((c) => hidden(alias, c)),
-      countHidden: add(dialect.text(`count(*) OVER (PARTITION BY ${partition})`)),
-    }
-  }
-  for (const alias of top.aliases.values()) {
-    if (!distinct && alias.table.primaryKey.length > 0)
-      alias.primaryKeyHidden = alias.table.primaryKey.map((c) => hidden(alias, alias.table.column.get(c)!))
-  }
-  const seeds = new Set<number>()
-  for (const alias of shape.aliases) {
-    for (const c of [...alias.correlations, ...alias.partners]) c.hidden = hidden(c.parent, c.parentColumn)
-    if (alias.existsQuery)
-      alias.existsCountHidden = add(dialect.text(`(SELECT count(*) FROM ${alias.existsQuery} AS "__live_e")`))
-    for (const join of alias.joins) {
-      if (join.partner.role !== 'top') continue
-      join.hidden = hidden(join.partner, join.partnerColumn)
-      const routes = join.partner.routes.filter((r) => !r.derived)
-      if (routes.length === 0) continue
-      join.seed = add(seedOf(join.partner, join.partnerColumn, routes, operands.list, dialect))
-      seeds.add(join.seed)
-    }
-  }
-  shape.limit = limitValue(select.limitCount)
-  shape.offset = limitValue(select.limitOffset)
-  shape.sort = sortKeys(select, top, hidden)
-  if (seeds.size === 0) return
-  // The same row of hidden columns, with only the seeds.
-  const seedRow = shape.hiddenColumns.map((expression, i) => (seeds.has(i) ? expression : 'NULL'))
-  shape.state = { ...dialect.bindParams(`SELECT ${seedRow.join(', ')}`), onlyWhenEmpty: true }
-}
-
-/** The distinct `column` values of `alias`'s rows its `routes` allow, as a JSON array; up to `SEED_LIMIT + 1`. */
-function seedOf(alias: Alias, column: Column, routes: Route[], operands: Operand[], dialect: Dialect): string {
-  const name = quote(alias.name)
-  const value = (source: ValueSource) => (source.kind === 'operand' ? operands[source.index]!.expression : 'NULL')
-  const where = routes.map((route) =>
-    route.kind === 'anyOf'
-      ? `${name}.${quote(route.column.name)} = ANY(${operands[route.anyOf]!.expression})`
-      : `${name}.${quote(route.column.name)} IN (${route.values.map(value).join(', ')})`,
-  )
-  const values = `SELECT DISTINCT ${dialect.text(`${name}.${quote(column.name)}`, column)} AS "v" FROM ${alias.table.sqlName} AS ${name} WHERE ${where.join(' AND ')} LIMIT ${SEED_LIMIT + 1}`
-  return `(SELECT ${dialect.jsonAgg('"v"')} FROM (${values}) AS "__live_seed")`
-}
-
 function limitValue(node: Node | undefined): Bound | undefined {
   if (!node || node.A_Const?.isnull) return undefined
   if (node.ParamRef) return { kind: 'param', index: node.ParamRef.number - 1 }
@@ -683,10 +656,10 @@ function limitValue(node: Node | undefined): Bound | undefined {
   return { kind: 'unknown' }
 }
 
-function sortKeys(select: Node, scope: Scope, hidden: (alias: Alias, column: Column) => number): SortKey[] | undefined {
+function sortKeys(select: Node, scope: Scope): ScopedSortKey[] | undefined {
   // Without `ORDER BY` the database returns the rows in any order.
   if (!select.sortClause) return undefined
-  const keys: SortKey[] = []
+  const keys: ScopedSortKey[] = []
   for (const item of select.sortClause as Node[]) {
     const sortBy = item.SortBy
     const found = sortColumn(sortBy.node, select, scope)
@@ -694,12 +667,12 @@ function sortKeys(select: Node, scope: Scope, hidden: (alias: Alias, column: Col
     const descending = sortBy.sortby_dir === 'SORTBY_DESC'
     const nullsFirst =
       sortBy.sortby_nulls === 'SORTBY_NULLS_DEFAULT' ? descending : sortBy.sortby_nulls === 'SORTBY_NULLS_FIRST'
-    keys.push({ ...found, descending, nullsFirst, hidden: hidden(found.alias, found.column) })
+    keys.push({ ...found, descending, nullsFirst })
   }
   return keys
 }
 
-function sortColumn(node: Node, select: Node, scope: Scope): { alias: Alias; column: Column } | undefined {
+function sortColumn(node: Node, select: Node, scope: Scope): { alias: Scoped; column: Column } | undefined {
   const targets = (select.targetList ?? []) as Node[]
   if (node.A_Const?.ival) {
     const target = targets[(node.A_Const.ival.ival ?? 0) - 1]?.ResTarget
@@ -724,7 +697,7 @@ function hasSublink(node: Node): boolean {
   return found
 }
 
-function appliesTo(alias: Alias, nullableOnly: Alias[] | undefined): boolean {
+function appliesTo(alias: Scoped, nullableOnly: Scoped[] | undefined): boolean {
   return nullableOnly ? nullableOnly.includes(alias) : !alias.nullable
 }
 

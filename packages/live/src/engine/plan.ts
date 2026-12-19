@@ -5,6 +5,7 @@ import { callsVolatile, union, type Catalog, type Table } from '../core/catalog.
 import type { Cascade } from '../core/effects.js'
 import type { Node } from '../core/tree.js'
 import { HIDDEN_PREFIX, type TableSet } from '../core/vocabulary.js'
+import { instrument } from '../match/instrument.js'
 import { analyzeRead, type ReadShape } from '../match/readShape.js'
 import type { RoleChange, SettingName } from './roles.js'
 
@@ -102,11 +103,13 @@ type Plan =
 const READS_EVERYTHING: ReadShape = { aliases: [], alsoReads: 'all', hiddenColumns: [], operands: [] }
 
 function planRead(select: Node, text: string | undefined, catalog: Catalog): ReadPlan {
-  const shape = analyzeRead(select, catalog, text)
+  const shape = instrument(analyzeRead(select, catalog, text))
   const shareable = !callsVolatile(select, catalog) && !reachesVolatile(shape, catalog)
   if (shape.hiddenColumns.length === 0 || !text) return { kind: 'read', shape, liveText: undefined, shareable }
   const { dialect } = catalog
-  const splices = shape.hiddenAt ?? [{ from: dialect.topLevelFrom(text), columns: shape.hiddenColumns }]
+  const splices = shape.hiddenAt ?? [
+    { from: dialect.topLevelFrom(text), columns: shape.hiddenColumns.map((c) => c.expression) },
+  ]
   if (splices.some((s) => s.from === undefined)) return { kind: 'read', shape, liveText: undefined, shareable }
   let liveText = text
   // From the last: a splice leaves the byte offsets before it as they were.
