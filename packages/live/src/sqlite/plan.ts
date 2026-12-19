@@ -21,7 +21,7 @@ const READING_PRAGMAS = new Set(['table_info', 'table_xinfo', 'table_list', 'ind
   .add('foreign_key_list')
   .add('database_list')
 /** Pragmas that set how a connection runs, changing no row and no statement's meaning; `foreign_keys` too, turned on:
- *  the catalog of a connection without them knows no key, and every row a key's action changes is in the change log. */
+ *  every row a key's action changes is in the change log, and without one the catalog knows every key's actions. */
 const SETTING_PRAGMAS = new Set([
   'busy_timeout',
   'cache_size',

@@ -213,15 +213,16 @@ function catalogOf(answer: string, changeLog: boolean): Catalog {
       Object.assign(table, readOfView(t.sql, catalog))
       for (const write of ['insert', 'update', 'delete'] as const) table.alsoWrites[write] = 'all'
     }
-    // Foreign keys act only while `PRAGMA foreign_keys` is on.
-    for (const key of row.foreignKeys ? keysOf(t.keys) : []) {
+    // Foreign keys act only while `PRAGMA foreign_keys` is on. A connection without a change log may turn them on after
+    // the catalog loaded: their actions count, but no row is taken to have a parent before they're on.
+    for (const key of row.foreignKeys || !changeLog ? keysOf(t.keys) : []) {
       const parent = tables.get(`main.${lowerCase(key.parent)}`)
       if (!parent) continue
       const parentColumn = key.column && (key.parentColumn ?? parent.primaryKey[0])
       const columns = key.column && parentColumn ? { column: key.column, parentColumn } : {}
       parent.referencedBy.push({ table: table.id, ...columns, onDelete: key.onDelete, onUpdate: key.onUpdate })
       // A deferred key is checked when its transaction commits: until then a row may reference one not inserted yet.
-      if (columns.column && !definitions.get(table.id)?.deferred)
+      if (row.foreignKeys && columns.column && !definitions.get(table.id)?.deferred)
         table.references.push({ column: columns.column, parent: parent.id, parentColumn: columns.parentColumn! })
     }
   }

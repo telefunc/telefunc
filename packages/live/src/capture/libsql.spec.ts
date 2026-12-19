@@ -205,3 +205,30 @@ describe('a libSQL update of a table with a generated column', () => {
     client.close()
   })
 })
+
+describe('a libSQL delete cascading once foreign keys were turned off and on again', () => {
+  it('stales a read of the rows it cascades to', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'live-libsql-'))
+    folders.push(folder)
+    const client = createClient({ url: `file:${join(folder, 'db')}` })
+    await client.executeMultiple(`create table users (id integer primary key);
+      create table todos (id integer primary key, user_id integer references users on delete cascade);
+      insert into users values (1); insert into todos values (10, 1)`)
+    liveDatabaseOf(client, {})
+    // As a migration does.
+    await client.execute('pragma foreign_keys = off')
+    await client.execute('pragma foreign_keys = on')
+    const store = ((globalThis as any)._telefunc['getContext/async.ts'].asyncStore ??= new AsyncLocalStorage())
+    const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+      readLive(async () => (await client.execute('select id from todos where id = 10')).rows, 'the spec'),
+    )
+    let stale = 0
+    cell.onStale(() => stale++)
+    cell.send()
+    await client.execute('delete from users where id = 1')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect((await client.execute('select count(*) as n from todos')).rows[0]!.n).toBe(0)
+    expect(stale).toBe(1)
+    client.close()
+  })
+})
