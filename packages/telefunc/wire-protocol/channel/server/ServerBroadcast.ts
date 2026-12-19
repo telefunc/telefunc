@@ -544,10 +544,10 @@ type RouteSubscriptionOptions<Kind extends BroadcastKind> = {
 }
 
 /** Where a route's subscription is: none; inside its backend's subscribe, or the unsubscribe of the one a new plane
- *  replaces, which may deliver a message whose listener closes or opens it again (`wanted`), or replaces the plane
- *  (`replaced`: it subscribes again on the new one); or subscribed, its subscription in effect or not yet. */
+ *  replaces, which may deliver a message whose listener closes or opens it again (`wanted`); or subscribed, its
+ *  subscription in effect or not yet. */
 type RouteState = { tag: 'idle' } | RouteStarting | RouteSubscribed
-type RouteStarting = { tag: 'starting'; wanted: boolean; replaced: boolean }
+type RouteStarting = { tag: 'starting'; wanted: boolean }
 type RouteSubscribed = { tag: 'subscribed'; subscription: BackendSubscription }
 
 /** A route's subscription while wanted, until its backend ends it for good; a transport that replaces the plane gets
@@ -583,7 +583,6 @@ class RouteSubscription<Kind extends BroadcastKind> {
 
   /** Subscribes unless a subscription is live; throws outside a Cloudflare session. */
   open(): void {
-    followBroadcastPlane(this)
     if (this.state.tag === 'starting') this.state.wanted = true
     else if (this.state.tag === 'idle') this.subscribe()
   }
@@ -601,16 +600,14 @@ class RouteSubscription<Kind extends BroadcastKind> {
     if (state.tag === 'subscribed') state.subscription.unsubscribe()
   }
 
-  /** Subscribes on the plane that replaced this subscription's. */
+  /** Subscribes on the plane that replaced this subscription's. One starting checks the plane once it subscribed. */
   planeReplaced(): void {
-    const state = this.state
-    if (state.tag === 'starting') state.replaced = true
-    else if (state.tag === 'subscribed') this.resubscribe(state.subscription)
+    if (this.state.tag === 'subscribed') this.resubscribe(this.state.subscription)
   }
 
   /** Ends `previous` and subscribes on the plane in effect now, unless a close came while `previous` ended. */
   private resubscribe(previous: BackendSubscription): void {
-    const starting: RouteStarting = { tag: 'starting', wanted: true, replaced: false }
+    const starting: RouteStarting = { tag: 'starting', wanted: true }
     this.state = starting
     try {
       previous.unsubscribe()
@@ -620,19 +617,26 @@ class RouteSubscription<Kind extends BroadcastKind> {
     if (starting.wanted) this.subscribe()
   }
 
-  /** On the plane in effect now; the subscription keeps its own handle. */
+  /** On the plane in effect now, which it follows once subscribed there; the subscription keeps its own handle. */
   private subscribe(): void {
-    const starting: RouteStarting = { tag: 'starting', wanted: true, replaced: false }
+    const plane = getBroadcastPlane()
+    const starting: RouteStarting = { tag: 'starting', wanted: true }
     this.state = starting
     let subscription: BackendSubscription
     try {
-      subscription = getBroadcastPlane().subscribe({ route: this.route, listener: this.receiver })
+      subscription = plane.subscribe({ route: this.route, listener: this.receiver })
+    } catch (err) {
+      // It follows no plane it couldn't subscribe on (outside a Cloudflare session).
+      unfollowBroadcastPlane(this)
+      throw err
     } finally {
       this.state = { tag: 'idle' }
     }
     // A listener of a message its subscribe delivered closed it.
     if (!starting.wanted) return subscription.unsubscribe()
-    if (starting.replaced) return this.resubscribe(subscription)
+    // Or a transport replaced the plane.
+    if (plane !== getBroadcastPlane()) return this.resubscribe(subscription)
+    followBroadcastPlane(this)
     const subscribed: RouteSubscribed = { tag: 'subscribed', subscription }
     this.state = subscribed
     const tookEffect = () => {
