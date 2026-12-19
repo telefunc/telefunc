@@ -5,6 +5,7 @@ export { invokeChannelListener } from '../wire-protocol/channel/channel.js'
 export { tetherTo, untether } from '../utils/wrapProxy.js'
 export { MAX_CHANNELS_PER_CONNECTION, PUBLISH_HOLD_BYTES } from '../wire-protocol/constants.js'
 export { isChannelOverflowError } from '../wire-protocol/channel/channelErrors.js'
+export { isNetworkError } from '../shared/NetworkError.js'
 
 // Utilities the add-ons share with core.
 export { createDeferred, type Deferred } from '../utils/createDeferred.js'

@@ -313,6 +313,20 @@ describe('a Live in the browser', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it("calls again while the server can't be reached, told by another copy of telefunc", async () => {
+    // Loaded from telefunc's source: a second copy of its class, as an app bundling two copies has.
+    const { NetworkError } = await import('../../../telefunc/shared/NetworkError.js')
+    const { state, call } = app()
+    const live = call()
+    state.recall = async () => {
+      throw new NetworkError('No connection', false)
+    }
+    state.write()
+    await vi.advanceTimersByTimeAsync(600)
+    expect(state.signals).toHaveLength(2)
+    expect(live.isClosed).toBe(false)
+  })
+
   it('stops calling again once closed, while it waits to', async () => {
     const { state, call } = app()
     const live = call()

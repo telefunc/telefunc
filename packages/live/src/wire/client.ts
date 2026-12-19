@@ -2,9 +2,9 @@
 // its telefunction again each time it does. Registered by importing `@telefunc/live/wire`, which telefunc does in the
 // browser for every `.telefunc` file: a response carrying a `Live` can't arrive before it.
 
-import { Abort, config, NetworkError } from 'telefunc/client'
+import { Abort, config } from 'telefunc/client'
 import type { ClientReviverContext, ReviverType, TypeContract } from 'telefunc/client'
-import { isObject, Listeners } from 'telefunc/__internal'
+import { isNetworkError, isObject, Listeners } from 'telefunc/__internal'
 import { assertUsage, usageError } from '../assert.js'
 import { Closing, type Live, type LiveCloseCallback } from '../live.js'
 import { Refetcher } from '../refetcher.js'
@@ -147,7 +147,8 @@ class ClientLive<T> implements Live<T> {
     } catch (err) {
       // Aborted by `close()`.
       if (this.isClosed) return
-      if (err instanceof NetworkError) return this.retryLater()
+      // Another copy of telefunc's error too.
+      if (isNetworkError(err)) return this.retryLater()
       void this.end(err instanceof Error ? err : new Error(String(err)), (channel) => channel.close())
       return
     } finally {
