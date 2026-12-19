@@ -85,7 +85,8 @@ class PathEstimate {
    *  till the next sample (`time`); 0 until one measures it. A quiet path keeps it, as a prior once it stood idle
    *  (`onPrior`). */
   private capacity = 0
-  private readonly rounds: number[] = []
+  /** The last `BUSY_ROUNDS` delivery rates sampled, each with whether the path bound it. */
+  private readonly rounds: { rate: number; pathBound: boolean }[] = []
   /** When a receipt last said more was read, and when the mark it timed went: a delivery rate spans from them. */
   private deliveredAt = 0
   private firstSentAt = 0
@@ -429,9 +430,9 @@ class PathEstimate {
   private sampled(delivered: number, elapsed: number, pathBound: boolean): void {
     const rate = delivered / elapsed
     if (!pathBound && (rate < this.capacity || (this.capacity === 0 && delivered < WIRE_MARK_MIN_BYTES))) return
-    this.rounds.push(rate)
+    this.rounds.push({ rate, pathBound })
     if (this.rounds.length > BUSY_ROUNDS) this.rounds.shift()
-    this.capacity = Math.max(...this.rounds)
+    this.capacity = Math.max(...this.rounds.map((round) => round.rate))
   }
 
   /** The bytes that may go now, two turns' worth at least: the rate is measured from what the room let go. */
@@ -527,9 +528,10 @@ class PathEstimate {
 
   /** Whether lossy values of `bytes`, the oldest waiting since `oldestAt`, fall behind the path, so a newer one takes
    *  their place: the path carries the last of them no sooner than a round trip, its feedback's gap and the slack after
-   *  the oldest began to wait. */
+   *  the oldest began to wait. Their time on the path counts once a round the path bound measured it: one only the
+   *  sender bound says just that the path carries at least as much. */
   fallsBehind(bytes: number, oldestAt: number, now: number): boolean {
-    const carried = this.measured ? bytes / this.capacity : 0
+    const carried = this.rounds.some((round) => round.pathBound) ? bytes / this.capacity : 0
     return now - oldestAt + carried > this.round + this.feedbackGap + LOSSY_CONFIRM_SLACK_MS
   }
 }

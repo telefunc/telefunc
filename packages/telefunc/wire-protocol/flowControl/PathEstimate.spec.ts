@@ -345,12 +345,24 @@ describe('the lossy pace', () => {
   // Waiting all but 10 ms of a round trip and the slack, a value arrives past them where the path takes 20 ms to carry it.
   test('values fall behind where their wait and their time on the path pass a round trip and the slack', () => {
     const { path, send, deliver } = link({ rate: 50, oneWay: 200 })
+    // Data waited for room: the path bound the round that measures it.
+    path.rests(true)
     send(64 * 1024)
     deliver()
     const now = performance.now()
     const since = now - (path.baseRtt + LOSSY_CONFIRM_SLACK_MS - 10)
     expect(path.fallsBehind(20 * path.rate, since, now)).toBe(true)
     expect(path.fallsBehind(1, since, now)).toBe(false)
+  })
+
+  // A first burst handed at once times its round trip with it: the rate it gives is only what the sender had.
+  test('values fall behind by their wait alone while only the sender bound the rounds that measured the path', () => {
+    const { path, send, deliver } = link({ rate: 50, oneWay: 200 })
+    send(64 * 1024)
+    deliver()
+    const now = performance.now()
+    expect(path.fallsBehind(2 * (path.baseRtt + LOSSY_CONFIRM_SLACK_MS) * path.rate, now, now)).toBe(false)
+    expect(path.fallsBehind(1, now - (path.baseRtt + LOSSY_CONFIRM_SLACK_MS + 1), now)).toBe(true)
   })
 })
 
