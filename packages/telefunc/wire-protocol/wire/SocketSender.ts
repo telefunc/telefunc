@@ -47,11 +47,7 @@ type Early = {
   bytes: number
 }
 
-/** Sends one WebSocket's frames, each way the same. The small frames one task sends go in one message; a frame larger
- *  than a turn allows goes in PIECEs, one per message, between which the wire's control and other channels' turns go.
- *  What the path has no room for waits in its channel's lane (`WireMux`) for a receipt, so that one channel's backlog
- *  holds up no other's. A publish's shared body goes untouched: whole right behind its PUBLISH_TO, or in pieces each a
- *  PIECE descriptor and then a message of the body's own bytes. */
+/** Sends one WebSocket's frames: a task's small ones in one message, a large one in PIECEs, a backlog in its lane. */
 class SocketSender implements WireQueue {
   readonly path = new PathEstimate()
   private readonly socket: MessageSocket
