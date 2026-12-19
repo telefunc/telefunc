@@ -65,7 +65,7 @@ function roomMessages(source: Source, signal?: AbortSignal, memory?: QueueMemory
   }
 
   function finish(outcome: { error: unknown } | null): void {
-    if (end !== undefined && (end !== null || outcome === null)) return
+    if (end !== undefined) return
     end = outcome
     signal?.removeEventListener('abort', abort)
     untether(iterator)
