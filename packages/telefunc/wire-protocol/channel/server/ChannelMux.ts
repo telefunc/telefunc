@@ -371,8 +371,7 @@ class ChannelMux implements UpgradeStagesOwner {
   /** Releases timer, receive, send and upgrade state before detaching the closed wire's channels. */
   private dispose(entry: WireEntry, reason: WireClose): void {
     const { wire } = entry
-    entry.state.deadWireTimer.disarm()
-    clearInterval(entry.state.beat)
+    stopTimers(entry.state)
     entry.state.awaited.stop()
     entry.sender.close()
     this.stages.drop(wire)
@@ -851,7 +850,8 @@ class ChannelMux implements UpgradeStagesOwner {
   private commitUpgrade(retired: WireEntry, probe: WireEntry, session: Session, attempt: number): void {
     // The channels `retired` awaits, attached or not, are the probe's to await, with what they hold.
     retired.state.awaited.handOver(probe.state.awaited, probe)
-    retired.state.deadWireTimer.disarm()
+    // It holds no channels from here: they acknowledge on `probe`'s beat.
+    stopTimers(retired.state)
     probe.drains = retired
     retired.drainedBy = probe
     retired.holds = null
@@ -1163,4 +1163,10 @@ function resolveMuxServerOptions(): MuxServerOptions {
 // `ChannelMux` fully initialized, so defer until first access.
 function getGlobals(): { mux: ChannelMux } {
   return getGlobalObject('wire-protocol/channel/server/ChannelMux.ts', () => ({ mux: new ChannelMux() }))
+}
+
+/** A wire that closed or handed its session over keeps no timer: neither its ping deadline nor its beat. */
+function stopTimers(state: WireState): void {
+  state.deadWireTimer.disarm()
+  clearInterval(state.beat)
 }
