@@ -2,8 +2,9 @@ export {
   ACK_STATUS,
   PIECE_KIND,
   RECEIPT_ROW_BYTES,
-  RECEIPT_TIMING_BYTES,
-  RECEIPT_SPAN_BYTES,
+  RECEIPT_RELEASE_BYTES,
+  RECEIPT_RELEASED_FLAG,
+  receiptHeadBytes,
   encode,
   MESSAGE_FRAME_OVERHEAD_MAX_BYTES,
   PUBLISH_FRAME_OVERHEAD_MAX_BYTES,
@@ -77,6 +78,10 @@ const PIECE_TOTAL_MASK = 0x3fffffff
 const RECEIPT_ROW_BYTES = 14
 const RECEIPT_TIMING_BYTES = 12
 const RECEIPT_SPAN_BYTES = 8
+/** A RECEIPT's released channels: a u16 count, then a u16 ix each. */
+const RECEIPT_RELEASE_BYTES = 2
+/** A RECEIPT's flag bit for the channels its sender let go. */
+const RECEIPT_RELEASED_FLAG = 4
 /** A RECEIPT_REQ's demand row: u16 ix, u8 the credit axes that held its data back. */
 const DEMAND_ROW_BYTES = 3
 /** An ACK_RES's `ackedSeq` and status. */
@@ -235,6 +240,11 @@ function encodeJsonFrame(tag: number, payload: unknown): Uint8Array<ArrayBuffer>
   return frame
 }
 
+/** A RECEIPT's bytes ahead of its releases and rows: its header, its flags, and its timing and span where it has them. */
+function receiptHeadBytes(timed: boolean, spanned: boolean): number {
+  return HEADER + 1 + (timed ? RECEIPT_TIMING_BYTES : 0) + (spanned ? RECEIPT_SPAN_BYTES : 0)
+}
+
 /** Writes a RECEIPT's timing and its span, where it has them, at `offset`; returns the offset past them. */
 function writeReceiptTiming(frame: Uint8Array, offset: number, timing: ReceiptTiming | null): number {
   if (!timing) return offset
@@ -252,10 +262,10 @@ function writeReceiptTiming(frame: Uint8Array, offset: number, timing: ReceiptTi
 function writeReleased(frame: Uint8Array, offset: number, released: number[]): number {
   if (released.length === 0) return offset
   writeU16(frame, offset, released.length)
-  offset += 2
+  offset += RECEIPT_RELEASE_BYTES
   for (const ix of released) {
     writeU16(frame, offset, ix)
-    offset += 2
+    offset += RECEIPT_RELEASE_BYTES
   }
   return offset
 }
@@ -332,11 +342,11 @@ const encode = {
    *  [released: u16 n, n × u16 ix]([u16 ix][u32 lastSeq][u32 byteLimit][u32 msgLimit])* */
   receipt({ frontier, timing, released, rows }: Receipt): Uint8Array<ArrayBuffer> {
     const span = timing?.span ?? null
-    const releasedBytes = released.length === 0 ? 0 : 2 + 2 * released.length
-    const head = HEADER + 1 + (timing ? RECEIPT_TIMING_BYTES : 0) + (span ? RECEIPT_SPAN_BYTES : 0) + releasedBytes
+    const releasedBytes = released.length === 0 ? 0 : RECEIPT_RELEASE_BYTES * (1 + released.length)
+    const head = receiptHeadBytes(timing !== null, span !== null) + releasedBytes
     const frame = new Uint8Array(head + RECEIPT_ROW_BYTES * rows.length)
     writeHeader(frame, TAG.RECEIPT, 0, frontier)
-    frame[HEADER] = (timing ? 1 : 0) | (span ? 2 : 0) | (releasedBytes > 0 ? 4 : 0)
+    frame[HEADER] = (timing ? 1 : 0) | (span ? 2 : 0) | (releasedBytes > 0 ? RECEIPT_RELEASED_FLAG : 0)
     let offset = writeReceiptTiming(frame, HEADER + 1, timing)
     offset = writeReleased(frame, offset, released)
     for (const row of rows) {
@@ -666,14 +676,14 @@ function decodeReceipt(frame: Uint8Array, payload: Uint8Array): Receipt {
     offset += RECEIPT_SPAN_BYTES
   }
   const released: number[] = []
-  if (flags & 4) {
-    assertProtocol(payload.length >= offset + 2, 'RECEIPT released too short')
+  if (flags & RECEIPT_RELEASED_FLAG) {
+    assertProtocol(payload.length >= offset + RECEIPT_RELEASE_BYTES, 'RECEIPT released too short')
     const n = readU16(payload, offset)
-    offset += 2
+    offset += RECEIPT_RELEASE_BYTES
     assertProtocol(n >= 1 && n <= MAX_CHANNELS_PER_CONNECTION, `RECEIPT releases ${n} channels`)
-    assertProtocol(payload.length >= offset + 2 * n, 'RECEIPT released too short')
+    assertProtocol(payload.length >= offset + RECEIPT_RELEASE_BYTES * n, 'RECEIPT released too short')
     const named = new Set<number>()
-    for (const end = offset + 2 * n; offset < end; offset += 2) {
+    for (const end = offset + RECEIPT_RELEASE_BYTES * n; offset < end; offset += RECEIPT_RELEASE_BYTES) {
       const ix = readU16(payload, offset)
       assertProtocol(!named.has(ix), 'RECEIPT releases a channel twice')
       named.add(ix)

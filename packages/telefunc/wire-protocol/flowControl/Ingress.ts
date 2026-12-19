@@ -3,14 +3,13 @@ export type { IngressOwner }
 
 import { LOSSY_RTT_WINDOW_MS } from '../constants.js'
 import {
+  RECEIPT_RELEASE_BYTES,
   RECEIPT_ROW_BYTES,
-  RECEIPT_SPAN_BYTES,
-  RECEIPT_TIMING_BYTES,
   encode,
+  receiptHeadBytes,
   type GrantRow,
   type ReceiptReq,
 } from '../wire/frame.js'
-import { HEADER } from '../wire/header.js'
 import type { SentUrgency, Urgency } from './credit.js'
 
 const SPREAD_SLACK_MS = 30
@@ -123,8 +122,7 @@ class Ingress {
   /** The bytes of the receipt owed ahead of its releases and rows: its header, flags and timing. */
   private headBytes(): number {
     const { latest, prior } = this
-    if (latest === null) return HEADER + 1
-    return HEADER + 1 + RECEIPT_TIMING_BYTES + (hasSpan(prior, latest) ? RECEIPT_SPAN_BYTES : 0)
+    return receiptHeadBytes(latest !== null, latest !== null && hasSpan(prior, latest))
   }
 
   /** The receipt owed, as it goes now, in at most `maxBytes`. */
@@ -154,8 +152,8 @@ class Ingress {
     const released: number[] = []
     if (this.rows.size === 0) {
       for (const ix of this.released) {
-        // The first release also takes the u16 count ahead of them.
-        const size = released.length === 0 ? 4 : 2
+        // The first release also takes the count ahead of them.
+        const size = released.length === 0 ? 2 * RECEIPT_RELEASE_BYTES : RECEIPT_RELEASE_BYTES
         if (room < size) break
         released.push(ix)
         this.released.delete(ix)
