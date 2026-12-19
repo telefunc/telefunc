@@ -205,7 +205,7 @@ function analyzeRead(
     scopes: new Map(),
     operands: new Operands(catalog),
   }
-  const top = analyzeSelect(select, undefined, { top: true, outputOnly: false }, analysis)
+  const top = analyzeSelect(select, undefined, analysis, { top: true, outputOnly: false })
   const returnsRows = top && isRowsRead(select, catalog)
   const distinct = returnsRows && select.distinctClause ? distinctColumns(select, top, analysis) : undefined
   const rows = returnsRows && (!select.distinctClause || distinct) ? top : undefined
@@ -264,8 +264,8 @@ function distinctColumns(select: Node, top: Scope, analysis: Analysis): Column[]
 function analyzeSelect(
   stmt: Node,
   parent: Scope | undefined,
-  flags: { top: boolean; outputOnly: boolean },
   analysis: Analysis,
+  flags: { top: boolean; outputOnly: boolean },
 ): Scope | undefined {
   const scope: Scope = {
     parent,
@@ -280,15 +280,15 @@ function analyzeSelect(
   for (const cte of (stmt.withClause?.ctes ?? []) as Node[]) {
     const query = cte.CommonTableExpr.ctequery
     if (query.SelectStmt)
-      analyzeSelect(query.SelectStmt, parent, { top: false, outputOnly: flags.outputOnly }, analysis)
+      analyzeSelect(query.SelectStmt, parent, analysis, { top: false, outputOnly: flags.outputOnly })
     else readsEverything(analysis)
     scope.ctes.add(cte.CommonTableExpr.ctename)
   }
   if (stmt.op && stmt.op !== 'SETOP_NONE') {
     // spellcheck-ignore: `larg` and `rarg` are the parse tree's names
-    analyzeSelect(stmt.larg, scope, { top: false, outputOnly: flags.outputOnly }, analysis)
-    analyzeSelect(stmt.rarg, scope, { top: false, outputOnly: flags.outputOnly }, analysis)
-    analyzeOrdering(stmt, scope, flags, analysis)
+    analyzeSelect(stmt.larg, scope, analysis, { top: false, outputOnly: flags.outputOnly })
+    analyzeSelect(stmt.rarg, scope, analysis, { top: false, outputOnly: flags.outputOnly })
+    analyzeOrdering(stmt, scope, analysis, flags)
     return undefined
   }
   analysis.scopes.set(stmt, scope)
@@ -304,7 +304,7 @@ function analyzeSelect(
   const filters: Filter[] = []
   const subqueries: (() => void)[] = []
   for (const item of (stmt.fromClause ?? []) as Node[])
-    addFromItem(item, false, scope, flags, analysis, filters, subqueries)
+    addFromItem(item, false, scope, analysis, filters, subqueries, flags)
   for (const conjunct of splitAnd(stmt.whereClause)) filters.push({ conjunct })
   const edges = applyFilters(filters, scope, analysis.operands)
   scope.edges = edges
@@ -315,21 +315,21 @@ function analyzeSelect(
     const sublink = conjunct.SubLink
     const negated = conjunct.BoolExpr?.boolop === 'NOT_EXPR' ? conjunct.BoolExpr.args[0].SubLink : undefined
     if (flags.top && !nullableOnly && sublink?.subLinkType === 'EXISTS_SUBLINK')
-      analyzeExists(sublink, scope, subFlags, analysis)
+      analyzeExists(sublink, scope, analysis, subFlags)
     else if (flags.top && !nullableOnly && negated?.subLinkType === 'EXISTS_SUBLINK')
-      analyzeExists(negated, scope, subFlags, analysis, { negated: true })
-    else if (flags.top && !nullableOnly && isInSubquery(sublink)) analyzeIn(sublink, scope, subFlags, analysis)
-    else analyzeSublinks(conjunct, scope, subFlags, analysis)
+      analyzeExists(negated, scope, analysis, { ...subFlags, negated: true })
+    else if (flags.top && !nullableOnly && isInSubquery(sublink)) analyzeIn(sublink, scope, analysis, subFlags)
+    else analyzeSublinks(conjunct, scope, analysis, subFlags)
   }
   for (const target of (stmt.targetList ?? []) as Node[]) {
-    analyzeSublinks(target, scope, { top: false, outputOnly: flags.top || flags.outputOnly }, analysis)
+    analyzeSublinks(target, scope, analysis, { top: false, outputOnly: flags.top || flags.outputOnly })
     markReferenced(target, scope)
   }
   for (const clause of [stmt.groupClause, stmt.havingClause, stmt.distinctClause, stmt.windowClause]) {
-    analyzeSublinks(clause, scope, subFlags, analysis)
+    analyzeSublinks(clause, scope, analysis, subFlags)
     markReferenced(clause, scope)
   }
-  analyzeOrdering(stmt, scope, flags, analysis)
+  analyzeOrdering(stmt, scope, analysis, flags)
 
   for (const { alias, column, other, otherColumn } of edges) {
     const correlation = { column, parent: other, parentColumn: otherColumn }
@@ -351,17 +351,16 @@ function analyzeSelect(
 function analyzeExists(
   sublink: Node,
   scope: Scope,
-  flags: { top: boolean; outputOnly: boolean },
   analysis: Analysis,
-  { negated = false } = {},
+  flags: { top: boolean; outputOnly: boolean; negated?: boolean },
 ): void {
   const subquery = sublink.subselect.SelectStmt
-  const child = oneTableOf(subquery, analyzeSelect(subquery, scope, flags, analysis))
+  const child = oneTableOf(subquery, analyzeSelect(subquery, scope, analysis, flags))
   if (!child) return
   const outer = child.sub.edges.filter((e) => e.alias === child.alias && e.other !== child.alias)
   if (outer.length !== 1 || outerReferences(subquery.whereClause, child.sub) !== 1) return
   // A row found takes its outer row out: nothing to count.
-  if (negated) {
+  if (flags.negated) {
     filters(outer[0]!, 'anti', scope)
     return
   }
@@ -371,10 +370,10 @@ function analyzeExists(
 
 /** `outer.y IN (SELECT child.x FROM child WHERE …)`, or `= ANY (…)`, in the outer `WHERE`: as `EXISTS (… AND child.x =
  *  outer.y)`, the subquery referencing no outer row. */
-function analyzeIn(sublink: Node, scope: Scope, flags: { top: boolean; outputOnly: boolean }, analysis: Analysis) {
+function analyzeIn(sublink: Node, scope: Scope, analysis: Analysis, flags: { top: boolean; outputOnly: boolean }) {
   markReferenced(sublink.testexpr, scope)
   const subquery = sublink.subselect.SelectStmt
-  const child = oneTableOf(subquery, analyzeSelect(subquery, scope, flags, analysis))
+  const child = oneTableOf(subquery, analyzeSelect(subquery, scope, analysis, flags))
   // Each listed value is one row of the table: no `DISTINCT` or `LIMIT` picks among them.
   if (!child || subquery.distinctClause || subquery.limitCount || subquery.limitOffset) return
   const [target, ...more] = subquery.targetList as Node[]
@@ -485,10 +484,10 @@ function addFromItem(
   item: Node,
   nullable: boolean,
   scope: Scope,
-  flags: { top: boolean; outputOnly: boolean },
   analysis: Analysis,
   filters: Filter[],
   subqueries: (() => void)[],
+  flags: { top: boolean; outputOnly: boolean },
 ): Scoped[] {
   if (item.RangeVar) {
     const rv = item.RangeVar as RangeVar
@@ -505,7 +504,7 @@ function addFromItem(
     }
     const subFlags = { top: false, outputOnly: flags.outputOnly }
     const view =
-      table.definition && filtersOneTable(table.definition) && pullUp(table.definition, undefined, subFlags, analysis)
+      table.definition && filtersOneTable(table.definition) && pullUp(table.definition, undefined, analysis, subFlags)
     if (view) {
       // Read for the functions its definition calls: whether they're volatile or write (`Table.volatile`, `writes`).
       if (analysis.alsoReads !== 'all') analysis.alsoReads.add(table.id)
@@ -535,9 +534,9 @@ function addFromItem(
     const type = join.jointype as string
     const leftNullable = nullable || type === 'JOIN_RIGHT' || type === 'JOIN_FULL'
     // spellcheck-ignore: `larg` is the parse tree's name
-    const left = addFromItem(join.larg, leftNullable, scope, flags, analysis, filters, subqueries)
+    const left = addFromItem(join.larg, leftNullable, scope, analysis, filters, subqueries, flags)
     const rightNullable = nullable || type === 'JOIN_LEFT' || type === 'JOIN_FULL'
-    const right = addFromItem(join.rarg, rightNullable, scope, flags, analysis, filters, subqueries)
+    const right = addFromItem(join.rarg, rightNullable, scope, analysis, filters, subqueries, flags)
     // An `ON` condition decides which rows of the null-extended side join; the other side's rows appear anyway.
     const filtered =
       type === 'JOIN_INNER' ? undefined : type === 'JOIN_LEFT' ? right : type === 'JOIN_RIGHT' ? left : []
@@ -552,7 +551,7 @@ function addFromItem(
     const sub = item.RangeSubselect
     if (!sub.lateral && sub.alias && !sub.alias.colnames && filtersOneTable(sub.subquery.SelectStmt)) {
       const subFlags = { top: false, outputOnly: flags.outputOnly }
-      const lineage = pullUp(sub.subquery.SelectStmt, scope.parent, subFlags, analysis)
+      const lineage = pullUp(sub.subquery.SelectStmt, scope.parent, analysis, subFlags)
       if (!lineage) {
         scope.opaque.add(sub.alias.aliasname)
         return []
@@ -564,7 +563,7 @@ function addFromItem(
     const lateralOutput = sub.lateral && nullable && (flags.top || flags.outputOnly)
     const subFlags = { top: false, outputOnly: flags.outputOnly || lateralOutput }
     subqueries.push(() =>
-      analyzeSelect(sub.subquery.SelectStmt, sub.lateral ? scope : scope.parent, subFlags, analysis),
+      analyzeSelect(sub.subquery.SelectStmt, sub.lateral ? scope : scope.parent, analysis, subFlags),
     )
     if (sub.alias) scope.opaque.add(sub.alias.aliasname)
     return []
@@ -572,16 +571,16 @@ function addFromItem(
   if (item.RangeTableSample) {
     const { relation, args, repeatable } = item.RangeTableSample
     subqueries.push(() =>
-      analyzeSublinks([args, repeatable], scope, { top: false, outputOnly: flags.outputOnly }, analysis),
+      analyzeSublinks([args, repeatable], scope, analysis, { top: false, outputOnly: flags.outputOnly }),
     )
     // Which rows a sample keeps can't be told from the rows: any matching row may change the result.
-    return addFromItem(relation, nullable, scope, { ...flags, top: false }, analysis, filters, subqueries)
+    return addFromItem(relation, nullable, scope, analysis, filters, subqueries, { ...flags, top: false })
   }
   if (item.RangeFunction) {
     const { functions, alias } = item.RangeFunction
     // Its arguments may read the columns of the tables before it (`json_each(t.tags)`), and subqueries.
     subqueries.push(() => {
-      analyzeSublinks(functions, scope, { top: false, outputOnly: flags.outputOnly }, analysis)
+      analyzeSublinks(functions, scope, analysis, { top: false, outputOnly: flags.outputOnly })
       markReferenced(functions, scope)
     })
     if (alias) scope.opaque.add(alias.aliasname)
@@ -606,10 +605,10 @@ function filtersOneTable(select: Node): boolean {
 function pullUp(
   select: Node,
   parent: Scope | undefined,
-  flags: { top: boolean; outputOnly: boolean },
   analysis: Analysis,
+  flags: { top: boolean; outputOnly: boolean },
 ): Lineage | undefined {
-  const scope = analyzeSelect(select, parent, flags, analysis)!
+  const scope = analyzeSelect(select, parent, analysis, flags)!
   // Its table, or a view or subquery it reads in turn.
   const [alias, ...more] = ownAliases(scope)
   if (!alias || more.length > 0 || scope.opaque.size > 0) return undefined
@@ -629,9 +628,9 @@ function pullUp(
   return { alias, columns }
 }
 
-function analyzeOrdering(stmt: Node, scope: Scope, flags: { outputOnly: boolean }, analysis: Analysis) {
+function analyzeOrdering(stmt: Node, scope: Scope, analysis: Analysis, flags: { outputOnly: boolean }) {
   for (const clause of [stmt.sortClause, stmt.limitCount, stmt.limitOffset]) {
-    analyzeSublinks(clause, scope, { top: false, outputOnly: flags.outputOnly }, analysis)
+    analyzeSublinks(clause, scope, analysis, { top: false, outputOnly: flags.outputOnly })
     markReferenced(clause, scope)
   }
 }
@@ -639,12 +638,12 @@ function analyzeOrdering(stmt: Node, scope: Scope, flags: { outputOnly: boolean 
 function analyzeSublinks(
   node: unknown,
   scope: Scope,
-  flags: { top: boolean; outputOnly: boolean },
   analysis: Analysis,
+  flags: { top: boolean; outputOnly: boolean },
 ) {
   walk(node, (key, value) => {
     if (key !== 'SubLink') return
-    analyzeSelect(value.subselect.SelectStmt, scope, flags, analysis)
+    analyzeSelect(value.subselect.SelectStmt, scope, analysis, flags)
     if (value.testexpr) markReferenced(value.testexpr, scope)
     return false
   })
