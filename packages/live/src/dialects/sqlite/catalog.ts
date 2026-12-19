@@ -3,7 +3,7 @@ export { catalogQuery, catalogOf, changeLogSetup, CHANGE_LOG_TRIGGERS, CHANGE_CO
 import type { Access, Catalog, Table, Column } from '../../core/catalog.js'
 import { callsVolatile, union } from '../../core/catalog.js'
 import { tablesChangedBy } from '../../core/effects.js'
-import { names, quote, tablesIn, walk } from '../../core/tree.js'
+import { names, quote, tablesIn, walk, type Node } from '../../core/tree.js'
 import { rowOf, type Change, type TableSet } from '../../core/vocabulary.js'
 import { SQLITE, tokensOf } from './dialect.js'
 import { AGGREGATES, CannotLower, identifier, Lowering, objectName, variant, writeTarget } from './lower.js'
@@ -307,15 +307,20 @@ function keysOf(rows: CatalogRow['tables'][number]['keys']): Key[] {
   })
 }
 
-/** What a read of a view also reads (`Table.alsoReads`), and whether it calls a volatile function (`Table.volatile`). */
-function readOfView(sql: string | null, catalog: Catalog): { alsoReads: TableSet; volatile: boolean } {
+/** What a read of a view also reads (`Table.alsoReads`), whether it calls a volatile function (`Table.volatile`), and
+ *  its `SELECT` (`Table.definition`). */
+function readOfView(
+  sql: string | null,
+  catalog: Catalog,
+): { alsoReads: TableSet; volatile: boolean; definition?: Node } {
   const view = sql ? parseSqlite(sql)?.[0]?.CreateView : undefined
   if (!view) return { alsoReads: 'all', volatile: true }
   try {
     const query = new Lowering(sql!).query(view.query)
     const tables = tablesIn(query).map((t) => catalog.find(t, catalog.defaultSearchPath))
-    const alsoReads = tables.every(Boolean) ? new Set(tables.map((t) => t!.id)) : 'all'
-    return { alsoReads, volatile: callsVolatile(query, catalog) }
+    const known = tables.every(Boolean)
+    const alsoReads = known ? new Set(tables.map((t) => t!.id)) : 'all'
+    return { alsoReads, volatile: callsVolatile(query, catalog), ...(known && { definition: query }) }
   } catch (error) {
     if (error instanceof CannotLower) return { alsoReads: 'all', volatile: true }
     throw error

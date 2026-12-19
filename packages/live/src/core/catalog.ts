@@ -2,7 +2,7 @@ export { accessAnswered, accessOf, callsVolatile, readsOfCalls, writesOfCalls, u
 export type { Access, AccessRow, Catalog, Column, Table, ForeignKey, Write, Written }
 
 import type { Dialect } from './dialect.js'
-import type { RangeVar } from './tree.js'
+import type { Node, RangeVar } from './tree.js'
 import type { TableSet } from './vocabulary.js'
 
 /** The kinds of write that fire a table's triggers and rules. */
@@ -47,6 +47,9 @@ type Table = {
   column: Map<string, Column>
   primaryKey: string[]
   isView: boolean
+  /** A view's `SELECT`, each table it names qualified as the view means it: a read of the view reads its rows through
+   *  it. `undefined` for a security barrier view, or one naming a table the catalog doesn't know. */
+  definition?: Node
   /** A read of this table also reads these: a view's tables, the tables its row-level security policies read. */
   alsoReads: TableSet
   /** A read of it may call a volatile function (`Catalog.volatileFunctions`): its view or its row-level security

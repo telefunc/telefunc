@@ -51,6 +51,7 @@ type CatalogRow = {
     schema: string
     name: string
     view: string | null
+    barrier: boolean
     rls: boolean
     columns: [
       name: string,
@@ -128,6 +129,7 @@ select json_build_object(
     'schema', n.nspname,
     'name', c.relname,
     'view', case when c.relkind in ('v', 'm') then pg_get_viewdef(c.oid) end,
+    'barrier', coalesce(array_to_string(c.reloptions, ',') like '%security_barrier%', false),
     'rls', c.relrowsecurity,
     'columns', (select coalesce(json_agg(json_build_array(a.attname, t.typcategory, t.typname,
         quote_ident(tn.nspname) || '.' || quote_ident(t.typname), coalesce(co.collname, ''),
@@ -407,8 +409,26 @@ async function loadCatalog(query: (text: string) => Promise<string>): Promise<Ca
     table.volatile = parsed.some((statements) => !statements || callsVolatile(statements, catalog))
     const writes = union(parsed.map((statements) => (statements ? writesOfCalls(statements, catalog) : 'all')))
     if (writes === 'all' || writes.size > 0) table.writes = writes
+    if (t.view && !t.barrier) table.definition = qualified(parsed[0]!, catalog.defaultSearchPath, tables)
   }
   return catalog
+}
+
+/** A view's statements as one `SELECT` whose tables are all qualified by the schema the loading session's `search_path`
+ *  finds them in (`Table.definition`); `undefined` when one isn't a known table. */
+function qualified(
+  statements: Node[] | null,
+  searchPath: readonly string[],
+  tables: Map<string, Table>,
+): Node | undefined {
+  const select = statements?.length === 1 ? statements[0]!.SelectStmt : undefined
+  if (!select) return undefined
+  // Printed for the loading session: its `search_path` finds the tables it doesn't qualify.
+  for (const table of tablesIn(select)) {
+    table.schemaname ??= searchPath.find((schema) => tables.has(`${schema}.${table.relname}`))
+    if (!tables.has(`${table.schemaname}.${table.relname}`)) return undefined
+  }
+  return select
 }
 
 /** Fills in each table's `ancestors` and `descendants` from its parents (`pg_inherits`), and gives each table what writing

@@ -503,6 +503,16 @@ function addFromItem(
       scope.opaque.add(name)
       return []
     }
+    const subFlags = { top: false, outputOnly: flags.outputOnly }
+    const view =
+      table.definition && filtersOneTable(table.definition) && pullUp(table.definition, undefined, subFlags, analysis)
+    if (view) {
+      // Read for the functions its definition calls: whether they're volatile or write (`Table.volatile`, `writes`).
+      if (analysis.alsoReads !== 'all') analysis.alsoReads.add(table.id)
+      view.alias.nullable = nullable
+      scope.lineages.set(name, view)
+      return [view.alias]
+    }
     addAlsoReads(table, analysis)
     const alias: Scoped = {
       name,
@@ -581,7 +591,8 @@ function addFromItem(
   return []
 }
 
-/** Whether a `SELECT` only filters one table's rows and lists its columns: `SELECT a, b AS c FROM t WHERE …`. */
+/** Whether a `SELECT` only filters one table's rows and lists its columns: `SELECT a, b AS c FROM t WHERE …`. A
+ *  subquery or a view of one is read as its table (`pullUp()`). */
 function filtersOneTable(select: Node): boolean {
   if ((select.op && select.op !== 'SETOP_NONE') || select.withClause || select.valuesLists) return false
   if (select.groupClause || select.havingClause || select.distinctClause || select.windowClause) return false
@@ -599,16 +610,18 @@ function pullUp(
   analysis: Analysis,
 ): Lineage | undefined {
   const scope = analyzeSelect(select, parent, flags, analysis)!
-  const [alias, ...more] = scope.aliases.values()
+  // Its table, or a view or subquery it reads in turn.
+  const [alias, ...more] = ownAliases(scope)
   if (!alias || more.length > 0 || scope.opaque.size > 0) return undefined
+  const [lineage] = scope.lineages.values()
+  const all = lineage ? [...lineage.columns] : alias.table.columns.map((column) => [column.name, column] as const)
   const columns = new Map<string, Column>()
   for (const target of select.targetList as Node[]) {
     const { name, val } = target.ResTarget
-    const found = resolveColumn(val, scope)
-    const listed = names(val.ColumnRef.fields).at(-1) === '*' ? alias.table.columns : [found?.column]
-    if (!listed.every((column) => column && (found?.alias ?? alias) === alias)) return undefined
-    for (const column of listed as Column[]) {
-      const as = (name as string | undefined) ?? column.name
+    const listed = names(val.ColumnRef.fields).at(-1)!
+    const found = listed === '*' ? undefined : resolveColumn(val, scope)
+    if (listed !== '*' && found?.alias !== alias) return undefined
+    for (const [as, column] of found ? [[(name as string | undefined) ?? listed, found.column] as const] : all) {
       if (columns.has(as)) return undefined
       columns.set(as, column)
     }
