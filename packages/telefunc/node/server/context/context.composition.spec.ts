@@ -359,3 +359,55 @@ for (const announcedBy of ['listen', 'stop'] as const) {
     }
   })
 }
+
+// A broker whose listen() hands over two messages before it returns. The returned remover exists only once a replacing
+// broker gets the subscriber.
+for (const kind of ['text', 'binary'] as const) {
+  for (const [stoppedBy, broker] of [
+    ['its signal', 'the first broker'],
+    ['its signal', 'a replacing broker'],
+    ['the returned remover', 'a replacing broker'],
+  ] as const) {
+    it(`a ${kind} Broadcast subscriber stopped by ${stoppedBy} at the first message ${broker} hands over as it listens gets no other`, async () => {
+      const createBroker = (handsOver: boolean): BroadcastTransport => {
+        const listen =
+          <Payload>(payloads: Payload[]) =>
+          (_key: string, onMessage: (payload: Payload, info: { seq: number; timestamp: number }) => void) => {
+            if (handsOver) payloads.forEach((payload, i) => onMessage(payload, { seq: i + 1, timestamp: 0 }))
+            return () => {}
+          }
+        return {
+          send: () => ({ seq: 1, timestamp: 0 }),
+          sendBinary: () => ({ seq: 1, timestamp: 0 }),
+          listen: listen(['1', '2']),
+          listenBinary: listen([new Uint8Array([1]), new Uint8Array([2])]),
+        }
+      }
+      const heard: [number, boolean][] = []
+      const stopped = new AbortController()
+      let unsubscribe: Unsubscribe | undefined
+      const hear = (n: number | undefined) => {
+        heard.push([n ?? 0, stopped.signal.aborted])
+        if (stoppedBy === 'its signal') stopped.abort()
+        else unsubscribe?.()
+      }
+      try {
+        configureBroadcastTransport(createBroker(broker === 'the first broker'))
+        const options = { signal: stopped.signal }
+        unsubscribe =
+          kind === 'text'
+            ? Broadcast.subscribe<number>('news', hear, options)
+            : Broadcast.subscribeBinary('news', (data) => hear(data[0]), options)
+        if (broker === 'a replacing broker') {
+          await unsubscribe.opened
+          configureBroadcastTransport(createBroker(true))
+        }
+
+        expect(heard).toEqual([[1, false]])
+      } finally {
+        unsubscribe?.()
+        disposeBackend()
+      }
+    })
+  }
+}

@@ -452,11 +452,18 @@ function subscribeRoute<Kind extends BroadcastKind, Data>(
 ): Unsubscribe {
   assertBroadcastKey(route.key)
   const outcome = new Outcome()
+  // Its backend may still hand it the rest of a batch delivered as it subscribes: once removed or aborted, none counts.
+  let activeCallback: ((data: Data, info: ChannelPublishInfo) => unknown) | undefined = callback
   const subscription = new RouteSubscription({
     route,
     receiver: (payload, info) => {
+      if (!activeCallback || signal?.aborted) return
       const data = decode(payload)
-      withoutContext(callStaticListener, callback, data, { key: route.key, seq: info.seq, timestamp: info.timestamp })
+      withoutContext(callStaticListener, activeCallback, data, {
+        key: route.key,
+        seq: info.seq,
+        timestamp: info.timestamp,
+      })
     },
     onReady: () => outcome.settle(true),
     // An `opened` that resolved stays resolved.
@@ -466,6 +473,7 @@ function subscribeRoute<Kind extends BroadcastKind, Data>(
     },
   })
   const remove = () => {
+    activeCallback = undefined
     signal?.removeEventListener('abort', remove)
     outcome.settle(true)
     subscription.close()
