@@ -148,7 +148,7 @@ describe('watch()', () => {
     expect(values.map((value) => value.isClosed)).toEqual([true, false])
     // Both copies hand their values to one watcher of the client's cache.
     expect(subscribe).toHaveBeenCalledOnce()
-    // The closed one's callbacks are gone: a change of it no longer sets the data.
+    // The closed one keeps no callbacks: a change of it doesn't set the data.
     expect(values[0]!.changeCallbacks.size).toBe(0)
     client.clear()
     expect(values.map((value) => value.isClosed)).toEqual([true, true])

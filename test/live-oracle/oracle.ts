@@ -205,7 +205,7 @@ async function connect(): Promise<{
     }
   }
   if (DB === 'bun') {
-    // @ts-ignore: bun's own module, which Node's types don't declare.
+    // @ts-expect-error: bun's own module, which Node's types don't declare.
     const { Database } = await import('bun:sqlite')
     const { drizzle } = await import('drizzle-orm/bun-sqlite')
     const sqlite = new Database(':memory:')

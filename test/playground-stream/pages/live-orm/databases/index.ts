@@ -1,7 +1,6 @@
 export { getDatabase, ORMS }
 export type { Orm, Database }
 
-import type { PGlite } from '@electric-sql/pglite'
 import type { Live } from '@telefunc/live'
 
 const ORMS = ['drizzle', 'prisma', 'kysely', 'drizzle-sqlite'] as const
