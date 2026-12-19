@@ -181,11 +181,12 @@ function whenDone<T>(
     running = false
     then()
   }
-  const { next, return: close } = iterator
+  const next = iterator.next.bind(iterator)
+  const close = iterator.return?.bind(iterator)
   iterator.next = (...args: [] | [unknown]) => {
     let result: IteratorResult<T>
     try {
-      result = next.apply(iterator, args)
+      result = next(...args)
     } catch (err) {
       end(done.failed)
       throw err
@@ -196,7 +197,7 @@ function whenDone<T>(
   }
   if (close)
     iterator.return = (value?: unknown) => {
-      const result = close.call(iterator, value)
+      const result = close(value)
       end(done.succeeded)
       return result
     }

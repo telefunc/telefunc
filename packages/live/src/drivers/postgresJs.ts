@@ -50,8 +50,9 @@ type Query = Promise<Result> & {
   /** `onexecute`: set on the `BEGIN` of `sql.begin()`, which gives its transaction the connection it runs on.
    *  `simple`: sent by the simple protocol, which takes several statements. */
   options: { onexecute?: unknown; simple?: boolean }
-  resolve(result: Result): void
-  reject(err: Error): void
+  /** Set by the promise's executor, and replaced by the capture: a function, not a method. */
+  resolve: (result: Result) => void
+  reject: (err: Error) => void
   handle(): Promise<void>
   values(): Query
 }

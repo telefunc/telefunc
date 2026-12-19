@@ -134,9 +134,9 @@ type ScopedRead = {
       }
     | undefined
   /** The one table a plain `SELECT` reads, without subqueries or functions in its `FROM` (`TallyContext.tableOf()`). */
-  tableOf(select: Node): Scoped | undefined
+  tableOf: (select: Node) => Scoped | undefined
   /** The column of that table `ref` names. */
-  columnOf(select: Node, ref: Node): Column | undefined
+  columnOf: (select: Node, ref: Node) => Column | undefined
 }
 
 type ScopedSortKey = { column: Column; alias: Scoped; descending: boolean; nullsFirst: boolean }
@@ -231,7 +231,7 @@ function analyzeRead(
       offset: limitValue(select.limitOffset),
     },
     tableOf,
-    columnOf(select, ref) {
+    columnOf: (select, ref) => {
       const alias = tableOf(select)
       const found = alias && resolveColumn(ref, analysis.scopes.get(select)!)
       return alias && found?.alias === alias ? found.column : undefined
