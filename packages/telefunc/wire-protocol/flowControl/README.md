@@ -4,12 +4,13 @@ Internal wire scheduling, path estimation, and per-channel credit (`WIRE_VERSION
 
 ## Vocabulary
 
-- **Mark:** a `RECEIPT_REQ` the sender puts behind the bytes it handed; the receipt that answers it times the path.
-- **Prompt mark:** a mark (index 0) whose receipt goes as the receiver's task ends: `flow-control`, or `urgent-flow-control` where it carries a demand.
-- **Riding mark:** a mark (index 1, with the sender's u32 ms) behind lossy values, whose receipt waits for whatever the receiver sends next.
-- **Rider:** the one cumulative `RECEIPT` an `Ingress` owes (frontier, the newest mark's timing, the channels its side let go, grant rows), built as a message forms (`Ingress.takeRider()`).
-- **Heartbeat:** the page sends a bare `PING` once a ping interval passes without sending or without receiving, and the server answers every `PING` with a bare `PONG` (a due rider can share the message). An SSE `PING` held past its deadline while a batch POST is out goes alone.
-- **`calm` / `measuring` / `contested`:** the sender's view of its path: no queue; a push with no rate measured yet; a queue, or a lossy value held for room.
+A mark is a `RECEIPT_REQ` the sender puts behind the bytes it handed; the receipt that answers it times the path. A prompt mark (index 0) gets its receipt as the receiver's task ends, as `flow-control`, or `urgent-flow-control` where it carries a demand. A riding mark (index 1, with the sender's u32 ms) goes behind lossy values, and its receipt waits for whatever the receiver sends next.
+
+The rider is the one cumulative `RECEIPT` an `Ingress` owes (frontier, the newest mark's timing, the channels its side let go, grant rows), built as a message forms (`Ingress.takeRider()`).
+
+The heartbeat: the page sends a bare `PING` once a ping interval passes without sending or without receiving, and the server answers every `PING` with a bare `PONG` (a due rider can share the message). An SSE `PING` held past its deadline while a batch POST is out goes alone.
+
+A sender sees its path as `calm` (no queue), `measuring` (a push with no rate measured yet) or `contested` (a queue, or a lossy value held for room).
 
 ## When feedback is due
 
