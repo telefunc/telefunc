@@ -23,8 +23,8 @@ class ChannelClosedError extends Error {
  * https://telefunc.com/channel#errors
  */
 class ChannelOverflowError extends Error {
-  constructor(message = 'Channel send buffer overflow') {
-    super(message)
+  constructor(message = 'Channel send buffer overflow', options?: { cause?: unknown }) {
+    super(message, options)
     this.name = 'ChannelOverflowError'
   }
 }

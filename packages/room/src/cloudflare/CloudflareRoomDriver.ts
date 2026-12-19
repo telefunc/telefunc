@@ -250,6 +250,7 @@ async function rowLimited<T>(call: Promise<T>): Promise<T> {
     if (!(error instanceof Error && error.message.endsWith(': SQLITE_TOOBIG'))) throw error
     throw new ChannelOverflowError(
       `Telefunc's Cloudflare backend takes a stored row of ${CLOUDFLARE_ROW_MAX_BYTES} bytes at most, with its key, and this call's is longer`,
+      { cause: error },
     )
   }
 }
