@@ -422,8 +422,17 @@ function addFromItem(
     if (sub.alias) scope.opaque.add(sub.alias.aliasname)
     return []
   }
-  if (item.RangeFunction?.alias) scope.opaque.add(item.RangeFunction.alias.aliasname)
-  else if (!item.RangeFunction) readsEverything(analysis)
+  if (item.RangeFunction) {
+    const { functions, alias } = item.RangeFunction
+    // Its arguments may read the columns of the tables before it (`json_each(t.tags)`), and subqueries.
+    subqueries.push(() => {
+      analyzeSublinks(functions, scope, { top: false, outputOnly: flags.outputOnly }, analysis)
+      markReferenced(functions, scope)
+    })
+    if (alias) scope.opaque.add(alias.aliasname)
+    return []
+  }
+  readsEverything(analysis)
   return []
 }
 

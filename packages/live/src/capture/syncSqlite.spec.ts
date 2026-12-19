@@ -492,4 +492,24 @@ describe('SQLite capture', () => {
     db.exec(write)
     expect(await stale()).toBe(1)
   })
+
+  it.each([
+    [
+      'of a column of a table before it',
+      'select t.id, j.value from t, json_each(t.tags) j where t.user_id = 1',
+      `update t set tags = '["b"]' where id = 1`,
+    ],
+    [
+      'of what a subquery reads',
+      'select j.value from json_each((select json_group_array(id) from b)) j',
+      'insert into b values (2)',
+    ],
+  ])('announces a write to what the arguments of a function in its FROM read, %s', async (_, text, write) => {
+    const { db } =
+      open(`create table t (id integer primary key, user_id integer, tags text); insert into t values (1, 1, '["a"]');
+      create table b (id integer primary key); insert into b values (1)`)
+    const stale = await watch(db, text)
+    db.exec(write)
+    expect(await stale()).toBe(1)
+  })
 })

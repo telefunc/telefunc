@@ -800,3 +800,28 @@ describe('a live read of a UNION', () => {
     await pglite.close()
   })
 })
+
+describe('a live read of a function in its FROM', () => {
+  it.each([
+    [
+      'of a column of a table before it',
+      'select t.id, j from todos t, jsonb_array_elements_text(t.tags) j where t.user_id = 1',
+      `update todos set tags = '["b"]' where id = 1`,
+    ],
+    [
+      'of what a subquery reads',
+      'select i from generate_series(1, (select count(*)::int from b)) i',
+      'insert into b values (2)',
+    ],
+  ])('goes stale on a write to what its arguments read, %s', async (_, text, write) => {
+    const pglite = await emptyPGlite()
+    await pglite.exec(`create table todos (id int primary key, user_id int, tags jsonb);
+      insert into todos values (1, 1, '["a"]');
+      create table b (id int primary key); insert into b values (1)`)
+    liveDatabaseOf(pglite, {})
+    const read = await watched(pglite, text)
+    await written(pglite, write)
+    expect(read.stale()).toBe(1)
+    await pglite.close()
+  })
+})
