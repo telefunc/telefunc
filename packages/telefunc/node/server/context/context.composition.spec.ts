@@ -609,20 +609,37 @@ it("a Broadcast subscriber that moved to a replacing broker ignores the first br
   }
 })
 
-it("a broadcast's last server listener removed by the refused listener's cleanup: its `opened` rejects with the refusal, and the broadcast ends with it", async () => {
-  const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
-  let remove: Unsubscribe | undefined
-  try {
-    configureBroadcastTransport(
-      brokerListening(() => ({ opened: Promise.reject(new Error(REFUSAL)), unsubscribe: () => remove?.() })),
-    )
-    const broadcast = new BroadcastChannel<string>({ key: 'news' })
-    remove = broadcast.subscribe(() => {})
+// A broadcast's last server listener, removed once its broker refused it.
+for (const { removedBy, listen } of [
+  {
+    removedBy: "the refused listener's cleanup",
+    listen: (stop: AbortController) => ({
+      opened: Promise.reject(new Error(REFUSAL)),
+      unsubscribe: () => stop.abort(),
+    }),
+  },
+  {
+    removedBy: '`onBug` on a refusal as it listens',
+    listen: (stop: AbortController) => {
+      reportedBug = () => stop.abort()
+      throw new Error(REFUSAL)
+    },
+  },
+]) {
+  it(`a broadcast's last server listener removed by ${removedBy}: its \`opened\` rejects with the refusal, and the broadcast ends with it`, async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const stop = new AbortController()
+    try {
+      configureBroadcastTransport(brokerListening(() => listen(stop)))
+      const broadcast = new BroadcastChannel<string>({ key: 'news' })
+      const remove = broadcast.subscribe(() => {}, { signal: stop.signal })
 
-    expect(await outcome(remove.opened)).toBe(REFUSAL)
-    expect(((await broadcast.closed) as Error | undefined)?.cause).toMatchObject({ message: REFUSAL })
-  } finally {
-    errors.mockRestore()
-    disposeBackend()
-  }
-})
+      expect(await outcome(remove.opened)).toBe(REFUSAL)
+      expect(((await broadcast.closed) as Error | undefined)?.cause).toMatchObject({ message: REFUSAL })
+    } finally {
+      reportedBug = undefined
+      errors.mockRestore()
+      disposeBackend()
+    }
+  })
+}

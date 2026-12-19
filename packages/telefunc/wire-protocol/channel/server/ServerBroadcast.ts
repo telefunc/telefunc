@@ -618,7 +618,10 @@ class RouteSubscription<Kind extends BroadcastKind> {
     unfollowBroadcastPlane(this)
     const state = this.state
     if (state.tag === 'starting') {
+      // Its subscription failed as it started, and reporting that closed it: its owner still gets the failure.
+      const failure = state.wanted ? state.subscription?.failure : undefined
       state.wanted = false
+      if (failure !== undefined) this.onFailed(failure)
       return
     }
     this.state = { tag: 'idle' }
