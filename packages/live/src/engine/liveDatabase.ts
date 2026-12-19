@@ -144,6 +144,8 @@ type Engine = {
 
 const MAX_PLANS = 10_000
 const MAX_KNOWN_OPERANDS = 10_000
+/** The savepoint the queries of ours a read needs run in, inside a transaction on Postgres. */
+const PROBE = '__telefunc_live_probe'
 
 /** A host's part of a database (`LiveDatabase.host()`): one per process, one per session Durable Object on Cloudflare. */
 type Host = {
@@ -599,12 +601,6 @@ class LiveDatabase {
     session: ConnectionSession,
   ): FollowUp[] {
     session.readMade(() => watched.undone())
-    // Inside a transaction on Postgres, a query of ours failing would fail the caller's transaction. On SQLite, the
-    // transaction goes on.
-    if (session.isOpen() && this.engine.failureAbortsTransaction) {
-      watched.resolve(rows)
-      return []
-    }
     const followUps: FollowUp[] = []
     const ask = (query: { text: string; params: number[] }) =>
       new Promise<Rows | undefined>((done) =>
@@ -618,7 +614,16 @@ class LiveDatabase {
       const operandsKey = this.operandsKey(shape, text, values, session)
       void this.resolveWhenAnswered(watched, shape, rows, stateRows, operandRows, operandsKey)
     }
-    return followUps
+    // Inside a transaction on Postgres, a query of ours failing would fail the caller's: they run in a savepoint of
+    // ours, rolled back after them, which they leave as it was, failed or not.
+    if (followUps.length === 0 || !session.isOpen() || !this.engine.failureAbortsTransaction) return followUps
+    const ours = (text: string): FollowUp => ({ text, values: [], done() {} })
+    return [
+      ours(`SAVEPOINT ${PROBE}`),
+      ...followUps,
+      ours(`ROLLBACK TO SAVEPOINT ${PROBE}`),
+      ours(`RELEASE SAVEPOINT ${PROBE}`),
+    ]
   }
 
   private async resolveWhenAnswered(

@@ -154,10 +154,10 @@ describe('a transaction setting its search_path LOCAL, as an app with a schema p
     await inTenant('tenant_b', "update items set x = 'z' where id = 1")
     await written(pglite, "update items set x = 'z' where id = 2")
     expect(since()).toEqual([0, 0, 0])
-    // A read in a transaction counts any change to its table: its parameter's value isn't asked there.
+    // A read in a transaction asks its parameter's value there, in a savepoint of ours: another row's change leaves it.
     await inTenant('tenant_a', "update items set x = 'z' where id = 2")
     await settled()
-    expect(since()).toEqual([1, 0, 0])
+    expect(since()).toEqual([0, 0, 0])
     await inTenant('tenant_a', "update items set x = 'z' where id = 1")
     await settled()
     expect(since()).toEqual([1, 1, 0])
