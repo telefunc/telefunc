@@ -107,7 +107,12 @@ class SseTransport implements UpgradeSource {
   /** Each wire's own, so a POST still in flight for a wire that died isn't dispatched on the next one. */
   private connId = randomUuid()
   private flushThrottleMs = SSE_FLUSH_THROTTLE_MS
-  link = this.newLink()
+  /** The link of the wire last opened: none before the first. */
+  private currentLink: WireLink | null = null
+  get link(): WireLink {
+    assert(this.currentLink !== null)
+    return this.currentLink
+  }
   /** How long a frame that rides waits at most: an interval for the PING, and on batch POSTs, the heartbeat's hold. */
   get rideMs(): number {
     return (this.heartbeat?.intervalMs ?? CHANNEL_PING_INTERVAL_MS) + this.batchHoldMs
@@ -378,7 +383,7 @@ class SseTransport implements UpgradeSource {
   private async openStream(): Promise<void> {
     const startedAt = performance.now()
     this.connId = randomUuid()
-    const link = (this.link = this.newLink())
+    const link = (this.currentLink = this.newLink())
     const abortController = new AbortController()
     this.openState = { tag: 'opening', controller: abortController }
     const stage = this.stageInitialBatch()
