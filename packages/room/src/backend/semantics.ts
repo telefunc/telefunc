@@ -44,7 +44,7 @@ function publicHead(head: StoredHead, config: Uint8Array): RoomHead {
 }
 
 function isOpenIncarnation<H extends Omit<RoomHead, 'expiresAt'>>(head: H | null, inc: string): head is H {
-  return head !== null && head.currentInc === inc && head.state === 'open'
+  return head?.currentInc === inc && head.state === 'open'
 }
 
 function headExpectationHolds(

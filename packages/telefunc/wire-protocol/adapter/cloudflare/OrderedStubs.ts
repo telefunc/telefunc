@@ -165,7 +165,7 @@ class OrderedStubs<Stub> {
   private pass(line: Line<Stub>, place: Deferred<void> | null, own: Tail | null): void {
     if (place === null) return
     place.resolve()
-    if (own !== null && own.waiting === 0 && line.tail === own) line.tail = null
+    if (own?.waiting === 0 && line.tail === own) line.tail = null
   }
 
   private settle(target: string, line: Line<Stub>): void {

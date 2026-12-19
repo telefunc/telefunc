@@ -108,7 +108,7 @@ function roomMessages(source: Source, signal?: AbortSignal, memory?: QueueMemory
           yield message
         } else if (end === null) return
         else {
-          const changed = createDeferred<void>()
+          const changed = createDeferred()
           wake = changed.resolve
           await changed.promise
           wake = undefined

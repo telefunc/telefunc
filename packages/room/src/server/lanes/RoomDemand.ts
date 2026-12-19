@@ -292,7 +292,7 @@ class RoomDemand {
       if (leases.size === 0) this.tracks.delete(track)
       return this.queueLease(track, { instance, was: held, now: undefined })
     }
-    if (held !== undefined && held.byMember === byMember && sameMembers(held.except, except)) {
+    if (held?.byMember === byMember && sameMembers(held.except, except)) {
       held.generation = generation
       return
     }
