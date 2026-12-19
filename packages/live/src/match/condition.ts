@@ -20,7 +20,7 @@ import type { Column } from '../core/catalog.js'
 import type { Comparison } from '../core/dialect.js'
 import type { Node } from '../core/tree.js'
 import { names } from '../core/tree.js'
-import { compareValues, likeable } from '../core/types.js'
+import { compareValues, hasCanonicalText, likeable } from '../core/types.js'
 import type { Row } from '../core/vocabulary.js'
 import { isOperand, type OperandValue, type Operands } from './operands.js'
 
@@ -254,6 +254,9 @@ const COMPARISONS: Record<string, (c: -1 | 0 | 1) => boolean> = {
   '>=': (c) => c >= 0,
 }
 
+/** The comparisons that tell only whether two values are equal. */
+const EQUALITIES = new Set(['=', '<>', '!='])
+
 function comparison(operator: string, left: ValueSource, right: ValueSource): Condition {
   return (row, operands) => compare(operator, left, right, row, operands)
 }
@@ -285,8 +288,10 @@ function truthOf(
   if (a === null || b === null) return NULL
   if (!column) return TRUE | FALSE
   const order = compareValues(a, b, column)
-  if (order === undefined) return TRUE | FALSE
-  return COMPARISONS[operator]!(order) ? TRUE : FALSE
+  if (order !== undefined) return COMPARISONS[operator]!(order) ? TRUE : FALSE
+  // Values of a type whose text is canonical differ when their texts do, in whatever order they sort.
+  if (a !== b && hasCanonicalText(column) && EQUALITIES.has(operator)) return operator === '=' ? FALSE : TRUE
+  return TRUE | FALSE
 }
 
 function like(
