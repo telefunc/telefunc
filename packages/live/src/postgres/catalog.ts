@@ -309,7 +309,7 @@ async function loadCatalog(query: (text: string) => Promise<string>): Promise<Ca
   }
   for (const t of row.tables) {
     const columns = t.columns.map(
-      ([name, category, type, sqlType, collation, deterministic, , baseSchema, baseName, typmod]): Column => ({
+      ([name, category, type, sqlType, collation, deterministic, generated, baseSchema, baseName, typmod]): Column => ({
         name,
         category,
         type,
@@ -319,6 +319,7 @@ async function loadCatalog(query: (text: string) => Promise<string>): Promise<Ca
         ...(baseName === 'bpchar' && typmod >= 4 ? { charLength: typmod - 4 } : {}),
         deterministic,
         orderableText: ['C', 'POSIX', 'ucs_basic'].includes(collation) || (collation === 'default' && row.cOrdering),
+        ...(generated ? { generated: true as const } : {}),
       }),
     )
     const triggers = t.triggers ?? []
@@ -338,11 +339,9 @@ async function loadCatalog(query: (text: string) => Promise<string>): Promise<Ca
         onUpdate,
       })),
       references: (t.references ?? []).map(([column, parent, parentColumn]) => ({ column, parent, parentColumn })),
-      updateChangesOtherColumns:
-        t.columns.some((c) => c[6]) ||
-        triggers.some(
-          ([type]) => (type & TRIGGER_ROW) !== 0 && (type & TRIGGER_BEFORE) !== 0 && (type & TRIGGER_UPDATE) !== 0,
-        ),
+      updateChangesOtherColumns: triggers.some(
+        ([type]) => (type & TRIGGER_ROW) !== 0 && (type & TRIGGER_BEFORE) !== 0 && (type & TRIGGER_UPDATE) !== 0,
+      ),
     }
     tables.set(table.id, table)
     byName.set(t.name, [...(byName.get(t.name) ?? []), table])

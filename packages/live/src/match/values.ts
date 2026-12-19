@@ -23,6 +23,8 @@ type Column = {
   deterministic: boolean
   /** Text compares as if its ASCII letters were lower case (SQLite's `NOCASE`). */
   fold?: 'ascii'
+  /** Computed from the row's other columns (`GENERATED ALWAYS AS`): an `UPDATE` changes it without assigning it. */
+  generated?: true
 }
 
 /** Compares two values in Postgres's text form the way Postgres compares them, or returns `undefined` when this can't

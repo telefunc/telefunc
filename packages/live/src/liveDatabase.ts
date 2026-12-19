@@ -1030,10 +1030,12 @@ function pairedChanges(plan: WritePlan, rows: Rows, before: Rows): Change[] {
   return changes
 }
 
-/** The row before an `UPDATE`, as far as Postgres < 18 tells: the columns it didn't assign kept their value. */
-function assumedOld(now: Row, plan: WritePlan): Row {
-  const kept = plan.table.updateChangesOtherColumns ? plan.table.primaryKey : Object.keys(now)
-  return Object.fromEntries(kept.filter((c) => !plan.assigned.includes(c)).map((c) => [c, now[c]!]))
+/** The row before an `UPDATE`, as far as Postgres < 18 tells: the columns it didn't assign kept their value, but for
+ *  generated ones; none did when a trigger may change any. */
+function assumedOld(now: Row, { table, assigned }: WritePlan): Row {
+  if (table.updateChangesOtherColumns) return {}
+  const kept = table.columns.filter((c) => !c.generated && !assigned.includes(c.name))
+  return Object.fromEntries(kept.map((c) => [c.name, now[c.name]!]))
 }
 
 /** A statement after which the connection it ran on may answer reads differently from the others. */

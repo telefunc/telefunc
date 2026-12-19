@@ -761,3 +761,27 @@ describe("a transaction writing a table the catalog can't name and changing more
     await pglite.close()
   })
 })
+
+describe('an update on Postgres 17 of a table whose BEFORE UPDATE trigger changes its key', () => {
+  it('stales the read of the row under its old key', async () => {
+    const pglite = await emptyPGlite()
+    await pglite.exec(`create table t (id int primary key, x int);
+      insert into t values (1, 0);
+      create function moved() returns trigger language plpgsql as 'begin new.id := new.id + 10; return new; end';
+      create trigger moves before update on t for each row execute function moved();`)
+    // Postgres 17's catalog: its `RETURNING` has no `OLD`.
+    const query = pglite.query.bind(pglite)
+    pglite.query = (async (...args: Parameters<typeof query>) => {
+      const result = await query(...args)
+      const row = result.rows[0] as { catalog?: string } | undefined
+      if (row?.catalog) row.catalog = row.catalog.replace(/"serverVersion" : \d+/, '"serverVersion" : 170000')
+      return result
+    }) as typeof query
+    liveDatabaseOf(pglite, {})
+    const read = await watched(pglite, 'select x from t where id = 1')
+    await written(pglite, 'update t set x = 1 where id = 1')
+    expect((await pglite.query('select id from t')).rows).toEqual([{ id: 11 }])
+    expect(read.stale()).toBe(1)
+    await pglite.close()
+  })
+})

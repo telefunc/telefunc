@@ -58,7 +58,8 @@ type Table = {
   /** Single-column foreign keys checked at the end of each statement: every non-`NULL` `column` value is the
    *  `parentColumn` of a row of `parent`. */
   references: { column: string; parent: string; parentColumn: string }[]
-  /** An `UPDATE` can change columns its `SET` list doesn't name (`BEFORE` row triggers, generated columns). */
+  /** An `UPDATE` can change any column, its `SET` list names it or not: a `BEFORE` row trigger may. Generated columns
+   *  (`Column.generated`) change with those they're computed from. */
   updateChangesOtherColumns: boolean
   /** SQLite: a constraint's conflict clause is `REPLACE`, so a write may delete the rows it conflicts with. */
   conflictReplace?: boolean

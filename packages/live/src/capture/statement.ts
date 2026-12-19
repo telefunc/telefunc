@@ -185,7 +185,8 @@ function alsoWrites(
         continue
       }
       // A trigger or a generated column may change a key the `SET` list doesn't name.
-      const action = actionOf(key, write, table.updateChangesOtherColumns ? undefined : assigned)
+      const keyMayChange = table.updateChangesOtherColumns || table.columns.some((c) => c.generated)
+      const action = actionOf(key, write, keyMayChange ? undefined : assigned)
       if (action) written.push([child.id, action])
     }
   }
