@@ -8,9 +8,8 @@ import { AsyncResource } from 'node:async_hooks'
 import { PGlite } from '@electric-sql/pglite'
 import '../../packages/live/dist/live/live.js'
 import { LiveDatabase } from '../../packages/live/dist/engine/liveDatabase.js'
-import { ConnectionRoles } from '../../packages/live/dist/engine/roles.js'
+import { ConnectionSession } from '../../packages/live/dist/engine/connection.js'
 import { UNNAMED } from '../../packages/live/dist/core/vocabulary.js'
-import { Transactions } from '../../packages/live/dist/engine/transactions.js'
 import { EVENT_TAG } from './orms/eventQuery.ts'
 import Cursor from 'pg-cursor'
 import { LiveRead } from '../../packages/live/dist/match/liveRead.js'
@@ -26,6 +25,7 @@ const database = LiveDatabase.prototype as any
 const tally = Tally.prototype as any
 const sharedReads = SharedReads.prototype as any
 const router = Router.prototype as any
+const session = ConnectionSession.prototype as any
 
 const probes: Record<string, () => void> = {
   /** A write's old image is ignored: an update counts as an insert of its new row, a delete as nothing. */
@@ -119,23 +119,29 @@ const probes: Record<string, () => void> = {
   },
   /** A write is widened by what the role that loaded the catalog sees, whatever role its connection took. */
   'role-privilege'() {
-    ConnectionRoles.prototype.of = function () {
-      return (this as any).login
+    session.role = function () {
+      return this.owner.login()
     }
   },
   /** A statement that may switch to a role it doesn't name (`set_config()`) leaves the role as it was, as if Postgres
    *  had been asked and answered that one. */
   'role-unknown'() {
-    const changed = ConnectionRoles.prototype.changed
-    ConnectionRoles.prototype.changed = function (connection: object, change: any) {
-      if (change.kind !== 'unknown') changed.call(this, connection, change)
+    const roleChanged = session.roleChanged
+    session.roleChanged = function (change: any) {
+      if (change.kind !== 'unknown') roleChanged.call(this, change)
     }
   },
   /** A write is widened on a table row level security filters for its role, as if it had a `RETURNING` of its own. */
   'row-security'() {
-    const widens = database.widens
-    database.widens = function (plan: any, connection: object) {
-      return widens.call(this, { ...plan, hadReturning: true }, connection)
+    // Only the decision sees the `RETURNING`: the write is sent returning to the app what it asked for.
+    const planOf = database.planOf
+    database.planOf = function (...args: unknown[]) {
+      const plan = planOf.apply(this, args)
+      return plan.kind === 'write' ? { ...plan, hadReturning: true, ownReturning: plan.hadReturning } : plan
+    }
+    const widenedWrite = database.widenedWrite
+    database.widenedWrite = function (onSession: unknown, plan: any, ...rest: unknown[]) {
+      return widenedWrite.call(this, onSession, { ...plan, hadReturning: plan.ownReturning }, ...rest)
     }
   },
   /** The widened `RETURNING` names the old row `old`, even where the statement renamed it (the oracle's `prev`). */
@@ -213,8 +219,8 @@ const probes: Record<string, () => void> = {
   /** Foreign key cascades change nothing in the child tables. */
   cascade() {
     const changesOfWrite = database.changesOfWrite
-    database.changesOfWrite = function (plan: any, rows: unknown) {
-      return changesOfWrite.call(this, plan, rows).filter((c: any) => c.table === plan.table.id)
+    database.changesOfWrite = function (plan: any, ...rest: unknown[]) {
+      return changesOfWrite.call(this, plan, ...rest).filter((c: any) => c.table === plan.table.id)
     }
   },
   /** An empty result's join seeds are taken as empty: the row of seeds its follow-up query sent is ignored. */
@@ -228,10 +234,14 @@ const probes: Record<string, () => void> = {
   },
   /** A row leaving an `EXISTS` or a `DISTINCT` is never the last one. */
   counts() {
-    for (const method of ['existsChanged', 'distinctChanged']) {
+    // Each takes the old row after the result, the alias, and for `distinctChanged()` the distinct columns.
+    for (const [method, oldAt] of [
+      ['existsChanged', 2],
+      ['distinctChanged', 3],
+    ] as const) {
       const original = live[method]
-      live[method] = function (alias: unknown, _old: unknown, now: unknown, ...rest: unknown[]) {
-        return original.call(this, alias, undefined, now, ...rest)
+      live[method] = function (...args: unknown[]) {
+        return original.apply(this, args.with(oldAt, undefined))
       }
     }
   },
@@ -307,11 +317,8 @@ const probes: Record<string, () => void> = {
   },
   /** Unqualified names keep resolving by the loading session's `search_path` after a session may have changed it. */
   'search-path'() {
-    const pathsStartDiffering = database.pathsStartDiffering
-    database.pathsStartDiffering = function () {
-      const { searchPath } = this.catalog
-      pathsStartDiffering.call(this)
-      this.catalog.searchPath = searchPath
+    database.searchPathOf = function () {
+      return this.catalog.defaultSearchPath
     }
   },
   /** A `SET LOCAL search_path` counts as leaving the `search_path` as it was. */
@@ -319,7 +326,9 @@ const probes: Record<string, () => void> = {
     const planOf = database.planOf
     database.planOf = function (...args: unknown[]) {
       const plan = planOf.apply(this, args)
-      return plan.kind === 'none' ? { ...plan, changesPath: false } : plan
+      if (plan.kind !== 'session' || plan.settings.scope !== 'local') return plan
+      const { searchPath: _, ...settings } = plan.settings
+      return { ...plan, settings }
     }
   },
   /** Deferred triggers fire after the transaction's locks are read: the tables they write go unannounced. */
@@ -335,12 +344,16 @@ const probes: Record<string, () => void> = {
   /** No write marks its transaction as changing tables the catalog can't name: its locks go unread, and what a rule or
    *  a function of the app's wrote goes unannounced. */
   'unnamed-flag'() {
-    for (const method of ['changesOf', 'changesOfWrite']) {
-      const original = database[method]
-      database[method] = function (...args: unknown[]) {
-        return original.apply(this, args).filter((change: unknown) => change !== UNNAMED)
-      }
+    const record = database.record
+    database.record = function (onSession: unknown, changes: unknown[]) {
+      return record.call(
+        this,
+        onSession,
+        changes.filter((change) => change !== UNNAMED),
+      )
     }
+    // A statement outside a transaction runs in one of ours, which reads no locks either.
+    probes.locks!()
   },
   /** PGlite's own statements while it starts are captured like the app's: they wait for the catalog, which waits for
    *  PGlite to have started. The run hangs. */
@@ -370,13 +383,12 @@ const probes: Record<string, () => void> = {
   },
   /** A transaction that rolls back announces what it wrote, as if it had committed. */
   'rollback-announced'() {
-    const transactions = Transactions.prototype as any
-    const apply = transactions.apply
-    transactions.apply = function (connection: object, action: string, ...rest: unknown[]) {
-      const transaction = this.open.get(connection)
+    const end = session.end
+    session.end = function (action: string, ...rest: unknown[]) {
+      const { transaction } = this
       if (action === 'rollback' && transaction)
-        this.announce([transaction, ...transaction.savepoints].flatMap((part: any) => part.changes))
-      return apply.call(this, connection, action, ...rest)
+        this.owner.announce([transaction, ...transaction.savepoints].flatMap((part: any) => part.changes))
+      return end.call(this, action, ...rest)
     }
   },
   /** A tally keeps every count, however many changes add: it never re-anchors. */
