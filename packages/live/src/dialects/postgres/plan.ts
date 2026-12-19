@@ -321,11 +321,22 @@ function writtenTables(statement: Node, { catalog, searchPath }: Names): TableSe
   return union([tablesChangedBy(written, catalog), ...reached.flatMap((table) => table.writes ?? [])])
 }
 
+/** The write each `WHEN` clause of a `MERGE` makes; `DO NOTHING` makes none, and another any kind. */
+const MERGE_WRITES: Record<string, Write[]> = {
+  CMD_INSERT: ['insert'],
+  CMD_UPDATE: ['update'],
+  CMD_DELETE: ['delete'],
+  CMD_NOTHING: [],
+}
+
 /** The writes of each statement writing the rows of its `relation`: any kind (`undefined`) when unknown. */
 const TARGET_WRITES: Record<string, (node: Node) => (Write | undefined)[]> = {
   InsertStmt: (node) => (node.onConflictClause?.action === 'ONCONFLICT_UPDATE' ? ['insert', 'update'] : ['insert']),
   UpdateStmt: () => ['update'],
   DeleteStmt: () => ['delete'],
-  MergeStmt: () => [undefined],
+  MergeStmt: (node) =>
+    ((node.mergeWhenClauses ?? []) as Node[]).flatMap(
+      ({ MergeWhenClause: clause }) => MERGE_WRITES[clause.commandType] ?? [undefined],
+    ),
   CopyStmt: () => ['insert'],
 }
