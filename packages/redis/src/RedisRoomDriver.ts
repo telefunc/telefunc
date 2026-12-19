@@ -53,15 +53,16 @@ import {
   retainedLanesKey,
   retainedOfKey,
   retainedOfTrackKey,
-  commitChannels,
+  commitRoute,
   type CommitChannels,
+  type CommitRoute,
   type FenceTokens,
 } from './keys.js'
-import { LANE_PAGE_SIZE, REDIS_COMMANDS, assertCommittable, type CommitInput } from './commands.js'
+import { LANE_PAGE_SIZE, REDIS_COMMANDS, assertCommittable, type CommitInput, type CommitReply } from './commands.js'
 import { decodeLaneOrder, laneWhere, type LaneStart, type StartRead, type Starts } from './orderRecord.js'
 import { assert } from './assert.js'
 import type { RedisConnection } from './RedisConnection.js'
-import { neverReachedSubscription } from './RedisSubscriptions.js'
+import { neverReachedSubscription, type DeliveryFence } from './RedisSubscriptions.js'
 import { RAW_COMMANDS } from './rawCommands.js'
 import type { WaitRule } from './NewSubscriptionWait.js'
 
@@ -79,6 +80,9 @@ type PlannedOperation<Value> = {
 }
 
 type RedisRoomDriverOptions = { connection: RedisConnection; kit: RoomPlaneKit }
+
+/** A commit on its lane, with its route computed once for its wait and its command. */
+type LaneCommit = { target: CommitTarget; route: CommitRoute; opts: CommitOptions | undefined }
 
 /** Room's driver on a Redis backend: its store and lanes on `connection`, keyed and paged by Room's `kit`. */
 class RedisRoomDriver implements RoomDriver {
@@ -254,8 +258,7 @@ class RedisRoomDriver implements RoomDriver {
     }
     const { sends, prefix } = this.connection
     const lane = this.kit.OPERATION_COMMIT_LANE
-    const laneKey = this.kit.encodeLaneKey(lane)
-    const channels = commitChannels(prefix, roomId, inc, lane, laneKey, this.kit)
+    const { laneKey, channels } = commitRoute(prefix, { roomId, inc, lane }, this.kit)
     const operate = async (payload: Uint8Array) => {
       const fence = this.connection.subscriptions.prepareFence(channels)
       const commit: CommitInput = {
@@ -285,30 +288,26 @@ class RedisRoomDriver implements RoomDriver {
     }
     const waiting = sends.sendsMayWait ? sends.waitTurn(commitWaitRule(channels), writes.commit, ownBytes) : null
     const { fence, outcome } = await (waiting === null ? operate(writes.commit) : waiting.run(operate))
-    if (outcome.kind !== 'done' || outcome.commit?.kind !== 'accepted') {
+    if (outcome.kind !== 'done') {
       fence.cancel()
-      if (outcome.kind !== 'done') return outcome
+      return outcome
+    }
+    const commit = fencedCommit(outcome.commit, fence)
+    if (commit === null) {
       assert(outcome.commit === null) // the script found the incarnation open
       return { kind: 'done', counters: outcome.counters }
     }
-    const { seq, timestamp } = outcome.commit
-    // The frame carries the fence token, so observing the fence proves local dispatch.
-    return {
-      kind: 'done',
-      counters: outcome.counters,
-      commit: { kind: 'accepted', seq, timestamp, delivery: fence.delivery },
-    }
+    return { kind: 'done', counters: outcome.counters, commit }
   }
 
   commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult> {
     const { sends, prefix } = this.connection
+    const commit: LaneCommit = { target, route: commitRoute(prefix, target, this.kit), opts }
     // A close commits under its lease, which would lapse before the wait ends.
-    if (!sends.sendsMayWait || opts?.closingLease !== undefined) return this.commitNow(target, payload, opts)
-    const { roomId, inc, lane } = target
-    const channels = commitChannels(prefix, roomId, inc, lane, this.kit.encodeLaneKey(lane), this.kit)
-    const waiting = sends.waitTurn(commitWaitRule(channels), payload, ownBytes)
-    if (waiting === null) return this.commitNow(target, payload, opts)
-    return waiting.run((owned) => this.commitNow(target, owned, opts))
+    const waits = sends.sendsMayWait && opts?.closingLease === undefined
+    const waiting = waits ? sends.waitTurn(commitWaitRule(commit.route.channels), payload, ownBytes) : null
+    if (waiting === null) return this.commitNow(commit, payload)
+    return waiting.run((owned) => this.commitNow(commit, owned))
   }
 
   /** A delivered payload is published, and a stored one is also committed, so both meet the commit's rule: a stored
@@ -359,12 +358,13 @@ class RedisRoomDriver implements RoomDriver {
     return read.authority
   }
 
-  private commitNow(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult> {
-    const commit = () => this.sendCommit(target, payload, opts)
-    if (!isCluster(this.connection.client)) return commit()
+  private commitNow(commit: LaneCommit, payload: Uint8Array): Promise<CommitResult> {
+    const send = () => this.sendCommit(commit, payload)
+    if (!isCluster(this.connection.client)) return send()
     // A Cluster re-sends a command Redis refused with TRYAGAIN (its slot migrating) or CLUSTERDOWN (a failover) after a
     // delay, so a later commit on the lane could land first: each is sent once the one before it was answered.
-    return this.inLaneTurn(laneTurnKey(target.roomId, target.inc, this.kit.encodeLaneKey(target.lane)), commit)
+    const { target, route } = commit
+    return this.inLaneTurn(laneTurnKey(target.roomId, target.inc, route.laneKey), send)
   }
 
   private inLaneTurn<T>(turnKey: string, commit: () => Promise<T>): Promise<T> {
@@ -378,13 +378,9 @@ class RedisRoomDriver implements RoomDriver {
     return committing
   }
 
-  private async sendCommit(
-    { roomId, inc, lane }: CommitTarget,
-    payload: Uint8Array,
-    opts?: CommitOptions,
-  ): Promise<CommitResult> {
-    const laneKey = this.kit.encodeLaneKey(lane)
-    const channels = commitChannels(this.connection.prefix, roomId, inc, lane, laneKey, this.kit)
+  private async sendCommit({ target, route, opts }: LaneCommit, payload: Uint8Array): Promise<CommitResult> {
+    const { roomId, inc, lane } = target
+    const { laneKey, channels } = route
     const fence =
       lane.kind === 'inbox' || lane.kind === 'control' ? this.connection.subscriptions.prepareFence(channels) : null
     let reply
@@ -407,18 +403,7 @@ class RedisRoomDriver implements RoomDriver {
       fence?.cancel()
       throw error
     }
-    if (reply.kind !== 'accepted') {
-      fence?.cancel()
-      return reply
-    }
-    const accepted: CommitAccepted = {
-      kind: 'accepted',
-      seq: reply.seq,
-      timestamp: reply.timestamp,
-    }
-    // The frame carries the fence token, so observing the fence proves local dispatch.
-    if (fence !== null) accepted.delivery = fence.delivery
-    return accepted
+    return fencedCommit(reply, fence) ?? reply
   }
 
   async readLaneOrder(roomId: string, inc: string, lane: LaneId): Promise<{ seq: number } | null> {
@@ -591,6 +576,18 @@ function commitWaitRule({ lane, everyTrack, everyMember }: CommitChannels): Wait
   }
   const channels = [lane, everyTrack, everyMember]
   return { queue: lane, channels, failsOn: channels, budget: everyTrack }
+}
+
+/** An accepted commit, with the delivery its frame's fence token proves; null for any other reply, which cancels the
+ *  fence. */
+function fencedCommit(reply: CommitReply | CommitResult | null, fence: DeliveryFence | null): CommitAccepted | null {
+  if (reply?.kind !== 'accepted') {
+    fence?.cancel()
+    return null
+  }
+  const accepted: CommitAccepted = { kind: 'accepted', seq: reply.seq, timestamp: reply.timestamp }
+  if (fence !== null) accepted.delivery = fence.delivery
+  return accepted
 }
 
 /** A waiting commit's own copy of its payload, which its caller may reuse. */

@@ -5,7 +5,7 @@ export {
   REDIS_COMMANDS,
   assertCommittable,
 }
-export type { CommitInput, RedisCommand }
+export type { CommitInput, CommitReply, RedisCommand }
 
 // Every Lua script and the one command table that registers and invokes them.
 

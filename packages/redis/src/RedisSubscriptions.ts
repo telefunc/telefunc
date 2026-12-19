@@ -1,4 +1,5 @@
 export { RedisSubscriptions, neverReachedSubscription }
+export type { DeliveryFence }
 
 import type { BackendReceiver } from 'telefunc/__internal'
 import {
@@ -22,6 +23,9 @@ import type { RedisConnection } from './RedisConnection.js'
 /** What the subscriptions read of the backend's connection: their socket, how many nodes it may sit on, and the client
  *  a failure is told against. */
 type RedisSubscriptionsOptions = { connection: RedisConnection }
+
+/** A commit's delivery fence: its channels' `tokens`, and `delivery`, once each armed subscription saw the commit. */
+type DeliveryFence = { tokens: FenceTokens; delivery: Promise<void>; cancel(): void }
 
 /** What a driver's frames carry, and how long its lanes' order lasts. */
 type FrameShape = {
@@ -209,11 +213,7 @@ class RedisSubscriptions {
 
   /** Arms a delivery fence on the ready attempts of each channel the commit is published on: `delivery` settles
    *  once each saw the commit. */
-  prepareFence(channels: CommitChannels): {
-    tokens: FenceTokens
-    delivery: Promise<void>
-    cancel(): void
-  } {
+  prepareFence(channels: CommitChannels): DeliveryFence {
     const token = crypto.randomUUID()
     const arm = (channel: string | null) => {
       const attempts = channel === null ? [] : [...(this.byChannel.get(channel) ?? [])]
