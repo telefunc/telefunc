@@ -417,11 +417,7 @@ class PathEstimate {
     this.capacity = Math.max(...this.rounds)
   }
 
-  /** The bytes that may go now. With no rate, a send-ahead's worth that grows with what was read since the busy run
-   *  began, so it doubles each round trip: what the wire sends next, its control frames among them, waits behind
-   *  no more than that on a slow link. With a rate, what the path drains in `WIRE_SEND_AHEAD_ROUND_TRIPS` rounds, or in
-   *  two turns where that is more: the rate is measured from what the room let go, so a room of a few millisecond
-   *  round trips would keep it from rising to the path's. */
+  /** The bytes that may go now, two turns' worth at least: the rate is measured from what the room let go. */
   room(): number {
     const { flight } = this
     if (!this.measured || !Number.isFinite(this.baseRtt))
@@ -468,16 +464,12 @@ class PathEstimate {
   /** An empty path can always start. Pace contested traffic once the pipe fills, except during drain. */
   takesLossy(bytes: number, now: number): boolean {
     const { flight } = this
-    if (!this.measured || !Number.isFinite(this.baseRtt) || (this.state === 'calm' && !this.onPrior)) {
+    if (!this.paces) {
       if (flight === 0 || this.room() > 0) return this.sendsLossy()
       return this.holdsLossy(now)
     }
+    this.moveCycle(now)
     const { cadence } = this
-    const rounds = Math.floor((now - this.cycleAt) / cadence)
-    if (rounds > 0) {
-      this.cycleAt += rounds * cadence
-      this.advance(rounds)
-    }
     const gain = this.onPrior ? LOSSY_GAIN : (GAIN_CYCLE[this.cycle] as number)
     const rate = this.rate * (gain < 1 && this.queued === 0 ? 1 : gain)
     // Its last ms holds no value: a timer may wake that early, and the wait the value then asks for is 0.
@@ -489,6 +481,20 @@ class PathEstimate {
     // One that goes ahead of the pace, on an empty path or one not yet full, owes it nothing: the pace runs on from now.
     this.lossyAt = (ahead ? now : Math.max(this.lossyAt, now)) + bytes / rate
     return this.sendsLossy()
+  }
+
+  /** Whether lossy values go at the gain cycle's pace: a rate is measured, and the path isn't calm or runs on its prior. */
+  private get paces(): boolean {
+    return this.measured && Number.isFinite(this.baseRtt) && (this.state !== 'calm' || this.onPrior)
+  }
+
+  /** Moves the gain cycle on by the cadences that passed since its round began. */
+  private moveCycle(now: number): void {
+    const { cadence } = this
+    const rounds = Math.floor((now - this.cycleAt) / cadence)
+    if (rounds <= 0) return
+    this.cycleAt += rounds * cadence
+    this.advance(rounds)
   }
 
   private sendsLossy(): true {
