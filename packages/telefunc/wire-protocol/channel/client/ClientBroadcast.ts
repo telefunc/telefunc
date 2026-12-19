@@ -33,6 +33,7 @@ import type { LossyStream } from '../LossyStream.js'
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
+import { assert } from '../../../utils/assert.js'
 
 /** A lossy stream's publishes: those that wait for the wire's path, and the newest that went. */
 type LossyPublishes = {
@@ -294,7 +295,9 @@ class ClientBroadcast<T = unknown, Publish = T> extends ClientChannel {
         if (this.subscribers[kind].size === 0) this._setSubscribed(kind, false)
       },
     })
-    this._attach.waitFor(opened, this._attach.wants?.version ?? 0)
+    const { wants } = this._attach
+    assert(wants !== null)
+    this._attach.waitFor(opened, wants.version)
     return unsubscribeOf(remove, opened)
   }
 
