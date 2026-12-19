@@ -63,7 +63,7 @@ function channelReviver<Contract extends TypeContract<never, unknown, ChannelMet
   return {
     prefix,
     revive(metadata, context) {
-      const end = context.createBroadcastChannel<Receive, Publish>({
+      const end = context.createBroadcast<Receive, Publish>({
         channelId: metadata.channelId,
         key: metadata.roomId,
         maxFrameBytes: metadata.maxFrameBytes,

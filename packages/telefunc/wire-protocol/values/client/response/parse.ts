@@ -99,7 +99,7 @@ async function reviveResponse(
         connection,
       })
     },
-    createBroadcastChannel(opts) {
+    createBroadcast(opts) {
       return new ClientBroadcast({
         channelId: opts.channelId,
         key: opts.key,

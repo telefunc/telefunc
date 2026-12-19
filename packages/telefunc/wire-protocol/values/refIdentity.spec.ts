@@ -92,7 +92,7 @@ function createClientHarness(extensionTypes: ReviverType<TypeContract, ClientRev
       mintedChannels.push(opts)
       return { kind: 'client-channel', ...opts, close: async () => {}, abort: () => {} } as never
     },
-    createBroadcastChannel(opts) {
+    createBroadcast(opts) {
       mintedBroadcasts.push(opts)
       return { kind: 'client-broadcast', ...opts, close: async () => {}, abort: () => {} } as never
     },
