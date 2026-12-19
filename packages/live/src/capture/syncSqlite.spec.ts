@@ -456,4 +456,16 @@ describe('SQLite capture', () => {
     expect(db.prepare('select id from t order by n limit 1').all()).toEqual([{ id: 2 }])
     expect(await stale()).toBe(1)
   })
+
+  it('reads a live row through get() returning it as an array, without its hidden columns', async () => {
+    const { db } = open(TWO_ROWS)
+    const cell = await calls.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+      readLive(async () => {
+        const statement = db.prepare('select x from t order by x limit 1')
+        statement.setReturnArrays(true)
+        return statement.get()
+      }, 'liveDatabaseOfFile()'),
+    )
+    expect(cell.send()).toEqual(['a'])
+  })
 })

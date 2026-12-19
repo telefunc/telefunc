@@ -104,8 +104,9 @@ function captureSyncSqlite(driver: SyncSqlite, live: LiveDatabase) {
     (...params: unknown[]) => {
       const { planned, sendOurs, takeHidden } = plan(statement, params, rowsKind())
       if (planned.text === statement.text) return run(planned, () => native(...params))
+      // `get()` returns one row, which may be an array itself.
       const listOf = (result: unknown) =>
-        Array.isArray(result) ? result : result === undefined || result === null ? [] : [result]
+        name !== 'get' && Array.isArray(result) ? result : result === undefined || result === null ? [] : [result]
       return run(
         planned,
         () => sendOurs(name),
