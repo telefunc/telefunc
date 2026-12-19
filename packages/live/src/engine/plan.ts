@@ -172,7 +172,7 @@ function planRead(
   // From the last: a splice leaves the byte offsets before it as they were.
   for (const { from, columns } of splices.toSorted((a, b) => b.from! - a.from!)) {
     const hidden = columns.map((expression, i) => `${expression} AS "${HIDDEN_PREFIX}${i}"`)
-    liveText = dialect.splice(liveText, from!, `, ${hidden.join(', ')} `)
+    liveText = dialect.insertAt(liveText, from!, `, ${hidden.join(', ')} `)
   }
   return { kind: 'read', shape, liveText, shareable }
 }

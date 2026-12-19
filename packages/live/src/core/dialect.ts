@@ -19,8 +19,8 @@ type Dialect = {
   parenthesizedAt(text: string, location: number): string | undefined
   /** Offset just after the statement's last token (before a trailing `;` or comment). */
   statementEnd(text: string): number
-  /** `text` with `insert` at offset `at`. */
-  splice(text: string, at: number, insert: string): string
+  /** A copy of `text` with `insert` at offset `at`. */
+  insertAt(text: string, at: number, insert: string): string
   /** A query of ours as it is sent, and the index of the read's parameter each of its parameters takes. */
   bindParams(text: string): { text: string; params: number[] }
   /** How a query of ours names the read's parameter `number` (1-based): `bindParams()` reads it back. */

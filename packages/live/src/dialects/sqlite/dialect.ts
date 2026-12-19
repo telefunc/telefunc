@@ -22,7 +22,7 @@ const SQLITE: Dialect = {
       .filter((t) => t.text !== ';')
       .at(-1)!.end
   },
-  splice(text, at, insert) {
+  insertAt(text, at, insert) {
     return text.slice(0, at) + insert + text.slice(at)
   },
   bindParams(text) {

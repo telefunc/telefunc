@@ -201,7 +201,7 @@ function widenedWrite(statement: Ast, text: string, table: Table, catalog: Catal
     )
   const hadReturning = write.returning?.length > 0
   const appended = `${hadReturning ? ',' : ' RETURNING'} ${image}`
-  const sent = SQLITE.bindParams(SQLITE.splice(text, SQLITE.statementEnd(text), appended))
+  const sent = SQLITE.bindParams(SQLITE.insertAt(text, SQLITE.statementEnd(text), appended))
   let cut: PositionalWrite | undefined
   return {
     kind: 'write',

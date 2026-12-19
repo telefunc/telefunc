@@ -11,7 +11,7 @@ const POSTGRES: Dialect = {
   fromClauseAt,
   parenthesizedAt,
   statementEnd,
-  splice: spliceBytes,
+  insertAt: spliceBytes,
   bindParams: renumberParams,
   param: (number) => `$${number}`,
   likeEscape: '\\',
