@@ -12,6 +12,7 @@ import {
   createDeferred,
   DriverAttempt,
   installBackend,
+  markHandled,
   MemoryBackend,
   type BackendPayload,
   type BackendReceiver,
@@ -190,8 +191,7 @@ function failing<Driver extends SubscriptionDriver<Source>>(memory: Driver): Dri
 async function handoffLost(commit: Promise<CommitResult>): Promise<CommitResult> {
   const result = await commit
   if (result.kind !== 'accepted' || result.delivery === undefined) return result
-  const delivery = Promise.reject(new Error('failing-backend: handoff lost'))
-  delivery.catch(() => {})
+  const delivery = markHandled(Promise.reject(new Error('failing-backend: handoff lost')))
   return { ...result, delivery }
 }
 
