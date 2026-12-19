@@ -14,7 +14,7 @@ afterEach(() => vi.useRealTimers())
 
 /** An ingress on a wire of its own, whose receipts owed past riding go to `sendReceipt` as the task ends. */
 function ingressOf(sendReceipt: () => void): Ingress {
-  const taskEnd = new TaskEnd([() => ingress.endTask()])
+  const taskEnd = new TaskEnd({ demands() {}, receipt: () => ingress.endTask(), carrier() {} })
   const ingress = new Ingress({ sendReceipt, touchTaskEnd: taskEnd.touch })
   return ingress
 }

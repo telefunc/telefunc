@@ -51,15 +51,15 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   private readonly roomWakes = new RoomWakes()
   private readonly demands: Demands
   /** What the wire's parts owe goes as the task ends: the credit demands, the receipt owed, then the message. */
-  private readonly taskEnd = new TaskEnd([
-    () => this.demands.endTask(),
-    () => this.ingress.endTask(),
-    () => {
+  readonly touchTaskEnd = new TaskEnd({
+    demands: () => this.demands.endTask(),
+    receipt: () => this.ingress.endTask(),
+    carrier: () => {
       const { mode } = this
       if (mode.kind === 'socket') mode.sender.endTask()
       else mode.queue.endTask()
     },
-  ])
+  }).touch
   private readonly heldChannels: () => ReadonlyMap<number, ChannelHandle> | undefined
   private readonly attaching: ReadonlySet<ServerChannel>
   private readonly onPastBacklog: () => void
@@ -101,7 +101,7 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
           this.rebalanceMemory()
           this.onRoom()
         },
-        rider: () => this.ingress.takeRider(),
+        rider: this.rider,
         touchTaskEnd: this.touchTaskEnd,
       })
     }
@@ -177,13 +177,8 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     this.send(frame)
   }
 
-  /** `IngressOwner`: what the wire's parts owe goes as this task ends. */
-  readonly touchTaskEnd = (): void => this.taskEnd.touch()
-
   /** `SocketSenderOwner`: the RECEIPT that rides each message the wire forms. */
-  rider(): Uint8Array<ArrayBuffer> | null {
-    return this.ingress.takeRider()
-  }
+  readonly rider = (): Uint8Array<ArrayBuffer> | null => this.ingress.takeRider()
 
   /** `SocketSenderOwner`: copies the ledger has no room for wait once a send-ahead's worth is unread. */
   copyRoom(): number {

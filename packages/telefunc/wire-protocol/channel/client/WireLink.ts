@@ -20,13 +20,19 @@ class WireLink implements IngressOwner {
   readonly ingress = new Ingress(this)
   readonly path: PathEstimate
   readonly demands: Demands
-  private readonly send: (frame: Uint8Array<ArrayBuffer>, urgency: SentUrgency) => void
-  private readonly taskEnd: TaskEnd
+  readonly sendReceipt: (frame: Uint8Array<ArrayBuffer>, urgency: SentUrgency) => void
+  /** What the wire's parts owe goes as this task ends. */
+  readonly touchTaskEnd: () => void
 
   constructor({ path, send, endTask }: WireLinkOptions) {
     this.path = path
-    this.send = send
-    this.taskEnd = new TaskEnd([() => this.demands.endTask(), () => this.ingress.endTask(), endTask])
+    this.sendReceipt = send
+    const taskEnd = new TaskEnd({
+      demands: () => this.demands.endTask(),
+      receipt: () => this.ingress.endTask(),
+      carrier: endTask,
+    })
+    this.touchTaskEnd = taskEnd.touch
     this.demands = new Demands({
       path,
       send: (frame) => send(frame, 'urgent-flow-control'),
@@ -34,15 +40,8 @@ class WireLink implements IngressOwner {
     })
   }
 
-  /** What the wire's parts owe goes as this task ends. */
-  readonly touchTaskEnd = (): void => this.taskEnd.touch()
-
-  sendReceipt(frame: Uint8Array<ArrayBuffer>, urgency: SentUrgency): void {
-    this.send(frame, urgency)
-  }
-
   /** A prompt mark: the receipt the server owes, the channels it let go included, goes as its task ends. */
   askReceipt(): void {
-    this.send(this.path.mark(performance.now()), 'flow-control')
+    this.sendReceipt(this.path.mark(performance.now()), 'flow-control')
   }
 }
