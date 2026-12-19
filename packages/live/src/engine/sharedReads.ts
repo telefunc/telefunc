@@ -57,6 +57,11 @@ class WatchedRead {
     if (this.watchers.size === 0) this.router.remove(this.read)
   }
 
+  /** The transaction it ran in undid what it may have returned (`ConnectionSession.readMade()`). */
+  undone(): void {
+    this.affected()
+  }
+
   /** The statement failed: nobody watches what it read. */
   drop(): void {
     for (const query of [...this.watchers]) query.remove(this)

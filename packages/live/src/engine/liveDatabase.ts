@@ -598,6 +598,7 @@ class LiveDatabase {
     values: readonly unknown[],
     session: ConnectionSession,
   ): FollowUp[] {
+    session.readMade(() => watched.undone())
     // Inside a transaction, a query of ours failing would fail the caller's transaction.
     if (session.isOpen()) {
       watched.resolve(rows)

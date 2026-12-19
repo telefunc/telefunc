@@ -30,9 +30,9 @@ type Settings = {
  *  the capture can't tell apart from the others. */
 type Pool = { diverged: number; always: boolean }
 
-/** A part of a transaction's changes: those made before its first savepoint, or after a savepoint and before the
- *  next one. */
-type Part = { changes: Change[] }
+/** A part of a transaction: the changes made before its first savepoint, or after a savepoint and before the next
+ *  one, and what to call when they're undone (`readMade()`). */
+type Part = { changes: Change[]; undone: (() => void)[] }
 
 /** A savepoint: the changes made after it, and the settings as they were when it was set, which a `ROLLBACK TO
  *  SAVEPOINT` restores. A `RELEASE` keeps both the changes and the settings. */
@@ -87,6 +87,15 @@ class ConnectionSession {
 
   isOpen(): boolean {
     return this.transaction !== undefined
+  }
+
+  /** A read ran in the open transaction: once it changed rows, which the read may have returned, `undone` is called
+   *  when the part of the transaction the read ran in is undone. */
+  readMade(undone: () => void): void {
+    const transaction = this.transaction
+    if (!transaction || partsOf(transaction).every((part) => part.changes.length === 0)) return
+    const latest = transaction.savepoints.at(-1) ?? transaction
+    latest.undone.push(undone)
   }
 
   /** The role the connection's statements run as now; `null` when unknown. */
@@ -171,7 +180,7 @@ class ConnectionSession {
       return
     }
     const { settings, local } = transaction
-    transaction.savepoints.push({ name, changes: [], settings, local })
+    transaction.savepoints.push({ name, changes: [], undone: [], settings, local })
   }
 
   /** Keeps what was done since the savepoint, with what was done before it. */
@@ -183,9 +192,10 @@ class ConnectionSession {
       this.commit()
       return
     }
-    const released = transaction.savepoints.splice(index).map((part) => part.changes)
+    const released = transaction.savepoints.splice(index)
     const before = transaction.savepoints[index - 1] ?? transaction
-    before.changes = before.changes.concat(...released)
+    before.changes = before.changes.concat(...released.map((part) => part.changes))
+    before.undone.push(...released.flatMap((part) => part.undone))
   }
 
   /** Undoes what was done since the savepoint, which stays. */
@@ -193,8 +203,9 @@ class ConnectionSession {
     const transaction = this.transaction
     const index = transaction?.savepoints.findLastIndex((s) => s.name === name) ?? -1
     if (!transaction || index === -1) return
-    transaction.savepoints.length = index + 1
+    for (const part of transaction.savepoints.splice(index + 1)) undo(part)
     const savepoint = transaction.savepoints[index]!
+    undo(savepoint)
     savepoint.changes = []
     transaction.settings = savepoint.settings
     transaction.local = savepoint.local
@@ -287,7 +298,7 @@ class ConnectionSession {
       if (ended === 'commit') {
         this.committed(transaction.settings)
         this.owner.announce(partsOf(transaction).flatMap((part) => part.changes))
-      }
+      } else for (const part of partsOf(transaction)) undo(part)
     }
     if (chain) this.begin()
   }
@@ -295,9 +306,11 @@ class ConnectionSession {
   /** A transaction begun by `BEGIN`, or by a `SAVEPOINT` named `savepoint`. */
   private opened(savepoint: string | undefined): OpenTransaction {
     const { settings } = this
-    const savepoints = savepoint === undefined ? [] : [{ name: savepoint, changes: [], settings, local: {} }]
+    const savepoints =
+      savepoint === undefined ? [] : [{ name: savepoint, changes: [], undone: [], settings, local: {} }]
     return {
       changes: [],
+      undone: [],
       savepoints,
       failed: false,
       savepointBegan: savepoint !== undefined,
@@ -306,6 +319,11 @@ class ConnectionSession {
       changedSchema: false,
     }
   }
+}
+
+/** What `part` did is undone: the reads made in it are told (`ConnectionSession.readMade()`). */
+function undo(part: Part): void {
+  for (const undone of part.undone.splice(0)) undone()
 }
 
 /** `transaction`'s changes, before its first savepoint and after each. */
