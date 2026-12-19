@@ -144,6 +144,10 @@ class EventStream implements BufferedWireQueue {
     this.sender.send(frame)
   }
 
+  dataWaits(ix: number): boolean {
+    return (this.sender.waiting.lane(ix)?.length ?? 0) > 0
+  }
+
   waitingPublishes(ix: number): number {
     return this.sender.waiting.publishesOf(ix)
   }

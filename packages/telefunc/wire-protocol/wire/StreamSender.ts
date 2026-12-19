@@ -150,6 +150,7 @@ class StreamSender {
     // A sealed wire sends nothing after what waits: pacing it keeps nothing from waiting behind it.
     const room = state.tag === 'open' ? () => path.room() : () => Number.POSITIVE_INFINITY
     let blocked = false
+    let went = false
     waiting.turns((lane) => {
       if (!this.asking) return 'held'
       const handing = waiting.take(lane, room, { turn, whole, pieces: true })
@@ -157,6 +158,7 @@ class StreamSender {
         blocked ||= waiting.lane(lane) !== undefined
         return 'passed'
       }
+      went = true
       const { head, body } = handing
       if (handing.whole) {
         this.hand(head)
@@ -169,6 +171,8 @@ class StreamSender {
       return 'went'
     })
     if (state.tag === 'sealing') return this.endSealing(state)
+    // A demand held behind the data that went may go now (`Demands`).
+    if (went) this.touchTaskEnd()
     const mark = path.takeDueMark(performance.now(), blocked ? 'data' : null)
     if (mark !== null) this.send(mark)
     this.endTask()

@@ -273,7 +273,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
       // The grant carries the last seq the channel has, which acknowledges what arrived.
       grant: (urgency) =>
         this.peer?.grant(() => ({ ...this.receiveCredit.limits(), lastSeq: this._lastClientSeq >>> 0 }), urgency),
-      demand: (axes) => this.peer?.demand(axes),
+      demand: (starved) => this.peer?.demand(starved),
       holdsEnough: channelMemory.holdsEnough,
       // A channel with no page attached grants nothing, so nothing of its grants rides.
       rideMs: () => this.peer?.sender.rideMs() ?? 0,

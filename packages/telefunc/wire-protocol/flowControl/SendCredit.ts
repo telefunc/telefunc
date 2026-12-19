@@ -73,12 +73,12 @@ class SendCredit {
     this.sentMessages += 1
     if (!this.demanded && this.isOutOfCredit()) {
       this.demanded = true
-      this.owner.demand(this.starvedAxes())
+      this.owner.demand(this.starvedAxes)
     }
   }
 
   /** The axes credit ran out on. */
-  private starvedAxes(): number {
+  private readonly starvedAxes = (): number => {
     const bytes = this.limitBytes - this.sentBytes <= 0 ? BYTES_AXIS : 0
     const messages = this.limitMessages - this.sentMessages <= 0 ? MESSAGES_AXIS : 0
     return bytes | messages

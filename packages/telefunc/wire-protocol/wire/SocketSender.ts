@@ -170,15 +170,19 @@ class SocketSender implements WireQueue {
     if (this.closed) return
     this.stopTimer()
     let blocked: 'path' | 'copies' | null = null
+    let went = false
     const sizes = this.path.sizes(this.pingInterval)
     this.mux.turns((lane, units) => {
       let copyLimited = false
       const turn = this.serve(lane, sizes, () => void (copyLimited = true))
+      went ||= turn === 'went'
       if (turn !== 'went' && blocked !== 'copies' && units.length > 0) {
         blocked = copyLimited ? 'copies' : 'path'
       }
       return turn
     })
+    // A demand held behind the data that went may go now (`Demands`).
+    if (went) this.touchTaskEnd()
     const mark = this.path.takeDueMark(performance.now(), blocked === null ? null : 'data')
     if (mark !== null) this.gather(mark, false)
     // What waits for room keeps its busy run going, however empty the path gets meanwhile.
@@ -387,6 +391,11 @@ class SocketSender implements WireQueue {
     this.stopTimer()
     this.gathered.length = 0
     this.carried.length = 0
+  }
+
+  /** Whether channel `ix`'s frames wait for room. */
+  dataWaits(ix: number): boolean {
+    return (this.mux.lane(ix)?.length ?? 0) > 0
   }
 
   waitingPublishes(ix: number): number {

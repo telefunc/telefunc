@@ -51,6 +51,7 @@ function createHarness() {
             sendNow: (_conn, frame) => sent.push(decode(frame)),
             bufferedAmount: () => 0,
             queueOf: () => ({
+              dataWaits: () => false,
               waitingPublishes: () => 0,
               dropUngiven: () => 0,
               dropWaitingPublishes() {},

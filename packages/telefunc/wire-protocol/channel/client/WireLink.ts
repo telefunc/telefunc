@@ -12,6 +12,8 @@ type WireLinkOptions = {
   send: (frame: Uint8Array<ArrayBuffer>, urgency: SentUrgency) => void
   /** What its carrier sends as the task ends, behind the demands and the receipt the task raised. */
   endTask: () => void
+  /** Whether channel `ix`'s frames still wait on the carrier (`Demands`). */
+  dataWaits: (ix: number) => boolean
 }
 
 /** A page's wire as its channels' credit sees it: the RECEIPTs that carry their grants, the RECEIPT_REQs that carry
@@ -24,7 +26,7 @@ class WireLink implements IngressOwner {
   /** What the wire's parts owe goes as this task ends. */
   readonly touchTaskEnd: () => void
 
-  constructor({ path, send, endTask }: WireLinkOptions) {
+  constructor({ path, send, endTask, dataWaits }: WireLinkOptions) {
     this.path = path
     this.sendReceipt = send
     const taskEnd = new TaskEnd({
@@ -37,6 +39,7 @@ class WireLink implements IngressOwner {
       path,
       send: (frame) => send(frame, 'urgent-flow-control'),
       touchTaskEnd: this.touchTaskEnd,
+      dataWaits,
     })
   }
 

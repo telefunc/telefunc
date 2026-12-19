@@ -33,6 +33,8 @@ interface BufferedWireQueue extends WireQueue {
   readonly path: PathEstimate
   /** Takes the page's RECEIPT, which arrived at `at`: what it read frees room. */
   receipt(receipt: Receipt, at: number): void
+  /** Whether channel `ix`'s frames wait here. */
+  dataWaits(ix: number): boolean
   readonly copiedBytes: number
   /** Binds the wire's sender, once, before the transport can take anything. */
   bind(owner: WireQueueOwner): void

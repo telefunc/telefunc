@@ -87,8 +87,8 @@ interface MuxConnection {
   sendCloseTimedOut(channel: MuxChannel): void
   /** `channel` owes the server its limits, which `limits` reads as the wire's next RECEIPT goes. */
   grant(channel: MuxChannel, limits: () => { byteLimit: number; msgLimit: number }, urgency: Urgency): void
-  /** `channel`'s credit ran out on `axes`. */
-  demand(channel: MuxChannel, axes: number): void
+  /** `channel`'s credit ran out on the axes `starved` reads. */
+  demand(channel: MuxChannel, starved: () => number): void
   /** In ms, how long a grant that rides waits for the wire's next frame up (`ClientChannelTransport.rideMs`). */
   rideMs(): number
   /** In ms, the batch POSTs' heartbeat hold that byte credit is sized to (`CreditOwner.batchHoldMs`). */
@@ -301,9 +301,9 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
     this.transport.link.ingress.grant(record.ix, row, urgency)
   }
 
-  demand(channel: MuxChannel, axes: number): void {
+  demand(channel: MuxChannel, starved: () => number): void {
     const record = this.lifecycle.channels.of(channel)
-    if (record !== undefined && this.transport.hasWire()) this.transport.link.demands.add(record.ix, axes)
+    if (record !== undefined && this.transport.hasWire()) this.transport.link.demands.add(record.ix, starved)
   }
 
   rideMs(): number {

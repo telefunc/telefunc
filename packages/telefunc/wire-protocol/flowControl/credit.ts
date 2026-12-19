@@ -18,8 +18,9 @@ type SentUrgency = Exclude<Urgency, 'acknowledgement'>
 interface CreditOwner {
   /** The channel owes its peer its grant row (`ReceiveCredit.limits`), which acknowledges what arrived. */
   grant(urgency: Urgency): void
-  /** Its credit ran out on `axes`: its next RECEIPT_REQ says so. */
-  demand(axes: number): void
+  /** Its credit ran out: its next RECEIPT_REQ names the axes `starved` reads as it goes, none where a grant came
+   *  meanwhile. */
+  demand(starved: () => number): void
   /** On a server: whether it holds enough that this side grants no more credit. */
   holdsEnough?(): boolean
   /** In ms, how long a grant that rides waits for the next frame this side sends: up to the wire's next heartbeat

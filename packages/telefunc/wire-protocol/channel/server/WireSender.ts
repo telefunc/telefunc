@@ -105,7 +105,15 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
         touchTaskEnd: this.touchTaskEnd,
       })
     }
-    this.demands = new Demands({ path: this.path, send: (frame) => this.send(frame), touchTaskEnd: this.touchTaskEnd })
+    this.demands = new Demands({
+      path: this.path,
+      send: (frame) => this.send(frame),
+      touchTaskEnd: this.touchTaskEnd,
+      dataWaits: (ix) => {
+        const { mode } = this
+        return mode.kind === 'socket' ? mode.sender.dataWaits(ix) : mode.queue.dataWaits(ix)
+      },
+    })
     this.heldChannels = heldChannels
     this.attaching = attaching
     this.onPastBacklog = onPastBacklog
@@ -160,9 +168,9 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     else mode.queue.waitsForRoom()
   }
 
-  /** Channel `ix`'s credit ran out on `axes`. */
-  demand(ix: number, axes: number): void {
-    this.demands.add(ix, axes)
+  /** Channel `ix`'s credit ran out on the axes `starved` reads. */
+  demand(ix: number, starved: () => number): void {
+    this.demands.add(ix, starved)
   }
 
   /** In ms, how long a riding frame waits for the page's next PING to draw a PONG: the heartbeat interval (plus any

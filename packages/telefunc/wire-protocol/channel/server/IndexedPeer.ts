@@ -24,8 +24,8 @@ interface PeerSender extends WireQueue {
   lossyFallsBehind(bytes: number, oldestAt: number, now: number): boolean
   /** Calls `wake` once the path took more. */
   wakeOnRoom(wake: () => void): void
-  /** Channel `ix`'s credit ran out on `axes`: its next RECEIPT_REQ says so. */
-  demand(ix: number, axes: number): void
+  /** Channel `ix`'s credit ran out on the axes `starved` reads: its next RECEIPT_REQ says so. */
+  demand(ix: number, starved: () => number): void
 }
 
 type IndexedPeerOptions = {
@@ -105,9 +105,9 @@ class IndexedPeer {
     this.sender.ingress.grant(ix, () => ({ ix, ...limits() }), urgency)
   }
 
-  /** The channel's credit ran out on `axes`: the wire's next RECEIPT_REQ says so. */
-  demand(axes: number): void {
-    this.sender.demand(this.index, axes)
+  /** The channel's credit ran out on the axes `starved` reads: the wire's next RECEIPT_REQ says so. */
+  demand(starved: () => number): void {
+    this.sender.demand(this.index, starved)
   }
 
   /** The channel left the wire: it owes no grant on it. */

@@ -139,7 +139,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
       grant: (urgency) => {
         if (!this.isClosed) this.connection.grant(this, () => this.receiveCredit.limits(), urgency)
       },
-      demand: (axes) => this.connection.demand(this, axes),
+      demand: (starved) => this.connection.demand(this, starved),
       rideMs: () => this.connection.rideMs(),
       batchHoldMs: () => this.connection.batchHoldMs(),
     }

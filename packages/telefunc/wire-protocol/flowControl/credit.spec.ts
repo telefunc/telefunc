@@ -29,8 +29,8 @@ function makeFlow({ rideMs = 0, batchHoldMs = 0 } = {}) {
       emit.urgencies.push(urgency)
       emit.windowCalls.push(flow.receive.limits().byteLimit)
     },
-    demand(axes) {
-      emit.demands.push(axes)
+    demand(starved) {
+      emit.demands.push(starved())
     },
   }
   const flow: Flow = {
