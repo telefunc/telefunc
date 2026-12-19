@@ -765,55 +765,57 @@ function watchRequestKinds() {
   window.requestKinds = kinds
   window.uploadAcks = acks
   const fetchPage = window.fetch
-  window.fetch = (input, init) => {
+  window.fetch = async (input, init) => {
     const upload = init?.body instanceof ReadableStream
     const kind = upload ? 'upload' : new Headers(init?.headers).get('accept') === 'text/event-stream' ? 'open' : 'post'
     const n = kinds.push(kind) - 1
-    const ready = upload && window.beforeUpload ? window.beforeUpload() : Promise.resolve()
-    const answer = ready.then(() => fetchPage(input, init))
-    if (kind !== 'open') return answer
-    return answer.then((response) => {
-      if (response.body === null) return response
-      const reader = response.body.getReader()
-      const decoder = new TextDecoder()
-      // Each event's data is one frame in base64url, whose first byte is its tag; a line may span reads, and the blank
-      // line after it ends the event.
-      let line = ''
-      let ack = false
-      const tracked = new ReadableStream<Uint8Array>(
-        {
-          pull: (controller) =>
-            reader.read().then(
-              ({ done, value }) => {
-                if (done) return controller.close()
-                const lines = (line + decoder.decode(value, { stream: true })).split('\n')
-                line = lines.pop() ?? ''
-                let acked = false
-                for (const event of lines) {
-                  const trimmed = event.endsWith('\r') ? event.slice(0, -1) : event
-                  if (trimmed === '' && ack) {
-                    acked = true
-                    ack = false
-                  } else if (trimmed.startsWith('data: ') && trimmed.length >= 10) {
-                    ack = atob(trimmed.slice(6, 10).replaceAll('-', '+').replaceAll('_', '/')).charCodeAt(0) === 0x06
-                  }
-                }
-                // The page reads each chunk as it comes (no read-ahead), so the ACK counts once its reader has run.
-                controller.enqueue(value)
-                if (acked) queueMicrotask(() => acks.push(n))
-              },
-              (err: unknown) => controller.error(err),
-            ),
-          cancel: (reason) => reader.cancel(reason),
-        },
-        { highWaterMark: 0 },
-      )
-      return new Response(tracked, {
-        status: response.status,
-        statusText: response.statusText,
-        headers: response.headers,
-      })
+    if (upload && window.beforeUpload) await window.beforeUpload()
+    const response = await fetchPage(input, init)
+    if (kind !== 'open' || response.body === null) return response
+    return new Response(trackAcks(response.body, n), {
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers,
     })
+  }
+  /** The event stream of the open at `n` in `kinds`, as the page reads it. */
+  function trackAcks(body: ReadableStream<Uint8Array>, n: number) {
+    const reader = body.getReader()
+    const decoder = new TextDecoder()
+    // Each event's data is one frame in base64url, whose first byte is its tag; a line may span reads, and the blank
+    // line after it ends the event.
+    let line = ''
+    let ack = false
+    /** Whether `chunk` ends an event that carries an ACK. */
+    const endsAck = (chunk: Uint8Array) => {
+      const lines = (line + decoder.decode(chunk, { stream: true })).split('\n')
+      line = lines.pop() ?? ''
+      let acked = false
+      for (const event of lines) {
+        const trimmed = event.endsWith('\r') ? event.slice(0, -1) : event
+        if (trimmed === '' && ack) {
+          acked = true
+          ack = false
+        } else if (trimmed.startsWith('data: ') && trimmed.length >= 10) {
+          ack = atob(trimmed.slice(6, 10).replaceAll('-', '+').replaceAll('_', '/')).charCodeAt(0) === 0x06
+        }
+      }
+      return acked
+    }
+    return new ReadableStream<Uint8Array>(
+      {
+        pull: async (controller) => {
+          const { done, value } = await reader.read()
+          if (done) return controller.close()
+          const acked = endsAck(value)
+          // The page reads each chunk as it comes (no read-ahead), so the ACK counts once its reader has run.
+          controller.enqueue(value)
+          if (acked) queueMicrotask(() => acks.push(n))
+        },
+        cancel: (reason) => reader.cancel(reason),
+      },
+      { highWaterMark: 0 },
+    )
   }
   addEventListener('online', () => {
     window.onlineAt = kinds.length
