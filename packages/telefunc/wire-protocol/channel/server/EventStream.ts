@@ -106,9 +106,6 @@ class EventStream implements BufferedWireQueue {
     const { beforeLetGo } = this
     if (beforeLetGo === null) return
     this.beforeLetGo = null
-    this.sender.close()
-    this.events.length = 0
-    this.eventsBytes = 0
     clearTimeout(beforeLetGo.timer)
     this.stream.abort()
     beforeLetGo.onLetGo?.()
