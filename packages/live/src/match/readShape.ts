@@ -6,7 +6,15 @@ import { readsOfCalls, type Catalog, type Column, type Table } from '../core/cat
 import { isAggregateCall, names, splitAnd, walk, type Node, type RangeVar } from '../core/tree.js'
 import { compareAlike } from '../core/types.js'
 import type { TableSet } from '../core/vocabulary.js'
-import { allOf, ALWAYS, compileCondition, inListCondition, type Condition, type ValueSource } from './condition.js'
+import {
+  allOf,
+  ALWAYS,
+  arrayItems,
+  compileCondition,
+  inListCondition,
+  type Condition,
+  type ValueSource,
+} from './condition.js'
 import { isOperand, Operands, type Operand } from './operands.js'
 import type { TallyShape } from './tallyShape.js'
 
@@ -601,8 +609,10 @@ function routeOf(conjunct: Node, resolve: (ref: Node) => Column | undefined, ope
       ? undefined
       : { kind: 'values', column, values: [{ kind: 'operand', index }], derived: false }
   }
-  if (expr.kind === 'AEXPR_IN') {
-    const indexes = ((expr.rexpr.List?.items ?? []) as Node[]).map((item) => operand(item))
+  const items =
+    expr.kind === 'AEXPR_IN' ? expr.rexpr.List?.items : expr.kind === 'AEXPR_OP_ANY' && arrayItems(expr.rexpr)
+  if (items) {
+    const indexes = (items as Node[]).map((item) => operand(item))
     if (indexes.some((index) => index === undefined)) return undefined
     return {
       kind: 'values',

@@ -1,4 +1,18 @@
-export { compileCondition, inListCondition, allOf, mayBeTrue, isTrue, ALWAYS, TRUE, FALSE, NULL, and, or, not }
+export {
+  compileCondition,
+  inListCondition,
+  arrayItems,
+  allOf,
+  mayBeTrue,
+  isTrue,
+  ALWAYS,
+  TRUE,
+  FALSE,
+  NULL,
+  and,
+  or,
+  not,
+}
 export { COMPARISONS }
 export type { Condition, Truth, ValueSource }
 
@@ -112,9 +126,15 @@ function compileExpression(
     case 'AEXPR_OP_ANY':
     case 'AEXPR_OP_ALL': {
       if (!COMPARISONS[operator]) return ALWAYS
+      const isAny = expr.kind === 'AEXPR_OP_ANY'
+      const items = arrayItems(expr.rexpr)
+      if (items) {
+        const parts = items.map((item) => comparison(operator, left, scalar(item, { as })))
+        return (row, operands) =>
+          parts.reduce((acc, part) => (isAny ? or : and)(acc, part(row, operands)), isAny ? FALSE : TRUE)
+      }
       const right = scalar(expr.rexpr, { as, form: 'list' })
       if (right.kind !== 'operand') return ALWAYS
-      const isAny = expr.kind === 'AEXPR_OP_ANY'
       return (row, operands) => {
         const list = operands[right.index]
         const value = read(left, row, operands)
@@ -150,6 +170,23 @@ function compileExpression(
     default:
       return ALWAYS
   }
+}
+
+/** The elements of `ARRAY[…]`, when each is an operand of one kind: as an `IN` list, each compares with the column as
+ *  the array's element type does. Elements of several types make the array of a type they're cast to, which may
+ *  compare as another type than each element (`ARRAY[1, 2.5]` is a `numeric[]`). */
+function arrayItems(node: Node): Node[] | undefined {
+  const elements = node.A_ArrayExpr?.elements as Node[] | undefined
+  if (!elements?.every(isOperand)) return undefined
+  const kinds = new Set(elements.filter((e) => !e.A_Const?.isnull).map(operandKind))
+  return kinds.size <= 1 ? elements : undefined
+}
+
+/** A typed operand's type as written, or `untyped` for a parameter or a quoted constant. */
+function operandKind(node: Node): string {
+  if (node.TypeCast) return JSON.stringify([names(node.TypeCast.typeName.names), node.TypeCast.typeName.arrayBounds])
+  if (node.ParamRef || node.A_Const.sval) return 'untyped'
+  return Object.keys(node.A_Const).find((key) => key !== 'location')!
 }
 
 /** `column IN (values)` built from values the matcher derived itself. */
