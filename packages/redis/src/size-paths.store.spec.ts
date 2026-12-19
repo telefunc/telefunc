@@ -31,7 +31,7 @@ import {
   type OperationOf,
   type OperationValue,
 } from '@telefunc/room/backend'
-import { changedKeys, endReached, reached, runs, snapshot, STORES } from '../test/stores.js'
+import { changedKeys, endReached, reached, runs, snapshot, STORES, until } from '../test/stores.js'
 import { RedisRoomDriver } from './RedisRoomDriver.js'
 
 afterAll(() => endReached())
@@ -53,11 +53,6 @@ async function valuesKey(admin: Redis, id: string): Promise<string> {
   const [values] = await admin.keys(`tf:0:room:{${id}}:g:*:values`)
   if (values === undefined) throw new Error(`room ${id} has no cells`)
   return values
-}
-
-async function until(check: () => Promise<boolean>, ms: number): Promise<boolean> {
-  for (const end = Date.now() + ms; Date.now() < end; await sleep(20)) if (await check()) return true
-  return check()
 }
 
 /** When a DM's reply goes out. */

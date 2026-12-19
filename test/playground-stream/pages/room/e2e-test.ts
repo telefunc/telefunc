@@ -127,7 +127,16 @@ function testRoomScenario<Result>(
 }
 
 /** A card whose recipient saves its reply to an acknowledged DM, and whose second button acts meanwhile. */
-function testRoomAckDmWhileSaving(id: string, button: string, name: string, meanwhile: object, after: object) {
+type AckDmWhileSaving = {
+  id: string
+  /** The card's second button, clicked while the reply saves. */
+  button: string
+  name: string
+  meanwhile: object
+  after: object
+}
+
+function testRoomAckDmWhileSaving({ id, button, name, meanwhile, after }: AckDmWhileSaving) {
   test(name, async () => {
     await navigate(`${getServerUrl()}/room`)
     try {
@@ -553,27 +562,27 @@ function testRoom(lane: LaneView) {
       expect(r.unhandled).deep.equal([])
     },
   )
-  testRoomAckDmWhileSaving(
-    'ack-dm-close',
-    'chat',
-    'room: a server member a page holds and closes while it saves its reply to an acknowledged DM sends the reply, and the close finishes after it',
-    { closing: true },
-    { answer: 'bye', closed: true },
-  )
-  testRoomAckDmWhileSaving(
-    'ack-dm-close-view',
-    'chat',
-    'room: a member a page joined, whose room view the page closes while the member saves its reply to an acknowledged DM, sends the reply, and the close finishes after it',
-    { closing: true },
-    { answer: 'bye', closed: true },
-  )
-  testRoomAckDmWhileSaving(
-    'ack-dm-hang-up',
-    'now',
-    "room: an acknowledged DM to a server member a page holds rejects with the member's leave at once when the page aborts it while it saves its reply, with no unhandled rejection after the save",
-    { fromHangingUp: 'Participant left the room' },
-    { fromHangingUp: 'Participant left the room', unhandled: [] },
-  )
+  testRoomAckDmWhileSaving({
+    id: 'ack-dm-close',
+    button: 'chat',
+    name: 'room: a server member a page holds and closes while it saves its reply to an acknowledged DM sends the reply, and the close finishes after it',
+    meanwhile: { closing: true },
+    after: { answer: 'bye', closed: true },
+  })
+  testRoomAckDmWhileSaving({
+    id: 'ack-dm-close-view',
+    button: 'chat',
+    name: 'room: a member a page joined, whose room view the page closes while the member saves its reply to an acknowledged DM, sends the reply, and the close finishes after it',
+    meanwhile: { closing: true },
+    after: { answer: 'bye', closed: true },
+  })
+  testRoomAckDmWhileSaving({
+    id: 'ack-dm-hang-up',
+    button: 'now',
+    name: "room: an acknowledged DM to a server member a page holds rejects with the member's leave at once when the page aborts it while it saves its reply, with no unhandled rejection after the save",
+    meanwhile: { fromHangingUp: 'Participant left the room' },
+    after: { fromHangingUp: 'Participant left the room', unhandled: [] },
+  })
   testRoomScenario<{ listed: number; serverCount: number; count: number; emptied: boolean }>(
     'roster-churn',
     'room: a page opening a room of 2,000 members while members join, leave and change meta gets its roster, counts only visible members, and sees no empty room',
