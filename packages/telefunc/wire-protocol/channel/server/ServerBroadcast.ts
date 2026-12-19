@@ -401,7 +401,7 @@ function bodyOf(payload: string | Uint8Array, info: WirePublishInfo, stream: str
   let body = globalObject.publishBodies.get(info)
   if (!body) {
     const lossy = isLossy(payload)
-    body = PublishBody.from(payload, info, lossy ? stream : EVERY_STREAM, lossy)
+    body = PublishBody.from({ payload, info, stream: lossy ? stream : EVERY_STREAM, lossy })
     globalObject.publishBodies.set(info, body)
   }
   return body

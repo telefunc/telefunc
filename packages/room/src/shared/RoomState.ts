@@ -72,6 +72,14 @@ type MemberListeners = MemberEventLists & {
 
 /** One listener's registration: who adds it, its options, the member whose list it joins (none: the room's), and a
  *  track listener's filter, counted in its list's counts. */
+/** A listener that came or went, of `list` (of `entry`, if it is a member's), and the track want it turned on or off. */
+type ListenerCountChange = {
+  list: { readonly size: number }
+  entry: MemberEntry | undefined
+  asField: boolean
+  delta: 1 | -1
+  track: BinaryWantChange | null
+}
 type Registration = {
   adder: Adder
   options: ListenerOptions | undefined
@@ -430,7 +438,8 @@ class RoomState {
     return this.register(tracks.listeners, listener, { adder, options: opts, entry, filter })
   }
 
-  private register<T>(list: Listeners<T>, cb: T, { adder, options, entry, filter }: Registration): () => void {
+  private register<T>(list: Listeners<T>, cb: T, registration: Registration): () => void {
+    const { adder, options, entry, filter } = registration
     const signal = options?.signal
     if (signal?.aborted) return makeDisposer()
     assertUsage(
@@ -445,15 +454,14 @@ class RoomState {
     // Counted for its adder by every way it goes: its stop, its signal, its member's leave or the close.
     const asField = adder === 'field'
     if (asField) this.fieldListenerCount++
-    const counted = { list, entry, asField }
     const trackOn = filter && countTrack(filter, 1) ? { ...wantedTrack(entry, filter), on: true } : null
-    this.bumpListenerCount(1, counted, trackOn)
+    this.bumpListenerCount({ list, entry, asField, delta: 1, track: trackOn })
     return makeDisposer(
       () => {
         if (!remove()) return
         if (asField) this.fieldListenerCount--
         const trackOff = filter && countTrack(filter, -1) ? { ...wantedTrack(entry, filter), on: false } : null
-        this.bumpListenerCount(-1, counted, trackOff)
+        this.bumpListenerCount({ list, entry, asField, delta: -1, track: trackOff })
       },
       entry ? this.listenersOf(entry).disposers : this.roomDisposers,
       signal,
@@ -468,11 +476,7 @@ class RoomState {
 
   /** A listener of `list` came (`delta` 1) or went (-1); `track` is the track want it turned on or off, if any. The
    *  owner hears each want that crossed. */
-  private bumpListenerCount(
-    delta: number,
-    { list, entry, asField }: { list: { readonly size: number }; entry: MemberEntry | undefined; asField: boolean },
-    track: BinaryWantChange | null,
-  ): void {
+  private bumpListenerCount({ list, entry, asField, delta, track }: ListenerCountChange): void {
     const on = delta > 0
     const crossed = (count: number) => count === (on ? 1 : 0)
     this._listenerCount += delta

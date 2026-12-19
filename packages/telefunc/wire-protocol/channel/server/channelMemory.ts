@@ -31,6 +31,16 @@ type MemoryHolder = {
   readonly newestUnhanded?: PublishBody | undefined
 }
 
+/** A publish's frame to build: `payload` with its `info`, on `stream` (null: one no page owns), and `to`, the one page
+ *  it is made for, if any. */
+type PublishBodyInput = {
+  payload: string | Uint8Array
+  info: WirePublishInfo
+  stream: string | null
+  lossy: boolean
+  to?: MemoryHolder
+}
+
 /** A publish's frame, which every subscriber on this server holds and sends behind a head of its own. */
 class PublishBody {
   readonly frame: Uint8Array<ArrayBuffer>
@@ -47,13 +57,7 @@ class PublishBody {
 
   /** One made for `to` alone, as a retained frame a late page reads, replaces only what `to` holds and ends no other page:
    *  no other page gets it, so where it can't fit, `to` ends (`fits`). */
-  static from(
-    payload: string | Uint8Array,
-    info: WirePublishInfo,
-    stream: string | null,
-    lossy: boolean,
-    to?: MemoryHolder,
-  ): PublishBody {
+  static from({ payload, info, stream, lossy, to }: PublishBodyInput): PublishBody {
     const frame = typeof payload === 'string' ? encode.publish(payload, info) : encode.publishBinary(payload, info)
     const body = new PublishBody(frame, stream, lossy)
     body.admit(to)
