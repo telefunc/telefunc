@@ -124,7 +124,7 @@ class SseTransport implements UpgradeSource {
     assert(this.currentLink !== null)
     return this.currentLink
   }
-  /** How long a frame that rides waits at most: an interval for the PING, and on batch POSTs, the heartbeat's hold. */
+  /** Expected wait in ms for a riding frame, including the batch heartbeat hold. */
   get rideMs(): number {
     return (this.heartbeat?.intervalMs ?? CHANNEL_PING_INTERVAL_MS) + this.batchHoldMs
   }
@@ -796,14 +796,12 @@ class SseTransport implements UpgradeSource {
     return entries.some(isData) || this.held.some(isData)
   }
 
-  /** A channel's credit ran out on the batch POSTs: a POST goes now, as for an urgent frame, and carries its demand once
-   *  none of the channel's data waits for a later one (`takeDemands`). One out of bytes alone whose data is held waits
-   *  out the hold: a POST goes no sooner for it. */
+  /** A demand makes a batch due. Held data suppresses that urgency for a byte-only demand on its channel. */
   private get demanding(): boolean {
     return this.takesDemands && this.link.demands.pending((ix) => this.held.some((entry) => isDataOf(entry, ix)))
   }
 
-  /** A demand goes now on the batch POSTs: none of its channel's data waits in the outbox, held or for room. */
+  /** Whether the next POST can take a demand. */
   private get demandReady(): boolean {
     return this.takesDemands && this.link.demands.ready((ix) => this.dataWaitsIn(this.outbox, ix))
   }
@@ -1055,8 +1053,7 @@ class SseTransport implements UpgradeSource {
     return this.postBytes - (this.batch?.bytes ?? 0) - this.outboxBytes
   }
 
-  /** A batch POST out past its deadline is given up, as on a silent wire: its wire reconnects, resending what it
-   *  carried. */
+  /** Abort a batch POST past its deadline. The refusal path decides what to retry. */
   private async postWithDeadline(body: Blob, wireSignal: AbortSignal): Promise<Response> {
     const post = new AbortController()
     const abort = () => post.abort()

@@ -165,8 +165,8 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     this.demands.add(ix, starved)
   }
 
-  /** In ms, how long a riding frame waits for the page's next PING to draw a PONG: the heartbeat interval (plus any
-   *  SSE batch hold) and the round trip, bounded by a second interval before a round trip is measured. */
+  /** Expected wait in ms for a riding frame, including the batch heartbeat hold and the round trip, which is an interval
+   *  until measured. */
   rideMs(): number {
     const rtt = Number.isFinite(this.path.baseRtt) ? this.path.baseRtt : this.pingInterval
     return this.pingInterval + heartbeatHold(this.pingInterval, this.transport.type) + rtt

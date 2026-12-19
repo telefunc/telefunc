@@ -23,8 +23,8 @@ interface CreditOwner {
   demand(starved: () => number): void
   /** On a server: whether it holds enough that this side grants no more credit. */
   holdsEnough?(): boolean
-  /** In ms, how long a grant that rides waits for the next frame this side sends: up to the wire's next heartbeat
-   *  (including the round trip on the server, where the page drives PINGs). */
+  /** Expected wait in ms for a riding grant, including the batch heartbeat hold, and on the server, where the page
+   *  drives PINGs, the round trip. */
   rideMs(): number
   /** In ms, the heartbeat's hold on SSE batch POSTs, which the byte window covers so that its grants ride them; 0 on
    *  other carriers, where a grant the sender would run out of bytes before goes as flow control. */

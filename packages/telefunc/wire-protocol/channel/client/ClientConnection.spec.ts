@@ -42,10 +42,7 @@ describe('SSE reconcile watchdog', () => {
     await vi.advanceTimersByTimeAsync(100)
     expect(getSseDownstreamOpens()).toBe(1)
 
-    // The downstream is silent, so RECONCILED never lands. Without the watchdog the
-    // connection wedges here forever: pings keep flowing but `onPongTimeout` is
-    // suppressed while reconciling, so the dead wire is never noticed. The watchdog must
-    // instead time out the reconcile and reconnect.
+    // A silent downstream never completes RECONCILE. The first-reply deadline must reopen it.
     await vi.advanceTimersByTimeAsync(RECONCILE_TIMEOUT_MS + CHANNEL_RECONNECT_INITIAL_DELAY_MS + 500)
     expect(getSseDownstreamOpens()).toBeGreaterThanOrEqual(2)
   })
