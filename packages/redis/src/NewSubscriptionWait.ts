@@ -1,14 +1,7 @@
 export { NewSubscriptionWait }
 export type { WaitRule }
 
-import {
-  ChannelOverflowError,
-  createDeferred,
-  heldFrameBytes,
-  MemoryAccount,
-  unrefTimer,
-  type QueueMemory,
-} from 'telefunc/__internal'
+import { ChannelOverflowError, heldFrameBytes, MemoryAccount, raceTimeout, type QueueMemory } from 'telefunc/__internal'
 import type { RedisSubscriptions } from './RedisSubscriptions.js'
 
 /** How long a send waits for our own new subscriptions on its channels. */
@@ -140,18 +133,9 @@ class NewSubscriptionWait {
     passed: ReadonlySet<string>,
     onRefused: (channel: string, refusal: unknown) => void,
   ): Promise<void> {
-    const timeout = createDeferred()
-    const timer = unrefTimer(
-      setTimeout(() => {
-        this.subscriptions.passedBySends([...passed])
-        timeout.resolve()
-      }, SEND_WAIT_MS),
-    )
-    try {
-      await Promise.race([this.readyOn(channels, onRefused), timeout.promise])
-    } finally {
-      clearTimeout(timer)
-    }
+    await raceTimeout(this.readyOn(channels, onRefused), SEND_WAIT_MS, () => {
+      this.subscriptions.passedBySends([...passed])
+    })
   }
 
   /** Once each of ours on `channels` that is new was ready once, ended or was refused. */

@@ -24,6 +24,7 @@ export { Listeners } from '../../utils/Listeners.js'
 export { markHandled } from '../../utils/markHandled.js'
 export { nextTurn } from '../../wire-protocol/flowControl/macrotaskYield.js'
 export { unrefTimer } from '../../utils/unrefTimer.js'
+export { raceTimeout } from '../../utils/raceTimeout.js'
 export { utf8ByteLength } from '../../utils/utf8ByteLength.js'
 
 // An add-on that drives a page's channel ends: Room's stubs and its client.

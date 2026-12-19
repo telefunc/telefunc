@@ -3,8 +3,7 @@ export type { AuthorityChange, AuthoritySyncOwner }
 
 import { assert } from '../../utils/assert.js'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
-import { raceTimeout } from '../../utils/raceTimeout.js'
-import { createDeferred, unrefTimer, type OrderingInfo } from 'telefunc/__internal'
+import { createDeferred, raceTimeout, unrefTimer, type OrderingInfo } from 'telefunc/__internal'
 import { getRoomPlane } from '../../backend/plane.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
 import type { RoomHead } from '../../backend/contract.js'
