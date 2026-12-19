@@ -1,4 +1,4 @@
-export { plannedToSend }
+export { answered, plannedToSend }
 
 import { runFollowUps } from '../engine/followUps.js'
 import type { Statement } from '../engine/liveDatabase.js'
@@ -11,13 +11,18 @@ async function plannedToSend(
   rows: (text: string, values: unknown[]) => Promise<(string | null)[][]>,
 ): Promise<{ kind: 'joined'; result: unknown } | { kind: 'send'; statement: Statement }> {
   let statement = plan()
-  while (statement.joined) {
-    const joined = await statement.joined
+  while (statement.sharing?.kind === 'joined') {
+    const joined = await statement.sharing.joined
     if (joined) return { kind: 'joined', result: joined.result }
     // The read it joined failed: it runs on its own.
     statement = plan()
   }
-  if (!statement.asks) return { kind: 'send', statement }
-  await runFollowUps([statement.asks], rows)
+  if (statement.first?.kind !== 'asks') return { kind: 'send', statement }
+  await runFollowUps([statement.first.query], rows)
   return { kind: 'send', statement: plan() }
+}
+
+/** Gives `result` to the identical reads waiting for `statement`'s, if they do (`Statement.sharing`). */
+function answered<R>(statement: Statement, result: R, copy: (result: R) => R | undefined): void {
+  if (statement.sharing?.kind === 'leads') statement.sharing.answered(result, copy)
 }

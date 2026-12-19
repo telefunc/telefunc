@@ -2,7 +2,7 @@ export { batched, batchFailed, batchCommitted }
 export type { Batch }
 
 import type { ConnectionSession } from '../engine/connection.js'
-import { runFollowUps, settleUnavailable } from '../engine/followUps.js'
+import { readsFirst, runFollowUps, settleUnavailable } from '../engine/followUps.js'
 import type { FollowUp, Statement } from '../engine/liveDatabase.js'
 
 type Rows = (string | null)[][]
@@ -21,8 +21,8 @@ function batched<P extends { statement: Statement }, S>(
   const sent: S[] = []
   const appIndex: number[] = []
   for (const [index, each] of planned.entries()) {
-    const { readsFirst } = each.statement
-    const parts = readsFirst ? [first(readsFirst), ...own(each)] : own(each)
+    const query = readsFirst(each.statement)
+    const parts = query ? [first(query), ...own(each)] : own(each)
     for (const part of parts) {
       sent.push(part)
       appIndex.push(index)
@@ -69,7 +69,8 @@ async function batchCommitted<R, A>(
     const own: R[] = []
     while (batch.appIndex[at] === index) own.push(results[at++]!)
     try {
-      if (statement.readsFirst) statement.readsFirst.done(rowsOf(own.shift()!))
+      const first = readsFirst(statement)
+      if (first) first.done(rowsOf(own.shift()!))
       const { answer, hiddenRows } = decode(statement, own)
       answers.push(answer)
       followUps.push(...statement.succeeded(hiddenRows))

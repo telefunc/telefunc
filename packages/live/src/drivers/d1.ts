@@ -2,7 +2,7 @@ export { captureD1, isD1 }
 export type { D1 }
 
 import { assertUsage } from '../util/assert.js'
-import { runFollowUps, settleUnavailable } from '../engine/followUps.js'
+import { readsFirst, runFollowUps, settleUnavailable } from '../engine/followUps.js'
 import type { FollowUp, LiveDatabase, Statement } from '../engine/liveDatabase.js'
 import { batchCommitted, batched, batchFailed } from './batch.js'
 import { hiddenNames, takeHiddenValues } from './hiddenColumns.js'
@@ -86,11 +86,12 @@ function captureSession(session: D1Session, db: D1, live: LiveDatabase): () => P
    *  one `batch()` with it, whose rows come as objects: the statement is then sent with its columns aliased by
    *  position, which rebuild the arrays, and comes back without names (`batched`). */
   const rawRows = async (planned: Statement, values: unknown[]): Promise<{ rows: unknown[][]; batched: boolean }> => {
-    const { readsFirst, positional } = planned
-    if (!readsFirst || !positional)
+    const { first: before } = planned
+    if (before?.kind !== 'reads' || !before.positional)
       return { rows: await sent(planned, values).raw({ columnNames: true }), batched: false }
-    const [first, result] = await batch([ours(readsFirst), prepare(positional.text).bind(...positional.values)])
-    readsFirst.done(rowsOf(first!))
+    const { query, positional } = before
+    const [first, result] = await batch([ours(query), prepare(positional.text).bind(...positional.values)])
+    query.done(rowsOf(first!))
     const keys = [...positional.keys, ...hiddenNames(planned)]
     const rows = result!.results.map((row) => keys.map((key) => (row as Record<string, unknown>)[key]))
     return { rows: [hiddenNames(planned), ...rows], batched: true }
@@ -109,9 +110,10 @@ function captureSession(session: D1Session, db: D1, live: LiveDatabase): () => P
     await ready()
     const planned = live.statementFor(db, text, values)
     const result = await send(planned, async () => {
-      if (!planned.readsFirst) return await sent(planned, values).all()
-      const [first, result] = await batch([ours(planned.readsFirst), sent(planned, values)])
-      planned.readsFirst.done(rowsOf(first!))
+      const query = readsFirst(planned)
+      if (!query) return await sent(planned, values).all()
+      const [first, result] = await batch([ours(query), sent(planned, values)])
+      query.done(rowsOf(first!))
       return result!
     })
     const hidden = hiddenNames(planned)
@@ -141,7 +143,7 @@ function captureSession(session: D1Session, db: D1, live: LiveDatabase): () => P
         const kept = planned.returnsRows ? rows : []
         if (!options?.columnNames) return kept
         // Rows that came as objects came without names: SQLite's, from a query of ours reading no rows.
-        const named = batched ? planned.positional!.names : undefined
+        const named = batched && planned.first?.kind === 'reads' ? planned.first.positional?.names : undefined
         if (!named) return [returned.slice(0, returned.length - planned.hiddenColumns), ...kept]
         const [names = []] = await prepare(named.text)
           .bind(...named.values)

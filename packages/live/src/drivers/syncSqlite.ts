@@ -2,6 +2,7 @@ export { captureSyncSqlite }
 export type { RowsKind }
 
 import { assertUsage } from '../util/assert.js'
+import { readsFirst } from '../engine/followUps.js'
 import type { FollowUp, LiveDatabase, Statement } from '../engine/liveDatabase.js'
 import { paramValues } from '../dialects/sqlite/dialect.js'
 import { hiddenNames, takeHiddenValues } from './hiddenColumns.js'
@@ -45,7 +46,8 @@ function captureSyncSqlite(driver: SyncSqlite, live: LiveDatabase) {
   }
   /** Sends a statement of the app's through `send` once `statement` planned it; what it needs next if it failed. */
   const sent = <T>(statement: Statement, send: () => T): T => {
-    if (statement.readsFirst) runFollowUp(statement.readsFirst)
+    const first = readsFirst(statement)
+    if (first) runFollowUp(first)
     try {
       return send()
     } catch (err) {
@@ -123,7 +125,7 @@ function captureSyncSqlite(driver: SyncSqlite, live: LiveDatabase) {
     iterate(statement: SyncStatement, native: (...params: unknown[]) => Iterator<unknown>, rowsKind: () => RowsKind) {
       return (...params: unknown[]) => {
         const { planned, sendOurs, takeHidden } = plan(statement, params, rowsKind())
-        if (planned.unwatched) return run(planned, () => native(...params))
+        if (planned.effect?.kind === 'read' && planned.effect.unwatched) return run(planned, () => native(...params))
         const rows = sent(planned, () =>
           planned.text === statement.text ? native(...params) : (sendOurs('iterate') as Iterator<unknown>),
         )
@@ -133,7 +135,7 @@ function captureSyncSqlite(driver: SyncSqlite, live: LiveDatabase) {
           succeeded: () => settle(planned.succeeded(hiddenRows), 'commit'),
           failed: () => settle(planned.failed(), 'rollback'),
         })
-        return planned.writes ? readToItsEnd(iterator) : iterator
+        return planned.effect?.kind === 'loggedWrite' ? readToItsEnd(iterator) : iterator
       }
     },
     exec,

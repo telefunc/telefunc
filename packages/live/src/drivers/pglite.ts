@@ -6,7 +6,7 @@ import { runFollowUps, settleUnavailable } from '../engine/followUps.js'
 import { copyRows } from '../engine/sharedReads.js'
 import { inOneTransaction, runInOrder, sendWithBeforeCommit } from './beforeCommit.js'
 import { takeHiddenFields, takeHiddenValues } from './hiddenColumns.js'
-import { plannedToSend } from './pgAsync.js'
+import { answered, plannedToSend } from './pgAsync.js'
 import { Turns } from './turns.js'
 
 // The parts of PGlite used here, so that `@electric-sql/pglite` stays the app's dependency.
@@ -142,7 +142,7 @@ function captureExecutor(
     const hidden = takeHiddenFields(result.fields, sent)
     void runFollowUps(sent.succeeded(takeHiddenValues(result.rows, hidden, options?.rowMode === 'array')), arrays)
     if (!sent.returnsRows) result.rows.length = 0
-    sent.answered(result, (r) => {
+    answered(sent, result, (r) => {
       const rows = copyRows(r.rows)
       return rows && { ...r, rows }
     })

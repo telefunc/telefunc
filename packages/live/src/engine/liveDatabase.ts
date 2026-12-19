@@ -1,5 +1,5 @@
 export { LiveDatabase }
-export type { Statement, FollowUp, LiveOptions, Sharing, Reservation, Engine }
+export type { Statement, FollowUp, Positional, LiveOptions, Sharing, Reservation, Engine }
 
 import type { BroadcastTransport } from 'telefunc'
 import { hostLocal } from 'telefunc/__internal'
@@ -72,30 +72,25 @@ type Statement = {
    *  `COMMIT` that rolled back answers `ROLLBACK`). */
   succeeded(hiddenRows: (string | null)[][] | undefined, command?: string): FollowUp[]
   failed(): FollowUp[]
-  /** A query of ours to send right before `text`, in the same transaction with nothing between: its rows go to `done`
-   *  before `succeeded` (a write's rows before it). A driver that doesn't send it makes the write count less precisely. */
-  readsFirst?: FollowUp
-  /** The statement as a driver whose rows come as objects with `readsFirst` sends it (D1's `batch()`): each column the
-   *  caller gets aliased by its position, `keys`, which rebuild its arrays, then the hidden ones; `names`: a query of
-   *  ours reading no rows, which gives those columns' names. */
-  positional?: { text: string; values: unknown[]; keys: string[]; names?: { text: string; values: unknown[] } }
-  /** A write that runs as a role its connection doesn't know yet: run this query of ours on the connection first,
-   *  then plan the statement again, which may then capture its rows. A driver that doesn't sends it as is. */
-  asks?: FollowUp
-  /** Identical reads wait for this one's result: give it to them with `answered()`. */
-  leads: boolean
-  /** Gives the result to the identical reads that joined this one; `copy` makes each its own, or `undefined` when it
-   *  can't (they then run their own). */
-  answered<R>(result: R, copy: (result: R) => R | undefined): void
-  /** An identical read is running: don't send this one, give the caller a copy of that one's result. */
-  joined?: Joined
-  /** A read outside a transaction that sets no role: what is planned after it on its connection may be planned before
-   *  it ran. */
-  keepsSession?: boolean
-  /** A read outside `.live()`: sent as written, and `succeeded()` may come before its rows (as an iterator gives them). */
-  unwatched?: boolean
-  /** A statement that may change rows, on a connection with a change log (SQLite). */
-  writes?: boolean
+  /** A query of ours to send on the connection first.
+   *  - `reads`: right before `text`, in the same transaction with nothing between: its rows go to `done` before
+   *    `succeeded` (a write's rows before it). A driver that doesn't send it makes the write count less precisely.
+   *    `positional`: the statement as a driver whose rows come as objects sends it with it (D1's `batch()`).
+   *  - `asks`: the role of a write's connection, unknown yet: plan the statement again once it ran, which may then
+   *    capture its rows. A driver that doesn't sends it as is. */
+  first?: { kind: 'reads'; query: FollowUp; positional?: Positional } | { kind: 'asks'; query: FollowUp }
+  /** Identical reads: `joined`, one is running: don't send this one, give the caller a copy of that one's result;
+   *  `leads`, they wait for this one's: give it to them with `answered()`, `copy` making each its own, or `undefined`
+   *  when it can't (they then run their own). */
+  sharing?:
+    | { kind: 'joined'; joined: Joined }
+    | { kind: 'leads'; answered<R>(result: R, copy: (result: R) => R | undefined): void }
+  /** What the statement does that a driver runs it by.
+   *  - `read`: `keepsSession`, outside a transaction, setting no role: what is planned after it on its connection may
+   *    be planned before it ran; `unwatched`, outside `.live()`: sent as written, and `succeeded()` may come before its
+   *    rows (as an iterator gives them).
+   *  - `loggedWrite`: it may change rows, on a connection with a change log (SQLite). */
+  effect?: { kind: 'read'; keepsSession: boolean; unwatched: boolean } | { kind: 'loggedWrite' }
   /** Queries of ours naming the tables a transaction changed without the catalog naming them, sent on the same
    *  connection right before it commits, with nothing else between: when one fails, the transaction rolls back and the
    *  caller gets its error. `ownTransaction`: the statement runs in a transaction of ours (`BEGIN`, the statement, the
@@ -104,7 +99,12 @@ type Statement = {
   beforeCommit?: { queries: FollowUp[]; ownTransaction: boolean }
 }
 
-/** How a driver that can hand its result to identical reads (`Statement.answered()`) returns rows: reads share only
+/** The statement as a driver whose rows come as objects sends it with a query read first (D1's `batch()`): each column
+ *  the caller gets aliased by its position, `keys`, which rebuild its arrays, then the hidden ones; `names`: a query of
+ *  ours reading no rows, which gives those columns' names. */
+type Positional = { text: string; values: unknown[]; keys: string[]; names?: { text: string; values: unknown[] } }
+
+/** How a driver that can hand its result to identical reads (`Statement.sharing`) returns rows: reads share only
  *  with reads whose rows come in the same form. */
 type Sharing = { rowForm: string; reservation?: Reservation }
 
@@ -274,7 +274,7 @@ class LiveDatabase {
 
   /** Called before each statement, on the connection that runs it, once `isReady()`. Without `rewrite`, the text is
    *  sent as is: its writes count as changes to their whole tables, its reads can't be bounded by their result. With
-   *  `sharing`, a live read may join an identical one running (`Statement.joined`). */
+   *  `sharing`, a live read may join an identical one running (`Statement.sharing`). */
   statementFor(
     connection: object,
     text: string,
@@ -390,8 +390,8 @@ class LiveDatabase {
         this.statementFailed(session, keptPlans(plan), catalog)
         return logRead()
       },
-      ...(readsLog && { writes: true }),
-      ...(asksRole && { asks: this.roleQuery(session) }),
+      ...(readsLog && { effect: { kind: 'loggedWrite' } }),
+      ...(asksRole && { first: { kind: 'asks', query: this.roleQuery(session) } }),
     }
   }
 
@@ -508,15 +508,20 @@ class LiveDatabase {
     if (!live) {
       const catalog = this.catalog!
       const done = () => this.applied(session, plan, catalog)
-      return { ...this.sent(session, text, { done, kept: [] }), keepsSession, unwatched: true }
+      return {
+        ...this.sent(session, text, { done, kept: [] }),
+        effect: { kind: 'read', keepsSession, unwatched: true },
+      }
     }
+    const effect = { kind: 'read', keepsSession, unwatched: false } as const
     const key =
       sharing && !sharing.reservation && plan.shareable
         ? this.shareKey(text, values, session, sharing.rowForm)
         : undefined
     const { shared } = this.host()
     const joined = key ? shared.join(key, live) : undefined
-    if (joined) return { ...this.sent(session, text, { done: () => {}, kept: [] }), joined, keepsSession }
+    if (joined)
+      return { ...this.sent(session, text, { done: () => {}, kept: [] }), sharing: { kind: 'joined', joined }, effect }
     const reservation = sharing?.reservation
     const watched = reservation?.read ?? this.watched(plan.shape, text, values, live, session)
     const lead = reservation
@@ -543,9 +548,8 @@ class LiveDatabase {
         this.statementFailed(session, [], this.catalog)
         return []
       },
-      leads: lead !== undefined,
-      answered: (result, copy) => lead?.answered(result, copy),
-      keepsSession,
+      ...(lead && { sharing: { kind: 'leads', answered: (result, copy) => lead.answered(result, copy) } }),
+      effect,
     }
   }
 
@@ -689,8 +693,6 @@ class LiveDatabase {
         this.statementFailed(session, kept, catalog)
         return []
       },
-      leads: false,
-      answered: () => {},
     }
   }
 
@@ -744,15 +746,18 @@ class LiveDatabase {
       hiddenColumns: plan.images.length + inReturning.length,
       ...(plan.params && { values: plan.params.map((i) => values[i]) }),
       returnsRows: plan.hadReturning,
-      ...(plan.positional && { positional: bound(plan.positional, values) }),
     }
+    const positional = plan.positional && bound(plan.positional, values)
+    const reads = (query: FollowUp): Statement => ({
+      ...sent,
+      first: { kind: 'reads', query, ...(positional && { positional }) },
+    })
     if (plan.readsFirst) {
       const { text, params } = plan.readsFirst
-      const readsFirst = { text, values: params.map((i) => values[i]), done: (rows?: Rows) => void (before = rows) }
-      return { ...sent, readsFirst }
+      return reads({ text, values: params.map((i) => values[i]), done: (rows) => void (before = rows) })
     }
     if (cascades.length === inReturning.length) return sent
-    return { ...sent, readsFirst: cascadesFirst(cascades, values, (images) => (cascaded = images)) }
+    return reads(cascadesFirst(cascades, values, (images) => (cascaded = images)))
   }
 
   /** Of `cascades`, those to read: a live read here reads their table or one past it, and the connection's role reads
@@ -979,7 +984,7 @@ function cascadesFirst(
 }
 
 /** `positional` with the app's `values` its texts take. */
-function bound(positional: NonNullable<WritePlan['positional']>, values: readonly unknown[]): Statement['positional'] {
+function bound(positional: NonNullable<WritePlan['positional']>, values: readonly unknown[]): Positional {
   const { text, params, keys, names } = positional
   const of = (params: number[]) => params.map((i) => values[i])
   return { text, values: of(params), keys, ...(names && { names: { text: names.text, values: of(names.params) } }) }

@@ -9,7 +9,7 @@ import { assertUsage } from '../util/assert.js'
 import { processWide } from '../util/processWide.js'
 import { inOneTransaction, sendWithBeforeCommit } from './beforeCommit.js'
 import { takeHiddenFields, takeHiddenValues } from './hiddenColumns.js'
-import { plannedToSend } from './pgAsync.js'
+import { answered, plannedToSend } from './pgAsync.js'
 import { Turns } from './turns.js'
 
 // The parts of `pg` (node-postgres) used here, so that `pg` stays the app's dependency.
@@ -267,7 +267,8 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
     const toSend = await plannedToSend(plan, arrays)
     if (toSend.kind === 'joined') return parsedFor(toSend.result as SharedPgResult, queryConfig)
     const { statement } = toSend
-    const config = statement.leads ? { ...queryConfig, rowMode: 'array' as const, types: AS_TEXT } : queryConfig
+    const leads = statement.sharing?.kind === 'leads'
+    const config = leads ? { ...queryConfig, rowMode: 'array' as const, types: AS_TEXT } : queryConfig
     let result: PgResult | PgResult[]
     try {
       result = await sendWithBeforeCommit(statement, () => query(sent(config, statement)), sendOurs)
@@ -285,10 +286,10 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
       statement.succeeded(takeHiddenValues(result.rows, hidden, config.rowMode === 'array'), result.command),
     )
     if (!statement.returnsRows) result.rows.length = 0
-    if (!statement.leads) return result
+    if (!leads) return result
     // Text values, parsed by each caller: nothing they parse is shared.
     const shared: SharedPgResult = { result, types: client }
-    statement.answered(shared, () => shared)
+    answered(statement, shared, () => shared)
     return parsedFor(shared, queryConfig)
   }
 
@@ -324,8 +325,8 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
         return query(submittable)
       }
       let statement = live.statementFor(client, submittable.text, values)
-      if (statement.asks) {
-        await runFollowUps([statement.asks], arrays)
+      if (statement.first?.kind === 'asks') {
+        await runFollowUps([statement.first.query], arrays)
         statement = live.statementFor(client, submittable.text, values)
       }
       if (statement.text !== submittable.text) {

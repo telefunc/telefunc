@@ -8,7 +8,7 @@ import { copyRows } from '../engine/sharedReads.js'
 import { processWide } from '../util/processWide.js'
 import { inOneTransaction, sendWithBeforeCommit } from './beforeCommit.js'
 import { takeHiddenFields, takeHiddenValues } from './hiddenColumns.js'
-import { plannedToSend } from './pgAsync.js'
+import { answered, plannedToSend } from './pgAsync.js'
 import { Turns } from './turns.js'
 
 // The parts of postgres.js used here, so that `postgres` stays the app's dependency.
@@ -197,7 +197,7 @@ async function run(
   const opaque = known ? undefined : live.statementWithTextLater(connection)
   const sent = () => statement || opaque!.sent(query.string ?? '', query.parameters ?? [])
   const { resolve, reject } = query
-  const answered = new Promise<Result>((resolveAnswered, rejectAnswered) => {
+  const ownAnswer = new Promise<Result>((resolveAnswered, rejectAnswered) => {
     query.resolve = resolveAnswered
     query.reject = rejectAnswered
   })
@@ -213,7 +213,7 @@ async function run(
       statement || {},
       () => {
         query.handler(query)
-        return answered
+        return ownAnswer
       },
       (text) => sendOurs(on, text),
     )
@@ -225,7 +225,7 @@ async function run(
   }
   const done = sent()
   const followUps = done.succeeded(takeHidden(query, result, done), result.command)
-  done.answered(result, copyResult)
+  answered(done, result, copyResult)
   resolve(result)
   void runFollowUps(followUps, oursOn(sql))
 }

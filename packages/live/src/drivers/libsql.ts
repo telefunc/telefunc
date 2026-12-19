@@ -2,7 +2,7 @@ export { captureLibsql, isLibsql }
 export type { Libsql }
 
 import { assertUsage } from '../util/assert.js'
-import { runFollowUps, settleUnavailable } from '../engine/followUps.js'
+import { readsFirst, runFollowUps, settleUnavailable } from '../engine/followUps.js'
 import type { FollowUp, LiveDatabase, Statement } from '../engine/liveDatabase.js'
 import { paramValues } from '../dialects/sqlite/dialect.js'
 import { batchCommitted, batched, batchFailed } from './batch.js'
@@ -84,13 +84,14 @@ function captureLibsql(client: Libsql, live: LiveDatabase): void {
     const planned = plan(app)
     taken(planned)
     // A write whose old rows, or whose answer, take a query of ours runs with them in a transaction of ours.
-    if (!planned.readsFirst && planned.returnsRows) return await runOn(planned, app, execute, execute)
+    const first = readsFirst(planned)
+    if (!first && planned.returnsRows) return await runOn(planned, app, execute, execute)
     let result: Answer
     let before: Rows | undefined
     try {
       const tx = await transaction('write')
       try {
-        before = planned.readsFirst && (await readRows(tx.execute.bind(tx), planned.readsFirst))
+        before = first && (await readRows(tx.execute.bind(tx), first))
         result = await sent(planned, app, tx.execute.bind(tx)).catch(async (err) => {
           // What SQLite kept of a statement that failed (`OR FAIL`) commits, as without a transaction of ours; one
           // that rolled the transaction back (`OR ROLLBACK`) left nothing to commit.
@@ -105,7 +106,7 @@ function captureLibsql(client: Libsql, live: LiveDatabase): void {
       settleUnavailable(planned.failed())
       throw err
     }
-    planned.readsFirst?.done(before)
+    first?.done(before)
     await runFollowUps(planned.succeeded(result.hiddenRows), arraysThrough(execute))
     return result.answer
   }
@@ -276,7 +277,8 @@ async function runOn(
   send: (statement: InStatement) => Promise<ResultSet>,
   execute: (statement: InStatement) => Promise<ResultSet>,
 ): Promise<ResultSet> {
-  if (planned.readsFirst) planned.readsFirst.done(await readRows(execute, planned.readsFirst))
+  const first = readsFirst(planned)
+  if (first) first.done(await readRows(execute, first))
   let result: Answer
   try {
     result = await sent(planned, app, send, execute)

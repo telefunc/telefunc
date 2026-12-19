@@ -4,7 +4,7 @@ import type { Statement } from '../engine/liveDatabase.js'
 
 /** The calls on each connection, in order: a call starts once the one before it on its connection ended, so that its
  *  statement is planned as the database runs it, after those before it changed the session (a `SET ROLE`). After a
- *  read that changes nothing of its session (`Statement.keepsSession`), it starts once that read was planned: an
+ *  read that changes nothing of its session (`Statement.effect`), it starts once that read was planned: an
  *  identical read then joins it. */
 class Turns {
   private readonly last = new WeakMap<object, Promise<void>>()
@@ -17,7 +17,7 @@ class Turns {
     this.last.set(connection, nextMayStart)
     const result = previous.then(() =>
       call((statement) => {
-        if (statement.keepsSession) next()
+        if (statement.effect?.kind === 'read' && statement.effect.keepsSession) next()
       }),
     )
     result.then(next, next)
