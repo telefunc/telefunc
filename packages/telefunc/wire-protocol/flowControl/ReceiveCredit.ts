@@ -15,6 +15,9 @@ type ReceiveCreditOptions = {
   selfTime: SelfTime
 }
 
+/** A window `grow` sizes, what was consumed of it since the sample, and the round in ms it covers (0: unmeasured). */
+type GrowAxis = { axis: number; window: number; cap: number; consumed: number; round: number }
+
 /** Grant cumulative byte and message limits from consumption. */
 class ReceiveCredit {
   private readonly owner: CreditOwner
@@ -213,7 +216,7 @@ class ReceiveCredit {
     const now = performance.now()
     const elapsed = Math.max(1, now - this.sample.at)
     const messages = this.sampledMessages - this.sample.messages
-    const grown = (window: number, cap: number, consumed: number, axis: number, round: number): number => {
+    const grown = ({ axis, window, cap, consumed, round }: GrowAxis): number => {
       const ranOut = (this.demanded & axis) !== 0
       if (!ranOut && messages < 2) return window
       if (round === 0)
@@ -223,10 +226,19 @@ class ReceiveCredit {
       return ahead > 3 * window ? Math.min(cap, ahead) : window
     }
     const consumedBytes = this.sampledBytes - this.sample.bytes
-    const bytes = grown(this.byteWindowNow, this.byteWindowCap, consumedBytes, BYTES_AXIS, byteRound)
+    const bytes = grown({
+      axis: BYTES_AXIS,
+      window: this.byteWindowNow,
+      cap: this.byteWindowCap,
+      consumed: consumedBytes,
+      round: byteRound,
+    })
     const grew = bytes > this.byteWindowNow && messages >= 2
     const held = grew ? Math.min(CREDIT_MSG_WINDOW_MAX, Math.ceil((bytes * messages) / consumedBytes)) : 0
-    const msgs = Math.max(held, grown(this.msgWindowNow, CREDIT_MSG_WINDOW_MAX, messages, MESSAGES_AXIS, round))
+    const msgs = Math.max(
+      held,
+      grown({ axis: MESSAGES_AXIS, window: this.msgWindowNow, cap: CREDIT_MSG_WINDOW_MAX, consumed: messages, round }),
+    )
     if (bytes === this.byteWindowNow && msgs === this.msgWindowNow) {
       if (round > 0 && elapsed >= round && this.consumedMessages === this.receivedMessages) this.takeSample(now)
       return false
