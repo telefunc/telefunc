@@ -55,9 +55,9 @@ async function batchCommitted<R, A>(
     planned: readonly { statement: AppStatement }[]
     batch: Batch<unknown>
     results: R[]
-    rowsOf(result: R): Rows
-    decode(statement: AppStatement, own: R[]): { answer: A; hiddenRows: Rows }
-    rows(text: string, values: unknown[]): Promise<Rows>
+    rowsOf: (result: R) => Rows
+    decode: (statement: AppStatement, own: R[]) => { answer: A; hiddenRows: Rows }
+    rows: (text: string, values: unknown[]) => Promise<Rows>
   },
 ): Promise<A[]> {
   const answers: A[] = []

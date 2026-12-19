@@ -58,10 +58,10 @@ function driver<C extends object>({
   engine,
   target,
 }: {
-  is(client: object): client is C
-  capture(client: C, live: LiveDatabase): void
+  is: (client: object) => client is C
+  capture: (client: C, live: LiveDatabase) => void
   engine: Engine
-  target?(client: C): string | undefined
+  target?: (client: C) => string | undefined
 }): (client: object) => Driven | undefined {
   return (client) =>
     is(client) ? { engine, capture: (live) => capture(client, live), target: () => target?.(client) } : undefined

@@ -114,7 +114,10 @@ class ConnectionSession {
   record(changes: Change[]): void {
     if (changes.length === 0) return
     const transaction = this.transaction
-    if (!transaction) return this.owner.announce(changes.length > PRECISION_BUDGET ? coarsen(changes) : changes)
+    if (!transaction) {
+      this.owner.announce(changes.length > PRECISION_BUDGET ? coarsen(changes) : changes)
+      return
+    }
     const parts = partsOf(transaction)
     const latest = parts.at(-1)!
     latest.changes.push(...changes)
@@ -176,7 +179,10 @@ class ConnectionSession {
     const transaction = this.transaction
     const index = transaction?.savepoints.findLastIndex((s) => s.name === name) ?? -1
     if (!transaction || index === -1) return
-    if (index === 0 && transaction.savepointBegan) return this.commit()
+    if (index === 0 && transaction.savepointBegan) {
+      this.commit()
+      return
+    }
     const released = transaction.savepoints.splice(index).map((part) => part.changes)
     const before = transaction.savepoints[index - 1] ?? transaction
     before.changes = before.changes.concat(...released)
@@ -224,12 +230,15 @@ class ConnectionSession {
     const set = { diverged: true, ...(searchPath && { searchPath }) }
     switch (scope) {
       case 'local':
-        return this.setLocal(set)
+        this.setLocal(set)
+        return
       case 'start':
         if (this.pool) this.pool.of.always = true
-        return this.setForGood(set)
+        this.setForGood(set)
+        return
       case 'session':
-        return this.setForGood(set)
+        this.setForGood(set)
+        return
       case 'reset':
         this.setForGood({ diverged: false, searchPath: 'default' })
         if (this.transaction) this.transaction.local = {}
@@ -244,7 +253,10 @@ class ConnectionSession {
   /** A setting set for good replaces its value set `LOCAL`. */
   private setForGood(set: Partial<Settings>): void {
     const transaction = this.transaction
-    if (!transaction) return this.committed({ ...this.settings, ...set })
+    if (!transaction) {
+      this.committed({ ...this.settings, ...set })
+      return
+    }
     transaction.settings = { ...transaction.settings, ...set }
     const local = { ...transaction.local }
     for (const key of Object.keys(set) as (keyof Settings)[]) delete local[key]

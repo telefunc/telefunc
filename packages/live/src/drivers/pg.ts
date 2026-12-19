@@ -1,4 +1,4 @@
-export { capturePg, isPgPool, pgConnectionTarget }
+export { capturePg, pgConnectionTarget }
 export type { PgPool, PgClient }
 
 import { AsyncResource } from 'node:async_hooks'

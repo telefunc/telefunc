@@ -44,25 +44,23 @@ const SETS_SESSIONS = new Set(['DoStmt', 'CallStmt', 'ExecuteStmt'])
 /** Statements that set the settings new sessions start with. */
 const SETS_SESSION_STARTS = new Set(['AlterRoleSetStmt', 'AlterDatabaseSetStmt'])
 
-/** `searchPath`: the `search_path` of the session sending `text`, which unqualified names resolve against; `undefined`
- *  when unknown. */
+/** What a statement's names name: tables of `catalog`, unqualified ones by `searchPath`, the `search_path` of the session
+ *  sending it (`undefined` when unknown). */
+type Names = { catalog: Catalog; searchPath: readonly string[] | undefined }
+
 function planStatement(text: string, catalog: Catalog, searchPath: readonly string[] | undefined): Plan {
+  const names = { catalog, searchPath }
   const statements = parseStatements(text)
   // A statement the parser can't read may still run: the parser and the database can be of different versions. It may
   // have changed anything, a table, the schema or its session.
   if (!statements) return ANYTHING
-  if (statements.length !== 1)
-    return { kind: 'several', plans: statements.map((s) => planOne(s, undefined, catalog, searchPath)) }
-  return planOne(statements[0]!, text, catalog, searchPath)
+  if (statements.length !== 1) return { kind: 'several', plans: statements.map((s) => planOne(s, undefined, names)) }
+  return planOne(statements[0]!, text, names)
 }
 
 /** `text` is set when the statement is the whole text, so that it can be rewritten. */
-function planOne(
-  statement: Node,
-  text: string | undefined,
-  catalog: Catalog,
-  searchPath: readonly string[] | undefined,
-): Plan {
+function planOne(statement: Node, text: string | undefined, names: Names): Plan {
+  const { catalog, searchPath } = names
   const [kind, node] = Object.entries(statement)[0] as [string, Node]
   // Without the catalog, which a schema change just before may have dropped: a driver's own `COMMIT` doesn't load it.
   if (kind === 'TransactionStmt') return planTransaction(node)
@@ -82,7 +80,7 @@ function planOne(
   const ofCalls = setsSession ? { role: UNKNOWN_ROLE, settings: ANY_SETTINGS } : {}
   const setConfigs = setConfigsOf(node)
   if (writing || writingCte || setConfigs.length > 0) {
-    const tables = writing ? written : writtenTables(node, catalog, searchPath)
+    const tables = writing ? written : writtenTables(node, names)
     return {
       kind: 'unknownWrite',
       tables: DATA_STATEMENTS.has(kind) ? ofRows(tables) : 'all',
@@ -104,14 +102,14 @@ function planOne(
     case 'InsertStmt':
     case 'UpdateStmt':
     case 'DeleteStmt':
-      return planWrite(kind, node, text, catalog, searchPath)
+      return planWrite(kind, node, text, names)
     case 'MergeStmt':
     case 'CopyStmt':
     case 'TruncateStmt':
       if (kind === 'CopyStmt' && !node.is_from) return { kind: 'none' }
       // `TRUNCATE … CASCADE` empties the tables referencing them, whatever their foreign keys' actions.
       if (node.behavior === 'DROP_CASCADE') return { kind: 'unknownWrite', tables: 'unnamed', schemaChange: false }
-      return { kind: 'unknownWrite', tables: ofRows(writtenTables(node, catalog, searchPath)), schemaChange: false }
+      return { kind: 'unknownWrite', tables: ofRows(writtenTables(node, names)), schemaChange: false }
     case 'VariableSetStmt': {
       const role = roleChangeOf(node)
       return { kind: 'session', settings: settingsChangeOf(node), ...(role && { role }) }
@@ -132,7 +130,7 @@ function planOne(
       return { kind: 'none' }
     case 'ExplainStmt': {
       const analyze = ((node.options ?? []) as Node[]).some((o) => o.DefElem?.defname === 'analyze')
-      return analyze ? planOne(node.query, undefined, catalog, searchPath) : { kind: 'none' }
+      return analyze ? planOne(node.query, undefined, names) : { kind: 'none' }
     }
     default: {
       // Schema changes, `CALL`, `DO`, `EXECUTE`, `REFRESH MATERIALIZED VIEW`, ...: anything may have changed.
@@ -146,14 +144,9 @@ function planOne(
   }
 }
 
-function planWrite(
-  kind: string,
-  node: Node,
-  text: string | undefined,
-  catalog: Catalog,
-  searchPath: readonly string[] | undefined,
-): Plan {
-  const table = catalog.find(node.relation, searchPath)
+function planWrite(kind: string, node: Node, text: string | undefined, names: Names): Plan {
+  const { catalog } = names
+  const table = catalog.find(node.relation, names.searchPath)
   const statement = kind === 'InsertStmt' ? 'insert' : kind === 'UpdateStmt' ? 'update' : 'delete'
   const upsert = node.onConflictClause?.action === 'ONCONFLICT_UPDATE'
   const assignments = (
@@ -163,7 +156,7 @@ function planWrite(
   const also = table ? alsoWrites(table, upsert ? ['insert', 'update'] : [statement], assigned, catalog) : 'all'
   // Sent as written when the catalog can't name what else it changes: the locks naming that name its table too.
   if (!table || !text || also === 'all')
-    return { kind: 'unknownWrite', tables: ofRows(writtenTables(node, catalog, searchPath)), schemaChange: false }
+    return { kind: 'unknownWrite', tables: ofRows(writtenTables(node, names)), schemaChange: false }
   const hasOld = catalog.serverVersion >= 180000
   const target = quote(node.relation.alias?.aliasname ?? node.relation.relname)
   // `RETURNING WITH (OLD AS o)` renames the old row: `old` no longer names it.
@@ -288,7 +281,7 @@ function argumentOf(node: Node | undefined): Argument {
 }
 
 /** The tables a statement may write, with what their writes reach (tables it only reads are included too). */
-function writtenTables(node: Node, catalog: Catalog, searchPath: readonly string[] | undefined): TableSet {
+function writtenTables(node: Node, { catalog, searchPath }: Names): TableSet {
   const ids = new Set<string>()
   const targets: Node[] = []
   walk({ node }, (key, value) => {

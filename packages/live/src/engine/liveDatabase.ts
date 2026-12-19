@@ -5,15 +5,7 @@ import type { BroadcastTransport } from 'telefunc'
 import { hostLocal } from 'telefunc/__internal'
 import { accessAnswered, type Access, type Catalog, type Table } from '../core/catalog.js'
 import { tablesChangedBy, type Cascade } from '../core/effects.js'
-import {
-  HIDDEN_PREFIX,
-  PRECISION_BUDGET,
-  rowOf,
-  SCHEMA_CHANGE,
-  UNNAMED,
-  type Change,
-  type Row,
-} from '../core/vocabulary.js'
+import { HIDDEN_PREFIX, PRECISION_BUDGET, rowOf, type Change, type Row } from '../core/vocabulary.js'
 import { ChangeFeed } from '../feed/changeFeed.js'
 import { operandValues, type OperandValue } from '../match/operands.js'
 import type { ReadShape } from '../match/readShape.js'
@@ -233,14 +225,10 @@ class LiveDatabase {
     session.changeLog = { generation: this.generation, upTo: count }
   }
 
-  /** The statements of `text`, once `isReady()`, when running them one by one does what `text` does; `undefined`
-   *  otherwise. `as`:
-   *  - `'independent'`: on any connection, each reads or writes rows, none begins a transaction, changes the schema or
-   *    sets a `PRAGMA`;
-   *  - `'transaction'`: a text that holds both writes and transaction statements, each write's changes going to the
-   *    transaction and the savepoint it was made in;
-   *  - `'oneTransaction'`: a text that writes rows, which Postgres runs as one transaction: none begins or ends a
-   *    transaction, or changes the schema, which some statements can't do in one. */
+  /** The statements of `text`, once `isReady()`, when running them one by one does what `text` does: `independent`,
+   *  each on any connection (they read or write rows only); `transaction`, writes among transaction statements, each
+   *  write's changes going to the savepoint it was made in; `oneTransaction`, writes Postgres runs as one transaction
+   *  (none begins or ends one, or changes the schema). */
   split(text: string, as: 'independent' | 'transaction' | 'oneTransaction'): string[] | undefined {
     const path = this.catalog!.defaultSearchPath
     if (as !== 'independent') return splits(this.planOf(text, path), as) ? this.engine.split?.(text) : undefined

@@ -217,7 +217,7 @@ function setConfigsChange(
   return { ...(setsRole && { role: UNKNOWN_ROLE }), settings }
 }
 
-/** `argument`'s value; `undefined` when the text doesn't tell. */
+/** What `argument` is bound to; `undefined` when the text doesn't tell. */
 function valueOf(argument: Argument, values: readonly unknown[]): unknown {
   switch (argument.kind) {
     case 'constant':
