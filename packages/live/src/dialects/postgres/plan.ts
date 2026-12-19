@@ -129,13 +129,20 @@ function planOne(statement: Node, text: string | undefined, names: Names): Plan 
     case 'LockStmt':
       return { kind: 'none' }
     case 'ExplainStmt': {
-      const analyze = ((node.options ?? []) as Node[]).some((o) => o.DefElem?.defname === 'analyze')
-      return analyze ? planOne(node.query, undefined, names) : { kind: 'none' }
+      const analyze = ((node.options ?? []) as Node[]).findLast((o) => o.DefElem?.defname === 'analyze')
+      return analyze && !isOff(analyze.DefElem.arg) ? planOne(node.query, undefined, names) : { kind: 'none' }
     }
     default:
       // Schema changes, `CALL`, `DO`, `EXECUTE`, `REFRESH MATERIALIZED VIEW`, ...: anything may have changed.
       return { kind: 'unknownWrite', tables: 'all', schemaChange: true, ...sessionSetBy(kind) }
   }
+}
+
+/** Whether an option's value is false, as Postgres reads a Boolean option (`false`, `off`, `0`); none is true. */
+function isOff(value: Node | undefined): boolean {
+  if (value?.Integer) return !value.Integer.ival
+  const text = value?.String?.sval?.toLowerCase()
+  return text === 'false' || text === 'off'
 }
 
 /** What a statement of `kind` the planner doesn't follow may set of its session: anything (`SETS_SESSIONS`), or what
