@@ -243,6 +243,12 @@ class PathEstimate {
     return encode.receiptReq(this.track(now, 'ask', demand.rows.length === 0 ? this.from : null), demand)
   }
 
+  /** Mark `id`'s RECEIPT_REQ never reached the receiver: no receipt answers it. */
+  forget(id: number): void {
+    const at = this.marks.findIndex((mark) => mark.id === id)
+    if (at !== -1) this.marks.splice(at, 1)
+  }
+
   /** A RECEIPT_REQ that rides, to hand now, at `now`: its receiver answers it with what it sends next, and times its
    *  arrival against the last one's for a queue. */
   private ride(now: number): Uint8Array<ArrayBuffer> {

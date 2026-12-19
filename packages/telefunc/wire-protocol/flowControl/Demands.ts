@@ -1,8 +1,10 @@
 export { Demands }
+export type { Ask }
 
 import { BYTES_AXIS } from './credit.js'
 import type { PathEstimate } from './PathEstimate.js'
 import { receiptReqBytes } from '../wire/frame.js'
+import { SEQ_OFFSET, readU32 } from '../wire/header.js'
 
 type DemandsOptions = {
   path: PathEstimate
@@ -15,6 +17,10 @@ type DemandsOptions = {
 /** A channel whose credit ran out: what reads the axes it ran out on, and whether its side still queues frames of it
  *  above the wire. */
 type Row = { starved: () => number; queued: () => boolean }
+
+/** A RECEIPT_REQ naming channels whose credit ran out, and their rows, which a POST the server never read gives back
+ *  (`putBack`). */
+type Ask = { frame: Uint8Array<ArrayBuffer>; rows: Map<number, Row> }
 
 const never = () => false
 
@@ -47,12 +53,15 @@ class Demands {
 
   endTask(): void {
     const ask = this.take(this.dataWaits)
-    if (ask !== null) this.send(ask)
+    if (ask !== null) this.send(ask.frame)
   }
 
-  /** Whether a channel's credit is still out. */
-  get pending(): boolean {
-    for (const row of this.starved.values()) if (row.starved() !== 0) return true
+  /** Whether a channel's credit is still out, but for bytes alone while its frames are `stuck`. */
+  pending(stuck: (ix: number) => boolean = never): boolean {
+    for (const [ix, row] of this.starved) {
+      const axes = row.starved()
+      if (axes !== 0 && (axes !== BYTES_AXIS || !stuck(ix))) return true
+    }
     return false
   }
 
@@ -65,17 +74,29 @@ class Demands {
   /** The RECEIPT_REQ that names each channel whose demand goes now, once; null where none goes, or where it takes more
    *  than `maxBytes`: they wait for the next. A demand for bytes alone waits while its channel's frames do, queued
    *  above the wire or on its carrier (`waits`): its peer reads them first, and grants on what it consumes meanwhile. */
-  take(waits: (ix: number) => boolean, maxBytes = Number.POSITIVE_INFINITY): Uint8Array<ArrayBuffer> | null {
-    const rows: { ix: number; axes: number }[] = []
+  take(waits: (ix: number) => boolean, maxBytes = Number.POSITIVE_INFINITY): Ask | null {
+    const named: { ix: number; axes: number }[] = []
+    const rows = new Map<number, Row>()
     for (const [ix, row] of this.starved) {
       const axes = row.starved()
       // A grant came meanwhile: it asks for nothing.
       if (axes === 0) this.starved.delete(ix)
-      else if (goes(row, axes, ix, waits)) rows.push({ ix, axes })
+      else if (goes(row, axes, ix, waits)) {
+        named.push({ ix, axes })
+        rows.set(ix, row)
+      }
     }
-    if (rows.length === 0 || receiptReqBytes(rows.length) > maxBytes) return null
-    for (const { ix } of rows) this.starved.delete(ix)
-    return this.path.mark(performance.now(), { roundUs: this.path.roundUs, rows })
+    if (named.length === 0 || receiptReqBytes(named.length) > maxBytes) return null
+    for (const ix of rows.keys()) this.starved.delete(ix)
+    return { frame: this.path.mark(performance.now(), { roundUs: this.path.roundUs, rows: named }), rows }
+  }
+
+  /** The POST that carried `ask` wasn't read: its mark goes unanswered, and each of its channels still out of credit
+   *  asks again, unless it asked anew meanwhile. */
+  putBack({ frame, rows }: Ask): void {
+    this.path.forget(readU32(frame, SEQ_OFFSET))
+    for (const [ix, row] of rows)
+      if (row.starved() !== 0 && !this.starved.has(ix)) this.add(ix, row.starved, row.queued)
   }
 }
 
