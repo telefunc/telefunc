@@ -639,7 +639,8 @@ class LiveDatabase {
     operandsKey: string | undefined,
   ): Promise<void> {
     const { generation } = this
-    const [state, operandRow] = await Promise.all([stateRows, operandRows?.then((r) => r?.[0])])
+    const [state, operandAnswer] = await Promise.all([stateRows, operandRows])
+    const operandRow = operandAnswer?.[0]
     // Not answered, or not as asked: they stay unknown, and any change to the tables counts.
     const operands = operandRow && operandValues(shape.operands, operandRow)
     // Unless the schema changed meanwhile: an identical read may then mean other values.
