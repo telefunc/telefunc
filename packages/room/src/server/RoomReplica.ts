@@ -560,7 +560,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
 
   private async settleStoredReplies(member: string): Promise<void> {
     try {
-      const replies = takeDmReplies(getRoomPlane().direct, this.id, this.incarnation.inc, member)
+      const replies = takeDmReplies(getRoomPlane().direct, this.incarnation, member)
       for await (const [ackId, reply] of replies) this.acks.settle(ackId, reply)
     } catch (error) {
       reportRoomError(error)
@@ -569,9 +569,8 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
 
   private dmAcked(envelope: RoomDmAckEnvelope): void {
     this.acks.settle(envelope.ackId, envelope)
-    void dropDmReply(getRoomPlane().direct, this.id, this.incarnation.inc, envelope.to, envelope.ackId).catch(
-      reportRoomError,
-    )
+    const key = { sender: envelope.to, ackId: envelope.ackId }
+    void dropDmReply(getRoomPlane().direct, this.incarnation, key).catch(reportRoomError)
   }
 
   private relayControl(event: PresenceEvent, carried: () => PublishBody): void {

@@ -3,6 +3,7 @@ export type {
   RoomConfigRecord,
   HoldConfig,
   RoomIncarnation,
+  RoomIncarnationId,
   RoomMemberRecord,
   DemandEntry,
   WhoEntry,
@@ -26,7 +27,10 @@ type RoomConfigRecord = {
 type HoldConfig = { emptyTimeout: number; departureTimeout: number }
 
 /** A room incarnation as the server's writes and lanes carry it: its id, its `inc` and its hold timeouts. */
-type RoomIncarnation = { id: string; inc: string; hold: HoldConfig | null }
+type RoomIncarnation = RoomIncarnationId & { hold: HoldConfig | null }
+
+/** A room incarnation as a store read or write names it. */
+type RoomIncarnationId = { id: string; inc: string }
 
 /** A member cell. It lives while the lease that joined it does (see `lease.ts`). Its meta is a cell per key in
  *  generation `metaGen` (see `memberMetaGenPrefix`). */

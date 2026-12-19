@@ -87,9 +87,8 @@ class RoomHeartbeat {
       ])
       const head = reconciled.status === 'fulfilled' ? reconciled.value : null
       if (head !== null) {
-        const { id, inc } = this.incarnation
         await Promise.all([
-          getRoomPlane().call((store) => dropReplacedMetaGenerations(store, id, inc)),
+          getRoomPlane().call((store) => dropReplacedMetaGenerations(store, this.incarnation)),
           getRoomPlane().call((store) => reapLapsedLeases(store, this.incarnation)),
         ])
         // Each reads what the reap left.

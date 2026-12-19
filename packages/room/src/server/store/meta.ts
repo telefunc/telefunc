@@ -26,7 +26,7 @@ import { compareMetaEntries, metaEntriesAt } from '../../shared/RoomMetaState.js
 import { mergeAttributes } from '../../shared/arguments.js'
 import { freezeMeta } from '../../shared/freezeMeta.js'
 import type { MemberMetaUpdate, RoomCtrlEnvelope, RoomMetaEntry, RoomMetaUpdate } from '../../shared/protocol.js'
-import type { RoomConfigRecord, RoomMemberRecord, RoomIncarnation } from '../common/protocol.js'
+import type { RoomConfigRecord, RoomMemberRecord, RoomIncarnation, RoomIncarnationId } from '../common/protocol.js'
 import type { ParticipantMeta, RoomMeta } from '../../types.js'
 import {
   MEMBER_META_CELL_PREFIX,
@@ -302,24 +302,24 @@ async function writeRoomMeta(
  *  its last page, and the pending flag with the last mark's, at the version read with the marks. A marked generation
  *  stopped being `meta:gen` in the exchange that marked it, so whoever finishes a mark, a meta write or the heartbeat,
  *  drops no live key. */
-async function dropReplacedMetaGenerations(store: RoomStore, roomId: string, inc: string): Promise<void> {
+async function dropReplacedMetaGenerations(store: RoomStore, room: RoomIncarnationId): Promise<void> {
   // A page read that fails after a page's delete fails the drop as the delete may have.
-  const read = await store.reads.readCells(roomId, inc, { prefix: META_DROP_CELL_PREFIX })
+  const read = await store.reads.readCells(room.id, room.inc, { prefix: META_DROP_CELL_PREFIX })
   if (read.kind === 'stale-incarnation') return
   const slice = new Slice()
   // Each exchange's deletes wait for the next page, so a generation's last page goes with its mark.
   let held: string[] = []
   for (const [mark, raw] of read.cells) {
     if (mark === META_DROP_PENDING_CELL_KEY) continue
-    for await (const page of store.reads.readCellPages(roomId, inc, roomMetaGenPrefix(metaGenOf(raw)))) {
+    for await (const page of store.reads.readCellPages(room.id, room.inc, roomMetaGenPrefix(metaGenOf(raw)))) {
       if (page.kind === 'stale-incarnation') return
-      if (held.length > 0 && !(await deleteCells(store, roomId, inc, held))) return
+      if (held.length > 0 && !(await deleteCells(store, room, held))) return
       held = [...page.cells.keys()]
       if (slice.over) await slice.next()
     }
     held.push(mark)
   }
-  await retirePendingDrop(store, roomId, inc, held, read.versions.get(META_DROP_PENDING_CELL_KEY))
+  await retirePendingDrop(store, room, held, read.versions.get(META_DROP_PENDING_CELL_KEY))
 }
 
 /** The drop's last exchange: `keys`, and the pending flag where it is still at `pending`, the version read with the
@@ -327,19 +327,18 @@ async function dropReplacedMetaGenerations(store: RoomStore, roomId: string, inc
  *  alone, and the flag stays for that replace's drop or the next meta write. */
 async function retirePendingDrop(
   store: RoomStore,
-  roomId: string,
-  inc: string,
+  room: RoomIncarnationId,
   keys: string[],
   pending: string | undefined,
 ): Promise<void> {
   if (pending !== undefined) {
-    const result = await store.compareExchangeCells(roomId, inc, {
+    const result = await store.compareExchangeCells(room.id, room.inc, {
       expect: [{ key: META_DROP_PENDING_CELL_KEY, version: pending }],
       mutations: [...keys, META_DROP_PENDING_CELL_KEY].map((key) => ({ key, bytes: null })),
     })
     if (result.kind !== 'conflict') return
   }
-  if (keys.length > 0) await deleteCells(store, roomId, inc, keys)
+  if (keys.length > 0) await deleteCells(store, room, keys)
 }
 
 function genMutation(gen: number): CellMutation {
@@ -448,7 +447,7 @@ async function setMemberConnection(
  *  member a page boundary cuts is settled by `settleMemberMetaCells`. */
 async function readMembersMetaCells(
   store: RoomStore,
-  room: RoomIncarnation,
+  room: RoomIncarnationId,
   records: ReadonlyMap<string, Uint8Array>,
   id?: string,
 ): Promise<Map<string, MemberMetaCells>> {
@@ -463,7 +462,7 @@ async function readMembersMetaCells(
 
 async function settleCutMember(
   store: RoomStore,
-  room: RoomIncarnation,
+  room: RoomIncarnationId,
   records: ReadonlyMap<string, Uint8Array>,
   byMember: Map<string, MemberMetaCells>,
   member: string,
@@ -478,7 +477,7 @@ async function settleCutMember(
  *  held a page's last cell with a page after it. */
 async function readMetaCellPages(
   store: RoomStore,
-  room: RoomIncarnation,
+  room: RoomIncarnationId,
   prefix: string,
 ): Promise<{ byMember: Map<string, MemberMetaCells>; cut: Set<string> }> {
   const byMember = new Map<string, MemberMetaCells>()
@@ -501,14 +500,14 @@ async function readMetaCellPages(
  *  at it, as every meta write moves it, else read again, up to `META_PAGED_READS` times, then in one call. */
 async function settleMemberMetaCells(
   store: RoomStore,
-  room: RoomIncarnation,
+  room: RoomIncarnationId,
   id: string,
   seq: number | undefined,
   cells: MemberMetaCells,
 ): Promise<MemberMetaCells> {
   const memberKey = memberCellKey(id)
   for (let reads = 0; ; reads++) {
-    const now = metaSeqOf((await readOpenCells(store, room.id, room.inc, [memberKey])).cells.get(memberKey))
+    const now = metaSeqOf((await readOpenCells(store, room, [memberKey])).cells.get(memberKey))
     if (now === seq) return cells
     if (reads === META_PAGED_READS) break
     seq = now

@@ -93,9 +93,8 @@ class AuthoritySync {
 
   async reconcileAuthority(): Promise<void> {
     if (this.model.closed || !(await this.reconcileMeta(getRoomPlane().direct))) return
-    const { id, inc } = this.incarnation
     await Promise.all([
-      getRoomPlane().call((store) => dropReplacedMetaGenerations(store, id, inc)),
+      getRoomPlane().call((store) => dropReplacedMetaGenerations(store, this.incarnation)),
       this.refreshMembers(),
     ])
   }

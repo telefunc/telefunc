@@ -20,11 +20,8 @@ import { getGlobalObject } from '../../utils/getGlobalObject.js'
 /** Lists the room, to be looked at again once its head lapses, and a heartbeat from now at the earliest. A room
  *  without hold timeouts never lapses; one with them but no lapse yet gets one once held, so it is looked at again a
  *  lease from now. */
-async function listRoom(
-  store: RoomStore,
-  { id, inc, hold }: RoomIncarnation,
-  expiresAt: number | undefined,
-): Promise<void> {
+async function listRoom(store: RoomStore, room: RoomIncarnation, expiresAt: number | undefined): Promise<void> {
+  const { id, inc, hold } = room
   if (hold === null) return await store.directoryPut(id, inc, Infinity, 0)
   if (expiresAt === undefined) return await store.directoryPut(id, inc, 0, ROOM_LEASE_TTL_MS)
   await store.directoryPut(id, inc, expiresAt, ROOM_HEARTBEAT_INTERVAL_MS)

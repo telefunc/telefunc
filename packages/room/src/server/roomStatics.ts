@@ -9,7 +9,7 @@ import type { RoomStore } from '../backend/RoomStore.js'
 import { RoomError, isRoomError, messageLostError, participantGoneError, roomClosedError } from '../shared/errors.js'
 import { assertKnownOptions, type NormalizedJoinOptions, type OwnedParticipantRef } from '../shared/arguments.js'
 import type { MemberSnapshot } from '../shared/protocol.js'
-import type { RoomConfigRecord, RoomDataEnvelope, RoomIncarnation } from './common/protocol.js'
+import type { RoomConfigRecord, RoomDataEnvelope, RoomIncarnation, RoomIncarnationId } from './common/protocol.js'
 import type {
   AfterJoinHook,
   AfterPublishHook,
@@ -255,7 +255,7 @@ async function openRoomInfo(store: RoomStore, roomId: string, head: RoomHead | n
   const config = openConfig(head)
   if (config === null) return null
   const [count, stored] = await allSettledOrThrow([
-    countListedRoom(store, roomId, config),
+    countListedRoom(store, { id: roomId, ...config }),
     readRoomMeta(store, roomId, config),
   ])
   if (count === null || stored === null) return null
@@ -263,11 +263,11 @@ async function openRoomInfo(store: RoomStore, roomId: string, head: RoomHead | n
 }
 
 /** Null once the room began closing after its head read, as it is then no longer listed. */
-async function countListedRoom(store: RoomStore, roomId: string, config: RoomConfigRecord): Promise<number | null> {
+async function countListedRoom(store: RoomStore, room: RoomIncarnation): Promise<number | null> {
   try {
-    return await reapAndCountPresence(store, { id: roomId, ...config })
+    return await reapAndCountPresence(store, room)
   } catch (error) {
-    if (isRoomError(error) && openConfig(await store.reads.readHead(roomId), config.inc) === null) return null
+    if (isRoomError(error) && openConfig(await store.reads.readHead(room.id), room.inc) === null) return null
     throw error
   }
 }
@@ -281,7 +281,7 @@ async function writeMeta(id: string, write: RoomMetaWrite): Promise<void> {
   })
   if (dropLeft)
     await getRoomPlane()
-      .call((store) => dropReplacedMetaGenerations(store, id, inc))
+      .call((store) => dropReplacedMetaGenerations(store, { id, inc }))
       .catch(reportRoomError)
 }
 
@@ -362,11 +362,11 @@ async function sendToParticipant(
     const incarnation = await requireRoom(store, id)
     const dms = new DmEnvelopes(message)
     const members = await resolveParticipantRef(store, incarnation, ref, commitFitsBeforeWriting(store, dms))
-    if (ref.kind === 'id') return deliveredOrThrow(id, await sendDm(store, id, incarnation.inc, ref.id, dms.of(ref.id)))
+    if (ref.kind === 'id') return deliveredOrThrow(id, await sendDm(store, incarnation, ref.id, dms.of(ref.id)))
     const receipts: RoomSendReceipt[] = []
     // Each send goes on after another failed, so the failure is told once every one settled.
     await eachInFlight(members, async (member) => {
-      const commit = await sendDm(store, id, incarnation.inc, member.id, dms.of(member.id))
+      const commit = await sendDm(store, incarnation, member.id, dms.of(member.id))
       // A tab that left since the user's tabs were read is skipped: the others still get the message.
       if (commit.kind !== 'gone') receipts.push(deliveredOrThrow(id, commit))
     })
@@ -405,12 +405,11 @@ class DmEnvelopes implements CommitsOf {
 
 async function sendDm(
   store: RoomStore,
-  id: string,
-  inc: string,
+  room: RoomIncarnationId,
   member: string,
   envelope: Uint8Array,
 ): Promise<LaneCommit> {
-  return await commitLane(store, inboxOf(id, inc, member), envelope, { required: hostedMembers(member) })
+  return await commitLane(store, inboxOf(room.id, room.inc, member), envelope, { required: hostedMembers(member) })
 }
 
 /** The delivered message's receipt; a member that left, a closed room or a lost handoff throws. */

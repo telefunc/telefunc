@@ -51,7 +51,7 @@ import {
   type SizedCommit,
 } from './lanes/lanes.js'
 import { reapAndReadMembersById } from './store/roster.js'
-import { dropDmReply, readDmReply, storeDmReply } from './store/dmReplies.js'
+import { dropDmReply, readDmReply, storeDmReply, type DmReplyKey } from './store/dmReplies.js'
 import { setMemberConnection, setMemberMeta, type MemberMetaWrite } from './store/meta.js'
 import type { RoomReplica } from './RoomReplica.js'
 import type { PendingDmAcks } from './PendingDmAcks.js'
@@ -81,6 +81,9 @@ type RoomWritesOptions = {
 /** A binary frame to publish: `frame` is `framed` decoded, and `message` what its guards see, its bytes or a text
  *  frame's message. */
 type FramedPublish = { frame: BinaryFrame; framed: Uint8Array; message: unknown }
+
+/** A DM from `from` to `to`: with `ackId`, one its recipient replies to; with `field`, a package's message. */
+type DmInput = { from: string; to: string; data: unknown; ackId?: string; field?: string }
 
 type PublishInput =
   | { kind: 'text'; from: string; data: unknown; retain: boolean }
@@ -225,12 +228,12 @@ class RoomWrites {
 
   /** The receipt, or with `ack` the recipient's reply. */
   async sendDm(from: string, to: string, data: unknown, ack: boolean): Promise<unknown> {
-    return ack ? await this.sendDmAck(from, to, data) : await this.publishDm(from, to, data)
+    return ack ? await this.sendDmAck(from, to, data) : await this.publishDm({ from, to, data })
   }
 
   /** A package's message, through the app's send guards as any DM. */
   async sendPrivate(from: string, to: string, field: string, data: unknown): Promise<void> {
-    await this.publishDm(from, to, data, { field })
+    await this.publishDm({ from, to, data, field })
   }
 
   /** One call: the DM, its wait for the recipient's reply, and at the wait's timeout the reply's read. */
@@ -240,9 +243,10 @@ class RoomWrites {
     const reply = new Promise<RoomResult>((settle) => acks.add(ackId, { from, to, settle }))
     return await getRoomPlane().call(async (store) => {
       // Bounds the wait nothing else settles: a lost reply frame, or a recipient that never handled the DM.
-      const timer = unrefTimer(setTimeout(() => void this.settleTimedOut(store, from, ackId), ROOM_DM_ACK_TIMEOUT_MS))
+      const key = { sender: from, ackId }
+      const timer = unrefTimer(setTimeout(() => void this.settleTimedOut(store, key), ROOM_DM_ACK_TIMEOUT_MS))
       try {
-        await this.publishDmIn(store, from, to, data, { ackId })
+        await this.publishDmIn(store, { from, to, data, ackId })
       } catch (err) {
         acks.delete(ackId)
         clearTimeout(timer)
@@ -257,36 +261,24 @@ class RoomWrites {
 
   /** The recipient stores its reply before committing its frame, so a reply whose frame was lost is still read, in the
    *  call `store` is of. The call settles before the stored reply's delete, which is cleanup. */
-  private async settleTimedOut(store: RoomStore, from: string, ackId: string): Promise<void> {
-    const { id, inc } = this.incarnation
+  private async settleTimedOut(store: RoomStore, key: DmReplyKey): Promise<void> {
     let stored: RoomResult | null
     try {
-      stored = await readDmReply(store, id, inc, from, ackId)
+      stored = await readDmReply(store, this.incarnation, key)
     } catch (err) {
-      return this.acks.settle(ackId, toRoomFailure(err, reportRoomError, ROOM_BUG_MESSAGE))
+      return this.acks.settle(key.ackId, toRoomFailure(err, reportRoomError, ROOM_BUG_MESSAGE))
     }
-    this.acks.settle(ackId, stored ?? DM_FAILURE.timeout)
-    if (stored !== null) await dropDmReply(getRoomPlane().direct, id, inc, from, ackId).catch(reportRoomError)
+    this.acks.settle(key.ackId, stored ?? DM_FAILURE.timeout)
+    if (stored !== null) await dropDmReply(getRoomPlane().direct, this.incarnation, key).catch(reportRoomError)
   }
 
-  private async publishDm(
-    from: string,
-    to: string,
-    data: unknown,
-    options: { field?: string } = {},
-  ): Promise<RoomSendReceipt> {
-    return await getRoomPlane().call((store) => this.publishDmIn(store, from, to, data, options))
+  private async publishDm(dm: DmInput): Promise<RoomSendReceipt> {
+    return await getRoomPlane().call((store) => this.publishDmIn(store, dm))
   }
 
   /** The DM as steps of the call `store` is of: the reap that finding the recipient may do, its send guard, the send,
    *  and its after-send hook. */
-  private async publishDmIn(
-    store: RoomStore,
-    from: string,
-    to: string,
-    data: unknown,
-    { ackId, field }: { ackId?: string; field?: string } = {},
-  ): Promise<RoomSendReceipt> {
+  private async publishDmIn(store: RoomStore, { from, to, data, ackId, field }: DmInput): Promise<RoomSendReceipt> {
     if (this.model.closed) throw roomClosedError(this.incarnation.id)
     const inbox = inboxOf(this.incarnation.id, this.incarnation.inc, to)
     const dm = new ParticipantDm(inbox.lane, () => {
@@ -328,7 +320,7 @@ class RoomWrites {
     const { direct } = getRoomPlane()
     const target = inboxOf(id, inc, to)
     const frame = dmAckFrame(direct, target.lane, { __r: 'dm-ack', to, ackId, ...reply })
-    await storeDmReply(direct, id, inc, to, ackId, frame)
+    await storeDmReply(direct, this.incarnation, { sender: to, ackId }, frame)
     const acked = await commitLane(direct, target, frame, { required: hostedMembers(to) })
     if (acked.kind === 'stale-incarnation') throw roomClosedError(id)
   }
