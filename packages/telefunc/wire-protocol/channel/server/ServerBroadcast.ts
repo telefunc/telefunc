@@ -534,9 +534,9 @@ type RouteSubscriptionOptions<Kind extends BroadcastKind> = {
   onFailed: (err: Error) => void
 }
 
-/** Where a route's subscription is: none; inside its backend's subscribe, which may deliver a message whose listener
- *  closes or opens it again (`wanted`), or replaces the plane (`replaced`: it subscribes again on the new one); or
- *  subscribed, its subscription in effect or not yet. */
+/** Where a route's subscription is: none; inside its backend's subscribe, or the unsubscribe of the one a new plane
+ *  replaces, which may deliver a message whose listener closes or opens it again (`wanted`), or replaces the plane
+ *  (`replaced`: it subscribes again on the new one); or subscribed, its subscription in effect or not yet. */
 type RouteState = { tag: 'idle' } | RouteStarting | RouteSubscribed
 type RouteStarting = { tag: 'starting'; wanted: boolean; replaced: boolean }
 type RouteSubscribed = { tag: 'subscribed'; subscription: BackendSubscription; inEffect: boolean }
@@ -588,12 +588,9 @@ class RouteSubscription<Kind extends BroadcastKind> {
 
   /** Subscribes on the plane that replaced this subscription's. */
   planeReplaced(): void {
-    if (this.state.tag === 'starting') {
-      this.state.replaced = true
-      return
-    }
-    this.stop()
-    this.open()
+    const state = this.state
+    if (state.tag === 'starting') state.replaced = true
+    else if (state.tag === 'subscribed') this.resubscribe(state.subscription)
   }
 
   /** Stops its subscription; what waits for it to take effect waits on. */
@@ -608,6 +605,18 @@ class RouteSubscription<Kind extends BroadcastKind> {
     if (state.tag === 'subscribed') state.subscription.unsubscribe()
   }
 
+  /** Ends `previous` and subscribes on the plane in effect now, unless a close came while `previous` ended. */
+  private resubscribe(previous: BackendSubscription): void {
+    const starting: RouteStarting = { tag: 'starting', wanted: true, replaced: false }
+    this.state = starting
+    try {
+      previous.unsubscribe()
+    } finally {
+      this.state = { tag: 'idle' }
+    }
+    if (starting.wanted) this.subscribe()
+  }
+
   /** On the plane in effect now; the subscription keeps its own handle. */
   private subscribe(): void {
     const starting: RouteStarting = { tag: 'starting', wanted: true, replaced: false }
@@ -620,10 +629,7 @@ class RouteSubscription<Kind extends BroadcastKind> {
     }
     // A listener of a message its subscribe delivered closed it.
     if (!starting.wanted) return subscription.unsubscribe()
-    if (starting.replaced) {
-      subscription.unsubscribe()
-      return this.subscribe()
-    }
+    if (starting.replaced) return this.resubscribe(subscription)
     const subscribed: RouteSubscribed = { tag: 'subscribed', subscription, inEffect: false }
     this.state = subscribed
     const tookEffect = () => {

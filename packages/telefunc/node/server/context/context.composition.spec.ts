@@ -247,3 +247,62 @@ it("runs Broadcast callbacks without the context of the request that opened the 
     disposeBackend()
   }
 })
+
+// A subscriber removed while a transport replaces the broker and before it moved, by another one's callback or by the
+// old broker's stop.
+for (const removedBy of ['a callback on the new broker', "the old broker's stop"]) {
+  it(`a Broadcast subscriber removed by ${removedBy} while a transport replaces the broker stays removed`, async () => {
+    type Listener = (payload: never, info: { seq: number; timestamp: number }) => void
+    const events: string[] = []
+    const heard: string[] = []
+    const removed = new AbortController()
+    const createBroker = (name: string) => {
+      const listeners = new Map<string, Listener>()
+      let seq = 0
+      const send = (key: string, payload: unknown) => {
+        const info = { seq: ++seq, timestamp: Date.now() }
+        listeners.get(key)?.(payload as never, info)
+        return info
+      }
+      const listen = (key: string, onMessage: Listener) => {
+        events.push(`start ${name} ${key}`)
+        // The new broker tells the keys it listens on already that another joined.
+        if (name === 'next') for (const other of [...listeners.keys()]) send(other, JSON.stringify('joined'))
+        listeners.set(key, onMessage)
+        return () => {
+          events.push(`stop ${name} ${key}`)
+          listeners.delete(key)
+          if (removedBy === "the old broker's stop" && name === 'old' && key === 'removed') removed.abort()
+        }
+      }
+      const transport: BroadcastTransport = {
+        send,
+        sendBinary: (key, payload) => send(`binary:${key}`, payload),
+        listen,
+        listenBinary: (key, onMessage) => listen(`binary:${key}`, onMessage),
+      }
+      return transport
+    }
+    try {
+      configureBroadcastTransport(createBroker('old'))
+      const subscribers = [
+        Broadcast.subscribe('first', () => {
+          heard.push('first')
+          if (removedBy === 'a callback on the new broker') removed.abort()
+        }),
+        Broadcast.subscribe('kept', () => heard.push('kept')),
+        Broadcast.subscribe('removed', () => heard.push('removed'), { signal: removed.signal }),
+      ]
+      await Promise.all(subscribers.map(({ opened }) => opened))
+      const next = createBroker('next')
+      configureBroadcastTransport(next)
+      for (const key of ['first', 'removed', 'kept']) await Broadcast.publish(key, 'later')
+      for (const unsubscribe of subscribers) unsubscribe()
+
+      expect(heard).toEqual(['first', 'first', 'kept'])
+      expect(events.filter((event) => event.startsWith('start next'))).toEqual(['start next first', 'start next kept'])
+    } finally {
+      disposeBackend()
+    }
+  })
+}
