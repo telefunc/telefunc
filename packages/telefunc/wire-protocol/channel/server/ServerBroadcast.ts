@@ -265,12 +265,13 @@ class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
     settleAll(this.waiting.binary, endError)
   }
 
+  /** A closing broadcast keeps its subscription while a subscriber is left, and opens none. */
   private syncSubscription(kind: BroadcastKind): void {
-    if (this._end.isClosed || (!this.peerSubscriptions[kind] && this.subscribers[kind].size === 0)) {
+    if (this.subscribers[kind].size === 0 && (this._end.isClosed || !this.peerSubscriptions[kind])) {
       this.routes[kind].close()
-      return
+    } else if (!this._end.isClosed) {
+      this.routes[kind].open()
     }
-    this.routes[kind].open()
   }
 
   private publishTracked<Kind extends BroadcastKind>(
