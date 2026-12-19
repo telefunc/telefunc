@@ -544,7 +544,11 @@ describe('SQLite capture', () => {
     const stale = await watch(db, 'select x from t where id = 1')
     const other = new DatabaseSync(path)
     refusedOnce = 'CREATE TEMP TRIGGER'
-    expect(() => other.exec("update t set x = 'c' where id = 1")).toThrow('refused')
+    try {
+      expect(() => other.exec("update t set x = 'c' where id = 1")).toThrow('refused')
+    } finally {
+      refusedOnce = undefined
+    }
     other.exec("update t set x = 'd' where id = 1")
     expect(await stale()).toBe(1)
   })

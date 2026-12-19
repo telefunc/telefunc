@@ -158,13 +158,17 @@ it.each([
   await server.stop()
   // The pool sees its connection close: a reserve then connects anew, and fails.
   await new Promise((resolve) => setTimeout(resolve, 100))
+  let timer: ReturnType<typeof setTimeout> | undefined
   const settled = await Promise.race([
     write(sql).then(
       () => 'resolved',
       () => 'rejected',
     ),
-    new Promise((resolve) => setTimeout(() => resolve('pending'), 2000)),
+    new Promise((resolve) => {
+      timer = setTimeout(() => resolve('pending'), 2000)
+    }),
   ])
+  clearTimeout(timer)
   expect(settled).toBe('rejected')
   await sql.end({ timeout: 0 })
   await pglite.close()
