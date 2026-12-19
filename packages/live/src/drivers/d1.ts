@@ -3,7 +3,7 @@ export type { D1 }
 
 import { assertUsage } from '../util/assert.js'
 import { readsFirst, runFollowUps, settleUnavailable } from '../engine/followUps.js'
-import type { FollowUp, LiveDatabase, Statement } from '../engine/liveDatabase.js'
+import type { FollowUp, LiveDatabase, AppStatement } from '../engine/liveDatabase.js'
 import { batchCommitted, batched, batchFailed } from './batch.js'
 import { hiddenNames, takeHiddenValues } from './hiddenColumns.js'
 
@@ -81,11 +81,14 @@ function captureSession(session: D1Session, db: D1, live: LiveDatabase): () => P
       .raw()) as (string | null)[][]
   const ours = ({ text, values }: FollowUp) => prepare(text).bind(...values)
   /** The statement `planned` as sent: our text, with the values it takes. */
-  const sent = (planned: Statement, values: unknown[]) => prepare(planned.text).bind(...(planned.values ?? values))
+  const sent = (planned: AppStatement, values: unknown[]) => prepare(planned.text).bind(...(planned.values ?? values))
   /** Runs `planned` through `raw()`: its column names, then its rows as arrays. A query of ours it reads first goes in
    *  one `batch()` with it, whose rows come as objects: the statement is then sent with its columns aliased by
    *  position, which rebuild the arrays, and comes back without names (`batched`). */
-  const rawRows = async (planned: Statement, values: unknown[]): Promise<{ rows: unknown[][]; batched: boolean }> => {
+  const rawRows = async (
+    planned: AppStatement,
+    values: unknown[],
+  ): Promise<{ rows: unknown[][]; batched: boolean }> => {
     const { first: before } = planned
     if (before?.kind !== 'reads' || !before.positional)
       return { rows: await sent(planned, values).raw({ columnNames: true }), batched: false }
@@ -96,7 +99,7 @@ function captureSession(session: D1Session, db: D1, live: LiveDatabase): () => P
     const rows = result!.results.map((row) => keys.map((key) => (row as Record<string, unknown>)[key]))
     return { rows: [hiddenNames(planned), ...rows], batched: true }
   }
-  const send = async <T>(planned: Statement, request: () => Promise<T>): Promise<T> => {
+  const send = async <T>(planned: AppStatement, request: () => Promise<T>): Promise<T> => {
     try {
       return await request()
     } catch (err) {

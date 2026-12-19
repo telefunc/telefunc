@@ -3,7 +3,7 @@ export type { Libsql }
 
 import { assertUsage } from '../util/assert.js'
 import { readsFirst, runFollowUps, settleUnavailable } from '../engine/followUps.js'
-import type { FollowUp, LiveDatabase, Statement } from '../engine/liveDatabase.js'
+import type { FollowUp, LiveDatabase, AppStatement } from '../engine/liveDatabase.js'
 import { paramValues } from '../dialects/sqlite/dialect.js'
 import { batchCommitted, batched, batchFailed } from './batch.js'
 import { Turns } from './turns.js'
@@ -48,7 +48,7 @@ function isLibsql(client: object): client is Libsql {
 }
 
 /** A statement of the app's, as planned. */
-type Planned = { app: { sql: string; args: Args }; statement: Statement }
+type Planned = { app: { sql: string; args: Args }; statement: AppStatement }
 
 /**
  * Captures a local libSQL client (`@libsql/client` on a `file:` URL). It runs each statement on any connection of its
@@ -79,7 +79,7 @@ function captureLibsql(client: Libsql, live: LiveDatabase): void {
 
   client.execute = (statement, args) =>
     turns.take(client, (taken) => executeInTurn(inStatement(statement, args), taken))
-  const executeInTurn = async (app: Planned['app'], taken: (statement: Statement) => void) => {
+  const executeInTurn = async (app: Planned['app'], taken: (statement: AppStatement) => void) => {
     await ready()
     const planned = plan(app)
     taken(planned)
@@ -272,7 +272,7 @@ function unprefixed(named: Record<string, unknown>): Record<string, unknown> {
 /** Runs `planned` on one connection, with the queries of ours it needs on either side: `send` sends the app's
  *  statement, `execute` ours. */
 async function runOn(
-  planned: Statement,
+  planned: AppStatement,
   app: Planned['app'],
   send: (statement: InStatement) => Promise<ResultSet>,
   execute: (statement: InStatement) => Promise<ResultSet>,
@@ -292,7 +292,7 @@ async function runOn(
 
 /** Sends `planned` through `send`, then, for a write that returns no rows of its own, asks SQLite what it answers. */
 async function sent(
-  planned: Statement,
+  planned: AppStatement,
   app: Planned['app'],
   send: (statement: InStatement) => Promise<ResultSet>,
   execute: (statement: InStatement) => Promise<ResultSet> = send,
@@ -301,7 +301,7 @@ async function sent(
   return answerOf(result, planned, planned.returnsRows ? undefined : await execute(WRITE_INFO))
 }
 
-async function sendAsWritten(statement: Statement, send: () => Promise<void>): Promise<void> {
+async function sendAsWritten(statement: AppStatement, send: () => Promise<void>): Promise<void> {
   try {
     await send()
   } catch (err) {
@@ -328,7 +328,7 @@ type Answer = { answer: ResultSet; hiddenRows: Rows }
 
 /** `result` as the app's statement answers it: without our hidden columns, and for a write that returns no rows of
  *  its own, the rows it changed and its last inserted row id as `info` (`WRITE_INFO`'s answer) tells them. */
-function answerOf(result: ResultSet, planned: Statement, info?: ResultSet): Answer {
+function answerOf(result: ResultSet, planned: AppStatement, info?: ResultSet): Answer {
   const hidden = planned.hiddenColumns
   if (hidden === 0 && !info) return { answer: result, hiddenRows: [] }
   const kept = result.columns.length - hidden

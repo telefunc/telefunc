@@ -3,7 +3,7 @@ export type { Batch }
 
 import type { ConnectionSession } from '../engine/connection.js'
 import { readsFirst, runFollowUps, settleUnavailable } from '../engine/followUps.js'
-import type { FollowUp, Statement } from '../engine/liveDatabase.js'
+import type { FollowUp, AppStatement } from '../engine/liveDatabase.js'
 
 type Rows = (string | null)[][]
 
@@ -13,7 +13,7 @@ type Batch<S> = { sent: S[]; appIndex: number[] }
 
 /** `planned`'s statements as a batch sends them: before each, the query of ours it reads first (`first`), then what
  *  `own` sends for it. */
-function batched<P extends { statement: Statement }, S>(
+function batched<P extends { statement: AppStatement }, S>(
   planned: readonly P[],
   first: (query: FollowUp) => S,
   own: (each: P) => S[],
@@ -32,7 +32,7 @@ function batched<P extends { statement: Statement }, S>(
 }
 
 /** The batch failed: it rolled back whole. */
-function batchFailed(session: ConnectionSession, planned: readonly { statement: Statement }[]): void {
+function batchFailed(session: ConnectionSession, planned: readonly { statement: AppStatement }[]): void {
   session.begin()
   for (const { statement } of planned) settleUnavailable(statement.failed())
   session.rollback()
@@ -52,11 +52,11 @@ async function batchCommitted<R, A>(
     decode,
     rows,
   }: {
-    planned: readonly { statement: Statement }[]
+    planned: readonly { statement: AppStatement }[]
     batch: Batch<unknown>
     results: R[]
     rowsOf(result: R): Rows
-    decode(statement: Statement, own: R[]): { answer: A; hiddenRows: Rows }
+    decode(statement: AppStatement, own: R[]): { answer: A; hiddenRows: Rows }
     rows(text: string, values: unknown[]): Promise<Rows>
   },
 ): Promise<A[]> {

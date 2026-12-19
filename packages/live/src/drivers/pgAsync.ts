@@ -1,15 +1,15 @@
 export { answered, plannedToSend }
 
 import { runFollowUps } from '../engine/followUps.js'
-import type { Statement } from '../engine/liveDatabase.js'
+import type { AppStatement } from '../engine/liveDatabase.js'
 
 /** A statement of the app's on an async Postgres driver (pg, postgres.js, PGlite), planned by `plan()` until it is one
  *  to send: `joined` when an identical read running gave its result instead. A statement asking its connection's role
  *  asks it through `rows` first, then is planned again. */
 async function plannedToSend(
-  plan: () => Statement,
+  plan: () => AppStatement,
   rows: (text: string, values: unknown[]) => Promise<(string | null)[][]>,
-): Promise<{ kind: 'joined'; result: unknown } | { kind: 'send'; statement: Statement }> {
+): Promise<{ kind: 'joined'; result: unknown } | { kind: 'send'; statement: AppStatement }> {
   let statement = plan()
   while (statement.sharing?.kind === 'joined') {
     const joined = await statement.sharing.joined
@@ -22,7 +22,7 @@ async function plannedToSend(
   return { kind: 'send', statement: plan() }
 }
 
-/** Gives `result` to the identical reads waiting for `statement`'s, if they do (`Statement.sharing`). */
-function answered<R>(statement: Statement, result: R, copy: (result: R) => R | undefined): void {
+/** Gives `result` to the identical reads waiting for `statement`'s, if they do (`AppStatement.sharing`). */
+function answered<R>(statement: AppStatement, result: R, copy: (result: R) => R | undefined): void {
   if (statement.sharing?.kind === 'leads') statement.sharing.answered(result, copy)
 }

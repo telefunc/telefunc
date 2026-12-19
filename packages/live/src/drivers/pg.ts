@@ -4,7 +4,7 @@ export type { PgPool, PgClient }
 import { AsyncResource } from 'node:async_hooks'
 import { HIDDEN_PREFIX, PRECISION_BUDGET } from '../core/vocabulary.js'
 import { runFollowUps, settleUnavailable } from '../engine/followUps.js'
-import type { FollowUp, LiveDatabase, Reservation, Statement } from '../engine/liveDatabase.js'
+import type { FollowUp, LiveDatabase, Reservation, AppStatement } from '../engine/liveDatabase.js'
 import { assertUsage } from '../util/assert.js'
 import { processWide } from '../util/processWide.js'
 import { inOneTransaction, sendWithBeforeCommit } from './beforeCommit.js'
@@ -245,7 +245,7 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
   async function run(
     queryConfig: PgQueryConfig,
     reservation: Reservation | undefined,
-    planned: (statement: Statement) => void,
+    planned: (statement: AppStatement) => void,
   ): Promise<PgResult | PgResult[]> {
     await free()
     // Its steps run on this client, in this turn: nothing the caller sends next comes between them.
@@ -358,7 +358,7 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
 
   /** Tells `statement` how a submittable that isn't a cursor ended: the client is ready for the next query once it did,
    *  after it failed when it failed. */
-  function settleWhenDone(observer: Observer, statement: Statement): void {
+  function settleWhenDone(observer: Observer, statement: AppStatement): void {
     let failed = false
     observer.failed = () => {
       failed = true
@@ -375,10 +375,10 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
   function captureCursor(
     cursor: Cursor,
     observer: Observer,
-  ): { begin: (statement: Statement) => void; settled: Promise<void> } {
+  ): { begin: (statement: AppStatement) => void; settled: Promise<void> } {
     const read = cursor.read.bind(cursor)
     const close = cursor.close.bind(cursor)
-    let statement: Statement | undefined
+    let statement: AppStatement | undefined
     const hiddenRows: (string | null)[][] = []
     let hidden: string[] | undefined
     /** Postgres runs the statement on the first read, a write to its end: closed before its last rows, they're
@@ -418,7 +418,7 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
     }
     // Also when no read waits for its rows.
     observer.failed = settle
-    const begin = (s: Statement) => {
+    const begin = (s: AppStatement) => {
       statement = s
       // Closed before it was sent: it returns nothing.
       if (closed) settle()
@@ -449,7 +449,7 @@ function observe(submittable: Submittable): Observer {
   return observer
 }
 
-function sent(config: PgQueryConfig, statement: Statement): PgQueryConfig {
+function sent(config: PgQueryConfig, statement: AppStatement): PgQueryConfig {
   if (statement.text === config.text) return config
   // A prepared statement's name is bound to its text on the connection.
   return { ...config, text: statement.text, ...(config.name ? { name: config.name + HIDDEN_PREFIX } : {}) }

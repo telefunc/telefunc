@@ -1,15 +1,15 @@
 export { readsFirst, runFollowUps, settleUnavailable }
 
-import type { FollowUp, Statement } from './liveDatabase.js'
+import type { FollowUp, AppStatement } from './liveDatabase.js'
 
 type Rows = (string | null)[][]
 
-/** The query of ours to send right before `statement`, reading what it will write (`Statement.first`). */
-function readsFirst(statement: Statement): FollowUp | undefined {
+/** The query of ours to send right before `statement`, reading what it will write (`AppStatement.first`). */
+function readsFirst(statement: AppStatement): FollowUp | undefined {
   return statement.first?.kind === 'reads' ? statement.first.query : undefined
 }
 
-/** Runs the queries of ours a statement needs next (`Statement.succeeded()`, `Statement.failed()`) through `rows`, which
+/** Runs the queries of ours a statement needs next (`AppStatement.succeeded()`, `AppStatement.failed()`) through `rows`, which
  *  gets each at once, in order: a driver that queues them runs them before anything sent after. Each `done` then gets,
  *  in order, its rows as arrays of text, or `undefined` when it failed. */
 async function runFollowUps(

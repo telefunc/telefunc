@@ -1,15 +1,15 @@
 export { hiddenNames, takeHiddenFields, takeHiddenValues }
 
 import { HIDDEN_PREFIX } from '../core/vocabulary.js'
-import type { Statement } from '../engine/liveDatabase.js'
+import type { AppStatement } from '../engine/liveDatabase.js'
 
 /** The names of the statement's hidden columns, in order. */
-function hiddenNames(statement: Statement): string[] {
+function hiddenNames(statement: AppStatement): string[] {
   return Array.from({ length: statement.hiddenColumns }, (_, i) => `${HIDDEN_PREFIX}${i}`)
 }
 
 /** Removes the statement's hidden columns (the last ones) from `fields`, returning their names. */
-function takeHiddenFields(fields: { name: string }[], statement: Statement): string[] {
+function takeHiddenFields(fields: { name: string }[], statement: AppStatement): string[] {
   const hidden = fields.splice(fields.length - statement.hiddenColumns, statement.hiddenColumns).map((f) => f.name)
   if (!statement.returnsRows) fields.length = 0
   return hidden

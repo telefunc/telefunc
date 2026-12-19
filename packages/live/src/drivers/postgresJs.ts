@@ -3,7 +3,7 @@ export type { PostgresJs }
 
 import { HIDDEN_PREFIX } from '../core/vocabulary.js'
 import { runFollowUps, settleUnavailable } from '../engine/followUps.js'
-import type { LiveDatabase, Statement } from '../engine/liveDatabase.js'
+import type { LiveDatabase, AppStatement } from '../engine/liveDatabase.js'
 import { copyRows } from '../engine/sharedReads.js'
 import { processWide } from '../util/processWide.js'
 import { inOneTransaction, sendWithBeforeCommit } from './beforeCommit.js'
@@ -170,7 +170,7 @@ function captureQueries(query: Query): WeakMap<object, Target> {
 async function run(
   query: Query,
   { live, sql, pool, client, connection = {}, shared }: Target,
-  planned: (statement: Statement) => void = () => {},
+  planned: (statement: AppStatement) => void = () => {},
 ): Promise<void> {
   // Which of the pool's connections a statement runs on isn't told: the same one after a transaction or a reserved
   // connection ends, or another one.
@@ -300,7 +300,7 @@ function asOneText(results: Result[]): Result {
   return (merged.length === 1 ? merged[0] : merged) as Result
 }
 
-function takeHidden(query: Query, result: Result, statement: Statement): (string | null)[][] {
+function takeHidden(query: Query, result: Result, statement: AppStatement): (string | null)[][] {
   if (statement.hiddenColumns === 0 || !Array.isArray(result)) return []
   // The columns array is the prepared statement's own: the next run parses rows by it.
   const columns = [...(result.columns ?? [])]

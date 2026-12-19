@@ -1,16 +1,16 @@
 export { sendWithBeforeCommit, runInOrder, inOneTransaction }
 
-import type { FollowUp, LiveDatabase, Statement } from '../engine/liveDatabase.js'
+import type { FollowUp, LiveDatabase, AppStatement } from '../engine/liveDatabase.js'
 
 type Rows = (string | null)[][]
 
 /**
- * Sends `statement` with the queries of ours its commit needs (`Statement.beforeCommit`), one after the other on its
+ * Sends `statement` with the queries of ours its commit needs (`AppStatement.beforeCommit`), one after the other on its
  * connection, which the caller doesn't use until this returns: `send` sends the statement, `sendOurs` one of ours. Gives
  * the statement's result; when one fails, rolls the transaction back and throws its error.
  */
 async function sendWithBeforeCommit<R>(
-  statement: Pick<Statement, 'beforeCommit'>,
+  statement: Pick<AppStatement, 'beforeCommit'>,
   send: () => Promise<R>,
   sendOurs: (text: string) => Promise<Rows>,
 ): Promise<R> {

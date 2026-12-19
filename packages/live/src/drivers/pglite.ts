@@ -1,7 +1,7 @@
 export { capturePglite, isPglite }
 export type { Pglite }
 
-import type { LiveDatabase, Statement } from '../engine/liveDatabase.js'
+import type { LiveDatabase, AppStatement } from '../engine/liveDatabase.js'
 import { runFollowUps, settleUnavailable } from '../engine/followUps.js'
 import { copyRows } from '../engine/sharedReads.js'
 import { inOneTransaction, runInOrder, sendWithBeforeCommit } from './beforeCommit.js'
@@ -46,7 +46,7 @@ function capturePglite(pglite: Pglite, live: LiveDatabase): void {
     turns.take(pglite, () => runTransaction(callback))
   async function runTransaction<T>(callback: (tx: Transaction) => Promise<T>): Promise<T> {
     await ready()
-    let commit: Statement | undefined
+    let commit: AppStatement | undefined
     let result: T
     try {
       result = await transaction(async (tx) => {
@@ -124,7 +124,7 @@ function captureExecutor(
     text: string,
     params: unknown[],
     options: QueryOptions | undefined,
-    planned: (statement: Statement) => void,
+    planned: (statement: AppStatement) => void,
   ): Promise<Results> {
     await ready()
     // Other options (parsers, serializers) make rows only this caller can be given.
@@ -163,9 +163,9 @@ function captureExecutor(
     settleUnavailable(statement.succeeded([]))
     return results
   }
-  /** Sends `statement` through `send` with the queries of ours its commit needs (`Statement.beforeCommit`). */
+  /** Sends `statement` through `send` with the queries of ours its commit needs (`AppStatement.beforeCommit`). */
   function withBeforeCommit(
-    statement: Statement,
+    statement: AppStatement,
     send: (query: Executor['query']) => Promise<Results>,
   ): Promise<Results> {
     if (!statement.beforeCommit?.ownTransaction)
@@ -187,7 +187,7 @@ function oursThrough(query: Executor['query']): (text: string) => Promise<(strin
   return async (text) => (await query(text, [], ARRAYS)).rows as (string | null)[][]
 }
 
-async function run<T>(statement: Statement, send: () => Promise<T>): Promise<T> {
+async function run<T>(statement: AppStatement, send: () => Promise<T>): Promise<T> {
   try {
     return await send()
   } catch (err) {

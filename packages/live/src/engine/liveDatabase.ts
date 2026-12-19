@@ -1,5 +1,5 @@
 export { LiveDatabase }
-export type { Statement, FollowUp, Positional, LiveOptions, Sharing, Reservation, Engine }
+export type { AppStatement, FollowUp, Positional, LiveOptions, Sharing, Reservation, Engine }
 
 import type { BroadcastTransport } from 'telefunc'
 import { hostLocal } from 'telefunc/__internal'
@@ -61,7 +61,7 @@ type LiveOptions = {
 /** How a driver runs one statement: send `text`, give back each row's last `hiddenColumns` values (as text) to
  *  `succeeded` and the rest to the caller (no rows at all unless `returnsRows`), or call `failed`. Run the follow-ups
  *  either returns next, in order, on the same connection, before the caller can send anything else. */
-type Statement = {
+type AppStatement = {
   text: string
   /** The values to send with `text`, when they aren't the caller's. */
   values?: unknown[]
@@ -104,7 +104,7 @@ type Statement = {
  *  ours reading no rows, which gives those columns' names. */
 type Positional = { text: string; values: unknown[]; keys: string[]; names?: { text: string; values: unknown[] } }
 
-/** How a driver that can hand its result to identical reads (`Statement.sharing`) returns rows: reads share only
+/** How a driver that can hand its result to identical reads (`AppStatement.sharing`) returns rows: reads share only
  *  with reads whose rows come in the same form. */
 type Sharing = { rowForm: string; reservation?: Reservation }
 
@@ -274,13 +274,13 @@ class LiveDatabase {
 
   /** Called before each statement, on the connection that runs it, once `isReady()`. Without `rewrite`, the text is
    *  sent as is: its writes count as changes to their whole tables, its reads can't be bounded by their result. With
-   *  `sharing`, a live read may join an identical one running (`Statement.sharing`). */
+   *  `sharing`, a live read may join an identical one running (`AppStatement.sharing`). */
   statementFor(
     connection: object,
     text: string,
     values: readonly unknown[],
     { rewrite = true, sharing }: { rewrite?: boolean; sharing?: Sharing } = {},
-  ): Statement {
+  ): AppStatement {
     return this.planned(connection, text, values, rewrite, currentQuery(), sharing)
   }
 
@@ -315,7 +315,7 @@ class LiveDatabase {
 
   /** For a statement whose text is known only once it was sent (a postgres.js template with helpers): until then, the
    *  current `.live()` query counts as changed by any write. */
-  statementWithTextLater(connection: object): { sent(text: string, values: readonly unknown[]): Statement } {
+  statementWithTextLater(connection: object): { sent(text: string, values: readonly unknown[]): AppStatement } {
     const live = currentQuery()
     const anything = live && this.watched(READS_EVERYTHING, '', [], live, undefined)
     return {
@@ -339,7 +339,7 @@ class LiveDatabase {
     rewrite: boolean,
     live: LiveQuery | undefined,
     sharing: Sharing | undefined,
-  ): Statement {
+  ): AppStatement {
     const session = this.session(connection)
     const searchPath = this.searchPathOf(session)
     let plan = withSessionSet(this.planOf(text, searchPath), values)
@@ -377,7 +377,7 @@ class LiveDatabase {
     session: ConnectionSession,
     text: string,
     { plan, readsLog, asksRole }: Decision & { kind: 'asWritten' },
-  ): Statement {
+  ): AppStatement {
     const catalog = this.catalog!
     const logRead = (): FollowUp[] => (readsLog ? [this.logRead(session, plan, catalog)] : [])
     return {
@@ -452,7 +452,7 @@ class LiveDatabase {
 
   /** A `COMMIT`: when its transaction changed tables the catalog can't name, queries of ours name them first. `chain`:
    *  the next transaction starts once it succeeds (a `COMMIT AND CHAIN` that fails ends without one). */
-  private commit(session: ConnectionSession, text: string, chain: boolean): Statement {
+  private commit(session: ConnectionSession, text: string, chain: boolean): AppStatement {
     let locked: string[] | undefined
     const queries =
       this.engine.session && session.hasUnnamed()
@@ -477,7 +477,7 @@ class LiveDatabase {
 
   /** A statement outside a transaction that may change tables the catalog can't name: it runs in a transaction of
    *  ours, whose locks name them. */
-  private inOwnTransaction(session: ConnectionSession, text: string, plan: UnknownWritePlan): Statement {
+  private inOwnTransaction(session: ConnectionSession, text: string, plan: UnknownWritePlan): AppStatement {
     let locked: string[] | undefined
     const catalog = this.catalog!
     const done = () => {
@@ -501,7 +501,7 @@ class LiveDatabase {
     connection: object,
     live: LiveQuery | undefined,
     sharing: Sharing | undefined,
-  ): Statement {
+  ): AppStatement {
     const session = this.session(connection)
     const keepsSession = !plan.role && !session.isOpen()
     // A read outside `.live()` is sent as written.
@@ -555,7 +555,12 @@ class LiveDatabase {
 
   /** A statement of a `.live()` query the parser can't read: watched as reading every table, so that any committed
    *  write refetches it. It isn't announced as a write as well: its own change would refetch it, again and again. */
-  private readOfAnything(session: ConnectionSession, text: string, plan: UnknownWritePlan, live: LiveQuery): Statement {
+  private readOfAnything(
+    session: ConnectionSession,
+    text: string,
+    plan: UnknownWritePlan,
+    live: LiveQuery,
+  ): AppStatement {
     const watched = this.watched(READS_EVERYTHING, '', [], live, undefined)
     return {
       ...this.sent(session, text, { done: () => {}, kept: [] }),
@@ -679,7 +684,7 @@ class LiveDatabase {
     session: ConnectionSession,
     text: string,
     { done, kept }: { done: (rows: Rows | undefined) => void; kept: Plan[] },
-  ): Statement {
+  ): AppStatement {
     const catalog = this.catalog
     return {
       text,
@@ -730,7 +735,7 @@ class LiveDatabase {
 
   /** `plan`, sent with images of the rows it writes, and the rows it will write as they are before it when the driver
    *  sends `readsFirst`; a delete with the rows of the cascades a live read here reads (`WritePlan.cascades`). */
-  private widenedWrite(session: ConnectionSession, plan: WritePlan, values: readonly unknown[]): Statement {
+  private widenedWrite(session: ConnectionSession, plan: WritePlan, values: readonly unknown[]): AppStatement {
     const cascades = plan.cascades ? this.cascadesRead(plan.cascades.of, session) : []
     const inReturning = plan.cascades?.at === undefined ? [] : cascades
     let before: Rows | undefined
@@ -748,7 +753,7 @@ class LiveDatabase {
       returnsRows: plan.hadReturning,
     }
     const positional = plan.positional && bound(plan.positional, values)
-    const reads = (query: FollowUp): Statement => ({
+    const reads = (query: FollowUp): AppStatement => ({
       ...sent,
       first: { kind: 'reads', query, ...(positional && { positional }) },
     })
@@ -1009,7 +1014,7 @@ function splits(plan: Plan, as: 'transaction' | 'oneTransaction'): boolean {
   }
 }
 
-/** Queries naming the tables a transaction changed, for `Statement.beforeCommit`: `named` gets them. */
+/** Queries naming the tables a transaction changed, for `AppStatement.beforeCommit`: `named` gets them. */
 function namingQueries(session: NonNullable<Engine['session']>, named: (tables: string[]) => void): FollowUp[] {
   return [
     // Its deferred triggers fire now: the tables they write are locked before the locks are read.

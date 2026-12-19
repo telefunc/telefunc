@@ -3,7 +3,7 @@ export type { RowsKind }
 
 import { assertUsage } from '../util/assert.js'
 import { readsFirst } from '../engine/followUps.js'
-import type { FollowUp, LiveDatabase, Statement } from '../engine/liveDatabase.js'
+import type { FollowUp, LiveDatabase, AppStatement } from '../engine/liveDatabase.js'
 import { paramValues } from '../dialects/sqlite/dialect.js'
 import { hiddenNames, takeHiddenValues } from './hiddenColumns.js'
 
@@ -45,7 +45,7 @@ function captureSyncSqlite(driver: SyncSqlite, live: LiveDatabase) {
     done(rows)
   }
   /** Sends a statement of the app's through `send` once `statement` planned it; what it needs next if it failed. */
-  const sent = <T>(statement: Statement, send: () => T): T => {
+  const sent = <T>(statement: AppStatement, send: () => T): T => {
     const first = readsFirst(statement)
     if (first) runFollowUp(first)
     try {
@@ -56,7 +56,11 @@ function captureSyncSqlite(driver: SyncSqlite, live: LiveDatabase) {
     }
   }
   /** Runs a statement of the app's through `send` once `statement` planned it, then what it needs next. */
-  const run = <T>(statement: Statement, send: () => T, hiddenRows: (result: T) => (string | null)[][] = () => []) => {
+  const run = <T>(
+    statement: AppStatement,
+    send: () => T,
+    hiddenRows: (result: T) => (string | null)[][] = () => [],
+  ) => {
     const result = sent(statement, send)
     settle(statement.succeeded(hiddenRows(result)), 'commit')
     return result
