@@ -32,7 +32,7 @@ function replicaParts(incarnation: RoomIncarnation, applyControl: (change: Autho
   const roster = new RosterStream({ model, clients: new Set() })
   const authority = new AuthoritySync({ owner, incarnation, roster, model, lanePlan })
   const hosting = new RoomHosting({ incarnation })
-  return { model, lanePlan, outgoingDemand, demandExchange, roster, authority, hosting }
+  return { model, lanePlan, outgoingDemand, demandExchange, authority, hosting }
 }
 
 /** A room in the memory store that a page's view holds, and the heartbeat of the server whose lease holds it. */
