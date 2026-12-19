@@ -83,6 +83,9 @@ const IDLE: OpenState = { tag: 'idle' }
  *  carried a RECONCILE. */
 type BatchPost = { queued: OutboxEntry[]; rode: OutboxEntry[]; bytes: number; startedAt: number; reconcile: boolean }
 
+/** A POST as `SseTransport.takeOutboxHead` fills it: its body's bytes, its metadata among them, and its frames. */
+type PostFill = { body: number; frames: number }
+
 /** What `SseTransport.foldOutbox` adds to the next POST's body at a time. */
 const SSE_FOLD_BYTES = 1024 * 1024
 
@@ -700,30 +703,47 @@ class SseTransport implements UpgradeSource {
   /** Isolate stalled data. Count metadata and record lengths against the POST limit (only a single oversized first entry
    *  may pass it). Place riders before demands and send BARRIER only after all held and owed work fits. */
   private takeOutboxHead(): { queued: OutboxEntry[]; rode: OutboxEntry[] } {
-    const taken: OutboxEntry[] = []
-    const left: OutboxEntry[] = []
-    const asks: OutboxEntry[] = []
-    let body = encodeSseRequestMetadata({ connId: this.connId }).byteLength
-    let carries: number | 'others' | null = null
-    let dataEnded = false
-    const rode: OutboxEntry[] = []
-    const fits = (size: number) =>
-      taken.length + asks.length + rode.length === 0 || body + size <= this.owner.ssePostLimit
+    const post: PostFill = { body: encodeSseRequestMetadata({ connId: this.connId }).byteLength, frames: 0 }
     const { uplinkEnd } = this
     const sealing = uplinkEnd.tag === 'sealing' ? uplinkEnd.last : null
+    const { taken, asks, left } = this.takeOutboxData(post, sealing)
+    const rode = this.takeRiders(post)
+    const queued = taken.concat(rode, asks)
+    const leftBehind = this.carried.length > 0 || this.held.length > 0 || this.link.ingress.owes
+    const last = left.length === 1 && !leftBehind ? left[0] : undefined
+    if (uplinkEnd.tag === 'sealing' && last === sealing && this.fitsPost(post, U32_SIZE + last.frame.byteLength)) {
+      left.pop()
+      queued.push(last)
+      this.uplinkEnd = { tag: 'ended', last }
+    }
+    this.outbox = left
+    this.outboxBytes = bytesOf(left)
+    return { queued, rode }
+  }
+
+  /** The outbox's frames that fit `post`, but `sealing`: the data of one stalled channel or of the others, and the
+   *  demands that go behind it; and what is left. */
+  private takeOutboxData(
+    post: PostFill,
+    sealing: OutboxEntry | null,
+  ): { taken: OutboxEntry[]; asks: OutboxEntry[]; left: OutboxEntry[] } {
+    const taken: OutboxEntry[] = []
+    const asks: OutboxEntry[] = []
+    const left: OutboxEntry[] = []
+    let carries: number | 'others' | null = null
+    let dataEnded = false
     for (const entry of this.outbox) {
       if (entry === sealing) {
         left.push(entry)
         continue
       }
       const size = U32_SIZE + entry.frame.byteLength
-      const count = taken.length + asks.length
-      const fit = fits(size)
+      const fit = this.fitsPost(post, size)
       const sequenced = isSequenced(entry)
       if (sequenced && !dataEnded) {
         const ix = readU16(entry.frame, 1)
         const of = this.owner.isStalled(ix) ? ix : 'others'
-        dataEnded = !fit || (count > 0 && body >= this.postBytes) || (carries ?? of) !== of
+        dataEnded = !fit || (post.frames > 0 && post.body >= this.postBytes) || (carries ?? of) !== of
         carries ??= of
       }
       if (!fit || (dataEnded && sequenced)) {
@@ -733,36 +753,40 @@ class SseTransport implements UpgradeSource {
       // A demand goes behind the data: the server reads it with what was sent before the credit ran out.
       if (entry.frame[0] === TAG.RECEIPT_REQ) asks.push(entry)
       else taken.push(entry)
-      body += size
+      post.body += size
+      post.frames++
     }
+    return { taken, asks, left }
+  }
+
+  /** The frames that ride `post`: the carried ones that fit, and the RECEIPT owed, built in the room left. */
+  private takeRiders(post: PostFill): OutboxEntry[] {
+    const rode: OutboxEntry[] = []
     const waits: OutboxEntry[] = []
     for (const entry of this.carried) {
       const size = U32_SIZE + entry.frame.byteLength
-      if (!fits(size)) {
+      if (!this.fitsPost(post, size)) {
         waits.push(entry)
         continue
       }
       rode.push(entry)
-      body += size
+      post.body += size
+      post.frames++
     }
     this.carried = waits
-    // The RECEIPT owed rides the POST, built as it forms in the room left: what doesn't fit rides the next.
-    const rider = this.link.ingress.takeRider(this.owner.ssePostLimit - body - U32_SIZE)
+    // What doesn't fit of the RECEIPT owed rides the next POST.
+    const rider = this.link.ingress.takeRider(this.owner.ssePostLimit - post.body - U32_SIZE)
     if (rider !== null) {
       rode.push({ frame: rider, deadline: Number.POSITIVE_INFINITY })
-      body += U32_SIZE + rider.byteLength
+      post.body += U32_SIZE + rider.byteLength
+      post.frames++
     }
-    const queued = taken.concat(rode, asks)
-    const leftBehind = waits.length > 0 || this.held.length > 0 || this.link.ingress.owes
-    const last = left.length === 1 && !leftBehind ? left[0] : undefined
-    if (uplinkEnd.tag === 'sealing' && last === sealing && fits(U32_SIZE + last.frame.byteLength)) {
-      left.pop()
-      queued.push(last)
-      this.uplinkEnd = { tag: 'ended', last }
-    }
-    this.outbox = left
-    this.outboxBytes = bytesOf(left)
-    return { queued, rode }
+    return rode
+  }
+
+  /** Whether a frame of `size` fits `post`: a POST's first frame always does. */
+  private fitsPost(post: PostFill, size: number): boolean {
+    return post.frames === 0 || post.body + size <= this.owner.ssePostLimit
   }
 
   /** Takes ownership of `entries` and puts them back at the head of the outbox. */
