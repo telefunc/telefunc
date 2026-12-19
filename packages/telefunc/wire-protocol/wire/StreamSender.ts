@@ -27,7 +27,7 @@ type StreamSenderOptions = {
   /** Whether the stream asks for more as the sender starts. */
   asking: boolean
   /** Runs each time an ask or receipt drains all that waited and the stream asks for more. */
-  onTaken?: () => void
+  onTaken: () => void
   /** Has `endTask` run as this task ends: the wire's `TaskEnd`. */
   touchTaskEnd: () => void
 }
@@ -53,7 +53,7 @@ class StreamSender {
   private readonly unitBytes: (bytes: number) => number
   private readonly pingInterval: () => number
   private readonly rider: () => Uint8Array<ArrayBuffer> | null
-  private readonly onTaken: (() => void) | undefined
+  private readonly onTaken: () => void
   private readonly touchTaskEnd: () => void
   private asking: boolean
   /** The pass wrote units the stream hasn't taken yet. */
@@ -133,7 +133,7 @@ class StreamSender {
    *  stream took all that waited and still asks for more. */
   release(): void {
     this.drain()
-    if (this.state.tag === 'open' && this.asking && this.waiting.size === 0) this.onTaken?.()
+    if (this.state.tag === 'open' && this.asking && this.waiting.size === 0) this.onTaken()
   }
 
   /** Hands the stream what waits, as far as it asks and the path's room allows: the wire's own frames, then a unit of

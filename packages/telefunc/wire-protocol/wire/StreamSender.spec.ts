@@ -36,6 +36,7 @@ test("a sealed sender hands every lane's frames past the path's room, as the str
     pingInterval: () => 5_000,
     rider: () => null,
     asking: true,
+    onTaken: () => {},
     // The task ends as soon as the frame went: the stream takes it.
     touchTaskEnd: () => sender.endTask(),
   })
