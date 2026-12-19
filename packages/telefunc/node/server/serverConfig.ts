@@ -614,6 +614,8 @@ function parseMemorySize(value: unknown): number | null {
 function applyBroadcastConfig(val: unknown): void {
   assertUsage(isObject(val), 'config.broadcast should be an object')
   const next: BroadcastConfigUser = {}
+  // A transport in effect stays without `transport`: the running Broadcast can't return to the installed backend.
+  if (configState.broadcast.transport) next.transport = configState.broadcast.transport
   for (const [key, value] of Object.entries(val)) {
     if (key === 'transport') {
       assertUsage(
