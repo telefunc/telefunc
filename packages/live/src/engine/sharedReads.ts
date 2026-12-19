@@ -18,7 +18,6 @@ class WatchedRead {
   readonly unconfirmed: Promise<void> | undefined
   private readonly router: Router
   private readonly watchers = new Set<LiveQuery>()
-  private isAffected = false
 
   /** `operands`: the shape's operands' values, when already known (`undefined`: filed by no value until they are). */
   constructor(
@@ -28,7 +27,9 @@ class WatchedRead {
     router: Router,
     unconfirmed: Promise<void> | undefined,
   ) {
-    this.read = new LiveRead(shape, params, operands, () => this.affected())
+    this.read = new LiveRead(shape, params, operands, () => {
+      for (const query of [...this.watchers]) query.changed()
+    })
     this.router = router
     this.unconfirmed = unconfirmed
     router.add(this.read)
@@ -49,7 +50,7 @@ class WatchedRead {
   watch(query: LiveQuery): void {
     this.watchers.add(query)
     query.add(this)
-    if (this.isAffected) query.changed()
+    if (this.read.isAffected) query.changed()
   }
 
   unwatch(query: LiveQuery): void {
@@ -57,19 +58,9 @@ class WatchedRead {
     if (this.watchers.size === 0) this.router.remove(this.read)
   }
 
-  /** The transaction it ran in undid what it may have returned (`ConnectionSession.readMade()`). */
-  undone(): void {
-    this.affected()
-  }
-
   /** The statement failed: nobody watches what it read. */
   drop(): void {
     for (const query of [...this.watchers]) query.remove(this)
-  }
-
-  private affected(): void {
-    this.isAffected = true
-    for (const query of [...this.watchers]) query.changed()
   }
 }
 

@@ -604,7 +604,7 @@ class LiveDatabase {
     values: readonly unknown[],
     session: ConnectionSession,
   ): FollowUp[] {
-    session.readMade(() => watched.undone())
+    session.readMade(() => watched.read.undone())
     const followUps: FollowUp[] = []
     const ask = (query: { text: string; params: number[] }) =>
       new Promise<Rows | undefined>((done) =>

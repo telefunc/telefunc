@@ -68,6 +68,11 @@ class LiveRead {
     for (const change of pending) this.consider(change)
   }
 
+  /** Whether a change, or its transaction's rollback, may have altered its result: once it may, it stays so. */
+  get isAffected(): boolean {
+    return this.affected
+  }
+
   consider(change: Change): void {
     if (this.affected) return
     if (this.pending) {
@@ -75,6 +80,13 @@ class LiveRead {
       return
     }
     if (!this.affects(change)) return
+    this.affected = true
+    this.onAffected()
+  }
+
+  /** The transaction it ran in undid what it may have returned (`ConnectionSession.readMade()`). */
+  undone(): void {
+    if (this.affected) return
     this.affected = true
     this.onAffected()
   }
