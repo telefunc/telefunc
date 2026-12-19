@@ -162,7 +162,7 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
     const consumer = new Consumer({ slot: this, listener })
     this.attached.add(consumer)
     this.snapshot = null
-    if (this.attempt === null && !this.finished) this.start()
+    if (this.attached.size === 1 && !this.finished) this.start()
     return consumer
   }
 
@@ -179,7 +179,6 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
     const attempt = this.attempt
     this.finish()
     if (attempt !== null) stopLogged(() => attempt.unsubscribe())
-    this.owner.unmapSlot(this)
     this.latestReadiness.resolve()
     this.enter('closed')
   }
@@ -309,7 +308,6 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
    *  however many consumers share it; without one, the backend ended it on purpose. */
   private reportClosed(reason: unknown): void {
     this.startupFailure = undefined
-    this.owner.unmapSlot(this)
     const failure = new Error(`Backend subscription closed: ${this.key}`, reason === undefined ? {} : { cause: reason })
     // A resolved readiness can't carry the failure, so `ready` read from here on is a fresh, rejected one.
     if (this.current === 'ready') this.latestReadiness = createReadiness()
@@ -330,9 +328,11 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
     }
   }
 
-  /** Stops listening first: the attempt's own `closed` on its unsubscribe is no end. */
+  /** Unmapped and deaf before anything else runs: a subscribe from the attempt's unsubscribe gets a slot of its own, and
+   *  the attempt's own `closed` on its unsubscribe is no end. */
   private finish(): void {
     this.finished = true
+    this.owner.unmapSlot(this)
     this.clearEarly()
     this.unobserve?.()
     this.unobserve = null

@@ -6,6 +6,7 @@ import { getContext, provideTelefuncContext } from './getContext.js'
 import { Broadcast, BroadcastChannel } from '../../../wire-protocol/channel/server/ServerBroadcast.js'
 import { configureBroadcastTransport, disposeBackend } from '../../../wire-protocol/backend/install.js'
 import type { BroadcastTransport } from '../../../wire-protocol/backend/TransportBroadcastDriver.js'
+import type { Unsubscribe } from '../../../wire-protocol/channel/channel.js'
 
 // After an e2e build, `node_modules` points to that app's server entry, whose `.telefunc.js` files would replace these.
 vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({ importServerProductionEntry: async () => false }))
@@ -301,6 +302,58 @@ for (const removedBy of ['a callback on the new broker', "the old broker's stop"
 
       expect(heard).toEqual(['first', 'first', 'kept'])
       expect(events.filter((event) => event.startsWith('start next'))).toEqual(['start next first', 'start next kept'])
+    } finally {
+      disposeBackend()
+    }
+  })
+}
+
+// A broker that tells another key's subscribers that one joined from its listen(), or left from its stop, and a
+// subscriber there that subscribes to the key once.
+for (const announcedBy of ['listen', 'stop'] as const) {
+  it(`a Broadcast subscribe from a message the broker sends in its ${announcedBy} gets one listener of its own`, async () => {
+    type Listener = (payload: never, info: { seq: number; timestamp: number }) => void
+    const listeners = new Map<string, Set<Listener>>()
+    let seq = 0
+    const send = (key: string, payload: unknown) => {
+      const info = { seq: ++seq, timestamp: Date.now() }
+      for (const listener of listeners.get(key) ?? []) listener(payload as never, info)
+      return info
+    }
+    const listen = (key: string, onMessage: Listener) => {
+      const keyed = listeners.get(key) ?? new Set()
+      listeners.set(key, keyed.add(onMessage))
+      if (announcedBy === 'listen' && key === 'chat') send('presence', JSON.stringify('joined'))
+      return () => {
+        keyed.delete(onMessage)
+        if (announcedBy === 'stop' && key === 'chat') send('presence', JSON.stringify('left'))
+      }
+    }
+    const transport: BroadcastTransport = {
+      send,
+      sendBinary: (key, payload) => send(`binary:${key}`, payload),
+      listen,
+      listenBinary: (key, onMessage) => listen(`binary:${key}`, onMessage),
+    }
+    const heard: string[] = []
+    const second = Promise.withResolvers<Unsubscribe>()
+    let resubscribed = false
+    try {
+      configureBroadcastTransport(transport)
+      const presence = Broadcast.subscribe('presence', () => {
+        if (resubscribed) return
+        resubscribed = true
+        second.resolve(Broadcast.subscribe<string>('chat', (data) => heard.push(`second ${data}`)))
+      })
+      const first = Broadcast.subscribe<string>('chat', (data) => heard.push(`first ${data}`))
+      if (announcedBy === 'stop') first()
+      const unsubscribeSecond = await second.promise
+      await Promise.all([presence.opened, first.opened, unsubscribeSecond.opened])
+      await Broadcast.publish('chat', 'one')
+      for (const unsubscribe of [presence, first, unsubscribeSecond]) unsubscribe()
+
+      expect(heard).toEqual(announcedBy === 'listen' ? ['first one', 'second one'] : ['second one'])
+      expect([...listeners.values()].reduce((live, keyed) => live + keyed.size, 0)).toBe(0)
     } finally {
       disposeBackend()
     }
