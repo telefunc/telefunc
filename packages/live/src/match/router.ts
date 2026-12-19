@@ -105,7 +105,7 @@ class Router {
   /** The keys of the values a route allows; `undefined` when one isn't known. */
   private keysOf(route: LiveRead['shape']['aliases'][number]['routes'][number], operands: readonly OperandValue[]) {
     const texts =
-      'anyOf' in route
+      route.kind === 'anyOf'
         ? operands[route.anyOf]
         : route.values.map((v) => (v.kind === 'operand' ? operands[v.index] : undefined))
     if (!Array.isArray(texts)) return undefined

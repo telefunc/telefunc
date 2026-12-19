@@ -83,9 +83,11 @@ type Join = {
 /** `column = parent.parentColumn`, with `hidden` the index of the parent column among the hidden columns. */
 type Correlation = { column: Column; parent: Alias; parentColumn: Column; hidden?: number }
 
-/** `column = value` or `column IN (values)`: a row whose value isn't listed can't be part of the result. `derived`:
- *  from another table's route, through a join. */
-type Route = ({ column: Column; values: ValueSource[] } | { column: Column; anyOf: number }) & { derived?: true }
+/** `column = value` or `column IN (values)`, or `column = ANY(operand)`: a row whose value isn't listed can't be part of
+ *  the result. `derived`: from another table's route, through a join. */
+type Route =
+  | { kind: 'values'; column: Column; values: ValueSource[]; derived: boolean }
+  | { kind: 'anyOf'; column: Column; anyOf: number; derived: boolean }
 
 /** A `LIMIT` or `OFFSET`: a parameter, a constant, or an expression. */
 type Bound = { kind: 'param'; index: number } | { kind: 'const'; text: string } | { kind: 'unknown' }
@@ -558,16 +560,23 @@ function routeOf(conjunct: Node, resolve: (ref: Node) => Column | undefined, ope
   const operand = (node: Node, form?: 'list') => (isOperand(node) ? operands.of(node, { as: column, form }) : undefined)
   if (expr.kind === 'AEXPR_OP') {
     const index = operand(expr.rexpr)
-    return index === undefined ? undefined : { column, values: [{ kind: 'operand', index }] }
+    return index === undefined
+      ? undefined
+      : { kind: 'values', column, values: [{ kind: 'operand', index }], derived: false }
   }
   if (expr.kind === 'AEXPR_IN') {
     const indexes = ((expr.rexpr.List?.items ?? []) as Node[]).map((item) => operand(item))
     if (indexes.some((index) => index === undefined)) return undefined
-    return { column, values: indexes.map((index) => ({ kind: 'operand', index: index! })) }
+    return {
+      kind: 'values',
+      column,
+      values: indexes.map((index) => ({ kind: 'operand', index: index! })),
+      derived: false,
+    }
   }
   if (expr.kind === 'AEXPR_OP_ANY') {
     const index = operand(expr.rexpr, 'list')
-    return index === undefined ? undefined : { column, anyOf: index }
+    return index === undefined ? undefined : { kind: 'anyOf', column, anyOf: index, derived: false }
   }
   return undefined
 }
@@ -581,12 +590,8 @@ function deriveRoutes(edges: Edge[]): void {
       for (const route of other.routes) {
         if (route.column !== otherColumn || alias.routes.some((r) => r.column === column && sameValues(r, route)))
           continue
-        const derived: Route =
-          'anyOf' in route
-            ? { column, anyOf: route.anyOf, derived: true }
-            : { column, values: route.values, derived: true }
-        alias.routes.push(derived)
-        if ('values' in derived) alias.condition = allOf([alias.condition, inListCondition(column, derived.values)])
+        alias.routes.push({ ...route, column, derived: true })
+        if (route.kind === 'values') alias.condition = allOf([alias.condition, inListCondition(column, route.values)])
         changed = true
       }
     }
@@ -594,7 +599,9 @@ function deriveRoutes(edges: Edge[]): void {
 }
 
 function sameValues(a: Route, b: Route): boolean {
-  return JSON.stringify('anyOf' in a ? a.anyOf : a.values) === JSON.stringify('anyOf' in b ? b.anyOf : b.values)
+  return (
+    JSON.stringify(a.kind === 'anyOf' ? a.anyOf : a.values) === JSON.stringify(b.kind === 'anyOf' ? b.anyOf : b.values)
+  )
 }
 
 // ── Result keys ──
@@ -674,7 +681,7 @@ function seedOf(alias: Alias, column: Column, routes: Route[], operands: Operand
   const name = quote(alias.name)
   const value = (source: ValueSource) => (source.kind === 'operand' ? operands[source.index]!.expression : 'NULL')
   const where = routes.map((route) =>
-    'anyOf' in route
+    route.kind === 'anyOf'
       ? `${name}.${quote(route.column.name)} = ANY(${operands[route.anyOf]!.expression})`
       : `${name}.${quote(route.column.name)} IN (${route.values.map(value).join(', ')})`,
   )
