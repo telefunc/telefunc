@@ -170,34 +170,21 @@ function widenedWrite(statement: Ast, text: string, table: Table, catalog: Catal
   const written = kind === 'Insert' ? 'insert' : kind === 'Update' ? 'update' : 'delete'
   const update = write.on?.OnConflict?.action?.DoUpdate
   if (write.on && !update && write.on.OnConflict?.action !== 'DoNothing') return undefined
-  const assigned: string[] = []
-  for (const { target } of (update ?? write).assignments ?? ([] as Ast[])) {
-    const columns = target.ColumnName ? [target.ColumnName] : (target.Tuple as Ast[][] | undefined)
-    if (!columns) return undefined
-    for (const name of columns) assigned.push(objectName(name).at(-1)!)
-  }
+  const assigned = assignedBy(update ?? write)
+  if (!assigned) return undefined
   const also = alsoWrites(table, update ? ['insert', 'update'] : [written], assigned, catalog)
   if (also === 'all') return undefined
   // `UPDATE t AS a … RETURNING a.x` fails: the image names its columns bare.
   const image = `json_array(${table.columns.map((c) => SQLITE.text(quote(c.name), c)).join(', ')}) AS "${HIDDEN_PREFIX}0"`
   const where =
     written !== 'insert'
-      ? writtenRows(kind, write, text, table, catalog)
+      ? writtenRows(statement, text, table, catalog)
       : update
         ? conflictingRows(write, table)
         : undefined
   if (update && where === undefined) return undefined
   // A delete's cascades, read first: SQLite runs its `RETURNING` subqueries after them.
-  const cascades =
-    written === 'delete' &&
-    where !== undefined &&
-    cascadesOf(table, catalog, {
-      rows: (column) => `IN (SELECT ${quote(column)} FROM ${where})`,
-      read: (child, alias, from) => {
-        const columns = child.columns.map((c) => SQLITE.text(`${alias}.${quote(c.name)}`, c))
-        return SQLITE.bindParams(`json_array(${columns.join(', ')}) AS "${HIDDEN_PREFIX}i" ${from}`)
-      },
-    })
+  const cascades = written === 'delete' && where !== undefined ? cascadesFrom(where, table, catalog) : undefined
   const hadReturning = write.returning?.length > 0
   const appended = `${hadReturning ? ',' : ' RETURNING'} ${image}`
   const sent = SQLITE.bindParams(SQLITE.insertAt(text, SQLITE.statementEnd(text), appended))
@@ -219,6 +206,28 @@ function widenedWrite(statement: Ast, text: string, table: Table, catalog: Catal
     ...(update && { conflictTarget: conflictTargetOf(write) }),
     ...(cascades && cascades.of.length > 0 && { cascades }),
   }
+}
+
+/** The columns an `UPDATE`'s `SET`, or an upsert's, assigns; `undefined` when one isn't named. */
+function assignedBy(write: Ast): string[] | undefined {
+  const assigned: string[] = []
+  for (const { target } of write.assignments ?? ([] as Ast[])) {
+    const columns = target.ColumnName ? [target.ColumnName] : (target.Tuple as Ast[][] | undefined)
+    if (!columns) return undefined
+    for (const name of columns) assigned.push(objectName(name).at(-1)!)
+  }
+  return assigned
+}
+
+/** The cascades of deleting the rows `where` names, each read by a query of ours first. */
+function cascadesFrom(where: string, table: Table, catalog: Catalog): ReturnType<typeof cascadesOf> {
+  return cascadesOf(table, catalog, {
+    rows: (column) => `IN (SELECT ${quote(column)} FROM ${where})`,
+    read: (child, alias, from) => {
+      const columns = child.columns.map((c) => SQLITE.text(`${alias}.${quote(c.name)}`, c))
+      return SQLITE.bindParams(`json_array(${columns.join(', ')}) AS "${HIDDEN_PREFIX}i" ${from}`)
+    },
+  })
 }
 
 /** `write` with each column of its own `RETURNING` aliased by its position (a `*` spelled out, an alias dropped), then
@@ -265,7 +274,8 @@ function withoutAlias(item: string): string {
 /** The rows an `UPDATE` or a `DELETE` of `table` writes, named in its own words (`AS a WHERE …`), unless it has more
  *  than a `WHERE` (an update's `FROM`, `ORDER BY`, `LIMIT`) or its `WHERE` calls a volatile function, which a second
  *  read could answer otherwise. */
-function writtenRows(kind: string, write: Ast, text: string, table: Table, catalog: Catalog): string | undefined {
+function writtenRows(statement: Ast, text: string, table: Table, catalog: Catalog): string | undefined {
+  const [kind, write] = variant(statement)
   if ((kind === 'Update' && write.from) || write.limit || write.order_by?.length) return undefined
   const tokens = tokensOf(text)
   let where: number | undefined
