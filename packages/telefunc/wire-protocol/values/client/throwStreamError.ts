@@ -1,0 +1,19 @@
+export { throwStreamError }
+
+import { parse } from '@brillout/json-serializer/parse'
+import { assert } from '../../../utils/assert.js'
+import { hasProp } from '../../../utils/hasProp.js'
+import { textDecoder } from '../../wire/envelope.js'
+import { throwAbortError, throwBugError } from '../../../client/remoteTelefunctionCall/errors.js'
+import type { TelefuncId } from '../../../shared/TelefuncId.js'
+
+/** Throws the error a stream's error frame carries, as its call's caller gets it. */
+function throwStreamError(bytes: Uint8Array<ArrayBuffer>, { telefunctionName, telefuncFilePath }: TelefuncId): never {
+  const payload: unknown = parse(textDecoder.decode(bytes))
+  assert(hasProp(payload, 'type'))
+  if (payload.type === 'abort') {
+    assert(hasProp(payload, 'abortValue'))
+    throwAbortError(telefunctionName, telefuncFilePath, payload.abortValue)
+  }
+  throwBugError()
+}

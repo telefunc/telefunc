@@ -1,7 +1,8 @@
 export { testStreaming, testStreamingRequestContext }
 
+import { readdirSync, readFileSync } from 'node:fs'
 import { page, test, expect, expectLog, autoRetry, getServerUrl } from '@brillout/test-e2e'
-import { navigate, getResult, expectServerError } from '../../e2e-utils'
+import { navigate, getResult, expectServerError, withRoute } from '../../e2e-utils'
 import { resetServerState, serverState, serverMemory } from '../../control'
 import type { LaneView } from '../../lane'
 
@@ -22,6 +23,24 @@ function testStreamingRequestContext() {
 
 function testStreaming(lane: LaneView) {
   const { inDocker } = lane
+  if (!lane.isDev) {
+    test("streaming: a call whose streams code can't load rejects with ConnectionError, and the next call loads it", async () => {
+      await navigate(`${getServerUrl()}/streaming`)
+      const streamsScript = findClientScript(stallWarning)
+      let requests = 0
+      await withRoute(
+        `**/${streamsScript}`,
+        (route) => {
+          if (++requests === 1) return route.fulfill({ status: 503 })
+          return route.fallback()
+        },
+        retryStreamCall,
+      )
+      expect(requests).toBe(2)
+      expectLog('the server responded with a status of 503')
+    })
+  }
+
   test('streaming: ReadableStream return', async () => {
     await navigate(`${getServerUrl()}/streaming`)
 
@@ -537,4 +556,26 @@ function testStreaming(lane: LaneView) {
     })
     expectServerError('Cannot serialize value returned by telefunction onStreamThenCircular()', inDocker)
   })
+}
+
+async function retryStreamCall() {
+  await page.click('#test-readable-stream')
+  await autoRetry(async () => {
+    expect(await getResult('#streaming-result')).deep.equal({ connectionError: true })
+  })
+  await page.click('#test-readable-stream')
+  await autoRetry(async () => {
+    expect((await getResult('#streaming-result')).content).toBe('hello stream')
+  })
+}
+
+/** The path of the one script of the client build that holds `text`. */
+function findClientScript(text: string): string {
+  const dir = new URL('./dist/nested/client/', import.meta.url)
+  const files = readdirSync(dir, { recursive: true, encoding: 'utf8' })
+  const scripts = files.filter(
+    (file) => file.endsWith('.js') && readFileSync(new URL(file, dir), 'utf8').includes(text),
+  )
+  expect(scripts.length).toBe(1)
+  return scripts[0]!
 }

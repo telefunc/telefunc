@@ -4,6 +4,8 @@ import { stringify } from '@brillout/json-serializer/stringify'
 import { parse } from '@brillout/json-serializer/parse'
 import { createStreamingReplacer } from './server/response/registry.js'
 import { createStreamingReviver } from './client/response/registry.js'
+import * as streams from './client/chunks/streams.js'
+import * as channels from './client/chunks/channels.js'
 import { ServerChannel } from '../channel/server/ServerChannel.js'
 import { ServerBroadcast } from '../channel/server/ServerBroadcast.js'
 import { wrapProxy } from '../../utils/wrapProxy.js'
@@ -97,7 +99,7 @@ function createClientHarness(extensionTypes: ReviverType<TypeContract, ClientRev
       // Mirror reviveResponse: the value handed out (and cached) is the GC wrapper.
       return wrapProxy(revived.value as object)
     },
-    extensionTypes,
+    [...streams.responseTypes, ...channels.responseTypes, ...extensionTypes],
   )
   const parseBody = (body: string) => parse(body, { reviver })
   return { parseBody, mintedChannels, mintedBroadcasts, lifecycles }

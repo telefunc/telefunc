@@ -46,6 +46,21 @@ class CallAbort {
     }
   }
 
+  /** A remote call reports an abort to the app's listeners. */
+  async raceCall<T>(work: () => Promise<T>): Promise<T> {
+    this.throwIfAborted()
+    try {
+      return await this.race(work())
+    } catch (err) {
+      this.throwIfAborted()
+      throw err
+    }
+  }
+
+  throwIfAborted(): void {
+    if (this.signal.aborted) throwAbortError(this.id.telefunctionName, this.id.telefuncFilePath, undefined)
+  }
+
   /** Fails the call as `makeHttpRequest()` fails one its abort cut. */
   async rejectCall(): Promise<never> {
     throwAbortError(this.id.telefunctionName, this.id.telefuncFilePath, undefined)

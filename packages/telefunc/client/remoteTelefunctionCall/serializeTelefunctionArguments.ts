@@ -7,11 +7,10 @@ import { hasProp } from '../../utils/hasProp.js'
 import { lowercaseFirstLetter } from '../../utils/lowercaseFirstLetter.js'
 import { createRequestReplacer } from '../../wire-protocol/values/client/request/registry.js'
 import { encodeRequestEnvelope } from '../../wire-protocol/wire/envelope.js'
-import { pumpClientProducerToChannel } from '../../wire-protocol/values/client/request/pumpToChannel.js'
-import { ClientChannel } from '../../wire-protocol/channel/client/ClientChannel.js'
 import { getConnectionOptions } from './getConnectionOptions.js'
 import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
 import { makeAbortError } from './errors.js'
+import { getLoadedChannels } from './loadClientCode.js'
 import type { CallAbort } from './CallAbort.js'
 import { ownValue } from '../../wire-protocol/values/ownValue.js'
 import type { ChannelTransports, StreamTransport } from '../../wire-protocol/constants.js'
@@ -80,10 +79,14 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
         return index
       },
       createChannel(opts) {
-        return new ClientChannel({ channelId: randomUuid(), ack: opts?.ack, connection })
+        const channels = getLoadedChannels()
+        assert(channels)
+        return new channels.ClientChannel({ channelId: randomUuid(), ack: opts?.ack, connection })
       },
       sendStream(createProducer) {
-        return pumpClientProducerToChannel(createProducer, connection)
+        const channels = getLoadedChannels()
+        assert(channels)
+        return channels.pumpClientProducerToChannel(createProducer, connection)
       },
     },
     (replaced) => replacedValues.push(replaced),

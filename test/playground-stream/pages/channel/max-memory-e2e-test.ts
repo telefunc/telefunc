@@ -70,7 +70,8 @@ async function openUnreadEventStream() {
       args: [],
     }),
   })
-  const { channelId } = JSON.parse(await call.text()).ret as { channelId: string }
+  const [, { ret }] = JSON.parse(await call.text()) as [unknown, { ret: { channelId: string } }]
+  const { channelId } = ret
   const connId = crypto.randomUUID()
   const reconcile = encode.reconcile({
     sessionId: crypto.randomUUID(),
@@ -148,7 +149,8 @@ async function openChannelPair(origin?: string) {
     body: JSON.stringify({ file: '/pages/channel/MaxMemory.telefunc.ts', name: 'onChannelPair', args: [] }),
   })
   expect(call.ok).toBe(true)
-  const { ids } = JSON.parse(await call.text()).ret as { ids: [string, string] }
+  const [, { ret }] = JSON.parse(await call.text()) as [unknown, { ret: { ids: [string, string] } }]
+  const { ids } = ret
   const sessionId = crypto.randomUUID()
   const first = await openWebSocket(origin)
   const open = ids.map((id, ix) => ({ id, ix, lastSeq: 0, initial: true as const }))

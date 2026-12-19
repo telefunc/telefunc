@@ -25,9 +25,7 @@ import { restoreContext, type Context } from '../context/context.js'
 import type { Readable } from 'node:stream'
 import { formatTelefuncId, type TelefuncId } from '../../../shared/TelefuncId.js'
 
-function serializeTelefunctionResult(
-  runContext: ResponseValuesRun & { telefunctionReturn: unknown; telefunctionAborted: boolean },
-): SerializeResult {
+function serializeTelefunctionResult(runContext: ResponseValuesRun & { telefunctionReturn: unknown }): SerializeResult {
   const bodyValue = runContext.telefunctionAborted
     ? { ret: runContext.telefunctionReturn, abort: true }
     : { ret: runContext.telefunctionReturn }
@@ -68,6 +66,7 @@ type ResponseValuesRun = TelefuncId & {
   requestContext: RequestContext
   streamTransport: StreamTransport
   useNodeStream: boolean
+  telefunctionAborted: boolean
   serverConfig: { log: { shieldErrors: ShieldLogConfig } }
   valueShields?: ValueShields
 }
@@ -134,6 +133,11 @@ class ResponseValues {
     }
     this.started = true
     for (const staged of this.staged ?? []) this.start(staged)
+    // The client reads 403 text directly. Inline streams already have a streaming content type.
+    if (!run.telefunctionAborted && this.staged) {
+      const streams = this.staged.some((staged) => staged.producer)
+      text = `[${JSON.stringify({ streams: streams || undefined, channels: true })},${text}]`
+    }
     if (this.inline === null) return { type: 'text', body: text }
     return {
       type: 'streaming',

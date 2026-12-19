@@ -1,0 +1,51 @@
+export { loadClientCode, loadStreams, loadChannels, getLoadedChannels }
+export type { ClientCode }
+
+import { ConnectionError } from '../ConnectionError.js'
+import { getGlobalObject } from '../../utils/getGlobalObject.js'
+import type { CallAbort } from './CallAbort.js'
+import type * as Streams from '../../wire-protocol/values/client/chunks/streams.js'
+import type * as Channels from '../../wire-protocol/values/client/chunks/channels.js'
+
+type ClientCode = { streams?: typeof Streams; channels?: typeof Channels }
+
+const globalObject = getGlobalObject<ClientCode>('client/loadClientCode.ts', () => ({}))
+
+async function loadClientCode(abort: CallAbort, needs: { streams?: boolean; channels?: boolean }): Promise<ClientCode> {
+  if (!needs.streams && !needs.channels) return {}
+  const [streams, channels] = await abort.raceCall(() =>
+    Promise.all([needs.streams ? importStreams() : undefined, needs.channels ? importChannels() : undefined]),
+  )
+  return { streams, channels }
+}
+
+function loadStreams(abort: CallAbort): Promise<typeof Streams> {
+  return abort.raceCall(importStreams)
+}
+
+function loadChannels(abort: CallAbort): Promise<typeof Channels> {
+  return abort.raceCall(importChannels)
+}
+
+function getLoadedChannels(): typeof Channels | undefined {
+  return globalObject.channels
+}
+
+async function importStreams(): Promise<typeof Streams> {
+  globalObject.streams ??= await loadChunk(() => import('../../wire-protocol/values/client/chunks/streams.js'))
+  return globalObject.streams
+}
+
+async function importChannels(): Promise<typeof Channels> {
+  globalObject.channels ??= await loadChunk(() => import('../../wire-protocol/values/client/chunks/channels.js'))
+  return globalObject.channels
+}
+
+/** After a failed import the next call asks the loader again. */
+async function loadChunk<Chunk>(importChunk: () => Promise<Chunk>): Promise<Chunk> {
+  try {
+    return await importChunk()
+  } catch (err) {
+    throw new ConnectionError("Failed to load Telefunc's client code for this call: reload the page.", { cause: err })
+  }
+}
