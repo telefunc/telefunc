@@ -47,22 +47,20 @@ async function readDmReply(
   return raw === undefined ? null : dmReplyOf(raw)
 }
 
-/** Every reply stored for `sender`, by `ackId`, deleted a page at a time as it is read. */
-async function takeDmReplies(
+/** Every reply stored for `sender`, with its `ackId`; each page is deleted once its replies were taken. */
+async function* takeDmReplies(
   store: RoomStore,
   roomId: string,
   inc: string,
   sender: string,
-): Promise<Map<string, RoomResult>> {
-  const replies = new Map<string, RoomResult>()
+): AsyncGenerator<[ackId: string, reply: RoomResult], void> {
   const slice = new Slice()
   for await (const page of store.reads.readCellPages(roomId, inc, dmReplyCellPrefix(sender))) {
     if (page.kind === 'stale-incarnation') throw roomClosedError(roomId)
-    for (const [key, raw] of page.cells) replies.set(ackIdOfDmReplyCellKey(key), dmReplyOf(raw))
+    for (const [key, raw] of page.cells) yield [ackIdOfDmReplyCellKey(key), dmReplyOf(raw)]
     if (!(await deleteCells(store, roomId, inc, page.cells.keys()))) throw roomClosedError(roomId)
     if (slice.over) await slice.next()
   }
-  return replies
 }
 
 async function dropDmReply(

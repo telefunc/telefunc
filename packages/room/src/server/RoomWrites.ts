@@ -265,18 +265,17 @@ class RoomWrites {
   }
 
   /** The recipient stores its reply before committing its frame, so a reply whose frame was lost is still read, in the
-   *  call `store` is of. The stored reply's delete is cleanup, which tells that call nothing. */
+   *  call `store` is of. The call settles before the stored reply's delete, which is cleanup. */
   private async settleTimedOut(store: RoomStore, from: string, ackId: string): Promise<void> {
     const { id, inc } = this.incarnation
-    let reply: RoomResult
+    let stored: RoomResult | null
     try {
-      const stored = await readDmReply(store, id, inc, from, ackId)
-      if (stored !== null) await dropDmReply(getRoomPlane().direct, id, inc, from, ackId)
-      reply = stored ?? DM_FAILURE.timeout
+      stored = await readDmReply(store, id, inc, from, ackId)
     } catch (err) {
-      reply = toRoomFailure(err, reportRoomError, ROOM_BUG_MESSAGE)
+      return this.acks.settle(ackId, toRoomFailure(err, reportRoomError, ROOM_BUG_MESSAGE))
     }
-    this.acks.settle(ackId, reply)
+    this.acks.settle(ackId, stored ?? DM_FAILURE.timeout)
+    if (stored !== null) await dropDmReply(getRoomPlane().direct, id, inc, from, ackId).catch(reportRoomError)
   }
 
   private async publishDm(

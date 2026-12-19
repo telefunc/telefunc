@@ -560,8 +560,8 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
 
   private async settleStoredReplies(member: string): Promise<void> {
     try {
-      const replies = await takeDmReplies(getRoomPlane().direct, this.id, this.incarnation.inc, member)
-      for (const [ackId, reply] of replies) this.acks.settle(ackId, reply)
+      const replies = takeDmReplies(getRoomPlane().direct, this.id, this.incarnation.inc, member)
+      for await (const [ackId, reply] of replies) this.acks.settle(ackId, reply)
     } catch (error) {
       reportRoomError(error)
     }
