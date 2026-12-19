@@ -12,10 +12,6 @@ import { analyzeTally, type TallyContext, type TallyShape } from './tallyShape.j
 
 /** What a `SELECT` reads, from its text alone: one entry per table occurrence, and how to bound it by its result. */
 type ReadShape = {
-  /** `rows`: a list of table rows, bounded by its result (hidden columns carry the keys); `aggregate`: `count`, `sum`
-   *  and `avg`, changed exactly by writes to the rows they count; `tally`: decided by how many rows have which values
-   *  (`tally`); `other`: changed by any write to a matching row. */
-  kind: 'rows' | 'aggregate' | 'tally' | 'other'
   aliases: Alias[]
   /** Tables read without a known filter: views' tables, row-level security policies' tables, user functions. */
   alsoReads: TableSet
@@ -50,7 +46,7 @@ type Alias = {
   routes: Route[]
   /** The columns the statement uses; `all` for `*` or a whole-row reference. */
   referenced: Set<string> | 'all'
-  /** `top`: in the outer `FROM` of a `rows` read; `child`: in a subquery that only fills columns of the outer rows (a
+  /** `top`: in the outer `FROM` of a read returning rows; `child`: in a subquery that only fills columns of the outer rows (a
    *  relational include), tied to an outer row by `correlations`; `exists`: the table of an `EXISTS` filtering the
    *  outer rows, tied to them by its one correlation; `other`: changes to matching rows always count. */
   role: 'top' | 'child' | 'exists' | 'other'
@@ -119,7 +115,6 @@ type Analysis = {
   operands: Operands
 }
 
-const EXACT_AGGREGATES = new Set(['count', 'sum', 'avg'])
 const SEED_LIMIT = 100
 
 /** `text`: the statement's text, when it is the whole text sent. */
@@ -140,26 +135,24 @@ function analyzeRead(select: Node, catalog: Catalog, text?: string): ReadShape {
 function shapeOf(select: Node, analysis: Analysis): ReadShape {
   const { text } = analysis
   const top = analyzeSelect(select, undefined, { top: true, outputOnly: false }, analysis)
-  let kind = top ? readKind(select, analysis.catalog) : 'other'
-  const distinct = kind === 'rows' && select.distinctClause ? distinctColumns(select, top!, analysis) : undefined
-  if (select.distinctClause && !distinct) kind = 'other'
+  const returnsRows = top && isRowsRead(select, analysis.catalog)
+  const distinct = returnsRows && select.distinctClause ? distinctColumns(select, top, analysis) : undefined
+  const rows = returnsRows && (!select.distinctClause || distinct) ? top : undefined
   const shape: ReadShape = {
-    kind,
     aliases: analysis.aliases,
     alsoReads: analysis.alsoReads,
     hiddenColumns: [],
     operands: analysis.operands.list,
   }
-  if (kind === 'rows' && top) {
-    addResultKeys(shape, select, top, distinct, analysis)
+  if (rows) {
+    addResultKeys(shape, select, rows, distinct, analysis)
     return shape
   }
   for (const alias of shape.aliases) alias.role = 'other'
-  const tally = kind === 'other' && text ? analyzeTally(select, tallyContext(analysis, text)) : undefined
+  const tally = text ? analyzeTally(select, tallyContext(analysis, text)) : undefined
   if (!tally) return shape
   return {
     ...shape,
-    kind: 'tally',
     tally: tally.shape,
     hiddenColumns: tally.hiddenColumns,
     hiddenAt: tally.hiddenAt,
@@ -606,22 +599,16 @@ function sameValues(a: Route, b: Route): boolean {
 
 // ── Result keys ──
 
-function readKind(select: Node, catalog: Pick<Catalog, 'aggregates'>): ReadShape['kind'] {
-  if (select.havingClause || select.windowClause) return 'other'
-  let aggregates = select.groupClause ? 1 : 0
-  let inexact = false
+/** Whether a plain `SELECT` returns rows of its tables: it neither groups nor aggregates them, nor calls a window
+ *  function. Any other read is a tally (`analyzeTally()`), or changed by any write to a matching row. */
+function isRowsRead(select: Node, catalog: Pick<Catalog, 'aggregates'>): boolean {
+  if (select.groupClause || select.havingClause || select.windowClause) return false
+  let rows = true
   walk(select.targetList, (key, value) => {
     if (key === 'SubLink') return false
-    if (key !== 'FuncCall') return
-    const name = names(value.funcname).at(-1)!
-    if (value.over) inexact = true
-    if (isAggregateCall(value, catalog.aggregates)) {
-      aggregates++
-      if (!EXACT_AGGREGATES.has(name) || value.agg_distinct) inexact = true
-    }
+    if (key === 'FuncCall' && (value.over || isAggregateCall(value, catalog.aggregates))) rows = false
   })
-  if (inexact || (aggregates > 0 && select.distinctClause)) return 'other'
-  return aggregates > 0 ? 'aggregate' : 'rows'
+  return rows
 }
 
 function addResultKeys(

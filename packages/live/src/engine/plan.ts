@@ -99,7 +99,7 @@ type Plan =
   | { kind: 'logged'; tables: ChangedTables; also: ChangedTables }
 
 /** A read of every table, whose result can't be bounded. */
-const READS_EVERYTHING: ReadShape = { kind: 'other', aliases: [], alsoReads: 'all', hiddenColumns: [], operands: [] }
+const READS_EVERYTHING: ReadShape = { aliases: [], alsoReads: 'all', hiddenColumns: [], operands: [] }
 
 function planRead(select: Node, text: string | undefined, catalog: Catalog): ReadPlan {
   const shape = analyzeRead(select, catalog, text)
