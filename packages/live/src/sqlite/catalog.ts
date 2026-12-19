@@ -17,7 +17,8 @@ type CatalogRow = {
     name: string
     type: 'table' | 'view'
     sql: string | null
-    columns: [name: string, type: string, primaryKey: number][]
+    /** `hidden`: `pragma_table_xinfo`'s, 2 or 3 for a generated column. */
+    columns: [name: string, type: string, primaryKey: number, hidden: number][]
     keys: [
       id: number,
       parent: string,
@@ -33,7 +34,7 @@ type CatalogRow = {
 }
 
 const TABLES = `json((select json_group_array(json_object('name', m.name, 'type', m.type, 'sql', m.sql,
-    'columns', json((select json_group_array(json_array(c.name, c.type, c.pk)) from pragma_table_xinfo(m.name) c where c.hidden <> 1)),
+    'columns', json((select json_group_array(json_array(c.name, c.type, c.pk, c.hidden)) from pragma_table_xinfo(m.name) c where c.hidden <> 1)),
     'keys', json((select json_group_array(json_array(f.id, f."table", f."from", f."to", f.on_update, f.on_delete)) from pragma_foreign_key_list(m.name) f))))
   from sqlite_schema m where m.type in ('table', 'view') and m.name not like 'sqlite\\_%' escape '\\' and m.name not like '\\_cf\\_%' escape '\\'))`
 
@@ -103,7 +104,12 @@ function affinityOf(type: string, strict: boolean): 'integer' | 'text' | 'blob' 
 }
 
 /** A column's values as the matcher compares them: by its affinity, and for text by its collation. */
-function columnOf(name: string, type: string, collation: string | undefined, strict: boolean): Column {
+function columnOf(
+  name: string,
+  type: string,
+  collation: string | undefined,
+  { strict, generated }: { strict: boolean; generated: boolean },
+): Column {
   const affinity = affinityOf(type, strict)
   const nocase = collation === 'nocase'
   const text = affinity === 'text'
@@ -119,6 +125,7 @@ function columnOf(name: string, type: string, collation: string | undefined, str
     // `RTRIM` and collations of the app's call different strings equal in ways the matcher doesn't reproduce.
     deterministic: !text || collation === undefined || collation === 'binary' || nocase,
     ...(nocase && text ? { fold: 'ascii' as const } : {}),
+    ...(generated ? { generated: true as const } : {}),
   }
 }
 
@@ -163,13 +170,16 @@ function catalogOf(answer: string, changeLog: boolean): Catalog {
     const name = lowerCase(t.name)
     const definition = t.type === 'table' ? definitionOf(t.sql) : undefined
     definitions.set(`main.${name}`, definition ?? { deferred: true })
-    const columns = t.columns.map(([column, type]) =>
+    const columns = t.columns.map(([column, type, , hidden]) =>
       columnOf(
         lowerCase(column),
         type,
         definition ? (definition.collations?.get(lowerCase(column)) ?? 'binary') : 'unknown',
-        // A table whose definition can't be read may be `STRICT`.
-        definition?.strict !== false,
+        {
+          // A table whose definition can't be read may be `STRICT`.
+          strict: definition?.strict !== false,
+          generated: hidden === 2 || hidden === 3,
+        },
       ),
     )
     const table: Table = {
@@ -186,7 +196,7 @@ function catalogOf(answer: string, changeLog: boolean): Catalog {
       alsoWrites: { insert: new Set(), update: new Set(), delete: new Set(), truncate: new Set() },
       referencedBy: [],
       references: [],
-      updateChangesOtherColumns: columns.length !== t.columns.length || definition?.generated === true,
+      updateChangesOtherColumns: false,
       conflictReplace: definition?.conflictReplace !== false,
       failKeepsChanges: definition?.conflictFail !== false,
       virtual: definition?.virtual === true,
@@ -227,7 +237,6 @@ function catalogOf(answer: string, changeLog: boolean): Catalog {
 
 type Definition = {
   collations?: Map<string, string>
-  generated?: boolean
   /** A constraint's conflict clause is `REPLACE`: an `INSERT` or `UPDATE` may delete the rows it conflicts with. */
   conflictReplace?: boolean
   /** A constraint's conflict clause is `FAIL`: a write that fails keeps the rows it changed before. */
@@ -251,14 +260,12 @@ function definitionOf(sql: string | null): Definition | undefined {
   const table = parseSqlite(sql)?.[0]?.CreateTable
   if (!table) return undefined
   const collations = new Map<string, string>()
-  let generated = false
   for (const column of table.columns as Ast[]) {
     for (const { option } of column.options as Ast[]) {
       if (option.Collation) collations.set(identifier(column.name), objectName(option.Collation).join('.'))
-      if (option.Generated) generated = true
     }
   }
-  return { collations, generated, conflictReplace, conflictFail, deferred, strict: table.strict === true }
+  return { collations, conflictReplace, conflictFail, deferred, strict: table.strict === true }
 }
 
 /** The words of `sql`, in lower case. */

@@ -178,3 +178,30 @@ describe('a libSQL upsert updating the row it conflicts with', () => {
     client.close()
   })
 })
+
+describe('a libSQL update of a table with a generated column', () => {
+  it.each([
+    ['stales a read of the generated column it changes', 'select id from t where g = 2', 1],
+    ['leaves a read of another row fresh', 'select g from t where id = 2', 0],
+  ])('%s', async (_, text, expected) => {
+    const folder = mkdtempSync(join(tmpdir(), 'live-libsql-'))
+    folders.push(folder)
+    const client = createClient({ url: `file:${join(folder, 'db')}` })
+    await client.executeMultiple(`create table t (id integer primary key, x int, g as (x + 1));
+      insert into t (id, x) values (1, 1), (2, 2)`)
+    liveDatabaseOf(client, {})
+    const store = ((globalThis as any)._telefunc['getContext/async.ts'].asyncStore ??= new AsyncLocalStorage())
+    const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+      readLive(async () => (await client.execute(text)).rows, 'the spec'),
+    )
+    let stale = 0
+    cell.onStale(() => stale++)
+    cell.send()
+    // Its rows can't be read first: the old row is told by what the update doesn't assign.
+    await client.execute('update t set x = 5 from (select 1 as k) s where t.id = s.k')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect((await client.execute('select g from t order by id')).rows.map((row) => row.g)).toEqual([6, 3])
+    expect(stale).toBe(expected)
+    client.close()
+  })
+})
