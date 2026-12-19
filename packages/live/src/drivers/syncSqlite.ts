@@ -2,7 +2,6 @@ export { captureSyncSqlite }
 export type { RowsKind }
 
 import { assertUsage } from '../util/assert.js'
-import { readsFirst } from '../engine/followUps.js'
 import type { FollowUp, LiveDatabase, AppStatement } from '../engine/liveDatabase.js'
 import { paramValues } from '../dialects/sqlite/dialect.js'
 import { hiddenNames, takeHiddenValues } from './hiddenColumns.js'
@@ -46,8 +45,6 @@ function captureSyncSqlite(driver: SyncSqlite, live: LiveDatabase) {
   }
   /** Sends a statement of the app's through `send` once `statement` planned it; what it needs next if it failed. */
   const sent = <T>(statement: AppStatement, send: () => T): T => {
-    const first = readsFirst(statement)
-    if (first) runFollowUp(first)
     try {
       return send()
     } catch (err) {
@@ -82,12 +79,8 @@ function captureSyncSqlite(driver: SyncSqlite, live: LiveDatabase) {
       planned,
       /** Sends what was planned, unless it's the app's statement, through our statement's method `name`. */
       sendOurs: (name: string) => statement.prepare(planned.text)[name]!(...(planned.values ?? values!)),
-      /** Takes the hidden columns off `list`'s rows, and the rows too when the app's statement returns none. */
-      takeHidden: (list: unknown[]) => {
-        const taken = takeHiddenValues(list, hidden, rows === 'arrays')
-        if (!planned.returnsRows) list.length = 0
-        return taken
-      },
+      /** Takes the hidden columns off `list`'s rows. */
+      takeHidden: (list: unknown[]) => takeHiddenValues(list, hidden, rows === 'arrays'),
     }
   }
   /** Text of the app's that may hold several statements, run as written with its `params` through `send`. One that holds
