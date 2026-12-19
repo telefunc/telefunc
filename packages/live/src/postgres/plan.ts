@@ -148,8 +148,9 @@ function planWrite(kind: string, node: Node, text: string | undefined, catalog: 
   const images: WritePlan['images'] = statement === 'delete' ? ['old'] : ['new']
   if (hasOld && (statement === 'update' || upsert)) images.push('old')
   if (!hasOld && upsert) images.push('inserted')
+  // Typed: a table without columns gives an empty array.
   const image = (source: string) =>
-    `to_json(ARRAY[${table.columns.map((c) => `${source}.${quote(c.name)}::text`).join(', ')}])::text`
+    `to_json(ARRAY[${table.columns.map((c) => `${source}.${quote(c.name)}::text`).join(', ')}]::text[])::text`
   const hidden = images.map((which, i) => {
     // A row an upsert inserted has no deleting transaction yet.
     if (which === 'inserted') return `(${target}.xmax::text = '0')::text AS "${HIDDEN_PREFIX}${i}"`

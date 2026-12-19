@@ -128,10 +128,10 @@ select json_build_object(
     'name', c.relname,
     'view', case when c.relkind in ('v', 'm') then pg_get_viewdef(c.oid) end,
     'rls', c.relrowsecurity,
-    'columns', (select json_agg(json_build_array(a.attname, t.typcategory, t.typname,
+    'columns', (select coalesce(json_agg(json_build_array(a.attname, t.typcategory, t.typname,
         quote_ident(tn.nspname) || '.' || quote_ident(t.typname), coalesce(co.collname, ''),
         coalesce(co.collisdeterministic, true), a.attgenerated <> '', bn.nspname, bt.typname,
-        case when t.typtype = 'd' then db.typmod else a.atttypmod end) order by a.attnum)
+        case when t.typtype = 'd' then db.typmod else a.atttypmod end) order by a.attnum), '[]')
       from pg_attribute a join pg_type t on t.oid = a.atttypid join pg_namespace tn on tn.oid = t.typnamespace
       left join domain_bases db on db.oid = t.oid join pg_type bt on bt.oid = coalesce(db.base, t.oid)
       join pg_namespace bn on bn.oid = bt.typnamespace

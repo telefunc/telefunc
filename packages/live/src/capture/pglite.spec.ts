@@ -206,7 +206,7 @@ describe('a delete cascading two levels on PGlite', () => {
     const { pglite, sent } = await cascading(['select * from users where id = 2'])
     await pglite.query('delete from users where id = $1', [1])
     expect(sent.filter((text) => text.startsWith('delete'))).toEqual([
-      'delete from users where id = $1 RETURNING to_json(ARRAY["users"."id"::text])::text AS "__live_0"',
+      'delete from users where id = $1 RETURNING to_json(ARRAY["users"."id"::text]::text[])::text AS "__live_0"',
     ])
     await pglite.close()
   })
@@ -699,6 +699,22 @@ describe('a live read filtering a column of an extension string type', () => {
     const read = await watched(pglite, "select id from users where email = 'a@x'")
     await written(pglite, "insert into users values (1, 'A@x')")
     expect(read.stale()).toBe(1)
+    await pglite.close()
+  })
+})
+
+describe('a live read of a table without columns', () => {
+  it('goes stale on each row written to it', async () => {
+    const pglite = await emptyPGlite()
+    await pglite.exec('create table empty ()')
+    liveDatabaseOf(pglite, {})
+    const read = await watched(pglite, 'select count(*)::int as n from empty')
+    expect(read.rows).toEqual([{ n: 0 }])
+    await written(pglite, 'insert into empty default values')
+    expect(read.stale()).toBe(1)
+    const after = await watched(pglite, 'select count(*)::int as n from empty')
+    await written(pglite, 'delete from empty')
+    expect(after.stale()).toBe(1)
     await pglite.close()
   })
 })
