@@ -3,6 +3,9 @@ export { Lowering, identifier, objectName, variant, writeTarget, CannotLower, AG
 import type { Node } from '../../core/tree.js'
 import { offsetOf, type Ast, type Span } from './parser.js'
 
+const NUMBERED_PARAM = /^\?\d+$/
+const INTEGER = /^-?\d+$/
+
 /** A construct the lowering doesn't know: the statement is read as reading, or writing, anything. */
 class CannotLower extends Error {}
 
@@ -263,7 +266,7 @@ class Lowering {
     const [kind, inner] = variant(value as Ast)
     switch (kind) {
       case 'Placeholder':
-        if (!/^\?\d+$/.test(inner)) throw new CannotLower('parameter')
+        if (!NUMBERED_PARAM.test(inner)) throw new CannotLower('parameter')
         return { ParamRef: { number: Number(inner.slice(1)) } }
       case 'Number':
         return this.number(inner[0])
@@ -280,7 +283,7 @@ class Lowering {
   }
 
   private number(text: string): Node {
-    const integer = /^-?\d+$/.test(text) && Number.isSafeInteger(Number(text))
+    const integer = INTEGER.test(text) && Number.isSafeInteger(Number(text))
     return integer ? { A_Const: { ival: { ival: Number(text) } } } : { A_Const: { fval: { fval: text } } }
   }
 

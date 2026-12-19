@@ -88,7 +88,8 @@ function widens(type: string, as: string): boolean {
 }
 
 const BIGINT_MAX = BigInt('9223372036854775807')
+const INTEGER = /^-?\d+$/
 
 function isBigint(text: string): boolean {
-  return /^-?\d+$/.test(text) && BigInt(text) >= -BIGINT_MAX - BigInt(1) && BigInt(text) <= BIGINT_MAX
+  return INTEGER.test(text) && BigInt(text) >= -BIGINT_MAX - BigInt(1) && BigInt(text) <= BIGINT_MAX
 }

@@ -689,6 +689,9 @@ function statementsOfBody(language: string, definition: string): Body | null {
   return parsed.includes(null) ? null : { statements: (parsed as Node[][]).flat(), readsNamed: shown.readsNamed }
 }
 
+/** The target of a PL/pgSQL assignment, `name :=` or `name =`. */
+const ASSIGNED = /^[^:=]*:?=/
+
 /** The SQL a PL/pgSQL function runs, every expression as a `SELECT`, from its `CREATE FUNCTION`, whose signature
  *  declares its parameters, its result columns and how it returns, and whether it names every table the function reads
  *  (`READ_PLPGSQL_STATEMENTS`). `null` when it runs SQL built at run time. */
@@ -708,7 +711,7 @@ function statementsOf(definition: string): { sql: string[]; readsNamed: boolean 
     if (key !== 'PLpgSQL_expr') return
     const { query, parseMode } = value as { query: string; parseMode: number }
     if (parseMode === PARSE_STATEMENT) statements.push(query)
-    else statements.push(`SELECT ${parseMode === PARSE_EXPRESSION ? query : query.replace(/^[^:=]*:?=/, '')}`)
+    else statements.push(`SELECT ${parseMode === PARSE_EXPRESSION ? query : query.replace(ASSIGNED, '')}`)
   })
   return dynamic ? null : { sql: statements, readsNamed }
 }

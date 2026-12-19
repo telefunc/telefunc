@@ -74,7 +74,7 @@ function parenthesizedAt(text: string, location: number): string | undefined {
 
 /** Byte offset just after the statement's last token (before a trailing `;` or comment). */
 function statementEnd(text: string): number {
-  const tokens = scanSync(text).tokens.filter((t) => t.text !== ';' && !/COMMENT/.test(t.tokenName))
+  const tokens = scanSync(text).tokens.filter((t) => t.text !== ';' && !t.tokenName.includes('COMMENT'))
   return tokens.at(-1)!.end
 }
 

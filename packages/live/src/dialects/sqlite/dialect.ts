@@ -172,6 +172,11 @@ type Token = { text: string; start: number; end: number; word?: string; param?: 
 const TOKEN =
   /\s+|--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|'(?:[^']|'')*'?|"(?:[^"]|"")*"?|`(?:[^`]|``)*`?|\[[^\]]*\]?|[xX]'[^']*'?|\?\d*|[:@$][\p{L}\p{N}_$]+|\d[\d.]*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?|[\p{L}_][\p{L}\p{N}_$]*|[\s\S]/uy
 
+const WHITESPACE = /\s/
+const PARAM_PREFIX = /[:@$]/
+const WORD_START = /[\p{L}_]/u
+const BLOB_START = /^[xX]'/
+
 /** The tokens of `text`, as SQLite's tokenizer splits it, without comments and whitespace. */
 function tokensOf(text: string): Token[] {
   const tokens: Token[] = []
@@ -180,11 +185,11 @@ function tokensOf(text: string): Token[] {
     const [token] = match
     const start = match.index
     const first = token[0]!
-    if (/\s/.test(first) || token.startsWith('--') || token.startsWith('/*')) continue
+    if (WHITESPACE.test(first) || token.startsWith('--') || token.startsWith('/*')) continue
     const end = start + token.length
-    if (first === '?' || (/[:@$]/.test(first) && token.length > 1))
+    if (first === '?' || (PARAM_PREFIX.test(first) && token.length > 1))
       tokens.push({ text: token, start, end, param: true })
-    else if (/[\p{L}_]/u.test(first) && !/^[xX]'/.test(token))
+    else if (WORD_START.test(first) && !BLOB_START.test(token))
       tokens.push({ text: token, start, end, word: token.toLowerCase() })
     else tokens.push({ text: token, start, end })
   }

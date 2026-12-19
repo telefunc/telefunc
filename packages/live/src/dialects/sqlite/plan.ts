@@ -52,13 +52,15 @@ function planSqlite(text: string, catalog: Catalog): Plan {
 
 /** A single `PRAGMA` statement, read from its tokens: the parser takes some of SQLite's spellings only (not
  *  `foreign_keys = ON`, nor `table_info(t)`). `undefined` for other text. */
+/** A pragma's argument: none, `= value` or `(value)`. */
+const PRAGMA_ARGUMENT = /^(?:=([^;]+)|\(([^;]+)\))?$/
+
 function planPragma(text: string): Plan | undefined {
   const tokens = tokensOf(text).map((t) => t.word ?? t.text)
   if (tokens[0] !== 'pragma') return undefined
   if (tokens.at(-1) === ';') tokens.pop()
   const [name, ...rest] = tokens[2] === '.' ? tokens.slice(3) : tokens.slice(1)
-  // `name`, `name = value` or `name(value)`.
-  const argument = /^(?:=([^;]+)|\(([^;]+)\))?$/.exec(rest.join(''))
+  const argument = PRAGMA_ARGUMENT.exec(rest.join(''))
   if (!name || !argument) return undefined
   const [, assigned, called] = argument
   if (assigned === undefined && READING_PRAGMAS.has(name)) return { kind: 'none' }

@@ -263,9 +263,11 @@ function planOn(live: LiveDatabase, connection: object) {
   }
 }
 
+const PARAM_PREFIX = /^[:@$]/
+
 /** Named parameters as libSQL binds them: by the name without its prefix, the last of a name winning. */
 function unprefixed(named: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(named).map(([name, value]) => [name.replace(/^[:@$]/, ''), value]))
+  return Object.fromEntries(Object.entries(named).map(([name, value]) => [name.replace(PARAM_PREFIX, ''), value]))
 }
 
 /** Runs `planned` on one connection, with the queries of ours it needs on either side: `send` sends the app's

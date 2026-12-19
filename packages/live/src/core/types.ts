@@ -287,6 +287,9 @@ function utcMilliseconds(year: string, month: string, day: string, hour: string,
   return Number.isNaN(time) ? undefined : time
 }
 
+/** A zone that is UTC: `Z`, `+00`, `-00:00`, … */
+const UTC_ZONE = /^(Z|[+-]00(:00)*)$/i
+
 function microseconds(text: string, withZone: boolean, dateOnly: boolean): bigint | undefined {
   const m = DATE_TIME.exec(text.trim())
   if (!m) return undefined
@@ -296,7 +299,7 @@ function microseconds(text: string, withZone: boolean, dateOnly: boolean): bigin
   if (dateOnly) return BigInt(utc)
   // A value without a zone is read in the session's time zone, which isn't known here.
   if (withZone && zone === undefined) return undefined
-  if (!withZone && zone !== undefined && !/^(Z|[+-]00(:00)*)$/i.test(zone)) return undefined
+  if (!withZone && zone !== undefined && !UTC_ZONE.test(zone)) return undefined
   const micros = BigInt(utc) * BigInt(1000) + BigInt(fraction.padEnd(6, '0'))
   if (!withZone || zone!.toUpperCase() === 'Z') return micros
   const [h = '0', mm = '0', ss = '0'] = zone!.slice(1).split(':')
