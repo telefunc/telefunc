@@ -580,21 +580,9 @@ class RouteSubscription<Kind extends BroadcastKind> {
     else if (this.state.tag === 'idle') this.subscribe()
   }
 
-  /** What waits for it to take effect is let go: it would wait for good on a subscription no longer wanted. */
+  /** Stops its subscription and lets go what waits for it to take effect, which would otherwise wait for good. */
   close(): void {
     this.establishing = null
-    this.stop()
-  }
-
-  /** Subscribes on the plane that replaced this subscription's. */
-  planeReplaced(): void {
-    const state = this.state
-    if (state.tag === 'starting') state.replaced = true
-    else if (state.tag === 'subscribed') this.resubscribe(state.subscription)
-  }
-
-  /** Stops its subscription; what waits for it to take effect waits on. */
-  private stop(): void {
     unfollowBroadcastPlane(this)
     const state = this.state
     if (state.tag === 'starting') {
@@ -603,6 +591,13 @@ class RouteSubscription<Kind extends BroadcastKind> {
     }
     this.state = { tag: 'idle' }
     if (state.tag === 'subscribed') state.subscription.unsubscribe()
+  }
+
+  /** Subscribes on the plane that replaced this subscription's. */
+  planeReplaced(): void {
+    const state = this.state
+    if (state.tag === 'starting') state.replaced = true
+    else if (state.tag === 'subscribed') this.resubscribe(state.subscription)
   }
 
   /** Ends `previous` and subscribes on the plane in effect now, unless a close came while `previous` ended. */
