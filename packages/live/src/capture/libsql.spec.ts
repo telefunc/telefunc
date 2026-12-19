@@ -148,3 +148,33 @@ describe('two writes at once through one libSQL client', () => {
     expect(await run(true)).toEqual(native)
   })
 })
+
+describe('a libSQL upsert updating the row it conflicts with', () => {
+  it.each([
+    ['on a table without a primary key', 'create table t (email text unique, status text)'],
+    ['assigning a new primary key', 'create table t (id integer primary key, email text unique, status text)'],
+  ])('stales a read of the row it updated %s', async (_, schema) => {
+    const folder = mkdtempSync(join(tmpdir(), 'live-libsql-'))
+    folders.push(folder)
+    const client = createClient({ url: `file:${join(folder, 'db')}` })
+    const withId = schema.includes('id integer')
+    await client.executeMultiple(`${schema}; insert into t (email, status) values ('e', 'open')`)
+    liveDatabaseOf(client, {})
+    const store = ((globalThis as any)._telefunc['getContext/async.ts'].asyncStore ??= new AsyncLocalStorage())
+    const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+      readLive(async () => (await client.execute("select email from t where status = 'open'")).rows, 'the spec'),
+    )
+    let stale = 0
+    cell.onStale(() => stale++)
+    cell.send()
+    const assigned = withId ? "status = 'closed', id = 7" : "status = 'closed'"
+    await client.execute({
+      sql: `insert into t (email, status) values (?, 'open') on conflict (email) do update set ${assigned}`,
+      args: ['e'],
+    })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect((await client.execute('select status from t')).rows.map((row) => row.status)).toEqual(['closed'])
+    expect(stale).toBe(1)
+    client.close()
+  })
+})

@@ -210,6 +210,7 @@ function widenedWrite(statement: Ast, text: string, table: Table, catalog: Catal
     ...(positional && { positional }),
     ...(where !== undefined &&
       written !== 'delete' && { readsFirst: SQLITE.bindParams(`SELECT ${image} FROM ${where}`) }),
+    ...(update && { conflictTarget: conflictTargetOf(write) }),
     ...(cascades && cascades.of.length > 0 && { cascades }),
   }
 }
@@ -287,18 +288,23 @@ function writtenRows(kind: string, write: Ast, text: string, table: Table, catal
   return where === undefined ? named : `${named} ${text.slice(condition[0]!.start, condition.at(-1)!.end)}`
 }
 
+/** The columns of an upsert's conflict target, `undefined` when it names none. */
+function conflictTargetOf(write: Ast): string[] | undefined {
+  return (write.on.OnConflict.conflict_target?.Columns as Ast[] | undefined)?.map(identifier)
+}
+
 /** The rows an upsert of `VALUES` conflicts with, by the columns of its conflict target: each value a parameter or a
  *  literal. */
 function conflictingRows(write: Ast, table: Table): string | undefined {
-  const target = write.on.OnConflict.conflict_target?.Columns as Ast[] | undefined
+  const target = conflictTargetOf(write)
   const rows = write.source?.body?.Values?.rows as Ast[] | undefined
   if (!target || !rows || write.source.order_by || write.source.limit_clause) return undefined
   const columns = (write.columns as Ast[][]).map((name) => objectName(name).at(-1)!)
-  const at = target.map((column) => columns.indexOf(identifier(column)))
+  const at = target.map((column) => columns.indexOf(column))
   if (at.includes(-1)) return undefined
   const values = rows.map((row) => at.map((i) => literalOf((row.content as Ast[])[i]!)))
   if (values.flat().includes(undefined)) return undefined
-  const keys = target.map((column) => quote(identifier(column))).join(', ')
+  const keys = target.map(quote).join(', ')
   const tuples = values.map((row) => `(${row.join(', ')})`).join(', ')
   return `${table.sqlName} WHERE (${keys}) IN (VALUES ${tuples})`
 }

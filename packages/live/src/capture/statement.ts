@@ -54,6 +54,9 @@ type WritePlan = {
    *  before it in the same transaction; `params`: the write's parameter each of its own takes (`Dialect.bindParams()`).
    *  SQLite's `RETURNING` has no old row. */
   readsFirst?: { text: string; params: number[] }
+  /** An upsert's conflict target, whose values tell which row `readsFirst` read each new row was (an update's keep
+   *  their primary key). */
+  conflictTarget?: string[]
   /** What the write changes besides the rows it returns and those a cascade deletes by key (`cascadedDeletes()`): what
    *  the table's triggers write and the rows its foreign key actions change, then what those changes change in turn. */
   alsoWrites: ReadonlySet<string>

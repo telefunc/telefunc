@@ -1010,11 +1010,12 @@ function imageOf(text: string | null | undefined, table: Table): Row | undefined
 }
 
 /** The changes of a write whose rows `before` it are known (`WritePlan.readsFirst`): each new row is an update of the
- *  old row with its primary key, or an insert. An `UPDATE` changed every row it read first: an old row no new row has
- *  the key of had its key changed. An upsert's update may have been skipped by its `WHERE`. */
+ *  old row with its key (an upsert's conflict target, else the primary key), or an insert. An old row no new row has
+ *  the key of had its key changed, or an upsert's `WHERE` skipped it: it counts as deleted. */
 function pairedChanges(plan: WritePlan, rows: Rows, before: Rows): Change[] {
   const { table } = plan
-  const keyOf = (row: Row) => (table.primaryKey.length > 0 ? JSON.stringify(table.primaryKey.map((c) => row[c])) : '')
+  const key = plan.conflictTarget ?? table.primaryKey
+  const keyOf = (row: Row) => JSON.stringify(key.map((c) => row[c]))
   const olds = new Map<string, Row[]>()
   for (const [image] of before) {
     const old = imageOf(image, table)!
@@ -1022,11 +1023,10 @@ function pairedChanges(plan: WritePlan, rows: Rows, before: Rows): Change[] {
   }
   const changes: Change[] = rows.map((row): Change => {
     const now = imageOf(row[plan.images.indexOf('new')], table)!
-    const old = table.primaryKey.length > 0 ? olds.get(keyOf(now))?.pop() : undefined
+    const old = key.length > 0 ? olds.get(keyOf(now))?.pop() : undefined
     return old ? { table: table.id, kind: 'update', old, new: now } : { table: table.id, kind: 'insert', new: now }
   })
-  if (plan.statement === 'update')
-    for (const old of [...olds.values()].flat()) changes.push({ table: table.id, kind: 'delete', old })
+  for (const old of [...olds.values()].flat()) changes.push({ table: table.id, kind: 'delete', old })
   return changes
 }
 
