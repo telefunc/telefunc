@@ -5,7 +5,7 @@ import { isTrue, mayBeTrue, type Row } from './condition.js'
 import { SEED_LIMIT, type Alias, type Join, type ReadShape } from './readShape.js'
 import { Tally } from './tally.js'
 import type { OperandValue } from './operands.js'
-import { compareValues, paramText, tupleKey, valueKey, type Column, type HiddenValue } from './values.js'
+import { compareValues, paramText, tupleKey, valueKey, type Column, type HiddenValue } from '../core/types.js'
 
 /** A committed change to a table, with the images of the rows it wrote. `old` may lack columns: an `UPDATE` on
  *  Postgres < 18 only tells which columns it assigned. */

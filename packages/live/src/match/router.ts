@@ -3,7 +3,7 @@ export { Router }
 import type { Row } from './condition.js'
 import type { Change, LiveRead } from './liveRead.js'
 import type { OperandValue } from './operands.js'
-import { valueKey, type Column } from './values.js'
+import { valueKey, type Column } from '../core/types.js'
 
 /** The live reads of one table: by the value each requires of a column, and those that require none. */
 type TableIndex = {

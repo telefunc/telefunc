@@ -1,4 +1,4 @@
-import { staleSignals } from '../../packages/live/dist/staleSignals.js'
+import { staleSignals } from '../../packages/live/dist/live/staleSignals.js'
 
 /** Until no stale signal waits for its turn: the server holds them back while it is busy. */
 export async function staleSignalsDelivered(): Promise<void> {

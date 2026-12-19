@@ -1,13 +1,13 @@
 export { analyzeRead, SEED_LIMIT }
 export type { ReadShape, Alias, Join, Route, SortKey }
 
-import { readsOfCalls, type Catalog, type Table, type TableSet } from '../catalog.js'
-import type { Dialect } from '../dialect.js'
-import { isAggregateCall, names, quote, splitAnd, walk, type Node, type RangeVar } from '../tree.js'
+import { readsOfCalls, type Catalog, type Table, type TableSet } from '../core/catalog.js'
+import type { Dialect } from '../core/dialect.js'
+import { isAggregateCall, names, quote, splitAnd, walk, type Node, type RangeVar } from '../core/tree.js'
 import { allOf, ALWAYS, compileCondition, inListCondition, type Condition, type ValueSource } from './condition.js'
 import { isOperand, Operands, type Operand } from './operands.js'
 import { analyzeTally, type TallyContext, type TallyShape } from './tallyShape.js'
-import { compareAlike, type Column } from './values.js'
+import { compareAlike, type Column } from '../core/types.js'
 
 /** What a `SELECT` reads, from its text alone: one entry per table occurrence, and how to bound it by its result. */
 type ReadShape = {

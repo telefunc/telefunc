@@ -5,9 +5,9 @@
 import { Abort, config } from 'telefunc/client'
 import type { ClientReviverContext, ReviverType, TypeContract } from 'telefunc/client'
 import { isNetworkError, isObject, Listeners } from 'telefunc/__internal'
-import { assertUsage, usageError } from '../assert.js'
-import { Closing, type Live, type LiveCloseCallback } from '../live.js'
-import { Refetcher } from '../refetcher.js'
+import { assertUsage, usageError } from '../util/assert.js'
+import { Closing, type Live, type LiveCloseCallback } from '../live/live.js'
+import { Refetcher } from '../live/refetcher.js'
 import { EXTENSION_NAME, LIVE_PREFIX } from './shared.js'
 
 type LiveContract = TypeContract<unknown, unknown, { data: unknown; channelId: string }>

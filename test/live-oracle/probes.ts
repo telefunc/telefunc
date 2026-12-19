@@ -6,19 +6,19 @@
 
 import { AsyncResource } from 'node:async_hooks'
 import { PGlite } from '@electric-sql/pglite'
-import '../../packages/live/dist/live.js'
-import { LiveDatabase } from '../../packages/live/dist/liveDatabase.js'
-import { ConnectionRoles } from '../../packages/live/dist/capture/roles.js'
-import { Transactions, UNNAMED_TABLES } from '../../packages/live/dist/capture/transactions.js'
+import '../../packages/live/dist/live/live.js'
+import { LiveDatabase } from '../../packages/live/dist/engine/liveDatabase.js'
+import { ConnectionRoles } from '../../packages/live/dist/engine/roles.js'
+import { Transactions, UNNAMED_TABLES } from '../../packages/live/dist/engine/transactions.js'
 import { EVENT_TAG } from './orms/eventQuery.ts'
 import Cursor from 'pg-cursor'
 import { LiveRead } from '../../packages/live/dist/match/liveRead.js'
 import { Operands } from '../../packages/live/dist/match/operands.js'
 import { Router } from '../../packages/live/dist/match/router.js'
 import { Tally } from '../../packages/live/dist/match/tally.js'
-import { Refetcher } from '../../packages/live/dist/refetcher.js'
-import { SharedReads, WatchedRead } from '../../packages/live/dist/sharedReads.js'
-import { staleSignals } from '../../packages/live/dist/staleSignals.js'
+import { Refetcher } from '../../packages/live/dist/live/refetcher.js'
+import { SharedReads, WatchedRead } from '../../packages/live/dist/engine/sharedReads.js'
+import { staleSignals } from '../../packages/live/dist/live/staleSignals.js'
 
 const live = LiveRead.prototype as any
 const database = LiveDatabase.prototype as any

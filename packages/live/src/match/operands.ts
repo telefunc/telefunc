@@ -1,10 +1,10 @@
 export { Operands, operandValues, isOperand, postgresOperand }
 export type { Operand, OperandValue, Comparison }
 
-import type { Catalog } from '../catalog.js'
-import type { Dialect } from '../dialect.js'
-import { names, quote, type Node } from '../tree.js'
-import type { Column } from './values.js'
+import type { Catalog } from '../core/catalog.js'
+import type { Dialect } from '../core/dialect.js'
+import { names, quote, type Node } from '../core/tree.js'
+import type { Column } from '../core/types.js'
 
 /**
  * A parameter or constant a predicate compares a column with, casts included. Its value is the one Postgres gives it:

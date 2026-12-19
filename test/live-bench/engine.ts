@@ -14,7 +14,7 @@ import { boolean, integer, pgTable, serial, text, timestamp } from 'drizzle-orm/
 import { drizzle } from 'drizzle-orm/pglite'
 import { Router } from '../../packages/live/dist/match/router.js'
 import { LiveRead } from '../../packages/live/dist/match/liveRead.js'
-import type { LiveCell } from '../../packages/live/dist/live.js'
+import type { LiveCell } from '../../packages/live/dist/live/live.js'
 import { staleSignalsDelivered } from './staleSignalsDelivered.ts'
 
 const N = Number(process.env.N ?? 1000)

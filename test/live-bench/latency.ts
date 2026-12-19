@@ -18,9 +18,9 @@ import { desc, eq, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { boolean, integer, pgTable, serial, text, timestamp } from 'drizzle-orm/pg-core'
 import pg from 'pg'
-import type { LiveCell } from '../../packages/live/dist/live.js'
+import type { LiveCell } from '../../packages/live/dist/live/live.js'
 import { Router } from '../../packages/live/dist/match/router.js'
-import { REFETCH_WINDOW, Refetcher } from '../../packages/live/dist/refetcher.js'
+import { REFETCH_WINDOW, Refetcher } from '../../packages/live/dist/live/refetcher.js'
 
 const MODE = process.env.MODE ?? 'live'
 const RATE = Number(process.env.RATE ?? 1000)

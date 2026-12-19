@@ -37,13 +37,13 @@ import type { OrmDriver, ReadArgs, WriteArgs } from './orms/types.ts'
 import { roles, seed, USERS } from './schema.ts'
 import { sqliteSeed } from './sqliteSchema.ts'
 import { arrayOf, SPELLED_COLUMNS, spell } from './spellings.ts'
-import { derived, type LiveCell } from '../../packages/live/dist/live.js'
+import { derived, type LiveCell } from '../../packages/live/dist/live/live.js'
 // The same file under another URL: a module of its own, as a second copy of the package is.
-const SECOND_COPY = '../../packages/live/dist/live.js?second-copy'
+const SECOND_COPY = '../../packages/live/dist/live/live.js?second-copy'
 const secondCopy = (await import(SECOND_COPY)) as { derived: typeof derived }
-import { readLive } from '../../packages/live/dist/liveQuery.js'
-import { Refetcher } from '../../packages/live/dist/refetcher.js'
-import { staleSignals } from '../../packages/live/dist/staleSignals.js'
+import { readLive } from '../../packages/live/dist/engine/liveQuery.js'
+import { Refetcher } from '../../packages/live/dist/live/refetcher.js'
+import { staleSignals } from '../../packages/live/dist/live/staleSignals.js'
 
 const ORM = process.env.ORM ?? 'drizzle'
 const DB = process.env.DB ?? 'pglite'

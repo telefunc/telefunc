@@ -4,7 +4,7 @@ import { and, COMPARISONS, FALSE, isTrue, mayBeTrue, not, NULL, or, TRUE, type R
 import type { Alias } from './readShape.js'
 import { MAX_TALLY_ROWS, type ColumnAggregate, type Comparison, type SetTree, type TallyShape } from './tallyShape.js'
 import type { OperandValue } from './operands.js'
-import { compareValues, tupleKey, valueKey, type Column, type HiddenValue } from './values.js'
+import { compareValues, tupleKey, valueKey, type Column, type HiddenValue } from '../core/types.js'
 
 /** How many matching rows of `source` have some values (`texts`, the source's columns): at least `lo`, at most `hi`.
  *  A change may be counted already, by the counts query that ran after the read, or not: an insert raises `hi`, a

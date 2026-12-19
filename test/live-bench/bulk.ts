@@ -12,7 +12,7 @@ import { desc, eq, lte, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { boolean, integer, pgTable, serial, text, timestamp } from 'drizzle-orm/pg-core'
 import pg from 'pg'
-import type { LiveCell } from '../../packages/live/dist/live.js'
+import type { LiveCell } from '../../packages/live/dist/live/live.js'
 import { Router } from '../../packages/live/dist/match/router.js'
 import { staleSignalsDelivered } from './staleSignalsDelivered.ts'
 

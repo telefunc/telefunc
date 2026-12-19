@@ -16,11 +16,11 @@ import * as sqliteCore from 'drizzle-orm/sqlite-core'
 import { Kysely, PostgresDialect } from 'kysely'
 import pg from 'pg'
 import { derived, type Live } from '../src/index.js'
-import { liveDrizzle } from '../src/drizzle.js'
-import { liveKysely } from '../src/kysely.js'
-import { livePrisma } from '../src/prisma.js'
-import * as onSqlite from '../src/prismaSqlite.js'
-import { watch } from '../src/tanstack-query.js'
+import { liveDrizzle } from '../src/orm/drizzle.js'
+import { liveKysely } from '../src/orm/kysely.js'
+import { livePrisma } from '../src/orm/prisma.js'
+import * as onSqlite from '../src/orm/prismaSqlite.js'
+import { watch } from '../src/integrations/tanstack-query.js'
 
 type Todo = { id: number; userId: number; text: string; done: boolean }
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false

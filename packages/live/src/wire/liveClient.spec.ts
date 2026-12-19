@@ -6,7 +6,7 @@ import { config as serverConfig } from 'telefunc'
 import type { ReplacerType, ServerReplacerContext } from 'telefunc'
 import { Abort, ConnectionError, config as clientConfig } from 'telefunc/client'
 import type { ClientReviverContext, ReviverType } from 'telefunc/client'
-import { type Live, LiveCell, type LiveSource } from '../live.js'
+import { type Live, LiveCell, type LiveSource } from '../live/live.js'
 import { EXTENSION_NAME } from './shared.js'
 
 // The page's config: in Node, `telefunc/client` has none.

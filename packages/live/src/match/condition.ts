@@ -2,10 +2,10 @@ export { compileCondition, inListCondition, allOf, mayBeTrue, isTrue, ALWAYS, TR
 export { COMPARISONS }
 export type { Condition, Row, Truth, ValueSource }
 
-import type { Node } from '../tree.js'
-import { names } from '../tree.js'
+import type { Node } from '../core/tree.js'
+import { names } from '../core/tree.js'
 import { isOperand, type Comparison, type OperandValue, type Operands } from './operands.js'
-import { compareValues, comparesAsText, type Column } from './values.js'
+import { compareValues, comparesAsText, type Column } from '../core/types.js'
 
 /** A row image: each column's value in Postgres's text form, `null` for SQL `NULL`. A column absent from the object
  *  has an unknown value. */
