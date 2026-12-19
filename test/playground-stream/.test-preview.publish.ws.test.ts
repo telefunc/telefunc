@@ -6,7 +6,6 @@ runLane({
   server: 'preview',
   stream: 'channel',
   channel: 'ws',
-  asyncContext: true,
   channelConfig: { maxMemory: 2 * 1024 * 1024 },
   suites: [testRoomListenerContext, testPublishStartup],
 })
