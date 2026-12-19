@@ -206,6 +206,28 @@ describe('a libSQL update of a table with a generated column', () => {
   })
 })
 
+describe('a libSQL write after a WITH clause', () => {
+  it('stales a read of the rows it writes', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'live-libsql-'))
+    folders.push(folder)
+    const client = createClient({ url: `file:${join(folder, 'db')}` })
+    await client.executeMultiple("create table t (id integer primary key, x text); insert into t values (1, 'a')")
+    liveDatabaseOf(client, {})
+    const store = ((globalThis as any)._telefunc['getContext/async.ts'].asyncStore ??= new AsyncLocalStorage())
+    const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+      readLive(async () => (await client.execute('select x from t where id = 2')).rows, 'the spec'),
+    )
+    let stale = 0
+    cell.onStale(() => stale++)
+    cell.send()
+    await client.execute("with c (id, x) as (select 2, 'b') insert into t select * from c")
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect((await client.execute('select x from t where id = 2')).rows[0]!.x).toBe('b')
+    expect(stale).toBe(1)
+    client.close()
+  })
+})
+
 describe('a libSQL delete cascading once foreign keys were turned off and on again', () => {
   it('stales a read of the rows it cascades to', async () => {
     const folder = mkdtempSync(join(tmpdir(), 'live-libsql-'))

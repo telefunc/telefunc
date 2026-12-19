@@ -93,6 +93,19 @@ describe('SQLite capture', () => {
     expect(await stale()).toBe(1)
   })
 
+  it('announces the writes of an INSERT, an UPDATE and a DELETE after a WITH clause', async () => {
+    const { db } = open(TWO_ROWS)
+    for (const write of [
+      "with c (id, x) as (select 3, 'c') insert into t select * from c",
+      "with c (id) as (select 3) update t set x = 'd' where id in (select id from c)",
+      'with c (id) as (select 3) delete from t where id in (select id from c)',
+    ]) {
+      const stale = await watch(db, 'select * from t where id = 3')
+      db.prepare(write).run()
+      expect(await stale()).toBe(1)
+    }
+  })
+
   it("announces the row a trigger's REPLACE deleted, and no row of the table it fired on that the write missed", async () => {
     const { db } = open(`create table t (id integer primary key, x text unique); insert into t values (1, 'old');
       create table incoming (x text);

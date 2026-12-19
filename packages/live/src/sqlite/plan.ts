@@ -71,8 +71,12 @@ function planPragma(text: string): Plan | undefined {
 function planOne(statement: Ast, text: string | undefined, lowering: Lowering, catalog: Catalog): Plan {
   const [kind, node] = variant(statement)
   switch (kind) {
-    case 'Query':
+    case 'Query': {
+      // `WITH … INSERT`, `UPDATE` or `DELETE`: a write, sent as written, since reading its rows first would need its CTEs.
+      const [body, write] = variant(node.body)
+      if (body === 'Insert' || body === 'Update' || body === 'Delete') return planWrite(write, undefined, catalog)
       return planSelect(node, text, lowering, catalog)
+    }
     case 'Insert':
     case 'Update':
     case 'Delete':
