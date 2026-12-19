@@ -280,10 +280,10 @@ class ChannelMux implements UpgradeStagesOwner {
         awaited: new AwaitedChannels({ backlog: recvBacklog, waits: this.registrationWaits }),
         attaching,
       },
-      transport: transport as ServerTransport<unknown>,
+      transport,
       sender: new WireSender({
         wire,
-        transport: transport as ServerTransport<unknown>,
+        transport,
         pingInterval: this.options.pingInterval,
         heldChannels: () => entry.holds?.channels,
         attaching,
