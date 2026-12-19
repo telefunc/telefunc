@@ -174,13 +174,17 @@ describe('ReceiveCredit — demand', () => {
     },
   )
 
-  // With no round to size it by, a byte window the sender ran out of doubles once two thirds of it were consumed.
-  it('doubles a byte window the sender ran out of on a path with no round', () => {
+  // With no round to size it by, a byte window the sender ran out of doubles once two thirds of it were consumed,
+  // however many asks that takes: 21 of its 32 frames are short of two thirds, the 22nd crosses it.
+  it('doubles a byte window the sender ran out of on a path with no round, once, across asks', () => {
     const { flow, emit } = makeFlow({ rideMs: 5_000 })
     flow.receive.attach()
     for (let i = 0; i < 32; i++) flow.receive.onReceived(64 * 1024)
     vi.advanceTimersByTime(10_000)
-    for (let i = 0; i < 32; i++) flow.receive.onConsumed(64 * 1024)
+    for (let i = 0; i < 21; i++) flow.receive.onConsumed(64 * 1024)
+    flow.receive.onDemand(BYTES_AXIS, Number.POSITIVE_INFINITY)
+    expect(flow.receive.byteWindow).toBe(CREDIT_WINDOW_INITIAL_BYTES)
+    for (let i = 21; i < 32; i++) flow.receive.onConsumed(64 * 1024)
     flow.receive.onDemand(BYTES_AXIS, Number.POSITIVE_INFINITY)
     expect(flow.receive.byteWindow).toBe(2 * CREDIT_WINDOW_INITIAL_BYTES)
     expect(emit.urgencies.at(-1)).toBe('urgent-flow-control')
