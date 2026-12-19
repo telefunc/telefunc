@@ -109,6 +109,8 @@ class SocketSender implements WireQueue {
     assertProtocol(early !== null, 'COMMITTED on a WebSocket no upgrade staged')
     this.early = null
     for (const { message, allocated, counted } of early.held) this.give(message, allocated, counted)
+    // A demand held for the commit may go now (`dataWaits`).
+    this.touchTaskEnd()
   }
 
   /** Whether channel `ix`'s next data frame goes now, `ahead` bytes of data going before it: into its lane where that
@@ -398,9 +400,10 @@ class SocketSender implements WireQueue {
     this.carried.length = 0
   }
 
-  /** Whether channel `ix`'s frames wait for room. */
+  /** Whether channel `ix`'s frames wait for room, or may wait for the commit: till then the server reads none of a
+   *  probe's data, and takes its demands at once. */
   dataWaits(ix: number): boolean {
-    return this.mux.hasWaiting(ix)
+    return this.early !== null || this.mux.hasWaiting(ix)
   }
 
   waitingPublishes(ix: number): number {

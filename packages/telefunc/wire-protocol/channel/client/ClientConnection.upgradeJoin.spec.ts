@@ -1091,6 +1091,7 @@ describe('SSE→WS deadlines at a 2000 ms round trip', () => {
     let opening: { resolve: () => void; signal: AbortSignal } | null = null
     const from = {
       seal: () => void events.push('seal'),
+      link: { demands: { handOver() {} } },
       uplinkActiveAt: Number.NEGATIVE_INFINITY,
       get downlinkActiveAt() {
         return downlinkActiveAt
@@ -1108,6 +1109,7 @@ describe('SSE→WS deadlines at a 2000 ms round trip', () => {
           signal.addEventListener('abort', () => resolve(null), { once: true })
         }),
       adoptProbe() {},
+      link: { demands: {} },
       dispose() {},
     } as unknown as UpgradeTarget
     const upgrade = new Upgrade({

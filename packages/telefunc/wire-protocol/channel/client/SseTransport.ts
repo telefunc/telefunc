@@ -353,7 +353,7 @@ class SseTransport implements UpgradeSource {
         return streamRequest.tag === 'active' && streamRequest.upload.sender.waiting.hasWaiting(ix)
       },
       // A batch POST takes the demands behind the data it carries (`takeDemands`).
-      takesDemands: () => this.streamRequest.tag !== 'active',
+      takesDemands: () => this.takesDemands,
     })
     return link
   }
@@ -736,7 +736,7 @@ class SseTransport implements UpgradeSource {
     const queued = taken.concat(rode)
     if (ask !== null) queued.push(ask.entry)
     const leftBehind = this.carried.length > 0 || this.held.length > 0 || this.link.ingress.owes
-    const last = left.length === 1 && !leftBehind && !this.link.demands.ready(waits) ? left[0] : undefined
+    const last = left.length === 1 && !leftBehind ? left[0] : undefined
     if (uplinkEnd.tag === 'sealing' && last === sealing && this.fitsPost(post, U32_SIZE + last.frame.byteLength)) {
       left.pop()
       queued.push(last)
@@ -808,9 +808,9 @@ class SseTransport implements UpgradeSource {
     return this.takesDemands && this.link.demands.ready((ix) => this.dataWaitsIn(this.outbox, ix))
   }
 
-  /** The batch POSTs carry the uplink, which is still open: they take its demands. */
+  /** The batch POSTs carry the uplink: they take its demands. */
   private get takesDemands(): boolean {
-    return this.streamRequest.tag !== 'active' && this.uplinkEnd.tag !== 'ended'
+    return this.streamRequest.tag !== 'active'
   }
 
   /** The frames that ride `post`: the carried ones that fit, and the RECEIPT owed, built in the room left. */

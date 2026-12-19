@@ -33,6 +33,8 @@ class Demands {
   private readonly dataWaits: (ix: number) => boolean
   /** Each channel whose credit ran out. */
   private readonly starved = new Map<number, Row>()
+  /** Where an upgrade moved the uplink (`handOver`): the rows a POST still out gives back go there. */
+  private successor: Demands | null = null
 
   constructor({ path, send, touchTaskEnd, dataWaits }: DemandsOptions) {
     this.path = path
@@ -92,9 +94,23 @@ class Demands {
   }
 
   /** The POST that carried `ask` wasn't read: its mark goes unanswered, and each of its channels still out of credit
-   *  asks again, unless it asked anew meanwhile. */
+   *  asks again, on the wire the uplink moved to if it did, unless it asked anew there. */
   putBack({ frame, rows }: Ask): void {
     this.path.forget(readU32(frame, SEQ_OFFSET))
+    const to = this.successor ?? this
+    to.keep(rows)
+  }
+
+  /** An upgrade moves the uplink to `to`'s wire: each channel still out of credit asks there, and so does each that a
+   *  POST still out gives back. */
+  handOver(to: Demands): void {
+    to.keep(this.starved)
+    this.starved.clear()
+    this.successor = to
+  }
+
+  /** Each of `rows` still out of credit asks here, unless its channel asked anew. */
+  private keep(rows: ReadonlyMap<number, Row>): void {
     for (const [ix, row] of rows)
       if (row.starved() !== 0 && !this.starved.has(ix)) this.add(ix, row.starved, row.queued)
   }
