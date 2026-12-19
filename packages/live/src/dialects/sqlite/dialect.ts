@@ -59,6 +59,13 @@ const SQLITE: Dialect = {
     // `LIKE` ignores ASCII case, unless the connection turned `PRAGMA case_sensitive_like` on, which can't be read:
     // there, the pattern comes as `0`, which the matcher takes as unknown.
     if (form === 'pattern') return `CASE WHEN 'a' LIKE 'A' THEN CAST((${expression}) AS TEXT) ELSE 0 END`
+    // An aggregate's value has no affinity: SQLite compares it with an operand of another class by class (every number
+    // sorts before every text), not by value. A number compares as one: another operand comes as `0`, which the
+    // matcher takes as unknown.
+    if (form === 'computed') {
+      if (as?.category !== 'N') return undefined
+      return `CASE WHEN typeof(${expression}) IN ('null', 'integer', 'real') THEN ${numberText(`(${expression})`)} ELSE 0 END`
+    }
     if (!as || !NUMBER_TYPES.has(as.sqlType)) return `CAST((${expression}) AS TEXT)`
     // A number column converts only text that is a number (not `''`, nor `'0x1'`): `CAST(… AS NUMERIC)` compares with
     // the operand as the column does. Text it leaves as text equals no number: it comes as `0`, which the matcher takes

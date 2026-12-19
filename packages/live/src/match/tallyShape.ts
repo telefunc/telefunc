@@ -77,7 +77,7 @@ type TallyAnalysis = {
 }
 
 /** The type of `count`: an operand compared with it is read as a `bigint`. */
-const COUNT = { sqlType: 'pg_catalog.int8', base: ['pg_catalog', 'int8'] } as const
+const COUNT = { sqlType: 'pg_catalog.int8', base: ['pg_catalog', 'int8'], category: 'N' } as const
 
 const SET_OPERATIONS: Record<string, 'union' | 'intersect' | 'except'> = {
   SETOP_UNION: 'union',
@@ -146,7 +146,7 @@ function analyzeGroups(select: Node, context: TallyContext): TallyAnalysis | und
     if (!aggregate || !(operator in COMPARISONS) || !isOperand(expr.rexpr)) return
     // An untyped operand is read as the aggregate's type: `count` is a `bigint`, `min` and `max` the column's.
     const as = aggregate.kind === 'count' || aggregate.kind === 'countDistinct' ? COUNT : columns[aggregate.column]!
-    const operand = context.operands.of(expr.rexpr, { as })
+    const operand = context.operands.of(expr.rexpr, { as, form: 'computed' })
     if (operand === undefined) return
     having.push({ aggregate, operator, operand })
   }

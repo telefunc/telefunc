@@ -48,10 +48,14 @@ type Dialect = {
 }
 
 /** How a predicate compares an operand: with a value of `as`'s type, as a `LIKE` pattern, element by element
- *  (`= ANY(…)`), or only for `NULL`. An untyped operand, a parameter or a quoted constant, is read as `as`'s type. A
- *  typed one, a cast or a number, is compared with it only when it has that type: otherwise Postgres compares both as
- *  some other type (a `numeric` column with a `float8` as `float8`), which the matcher doesn't reproduce. */
-type Comparison = { as?: Pick<Column, 'sqlType' | 'base'>; form?: 'pattern' | 'list' | 'nullness' }
+ *  (`= ANY(…)`), only for `NULL`, or with a value of `as`'s type computed from rows (an aggregate's), which SQLite
+ *  compares without converting either side. An untyped operand, a parameter or a quoted constant, is read as `as`'s
+ *  type. A typed one, a cast or a number, is compared with it only when it has that type: otherwise Postgres compares
+ *  both as some other type (a `numeric` column with a `float8` as `float8`), which the matcher doesn't reproduce. */
+type Comparison = {
+  as?: Pick<Column, 'sqlType' | 'base' | 'category'>
+  form?: 'pattern' | 'list' | 'nullness' | 'computed'
+}
 
 /** A token of a statement's text, at offsets in the dialect's own form; `word`: a keyword or a name, in lower case. */
 type Token = { text: string; start: number; end: number; word?: string | undefined }
