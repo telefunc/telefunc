@@ -41,8 +41,8 @@ type GroupRule = {
   having: Comparison[]
 }
 
-/** `count(*)`, or an aggregate of the source's `columns[column]`. */
-type Aggregate = { kind: 'count' } | ColumnAggregate
+/** `count(*)`, an aggregate of the source's `columns[column]`, or in `HAVING` the `sum` of an integer column. */
+type Aggregate = { kind: 'count' } | ColumnAggregate | { kind: 'sum'; column: number }
 type ColumnAggregate = { kind: 'min' | 'max' | 'countDistinct'; column: number }
 /** `aggregate operator value`, `value` an operand of the read (`Operands`). */
 type Comparison = { aggregate: Aggregate; operator: string; operand: number }
@@ -76,8 +76,13 @@ type TallyAnalysis = {
   query: string
 }
 
-/** The type of `count`: an operand compared with it is read as a `bigint`. */
+/** The type of `count`, and of the `sum` of smaller integers: an operand compared with it is read as a `bigint`. */
 const COUNT = { sqlType: 'pg_catalog.int8', base: ['pg_catalog', 'int8'], category: 'N' } as const
+/** The type of the `sum` of `bigint`s. */
+const NUMERIC = { sqlType: 'pg_catalog.numeric', base: ['pg_catalog', 'numeric'], category: 'N' } as const
+
+/** The integer columns, whose `sum` the counts bound exactly. */
+const INTEGERS = new Set(['pg_catalog.int2', 'pg_catalog.int4', 'pg_catalog.int8', 'main.integer'])
 
 const SET_OPERATIONS: Record<string, 'union' | 'intersect' | 'except'> = {
   SETOP_UNION: 'union',
@@ -102,7 +107,7 @@ function analyzeGroups(select: Node, context: TallyContext): TallyAnalysis | und
     columns.push(c)
   }
   const groupColumns = columns.length
-  const aggregateOf = (node: Node): Aggregate | undefined => {
+  const aggregateOf = (node: Node): { kind: 'count' } | ColumnAggregate | undefined => {
     const call = node.FuncCall
     if (!call || call.over || call.agg_filter || call.agg_order) return undefined
     const name = names(call.funcname).at(-1)
@@ -113,6 +118,15 @@ function analyzeGroups(select: Node, context: TallyContext): TallyAnalysis | und
     if (!c || !kind) return undefined
     const known = columns.indexOf(c, groupColumns)
     return { kind, column: known !== -1 ? known : columns.push(c) - 1 }
+  }
+  const sumOf = (node: Node): Aggregate | undefined => {
+    const call = node.FuncCall
+    if (!call || call.over || call.agg_filter || call.agg_order || call.agg_distinct || call.agg_star) return
+    const [arg, ...more] = (call.args ?? []) as Node[]
+    const c = more.length === 0 ? column(arg) : undefined
+    if (names(call.funcname).at(-1) !== 'sum' || !c || !INTEGERS.has(c.base.join('.'))) return undefined
+    const known = columns.indexOf(c, groupColumns)
+    return { kind: 'sum', column: known !== -1 ? known : columns.push(c) - 1 }
   }
 
   const { dialect } = context
@@ -142,10 +156,9 @@ function analyzeGroups(select: Node, context: TallyContext): TallyAnalysis | und
   for (const conjunct of splitAnd(select.havingClause)) {
     const expr = conjunct.A_Expr
     const operator = expr?.kind === 'AEXPR_OP' ? names(expr.name)[0]! : ''
-    const aggregate = expr && aggregateOf(expr.lexpr)
+    const aggregate = expr && (aggregateOf(expr.lexpr) ?? sumOf(expr.lexpr))
     if (!aggregate || !(operator in COMPARISONS) || !isOperand(expr.rexpr)) return
-    // An untyped operand is read as the aggregate's type: `count` is a `bigint`, `min` and `max` the column's.
-    const as = aggregate.kind === 'count' || aggregate.kind === 'countDistinct' ? COUNT : columns[aggregate.column]!
+    const as = typeOf(aggregate, columns)
     const operand = context.operands.of(expr.rexpr, { as, form: 'computed' })
     if (operand === undefined) return
     having.push({ aggregate, operator, operand })
@@ -168,6 +181,15 @@ function analyzeGroups(select: Node, context: TallyContext): TallyAnalysis | und
 }
 
 /** `UNION`, `INTERSECT` and `EXCEPT` (without `ALL`) of plain `SELECT`s of one table's columns. */
+/** The type an untyped operand compared with `aggregate` is read as, the aggregate's: `count` is a `bigint`, `min` and
+ *  `max` the column's, and `sum` a `bigint`, or a `numeric` of `bigint`s. */
+function typeOf(aggregate: Aggregate, columns: Column[]): Pick<Column, 'sqlType' | 'base' | 'category'> {
+  if (aggregate.kind === 'count' || aggregate.kind === 'countDistinct') return COUNT
+  const column = columns[aggregate.column]!
+  if (aggregate.kind !== 'sum') return column
+  return column.base[1] === 'int8' ? NUMERIC : COUNT
+}
+
 function analyzeSetOperation(select: Node, context: TallyContext): TallyAnalysis | undefined {
   if (select.limitCount || select.limitOffset || select.withClause) return undefined
   const sources: TallySource[] = []

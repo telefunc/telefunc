@@ -22,6 +22,9 @@ type Place = { group: string; entry: string; source: number; texts: (string | nu
 
 const UNKNOWN = TRUE | FALSE | NULL
 
+const INTEGER = /^-?\d+$/
+const ZERO = BigInt(0)
+
 /** The fewest counts a tally may grow to before it re-anchors (`Tally.maxCounts`). */
 const MIN_MAX_COUNTS = 1_000
 
@@ -157,6 +160,16 @@ class Tally {
       const orders = [Math.sign(lo - n), Math.sign(hi - n), ...(lo < n && n < hi && Number.isInteger(n) ? [0] : [])]
       return orders.reduce<Truth>((truth, order) => truth | holds(order), 0)
     }
+    if (aggregate.kind === 'sum') {
+      const sum = sumOf(aggregate.column, counts)
+      if (!sum || !INTEGER.test(text)) return UNKNOWN
+      if (sum.rows.hi === 0) return NULL
+      const n = BigInt(text)
+      const sign = (x: bigint) => (x < ZERO ? -1 : x > ZERO ? 1 : 0)
+      const orders = [sign(sum.lo - n), sign(sum.hi - n), ...(sum.lo < n && n < sum.hi ? [0] : [])]
+      // Without a value counted, the sum is `NULL`.
+      return orders.reduce<Truth>((truth, order) => truth | holds(order), sum.rows.lo === 0 ? NULL : 0)
+    }
     const extreme = this.extreme(aggregate, counts)
     if (!extreme) return UNKNOWN
     if (extreme.value === null) return NULL
@@ -259,6 +272,28 @@ function member(tree: SetTree, counts: Count[]): Truth {
   const right = member(tree.right, counts)
   if (tree.op === 'union') return or(left, right)
   return and(left, tree.op === 'intersect' ? right : not(right))
+}
+
+/** The least and the most `sum()` of a group's integers in `column` its counts allow, and how many rows have a value
+ *  that isn't `NULL`; `undefined` when one isn't an integer. */
+function sumOf(
+  column: number,
+  counts: Count[],
+): { lo: bigint; hi: bigint; rows: { lo: number; hi: number } } | undefined {
+  const sum = { lo: ZERO, hi: ZERO, rows: { lo: 0, hi: 0 } }
+  for (const { texts, lo, hi } of counts) {
+    const text = texts[column]
+    if (text === null) continue
+    if (text === undefined || !INTEGER.test(text)) return undefined
+    const value = BigInt(text)
+    // A value below 0 adds the least when the most rows have it.
+    const [fewest, most] = [value * BigInt(lo), value * BigInt(hi)]
+    sum.lo += value < ZERO ? most : fewest
+    sum.hi += value < ZERO ? fewest : most
+    sum.rows.lo += lo
+    sum.rows.hi += hi
+  }
+  return sum
 }
 
 function presence({ lo, hi }: { lo: number; hi: number }): Truth {
