@@ -141,3 +141,31 @@ it('gives identical live reads of one postgres.js client by bytes each its own b
   await server.stop()
   await pglite.close()
 })
+
+it.each([
+  ['a write', (sql: postgres.Sql) => sql.unsafe('select audit()')],
+  ['a text of statements', (sql: postgres.Sql) => sql.unsafe('select audit(); select 1').simple()],
+])('fails %s the pool has no connection to run in a transaction of ours for', async (_, write) => {
+  const pglite = await emptyPGlite()
+  await pglite.exec(`create table audit (what text);
+    create function audit() returns void language plpgsql as $$
+      begin execute 'insert into audit values (''signup'')'; end $$;`)
+  const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 1 })
+  await server.start()
+  const sql = postgres(`postgres://postgres@${server.getServerConn()}/postgres`, { max: 1, onnotice: () => {} })
+  liveDatabaseOf(sql, {})
+  await sql`select 1`
+  await server.stop()
+  // The pool sees its connection close: a reserve then connects anew, and fails.
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  const settled = await Promise.race([
+    write(sql).then(
+      () => 'resolved',
+      () => 'rejected',
+    ),
+    new Promise((resolve) => setTimeout(() => resolve('pending'), 2000)),
+  ])
+  expect(settled).toBe('rejected')
+  await sql.end({ timeout: 0 })
+  await pglite.close()
+})

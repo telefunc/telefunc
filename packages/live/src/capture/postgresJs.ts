@@ -25,6 +25,8 @@ type PostgresJs = {
     connection: Record<string, unknown>
   }
 }
+/** A connection `reserve()` took from the pool. */
+type Reserved = Awaited<ReturnType<PostgresJs['reserve']>>
 /** A scope `begin()` and `savepoint()` give their callback: statements on the transaction's connection. */
 type Scope = PostgresJs & { savepoint(...args: unknown[]): Promise<unknown> }
 type Result = unknown[] & { columns?: { name: string }[] | null; command?: string; count?: number | null }
@@ -192,11 +194,14 @@ async function run(
     query.resolve = resolveAnswered
     query.reject = rejectAnswered
   })
-  const reserved = statement?.beforeCommit?.ownTransaction && shared ? await sql.reserve() : undefined
-  if (reserved) query.handler = handlerOf(reserved)
-  const on = reserved ?? sql
+  let reserved: Reserved | undefined
   let result: Result
   try {
+    if (statement?.beforeCommit?.ownTransaction && shared) {
+      reserved = await sql.reserve()
+      query.handler = handlerOf(reserved)
+    }
+    const on = reserved ?? sql
     result = await sendWithBeforeCommit(
       statement || {},
       () => {
@@ -259,8 +264,10 @@ function isFragment(value: unknown): boolean {
 /** A text of several statements, run one by one (`inOneTransaction()`) on one connection: one reserved from the pool
  *  when it's shared. */
 async function runSteps(query: Query, steps: string[], { live, sql, connection, shared }: Target): Promise<void> {
-  const on = shared ? await sql.reserve() : sql
+  let reserved: Reserved | undefined
   try {
+    if (shared) reserved = await sql.reserve()
+    const on = reserved ?? sql
     const results = await inOneTransaction(live, shared ? on : connection!, steps, (text) => {
       const step = on.unsafe(text)
       Object.defineProperty(step, STEP, { value: true })
@@ -270,7 +277,7 @@ async function runSteps(query: Query, steps: string[], { live, sql, connection, 
   } catch (err) {
     query.reject(err as Error)
   } finally {
-    if (shared) (on as Awaited<ReturnType<PostgresJs['reserve']>>).release()
+    reserved?.release()
   }
 }
 
