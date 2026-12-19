@@ -12,12 +12,15 @@ export { renumberParams }
 
 import { wasm } from '#libpg-query-wasm'
 import { loadModule, parseSync, scanSync } from 'libpg-query'
+import { fromClauseIn, parenthesizedIn, topLevelFromIn, type Token } from '../../core/dialect.js'
 import type { Node } from '../../core/tree.js'
+import { processWide } from '../../util/processWide.js'
 
-let parserLoaded: Promise<void> | undefined
+const ENCODER = new TextEncoder()
+const DECODER = new TextDecoder()
+
 function loadParser(): Promise<void> {
-  parserLoaded ??= loadModule({ wasm })
-  return parserLoaded
+  return processWide(`libpg-query ${import.meta.url}`, () => loadModule({ wasm }))
 }
 
 /** The statements of `text`, or `null` when Postgres's own parser rejects it (the database will report why). */
@@ -48,51 +51,25 @@ const AFTER_WHERE = new Set([
 
 /** Byte offset of the `FROM` keyword of the outermost `SELECT`. */
 function topLevelFrom(text: string): number | undefined {
-  let depth = 0
-  let seenSelect = false
-  for (const token of scanSync(text).tokens) {
-    if (token.text === '(') depth++
-    else if (token.text === ')') depth--
-    else if (depth === 0 && keyword(token) === 'select') seenSelect = true
-    else if (depth === 0 && seenSelect && keyword(token) === 'from') return token.start
-  }
-  return undefined
+  return topLevelFromIn(tokensOf(text))
 }
 
 /** The `FROM` naming a table at byte `location`, up to the end of its `WHERE`: the byte offset of the keyword, and
  *  the text. */
 function fromClauseAt(text: string, location: number): { start: number; text: string } | undefined {
-  const tokens = scanSync(text).tokens
-  const from = tokens.findLastIndex((t) => t.start < location && keyword(t) === 'from')
-  if (from === -1) return undefined
-  const bytes = new TextEncoder().encode(text)
-  let end = bytes.length
-  let depth = 0
-  for (const token of tokens.slice(from + 1)) {
-    if (token.text === '(') depth++
-    else if (token.text === ')' && depth > 0) depth--
-    else if (token.text === ')' || (depth === 0 && (token.text === ';' || AFTER_WHERE.has(keyword(token)!)))) {
-      end = token.start
-      break
+  const clause = fromClauseIn(tokensOf(text), location, AFTER_WHERE)
+  return (
+    clause && {
+      start: clause.start,
+      text: DECODER.decode(ENCODER.encode(text).subarray(clause.start, clause.end)).trim(),
     }
-  }
-  const start = tokens[from]!.start
-  return { start, text: new TextDecoder().decode(bytes.subarray(start, end)).trim() }
+  )
 }
 
 /** The text from the first `(` at or after byte `location` to its matching `)`. */
 function parenthesizedAt(text: string, location: number): string | undefined {
-  const tokens = scanSync(text).tokens
-  const open = tokens.findIndex((t) => t.start >= location && t.text === '(')
-  if (open === -1) return undefined
-  let depth = 0
-  for (const token of tokens.slice(open)) {
-    if (token.text === '(') depth++
-    else if (token.text === ')') depth--
-    if (depth === 0)
-      return new TextDecoder().decode(new TextEncoder().encode(text).subarray(tokens[open]!.start, token.end))
-  }
-  return undefined
+  const span = parenthesizedIn(tokensOf(text), location)
+  return span && DECODER.decode(ENCODER.encode(text).subarray(span.start, span.end))
 }
 
 /** Byte offset just after the statement's last token (before a trailing `;` or comment). */
@@ -109,23 +86,21 @@ function splitPostgres(text: string): string[] | undefined {
   } catch {
     return undefined
   }
-  const bytes = new TextEncoder().encode(text)
+  const bytes = ENCODER.encode(text)
   // A statement's length is 0 when it runs to the end of the text.
   return statements.map(({ stmt_location: at = 0, stmt_len: length }) =>
-    new TextDecoder().decode(bytes.subarray(at, length ? at + length : undefined)).trim(),
+    DECODER.decode(bytes.subarray(at, length ? at + length : undefined)).trim(),
   )
 }
 
 function spliceBytes(text: string, at: number, insert: string): string {
-  const bytes = new TextEncoder().encode(text)
-  const decoder = new TextDecoder()
-  return decoder.decode(bytes.subarray(0, at)) + insert + decoder.decode(bytes.subarray(at))
+  const bytes = ENCODER.encode(text)
+  return DECODER.decode(bytes.subarray(0, at)) + insert + DECODER.decode(bytes.subarray(at))
 }
 
 /** `text` with its parameters renumbered `$1`, `$2`, … in order of first use, and the index each had before. */
 function renumberParams(text: string): { text: string; params: number[] } {
-  const bytes = new TextEncoder().encode(text)
-  const decoder = new TextDecoder()
+  const bytes = ENCODER.encode(text)
   const params: number[] = []
   let renumbered = ''
   let copied = 0
@@ -133,12 +108,18 @@ function renumberParams(text: string): { text: string; params: number[] } {
     if (token.tokenName !== 'PARAM') continue
     const index = Number(token.text.slice(1)) - 1
     if (!params.includes(index)) params.push(index)
-    renumbered += `${decoder.decode(bytes.subarray(copied, token.start))}$${params.indexOf(index) + 1}`
+    renumbered += `${DECODER.decode(bytes.subarray(copied, token.start))}$${params.indexOf(index) + 1}`
     copied = token.end
   }
-  return { text: renumbered + decoder.decode(bytes.subarray(copied)), params }
+  return { text: renumbered + DECODER.decode(bytes.subarray(copied)), params }
 }
 
-function keyword(token: { text: string; keywordKind: number }): string | undefined {
-  return token.keywordKind !== 0 ? token.text.toLowerCase() : undefined
+/** The scanner's tokens, with a `word` for a keyword only. */
+function tokensOf(text: string): Token[] {
+  return scanSync(text).tokens.map((t) => ({
+    text: t.text,
+    start: t.start,
+    end: t.end,
+    word: t.keywordKind !== 0 ? t.text.toLowerCase() : undefined,
+  }))
 }

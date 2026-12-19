@@ -2,6 +2,7 @@ export { planSqlite }
 
 import type { Catalog, Table, Written } from '../../core/catalog.js'
 import { alsoWrites, cascadesOf, tablesChangedBy } from '../../core/effects.js'
+import { topLevel } from '../../core/dialect.js'
 import { quote } from '../../core/tree.js'
 import { HIDDEN_PREFIX, type TableSet } from '../../core/vocabulary.js'
 import { planRead, READS_EVERYTHING, type ChangedTables, type Plan, type WritePlan } from '../../engine/plan.js'
@@ -221,12 +222,8 @@ function positionally(write: Ast, text: string, table: Table, image: string): Wr
   const pieces: string[] = []
   let clause: number | undefined
   let from: number | undefined
-  let depth = 0
-  for (const token of tokensOf(text.slice(0, end))) {
-    if (token.text === '(') depth++
-    else if (token.text === ')') depth--
-    else if (depth > 0) continue
-    else if (token.word === 'returning') {
+  for (const [, token] of topLevel(tokensOf(text.slice(0, end)))) {
+    if (token.word === 'returning') {
       clause = token.start
       from = token.end
       pieces.length = 0
@@ -263,14 +260,10 @@ function withoutAlias(item: string): string {
 function writtenRows(kind: string, write: Ast, text: string, table: Table, catalog: Catalog): string | undefined {
   if ((kind === 'Update' && write.from) || write.limit || write.order_by?.length) return undefined
   const tokens = tokensOf(text)
-  let depth = 0
   let where: number | undefined
   let end = tokens.length
-  for (const [i, token] of tokens.entries()) {
-    if (token.text === '(') depth++
-    else if (token.text === ')') depth--
-    else if (depth > 0) continue
-    else if (token.word === 'where') where = i
+  for (const [i, token] of topLevel(tokens)) {
+    if (token.word === 'where') where = i
     else if (where !== undefined && (token.text === ';' || token.word === 'returning')) {
       end = i
       break

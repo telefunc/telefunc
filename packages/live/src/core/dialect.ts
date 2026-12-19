@@ -1,4 +1,5 @@
-export type { Dialect, Comparison }
+export { topLevel, topLevelFromIn, fromClauseIn, parenthesizedIn }
+export type { Dialect, Comparison, Token }
 
 import type { Catalog, Column } from './catalog.js'
 import type { Node } from './tree.js'
@@ -51,3 +52,59 @@ type Dialect = {
  *  typed one, a cast or a number, is compared with it only when it has that type: otherwise Postgres compares both as
  *  some other type (a `numeric` column with a `float8` as `float8`), which the matcher doesn't reproduce. */
 type Comparison = { as?: Pick<Column, 'sqlType' | 'base'>; form?: 'pattern' | 'list' | 'nullness' }
+
+/** A token of a statement's text, at offsets in the dialect's own form; `word`: a keyword or a name, in lower case. */
+type Token = { text: string; start: number; end: number; word?: string | undefined }
+
+/** Each token outside parentheses, with its index: the parentheses and what they hold are skipped. */
+function* topLevel<T extends Token>(tokens: readonly T[]): Generator<[index: number, token: T]> {
+  let depth = 0
+  for (const [i, token] of tokens.entries()) {
+    if (token.text === '(') depth++
+    else if (token.text === ')') depth--
+    else if (depth === 0) yield [i, token]
+  }
+}
+
+/** `Dialect.topLevelFrom()` over the statement's tokens. */
+function topLevelFromIn(tokens: readonly Token[]): number | undefined {
+  let seenSelect = false
+  for (const [, token] of topLevel(tokens)) {
+    if (token.word === 'select') seenSelect = true
+    else if (seenSelect && token.word === 'from') return token.start
+  }
+  return undefined
+}
+
+/** `Dialect.fromClauseAt()` over the statement's tokens: where the clause starts, and where it ends (`undefined`: with
+ *  the text), before a `;`, a `)` closing a parenthesis around it, or a keyword of `after` at its own depth. */
+function fromClauseIn(
+  tokens: readonly Token[],
+  location: number,
+  after: ReadonlySet<string>,
+): { start: number; end: number | undefined } | undefined {
+  const from = tokens.findLastIndex((t) => t.start < location && t.word === 'from')
+  if (from === -1) return undefined
+  const start = tokens[from]!.start
+  let depth = 0
+  for (const token of tokens.slice(from + 1)) {
+    if (token.text === '(') depth++
+    else if (token.text === ')' && depth > 0) depth--
+    else if (token.text === ')' || (depth === 0 && (token.text === ';' || after.has(token.word ?? ''))))
+      return { start, end: token.start }
+  }
+  return { start, end: undefined }
+}
+
+/** `Dialect.parenthesizedAt()` over the statement's tokens: where the parenthesis opens, and where it closes. */
+function parenthesizedIn(tokens: readonly Token[], location: number): { start: number; end: number } | undefined {
+  const open = tokens.findIndex((t) => t.start >= location && t.text === '(')
+  if (open === -1) return undefined
+  let depth = 0
+  for (const token of tokens.slice(open)) {
+    if (token.text === '(') depth++
+    else if (token.text === ')') depth--
+    if (depth === 0) return { start: tokens[open]!.start, end: token.end }
+  }
+  return undefined
+}

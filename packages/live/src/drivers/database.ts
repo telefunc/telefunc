@@ -20,13 +20,15 @@ import { capturePostgresJs, isPostgresJs, postgresJsConnectionTarget, type Postg
  *  better-sqlite3 or bun:sqlite database, a local libSQL client, a D1 binding. */
 type DatabaseClient = PgPool | PgClient | Pglite | PostgresJs | BetterSqlite3 | BunSqlite | Libsql | D1
 
+type PostgresEngine = typeof import('../dialects/postgres/engine.js')
+
 /** Postgres's planner, catalog and parser (libpg-query), loaded once a Postgres client loads its catalog: an app on
  *  SQLite doesn't load them. */
-let postgres: typeof import('../dialects/postgres/engine.js') | undefined
+const postgres = processWide(`postgres ${import.meta.url}`, () => ({ engine: undefined as PostgresEngine | undefined }))
 const POSTGRES_ENGINE: Engine = {
-  loadCatalog: async (query) => (postgres ??= await importPostgres()).loadCatalog(query),
-  plan: (text, catalog) => postgres!.plan(text, catalog),
-  split: (text) => postgres!.split(text),
+  loadCatalog: async (query) => (postgres.engine ??= await importPostgres()).loadCatalog(query),
+  plan: (text, catalog) => postgres.engine!.plan(text, catalog),
+  split: (text) => postgres.engine!.split(text),
   session: {
     access: ACCESS_QUERY,
     role: ROLE_QUERY,
@@ -39,8 +41,8 @@ const POSTGRES_ENGINE: Engine = {
 const PGLITE_ENGINE: Engine = { ...POSTGRES_ENGINE, inProcess: true }
 
 /** Gives the Postgres engine where this package can't import it itself: `@telefunc/live/postgres`. */
-function usePostgres(engine: typeof import('../dialects/postgres/engine.js')): void {
-  postgres = engine
+function usePostgres(engine: PostgresEngine): void {
+  postgres.engine = engine
 }
 
 type Known = { live: LiveDatabase; options: LiveOptions }

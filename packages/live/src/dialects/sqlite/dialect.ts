@@ -1,7 +1,7 @@
 export { SQLITE, numberParams, paramValues, tokensOf }
 
 import type { Column } from '../../core/catalog.js'
-import type { Dialect } from '../../core/dialect.js'
+import { fromClauseIn, parenthesizedIn, topLevelFromIn, type Dialect } from '../../core/dialect.js'
 
 /**
  * SQLite's SQL. Offsets are JavaScript string offsets into the text with its parameters numbered (`numberParams()`),
@@ -9,45 +9,14 @@ import type { Dialect } from '../../core/dialect.js'
  * anonymous (`?`), its values in the order they appear: drivers bind an array of values to `?` in that order only.
  */
 const SQLITE: Dialect = {
-  topLevelFrom(text) {
-    let depth = 0
-    let seenSelect = false
-    for (const token of tokensOf(text)) {
-      if (token.text === '(') depth++
-      else if (token.text === ')') depth--
-      else if (depth === 0 && token.word === 'select') seenSelect = true
-      else if (depth === 0 && seenSelect && token.word === 'from') return token.start
-    }
-    return undefined
-  },
+  topLevelFrom: (text) => topLevelFromIn(tokensOf(text)),
   fromClauseAt(text, location) {
-    const tokens = tokensOf(text)
-    const from = tokens.findLastIndex((t) => t.start < location && t.word === 'from')
-    if (from === -1) return undefined
-    let end = text.length
-    let depth = 0
-    for (const token of tokens.slice(from + 1)) {
-      if (token.text === '(') depth++
-      else if (token.text === ')' && depth > 0) depth--
-      else if (token.text === ')' || (depth === 0 && (token.text === ';' || AFTER_WHERE.has(token.word!)))) {
-        end = token.start
-        break
-      }
-    }
-    const start = tokens[from]!.start
-    return { start, text: text.slice(start, end).trim() }
+    const clause = fromClauseIn(tokensOf(text), location, AFTER_WHERE)
+    return clause && { start: clause.start, text: text.slice(clause.start, clause.end).trim() }
   },
   parenthesizedAt(text, location) {
-    const tokens = tokensOf(text)
-    const open = tokens.findIndex((t) => t.start >= location && t.text === '(')
-    if (open === -1) return undefined
-    let depth = 0
-    for (const token of tokens.slice(open)) {
-      if (token.text === '(') depth++
-      else if (token.text === ')') depth--
-      if (depth === 0) return text.slice(tokens[open]!.start, token.end)
-    }
-    return undefined
+    const span = parenthesizedIn(tokensOf(text), location)
+    return span && text.slice(span.start, span.end)
   },
   statementEnd(text) {
     return tokensOf(text)
