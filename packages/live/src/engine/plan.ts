@@ -15,7 +15,7 @@ export type {
 
 import { callsVolatile, union, type Catalog, type Table } from '../core/catalog.js'
 import type { Cascade } from '../core/effects.js'
-import type { Node } from '../core/tree.js'
+import { walk, type Node } from '../core/tree.js'
 import { HIDDEN_PREFIX, type TableSet } from '../core/vocabulary.js'
 import { instrument } from '../match/instrument.js'
 import { analyzeRead, type ReadShape } from '../match/readShape.js'
@@ -156,7 +156,7 @@ function planRead(
   searchPath: readonly string[] | undefined,
 ): ReadPlan {
   const shape = instrument(analyzeRead(select, { catalog, searchPath, text }))
-  const shareable = !callsVolatile(select, catalog) && !reachesVolatile(shape, catalog)
+  const shareable = !callsVolatile(select, catalog) && !reachesVolatile(shape, catalog) && !samplesAnew(select)
   if (shape.hiddenColumns.length === 0 || !text) return { kind: 'read', shape, liveText: undefined, shareable }
   const { dialect } = catalog
   const splices = shape.hiddenAt ?? [
@@ -178,6 +178,15 @@ function tablesReached(shape: ReadShape, catalog: Catalog): Table[] {
   if (shape.alsoReads === 'all') return [...catalog.tables.values()]
   const reached = [...shape.aliases.map((alias) => alias.table.id), ...shape.alsoReads]
   return reached.flatMap((id) => catalog.tables.get(id) ?? [])
+}
+
+/** Whether a read samples a table without `REPEATABLE`: two runs may keep different rows. */
+function samplesAnew(select: Node): boolean {
+  let anew = false
+  walk(select, (key, value) => {
+    if (key === 'RangeTableSample' && !value.repeatable) anew = true
+  })
+  return anew
 }
 
 /** Whether a read may call a volatile function through what it reads: a view or a policy calling one (`Table.volatile`). */

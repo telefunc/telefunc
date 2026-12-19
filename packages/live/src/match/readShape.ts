@@ -340,6 +340,8 @@ function analyzeExists(
   const subquery = sublink.subselect.SelectStmt
   const sub = analyzeSelect(subquery, scope, flags, analysis)
   if (!sub || sub.aliases.size !== 1 || sub.opaque.size > 0 || subquery.groupClause || subquery.havingClause) return
+  // A sample (`TABLESAMPLE`) may keep other rows when the count runs it again.
+  if (!subquery.fromClause[0].RangeVar) return
   const child = [...sub.aliases.values()][0]!
   const outer = sub.edges.filter((e) => e.alias === child && e.other !== child)
   const [edge] = outer
@@ -469,6 +471,14 @@ function addFromItem(
     )
     if (sub.alias) scope.opaque.add(sub.alias.aliasname)
     return []
+  }
+  if (item.RangeTableSample) {
+    const { relation, args, repeatable } = item.RangeTableSample
+    subqueries.push(() =>
+      analyzeSublinks([args, repeatable], scope, { top: false, outputOnly: flags.outputOnly }, analysis),
+    )
+    // Which rows a sample keeps can't be told from the rows: any matching row may change the result.
+    return addFromItem(relation, nullable, scope, { ...flags, top: false }, analysis, filters, subqueries)
   }
   if (item.RangeFunction) {
     const { functions, alias } = item.RangeFunction
