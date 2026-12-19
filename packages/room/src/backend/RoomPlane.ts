@@ -65,7 +65,7 @@ class RoomPlane {
 
   subscribeLane(source: RoomSubscriptionSource, listener: BackendListener<Uint8Array>): BackendSubscription {
     // A lane carries bytes.
-    return this.subscriptions.subscribe(source, 'binary', listener)
+    return this.subscriptions.subscribe({ source, delivers: 'binary', listener })
   }
 
   dispose(): void {

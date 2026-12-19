@@ -626,7 +626,7 @@ class RouteSubscription<Kind extends BroadcastKind> {
     this.state = starting
     let subscription: BackendSubscription
     try {
-      subscription = getBroadcastPlane().subscribe(this.route, this.receiver)
+      subscription = getBroadcastPlane().subscribe({ route: this.route, listener: this.receiver })
     } finally {
       this.state = { tag: 'idle' }
     }

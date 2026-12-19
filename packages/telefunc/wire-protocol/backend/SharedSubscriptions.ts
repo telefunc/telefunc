@@ -1,5 +1,5 @@
 export { SharedSubscriptions }
-export type { BackendSubscription, SourceRules }
+export type { BackendSubscription, SourceRules, SubscriptionBinding }
 
 import { assert } from '../../utils/assert.js'
 import { createDeferred, type Deferred } from '../../utils/createDeferred.js'
@@ -30,6 +30,8 @@ import type { BroadcastKind } from '../wire/payloads.js'
 type BackendSubscription = {
   /** Settles when the current establishment does: replaced after a loss, rejected when it ends for good. */
   readonly ready: Promise<void>
+  /** What `ready` rejects with, from the moment it is `closed` for good; `undefined` until then, and once unsubscribed. */
+  readonly failure: Error | undefined
   state(): AttemptState
   onStateChange(listener: (state: AttemptState) => void): () => void
   unsubscribe(): void
@@ -47,6 +49,18 @@ type SourceRules<Source> = {
 const CARRIES: { readonly [Kind in BroadcastKind]: (payload: BackendPayload) => payload is BroadcastPayload<Kind> } = {
   text: (payload) => typeof payload === 'string',
   binary: (payload) => typeof payload !== 'string',
+}
+
+/** Where a consumer's subscription goes before its source starts, which may deliver to it or close it before
+ *  `subscribe()` returns. */
+type SubscriptionBinding = { subscription: BackendSubscription | null }
+
+type SubscribeOptions<Source, Kind extends BroadcastKind> = {
+  source: Source
+  delivers: Kind
+  /** Gets what `source` delivers: a string for `'text'`, bytes for `'binary'`. */
+  listener: BackendListener<BroadcastPayload<Kind>>
+  binding?: SubscriptionBinding
 }
 
 type SharedSubscriptionsOptions<Source> = {
@@ -69,12 +83,12 @@ class SharedSubscriptions<Source> {
     this.sources = sources
   }
 
-  /** `listener` gets what `source` delivers: a string for `'text'`, bytes for `'binary'`. */
-  subscribe<Kind extends BroadcastKind>(
-    source: Source,
-    delivers: Kind,
-    listener: BackendListener<BroadcastPayload<Kind>>,
-  ): BackendSubscription {
+  subscribe<Kind extends BroadcastKind>({
+    source,
+    delivers,
+    listener,
+    binding,
+  }: SubscribeOptions<Source, Kind>): BackendSubscription {
     const key = this.sources.key(source)
     const slotKey = JSON.stringify([this.driver.hostKey?.() ?? '', key])
     const slot = getOrCreate(
@@ -82,7 +96,7 @@ class SharedSubscriptions<Source> {
       slotKey,
       () => new SubscriptionSlot({ owner: this, source, key, slotKey, delivers, holder: this.sources.holder(source) }),
     )
-    return slot.attach(listener)
+    return slot.attach(listener, binding)
   }
 
   /** Stops what is live and waits on none of it. */
@@ -130,6 +144,8 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
   private snapshot: readonly Consumer<Kind>[] | null = null
   private current: AttemptState = 'establishing'
   private latestReadiness: Deferred<void> = createReadiness()
+  /** What `latestReadiness` rejects with once it closed for good. */
+  failure: Error | undefined = undefined
   private attempt: DriverAttempt | null = null
   private unobserve: (() => void) | null = null
   /** Allocated on the first early message. Null once startup ends, including the drain of messages listeners add. */
@@ -157,10 +173,11 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
     return this.latestReadiness.promise
   }
 
-  attach(listener: BackendListener<BroadcastPayload<Kind>>): BackendSubscription {
+  attach(listener: BackendListener<BroadcastPayload<Kind>>, binding?: SubscriptionBinding): BackendSubscription {
     const consumer = new Consumer({ slot: this, listener })
     this.attached.add(consumer)
     this.snapshot = null
+    if (binding) binding.subscription = consumer
     if (this.attached.size === 1) this.start()
     return consumer
   }
@@ -304,12 +321,14 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
    *  however many consumers share it; without one, the backend ended it on purpose. */
   private reportClosed(reason: unknown): void {
     this.startupFailure = undefined
-    const failure = new Error(`Backend subscription closed: ${this.key}`, reason === undefined ? {} : { cause: reason })
+    const error = new Error(`Backend subscription closed: ${this.key}`, reason === undefined ? {} : { cause: reason })
+    // Known before any consumer hears of the close.
+    this.failure = reason instanceof BackendError ? reason : error
     // A resolved readiness can't carry the failure, so `ready` read from here on is a fresh, rejected one.
     if (this.current === 'ready') this.latestReadiness = createReadiness()
     this.enter('closed')
-    this.latestReadiness.reject(reason instanceof BackendError ? reason : failure)
-    if (reason !== undefined) handleCallbackBug(failure)
+    this.latestReadiness.reject(this.failure)
+    if (reason !== undefined) handleCallbackBug(error)
   }
 
   /** Checked once for all consumers; one that fails is reported and dropped. */
@@ -368,6 +387,10 @@ class Consumer<Kind extends BroadcastKind> implements BackendSubscription {
 
   get ready(): Promise<void> {
     return this.attached ? this.slot.readiness : Promise.resolve()
+  }
+
+  get failure(): Error | undefined {
+    return this.attached ? this.slot.failure : undefined
   }
 
   state(): AttemptState {

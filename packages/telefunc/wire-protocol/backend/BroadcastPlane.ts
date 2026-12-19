@@ -1,6 +1,11 @@
 export { BroadcastPlane }
 
-import { SharedSubscriptions, type BackendSubscription, type SourceRules } from './SharedSubscriptions.js'
+import {
+  SharedSubscriptions,
+  type BackendSubscription,
+  type SourceRules,
+  type SubscriptionBinding,
+} from './SharedSubscriptions.js'
 import type { BackendListener, BroadcastDriver, BroadcastPayload, BroadcastRoute, PublishResult } from './driver.js'
 import type { BroadcastKind } from '../wire/payloads.js'
 import type { ChannelPublishAck } from '../channel/channel.js'
@@ -9,6 +14,12 @@ import { assertDriverOrdering } from './driverOrdering.js'
 import { isPromise } from '../../utils/isPromise.js'
 
 type BroadcastPlaneOptions = { driver: BroadcastDriver }
+
+type PlaneSubscribeOptions<Kind extends BroadcastKind> = {
+  route: BroadcastRoute<Kind>
+  listener: BackendListener<BroadcastPayload<Kind>>
+  binding?: SubscriptionBinding
+}
 
 const broadcastSources: SourceRules<BroadcastRoute> = {
   key: broadcastRouteKey,
@@ -35,15 +46,21 @@ class BroadcastPlane {
     return isPromise(result) ? result.then((receipt) => toAck(route.key, receipt)) : toAck(route.key, result)
   }
 
-  subscribe<Kind extends BroadcastKind>(
-    route: BroadcastRoute<Kind>,
-    listener: BackendListener<BroadcastPayload<Kind>>,
-  ): BackendSubscription {
+  subscribe<Kind extends BroadcastKind>({
+    route,
+    listener,
+    binding,
+  }: PlaneSubscribeOptions<Kind>): BackendSubscription {
     const published = this.driver.published?.(route.key) ?? 0
-    if (published === 0) return this.subscriptions.subscribe(route, route.kind, listener)
+    if (published === 0) return this.subscriptions.subscribe({ source: route, delivers: route.kind, listener, binding })
     // A consumer gets only what is published after it subscribed, as the driver fixed each publish's recipients.
-    return this.subscriptions.subscribe(route, route.kind, (payload, ordering) => {
-      if (ordering.seq > published) listener(payload, ordering)
+    return this.subscriptions.subscribe({
+      source: route,
+      delivers: route.kind,
+      listener: (payload, ordering) => {
+        if (ordering.seq > published) listener(payload, ordering)
+      },
+      binding,
     })
   }
 
