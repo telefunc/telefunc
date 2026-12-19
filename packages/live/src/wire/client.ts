@@ -16,10 +16,6 @@ type Recall = ClientReviverContext['recall']
 
 /** Hands a `Live` that a call again returned over to the `Live` that made the call. */
 const ABSORB = Symbol.for('@telefunc/live/absorb')
-/** How long a `Live` waits before calling its telefunction again when the server couldn't be reached, in ms: the wait
- *  doubles after each failure, up to `RETRY_MAX_MS`. */
-const RETRY_MIN_MS = 500
-const RETRY_MAX_MS = 10_000
 
 const liveReviver: ReviverType<LiveContract, ClientReviverContext> = {
   prefix: LIVE_PREFIX,
@@ -50,8 +46,6 @@ class ClientLive<T> implements Live<T> {
   private readonly refetcher = new Refetcher(() => this.refetch())
   /** Aborts the running call. */
   private refetching: AbortController | undefined
-  private retryTimer: ReturnType<typeof setTimeout> | undefined
-  private retryDelay = RETRY_MIN_MS
   /** Whether the server said the value went stale: the `Live` taking this one over fetches it again then. */
   private hadStale = false
   private readonly changeCallbacks = new Listeners<() => void>()
@@ -110,7 +104,6 @@ class ClientLive<T> implements Live<T> {
   /** Stops all this `Live` does on its own. */
   private stop(): void {
     this.refetcher.stop()
-    clearTimeout(this.retryTimer)
     this.refetching?.abort()
     this.listening.abort()
     this.forget()
@@ -121,7 +114,7 @@ class ClientLive<T> implements Live<T> {
     const { signal } = listening
     channel.listen(() => this.stale(), { signal })
     channel.onClose((err) => this.onChannelClose(err), { signal })
-    channel.onReconnect(() => this.retryNow(), { signal })
+    channel.onReconnect(() => this.refetcher.reconnected(), { signal })
     return listening
   }
 
@@ -137,8 +130,6 @@ class ClientLive<T> implements Live<T> {
   }
 
   private async refetch(): Promise<void> {
-    // The call waiting to be made again, as the server couldn't be reached, fetches the latest value.
-    if (this.retryTimer !== undefined) return
     const refetching = new AbortController()
     this.refetching = refetching
     let returned: unknown
@@ -148,7 +139,7 @@ class ClientLive<T> implements Live<T> {
       // Aborted by `close()`.
       if (this.isClosed) return
       // Another copy of telefunc's error too.
-      if (isNetworkError(err)) return this.retryLater()
+      if (isNetworkError(err)) return this.refetcher.unreachable()
       void this.end(err instanceof Error ? err : new Error(String(err)), (channel) => channel.close())
       return
     } finally {
@@ -168,7 +159,6 @@ class ClientLive<T> implements Live<T> {
     this.channel = channel
     void previous.close()
     this.value = data as T
-    this.retryDelay = RETRY_MIN_MS
     // It went stale again before this `Live` took it over.
     if (hadStale) this.refetcher.stale()
     // A callback that throws is reported, and the others still run.
@@ -179,24 +169,6 @@ class ClientLive<T> implements Live<T> {
         console.error(err)
       }
     }
-  }
-
-  /** The server couldn't be reached: call again later, waiting longer after each failure. */
-  private retryLater(): void {
-    this.retryTimer = setTimeout(() => {
-      this.retryTimer = undefined
-      this.refetcher.stale()
-    }, this.retryDelay)
-    this.retryDelay = Math.min(this.retryDelay * 2, RETRY_MAX_MS)
-  }
-
-  /** The page reaches the server again: a call waiting to be made again goes now. */
-  private retryNow(): void {
-    if (this.retryTimer === undefined) return
-    clearTimeout(this.retryTimer)
-    this.retryTimer = undefined
-    this.retryDelay = RETRY_MIN_MS
-    this.refetcher.stale()
   }
 }
 
