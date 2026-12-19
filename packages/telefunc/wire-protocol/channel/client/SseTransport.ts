@@ -335,7 +335,7 @@ class SseTransport implements UpgradeSource {
       // A batch POST takes a demand behind the data it carries (`takeOutboxData`).
       dataWaits: (ix) => {
         const { streamRequest } = this
-        return streamRequest.tag === 'active' && (streamRequest.upload.sender.waiting.lane(ix)?.length ?? 0) > 0
+        return streamRequest.tag === 'active' && streamRequest.upload.sender.waiting.hasWaiting(ix)
       },
     })
     return link

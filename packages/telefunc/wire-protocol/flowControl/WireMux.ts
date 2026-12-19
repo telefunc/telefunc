@@ -194,6 +194,11 @@ class WireMux<Unit = Uint8Array<ArrayBuffer>> {
     return this.lanes.get(lane)
   }
 
+  /** Whether units wait in lane `lane`. */
+  hasWaiting(lane: number): boolean {
+    return (this.lane(lane)?.length ?? 0) > 0
+  }
+
   /** Takes the oldest unit off `lane`, which keeps its place in turn order till `turns` or `settle` looks at it. */
   shift(lane: number): Unit | undefined {
     const unit = this.lanes.get(lane)?.shift()

@@ -114,13 +114,13 @@ class SocketSender implements WireQueue {
   /** Whether channel `ix`'s next data frame goes now, `ahead` bytes of data going before it: into its lane where that
    *  is empty, so that it takes its turn between the pieces of the other lanes' frames, else where the path has room. */
   takes(ix: number, ahead: number): boolean {
-    return !this.mux.lane(ix)?.length || this.path.room() - ahead - this.waitingBytes > 0
+    return !this.mux.hasWaiting(ix) || this.path.room() - ahead - this.waitingBytes > 0
   }
 
   /** Whether channel `ix`'s next lossy value, of `bytes`, goes now: nothing of the channel waits, and the path takes it
    *  (`PathEstimate.takesLossy`). */
   takesLossy(ix: number, bytes: number): boolean {
-    return !this.mux.lane(ix)?.length && this.path.takesLossy(bytes, performance.now())
+    return !this.mux.hasWaiting(ix) && this.path.takesLossy(bytes, performance.now())
   }
 
   /** A value waits outside it for the path's room: a mark goes now unless one is in flight, as only a receipt frees
@@ -400,7 +400,7 @@ class SocketSender implements WireQueue {
 
   /** Whether channel `ix`'s frames wait for room. */
   dataWaits(ix: number): boolean {
-    return (this.mux.lane(ix)?.length ?? 0) > 0
+    return this.mux.hasWaiting(ix)
   }
 
   waitingPublishes(ix: number): number {
