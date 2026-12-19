@@ -599,8 +599,9 @@ class LiveDatabase {
     session: ConnectionSession,
   ): FollowUp[] {
     session.readMade(() => watched.undone())
-    // Inside a transaction, a query of ours failing would fail the caller's transaction.
-    if (session.isOpen()) {
+    // Inside a transaction on Postgres, a query of ours failing would fail the caller's transaction. On SQLite, the
+    // transaction goes on.
+    if (session.isOpen() && this.engine.failureAbortsTransaction) {
       watched.resolve(rows)
       return []
     }
