@@ -1,4 +1,4 @@
-export { capturePglite }
+export { capturePglite, isPglite }
 export type { Pglite }
 
 import type { LiveDatabase, Statement } from '../engine/liveDatabase.js'
@@ -25,6 +25,11 @@ type Pglite = Executor & {
 }
 
 const CAPTURED = Symbol.for('@telefunc/live/captured')
+
+/** Told apart from the SQLite clients first, which have both too (`DRIVERS`). */
+function isPglite(client: object): client is Pglite {
+  return 'transaction' in client && 'exec' in client
+}
 
 /** Captures every statement of a PGlite database. It has one session, so it is the connection. */
 function capturePglite(pglite: Pglite, live: LiveDatabase): void {

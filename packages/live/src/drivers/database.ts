@@ -11,9 +11,9 @@ import { captureBetterSqlite3, isBetterSqlite3, type BetterSqlite3 } from './bet
 import { captureBunSqlite, isBunSqlite, type BunSqlite } from './bunSqlite.js'
 import { captureD1, isD1, type D1 } from './d1.js'
 import { captureLibsql, isLibsql, type Libsql } from './libsql.js'
-import { captureNodeSqliteFile, wrappedFile } from './nodeSqlite.js'
+import { captureNodeSqliteFiles, locationOf } from './nodeSqlite.js'
 import { capturePg, pgConnectionTarget, type PgClient, type PgPool } from './pg.js'
-import { capturePglite, type Pglite } from './pglite.js'
+import { capturePglite, isPglite, type Pglite } from './pglite.js'
 import { capturePostgresJs, isPostgresJs, postgresJsConnectionTarget, type PostgresJs } from './postgresJs.js'
 
 /** What an ORM sends its SQL through: a `pg.Pool` or `pg.Client`, a postgres.js `sql`, a PGlite instance, a
@@ -47,11 +47,42 @@ function usePostgres(engine: PostgresEngine): void {
 
 type Known = { live: LiveDatabase; options: LiveOptions }
 
+/** A client one kind of driver takes: its engine, how to capture its statements, and what it connects to and how its
+ *  sessions start (`targets`), unless it is a database of its own. */
+type Driven = { engine: Engine; capture(live: LiveDatabase): void; target(): string | undefined }
+
+/** One kind of client: `is` tells it apart from the kinds before it. */
+function driver<C extends object>({
+  is,
+  capture,
+  engine,
+  target,
+}: {
+  is(client: object): client is C
+  capture(client: C, live: LiveDatabase): void
+  engine: Engine
+  target?(client: C): string | undefined
+}): (client: object) => Driven | undefined {
+  return (client) =>
+    is(client) ? { engine, capture: (live) => capture(client, live), target: () => target?.(client) } : undefined
+}
+
+/** The kinds of clients, each told apart from those before it. */
+const DRIVERS = [
+  driver({ is: isBetterSqlite3, capture: captureBetterSqlite3, engine: LOGGED_SQLITE_ENGINE }),
+  driver({ is: isBunSqlite, capture: captureBunSqlite, engine: LOGGED_SQLITE_ENGINE }),
+  driver({ is: isD1, capture: captureD1, engine: D1_ENGINE }),
+  driver({ is: isLibsql, capture: captureLibsql, engine: RETURNING_SQLITE_ENGINE }),
+  driver({ is: isPostgresJs, capture: capturePostgresJs, engine: POSTGRES_ENGINE, target: postgresJsConnectionTarget }),
+  driver({ is: isPglite, capture: capturePglite, engine: PGLITE_ENGINE }),
+  driver({ is: isPg, capture: capturePg, engine: POSTGRES_ENGINE, target: pgConnectionTarget }),
+]
+
 /** By client: a client one copy of this package wraps is captured once, whichever copies wrap it. */
 const databases = processWide('databases', () => new WeakMap<object, Known>())
-/** By what a Postgres client connects to and how its sessions start: a client joins the live database of the clients
- *  before it that start alike (a pool per request, as a Worker needs). Its role and `search_path` are its own from the
- *  start, so a client starting otherwise has a live database of its own. */
+/** By what a client connects to: a Postgres client joins the live database of the clients before it that start alike
+ *  (a pool per request, as a Worker needs), its role and `search_path` being its own from the start, so a client
+ *  starting otherwise has a live database of its own; a node:sqlite connection, the live database of its file. */
 const targets = processWide('databaseTargets', () => new Map<string, Known>())
 
 /** The live database of `client`, which captures its statements from now on. Several ORMs over one pool share it, and
@@ -59,49 +90,34 @@ const targets = processWide('databaseTargets', () => new Map<string, Known>())
 function liveDatabaseOf(client: DatabaseClient, options: LiveOptions): LiveDatabase {
   const wrapped = databases.get(client)
   if (wrapped) return sameDatabase(wrapped, options)
-  const target = connectionTarget(client)
+  const driven = drivenOf(client)
+  assertUsage(driven, 'Pass a pg, postgres.js, PGlite, better-sqlite3, bun:sqlite, libSQL or D1 client.')
+  const target = driven.target()
   let database = target === undefined ? undefined : targets.get(target)
   if (database) sameDatabase(database, options)
   else {
-    database = { live: new LiveDatabase(options, engineOf(client)), options }
+    database = { live: new LiveDatabase(options, driven.engine), options }
     if (target !== undefined) targets.set(target, database)
   }
-  capture(client, database.live)
+  driven.capture(database.live)
   databases.set(client, database)
   return database.live
-}
-
-function capture(client: DatabaseClient, live: LiveDatabase): void {
-  if (isBetterSqlite3(client)) captureBetterSqlite3(client, live)
-  else if (isBunSqlite(client)) captureBunSqlite(client, live)
-  else if (isD1(client)) captureD1(client, live)
-  else if (isLibsql(client)) captureLibsql(client, live)
-  else if (isPostgresJs(client)) capturePostgresJs(client, live)
-  else if (isPglite(client)) capturePglite(client, live)
-  else {
-    assertUsage(
-      !('totalCount' in client) || client.totalCount === 0,
-      'Wrap the database before running any query through its pg.Pool: the connections it already opened would not be captured.',
-    )
-    capturePg(client, live)
-  }
-}
-
-/** What a Postgres client connects to and how its sessions start. A PGlite database is its own. */
-function connectionTarget(client: DatabaseClient): string | undefined {
-  if (isBetterSqlite3(client) || isBunSqlite(client) || isD1(client) || isLibsql(client)) return undefined
-  if (isPostgresJs(client)) return postgresJsConnectionTarget(client)
-  return isPglite(client) ? undefined : pgConnectionTarget(client)
 }
 
 /** The live database of the SQLite file at `path`, which captures the statements of every node:sqlite connection on
  *  it from now on, whoever opens it. */
 function liveDatabaseOfFile(path: string, options: LiveOptions): LiveDatabase {
-  const known = wrappedFile(path)
+  const target = fileTarget(locationOf(path))
+  const known = targets.get(target)
   if (known) return sameDatabase(known, options)
   const live = new LiveDatabase(options, LOGGED_SQLITE_ENGINE)
-  captureNodeSqliteFile(path, { live, options })
+  targets.set(target, { live, options })
+  captureNodeSqliteFiles((location) => targets.get(fileTarget(location))?.live)
   return live
+}
+
+function fileTarget(location: string): string {
+  return `node:sqlite ${location}`
 }
 
 function sameDatabase(known: Known, options: LiveOptions): LiveDatabase {
@@ -116,20 +132,20 @@ function sameDatabase(known: Known, options: LiveOptions): LiveDatabase {
   return known.live
 }
 
-function engineOf(client: DatabaseClient): Engine {
-  if (isBetterSqlite3(client) || isBunSqlite(client)) return LOGGED_SQLITE_ENGINE
-  if (isD1(client)) return D1_ENGINE
-  if (isLibsql(client)) return RETURNING_SQLITE_ENGINE
-  return isPglite(client) ? PGLITE_ENGINE : POSTGRES_ENGINE
+function drivenOf(client: object): Driven | undefined {
+  for (const tell of DRIVERS) {
+    const driven = tell(client)
+    if (driven) return driven
+  }
+  return undefined
 }
 
 function isDatabaseClient(value: unknown): value is DatabaseClient {
   if (typeof value === 'function') return isPostgresJs(value as never)
-  if (typeof value !== 'object' || value === null) return false
-  const sqlite = isBetterSqlite3(value) || isBunSqlite(value) || isLibsql(value) || isD1(value)
-  return sqlite || typeof (value as PgClient).query === 'function'
+  return typeof value === 'object' && value !== null && drivenOf(value) !== undefined
 }
 
-function isPglite(client: Exclude<DatabaseClient, BetterSqlite3 | BunSqlite | Libsql | D1>): client is Pglite {
-  return 'transaction' in client && 'exec' in client
+/** A `pg.Pool` or `pg.Client`: what is left that sends SQL through `query()`. */
+function isPg(client: object): client is PgPool | PgClient {
+  return typeof (client as PgClient).query === 'function'
 }

@@ -1,10 +1,11 @@
-export { capturePg, pgConnectionTarget }
+export { capturePg, isPgPool, pgConnectionTarget }
 export type { PgPool, PgClient }
 
 import { AsyncResource } from 'node:async_hooks'
 import { HIDDEN_PREFIX, PRECISION_BUDGET } from '../core/vocabulary.js'
 import { runFollowUps, settleUnavailable } from '../engine/followUps.js'
 import type { FollowUp, LiveDatabase, Reservation, Statement } from '../engine/liveDatabase.js'
+import { assertUsage } from '../util/assert.js'
 import { processWide } from '../util/processWide.js'
 import { inOneTransaction, sendWithBeforeCommit } from './beforeCommit.js'
 import { takeHiddenFields, takeHiddenValues } from './hiddenColumns.js'
@@ -78,8 +79,12 @@ const owners = processWide('pgOwners', () => ({ numbers: new WeakMap<object, num
 
 /** Captures every statement of a `pg.Pool` (each of its clients) or a `pg.Client`. */
 function capturePg(database: PgPool | PgClient, live: LiveDatabase): void {
+  assertUsage(
+    !isPgPool(database) || database.totalCount === 0,
+    'Wrap the database before running any query through its pg.Pool: the connections it already opened would not be captured.',
+  )
   const rowForm = rowFormOf(database)
-  if (!('totalCount' in database)) return captureClient(database, live, rowForm)
+  if (!isPgPool(database)) return captureClient(database, live, rowForm)
   database.on('connect', (client) => {
     captureClient(client, live, rowForm)
     live.pooled(client, database, 'own')
@@ -89,10 +94,14 @@ function capturePg(database: PgPool | PgClient, live: LiveDatabase): void {
   shareReadsBeforeConnecting(database, live, rowForm)
 }
 
+function isPgPool(database: PgPool | PgClient): database is PgPool {
+  return 'totalCount' in database
+}
+
 /** What `database` connects to, and how its sessions start. A pool tells through a client it would open, not
  *  connected. */
 function pgConnectionTarget(database: PgPool | PgClient): string | undefined {
-  const client = 'totalCount' in database ? database.Client && new database.Client(database.options) : database
+  const client = isPgPool(database) ? database.Client && new database.Client(database.options) : database
   const parameters = client?.connectionParameters
   const startup = client?.getStartupConf?.()
   return parameters && startup && `${parameters.host}:${parameters.port} ${JSON.stringify(startup)}`

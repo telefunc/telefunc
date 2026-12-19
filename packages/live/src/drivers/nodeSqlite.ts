@@ -1,7 +1,7 @@
-export { captureNodeSqliteFile, wrappedFile }
+export { captureNodeSqliteFiles, locationOf }
 
 import { builtin } from '../util/builtin.js'
-import type { LiveDatabase, LiveOptions } from '../engine/liveDatabase.js'
+import type { LiveDatabase } from '../engine/liveDatabase.js'
 import { processWide } from '../util/processWide.js'
 import { captureSyncSqlite, type RowsKind } from './syncSqlite.js'
 
@@ -21,32 +21,24 @@ type DatabaseSync = {
   readonly isOpen: boolean
   readonly isTransaction: boolean
 }
-type Wrapped = { live: LiveDatabase; options: LiveOptions }
 type Capture = ReturnType<typeof captureConnection>
 
-/** The live database of each file whose connections are captured, by the path `location()` gives. */
-const files = processWide('nodeSqliteFiles', () => new Map<string, Wrapped>())
-/** The connections seen on none of `files`, since a file was last wrapped. */
+/** The connections on no file a live database follows, since one was last wrapped. */
 const unwrapped = processWide('nodeSqliteUnwrapped', () => ({ connections: new WeakSet<object>() }))
 
-/** The live database following the connections on `path`, if one does. */
-function wrappedFile(path: string): Wrapped | undefined {
-  return files.get(locationOf(path))
-}
-
 /**
- * Captures every node:sqlite connection on the file at `path`, from now on, whoever opens it: an ORM may open its own
- * and keep them (Prisma opens one per transaction). `DatabaseSync.prototype` is hooked once per process; a connection
- * on another file runs as before.
+ * Captures every node:sqlite connection on a file `liveOf` gives a live database of, by the path `location()` gives,
+ * from now on, whoever opens it: an ORM may open its own and keep them (Prisma opens one per transaction). Called again
+ * once another file is wrapped. `DatabaseSync.prototype` is hooked once per process; a connection on another file runs
+ * as before.
  */
-function captureNodeSqliteFile(path: string, wrapped: Wrapped): void {
-  files.set(locationOf(path), wrapped)
-  // A connection already open on the file is captured from its next statement.
+function captureNodeSqliteFiles(liveOf: (location: string) => LiveDatabase | undefined): void {
+  // A connection already open on the file just wrapped is captured from its next statement.
   unwrapped.connections = new WeakSet()
-  processWide('nodeSqliteHook', hookDatabaseSync)
+  processWide('nodeSqliteHook', () => hookDatabaseSync(liveOf))
 }
 
-function hookDatabaseSync(): true {
+function hookDatabaseSync(liveOf: (location: string) => LiveDatabase | undefined): true {
   const { DatabaseSync } = builtin('node:sqlite') as { DatabaseSync: { prototype: DatabaseSync } }
   const proto = DatabaseSync.prototype
   const { prepare, exec } = proto
@@ -57,12 +49,12 @@ function hookDatabaseSync(): true {
     if (!db.isOpen || unwrapped.connections.has(db)) return null
     let capture = connections.get(db)
     if (capture) return capture
-    const wrapped = files.get(db.location() ?? '')
-    if (!wrapped) {
+    const live = liveOf(db.location() ?? '')
+    if (!live) {
       unwrapped.connections.add(db)
       return null
     }
-    capture = captureConnection(db, wrapped.live, prepare, exec)
+    capture = captureConnection(db, live, prepare, exec)
     connections.set(db, capture)
     return capture
   }
