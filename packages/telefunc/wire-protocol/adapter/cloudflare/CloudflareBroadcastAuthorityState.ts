@@ -50,18 +50,15 @@ class CloudflareBroadcastAuthorityState {
 
   /** A grant for a member DO's writes of presence here; a member DO that holds no presence lapses with its grant. */
   async grant(member: string): Promise<number> {
-    const grant = this.transaction((sql) => grantHolder(sql, member, Date.now()))
-    await this.scheduleSweep()
-    return grant
+    return this.scheduledTransaction((sql) => grantHolder(sql, member, Date.now()))
   }
 
   /** The RPC reply waits for the write. A hold that came before is answered as it was. */
   async hold({ key, kind, member, lease, bucket, order }: BroadcastHoldRequest): Promise<LeaseRegistered> {
     const scope = broadcastRouteKey({ key, kind })
-    const held = this.transaction((sql) =>
+    const held = await this.scheduledTransaction((sql) =>
       registerLease(sql, { scope, holder: member, lease, bucket }, order, Date.now()),
     )
-    await this.scheduleSweep()
     return leaseRegistered(held)
   }
 
@@ -72,16 +69,13 @@ class CloudflareBroadcastAuthorityState {
 
   async release({ key, kind, member, lease, order }: BroadcastReleaseRequest): Promise<LeaseRemoved> {
     const scope = broadcastRouteKey({ key, kind })
-    const removed = this.transaction((sql) => removeLease(sql, scope, member, lease, order, Date.now()))
-    await this.scheduleSweep()
-    return removed
+    return this.scheduledTransaction((sql) => removeLease(sql, scope, member, lease, order, Date.now()))
   }
 
   /** Drops the holders that went idle, so a key nobody holds stores no lease row once `LEASE_TTL_MS` passed. */
   async alarm(): Promise<void> {
     this.alarmAt = null
-    this.transaction((sql) => sweepLeases(sql, Date.now()))
-    await this.scheduleSweep()
+    await this.scheduledTransaction((sql) => sweepLeases(sql, Date.now()))
   }
 
   /** The route's member DOs whose presence is unexpired, each with its bucket. */
@@ -92,6 +86,13 @@ class CloudflareBroadcastAuthorityState {
   private transaction<T>(fn: (sql: SqlStore) => T): T {
     const sql = this.sql()
     return this.storage.transactionSync(() => fn(sql))
+  }
+
+  /** Runs `fn` in a transaction, then sets the alarm to what it stored. */
+  private async scheduledTransaction<T>(fn: (sql: SqlStore) => T): Promise<T> {
+    const result = this.transaction(fn)
+    await this.scheduleSweep()
+    return result
   }
 
   /** Sets the alarm to when a holder may next go idle in the turn of the write that changed it, with no `await`
