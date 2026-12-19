@@ -785,3 +785,18 @@ describe('an update on Postgres 17 of a table whose BEFORE UPDATE trigger change
     await pglite.close()
   })
 })
+
+describe('a live read of a UNION', () => {
+  it.each([
+    ['of a CTE named like a table', 'with b as (select id from a) select id from b union all select id from b'],
+    ['with a subquery in its LIMIT', 'select id from b union all select id from b limit (select count(*) from a)'],
+  ])('%s goes stale on a write to the table that reads', async (_, text) => {
+    const pglite = await emptyPGlite()
+    await pglite.exec('create table a (id int primary key); create table b (id int primary key)')
+    liveDatabaseOf(pglite, {})
+    const read = await watched(pglite, text)
+    await written(pglite, 'insert into a values (1)')
+    expect(read.stale()).toBe(1)
+    await pglite.close()
+  })
+})

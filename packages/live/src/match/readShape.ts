@@ -209,13 +209,6 @@ function analyzeSelect(
   flags: { top: boolean; outputOnly: boolean },
   analysis: Analysis,
 ): Scope | undefined {
-  if (stmt.op && stmt.op !== 'SETOP_NONE') {
-    // spellcheck-ignore: `larg` and `rarg` are the parse tree's names
-    analyzeSelect(stmt.larg, parent, { top: false, outputOnly: flags.outputOnly }, analysis)
-    analyzeSelect(stmt.rarg, parent, { top: false, outputOnly: flags.outputOnly }, analysis)
-    analyzeOrdering(stmt, parent, flags, analysis)
-    return undefined
-  }
   const scope: Scope = {
     parent,
     aliases: new Map(),
@@ -224,7 +217,7 @@ function analyzeSelect(
     outputOnly: flags.outputOnly,
     edges: [],
   }
-  analysis.scopes.set(stmt, scope)
+  // A set operation's `WITH` is its sides' too.
   for (const cte of (stmt.withClause?.ctes ?? []) as Node[]) {
     const query = cte.CommonTableExpr.ctequery
     if (query.SelectStmt)
@@ -232,6 +225,14 @@ function analyzeSelect(
     else readsEverything(analysis)
     scope.ctes.add(cte.CommonTableExpr.ctename)
   }
+  if (stmt.op && stmt.op !== 'SETOP_NONE') {
+    // spellcheck-ignore: `larg` and `rarg` are the parse tree's names
+    analyzeSelect(stmt.larg, scope, { top: false, outputOnly: flags.outputOnly }, analysis)
+    analyzeSelect(stmt.rarg, scope, { top: false, outputOnly: flags.outputOnly }, analysis)
+    analyzeOrdering(stmt, scope, flags, analysis)
+    return undefined
+  }
+  analysis.scopes.set(stmt, scope)
   const called = readsOfCalls(stmt, analysis.catalog)
   if (called === 'all') readsEverything(analysis)
   else
@@ -426,10 +427,10 @@ function addFromItem(
   return []
 }
 
-function analyzeOrdering(stmt: Node, scope: Scope | undefined, flags: { outputOnly: boolean }, analysis: Analysis) {
+function analyzeOrdering(stmt: Node, scope: Scope, flags: { outputOnly: boolean }, analysis: Analysis) {
   for (const clause of [stmt.sortClause, stmt.limitCount, stmt.limitOffset]) {
-    if (scope) analyzeSublinks(clause, scope, { top: false, outputOnly: flags.outputOnly }, analysis)
-    if (scope) markReferenced(clause, scope)
+    analyzeSublinks(clause, scope, { top: false, outputOnly: flags.outputOnly }, analysis)
+    markReferenced(clause, scope)
   }
 }
 
