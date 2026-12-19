@@ -458,13 +458,10 @@ function inherit(rows: CatalogRow['tables'], tables: Map<string, Table>): void {
   }
 }
 
-/** What a call of each function of the app's reads and writes (`Catalog.functionReads`, `Catalog.functionWrites`):
- *  what the bodies of the functions of its name read and write, in SQL or PL/pgSQL (`tablesReadByBody()`,
- *  `tablesWrittenBy()`), with what the app's functions they call read and write. Any table for one in another language,
- *  and any table written for one whose defaults don't parse (`unreadDefaults`). An aggregate reads and writes what its
- *  support functions do, and is one of `Catalog.writingFunctions` when it writes a table: Postgres records every
- *  aggregate as written in C. Calls may go round: each function's tables grow from none until no call adds one. And
- *  which of them may set their session's settings (`functionsSettingSession()`). */
+/** What a call of each function of the app's reads and writes (`Catalog.functionReads`, `functionWrites`), and which
+ *  may set their session's settings: what their bodies do in SQL or PL/pgSQL, with what the functions they call do,
+ *  grown until no call adds a table; any table for another language, or written for defaults that don't parse. An
+ *  aggregate does what its support functions do, as Postgres records every aggregate as written in C. */
 function effectsOfFunctions(
   functions: CatalogRow['functions'],
   unreadDefaults: ReadonlySet<string>,

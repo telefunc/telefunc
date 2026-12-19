@@ -15,13 +15,10 @@ const eventLoopUtilization: Performance['eventLoopUtilization'] =
   (() => ({ idle: 0, active: 0, utilization: 0 }))
 
 /**
- * Stale signals, sent as fast as this server can serve the refetches they cause. Each signal makes a client run a
- * telefunction again: when many results change at once (a public feed, a burst of writes), sending every
- * signal at once queues all those runs in front of every other request. So signals go out at once while the event
- * loop has time to spare, and wait their turn when it doesn't: the server keeps answering, and under load results
- * update as often as it can afford, a client's result never staying stale for good.
- *
- * Bun, Deno and Workers report no event loop use, so there signals always go out at once.
+ * Stale signals, sent as fast as this server can serve the refetches they cause: at once while the event loop has time
+ * to spare, else in turn, so that many results changing at once (a public feed) don't queue every client's refetch in
+ * front of other requests, and no result stays stale for good. Bun, Deno and Workers report no event loop use: there,
+ * signals always go out at once.
  */
 class StaleSignals {
   private readonly waiting: (() => void)[] = []

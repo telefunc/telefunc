@@ -158,7 +158,6 @@ function compileExpression(
       const within = (from: ValueSource, to: ValueSource, row: Row, operands: readonly OperandValue[]) =>
         and(compare('>=', left, from, row, operands), compare('<=', left, to, row, operands))
       const symmetric = expr.kind.endsWith('_SYM')
-      // `BETWEEN SYMMETRIC a AND b` is `BETWEEN a AND b OR BETWEEN b AND a`.
       const between: Condition = (row, operands) => {
         const forward = within(low!, high!, row, operands)
         return symmetric ? or(forward, within(high!, low!, row, operands)) : forward
