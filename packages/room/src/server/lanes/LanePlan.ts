@@ -333,7 +333,10 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
         const plan = this.queued
         if (this.gone.size > 0) {
           await slice.next()
-          await this.replanEach(slice, drain(this.gone), (holder) => this.indexHolder(holder, { gone: true }))
+          await this.replanEach(
+            slice,
+            eachStep(drain(this.gone), (holder) => this.indexHolder(holder, { gone: true })),
+          )
         } else if (!isEmpty(plan)) {
           await this.planRound(slice, plan)
         } else if (this.pages.changed) {
@@ -368,13 +371,11 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     // Every lane opens before any lane it replaces is released.
     await this.replanEach(
       slice,
-      tracks(),
-      once((track) => this.keepEveryMember(track)),
+      eachNewStep(tracks(), (track) => this.keepEveryMember(track)),
     )
     await this.replanEach(
       slice,
-      members,
-      once((member) => {
+      eachNewStep(members, (member) => {
         this.syncExcept(member)
         if (!this.unconcerned(member)) return this.planMember(member, plan)
         this.forgetCount(member)
@@ -382,14 +383,12 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     )
     await this.replanEach(
       slice,
-      tracks(),
-      once((track) => this.releaseEveryMember(track)),
+      eachNewStep(tracks(), (track) => this.releaseEveryMember(track)),
     )
     if (plan.all) {
       await this.replanEach(
         slice,
-        chain(this.inbox.keys(), this.roles.owned.keys()),
-        once((member) => {
+        eachNewStep(chain(this.inbox.keys(), this.roles.owned.keys()), (member) => {
           if (!this.model.closed && this.roles.owned.has(member)) this.openInbox(member)
           else this.closeInbox(member)
         }),
@@ -397,14 +396,9 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     }
   }
 
-  /** Runs `step` on each item within `slice`, the room-wide lanes synced after each slice; a step that yields
-   *  can end a slice at each yield. */
-  private async replanEach<T>(
-    slice: Slice,
-    items: Iterable<T>,
-    step: (item: T) => Iterable<void> | void,
-  ): Promise<void> {
-    const pending = eachStep(items, step)
+  /** Runs `steps` within `slice`, the room-wide lanes synced after each slice; a step that yields can end a slice at
+   *  each yield. */
+  private async replanEach(slice: Slice, pending: Generator<void>): Promise<void> {
     for (let done = false; !done; ) {
       if (slice.over) await slice.next()
       do {
@@ -608,7 +602,8 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     listener: BackendListener<Uint8Array>,
     registeredBy?: RoomSubscriptionSource['registeredBy'],
   ): BackendSubscription {
-    return getRoomPlane().subscribeLane(this.incarnation.id, this.incarnation.inc, address, listener, registeredBy)
+    const { id: roomId, inc } = this.incarnation
+    return getRoomPlane().subscribeLane({ roomId, inc, lane: address, registeredBy }, listener)
   }
 
   /** `LaneSubscriptionOwner`: what a lane carries goes to the replica, the demand lane's to the exchange. */
@@ -689,13 +684,16 @@ function* eachStep<T>(items: Iterable<T>, step: (item: T) => Iterable<void> | vo
   }
 }
 
-/** `step` on each item it is called with the first time; an item seen before is still one call, so one step. */
-function once<T, R>(step: (item: T) => R): (item: T) => R | void {
+/** `eachStep` for the items it reaches the first time; an item seen before is still one step. */
+function* eachNewStep<T>(items: Iterable<T>, step: (item: T) => Iterable<void> | void): Generator<void> {
   const seen = new Set<T>()
-  return (item) => {
-    if (seen.has(item)) return
-    seen.add(item)
-    return step(item)
+  for (const item of items) {
+    if (!seen.has(item)) {
+      seen.add(item)
+      const parts = step(item)
+      if (parts) yield* parts
+    }
+    yield
   }
 }
 

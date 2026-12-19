@@ -260,7 +260,8 @@ class RoomAuthority {
   ): Promise<CommitWire> {
     const now = Date.now()
     const outcome = this.transaction((sql): StaleCommit | AcceptedCommit => {
-      if (!commitPreconditionHolds(readLiveHead(sql, now), inc, lane.kind, opts?.closingLease, now)) {
+      const commit = { inc, laneKind: lane.kind, closingLease: opts?.closingLease, now }
+      if (!commitPreconditionHolds(readLiveHead(sql, now), commit)) {
         return { kind: 'stale-incarnation' }
       }
       const unheld = opts?.required && unheldRequiredCell(opts.required, (key) => heldCell(sql, inc, key, now))

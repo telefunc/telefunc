@@ -486,7 +486,8 @@ class MemoryRoomDriver implements RoomDriver {
     const room = this.rooms.get(roomId)
     const head = this.liveHead(roomId, room)
     const now = Date.now()
-    if (room === undefined || !commitPreconditionHolds(head, inc, lane.kind, opts?.closingLease, now)) {
+    const commit = { inc, laneKind: lane.kind, closingLease: opts?.closingLease, now }
+    if (room === undefined || !commitPreconditionHolds(head, commit)) {
       return { kind: 'stale-incarnation' }
     }
     const incarnation = this.incarnation(room, inc)

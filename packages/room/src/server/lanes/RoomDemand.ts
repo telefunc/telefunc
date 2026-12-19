@@ -439,7 +439,9 @@ function changeOf(was: TrackWatch | undefined, now: TrackWatch): DemandChange | 
 }
 
 /** Takes, renews or drops a reporter's lease on a who-entry, and whether the entry came or went. */
-function leaseWho(scope: WhoScope, { page, by }: WhoEntry, { instance, on, generation }: Report): boolean {
+function leaseWho(scope: WhoScope, entry: WhoEntry, report: Report): boolean {
+  const { page, by } = entry
+  const { instance, on, generation } = report
   const key = `${page} ${by ?? ''}`
   const held = scope.get(key)
   if (on) {
