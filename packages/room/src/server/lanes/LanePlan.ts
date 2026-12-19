@@ -278,6 +278,15 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     this.owner.laneEvent('lanes-changed')
   }
 
+  /** Indexes the wants of each holder that left, a step at a time; one that leaves meanwhile comes too. */
+  private *indexGone(): Generator<void> {
+    for (const holder of this.gone) {
+      this.gone.delete(holder)
+      yield* this.indexHolder(holder, { gone: true })
+      yield
+    }
+  }
+
   /** Indexes the holder's wants a step at a time, each step queueing the members it affected. */
   private *indexHolder(holder: LaneHolder, opts: { gone?: boolean; members?: Iterable<string> }): Generator<void> {
     for (const affected of this.wants.update(holder, opts)) {
@@ -333,10 +342,7 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
         const plan = this.queued
         if (this.gone.size > 0) {
           await slice.next()
-          await this.replanEach(
-            slice,
-            eachStep(drain(this.gone), (holder) => this.indexHolder(holder, { gone: true })),
-          )
+          await this.replanEach(slice, this.indexGone())
         } else if (!isEmpty(plan)) {
           await this.planRound(slice, plan)
         } else if (this.pages.changed) {
@@ -371,11 +377,11 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     // Every lane opens before any lane it replaces is released.
     await this.replanEach(
       slice,
-      eachNewStep(tracks(), (track) => this.keepEveryMember(track)),
+      eachDistinctStep(tracks(), (track) => this.keepEveryMember(track)),
     )
     await this.replanEach(
       slice,
-      eachNewStep(members, (member) => {
+      eachDistinctStep(members, (member) => {
         this.syncExcept(member)
         if (!this.unconcerned(member)) return this.planMember(member, plan)
         this.forgetCount(member)
@@ -383,12 +389,12 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     )
     await this.replanEach(
       slice,
-      eachNewStep(tracks(), (track) => this.releaseEveryMember(track)),
+      eachDistinctStep(tracks(), (track) => this.releaseEveryMember(track)),
     )
     if (plan.all) {
       await this.replanEach(
         slice,
-        eachNewStep(chain(this.inbox.keys(), this.roles.owned.keys()), (member) => {
+        eachDistinctStep(chain(this.inbox.keys(), this.roles.owned.keys()), (member) => {
           if (!this.model.closed && this.roles.owned.has(member)) this.openInbox(member)
           else this.closeInbox(member)
         }),
@@ -675,17 +681,9 @@ function* chain<T>(...sources: Iterable<T>[]): Generator<T> {
   for (const source of sources) yield* source
 }
 
-/** Each item's step, then what it yields one at a time; an item whose step yields nothing is still one step. */
-function* eachStep<T>(items: Iterable<T>, step: (item: T) => Iterable<void> | void): Generator<void> {
-  for (const item of items) {
-    const parts = step(item)
-    if (parts) yield* parts
-    yield
-  }
-}
-
-/** `eachStep` for the items it reaches the first time; an item seen before is still one step. */
-function* eachNewStep<T>(items: Iterable<T>, step: (item: T) => Iterable<void> | void): Generator<void> {
+/** The step of each item it reaches the first time, then what that step yields one at a time; every item it reaches, one
+ *  seen before too, is one step more. */
+function* eachDistinctStep<T>(items: Iterable<T>, step: (item: T) => Iterable<void> | void): Generator<void> {
   const seen = new Set<T>()
   for (const item of items) {
     if (!seen.has(item)) {
@@ -694,14 +692,6 @@ function* eachNewStep<T>(items: Iterable<T>, step: (item: T) => Iterable<void> |
       if (parts) yield* parts
     }
     yield
-  }
-}
-
-/** Each item, removed as it is taken; one added meanwhile comes too. */
-function* drain<T>(items: Set<T>): Generator<T> {
-  for (const item of items) {
-    items.delete(item)
-    yield item
   }
 }
 
