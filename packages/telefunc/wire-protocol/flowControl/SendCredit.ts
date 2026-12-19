@@ -77,8 +77,9 @@ class SendCredit {
     }
   }
 
-  /** The axes credit ran out on. */
+  /** The axes credit ran out on: none once shut down, as its channel asks for nothing more. */
   private readonly starvedAxes = (): number => {
+    if (this.shutDown !== null) return 0
     const bytes = this.limitBytes - this.sentBytes <= 0 ? BYTES_AXIS : 0
     const messages = this.limitMessages - this.sentMessages <= 0 ? MESSAGES_AXIS : 0
     return bytes | messages

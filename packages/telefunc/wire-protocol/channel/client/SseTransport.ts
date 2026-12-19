@@ -922,12 +922,12 @@ class SseTransport implements UpgradeSource {
     if (answer?.tag === 'tooLarge') {
       this.owner.onTransportTooLarge(post.bytes)
       this.postBytes = Math.min(this.postBytes, this.owner.ssePostLimit)
-      // Refused whole, for its size: the server has none of it, and its frames go again in smaller POSTs, its data once
-      // the wait the answer asked for is out; the ones that rode ride again.
+      // Refused whole, for its size: the server has none of it, and its frames go again in smaller POSTs, the data it still
+      // lacks once the wait the answer asked for is out; the ones that rode ride again.
       if (queued.length > 1) {
         const rest = this.giveBack(post)
         if (answer.retryAfterMs > 0) this.hold(rest, answer.retryAfterMs)
-        else this.requeue(rest)
+        else this.requeue(rest.filter((entry) => !isSequenced(entry) || this.owner.stillOwed(entry.frame)))
         return
       }
     }
