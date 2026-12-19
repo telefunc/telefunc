@@ -72,6 +72,7 @@ function captureLibsql(client: Libsql, live: LiveDatabase): void {
   const executeMultiple = client.executeMultiple.bind(client)
   const ready = readyThrough(live, execute)
   const plan = planOn(live, client)
+  const session = live.session(client)
   const turns = new Turns()
 
   client.execute = (statement, args) =>
@@ -119,13 +120,13 @@ function captureLibsql(client: Libsql, live: LiveDatabase): void {
       results = await batch(sentStatements, mode)
     } catch (err) {
       // It rolled back whole.
-      live.statementFor(client, 'BEGIN', []).succeeded([])
+      session.begin()
       for (const { statement } of planned) statement.failed()
-      live.statementFor(client, 'ROLLBACK', []).succeeded([])
+      session.rollback()
       throw withAppIndex(err, appIndex)
     }
     const followUps: FollowUp[] = []
-    live.statementFor(client, 'BEGIN', []).succeeded([])
+    session.begin()
     const answers = planned.map(({ statement }) => {
       if (statement.readsFirst) statement.readsFirst.done(rowsOf(results.shift()!))
       const { answer, hiddenRows } = answerOf(
@@ -136,7 +137,7 @@ function captureLibsql(client: Libsql, live: LiveDatabase): void {
       followUps.push(...statement.succeeded(hiddenRows))
       return answer
     })
-    live.statementFor(client, 'COMMIT', []).succeeded([])
+    session.commit()
     await runFollowUps(followUps, execute)
     return answers
   }
@@ -153,14 +154,14 @@ function captureLibsql(client: Libsql, live: LiveDatabase): void {
     try {
       results = await migrate(statements)
     } catch (err) {
-      live.statementFor(client, 'BEGIN', []).succeeded([])
+      session.begin()
       for (const statement of planned) statement.failed()
-      live.statementFor(client, 'ROLLBACK', []).succeeded([])
+      session.rollback()
       throw err
     }
-    live.statementFor(client, 'BEGIN', []).succeeded([])
+    session.begin()
     for (const statement of planned) statement.succeeded([])
-    live.statementFor(client, 'COMMIT', []).succeeded([])
+    session.commit()
     return results
   }
 
@@ -195,7 +196,8 @@ function captureTransaction(tx: Transaction, live: LiveDatabase): void {
   // A statement of the transaction may have changed the schema, which `live` then loads again.
   const ready = readyThrough(live, execute)
   const plan = planOn(live, tx)
-  live.statementFor(tx, 'BEGIN', []).succeeded([])
+  const session = live.session(tx)
+  session.begin()
 
   /** Runs `app` on the transaction's connection; `send` sends the app's statement itself. */
   const run = async (app: Planned['app'], send: (statement: InStatement) => Promise<ResultSet>) => {
@@ -234,14 +236,14 @@ function captureTransaction(tx: Transaction, live: LiveDatabase): void {
     try {
       await rollback()
     } finally {
-      live.statementFor(tx, 'ROLLBACK', []).succeeded([])
+      session.rollback()
     }
   }
   tx.close = () => {
     try {
       close()
     } finally {
-      live.statementFor(tx, 'ROLLBACK', []).succeeded([])
+      session.rollback()
     }
   }
 }

@@ -11,10 +11,17 @@ import { operandValues, type OperandValue } from '../match/operands.js'
 import type { ReadShape } from '../match/readShape.js'
 import { Router } from '../match/router.js'
 import { currentQuery, type LiveQuery } from './liveQuery.js'
-import { ofRows, READS_EVERYTHING, type ChangedTables, type Plan, type WritePlan } from './plan.js'
-import { ConnectionRoles, roleChangeOf } from './roles.js'
+import { ConnectionSession, named, type SessionOwner } from './connection.js'
+import {
+  ofRows,
+  READS_EVERYTHING,
+  roleChangeOf,
+  type ChangedTables,
+  type Plan,
+  type TransactionAction,
+  type WritePlan,
+} from './plan.js'
 import { keyOfValues, SharedReads, WatchedRead, type Joined } from './sharedReads.js'
-import { named, Transactions } from './transactions.js'
 
 type LiveOptions = {
   /** Carries changes to the other servers.
@@ -137,10 +144,18 @@ type Host = {
 class LiveDatabase {
   private readonly engine: Engine
   private catalog: Catalog | undefined
-  /** Connections whose change log follows the loaded catalog (`Engine.changeLog`): the count its rows were read up to. */
-  private loggedUpTo = new WeakMap<object, number>()
+  /** How many times the catalog was forgotten: what was learned of a forgotten one is dropped. */
+  private generation = 0
   private plans = new Map<string, Plan>()
-  private readonly transactions = new Transactions((changes) => this.announce(changes))
+  /** Each connection's session, as its statements told. */
+  private readonly sessions = new WeakMap<object, ConnectionSession>()
+  private readonly owner: SessionOwner = {
+    announce: (changes) => this.announce(changes),
+    forgetSchema: () => this.forgetSchema(),
+    login: () => this.login ?? null,
+  }
+  /** The role the catalog was first loaded as, which every connection starts as. */
+  private login: string | undefined
   private readonly transport: BroadcastTransport | undefined
   private readonly name: string | undefined
   /** The channel of the database's changes, named once the catalog loaded. */
@@ -151,14 +166,10 @@ class LiveDatabase {
   /** A statement may have changed a session's `search_path`, if only for its transaction: an unqualified name may mean
    *  another table than the catalog's `search_path` resolves it to. */
   private pathsDiffer = false
-  /** The role each connection's statements run as, from the catalog's on. */
-  private roles: ConnectionRoles | undefined
   /** What each role sees of the tables (`Access`), by role name: learned by a query run as that role. */
   private access = new Map<string, Map<string, Access>>()
   /** The values Postgres gave a read's operands, by its text and parameters: an identical read doesn't ask again. */
   private knownOperands = new Map<string, OperandValue[]>()
-  /** Connections whose open transaction changed the schema: rolled back, the catalog loaded since is wrong. */
-  private schemaChangedIn = new WeakSet<object>()
 
   constructor(options: LiveOptions, engine: Engine) {
     this.transport = options.transport
@@ -189,10 +200,11 @@ class LiveDatabase {
   readySync(connection: object, { query, exec }: { query(text: string): string; exec(text: string): void }): void {
     if (!this.catalog) this.loaded(this.engine.loadCatalogSync!(query))
     const log = this.engine.changeLog
-    if (!log || this.loggedUpTo.has(connection)) return
+    const session = this.session(connection)
+    if (!log || session.changeLog?.generation === this.generation) return
     const count = Number(query(log.count))
     for (const statement of log.setup(this.catalog!, JSON.parse(query(log.triggers)))) exec(statement)
-    this.loggedUpTo.set(connection, count)
+    session.changeLog = { generation: this.generation, upTo: count }
   }
 
   /** The statements of `text`, once `isReady()`, when sent one by one on any connection they do what `text` does: each
@@ -224,9 +236,15 @@ class LiveDatabase {
     return inOne ? this.engine.split?.(text) : undefined
   }
 
-  /** Whether `connection` is in a transaction, as its statements told. */
-  inTransaction(connection: object): boolean {
-    return this.transactions.isOpen(connection)
+  /** `connection`'s session, as its statements told: its transaction, and the transaction statements a driver runs
+   *  without sending them through `statementFor()` (`ConnectionSession.begin()`, ...). */
+  session(connection: object): ConnectionSession {
+    let session = this.sessions.get(connection)
+    if (!session) {
+      session = new ConnectionSession(this.owner)
+      this.sessions.set(connection, session)
+    }
+    return session
   }
 
   /** Called before each statement, on the connection that runs it, once `isReady()`. Without `rewrite`, the text is
@@ -286,15 +304,6 @@ class LiveDatabase {
     }
   }
 
-  /** After each statement on `connection`, for a driver that tells whether the connection is in a transaction
-   *  (`open`): SQLite rolls one back by itself when some statements fail (`INSERT OR ROLLBACK`, a full disk), and a
-   *  statement the parser can't read may begin or end one. `ended`: how it ended, if it did. */
-  transactionIs(connection: object, open: boolean, ended: 'commit' | 'rollback'): void {
-    if (open === this.transactions.isOpen(connection)) return
-    if (open) this.transactions.apply(connection, 'begin')
-    else this.transactionEnded(connection, ended, false)
-  }
-
   /** `live`: the `.live()` query the statement runs in. */
   private planned(
     connection: object,
@@ -327,7 +336,7 @@ class LiveDatabase {
         break
       case 'unknownWrite':
         if (plan.unread && live) return this.readOfAnything(connection, text, plan, live)
-        if (rewrite && isUnnamed(plan) && this.engine.session && !this.transactions.isOpen(connection))
+        if (rewrite && isUnnamed(plan) && this.engine.session && !this.session(connection).isOpen())
           return this.inOwnTransaction(connection, text, plan)
     }
     const sent = this.statement(
@@ -339,7 +348,7 @@ class LiveDatabase {
     )
     const statement = this.learningAccess(connection, this.withChangeLog(connection, sent, plan))
     const session = this.engine.session
-    if (!session || plan.kind !== 'write' || !rewrite || this.roles!.of(connection) !== null) return statement
+    if (!session || plan.kind !== 'write' || !rewrite || this.session(connection).role() !== null) return statement
     // The role, and what it sees unless known: one round trip.
     const known = JSON.stringify([...this.access.keys()])
     const asks = {
@@ -356,15 +365,17 @@ class LiveDatabase {
     const log = this.engine.changeLog
     if (!log || !(plan.kind === 'logged' || plan.kind === 'unknownWrite' || plan.kind === 'several')) return statement
     const catalog = this.catalog!
+    const session = this.session(connection)
     const read = (): FollowUp => {
-      const after = this.loggedUpTo.get(connection) ?? 0
+      const after = session.changeLog?.upTo ?? 0
       return {
         text: log.read,
         values: [after],
         done: (rows) => {
           this.record(connection, (rows && log.changesOf(rows, after, catalog)) ?? unloggedChanges(plan))
           // Unless the write changed the schema: the log is set up again, from the count then.
-          if (rows?.length && this.loggedUpTo.has(connection)) this.loggedUpTo.set(connection, Number(rows.at(-1)![5]))
+          if (rows?.length && session.changeLog?.generation === this.generation)
+            session.changeLog.upTo = Number(rows.at(-1)![5])
         },
       }
     }
@@ -381,7 +392,7 @@ class LiveDatabase {
     const answer = rows?.[0]?.[0]
     if (!answer) return
     const { role, access } = accessAnswered(answer)
-    this.roles!.answered(connection, role)
+    this.session(connection).roleAnswered(role)
     if (access) this.access.set(role, access)
   }
 
@@ -389,7 +400,7 @@ class LiveDatabase {
    *  role may `SELECT` what it adds (the whole table for an upsert's `xmax` before Postgres 18), and row level security
    *  doesn't filter it, unless the write has a `RETURNING` of its own, filtered the same. */
   private widens(plan: WritePlan, connection: object): boolean {
-    const role = this.roles!.of(connection)
+    const role = this.session(connection).role()
     const access = role === null ? undefined : this.access.get(role)?.get(plan.table.id)
     if (!access) return false
     const readable = access.readable === 'table' || (access.readable === 'columns' && !plan.images.includes('inserted'))
@@ -404,7 +415,7 @@ class LiveDatabase {
       ...statement,
       succeeded: (rows, command) => {
         const followUps = statement.succeeded(rows, command)
-        const role = this.roles!.of(connection)
+        const role = this.session(connection).role()
         if (role === null || this.access.has(role)) return followUps
         return [...followUps, { text: session.access, values: [], done: (rows) => this.learnAccess(rows) }]
       },
@@ -423,22 +434,23 @@ class LiveDatabase {
    *  the next transaction starts once it succeeds (a `COMMIT AND CHAIN` that fails ends without one). */
   private commit(connection: object, text: string, chain = false): Statement {
     let locked: string[] | undefined
-    const { session } = this.engine
+    const session = this.session(connection)
     const queries =
-      session && this.transactions.hasUnnamed(connection)
-        ? namingQueries(session, (tables) => (locked = tables))
+      this.engine.session && session.hasUnnamed()
+        ? namingQueries(this.engine.session, (tables) => (locked = tables))
         : undefined
     return {
       ...this.statement(connection, text, 0, () => []),
       ...(queries ? { beforeCommit: { queries, ownTransaction: false } } : {}),
       succeeded: (_, command) => {
-        if (locked) this.transactions.name(connection, locked)
-        this.transactionEnded(connection, command === 'ROLLBACK' ? 'rollback' : 'commit', chain)
+        if (locked) session.name(locked)
+        if (command === 'ROLLBACK') session.rollback(chain)
+        else session.commit(chain)
         return []
       },
       // On Postgres, the transaction is over: rolled back. SQLite keeps it open (a deferred foreign key failed).
       failed: () => {
-        if (this.engine.failureAbortsTransaction) this.transactionEnded(connection, 'rollback', false)
+        if (this.engine.failureAbortsTransaction) session.rollback()
         return []
       },
     }
@@ -469,7 +481,7 @@ class LiveDatabase {
     live: LiveQuery | undefined,
     sharing: Sharing | undefined,
   ): Statement {
-    const keepsSession = !plan.role && !this.transactions.isOpen(connection)
+    const keepsSession = !plan.role && !this.session(connection).isOpen()
     // A read outside `.live()` is sent as written.
     if (!live)
       return {
@@ -493,7 +505,7 @@ class LiveDatabase {
       hiddenColumns: plan.liveText ? plan.shape.hiddenColumns.length : 0,
       returnsRows: true,
       succeeded: (hiddenRows) => {
-        if (plan.role) this.roles!.changed(connection, plan.role)
+        if (plan.role) this.session(connection).roleChanged(plan.role)
         const rows = plan.liveText && hiddenRows && hiddenRows.length <= PRECISION_BUDGET ? hiddenRows : undefined
         return this.resolve(watched, plan.shape, rows, text, values, connection)
       },
@@ -526,7 +538,7 @@ class LiveDatabase {
       hiddenColumns: 0,
       returnsRows: true,
       succeeded: () => {
-        if (plan.role) this.roles!.changed(connection, plan.role)
+        if (plan.role) this.session(connection).roleChanged(plan.role)
         watched.resolve(undefined)
         return []
       },
@@ -560,7 +572,7 @@ class LiveDatabase {
     connection: object,
   ): FollowUp[] {
     // Inside a transaction, a query of ours failing would fail the caller's transaction.
-    if (this.transactions.isOpen(connection)) {
+    if (this.session(connection).isOpen()) {
       watched.resolve(rows)
       return []
     }
@@ -611,7 +623,7 @@ class LiveDatabase {
     connection: object | undefined,
     rowForm: string,
   ): string | undefined {
-    if (this.sessionsDiffer || (connection && this.transactions.isOpen(connection))) return undefined
+    if (this.sessionsDiffer || (connection && this.session(connection).isOpen())) return undefined
     const valuesKey = keyOfValues(values)
     return valuesKey === undefined ? undefined : `${rowForm}\0${valuesKey}\0${text}`
   }
@@ -645,8 +657,9 @@ class LiveDatabase {
    *  (`Table.ancestors`), or may be (`Table.descendants`), by the columns of the same names. */
   private record(connection: object, changes: Change[]): void {
     const catalog = this.catalog
+    const session = this.session(connection)
     // Without a catalog, a schema change just forgot it: it changed any table.
-    if (!catalog) return this.transactions.record(connection, changes)
+    if (!catalog) return session.record(changes)
     const recorded: Change[] = []
     for (const change of changes) {
       recorded.push(change)
@@ -655,11 +668,11 @@ class LiveDatabase {
       for (const id of table.ancestors) recorded.push({ ...change, table: id })
       for (const id of table.descendants) recorded.push({ ...change, table: id })
     }
-    this.transactions.record(connection, recorded)
+    session.record(recorded)
   }
 
   private statementFailed(connection: object, kept: () => Change[] = () => []): void {
-    if (this.engine.failureAbortsTransaction) this.transactions.failed(connection)
+    if (this.engine.failureAbortsTransaction) this.session(connection).failed()
     else this.record(connection, kept())
   }
 
@@ -675,20 +688,16 @@ class LiveDatabase {
 
   /** Changes of a statement that isn't a single captured write; applies transaction statements and role changes. */
   private changesOf(plan: Plan, connection: object): Change[] {
-    if ('role' in plan && plan.role) this.roles!.changed(connection, plan.role)
+    const session = this.session(connection)
+    if ('role' in plan && plan.role) session.roleChanged(plan.role)
     switch (plan.kind) {
       case 'transaction':
-        if (plan.action === 'commit' || plan.action === 'rollback')
-          this.transactionEnded(connection, plan.action, plan.chain === true)
-        else {
-          this.transactions.apply(connection, plan.action, plan.savepoint)
-          this.roles!.transaction(connection, plan.action)
-        }
+        transition(session, plan.action, plan.savepoint, plan.chain === true)
         return []
       case 'unknownWrite':
         if (plan.schemaChange) {
           this.forgetSchema()
-          if (this.transactions.isOpen(connection)) this.schemaChangedIn.add(connection)
+          session.schemaChanged()
         }
         return unknownChanges(plan.tables)
       case 'write':
@@ -705,21 +714,6 @@ class LiveDatabase {
       default:
         return []
     }
-  }
-
-  /** A transaction's end on `connection`; `chain`: the next one begins at once. */
-  private transactionEnded(connection: object, action: 'commit' | 'rollback', chain: boolean): void {
-    // A `COMMIT` of a transaction a statement failed in rolls it back.
-    const ended = this.transactions.hasFailed(connection) ? 'rollback' : action
-    if (this.schemaChangedIn.has(connection)) {
-      this.schemaChangedIn.delete(connection)
-      if (ended === 'rollback') this.forgetSchema()
-    }
-    this.transactions.apply(connection, ended)
-    this.roles!.transaction(connection, ended)
-    if (!chain) return
-    this.transactions.apply(connection, 'begin')
-    this.roles!.transaction(connection, 'begin')
   }
 
   /** `plan`, sent with images of the rows it writes, and the rows it will write as they are before it when the driver
@@ -758,7 +752,7 @@ class LiveDatabase {
   /** Of `cascades`, those to read: a live read here reads their table or one past it, and the connection's role reads
    *  their rows unfiltered, as the cascades before them, which they're read through. */
   private cascadesRead(cascades: Cascade[], connection: object): Cascade[] {
-    const role = this.roles!.of(connection)
+    const role = this.session(connection).role()
     const access = role === null ? undefined : this.access.get(role)
     const { router } = this.host()
     return cascades.flatMap((cascade) => {
@@ -844,7 +838,7 @@ class LiveDatabase {
   private loaded(catalog: Catalog): void {
     this.catalog = catalog
     if (this.pathsDiffer) this.catalog.searchPath = undefined
-    this.roles ??= new ConnectionRoles(this.catalog.role)
+    this.login ??= this.catalog.role
     this.access.set(this.catalog.role, this.catalog.access)
     // The app's name for the database, or its own. One no other process opens is a channel of its own: another one in
     // this process is another database.
@@ -868,7 +862,7 @@ class LiveDatabase {
 
   private forgetSchema(): void {
     this.catalog = undefined
-    this.loggedUpTo = new WeakMap()
+    this.generation++
     this.plans = new Map()
     this.knownOperands = new Map()
     // The tables may be others: each role's access is learned again.
@@ -1041,6 +1035,29 @@ function assumedOld(now: Row, { table, assigned }: WritePlan): Row {
   if (table.updateChangesOtherColumns) return {}
   const kept = table.columns.filter((c) => !c.generated && !assigned.includes(c.name))
   return Object.fromEntries(kept.map((c) => [c.name, now[c.name]!]))
+}
+
+/** Applies a transaction statement that succeeded to `session`. */
+function transition(
+  session: ConnectionSession,
+  action: TransactionAction,
+  savepoint: string | undefined,
+  chain: boolean,
+) {
+  switch (action) {
+    case 'begin':
+      return session.begin()
+    case 'commit':
+      return session.commit(chain)
+    case 'rollback':
+      return session.rollback(chain)
+    case 'savepoint':
+      return session.savepoint(savepoint!)
+    case 'release':
+      return session.release(savepoint!)
+    case 'rollbackTo':
+      return session.rollbackTo(savepoint!)
+  }
 }
 
 /** A statement after which the connection it ran on may answer reads differently from the others. */

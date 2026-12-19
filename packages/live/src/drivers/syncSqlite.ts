@@ -22,6 +22,9 @@ type SyncStatement = {
   readonly prepare: (text: string) => Record<string, (...params: unknown[]) => unknown>
 }
 
+/** The savepoint the driver's transaction function sets inside another, as told to the session. */
+const SAVEPOINT = '__live'
+
 /** How a method returns rows: as objects, as arrays, or in a form whose last columns can't be taken (one value per
  *  row, nested by table, as bytes, or as they're read). */
 type RowsKind = 'objects' | 'arrays' | 'other'
@@ -57,13 +60,10 @@ function captureSyncSqlite(driver: SyncSqlite, live: LiveDatabase) {
     return result
   }
   /** After a statement of the app's: the transaction the driver is in, then the queries of ours the statement needs. */
+  const session = live.session(db)
   const settle = (followUps: FollowUp[], ended: 'commit' | 'rollback') => {
-    live.transactionIs(db, driver.inTransaction(), ended)
+    session.reconcile(driver.inTransaction(), ended)
     for (const followUp of followUps) runFollowUp(followUp)
-  }
-  /** A transaction statement of ours, for one the driver runs without a statement of the app's: told as it runs. */
-  const control = (text: string) => {
-    live.statementFor(db, text, []).succeeded([])
   }
   /** Plans a statement of the app's, called with `params` through a method that returns rows as `rows`. */
   const plan = (statement: SyncStatement, params: unknown[], rows: RowsKind) => {
@@ -142,16 +142,20 @@ function captureSyncSqlite(driver: SyncSqlite, live: LiveDatabase) {
     transaction(call: (...args: unknown[]) => unknown) {
       return function (this: unknown, ...args: unknown[]) {
         const nested = driver.inTransaction()
-        control(nested ? 'SAVEPOINT "__live"' : 'BEGIN')
+        if (nested) session.savepoint(SAVEPOINT)
+        else session.begin()
         let result: unknown
         try {
           result = call.apply(this, args)
         } catch (err) {
-          if (nested) control('ROLLBACK TO "__live"')
-          control(nested ? 'RELEASE "__live"' : 'ROLLBACK')
+          if (nested) {
+            session.rollbackTo(SAVEPOINT)
+            session.release(SAVEPOINT)
+          } else session.rollback()
           throw err
         }
-        control(nested ? 'RELEASE "__live"' : 'COMMIT')
+        if (nested) session.release(SAVEPOINT)
+        else session.commit()
         return result
       }
     },

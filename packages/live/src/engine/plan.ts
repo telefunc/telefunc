@@ -1,5 +1,5 @@
-export { planRead, writesReached, ofRows, READS_EVERYTHING }
-export type { Plan, ReadPlan, WritePlan, TransactionAction, ChangedTables }
+export { planRead, writesReached, ofRows, roleChangeOf, READS_EVERYTHING, ROLE_SETTINGS }
+export type { Plan, ReadPlan, WritePlan, TransactionAction, ChangedTables, RoleChange, SettingName }
 
 import { callsVolatile, union, type Catalog, type Table } from '../core/catalog.js'
 import type { Cascade } from '../core/effects.js'
@@ -7,7 +7,6 @@ import type { Node } from '../core/tree.js'
 import { HIDDEN_PREFIX, type TableSet } from '../core/vocabulary.js'
 import { instrument } from '../match/instrument.js'
 import { analyzeRead, type ReadShape } from '../match/readShape.js'
-import type { RoleChange, SettingName } from './roles.js'
 
 type TransactionAction = 'begin' | 'commit' | 'rollback' | 'savepoint' | 'release' | 'rollbackTo'
 
@@ -99,6 +98,22 @@ type Plan =
    *  change besides. */
   | { kind: 'logged'; tables: ChangedTables; also: ChangedTables }
 
+/**
+ * How a statement changes its session's role (`Plan.role`):
+ * - `set`: to the role `SET [LOCAL] ROLE` names.
+ * - `unknown`: to a role it doesn't name: a function of the app's, `DO`, `CALL`, `set_config()` of the role,
+ *   `RESET ROLE`, `SET ROLE NONE`, `SESSION AUTHORIZATION`, `RESET ALL`, `DISCARD`.
+ */
+type RoleChange = { kind: 'set'; role: string; local: boolean } | { kind: 'unknown' }
+
+/** The setting a `set_config()` call sets: written out, a parameter (its index in the values), or an expression
+ *  (`undefined`). */
+type SettingName = { constant: string | null } | { param: number } | undefined
+
+const UNKNOWN_ROLE: RoleChange = { kind: 'unknown' }
+/** The settings naming a session's role. */
+const ROLE_SETTINGS = new Set(['role', 'session_authorization'])
+
 /** A read of every table, whose result can't be bounded. */
 const READS_EVERYTHING: ReadShape = { aliases: [], alsoReads: 'all', hiddenColumns: [], operands: [] }
 
@@ -143,4 +158,15 @@ function writesReached(shape: ReadShape, catalog: Catalog): TableSet | undefined
 /** What a statement that changes rows only may change: `'unnamed'` for every table. */
 function ofRows(tables: TableSet): ChangedTables {
   return tables === 'all' ? 'unnamed' : tables
+}
+
+/** How a statement's `set_config()` calls, setting `settings` with `values`, change its session's role: to one they
+ *  don't name when one may set it; `undefined` when none does. */
+function roleChangeOf(settings: SettingName[], values: readonly unknown[]): RoleChange | undefined {
+  return settings.some((setting) => setsRole(setting, values)) ? UNKNOWN_ROLE : undefined
+}
+
+function setsRole(setting: SettingName, values: readonly unknown[]): boolean {
+  const name = !setting ? undefined : 'constant' in setting ? setting.constant : values[setting.param]
+  return typeof name !== 'string' || ROLE_SETTINGS.has(name.toLowerCase())
 }

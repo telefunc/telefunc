@@ -34,7 +34,7 @@ function capturePglite(pglite: Pglite, live: LiveDatabase): void {
   const turns = new Turns()
   const ready = captureExecutor(pglite, pglite, live, startingStatements(pglite), transaction, turns)
   // PGlite sends its own `BEGIN` and `COMMIT`, past `query()`.
-  const control = (text: string) => live.statementFor(pglite, text, []).succeeded([])
+  const session = live.session(pglite)
   pglite.transaction = <T>(callback: (tx: Transaction) => Promise<T>): Promise<T> =>
     turns.take(pglite, () => runTransaction(callback))
   async function runTransaction<T>(callback: (tx: Transaction) => Promise<T>): Promise<T> {
@@ -45,13 +45,13 @@ function capturePglite(pglite: Pglite, live: LiveDatabase): void {
       result = await transaction(async (tx) => {
         const query = tx.query.bind(tx)
         let rolledBack = false
-        control('BEGIN')
+        session.begin()
         captureExecutor(tx, pglite, live, () => false, transaction, turns)
         const rollback = tx.rollback.bind(tx)
         tx.rollback = async () => {
           await rollback()
           rolledBack = true
-          control('ROLLBACK')
+          session.rollback()
         }
         const result = await callback(tx)
         if (rolledBack) return result
@@ -62,7 +62,7 @@ function capturePglite(pglite: Pglite, live: LiveDatabase): void {
       })
     } catch (err) {
       if (commit) commit.failed()
-      else control('ROLLBACK')
+      else session.rollback()
       throw err
     }
     commit?.succeeded([])

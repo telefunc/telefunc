@@ -67,6 +67,7 @@ function captureSession(session: D1Session, db: D1, live: LiveDatabase): () => P
   const prepare = session.prepare.bind(session)
   const batch = session.batch.bind(session)
   const prepared = new WeakMap<D1Statement, Prepared>()
+  const database = live.session(db)
   const ready = async () => {
     if (live.isReady()) return
     await live.ready(async (text) => (await prepare(text).raw())[0]![0] as string)
@@ -173,20 +174,20 @@ function captureSession(session: D1Session, db: D1, live: LiveDatabase): () => P
       results = await batch(sentStatements)
     } catch (err) {
       // It rolled back whole.
-      live.statementFor(db, 'BEGIN', []).succeeded([])
+      database.begin()
       for (const { statement } of planned) statement.failed()
-      live.statementFor(db, 'ROLLBACK', []).succeeded([])
+      database.rollback()
       throw err
     }
     const followUps: FollowUp[] = []
-    live.statementFor(db, 'BEGIN', []).succeeded([])
+    database.begin()
     const answers = planned.map(({ statement }) => {
       if (statement.readsFirst) statement.readsFirst.done(rowsOf(results.shift()!))
       const result = results.shift()!
       followUps.push(...statement.succeeded(takeHiddenValues(result.results, hiddenNames(statement), false)))
       return statement.returnsRows ? result : { ...result, results: [] }
     })
-    live.statementFor(db, 'COMMIT', []).succeeded([])
+    database.commit()
     await runFollowUps(followUps)
     return answers
   }

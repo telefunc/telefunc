@@ -101,7 +101,7 @@ function capturePostgresJs(sql: PostgresJs, live: LiveDatabase): void {
     const callback = args.pop() as (scope: Scope) => unknown
     return begin(...args, (scope: Scope) => {
       const transaction = {}
-      control(live, transaction, 'BEGIN')
+      live.session(transaction).begin()
       captureScope(scope, transaction, target, targets)
       return callback(scope)
     })
@@ -123,13 +123,13 @@ function captureScope(scope: Scope, transaction: object, client: Target, targets
   scope.savepoint = (...args) => {
     const callback = args.pop() as (inner: Scope) => unknown
     // postgres.js names its savepoint and sends it before the callback: ours stands for it.
-    const name = `"${HIDDEN_PREFIX}${savepoints++}"`
-    control(live, transaction, `SAVEPOINT ${name}`)
+    const name = `${HIDDEN_PREFIX}${savepoints++}`
+    live.session(transaction).savepoint(name)
     const done = savepoint(...args, (inner: Scope) => {
       captureScope(inner, transaction, client, targets)
       return callback(inner)
     })
-    done.catch(() => control(live, transaction, `ROLLBACK TO SAVEPOINT ${name}`))
+    done.catch(() => live.session(transaction).rollbackTo(name))
     return done
   }
 }
@@ -334,11 +334,6 @@ function ours(sql: PostgresJs, text: string, values: unknown[] = []): Query {
   const query = sql.unsafe(text, values).values()
   Object.defineProperty(query, OURS, { value: true })
   return query
-}
-
-/** A transaction statement postgres.js sends where it isn't captured. */
-function control(live: LiveDatabase, connection: object, text: string): void {
-  live.statementFor(connection, text, []).succeeded([])
 }
 
 function handlerOf(sql: PostgresJs): Query['handler'] {

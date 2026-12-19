@@ -39,7 +39,7 @@ async function inOneTransaction<R>(
   steps: string[],
   send: (text: string) => Promise<R>,
 ): Promise<R[]> {
-  const own = !live.inTransaction(connection)
+  const own = !live.session(connection).isOpen()
   const results: R[] = []
   try {
     if (own) await send('BEGIN')
