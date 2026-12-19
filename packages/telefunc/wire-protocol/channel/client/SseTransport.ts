@@ -779,8 +779,11 @@ class SseTransport implements UpgradeSource {
       post.frames++
     }
     this.carried = waits
-    // What doesn't fit of the RECEIPT owed rides the next POST.
-    const rider = this.link.ingress.takeRider(this.owner.ssePostLimit - post.body - U32_SIZE)
+    // What doesn't fit of the RECEIPT owed rides the next POST. A POST's first frame always fits (`fitsPost`): the
+    // receipt then takes at least what tells the server something new.
+    const { ingress } = this.link
+    const room = this.owner.ssePostLimit - post.body - U32_SIZE
+    const rider = ingress.takeRider(post.frames === 0 ? Math.max(room, ingress.leastRiderBytes) : room)
     if (rider !== null) {
       rode.push({ frame: rider, deadline: Number.POSITIVE_INFINITY })
       post.body += U32_SIZE + rider.byteLength

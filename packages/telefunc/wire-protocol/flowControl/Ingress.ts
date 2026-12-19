@@ -28,8 +28,9 @@ type Read = { n: number; at: number }
  *  channels owe the sender. Its RECEIPTs carry all three. */
 class Ingress {
   private readonly owner: IngressOwner
-  /** The bytes read that count (`countsFrontier`). */
+  /** The bytes read that count (`countsFrontier`), and those the last receipt said. */
   private frontier = 0
+  private reported = 0
   private read: Read = { n: 0, at: 0 }
   /** The newest mark that arrived since the last receipt, and an earlier one read apart from it. */
   private latest: { mark: number; read: Read } | null = null
@@ -113,10 +114,29 @@ class Ingress {
     this.owner.sendReceipt(this.take(), urgency)
   }
 
-  /** Returns null when no receipt is due or its header and timing exceed the budget. Remaining grants and releases stay pending. */
+  /** Returns null when no receipt is due, or none in `maxBytes` tells the sender anything new. Remaining grants and
+   *  releases stay pending. */
   takeRider(maxBytes = Number.POSITIVE_INFINITY): Uint8Array<ArrayBuffer> | null {
-    if (this.owed === null || this.headBytes() > maxBytes) return null
+    if (this.owed === null) return null
+    const news = this.newsBytes()
+    // With nothing new to tell, nothing is owed.
+    if (news === null) this.owed = null
+    if (news === null || this.headBytes() + news > maxBytes) return null
     return this.take(maxBytes)
+  }
+
+  /** The bytes of the least receipt owed that tells the sender something new. */
+  get leastRiderBytes(): number {
+    return this.headBytes() + (this.newsBytes() ?? 0)
+  }
+
+  /** The bytes past its head of the least receipt that tells the sender something new: none for a mark's timing or more
+   *  read, else a row, else a release; null where it would tell nothing new. */
+  private newsBytes(): number | null {
+    if (this.latest !== null || this.frontier !== this.reported) return 0
+    if (this.rows.size > 0) return RECEIPT_ROW_BYTES
+    if (this.released.size > 0) return 2 * RECEIPT_RELEASE_BYTES
+    return null
   }
 
   /** The bytes of the receipt owed ahead of its releases and rows: its header, flags and timing. */
@@ -161,6 +181,7 @@ class Ingress {
       }
     }
     if (this.rows.size === 0 && this.released.size === 0) this.owed = null
+    this.reported = this.frontier
     return encode.receipt({ frontier: this.frontier >>> 0, timing, released, rows })
   }
 }
