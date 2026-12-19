@@ -295,7 +295,7 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
 
   carry(frame: Uint8Array<ArrayBuffer>): void {
     const { mode } = this
-    if (mode.kind !== 'socket') return this.send(frame)
+    assert(mode.kind === 'socket')
     if (this.admit(frame)) mode.sender.carry(frame)
   }
 
