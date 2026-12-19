@@ -83,7 +83,10 @@ class Tally {
   /** Counts a change to a row of `alias`: `old` and `now` when they may match, `surely` when both surely do; `several`
    *  when every row matching `old` (the columns it has) may be gone. Whether the result can differ from what the read
    *  returned. */
-  changed(alias: Alias, old: Row | undefined, now: Row | undefined, surely: boolean, several: boolean): boolean {
+  changed(
+    alias: Alias,
+    { old, now, surely, several }: { old?: Row; now?: Row; surely: boolean; several: boolean },
+  ): boolean {
     const touched: string[] = []
     for (const [source, { alias: sourceAlias, columns }] of this.shape.sources.entries()) {
       if (sourceAlias !== alias) continue
@@ -105,7 +108,7 @@ class Tally {
         )
       if ((old && !before) || (now && !after)) return true
       // Counted where it was.
-      if (surely && before && after && before.group === after.group && before.entry === after.entry) continue
+      if (surely && samePlace(before, after)) continue
       if (before) {
         const counted = this.countAt(before)
         counted.lo = Math.max(0, counted.lo - 1)
@@ -155,24 +158,10 @@ class Tally {
     if (typeof text !== 'string') return UNKNOWN
     const holds = (order: number) => (COMPARISONS[operator]!(order as -1 | 0 | 1) ? TRUE : FALSE)
     if (aggregate.kind === 'count' || aggregate.kind === 'countDistinct') {
-      const { lo, hi } = aggregate.kind === 'count' ? total(counts) : this.distinct(aggregate.column, counts)
-      const n = Number(text)
-      if (!Number.isFinite(n)) return UNKNOWN
-      // How the counts from `lo` to `hi` compare with `n`: as the ends do, or as `n` itself when it's between them.
-      const orders = [Math.sign(lo - n), Math.sign(hi - n), ...(lo < n && n < hi && Number.isInteger(n) ? [0] : [])]
-      return orders.reduce<Truth>((truth, order) => truth | holds(order), 0)
+      const range = aggregate.kind === 'count' ? total(counts) : this.distinct(aggregate.column, counts)
+      return countHolds(range, text, holds)
     }
-    if (aggregate.kind === 'sum') {
-      const sum = sumOf(aggregate.column, counts)
-      const whole = WHOLE.exec(text)
-      if (!sum || !whole) return UNKNOWN
-      if (sum.rows.hi === 0) return NULL
-      const n = BigInt(whole[1]!)
-      const sign = (x: bigint) => (x < ZERO ? -1 : x > ZERO ? 1 : 0)
-      const orders = [sign(sum.lo - n), sign(sum.hi - n), ...(sum.lo < n && n < sum.hi ? [0] : [])]
-      // Without a value counted, the sum is `NULL`.
-      return orders.reduce<Truth>((truth, order) => truth | holds(order), sum.rows.lo === 0 ? NULL : 0)
-    }
+    if (aggregate.kind === 'sum') return sumHolds(sumOf(aggregate.column, counts), text, holds)
     const extreme = this.extreme(aggregate, counts)
     if (!extreme) return UNKNOWN
     if (extreme.value === null) return NULL
@@ -266,6 +255,31 @@ class Tally {
     }
     return count
   }
+}
+
+function samePlace(a: Place | undefined, b: Place | undefined): boolean {
+  return a !== undefined && b !== undefined && a.group === b.group && a.entry === b.entry
+}
+
+/** How a count from `lo` to `hi` compares with `text` (`holds`): as the ends do, or as `text` itself when it's between
+ *  them. */
+function countHolds({ lo, hi }: { lo: number; hi: number }, text: string, holds: (order: number) => Truth): Truth {
+  const n = Number(text)
+  if (!Number.isFinite(n)) return UNKNOWN
+  const orders = [Math.sign(lo - n), Math.sign(hi - n), ...(lo < n && n < hi && Number.isInteger(n) ? [0] : [])]
+  return orders.reduce<Truth>((truth, order) => truth | holds(order), 0)
+}
+
+/** As `countHolds()`, for the `sumOf()` integers. */
+function sumHolds(sum: ReturnType<typeof sumOf>, text: string, holds: (order: number) => Truth): Truth {
+  const whole = WHOLE.exec(text)
+  if (!sum || !whole) return UNKNOWN
+  if (sum.rows.hi === 0) return NULL
+  const n = BigInt(whole[1]!)
+  const sign = (x: bigint) => (x < ZERO ? -1 : x > ZERO ? 1 : 0)
+  const orders = [sign(sum.lo - n), sign(sum.hi - n), ...(sum.lo < n && n < sum.hi ? [0] : [])]
+  // Without a value counted, the sum is `NULL`.
+  return orders.reduce<Truth>((truth, order) => truth | holds(order), sum.rows.lo === 0 ? NULL : 0)
 }
 
 /** Whether a set operation's output row is in its result. */

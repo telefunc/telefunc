@@ -62,14 +62,14 @@ describe('Tally', () => {
   it("keeps a group out of the result while its counts can't cross the bound", () => {
     const tally = tallyOf(2, '>')
     const row = { user_id: '1' }
-    expect(tally.changed(todos, undefined, row, true, false)).toBe(false)
-    expect(tally.changed(todos, undefined, row, true, false)).toBe(true)
+    expect(tally.changed(todos, { now: row, surely: true, several: false })).toBe(false)
+    expect(tally.changed(todos, { now: row, surely: true, several: false })).toBe(true)
   })
 
   // Every todo of user 1 may be gone: the count is anywhere from 0 to 5, 3 among them.
   it('counts a group whose count may reach an equal bound between its ends', () => {
     const tally = tallyOf(5, '=')
-    expect(tally.changed(todos, { user_id: '1' }, undefined, false, true)).toBe(true)
+    expect(tally.changed(todos, { old: { user_id: '1' }, surely: false, several: true })).toBe(true)
   })
 
   // `SELECT user_id FROM todos GROUP BY user_id HAVING count(*) > 1`: user 1 has 5 todos and is in the result. A
@@ -89,37 +89,49 @@ describe('Tally', () => {
     }
     const tally = Tally.of(shape, ['1'], [['1']], [[JSON.stringify(['0', '1']), '6']])!
     const row = { user_id: '1' }
-    const invalidated = [tally.changed(todos, undefined, row, true, false)]
-    for (let i = 0; i < 5; i++) invalidated.push(tally.changed(todos, row, undefined, true, false))
+    const invalidated = [tally.changed(todos, { now: row, surely: true, several: false })]
+    for (let i = 0; i < 5; i++) invalidated.push(tally.changed(todos, { old: row, surely: true, several: false }))
     expect(invalidated.some(Boolean)).toBe(true)
   })
 
   describe('sum()', () => {
     // 5 + 7 = 12, in the result: with a 3 counted or not, the sum is 12 or 15, more than 10 either way.
     it('keeps a group in the result while an insert only raises its sum above the bound', () => {
-      expect(sumTallyOf([5, 7], '>', 10, true).changed(todos, undefined, todo(3), true, false)).toBe(false)
+      expect(sumTallyOf([5, 7], '>', 10, true).changed(todos, { now: todo(3), surely: true, several: false })).toBe(
+        false,
+      )
     })
 
     // A -4 counted or not: 8 or 12, and 8 isn't more than 10.
     it('invalidates a group in the result that a negative value may take below the bound', () => {
-      expect(sumTallyOf([5, 7], '>', 10, true).changed(todos, undefined, todo(-4), true, false)).toBe(true)
+      expect(sumTallyOf([5, 7], '>', 10, true).changed(todos, { now: todo(-4), surely: true, several: false })).toBe(
+        true,
+      )
     })
 
     // 8, not in the result: a -2 gives 6 or 8, a 5 gives 8 or 13.
     it('keeps a group out of the result while its sum stays below the bound', () => {
-      expect(sumTallyOf([8], '>', 10, false).changed(todos, undefined, todo(-2), true, false)).toBe(false)
-      expect(sumTallyOf([8], '>', 10, false).changed(todos, undefined, todo(5), true, false)).toBe(true)
+      expect(sumTallyOf([8], '>', 10, false).changed(todos, { now: todo(-2), surely: true, several: false })).toBe(
+        false,
+      )
+      expect(sumTallyOf([8], '>', 10, false).changed(todos, { now: todo(5), surely: true, several: false })).toBe(true)
     })
 
     // `sum()` of no value but `NULL` is `NULL`, which no comparison keeps; a 0 counted makes it 0.
     it('keeps a group summing no value out of the result until a value comes', () => {
-      expect(sumTallyOf([null], '=', 0, false).changed(todos, undefined, todo(null), true, false)).toBe(false)
-      expect(sumTallyOf([null], '=', 0, false).changed(todos, undefined, todo(0), true, false)).toBe(true)
+      expect(sumTallyOf([null], '=', 0, false).changed(todos, { now: todo(null), surely: true, several: false })).toBe(
+        false,
+      )
+      expect(sumTallyOf([null], '=', 0, false).changed(todos, { now: todo(0), surely: true, several: false })).toBe(
+        true,
+      )
     })
 
     // -3 + -3 = -6, in the result: a -3 gone or not, -3 or -6, and -3 isn't less than -5.
     it('invalidates a group whose negative values a delete may take above the bound', () => {
-      expect(sumTallyOf([-3, -3], '<', -5, true).changed(todos, todo(-3), undefined, true, false)).toBe(true)
+      expect(sumTallyOf([-3, -3], '<', -5, true).changed(todos, { old: todo(-3), surely: true, several: false })).toBe(
+        true,
+      )
     })
   })
 })

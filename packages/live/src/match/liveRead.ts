@@ -116,7 +116,7 @@ class LiveRead {
     const matching = this.matchingOf(alias, change)
     if (!matching) return false
     const { old, now, oldSurely, newSurely, several } = matching
-    if (this.tally) return this.tally.changed(alias, old, now, oldSurely && newSurely, several)
+    if (this.tally) return this.tally.changed(alias, { old, now, surely: oldSurely && newSurely, several })
     const result = this.result
     if (!result) return true
     switch (alias.role) {
