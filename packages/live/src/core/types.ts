@@ -1,4 +1,5 @@
 export { compareValues, valueKey, tupleKey, hasCanonicalText, likeable, compareAlike, paramText }
+export { isJson, memberText, MEMBER_TEXT }
 export type { HiddenValue }
 
 import type { Column } from './catalog.js'
@@ -140,6 +141,37 @@ const FAMILIES = new Map([
 
 function family([schema, name]: readonly [string, string]): string {
   return `${schema}.${schema === 'pg_catalog' ? (FAMILIES.get(name) ?? name) : name}`
+}
+
+/** Whether `column` holds Postgres's `json` or `jsonb`, after domains. */
+function isJson({ base: [schema, name] }: Column): boolean {
+  return schema === 'pg_catalog' && (name === 'json' || name === 'jsonb')
+}
+
+/** What `->> key` gives of a `json` or `jsonb` value in its text form: a string member's value, `null` for a missing or
+ *  `null` member; `undefined` for another member, whose text Postgres prints its own way, or a value not an object.
+ *  Like Postgres, it takes the last of duplicate keys. */
+function memberText(text: string, key: string): string | null | undefined {
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    return undefined
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const member = Object.hasOwn(value, key) ? (value as Record<string, unknown>)[key] : null
+  return member === null || typeof member === 'string' ? member : undefined
+}
+
+/** The `text` `->>` gives, of the database's collation: equal values are the same text, and their order isn't known. */
+const MEMBER_TEXT: Column = {
+  name: '->>',
+  category: 'S',
+  type: 'text',
+  sqlType: 'pg_catalog.text',
+  base: ['pg_catalog', 'text'],
+  orderableText: false,
+  deterministic: true,
 }
 
 /** The text Postgres receives for a bound parameter, or `undefined` when it isn't a plain scalar. */

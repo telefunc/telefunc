@@ -20,7 +20,7 @@ import type { Column } from '../core/catalog.js'
 import type { Comparison } from '../core/dialect.js'
 import type { Node } from '../core/tree.js'
 import { names } from '../core/tree.js'
-import { compareValues, hasCanonicalText, likeable } from '../core/types.js'
+import { compareValues, hasCanonicalText, isJson, likeable, memberText, MEMBER_TEXT } from '../core/types.js'
 import type { Row } from '../core/vocabulary.js'
 import { isOperand, type OperandValue, type Operands } from './operands.js'
 
@@ -35,8 +35,13 @@ const ALWAYS: Condition = () => TRUE | FALSE | NULL
 /** A test of one row, given the read's operands (`Operands`) as Postgres gave them. */
 type Condition = (row: Row, operands: readonly OperandValue[]) => Truth
 
-/** Where a scalar's value comes from: a column of the row being tested, or an operand of the read. */
-type ValueSource = { kind: 'column'; column: Column } | { kind: 'operand'; index: number } | { kind: 'unknown' }
+/** Where a scalar's value comes from: a column of the row being tested, a member of its `json` or `jsonb` column by a
+ *  constant key (`column ->> 'key'`), or an operand of the read. */
+type ValueSource =
+  | { kind: 'column'; column: Column }
+  | { kind: 'member'; column: Column; key: string }
+  | { kind: 'operand'; index: number }
+  | { kind: 'unknown' }
 
 /** Compiles `node` into a test of one row. `resolve` maps a column reference to the row's column, or `undefined` when
  *  it belongs to another table: then the condition says nothing about the row (all outcomes possible). Parameters
@@ -92,20 +97,20 @@ function compileExpression(
   const operator = names(expr.name)[0]!
   const left = scalar(expr.lexpr)
   // An operand compared with a column is read as the column's type.
-  const as = left.kind === 'column' ? left.column : undefined
+  const as = typeOf(left)
   switch (expr.kind) {
     // Checked before the operands are registered: one cast to the column's type may not parse (`data ? 'key'`), failing
     // the query that evaluates them all.
     case 'AEXPR_OP': {
       if (!COMPARISONS[operator]) return ALWAYS
       const right = scalar(expr.rexpr, { as })
-      const leftOperand = right.kind === 'column' ? scalar(expr.lexpr, { as: right.column }) : left
+      const leftOperand = typeOf(right) ? scalar(expr.lexpr, { as: typeOf(right) }) : left
       return comparison(operator, leftOperand, right)
     }
     case 'AEXPR_DISTINCT':
     case 'AEXPR_NOT_DISTINCT': {
       const right = scalar(expr.rexpr, { as })
-      const leftOperand = right.kind === 'column' ? scalar(expr.lexpr, { as: right.column }) : left
+      const leftOperand = typeOf(right) ? scalar(expr.lexpr, { as: typeOf(right) }) : left
       const distinct = expr.kind === 'AEXPR_DISTINCT'
       return (row, operands) => {
         const a = read(leftOperand, row, operands)
@@ -140,8 +145,8 @@ function compileExpression(
         const value = read(left, row, operands)
         // `ANY` and `ALL` of a `NULL` array are `NULL`.
         if (list === null) return NULL
-        if (!Array.isArray(list) || left.kind !== 'column') return ALWAYS(row, operands)
-        const parts = list.map((item) => truthOf(operator, value, item, left.column))
+        if (!Array.isArray(list) || !as) return ALWAYS(row, operands)
+        const parts = list.map((item) => truthOf(operator, value, item, as))
         return parts.reduce((acc, t) => (isAny ? or : and)(acc, t), isAny ? FALSE : TRUE)
       }
     }
@@ -222,10 +227,20 @@ function valueSource(
     const column = resolve(node)
     return column ? { kind: 'column', column } : { kind: 'unknown' }
   }
+  const member = node.A_Expr?.kind === 'AEXPR_OP' && names(node.A_Expr.name)[0] === '->>' ? node.A_Expr : undefined
+  if (member?.lexpr.ColumnRef && typeof member.rexpr.A_Const?.sval?.sval === 'string') {
+    const column = resolve(member.lexpr)
+    if (column && isJson(column)) return { kind: 'member', column, key: member.rexpr.A_Const.sval.sval }
+  }
   // A cast of a column changes how it compares.
   if (n(node, 'TypeCast') && !isOperand(node)) return { kind: 'unknown' }
   const index = registry.of(node, comparison)
   return index === undefined ? { kind: 'unknown' } : { kind: 'operand', index }
+}
+
+/** The type of a value of the row: a column's, or `text` for a `json` member's. */
+function typeOf(source: ValueSource): Column | undefined {
+  return source.kind === 'column' ? source.column : source.kind === 'member' ? MEMBER_TEXT : undefined
 }
 
 /** `undefined`: unknown. */
@@ -233,6 +248,10 @@ function read(source: ValueSource, row: Row, operands: readonly OperandValue[]):
   switch (source.kind) {
     case 'column':
       return row[source.column.name]
+    case 'member': {
+      const text = row[source.column.name]
+      return typeof text === 'string' ? memberText(text, source.key) : text
+    }
     case 'operand': {
       const value = operands[source.index]
       return typeof value === 'string' || value === null ? value : undefined
@@ -271,10 +290,9 @@ function compare(
   const a = read(left, row, operands)
   const b = read(right, row, operands)
   // Two columns of different types: the type to compare as isn't known.
-  if (left.kind === 'column' && right.kind === 'column' && left.column.type !== right.column.type)
-    return truthOf(operator, a, b, undefined)
-  const column = left.kind === 'column' ? left.column : right.kind === 'column' ? right.column : undefined
-  return truthOf(operator, a, b, column)
+  const [x, y] = [typeOf(left), typeOf(right)]
+  if (x && y && x.type !== y.type) return truthOf(operator, a, b, undefined)
+  return truthOf(operator, a, b, x ?? y)
 }
 
 /** `a operator b`, both in Postgres's text form, compared as values of `column` (`undefined`: unknown). */
@@ -304,7 +322,7 @@ function like(
     const text = read(pattern, row, operands)
     if (value === undefined || text === undefined) return TRUE | FALSE | NULL
     if (value === null || text === null) return NULL
-    const column = left.kind === 'column' ? left.column : undefined
+    const column = typeOf(left)
     // Case folding beyond ASCII depends on the database's locale.
     const ascii = /^[\x00-\x7f]*$/
     if (!column || !likeable(column)) return TRUE | FALSE
