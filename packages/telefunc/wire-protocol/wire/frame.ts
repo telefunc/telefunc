@@ -219,11 +219,11 @@ function encodeBareFrame(tag: number, index = 0, seq = 0): Uint8Array<ArrayBuffe
   return frame
 }
 
-/** A close's frame that says what its sender read: a seq's low 32 bits, as a grant row carries it. */
-function encodeReadThrough(tag: number, index: number, lastSeq: number, seq: number): Uint8Array<ArrayBuffer> {
+/** A frame whose payload is one u32 (mod 2^32). */
+function encodeU32Frame(tag: number, index: number, value: number, seq: number): Uint8Array<ArrayBuffer> {
   const frame = new Uint8Array(HEADER + 4)
   writeHeader(frame, tag, index, seq)
-  writeU32(frame, HEADER, lastSeq)
+  writeU32(frame, HEADER, value)
   return frame
 }
 
@@ -233,6 +233,31 @@ function encodeJsonFrame(tag: number, payload: unknown): Uint8Array<ArrayBuffer>
   writeHeader(frame, tag, 0, 0)
   frame.set(json, HEADER)
   return frame
+}
+
+/** Writes a RECEIPT's timing and its span, where it has them, at `offset`; returns the offset past them. */
+function writeReceiptTiming(frame: Uint8Array, offset: number, timing: ReceiptTiming | null): number {
+  if (!timing) return offset
+  writeU32(frame, offset, timing.mark)
+  writeU32(frame, offset + 4, timing.arrivedMs)
+  writeU32(frame, offset + 8, timing.writtenMs)
+  offset += RECEIPT_TIMING_BYTES
+  if (!timing.span) return offset
+  writeU32(frame, offset, timing.span.mark)
+  writeU32(frame, offset + 4, timing.span.us)
+  return offset + RECEIPT_SPAN_BYTES
+}
+
+/** Writes a RECEIPT's released channels, where it has any, at `offset`; returns the offset past them. */
+function writeReleased(frame: Uint8Array, offset: number, released: number[]): number {
+  if (released.length === 0) return offset
+  writeU16(frame, offset, released.length)
+  offset += 2
+  for (const ix of released) {
+    writeU16(frame, offset, ix)
+    offset += 2
+  }
+  return offset
 }
 
 /** An encoder of a sequenced frame of `data`, as `encode.text`: the sender passes it by reference, so a send builds no
@@ -312,26 +337,8 @@ const encode = {
     const frame = new Uint8Array(head + RECEIPT_ROW_BYTES * rows.length)
     writeHeader(frame, TAG.RECEIPT, 0, frontier)
     frame[HEADER] = (timing ? 1 : 0) | (span ? 2 : 0) | (releasedBytes > 0 ? 4 : 0)
-    let offset = HEADER + 1
-    if (timing) {
-      writeU32(frame, offset, timing.mark)
-      writeU32(frame, offset + 4, timing.arrivedMs)
-      writeU32(frame, offset + 8, timing.writtenMs)
-      offset += RECEIPT_TIMING_BYTES
-    }
-    if (span) {
-      writeU32(frame, offset, span.mark)
-      writeU32(frame, offset + 4, span.us)
-      offset += RECEIPT_SPAN_BYTES
-    }
-    if (releasedBytes > 0) {
-      writeU16(frame, offset, released.length)
-      offset += 2
-      for (const ix of released) {
-        writeU16(frame, offset, ix)
-        offset += 2
-      }
-    }
+    let offset = writeReceiptTiming(frame, HEADER + 1, timing)
+    offset = writeReleased(frame, offset, released)
     for (const row of rows) {
       writeU16(frame, offset, row.ix)
       writeU32(frame, offset + 2, row.lastSeq)
@@ -357,23 +364,13 @@ const encode = {
     return frame
   },
   /** Wire: [header index=1 seq=mark][u32 sentMs]: a mark that rides. */
-  ridingReceiptReq(mark: number, sentMs: number): Uint8Array<ArrayBuffer> {
-    const frame = new Uint8Array(HEADER + 4)
-    writeHeader(frame, TAG.RECEIPT_REQ, 1, mark)
-    writeU32(frame, HEADER, sentMs)
-    return frame
-  },
+  ridingReceiptReq: (mark: number, sentMs: number) => encodeU32Frame(TAG.RECEIPT_REQ, 1, sentMs, mark),
   // ── Per-channel ctrls ──
-  close(index: number, timeoutMs: number, seq: number): Uint8Array<ArrayBuffer> {
-    const frame = new Uint8Array(HEADER + 4)
-    writeHeader(frame, TAG.CLOSE, index, seq)
-    writeU32(frame, HEADER, timeoutMs)
-    return frame
-  },
-  /** Wire: [header][u32 lastSeq], the last seq its sender read on the channel. */
-  closeAck: (index: number, lastSeq: number, seq: number) => encodeReadThrough(TAG.CLOSE_ACK, index, lastSeq, seq),
+  close: (index: number, timeoutMs: number, seq: number) => encodeU32Frame(TAG.CLOSE, index, timeoutMs, seq),
+  /** Wire: [header][u32 lastSeq], the last seq its sender read on the channel, as a grant row carries it. */
+  closeAck: (index: number, lastSeq: number, seq: number) => encodeU32Frame(TAG.CLOSE_ACK, index, lastSeq, seq),
   /** Wire: [header][u32 lastSeq], as CLOSE_ACK. */
-  closeDone: (index: number, lastSeq: number, seq: number) => encodeReadThrough(TAG.CLOSE_DONE, index, lastSeq, seq),
+  closeDone: (index: number, lastSeq: number, seq: number) => encodeU32Frame(TAG.CLOSE_DONE, index, lastSeq, seq),
   abort: (index: number, abortValue: string, seq: number) => encodeTextFrame(TAG.ABORT, index, abortValue, seq),
   error(index: number, reason: WireErrorCode, seq: number): Uint8Array<ArrayBuffer> {
     const frame = new Uint8Array(HEADER + 1)
@@ -396,12 +393,7 @@ const encode = {
     frame[HEADER + 4] = (text ? 1 : 0) | (binary ? 2 : 0)
     return frame
   },
-  wanted(index: number, version: number): Uint8Array<ArrayBuffer> {
-    const frame = new Uint8Array(HEADER + 4)
-    writeHeader(frame, TAG.WANTED, index, 0)
-    writeU32(frame, HEADER, version)
-    return frame
-  },
+  wanted: (index: number, version: number) => encodeU32Frame(TAG.WANTED, index, version, 0),
 }
 
 // ===== Decode =====
