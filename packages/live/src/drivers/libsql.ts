@@ -27,7 +27,6 @@ type Transaction = {
   commit(): Promise<void>
   rollback(): Promise<void>
   close(): void
-  readonly closed: boolean
 }
 type Libsql = {
   execute(statement: InStatement, args?: Args): Promise<ResultSet>
