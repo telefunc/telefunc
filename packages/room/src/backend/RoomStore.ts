@@ -17,7 +17,6 @@ import type {
   OperationArgs,
   OperationName,
   OperationOf,
-  OperationOptions,
   OperationResult,
   OperationValue,
   RetainedFrame,
@@ -85,11 +84,8 @@ class RoomStore {
     inc: string,
     operation: OperationOf<N>,
     args: OperationArgs[N],
-    options?: OperationOptions,
   ): Promise<OperationResult<OperationValue[N]>> {
-    return this.write(async () =>
-      checkedOperation(await this.driver.runOperation(roomId, inc, operation, args, options)),
-    )
+    return this.write(async () => checkedOperation(await this.driver.runOperation(roomId, inc, operation, args)))
   }
 
   runJoin(

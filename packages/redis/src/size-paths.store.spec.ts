@@ -25,7 +25,6 @@ import {
   type CommitOptions,
   type CommitResult,
   type CommitTarget,
-  type OperationOptions,
   type OperationResult,
   type OperationArgs,
   type OperationName,
@@ -144,13 +143,12 @@ async function acknowledged(
     inc: string,
     operation: OperationOf<N>,
     args: OperationArgs[N],
-    options?: OperationOptions,
   ): Promise<OperationResult<OperationValue[N]>> {
     if (operation.name === 'storeDmReply') {
       await beforeStore?.({ id, sender: bob.id })
       if (store !== 'at once') await storeHeld.promise
     }
-    return run(roomId, inc, operation, args, options)
+    return run(roomId, inc, operation, args)
   })
   const { reads } = direct
   const read = reads.readCells.bind(reads)
