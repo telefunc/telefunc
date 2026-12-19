@@ -319,7 +319,11 @@ async function onChatLeaveOnClose() {
 
 async function onGetChatWatched(key: string) {
   const watched = entryOf(chatWatched, key)
-  if (watched.received.length > 0) watched.unsubscribe()
+  // The page stops asking once it got the message.
+  if (watched.received.length > 0) {
+    watched.unsubscribe()
+    chatWatched.delete(key)
+  }
   return watched.received
 }
 
@@ -384,31 +388,35 @@ async function onBroadcastErrors() {
   process.on('unhandledRejection', onUnhandled)
   const key = `room:listener-errors:${crypto.randomUUID()}`
   const channel = new BroadcastChannel<string>({ key })
-  channel.subscribe(() => {
-    throw new Error('broadcast-listener-bug: thrown')
-  })
-  channel.subscribe(async () => {
-    throw new Error('broadcast-listener-bug: rejected')
-  })
-  const seen: string[] = []
-  const { promise: delivered, resolve } = Promise.withResolvers<void>()
-  channel.subscribe((msg) => {
-    seen.push(msg)
-    if (msg === 'b') resolve()
-  })
-  await channel.publish('a')
-  await channel.publish('b')
-  await delivered
+  try {
+    channel.subscribe(() => {
+      throw new Error('broadcast-listener-bug: thrown')
+    })
+    channel.subscribe(async () => {
+      throw new Error('broadcast-listener-bug: rejected')
+    })
+    const seen: string[] = []
+    const { promise: delivered, resolve } = Promise.withResolvers<void>()
+    channel.subscribe((msg) => {
+      seen.push(msg)
+      if (msg === 'b') resolve()
+    })
+    await channel.publish('a')
+    await channel.publish('b')
+    await delivered
 
-  addBackendFault({ op: 'publish', key, times: 2 })
-  channel.publish('lost')
-  Broadcast.publish(key, 'lost')
-  // Node emits 'unhandledRejection' once the microtask queue drains, before the next macrotask.
-  await new Promise(setImmediate)
-  process.off('unhandledRejection', onUnhandled)
-  const reported = bugs.sort()
-  bugs = null
-  return { seen, reported, unhandled: unhandled.length, storeFailedBoth: pendingBackendFaults() === 0 }
+    addBackendFault({ op: 'publish', key, times: 2 })
+    channel.publish('lost')
+    Broadcast.publish(key, 'lost')
+    // Node emits 'unhandledRejection' once the microtask queue drains, before the next macrotask.
+    await new Promise(setImmediate)
+    const reported = bugs.sort()
+    return { seen, reported, unhandled: unhandled.length, storeFailedBoth: pendingBackendFaults() === 0 }
+  } finally {
+    process.off('unhandledRejection', onUnhandled)
+    bugs = null
+    await channel.close()
+  }
 }
 
 /** The server listens on the broadcast it returns, on both kinds, while the page subscribes and unsubscribes. */
