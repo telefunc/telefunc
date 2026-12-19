@@ -450,7 +450,8 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     }
   }
 
-  private async readRetainedBinary(holder: LaneHolder, { member, track }: BinaryWantChange, hold: ReplayHold) {
+  private async readRetainedBinary(holder: LaneHolder, change: BinaryWantChange, hold: ReplayHold) {
+    const { member, track } = change
     try {
       await this.authority.ensureRoster()
       await (member === EVERY_MEMBER ? this.lanePlan.binaryReady() : this.lanePlan.pairsReady(member, track))
