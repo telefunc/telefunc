@@ -35,9 +35,12 @@ class Router {
     else for (const table of alsoReads) file(this.index(table).unrouted)
     for (const alias of aliases) {
       const index = this.index(alias.table.id)
-      const route = alias.routes
-        .map((r) => ({ column: r.column, keys: read.operands && this.keysOf(r, read.operands) }))
-        .find((r) => r.keys)
+      // Filed under the route allowing the fewest values, which the fewest changes reach.
+      let route: { column: Column; keys: Set<string> } | undefined
+      for (const r of alias.routes) {
+        const keys = read.operands && this.keysOf(r, read.operands)
+        if (keys && (!route || keys.size < route.keys.size)) route = { column: r.column, keys }
+      }
       if (!route) {
         file(index.unrouted)
         continue
@@ -47,7 +50,7 @@ class Router {
         byColumn = { column: route.column, byValue: new Map() }
         index.byColumn.set(route.column.name, byColumn)
       }
-      for (const key of route.keys!) {
+      for (const key of route.keys) {
         let set = byColumn.byValue.get(key)
         if (!set) {
           set = new Set()
@@ -109,13 +112,13 @@ class Router {
         ? operands[route.anyOf]
         : route.values.map((v) => (v.kind === 'operand' ? operands[v.index] : undefined))
     if (!Array.isArray(texts)) return undefined
-    const keys: string[] = []
+    const keys = new Set<string>()
     for (const text of texts) {
       // `NULL` equals nothing: such a read matches no row.
       if (text === null) continue
       const key = typeof text === 'string' ? valueKey(text, route.column) : undefined
       if (key === undefined) return undefined
-      keys.push(key)
+      keys.add(key)
     }
     return keys
   }
