@@ -73,8 +73,18 @@ function isTypeOf(
   if (type.dimensions !== dimensions) return false
   const bases = catalog.domainBases(type.names)
   if (bases.length > 0) return bases.every((base) => base[0] === schema && base[1] === name)
-  if (type.names.length === 1) return type.names[0] === name
-  return type.names.length === 2 && type.names[0] === schema && type.names[1] === name
+  if (type.names.length > 2 || (type.names.length === 2 && type.names[0] !== schema)) return false
+  const own = type.names.at(-1)!
+  return own === name || (schema === 'pg_catalog' && widens(own, name!))
+}
+
+/** Postgres's integer types, narrowest first: each holds every value of the ones before it. */
+const INTEGERS = ['int2', 'int4', 'int8']
+
+/** Whether an integer of type `type` is compared with one of the wider type `as` by value: `int8 = int4` is `int84eq`. */
+function widens(type: string, as: string): boolean {
+  const [from, to] = [INTEGERS.indexOf(type), INTEGERS.indexOf(as)]
+  return from !== -1 && from <= to
 }
 
 const BIGINT_MAX = BigInt('9223372036854775807')
