@@ -5,19 +5,29 @@ import type { BroadcastTransport } from 'telefunc'
 import { hostLocal } from 'telefunc/__internal'
 import { accessAnswered, type Access, type Catalog, type Table } from '../core/catalog.js'
 import { tablesChangedBy, type Cascade } from '../core/effects.js'
-import { HIDDEN_PREFIX, PRECISION_BUDGET, rowOf, UNNAMED, type Change, type Row } from '../core/vocabulary.js'
+import {
+  HIDDEN_PREFIX,
+  PRECISION_BUDGET,
+  rowOf,
+  SCHEMA_CHANGE,
+  UNNAMED,
+  type Change,
+  type Row,
+} from '../core/vocabulary.js'
 import { ChangeFeed } from '../feed/changeFeed.js'
 import { operandValues, type OperandValue } from '../match/operands.js'
 import type { ReadShape } from '../match/readShape.js'
 import { Router } from '../match/router.js'
 import { currentQuery, type LiveQuery } from './liveQuery.js'
-import { ConnectionSession, named, type SessionOwner } from './connection.js'
+import { ConnectionSession, named, type Pool, type SessionOwner } from './connection.js'
 import {
   ofRows,
   READS_EVERYTHING,
-  roleChangeOf,
+  setConfigsChange,
   type ChangedTables,
   type Plan,
+  type RoleChange,
+  type SettingsChange,
   type TransactionAction,
   type WritePlan,
 } from './plan.js'
@@ -88,7 +98,7 @@ type Statement = {
 type Sharing = { rowForm: string; reservation?: Reservation }
 
 /** A read that leads identical ones before its driver got a connection (`reserveRead()`). */
-type Reservation = { read: WatchedRead; lead: ReturnType<SharedReads['lead']>; failed(): void }
+type Reservation = { read: WatchedRead; lead: ReturnType<SharedReads['lead']>; generation: number; failed(): void }
 
 /** A query whose rows (each value as text, in an array) go to `done`; `undefined` when it failed. */
 type FollowUp = { text: string; values: unknown[]; done(rows: (string | null)[][] | undefined): void }
@@ -112,7 +122,8 @@ type Engine = {
     read: string
     changesOf(rows: Rows, after: number, catalog: Catalog): Change[] | undefined
   }
-  plan(text: string, catalog: Catalog): Plan
+  /** `searchPath`: the `search_path` of the session sending `text`; `undefined` when unknown. */
+  plan(text: string, catalog: Catalog, searchPath: readonly string[] | undefined): Plan
   /** The statements of text that may hold several, each its own text; `undefined` when the parser can't read it. */
   split?(text: string): string[] | undefined
   /** The database lives in this process alone (PGlite): no other process hears of its changes. */
@@ -136,7 +147,8 @@ type Host = {
   router: Router
   shared: SharedReads
   feed: ChangeFeed | undefined
-  loadingCatalog: Promise<Catalog> | undefined
+  /** The catalog it loads, and the catalog generation it started in. */
+  loadingCatalog: { generation: number; catalog: Promise<Catalog> } | undefined
 }
 
 /** Everything one wrapped database shares between its connections: what it knows of the schema, the live reads,
@@ -161,11 +173,8 @@ class LiveDatabase {
   /** The channel of the database's changes, named once the catalog loaded. */
   private database: string | undefined
   private readonly hosts = Symbol('@telefunc/live host')
-  /** A statement changed a session: connections may answer the same read differently from now on. */
-  private sessionsDiffer = false
-  /** A statement may have changed a session's `search_path`, if only for its transaction: an unqualified name may mean
-   *  another table than the catalog's `search_path` resolves it to. */
-  private pathsDiffer = false
+  /** The pools of the connections `pooled()` told. */
+  private readonly pools = new WeakMap<object, Pool>()
   /** What each role sees of the tables (`Access`), by role name: learned by a query run as that role. */
   private access = new Map<string, Map<string, Access>>()
   /** The values Postgres gave a read's operands, by its text and parameters: an identical read doesn't ask again. */
@@ -184,14 +193,20 @@ class LiveDatabase {
 
   /** Loads what `statementFor()` needs; `query` runs our catalog query on the connection about to be used. */
   async ready(query: (text: string) => Promise<string>): Promise<void> {
-    if (this.catalog) return
-    const host = this.host()
-    host.loadingCatalog ??= this.engine.loadCatalog(query)
-    try {
-      this.loaded(await host.loadingCatalog)
-    } finally {
-      // A failure fails the statement waiting for it; the next one tries again.
-      host.loadingCatalog = undefined
+    while (!this.catalog) {
+      const host = this.host()
+      const { generation } = this
+      if (host.loadingCatalog?.generation !== generation)
+        host.loadingCatalog = { generation, catalog: this.engine.loadCatalog(query) }
+      const loading = host.loadingCatalog
+      try {
+        const catalog = await loading.catalog
+        // Unless the schema changed while it loaded: it may be from before the change, and loads again.
+        if (generation === this.generation) this.loaded(catalog)
+      } finally {
+        // A failure fails the statement waiting for it; the next one tries again.
+        if (host.loadingCatalog === loading) host.loadingCatalog = undefined
+      }
     }
   }
 
@@ -211,7 +226,7 @@ class LiveDatabase {
    *  reads or writes rows, none begins a transaction, changes the schema or sets a `PRAGMA`. */
   statementsOf(text: string): string[] | undefined {
     const statements = this.engine.split?.(text)
-    return statements?.every((statement) => readsOrWritesRows(this.planOf(statement, this.catalog!)))
+    return statements?.every((statement) => readsOrWritesRows(this.planOf(statement, this.catalog!.defaultSearchPath)))
       ? statements
       : undefined
   }
@@ -219,7 +234,7 @@ class LiveDatabase {
   /** The statements of `text`, once `isReady()`, when it holds both writes and transaction statements: run one by one,
    *  each write's changes go to the transaction and the savepoint it was made in. */
   transactionSteps(text: string): string[] | undefined {
-    const plan = this.planOf(text, this.catalog!)
+    const plan = this.planOf(text, this.catalog!.defaultSearchPath)
     if (plan.kind !== 'several' || !plan.plans.some((p) => p.kind === 'transaction')) return undefined
     const writes = plan.plans.some((p) => p.kind === 'logged' || p.kind === 'write' || p.kind === 'unknownWrite')
     return writes ? this.engine.split?.(text) : undefined
@@ -229,7 +244,7 @@ class LiveDatabase {
    *  what the text does (Postgres runs it as one transaction): none begins or ends a transaction, or changes the
    *  schema, which some statements can't do in one. */
   oneTransactionSteps(text: string): string[] | undefined {
-    const plan = this.planOf(text, this.catalog!)
+    const plan = this.planOf(text, this.catalog!.defaultSearchPath)
     if (plan.kind !== 'several' || !plan.plans.some((p) => p.kind === 'write' || p.kind === 'unknownWrite'))
       return undefined
     const inOne = plan.plans.every((p) => readsOrWritesRows(p) || p.kind === 'session' || p.kind === 'none')
@@ -247,6 +262,18 @@ class LiveDatabase {
     return session
   }
 
+  /** `connection` is one of `pool`'s: `reserveRead()` on the pool shares no read while one of them has settings that
+   *  differ for good from how sessions start. `any`: it stands for any connection of the pool, which the driver doesn't
+   *  tell (postgres.js): once a statement changed its settings for good, the pool's reads share nothing. */
+  pooled(connection: object, pool: object, identity: 'own' | 'any'): void {
+    this.session(connection).joinPool(this.poolOf(pool), identity)
+  }
+
+  /** `connection` closed. */
+  connectionEnded(connection: object): void {
+    this.sessions.get(connection)?.ended()
+  }
+
   /** Called before each statement, on the connection that runs it, once `isReady()`. Without `rewrite`, the text is
    *  sent as is: its writes count as changes to their whole tables, its reads can't be bounded by their result. With
    *  `sharing`, a live read may join an identical one running (`Statement.joined`). */
@@ -262,19 +289,21 @@ class LiveDatabase {
   /** For a driver that gets a connection after the call (a `pg.Pool`): a live read joins an identical one running, or
    *  reserves its place so that those arriving while it waits for a connection join it. */
   reserveRead(
+    pool: object,
     text: string,
     values: readonly unknown[],
     rowForm: string,
   ): { joined: Joined } | { reservation: Reservation } | undefined {
     const live = currentQuery()
-    if (!live || !this.isReady()) return undefined
-    const plan = this.planOf(text, this.catalog!)
+    const { diverged, always } = this.poolOf(pool)
+    if (!live || !this.isReady() || diverged > 0 || always) return undefined
+    const plan = this.planOf(text, this.catalog!.defaultSearchPath)
     const key = plan.kind === 'read' && plan.shareable ? this.shareKey(text, values, undefined, rowForm) : undefined
     if (!key || plan.kind !== 'read') return undefined
     const { shared } = this.host()
     const joined = shared.join(key, live)
     if (joined) return { joined }
-    const read = this.watched(plan.shape, text, values, live)
+    const read = this.watched(plan.shape, text, values, live, undefined)
     const lead = shared.lead(key, read)
     let settled = false
     const failed = () => {
@@ -283,14 +312,14 @@ class LiveDatabase {
       read.drop()
       lead.failed()
     }
-    return { reservation: { read, lead, failed } }
+    return { reservation: { read, lead, generation: this.generation, failed } }
   }
 
   /** For a statement whose text is known only once it was sent (a postgres.js template with helpers): until then, the
    *  current `.live()` query counts as changed by any write. */
   statementWithTextLater(connection: object): { sent(text: string, values: readonly unknown[]): Statement } {
     const live = currentQuery()
-    const anything = live && this.watched(READS_EVERYTHING, '', [], live)
+    const anything = live && this.watched(READS_EVERYTHING, '', [], live, undefined)
     return {
       sent: (text, values) => {
         const statement = this.planned(connection, text, values, false, live, undefined)
@@ -313,17 +342,12 @@ class LiveDatabase {
     live: LiveQuery | undefined,
     sharing: Sharing | undefined,
   ): Statement {
-    let plan = withRoleSet(this.planOf(text, this.catalog!), values)
+    const searchPath = this.searchPathOf(this.session(connection))
+    let plan = withSessionSet(this.planOf(text, searchPath), values)
     // A read planned after it on its connection runs after it: it doesn't join a read running before it.
     if (plan.kind !== 'read' || plan.role) this.host().shared.stopJoining(connection)
-    const sessionsStart = changesSession(plan) && !this.sessionsDiffer
-    const pathsStart = (sessionsStart || changesPath(plan)) && !this.pathsDiffer
-    if (sessionsStart) this.sessionsStartDiffering()
-    if (pathsStart) {
-      this.pathsStartDiffering()
-      // The text's other statements may name tables by a `search_path` it changes.
-      plan = withRoleSet(this.planOf(text, this.catalog!), values)
-    }
+    // The text's other statements may name tables by a `search_path` it changes.
+    if (searchPath !== undefined && changesPath(plan)) plan = withSessionSet(this.planOf(text, undefined), values)
     switch (plan.kind) {
       case 'read':
         return this.read(rewrite ? plan : { ...plan, liveText: undefined }, text, values, connection, live, sharing)
@@ -351,10 +375,11 @@ class LiveDatabase {
     if (!session || plan.kind !== 'write' || !rewrite || this.session(connection).role() !== null) return statement
     // The role, and what it sees unless known: one round trip.
     const known = JSON.stringify([...this.access.keys()])
+    const { generation } = this
     const asks = {
       text: session.role,
       values: [known],
-      done: (rows: Rows | undefined) => this.roleAnswered(connection, rows),
+      done: (rows: Rows | undefined) => this.roleAnswered(connection, rows, generation),
     }
     return { ...statement, asks }
   }
@@ -387,10 +412,11 @@ class LiveDatabase {
     }
   }
 
-  /** Files `ROLE_QUERY`'s answer; nothing when it failed (the role stays unknown, and the next write asks again). */
-  private roleAnswered(connection: object, rows: Rows | undefined): void {
+  /** Files `ROLE_QUERY`'s answer; nothing when it failed (the role stays unknown, and the next write asks again), or
+   *  the schema changed since it was asked (`generation`). */
+  private roleAnswered(connection: object, rows: Rows | undefined, generation: number): void {
     const answer = rows?.[0]?.[0]
-    if (!answer) return
+    if (!answer || generation !== this.generation) return
     const { role, access } = accessAnswered(answer)
     this.session(connection).roleAnswered(role)
     if (access) this.access.set(role, access)
@@ -417,15 +443,17 @@ class LiveDatabase {
         const followUps = statement.succeeded(rows, command)
         const role = this.session(connection).role()
         if (role === null || this.access.has(role)) return followUps
-        return [...followUps, { text: session.access, values: [], done: (rows) => this.learnAccess(rows) }]
+        const { generation } = this
+        return [...followUps, { text: session.access, values: [], done: (rows) => this.learnAccess(rows, generation) }]
       },
     }
   }
 
-  /** Files `ACCESS_QUERY`'s answer under the role it ran as; nothing when it failed (the next statement asks again). */
-  private learnAccess(rows: Rows | undefined): void {
+  /** Files `ACCESS_QUERY`'s answer under the role it ran as; nothing when it failed (the next statement asks again), or
+   *  the schema changed since it was asked (`generation`). */
+  private learnAccess(rows: Rows | undefined, generation: number): void {
     const answer = rows?.[0]?.[0]
-    if (!answer) return
+    if (!answer || generation !== this.generation) return
     const { role, access } = accessAnswered(answer)
     if (access) this.access.set(role, access)
   }
@@ -481,7 +509,8 @@ class LiveDatabase {
     live: LiveQuery | undefined,
     sharing: Sharing | undefined,
   ): Statement {
-    const keepsSession = !plan.role && !this.session(connection).isOpen()
+    const session = this.session(connection)
+    const keepsSession = !plan.role && !session.isOpen()
     // A read outside `.live()` is sent as written.
     if (!live)
       return {
@@ -491,23 +520,27 @@ class LiveDatabase {
       }
     const key =
       sharing && !sharing.reservation && plan.shareable
-        ? this.shareKey(text, values, connection, sharing.rowForm)
+        ? this.shareKey(text, values, session, sharing.rowForm)
         : undefined
     const { shared } = this.host()
     const joined = key ? shared.join(key, live) : undefined
     if (joined) return { ...this.statement(connection, text, 0, () => []), joined, keepsSession }
     const reservation = sharing?.reservation
-    const watched = reservation?.read ?? this.watched(plan.shape, text, values, live)
-    const lead = reservation?.lead ?? (key ? shared.lead(key, watched, connection) : undefined)
+    const watched = reservation?.read ?? this.watched(plan.shape, text, values, live, session)
+    const lead = reservation
+      ? this.reservedLead(reservation, session)
+      : key === undefined
+        ? undefined
+        : shared.lead(key, watched, connection)
     return {
       text: plan.liveText ?? text,
       ...(plan.liveText && plan.liveValues ? { values: plan.liveValues.map((i) => values[i]) } : {}),
       hiddenColumns: plan.liveText ? plan.shape.hiddenColumns.length : 0,
       returnsRows: true,
       succeeded: (hiddenRows) => {
-        if (plan.role) this.session(connection).roleChanged(plan.role)
+        this.sessionChanged(this.session(connection), plan)
         const rows = plan.liveText && hiddenRows && hiddenRows.length <= PRECISION_BUDGET ? hiddenRows : undefined
-        return this.resolve(watched, plan.shape, rows, text, values, connection)
+        return this.resolve(watched, plan.shape, rows, text, values, session)
       },
       failed: () => {
         if (reservation) reservation.failed()
@@ -532,13 +565,13 @@ class LiveDatabase {
     plan: Plan & { kind: 'unknownWrite' },
     live: LiveQuery,
   ): Statement {
-    const watched = this.watched(READS_EVERYTHING, '', [], live)
+    const watched = this.watched(READS_EVERYTHING, '', [], live, undefined)
     return {
       text,
       hiddenColumns: 0,
       returnsRows: true,
       succeeded: () => {
-        if (plan.role) this.session(connection).roleChanged(plan.role)
+        this.sessionChanged(this.session(connection), plan)
         watched.resolve(undefined)
         return []
       },
@@ -552,9 +585,23 @@ class LiveDatabase {
     }
   }
 
-  /** A live read `live` watches, filed in the router. */
-  private watched(shape: ReadShape, text: string, values: readonly unknown[], live: LiveQuery): WatchedRead {
-    const operandsKey = this.operandsKey(shape, text, values)
+  /** The lead of a read reserved before it had a connection, once it runs on `session`: none on a connection answering
+   *  otherwise, or once the schema changed, and the reads that joined it run their own. */
+  private reservedLead(reservation: Reservation, session: ConnectionSession): Reservation['lead'] | undefined {
+    if (session.answersAsOthers() && reservation.generation === this.generation) return reservation.lead
+    reservation.lead.failed()
+    return undefined
+  }
+
+  /** A live read `live` watches, filed in the router; `session`: of the connection it runs on, once known. */
+  private watched(
+    shape: ReadShape,
+    text: string,
+    values: readonly unknown[],
+    live: LiveQuery,
+    session: ConnectionSession | undefined,
+  ): WatchedRead {
+    const operandsKey = this.operandsKey(shape, text, values, session)
     const operands = !shape.operandQuery ? [] : operandsKey ? this.knownOperands.get(operandsKey) : undefined
     const read = new WatchedRead(shape, values, operands, this.host().router, this.watchTables(shape))
     read.watch(live)
@@ -569,10 +616,10 @@ class LiveDatabase {
     rows: Rows | undefined,
     text: string,
     values: readonly unknown[],
-    connection: object,
+    session: ConnectionSession,
   ): FollowUp[] {
     // Inside a transaction, a query of ours failing would fail the caller's transaction.
-    if (this.session(connection).isOpen()) {
+    if (session.isOpen()) {
       watched.resolve(rows)
       return []
     }
@@ -585,8 +632,10 @@ class LiveDatabase {
     const stateRows = rows && state && !(state.onlyWhenEmpty && rows.length > 0) ? ask(state) : undefined
     const operandRows = operandQuery && watched.read.operands === undefined ? ask(operandQuery) : undefined
     if (followUps.length === 0) watched.resolve(rows)
-    else
-      void this.resolveWhenAnswered(watched, shape, rows, stateRows, operandRows, this.operandsKey(shape, text, values))
+    else {
+      const operandsKey = this.operandsKey(shape, text, values, session)
+      void this.resolveWhenAnswered(watched, shape, rows, stateRows, operandRows, operandsKey)
+    }
     return followUps
   }
 
@@ -598,34 +647,43 @@ class LiveDatabase {
     operandRows: Promise<Rows | undefined> | undefined,
     operandsKey: string | undefined,
   ): Promise<void> {
+    const { generation } = this
     const [state, operandRow] = await Promise.all([stateRows, operandRows?.then((r) => r?.[0])])
     // Not answered, or not as asked: they stay unknown, and any change to the tables counts.
     const operands = operandRow && operandValues(shape.operands, operandRow)
-    if (operands && operandsKey) {
+    // Unless the schema changed meanwhile: an identical read may then mean other values.
+    if (operands && operandsKey && generation === this.generation) {
       if (this.knownOperands.size >= MAX_KNOWN_OPERANDS) this.knownOperands.clear()
       this.knownOperands.set(operandsKey, operands)
     }
     watched.resolve(rows, state, operands)
   }
 
-  /** What makes two reads' operands the same values; `undefined` when they may not be: a session changed, or a `LIKE`
-   *  pattern's value may differ on another connection. */
-  private operandsKey(shape: ReadShape, text: string, values: readonly unknown[]): string | undefined {
-    if (this.sessionsDiffer || shape.operandQuery?.perConnection) return undefined
+  /** What makes two reads' operands the same values; `undefined` when they may not be: the connection's settings may
+   *  differ from how sessions start (`session`, once known), or a `LIKE` pattern's value may differ on another
+   *  connection. */
+  private operandsKey(
+    shape: ReadShape,
+    text: string,
+    values: readonly unknown[],
+    session: ConnectionSession | undefined,
+  ): string | undefined {
+    if ((session && !session.answersAsOthers()) || shape.operandQuery?.perConnection) return undefined
     const valuesKey = keyOfValues(values)
     return valuesKey === undefined ? undefined : `${valuesKey}\0${text}`
   }
 
-  /** What makes two live reads return the same rows (`SharedReads`); `undefined` when they may not. */
+  /** What makes two live reads return the same rows (`SharedReads`); `undefined` when they may not: in a transaction,
+   *  or on a connection whose settings may differ from how sessions start (`session`, once known). */
   private shareKey(
     text: string,
     values: readonly unknown[],
-    connection: object | undefined,
+    session: ConnectionSession | undefined,
     rowForm: string,
   ): string | undefined {
-    if (this.sessionsDiffer || (connection && this.session(connection).isOpen())) return undefined
+    if (session && (session.isOpen() || !session.answersAsOthers())) return undefined
     const valuesKey = keyOfValues(values)
-    return valuesKey === undefined ? undefined : `${rowForm}\0${valuesKey}\0${text}`
+    return valuesKey === undefined ? undefined : `${this.generation}\0${rowForm}\0${valuesKey}\0${text}`
   }
 
   /** `kept`: what the statement may have changed when it failed on SQLite (`keptChanges()`). */
@@ -689,17 +747,16 @@ class LiveDatabase {
   /** Changes of a statement that isn't a single captured write; applies transaction statements and role changes. */
   private changesOf(plan: Plan, connection: object): Change[] {
     const session = this.session(connection)
-    if ('role' in plan && plan.role) session.roleChanged(plan.role)
+    this.sessionChanged(session, plan)
     switch (plan.kind) {
       case 'transaction':
         transition(session, plan.action, plan.savepoint, plan.chain === true)
         return []
       case 'unknownWrite':
-        if (plan.schemaChange) {
-          this.forgetSchema()
-          session.schemaChanged()
-        }
-        return unknownChanges(plan.tables)
+        if (!plan.schemaChange) return unknownChanges(plan.tables)
+        this.forgetSchema()
+        session.schemaChanged()
+        return [SCHEMA_CHANGE]
       case 'write':
         return unknownChanges(ofRows(tablesChangedBy([[plan.table.id, undefined]], this.catalog!)))
       case 'logged':
@@ -819,45 +876,61 @@ class LiveDatabase {
     }))
   }
 
+  /** After a statement that succeeded on `session`: how it changed its role and settings. */
+  private sessionChanged(session: ConnectionSession, plan: Plan): void {
+    const { role, settings } = sessionChangeOf(plan)
+    if (role) session.roleChanged(role)
+    if (settings) session.settingsChanged(settings)
+  }
+
   /** `host`'s feed, once the catalog named the database. */
   private feedOf(host: Host): ChangeFeed {
-    host.feed ??= new ChangeFeed(this.transport, this.database!, (changes) => route(host.router, changes))
+    host.feed ??= new ChangeFeed(this.transport, this.database!, (changes) => this.changedRemotely(host, changes))
     return host.feed
   }
 
-  private planOf(text: string, catalog: Catalog): Plan {
-    let plan = this.plans.get(text)
+  /** Changes another host committed: a schema change makes this one load the catalog again too. */
+  private changedRemotely(host: Host, changes: Change[]): void {
+    if (changes.some((change) => change.kind === 'schema')) this.forgetSchema()
+    route(host.router, changes)
+  }
+
+  /** What unqualified names on `session` resolve against; `undefined` when unknown. */
+  private searchPathOf(session: ConnectionSession): readonly string[] | undefined {
+    const searchPath = session.searchPath()
+    if (searchPath === 'unknown') return undefined
+    return searchPath === 'default' ? this.catalog!.defaultSearchPath : searchPath
+  }
+
+  /** `text`'s plan, once `isReady()`, for a session with `searchPath`. */
+  private planOf(text: string, searchPath: readonly string[] | undefined): Plan {
+    const key = `${searchPath === undefined ? '?' : JSON.stringify(searchPath)}\0${text}`
+    let plan = this.plans.get(key)
     if (!plan) {
       if (this.plans.size >= MAX_PLANS) this.plans.clear()
-      plan = this.engine.plan(text, catalog)
-      this.plans.set(text, plan)
+      plan = this.engine.plan(text, this.catalog!, searchPath)
+      this.plans.set(key, plan)
     }
     return plan
   }
 
+  private poolOf(pool: object): Pool {
+    let state = this.pools.get(pool)
+    if (!state) {
+      state = { diverged: 0, always: false }
+      this.pools.set(pool, state)
+    }
+    return state
+  }
+
   private loaded(catalog: Catalog): void {
     this.catalog = catalog
-    if (this.pathsDiffer) this.catalog.searchPath = undefined
     this.login ??= this.catalog.role
     this.access.set(this.catalog.role, this.catalog.access)
     // The app's name for the database, or its own. One no other process opens is a channel of its own: another one in
     // this process is another database.
     this.database ??=
       this.name ?? ((!this.engine.inProcess && this.catalog.database) || `in-process ${crypto.randomUUID()}`)
-  }
-
-  /** After a statement that may have changed its session: connections may answer the same read differently. */
-  private sessionsStartDiffering(): void {
-    this.sessionsDiffer = true
-    this.knownOperands.clear()
-  }
-
-  /** After a statement that may have changed its session's `search_path`: connections may mean different tables by one
-   *  unqualified name, which then means that table in every schema. */
-  private pathsStartDiffering(): void {
-    this.pathsDiffer = true
-    this.catalog!.searchPath = undefined
-    this.plans = new Map()
   }
 
   private forgetSchema(): void {
@@ -1060,23 +1133,30 @@ function transition(
   }
 }
 
-/** A statement after which the connection it ran on may answer reads differently from the others. */
-function changesSession(plan: Plan): boolean {
-  if (plan.kind === 'several') return plan.plans.some(changesSession)
-  return plan.kind === 'session' || (plan.kind === 'unknownWrite' && plan.changesSession === true)
+/** How a statement changes its session's role and settings. */
+function sessionChangeOf(plan: Plan): { role?: RoleChange; settings?: SettingsChange } {
+  switch (plan.kind) {
+    case 'read':
+    case 'session':
+    case 'unknownWrite':
+      return plan
+    default:
+      return {}
+  }
 }
 
 /** A statement that may set its session's `search_path`, if only until its transaction ends. */
 function changesPath(plan: Plan): boolean {
   if (plan.kind === 'several') return plan.plans.some(changesPath)
-  return plan.kind === 'none' && plan.changesPath === true
+  const { settings } = sessionChangeOf(plan)
+  return settings !== undefined && (settings.searchPath !== undefined || settings.scope === 'reset')
 }
 
-/** `plan` with how its `set_config()` calls change the role, from the values they're given (`Plan.setConfigs`). */
-function withRoleSet(plan: Plan, values: readonly unknown[]): Plan {
+/** `plan` with how its `set_config()` calls change its session, from the values they're given (`Plan.setConfigs`). */
+function withSessionSet(plan: Plan, values: readonly unknown[]): Plan {
   // Several statements in one text take no parameters.
-  if (plan.kind === 'several') return { ...plan, plans: plan.plans.map((p) => withRoleSet(p, [])) }
+  if (plan.kind === 'several') return { ...plan, plans: plan.plans.map((p) => withSessionSet(p, [])) }
   if (plan.kind !== 'unknownWrite' || !plan.setConfigs) return plan
-  const role = roleChangeOf(plan.setConfigs, values)
-  return role ? { ...plan, role } : plan
+  const { role, settings } = setConfigsChange(plan.setConfigs, values)
+  return { ...(role && { role }), ...plan, settings: plan.settings ?? settings }
 }

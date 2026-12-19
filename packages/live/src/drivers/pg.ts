@@ -30,6 +30,8 @@ type SharedPgResult = { result: PgResult; types: unknown }
 type PgCallback = (err: Error | null, result?: PgResult | PgResult[]) => void
 type PgClient = {
   query: (...args: any[]) => any
+  /** `end`: its connection closed. */
+  on?(event: 'end', listener: () => void): unknown
   /** Where it connects, as `pg` resolved its configuration: the connection string, else its options, `PG*` variables,
    *  defaults. */
   connectionParameters?: { host: string; port: number }
@@ -77,7 +79,11 @@ const owners = processWide('pgOwners', () => ({ numbers: new WeakMap<object, num
 function capturePg(database: PgPool | PgClient, live: LiveDatabase): void {
   const rowForm = rowFormOf(database)
   if (!('totalCount' in database)) return captureClient(database, live, rowForm)
-  database.on('connect', (client) => captureClient(client, live, rowForm))
+  database.on('connect', (client) => {
+    captureClient(client, live, rowForm)
+    live.pooled(client, database, 'own')
+    client.on?.('end', () => live.connectionEnded(client))
+  })
   checkOutForCaller(database)
   shareReadsBeforeConnecting(database, live, rowForm)
 }
@@ -101,7 +107,7 @@ function shareReadsBeforeConnecting(pool: PgPool, live: LiveDatabase, rowForm: s
     const shared =
       !isSubmittable(config) &&
       isShareable(queryConfig) &&
-      live.reserveRead(queryConfig.text, Array.isArray(values) ? values : (queryConfig.values ?? []), rowForm)
+      live.reserveRead(pool, queryConfig.text, Array.isArray(values) ? values : (queryConfig.values ?? []), rowForm)
     if (!shared) return query(...args)
     const done = typeof values === 'function' ? (values as PgCallback) : (callback as PgCallback | undefined)
     const own = { ...queryConfig, ...(Array.isArray(values) ? { values } : {}) }

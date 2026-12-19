@@ -163,6 +163,8 @@ type Edge = { alias: Scoped; column: Column; other: Scoped; otherColumn: Column 
 
 type Analysis = {
   catalog: Catalog
+  /** The `search_path` of the session sending the statement; `undefined` when unknown. */
+  searchPath: readonly string[] | undefined
   aliases: Scoped[]
   alsoReads: Set<string> | 'all'
   /** The statement's text, when it is the whole text sent. */
@@ -173,9 +175,13 @@ type Analysis = {
 }
 
 /** `text`: the statement's text, when it is the whole text sent. */
-function analyzeRead(select: Node, catalog: Catalog, text?: string): ScopedRead {
+function analyzeRead(
+  select: Node,
+  { catalog, searchPath, text }: { catalog: Catalog; searchPath: readonly string[] | undefined; text?: string },
+): ScopedRead {
   const analysis: Analysis = {
     catalog,
+    searchPath,
     aliases: [],
     alsoReads: new Set(),
     text,
@@ -405,9 +411,9 @@ function addFromItem(
       scope.opaque.add(name)
       return []
     }
-    const table = analysis.catalog.find(rv)
+    const table = analysis.catalog.find(rv, analysis.searchPath)
     if (!table) {
-      readsAny(analysis.catalog.named(rv), analysis)
+      readsAny(analysis.catalog.named(rv, analysis.searchPath), analysis)
       scope.opaque.add(name)
       return []
     }

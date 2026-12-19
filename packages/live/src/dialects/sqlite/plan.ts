@@ -107,7 +107,7 @@ function planSelect(query: Ast, text: string | undefined, lowering: Lowering, ca
     // A read all the same, of anything.
     return { kind: 'read', shape: READS_EVERYTHING, liveText: undefined, shareable: false }
   }
-  const plan = planRead(select, text, catalog)
+  const plan = planRead(select, text, catalog, catalog.defaultSearchPath)
   if (!plan.liveText) return plan
   const { text: liveText, params } = SQLITE.bindParams(plan.liveText)
   return { ...plan, liveText, liveValues: params }
@@ -117,7 +117,7 @@ function planSelect(query: Ast, text: string | undefined, lowering: Lowering, ca
  *  (D1), its `RETURNING` gives its rows. What `REPLACE` deletes is in neither: its tables count as changed whole. */
 function planWrite(statement: Ast, text: string | undefined, catalog: Catalog): Plan {
   const target = writeTarget(statement)
-  const table = target && catalog.find(target)
+  const table = target && catalog.find(target, catalog.defaultSearchPath)
   const [, write] = variant(statement)
   const replaces = write.or === 'Replace' || !table || table.conflictReplace === true
   const whole: ChangedTables = table ? tablesChangedBy([[table.id, undefined]], catalog) : 'all'

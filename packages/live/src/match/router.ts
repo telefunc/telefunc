@@ -139,6 +139,7 @@ function rowsOf(change: Change): Row[] {
     case 'delete':
       return [change.old]
     case 'unknown':
+    case 'schema':
       return []
   }
 }

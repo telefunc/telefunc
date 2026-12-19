@@ -91,6 +91,16 @@ describe('ChangeFeed', () => {
     expect(received).toEqual([todo2, todo1, { table: 'public.todos', kind: 'unknown' }])
   })
 
+  it('takes a lost message of every table as a schema change', () => {
+    const { transport, deliver } = deliveredByTest()
+    const received: Change[] = []
+    new ChangeFeed(transport, 'app', (changes) => received.push(...changes)).watch(['*'])
+    const everyRow: Change = { table: '*', kind: 'unknown' }
+    deliver(1, everyRow)
+    deliver(3, everyRow)
+    expect(received).toEqual([everyRow, { table: '*', kind: 'schema' }, everyRow])
+  })
+
   it("waits for an app transport's listener that the broker confirms later, and listens again once it refuses one", async () => {
     const confirmations: { resolve: () => void; reject: (error: Error) => void }[] = []
     // Like a broker client that holds a key from `listen()` until `unsubscribe()` let it go, a tick later, and then failed.

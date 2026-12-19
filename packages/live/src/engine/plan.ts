@@ -1,5 +1,16 @@
-export { planRead, writesReached, ofRows, roleChangeOf, READS_EVERYTHING, ROLE_SETTINGS }
-export type { Plan, ReadPlan, WritePlan, TransactionAction, ChangedTables, RoleChange, SettingName }
+export { planRead, writesReached, ofRows, setConfigsChange, READS_EVERYTHING, ROLE_SETTINGS, UNKNOWN_ROLE }
+export type {
+  Plan,
+  ReadPlan,
+  WritePlan,
+  TransactionAction,
+  ChangedTables,
+  RoleChange,
+  SearchPath,
+  SettingsChange,
+  SetConfig,
+  Argument,
+}
 
 import { callsVolatile, union, type Catalog, type Table } from '../core/catalog.js'
 import type { Cascade } from '../core/effects.js'
@@ -19,8 +30,9 @@ type ReadPlan = {
   liveValues?: number[]
   /** Identical reads may share one run: it calls no volatile function (`Catalog.volatileFunctions`). */
   shareable: boolean
-  /** How its role changes: a function of the app's it calls may set it. */
+  /** How its role and settings change: a function of the app's it calls may set them. */
   role?: RoleChange
+  settings?: SettingsChange
 }
 
 type WritePlan = {
@@ -73,26 +85,25 @@ type Plan =
   | WritePlan
   /** `chain`: a `COMMIT` or `ROLLBACK` `AND CHAIN`, which starts the next transaction at once. */
   | { kind: 'transaction'; action: TransactionAction; savepoint?: string; chain?: boolean }
-  /** A statement whose changes aren't captured row by row: every listed table may have changed. `changesSession`: it
-   *  may also change settings of its session (`set_config()`, `DISCARD`), or those new sessions start with; `role`:
-   *  its role among them, or `setConfigs`: the settings its `set_config()` calls set, which may name it. `unread`: the
-   *  parser couldn't read it, so it may be a read too. */
+  /** A statement whose changes aren't captured row by row: every listed table may have changed. `settings`: how it
+   *  may also change settings of its session (`DO`, `DISCARD`, a function of the app's setting them), or those new
+   *  sessions start with; `role`: its role among them, or `setConfigs`: the `set_config()` calls it makes, which may
+   *  set them. `unread`: the parser couldn't read it, so it may be a read too. */
   | {
       kind: 'unknownWrite'
       tables: ChangedTables
       schemaChange: boolean
-      changesSession?: boolean
+      settings?: SettingsChange
       role?: RoleChange
-      setConfigs?: SettingName[]
+      setConfigs?: SetConfig[]
       unread?: true
       /** As `WritePlan.undoneByFailure`. */
       undoneByFailure?: true
     }
-  /** `SET`, `RESET`: the settings of its session change (a role, a `search_path`, what a row level security policy
-   *  reads). `role`: how its role changes. */
-  | { kind: 'session'; role?: RoleChange }
-  /** `SET LOCAL` is one too, until its transaction ends. `changesPath`: it sets the `search_path`. */
-  | { kind: 'none'; role?: RoleChange; changesPath?: boolean }
+  /** `SET`, `SET LOCAL`, `RESET`: the settings of its session change (a role, a `search_path`, what a row level
+   *  security policy reads). `role`: how its role changes. */
+  | { kind: 'session'; settings: SettingsChange; role?: RoleChange }
+  | { kind: 'none' }
   | { kind: 'several'; plans: Plan[] }
   /** A write whose rows its connection's change log holds (SQLite): those of `tables`; `also`: the tables it may
    *  change besides. */
@@ -106,9 +117,24 @@ type Plan =
  */
 type RoleChange = { kind: 'set'; role: string; local: boolean } | { kind: 'unknown' }
 
-/** The setting a `set_config()` call sets: written out, a parameter (its index in the values), or an expression
- *  (`undefined`). */
-type SettingName = { constant: string | null } | { param: number } | undefined
+/** A `search_path` as a session's statements set it: as sessions start (`default`), the schemas it names, or one the
+ *  text doesn't tell (`unknown`). */
+type SearchPath = 'default' | 'unknown' | readonly string[]
+
+/** How a statement changes its session's settings: until its transaction ends (`local`), for good (`session`), back to
+ *  how sessions start (`reset`: `RESET ALL`, `DISCARD ALL`), or how sessions start from now on (`start`: `ALTER ROLE …
+ *  SET`), which makes the database's sessions differ for good. `searchPath`: the `search_path` it sets, if it does. */
+type SettingsChange = { scope: 'local' | 'session' | 'reset' | 'start'; searchPath?: SearchPath }
+
+/** An argument of a call: written out, a parameter (its index in the values), or an expression the text doesn't tell
+ *  the value of. */
+type Argument =
+  | { kind: 'constant'; value: string | boolean | null }
+  | { kind: 'param'; index: number }
+  | { kind: 'expression' }
+
+/** A `set_config(name, value, local)` call. */
+type SetConfig = { name: Argument; local: Argument }
 
 const UNKNOWN_ROLE: RoleChange = { kind: 'unknown' }
 /** The settings naming a session's role. */
@@ -117,8 +143,13 @@ const ROLE_SETTINGS = new Set(['role', 'session_authorization'])
 /** A read of every table, whose result can't be bounded. */
 const READS_EVERYTHING: ReadShape = { aliases: [], alsoReads: 'all', hiddenColumns: [], operands: [] }
 
-function planRead(select: Node, text: string | undefined, catalog: Catalog): ReadPlan {
-  const shape = instrument(analyzeRead(select, catalog, text))
+function planRead(
+  select: Node,
+  text: string | undefined,
+  catalog: Catalog,
+  searchPath: readonly string[] | undefined,
+): ReadPlan {
+  const shape = instrument(analyzeRead(select, { catalog, searchPath, text }))
   const shareable = !callsVolatile(select, catalog) && !reachesVolatile(shape, catalog)
   if (shape.hiddenColumns.length === 0 || !text) return { kind: 'read', shape, liveText: undefined, shareable }
   const { dialect } = catalog
@@ -160,13 +191,29 @@ function ofRows(tables: TableSet): ChangedTables {
   return tables === 'all' ? 'unnamed' : tables
 }
 
-/** How a statement's `set_config()` calls, setting `settings` with `values`, change its session's role: to one they
- *  don't name when one may set it; `undefined` when none does. */
-function roleChangeOf(settings: SettingName[], values: readonly unknown[]): RoleChange | undefined {
-  return settings.some((setting) => setsRole(setting, values)) ? UNKNOWN_ROLE : undefined
+/** How a statement's `set_config()` calls, given `values`, change its session: its role to one they don't name when
+ *  one may set it, and its settings, the `search_path` among them when one may set it. */
+function setConfigsChange(
+  setConfigs: SetConfig[],
+  values: readonly unknown[],
+): { role?: RoleChange; settings: SettingsChange } {
+  const names = setConfigs.map((call) => valueOf(call.name, values))
+  const setsRole = names.some((name) => typeof name !== 'string' || ROLE_SETTINGS.has(name.toLowerCase()))
+  const setsPath = names.some((name) => typeof name !== 'string' || name.toLowerCase() === 'search_path')
+  // `set_config(…, true)` lasts until the transaction ends; any other, for good.
+  const local = setConfigs.every((call) => valueOf(call.local, values) === true)
+  const settings: SettingsChange = { scope: local ? 'local' : 'session', ...(setsPath && { searchPath: 'unknown' }) }
+  return { ...(setsRole && { role: UNKNOWN_ROLE }), settings }
 }
 
-function setsRole(setting: SettingName, values: readonly unknown[]): boolean {
-  const name = !setting ? undefined : 'constant' in setting ? setting.constant : values[setting.param]
-  return typeof name !== 'string' || ROLE_SETTINGS.has(name.toLowerCase())
+/** `argument`'s value; `undefined` when the text doesn't tell. */
+function valueOf(argument: Argument, values: readonly unknown[]): unknown {
+  switch (argument.kind) {
+    case 'constant':
+      return argument.value
+    case 'param':
+      return values[argument.index]
+    case 'expression':
+      return undefined
+  }
 }

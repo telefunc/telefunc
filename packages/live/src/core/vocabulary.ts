@@ -1,4 +1,4 @@
-export { rowOf, coarsen, HIDDEN_PREFIX, PRECISION_BUDGET, UNNAMED }
+export { rowOf, coarsen, HIDDEN_PREFIX, PRECISION_BUDGET, SCHEMA_CHANGE, UNNAMED }
 export type { Change, Row, TableSet }
 
 // The words every layer exchanges: rows, the changes a write makes to them, and sets of tables.
@@ -16,6 +16,9 @@ type Change =
   | { table: string; kind: 'delete'; old: Row; several?: true }
   /** Any row of `table` may have changed in any way; `*`: any table. */
   | { table: string; kind: 'unknown' }
+  /** The schema changed (`table` is `*`): any row of any table may have changed, and what each host knows of the
+   *  schema is wrong. */
+  | { table: string; kind: 'schema' }
 
 /** Tables by id (`schema.name`), or every table. */
 type TableSet = ReadonlySet<string> | 'all'
@@ -32,11 +35,14 @@ const PRECISION_BUDGET = 10_000
  *  transaction commits, the tables it locked name them; otherwise it counts as a change to any table. */
 const UNNAMED: Change = { table: '*', kind: 'unknown' }
 
-/** `changes`, as changes to any row of their tables; `UNNAMED` stays itself, for the locks to name. */
+const SCHEMA_CHANGE: Change = { table: '*', kind: 'schema' }
+
+/** `changes`, as changes to any row of their tables; `UNNAMED` stays itself, for the locks to name, and so does a
+ *  schema change, for the other hosts to load the schema again. */
 function coarsen(changes: Change[]): Change[] {
-  const tables = new Set(changes.filter((c) => c !== UNNAMED).map((c) => c.table))
-  const whole = [...tables].map((table): Change => ({ table, kind: 'unknown' }))
-  return changes.includes(UNNAMED) ? [...whole, UNNAMED] : whole
+  const kept = changes.filter((c) => c === UNNAMED || c.kind === 'schema')
+  const tables = new Set(changes.filter((c) => !kept.includes(c)).map((c) => c.table))
+  return [...[...tables].map((table): Change => ({ table, kind: 'unknown' })), ...new Set(kept)]
 }
 
 /** A row image from its `[column, value]` pairs: a value other than text or `null` is unknown, left out. */

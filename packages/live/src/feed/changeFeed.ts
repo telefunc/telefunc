@@ -10,7 +10,7 @@ import {
   type BackendSubscription,
   type BroadcastPlane,
 } from 'telefunc/__internal'
-import { coarsen, PRECISION_BUDGET, type Change } from '../core/vocabulary.js'
+import { coarsen, PRECISION_BUDGET, SCHEMA_CHANGE, type Change } from '../core/vocabulary.js'
 
 type Message = { origin: string; changes: Change[] }
 
@@ -119,7 +119,7 @@ class ChangeFeed {
     subscription.onStateChange((state) => {
       if (state === 'ready') return
       // It may have missed messages: any row of the table may have changed.
-      this.onRemote([{ table, kind: 'unknown' }])
+      this.onRemote([lost(table)])
       if (state === 'closed' && this.subscriptions.get(table) === subscription) this.subscriptions.delete(table)
     })
     return subscription
@@ -131,11 +131,11 @@ class ChangeFeed {
     const slot = seq % RECEIVED_WINDOW
     if (seq > received.highest) {
       // A message was lost on the way: any row of the table may have changed.
-      if (seq !== received.highest + 1) this.onRemote([{ table, kind: 'unknown' }])
+      if (seq !== received.highest + 1) this.onRemote([lost(table)])
       received.highest = seq
     } else if (received.highest - seq >= RECEIVED_WINDOW) {
       // Too old to tell whether it was received already: any row may have changed.
-      return this.onRemote([{ table, kind: 'unknown' }])
+      return this.onRemote([lost(table)])
     } else if (received.recent[slot] === seq) {
       // Received already.
       return
@@ -154,6 +154,11 @@ class ChangeFeed {
 function enqueue(waiting: Change[], changes: Change[]): void {
   for (const change of changes) waiting.push(change)
   if (waiting.length > PRECISION_BUDGET) waiting.splice(0, waiting.length, ...coarsen(waiting))
+}
+
+/** What a message of `table` that may have been lost held: any change to its rows; on `*`, a schema change too. */
+function lost(table: string): Change {
+  return table === '*' ? SCHEMA_CHANGE : { table, kind: 'unknown' }
 }
 
 function pause(ms: number): Promise<void> {

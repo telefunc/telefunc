@@ -9,9 +9,13 @@ import {
   planRead,
   writesReached,
   ROLE_SETTINGS,
+  UNKNOWN_ROLE,
+  type Argument,
   type Plan,
   type RoleChange,
-  type SettingName,
+  type SearchPath,
+  type SetConfig,
+  type SettingsChange,
   type WritePlan,
 } from '../../engine/plan.js'
 import { parseStatements, spliceBytes, statementEnd } from './sql.js'
@@ -19,32 +23,46 @@ import { parseStatements, spliceBytes, statementEnd } from './sql.js'
 /** Statements that change rows only, and can run in a transaction of ours. */
 const DATA_STATEMENTS = new Set(['SelectStmt', 'InsertStmt', 'UpdateStmt', 'DeleteStmt', 'MergeStmt'])
 
-const UNKNOWN_ROLE: RoleChange = { kind: 'unknown' }
+/** A change to the session's settings the text doesn't tell. */
+const ANY_SETTINGS: SettingsChange = { scope: 'session', searchPath: 'unknown' }
+
+/** The settings new sessions start with change: the database's sessions differ for good. */
+const SESSION_STARTS: SettingsChange = { scope: 'start' }
 
 /** What a statement whose changes can't be told may have changed. */
 const ANYTHING: Plan = {
   kind: 'unknownWrite',
   tables: 'all',
   schemaChange: true,
-  changesSession: true,
+  settings: ANY_SETTINGS,
   role: UNKNOWN_ROLE,
   unread: true,
 }
 
-/** Statements that may set a session's settings (they run any code), or those new sessions start with. */
-const SETS_SESSIONS = new Set(['DoStmt', 'CallStmt', 'ExecuteStmt', 'AlterRoleSetStmt', 'AlterDatabaseSetStmt'])
+/** Statements that may set a session's settings (they run any code). */
+const SETS_SESSIONS = new Set(['DoStmt', 'CallStmt', 'ExecuteStmt'])
+/** Statements that set the settings new sessions start with. */
+const SETS_SESSION_STARTS = new Set(['AlterRoleSetStmt', 'AlterDatabaseSetStmt'])
 
-function planStatement(text: string, catalog: Catalog): Plan {
+/** `searchPath`: the `search_path` of the session sending `text`, which unqualified names resolve against; `undefined`
+ *  when unknown. */
+function planStatement(text: string, catalog: Catalog, searchPath: readonly string[] | undefined): Plan {
   const statements = parseStatements(text)
   // A statement the parser can't read may still run: the parser and the database can be of different versions. It may
   // have changed anything, a table, the schema or its session.
   if (!statements) return ANYTHING
-  if (statements.length !== 1) return { kind: 'several', plans: statements.map((s) => planOne(s, undefined, catalog)) }
-  return planOne(statements[0]!, text, catalog)
+  if (statements.length !== 1)
+    return { kind: 'several', plans: statements.map((s) => planOne(s, undefined, catalog, searchPath)) }
+  return planOne(statements[0]!, text, catalog, searchPath)
 }
 
 /** `text` is set when the statement is the whole text, so that it can be rewritten. */
-function planOne(statement: Node, text: string | undefined, catalog: Catalog): Plan {
+function planOne(
+  statement: Node,
+  text: string | undefined,
+  catalog: Catalog,
+  searchPath: readonly string[] | undefined,
+): Plan {
   const [kind, node] = Object.entries(statement)[0] as [string, Node]
   // Without the catalog, which a schema change just before may have dropped: a driver's own `COMMIT` doesn't load it.
   if (kind === 'TransactionStmt') return planTransaction(node)
@@ -56,55 +74,52 @@ function planOne(statement: Node, text: string | undefined, catalog: Catalog): P
   const anyWriter = functions.some((name) => catalog.writingFunctions.has(name))
   const written: TableSet = read ? writesOfCalls(node, catalog) : anyWriter ? 'all' : new Set()
   const writing = written === 'all' || written.size > 0
-  // A function of the app's may set its session's role (`set_config()`), whatever it is declared to do. Only those the
-  // statement calls count: a trigger, a column default or a row level security policy that switched the session's
-  // role would be a bug of the app, and counting them would cost a round trip before every write after a write to a
-  // table with an `updated_at` trigger.
-  const roleOfCalls = anyWriter ? { role: UNKNOWN_ROLE } : {}
-  // `set_config()` sets a setting of the session; so may a function of the app's that may write.
-  const changesSession = writing || functions.includes('set_config')
-  if (changesSession || writingCte) {
-    const tables = writing ? written : writtenTables(node, catalog)
-    const setConfigs = setConfigsOf(node)
+  // A function of the app's whose body may set its session's settings (`Catalog.functionsSettingSession`), its role
+  // among them, whatever it is declared to do. Only those the statement calls count: a trigger, a column default or a
+  // row level security policy that switched the session's role would be a bug of the app, and counting them would
+  // cost a round trip before every write after a write to a table with an `updated_at` trigger.
+  const setsSession = functions.some((name) => catalog.functionsSettingSession.has(name))
+  const ofCalls = setsSession ? { role: UNKNOWN_ROLE, settings: ANY_SETTINGS } : {}
+  const setConfigs = setConfigsOf(node)
+  if (writing || writingCte || setConfigs.length > 0) {
+    const tables = writing ? written : writtenTables(node, catalog, searchPath)
     return {
       kind: 'unknownWrite',
       tables: DATA_STATEMENTS.has(kind) ? ofRows(tables) : 'all',
       schemaChange: false,
-      changesSession,
       ...(setConfigs.length > 0 ? { setConfigs } : {}),
-      ...roleOfCalls,
+      ...ofCalls,
     }
   }
   switch (kind) {
     case 'SelectStmt': {
       if (node.intoClause) return { kind: 'unknownWrite', tables: 'all', schemaChange: true }
-      const read = planRead(node, text, catalog)
+      const read = planRead(node, text, catalog, searchPath)
       // A view or a policy it reads may call a function that writes: the read writes what that writes, as a call of
       // it in the statement does. Like a trigger's, such a function's role or settings don't count.
       const writes = writesReached(read.shape, catalog)
-      if (writes) return { kind: 'unknownWrite', tables: ofRows(writes), schemaChange: false, ...roleOfCalls }
-      return { ...read, ...roleOfCalls }
+      if (writes) return { kind: 'unknownWrite', tables: ofRows(writes), schemaChange: false, ...ofCalls }
+      return { ...read, ...ofCalls }
     }
     case 'InsertStmt':
     case 'UpdateStmt':
     case 'DeleteStmt':
-      return planWrite(kind, node, text, catalog)
+      return planWrite(kind, node, text, catalog, searchPath)
     case 'MergeStmt':
     case 'CopyStmt':
     case 'TruncateStmt':
       if (kind === 'CopyStmt' && !node.is_from) return { kind: 'none' }
       // `TRUNCATE … CASCADE` empties the tables referencing them, whatever their foreign keys' actions.
       if (node.behavior === 'DROP_CASCADE') return { kind: 'unknownWrite', tables: 'unnamed', schemaChange: false }
-      return { kind: 'unknownWrite', tables: ofRows(writtenTables(node, catalog)), schemaChange: false }
+      return { kind: 'unknownWrite', tables: ofRows(writtenTables(node, catalog, searchPath)), schemaChange: false }
     case 'VariableSetStmt': {
       const role = roleChangeOf(node)
-      const sets = role ? { role } : {}
-      // `SET LOCAL` ends with its transaction, whose reads never share; its `search_path` names tables meanwhile.
-      if (node.is_local) return { kind: 'none', ...sets, changesPath: node.name === 'search_path' }
-      return { kind: 'session', ...sets }
+      return { kind: 'session', settings: settingsChangeOf(node), ...(role && { role }) }
     }
-    case 'DiscardStmt':
-      return { kind: 'unknownWrite', tables: 'all', schemaChange: true, changesSession: true, role: UNKNOWN_ROLE }
+    case 'DiscardStmt': {
+      const settings: SettingsChange = node.target === 'DISCARD_ALL' ? { scope: 'reset' } : ANY_SETTINGS
+      return { kind: 'unknownWrite', tables: 'all', schemaChange: true, settings, role: UNKNOWN_ROLE }
+    }
     case 'VariableShowStmt':
     case 'ListenStmt':
     case 'UnlistenStmt':
@@ -117,19 +132,28 @@ function planOne(statement: Node, text: string | undefined, catalog: Catalog): P
       return { kind: 'none' }
     case 'ExplainStmt': {
       const analyze = ((node.options ?? []) as Node[]).some((o) => o.DefElem?.defname === 'analyze')
-      return analyze ? planOne(node.query, undefined, catalog) : { kind: 'none' }
+      return analyze ? planOne(node.query, undefined, catalog, searchPath) : { kind: 'none' }
     }
     default: {
       // Schema changes, `CALL`, `DO`, `EXECUTE`, `REFRESH MATERIALIZED VIEW`, ...: anything may have changed.
-      const changesSession = SETS_SESSIONS.has(kind)
-      const sets = changesSession ? { role: UNKNOWN_ROLE } : {}
-      return { kind: 'unknownWrite', tables: 'all', schemaChange: true, changesSession, ...sets }
+      const sets = SETS_SESSIONS.has(kind)
+        ? { settings: ANY_SETTINGS, role: UNKNOWN_ROLE }
+        : SETS_SESSION_STARTS.has(kind)
+          ? { settings: SESSION_STARTS, role: UNKNOWN_ROLE }
+          : {}
+      return { kind: 'unknownWrite', tables: 'all', schemaChange: true, ...sets }
     }
   }
 }
 
-function planWrite(kind: string, node: Node, text: string | undefined, catalog: Catalog): Plan {
-  const table = catalog.find(node.relation)
+function planWrite(
+  kind: string,
+  node: Node,
+  text: string | undefined,
+  catalog: Catalog,
+  searchPath: readonly string[] | undefined,
+): Plan {
+  const table = catalog.find(node.relation, searchPath)
   const statement = kind === 'InsertStmt' ? 'insert' : kind === 'UpdateStmt' ? 'update' : 'delete'
   const upsert = node.onConflictClause?.action === 'ONCONFLICT_UPDATE'
   const assignments = (
@@ -139,7 +163,7 @@ function planWrite(kind: string, node: Node, text: string | undefined, catalog: 
   const also = table ? alsoWrites(table, upsert ? ['insert', 'update'] : [statement], assigned, catalog) : 'all'
   // Sent as written when the catalog can't name what else it changes: the locks naming that name its table too.
   if (!table || !text || also === 'all')
-    return { kind: 'unknownWrite', tables: ofRows(writtenTables(node, catalog)), schemaChange: false }
+    return { kind: 'unknownWrite', tables: ofRows(writtenTables(node, catalog, searchPath)), schemaChange: false }
   const hasOld = catalog.serverVersion >= 180000
   const target = quote(node.relation.alias?.aliasname ?? node.relation.relname)
   // `RETURNING WITH (OLD AS o)` renames the old row: `old` no longer names it.
@@ -227,32 +251,51 @@ function roleChangeOf(node: Node): RoleChange | undefined {
   return { kind: 'set', role: named, local: node.is_local === true }
 }
 
-/** The settings `node`'s `set_config()` calls set, as far as the text tells. */
-function setConfigsOf(node: Node): SettingName[] {
-  const settings: SettingName[] = []
-  walk(node, (key, value) => {
-    if (key === 'FuncCall' && names(value.funcname).at(-1) === 'set_config') settings.push(settingOf(value.args?.[0]))
-  })
-  return settings
+/** How `SET` or `RESET` changes its session's settings. `SET TRANSACTION` lasts until its transaction ends. */
+function settingsChangeOf(node: Node): SettingsChange {
+  if (node.kind === 'VAR_RESET_ALL') return { scope: 'reset' }
+  const scope = node.is_local || node.name === 'TRANSACTION' ? 'local' : 'session'
+  return node.name === 'search_path' ? { scope, searchPath: searchPathOf(node) } : { scope }
 }
 
-function settingOf(node: Node | undefined): SettingName {
+/** The `search_path` `SET search_path` sets: `$user` names the session's user, which the text doesn't tell. */
+function searchPathOf(node: Node): SearchPath {
+  if (node.kind === 'VAR_SET_DEFAULT' || node.kind === 'VAR_RESET') return 'default'
+  if (node.kind !== 'VAR_SET_VALUE') return 'unknown'
+  const schemas = ((node.args ?? []) as Node[]).map((arg) => arg.A_Const?.sval?.sval as unknown)
+  const named = schemas.every((schema): schema is string => typeof schema === 'string' && schema !== '$user')
+  return named ? schemas : 'unknown'
+}
+
+/** `node`'s `set_config()` calls, as far as the text tells. */
+function setConfigsOf(node: Node): SetConfig[] {
+  const calls: SetConfig[] = []
+  walk(node, (key, value) => {
+    if (key !== 'FuncCall' || names(value.funcname).at(-1) !== 'set_config') return
+    calls.push({ name: argumentOf(value.args?.[0]), local: argumentOf(value.args?.[2]) })
+  })
+  return calls
+}
+
+function argumentOf(node: Node | undefined): Argument {
   const argument = node?.TypeCast?.arg ?? node
-  if (argument?.ParamRef) return { param: argument.ParamRef.number - 1 }
+  if (argument?.ParamRef) return { kind: 'param', index: argument.ParamRef.number - 1 }
   const constant = argument?.A_Const
-  if (!constant) return undefined
-  return { constant: constant.isnull ? null : (constant.sval?.sval ?? null) }
+  if (!constant) return { kind: 'expression' }
+  if (constant.isnull) return { kind: 'constant', value: null }
+  if (constant.boolval) return { kind: 'constant', value: constant.boolval.boolval === true }
+  return { kind: 'constant', value: constant.sval?.sval ?? null }
 }
 
 /** The tables a statement may write, with what their writes reach (tables it only reads are included too). */
-function writtenTables(node: Node, catalog: Catalog): TableSet {
+function writtenTables(node: Node, catalog: Catalog, searchPath: readonly string[] | undefined): TableSet {
   const ids = new Set<string>()
   const targets: Node[] = []
   walk({ node }, (key, value) => {
     if (key === 'relation' || (key === 'RangeVar' && value.relname)) targets.push(value)
   })
   for (const target of targets) {
-    const named = catalog.named(target as never)
+    const named = catalog.named(target as never, searchPath)
     if (named.length === 0) return 'all'
     for (const table of named) ids.add(table.id)
   }

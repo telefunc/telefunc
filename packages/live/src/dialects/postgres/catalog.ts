@@ -237,6 +237,8 @@ const READ_PLPGSQL_STATEMENTS = new Set(
 const WRITES = new Set(['InsertStmt', 'UpdateStmt', 'DeleteStmt', 'MergeStmt'])
 /** The argument modes (`pg_proc.proargmodes`) of input arguments: `IN`, `INOUT`, `VARIADIC`. */
 const INPUT_MODES = new Set(['i', 'b', 'v'])
+/** Statements of a function's body that set its session's settings, or run code that may. */
+const SETTING_STATEMENTS = new Set(['VariableSetStmt', 'DiscardStmt', 'DoStmt'])
 
 async function loadCatalog(query: (text: string) => Promise<string>): Promise<Catalog> {
   // Function bodies and defaults are parsed below: the parser loads while the query runs.
@@ -284,6 +286,7 @@ async function loadCatalog(query: (text: string) => Promise<string>): Promise<Ca
     tables,
     functions: new Set(row.functions.map(([name]) => name)),
     writingFunctions,
+    functionsSettingSession: new Set(),
     calls(node) {
       return callsIn(node, overloads)
     },
@@ -296,17 +299,17 @@ async function loadCatalog(query: (text: string) => Promise<string>): Promise<Ca
       ...unreadDefaults,
     ]),
     aggregates: new Set(row.aggregates),
-    searchPath: row.searchPath,
+    defaultSearchPath: row.searchPath,
     domainBases(typeNames) {
       const [schema, name] = typeNames.length === 2 ? typeNames : [undefined, typeNames[0]!]
       return (domains.get(name!) ?? []).filter((d) => schema === undefined || d.schema === schema).map((d) => d.base)
     },
-    find(table) {
-      const named = this.named(table)
+    find(table, searchPath) {
+      const named = this.named(table, searchPath)
       return named.length === 1 ? named[0] : undefined
     },
-    named(table) {
-      const inPath = this.searchPath?.map((schema) => tables.get(`${schema}.${table.relname}`)).find(Boolean)
+    named(table, searchPath) {
+      const inPath = searchPath?.map((schema) => tables.get(`${schema}.${table.relname}`)).find(Boolean)
       return table.schemaname || !inPath ? anySchema(table) : [inPath]
     },
   }
@@ -353,14 +356,14 @@ async function loadCatalog(query: (text: string) => Promise<string>): Promise<Ca
   }
   // Second pass: these name other tables, which must all be known first. A function's body resolves names by the
   // `search_path` of the session that calls it: any schema's table may be meant.
-  const { reads: functionReads, writes: functionWrites } = effectsOfFunctions(
-    row.functions,
-    unreadDefaults,
-    anySchema,
-    catalog,
-  )
+  const {
+    reads: functionReads,
+    writes: functionWrites,
+    settingSession,
+  } = effectsOfFunctions(row.functions, unreadDefaults, anySchema, catalog)
   catalog.functionReads = functionReads
   catalog.functionWrites = functionWrites
+  catalog.functionsSettingSession = settingSession
   for (const t of row.tables) {
     const { alsoWrites } = tables.get(`${t.schema}.${t.name}`)!
     for (const [type, language, definition] of t.triggers ?? []) {
@@ -399,7 +402,8 @@ async function loadCatalog(query: (text: string) => Promise<string>): Promise<Ca
     const reads = [...(t.view ? [t.view] : []), ...(t.rls ? (t.policies ?? []).map((p) => `select 1 where ${p}`) : [])]
     // Printed for the loading session: its `search_path` resolves them.
     const parsed = reads.map((sql) => parseStatements(sql))
-    table.alsoReads = union(parsed.map((statements) => tablesReadBy(statements, (t) => catalog.named(t), catalog)))
+    const named = (t: RangeVar) => catalog.named(t, catalog.defaultSearchPath)
+    table.alsoReads = union(parsed.map((statements) => tablesReadBy(statements, named, catalog)))
     table.volatile = parsed.some((statements) => !statements || callsVolatile(statements, catalog))
     const writes = union(parsed.map((statements) => (statements ? writesOfCalls(statements, catalog) : 'all')))
     if (writes === 'all' || writes.size > 0) table.writes = writes
@@ -439,21 +443,33 @@ function inherit(rows: CatalogRow['tables'], tables: Map<string, Table>): void {
  *  `tablesWrittenBy()`), with what the app's functions they call read and write. Any table for one in another language,
  *  and any table written for one whose defaults don't parse (`unreadDefaults`). An aggregate reads and writes what its
  *  support functions do, and is one of `Catalog.writingFunctions` when it writes a table: Postgres records every
- *  aggregate as written in C. Calls may go round: each function's tables grow from none until no call adds one. */
+ *  aggregate as written in C. Calls may go round: each function's tables grow from none until no call adds one. And
+ *  which of them may set their session's settings (`Catalog.functionsSettingSession`). */
 function effectsOfFunctions(
   functions: CatalogRow['functions'],
   unreadDefaults: ReadonlySet<string>,
   named: (table: RangeVar) => Table[],
   catalog: Catalog,
-): { reads: Map<string, TableSet>; writes: Map<string, TableSet> } {
+): { reads: Map<string, TableSet>; writes: Map<string, TableSet>; settingSession: Set<string> } {
   const reads = new Map<string, TableSet>()
   const writes = new Map<string, TableSet>()
   /** What each function reads and writes, given what the functions it calls read and write so far. */
   const effects: [name: string, read: () => TableSet, written: () => TableSet][] = []
+  /** The functions each of the others calls, by name. */
+  const calls = new Map<string, string[]>()
+  const settingSession = new Set<string>()
   for (const [name, writing, , , , , , definition, support, plpgsql] of functions) {
     // Parsed once: each pass walks them again.
     const body =
       definition !== null ? bodyOf(definition) : plpgsql !== null ? statementsOfBody('plpgsql', plpgsql) : null
+    const called = support
+      ? support.flatMap(([called, ownC]) => (ownC ? [] : [called]))
+      : writing && body && !unreadDefaults.has(name) && !setsSettings(body.statements)
+        ? catalog.calls(body.statements)
+        : undefined
+    // In C, it computes a value (`Catalog.writingFunctions`).
+    if (called) calls.set(name, [...(calls.get(name) ?? []), ...called])
+    else if (writing) settingSession.add(name)
     const read = support ? () => readBySupport(support, reads) : () => tablesReadByBody(body, named, catalog, reads)
     const written: () => TableSet = unreadDefaults.has(name)
       ? () => 'all'
@@ -478,7 +494,26 @@ function effectsOfFunctions(
       }
     }
   }
-  return { reads, writes }
+  for (let grew = true; grew; ) {
+    grew = false
+    for (const [name, called] of calls) {
+      if (settingSession.has(name) || !called.some((other) => settingSession.has(other))) continue
+      settingSession.add(name)
+      grew = true
+    }
+  }
+  return { reads, writes, settingSession }
+}
+
+/** Whether `statements` may set their session's settings: `SET`, `RESET`, `DISCARD`, `set_config()`, or code run as
+ *  `DO`. */
+function setsSettings(statements: Node[]): boolean {
+  let sets = false
+  walk(statements, (key, value) => {
+    if (SETTING_STATEMENTS.has(key) || (key === 'FuncCall' && names(value.funcname).at(-1) === 'set_config'))
+      sets = true
+  })
+  return sets
 }
 
 /** Adds `tables` to the tables `sets` holds for `name`: whether they grew. */
@@ -513,7 +548,8 @@ function writtenBySupport(
 function tablesWrittenByRule(definition: string, catalog: Catalog, functionWrites: Map<string, TableSet>): TableSet {
   const rule = parseStatements(definition)?.[0]?.RuleStmt
   if (!rule || rule.instead) return 'all'
-  return tablesWrittenBy((rule.actions ?? []) as Node[], (table) => catalog.named(table), catalog, functionWrites)
+  const named = (table: RangeVar) => catalog.named(table, catalog.defaultSearchPath)
+  return tablesWrittenBy((rule.actions ?? []) as Node[], named, catalog, functionWrites)
 }
 
 /** The statements of a SQL function's `CREATE FUNCTION`: its SQL-standard body (`RETURN …`, `BEGIN ATOMIC …`), or

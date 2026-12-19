@@ -144,6 +144,7 @@ function catalogOf(answer: string, changeLog: boolean): Catalog {
     tables,
     functions: new Set(),
     writingFunctions: new Set(),
+    functionsSettingSession: new Set(),
     calls: (node) => {
       const called: string[] = []
       walk(node, (key, call) => {
@@ -154,10 +155,10 @@ function catalogOf(answer: string, changeLog: boolean): Catalog {
     volatileFunctions: new Set(VOLATILE_FUNCTIONS),
     // By the names the lowering calls them, too.
     aggregates: new Set((row.aggregates ?? BUILT_IN_AGGREGATES).flatMap((name) => [name, AGGREGATES[name] ?? name])),
-    searchPath: ['main'],
+    defaultSearchPath: ['main'],
     domainBases: () => [],
-    find(table) {
-      const named = this.named(table)
+    find(table, searchPath) {
+      const named = this.named(table, searchPath)
       return named.length === 1 ? named[0] : undefined
     },
     named: (table) => {
@@ -312,7 +313,7 @@ function readOfView(sql: string | null, catalog: Catalog): { alsoReads: TableSet
   if (!view) return { alsoReads: 'all', volatile: true }
   try {
     const query = new Lowering(sql!).query(view.query)
-    const tables = tablesIn(query).map((t) => catalog.find(t))
+    const tables = tablesIn(query).map((t) => catalog.find(t, catalog.defaultSearchPath))
     const alsoReads = tables.every(Boolean) ? new Set(tables.map((t) => t!.id)) : 'all'
     return { alsoReads, volatile: callsVolatile(query, catalog) }
   } catch (error) {
@@ -336,7 +337,7 @@ function triggerOf(
   for (const body of statements) {
     if (body.Query) continue
     const target = writeTarget(body)
-    const table = target && catalog.find(target)
+    const table = target && catalog.find(target, catalog.defaultSearchPath)
     if (!table) return { events, written: 'all', replaced: 'all' }
     written.add(table.id)
     if (variant(body)[1].or === 'Replace' || table.conflictReplace) replaced.add(table.id)

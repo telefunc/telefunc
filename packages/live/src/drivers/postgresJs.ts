@@ -54,10 +54,18 @@ type Query = Promise<Result> & {
   values(): Query
 }
 
-/** How the queries of one handler are captured: the database, the client (`clients`), and the connection they run on
- *  (`undefined`: any connection of the pool, a new one for each statement). `shared`: other callers' statements may run
- *  on it between ours (a pool's connections): a transaction of ours reserves a connection first. */
-type Target = { live: LiveDatabase; sql: PostgresJs; client: number; connection: object | undefined; shared: boolean }
+/** How the queries of one handler are captured: the database, the client (`clients`) and its pool (`pool`), and the
+ *  connection they run on (`undefined`: any connection of the pool, a new one for each statement). `shared`: other
+ *  callers' statements may run on it between ours (a pool's connections): a transaction of ours reserves a connection
+ *  first. */
+type Target = {
+  live: LiveDatabase
+  sql: PostgresJs
+  pool: PostgresJs
+  client: number
+  connection: object | undefined
+  shared: boolean
+}
 
 const CAPTURED = Symbol.for('@telefunc/live/captured')
 /** How many postgres.js clients were captured: each is numbered, its transactions and reserved connections with it. Two
@@ -88,6 +96,7 @@ function capturePostgresJs(sql: PostgresJs, live: LiveDatabase): void {
   const target: Target = {
     live,
     sql,
+    pool: sql,
     client: clients.count++,
     connection: sql.options.max === 1 ? sql : undefined,
     shared: true,
@@ -158,9 +167,12 @@ function captureQueries(query: Query): WeakMap<object, Target> {
 /** `planned` is told each statement it plans. */
 async function run(
   query: Query,
-  { live, sql, client, connection = {}, shared }: Target,
+  { live, sql, pool, client, connection = {}, shared }: Target,
   planned: (statement: Statement) => void = () => {},
 ): Promise<void> {
+  // Which of the pool's connections a statement runs on isn't told: the same one after a transaction or a reserved
+  // connection ends, or another one.
+  live.pooled(connection, pool, 'any')
   // As postgres.js does: `.values()` and the like are called before it runs.
   await 1
   try {
@@ -170,7 +182,7 @@ async function run(
   }
   const known = textOf(query)
   const steps = known && query.options.simple && live.oneTransactionSteps(known.text)
-  if (steps) return runSteps(query, steps, { live, sql, client, connection, shared })
+  if (steps) return runSteps(query, steps, { live, sql, pool, client, connection, shared })
   const plan = (text: NonNullable<typeof known>) => {
     const statement = rewritten(query, text, live, connection, client)
     planned(statement)

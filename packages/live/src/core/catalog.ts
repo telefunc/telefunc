@@ -109,6 +109,9 @@ type Catalog = {
    *  calls one, may write any table, whatever the function's volatility (a `STABLE` function's body may call a
    *  volatile one). A function in C (`internal` included: `uuid_generate_v4()`) is taken to compute a value. */
   writingFunctions: Set<string>
+  /** The functions of `writingFunctions` a call of which may change its session's settings (`SET`, `set_config()`):
+   *  their body, or that of a function they call, does, or can't be read. */
+  functionsSettingSession: Set<string>
   /** The tables a call of a function of `writingFunctions` changes, when its body tells: those it writes, and those
    *  writing them changes (`tablesChangedBy()`). Postgres: every function of that name is in SQL or PL/pgSQL, building
    *  no SQL at run time. */
@@ -122,16 +125,16 @@ type Catalog = {
   /** The volatile functions of every schema, built-in ones included (`random()`, `nextval()`, `clock_timestamp()`):
    *  two calls may return different values. */
   volatileFunctions: Set<string>
-  /** The `search_path` of the session that loaded the catalog, which unqualified names resolve against while every
-   *  session has it; `undefined` once a statement may have changed a session's (`LiveDatabase`). */
-  searchPath: string[] | undefined
+  /** The `search_path` of the session that loaded the catalog, which every session starts with. */
+  defaultSearchPath: readonly string[]
   /** The types the domains a type name may mean are over, through domains over domains: of the domain of that name in
    *  every schema when it's unqualified; none when no domain has it. */
   domainBases(typeNames: string[]): (readonly [schema: string, name: string])[]
   /** The table a name means; `undefined` when unknown, or when it may mean several (`named()`). */
-  find(table: RangeVar): Table | undefined
-  /** Every table a name may mean: in any schema, unless qualified or resolved by `searchPath`. */
-  named(table: RangeVar): Table[]
+  find(table: RangeVar, searchPath: readonly string[] | undefined): Table | undefined
+  /** Every table a name may mean: in any schema, unless qualified or resolved by `searchPath` (the `search_path` of
+   *  the session naming it, `undefined` when unknown). */
+  named(table: RangeVar, searchPath: readonly string[] | undefined): Table[]
   /** SQLite: each connection logs the rows its statements change (`LOGGED_SQLITE_ENGINE`). */
   changeLog?: boolean
 }

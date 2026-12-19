@@ -1,8 +1,8 @@
 export { ConnectionSession, named }
-export type { SessionOwner }
+export type { SessionOwner, Pool }
 
 import { coarsen, PRECISION_BUDGET, UNNAMED, type Change } from '../core/vocabulary.js'
-import type { RoleChange } from './plan.js'
+import type { RoleChange, SearchPath, SettingsChange } from './plan.js'
 
 /** What a session tells the database it belongs to. */
 type SessionOwner = {
@@ -17,8 +17,18 @@ type SessionOwner = {
 /** A connection's role before any statement changed it. */
 const LOGIN = Symbol('login')
 
-/** What a session's statements set, as far as they tell: `role`, the role they run as (`null`: unknown). */
-type Settings = { readonly role: string | null | typeof LOGIN }
+/** What a session's statements set, as far as they tell: `role`, the role they run as (`null`: unknown), its
+ *  `searchPath`, and whether any other setting may differ from how sessions start (`diverged`). */
+type Settings = {
+  readonly role: string | null | typeof LOGIN
+  readonly searchPath: SearchPath
+  readonly diverged: boolean
+}
+
+/** The connections of a pool: how many of them have settings that differ for good from how sessions start, and
+ *  whether they all may (`always`): a statement changed how sessions start, or one changed the settings of a connection
+ *  the capture can't tell apart from the others. */
+type Pool = { diverged: number; always: boolean }
 
 /** A part of a transaction's changes: those made before its first savepoint, or after a savepoint and before the
  *  next one. */
@@ -55,13 +65,24 @@ class ConnectionSession {
   /** How far the connection's change log was read (`Engine.changeLog`): the count its rows were read up to, once set
    *  up for the catalog of `generation`. */
   changeLog: { generation: number; upTo: number } | undefined
-  private settings: Settings
+  private settings: Settings = { role: LOGIN, searchPath: 'default', diverged: false }
   private transaction: OpenTransaction | undefined
   private readonly owner: SessionOwner
+  /** The pool of the connection: its own, or any of the pool's (postgres.js, which doesn't tell which). */
+  private pool: { of: Pool; connection: 'own' | 'any' } | undefined
 
   constructor(owner: SessionOwner) {
-    this.settings = { role: LOGIN }
     this.owner = owner
+  }
+
+  joinPool(pool: Pool, connection: 'own' | 'any'): void {
+    this.pool = { of: pool, connection }
+  }
+
+  /** The connection closed: its settings are no longer among its pool's. */
+  ended(): void {
+    if (this.pool?.connection === 'own' && this.settings.diverged) this.pool.of.diverged--
+    this.pool = undefined
   }
 
   isOpen(): boolean {
@@ -72,6 +93,22 @@ class ConnectionSession {
   role(): string | null {
     const { role } = this.current()
     return role === LOGIN ? this.owner.login() : role
+  }
+
+  searchPath(): SearchPath {
+    return this.current().searchPath
+  }
+
+  /** Whether the connection's settings may differ from how sessions start: until its transaction ends, or for good. */
+  diverged(): 'no' | 'transaction' | 'persistent' {
+    if (this.settings.diverged) return 'persistent'
+    return this.transaction && this.current().diverged ? 'transaction' : 'no'
+  }
+
+  /** Whether a read on the connection answers as on any connection of the database whose settings no statement
+   *  changed. */
+  answersAsOthers(): boolean {
+    return this.diverged() === 'no' && !this.pool?.of.always
   }
 
   record(changes: Change[]): void {
@@ -167,21 +204,11 @@ class ConnectionSession {
     else this.end(ended, false)
   }
 
-  /** After a statement changing the role succeeded. `SET LOCAL` outside a transaction does nothing. */
+  /** After a statement changing the role succeeded. */
   roleChanged(change: RoleChange): void {
     const role = change.kind === 'set' ? change.role : null
-    const local = change.kind === 'set' && change.local
-    const transaction = this.transaction
-    if (!transaction) {
-      if (!local) this.settings = { ...this.settings, role }
-      return
-    }
-    if (local) transaction.local = { ...transaction.local, role }
-    else {
-      transaction.settings = { ...transaction.settings, role }
-      const { role: _, ...rest } = transaction.local
-      transaction.local = rest
-    }
+    if (change.kind === 'set' && change.local) this.setLocal({ role })
+    else this.setForGood({ role })
   }
 
   /** What `SELECT current_user` answered: the role the connection runs as until a statement changes it, or its
@@ -189,7 +216,49 @@ class ConnectionSession {
   roleAnswered(role: string): void {
     const transaction = this.transaction
     if (transaction) transaction.local = { ...transaction.local, role }
-    else this.settings = { ...this.settings, role }
+    else this.committed({ ...this.settings, role })
+  }
+
+  /** After a statement changing other settings succeeded. */
+  settingsChanged({ scope, searchPath }: SettingsChange): void {
+    const set = { diverged: true, ...(searchPath && { searchPath }) }
+    switch (scope) {
+      case 'local':
+        return this.setLocal(set)
+      case 'start':
+        if (this.pool) this.pool.of.always = true
+        return this.setForGood(set)
+      case 'session':
+        return this.setForGood(set)
+      case 'reset':
+        this.setForGood({ diverged: false, searchPath: 'default' })
+        if (this.transaction) this.transaction.local = {}
+    }
+  }
+
+  /** `SET LOCAL` outside a transaction does nothing. */
+  private setLocal(set: Partial<Settings>): void {
+    if (this.transaction) this.transaction.local = { ...this.transaction.local, ...set }
+  }
+
+  /** A setting set for good replaces its value set `LOCAL`. */
+  private setForGood(set: Partial<Settings>): void {
+    const transaction = this.transaction
+    if (!transaction) return this.committed({ ...this.settings, ...set })
+    transaction.settings = { ...transaction.settings, ...set }
+    const local = { ...transaction.local }
+    for (const key of Object.keys(set) as (keyof Settings)[]) delete local[key]
+    transaction.local = local
+  }
+
+  /** The settings `next` commits, which its pool counts. */
+  private committed(next: Settings): void {
+    const pool = this.pool
+    if (pool && next.diverged !== this.settings.diverged) {
+      if (pool.connection === 'any') pool.of.always ||= next.diverged
+      else pool.of.diverged += next.diverged ? 1 : -1
+    }
+    this.settings = next
   }
 
   private current(): Settings {
@@ -204,7 +273,7 @@ class ConnectionSession {
       const ended = transaction.failed ? 'rollback' : action
       if (transaction.changedSchema && ended === 'rollback') this.owner.forgetSchema()
       if (ended === 'commit') {
-        this.settings = transaction.settings
+        this.committed(transaction.settings)
         this.owner.announce(partsOf(transaction).flatMap((part) => part.changes))
       }
     }

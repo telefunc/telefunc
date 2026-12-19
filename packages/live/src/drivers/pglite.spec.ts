@@ -101,6 +101,70 @@ describe('two in-memory PGlite databases', () => {
   })
 })
 
+describe('two hosts of one database', () => {
+  it("forget their catalog once the other's schema change commits", async () => {
+    const [one, other] = await Promise.all([emptyPGlite(), emptyPGlite()])
+    const lives = []
+    for (const pglite of [one, other]) {
+      await pglite.exec('create table t (id int primary key)')
+      lives.push(liveDatabaseOf(pglite, { name: 'one database' }))
+    }
+    // A live read listens to the other host's changes.
+    ;(await watched(other, 'select * from t where id = 1')).rows
+    await one.query('select * from t')
+    expect(lives[1]!.isReady()).toBe(true)
+    await written(one, 'alter table t add column x text')
+    expect(lives[1]!.isReady()).toBe(false)
+    await Promise.all([one.close(), other.close()])
+  })
+})
+
+describe('a transaction setting its search_path LOCAL, as an app with a schema per tenant does', () => {
+  it("reads and writes its tenant's tables, and leaves the other reads' names as they were", async () => {
+    const pglite = await emptyPGlite()
+    await pglite.exec(`
+      create schema tenant_a;
+      create schema tenant_b;
+      create table tenant_a.items (id int primary key, x text);
+      create table tenant_b.items (id int primary key, x text);
+      create table public.items (id int primary key, x text);
+      insert into tenant_a.items values (1, 'a'), (2, 'a');
+      insert into tenant_b.items values (1, 'b'), (2, 'b');
+      insert into public.items values (1, 'p'), (2, 'p');`)
+    liveDatabaseOf(pglite, {})
+    const inTenant = (tenant: string, text: string, values: unknown[] = []) =>
+      pglite.transaction(async (tx) => {
+        await tx.query(`set local search_path to ${tenant}`)
+        return await tx.query(text, values)
+      })
+    const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+      readLive(() => inTenant('tenant_a', 'select * from items where id = $1', [1]), 'the spec'),
+    )
+    let inTransaction = 0
+    cell.onStale(() => inTransaction++)
+    expect(cell.send().rows).toEqual([{ id: 1, x: 'a' }])
+    const qualified = await watched(pglite, 'select * from tenant_a.items where id = 1')
+    const unqualified = await watched(pglite, 'select * from items where id = 1')
+    expect(unqualified.rows).toEqual([{ id: 1, x: 'p' }])
+    const settled = () => new Promise((resolve) => setTimeout(resolve, 50))
+    // A first read of a table goes stale once the other servers' changes to it can reach this one.
+    await settled()
+    const before = [inTransaction, qualified.stale(), unqualified.stale()]
+    const since = () => [inTransaction, qualified.stale(), unqualified.stale()].map((count, i) => count - before[i]!)
+    await inTenant('tenant_b', "update items set x = 'z' where id = 1")
+    await written(pglite, "update items set x = 'z' where id = 2")
+    expect(since()).toEqual([0, 0, 0])
+    // A read in a transaction counts any change to its table: its parameter's value isn't asked there.
+    await inTenant('tenant_a', "update items set x = 'z' where id = 2")
+    await settled()
+    expect(since()).toEqual([1, 0, 0])
+    await inTenant('tenant_a', "update items set x = 'z' where id = 1")
+    await settled()
+    expect(since()).toEqual([1, 1, 0])
+    await pglite.close()
+  })
+})
+
 describe('identical live reads on one PGlite', () => {
   const READ = 'select id, done from todos order by id'
 
@@ -137,6 +201,14 @@ describe('identical live reads on one PGlite', () => {
     const lives = await Promise.all(Array.from({ length: 10 }, () => live(text)))
     expect(reads()).toBe(1)
     for (const each of lives) expect(each.send().rows).toEqual([{ id: 1, done: false }])
+    await pglite.close()
+  })
+
+  it("share once a request's transaction that set a setting LOCAL ended", async () => {
+    const { pglite, live, reads } = await counting()
+    await pglite.transaction(async (tx) => tx.query("select set_config('app.user_id', '1', true)"))
+    await Promise.all(Array.from({ length: 10 }, () => live()))
+    expect(reads()).toBe(1)
     await pglite.close()
   })
 

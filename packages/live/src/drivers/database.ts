@@ -27,7 +27,7 @@ type PostgresEngine = typeof import('../dialects/postgres/engine.js')
 const postgres = processWide(`postgres ${import.meta.url}`, () => ({ engine: undefined as PostgresEngine | undefined }))
 const POSTGRES_ENGINE: Engine = {
   loadCatalog: async (query) => (postgres.engine ??= await importPostgres()).loadCatalog(query),
-  plan: (text, catalog) => postgres.engine!.plan(text, catalog),
+  plan: (text, catalog, searchPath) => postgres.engine!.plan(text, catalog, searchPath),
   split: (text) => postgres.engine!.split(text),
   session: {
     access: ACCESS_QUERY,

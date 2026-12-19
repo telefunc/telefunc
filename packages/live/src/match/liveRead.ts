@@ -84,7 +84,7 @@ class LiveRead {
     const { alsoReads, aliases } = this.shape
     if (change.table === '*' || alsoReads === 'all' || alsoReads.has(change.table)) return true
     const through = aliases.filter((alias) => alias.table.id === change.table)
-    if (change.kind === 'unknown') return through.length > 0
+    if (change.kind === 'unknown' || change.kind === 'schema') return through.length > 0
     return through.some((alias) => this.affectsThrough(alias, change))
   }
 
