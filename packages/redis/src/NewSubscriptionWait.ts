@@ -19,7 +19,7 @@ type WaitRule = {
 
 /** The sends of one queue, waiting for our new subscriptions on their channels; `refused` holds Redis's refusal of each
  *  channel it refused meanwhile, and `passed` the channels its sends deliver on (their `failsOn`). It takes sends while
- *  `open`: until it is ready, timed out or refused. */
+ *  `open`: until its last check finds none of ours new, it times out or Redis refuses one. */
 type Wait = {
   readonly ready: Promise<void>
   readonly refused: Map<string, unknown>
@@ -117,46 +117,44 @@ class NewSubscriptionWait {
   /** A wait for our new subscriptions on `channels`, including ones made meanwhile, behind the queue's wait it replaces.
    *  Where Redis refuses one, it closes at once. */
   private openWait(channels: readonly string[], behind: Wait | undefined): Wait {
-    const refused = new Map<string, unknown>()
-    const passed = new Set<string>()
+    // Made before `whenReady()` runs, which closes it at once when none of ours on `channels` is new.
+    const state = { refused: new Map<string, unknown>(), passed: new Set<string>(), sends: 0, open: true }
     const close = () => {
-      wait.open = false
+      state.open = false
     }
     const refuse = (channel: string, refusal: unknown) => {
-      refused.set(channel, refusal)
+      state.refused.set(channel, refusal)
       close()
     }
-    const ready = this.whenReady({ channels, passed, behind, refuse, close })
-    const wait: Wait = { ready, refused, passed, sends: 0, open: true }
-    return wait
+    return Object.assign(state, { ready: this.whenReady({ channels, passed: state.passed, behind, refuse, close }) })
   }
 
   /** Once ours on `channels` were ready once, or past SEND_WAIT_MS, where ours on the `passed` channels may have missed
-   *  the sends; and not before the wait it replaces, so a queue's sends go in order. It closes as it settles. */
-  private async whenReady({ channels, passed, behind, refuse, close }: WhenReadyOptions): Promise<void> {
-    await raceTimeout(this.readyOn(channels, refuse), SEND_WAIT_MS, () => {
+   *  the sends; and not before the wait it replaces, so a queue's sends go in order. */
+  private async whenReady(options: WhenReadyOptions): Promise<void> {
+    const { passed, behind, close } = options
+    await raceTimeout(this.readyOn(options), SEND_WAIT_MS, () => {
       // Closed before telling: a send made now waits anew rather than miss its report.
       close()
       this.subscriptions.passedBySends([...passed])
     })
     await behind?.ready
-    close()
   }
 
   /** Once each of ours on `channels` that is new, including ones made meanwhile, was ready once, ended or was
-   *  refused. */
-  private async readyOn(
-    channels: readonly string[],
-    onRefused: (channel: string, refusal: unknown) => void,
-  ): Promise<void> {
+   *  refused. The check that finds none closes the wait, as a later subscription of ours would miss its sends. */
+  private async readyOn({ channels, refuse, close }: WhenReadyOptions): Promise<void> {
     for (;;) {
       const pending: Promise<void>[] = []
       for (const channel of channels) {
         for (const firstReady of this.subscriptions.establishingOn([channel])) {
-          pending.push(firstReady.catch((refusal: unknown) => onRefused(channel, refusal)))
+          pending.push(firstReady.catch((refusal: unknown) => refuse(channel, refusal)))
         }
       }
-      if (pending.length === 0) return
+      if (pending.length === 0) {
+        close()
+        return
+      }
       await Promise.all(pending)
     }
   }
