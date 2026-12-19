@@ -195,7 +195,8 @@ class LiveRead {
     if (old && before === undefined) return true
     if (now && after !== null && !inResult(result, after, column, hidden)) return true
     if (before === undefined || before === null || (newSurely && before === after)) return false
-    if (!inResult(result, before, column, hidden)) return false
+    // An outer row before the page that loses its last row moves the page.
+    if (!inResult(result, before, column, hidden)) return this.shape.offset !== undefined
     if (several) return true
     const counts = result.counts.get(alias.countHidden)!
     const key = valueKey(before, column)
