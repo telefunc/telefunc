@@ -70,7 +70,6 @@ class LiveCell<T> implements Live<T> {
   private isSent = false
   private stops: (() => void)[] = []
   private readonly listeners = new Set<() => void>()
-  private staleQueued = false
   private readonly closing = new Closing()
 
   constructor(value: T, sources: LiveSource[] = []) {
@@ -124,7 +123,7 @@ class LiveCell<T> implements Live<T> {
     return value
   }
 
-  /** Calls `listener` when the value goes stale; several causes in one tick call it once. Returns `stop`. */
+  /** Calls `listener` once, when the value goes stale. Returns `stop`. */
   onStale(listener: () => void): () => void {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
@@ -136,13 +135,11 @@ class LiveCell<T> implements Live<T> {
     this.stops = []
   }
 
+  /** Its first source going stale stops the watching: the client fetches a new value, which watches anew. */
   private stale(): void {
-    if (this.staleQueued) return
-    this.staleQueued = true
-    queueMicrotask(() => {
-      this.staleQueued = false
-      if (this.stops.length > 0) for (const listener of [...this.listeners]) listener()
-    })
+    if (this.stops.length === 0) return
+    this.release()
+    for (const listener of [...this.listeners]) listener()
   }
 }
 
