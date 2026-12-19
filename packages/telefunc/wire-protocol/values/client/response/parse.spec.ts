@@ -30,6 +30,7 @@ test('a download read to its end and then cancelled leaves the next download of 
       requestCloseHandlers: [],
       extensionResponseTypes: [],
       extensionLazyResponseTypes: [],
+      recall: () => Promise.reject(new Error('Unexpected recall')),
     },
     { telefuncUrl: '/_telefunc', transports: ['sse'] },
   )) as { ret: { a: BlobDownload; b: BlobDownload } }

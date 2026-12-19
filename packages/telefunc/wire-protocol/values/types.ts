@@ -158,7 +158,7 @@ type ClientReviverContext = {
   /** Gives a derived value its owner's explicit-close lifetime without changing its identity. */
   shareLifecycle(child: object, owner: object): void
   /** Calls the telefunction again with the same arguments and call options, except `signal`: it gets the one passed. */
-  recall?: (opts?: { signal?: AbortSignal }) => Promise<unknown>
+  recall: (opts?: { signal?: AbortSignal }) => Promise<unknown>
 }
 
 /** Context for all server-side request revivers (File/Blob + Function + ReadableStream). */
@@ -203,7 +203,7 @@ type ServerReplacerContext = {
    *  page. */
   maxFrameBytes: number | undefined
   /** Whether the value is the one the telefunction returned, not a value inside it. */
-  readonly isRoot?: boolean
+  readonly isRoot: boolean
 }
 
 /** Context for all client-side request replacers (File/Blob + Function + ReadableStream). */

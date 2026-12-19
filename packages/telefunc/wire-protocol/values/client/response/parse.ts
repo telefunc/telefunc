@@ -41,7 +41,7 @@ type CallContext = {
   requestCloseHandlers: CloseHandler[]
   extensionResponseTypes: ReviverType<TypeContract, ClientReviverContext>[]
   extensionLazyResponseTypes: LazyResponseTypes[]
-  recall?: ClientReviverContext['recall']
+  recall: ClientReviverContext['recall']
 }
 
 // ===== Public entry point =====

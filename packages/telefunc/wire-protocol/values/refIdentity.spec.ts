@@ -67,6 +67,7 @@ function createServerHarness(extensionTypes: ReplacerType<TypeContract, ServerRe
     responseState: (_key, init) => init(),
     page: 'page',
     maxFrameBytes: undefined,
+    isRoot: false,
   }
   const replacer = createStreamingReplacer(
     () => context,
@@ -97,6 +98,7 @@ function createClientHarness(extensionTypes: ReviverType<TypeContract, ClientRev
     receiveStream() {
       throw new Error('registry-level harness does not stream')
     },
+    recall: () => Promise.reject(new Error('Unexpected recall')),
   }
   const reviver = createStreamingReviver(
     context,
@@ -466,6 +468,7 @@ async function roundTrip(
         requestCloseHandlers: [],
         extensionResponseTypes: opts.clientExtensions ?? [],
         extensionLazyResponseTypes: [],
+        recall: () => Promise.reject(new Error('Unexpected recall')),
       },
       { transports: ['sse'], telefuncUrl: 'http://localhost/_telefunc' },
     )) as { ret: unknown }

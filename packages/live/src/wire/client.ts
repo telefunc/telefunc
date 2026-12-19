@@ -12,7 +12,7 @@ import { EXTENSION_NAME, LIVE_PREFIX } from './shared.js'
 
 type LiveContract = TypeContract<unknown, unknown, { data: unknown; channelId: string }>
 type StaleChannel = ReturnType<ClientReviverContext['createChannel']>
-type Recall = NonNullable<ClientReviverContext['recall']>
+type Recall = ClientReviverContext['recall']
 
 /** Hands a `Live` that a call again returned over to the `Live` that made the call. */
 const ABSORB = Symbol.for('@telefunc/live/absorb')

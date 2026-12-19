@@ -65,6 +65,7 @@ function returnOverChannel(value: unknown): unknown {
     responseState: (_key, init) => init(),
     page: 'page',
     maxFrameBytes: undefined,
+    isRoot: false,
   }
   const replacer = createStreamingReplacer(
     () => server,
@@ -87,6 +88,7 @@ function returnOverChannel(value: unknown): unknown {
       void sendChunks(channel, producers[metadata.__index]!(), new Promise(() => {}))
       return source
     },
+    recall: () => Promise.reject(new Error('Unexpected recall')),
   }
   return parse(body, { reviver: createStreamingReviver(page, (revived) => revived.value, []) })
 }
