@@ -1,8 +1,10 @@
-// Two pg pools of one database, parsing values their own ways: their identical live reads share no result.
+// pg pools and cursors on PGlite: identical live reads of pools parsing values their own ways share no result, and a
+// write through a cursor is announced however much of it was read.
 
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { PGLiteSocketServer } from '@electric-sql/pglite-socket'
 import pg from 'pg'
+import Cursor from 'pg-cursor'
 import { REQUEST_CONTEXT } from 'telefunc'
 import { expect, it } from 'vitest'
 import { liveDatabaseOf } from '../database.js'
@@ -52,4 +54,35 @@ it("gives identical live reads of two pg pools each the values its clients' setT
     return [numbers, new pg.Pool({ connectionString, max: 1 })]
   })
   expect(amounts).toStrictEqual([12.5, '12.5'])
+})
+
+it('announces every row of a write through a cursor closed before its last rows', async () => {
+  const pglite = await emptyPGlite()
+  await pglite.exec('create table t (id int primary key, x int); insert into t values (1, 0), (2, 0)')
+  const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 1 })
+  await server.start()
+  const pool = new pg.Pool({ connectionString: `postgres://postgres@${server.getServerConn()}/postgres`, max: 1 })
+  liveDatabaseOf(pool, {})
+  const cells = await Promise.all(
+    [1, 2].map((id) =>
+      store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+        readLive(() => pool.query('select x from t where id = $1', [id]), 'the spec'),
+      ),
+    ),
+  )
+  const stale = cells.map(() => 0)
+  cells.forEach((cell, i) => {
+    cell.onStale(() => stale[i]!++)
+    cell.send()
+  })
+  const client = await pool.connect()
+  const cursor = client.query(new Cursor('update t set x = 1 returning id'))
+  expect(await cursor.read(1)).toHaveLength(1)
+  await cursor.close()
+  client.release()
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(stale).toEqual([1, 1])
+  await pool.end()
+  await server.stop()
+  await pglite.close()
 })

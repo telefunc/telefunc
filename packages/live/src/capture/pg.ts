@@ -374,6 +374,9 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
     let statement: Statement | undefined
     const hiddenRows: (string | null)[][] = []
     let hidden: string[] | undefined
+    /** Postgres runs the statement on the first read, a write to its end: closed before its last rows, they're
+     *  unknown. */
+    let rowsRead: 'none' | 'some' | 'all' = 'none'
     let ended: (() => void) | undefined
     const settled = new Promise<void>((resolve) => (ended = resolve))
     const settle = (err?: Error | null) => {
@@ -381,7 +384,7 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
       ended()
       ended = undefined
       if (err) return statement.failed()
-      runFollowUps(statement.succeeded(hiddenRows))
+      runFollowUps(statement.succeeded(rowsRead === 'some' ? undefined : hiddenRows))
     }
     cursor.read = (count, callback) => {
       if (!callback)
@@ -395,7 +398,8 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
         const values = takeHiddenValues(rows, hidden, Array.isArray(rows[0]))
         // Past the limit they aren't kept: a cursor reads rows a batch at a time to keep memory low.
         if (hiddenRows.length <= MAX_RESULT_ROWS) hiddenRows.push(...values)
-        if (rows.length < count || rows.length === 0) settle()
+        rowsRead = rows.length < count || rows.length === 0 ? 'all' : 'some'
+        if (rowsRead === 'all') settle()
         callback(err, statement!.returnsRows ? rows : [], result)
       })
     }

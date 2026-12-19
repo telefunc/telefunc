@@ -47,9 +47,10 @@ type Statement = {
   values?: unknown[]
   hiddenColumns: number
   returnsRows: boolean
-  /** `command`: the command tag Postgres answered, when the driver tells (a `COMMIT` that rolled back answers
-   *  `ROLLBACK`). */
-  succeeded(hiddenRows: (string | null)[][], command?: string): FollowUp[]
+  /** `hiddenRows`: `undefined` when the driver didn't read them all (a cursor closed before its last rows): a write
+   *  then changed what it may have changed. `command`: the command tag Postgres answered, when the driver tells (a
+   *  `COMMIT` that rolled back answers `ROLLBACK`). */
+  succeeded(hiddenRows: (string | null)[][] | undefined, command?: string): FollowUp[]
   failed(): FollowUp[]
   /** A query of ours to send right before `text`, in the same transaction with nothing between: its rows go to `done`
    *  before `succeeded` (a write's rows before it). A driver that doesn't send it makes the write count less precisely. */
@@ -505,7 +506,7 @@ class LiveDatabase {
       returnsRows: true,
       succeeded: (hiddenRows) => {
         if (plan.role) this.roles!.changed(connection, plan.role)
-        const rows = plan.liveText && hiddenRows.length <= MAX_RESULT_ROWS ? hiddenRows : undefined
+        const rows = plan.liveText && hiddenRows && hiddenRows.length <= MAX_RESULT_ROWS ? hiddenRows : undefined
         return this.resolve(watched, plan.shape, rows, text, values, connection)
       },
       failed: () => {
@@ -632,7 +633,7 @@ class LiveDatabase {
     connection: object,
     text: string,
     hiddenColumns: number,
-    changesOf: (rows: (string | null)[][]) => Change[],
+    changesOf: (rows: (string | null)[][] | undefined) => Change[],
     kept: () => Change[] = () => [],
   ): Statement {
     return {
@@ -730,7 +731,7 @@ class LiveDatabase {
         plan.images.length + inReturning.length,
         (rows) => {
           // An array of images for each row deleted, in the columns past the write's own images.
-          if (inReturning.length > 0)
+          if (rows && inReturning.length > 0)
             cascaded = inReturning.map((_, i) => rows.flatMap((row) => JSON.parse(row[plan.images.length + i] ?? '[]')))
           return this.changesOfWrite(plan, rows, before, cascaded && { of: cascades, rows: cascaded })
         },
@@ -766,12 +767,12 @@ class LiveDatabase {
    *  read, when they were. */
   private changesOfWrite(
     plan: WritePlan,
-    rows: Rows,
+    rows: Rows | undefined,
     before: Rows | undefined,
     cascaded?: { of: Cascade[]; rows: unknown[][][] },
   ): Change[] {
     const whole = () => unknownChanges(ofRows(tablesChangedBy([[plan.table.id, undefined]], this.catalog!)))
-    if (rows.length > MAX_CHANGED_ROWS || (before?.length ?? 0) > MAX_CHANGED_ROWS) return whole()
+    if (!rows || rows.length > MAX_CHANGED_ROWS || (before?.length ?? 0) > MAX_CHANGED_ROWS) return whole()
     // An upsert's `RETURNING` doesn't tell an inserted row from an updated one: the rows it conflicted with do.
     if (plan.readsFirst && plan.statement === 'insert' && !before) return whole()
     const changes = before ? pairedChanges(plan, rows, before) : this.returnedChanges(plan, rows)
