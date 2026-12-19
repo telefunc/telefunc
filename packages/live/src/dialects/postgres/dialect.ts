@@ -26,9 +26,10 @@ const POSTGRES: Dialect = {
 function postgresOperand(
   expression: string,
   node: Node,
-  { as, form }: Comparison,
+  comparison: Comparison,
   catalog: Pick<Catalog, 'domainBases'>,
 ): string | undefined {
+  const { as, form } = comparison
   if (form === 'nullness') return `CASE WHEN (${expression}) IS NULL THEN NULL ELSE '' END`
   if (form === 'pattern') return `(${expression})::text`
   const type = typeOf(node)
