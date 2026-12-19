@@ -62,7 +62,8 @@ type Table = {
    *  catalog can't name them: a rule, a column default or a trigger calling a function of the app's, SQL a trigger
    *  builds at run time, a view's tables. */
   alsoWrites: Record<Write, TableSet>
-  /** Foreign keys of other tables referencing this one with an action that changes them (`ON DELETE CASCADE`, ...). */
+  /** Foreign keys of other tables referencing this one, with their actions: those changing the referencing rows
+   *  (`ON DELETE CASCADE`, ...), and those that don't (`NO ACTION`, `RESTRICT`), which `TRUNCATE … CASCADE` follows. */
   referencedBy: ForeignKey[]
   /** Postgres: the tables it inherits from, theirs too (a partition's partitioned tables): its rows are theirs. */
   ancestors: string[]

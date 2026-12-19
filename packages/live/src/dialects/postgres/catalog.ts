@@ -162,7 +162,7 @@ select json_build_object(
           join pg_attribute a on a.attrelid = f.confrelid and a.attnum = k.attnum),
         f.confdeltype, f.confupdtype))
       from pg_constraint f join pg_class rc on rc.oid = f.conrelid join pg_namespace rn on rn.oid = rc.relnamespace
-      where f.confrelid = c.oid and f.contype = 'f' and (f.confdeltype in ('c', 'n', 'd') or f.confupdtype in ('c', 'n', 'd'))),
+      where f.confrelid = c.oid and f.contype = 'f'),
     'references', (select json_agg(json_build_array(a.attname, ps.nspname || '.' || p.relname, pa.attname))
       from pg_constraint f join pg_class p on p.oid = f.confrelid join pg_namespace ps on ps.oid = p.relnamespace
       join pg_attribute a on a.attrelid = f.conrelid and a.attnum = f.conkey[1]

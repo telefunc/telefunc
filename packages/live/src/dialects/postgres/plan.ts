@@ -107,8 +107,6 @@ function planOne(statement: Node, text: string | undefined, names: Names): Plan 
     case 'CopyStmt':
     case 'TruncateStmt':
       if (kind === 'CopyStmt' && !node.is_from) return { kind: 'none' }
-      // `TRUNCATE … CASCADE` empties the tables referencing them, whatever their foreign keys' actions.
-      if (node.behavior === 'DROP_CASCADE') return { kind: 'unknownWrite', tables: 'unnamed', schemaChange: false }
       return { kind: 'unknownWrite', tables: ofRows(writtenTables(statement, names)), schemaChange: false }
     case 'VariableSetStmt': {
       const role = roleChangeOf(node)
@@ -296,10 +294,12 @@ function writtenTables(statement: Node, { catalog, searchPath }: Names): TableSe
   const read: Table[] = []
   const queries = new Set<string>()
   const named: { name: Node; writes?: (Write | undefined)[] }[] = []
+  let cascade = false
   walk(statement, (key, value) => {
     if (key === 'CommonTableExpr') queries.add(value.ctename)
     else if (key === 'RangeVar' && value.relname) named.push({ name: value })
     else if (key === 'TruncateStmt') {
+      cascade = value.behavior === 'DROP_CASCADE'
       for (const name of value.relations as Node[]) named.push({ name: name.RangeVar, writes: ['truncate'] })
     } else if (value.relation && key in TARGET_WRITES)
       named.push({ name: value.relation, writes: TARGET_WRITES[key]!(value) })
@@ -311,6 +311,13 @@ function writtenTables(statement: Node, { catalog, searchPath }: Names): TableSe
     if (tables.length === 0) return 'all'
     read.push(...tables)
     for (const table of tables) for (const write of writes ?? []) written.push([table.id, write])
+  }
+  // `TRUNCATE … CASCADE` empties the tables referencing those it empties, whatever their foreign keys' actions.
+  for (let i = 0; cascade && i < written.length; i++) {
+    const table = catalog.tables.get(written[i]![0])
+    if (!table) return 'all'
+    for (const { table: id } of table.referencedBy)
+      if (!written.some(([other]) => other === id)) written.push([id, 'truncate'])
   }
   // A read of a view or of a table with row level security policies calls the functions they call.
   const reached = read.flatMap((table) =>
