@@ -491,7 +491,8 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
 
   /** A Worker whose sessions subscribe through its CloudflareBackend. The key's authority stores what reaches it unless
    *  `refuse` or `fail` is set, and a call then rejects with REFUSAL or with `fail`; `held`, where set when a presence
-   *  call is made, holds that call's answer until it settles; `throwAtOnce` makes the call throw before it returns. */
+   *  call is made, holds that call's answer until it settles, and `grantHeld` a grant's; `throwAtOnce` makes the call
+   *  throw before it returns. */
   function worker() {
     const authority = createAuthorityState()
     const state: {
@@ -502,6 +503,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       held?: Promise<void>
       waitForDelivery?: () => Promise<void>
       throwAtOnce?: Error
+      grantHeld?: Promise<void>
     } = { refuse: false }
     /** The writes of presence that reached the authority, not counting the grants each member asked for first. */
     const presences: Exclude<PresenceCall, { op: 'grant' }>[] = []
@@ -511,7 +513,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       onPresence(_id, call, apply) {
         if (call.op === 'grant') {
           grants.asked++
-          return apply(authority)
+          return state.grantHeld === undefined ? apply(authority) : state.grantHeld.then(() => apply(authority))
         }
         if (state.throwAtOnce) throw state.throwAtOnce
         const { refuse, held } = state
@@ -755,6 +757,25 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
     await subscriber.opened
     await vi.waitFor(() => expect(heard).toEqual(['joined']))
     subscriber()
+  })
+
+  // The second publish is made at each turn while the first is on its way out behind the presence write.
+  it('two publishes the Durable Object makes while its subscription waits for its grant reach the authority in call order', async () => {
+    const receipts: number[][] = []
+    for (let turns = 0; turns < 10; turns++) {
+      const { state, inObject } = worker()
+      const grant = Promise.withResolvers<void>()
+      state.grantHeld = grant.promise
+      const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
+      const first = inObject(() => Broadcast.publish('room:test', 'first'))
+      grant.resolve()
+      await flushMicrotasks(turns)
+      const second = inObject(() => Broadcast.publish('room:test', 'second'))
+      receipts.push((await Promise.all([first, second])).map(({ seq }) => seq))
+      subscriber()
+      disposeBackend()
+    }
+    expect(receipts).toEqual(Array.from({ length: 10 }, () => [1, 2]))
   })
 
   it("a subscriber's `ready`, whose first presence write waits behind a publish the key's authority never answers, settles within 10 s", async () => {
