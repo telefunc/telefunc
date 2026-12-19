@@ -21,7 +21,8 @@ import { HEADER } from '../../wire/header.js'
 import { Listeners, type Registration } from '../../../utils/Listeners.js'
 import { broadcastMessages } from '../channelMessages.js'
 import { binaryData, binaryPayload, textPayload } from '../broadcastPayload.js'
-import { ChannelClosedError, isExpectedChannelFailure } from '../channelErrors.js'
+import { ChannelClosedError, ChannelOverflowError } from '../channelErrors.js'
+import { NetworkError } from '../../../shared/NetworkError.js'
 import { classifyTelefuncError } from '../errorClassification.js'
 import { isPromise } from '../../../utils/isPromise.js'
 import { forListener } from '../listenerAnswer.js'
@@ -112,7 +113,7 @@ class ClientBroadcast<T = unknown, Publish = T> extends ClientChannel {
     const { lossy = false } = options ?? {}
     const payload = textPayload(stringifyValue(data, 'publish'), lossy)
     return reportingUnexpected(
-      this.sendPublish(encode.publishAckReq, payload, lossy ? 'text' : EVERY_STREAM, lossy, (same) => same),
+      this.sendPublish(TEXT_PUBLISH, payload, { stream: lossy ? 'text' : EVERY_STREAM, lossy }),
     )
   }
 
@@ -120,7 +121,7 @@ class ClientBroadcast<T = unknown, Publish = T> extends ClientChannel {
    *  add-on's own end of the channel answers it with, which only the add-on reads. The serializer holds it whole, bytes
    *  included. */
   _publishUnreported(data: ChannelData<Publish>): Promise<unknown> {
-    return this.sendPublish(encode.publishAckReq, stringify(data), null, false, (same) => same)
+    return this.sendPublish(TEXT_PUBLISH, stringify(data), { stream: null, lossy: false })
   }
 
   /** @internal An add-on's request, which its own end of the channel answers. The serializer holds the request and its
@@ -141,32 +142,24 @@ class ClientBroadcast<T = unknown, Publish = T> extends ClientChannel {
   publishBinary(data: Uint8Array, options?: BroadcastPublishOptions): Promise<ChannelPublishAck> {
     const { lossy = false } = options ?? {}
     return reportingUnexpected(
-      this.sendPublish(
-        encode.publishBinaryAckReq,
-        binaryPayload(data, lossy),
-        lossy ? 'binary' : EVERY_STREAM,
-        lossy,
-        copyBytes,
-      ),
+      this.sendPublish(BINARY_PUBLISH, binaryPayload(data, lossy), { stream: lossy ? 'binary' : EVERY_STREAM, lossy }),
     )
   }
 
   /** @internal A publish of `data` as it is, which leaves reporting its rejection to the caller. Its answer is what the
    *  add-on's own end of the channel answers it with, which only the add-on reads. */
   _publishBinaryUnreported(data: Uint8Array, stream: string, lossy: boolean): Promise<unknown> {
-    return this.sendPublish(encode.publishBinaryAckReq, data, stream, lossy, copyBytes)
+    return this.sendPublish(BINARY_PUBLISH, data, { stream, lossy })
   }
 
   /** A lossy publish of `stream` waits for its path in the stream's mailbox, as a lossy send does: a newer one of the
    *  stream takes its place there, or on the wire while it is the channel's last frame, and gets its receipt. A plain
    *  publish of the stream, or of `EVERY_STREAM`, goes after the lossy ones of it that wait; one of no stream (`null`),
-   *  an add-on's own, after none. `keep` copies its data where it waits. */
+   *  an add-on's own, after none. */
   private sendPublish<D extends string | Uint8Array>(
-    encodeFrame: SequencedEncoder<D>,
+    { encodeFrame, keep }: PublishForm<D>,
     data: D,
-    stream: string | null,
-    lossy: boolean,
-    keep: (data: D) => D,
+    { stream, lossy }: { stream: string | null; lossy: boolean },
   ): Promise<ChannelPublishAck> {
     if (this.stopped) throw this.lifecycle.sendRefusal()
     const bytes = HEADER + (typeof data === 'string' ? utf8ByteLength(data) : data.byteLength)
@@ -373,7 +366,15 @@ async function reportIfBug(publish: Promise<ChannelPublishAck>): Promise<void> {
   }
 }
 
-/** A copy of the bytes a publish waits with: its caller may write into its own from then on. */
-function copyBytes(bytes: Uint8Array): Uint8Array {
-  return new Uint8Array(bytes)
+function isExpectedChannelFailure(err: unknown): err is ChannelClosedError | ChannelOverflowError | NetworkError {
+  return err instanceof ChannelClosedError || err instanceof ChannelOverflowError || err instanceof NetworkError
+}
+
+/** How a publish's data is framed, and kept where it waits: bytes are copied, as their caller may write into its own
+ *  from then on. */
+type PublishForm<D> = { encodeFrame: SequencedEncoder<D>; keep: (data: D) => D }
+const TEXT_PUBLISH: PublishForm<string> = { encodeFrame: encode.publishAckReq, keep: (same) => same }
+const BINARY_PUBLISH: PublishForm<Uint8Array> = {
+  encodeFrame: encode.publishBinaryAckReq,
+  keep: (bytes) => new Uint8Array(bytes),
 }

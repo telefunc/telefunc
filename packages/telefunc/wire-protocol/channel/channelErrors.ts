@@ -4,7 +4,6 @@ export {
   ChannelCloseUnknownError,
   ChannelPageLeftError,
   isChannelOverflowError,
-  isExpectedChannelFailure,
 }
 
 import { NetworkError } from '../../shared/NetworkError.js'
@@ -32,10 +31,6 @@ class ChannelOverflowError extends Error {
 
 function isChannelOverflowError(thing: unknown): thing is ChannelOverflowError {
   return thing instanceof ChannelOverflowError
-}
-
-function isExpectedChannelFailure(err: unknown): err is ChannelClosedError | ChannelOverflowError | NetworkError {
-  return err instanceof ChannelClosedError || err instanceof ChannelOverflowError || err instanceof NetworkError
 }
 
 /** A channel whose connection was lost during its close, on either end: the verdict that both ends' cleanups finished
