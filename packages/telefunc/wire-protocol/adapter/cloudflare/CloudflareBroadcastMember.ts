@@ -326,14 +326,15 @@ class CloudflareBroadcastMember {
   private async renew(memberRoute: MemberRoute): Promise<LeaseRenewed> {
     const request = this.leaseRequest(memberRoute)
     const sentAt = Date.now()
-    const renewed = await this.broadcast.callAuthority(
-      this.calls,
-      memberRoute.route.key,
-      this.locatedBucket,
-      (authority) => authority.telefuncBroadcastRenew(request),
-      { deadline: sentAt + LEASE_RENEW_EVERY_MS, paused: true },
-    )
-    if (renewed === 'renewed') this.grants.counted(this.broadcast.authorityName(memberRoute.route.key), sentAt)
+    const name = this.broadcast.authorityName(memberRoute.route.key)
+    const renewed = await this.broadcast.callByName({
+      calls: this.calls,
+      name,
+      locationHint: this.locatedBucket,
+      invoke: (authority) => authority.telefuncBroadcastRenew(request),
+      options: { deadline: sentAt + LEASE_RENEW_EVERY_MS, paused: true },
+    })
+    if (renewed === 'renewed') this.grants.counted(name, sentAt)
     return renewed
   }
 
@@ -343,10 +344,11 @@ class CloudflareBroadcastMember {
     write: (authority: TelefuncBroadcastStub, order: LeaseOrder) => Promise<T | 'regrant'>,
     options: CallOptions,
   ): Promise<T> {
+    const name = this.broadcast.authorityName(route.key)
     const call = <R>(invoke: Invoke<TelefuncBroadcastStub, R> | Promise<Invoke<TelefuncBroadcastStub, R>>) =>
-      this.broadcast.callAuthority(this.calls, route.key, this.locatedBucket, invoke, options)
+      this.broadcast.callByName({ calls: this.calls, name, locationHint: this.locatedBucket, invoke, options })
     return this.grants.send(
-      this.broadcast.authorityName(route.key),
+      name,
       () => call((authority) => authority.telefuncBroadcastGrant(this.id)),
       (order) => call(order.then((order) => (authority: TelefuncBroadcastStub) => write(authority, order))),
     )

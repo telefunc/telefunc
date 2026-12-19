@@ -31,6 +31,15 @@ import type {
 import { CloudflareBroadcastMember } from './CloudflareBroadcastMember.js'
 import type { CloudflareBroadcastAuthorityState } from './CloudflareBroadcastAuthorityState.js'
 
+/** A call through `calls` to the named instance, opened in `locationHint`'s bucket. */
+type NamedCall<T> = {
+  calls: BroadcastCalls
+  name: string
+  locationHint: LocationBucket | null
+  invoke: Invoke<TelefuncBroadcastStub, T> | Promise<Invoke<TelefuncBroadcastStub, T>>
+  options?: CallOptions
+}
+
 type CloudflareBroadcastOptions = {
   baseInstanceName: string
   scale?: CloudflareScale
@@ -72,25 +81,9 @@ class CloudflareBroadcast {
     const answer =
       member === undefined
         ? await send(this.stubByName(name, null))
-        : await this.callByName(member.calls, name, member.bucket, send)
+        : await this.callByName({ calls: member.calls, name, locationHint: member.bucket, invoke: send })
     if (answer.kind === 'lost') throw lostDeliveryError(route.key, answer)
     return answer.info
-  }
-
-  /** Through `calls`, to the authority of `key`. */
-  callAuthority<T>(
-    calls: BroadcastCalls,
-    key: string,
-    locationHint: LocationBucket | null,
-    invoke: Invoke<TelefuncBroadcastStub, T> | Promise<Invoke<TelefuncBroadcastStub, T>>,
-    options?: CallOptions,
-  ): Promise<T> {
-    return calls.call(
-      this.authorityName(key),
-      () => this.stubByName(this.authorityName(key), locationHint),
-      invoke,
-      options,
-    )
   }
 
   /** At the key's authority: sequences the publish, reads its presence and forwards it, all in one synchronous turn,
@@ -128,9 +121,12 @@ class CloudflareBroadcast {
     const forwardThrough = async ([name, members]: [string, string[]]) => {
       const bucket = readLocationBucket(name)
       try {
-        const loss = await this.callByName(calls, this.coordinatorName(key, bucket), bucket, (coordinator) =>
-          coordinator.telefuncBroadcastForward({ ...delivery, members }),
-        )
+        const loss = await this.callByName({
+          calls,
+          name: this.coordinatorName(key, bucket),
+          locationHint: bucket,
+          invoke: (coordinator) => coordinator.telefuncBroadcastForward({ ...delivery, members }),
+        })
         if (loss === null) return
         lost += loss.lost
         reason ??= loss.reason
@@ -162,11 +158,11 @@ class CloudflareBroadcast {
   ): Promise<ForwardLoss | null> {
     const deliveries = await Promise.allSettled(
       members.map((member) =>
-        calls.call(
-          member,
-          () => this.stubById(member),
-          (stub) => stub.telefuncBroadcastDeliver(delivery),
-        ),
+        calls.call({
+          target: member,
+          open: () => this.stubById(member),
+          invoke: (stub) => stub.telefuncBroadcastDeliver(delivery),
+        }),
       ),
     )
     const keys = delivery.routes.map((route) => route.key).join("', '")
@@ -174,13 +170,8 @@ class CloudflareBroadcast {
   }
 
   /** A call from the DO owning `calls`, through its stub for the named instance. */
-  private callByName<T>(
-    calls: BroadcastCalls,
-    name: string,
-    locationHint: LocationBucket | null,
-    invoke: (stub: TelefuncBroadcastStub) => Promise<T>,
-  ): Promise<T> {
-    return calls.call(name, () => this.stubByName(name, locationHint), invoke)
+  callByName<T>({ calls, name, locationHint, invoke, options }: NamedCall<T>): Promise<T> {
+    return calls.call({ target: name, open: () => this.stubByName(name, locationHint), invoke, options })
   }
 
   authorityName(key: string): string {

@@ -582,7 +582,8 @@ class RoomAuthority {
       const open = () => openRegionDirectory(this.getNamespace(), bucket)
       try {
         const show = (directory: RegionDirectoryStub) => directory.show(roomId, incTag, version)
-        await this.directoryCalls.call(bucket, open, show, { deadline: Date.now() + LEASE_CALL_DEADLINE_MS })
+        const options = { deadline: Date.now() + LEASE_CALL_DEADLINE_MS }
+        await this.directoryCalls.call({ target: bucket, open, invoke: show, options })
       } catch (error) {
         if (!this.directoryUnavailable)
           console.error(new Error(`Could not sync Room directory for '${roomId}'`, { cause: error }))

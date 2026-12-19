@@ -156,7 +156,7 @@ class RoomSessionSubscriptions {
     invoke: Invoke<CloudflareRoomAuthorityStub, T> | Promise<Invoke<CloudflareRoomAuthorityStub, T>>,
     options?: CallOptions,
   ): Promise<T> {
-    return this.authorityCalls.call(roomId, () => this.driver.stub(roomId), invoke, options)
+    return this.authorityCalls.call({ target: roomId, open: () => this.driver.stub(roomId), invoke, options })
   }
 
   /** How long the room's authority gets no registration of this session's, after it answered overloaded. */

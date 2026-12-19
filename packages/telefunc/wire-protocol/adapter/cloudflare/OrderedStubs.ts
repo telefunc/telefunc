@@ -1,5 +1,5 @@
 export { OrderedStubs, CallNotSent, CallTimedOut, CLOUDFLARE_RETRY_WINDOW_MS, isOverloaded }
-export type { CallOptions, Invoke }
+export type { CallOptions, Invoke, StubCall }
 
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
 import { hasProp } from '../../../utils/hasProp.js'
@@ -27,6 +27,15 @@ type Line<Stub> = {
 type Tail = { readonly done: Promise<void>; waiting: number }
 
 type Invoke<Stub, T> = (stub: Stub) => Promise<T>
+
+/** A call to `target`, through a stub `open()` makes where its line has none. An `invoke` that is still to come keeps
+ *  the call's place: the calls made after it wait until it is sent, or isn't. */
+type StubCall<Stub, T> = {
+  target: string
+  open: () => Stub
+  invoke: Invoke<Stub, T> | Promise<Invoke<Stub, T>>
+  options?: CallOptions
+}
 
 type CallOptions = {
   /** Checked when the call would be sent: one no longer wanted isn't. */
@@ -65,14 +74,8 @@ class OrderedStubs<Stub> {
   private readonly pauses = new Map<string, { until: number; error: unknown }>()
   private sweepAt = 0
 
-  /** Never throws: a stub that can't be opened rejects the call, and the next call opens one again. An `invoke` that is
-   *  still to come keeps the call's place: the calls made after it wait until it is sent, or isn't. */
-  call<T>(
-    target: string,
-    open: () => Stub,
-    invoke: Invoke<Stub, T> | Promise<Invoke<Stub, T>>,
-    options: CallOptions = {},
-  ): Promise<T> {
+  /** Never throws: a stub that can't be opened rejects the call, and the next call opens one again. */
+  call<T>({ target, open, invoke, options = {} }: StubCall<Stub, T>): Promise<T> {
     this.sweepPauses()
     // Awaited once the calls ahead of it were sent, or never: a rejection before then is this call's to report.
     if (typeof invoke !== 'function') invoke.catch(() => {})
@@ -126,15 +129,19 @@ class OrderedStubs<Stub> {
     const own: Tail | null = place === null ? null : { done: place.promise, waiting: 0 }
     if (own !== null) line.tail = own
     try {
-      if (ahead !== null) await passed(line, ahead)
-      const send = typeof invoke === 'function' ? invoke : await invoke
-      this.assertSendable(call)
-      call.sent = true
-      const sent = send(line.stub)
-      this.pass(line, place, own)
+      let sent: Promise<T>
+      try {
+        if (ahead !== null) await passed(line, ahead)
+        const send = typeof invoke === 'function' ? invoke : await invoke
+        this.assertSendable(call)
+        call.sent = true
+        sent = send(line.stub)
+      } finally {
+        // Sent or not, the calls behind it go on: they wait for its sending, never for its answer.
+        this.pass(line, place, own)
+      }
       return await sent
     } catch (err) {
-      this.pass(line, place, own)
       this.failed(call, err)
       throw err
     } finally {
