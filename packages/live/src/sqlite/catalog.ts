@@ -65,8 +65,10 @@ const BUILT_IN_AGGREGATES = [
   'jsonb_group_object',
 ]
 
-/** The temporary table each connection's triggers log the rows its statements change into. */
-const CHANGES = 'temp."__live_changes"'
+/** The temporary table each connection's triggers log the rows its statements change into. A trigger names it bare:
+ *  SQLite 3.46 refuses a schema's name on a table a trigger writes, and a `TEMP` trigger finds temporary tables first. */
+const CHANGES_TABLE = '"__live_changes"'
+const CHANGES = `temp.${CHANGES_TABLE}`
 
 /** The names of the change log's triggers on a connection, from a previous catalog, as JSON. */
 const CHANGE_LOG_TRIGGERS = `select json_group_array(name) from temp.sqlite_schema where type = 'trigger' and name like '\\_\\_live\\_%' escape '\\'`
@@ -364,8 +366,8 @@ function changeLogSetup(catalog: Catalog, ours: string[]): string[] {
     return Object.entries(images).map(
       ([kind, [old, now]]) =>
         `CREATE TEMP TRIGGER ${quote(`__live_${table.id}_${kind}`)} AFTER ${kind.toUpperCase()} ON ${table.sqlName} BEGIN ` +
-        `INSERT INTO ${CHANGES} ("id", "table", "kind", "old", "new") VALUES (total_changes() + 1, ${sqlString(table.id)}, '${kind}', ${old}, ${now}); ` +
-        `DELETE FROM ${CHANGES} WHERE "id" <= total_changes() - ${LOGGED_CHANGES}; END`,
+        `INSERT INTO ${CHANGES_TABLE} ("id", "table", "kind", "old", "new") VALUES (total_changes() + 1, ${sqlString(table.id)}, '${kind}', ${old}, ${now}); ` +
+        `DELETE FROM ${CHANGES_TABLE} WHERE "id" <= total_changes() - ${LOGGED_CHANGES}; END`,
     )
   })
   return [
