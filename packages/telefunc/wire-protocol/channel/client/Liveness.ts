@@ -7,7 +7,7 @@ import { pingDeadline } from '../../wire/pingDeadline.js'
 import { Heartbeat } from './Heartbeat.js'
 import { assert } from '../../../utils/assert.js'
 
-/** The connection's wire lifecycle, which drops a wire whose PONG came late. */
+/** The connection's wire lifecycle, which drops a wire that delivered nothing past its deadline. */
 interface LivenessOwner {
   onWireLate(transport: ClientChannelTransport): void
   /** Each check of the heartbeat, busy wire or not. */

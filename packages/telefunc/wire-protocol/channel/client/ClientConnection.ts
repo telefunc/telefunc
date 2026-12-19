@@ -157,7 +157,7 @@ type ClientChannelTransport = {
   applyReconciledSettings(ctrl: ReconciledPayload): void
   /** The heartbeat of its current wire, which also tracks what the wire delivers. */
   readonly heartbeat: Heartbeat | null
-  /** Liveness builds the Heartbeat and hands it over; the transport's receive path then reports each PONG to it. */
+  /** Liveness builds the Heartbeat and hands it over; the transport then reports to it each read that delivered. */
   attachHeartbeat(heartbeat: Heartbeat): void
   detachHeartbeat(): void
   /** Settles once the frames it was handed have left it, or its wire is gone. */

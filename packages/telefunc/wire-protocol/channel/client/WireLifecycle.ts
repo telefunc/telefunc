@@ -569,8 +569,8 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.onTransportClosed(transport)
   }
 
-  /** Its PONG came late. Until a wire's first RECONCILED, a RECONCILE deadline that runs from the start bounds it: the
-   *  wait may outlast the pong deadline. */
+  /** It delivered nothing past its deadline. Until a wire's first RECONCILED, a RECONCILE deadline that runs from the
+   *  start bounds it: the wait may outlast that deadline. */
   onWireLate(transport: ClientChannelTransport): void {
     if (this.exchange.timesWire) return
     this.dropWire(transport)

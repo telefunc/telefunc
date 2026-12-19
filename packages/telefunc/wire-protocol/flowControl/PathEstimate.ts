@@ -81,8 +81,9 @@ class PathEstimate {
   private held = false
   /** A lossy value went since the last mark: a mark may ride its bytes, for the receiver to time. */
   private lossyWent = false
-  /** In bytes per ms, the fastest delivery rate of the last `BUSY_ROUNDS` receipts; 0 until one measures it. A quiet path
-   *  keeps it, as a prior once it stood idle (`onPrior`). */
+  /** In bytes per ms, the fastest of the last `BUSY_ROUNDS` delivery rates sampled, or an ask's busy run's where faster,
+   *  till the next sample (`time`); 0 until one measures it. A quiet path keeps it, as a prior once it stood idle
+   *  (`onPrior`). */
   private capacity = 0
   private readonly rounds: number[] = []
   /** When a receipt last said more was read, and when the mark it timed went: a delivery rate spans from them. */
@@ -123,9 +124,9 @@ class PathEstimate {
   /** How many receipts in a row saw a forward queue. */
   private queued = 0
 
-  /** `feedbackFloor`: in ms, the least gap of the receiver's receipts: 0 where each goes as it is written, and where
-   *  they ride a page's batch POSTs, one out at a time, each a flush throttle after the last, what their batching adds.
-   *  The carrier says it again as it changes (`setFeedbackFloor`). */
+  /** `feedbackFloor`: in ms, the least gap between the receipts that answer its marks: 0 where marks and receipts each
+   *  go as they are written, and a flush throttle where a page's batch POSTs, one out at a time, each a throttle after
+   *  the last, carry the marks or the receipts. The carrier says it again as it changes (`setFeedbackFloor`). */
   constructor(private feedbackFloor = 0) {}
 
   /** The receiver's receipts now come on a carrier whose least gap between them is `ms` (see the constructor). */
