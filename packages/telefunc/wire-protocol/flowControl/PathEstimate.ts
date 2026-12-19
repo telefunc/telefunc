@@ -17,15 +17,18 @@ import { encode, type Demand, type Receipt } from '../wire/frame.js'
 import { SEQ_SPAN } from '../wire/header.js'
 import { assertProtocol } from '../wire/protocolViolation.js'
 
-/** Snapshot for measuring delivery when this mark returns. */
+/** How a mark goes: a `prompt` that its receiver answers as it reads it, an `ask` of credit or room run out, which a
+ *  sender waits on, or one that `ride`s whatever its receiver sends next. */
+type MarkKind = 'prompt' | 'ask' | 'ride'
+/** Snapshot for measuring delivery when this mark returns. `from`: where a room ask's busy run began, till a receipt
+ *  reads it; null for any other mark. */
 type Mark = {
   id: number
   end: number
   at: number
   busy: number
   held: boolean
-  asks: boolean
-  rides: boolean
+  kind: MarkKind
   from: Start | null
   tookAt: number
   deliveredAt: number
@@ -226,24 +229,27 @@ class PathEstimate {
    *  any mark that doesn't ride. */
   private answering(blocked: 'data' | 'lossy'): boolean {
     return this.marks.some(
-      (mark) => mark.end > this.took && !mark.rides && (blocked === 'lossy' || mark.asks || this.feedbackFloor === 0),
+      (mark) =>
+        mark.end > this.took &&
+        mark.kind !== 'ride' &&
+        (blocked === 'lossy' || mark.kind === 'ask' || this.feedbackFloor === 0),
     )
   }
 
   /** A RECEIPT_REQ to hand now, at `now`, behind what was handed, with the `demand` of credit or room run out if any. */
   mark(now: number, demand: Demand | null = null): Uint8Array<ArrayBuffer> {
-    const from = demand?.rows.length === 0 ? this.from : null
-    return encode.receiptReq(this.track(now, { asks: demand !== null, rides: false, from }), demand)
+    if (demand === null) return encode.receiptReq(this.track(now, 'prompt'), null)
+    return encode.receiptReq(this.track(now, 'ask', demand.rows.length === 0 ? this.from : null), demand)
   }
 
   /** A RECEIPT_REQ that rides, to hand now, at `now`: its receiver answers it with what it sends next, and times its
    *  arrival against the last one's for a queue. */
   private ride(now: number): Uint8Array<ArrayBuffer> {
-    return encode.ridingReceiptReq(this.track(now, { asks: false, rides: true, from: null }), Math.floor(now) >>> 0)
+    return encode.ridingReceiptReq(this.track(now, 'ride'), Math.floor(now) >>> 0)
   }
 
-  /** Keeps a mark handed at `now` behind what was handed, and returns its id. */
-  private track(now: number, { asks, rides, from }: { asks: boolean; rides: boolean; from: Start | null }): number {
+  /** Keeps a mark of `kind` handed at `now` behind what was handed, and returns its id. */
+  private track(now: number, kind: MarkKind, from: Start | null = null): number {
     const id = this.nextMark
     this.nextMark = this.nextMark === 0xffffffff ? 1 : this.nextMark + 1
     const { deliveredAt, firstSentAt } = this
@@ -254,8 +260,7 @@ class PathEstimate {
       at: now,
       busy: this.busy,
       held: this.held,
-      asks,
-      rides,
+      kind,
       from,
       tookAt,
       deliveredAt,
@@ -326,7 +331,7 @@ class PathEstimate {
     if (queues) this.contend(at)
     else this.quiet(mark, at)
     const behind = back - this.backLeast.least
-    const late = (mark.rides ? 0 : hold) + behind + (queues ? 0 : excess)
+    const late = (mark.kind === 'ride' ? 0 : hold) + behind + (queues ? 0 : excess)
     this.gap = this.gap === 0 ? late : 0.875 * this.gap + 0.125 * late
     this.backGap = this.backGap === 0 ? behind : 0.875 * this.backGap + 0.125 * behind
     // An ask's busy run was read by the time this mark was, the ask itself or one this receipt read past.
@@ -376,10 +381,15 @@ class PathEstimate {
     this.probeHeld = false
   }
 
-  /** `rounds` rounds of the gain cycle ended. The probe goes on while no queue stands where its round raised the capacity
-   *  or held lossy values back: a path that got faster is climbed round by round, till the probe queues. Nothing the
-   *  first round decides on changes in the rounds after it, which only move the cycle on. */
-  private advance(rounds: number): void {
+  /** Moves the gain cycle on by the cadences that passed since its round began. The probe goes on while no queue stands
+   *  where its round raised the capacity or held lossy values back: a path that got faster is climbed round by round,
+   *  till the probe queues. Nothing the first round that ended decides on changes in the rounds after it, which only
+   *  move the cycle on. */
+  private moveCycle(now: number): void {
+    const { cadence } = this
+    const rounds = Math.floor((now - this.cycleAt) / cadence)
+    if (rounds <= 0) return
+    this.cycleAt += rounds * cadence
     const climbs = this.cycle === 0 && this.queued === 0 && (this.probeHeld || this.capacity > this.probeStartCap)
     const cycle = (climbs ? 0 : this.cycle + 1) + rounds - 1
     if (climbs || cycle >= GAIN_CYCLE.length) this.probe()
@@ -461,7 +471,9 @@ class PathEstimate {
     return Math.max(this.backGap, this.feedbackFloor)
   }
 
-  /** An empty path can always start. Pace contested traffic once the pipe fills, except during drain. */
+  /** Whether a lossy value of `bytes` goes at `now`: an empty path always starts one, and a paced path holds one once
+   *  the pipe fills, or ahead of the pace while it drains. A value that goes commits its share of the pace; one held
+   *  records the wait, which contests a measured path. */
   takesLossy(bytes: number, now: number): boolean {
     const { flight } = this
     if (!this.paces) {
@@ -486,15 +498,6 @@ class PathEstimate {
   /** Whether lossy values go at the gain cycle's pace: a rate is measured, and the path isn't calm or runs on its prior. */
   private get paces(): boolean {
     return this.measured && Number.isFinite(this.baseRtt) && (this.state !== 'calm' || this.onPrior)
-  }
-
-  /** Moves the gain cycle on by the cadences that passed since its round began. */
-  private moveCycle(now: number): void {
-    const { cadence } = this
-    const rounds = Math.floor((now - this.cycleAt) / cadence)
-    if (rounds <= 0) return
-    this.cycleAt += rounds * cadence
-    this.advance(rounds)
   }
 
   private sendsLossy(): true {
