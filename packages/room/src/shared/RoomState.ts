@@ -336,6 +336,8 @@ class RoomState {
       if (leaveListeners) this.fireAll(leaveListeners, departure)
       this.releaseMemberListeners(entry)
     }
+    // Its `onChange()` listeners see the closed room before they go: a notification already due finds none.
+    this.fireAll(this.changeListeners)
     this.fireAll(this.closeListeners, cause)
     for (const dispose of this.roomDisposers) dispose()
   }
@@ -432,7 +434,7 @@ class RoomState {
   private register<T>(list: Listeners<T>, cb: T, registration: Registration): () => void {
     const { adder, options, entry, filter } = registration
     const signal = options?.signal
-    if (signal?.aborted) return makeDisposer()
+    if (this.model.closed || signal?.aborted) return makeDisposer()
     assertUsage(
       filter === undefined ||
         filter.track === EVERY_TRACK ||

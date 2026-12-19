@@ -1372,6 +1372,8 @@ function Room() {
           const unsubscribe = closed.subscribe(() => {})
           let unsubscribeInOnClose: string | null = null
           let closeCause: unknown = null
+          const snapshots: boolean[] = []
+          closed.onChange(() => snapshots.push(closed.snapshot().isClosed))
           closed.onClose((cause) => {
             closeCause = cause
             try {
@@ -1385,6 +1387,23 @@ function Room() {
           await pollUntil(() => ({ done: closed.isClosed }))
           let lateOnClose: unknown = null
           closed.onClose((cause) => (lateOnClose = cause))
+          // An onChange and a subscribe added after the close hold no abort listener on their signal.
+          const { signal } = new AbortController()
+          let lateAbortListeners = 0
+          const addListener = signal.addEventListener.bind(signal)
+          const removeListener = signal.removeEventListener.bind(signal)
+          Object.assign(signal, {
+            addEventListener: (...args: Parameters<typeof addListener>) => {
+              lateAbortListeners++
+              addListener(...args)
+            },
+            removeEventListener: (...args: Parameters<typeof removeListener>) => {
+              lateAbortListeners--
+              removeListener(...args)
+            },
+          })
+          closed.onChange(() => {}, { signal })
+          closed.subscribe(() => {}, { signal })
 
           await pollUntil(() => ({
             result: {
@@ -1394,7 +1413,9 @@ function Room() {
               atLeave,
               unsubscribeInOnClose,
               closeCause,
+              snapshots,
               lateOnClose,
+              lateAbortListeners,
               isClosed: [left.isClosed, kicked.isClosed],
             },
             done:

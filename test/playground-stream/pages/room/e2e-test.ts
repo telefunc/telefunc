@@ -466,11 +466,13 @@ function testRoom(lane: LaneView) {
     atLeave: { cause: string; isClosed: boolean; count: number } | null
     unsubscribeInOnClose: string | null
     closeCause: unknown
+    snapshots: boolean[]
     lateOnClose: unknown
+    lateAbortListeners: number
     isClosed: boolean[]
   }>(
     'close-handles',
-    'room: a leave or kick that empties a room onEmpty closes resolves, and Room.close() ends every handle: the leave callback sees the room closed and empty, an unsubscribe in onClose returns, and an onClose added after fires',
+    'room: a leave or kick that empties a room onEmpty closes resolves, and Room.close() ends every handle: the leave callback sees the room closed and empty, onChange sees it closed once, an unsubscribe in onClose returns, an onClose added after fires, and an onChange or subscribe added after holds nothing',
     (r) => {
       expect(r.leave).toBe('resolved')
       expect(r.kick).toBe('resolved')
@@ -479,7 +481,9 @@ function testRoom(lane: LaneView) {
       expect(r.atLeave).deep.equal({ cause: 'closed', isClosed: true, count: 0 })
       expect(r.unsubscribeInOnClose).toBe('returned')
       expect(r.closeCause).deep.equal({ type: 'closed' })
+      expect(r.snapshots).deep.equal([true])
       expect(r.lateOnClose).deep.equal({ type: 'closed' })
+      expect(r.lateAbortListeners).toBe(0)
     },
   )
   testRoomScenario<{
