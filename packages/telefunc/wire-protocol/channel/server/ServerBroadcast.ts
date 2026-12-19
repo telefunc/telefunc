@@ -85,13 +85,13 @@ class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
         route: { key: this.key, kind: 'text' },
         receiver: (payload, rawInfo) => this.deliverBroadcastMessage(payload, rawInfo),
         onReady: () => settleAll(this.waiting.text, true),
-        onFailed: (err) => this._end.endSubscriptionFailed(err),
+        onFailed: (err) => this.subscriptionFailed('text', err),
       }),
       binary: new RouteSubscription({
         route: { key: this.key, kind: 'binary' },
         receiver: (payload, rawInfo) => this.deliverBroadcastBinaryMessage(payload, rawInfo),
         onReady: () => settleAll(this.waiting.binary, true),
-        onFailed: (err) => this._end.endSubscriptionFailed(err),
+        onFailed: (err) => this.subscriptionFailed('binary', err),
       }),
     }
     this._end.onClose(() => {
@@ -229,10 +229,11 @@ class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
     const remove = this.subscribers[kind].add(callback, {
       ...options,
       onRemove: () => {
-        // Removed, it can no longer take effect: once its close callbacks were called, it gets the end its close comes to.
+        // Removed, it can no longer take effect, unless its subscription failed first: once its close callbacks were
+        // called, it gets the end its close comes to.
         if (!this._end._closeFired) {
           this.waiting[kind].delete(outcome)
-          outcome.settle(true)
+          outcome.settle(this.routes[kind].failure ?? true)
         }
         this.syncSubscription(kind)
       },
@@ -263,6 +264,13 @@ class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
   private failWaiting(endError: Error): void {
     settleAll(this.waiting.text, endError)
     settleAll(this.waiting.binary, endError)
+  }
+
+  /** Its subscribers waiting for `kind` get `err` now, and it ends once the page's want that may have refused it is
+   *  applied: whether that want took effect decides what the page reads. */
+  private subscriptionFailed(kind: BroadcastKind, err: Error): void {
+    settleAll(this.waiting[kind], err)
+    queueMicrotask(() => this._end.endSubscriptionFailed(err))
   }
 
   /** A closing broadcast keeps its subscription while a subscriber is left, and opens none. */
@@ -470,18 +478,26 @@ function subscribeRoute<Kind extends BroadcastKind, Data>(
     onReady: () => outcome.settle(true),
     // An `opened` that resolved stays resolved.
     onFailed: (err) => {
-      signal?.removeEventListener('abort', remove)
       outcome.settle(err)
+      remove()
     },
   })
+  // Removed, it can no longer take effect, unless its subscription failed first.
   const remove = () => {
+    if (!activeCallback) return
     activeCallback = undefined
     signal?.removeEventListener('abort', remove)
-    outcome.settle(true)
+    outcome.settle(subscription.failure ?? true)
     subscription.close()
   }
-  subscription.open()
+  // Before it subscribes: its backend may abort it as it subscribes, from a listener or from `onBug`.
   signal?.addEventListener('abort', remove, { once: true })
+  try {
+    subscription.open()
+  } catch (err) {
+    signal?.removeEventListener('abort', remove)
+    throw err
+  }
   if (signal?.aborted) remove()
   return unsubscribeOf(remove, outcome)
 }
@@ -540,7 +556,7 @@ type RouteSubscriptionOptions<Kind extends BroadcastKind> = {
   receiver: RouteReceiver<Kind>
   /** A subscription it opened takes effect: its backend delivers to it what any server publishes to the route. */
   onReady: () => void
-  /** A subscription it opened ended for good with `err`: it is closed. */
+  /** A subscription it opened ended for good with `err`, told as it closes: its owner closes it. */
   onFailed: (err: Error) => void
 }
 
@@ -548,7 +564,7 @@ type RouteSubscriptionOptions<Kind extends BroadcastKind> = {
  *  replaces, which may deliver a message whose listener closes or opens it again (`wanted`); or subscribed, its
  *  subscription in effect or not yet. */
 type RouteState = { tag: 'idle' } | RouteStarting | RouteSubscribed
-type RouteStarting = { tag: 'starting'; wanted: boolean }
+type RouteStarting = { tag: 'starting'; wanted: boolean; subscription: BackendSubscription | null }
 type RouteSubscribed = { tag: 'subscribed'; subscription: BackendSubscription }
 
 /** A route's subscription while wanted, until its backend ends it for good; a transport that replaces the plane gets
@@ -573,6 +589,13 @@ class RouteSubscription<Kind extends BroadcastKind> {
   /** Whether a subscription it opened is in effect now: not while its backend lost it. */
   get inEffect(): boolean {
     return this.state.tag === 'subscribed' && this.state.subscription.state() === 'ready'
+  }
+
+  /** What the `ready` of the subscription it has or is starting rejected with, once that ended for good. */
+  get failure(): Error | undefined {
+    const { state } = this
+    if (state.tag === 'subscribed') return state.subscription.failure
+    return state.tag === 'starting' ? state.subscription?.failure : undefined
   }
 
   /** What a page's want of it waits for: nothing while in effect, or where the page keeps wanting it (`kept`) once it took
@@ -608,7 +631,7 @@ class RouteSubscription<Kind extends BroadcastKind> {
 
   /** Ends `previous` and subscribes on the plane in effect now, unless a close came while `previous` ended. */
   private resubscribe(previous: BackendSubscription): void {
-    const starting: RouteStarting = { tag: 'starting', wanted: true }
+    const starting: RouteStarting = { tag: 'starting', wanted: true, subscription: null }
     this.state = starting
     try {
       previous.unsubscribe()
@@ -621,11 +644,11 @@ class RouteSubscription<Kind extends BroadcastKind> {
   /** On the plane in effect now, which it follows once subscribed there; the subscription keeps its own handle. */
   private subscribe(): void {
     const plane = getBroadcastPlane()
-    const starting: RouteStarting = { tag: 'starting', wanted: true }
+    const starting: RouteStarting = { tag: 'starting', wanted: true, subscription: null }
     this.state = starting
     let subscription: BackendSubscription
     try {
-      subscription = plane.subscribe({ route: this.route, listener: this.receiver })
+      subscription = plane.subscribe({ route: this.route, listener: this.receiver, binding: starting })
     } catch (err) {
       // It follows no plane it couldn't subscribe on (outside a Cloudflare session).
       unfollowBroadcastPlane(this)
@@ -647,23 +670,17 @@ class RouteSubscription<Kind extends BroadcastKind> {
       this.establishing = null
       this.onReady()
     }
-    // Only a failure rejects `ready`, after the shared subscriptions retired and reported the subscription; an
-    // unsubscribe resolves it. A backend renews a subscription it lost, so one it closed is over.
-    const ended = async () => {
-      try {
-        await subscription.ready
-      } catch (err) {
-        if (this.state !== subscribed) return
-        this.close()
-        this.onFailed(err instanceof Error ? err : new Error(String(err)))
-      }
+    // A backend renews a subscription it lost, so one it closed with a failure is over: one its plane stopped has none.
+    const ended = () => {
+      const { failure } = subscription
+      if (failure !== undefined) this.onFailed(failure)
     }
-    if (subscription.state() === 'closed') return void ended()
+    if (subscription.state() === 'closed') return ended()
     if (subscription.state() === 'ready') tookEffect()
     subscription.onStateChange((state) => {
       if (state === 'ready') tookEffect()
       // Its own close unsubscribed it first: no end.
-      else if (state === 'closed' && this.state === subscribed) void ended()
+      else if (state === 'closed' && this.state === subscribed) ended()
     })
   }
 }

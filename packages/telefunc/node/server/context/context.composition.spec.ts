@@ -7,6 +7,7 @@ import { Broadcast, BroadcastChannel } from '../../../wire-protocol/channel/serv
 import { configureBroadcastTransport, disposeBackend } from '../../../wire-protocol/backend/install.js'
 import type { BroadcastTransport } from '../../../wire-protocol/backend/TransportBroadcastDriver.js'
 import type { Unsubscribe } from '../../../wire-protocol/channel/channel.js'
+import { onBug } from '../runTelefunc/onBug.js'
 
 // After an e2e build, `node_modules` points to that app's server entry, whose `.telefunc.js` files would replace these.
 vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({ importServerProductionEntry: async () => false }))
@@ -411,3 +412,158 @@ for (const kind of ['text', 'binary'] as const) {
     })
   }
 }
+
+const REFUSAL = 'test refusal'
+
+/** What a test does when the server reports a bug. */
+let reportedBug: (() => void) | undefined
+onBug(() => reportedBug?.())
+
+/** A broker whose `listen()` for text is `listen`, and whose publishes are text 'news' to its listeners. */
+function brokerListening(listen: BroadcastTransport['listen']): BroadcastTransport {
+  return {
+    send: () => ({ seq: 1, timestamp: 0 }),
+    sendBinary: () => ({ seq: 1, timestamp: 0 }),
+    listen,
+    listenBinary: () => () => {},
+  }
+}
+
+/** 'resolved', or the message of the refusal it rejected with. */
+function outcome(opened: Promise<void>): Promise<string> {
+  return opened.then(
+    () => 'resolved',
+    (err: Error) => (err.cause instanceof Error ? err.cause : err).message,
+  )
+}
+
+/** How many `abort` listeners `signal` holds. */
+function abortListeners(signal: AbortSignal): () => number {
+  const held = new Set<unknown>()
+  const { addEventListener, removeEventListener } = signal
+  vi.spyOn(signal, 'addEventListener').mockImplementation((type, listener, options) => {
+    if (type === 'abort') held.add(listener)
+    addEventListener.call(signal, type, listener, options)
+  })
+  vi.spyOn(signal, 'removeEventListener').mockImplementation((type, listener, options) => {
+    if (type === 'abort') held.delete(listener)
+    removeEventListener.call(signal, type, listener, options)
+  })
+  return () => held.size
+}
+
+// A broker refuses a Broadcast subscriber, which is also removed: its `opened` keeps what came first.
+for (const { order, listen, then, expected } of [
+  {
+    order: 'refused as it listens, then removed',
+    listen: () => {
+      throw new Error(REFUSAL)
+    },
+    then: (remove: Unsubscribe) => remove(),
+    expected: REFUSAL,
+  },
+  {
+    order: "refused later, then aborted by the refused listener's cleanup",
+    listen: (stop: AbortController) => ({
+      opened: Promise.reject(new Error(REFUSAL)),
+      unsubscribe: () => stop.abort(),
+    }),
+    expected: REFUSAL,
+  },
+  {
+    order: 'removed, then refused later',
+    listen: (_stop: AbortController, refused: PromiseWithResolvers<void>) => ({
+      opened: refused.promise,
+      unsubscribe: () => {},
+    }),
+    then: (remove: Unsubscribe, refused: PromiseWithResolvers<void>) => {
+      remove()
+      refused.reject(new Error(REFUSAL))
+    },
+    expected: 'resolved',
+  },
+  {
+    order: 'aborted as it listens, then refused',
+    listen: (stop: AbortController) => {
+      stop.abort()
+      throw new Error(REFUSAL)
+    },
+    expected: 'resolved',
+  },
+  {
+    order: 'refused as it listens, then aborted by `onBug` on the refusal',
+    listen: (stop: AbortController) => {
+      reportedBug = () => stop.abort()
+      throw new Error(REFUSAL)
+    },
+    expected: REFUSAL,
+  },
+]) {
+  it(`a Broadcast subscriber ${order}: its \`opened\` ${expected === REFUSAL ? 'rejects with the refusal' : 'resolves'}, and its signal keeps no listener`, async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const stop = new AbortController()
+    const refused = Promise.withResolvers<void>()
+    const held = abortListeners(stop.signal)
+    try {
+      configureBroadcastTransport(brokerListening(() => listen(stop, refused)))
+      const remove = Broadcast.subscribe('news', () => {}, { signal: stop.signal })
+      then?.(remove, refused)
+
+      expect(await outcome(remove.opened)).toBe(expected)
+      expect(held()).toBe(0)
+    } finally {
+      reportedBug = undefined
+      errors.mockRestore()
+      vi.restoreAllMocks()
+      disposeBackend()
+    }
+  })
+}
+
+it("a Broadcast subscriber that moved to a replacing broker ignores the first broker's later refusal", async () => {
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const refused = Promise.withResolvers<void>()
+  const heard: unknown[] = []
+  const listeners = new Set<(payload: string, info: { seq: number; timestamp: number }) => void>()
+  try {
+    configureBroadcastTransport(brokerListening(() => ({ opened: refused.promise, unsubscribe: () => {} })))
+    const remove = Broadcast.subscribe('news', (data) => heard.push(data))
+    configureBroadcastTransport({
+      ...brokerListening((_key, onMessage) => {
+        listeners.add(onMessage)
+        return () => listeners.delete(onMessage)
+      }),
+      send: (_key, payload) => {
+        for (const listener of listeners) listener(payload, { seq: 1, timestamp: 0 })
+        return { seq: 1, timestamp: 0 }
+      },
+    })
+    refused.reject(new Error(REFUSAL))
+    await Broadcast.publish('news', 'replaced')
+
+    expect(await outcome(remove.opened)).toBe('resolved')
+    expect(heard).toEqual(['replaced'])
+    remove()
+  } finally {
+    errors.mockRestore()
+    disposeBackend()
+  }
+})
+
+it("a broadcast's last server listener removed by the refused listener's cleanup: its `opened` rejects with the refusal, and the broadcast ends with it", async () => {
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+  let remove: Unsubscribe | undefined
+  try {
+    configureBroadcastTransport(
+      brokerListening(() => ({ opened: Promise.reject(new Error(REFUSAL)), unsubscribe: () => remove?.() })),
+    )
+    const broadcast = new BroadcastChannel<string>({ key: 'news' })
+    remove = broadcast.subscribe(() => {})
+
+    expect(await outcome(remove.opened)).toBe(REFUSAL)
+    expect(((await broadcast.closed) as Error | undefined)?.cause).toMatchObject({ message: REFUSAL })
+  } finally {
+    errors.mockRestore()
+    disposeBackend()
+  }
+})

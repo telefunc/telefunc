@@ -1248,8 +1248,8 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       expect((await room.closed)?.cause).toMatchObject({ message: REFUSAL })
     })
 
-    // A removed subscriber's `ready` keeps what its subscription's start came to.
-    it("a static subscriber's remover keeps the authority's first refusal in its `ready` once it is removed", async () => {
+    // A removed subscriber's `opened` keeps what its subscription's start came to.
+    it("a static subscriber's remover keeps the authority's first refusal in its `opened` once it is removed", async () => {
       const { state, inObject } = worker()
       state.refuse = true
       const remove = inObject(() => Broadcast.subscribe('room:test', () => {}))
