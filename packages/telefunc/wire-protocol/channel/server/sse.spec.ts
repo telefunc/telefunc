@@ -283,6 +283,13 @@ test.each(['web', 'node'] as const)(
         }
       })
     }
+    const readUntil = async (reader: ReadableStreamDefaultReader<Uint8Array>, count: number) => {
+      while (seqs.length < count) {
+        const { done, value } = await reader.read()
+        expect(done).toBe(false)
+        if (value) takeChunk(value)
+      }
+    }
 
     try {
       if (kind === 'node') {
@@ -300,18 +307,10 @@ test.each(['web', 'node'] as const)(
       } else {
         const reader = (await openWire(body)).getReader()
         try {
-          while (seqs.length < 3) {
-            const { done, value } = await reader.read()
-            expect(done).toBe(false)
-            if (value) takeChunk(value)
-          }
+          await readUntil(reader, 3)
           // Burst 32 consecutive lossy values with no receipts: the SSE drain wakes them all in order.
           for (let i = 0; i < 32; i++) void channel.send(`burst-${i}`, { lossy: true })
-          while (seqs.length < 35) {
-            const { done, value } = await reader.read()
-            expect(done).toBe(false)
-            if (value) takeChunk(value)
-          }
+          await readUntil(reader, 35)
         } finally {
           await reader.cancel()
         }
