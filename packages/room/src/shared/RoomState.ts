@@ -87,6 +87,8 @@ type Registration = {
   entry?: MemberEntry
   filter?: CountedTrack
 }
+/** A registration on a member's own lists. */
+type MemberRegistration = Registration & { entry: MemberEntry }
 
 type RoomStateOptions = {
   model: RoomModel
@@ -263,7 +265,7 @@ class RoomState {
     adder: Adder,
   ): () => void {
     if (entry.left) return makeDisposer()
-    if (opts?.track === undefined) return this.registerMember(entry, 'data', cb, opts, adder)
+    if (opts?.track === undefined) return this.registerMember('data', cb, { entry, adder, options: opts })
     return this.registerMemberTrack(entry, textListener(cb, opts.track), opts, adder)
   }
 
@@ -277,27 +279,17 @@ class RoomState {
     return this.registerMemberTrack(entry, binaryListener(cb, opts), opts, adder)
   }
 
-  onMember(
-    entry: MemberEntry,
-    event: 'change' | 'disconnect' | 'reconnect',
-    cb: () => void,
-    opts: ListenerOptions | undefined,
-    adder: Adder,
-  ): () => void {
-    if (entry.left) return makeDisposer()
-    return this.registerMember(entry, event, cb, opts, adder)
+  onMember(event: 'change' | 'disconnect' | 'reconnect', cb: () => void, registration: MemberRegistration): () => void {
+    if (registration.entry.left) return makeDisposer()
+    return this.registerMember(event, cb, registration)
   }
 
   /** A member that left already tells a late listener its leave at once. */
-  onMemberLeave(
-    entry: MemberEntry,
-    cb: (cause: LeaveCause) => void,
-    opts: ListenerOptions | undefined,
-    adder: Adder,
-  ): () => void {
-    if (!entry.left) return this.registerMember(entry, 'leave', cb, opts, adder)
+  onMemberLeave(cb: (cause: LeaveCause) => void, registration: MemberRegistration): () => void {
+    const { entry } = registration
+    if (!entry.left) return this.registerMember('leave', cb, registration)
     assert(entry.leaveCause)
-    return replayToLateListener(cb, [entry.leaveCause], opts, this.reportError)
+    return replayToLateListener(cb, [entry.leaveCause], registration.options, this.reportError)
   }
 
   // Each of these tells one change of the model, while this state has a listener.
@@ -418,14 +410,12 @@ class RoomState {
   }
 
   private registerMember<E extends MemberEvent>(
-    entry: MemberEntry,
     event: E,
     cb: MemberEventListener[E],
-    opts: ListenerOptions | undefined,
-    adder: Adder,
+    registration: MemberRegistration,
   ): () => void {
-    const lists: MemberEventLists = this.listenersOf(entry)
-    return this.register(lists[event], cb, { adder, options: opts, entry })
+    const lists: MemberEventLists = this.listenersOf(registration.entry)
+    return this.register(lists[event], cb, registration)
   }
 
   private registerMemberTrack(
