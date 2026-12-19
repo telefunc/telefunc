@@ -92,6 +92,10 @@ function isRoomRequest(value: unknown): boolean {
 
 function decodeRoomRequest(value: unknown): RoomRequest {
   const req = record(value, 'request')
+  if (isMemberMutation(req.__r)) {
+    const id = memberId(req.id, MEMBER_MUTATIONS[req.__r])
+    return { ...decodeMemberMutation(req.__r, req), id }
+  }
   switch (req.__r) {
     case 'req-join':
       return {
@@ -102,15 +106,13 @@ function decodeRoomRequest(value: unknown): RoomRequest {
       }
     case 'req-leave':
       return { __r: 'req-leave', id: memberId(req.id, 'leave') }
-    case 'req-set-meta':
-    case 'req-update-meta':
-    case 'req-dm':
-    case 'req-private': {
-      const id = memberId(req.id, MEMBER_MUTATIONS[req.__r])
-      return { ...decodeMemberMutation(req.__r, req), id }
-    }
   }
   return malformed('request')
+}
+
+/** Whether `tag` is a member's meta, attributes, DM or package message request. */
+function isMemberMutation(tag: unknown): tag is MemberMutationRequest['__r'] {
+  return typeof tag === 'string' && Object.hasOwn(MEMBER_MUTATIONS, tag)
 }
 
 /** A declaration on a room or participant stub: an ack DM's reply. */
@@ -183,17 +185,13 @@ function decodeParticipantFrame(framed: Uint8Array, participantId: string): Bina
 
 function decodeParticipantRequest(value: unknown): ParticipantStubRequest {
   const req = record(value, 'participant request')
+  if (isMemberMutation(req.__r)) return decodeMemberMutation(req.__r, req)
   switch (req.__r) {
     case 'req-publish': {
       const publish: Extract<ParticipantStubRequest, { __r: 'req-publish' }> = { __r: 'req-publish', data: req.data }
       if (optionalTrue(req.retain, 'publish retain')) publish.retain = true
       return publish
     }
-    case 'req-set-meta':
-    case 'req-update-meta':
-    case 'req-dm':
-    case 'req-private':
-      return decodeMemberMutation(req.__r, req)
     case 'req-leave':
       return { __r: 'req-leave' }
   }
