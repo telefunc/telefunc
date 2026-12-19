@@ -348,14 +348,11 @@ function cellRecord(row: SqlRow): CellRow {
 /** A prefix read's page, with the cursor its next page reads after while cells may remain. */
 type CellPage = (Extract<CellsRead, { kind: 'read' }> & { cursor?: string }) | StaleIncarnation
 
-/** Rows of `inc` read at `now`. */
-type RowsAt = { inc: string; rows: CellRow[]; now: number }
+/** Rows of `inc` read at `now`, and the cells to read beside them. */
+type RowsRead = { inc: string; rows: CellRow[]; now: number; beside: CellsBeside | undefined }
 
-function cellPage(
-  sql: SqlStore,
-  read: RowsAt & { beside: CellsBeside | undefined },
-): Extract<CellPage, { kind: 'read' }> {
-  const { rows, now, beside } = read
+function cellPage(sql: SqlStore, read: RowsRead): Extract<CellPage, { kind: 'read' }> {
+  const { rows, now } = read
   const page: Extract<CellPage, { kind: 'read' }> = {
     kind: 'read',
     cells: new Map(rows.map((row) => [row.key, new Uint8Array(row.bytes)])),
@@ -363,13 +360,15 @@ function cellPage(
     now,
     lapsed: new Set(rows.filter((row) => rowLapsed(row, now)).map((row) => row.key)),
   }
-  if (beside !== undefined) page.beside = cellsBeside(sql, read, beside)
+  const beside = cellsBeside(sql, read)
+  if (beside !== undefined) page.beside = beside
   return page
 }
 
 /** By the key of each row under `beside.of` whose reference is there, the cell it names, `null` where it is absent or
- *  lapsed. */
-function cellsBeside(sql: SqlStore, { inc, rows, now }: RowsAt, beside: CellsBeside): Map<string, Uint8Array | null> {
+ *  lapsed; undefined for a read with nothing to read beside its rows. */
+function cellsBeside(sql: SqlStore, { inc, rows, now, beside }: RowsRead): Map<string, Uint8Array | null> | undefined {
+  if (beside === undefined) return undefined
   const besides = new Map<string, Uint8Array | null>()
   for (const { key } of rows) {
     if (!key.startsWith(beside.of)) continue
