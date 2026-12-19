@@ -134,8 +134,7 @@ class OrderedStubs<Stub> {
       try {
         if (ahead !== null) {
           await ahead.done
-          // The last call waiting for what is ahead takes it off the line, and is sent in this same turn.
-          if (--ahead.waiting === 0 && line.tail === ahead) line.tail = null
+          passed(line, ahead)
         }
         const send = typeof invoke === 'function' ? invoke : await invoke
         this.assertSendable(call)
@@ -194,6 +193,12 @@ type QueuedCall<Stub, T> = {
   readonly invoke: Invoke<Stub, T> | Promise<Invoke<Stub, T>>
   readonly options: CallOptions
   sent: boolean
+}
+
+/** What is ahead of a call in its line was sent: the last call waiting for it takes it off the line. It returns in
+ *  the same turn, so the call is sent before any call made meanwhile. */
+function passed(line: Line<unknown>, ahead: Tail): void {
+  if (--ahead.waiting === 0 && line.tail === ahead) line.tail = null
 }
 
 /** `settled`'s outcome, or a rejection at `deadline`: not sent, or not answered by then. What `settled` settles with
