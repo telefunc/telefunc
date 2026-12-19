@@ -302,9 +302,10 @@ class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
     return this.publishPayload('binary', data)
   }
 
-  /** @internal `BroadcastEndOwner`: in effect once its kind's backend subscription is, at once to leave it. One its
-   *  backend refuses at once fails as one it gives up later does. */
+  /** @internal `BroadcastEndOwner`: in effect once its kind's backend subscription is, at once to leave it or to keep
+   *  wanting a kind that took effect for it. One its backend refuses at once fails as one it gives up later does. */
   _onPageSubscription(kind: BroadcastKind, on: boolean): Promise<void> | undefined {
+    const kept = on && this.peerSubscriptions[kind]
     this.peerSubscriptions[kind] = on
     if (!on) this._end._dropHeldOf(kind)
     try {
@@ -314,7 +315,7 @@ class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
       handleCallbackBug(err)
       return Promise.reject(err)
     }
-    return on ? this.routes[kind].ready : undefined
+    return on ? this.routes[kind].pageReady(kept) : undefined
   }
 
   /** @internal `BroadcastEndOwner`: the kind `stream` is of, or either kind without one. */
@@ -547,7 +548,7 @@ type RouteSubscriptionOptions<Kind extends BroadcastKind> = {
  *  (`replaced`: it subscribes again on the new one); or subscribed, its subscription in effect or not yet. */
 type RouteState = { tag: 'idle' } | RouteStarting | RouteSubscribed
 type RouteStarting = { tag: 'starting'; wanted: boolean; replaced: boolean }
-type RouteSubscribed = { tag: 'subscribed'; subscription: BackendSubscription; inEffect: boolean }
+type RouteSubscribed = { tag: 'subscribed'; subscription: BackendSubscription }
 
 /** A route's subscription while wanted, until its backend ends it for good; a transport that replaces the plane gets
  *  it. */
@@ -568,17 +569,16 @@ class RouteSubscription<Kind extends BroadcastKind> {
     this.onFailed = onFailed
   }
 
-  /** Whether a subscription it opened is in effect. */
+  /** Whether a subscription it opened is in effect now: not while its backend lost it. */
   get inEffect(): boolean {
-    return this.state.tag === 'subscribed' && this.state.inEffect
+    return this.state.tag === 'subscribed' && this.state.subscription.state() === 'ready'
   }
 
-  /** `undefined` while in effect; else resolves once a subscription on the plane in effect takes effect. One that ends for
-   *  good first lets it go, as a close does: `onFailed` tells the failure. */
-  get ready(): Promise<void> | undefined {
-    if (this.inEffect) return undefined
-    this.establishing ??= new Outcome()
-    return this.establishing.promise
+  /** What a page's want of it waits for: nothing while in effect, or where the page keeps wanting it (`kept`) once it took
+   *  effect for the page; else its subscription on the plane in effect taking effect. */
+  pageReady(kept: boolean): Promise<void> | undefined {
+    if (this.inEffect || (kept && this.establishing === null)) return undefined
+    return (this.establishing ??= new Outcome()).promise
   }
 
   /** Subscribes unless a subscription is live; throws outside a Cloudflare session. */
@@ -633,11 +633,10 @@ class RouteSubscription<Kind extends BroadcastKind> {
     // A listener of a message its subscribe delivered closed it.
     if (!starting.wanted) return subscription.unsubscribe()
     if (starting.replaced) return this.resubscribe(subscription)
-    const subscribed: RouteSubscribed = { tag: 'subscribed', subscription, inEffect: false }
+    const subscribed: RouteSubscribed = { tag: 'subscribed', subscription }
     this.state = subscribed
     const tookEffect = () => {
-      if (this.state !== subscribed || subscribed.inEffect) return
-      subscribed.inEffect = true
+      if (this.state !== subscribed) return
       // A wait that comes later gets its own.
       this.establishing?.settle(true)
       this.establishing = null

@@ -10,6 +10,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { afterAll, describe, expect, it, vi } from 'vitest'
+import { Broadcast, BroadcastChannel } from 'telefunc'
 import { Room } from '@telefunc/room'
 import { getRoomPlane } from '@telefunc/room/backend'
 import { standaloneRows, type StandaloneRow } from '../test/endpoints.js'
@@ -154,6 +155,62 @@ describe.runIf(runs)("a room view's subscriber connection that is down a moment"
       }
 
       expect(reports.filter((report) => report.includes(CLOSED))).toEqual([])
+    }, 60_000)
+  }
+})
+
+// A broadcast whose subscriber connection is down: what subscribes meanwhile waits until it is back, while what took
+// effect before stays so.
+describe.runIf(runs)("a broadcast's subscriber connection that is down a moment", () => {
+  for (const [i, store] of STORES.entries()) {
+    it(`${store.name}: a subscription made meanwhile takes effect once it is back, and one that took effect stays so`, async () => {
+      const at = await rows.reached(store)
+      const key = `outage-broadcast-${i}`
+      const channel = new BroadcastChannel<string>({ key })
+      // The page the channel is returned to, whose wants a call or its wire applies.
+      const page = channel as unknown as {
+        _onPageSubscription(kind: 'text' | 'binary', on: boolean): Promise<void> | undefined
+      }
+      const first = channel.subscribe(() => {})
+      await first.opened
+      await page._onPageSubscription('binary', true)
+
+      const reports: string[] = []
+      const errors = vi.spyOn(console, 'error').mockImplementation((error) => void reports.push(String(error)))
+      const removers = [first]
+      try {
+        at.subscriber.to('')
+        await vi.waitFor(() => expect(reports).not.toEqual([]), { timeout: 10_000 })
+        const later = channel.subscribe(() => {})
+        const fresh = Broadcast.subscribe(key, () => {})
+        removers.push(later, fresh)
+        const waits = {
+          later: later.opened,
+          fresh: fresh.opened,
+          // The page's next want adds text and keeps binary, which took effect for it.
+          pageText: page._onPageSubscription('text', true),
+          pageBinary: page._onPageSubscription('binary', true),
+          first: first.opened,
+        }
+        const settled: string[] = []
+        for (const [name, wait] of Object.entries(waits)) {
+          if (wait === undefined) settled.push(name)
+          else void wait.then(() => settled.push(name))
+        }
+        await Broadcast.publish(key, 'meanwhile')
+        expect(settled.sort()).toEqual(['first', 'pageBinary'])
+
+        at.subscriber.to(at.host)
+        await vi.waitFor(() => expect(settled.sort()).toEqual(['first', 'fresh', 'later', 'pageBinary', 'pageText']), {
+          timeout: 10_000,
+        })
+      } finally {
+        for (const remove of removers) remove()
+        page._onPageSubscription('text', false)
+        page._onPageSubscription('binary', false)
+        errors.mockRestore()
+        at.admin.disconnect()
+      }
     }, 60_000)
   }
 })
