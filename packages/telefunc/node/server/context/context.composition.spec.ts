@@ -309,6 +309,65 @@ for (const removedBy of ['a callback on the new broker', "the old broker's stop"
   })
 }
 
+// A callback of an in-memory publish that adds listeners, replaces the in-memory backend with a transport and publishes
+// on it at once: the listeners it added get that publish.
+for (const kind of ['text', 'binary'] as const) {
+  it(`a ${kind} Broadcast listener added as a transport replaces the in-memory backend gets the transport's first publish`, async () => {
+    type Listener = (payload: never, info: { seq: number; timestamp: number }) => void
+    const listeners = new Map<string, Set<Listener>>()
+    let seq = 0
+    const send = (key: string, payload: unknown) => {
+      const info = { seq: ++seq, timestamp: Date.now() }
+      for (const listener of listeners.get(key) ?? []) listener(payload as never, info)
+      return info
+    }
+    const listen = (key: string, onMessage: Listener) => {
+      const keyed = listeners.get(key) ?? new Set()
+      listeners.set(key, keyed.add(onMessage))
+      return () => keyed.delete(onMessage)
+    }
+    const transport: BroadcastTransport = {
+      send,
+      sendBinary: (key, payload) => send(`binary:${key}`, payload),
+      listen,
+      listenBinary: (key, onMessage) => listen(`binary:${key}`, onMessage),
+    }
+    const heard: Record<string, number[]> = {}
+    const subscribe = (name: string, channel?: BroadcastChannel<number>) => {
+      const hear = (n: number) => (heard[name] ??= []).push(n)
+      const hearByte = (data: Uint8Array) => hear(data[0]!)
+      if (kind === 'binary')
+        return channel ? channel.subscribeBinary(hearByte) : Broadcast.subscribeBinary('news', hearByte)
+      return channel ? channel.subscribe(hear) : Broadcast.subscribe<number>('news', hear)
+    }
+    const publish = (n: number) =>
+      kind === 'text' ? Broadcast.publish('news', n) : Broadcast.publishBinary('news', new Uint8Array([n]))
+    try {
+      const first = new BroadcastChannel<number>({ key: 'news' })
+      const fresh = new BroadcastChannel<number>({ key: 'news' })
+      const subscribers = [subscribe('early', first)]
+      let firstPublish: ReturnType<typeof publish> | undefined
+      subscribers.push(
+        Broadcast.subscribe('start', () => {
+          subscribers.push(subscribe('late', first), subscribe('fresh', fresh), subscribe('static'))
+          configureBroadcastTransport(transport)
+          firstPublish = publish(1)
+        }),
+      )
+      await Broadcast.publish('start', null)
+      await firstPublish
+      await publish(2)
+      await Promise.all(subscribers.map(({ opened }) => opened))
+      for (const unsubscribe of subscribers) unsubscribe()
+
+      expect(heard).toEqual({ early: [1, 2], late: [1, 2], fresh: [1, 2], static: [1, 2] })
+      expect([...listeners.values()].reduce((live, keyed) => live + keyed.size, 0)).toBe(0)
+    } finally {
+      disposeBackend()
+    }
+  })
+}
+
 // A broker that tells another key's subscribers that one joined from its listen(), or left from its stop, and a
 // subscriber there that subscribes to the key once.
 for (const announcedBy of ['listen', 'stop'] as const) {

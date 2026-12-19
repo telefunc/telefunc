@@ -104,7 +104,7 @@ function getBroadcastPlane(): BroadcastPlane {
   if (state.broadcast) return state.broadcast
   const { transport } = state
   const driver = transport ? new TransportBroadcastDriver({ transport }) : currentBackend().backend
-  return (state.broadcast = new BroadcastPlane({ driver }))
+  return (state.broadcast = new BroadcastPlane({ driver, isCurrent: (plane) => state.broadcast === plane }))
 }
 
 /** The installed backend's `plane`, built on first use. */

@@ -13,7 +13,11 @@ import { broadcastRouteKey } from './routeKey.js'
 import { assertDriverOrdering } from './driverOrdering.js'
 import { isPromise } from '../../utils/isPromise.js'
 
-type BroadcastPlaneOptions = { driver: BroadcastDriver }
+type BroadcastPlaneOptions = {
+  driver: BroadcastDriver
+  /** Whether `plane` is still the one Broadcast publishes on: a transport may replace it. */
+  isCurrent: (plane: BroadcastPlane) => boolean
+}
 
 type PlaneSubscribeOptions<Kind extends BroadcastKind> = {
   route: BroadcastRoute<Kind>
@@ -31,9 +35,11 @@ const broadcastSources: SourceRules<BroadcastRoute> = {
 class BroadcastPlane {
   private readonly driver: BroadcastDriver
   private readonly subscriptions: SharedSubscriptions<BroadcastRoute>
+  private readonly isCurrent: (plane: BroadcastPlane) => boolean
 
-  constructor({ driver }: BroadcastPlaneOptions) {
+  constructor({ driver, isCurrent }: BroadcastPlaneOptions) {
     this.driver = driver
+    this.isCurrent = isCurrent
     this.subscriptions = new SharedSubscriptions({ driver, sources: broadcastSources })
   }
 
@@ -60,15 +66,16 @@ class BroadcastPlane {
   }
 
   /** `listener`, which gets only what is published from now on: the in-memory backend may still hold publishes made
-   *  before, which it fixed the recipients of as they were made. */
+   *  before, which it fixed the recipients of as they were made. A plane that replaced this one holds none of them. */
   fromNow<Listener extends (a: never, b: never) => unknown>(listener: Listener): Listener {
-    let live = false
+    let pending: BroadcastPlane | null = this
     const gated = this.driver.afterQueued?.(() => {
-      live = true
+      pending = null
     })
     if (!gated) return listener
     // Skipped, it answers nothing, as a listener may.
-    return ((a: never, b: never) => (live ? listener(a, b) : undefined)) as Listener
+    return ((a: never, b: never) =>
+      pending !== null && pending.isCurrent(pending) ? undefined : listener(a, b)) as Listener
   }
 
   dispose(): void {
