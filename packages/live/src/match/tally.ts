@@ -23,6 +23,8 @@ type Place = { group: string; entry: string; source: number; texts: (string | nu
 const UNKNOWN = TRUE | FALSE | NULL
 
 const INTEGER = /^-?\d+$/
+/** A whole number's text: an integer's, or a REAL's as SQLite prints a bound number (`9.0`), equal to that integer. */
+const WHOLE = /^(-?\d+)(?:\.0+)?$/
 const ZERO = BigInt(0)
 
 /** The fewest counts a tally may grow to before it re-anchors (`Tally.maxCounts`). */
@@ -162,9 +164,10 @@ class Tally {
     }
     if (aggregate.kind === 'sum') {
       const sum = sumOf(aggregate.column, counts)
-      if (!sum || !INTEGER.test(text)) return UNKNOWN
+      const whole = WHOLE.exec(text)
+      if (!sum || !whole) return UNKNOWN
       if (sum.rows.hi === 0) return NULL
-      const n = BigInt(text)
+      const n = BigInt(whole[1]!)
       const sign = (x: bigint) => (x < ZERO ? -1 : x > ZERO ? 1 : 0)
       const orders = [sign(sum.lo - n), sign(sum.hi - n), ...(sum.lo < n && n < sum.hi ? [0] : [])]
       // Without a value counted, the sum is `NULL`.
