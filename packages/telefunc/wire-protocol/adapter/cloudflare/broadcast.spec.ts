@@ -24,7 +24,6 @@ import { LEASE_TTL_MS } from './leases.js'
 import { integerColumn } from './sqlStorage.js'
 import type { TelefuncExtensionNamespace } from './extensions.js'
 import type { BroadcastRoute } from '../../backend/driver.js'
-import { CLOUDFLARE_COLO_LOCATION_HINT_MAP } from './coloLocationHintMap.js'
 import { hasNodeSqlite, sqliteStorage } from '../../test/cloudflareSql.js'
 import { CloudflareBackend } from './CloudflareBackend.js'
 import { cloudflareSession, servesRequest, withCloudflareSession, type CloudflareSession } from './session.js'
@@ -149,15 +148,6 @@ describe('cloudflare broadcast routing', () => {
     expect(() => readForwardedTarget(forwarded('mars'))).toThrow('Invalid Broadcast location bucket "mars"')
   })
 
-  it('stores direct session-placement buckets for colos', () => {
-    expect(CLOUDFLARE_COLO_LOCATION_HINT_MAP.LAX).toBe('wnam')
-    expect(CLOUDFLARE_COLO_LOCATION_HINT_MAP.ORD).toBe('enam')
-    expect(CLOUDFLARE_COLO_LOCATION_HINT_MAP.LHR).toBe('weur')
-    expect(CLOUDFLARE_COLO_LOCATION_HINT_MAP.WAW).toBe('eeur')
-    expect(CLOUDFLARE_COLO_LOCATION_HINT_MAP.BOM).toBe('apac')
-    expect(CLOUDFLARE_COLO_LOCATION_HINT_MAP.SYD).toBe('oc')
-  })
-
   it('resolves request colos to canonical location hints', () => {
     const losAngeles = createCloudflareRequest({ colo: 'LAX' })
     const chicago = createCloudflareRequest({ colo: 'ORD' })
@@ -168,7 +158,8 @@ describe('cloudflare broadcast routing', () => {
 
     expect(resolveCloudflareLocationHint(losAngeles, 'weur')).toBe('wnam')
     expect(resolveCloudflareLocationHint(chicago, 'weur')).toBe('enam')
-    expect(resolveCloudflareLocationHint(london, 'weur')).toBe('weur')
+    // A fallback other than its bucket, so London resolves by its colo.
+    expect(resolveCloudflareLocationHint(london, 'enam')).toBe('weur')
     expect(resolveCloudflareLocationHint(warsaw, 'weur')).toBe('eeur')
     expect(resolveCloudflareLocationHint(mumbai, 'weur')).toBe('apac')
     expect(resolveCloudflareLocationHint(sydney, 'weur')).toBe('oc')
