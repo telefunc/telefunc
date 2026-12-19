@@ -71,8 +71,7 @@ type BinaryPlan = { all: boolean; members: Set<string>; tracks: Set<string>; pai
 
 /** Decides which lanes of a room this process subscribes. The plan follows the holders' wants, the members this process
  *  owns and the room's membership, and changes with each of them: it chooses the shape that serves each binary pair,
- *  `BinaryLanes` switches the lanes to it, and the plan tells the demand from both. A lane that ends is recovered
- *  within Room's horizon; once a recovery gives up, the heartbeat subscribes the lane again. */
+ *  `BinaryLanes` switches the lanes to it, and the plan tells the demand from both. */
 class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
   private readonly wants = new WantsIndex({ owner: this })
   /** Whether some handle observes the room, which the control lane serves. */

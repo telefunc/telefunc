@@ -68,7 +68,7 @@ class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
   private readonly onListenerError = (err: unknown): boolean => this._end._handleCallbackError(err)
   private readonly routes: { [Kind in BroadcastKind]: RouteSubscription<Kind> }
   private readonly peerSubscriptions: Record<BroadcastKind, boolean> = { text: false, binary: false }
-  /** What waits for each kind's subscription to take effect: its subscribers' and its page's. */
+  /** Local subscribers waiting for each kind to take effect. */
   private readonly waiting: Record<BroadcastKind, Set<Outcome>> = { text: new Set(), binary: new Set() }
   /** The stream of each kind's lossy publishes: a text message doesn't take a binary one's place. */
   private readonly streams: Record<BroadcastKind, string>
@@ -261,7 +261,7 @@ class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
     }
   }
 
-  /** Its subscribers and its page waiting for their subscription to take effect get its end. */
+  /** Its local subscribers waiting for their subscription to take effect get its end. */
   private failWaiting(endError: Error): void {
     settleAll(this.waiting.text, endError)
     settleAll(this.waiting.binary, endError)
@@ -576,8 +576,8 @@ class RouteSubscription<Kind extends BroadcastKind> {
   private readonly onReady: () => void
   private readonly onFailed: (err: Error) => void
   private state: RouteState = { tag: 'idle' }
-  /** What waits for it to take effect: resolved by the first subscription that takes effect, on whichever plane is in
-   *  effect by then; let go where it closes first. A wait that comes once it was in effect gets its own. */
+  /** The page's wait for it to take effect: resolved by the first subscription that takes effect, on whichever plane is
+   *  in effect by then; dropped unsettled where it closes first. A wait that comes once it took effect gets its own. */
   private establishing: Outcome | null = null
 
   constructor({ route, receiver, onReady, onFailed }: RouteSubscriptionOptions<Kind>) {
@@ -612,7 +612,7 @@ class RouteSubscription<Kind extends BroadcastKind> {
     else if (this.state.tag === 'idle') this.subscribe()
   }
 
-  /** Stops its subscription and lets go what waits for it to take effect, which would otherwise wait for good. */
+  /** Drops the page's pending wait unsettled, stops following the plane, and stops its subscription. */
   close(): void {
     this.establishing = null
     unfollowBroadcastPlane(this)
