@@ -81,29 +81,13 @@ class LaneSubscription {
     this.ensurePendingReady()
     const subscription = this.owner.subscribeLane(this.address, this.listener, registeredBy)
     this.subscription = subscription
-    let wasReady = subscription.state() === 'ready'
-    if (wasReady) this.settleReady()
-    let lostAfterReady = false
-    const settleOnReady = async () => {
-      try {
-        await subscription.ready
-      } catch {
-        return // an end is handled once, on `closed`
-      }
-      if (this.subscription === subscription && subscription.state() === 'ready') {
-        wasReady = true
-        this.settleReady()
-      }
-    }
-    void settleOnReady()
+    if (subscription.state() === 'ready') this.settleReady()
     this.unobserve = subscription.onStateChange((state) => {
       if (state === 'lost') {
-        if (wasReady) lostAfterReady = true
         this.ensurePendingReady()
       } else if (state === 'ready') {
-        if (lostAfterReady) this.owner.onLaneRecovered()
-        wasReady = true
-        lostAfterReady = false
+        // Delivering already, it was lost since.
+        if (this._delivering) this.owner.onLaneRecovered()
         this.settleReady()
       } else if (state === 'closed') {
         this.ended(subscription)
