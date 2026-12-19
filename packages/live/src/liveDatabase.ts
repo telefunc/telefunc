@@ -414,8 +414,8 @@ class LiveDatabase {
     if (!session) return statement
     return {
       ...statement,
-      succeeded: (rows) => {
-        const followUps = statement.succeeded(rows)
+      succeeded: (rows, command) => {
+        const followUps = statement.succeeded(rows, command)
         const role = this.roles!.of(connection)
         if (role === null || this.access.has(role)) return followUps
         return [...followUps, { text: session.access, values: [], done: (rows) => this.learnAccess(rows) }]
