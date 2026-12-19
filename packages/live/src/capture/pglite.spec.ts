@@ -718,3 +718,22 @@ describe('a live read of a table without columns', () => {
     await pglite.close()
   })
 })
+
+describe('a live read filtering with an operator the matcher reads and one it does not', () => {
+  it('stays quiet on writes to rows the operator it reads rules out', async () => {
+    const pglite = await emptyPGlite()
+    await pglite.exec('create table t (id int primary key, user_id int, data jsonb)')
+    liveDatabaseOf(pglite, {})
+    const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+      readLive(() => pglite.query('select id from t where user_id = $1 and data ? $2', [1, 'key']), 'the spec'),
+    )
+    let stale = 0
+    cell.onStale(() => stale++)
+    cell.send()
+    await written(pglite, `insert into t values (2, 2, '{"key": 1}')`)
+    expect(stale).toBe(0)
+    await written(pglite, `insert into t values (1, 1, '{"key": 1}')`)
+    expect(stale).toBe(1)
+    await pglite.close()
+  })
+})

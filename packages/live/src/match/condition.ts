@@ -88,9 +88,11 @@ function compileExpression(
   // An operand compared with a column is read as the column's type.
   const as = left.kind === 'column' ? left.column : undefined
   switch (expr.kind) {
+    // Checked before the operands are registered: one cast to the column's type may not parse (`data ? 'key'`), failing
+    // the query that evaluates them all.
     case 'AEXPR_OP': {
-      const right = scalar(expr.rexpr, { as })
       if (!COMPARISONS[operator]) return ALWAYS
+      const right = scalar(expr.rexpr, { as })
       const leftOperand = right.kind === 'column' ? scalar(expr.lexpr, { as: right.column }) : left
       return comparison(operator, leftOperand, right)
     }
@@ -102,8 +104,9 @@ function compileExpression(
     }
     case 'AEXPR_OP_ANY':
     case 'AEXPR_OP_ALL': {
+      if (!COMPARISONS[operator]) return ALWAYS
       const right = scalar(expr.rexpr, { as, form: 'list' })
-      if (!COMPARISONS[operator] || right.kind !== 'operand') return ALWAYS
+      if (right.kind !== 'operand') return ALWAYS
       const isAny = expr.kind === 'AEXPR_OP_ANY'
       return (row, operands) => {
         const list = operands[right.index]
