@@ -468,4 +468,28 @@ describe('SQLite capture', () => {
     )
     expect(cell.send()).toEqual(['a'])
   })
+
+  it.each([
+    [
+      'ordered by a column the write changes',
+      'select id, rank() over (order by score) as r from p',
+      'update p set score = 3 where id = 1',
+    ],
+    [
+      'named, ordered by a column the write changes',
+      'select id, rank() over w as r from p window w as (order by score)',
+      'update p set score = 3 where id = 1',
+    ],
+    [
+      'ordered by what a subquery reads',
+      'select id, row_number() over (order by id * (select max(id) from b)) as r from p',
+      'insert into b values (-1)',
+    ],
+  ])('announces a write to a read with a window %s', async (_, text, write) => {
+    const { db } = open(`create table p (id integer primary key, score integer); insert into p values (1, 1), (2, 2);
+      create table b (id integer primary key); insert into b values (1)`)
+    const stale = await watch(db, text)
+    db.exec(write)
+    expect(await stale()).toBe(1)
+  })
 })

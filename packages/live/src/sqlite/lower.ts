@@ -91,7 +91,10 @@ class Lowering {
     if (!groupBy || groupBy[1].length > 0) throw new CannotLower('group by')
     if (groupBy[0].length > 0) tree.groupClause = groupBy[0].map((e) => this.expression(e))
     if (select.having) tree.havingClause = this.expression(select.having)
-    if (select.named_window?.length) tree.windowClause = [{}]
+    if (select.named_window?.length)
+      tree.windowClause = (select.named_window as [Ast, Ast][]).map(([name, window]) => ({
+        WindowDef: { name: identifier(name), ...this.window(window) },
+      }))
     for (const other of SELECT_CLAUSES) if (present(select[other])) throw new CannotLower(other)
     return tree
   }
@@ -301,8 +304,27 @@ class Lowering {
     else if (list.duplicate_treatment) throw new CannotLower('function arguments')
     const order = clauses.flatMap((clause) => clause.OrderBy as Ast[])
     if (order.length > 0) node.FuncCall.agg_order = order.map((o) => this.sortBy(o))
-    if (call.over) node.FuncCall.over = {}
+    if (call.over) node.FuncCall.over = this.window(call.over)
     return node
+  }
+
+  /** A window, of `OVER` or `WINDOW`, as a `WindowDef`: the matcher reads its expressions, and evaluates none. */
+  private window(window: Ast): Node {
+    if (window.NamedWindow) return { refname: identifier(window.NamedWindow) }
+    const spec = window.WindowSpec
+    if (!spec) throw new CannotLower('window')
+    const tree: Node = {
+      partitionClause: ((spec.partition_by ?? []) as Ast[]).map((e) => this.expression(e)),
+      orderClause: ((spec.order_by ?? []) as Ast[]).map((o) => this.sortBy(o)),
+    }
+    if (spec.window_name) tree.refname = identifier(spec.window_name)
+    // `n PRECEDING` and `n FOLLOWING`; `UNBOUNDED` has no `n`.
+    const [start, end] = [spec.window_frame?.start_bound, spec.window_frame?.end_bound].map(
+      (bound: Ast) => bound?.Preceding ?? bound?.Following,
+    )
+    if (start) tree.startOffset = this.expression(start)
+    if (end) tree.endOffset = this.expression(end)
+    return tree
   }
 
   /** A call of the function `name` with `args`, as a `FuncCall`. */
