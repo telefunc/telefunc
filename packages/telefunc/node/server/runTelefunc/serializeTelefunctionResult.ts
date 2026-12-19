@@ -135,7 +135,7 @@ class ResponseValues {
     for (const staged of this.staged ?? []) this.start(staged)
     // The client reads 403 text directly. Inline streams already have a streaming content type.
     if (!run.telefunctionAborted && this.staged) {
-      const streams = this.inline !== null || this.staged.some((staged) => staged.producer)
+      const streams = this.staged.some((staged) => staged.producer)
       text = `[${JSON.stringify({ streams: streams || undefined, channels: true })},${text}]`
     }
     if (this.inline === null) return { type: 'text', body: text }

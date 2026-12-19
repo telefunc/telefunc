@@ -101,9 +101,7 @@ function splitCarries(raw: unknown): [Carries, unknown] {
 }
 
 function isRichEnvelope(raw: unknown): raw is [Carries, unknown] {
-  if (!Array.isArray(raw) || raw.length !== 2) return false
-  const [carries, value] = raw
-  return isObject(carries) && isObject(value) && (hasProp(carries, 'streams') || hasProp(carries, 'channels'))
+  return Array.isArray(raw) && hasProp(raw[0], 'channels')
 }
 
 // ===== Response revival =====
