@@ -779,10 +779,10 @@ class SseTransport implements UpgradeSource {
     return [{ frame: ask, deadline: performance.now() }]
   }
 
-  /** Whether channel `ix`'s data waits for a later batch POST: among `entries`, held, or for the transport to take it. */
+  /** Whether channel `ix`'s data waits for a later batch POST: among `entries`, or held. */
   private dataWaitsIn(entries: readonly OutboxEntry[], ix: number): boolean {
     const isData = (entry: OutboxEntry) => isDataOf(entry, ix)
-    return entries.some(isData) || this.held.some(isData) || this.owner.dataWaits(ix)
+    return entries.some(isData) || this.held.some(isData)
   }
 
   /** A channel's credit ran out on the batch POSTs: a POST goes now, as for an urgent frame, and carries its demand once

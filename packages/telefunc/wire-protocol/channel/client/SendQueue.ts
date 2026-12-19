@@ -70,11 +70,6 @@ class SendQueue {
     return this.waiting.bytes
   }
 
-  /** Whether channel `ix`'s frames wait for the transport to take them. */
-  dataWaits(ix: number): boolean {
-    return this.waiting.hasWaiting(ix)
-  }
-
   /** Nothing waits to go. */
   get idle(): boolean {
     return this.sendBuffer.length === 0 && this.waiting.size === 0
@@ -298,7 +293,9 @@ class SendQueue {
       this.awaitedPrefix = 0
     }
     this.waiting.dropFrom(ix, 'start')
-    this.owner.transport.dropQueued(ix)
+    const { transport } = this.owner
+    transport.dropQueued(ix)
+    if (transport.hasWire()) transport.link.demands.delete(ix)
   }
 
   clear(): void {

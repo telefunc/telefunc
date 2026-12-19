@@ -95,8 +95,6 @@ interface SseTransportOwner extends TransportOwner {
   readonly ssePostLimit: number
   /** Whether the server hasn't confirmed channel `ix`'s data since a loss (`ReplayBuffer.stall`). */
   isStalled(ix: number): boolean
-  /** Whether channel `ix`'s data waits for the transport to take it (`SendQueue`). */
-  dataWaits(ix: number): boolean
   /** A POST of stalled channels' data alone got no answer, or one that asks for later, while its wire's event stream is
    *  up. Returns how long its data waits before it goes again. */
   onStalledPostLost(cause: string): number
@@ -535,10 +533,6 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
 
   isStalled(ix: number): boolean {
     return (this.channels.get(ix)?.replay.stall ?? null) !== null
-  }
-
-  dataWaits(ix: number): boolean {
-    return this.sendQueue.dataWaits(ix)
   }
 
   onTransportTooLarge(bodyBytes: number): void {

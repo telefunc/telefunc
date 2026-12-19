@@ -303,7 +303,8 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
 
   demand(channel: MuxChannel, starved: () => number): void {
     const record = this.lifecycle.channels.of(channel)
-    if (record !== undefined && this.transport.hasWire()) this.transport.link.demands.add(record.ix, starved)
+    if (record === undefined || !this.transport.hasWire()) return
+    this.transport.link.demands.add(record.ix, starved, () => record.replay.hasUnhanded)
   }
 
   rideMs(): number {
