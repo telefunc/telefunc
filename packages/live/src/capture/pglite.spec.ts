@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { PGlite } from '@electric-sql/pglite'
+import { citext } from '@electric-sql/pglite/contrib/citext'
 import { sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/pglite'
 import { REQUEST_CONTEXT } from 'telefunc'
@@ -686,6 +687,18 @@ describe('a transaction writing through a rule, a default and a trigger of the a
     })
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(reads.map((stale) => stale())).toEqual([1, 0, 1, 1, 1])
+    await pglite.close()
+  })
+})
+
+describe('a live read filtering a column of an extension string type', () => {
+  it('goes stale on a write of a value citext calls equal', async () => {
+    const pglite = await emptyPGlite({ extensions: { citext } })
+    await pglite.exec('create extension citext; create table users (id int primary key, email citext)')
+    liveDatabaseOf(pglite, {})
+    const read = await watched(pglite, "select id from users where email = 'a@x'")
+    await written(pglite, "insert into users values (1, 'A@x')")
+    expect(read.stale()).toBe(1)
     await pglite.close()
   })
 })

@@ -5,7 +5,7 @@ export type { Condition, Row, Truth, ValueSource }
 import type { Node } from '../tree.js'
 import { names } from '../tree.js'
 import { isOperand, type Comparison, type OperandValue, type Operands } from './operands.js'
-import { compareValues, type Column } from './values.js'
+import { compareValues, comparesAsText, type Column } from './values.js'
 
 /** A row image: each column's value in Postgres's text form, `null` for SQL `NULL`. A column absent from the object
  *  has an unknown value. */
@@ -247,7 +247,7 @@ function like(
     const column = left.kind === 'column' ? left.column : undefined
     // Case folding beyond ASCII depends on the database's locale.
     const ascii = /^[\x00-\x7f]*$/
-    if (!column || column.category !== 'S' || !column.deterministic) return TRUE | FALSE
+    if (!column || !comparesAsText(column)) return TRUE | FALSE
     if (caseInsensitive && (!ascii.test(value) || !ascii.test(text))) return TRUE | FALSE
     // A pattern sees a `char(n)` value padded to its length.
     const padded = column.charLength === undefined ? value : padTo(value, column.charLength)

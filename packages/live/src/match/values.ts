@@ -1,4 +1,4 @@
-export { compareValues, valueKey, tupleKey, hasCanonicalText, compareAlike, paramText }
+export { compareValues, valueKey, tupleKey, hasCanonicalText, comparesAsText, compareAlike, paramText }
 export type { Column, HiddenValue }
 
 /** A value of a read's hidden column: its text, `null`, or `undefined` when unknown. */
@@ -36,7 +36,7 @@ function compareValues(a: string, b: string, column: Column): -1 | 0 | 1 | undef
     case 'D':
       return compareDateTime(a, b, column.type)
     case 'S': {
-      if (!column.deterministic) return undefined
+      if (!comparesAsText(column)) return undefined
       const [x, y] = column.fold ? [foldAscii(a), foldAscii(b)] : [a, b]
       if (x === y) return 0
       return column.orderableText ? compareCodePoints(x, y) : equalityOnly(x, y)
@@ -68,7 +68,7 @@ function valueKey(text: string, column: Column): string | undefined {
       return microseconds(text, column.type === 'timestamptz', column.type === 'date')?.toString()
     }
     case 'S':
-      if (!column.deterministic) return undefined
+      if (!comparesAsText(column)) return undefined
       return column.fold ? foldAscii(text) : text
     case 'U':
       return column.type === 'uuid' ? text.toLowerCase() : undefined
@@ -109,13 +109,29 @@ function family([schema, name]: readonly [string, string]): string {
   return `${schema}.${schema === 'pg_catalog' ? (FAMILIES.get(name) ?? name) : name}`
 }
 
+/** The string types whose values compare as their text under their collation, after domains: an extension's own
+ *  (`citext`) may call different strings equal. SQLite's `text` is a column's affinity. */
+const TEXT_TYPES = new Set([
+  'pg_catalog.text',
+  'pg_catalog.varchar',
+  'pg_catalog.bpchar',
+  'pg_catalog.name',
+  'pg_catalog.char',
+  'main.text',
+])
+
+/** Whether `column`'s values compare as their text does, ASCII letters folded for `Column.fold`. */
+function comparesAsText(column: Column): boolean {
+  return column.category === 'S' && column.deterministic && TEXT_TYPES.has(column.base.join('.'))
+}
+
 /** Whether equal values of `column` always have the same text (`1.0` and `1.00` are equal `numeric`s). */
 function hasCanonicalText(column: Column): boolean {
   switch (column.category) {
     case 'N':
       return ['int2', 'int4', 'int8'].includes(column.type)
     case 'S':
-      return column.deterministic && !column.fold
+      return comparesAsText(column) && !column.fold
     case 'D':
       return ['timestamptz', 'timestamp', 'date'].includes(column.type)
     case 'U':

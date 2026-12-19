@@ -1,12 +1,12 @@
-import { PGlite } from '@electric-sql/pglite'
+import { PGlite, type PGliteOptions } from '@electric-sql/pglite'
 
 // Booting a PGlite runs initdb, most of the second a `new PGlite()` takes: a spec file boots one as it imports this
 // module, before its tests run, and each test starts its own from that one's data.
 const empty = await dataOfEmpty()
 
-/** A new empty PGlite, as `new PGlite()` gives one. */
-export async function emptyPGlite(): Promise<PGlite> {
-  const pglite = new PGlite({ loadDataDir: empty })
+/** A new empty PGlite, as `new PGlite(options)` gives one. */
+export async function emptyPGlite(options: Pick<PGliteOptions, 'extensions'> = {}): Promise<PGlite> {
+  const pglite = new PGlite({ ...options, loadDataDir: empty })
   await pglite.waitReady
   return pglite
 }
