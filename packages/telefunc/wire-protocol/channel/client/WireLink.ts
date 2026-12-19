@@ -14,6 +14,9 @@ type WireLinkOptions = {
   endTask: () => void
   /** Whether channel `ix`'s frames still wait on the carrier (`Demands`). */
   dataWaits: (ix: number) => boolean
+  /** Whether the carrier takes the demands as it forms each message (`Demands.take`), rather than as the task ends: a
+   *  batch POST, which carries only part of what waits. */
+  takesDemands: () => boolean
 }
 
 /** A page's wire as its channels' credit sees it: the RECEIPTs that carry their grants, the RECEIPT_REQs that carry
@@ -26,11 +29,13 @@ class WireLink implements IngressOwner {
   /** What the wire's parts owe goes as this task ends. */
   readonly touchTaskEnd: () => void
 
-  constructor({ path, send, endTask, dataWaits }: WireLinkOptions) {
+  constructor({ path, send, endTask, dataWaits, takesDemands }: WireLinkOptions) {
     this.path = path
     this.sendReceipt = send
     const taskEnd = new TaskEnd({
-      demands: () => this.demands.endTask(),
+      demands: () => {
+        if (!takesDemands()) this.demands.endTask()
+      },
       receipt: () => this.ingress.endTask(),
       carrier: endTask,
     })

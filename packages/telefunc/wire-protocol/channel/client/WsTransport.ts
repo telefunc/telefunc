@@ -66,6 +66,7 @@ class PageSocket {
       send: (frame) => this.sender.send(frame),
       endTask: () => this.sender.endTask(),
       dataWaits: (ix) => this.sender.dataWaits(ix),
+      takesDemands: () => false,
     })
   }
 

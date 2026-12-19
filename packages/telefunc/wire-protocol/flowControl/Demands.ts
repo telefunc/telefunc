@@ -2,6 +2,7 @@ export { Demands }
 
 import { BYTES_AXIS } from './credit.js'
 import type { PathEstimate } from './PathEstimate.js'
+import { receiptReqBytes } from '../wire/frame.js'
 
 type DemandsOptions = {
   path: PathEstimate
@@ -11,7 +12,8 @@ type DemandsOptions = {
   dataWaits: (ix: number) => boolean
 }
 
-/** Combine each channel's exhausted axes in one request per flush. */
+/** Combine each channel's exhausted axes in one request: as the task ends, or as a carrier that packs its own messages
+ *  forms one (`take`). */
 class Demands {
   private readonly path: PathEstimate
   private readonly send: (frame: Uint8Array<ArrayBuffer>) => void
@@ -33,16 +35,40 @@ class Demands {
   }
 
   endTask(): void {
-    if (this.starved.size === 0) return
+    const ask = this.take(this.dataWaits)
+    if (ask !== null) this.send(ask)
+  }
+
+  /** Whether a channel's credit is still out. */
+  get pending(): boolean {
+    for (const starved of this.starved.values()) if (starved() !== 0) return true
+    return false
+  }
+
+  /** Whether a demand goes now (`take`). */
+  ready(waits: (ix: number) => boolean): boolean {
+    for (const [ix, starved] of this.starved) if (goes(starved(), ix, waits)) return true
+    return false
+  }
+
+  /** The RECEIPT_REQ that names each channel whose demand goes now, once; null where none goes, or where it takes more
+   *  than `maxBytes`: they wait for the next. A demand for bytes alone waits while its channel's frames do (`waits`):
+   *  its peer reads them first, and grants on what it consumes meanwhile. */
+  take(waits: (ix: number) => boolean, maxBytes = Number.POSITIVE_INFINITY): Uint8Array<ArrayBuffer> | null {
     const rows: { ix: number; axes: number }[] = []
     for (const [ix, starved] of this.starved) {
       const axes = starved()
-      // A demand for bytes waits behind the channel's frames: its peer reads them first, so it lacks a grant only where
-      // one never reached this side, and grants on what it consumes meanwhile.
-      if (axes === BYTES_AXIS && this.dataWaits(ix)) continue
-      this.starved.delete(ix)
-      if (axes !== 0) rows.push({ ix, axes })
+      // A grant came meanwhile: it asks for nothing.
+      if (axes === 0) this.starved.delete(ix)
+      else if (goes(axes, ix, waits)) rows.push({ ix, axes })
     }
-    if (rows.length > 0) this.send(this.path.mark(performance.now(), { roundUs: this.path.roundUs, rows }))
+    if (rows.length === 0 || receiptReqBytes(rows.length) > maxBytes) return null
+    for (const { ix } of rows) this.starved.delete(ix)
+    return this.path.mark(performance.now(), { roundUs: this.path.roundUs, rows })
   }
+}
+
+/** Whether channel `ix`'s demand for the `axes` it ran out on goes now: but for bytes alone while its frames wait. */
+function goes(axes: number, ix: number, waits: (ix: number) => boolean): boolean {
+  return axes !== 0 && (axes !== BYTES_AXIS || !waits(ix))
 }

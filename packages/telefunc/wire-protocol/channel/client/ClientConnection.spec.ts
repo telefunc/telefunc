@@ -99,6 +99,7 @@ function cappedTransport(
     }),
     onTransportOpen: () => opened.resolve(),
     isStalled,
+    dataWaits: () => false,
     stillOwed: () => true,
     onTransportRefused: () => onTransportRefused(transport),
     onStalledPostLost: () => 0,

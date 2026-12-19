@@ -70,6 +70,11 @@ class SendQueue {
     return this.waiting.bytes
   }
 
+  /** Whether channel `ix`'s frames wait for the transport to take them. */
+  dataWaits(ix: number): boolean {
+    return this.waiting.hasWaiting(ix)
+  }
+
   /** Nothing waits to go. */
   get idle(): boolean {
     return this.sendBuffer.length === 0 && this.waiting.size === 0

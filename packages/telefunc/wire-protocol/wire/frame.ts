@@ -5,6 +5,7 @@ export {
   RECEIPT_RELEASE_BYTES,
   RECEIPT_RELEASED_FLAG,
   receiptHeadBytes,
+  receiptReqBytes,
   encode,
   MESSAGE_FRAME_OVERHEAD_MAX_BYTES,
   PUBLISH_FRAME_OVERHEAD_MAX_BYTES,
@@ -245,6 +246,11 @@ function receiptHeadBytes(timed: boolean, spanned: boolean): number {
   return HEADER + 1 + (timed ? RECEIPT_TIMING_BYTES : 0) + (spanned ? RECEIPT_SPAN_BYTES : 0)
 }
 
+/** The bytes of a RECEIPT_REQ whose demand names `rows` channels. */
+function receiptReqBytes(rows: number): number {
+  return HEADER + 4 + DEMAND_ROW_BYTES * rows
+}
+
 /** Writes a RECEIPT's timing and its span, where it has them, at `offset`; returns the offset past them. */
 function writeReceiptTiming(frame: Uint8Array, offset: number, timing: ReceiptTiming | null): number {
   if (!timing) return offset
@@ -361,7 +367,7 @@ const encode = {
   /** Wire: [header seq=mark], then with a demand [u32 roundUs]([u16 ix][u8 axes])*: no rows asks for room. */
   receiptReq(mark: number, demand: Demand | null = null): Uint8Array<ArrayBuffer> {
     const rows = demand?.rows ?? []
-    const frame = new Uint8Array(HEADER + (demand ? 4 + DEMAND_ROW_BYTES * rows.length : 0))
+    const frame = new Uint8Array(demand ? receiptReqBytes(rows.length) : HEADER)
     writeHeader(frame, TAG.RECEIPT_REQ, 0, mark)
     if (!demand) return frame
     writeU32(frame, HEADER, demand.roundUs)
