@@ -499,7 +499,6 @@ function subscribeRoute<Kind extends BroadcastKind, Data>(
     signal?.removeEventListener('abort', remove)
     throw err
   }
-  if (signal?.aborted) remove()
   return unsubscribeOf(remove, outcome)
 }
 
@@ -653,10 +652,6 @@ class RouteSubscription<Kind extends BroadcastKind> {
     let subscription: BackendSubscription
     try {
       subscription = plane.subscribe({ route: this.route, listener: this.receiver, binding: starting })
-    } catch (err) {
-      // It follows no plane it couldn't subscribe on (outside a Cloudflare session).
-      unfollowBroadcastPlane(this)
-      throw err
     } finally {
       this.state = { tag: 'idle' }
     }
@@ -665,10 +660,8 @@ class RouteSubscription<Kind extends BroadcastKind> {
     // Or a transport replaced the plane.
     if (plane !== getBroadcastPlane()) return this.resubscribe(subscription)
     followBroadcastPlane(this)
-    const subscribed: RouteSubscribed = { tag: 'subscribed', subscription }
-    this.state = subscribed
+    this.state = { tag: 'subscribed', subscription }
     const tookEffect = () => {
-      if (this.state !== subscribed) return
       // A wait that comes later gets its own.
       this.establishing?.settle(true)
       this.establishing = null
@@ -684,7 +677,7 @@ class RouteSubscription<Kind extends BroadcastKind> {
     subscription.onStateChange((state) => {
       if (state === 'ready') tookEffect()
       // Its own close unsubscribed it first: no end.
-      else if (state === 'closed' && this.state === subscribed) ended()
+      else if (state === 'closed') ended()
     })
   }
 }
