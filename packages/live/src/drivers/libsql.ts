@@ -5,6 +5,7 @@ import { assertUsage } from '../util/assert.js'
 import { runFollowUps, settleUnavailable } from '../engine/followUps.js'
 import type { FollowUp, LiveDatabase, Statement } from '../engine/liveDatabase.js'
 import { paramValues } from '../dialects/sqlite/dialect.js'
+import { batchCommitted, batched, batchFailed } from './batch.js'
 import { Turns } from './turns.js'
 
 // The parts of `@libsql/client` used here, so that it stays the app's dependency.
@@ -115,32 +116,25 @@ function captureLibsql(client: Libsql, live: LiveDatabase): void {
     const apps = statements.map((statement) => inStatement(statement))
     await ready()
     const planned = apps.map((app) => ({ app, statement: plan(app) }))
-    const { sentStatements, appIndex } = interleaved(planned)
+    const sending = batched(planned, ours, ({ app, statement }) => {
+      const own: InStatement[] = [{ sql: statement.text, args: statement.values ?? app.args }]
+      return statement.returnsRows ? own : [...own, WRITE_INFO]
+    })
     let results: ResultSet[]
     try {
-      results = await batch(sentStatements, mode)
+      results = await batch(sending.sent, mode)
     } catch (err) {
-      // It rolled back whole.
-      session.begin()
-      for (const { statement } of planned) settleUnavailable(statement.failed())
-      session.rollback()
-      throw withAppIndex(err, appIndex)
+      batchFailed(session, planned)
+      throw withAppIndex(err, sending.appIndex)
     }
-    const followUps: FollowUp[] = []
-    session.begin()
-    const answers = planned.map(({ statement }) => {
-      if (statement.readsFirst) statement.readsFirst.done(rowsOf(results.shift()!))
-      const { answer, hiddenRows } = answerOf(
-        results.shift()!,
-        statement,
-        statement.returnsRows ? undefined : results.shift(),
-      )
-      followUps.push(...statement.succeeded(hiddenRows))
-      return answer
+    return await batchCommitted(session, {
+      planned,
+      batch: sending,
+      results,
+      rowsOf,
+      decode: (statement, [result, info]) => answerOf(result!, statement, info),
+      rows: arraysThrough(execute),
     })
-    session.commit()
-    await runFollowUps(followUps, arraysThrough(execute))
-    return answers
   }
 
   // Schema changes, as written: their writes count their whole tables.
@@ -315,18 +309,9 @@ async function sendAsWritten(statement: Statement, send: () => Promise<void>): P
   settleUnavailable(statement.succeeded([]))
 }
 
-/** The app's statements with the queries of ours each needs on either side, and the app's index of each sent one. */
-function interleaved(planned: Planned[]): { sentStatements: InStatement[]; appIndex: number[] } {
-  const sentStatements: InStatement[] = []
-  const appIndex: number[] = []
-  for (const [index, { app, statement }] of planned.entries()) {
-    const own: InStatement[] = [{ sql: statement.text, args: statement.values ?? app.args }]
-    if (statement.readsFirst) own.unshift({ sql: statement.readsFirst.text, args: statement.readsFirst.values })
-    if (!statement.returnsRows) own.push(WRITE_INFO)
-    sentStatements.push(...own)
-    appIndex.push(...own.map(() => index))
-  }
-  return { sentStatements, appIndex }
+/** A query of ours as libSQL takes it. */
+function ours({ text, values }: FollowUp): InStatement {
+  return { sql: text, args: values as Args }
 }
 
 /** A `LibsqlBatchError` tells the index of the statement that failed: the app's, not among the queries of ours. */

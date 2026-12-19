@@ -4,6 +4,7 @@ export type { D1 }
 import { assertUsage } from '../util/assert.js'
 import { runFollowUps, settleUnavailable } from '../engine/followUps.js'
 import type { FollowUp, LiveDatabase, Statement } from '../engine/liveDatabase.js'
+import { batchCommitted, batched, batchFailed } from './batch.js'
 import { hiddenNames, takeHiddenValues } from './hiddenColumns.js'
 
 // The parts of a D1 binding used here, so that `@cloudflare/workers-types` stays the app's dependency.
@@ -161,32 +162,25 @@ function captureSession(session: D1Session, db: D1, live: LiveDatabase): () => P
       assertUsage(app, 'Prepare the statements of a D1 batch() with the database live() wraps.')
       return { app, statement: live.statementFor(db, app.text, app.values) }
     })
-    // Each statement's query of ours right before it.
-    const sentStatements = planned.flatMap(({ app, statement }) => {
-      const own = sent(statement, app.values)
-      return statement.readsFirst ? [ours(statement.readsFirst), own] : [own]
-    })
+    const sending = batched(planned, ours, ({ app, statement }) => [sent(statement, app.values)])
     let results: D1Result[]
     try {
-      results = await batch(sentStatements)
+      results = await batch(sending.sent)
     } catch (err) {
-      // It rolled back whole.
-      database.begin()
-      for (const { statement } of planned) settleUnavailable(statement.failed())
-      database.rollback()
+      batchFailed(database, planned)
       throw err
     }
-    const followUps: FollowUp[] = []
-    database.begin()
-    const answers = planned.map(({ statement }) => {
-      if (statement.readsFirst) statement.readsFirst.done(rowsOf(results.shift()!))
-      const result = results.shift()!
-      followUps.push(...statement.succeeded(takeHiddenValues(result.results, hiddenNames(statement), false)))
-      return statement.returnsRows ? result : { ...result, results: [] }
+    return await batchCommitted(database, {
+      planned,
+      batch: sending,
+      results,
+      rowsOf,
+      decode: (statement, [result]) => {
+        const hiddenRows = takeHiddenValues(result!.results, hiddenNames(statement), false)
+        return { answer: statement.returnsRows ? result! : { ...result!, results: [] }, hiddenRows }
+      },
+      rows: arrays,
     })
-    database.commit()
-    await runFollowUps(followUps, arrays)
-    return answers
   }
   return ready
 }
