@@ -437,7 +437,7 @@ class RoomAuthority {
     const now = Date.now()
     const registration = this.transaction((sql): RegisterWire => {
       if (!isOpenIncarnation(readLiveHead(sql, now), route.inc)) return 'dropped'
-      return leaseRegistered(registerLease(sql, routeLease(route), order, now))
+      return leaseRegistered(registerLease(sql, { lease: routeLease(route), order, now }))
     })
     if (registration === 'registered') await this.scheduleMaintenanceIfNeeded()
     return registration
@@ -449,16 +449,15 @@ class RoomAuthority {
     const now = Date.now()
     return this.scheduledTransaction((sql) =>
       routes.map((route): RenewWire => {
-        const { scope, holder, lease } = routeLease(route)
-        if (renewLease(sql, scope, holder, lease, now) === 'renewed') return 'renewed'
+        if (renewLease(sql, { lease: routeLease(route), now }) === 'renewed') return 'renewed'
         return hasIncarnation(sql, route.inc) ? 'lapsed' : 'dropped'
       }),
     )
   }
 
   async unsubscribeRoute(route: RouteInstallation, order: LeaseOrder): Promise<LeaseRemoved> {
-    const { scope, holder, lease } = routeLease(route)
-    return this.scheduledTransaction((sql) => removeLease(sql, scope, holder, lease, order, Date.now()))
+    const lease = routeLease(route)
+    return this.scheduledTransaction((sql) => removeLease(sql, { lease, order, now: Date.now() }))
   }
 
   async dropIncarnation(inc: string): Promise<void> {
@@ -623,7 +622,7 @@ function operationIn<N extends OperationName>(
   }
   if (!isOpenIncarnation(readLiveHead(sql, now), inc)) return { kind: 'stale-incarnation' }
   const lease = carried?.lease ?? null
-  const refusal = lease === null ? null : inboxRefusal(registerLease(sql, lease, lease.order, now))
+  const refusal = lease === null ? null : inboxRefusal(registerLease(sql, { lease, order: lease.order, now }))
   if (refusal !== null) return refusal
   const { value, writes } = recordRequest(request, {
     now,

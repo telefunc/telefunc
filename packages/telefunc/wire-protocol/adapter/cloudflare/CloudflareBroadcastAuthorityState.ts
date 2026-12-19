@@ -57,19 +57,20 @@ class CloudflareBroadcastAuthorityState {
   async hold({ key, kind, member, lease, bucket, order }: BroadcastHoldRequest): Promise<LeaseRegistered> {
     const scope = broadcastRouteKey({ key, kind })
     const held = await this.scheduledTransaction((sql) =>
-      registerLease(sql, { scope, holder: member, lease, bucket }, order, Date.now()),
+      registerLease(sql, { lease: { scope, holder: member, lease, bucket }, order, now: Date.now() }),
     )
     return leaseRegistered(held)
   }
 
   renew({ key, kind, member, lease }: BroadcastLeaseRequest): LeaseRenewed {
     const scope = broadcastRouteKey({ key, kind })
-    return this.transaction((sql) => renewLease(sql, scope, member, lease, Date.now()))
+    return this.transaction((sql) => renewLease(sql, { lease: { scope, holder: member, lease }, now: Date.now() }))
   }
 
   async release({ key, kind, member, lease, order }: BroadcastReleaseRequest): Promise<LeaseRemoved> {
     const scope = broadcastRouteKey({ key, kind })
-    return this.scheduledTransaction((sql) => removeLease(sql, scope, member, lease, order, Date.now()))
+    const held = { scope, holder: member, lease }
+    return this.scheduledTransaction((sql) => removeLease(sql, { lease: held, order, now: Date.now() }))
   }
 
   /** Drops the holders that went idle, so a key nobody holds stores no lease row once `LEASE_TTL_MS` passed. */

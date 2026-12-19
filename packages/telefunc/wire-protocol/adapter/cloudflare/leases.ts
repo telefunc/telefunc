@@ -63,8 +63,10 @@ function initLeaseSchema(sql: SqlStore): void {
 /** Where a write stands among its holder's writes: the grant its authority issued to the holder, then the holder's
  *  sequence number. */
 type LeaseOrder = { grant: number; seq: number }
-/** A holder DO's lease on a scope, whose deliveries go to the holder in `bucket`. */
-type Lease = { scope: string; holder: string; lease: string; bucket: string }
+/** A holder DO's lease on a scope. */
+type HeldLease = { scope: string; holder: string; lease: string }
+/** A held lease whose deliveries go to the holder in `bucket`. */
+type Lease = HeldLease & { bucket: string }
 /** `stale`: a later write of the holder on the scope came first. `regrant`: the holder's grant is not that one. */
 type LeaseRegistered = 'registered' | 'stale' | 'regrant'
 /** `repeated`: this register reached the authority before, and is the row's latest write. */
@@ -102,7 +104,10 @@ function grantHolder(sql: SqlStore, holder: string, now: number): number {
 
 /** Holds `lease` on its scope for its holder, unless a later write of the holder's came first. Called inside a
  *  transaction. */
-function registerLease(sql: SqlStore, lease: Lease, order: LeaseOrder, now: number): LeaseWritten {
+function registerLease(
+  sql: SqlStore,
+  { lease, order, now }: { lease: Lease; order: LeaseOrder; now: number },
+): LeaseWritten {
   if (!isCurrentGrant(sql, lease.holder, order.grant, now)) return 'regrant'
   const fence = readFence(sql, lease.scope, lease.holder)
   if (fence !== null && isSame(order, lease.lease, fence)) return 'repeated'
@@ -123,7 +128,8 @@ function registerLease(sql: SqlStore, lease: Lease, order: LeaseOrder, now: numb
 
 /** Extends `lease` if it is the scope's unexpired lease of its holder; an expired one stays lapsed until its holder
  *  registers it again. Called inside a transaction. */
-function renewLease(sql: SqlStore, scope: string, holder: string, lease: string, now: number): LeaseRenewed {
+function renewLease(sql: SqlStore, { lease: held, now }: { lease: HeldLease; now: number }): LeaseRenewed {
+  const { scope, holder, lease } = held
   const renewed = sql.exec(
     'UPDATE telefunc_lease SET expires_at = ? WHERE scope = ? AND holder = ? AND lease = ? AND expires_at > ?',
     now + LEASE_TTL_MS,
@@ -141,12 +147,9 @@ function renewLease(sql: SqlStore, scope: string, holder: string, lease: string,
  *  however late it comes. Called inside a transaction. */
 function removeLease(
   sql: SqlStore,
-  scope: string,
-  holder: string,
-  lease: string,
-  order: LeaseOrder,
-  now: number,
+  { lease: held, order, now }: { lease: HeldLease; order: LeaseOrder; now: number },
 ): LeaseRemoved {
+  const { scope, holder, lease } = held
   if (!isCurrentGrant(sql, holder, order.grant, now)) return 'regrant'
   const fence = readFence(sql, scope, holder)
   if (fence === null) {
