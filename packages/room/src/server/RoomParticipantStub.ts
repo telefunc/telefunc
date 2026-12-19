@@ -4,6 +4,7 @@ export type { RoomParticipantStubOptions }
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import {
   ProtocolViolationError,
+  markHandled,
   type BroadcastEndOwner,
   type ChannelPublishAck,
   type PublishBody,
@@ -202,7 +203,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
 
   /** Its close waits for the reply's commit, as a room stub's does (`awaitDmReply`). */
   trackReply(replied: Promise<void>): void {
-    if (!this.end.isClosed) void this.end.trackAck(replied).catch(() => {})
+    if (!this.end.isClosed) markHandled(this.end.trackAck(replied))
   }
 
   /** A closed stub's client gets nothing: a body sent after an overflow ended it would arrive after a gap. */

@@ -5,6 +5,7 @@ import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { ROOM_TRACK_WANTS_MAX, ROOM_VIEW_MEMBERS_MAX } from '../shared/constants.js'
 import {
   assertProtocol,
+  markHandled,
   parsePeerText,
   type PublishBody,
   type BroadcastEndOwner,
@@ -112,7 +113,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
       this.dmReplies.drop()
       // Its members leave once the replies are out, so each sender learns that its recipient went away, not that it left.
       if (this.replying.size === 0) return room.detachStub(this)
-      void Promise.allSettled(this.replying).then(() => room.detachStub(this))
+      void this.detachAfterReplies()
     })
     end.onDisconnect(() => room.setHeldConnected(this, false))
     end.onReconnect(() => room.setHeldConnected(this, true))
@@ -388,8 +389,13 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   private awaitDmReply(ackId: string, sender: string): void {
     const replied = this.publishDmReply(ackId, sender)
     this.replying.add(replied)
-    void replied.finally(() => this.replying.delete(replied)).catch(() => {})
+    markHandled(replied.finally(() => this.replying.delete(replied)))
     void this.end.trackAck(replied).catch(reportRoomError)
+  }
+
+  private async detachAfterReplies(): Promise<void> {
+    await Promise.allSettled(this.replying)
+    this.room.detachStub(this)
   }
 
   private async publishDmReply(ackId: string, sender: string): Promise<void> {
