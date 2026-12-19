@@ -11,7 +11,7 @@ import type { ServerChannel } from './ServerChannel.js'
 import type { PeerSender } from './IndexedPeer.js'
 import type { ServerTransport, Wire } from './ChannelMux.js'
 import type { ChannelHandle } from './SessionRegistry.js'
-import { WireMux, lossyOf, type BufferedWireQueue, type WireQueue } from '../../flowControl/WireMux.js'
+import { WireMux, lossyOf, type BufferedWireQueue } from '../../flowControl/WireMux.js'
 import { Demands } from '../../flowControl/Demands.js'
 import { TaskEnd } from '../../flowControl/TaskEnd.js'
 import { Ingress, type IngressOwner } from '../../flowControl/Ingress.js'
@@ -54,11 +54,7 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   readonly touchTaskEnd = new TaskEnd({
     demands: () => this.demands.endTask(),
     receipt: () => this.ingress.endTask(),
-    carrier: () => {
-      const { mode } = this
-      if (mode.kind === 'socket') mode.sender.endTask()
-      else mode.queue.endTask()
-    },
+    carrier: () => this.queue.endTask(),
   }).touch
   private readonly heldChannels: () => ReadonlyMap<number, ChannelHandle> | undefined
   private readonly attaching: ReadonlySet<ServerChannel>
@@ -109,10 +105,7 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
       path: this.path,
       send: (frame) => this.send(frame),
       touchTaskEnd: this.touchTaskEnd,
-      dataWaits: (ix) => {
-        const { mode } = this
-        return mode.kind === 'socket' ? mode.sender.dataWaits(ix) : mode.queue.dataWaits(ix)
-      },
+      dataWaits: (ix) => this.queue.dataWaits(ix),
     })
     this.heldChannels = heldChannels
     this.attaching = attaching
@@ -124,15 +117,14 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     return this.mode.kind === 'socket'
   }
 
-  private get queue(): WireQueue {
+  private get queue(): SocketSender | BufferedWireQueue {
     const { mode } = this
     return mode.kind === 'socket' ? mode.sender : mode.queue
   }
 
   /** What this side knows of its path to the page. */
   get path(): PathEstimate {
-    const { mode } = this
-    return mode.kind === 'socket' ? mode.sender.path : mode.queue.path
+    return this.queue.path
   }
 
   /** The bytes a page's record of `bytes` counts on this wire: a WebSocket's frame, or an upload's record. */
