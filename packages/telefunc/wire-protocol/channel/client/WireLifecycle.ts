@@ -193,7 +193,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   private nextIndex = 0
   readonly channels = new ChannelTable()
   readonly sendQueue = new SendQueue({ owner: this, channels: this.channels })
-  private readonly liveness = new Liveness({ owner: this })
+  private readonly liveness = new Liveness(this)
   private readonly exchange = new AttachExchange({ owner: this, channels: this.channels, sendQueue: this.sendQueue })
   private readonly upgrade: Upgrade
   /** The page's transports include a WebSocket. */

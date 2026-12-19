@@ -14,8 +14,6 @@ interface LivenessOwner {
   onBeat(): void
 }
 
-type LivenessOptions = { owner: LivenessOwner }
-
 /** The heartbeat on the connection's wire: a PING after an interval of silence, a deadline for what the wire
  *  delivers. */
 class Liveness {
@@ -24,7 +22,7 @@ class Liveness {
   /** Which heartbeat was installed last: a provisional one runs before the first RECONCILED sets the interval. */
   private heartbeatKind: 'none' | 'provisional' | 'confirmed' = 'none'
 
-  constructor({ owner }: LivenessOptions) {
+  constructor(owner: LivenessOwner) {
     this.owner = owner
   }
 
