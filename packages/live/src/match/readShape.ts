@@ -3,7 +3,7 @@ export type { ReadShape, Alias, TopAlias, ChildAlias, ExistsAlias, Join, Correla
 export type { HiddenColumn, ScopedRead, Scoped, ScopedJoin, ScopedCorrelation }
 
 import { readsOfCalls, type Catalog, type Column, type Table } from '../core/catalog.js'
-import { isAggregateCall, names, splitAnd, walk, type Node, type RangeVar } from '../core/tree.js'
+import { isAggregateCall, names, quote, splitAnd, walk, type Node, type RangeVar } from '../core/tree.js'
 import { compareAlike } from '../core/types.js'
 import type { TableSet } from '../core/vocabulary.js'
 import {
@@ -147,8 +147,8 @@ type Scoped = Omit<AliasOf, 'referenced'> & {
   /** For `top`: as `TopAlias`. */
   partners: ScopedCorrelation[]
   joins: ScopedJoin[]
-  /** For `exists`: the subquery, parenthesized. */
-  existsQuery?: string
+  /** For `exists`: the query counting the rows it finds for an outer row. */
+  countQuery?: string
 }
 
 type ScopedJoin = { column: Column; partner: Scoped; partnerColumn: Column; referenced: boolean }
@@ -301,8 +301,10 @@ function analyzeSelect(
   const subFlags = { top: false, outputOnly: flags.outputOnly }
   for (const analyzeSubquery of subqueries) analyzeSubquery()
   for (const { conjunct, nullableOnly } of filters) {
-    if (flags.top && !nullableOnly && conjunct.SubLink?.subLinkType === 'EXISTS_SUBLINK')
-      analyzeExists(conjunct.SubLink, scope, subFlags, analysis)
+    const sublink = conjunct.SubLink
+    if (flags.top && !nullableOnly && sublink?.subLinkType === 'EXISTS_SUBLINK')
+      analyzeExists(sublink, scope, subFlags, analysis)
+    else if (flags.top && !nullableOnly && isInSubquery(sublink)) analyzeIn(sublink, scope, subFlags, analysis)
     else analyzeSublinks(conjunct, scope, subFlags, analysis)
   }
   for (const target of (stmt.targetList ?? []) as Node[]) {
@@ -338,21 +340,62 @@ function analyzeExists(
   analysis: Analysis,
 ): void {
   const subquery = sublink.subselect.SelectStmt
-  const sub = analyzeSelect(subquery, scope, flags, analysis)
+  const child = oneTableOf(subquery, analyzeSelect(subquery, scope, flags, analysis))
+  if (!child) return
+  const outer = child.sub.edges.filter((e) => e.alias === child.alias && e.other !== child.alias)
+  if (outer.length !== 1 || outerReferences(subquery.whereClause, child.sub) !== 1) return
+  const text = analysis.text && analysis.catalog.dialect.parenthesizedAt(analysis.text, sublink.location)
+  if (text) counted(outer[0]!, `(SELECT count(*) FROM ${text} AS "__live_e")`, scope)
+}
+
+/** `outer.y IN (SELECT child.x FROM child WHERE …)`, or `= ANY (…)`, in the outer `WHERE`: as `EXISTS (… AND child.x =
+ *  outer.y)`, the subquery referencing no outer row. */
+function analyzeIn(sublink: Node, scope: Scope, flags: { top: boolean; outputOnly: boolean }, analysis: Analysis) {
+  markReferenced(sublink.testexpr, scope)
+  const subquery = sublink.subselect.SelectStmt
+  const child = oneTableOf(subquery, analyzeSelect(subquery, scope, flags, analysis))
+  // Each listed value is one row of the table: no `DISTINCT` or `LIMIT` picks among them.
+  if (!child || subquery.distinctClause || subquery.limitCount || subquery.limitOffset) return
+  const [target, ...more] = subquery.targetList as Node[]
+  const listed = target!.ResTarget.val.ColumnRef ? resolveColumn(target!.ResTarget.val, child.sub) : undefined
+  const outer = sublink.testexpr.ColumnRef ? resolveColumn(sublink.testexpr, scope) : undefined
+  if (more.length > 0 || listed?.alias !== child.alias || !outer || outerReferences(subquery, child.sub) !== 0) return
+  if (!compareAlike(outer.column, listed.column)) return
+  const text = analysis.text && analysis.catalog.dialect.parenthesizedAt(analysis.text, sublink.location)
+  if (!text) return
+  // The subquery's column is named as Postgres and SQLite name a column reference's.
+  const name = quote(target!.ResTarget.name ?? listed.column.name)
+  const value = `${quote(outer.alias.name)}.${quote(outer.column.name)}`
+  const edge = { alias: child.alias, column: listed.column, other: outer.alias, otherColumn: outer.column }
+  if (counted(edge, `(SELECT count(*) FROM ${text} AS "__live_e" WHERE ${value} = "__live_e".${name})`, scope))
+    deriveRoutes([edge])
+}
+
+/** The one table of a subquery of `sub`'s scope, from a plain `FROM` of it. */
+function oneTableOf(subquery: Node, sub: Scope | undefined): { alias: Scoped; sub: Scope } | undefined {
   if (!sub || sub.aliases.size !== 1 || sub.opaque.size > 0 || subquery.groupClause || subquery.havingClause) return
   // A sample (`TABLESAMPLE`) may keep other rows when the count runs it again.
   if (!subquery.fromClause[0].RangeVar) return
-  const child = [...sub.aliases.values()][0]!
-  const outer = sub.edges.filter((e) => e.alias === child && e.other !== child)
-  const [edge] = outer
-  if (outer.length !== 1 || scope.aliases.get(edge!.other.name) !== edge!.other) return
-  if (edge!.other.role !== 'top' || edge!.other.nullable || outerReferences(subquery.whereClause, sub) !== 1) return
-  const text = analysis.text && analysis.catalog.dialect.parenthesizedAt(analysis.text, sublink.location)
-  if (!text) return
+  return { alias: [...sub.aliases.values()][0]!, sub }
+}
+
+/** The subquery's table `edge.alias` filters the outer rows of `edge.other` by how many of its rows `countQuery` finds
+ *  for each, when they are rows of the read's result. */
+function counted(edge: Edge, countQuery: string, scope: Scope): boolean {
+  const { alias: child, column, other, otherColumn } = edge
+  if (scope.aliases.get(other.name) !== other || other.role !== 'top' || other.nullable) return false
   child.role = 'exists'
-  child.existsQuery = text
-  child.correlations.push({ column: edge!.column, parent: edge!.other, parentColumn: edge!.otherColumn })
-  edge!.other.joins.push(joinOf(edge!.other.table, edge!.otherColumn, child, edge!.column))
+  child.countQuery = countQuery
+  child.correlations.push({ column, parent: other, parentColumn: otherColumn })
+  other.joins.push(joinOf(other.table, otherColumn, child, column))
+  return true
+}
+
+/** `x IN (SELECT …)` or `x = ANY (SELECT …)`. */
+function isInSubquery(sublink: Node | undefined): boolean {
+  if (sublink?.subLinkType !== 'ANY_SUBLINK') return false
+  const operator = names(sublink.operName)
+  return operator.length === 0 || (operator.length === 1 && operator[0] === '=')
 }
 
 /** `table`'s `column` joined to `partnerColumn` of `partner`. */
