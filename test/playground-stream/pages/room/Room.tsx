@@ -471,7 +471,7 @@ function Room() {
       })}
 
       {scenario('chat', 'Presence & Chat', 'Join, publish, setMeta, leave', async () => {
-        const [roomId, lobby] = await createRoom('chat')
+        const [, lobby] = await createRoom('chat')
 
         const events: string[] = []
         lobby.onJoin((m) => events.push(`join:${m.meta.name}`))
@@ -571,7 +571,7 @@ function Room() {
       })}
 
       {scenario('binary', 'Binary', 'Publish 3 binary frames', async () => {
-        const [roomId, videoRoom] = await createRoom('binary')
+        const [, videoRoom] = await createRoom('binary')
         const me = await videoRoom.join({ meta: { name: 'Cam' } })
 
         const frames: Array<{
@@ -1577,10 +1577,16 @@ function Room() {
           ),
         )
         // The third's arrival drops the oldest, whose acknowledged send rejects.
-        const first = await Promise.race([
-          present(sends[0], 'the first send'),
-          new Promise((resolve) => setTimeout(() => resolve('held'), 5000)),
-        ])
+        let timer: ReturnType<typeof setTimeout> | undefined
+        let first: unknown
+        try {
+          first = await Promise.race([
+            present(sends[0], 'the first send'),
+            new Promise((resolve) => (timer = setTimeout(() => resolve('held'), 5000))),
+          ])
+        } finally {
+          clearTimeout(timer)
+        }
         const got: string[] = []
         late.listen((data) => {
           got.push(present(textOf(data)[0], 'its first character'))
@@ -1757,7 +1763,7 @@ function Room() {
       })}
 
       {scenario('attributes', 'updateMeta (partial merge)', 'Merge & delete attributes', async () => {
-        const [roomId, lobby] = await createRoom('attr')
+        const [, lobby] = await createRoom('attr')
         const me = await lobby.join({ meta: { name: 'Zoe', score: 1 } })
         const remote = await getParticipantWhenJoined(lobby, me.id)
 

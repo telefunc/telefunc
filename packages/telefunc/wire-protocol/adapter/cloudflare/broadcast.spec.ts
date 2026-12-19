@@ -12,7 +12,6 @@ import { CloudflareBroadcastAuthorityState } from './CloudflareBroadcastAuthorit
 import { CloudflareBroadcast } from './CloudflareBroadcast.js'
 import type {
   BroadcastCalls,
-  BroadcastForwardRequest,
   BroadcastHoldRequest,
   BroadcastLeaseRequest,
   BroadcastNamespace,
@@ -34,6 +33,7 @@ import { broadcastRouteKey } from '../../backend/routeKey.js'
 import { Broadcast, ServerBroadcast } from '../../channel/server/ServerBroadcast.js'
 import { getChannelMux } from '../../channel/server/ChannelMux.js'
 import { onBug } from '../../../node/server/runTelefunc/onBug.js'
+import { raceTimeout } from '../../../utils/raceTimeout.js'
 
 /** What the server reported through `onBug()`. */
 const bugs: unknown[] = []
@@ -1097,10 +1097,12 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       state.throwAtOnce = new Error('RPC invocation failed')
       const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
       expect(await outcome(subscriber.opened)).toBe('RPC invocation failed')
-      const published = await Promise.race([
-        Promise.resolve(inObject(() => Broadcast.publish('room:test', 'hello'))).then(() => 'published'),
-        new Promise((resolve) => setTimeout(() => resolve('held'), 1_000)),
-      ])
+      const publish = Promise.resolve(inObject(() => Broadcast.publish('room:test', 'hello')))
+      const published = await raceTimeout(
+        publish.then(() => 'published'),
+        1_000,
+        () => 'held',
+      )
       expect(published).toBe('published')
       subscriber()
     })

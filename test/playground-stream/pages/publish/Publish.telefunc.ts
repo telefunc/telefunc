@@ -51,7 +51,7 @@ import { addBackendFault, pendingBackendFaults } from '../../failing-backend'
 import { prepareBroadcastApi } from './broadcastApiProbe'
 import { cleanupState } from '../../cleanup-state'
 import { onServerAction } from '../../server-actions'
-import { dropRedisSubscribers, redis } from '../../redis'
+import { dropRedisSubscribers } from '../../redis'
 import { allowEveryChannel, refuseChannels } from './refuseChannels'
 import { entryOf, messageOf } from '../../../checked'
 
