@@ -1,4 +1,4 @@
-export { compareValues, valueKey, tupleKey, hasCanonicalText, comparesAsText, compareAlike, paramText }
+export { compareValues, valueKey, tupleKey, hasCanonicalText, likeable, compareAlike, paramText }
 export type { HiddenValue }
 
 import type { Column } from './catalog.js'
@@ -6,58 +6,110 @@ import type { Column } from './catalog.js'
 /** A value of a read's hidden column: its text, `null`, or `undefined` when unknown. */
 type HiddenValue = string | null | undefined
 
-/** Compares two values in Postgres's text form the way Postgres compares them, or returns `undefined` when this can't
- *  be reproduced exactly (then the caller treats the comparison as possibly true either way). */
-function compareValues(a: string, b: string, column: Column): -1 | 0 | 1 | undefined {
-  switch (column.category) {
-    case 'N':
-      return compareNumbers(a, b)
-    case 'B':
-      return compareOrdered(parseBoolean(a), parseBoolean(b))
-    case 'D':
-      return compareDateTime(a, b, column.type)
-    case 'S': {
-      if (!comparesAsText(column)) return undefined
+/** How the matcher reproduces what the database does with the values of one category of types (`Column.category`),
+ *  from their text form. Where it can't reproduce it exactly, a comparison or a key is `undefined`: the caller then
+ *  takes it as possibly true either way. */
+type TypeSemantics = {
+  compare(a: string, b: string, column: Column): -1 | 0 | 1 | undefined
+  /** A string equal for two values exactly when the database calls them equal (an index key). */
+  key(text: string, column: Column): string | undefined
+  /** Equal values always have the same text (`1.0` and `1.00` are equal `numeric`s). */
+  canonical(column: Column): boolean
+  /** `LIKE` matches the values as their text. */
+  likeable(column: Column): boolean
+}
+
+const INTEGER_TYPES = new Set(['int2', 'int4', 'int8'])
+const DATE_TIME_TYPES = new Set(['timestamptz', 'timestamp', 'date'])
+
+/** The string types whose values compare as their text under their collation, after domains: an extension's own
+ *  (`citext`) may call different strings equal. SQLite's `text` is a column's affinity. */
+const TEXT_TYPES = new Set([
+  'pg_catalog.text',
+  'pg_catalog.varchar',
+  'pg_catalog.bpchar',
+  'pg_catalog.name',
+  'pg_catalog.char',
+  'main.text',
+])
+
+/** By `Column.category`: N numeric, B boolean, D date/time, S string, U user-defined, E enum. */
+const SEMANTICS: Record<string, TypeSemantics> = {
+  N: {
+    compare: compareNumbers,
+    key: numberKey,
+    canonical: (column) => INTEGER_TYPES.has(column.type),
+    likeable: () => false,
+  },
+  B: {
+    compare: (a, b) => compareOrdered(parseBoolean(a), parseBoolean(b)),
+    key: (text) => parseBoolean(text)?.toString(),
+    canonical: () => true,
+    likeable: () => false,
+  },
+  D: {
+    compare: (a, b, { type }) => compareOrdered(dateTimeOf(a, type), dateTimeOf(b, type)),
+    key: (text, { type }) => dateTimeOf(text, type)?.toString(),
+    canonical: (column) => DATE_TIME_TYPES.has(column.type),
+    likeable: () => false,
+  },
+  S: {
+    compare(a, b, column) {
+      if (!asText(column)) return undefined
       const [x, y] = column.fold ? [foldAscii(a), foldAscii(b)] : [a, b]
       if (x === y) return 0
       return column.orderableText ? compareCodePoints(x, y) : equalityOnly(x, y)
-    }
-    case 'U':
-      if (column.type !== 'uuid') return undefined
-      return compareOrdered(a.toLowerCase(), b.toLowerCase())
-    case 'E':
-      return equalityOnly(a, b)
-    default:
-      return undefined
-  }
+    },
+    key: (text, column) => (!asText(column) ? undefined : column.fold ? foldAscii(text) : text),
+    canonical: (column) => asText(column) && !column.fold,
+    likeable: asText,
+  },
+  U: {
+    compare: (a, b, { type }) => (type === 'uuid' ? compareOrdered(a.toLowerCase(), b.toLowerCase()) : undefined),
+    key: (text, { type }) => (type === 'uuid' ? text.toLowerCase() : undefined),
+    canonical: (column) => column.type === 'uuid',
+    likeable: () => false,
+  },
+  E: {
+    compare: equalityOnly,
+    key: (text) => text,
+    canonical: () => true,
+    likeable: () => false,
+  },
 }
 
-/** A string equal for two values exactly when Postgres calls them equal (an index key), or `undefined` when that
- *  can't be told from the text. */
+/** The other categories: nothing is reproduced. */
+const UNKNOWN: TypeSemantics = {
+  compare: () => undefined,
+  key: () => undefined,
+  canonical: () => false,
+  likeable: () => false,
+}
+
+/** Compares two values in Postgres's text form the way Postgres compares them. */
+function compareValues(a: string, b: string, column: Column): -1 | 0 | 1 | undefined {
+  return semanticsOf(column).compare(a, b, column)
+}
+
 function valueKey(text: string, column: Column): string | undefined {
-  switch (column.category) {
-    case 'N': {
-      const m = DECIMAL.exec(text)
-      if (m) return isZero(m) ? '0' : `${m[1] === '-' ? '-' : ''}${m[2] || '0'}${m[3] ? `.${m[3]}` : ''}`
-      const n = finiteNumber(text)
-      return n === undefined ? undefined : String(n)
-    }
-    case 'B':
-      return parseBoolean(text)?.toString()
-    case 'D': {
-      if (!['timestamptz', 'timestamp', 'date'].includes(column.type)) return undefined
-      return microseconds(text, column.type === 'timestamptz', column.type === 'date')?.toString()
-    }
-    case 'S':
-      if (!comparesAsText(column)) return undefined
-      return column.fold ? foldAscii(text) : text
-    case 'U':
-      return column.type === 'uuid' ? text.toLowerCase() : undefined
-    case 'E':
-      return text
-    default:
-      return undefined
-  }
+  return semanticsOf(column).key(text, column)
+}
+
+function hasCanonicalText(column: Column): boolean {
+  return semanticsOf(column).canonical(column)
+}
+
+function likeable(column: Column): boolean {
+  return semanticsOf(column).likeable(column)
+}
+
+function semanticsOf(column: Column): TypeSemantics {
+  return SEMANTICS[column.category] ?? UNKNOWN
+}
+
+/** Whether a string `column`'s values compare as their text does, ASCII letters folded for `Column.fold`. */
+function asText(column: Column): boolean {
+  return column.deterministic && TEXT_TYPES.has(column.base.join('.'))
 }
 
 /** A key equal for two rows exactly when Postgres calls their values equal; `undefined` when it can't be told. */
@@ -88,41 +140,6 @@ const FAMILIES = new Map([
 
 function family([schema, name]: readonly [string, string]): string {
   return `${schema}.${schema === 'pg_catalog' ? (FAMILIES.get(name) ?? name) : name}`
-}
-
-/** The string types whose values compare as their text under their collation, after domains: an extension's own
- *  (`citext`) may call different strings equal. SQLite's `text` is a column's affinity. */
-const TEXT_TYPES = new Set([
-  'pg_catalog.text',
-  'pg_catalog.varchar',
-  'pg_catalog.bpchar',
-  'pg_catalog.name',
-  'pg_catalog.char',
-  'main.text',
-])
-
-/** Whether `column`'s values compare as their text does, ASCII letters folded for `Column.fold`. */
-function comparesAsText(column: Column): boolean {
-  return column.category === 'S' && column.deterministic && TEXT_TYPES.has(column.base.join('.'))
-}
-
-/** Whether equal values of `column` always have the same text (`1.0` and `1.00` are equal `numeric`s). */
-function hasCanonicalText(column: Column): boolean {
-  switch (column.category) {
-    case 'N':
-      return ['int2', 'int4', 'int8'].includes(column.type)
-    case 'S':
-      return comparesAsText(column) && !column.fold
-    case 'D':
-      return ['timestamptz', 'timestamp', 'date'].includes(column.type)
-    case 'U':
-      return column.type === 'uuid'
-    case 'B':
-    case 'E':
-      return true
-    default:
-      return false
-  }
 }
 
 /** The text Postgres receives for a bound parameter, or `undefined` when it isn't a plain scalar. */
@@ -172,6 +189,13 @@ function parseBoolean(text: string): number | undefined {
 
 const DECIMAL = /^\s*([+-]?)0*(\d*)(?:\.(\d*?)0*)?\s*$/
 
+function numberKey(text: string): string | undefined {
+  const m = DECIMAL.exec(text)
+  if (m) return isZero(m) ? '0' : `${m[1] === '-' ? '-' : ''}${m[2] || '0'}${m[3] ? `.${m[3]}` : ''}`
+  const n = finiteNumber(text)
+  return n === undefined ? undefined : String(n)
+}
+
 function compareNumbers(a: string, b: string): -1 | 0 | 1 | undefined {
   const x = DECIMAL.exec(a)
   const y = DECIMAL.exec(b)
@@ -214,12 +238,11 @@ function finiteNumber(text: string): number | undefined {
 const DATE_TIME =
   /^(\d{4,})-(\d\d)-(\d\d)(?:[ T](\d\d):(\d\d)(?::(\d\d)(?:\.(\d{1,6}))?)?)?\s*(Z|[+-]\d\d(?::\d\d){0,2})?$/i
 
-function compareDateTime(a: string, b: string, type: string): -1 | 0 | 1 | undefined {
-  // Postgres ignores a zone written into a `timestamp` (without time zone) value, which JavaScript can't tell apart.
-  const withZone = type === 'timestamptz'
-  if (type !== 'timestamptz' && type !== 'timestamp' && type !== 'date') return undefined
-  const dateOnly = type === 'date'
-  return compareOrdered(microseconds(a, withZone, dateOnly), microseconds(b, withZone, dateOnly))
+/** A date, a `timestamp` or a `timestamptz` as microseconds since the epoch; `undefined` for another type. Postgres
+ *  ignores a zone written into a `timestamp` (without time zone) value, which JavaScript can't tell apart. */
+function dateTimeOf(text: string, type: string): bigint | undefined {
+  if (!DATE_TIME_TYPES.has(type)) return undefined
+  return microseconds(text, type === 'timestamptz', type === 'date')
 }
 
 /** The UTC time of a date and time, the year as written (`Date.UTC()` reads 0 to 99 as 1900 to 1999); `undefined`

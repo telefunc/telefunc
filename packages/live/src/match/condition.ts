@@ -6,7 +6,7 @@ import type { Column } from '../core/catalog.js'
 import type { Comparison } from '../core/dialect.js'
 import type { Node } from '../core/tree.js'
 import { names } from '../core/tree.js'
-import { compareValues, comparesAsText } from '../core/types.js'
+import { compareValues, likeable } from '../core/types.js'
 import type { Row } from '../core/vocabulary.js'
 import { isOperand, type OperandValue, type Operands } from './operands.js'
 
@@ -242,7 +242,7 @@ function like(
     const column = left.kind === 'column' ? left.column : undefined
     // Case folding beyond ASCII depends on the database's locale.
     const ascii = /^[\x00-\x7f]*$/
-    if (!column || !comparesAsText(column)) return TRUE | FALSE
+    if (!column || !likeable(column)) return TRUE | FALSE
     if (caseInsensitive && (!ascii.test(value) || !ascii.test(text))) return TRUE | FALSE
     // A pattern sees a `char(n)` value padded to its length.
     const padded = column.charLength === undefined ? value : padTo(value, column.charLength)
