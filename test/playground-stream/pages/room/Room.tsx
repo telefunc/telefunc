@@ -323,6 +323,62 @@ function Room() {
     return participant
   }
 
+  /** What `Pub`, a participant on the server, reads of its `cam`'s watchers as each page or server watches it. */
+  const serverPublisherReads = async () => {
+    const releases: Array<() => void> = []
+    const kept = <T extends object>(handle: T) => {
+      releases.push(keepReachable(handle))
+      return handle
+    }
+    /** A room with `Pub` on the server and its `cam` watched as `watch` sets up: each `demand` Pub read, until it reads
+     *  `expected`. */
+    const readsOf = async (
+      label: string,
+      expected: NamedDemand[],
+      watch: (roomId: string, pubId: string) => Promise<unknown>,
+    ) => {
+      const roomId = await createRoomId(`watchers-${label}`)
+      await watch(roomId, await onPublishOnServer(roomId))
+      let reads: NamedDemand[][] = []
+      await pollUntil(async () => {
+        reads = await onServerPublisherReads(roomId)
+        return { done: readsAt(reads, expected) }
+      })
+      return reads
+    }
+    try {
+      // The docs' page: `me` joined through one view, the publisher watched through another.
+      const docsPage = await readsOf('docs-page', [cam(['Me'], 1)], async (roomId, pubId) => {
+        const joining = kept(await onGetRoom(roomId))
+        kept(await joining.join({ meta: { name: 'Me' } }))
+        const viewing = kept(await onGetRoom(roomId))
+        const pub = await getParticipantWhenJoined(viewing, pubId)
+        pub.subscribeBinary(() => {}, { track: 'cam' })
+      })
+      const twoOnOnePage = await readsOf('two', [cam(['Ann', 'Bob'], 2)], async (roomId) => {
+        const view = kept(await onGetRoom(roomId))
+        kept(await view.join({ meta: { name: 'Ann' } }))
+        kept(await view.join({ meta: { name: 'Bob' } }))
+        view.subscribeBinary(() => {}, { track: 'cam' })
+      })
+      const nameless = await readsOf('nameless', [cam([], 1)], async (roomId) => {
+        kept(await onGetRoom(roomId)).subscribeBinary(() => {}, { track: 'cam' })
+      })
+      const hidden = await readsOf('hidden', [cam([], 1)], async (roomId) => {
+        kept(await onJoinHiddenHeld(roomId))
+        kept(await onGetRoom(roomId)).subscribeBinary(() => {}, { track: 'cam' })
+      })
+      const oneTask = await readsOf(
+        'one-task',
+        [cam([], 1), { track: 'mic', watchers: [], watcherCount: 1 }],
+        (roomId) => onWatchAsServer(roomId, [], ['cam', 'mic']),
+      )
+      return { docsPage, twoOnOnePage, nameless, hidden, oneTask }
+    } finally {
+      for (const release of releases) release()
+    }
+  }
+
   /** What reaches a page offline while its room's speaker sends 16 rounds on two tracks and its messages. */
   const tracksBehind = (heavy: 'cursor' | 'drawing') => async () => {
     const roomId = await createRoomId(`tracks-${heavy}`)
@@ -1804,55 +1860,9 @@ function Room() {
         releasePubRoom()
       })}
 
-      {scenario('watchers', null, "Watch a server participant's track", async () => {
-        const releases: Array<() => void> = []
-        const kept = <T extends object>(handle: T) => {
-          releases.push(keepReachable(handle))
-          return handle
-        }
-        /** A room with `Pub` on the server and its `cam` watched as `watch` sets up: each `demand` Pub read, until it
-         *  reads `expected`. */
-        const readsOf = async (
-          label: string,
-          expected: NamedDemand[],
-          watch: (roomId: string, pubId: string) => Promise<unknown>,
-        ) => {
-          const roomId = await createRoomId(`watchers-${label}`)
-          await watch(roomId, await onPublishOnServer(roomId))
-          let reads: NamedDemand[][] = []
-          await pollUntil(async () => {
-            reads = await onServerPublisherReads(roomId)
-            return { done: readsAt(reads, expected) }
-          })
-          return reads
-        }
-        // The docs' page: `me` joined through one view, the publisher watched through another.
-        const docsPage = await readsOf('docs-page', [cam(['Me'], 1)], async (roomId, pubId) => {
-          kept(await kept(await onGetRoom(roomId)).join({ meta: { name: 'Me' } }))
-          const view = kept(await onGetRoom(roomId))
-          ;(await getParticipantWhenJoined(view, pubId)).subscribeBinary(() => {}, { track: 'cam' })
-        })
-        const twoOnOnePage = await readsOf('two', [cam(['Ann', 'Bob'], 2)], async (roomId) => {
-          const view = kept(await onGetRoom(roomId))
-          kept(await view.join({ meta: { name: 'Ann' } }))
-          kept(await view.join({ meta: { name: 'Bob' } }))
-          view.subscribeBinary(() => {}, { track: 'cam' })
-        })
-        const nameless = await readsOf('nameless', [cam([], 1)], async (roomId) => {
-          kept(await onGetRoom(roomId)).subscribeBinary(() => {}, { track: 'cam' })
-        })
-        const hidden = await readsOf('hidden', [cam([], 1)], async (roomId) => {
-          kept(await onJoinHiddenHeld(roomId))
-          kept(await onGetRoom(roomId)).subscribeBinary(() => {}, { track: 'cam' })
-        })
-        const oneTask = await readsOf(
-          'one-task',
-          [cam([], 1), { track: 'mic', watchers: [], watcherCount: 1 }],
-          (roomId) => onWatchAsServer(roomId, [], ['cam', 'mic']),
-        )
-        setResult(JSON.stringify({ docsPage, twoOnOnePage, nameless, hidden, oneTask }))
-        releases.forEach((release) => release())
-      })}
+      {scenario('watchers', null, "Watch a server participant's track", async () =>
+        setResult(JSON.stringify(await serverPublisherReads())),
+      )}
 
       {scenario('watchers-on-page', null, 'Watch a track of this page', async () => {
         const [roomId, view] = await createRoom('watchers-on-page')

@@ -25,6 +25,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { Redis } from 'ioredis'
 import { inject, vi } from 'vitest'
 import { BackendError } from 'telefunc'
+import { raceTimeout } from 'telefunc/__internal'
 import { Room } from '@telefunc/room'
 import { installRedis } from '../src/index.js'
 import { RedisConnection } from '../src/RedisConnection.js'
@@ -232,7 +233,7 @@ async function oversizeJoin({ room, admin, subscribers }: OversizeJoinRow) {
       () => 'resolved',
       (error: unknown) => told(error),
     )
-    const unsubscribing = await Promise.race([held.reached.promise, sleep(30_000).then(() => [])])
+    const unsubscribing = await raceTimeout(held.reached.promise, 30_000, () => [])
     const inbox = unsubscribing.filter((channel) => channel.includes(':inbox:'))
     const whileHeld = inbox.length === 0 ? [] : await subscribers(inbox)
     held.release.resolve()

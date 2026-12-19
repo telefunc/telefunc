@@ -4,6 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { Redis } from 'ioredis'
 import { afterAll, describe, expect, it } from 'vitest'
 import { Broadcast } from 'telefunc'
+import { raceTimeout } from 'telefunc/__internal'
 import { forwarder, runs, STORES, startStore } from '../test/stores.js'
 import { installRedis } from './index.js'
 
@@ -35,13 +36,11 @@ describe.runIf(runs)('a subscriber whose login the store refuses', () => {
       proxy.to(host)
 
       const subscription = Broadcast.subscribe(`k-${i}`, () => {})
-      const ready = await Promise.race([
-        subscription.opened.then(
-          () => 'resolved',
-          (error: unknown) => error,
-        ),
-        sleep(10_000).then(() => 'still waiting after 10 s'),
-      ])
+      const opened = subscription.opened.then(
+        () => 'resolved',
+        (error: unknown) => error,
+      )
+      const ready = await raceTimeout(opened, 10_000, () => 'still waiting after 10 s')
       const loginsAtTheEnd = proxy.connections()
       // Longer than the subscriber's longest wait between two attempts, 2 s.
       await sleep(3_000)

@@ -18,6 +18,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import type { Redis } from 'ioredis'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { BackendError } from 'telefunc'
+import { raceTimeout } from 'telefunc/__internal'
 import { Room, type LeaveCause } from '@telefunc/room'
 import {
   cellSelection,
@@ -183,7 +184,7 @@ async function acknowledged(
   vi.useRealTimers()
   storeHeld.resolve()
   await answer
-  const framed = await Promise.race([carried.promise, sleep(30_000).then(() => ({ bytes: '', settled: 'none' }))])
+  const framed = await raceTimeout(carried.promise, 30_000, () => ({ bytes: '', settled: 'none' }))
   // What a reply that settled no one leaves stored.
   await sleep(500)
   const left = (await admin.exists(values)) === 1 && (await replyField()) !== undefined
