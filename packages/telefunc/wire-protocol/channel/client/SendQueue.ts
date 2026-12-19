@@ -284,14 +284,6 @@ class SendQueue {
     this.sendBuffer = this.sendBuffer.filter(({ channelIx, frame }) => !wanting.has(channelIx) || frame[0] !== TAG.WANT)
   }
 
-  /** The channel indexes that still have queued frames. */
-  queuedIxes(): Set<number> {
-    const ixes = new Set<number>()
-    for (const { channelIx } of this.sendBuffer) ixes.add(channelIx)
-    for (const { channelIx } of this.waiting) ixes.add(channelIx)
-    return ixes
-  }
-
   /** Drops all the channel holds, its ATTACH_RESULT wait included. On the server, the RECONCILE that releases it, or a
    *  new wire's RECONCILE that leaves it out, ends it too. */
   release(record: ChannelRecord): void {
