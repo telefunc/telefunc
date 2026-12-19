@@ -88,6 +88,21 @@ function compileExpression(
       const leftOperand = right.kind === 'column' ? scalar(expr.lexpr, { as: right.column }) : left
       return comparison(operator, leftOperand, right)
     }
+    case 'AEXPR_DISTINCT':
+    case 'AEXPR_NOT_DISTINCT': {
+      const right = scalar(expr.rexpr, { as })
+      const leftOperand = right.kind === 'column' ? scalar(expr.lexpr, { as: right.column }) : left
+      const distinct = expr.kind === 'AEXPR_DISTINCT'
+      return (row, operands) => {
+        const a = read(leftOperand, row, operands)
+        const b = read(right, row, operands)
+        // Never `NULL`: two `NULL`s aren't distinct, and a `NULL` is distinct from any other value.
+        if (a === undefined || b === undefined) return TRUE | FALSE
+        if (a === null || b === null) return (a === b) !== distinct ? TRUE : FALSE
+        const equal = compare('=', leftOperand, right, row, operands)
+        return distinct ? not(equal) : equal
+      }
+    }
     case 'AEXPR_IN': {
       const list = (expr.rexpr.List?.items ?? []) as Node[]
       const equalities = list.map((item) => comparison('=', left, scalar(item, { as })))
