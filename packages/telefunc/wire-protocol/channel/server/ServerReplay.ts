@@ -167,41 +167,32 @@ class ServerReplay {
    *  its page isn't owed. */
   dropReplaceableOf(stream: string, droppable: number): Dropped {
     let lossyLeft = this.lossyHeld?.get(stream) ?? 0
-    const goes: number[] = []
-    if (lossyLeft > 0) {
-      this.walkNewest(droppable, (index, body, owed) => {
-        if (body.stream !== stream) return
-        // What is older is followed by what its page is owed.
-        if (owed) return false
-        goes.push(index)
-        return --lossyLeft > 0
-      })
-    }
-    return this.take(goes)
+    return this.takeNewest(droppable, (body, owed) => {
+      if (lossyLeft === 0) return 'stop'
+      if (body.stream !== stream) return 'keep'
+      // What is older is followed by what its page is owed.
+      if (owed) return 'stop'
+      lossyLeft--
+      return 'take'
+    })
   }
 
   /** A close. Of its newest `droppable`, each stream, or only `stream`, keeps its newest lossy publish and those its
    *  page is owed; the lossy ones a newer one of their stream made stale go. */
   dropStaleLossy(droppable: number, only?: string): Dropped {
     const newestKept = new Set<string>()
-    const goes: number[] = []
-    this.walkNewest(droppable, (index, { stream }, owed) => {
-      if (owed || stream === null || (only !== undefined && stream !== only)) return
-      if (newestKept.has(stream)) goes.push(index)
-      else newestKept.add(stream)
+    return this.takeNewest(droppable, ({ stream }, owed) => {
+      if (owed || stream === null || (only !== undefined && stream !== only)) return 'keep'
+      if (newestKept.has(stream)) return 'take'
+      newestKept.add(stream)
+      return 'keep'
     })
-    return this.take(goes)
   }
 
   /** An abort. Of its newest `droppable`, the lossy publishes its page isn't owed go. */
   dropLossy(droppable: number): Dropped {
-    const goes: number[] = []
-    if (this.lossyHeld !== null) {
-      this.walkNewest(droppable, (index, _body, owed) => {
-        if (!owed) goes.push(index)
-      })
-    }
-    return this.take(goes)
+    if (this.lossyHeld === null) return { seqs: [], bytes: 0 }
+    return this.takeNewest(droppable, (_body, owed) => (owed ? 'keep' : 'take'))
   }
 
   /** For a page that may miss none of what it is owed: where its account holds more than `toBytes`, and one of its
@@ -258,6 +249,17 @@ class ServerReplay {
   }
 
   /** Takes out the publishes at `indices`, newest first. */
+  /** Takes those of its newest `count` publishes that `pick` says go, visiting them newest first until it says stop. */
+  private takeNewest(count: number, pick: (body: PublishBody, owed: boolean) => 'take' | 'keep' | 'stop'): Dropped {
+    const goes: number[] = []
+    this.walkNewest(count, (index, body, owed) => {
+      const picked = pick(body, owed)
+      if (picked === 'take') goes.push(index)
+      return picked !== 'stop'
+    })
+    return this.take(goes)
+  }
+
   private take(indices: readonly number[]): Dropped {
     const dropped: Dropped = { seqs: [], bytes: 0 }
     for (const index of indices) {
