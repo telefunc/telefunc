@@ -174,7 +174,7 @@ async function run(query: Query, target: Target, planned: (statement: AppStateme
   // connection ends, or another one.
   live.pooled(connection, pool, 'any')
   // As postgres.js does: `.values()` and the like are called before it runs.
-  await 1
+  await Promise.resolve()
   try {
     await whenReady(live, sql)
   } catch (err) {

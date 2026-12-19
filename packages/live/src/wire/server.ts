@@ -15,7 +15,7 @@ const liveReplacer: ReplacerType<LiveContract, ServerReplacerContext> = {
   detect: (value): value is LiveCell<unknown> => isObject(value) && LIVE in value,
   replace(live, context) {
     assertUsage(
-      context.isRoot === true,
+      context.isRoot,
       'A telefunction returns a `Live` itself, not inside another value: to return more, combine the values with `derived()`, e.g. `return derived(() => ({ todos: todos.data, user }))`.',
     )
     // The message carries nothing: its arrival is the signal.

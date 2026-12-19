@@ -175,7 +175,8 @@ class Closing {
   }
 
   private async runCallbacks(err: Error | null): Promise<void> {
-    const running = this.callbacks.list().map(({ listener }) => listener && runCloseCallback(listener, err))
+    const running: Promise<void>[] = []
+    for (const { listener } of this.callbacks.list()) if (listener) running.push(runCloseCallback(listener, err))
     this.callbacks.clear()
     await Promise.all(running)
     this.resolveClosed(err)
