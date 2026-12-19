@@ -101,6 +101,7 @@ function resultKeys(read: ScopedRead, rows: NonNullable<ScopedRead['rows']>): Re
     // An `EXISTS` table has its one correlation, and its subquery (`analyzeExists()`).
     else if (alias.role === 'exists')
       aliases.set(alias, { ...of, role: 'exists', correlation: correlations[0]!, countHidden: countHidden! })
+    else if (alias.role === 'anti') aliases.set(alias, { ...of, role: 'anti', correlation: correlations[0]! })
     else aliases.set(alias, { ...of, role: 'other' })
   }
   const sort = rows.sort?.map(({ alias, column, descending, nullsFirst }) => ({

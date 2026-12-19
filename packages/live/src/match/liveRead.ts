@@ -6,7 +6,7 @@ import type { Change, Row } from '../core/vocabulary.js'
 import { isTrue, mayBeTrue } from './condition.js'
 import { SEED_LIMIT } from './instrument.js'
 import type { OperandValue } from './operands.js'
-import type { Alias, ChildAlias, ExistsAlias, Join, ReadShape, TopAlias } from './readShape.js'
+import type { Alias, AntiAlias, ChildAlias, ExistsAlias, Join, ReadShape, TopAlias } from './readShape.js'
 import { Tally } from './tally.js'
 
 /** What the read returned, as far as the matcher needs it. */
@@ -113,6 +113,8 @@ class LiveRead {
         return this.childChanged(result, alias, before, after)
       case 'exists':
         return this.existsChanged(result, alias, before, after, newSurely, several)
+      case 'anti':
+        return this.antiChanged(result, alias, before, after, newSurely)
     }
     if (after) growSeeds(result, alias, after)
     const { distinct } = this.shape
@@ -203,6 +205,24 @@ class LiveRead {
     const left = (counts.get(key) ?? 1) - 1
     counts.set(key, left)
     return key === undefined || left <= 0
+  }
+
+  /** A row of a `NOT EXISTS` subquery (`old` and `now` when they may match it): its outer row leaves when it is found
+   *  for it, and may enter when it was the last found for it. */
+  private antiChanged(
+    result: Result,
+    alias: AntiAlias,
+    old: Row | undefined,
+    now: Row | undefined,
+    newSurely: boolean,
+  ): boolean {
+    const { column, hidden } = alias.correlation
+    const before = old?.[column.name]
+    const after = now?.[column.name]
+    // An outer row the page doesn't hold was already out, or past the page; with an `OFFSET`, maybe before it.
+    const offset = this.shape.offset !== undefined
+    if (now && after !== null && (offset || inResult(result, after, column, hidden))) return true
+    return old !== undefined && before !== null && !(newSurely && before === after)
   }
 
   /** Whether `row` sorts before the boundary row (or ties with it, when `orEqual`). Unknown order counts as before. */

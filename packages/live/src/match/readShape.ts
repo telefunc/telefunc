@@ -1,5 +1,5 @@
 export { analyzeRead }
-export type { ReadShape, Alias, TopAlias, ChildAlias, ExistsAlias, Join, Correlation, Route, SortKey, Bound }
+export type { ReadShape, Alias, TopAlias, ChildAlias, ExistsAlias, AntiAlias, Join, Correlation, Route, SortKey, Bound }
 export type { HiddenColumn, ScopedRead, Scoped, ScopedJoin, ScopedCorrelation }
 
 import { readsOfCalls, type Catalog, type Column, type Table } from '../core/catalog.js'
@@ -49,7 +49,7 @@ type ReadShape = {
 type HiddenColumn = { expression: string; column: Column | undefined }
 
 /** A table occurrence of the read, by how a change to its rows may alter the result. */
-type Alias = TopAlias | ChildAlias | ExistsAlias | (AliasOf & { role: 'other' })
+type Alias = TopAlias | ChildAlias | ExistsAlias | AntiAlias | (AliasOf & { role: 'other' })
 
 type AliasOf = {
   name: string
@@ -83,6 +83,9 @@ type ChildAlias = AliasOf & { role: 'child'; correlations: Correlation[] }
 /** The table of an `EXISTS` filtering the outer rows, tied to them by `correlation`; each result row carries how many
  *  rows it finds for it (`countHidden`). */
 type ExistsAlias = AliasOf & { role: 'exists'; correlation: Correlation; countHidden: number }
+
+/** The table of a `NOT EXISTS` filtering the outer rows, tied to them by `correlation`. */
+type AntiAlias = AliasOf & { role: 'anti'; correlation: Correlation }
 
 /** `column = partner.partnerColumn` holds on every result row, and the partner is an inner join or an `EXISTS`. */
 type Join = {
@@ -302,8 +305,11 @@ function analyzeSelect(
   for (const analyzeSubquery of subqueries) analyzeSubquery()
   for (const { conjunct, nullableOnly } of filters) {
     const sublink = conjunct.SubLink
+    const negated = conjunct.BoolExpr?.boolop === 'NOT_EXPR' ? conjunct.BoolExpr.args[0].SubLink : undefined
     if (flags.top && !nullableOnly && sublink?.subLinkType === 'EXISTS_SUBLINK')
       analyzeExists(sublink, scope, subFlags, analysis)
+    else if (flags.top && !nullableOnly && negated?.subLinkType === 'EXISTS_SUBLINK')
+      analyzeExists(negated, scope, subFlags, analysis, { negated: true })
     else if (flags.top && !nullableOnly && isInSubquery(sublink)) analyzeIn(sublink, scope, subFlags, analysis)
     else analyzeSublinks(conjunct, scope, subFlags, analysis)
   }
@@ -332,18 +338,25 @@ function analyzeSelect(
 }
 
 /** `EXISTS (SELECT … FROM child WHERE child.x = outer.y AND …)` in the outer `WHERE`: an outer row is in the result
- *  while the subquery finds rows for it. Needs one child table, tied to the outer rows by one equality only. */
+ *  while the subquery finds rows for it, or for `NOT EXISTS` (`negated`) while it finds none. Needs one child table,
+ *  tied to the outer rows by one equality only. */
 function analyzeExists(
   sublink: Node,
   scope: Scope,
   flags: { top: boolean; outputOnly: boolean },
   analysis: Analysis,
+  { negated = false } = {},
 ): void {
   const subquery = sublink.subselect.SelectStmt
   const child = oneTableOf(subquery, analyzeSelect(subquery, scope, flags, analysis))
   if (!child) return
   const outer = child.sub.edges.filter((e) => e.alias === child.alias && e.other !== child.alias)
   if (outer.length !== 1 || outerReferences(subquery.whereClause, child.sub) !== 1) return
+  // A row found takes its outer row out: nothing to count.
+  if (negated) {
+    filters(outer[0]!, 'anti', scope)
+    return
+  }
   const text = analysis.text && analysis.catalog.dialect.parenthesizedAt(analysis.text, sublink.location)
   if (text) counted(outer[0]!, `(SELECT count(*) FROM ${text} AS "__live_e")`, scope)
 }
@@ -382,12 +395,19 @@ function oneTableOf(subquery: Node, sub: Scope | undefined): { alias: Scoped; su
 /** The subquery's table `edge.alias` filters the outer rows of `edge.other` by how many of its rows `countQuery` finds
  *  for each, when they are rows of the read's result. */
 function counted(edge: Edge, countQuery: string, scope: Scope): boolean {
+  if (!filters(edge, 'exists', scope)) return false
+  edge.alias.countQuery = countQuery
+  edge.other.joins.push(joinOf(edge.other.table, edge.otherColumn, edge.alias, edge.column))
+  return true
+}
+
+/** The subquery's table `edge.alias` filters the outer rows of `edge.other` as `role` says, when they are rows of the
+ *  read's result. */
+function filters(edge: Edge, role: 'exists' | 'anti', scope: Scope): boolean {
   const { alias: child, column, other, otherColumn } = edge
   if (scope.aliases.get(other.name) !== other || other.role !== 'top' || other.nullable) return false
-  child.role = 'exists'
-  child.countQuery = countQuery
+  child.role = role
   child.correlations.push({ column, parent: other, parentColumn: otherColumn })
-  other.joins.push(joinOf(other.table, otherColumn, child, column))
   return true
 }
 
