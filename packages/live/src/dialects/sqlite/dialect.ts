@@ -1,6 +1,5 @@
 export { SQLITE, numberParams, paramValues, tokensOf }
 
-import type { Column } from '../../core/catalog.js'
 import { fromClauseIn, parenthesizedIn, topLevelFromIn, type Dialect } from '../../core/dialect.js'
 
 /**
