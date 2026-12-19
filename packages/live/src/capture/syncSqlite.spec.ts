@@ -26,6 +26,18 @@ DatabaseSync.prototype.prepare = function (this: DatabaseSync, text: string, ...
   }
 } as typeof prepare
 
+/** The start of a text node:sqlite refuses to run once, as an older SQLite refuses some: the capture runs its own
+ *  through `DatabaseSync.prototype.exec` too. */
+let refusedOnce: string | undefined
+const { exec } = DatabaseSync.prototype
+DatabaseSync.prototype.exec = function (this: DatabaseSync, text: string) {
+  if (refusedOnce && text.startsWith(refusedOnce)) {
+    refusedOnce = undefined
+    throw new Error(`refused: ${text}`)
+  }
+  return exec.call(this, text)
+}
+
 const folder = mkdtempSync(join(tmpdir(), 'live-sqlite-'))
 afterAll(() => rmSync(folder, { recursive: true, force: true }))
 const telefunc = (globalThis as any)._telefunc
@@ -510,6 +522,16 @@ describe('SQLite capture', () => {
       create table b (id integer primary key); insert into b values (1)`)
     const stale = await watch(db, text)
     db.exec(write)
+    expect(await stale()).toBe(1)
+  })
+
+  it("logs a connection's writes once its change log was set up, after a setup that failed", async () => {
+    const { db, path } = open(TWO_ROWS)
+    const stale = await watch(db, 'select x from t where id = 1')
+    const other = new DatabaseSync(path)
+    refusedOnce = 'CREATE TEMP TRIGGER'
+    expect(() => other.exec("update t set x = 'c' where id = 1")).toThrow('refused')
+    other.exec("update t set x = 'd' where id = 1")
     expect(await stale()).toBe(1)
   })
 })

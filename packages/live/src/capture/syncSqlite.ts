@@ -30,9 +30,7 @@ type RowsKind = 'objects' | 'arrays' | 'other'
 function captureSyncSqlite(driver: SyncSqlite, live: LiveDatabase) {
   assertUsage(!driver.inTransaction(), 'Wrap the SQLite database outside of a transaction.')
   const { db } = driver
-  const ready = () => {
-    for (const statement of live.readySync(db, (text) => driver.rows(text, [])[0]![0]!)) driver.exec(statement)
-  }
+  const ready = () => live.readySync(db, { query: (text) => driver.rows(text, [])[0]![0]!, exec: driver.exec })
   const runFollowUp = ({ text, values, done }: FollowUp) => {
     let rows: (string | null)[][] | undefined
     try {

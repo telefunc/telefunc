@@ -197,14 +197,15 @@ class LiveDatabase {
     }
   }
 
-  /** `ready()` on a driver that answers at once, before each statement on `connection`. Returns the statements that
-   *  set up its change log for the loaded catalog, to run on it next: once per connection and catalog. */
-  readySync(connection: object, query: (text: string) => string): string[] {
+  /** `ready()` on a driver that answers at once, before each statement on `connection`: sets up its change log for the
+   *  loaded catalog through `exec`, once per connection and catalog, again after a setup that failed. */
+  readySync(connection: object, { query, exec }: { query(text: string): string; exec(text: string): void }): void {
     if (!this.catalog) this.loaded(this.engine.loadCatalogSync!(query))
     const log = this.engine.changeLog
-    if (!log || this.loggedUpTo.has(connection)) return []
-    this.loggedUpTo.set(connection, Number(query(log.count)))
-    return log.setup(this.catalog!, JSON.parse(query(log.triggers)))
+    if (!log || this.loggedUpTo.has(connection)) return
+    const count = Number(query(log.count))
+    for (const statement of log.setup(this.catalog!, JSON.parse(query(log.triggers)))) exec(statement)
+    this.loggedUpTo.set(connection, count)
   }
 
   /** The statements of `text`, once `isReady()`, when sent one by one on any connection they do what `text` does: each
