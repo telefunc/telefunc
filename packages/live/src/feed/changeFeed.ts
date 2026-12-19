@@ -1,12 +1,18 @@
 export { ChangeFeed }
 
 import type { BroadcastTransport } from 'telefunc'
-import { getBroadcastPlane, getOrCreate, markHandled, unrefTimer, type BackendSubscription } from 'telefunc/__internal'
+import {
+  getBroadcastPlane,
+  getOrCreate,
+  markHandled,
+  transportBroadcastPlane,
+  unrefTimer,
+  type BackendSubscription,
+  type BroadcastPlane,
+} from 'telefunc/__internal'
 import { coarsen, PRECISION_BUDGET, type Change } from '../core/vocabulary.js'
 
 type Message = { origin: string; changes: Change[] }
-
-type Listener = (payload: string, ordering: { seq: number }) => void
 
 /** A message not through by then counts as lost: it's sent again (a duplicate only refetches twice). */
 const PUBLISH_DEADLINE_MS = 10_000
@@ -17,16 +23,11 @@ const RETRY_LAST_MS = 10_000
  *  transport of the app's may reorder or repeat messages. */
 const RECEIVED_WINDOW = 64
 
-/** What the feed publishes and subscribes through: the installed Broadcast backend, or the app's `transport`. */
-type Channel = {
-  publish(key: string, payload: string): unknown
-  subscribe(key: string, listener: Listener): BackendSubscription
-}
-
 /** Sends this host's committed changes to the other hosts, and hands theirs to `onRemote`, one key per table. A host
  *  is a process, or a session Durable Object on Cloudflare: several of those in one isolate are other hosts. */
 class ChangeFeed {
-  private readonly channel: Channel
+  /** What the feed publishes and subscribes through: the installed Broadcast, or the app's `transport`. */
+  private readonly plane: () => BroadcastPlane
   private readonly database: string
   private readonly onRemote: (changes: Change[]) => void
   private readonly origin = crypto.randomUUID()
@@ -40,7 +41,9 @@ class ChangeFeed {
   private readonly waiting = new Map<string, Change[]>()
 
   constructor(transport: BroadcastTransport | undefined, database: string, onRemote: (changes: Change[]) => void) {
-    this.channel = transport ? channelOf(transport) : INSTALLED_BROADCAST
+    const own = transport && transportBroadcastPlane(transport)
+    // The installed one is looked up at each use: configuring a transport replaces it.
+    this.plane = own ? () => own : getBroadcastPlane
     this.database = database
     this.onRemote = onRemote
   }
@@ -96,7 +99,7 @@ class ChangeFeed {
       timer = unrefTimer(setTimeout(overdue, PUBLISH_DEADLINE_MS))
     })
     try {
-      await Promise.race([this.channel.publish(this.key(table), JSON.stringify(message)), deadline])
+      await Promise.race([this.plane().publish(this.route(table), JSON.stringify(message)), deadline])
       return true
     } catch (err) {
       console.error(err)
@@ -107,7 +110,7 @@ class ChangeFeed {
   }
 
   private subscribe(table: string): BackendSubscription {
-    const subscription = this.channel.subscribe(this.key(table), (payload, { seq }) =>
+    const subscription = this.plane().subscribe(this.route(table), (payload, { seq }) =>
       this.receive(table, payload, seq),
     )
     // Closed at once, it failed: the next read subscribes again.
@@ -142,8 +145,8 @@ class ChangeFeed {
     if (message.origin !== this.origin) this.onRemote(message.changes)
   }
 
-  private key(table: string): string {
-    return `@telefunc/live:${this.database}:${table}`
+  private route(table: string) {
+    return { key: `@telefunc/live:${this.database}:${table}`, kind: 'text' } as const
   }
 }
 
@@ -155,61 +158,4 @@ function enqueue(waiting: Change[], changes: Change[]): void {
 
 function pause(ms: number): Promise<void> {
   return new Promise((resolve) => unrefTimer(setTimeout(resolve, ms)))
-}
-
-const INSTALLED_BROADCAST: Channel = {
-  publish: (key, payload) => getBroadcastPlane().publish({ key, kind: 'text' }, payload),
-  subscribe: (key, listener) => getBroadcastPlane().subscribe({ key, kind: 'text' }, listener),
-}
-
-/** An app's transport, as core's Broadcast takes it: a listener misses nothing from the moment `listen()` returns the
- *  function that stops it, or, where it returns `{ unsubscribe, ready }`, from the moment `ready` resolves. */
-function channelOf(transport: BroadcastTransport): Channel {
-  return {
-    publish: (key, payload) => transport.send(key, payload),
-    subscribe(key, listener) {
-      const listening = transport.listen(key, listener)
-      if (typeof listening === 'function')
-        return {
-          ready: Promise.resolve(),
-          state: () => 'ready',
-          onStateChange: () => () => {},
-          unsubscribe: async () => listening(),
-        }
-      let state: 'establishing' | 'ready' | 'closed' = 'establishing'
-      const listeners = new Set<(state: 'ready' | 'closed') => void>()
-      const settle = (next: 'ready' | 'closed') => {
-        if (state === 'closed') return
-        state = next
-        for (const onState of listeners) onState(next)
-      }
-      const ready = markHandled(
-        listening.ready.then(
-          () => settle('ready'),
-          async (error: unknown) => {
-            // Released before the read hears of the refusal, so that its next attempt isn't refused for this one.
-            try {
-              await listening.unsubscribe()
-            } catch (releaseError) {
-              console.error(releaseError)
-            }
-            settle('closed')
-            throw error
-          },
-        ),
-      )
-      return {
-        ready,
-        state: () => state,
-        onStateChange(onState) {
-          listeners.add(onState)
-          return () => listeners.delete(onState)
-        },
-        async unsubscribe() {
-          state = 'closed'
-          listening.unsubscribe()
-        },
-      }
-    },
-  }
 }

@@ -2,6 +2,7 @@ export {
   installBackend,
   configureBroadcastTransport,
   getBroadcastPlane,
+  transportBroadcastPlane,
   followBroadcastPlane,
   unfollowBroadcastPlane,
   backendPlane,
@@ -94,8 +95,14 @@ function unfollowBroadcastPlane(follower: BroadcastPlaneFollower): void {
 function getBroadcastPlane(): BroadcastPlane {
   if (state.broadcast) return state.broadcast
   const { transport } = state
-  const driver = transport ? new TransportBroadcastDriver({ transport }) : currentBackend().backend
-  return (state.broadcast = new BroadcastPlane({ driver }))
+  return (state.broadcast = transport
+    ? transportBroadcastPlane(transport)
+    : new BroadcastPlane({ driver: currentBackend().backend }))
+}
+
+/** Broadcast on `transport` alone, apart from the installed one: an add-on's messages on a transport the app gives it. */
+function transportBroadcastPlane(transport: BroadcastTransport): BroadcastPlane {
+  return new BroadcastPlane({ driver: new TransportBroadcastDriver({ transport }) })
 }
 
 /** The installed backend's `plane`, built on first use. */

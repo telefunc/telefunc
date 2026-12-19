@@ -67,8 +67,9 @@ export {
 export { isCloudflareWorkers } from '../../utils/isCloudflareWorkers.js'
 export { ChannelOverflowError } from '../../wire-protocol/channel/channelErrors.js'
 
-// An add-on that sends messages of its own over the installed Broadcast: `@telefunc/live`'s changes.
-export { getBroadcastPlane } from '../../wire-protocol/backend/install.js'
+// An add-on that sends messages of its own over the installed Broadcast, or over a transport the app gives it:
+// `@telefunc/live`'s changes.
+export { getBroadcastPlane, transportBroadcastPlane } from '../../wire-protocol/backend/install.js'
 export type { BroadcastPlane } from '../../wire-protocol/backend/broadcast/BroadcastPlane.js'
 
 // A Cloudflare extension: Room's session and authority Durable Objects.

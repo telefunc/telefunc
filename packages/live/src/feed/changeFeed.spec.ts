@@ -121,11 +121,15 @@ describe('ChangeFeed', () => {
 
     const refused = feed.watch(['public.notes'])!
     confirmations[1]!.reject(new Error('refused'))
-    await expect(refused).rejects.toThrow('refused')
+    await expect(refused).rejects.toHaveProperty('cause.message', 'refused')
     const again = feed.watch(['public.notes'])!
     confirmations[2]!.resolve()
     await expect(again).resolves.toBeUndefined()
-    expect(releaseErrors).toHaveBeenCalledOnce()
+    // The refusal, reported as any Broadcast subscription's, and the failed release.
+    expect(releaseErrors.mock.calls.map(([error]) => String(error))).toEqual([
+      expect.stringContaining('Backend subscription closed: text:%40telefunc%2Flive%3Aapp%3Apublic.notes'),
+      'Error: connection lost while releasing',
+    ])
     releaseErrors.mockRestore()
   })
 
