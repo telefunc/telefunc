@@ -131,7 +131,9 @@ function named(changes: Change[], locked: string[]): Change[] {
   return [...changes.filter((change) => change !== UNNAMED_TABLES), ...lockedChanges]
 }
 
-/** `changes`, as changes to any row of their tables. */
+/** `changes`, as changes to any row of their tables; `UNNAMED_TABLES` stays itself, for the locks to name. */
 function wholeTables(changes: Change[]): Change[] {
-  return [...new Set(changes.map((c) => c.table))].map((table) => ({ table, kind: 'unknown' }))
+  const tables = new Set(changes.filter((c) => c !== UNNAMED_TABLES).map((c) => c.table))
+  const whole = [...tables].map((table): Change => ({ table, kind: 'unknown' }))
+  return changes.includes(UNNAMED_TABLES) ? [...whole, UNNAMED_TABLES] : whole
 }

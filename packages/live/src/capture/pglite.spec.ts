@@ -737,3 +737,27 @@ describe('a live read filtering with an operator the matcher reads and one it do
     await pglite.close()
   })
 })
+
+describe("a transaction writing a table the catalog can't name and changing more than 10,000 rows", () => {
+  it('stales the reads of the tables it locked, not every read', async () => {
+    const pglite = await emptyPGlite()
+    await pglite.exec(`
+      create table t (id int primary key, x int);
+      insert into t select i, 0 from generate_series(1, 10001) i;
+      create table other (id int primary key);
+      create table audit (id serial primary key, what text);
+      create function audit() returns void language plpgsql as $$
+        begin execute 'insert into audit (what) values (''signup'')'; end $$;`)
+    liveDatabaseOf(pglite, {})
+    const texts = ['select what from audit', 'select id from other', 'select x from t where id = 1']
+    const reads = await Promise.all(texts.map((text) => watched(pglite, text)))
+    await pglite.transaction(async (tx) => {
+      await tx.query('select audit()')
+      for (let id = 1; id <= 10001; id += 5000)
+        await tx.query('update t set x = 1 where id between $1 and $1 + 4999', [id])
+    })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(reads.map((read) => read.stale())).toEqual([1, 0, 1])
+    await pglite.close()
+  })
+})
