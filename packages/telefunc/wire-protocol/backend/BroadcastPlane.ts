@@ -51,17 +51,24 @@ class BroadcastPlane {
     listener,
     binding,
   }: PlaneSubscribeOptions<Kind>): BackendSubscription {
-    const published = this.driver.published?.(route.key) ?? 0
-    if (published === 0) return this.subscriptions.subscribe({ source: route, delivers: route.kind, listener, binding })
-    // A consumer gets only what is published after it subscribed, as the driver fixed each publish's recipients.
     return this.subscriptions.subscribe({
       source: route,
       delivers: route.kind,
-      listener: (payload, ordering) => {
-        if (ordering.seq > published) listener(payload, ordering)
-      },
+      listener: this.fromNow(listener),
       binding,
     })
+  }
+
+  /** `listener`, which gets only what is published from now on: the in-memory backend may still hold publishes made
+   *  before, which it fixed the recipients of as they were made. */
+  fromNow<Listener extends (a: never, b: never) => unknown>(listener: Listener): Listener {
+    let live = false
+    const gated = this.driver.afterQueued?.(() => {
+      live = true
+    })
+    if (!gated) return listener
+    // Skipped, it answers nothing, as a listener may.
+    return ((a: never, b: never) => (live ? listener(a, b) : undefined)) as Listener
   }
 
   dispose(): void {

@@ -279,7 +279,6 @@ async function onJoinedBeforeReady() {
   const { promise: delivered, resolve } = Promise.withResolvers<void>()
   first.subscribe((msg) => seen.first.push(msg.n))
   await first.publish({ n: 1 })
-  addBackendFault({ op: 'published', key })
   second.subscribe((msg) => {
     seen.second.push(msg.n)
     if (msg.n === 2) resolve()
@@ -556,16 +555,22 @@ async function onBroadcastSeqAcrossSubscribers() {
   return seqs
 }
 
-/** A subscriber of both kinds holds a key. A listener's in-memory publishes queue: it gives the key text, binary and text,
- *  a second subscriber then subscribes to both kinds, and the key gets text once more. What the second got, the seqs of
- *  the first publish and of the queued ones, and what the first got with each seq. */
+/** A subscriber of both kinds holds a key, as does a channel of the key. A listener's in-memory publishes queue: it gives
+ *  the key text, binary and text, a second subscriber then subscribes to both kinds, as does the channel again, and the
+ *  key gets text once more. What the second subscriber, the channel's first and its second listeners got, the seqs of the
+ *  first publish and of the queued ones, and what the first subscriber got with each seq. */
 async function onBroadcastJoinWhileQueued() {
   const key = `room:join-queued:${crypto.randomUUID()}`
   const trigger = `room:join-trigger:${crypto.randomUUID()}`
   const held: string[] = []
+  const channel = new BroadcastChannel<string>({ key })
+  const original: Array<string | number> = []
+  const late: Array<string | number> = []
   const offs = [
     Broadcast.subscribe<string>(key, (message, { seq }) => held.push(`${message}:${seq}`)),
     Broadcast.subscribeBinary(key, (data, { seq }) => held.push(`${data.join()}:${seq}`)),
+    channel.subscribe((message) => original.push(message)),
+    channel.subscribeBinary((data) => original.push(...data)),
   ]
   // The key has an order before the listener's publishes.
   const { seq: t0 } = await Broadcast.publish(key, 't0')
@@ -580,33 +585,47 @@ async function onBroadcastJoinWhileQueued() {
       )
       offs.push(Broadcast.subscribe<string>(key, (message) => received.push(message)))
       offs.push(Broadcast.subscribeBinary(key, (data) => received.push(...data)))
+      offs.push(channel.subscribe((message) => late.push(message)))
+      offs.push(channel.subscribeBinary((data) => late.push(...data)))
     }),
   )
   await Broadcast.publish(trigger, 'go')
   const receipts = (await Promise.all(queued)).map(({ seq }) => seq)
   await Broadcast.publish(key, 't4')
   for (const off of offs) off()
-  return { received, t0, receipts, held }
+  return { received, original, late, t0, receipts, held }
 }
 
-/** Two subscribers of both kinds hold a key, and between them one that unsubscribes the second on a message. A listener's
- *  in-memory publishes queue: it gives the key text, then binary. What each of the two got. */
+/** Two subscribers of both kinds hold a key, and between them one that unsubscribes the second on a message; so do two
+ *  listeners of each kind of a channel of the key. A listener's in-memory publishes queue: it gives the key text, then
+ *  binary. What each of the two subscribers and of the channel's two got. */
 async function onBroadcastLeaveWhileQueued() {
   const key = `room:leave-queued:${crypto.randomUUID()}`
   const trigger = `room:leave-trigger:${crypto.randomUUID()}`
+  const channel = new BroadcastChannel<string>({ key })
   const subscribeBoth = (received: Array<string | number>) => [
     Broadcast.subscribe<string>(key, (message) => received.push(message)),
     Broadcast.subscribeBinary(key, (data) => received.push(...data)),
   ]
+  const listenBoth = (received: Array<string | number>) => [
+    channel.subscribe((message) => received.push(message)),
+    channel.subscribeBinary((data) => received.push(...data)),
+  ]
   const left: Array<string | number> = []
   const stayed: Array<string | number> = []
-  const offs = subscribeBoth(stayed)
+  const leftChannel: Array<string | number> = []
+  const stayedChannel: Array<string | number> = []
+  const offs = [...subscribeBoth(stayed), ...listenBoth(stayedChannel)]
   offs.push(
     Broadcast.subscribe(key, () => {
       for (const off of offLeaving) off()
     }),
+    channel.subscribe(() => {
+      for (const off of offLeavingChannel) off()
+    }),
   )
   const offLeaving = subscribeBoth(left)
+  const offLeavingChannel = listenBoth(leftChannel)
   const queued: Array<ReturnType<typeof Broadcast.publish>> = []
   offs.push(
     Broadcast.subscribe(trigger, () => {
@@ -616,7 +635,7 @@ async function onBroadcastLeaveWhileQueued() {
   await Broadcast.publish(trigger, 'go')
   await Promise.all(queued)
   for (const off of offs) off()
-  return { left, stayed }
+  return { left, stayed, leftChannel, stayedChannel }
 }
 
 /** Publishes once on each of `count` distinct keys, each without a subscriber, or each while one subscribes. */

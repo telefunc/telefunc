@@ -35,9 +35,8 @@ import { fieldOf, listOf, optionalFieldOf, present, textAt, textListOf, textOf }
  *  'subscribe' (the next matching subscribe throws, a refusal), 'deliver' (the next message a matching subscription
  *  gets is dropped), 'lost' (a matching subscription is lost right before its next message, as a store that keeps
  *  delivering while it restores its link), 'early' (the next matching subscription is ready only after its first
- *  message, as a store whose acknowledgment comes after what it delivered; each further time, one message later),
- *  'handoff' (the next matching Room commit's handoff rejects once it committed, as a fan-out that failed) or
- *  'published' (the next matching call answers 0, as a store that doesn't fix a publish's recipients, like Redis).
+ *  message, as a store whose acknowledgment comes after what it delivered; each further time, one message later)
+ *  or 'handoff' (the next matching Room commit's handoff rejects once it committed, as a fan-out that failed).
  *  `roomId`, or `key` (a Broadcast key, the start of a Room cell key the call reads or writes, a commit's or a
  *  subscription's lane kind or a required cell, or an operation's name), narrows what matches. */
 type BackendFault = { op: string; roomId?: string; key?: string; times?: number; after?: boolean }
@@ -164,8 +163,6 @@ function failing<Driver extends SubscriptionDriver<Source>>(memory: Driver): Dri
       if (op === 'subscribe') return subscribe
       const value = Reflect.get(target, op)
       if (typeof value !== 'function' || typeof op !== 'string') return value
-      if (op === 'published')
-        return (key: string) => (takeFault(op, { keys: [key] }) ? 0 : Reflect.apply(value, target, [key]))
       return (...args: unknown[]) => {
         const call = callOfArgs(op, args)
         if (op === 'commitLane' && takeFault('handoff', call)) {

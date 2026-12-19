@@ -226,7 +226,8 @@ class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
     // Both before its backend starts: it may deliver a message before its subscribe returns, which the listener hears,
     // and to which a listener may end the broadcast, which settles what waits with that end.
     const outcome = this.waitFor(kind)
-    const remove = this.subscribers[kind].add(callback, {
+    // Its route may be subscribed already, and get what the in-memory backend holds from before.
+    const remove = this.subscribers[kind].add(getBroadcastPlane().fromNow(callback), {
       ...options,
       onRemove: () => {
         // Removed, it can no longer take effect, unless its subscription failed first: once its close callbacks were

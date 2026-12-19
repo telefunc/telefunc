@@ -61,9 +61,9 @@ type BroadcastDriver = SubscriptionDriver<BroadcastRoute> & {
     route: BroadcastRoute<Kind>,
     payload: BroadcastPayload<Kind>,
   ): PublishResult | Promise<PublishResult>
-  /** Memory only, as it fixes a publish's recipients as it publishes: the `seq` of `key`'s last publish, so a consumer
-   *  joining a live attempt skips what was published before it. */
-  published?(key: string): number
+  /** Memory only, as it fixes a publish's recipients as it publishes: while publishes made from listeners wait, queues
+   *  `then` behind them and returns true, so a consumer that joins meanwhile skips what was published before it. */
+  afterQueued?(then: () => void): boolean
   /** The planes this backend serves; each is built on its first `backendPlane()` call, given the `kit` the extension
    *  passes it. */
   readonly planes?: readonly PlaneServer[]
