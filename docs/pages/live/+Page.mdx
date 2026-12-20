@@ -214,6 +214,8 @@ const { data: todos } = useQuery({
 
 > When the telefunction fails on a refetch, for example with an `Abort()`, the query gets its error.
 
+> A `queryFn` of your own wrapping the one `watch()` returns must return its data unchanged: an update puts the telefunction's new data in the cache. To show it in another shape, use TanStack Query's `select` option.
+
 ### Without a library
 
 ```ts
@@ -240,7 +242,7 @@ import { useSyncExternalStore } from 'react'
 const rows = useSyncExternalStore(todos.onChange, () => todos.data)
 ```
 
-A refetch that fails closes the `Live`, with the error your telefunction threw:
+A refetch that fails closes the `Live`, with the error the call gives the client: the `Abort()` your telefunction threw, or `Internal Server Error` for any other error (see <Link href="/error-handling" />):
 
 ```ts
 todos.onClose((err) => {
@@ -248,7 +250,7 @@ todos.onClose((err) => {
 })
 ```
 
-> At most one call runs at a time: changes arriving while it runs lead to one more call after it. While the server can't be reached, the `Live` keeps trying.
+> At most one call runs at a time: changes the client is told of while it runs lead to one more call after it, unless the `Live` closed. While the server can't be reached, the `Live` keeps trying.
 
 > `onChange()` and `onClose()` take a `signal`: aborting it removes the callback. `await todos.closed` resolves once it closed: to `null` after `close()`, else to the error.
 
@@ -318,13 +320,13 @@ When `@telefunc/live` can't tell whether a write changed the result (a function 
 
 ## Under load
 
-A query that keeps changing refetches at most every 100 ms, one refetch at a time, and its last change is always fetched.
+A query that keeps changing refetches at most every 100 ms, one refetch at a time, and while its `Live` is open, the last change the client is told of is always fetched.
 
 When many queries change at once, for example a public feed, the server tells clients to refetch as fast as it can serve them: right away while it has time to spare, in turn while it's busy. Writes stay fast, and results update as often as the server can afford.
 
-> On Postgres, identical queries (same SQL, same parameters, same connection pool or client) refetching at the same time run once on the database. Your telefunction still runs for each client, with its permission checks. A query calling a volatile function, such as `random()` or `nextval()`, or returning a value your driver parses into a class of your own, runs for each client.
+> On Postgres, identical queries (same SQL, same parameters, same connection pool or client) refetching at the same time can run once on the database, outside a transaction and on connections whose settings no statement changed. Your telefunction still runs for each client, with its permission checks. A query calling a volatile function, such as `random()` or `nextval()`, runs for each client, and so may one returning a value your driver parses into a class of your own.
 
-> A setting can change what a query returns: after a statement that may change one (`SET`, `set_config()`, a `DO` block, a procedure or a function of yours), the queries on its connection run on their own (on postgres.js, those of its client), until its transaction ends for a `LOCAL` setting, else until `RESET ALL` or the connection closes.
+> A setting can change what a query returns: after a statement that may change one (`SET`, `set_config()`, a `DO` block, a procedure or a function of yours), the queries on its connection run on their own until its transaction ends for a `LOCAL` setting, else until `RESET ALL`, `DISCARD ALL` or the connection closes: then they can run once again. On postgres.js, which doesn't tell which connection ran a statement, the queries of its client run on their own for good after a setting that isn't `LOCAL`.
 
 > Bun and Deno don't report how busy the server is: there, clients are told right away.
 
@@ -337,7 +339,7 @@ On several servers, a write refetches the queries on every server through the ba
 
 > With neither, a write is seen by the server that made it only.
 
-> A message lost on the way refetches every query reading the table it was about.
+> When a subscription loses readiness or a later sequence number reveals a gap, every query of that table refetches.
 
 
 ## See also
