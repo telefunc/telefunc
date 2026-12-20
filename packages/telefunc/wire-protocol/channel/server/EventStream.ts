@@ -37,6 +37,8 @@ class EventStream implements BufferedWireQueue {
   private readonly events: Uint8Array<ArrayBuffer>[] = []
   private offset = 0
   private eventsBytes = 0
+  /** When the stream last took a chunk of events, or opened. */
+  private pushedAt = performance.now()
   /** The wire's sender, which binds itself as the stream opens, before the stream can take anything. */
   private owner: WireQueueOwner | null = null
   /** Until `letGo`: the callback to run then, and, once closed, the timer that calls `letGo` after the page had time to
@@ -73,6 +75,10 @@ class EventStream implements BufferedWireQueue {
       onTaken: () => this.bound().onTaken(),
       touchTaskEnd: () => this.bound().touchTaskEnd(),
     })
+  }
+
+  get lastSentAt(): number {
+    return this.pushedAt
   }
 
   /** The bytes buffered in the stream: encoded copies of their frames, which nothing else accounts for. */
@@ -206,6 +212,7 @@ class EventStream implements BufferedWireQueue {
       }
       events.splice(0, taken)
       this.eventsBytes -= bytes
+      this.pushedAt = performance.now()
       if (!this.stream.push(textEncoder.encode(chunk))) return false
     }
     return true

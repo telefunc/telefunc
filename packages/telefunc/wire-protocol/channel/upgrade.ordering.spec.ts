@@ -57,6 +57,7 @@ function createHarness() {
               dropWaitingPublishes() {},
               dropWaitingFrom() {},
               copiedBytes: 0,
+              lastSentAt: 0,
               bind() {},
               endTask() {},
               whenLetGo: (onLetGo) => onLetGo(),

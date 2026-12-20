@@ -70,8 +70,8 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   private readonly memory = new MemoryAccount()
   /** The largest frame sent on the wire. */
   private largestSent = 0
-  /** When the wire last took a frame for its page, or opened. */
-  private sentAt = performance.now()
+  /** When the last receipt `uploadArrived` sent went. */
+  private progressAt = Number.NEGATIVE_INFINITY
   /** A RECONCILED is owed: what is sent meanwhile is held behind it. */
   private owed = false
   /** What was sent while a RECONCILED was owed, each channel's in order: channels' frames, which their replay also
@@ -172,6 +172,19 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   rideMs(): number {
     const rtt = Number.isFinite(this.path.baseRtt) ? this.path.baseRtt : this.pingInterval
     return this.pingInterval + heartbeatHold(this.pingInterval, this.transport.type) + rtt
+  }
+
+  /** Bytes of the page's streaming upload arrived. Its PING waits behind the frame they belong to, so once its event
+   *  stream took nothing for longer than the page waits to send it, the receipt goes, which tells the page the wire is
+   *  alive: at most one each such wait, however long it is held. */
+  uploadArrived(): void {
+    const { mode } = this
+    assert(mode.kind === 'buffered')
+    const now = performance.now()
+    // A quarter interval past the page's PING, whose PONG goes first where nothing holds it back.
+    if (now - Math.max(mode.queue.lastSentAt, this.progressAt) < 1.25 * this.pingInterval) return
+    this.progressAt = now
+    this.send(this.ingress.take())
   }
 
   /** `IngressOwner`: a RECEIPT owed past riding goes as any frame of the wire does. */
@@ -284,13 +297,7 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
       }
     }
     this.backlogRoom -= frame.byteLength
-    this.sentAt = performance.now()
     return true
-  }
-
-  /** When the wire last took a frame for its page, or opened: one held for a RECONCILED counts. */
-  get lastSentAt(): number {
-    return this.sentAt
   }
 
   /** Gives an admitted frame to the transport. */

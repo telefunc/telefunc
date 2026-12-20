@@ -70,8 +70,8 @@ class FrameReader {
   /** The source's read under way. */
   private reading: Promise<IteratorResult<Uint8Array<ArrayBuffer>>> | null = null
   private drained: Promise<void> | null = null
-  /** Called for each chunk the source yields, and with `partial` true as a frame that began waits for more bytes. */
-  onBytes?: (partial: boolean) => void
+  /** Called for each chunk the source yields. */
+  onBytes?: () => void
   /** Called once the source ends, read to its end. */
   onEnd?: () => void
 
@@ -161,7 +161,7 @@ class FrameReader {
       const { value, done } = await this.reading
       if (this.released) return null
       if (!done) {
-        this.onBytes?.(false)
+        this.onBytes?.()
         return value
       }
       const onEnd = this.onEnd
@@ -213,7 +213,6 @@ class FrameReader {
       let length = this.buffer.length
       try {
         while (length < n) {
-          if (length > 0) this.onBytes?.(true)
           const chunk = await this.pullBytes()
           if (chunk === null || this.state.tag !== 'reading') throw this.truncation()
           this.collected.push(chunk)

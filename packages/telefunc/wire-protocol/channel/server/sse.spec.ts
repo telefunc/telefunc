@@ -155,7 +155,10 @@ test('a page that stays silent past the ping deadline loses its wire', async () 
   expect(performance.now() - openedAt).toBeGreaterThanOrEqual(2_000)
 })
 
-test('a page whose streaming upload slows to a crawl behind a large frame keeps its wire, till the upload stops', async () => {
+/** A page on SSE alone, its channel registered on the server, whose upload the network takes up to 512 KiB ahead and
+ *  the request reads 4 KiB at a time: at once while `link.up` is `'fast'`, at about 80 kB/s once `'crawling'`, not at
+ *  all once `'stopped'`. The event stream of the open numbered `link.withheld` delivers nothing more from then on. */
+function pageOnSlowingLink() {
   const channel = new ServerChannel()
   const delivered: number[][] = []
   channel.listenBinary((bytes) => {
@@ -163,16 +166,13 @@ test('a page whose streaming upload slows to a crawl behind a large frame keeps 
     return 'ok'
   })
   getChannelMux().registerChannel(channel)
-  const pings = vi.spyOn(ChannelMux.prototype as unknown as { handlePing(): void }, 'handlePing')
-  const pongs = vi.spyOn(encode, 'pong')
-  let opens = 0
-  let link: 'fast' | 'crawling' | 'stopped' = 'fast'
+  const link = { up: 'fast' as 'fast' | 'crawling' | 'stopped', opens: 0, withheld: 0 }
   const fetchImpl = async (url: string | URL | Request, init: RequestInit = {}) => {
-    if (new Headers(init.headers).get('accept') === 'text/event-stream') opens++
+    const open = new Headers(init.headers).get('accept') === 'text/event-stream' ? ++link.opens : 0
     let body = init.body
-    // The request reads the upload 4 KiB at a time: at once on a fast link, then at about 80 kB/s, then no more.
     if (body instanceof ReadableStream) {
-      const reader = body.getReader()
+      const network = new TransformStream(undefined, new ByteLengthQueuingStrategy({ highWaterMark: 512 * 1024 }))
+      const reader = body.pipeThrough(network).getReader()
       let chunk = new Uint8Array(0)
       body = new ReadableStream<Uint8Array>(
         {
@@ -182,8 +182,8 @@ test('a page whose streaming upload slows to a crawl behind a large frame keeps 
               if (done) return controller.close()
               chunk = value
             }
-            if (link === 'stopped') await new Promise(() => {})
-            if (link === 'crawling' && chunk.length > 1024) await new Promise((resolve) => setTimeout(resolve, 50))
+            if (link.up === 'stopped') await new Promise(() => {})
+            if (link.up === 'crawling' && chunk.length > 1024) await new Promise((resolve) => setTimeout(resolve, 50))
             controller.enqueue(chunk.slice(0, 4096))
             chunk = chunk.subarray(4096)
           },
@@ -197,8 +197,18 @@ test('a page whose streaming upload slows to a crawl behind a large frame keeps 
       undefined,
     )
     assert(!(answer.body instanceof Readable))
+    let events = answer.body
+    if (open > 0 && events instanceof ReadableStream) {
+      events = events.pipeThrough(
+        new TransformStream({
+          transform: (chunk, controller) => {
+            if (link.withheld !== open) controller.enqueue(chunk)
+          },
+        }),
+      )
+    }
     const headers: [string, string][] = [['Content-Type', answer.contentType], ...answer.headers]
-    return new Response(answer.body, { status: answer.statusCode, headers })
+    return new Response(events, { status: answer.statusCode, headers })
   }
   const page = new ClientChannel({
     channelId: channel.id,
@@ -210,31 +220,79 @@ test('a page whose streaming upload slows to a crawl behind a large frame keeps 
       idleTimeout: 0,
     },
   })
+  return { channel, page, delivered, link }
+}
+
+test.each([
+  { upload: 'a large frame', sent: [[256 * 1024, 42, 42]], updates: false },
+  {
+    upload: 'a burst of frames',
+    sent: Array.from({ length: 12 }, (_, i) => [32 * 1024, 10 + i, 10 + i]),
+    updates: false,
+  },
+  { upload: 'a large frame, as the server sends updates', sent: [[256 * 1024, 10, 10]], updates: true },
+])(
+  'a page whose streaming upload slows to a crawl as it sends $upload keeps its wire',
+  async ({ sent, updates }) => {
+    const { channel, page, delivered, link } = pageOnSlowingLink()
+    const received: number[] = []
+    page.listenBinary((bytes) => void received.push(bytes.length))
+    const pings = vi.spyOn(ChannelMux.prototype as unknown as { handlePing(): void }, 'handlePing')
+    const pongs = vi.spyOn(encode, 'pong')
+    try {
+      await page.opened
+      // A fast transfer sizes the upload's frames, and what the page sends ahead, for the fast link.
+      expect(await page.sendBinary(new Uint8Array(512 * 1024).fill(7), { ack: true })).toBe('ok')
+      link.up = 'crawling'
+      // Each frame takes long to cross, and the page's PINGs wait behind them.
+      const frames = sent.map(([length, fill]) => new Uint8Array(length!).fill(fill!))
+      for (const frame of frames.slice(0, -1)) void page.sendBinary(frame)
+      const acked = page.sendBinary(frames.at(-1)!, { ack: true })
+      if (updates) {
+        // The server's updates fill the page's window, as the page's receipt for them waits behind the upload.
+        await channel.sendBinary(new Uint8Array(128 * 1024))
+        for (let i = 0; i < 15; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 200))
+          await channel.sendBinary(new Uint8Array(8 * 1024))
+        }
+      }
+      expect(await acked).toBe('ok')
+      expect(link.opens).toBe(1)
+      expect(delivered).toEqual([[512 * 1024, 7, 7], ...sent])
+      // Each PONG answers a PING the server read.
+      expect(pongs.mock.calls.length).toBe(pings.mock.calls.length)
+      if (updates) {
+        await vi.waitFor(() => expect(received).toEqual([128 * 1024, ...Array<number>(15).fill(8 * 1024)]))
+      }
+    } finally {
+      page.abort()
+      channel.close()
+      pings.mockRestore()
+      pongs.mockRestore()
+    }
+  },
+  15_000,
+)
+
+test('a page whose streaming upload crawls drops its wire by its ping deadline once it hears nothing, or the upload stops', async () => {
+  const { channel, page, link } = pageOnSlowingLink()
   try {
     await page.opened
-    // A fast transfer sizes the upload's frames for the fast link.
     expect(await page.sendBinary(new Uint8Array(512 * 1024).fill(7), { ack: true })).toBe('ok')
-    link = 'crawling'
-    // Its frame takes longer than the ping deadline to cross, and the page's PINGs wait behind it.
-    expect(await page.sendBinary(new Uint8Array(256 * 1024).fill(42), { ack: true })).toBe('ok')
-    expect(opens).toBe(1)
-    expect(delivered).toEqual([
-      [512 * 1024, 7, 7],
-      [256 * 1024, 42, 42],
-    ])
-    // Each PONG answers a PING the server read.
-    expect(pongs.mock.calls.length).toBe(pings.mock.calls.length)
-
-    // The upload stops mid-frame: the page hears nothing more, and drops the wire by its ping deadline.
+    link.up = 'crawling'
     page.sendBinary(new Uint8Array(256 * 1024).fill(1), { ack: true }).catch(() => {})
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    // The upload still arrives, which keeps the server's side of the wire up: only the page's deadline ends it.
+    link.withheld = 1
+    await vi.waitFor(() => expect(link.opens).toBe(2), { timeout: 3_500, interval: 20 })
+    // The upload stops in the middle of the next frame: the server sends no more receipts, and the page hears nothing.
+    page.sendBinary(new Uint8Array(256 * 1024).fill(2), { ack: true }).catch(() => {})
     await new Promise((resolve) => setTimeout(resolve, 1_200))
-    link = 'stopped'
-    await vi.waitFor(() => expect(opens).toBe(2), { timeout: 3_500, interval: 20 })
+    link.up = 'stopped'
+    await vi.waitFor(() => expect(link.opens).toBe(3), { timeout: 3_500, interval: 20 })
   } finally {
     page.abort()
     channel.close()
-    pings.mockRestore()
-    pongs.mockRestore()
   }
 }, 15_000)
 

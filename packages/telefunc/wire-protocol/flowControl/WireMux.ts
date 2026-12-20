@@ -36,6 +36,8 @@ interface BufferedWireQueue extends WireQueue {
   /** Whether channel `ix`'s frames wait here. */
   dataWaits(ix: number): boolean
   readonly copiedBytes: number
+  /** When the transport last took what it sends, or opened. */
+  readonly lastSentAt: number
   /** Binds the wire's sender, once, before the transport can take anything. */
   bind(owner: WireQueueOwner): void
   /** What this task handed goes as it ends. */

@@ -122,8 +122,6 @@ type WireState = {
   beat: ReturnType<typeof setInterval>
   /** When the wire last delivered a frame, or the ping deadline was last set. */
   lastReceivedAt: number
-  /** When the wire last delivered a whole frame, or opened. */
-  lastFrameAt: number
   /** The frames the page sends in PIECEs, put back together. */
   fragments: Fragments
   recvChain: Promise<unknown> | null
@@ -275,7 +273,6 @@ class ChannelMux implements UpgradeStagesOwner {
         deadWireTimer: new DeadlineTimer({ unref: true }),
         beat: unrefTimer(setInterval(() => this.onBeat(entry), this.options.pingInterval)),
         lastReceivedAt: 0,
-        lastFrameAt: performance.now(),
         fragments: new Fragments(),
         recvChain: null,
         messageReconcile: null,
@@ -464,7 +461,6 @@ class ChannelMux implements UpgradeStagesOwner {
     const now = performance.now()
     state.recvBacklog.add(channelOf(rawFrame), byteLength, 1)
     state.lastReceivedAt = now
-    state.lastFrameAt = now
     const exec = (): Promise<ReconcileOutcome | null> => this.runInboundTurn(entry, rawFrame, byteLength)
     if (tag === TAG.PING || tag === TAG.RECEIPT || tag === TAG.RECEIPT_REQ) return exec()
     if (tag !== TAG.RECONCILE) return this.chainRecv(entry, exec)
@@ -483,7 +479,7 @@ class ChannelMux implements UpgradeStagesOwner {
   /** The frame a piece completes is dispatched as one that came whole. */
   private receivePiece(entry: WireEntry, rawFrame: Uint8Array<ArrayBuffer>): Promise<ReconcileOutcome | null> {
     const { state } = entry
-    state.lastReceivedAt = state.lastFrameAt = performance.now()
+    state.lastReceivedAt = performance.now()
     const piece = decodeClientFrame(rawFrame)
     assert(piece.tag === TAG.PIECE)
     // Pieces let a frame exceed the runtime's limit on one message, so its total is checked against that limit here.
@@ -510,18 +506,20 @@ class ChannelMux implements UpgradeStagesOwner {
     return stage.earlyLeft >= 0
   }
 
-  /** Bytes reached `wire`: while a frame takes longer than the ping deadline to arrive, they show the wire is alive. The
-   *  page's PING waits behind that frame, so once it is still `partial` an interval after the last frame, with nothing
-   *  sent to the page for as long, a RECEIPT shows the page that the wire is alive. */
-  onWireBytes(wire: Wire, partial: boolean): void {
+  /** Bytes reached `wire`: while a frame takes longer than the ping deadline to arrive, they show the wire is alive. */
+  onWireBytes(wire: Wire): void {
     const entry = this.wires.get(wire)
     if (!entry) return
-    const now = performance.now()
-    entry.state.lastReceivedAt = now
-    if (!partial || entry.holds === null) return
-    const { pingInterval } = this.options
-    if (now - entry.state.lastFrameAt < pingInterval || now - entry.sender.lastSentAt < pingInterval) return
-    entry.sender.send(entry.sender.ingress.take())
+    entry.state.lastReceivedAt = performance.now()
+  }
+
+  /** Bytes of its streaming upload reached `wire`: they show the wire is alive, and the page's PING waits behind the
+   *  frame they belong to, so its sender may tell the page the wire is alive (`WireSender.uploadArrived`). */
+  onUploadBytes(wire: Wire): void {
+    const entry = this.wires.get(wire)
+    if (!entry) return
+    entry.state.lastReceivedAt = performance.now()
+    if (entry.holds !== null) entry.sender.uploadArrived()
   }
 
   /** Checks the frame's size and the receive backlog before anything reads the frame. Each tag has its own cap, so a
