@@ -74,8 +74,11 @@ class PathEstimate {
   private nextMark = 1
   private lastMarkAt = Number.NEGATIVE_INFINITY
   private markedUpTo = 0
+  /** When bytes were last handed. */
+  private lastSentAt = Number.NEGATIVE_INFINITY
   /** The busy run under way, by the first mark it sends: data handed with every mark answered and less than a mark's
-   *  worth in flight, after a pass that ended with nothing waiting, starts the next. Two marks of one busy run bound a rate. */
+   *  worth in flight, after a pass that ended with nothing waiting, starts the next, as does data after the path stood
+   *  idle (`stoodIdle`). Two marks of one busy run bound a rate. */
   private busy = 1
   /** Data waited for a measured path's room since the last mark: the rate up to the next is the path's, not only what
    *  the sender had. */
@@ -166,25 +169,39 @@ class PathEstimate {
 
   /** `units` that count were handed to the carrier now. */
   handed(units: number): void {
+    const now = performance.now()
     // With every mark answered and less than a mark's worth in flight, which draws no receipt of its own, after a pass
-    // that ended with nothing waiting, a busy run begins: the bytes before it say nothing of it.
-    if (this.from === null && this.markedUpTo <= this.took && this.flight < WIRE_MARK_MIN_BYTES) {
-      const now = performance.now()
-      this.busy = this.nextMark
-      this.tookAtRunStart = this.took
-      // The next delivery rate spans from now, and counts only the bytes handed from now.
-      this.deliveredFrom = this.sent
-      this.deliveredAt = now
-      this.firstSentAt = now
-      if (this.quietSince(now) && this.measured) this.resume(now)
+    // that ended with nothing waiting, a busy run begins: the bytes before it say nothing of it. So it does where the
+    // path stood idle, whatever went unmarked before.
+    const answered = this.from === null && this.markedUpTo <= this.took
+    if ((answered && this.flight < WIRE_MARK_MIN_BYTES) || this.stoodIdle(now)) {
+      this.startRun(now)
+      if (this.quietSince(now) && this.measured && !this.onPrior) this.resume(now)
     }
-    this.from ??= { sent: this.sent, at: performance.now() }
+    this.from ??= { sent: this.sent, at: now }
+    this.lastSentAt = now
     this.sent += units
+  }
+
+  /** A busy run begins at `now`: the next delivery rate spans from now, and counts only the bytes handed from now. */
+  private startRun(now: number): void {
+    this.busy = this.nextMark
+    this.tookAtRunStart = this.took
+    this.deliveredFrom = this.sent
+    this.deliveredAt = now
+    this.firstSentAt = now
+  }
+
+  /** Whether the path stood idle past `LOSSY_RTT_WINDOW_MS` at `now`: its last pass ended with nothing waiting and every
+   *  mark answered, and since then nothing was handed and no receipt timed a mark. */
+  private stoodIdle(now: number): boolean {
+    const answered = this.from === null && this.markedUpTo <= this.took
+    return answered && now - this.lastSentAt > LOSSY_RTT_WINDOW_MS && this.quietSince(now)
   }
 
   /** A pass over what waits ended, `blocked` where data waits for room or for its carrier to take it: the busy run goes
    *  on, however empty the path gets meanwhile. Otherwise the next bytes start a new one where every mark is answered
-   *  and less than a mark's worth is in flight, so that no rate takes in the time the path stood idle. */
+   *  and less than a mark's worth is in flight, or where the path stood idle, so that no rate takes in the idle. */
   rests(blocked: boolean): void {
     // Before a rate is measured, data waits on the send-ahead's own window: that says nothing of the path.
     this.held ||= blocked && this.measured
@@ -379,10 +396,12 @@ class PathEstimate {
     this.cycleAt = now
   }
 
-  /** The path stood idle past `LOSSY_RTT_WINDOW_MS` and data comes again at `now`: its capacity is a prior, at whose pace
-   *  lossy values go, its probe's first round under way. Its rounds say nothing of the path now, which may have changed:
-   *  no lossy value falls behind by its time on the path till a new round the path bound measures it. */
+  /** The path stood idle past `LOSSY_RTT_WINDOW_MS` and data comes again at `now`: a busy run begins, its capacity is a
+   *  prior, at whose pace lossy values go, its probe's first round under way. Its rounds say nothing of the path now,
+   *  which may have changed: no lossy value falls behind by its time on the path till a new round the path bound
+   *  measures it. */
   private resume(now: number): void {
+    this.startRun(now)
     this.rounds.length = 0
     this.onPrior = true
     this.cycleAt = now
@@ -491,6 +510,8 @@ class PathEstimate {
    *  the pipe fills, or ahead of the pace while it drains. A value that goes commits its share of the pace; one held
    *  records the wait, which contests a measured path. */
   takesLossy(bytes: number, now: number): boolean {
+    // After an idle, the path resumes before a value waits on it: bytes left unmarked before the idle may fill its room.
+    if (this.measured && !this.onPrior && this.stoodIdle(now)) this.resume(now)
     const { flight } = this
     if (!this.paces) {
       if (flight === 0 || this.room() > 0) return this.sendsLossy()

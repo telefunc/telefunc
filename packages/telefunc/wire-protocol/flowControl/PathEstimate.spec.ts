@@ -405,6 +405,36 @@ describe('the lossy pace', () => {
     expect(path.fallsBehind(524_288, now, now)).toBe(false)
     expect(path.fallsBehind(524_288, now - (path.baseRtt + LOSSY_CONFIRM_SLACK_MS + 1), now)).toBe(true)
   })
+
+  // The same path's last 256 KiB went with no mark behind them, so no receipt read them before it stood idle.
+  test.each(['data', 'a lossy value'])(
+    'values fall behind by their wait alone after the path stood idle with bytes unmarked, %s coming first',
+    (first) => {
+      const { path, send, deliver } = link({ rate: 512, oneWay: 2 })
+      send(32_768)
+      send(32_768)
+      deliver()
+      path.handed(262_144)
+      path.rests(false)
+      // A short gap keeps the busy run, and its rounds.
+      vi.advanceTimersByTime(10)
+      path.handed(1)
+      path.rests(false)
+      expect(path.fallsBehind(524_288, performance.now(), performance.now())).toBe(true)
+      const rate = path.rate
+      vi.advanceTimersByTime(18_500)
+      const now = performance.now()
+      if (first === 'data') path.handed(65_536)
+      else expect(path.takesLossy(65_536, now)).toBe(false)
+      expect(path.fallsBehind(524_288, now, now)).toBe(false)
+      // The mark behind them times only what went after the idle.
+      const mark = reqOf(path.takeDueMark(now, first === 'data' ? null : 'lossy')).mark
+      vi.advanceTimersByTime(4)
+      path.receipt(receiptOf(path.sent, mark, Math.floor(now + 2)), now + 4)
+      expect(path.rate).toBeGreaterThanOrEqual(rate)
+      expect(path.fallsBehind(524_288, now + 4, now + 4)).toBe(false)
+    },
+  )
 })
 
 describe('the gain cycle', () => {
