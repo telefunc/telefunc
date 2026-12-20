@@ -147,16 +147,21 @@ Router.prototype.route = function (this: Router, change: unknown) {
 
 // ── Open-loop load ──
 
-let seed = 1
-const random = () => {
-  seed = (seed * 16807) % 2147483647
-  return seed / 2147483647
+/** Numbers in [0, 1) that `seed` decides. Reads and writes draw from their own: how their timers interleave changes
+ *  neither's rows. */
+function makeRandom(seed: number): () => number {
+  return () => {
+    seed = (seed * 16807) % 2147483647
+    return seed / 2147483647
+  }
 }
+const writeRandom = makeRandom(1)
+const readRandom = makeRandom(2)
 let maxId = USERS * TODOS_PER_USER
 
 async function write(i: number) {
-  const r = random()
-  const todo = 1 + Math.floor(random() * maxId)
+  const r = writeRandom()
+  const todo = 1 + Math.floor(writeRandom() * maxId)
   const at = new Date(Date.UTC(2026, 10, 11, 0, 0, 0, i))
   if (r < 0.4)
     await db
@@ -172,12 +177,12 @@ async function write(i: number) {
     maxId++
     await db
       .insert(todos)
-      .values({ userId: 1 + Math.floor(random() * USERS), text: `new ${i}`, done: false, updatedAt: at })
+      .values({ userId: 1 + Math.floor(writeRandom() * USERS), text: `new ${i}`, done: false, updatedAt: at })
   } else await db.delete(todos).where(eq(todos.id, todo))
 }
 
 async function read() {
-  const { close } = await call(1 + Math.floor(random() * USERS))
+  const { close } = await call(1 + Math.floor(readRandom() * USERS))
   close()
 }
 
