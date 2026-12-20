@@ -6,7 +6,7 @@ import { hostLocal } from 'telefunc/__internal'
 import { accessAnswered, type Access, type Catalog, type Table } from '../core/catalog.js'
 import { tablesChangedBy, type Cascade } from '../core/effects.js'
 import { coarsen, HIDDEN_PREFIX, PRECISION_BUDGET, rowOf, type Change, type Row } from '../core/vocabulary.js'
-import { ChangeFeed } from '../feed/changeFeed.js'
+import { ChangeFeed, type Watching } from '../feed/changeFeed.js'
 import { operandValues, type OperandValue } from '../match/operands.js'
 import type { ReadShape } from '../match/readShape.js'
 import { Router } from '../match/router.js'
@@ -582,7 +582,7 @@ class LiveDatabase {
     const operands = !shape.operandQuery ? [] : operandsKey ? this.knownOperands.get(operandsKey) : undefined
     const read = new WatchedRead(shape, sql.values, operands, {
       router: this.host().router,
-      unconfirmed: this.watchTables(shape),
+      listen: this.listenerOf(shape),
     })
     read.watch(live)
     return read
@@ -865,13 +865,14 @@ class LiveDatabase {
     this.access = new Map()
   }
 
-  /** Listens to the other servers' changes to the tables `shape` reads (`ChangeFeed.watch()`): a row's change goes to
-   *  its table only, a change to any row of any table to `*`. */
-  private watchTables(shape: ReadShape): Promise<void> | undefined {
+  /** What listens to the other servers' changes to the tables `shape` reads, on each call (`ChangeFeed.watch()`): a
+   *  row's change goes to its table only, a change to any row of any table to `*`. */
+  private listenerOf(shape: ReadShape): () => Watching {
     const { aliases, alsoReads } = shape
     const tables =
-      alsoReads === 'all' ? this.catalog!.tables.keys() : [...aliases.map((alias) => alias.table.id), ...alsoReads]
-    return this.feedOf(this.host()).watch(['*', ...tables])
+      alsoReads === 'all' ? [...this.catalog!.tables.keys()] : [...aliases.map((alias) => alias.table.id), ...alsoReads]
+    const feed = this.feedOf(this.host())
+    return () => feed.watch(['*', ...tables])
   }
 }
 

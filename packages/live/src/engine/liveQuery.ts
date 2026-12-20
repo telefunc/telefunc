@@ -26,14 +26,19 @@ async function readLive<T>(query: () => Promise<T>, wrapper: string): Promise<Li
   // Outside a telefunction call made by a client (SSR, a script), nobody can watch the result.
   if (!request) return new LiveCell(await query())
   const live = new LiveQuery(request)
-  // Awaited inside the scope: an ORM's query (a Drizzle builder, a Prisma `all()`) runs when awaited.
-  const value = await running.run(live, async () => await query())
-  assertUsage(live.hasReads(), `.live() sent no query through a database wrapped by ${wrapper}`)
-  if (live.unconfirmed.size === 0) return new LiveCell(value, [live])
-  // A read may have missed another server's change: the query runs again once none can be missed.
-  live.release()
-  await Promise.all(live.unconfirmed)
-  return readLive(query, wrapper)
+  try {
+    // Awaited inside the scope: an ORM's query (a Drizzle builder, a Prisma `all()`) runs when awaited.
+    const value = await running.run(live, async () => await query())
+    assertUsage(live.hasReads(), `.live() sent no query through a database wrapped by ${wrapper}`)
+    if (live.unconfirmed.size === 0) return new LiveCell(value, [live])
+    // A read may have missed another server's change: the query runs again once none can be missed.
+    live.release()
+    await Promise.all(live.unconfirmed)
+    return await readLive(query, wrapper)
+  } finally {
+    // Its tables were listened to until another run's reads listen to them, or no read can.
+    live.stopListening()
+  }
 }
 
 function currentQuery(): LiveQuery | undefined {
@@ -45,6 +50,8 @@ class LiveQuery implements LiveSource {
   private readonly reads = new Set<WatchedRead>()
   /** Its reads' `WatchedRead.unconfirmed`. */
   readonly unconfirmed = new Set<Promise<void>>()
+  /** While `readLive()` runs it: what stops listening to its reads' tables, watched or not. */
+  private listening: (() => void)[] | undefined = []
   private readonly listeners = new Set<() => void>()
   private recorded = false
   private isChanged = false
@@ -60,6 +67,7 @@ class LiveQuery implements LiveSource {
   /** Called by `read.watch()`. */
   add(read: WatchedRead): void {
     this.recorded = true
+    this.listening?.push(read.keepListening())
     if (read.unconfirmed) this.unconfirmed.add(read.unconfirmed)
     if (this.isChanged) read.unwatch(this)
     else this.reads.add(read)
@@ -98,5 +106,10 @@ class LiveQuery implements LiveSource {
   release(): void {
     for (const read of this.reads) read.unwatch(this)
     this.reads.clear()
+  }
+
+  stopListening(): void {
+    for (const stop of this.listening ?? []) stop()
+    this.listening = undefined
   }
 }

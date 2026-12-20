@@ -2,6 +2,7 @@ export { WatchedRead, SharedReads, keyOfValues, copyRows }
 export type { Joined }
 
 import type { LiveQuery } from './liveQuery.js'
+import type { Watching } from '../feed/changeFeed.js'
 import { LiveRead } from '../match/liveRead.js'
 import type { OperandValue } from '../match/operands.js'
 import type { ReadShape } from '../match/readShape.js'
@@ -17,6 +18,10 @@ class WatchedRead {
   /** Settles once the other servers' changes to its tables reach this one: until then its result may lack one. */
   readonly unconfirmed: Promise<void> | undefined
   private readonly router: Router
+  /** Listens to the other servers' changes to its tables (`ChangeFeed.watch()`), once more on each call. */
+  private readonly listen: () => Watching
+  /** Its own listening, until nobody watches it. */
+  private readonly watching: Watching
   private readonly watchers = new Set<LiveQuery>()
 
   /** `operands`: the shape's operands' values, when already known (`undefined`: filed by no value until they are). */
@@ -24,13 +29,15 @@ class WatchedRead {
     shape: ReadShape,
     params: readonly unknown[],
     operands: readonly OperandValue[] | undefined,
-    { router, unconfirmed }: { router: Router; unconfirmed: Promise<void> | undefined },
+    { router, listen }: { router: Router; listen: () => Watching },
   ) {
     this.read = new LiveRead(shape, params, operands, () => {
       for (const query of [...this.watchers]) query.changed()
     })
     this.router = router
-    this.unconfirmed = unconfirmed
+    this.listen = listen
+    this.watching = listen()
+    this.unconfirmed = this.watching.unconfirmed
     router.add(this.read)
   }
 
@@ -54,7 +61,15 @@ class WatchedRead {
 
   unwatch(query: LiveQuery): void {
     this.watchers.delete(query)
-    if (this.watchers.size === 0) this.router.remove(this.read)
+    if (this.watchers.size > 0) return
+    this.router.remove(this.read)
+    this.watching.release()
+  }
+
+  /** Listens to its tables until the returned function is called, watched or not. */
+  keepListening(): () => void {
+    const watching = this.listen()
+    return () => watching.release()
   }
 
   /** The statement failed: nobody watches what it read. */

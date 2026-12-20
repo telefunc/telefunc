@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { BroadcastTransport } from 'telefunc'
+import { config, type BroadcastTransport } from 'telefunc'
 import type { Change } from '../core/vocabulary.js'
 import { ChangeFeed } from './changeFeed.js'
 
@@ -32,20 +32,24 @@ function failingOnce(failure: 'throws' | 'never settles') {
   return transport
 }
 
-/** A transport whose messages the test delivers, with the sequence numbers it picks, as another server sent them. */
+/** A transport whose messages the test delivers, with the sequence numbers it picks, as another server sent them;
+ *  `listened`: the keys listened to now. */
 function deliveredByTest() {
-  const listeners = new Set<Listener>()
+  const listeners = new Map<Listener, string>()
   const transport = {
-    listen(_key: string, listener: Listener) {
-      listeners.add(listener)
+    listen(key: string, listener: Listener) {
+      listeners.set(listener, key)
       return () => listeners.delete(listener)
     },
+    listenBinary: () => () => {},
+    send: () => ({ seq: 0, timestamp: 0 }),
+    sendBinary: () => ({ seq: 0, timestamp: 0 }),
   } as unknown as BroadcastTransport
   const deliver = (seq: number, change: Change) => {
     const payload = JSON.stringify({ origin: 'another server', changes: [change] })
-    for (const listener of listeners) listener(payload, { seq, timestamp: 0 })
+    for (const listener of listeners.keys()) listener(payload, { seq, timestamp: 0 })
   }
-  return { transport, deliver }
+  return { transport, deliver, listened: () => [...listeners.values()] }
 }
 
 const todo1: Change = {
@@ -122,17 +126,17 @@ describe('ChangeFeed', () => {
     } as unknown as BroadcastTransport
     const feed = new ChangeFeed(transport, 'app', () => {})
     let confirmed = false
-    void feed.watch(['public.todos'])!.then(() => (confirmed = true))
+    void feed.watch(['public.todos']).unconfirmed!.then(() => (confirmed = true))
     await Promise.resolve()
     expect(confirmed).toBe(false)
     confirmations[0]!.resolve()
     await vi.waitFor(() => expect(confirmed).toBe(true))
-    expect(feed.watch(['public.todos'])).toBeUndefined()
+    expect(feed.watch(['public.todos']).unconfirmed).toBeUndefined()
 
-    const refused = feed.watch(['public.notes'])!
+    const refused = feed.watch(['public.notes']).unconfirmed!
     confirmations[1]!.reject(new Error('refused'))
     await expect(refused).rejects.toHaveProperty('cause.message', 'refused')
-    const again = feed.watch(['public.notes'])!
+    const again = feed.watch(['public.notes']).unconfirmed!
     confirmations[2]!.resolve()
     await expect(again).resolves.toBeUndefined()
     // The refusal, reported as any Broadcast subscription's, and the failed release.
@@ -141,6 +145,40 @@ describe('ChangeFeed', () => {
       'Error: connection lost while releasing',
     ])
     releaseErrors.mockRestore()
+  })
+
+  it('receives the messages of a transport replacing another, numbered anew, once listened to again', async () => {
+    const [first, second] = [deliveredByTest(), deliveredByTest()]
+    config.broadcast.transport = first.transport
+    const received: Change[] = []
+    const feed = new ChangeFeed(undefined, 'app', (changes) => received.push(...changes))
+    feed.watch(['public.todos'])
+    first.deliver(1, todo1)
+    first.deliver(2, todo2)
+    config.broadcast.transport = second.transport
+    await vi.advanceTimersByTimeAsync(0)
+    feed.watch(['public.todos'])
+    second.deliver(1, todo1)
+    second.deliver(2, todo2)
+    expect(received).toEqual([todo1, todo2, { table: 'public.todos', kind: 'unknown' }, todo1, todo2])
+  })
+
+  it('stops listening to a table once nothing holds it, as losing no message, and to the schema never', async () => {
+    const { transport, listened } = deliveredByTest()
+    const received: Change[] = []
+    const feed = new ChangeFeed(transport, 'app', (changes) => received.push(...changes))
+    const [first, second] = [feed.watch(['*', 'public.todos']), feed.watch(['*', 'public.todos'])]
+    first.release()
+    first.release()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(listened()).toEqual(['@telefunc/live:app:*', '@telefunc/live:app:public.todos'])
+    second.release()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(listened()).toEqual(['@telefunc/live:app:*'])
+    feed.watch(['public.todos'])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(listened()).toEqual(['@telefunc/live:app:*', '@telefunc/live:app:public.todos'])
+    expect(received).toEqual([])
   })
 
   for (const failure of ['throws', 'never settles'] as const) {

@@ -4,11 +4,12 @@ import { citext } from '@electric-sql/pglite/contrib/citext'
 import { eq, isNull, sql } from 'drizzle-orm'
 import { integer, pgTable } from 'drizzle-orm/pg-core'
 import { drizzle } from 'drizzle-orm/pglite'
-import { REQUEST_CONTEXT } from 'telefunc'
-import { describe, expect, it } from 'vitest'
+import { REQUEST_CONTEXT, type BroadcastTransport } from 'telefunc'
+import { describe, expect, it, vi } from 'vitest'
 import { liveDrizzle } from '@telefunc/live/drizzle'
 import { liveDatabaseOf } from './database.js'
 import { readLive } from '../engine/liveQuery.js'
+import type { LiveCell } from '../live/live.js'
 import { emptyPGlite } from '../test/pglite.js'
 
 const store = ((globalThis as any)._telefunc['getContext/async.ts'].asyncStore ??= new AsyncLocalStorage())
@@ -105,6 +106,42 @@ describe('a transaction updating a table of 16 partitions', () => {
     },
     30_000,
   )
+})
+
+describe('a live read on a transport confirming its listeners later', () => {
+  it('runs once more once they are confirmed, and stops listening to its table once the client lets go', async () => {
+    const pglite = await emptyPGlite()
+    await pglite.exec('create table p (id int primary key, v int); insert into p values (1, 2)')
+    const listens: string[] = []
+    const listening = new Set<string>()
+    const confirmations: (() => void)[] = []
+    const transport = {
+      listen(key: string) {
+        listens.push(key)
+        listening.add(key)
+        const { promise, resolve } = Promise.withResolvers<void>()
+        confirmations.push(resolve)
+        return { ready: promise, unsubscribe: () => listening.delete(key) }
+      },
+      listenBinary: () => () => {},
+      send: () => ({ seq: 0, timestamp: 0 }),
+      sendBinary: () => ({ seq: 0, timestamp: 0 }),
+    } as unknown as BroadcastTransport
+    liveDatabaseOf(pglite, { transport })
+    const reading = store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+      readLive(() => pglite.query('select * from p where id = 1'), 'the spec'),
+    )
+    await vi.waitFor(() => expect(confirmations).toHaveLength(2))
+    for (const confirm of confirmations) confirm()
+    const cell = (await reading) as LiveCell<{ rows: unknown[] }>
+    expect(cell.send().rows).toEqual([{ id: 1, v: 2 }])
+    // The run once confirmed listens on the subscriptions the first run started.
+    expect(listens.map((key) => key.split(':').at(-1))).toEqual(['*', 'public.p'])
+    cell.release()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect([...listening].map((key) => key.split(':').at(-1))).toEqual(['*'])
+    await pglite.close()
+  })
 })
 
 describe('two in-memory PGlite databases', () => {

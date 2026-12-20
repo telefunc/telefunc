@@ -1,9 +1,9 @@
 export { ChangeFeed }
+export type { Watching }
 
 import type { BroadcastTransport } from 'telefunc'
 import {
   getBroadcastPlane,
-  getOrCreate,
   markHandled,
   transportBroadcastPlane,
   unrefTimer,
@@ -13,6 +13,16 @@ import {
 import { coarsen, PRECISION_BUDGET, SCHEMA_CHANGE, type Change } from '../core/vocabulary.js'
 
 type Message = { origin: string; changes: Change[] }
+
+/** Tables listened to until `release()`; `unconfirmed`, while a change to one may not arrive yet, settles once it can. */
+type Watching = { unconfirmed: Promise<void> | undefined; release(): void }
+
+/** A table's subscription, how many `Watching` hold it, and what stops following its state. */
+type Listening = { subscription: BackendSubscription; holders: number; stopFollowing: () => void }
+
+/** A subscription's highest sequence number received, and those of the last `RECEIVED_WINDOW`, each at its number
+ *  modulo `RECEIVED_WINDOW`. */
+type Received = { highest: number | undefined; recent: number[] }
 
 /** A message not through by then counts as lost: it's sent again (a duplicate only refetches twice). */
 const PUBLISH_DEADLINE_MS = 10_000
@@ -32,10 +42,7 @@ class ChangeFeed {
   private readonly onRemote: (changes: Change[]) => void
   private readonly origin = crypto.randomUUID()
   /** By table. */
-  private readonly subscriptions = new Map<string, BackendSubscription>()
-  /** Per table: the highest sequence number received, and those of the last `RECEIVED_WINDOW`, each at its number
-   *  modulo `RECEIVED_WINDOW`. */
-  private readonly received = new Map<string, { highest: number; recent: number[] }>()
+  private readonly listening = new Map<string, Listening>()
   /** Per table, while a message is on the way: the changes committed since, sent together once it's through, or
    *  with its own if it was lost. */
   private readonly waiting = new Map<string, Change[]>()
@@ -48,16 +55,28 @@ class ChangeFeed {
     this.onRemote = onRemote
   }
 
-  /** Listens to `tables`' changes: while one may not arrive yet, returns a promise settled once it can. */
-  watch(tables: Iterable<string>): Promise<void> | undefined {
+  /** Listens to `tables`' changes, a table until no `Watching` holds it. The schema's (`*`) stay listened to: the
+   *  catalog kept here needs another host's schema change. */
+  watch(tables: Iterable<string>): Watching {
     const establishing: Promise<void>[] = []
+    const held: [string, Listening][] = []
     for (const table of tables) {
-      const subscription = this.subscriptions.get(table) ?? this.subscribe(table)
-      if (subscription.state() !== 'ready') establishing.push(subscription.ready)
+      const listening = this.listening.get(table) ?? this.subscribe(table)
+      if (table !== '*') {
+        listening.holders++
+        held.push([table, listening])
+      }
+      if (listening.subscription.state() !== 'ready') establishing.push(listening.subscription.ready)
     }
-    if (establishing.length === 0) return undefined
+    let released = false
+    const release = () => {
+      if (released) return
+      released = true
+      for (const [table, listening] of held) if (--listening.holders === 0) this.stop(table, listening)
+    }
     // A read that failed doesn't wait for it.
-    return markHandled(Promise.all(establishing).then(() => {}))
+    const unconfirmed = establishing.length === 0 ? undefined : markHandled(Promise.all(establishing).then(() => {}))
+    return { unconfirmed, release }
   }
 
   publish(changes: Change[]): void {
@@ -109,31 +128,45 @@ class ChangeFeed {
     }
   }
 
-  private subscribe(table: string): BackendSubscription {
+  private subscribe(table: string): Listening {
+    // Numbered by this subscription's transport: one replacing it numbers its messages anew.
+    const received: Received = { highest: undefined, recent: [] }
     const subscription = this.plane().subscribe(this.route(table), (payload, { seq }) =>
-      this.receive(table, payload, seq),
+      this.receive(table, payload, seq, received),
     )
     // Closed at once, it failed: the next read subscribes again.
-    if (subscription.state() === 'closed') return subscription
-    this.subscriptions.set(table, subscription)
-    subscription.onStateChange((state) => {
-      if (state === 'ready') return
-      // It may have missed messages: any row of the table may have changed.
-      this.onRemote([lost(table)])
-      if (state === 'closed' && this.subscriptions.get(table) === subscription) this.subscriptions.delete(table)
-    })
-    return subscription
+    if (subscription.state() === 'closed') return { subscription, holders: 0, stopFollowing: () => {} }
+    const listening: Listening = {
+      subscription,
+      holders: 0,
+      stopFollowing: subscription.onStateChange((state) => {
+        if (state === 'ready') return
+        // It may have missed messages: any row of the table may have changed.
+        this.onRemote([lost(table)])
+        if (state === 'closed' && this.listening.get(table) === listening) this.listening.delete(table)
+      }),
+    }
+    this.listening.set(table, listening)
+    return listening
   }
 
-  private receive(table: string, serialized: string, seq: number): void {
-    // The first message of a table follows on from none.
-    const received = getOrCreate(this.received, table, () => ({ highest: seq - 1, recent: [] }))
+  /** No read listens to `table` any more: closing its subscription misses nothing. */
+  private stop(table: string, listening: Listening): void {
+    if (this.listening.get(table) !== listening) return
+    this.listening.delete(table)
+    listening.stopFollowing()
+    listening.subscription.unsubscribe()
+  }
+
+  private receive(table: string, serialized: string, seq: number, received: Received): void {
+    // The first message follows on from none.
+    const highest = received.highest ?? seq - 1
     const slot = seq % RECEIVED_WINDOW
-    if (seq > received.highest) {
+    if (seq > highest) {
       // A message was lost on the way: any row of the table may have changed.
-      if (seq !== received.highest + 1) this.onRemote([lost(table)])
+      if (seq !== highest + 1) this.onRemote([lost(table)])
       received.highest = seq
-    } else if (received.highest - seq >= RECEIVED_WINDOW) {
+    } else if (highest - seq >= RECEIVED_WINDOW) {
       // Too old to tell whether it was received already: any row may have changed.
       return this.onRemote([lost(table)])
     } else if (received.recent[slot] === seq) {
