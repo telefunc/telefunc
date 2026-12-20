@@ -55,6 +55,7 @@ class LoneMember implements PageLink {
     end.onClose(() => {
       this.presenceTick.stop()
       participant._onLeft({ type: 'disconnected' })
+      this.room.mirror.model.applyClosed({ type: 'disconnected' })
     })
     // Held from its channel's open: before it, the channel reads disconnected.
     end.onOpen(() => participant._holdOnPage())
@@ -89,6 +90,7 @@ class LoneMember implements PageLink {
     if (req.__r === 'req-leave') {
       this.presenceTick.stop()
       this.participant._onLeft({ type: 'left' })
+      this.room.mirror.model.applyClosed({ type: 'disconnected' })
       void this.end.close()
     }
     return value
