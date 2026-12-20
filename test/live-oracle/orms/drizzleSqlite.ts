@@ -23,7 +23,7 @@ import {
 import { except, integer, real, sqliteTable, text, union } from 'drizzle-orm/sqlite-core'
 import { liveDrizzle } from '@telefunc/live/drizzle'
 import { RAW_READS, rawReads, SQLITE_RAW_READS } from '../rawReads.ts'
-import { failsNotNull, ranAnyway, refusedNotNull, rolledBack } from './rollBack.ts'
+import { failsNotNull, ranAnyway, refusedNotNull, rolledBack, SKIPPED } from './rollBack.ts'
 import type { OrmDriver } from './types.ts'
 
 /** Drizzle's `tx.rollback()` throws it. */
@@ -67,6 +67,11 @@ const todosRelations = relations(todos, ({ one }) => ({
 const schema = { users, todos, tags, usersRelations, todosRelations }
 
 const NICKS = ['ann', 'ANN', 'Bob', 'bob', 'cy', 'Dee']
+
+/** Whether user `id` exists: a rollback's first statement writes a todo of theirs, which fails without them, and the
+ *  rollback is then `SKIPPED`. */
+const hasUser = async (db: any, id: number) =>
+  (await db.select({ id: users.id }).from(users).where(eq(users.id, id))).length > 0
 
 /** A todo with an id neither sequence reaches, so no user has it, and a tag on it; a new user owns it, as a racing
  *  delete may have left none. `insertTaggedUser` then inserts a user with that id. Query builders, since Drizzle's D1
@@ -359,7 +364,8 @@ function createDrizzleSqlite(
             .run()
           tx.update(todos).set({ done: true }).where(eq(todos.id, todo)).run()
         }),
-      txRollback: ({ user, text }) => {
+      txRollback: async ({ user, text }) => {
+        if (!(await hasUser(db, user))) return SKIPPED
         try {
           db.transaction((tx: any) => {
             tx.insert(todos)
@@ -425,13 +431,15 @@ function withAsyncTransactions(batches: OrmDriver, driver: OrmDriver, db: any): 
           await newTodo(tx, user, text)
           await tx.update(todos).set({ done: true }).where(eq(todos.id, todo))
         }),
-      txRollback: ({ user, text }) =>
-        db
+      txRollback: async ({ user, text }) => {
+        if (!(await hasUser(db, user))) return SKIPPED
+        await db
           .transaction(async (tx: any) => {
             await newTodo(tx, user, text)
             tx.rollback()
           })
-          .catch((err: unknown) => rolledBack(err, isRollback)),
+          .catch((err: unknown) => rolledBack(err, isRollback))
+      },
       savepointRollback: ({ todo, user, text }) =>
         db.transaction(async (tx: any) => {
           await tx.update(todos).set({ text }).where(eq(todos.id, todo))
@@ -468,12 +476,12 @@ function withBatches(driver: OrmDriver, db: any): OrmDriver {
         db.batch([newTodo(user, text), db.update(todos).set({ done: true }).where(eq(todos.id, todo))]),
       insertOrphanTag: ({ text }) => db.batch(orphanTag(db, text)),
       // The second statement always fails (`name` is `NOT NULL`): the batch is refused, and the first undone with it.
-      // The first fails first when the user is gone: the write is then refused for its data, as any other is.
       txRollback: async ({ user, text }) => {
+        if (!(await hasUser(db, user))) return SKIPPED
         try {
           await db.batch([newTodo(user, text), db.run(sql`insert into users (name, team) values (null, 1)`)])
         } catch (err) {
-          refusedNotNull(err)
+          refusedNotNull(err, 1)
           return
         }
         throw new Error('A batch committed although one of its statements failed')

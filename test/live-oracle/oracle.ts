@@ -35,6 +35,7 @@ import { createPrisma } from './orms/prisma.ts'
 import { createPrismaSqlite } from './orms/prismaSqlite.ts'
 import type { OrmDriver, ReadArgs, WriteArgs } from './orms/types.ts'
 import { roles, seed, USERS } from './schema.ts'
+import { SKIPPED, Unexpected } from './orms/rollBack.ts'
 import { sqliteSeed } from './sqliteSchema.ts'
 import { arrayOf, SPELLED_COLUMNS, spell } from './spellings.ts'
 import { derived, type LiveCell } from '../../packages/live/dist/live/live.js'
@@ -499,10 +500,10 @@ const SESSION_WRITES = ['setPath', 'notesPath', 'stampRead']
 const writesBeforeHalf = writeNames.filter((name) => !SESSION_WRITES.includes(name))
 
 /** How often each write ran, and how often the database refused it for its data. */
-const writeRuns = new Map<string, { runs: number; refused: number }>()
+const writeRuns = new Map<string, { runs: number; refused: number; skipped: number }>()
 
 function ran(write: string): void {
-  const runs = writeRuns.get(write) ?? { runs: 0, refused: 0 }
+  const runs = writeRuns.get(write) ?? { runs: 0, refused: 0, skipped: 0 }
   runs.runs++
   writeRuns.set(write, runs)
 }
@@ -514,7 +515,7 @@ const failedWrites: string[] = []
 async function runWrite(write: string, args: WriteArgs): Promise<void> {
   try {
     // A synchronous driver throws at once.
-    await writer.writes[write]!(args)
+    if ((await writer.writes[write]!(args)) === SKIPPED) writeRuns.get(write)!.skipped++
   } catch (err) {
     writeFailed(write, err)
   }
@@ -525,7 +526,7 @@ async function runWrite(write: string, args: WriteArgs): Promise<void> {
  *  widened role's write would cause. */
 function writeFailed(write: string, err: unknown): void {
   const sqlState = sqlStateOf(err)
-  if (sqlState !== undefined && refusedForData(sqlState, err)) {
+  if (!(err instanceof Unexpected) && sqlState !== undefined && refusedForData(sqlState, err)) {
     writeRuns.get(write)!.refused++
     if (VERBOSE) console.log(`write ${write} refused: ${String(err).slice(0, 120)}`)
   } else failedWrites.push(`${write} (SEED=${SEED}, ${sqlState ?? 'no code'}): ${String(err).slice(0, 200)}`)
@@ -703,7 +704,15 @@ console.log(
 )
 console.log(`writes failed other than by the database: ${failedWrites.length}`)
 const runs = [...writeRuns].sort(([a], [b]) => a.localeCompare(b))
-console.log(`writes refused of run: ${runs.map(([write, r]) => `${write} ${r.refused}/${r.runs}`).join(', ')}`)
+console.log(
+  `writes refused of run: ${runs.map(([write, r]) => `${write} ${r.refused}/${r.runs}${r.skipped ? ` (${r.skipped} skipped)` : ''}`).join(', ')}`,
+)
+// A rollback that ran is one whose writes ran before it undid them: neither refused nor skipped.
+const unwitnessed = ROLLED_BACK_WRITES.filter((write) => {
+  const r = writeRuns.get(write)
+  return r !== undefined && r.refused + r.skipped === r.runs
+})
+console.log(`rollbacks never run: ${unwitnessed.length}${unwitnessed.map((write) => ` ${write}`).join('')}`)
 const scripted = [...SCRIPTED_WRITES.values()]
 console.log(
   `reads a rolled-back write changed: ${rolledBackChanges.length}${rolledBackChanges
@@ -740,6 +749,7 @@ const failed =
   rolledBackChanges.length > 0 ||
   rolledBackInvalidations.length > 0 ||
   noCase.length > 0 ||
+  unwitnessed.length > 0 ||
   sharedVolatile.length > 0 ||
   misshared.length > 0 ||
   receiverLost
