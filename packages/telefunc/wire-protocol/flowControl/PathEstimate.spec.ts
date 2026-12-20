@@ -4,10 +4,17 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { Ingress } from './Ingress.js'
 import { PathEstimate } from './PathEstimate.js'
 import { TaskEnd } from './TaskEnd.js'
-import { decode, type Receipt } from '../wire/frame.js'
+import { decode, encode, type Receipt } from '../wire/frame.js'
+import { SocketSender } from '../wire/SocketSender.js'
+import { StreamSender } from '../wire/StreamSender.js'
 import { TAG } from '../wire/tags.js'
 import { ProtocolViolationError } from '../wire/protocolViolation.js'
-import { LOSSY_CONFIRM_SLACK_MS, WIRE_MARK_MIN_BYTES, WIRE_SEND_AHEAD_MIN_BYTES } from '../constants.js'
+import {
+  LOSSY_CONFIRM_SLACK_MS,
+  WIRE_COPY_RETRY_MS,
+  WIRE_MARK_MIN_BYTES,
+  WIRE_SEND_AHEAD_MIN_BYTES,
+} from '../constants.js'
 
 beforeEach(() => vi.useFakeTimers({ now: 0, toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'] }))
 afterEach(() => vi.useRealTimers())
@@ -433,6 +440,86 @@ describe('the lossy pace', () => {
       path.receipt(receiptOf(path.sent, mark, Math.floor(now + 2)), now + 4)
       expect(path.rate).toBeGreaterThanOrEqual(rate)
       expect(path.fallsBehind(524_288, now + 4, now + 4)).toBe(false)
+    },
+  )
+})
+
+/** A `carrier`'s sender, whose path measured 512 B/ms in a round the path bound: unless `freeAtStart`, its socket holds
+ *  no copies and its stream asks for nothing till `frees` runs. */
+function senderOn(carrier: 'socket' | 'stream', { freeAtStart }: { freeAtStart: boolean }) {
+  let free = freeAtStart
+  const sender =
+    carrier === 'socket'
+      ? new SocketSender({
+          socket: { send() {}, copiesOnSend: true },
+          owner: { copyRoom: () => (free ? Number.POSITIVE_INFINITY : 0), rider: () => null, onRoom() {} },
+          pingInterval: 1_000,
+          touchTaskEnd() {},
+        })
+      : new StreamSender({
+          path: new PathEstimate(),
+          write: () => free,
+          flush: () => free,
+          unitBytes: (bytes) => bytes,
+          frameBytes: (size) => size,
+          pingInterval: () => 1_000,
+          rider: () => null,
+          asking: true,
+          onTaken() {},
+          touchTaskEnd() {},
+        })
+  // Two marks behind 32 KiB each, answered 64 ms later, the second's bytes held for room.
+  const { path } = sender
+  for (const held of [false, true]) {
+    path.handed(32_768)
+    path.rests(held)
+    const mark = reqOf(path.mark(performance.now())).mark
+    path.rests(false)
+    vi.advanceTimersByTime(64)
+    path.receipt(receiptOf(path.sent, mark, performance.now() - 2), performance.now())
+  }
+  const frees = () => {
+    free = true
+    if (sender instanceof StreamSender) sender.asks()
+    else vi.advanceTimersByTime(WIRE_COPY_RETRY_MS)
+  }
+  return { sender, frees }
+}
+
+// Opening another channel on the wire sends a RECONCILE, then the path stands idle.
+describe('a control frame', () => {
+  test.each([
+    ['socket', 'whole'],
+    ['socket', 'in pieces'],
+    ['stream', 'whole'],
+  ] as const)('ends its pass on a %s, going %s, so that the path resumes after it stood idle', (carrier, going) => {
+    const { sender } = senderOn(carrier, { freeAtStart: true })
+    const { path } = sender
+    expect(path.fallsBehind(524_288, performance.now(), performance.now())).toBe(true)
+    // The releases of 10,000 channels take more than a piece.
+    const released = going === 'whole' ? [] : Array.from({ length: 10_000 }, (_, ix) => ix)
+    const reconcile = encode.reconcile({ sessionId: 'session', attempt: 2, open: [], released })
+    expect(reconcile.byteLength > path.sizes(1_000).piece).toBe(going === 'in pieces')
+    sender.send(reconcile)
+    sender.endTask()
+    vi.advanceTimersByTime(17_500)
+    const now = performance.now()
+    expect(path.takesLossy(65_536, now)).toBe(true)
+    expect(path.fallsBehind(524_288, now, now)).toBe(false)
+  })
+
+  test.each(['socket', 'stream'] as const)(
+    'leaves the busy run of data that waits on a %s through the idle',
+    (carrier) => {
+      const { sender, frees } = senderOn(carrier, { freeAtStart: false })
+      const { path } = sender
+      sender.send(encode.reconcile({ sessionId: 'session', attempt: 2, open: [] }))
+      sender.send(encode.binary(0, new Uint8Array(1_000), 1))
+      sender.endTask()
+      vi.advanceTimersByTime(17_500)
+      frees()
+      const now = performance.now()
+      expect(path.fallsBehind(524_288, now, now)).toBe(true)
     },
   )
 })

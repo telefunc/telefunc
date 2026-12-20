@@ -218,6 +218,7 @@ class StreamSender {
     if (rider !== null) this.hand(rider)
     this.written = false
     this.asking = this.flush()
+    if (this.waiting.size === 0) this.path.rests(false)
   }
 
   /** Writes `frame`, and a PIECE descriptor's `slice`, counted where the receiver counts it. */

@@ -158,6 +158,7 @@ class SocketSender implements WireQueue {
       const slice = frame.subarray(at, Math.min(frame.byteLength, at + piece))
       this.hand(encode.piece(route.route, route.routeSeq, route.kind, frame.byteLength, slice))
     }
+    if (this.mux.size === 0) this.path.rests(false)
   }
 
   /** Takes a RECEIPT that arrived at `at`, then sends what the room it freed allows. */
@@ -305,6 +306,7 @@ class SocketSender implements WireQueue {
     const mark = this.path.takeDueMark(performance.now(), null)
     if (mark !== null) this.gather(mark, false)
     this.flush()
+    if (this.mux.size === 0) this.path.rests(false)
   }
 
   /** Hands the socket `message` alone, behind what was gathered, the carried frames riding ahead of it. */
