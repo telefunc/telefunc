@@ -1236,6 +1236,35 @@ describe('a live read of a table and a child table of it', () => {
       'update c set w = 1',
       'insert into c values (12, 1, 1, 0)',
     ],
+    ...[
+      ['a set-returning function lists the rows of', 'unnest(array(select id from c where c.pid = p.id))'],
+      ['a set-returning function counts', 'generate_series(1, (select count(*) from c where c.pid = p.id))'],
+    ].flatMap(([how, target]) => [
+      [
+        `the subquery ${how}, for its first row`,
+        `select p.id, ${target} from p order by p.id`,
+        'update c set w = 1',
+        'insert into c values (12, 3, 1, 0)',
+      ],
+      [
+        `the subquery ${how}, for its last row`,
+        `select p.id, ${target} from p order by p.id`,
+        'update c set w = 1',
+        'delete from c where id = 10',
+      ],
+    ]),
+    [
+      'an EXISTS listing a set-returning function, for its first row',
+      'select p.id from p where exists (select generate_series(1, 3) from c where c.pid = p.id) order by p.id',
+      'update c set w = 1',
+      'insert into c values (12, 3, 1, 0)',
+    ],
+    [
+      'an EXISTS listing a set-returning function, for its last row',
+      'select p.id from p where exists (select generate_series(1, 3) from c where c.pid = p.id) order by p.id',
+      'update c set w = 1',
+      'delete from c where id = 10',
+    ],
     [
       'the subquery a page is ordered by the name Postgres gives it',
       'select p.id, (select min(v) from c where c.pid = p.id) from p order by min nulls first, p.id limit 1',

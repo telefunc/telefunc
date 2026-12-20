@@ -46,6 +46,7 @@ type CatalogRow = {
     plpgsql: string | null,
   ][]
   volatileFunctions: string[]
+  setReturningFunctions: string[]
   aggregates: string[]
   domains: [schema: string, name: string, baseSchema: string, baseName: string][]
   tables: {
@@ -123,6 +124,7 @@ select json_build_object(
     join pg_namespace n on n.oid = p.pronamespace join pg_language l on l.oid = p.prolang
     where n.nspname not in ('pg_catalog', 'information_schema') and p.prorettype <> 'trigger'::regtype),
   'volatileFunctions', (select coalesce(json_agg(distinct p.proname), '[]') from pg_proc p where p.provolatile = 'v'),
+  'setReturningFunctions', (select coalesce(json_agg(distinct p.proname), '[]') from pg_proc p where p.proretset),
   'aggregates', (select coalesce(json_agg(distinct p.proname), '[]') from pg_proc p where p.prokind = 'a'),
   'domains', (select coalesce(json_agg(json_build_array(n.nspname, t.typname, bn.nspname, bt.typname)), '[]')
     from domain_bases db join pg_type t on t.oid = db.oid join pg_namespace n on n.oid = t.typnamespace
@@ -292,6 +294,7 @@ async function loadCatalog(query: (text: string) => Promise<string>): Promise<Ca
         .map(([name]) => name),
       ...unreadDefaults,
     ]),
+    setReturningFunctions: new Set(row.setReturningFunctions),
     aggregates: new Set(row.aggregates),
     defaultSearchPath: row.searchPath,
     domainBases(typeNames) {

@@ -1,6 +1,6 @@
 export { analyzeSelect }
 
-import { readsOfCalls, type Catalog, type Column, type Table } from '../core/catalog.js'
+import { mayReturnSet, readsOfCalls, type Catalog, type Column, type Table } from '../core/catalog.js'
 import { names, quote, splitAnd, walk, type Node, type RangeVar } from '../core/tree.js'
 import { compareAlike } from '../core/types.js'
 import { ALWAYS } from './condition.js'
@@ -414,11 +414,11 @@ function isCte(name: string, scope: Scope): boolean {
 
 /** `EXISTS (SELECT … FROM child WHERE child.x = outer.y AND …)` in the outer `WHERE`: an outer row is in the result
  *  while the subquery finds rows for it, or for `NOT EXISTS` (`negated`) while it finds none. Needs one child table,
- *  tied to the outer rows by one equality only. */
+ *  tied to the outer rows by one equality only, each of its rows one row of the subquery. */
 function analyzeExists(sublink: Node, scope: Scope, analysis: Analysis, flags: Flags & { negated?: boolean }): void {
   const subquery = sublink.subselect.SelectStmt
   const child = oneTableOf(subquery, analyzeSelect(subquery, scope, analysis, flags))
-  if (!child) return
+  if (!child || mayReturnSet(subquery.targetList, analysis.catalog)) return
   const outer = child.sub.edges.filter((e) => e.alias === child.alias && e.other !== child.alias)
   if (outer.length !== 1 || outerReferences(subquery.whereClause, child.sub) !== 1) return
   // A row found takes its outer row out: nothing to count.

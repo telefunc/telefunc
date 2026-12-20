@@ -148,6 +148,8 @@ function catalogOf(answer: string, changeLog: boolean): Catalog {
     functionsSettingSession: new Set(),
     calls: calledFunctions,
     volatileFunctions: new Set(VOLATILE_FUNCTIONS),
+    // A table-valued function is called in a FROM only.
+    setReturningFunctions: new Set(),
     // By the names the lowering calls them, too.
     aggregates: new Set((row.aggregates ?? BUILT_IN_AGGREGATES).flatMap((name) => [name, AGGREGATES[name] ?? name])),
     defaultSearchPath: ['main'],

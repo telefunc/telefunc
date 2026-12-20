@@ -1,8 +1,8 @@
-export { accessAnswered, accessOf, callsVolatile, readsOfCalls, writesOfCalls, union }
+export { accessAnswered, accessOf, callsVolatile, mayReturnSet, readsOfCalls, writesOfCalls, union }
 export type { Access, AccessRow, Catalog, RoleAccess, Column, Table, ForeignKey, Write, Written }
 
 import type { Dialect } from './dialect.js'
-import type { Node, RangeVar } from './tree.js'
+import { names, walk, type Node, type RangeVar } from './tree.js'
 import type { TableSet } from './vocabulary.js'
 
 /** The kinds of write that fire a table's triggers and rules. */
@@ -135,6 +135,9 @@ type Catalog = {
   /** The volatile functions of every schema, built-in ones included (`random()`, `nextval()`, `clock_timestamp()`):
    *  two calls may return different values. */
   volatileFunctions: Set<string>
+  /** The functions of every schema an overload of which returns a set (`generate_series()`, `unnest()`): called in a
+   *  select list, a row becomes as many rows as the set has, none for an empty one. */
+  setReturningFunctions: Set<string>
   /** The `search_path` of the session that loaded the catalog, which every session starts with. */
   defaultSearchPath: readonly string[]
   /** The types the domains a type name may mean are over, through domains over domains: of the domain of that name in
@@ -159,6 +162,18 @@ function union(sets: TableSet[]): TableSet {
 /** Whether `node` calls one of `Catalog.volatileFunctions`. */
 function callsVolatile(node: unknown, catalog: Catalog): boolean {
   return catalog.calls(node).some((name) => catalog.volatileFunctions.has(name))
+}
+
+/** Whether `node` calls one of `Catalog.setReturningFunctions` outside its subqueries. */
+function mayReturnSet(node: unknown, catalog: Catalog): boolean {
+  let calls = false
+  walk(node, (key, value) => {
+    // By its name without a schema.
+    const [name] = key === 'FuncCall' ? names(value.funcname).slice(-1) : []
+    if (name !== undefined && catalog.setReturningFunctions.has(name)) calls = true
+    return key !== 'SubLink'
+  })
+  return calls
 }
 
 /** What the app's functions `node` calls read (`Catalog.functionReads`): every table for one whose body doesn't tell. */
