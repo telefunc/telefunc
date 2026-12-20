@@ -1,9 +1,9 @@
-import { PassThrough } from 'node:stream'
+import { PassThrough, Readable } from 'node:stream'
 import { expect, test, vi } from 'vitest'
 
 import { assert } from '../../../utils/assert.js'
 import { loadStreamNodeModuleOnce } from '../../../utils/loadStreamNodeModule.js'
-import { WIRE_VERSION } from '../../constants.js'
+import { CHANNEL_TRANSPORT, WIRE_VERSION } from '../../constants.js'
 import { encodeRequestEnvelope, encodeSseRequest, encodeSseRequestMetadata, encodeU32 } from '../../wire/envelope.js'
 import { encode, decode, isOneFrame, messageFrames } from '../../wire/frame.js'
 import { SseEvents } from '../../wire/SseEvents.js'
@@ -12,9 +12,11 @@ import { config } from '../../../node/server/serverConfig.js'
 import { LEAVE_MAX_BYTES, type ReconcileOpenEntry } from '../../wire/payloads.js'
 import { handleSseChannelRequest } from './sse.js'
 import { handleChannelLeaveRequest } from './leave.js'
-import { getChannelMux } from './ChannelMux.js'
+import { ChannelMux, getChannelMux } from './ChannelMux.js'
 import { ChannelPageLeftError } from '../channelErrors.js'
 import { ServerChannel } from './ServerChannel.js'
+import { ClientChannel } from '../client/ClientChannel.js'
+import { Session } from '../client/Session.js'
 
 // A ping deadline of 2.5 s: two intervals, after the half interval the page may hold its PING for a POST.
 config.channel = { pingInterval: 1000 }
@@ -152,6 +154,89 @@ test('a page that stays silent past the ping deadline loses its wire', async () 
   while (!(await events.read()).done);
   expect(performance.now() - openedAt).toBeGreaterThanOrEqual(2_000)
 })
+
+test('a page whose streaming upload slows to a crawl behind a large frame keeps its wire, till the upload stops', async () => {
+  const channel = new ServerChannel()
+  const delivered: number[][] = []
+  channel.listenBinary((bytes) => {
+    delivered.push([bytes.length, bytes[0]!, bytes.at(-1)!])
+    return 'ok'
+  })
+  getChannelMux().registerChannel(channel)
+  const pings = vi.spyOn(ChannelMux.prototype as unknown as { handlePing(): void }, 'handlePing')
+  const pongs = vi.spyOn(encode, 'pong')
+  let opens = 0
+  let link: 'fast' | 'crawling' | 'stopped' = 'fast'
+  const fetchImpl = async (url: string | URL | Request, init: RequestInit = {}) => {
+    if (new Headers(init.headers).get('accept') === 'text/event-stream') opens++
+    let body = init.body
+    // The request reads the upload 4 KiB at a time: at once on a fast link, then at about 80 kB/s, then no more.
+    if (body instanceof ReadableStream) {
+      const reader = body.getReader()
+      let chunk = new Uint8Array(0)
+      body = new ReadableStream<Uint8Array>(
+        {
+          async pull(controller) {
+            if (chunk.length === 0) {
+              const { done, value } = await reader.read()
+              if (done) return controller.close()
+              chunk = value
+            }
+            if (link === 'stopped') await new Promise(() => {})
+            if (link === 'crawling' && chunk.length > 1024) await new Promise((resolve) => setTimeout(resolve, 50))
+            controller.enqueue(chunk.slice(0, 4096))
+            chunk = chunk.subarray(4096)
+          },
+          cancel: (reason) => reader.cancel(reason),
+        },
+        { highWaterMark: 0 },
+      )
+    }
+    const answer = await handleSseChannelRequest(
+      new Request(url, { ...init, body, duplex: 'half' } as RequestInit),
+      undefined,
+    )
+    assert(!(answer.body instanceof Readable))
+    const headers: [string, string][] = [['Content-Type', answer.contentType], ...answer.headers]
+    return new Response(answer.body, { status: answer.statusCode, headers })
+  }
+  const page = new ClientChannel({
+    channelId: channel.id,
+    connection: {
+      transports: [CHANNEL_TRANSPORT.SSE],
+      fetchImpl,
+      session: new Session({ url: 'http://test.local/_telefunc', perCall: false }),
+      connectionKey: crypto.randomUUID(),
+      idleTimeout: 0,
+    },
+  })
+  try {
+    await page.opened
+    // A fast transfer sizes the upload's frames for the fast link.
+    expect(await page.sendBinary(new Uint8Array(512 * 1024).fill(7), { ack: true })).toBe('ok')
+    link = 'crawling'
+    // Its frame takes longer than the ping deadline to cross, and the page's PINGs wait behind it.
+    expect(await page.sendBinary(new Uint8Array(256 * 1024).fill(42), { ack: true })).toBe('ok')
+    expect(opens).toBe(1)
+    expect(delivered).toEqual([
+      [512 * 1024, 7, 7],
+      [256 * 1024, 42, 42],
+    ])
+    // Each PONG answers a PING the server read.
+    expect(pongs.mock.calls.length).toBe(pings.mock.calls.length)
+
+    // The upload stops mid-frame: the page hears nothing more, and drops the wire by its ping deadline.
+    page.sendBinary(new Uint8Array(256 * 1024).fill(1), { ack: true }).catch(() => {})
+    await new Promise((resolve) => setTimeout(resolve, 1_200))
+    link = 'stopped'
+    await vi.waitFor(() => expect(opens).toBe(2), { timeout: 3_500, interval: 20 })
+  } finally {
+    page.abort()
+    channel.close()
+    pings.mockRestore()
+    pongs.mockRestore()
+  }
+}, 15_000)
 
 test('an open with the connId of an open wire is refused, lets go of its body, and leaves that wire open', async () => {
   const connId = crypto.randomUUID()

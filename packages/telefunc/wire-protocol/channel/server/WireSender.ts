@@ -70,6 +70,8 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   private readonly memory = new MemoryAccount()
   /** The largest frame sent on the wire. */
   private largestSent = 0
+  /** When the wire last took a frame for its page, or opened. */
+  private sentAt = performance.now()
   /** A RECONCILED is owed: what is sent meanwhile is held behind it. */
   private owed = false
   /** What was sent while a RECONCILED was owed, each channel's in order: channels' frames, which their replay also
@@ -282,7 +284,13 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
       }
     }
     this.backlogRoom -= frame.byteLength
+    this.sentAt = performance.now()
     return true
+  }
+
+  /** When the wire last took a frame for its page, or opened: one held for a RECONCILED counts. */
+  get lastSentAt(): number {
+    return this.sentAt
   }
 
   /** Gives an admitted frame to the transport. */

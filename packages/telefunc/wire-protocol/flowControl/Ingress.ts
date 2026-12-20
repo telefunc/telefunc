@@ -146,8 +146,8 @@ class Ingress {
     return receiptHeadBytes(latest !== null, latest !== null && hasSpan(prior, latest))
   }
 
-  /** The receipt owed, as it goes now, in at most `maxBytes`. */
-  private take(maxBytes = Number.POSITIVE_INFINITY): Uint8Array<ArrayBuffer> {
+  /** The receipt owed, as it goes now, in at most `maxBytes`: with nothing owed, it says what was read. */
+  take(maxBytes = Number.POSITIVE_INFINITY): Uint8Array<ArrayBuffer> {
     const now = performance.now()
     let room = maxBytes - this.headBytes()
     const { latest, prior } = this

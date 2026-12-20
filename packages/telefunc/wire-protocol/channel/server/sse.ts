@@ -290,7 +290,7 @@ class SseServerTransport {
     reader: FrameReader,
     onReconciled: ((outcome: ReconcileOutcome) => void | Promise<void>) | null,
   ): Promise<void> {
-    reader.onBytes = () => this.mux.onWireBytes(wire)
+    reader.onBytes = (partial) => this.mux.onWireBytes(wire, partial)
     while (true) {
       if (wire.closed) return reader.discardRest('server')
       const raw = await this.nextFrame(wire, reader)
