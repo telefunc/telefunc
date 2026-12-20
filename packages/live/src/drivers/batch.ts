@@ -68,16 +68,18 @@ async function batchCommitted<R, A>(
   for (const [index, { statement }] of planned.entries()) {
     const own: R[] = []
     while (batch.appIndex[at] === index) own.push(results[at++]!)
+    const first = readsFirst(statement)
+    let firstRows: Rows | undefined
+    let decoded: { answer: A; hiddenRows: Rows } | undefined
     try {
-      const first = readsFirst(statement)
-      if (first) first.done(rowsOf(own.shift()!))
-      const { answer, hiddenRows } = decode(statement, own)
-      answers.push(answer)
-      followUps.push(...statement.succeeded(hiddenRows))
+      firstRows = first && rowsOf(own.shift()!)
+      decoded = decode(statement, own)
     } catch (error) {
       undecoded ??= { error }
-      followUps.push(...statement.succeeded(undefined))
     }
+    first?.done(firstRows)
+    if (decoded) answers.push(decoded.answer)
+    followUps.push(...statement.succeeded(decoded?.hiddenRows))
   }
   session.commit()
   await runFollowUps(followUps, rows)

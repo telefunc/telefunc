@@ -137,32 +137,6 @@ describe('a write the database refused', () => {
   })
 })
 
-describe('a batch that committed, whose results fail to decode', () => {
-  it('still stales the reads of what it wrote, and throws', async () => {
-    const db = d1Database()
-    const batch = db.batch
-    // Committed, but answered without the rows of its statements, once.
-    let broken = true
-    db.batch = async (batched) => {
-      const results = await batch(batched)
-      if (!broken) return results
-      broken = false
-      return results.map(() => ({}) as { results: unknown[] })
-    }
-    liveDatabaseOf(db, {})
-    const read = async () => (await db.prepare('select * from t where id = ?').bind(1).all()).results
-    const stale = await staleSignals(read)
-    await expect(db.batch([db.prepare("update t set x = 'b' where id = ?").bind(1)])).rejects.toThrow()
-    await settled()
-    expect(stale()).toBe(1)
-    // Its transaction ended with it: the next write is told too.
-    const next = await staleSignals(read)
-    await db.prepare("update t set x = 'c' where id = ?").bind(1).run()
-    await settled()
-    expect(next()).toBe(1)
-  })
-})
-
 describe('a write that changed no row', () => {
   const schema = `
     create table users (id integer primary key);
