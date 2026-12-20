@@ -9,7 +9,7 @@ import { readAnswer } from './readAnswer.js'
 type WireFetch = { fetchImpl: typeof fetch; userHeaders: Record<string, string> | undefined }
 /** `url` returns an SSE request's URL, as `Session.requestUrl()` and `pinnedUploadUrl()` make it. */
 type WireRequests = WireFetch & { url: () => string }
-type PostOptions = { accept?: string; duplex?: 'half'; keepalive?: true }
+type PostOptions = { accept?: string; duplex?: 'half' }
 type StreamUpload = ReturnType<typeof openStreamUpload>['upload']
 type StreamUploadOptions = {
   expects?: Parameters<typeof readAnswer>[1]
@@ -30,7 +30,6 @@ function postWire(requests: WireRequests, body: BodyInit, signal?: AbortSignal, 
     headers,
     body,
     signal,
-    keepalive: extra?.keepalive,
     // @ts-ignore duplex is not yet in TypeScript's RequestInit
     duplex: extra?.duplex,
   })
