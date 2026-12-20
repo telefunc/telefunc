@@ -106,20 +106,16 @@ class UploadChain {
   async read(index: number, reader: UploadFrameReader, signal: AbortSignal): Promise<UploadReadOutcome> {
     const upload = { index, reader }
     const state = this.state
-    try {
-      if (state.tag === 'pre-fin' && index === 0 && state.parked === null) return await this.park(state, upload, signal)
-      if (state.tag !== 'active' && state.tag !== 'draining') return 'no-wire'
-      // Up to MAX_RETIRING_UPLOADS retiring predecessors plus one final tail upload on close.
-      if (index !== state.nextAdmissible || index > state.turn + MAX_RETIRING_UPLOADS + 1) return 'no-wire'
-      if (state.tag === 'draining' && index > state.maxIndex) return 'no-wire'
-      state.nextAdmissible++
-      if (index !== state.turn) return await this.park(state, upload, signal)
-      this.activate(state, upload)
-      if (state.tag === 'active') this.owner.acknowledgeUpload(index)
-      return await this.pump(upload)
-    } finally {
-      reader.letGo()
-    }
+    if (state.tag === 'pre-fin' && index === 0 && state.parked === null) return this.park(state, upload, signal)
+    if (state.tag !== 'active' && state.tag !== 'draining') return 'no-wire'
+    // Up to MAX_RETIRING_UPLOADS retiring predecessors plus one final tail upload on close.
+    if (index !== state.nextAdmissible || index > state.turn + MAX_RETIRING_UPLOADS + 1) return 'no-wire'
+    if (state.tag === 'draining' && index > state.maxIndex) return 'no-wire'
+    state.nextAdmissible++
+    if (index !== state.turn) return this.park(state, upload, signal)
+    this.activate(state, upload)
+    if (state.tag === 'active') this.owner.acknowledgeUpload(index)
+    return this.pump(upload)
   }
 
   startPageLeftDrain(closeReason: string | undefined, deadlineAt: number): Promise<void> | null {
