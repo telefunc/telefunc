@@ -543,7 +543,7 @@ function compareExchangeCells(
   let version: number | undefined
   for (const mutation of exchange.mutations) {
     if (extendLapse(cells, inc, mutation, now)) continue
-    version ??= sequences.next(versionKey, now, { undo }).seq
+    version ??= sequences.nextVersion(versionKey, undo)
     writeCell(cells, { inc, mutation, version, now })
   }
   if (version === undefined && exchange.counts === undefined) return { kind: 'extended' }
@@ -553,7 +553,7 @@ function compareExchangeCells(
     const counted = countCell(current && new Uint8Array(current.bytes), count, now)
     if (counted === null) continue
     if (counted.written) {
-      version ??= sequences.next(versionKey, now, { undo }).seq
+      version ??= sequences.nextVersion(versionKey, undo)
       const mutation = { key: count.key, bytes: encodeCellCounter(counted.counter) }
       writeCell(cells, { inc, mutation, version, now })
     }
