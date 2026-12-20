@@ -44,10 +44,10 @@ class Router {
         file({ set: this.index(table).unrouted, table })
         continue
       }
-      for (const key of route.keys) {
-        const byValue = getOrCreate(this.index(table).byColumn, route.column, () => new Map())
+      if (route.keys.size === 0) continue
+      const byValue = getOrCreate(this.index(table).byColumn, route.column, () => new Map())
+      for (const key of route.keys)
         file({ set: getOrCreate(byValue, key, () => new Set()), table, owner: byValue, key })
-      }
     }
     this.filings.set(read, filings)
   }
@@ -61,11 +61,13 @@ class Router {
 
   remove(read: LiveRead): void {
     const filings = this.filings.get(read) ?? []
-    for (const { set, owner, key } of filings) {
+    const touched = new Set<string>()
+    for (const { set, table, owner, key } of filings) {
       set.delete(read)
       if (owner && set.size === 0) owner.delete(key!)
+      if (table !== undefined) touched.add(table)
     }
-    for (const { table } of filings) if (table !== undefined) this.prune(table)
+    for (const table of touched) this.prune(table)
     this.filings.delete(read)
   }
 
