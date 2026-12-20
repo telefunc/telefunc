@@ -24,7 +24,8 @@ describe('a catalog load', () => {
       },
     } as Engine
     const live = new LiveDatabase({}, engine)
-    void onHost('reset', () => live.ready({}, () => new Promise<string>(() => {})))
+    const neverAnswered = () => new Promise<string>(() => {})
+    void onHost('reset', () => live.ready({}, neverAnswered))
     await onHost('other', () => live.ready({}, async () => ''))
     expect(live.isReady()).toBe(true)
   })

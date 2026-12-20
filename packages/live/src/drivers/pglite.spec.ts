@@ -298,18 +298,8 @@ describe('a delete cascading two levels on PGlite', () => {
       return query(text, ...rest)
     }) as typeof query
     liveDatabaseOf(pglite, {})
-    const counts = await Promise.all(
-      reads.map(async (read) => {
-        const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
-          readLive(() => pglite.query(read), 'the spec'),
-        )
-        let stale = 0
-        cell.onStale(() => stale++)
-        cell.send()
-        return () => stale
-      }),
-    )
-    return { pglite, sent, stale: () => counts.map((count) => count()) }
+    const watches = await Promise.all(reads.map((read) => watched(pglite, read)))
+    return { pglite, sent, stale: () => watches.map((watch) => watch.stale()) }
   }
 
   it('stales only the reads of the rows it deletes', async () => {

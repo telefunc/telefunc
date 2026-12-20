@@ -604,19 +604,21 @@ let burstRefetches = 0
 let refetching = 0
 // A `Refetcher` counts its creation as its first fetch's start: a stale signal right after it waits out the window.
 let lastRefetch = performance.now()
+/** Refetches `sub` as its client does, the response taking `RESPONSE_TRIP` to arrive. */
+async function refetch(sub: Subscriber): Promise<void> {
+  burstRefetches++
+  refetching++
+  lastRefetch = performance.now()
+  try {
+    await subscribe(sub)
+    // A write in the meantime makes the new result stale while the refetch still runs.
+    await new Promise((resolve) => setTimeout(resolve, RESPONSE_TRIP))
+  } finally {
+    refetching--
+  }
+}
 const refetchers = subscribers.map((sub) => {
-  const refetcher = new Refetcher(async () => {
-    burstRefetches++
-    refetching++
-    lastRefetch = performance.now()
-    try {
-      await subscribe(sub)
-      // A write in the meantime makes the new result stale while the refetch still runs.
-      await new Promise((resolve) => setTimeout(resolve, RESPONSE_TRIP))
-    } finally {
-      refetching--
-    }
-  }, BURST_WINDOW)
+  const refetcher = new Refetcher(() => refetch(sub), BURST_WINDOW)
   sub.onStale = () => refetcher.stale()
   return refetcher
 })
