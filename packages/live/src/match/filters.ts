@@ -1,0 +1,241 @@
+export { resolveColumn, markReferenced, ownAliases, joinOf, usingEquality, applyFilters, deriveRoutes }
+export type { Filter }
+
+import type { Column, Table } from '../core/catalog.js'
+import { names, walk, type Node } from '../core/tree.js'
+import { compareAlike } from '../core/types.js'
+import { allOf, arrayItems, compileCondition, inListCondition } from './condition.js'
+import { isOperand, type Operands } from './operands.js'
+import type { Edge, Route, Scope, Scoped, ScopedJoin } from './readShape.js'
+
+/** A conjunct of a scope's `WHERE`, or of a join's `ON` or `USING`, which filters only `nullableOnly`'s rows. */
+type Filter = { conjunct: Node; nullableOnly?: Scoped[] }
+
+// ── Columns ──
+
+/** The alias and column `ref` names, in `scope` or the nearest scope around it; `undefined` for `*`, or when which
+ *  column it names can't be told (of a subquery or function in `FROM`, of either of two tables). */
+function resolveColumn(ref: Node, scope: Scope): { alias: Scoped; column: Column } | undefined {
+  const fields = names(ref.ColumnRef.fields)
+  const name = fields.at(-1)!
+  if (name === '*') return undefined
+  return fields.length >= 2 ? qualifiedColumn(fields.at(-2)!, name, scope) : unqualifiedColumn(name, scope)
+}
+
+/** `qualifier.name`: the column of the nearest alias, or pulled up subquery, named `qualifier`. */
+function qualifiedColumn(qualifier: string, name: string, scope: Scope): { alias: Scoped; column: Column } | undefined {
+  for (let s: Scope | undefined = scope; s; s = s.parent) {
+    if (s.opaque.has(qualifier)) return undefined
+    const alias = s.aliases.get(qualifier)
+    if (alias) {
+      const column = alias.table.column.get(name)
+      return column && { alias, column }
+    }
+    const lineage = s.lineages.get(qualifier)
+    if (lineage) {
+      const column = lineage.columns.get(name)
+      return column && { alias: lineage.alias, column }
+    }
+  }
+  return undefined
+}
+
+/** `name`: the column of the one table of the nearest scope having a column so named. */
+function unqualifiedColumn(name: string, scope: Scope): { alias: Scoped; column: Column } | undefined {
+  for (let s: Scope | undefined = scope; s; s = s.parent) {
+    const candidates: { alias: Scoped; column: Column }[] = []
+    for (const alias of s.aliases.values()) {
+      const column = alias.table.column.get(name)
+      if (column) candidates.push({ alias, column })
+    }
+    for (const { alias, columns } of s.lineages.values()) {
+      const column = columns.get(name)
+      if (column) candidates.push({ alias, column })
+    }
+    if (candidates.length === 1 && s.opaque.size === 0) return candidates[0]
+    if (candidates.length > 0 || s.opaque.size > 0) return undefined
+  }
+  return undefined
+}
+
+/** Marks every column `node` uses on the aliases it may belong to; an unresolvable or whole-row reference marks
+ *  them all. */
+function markReferenced(node: unknown, scope: Scope): void {
+  walk(node, (key, value) => {
+    if (key === 'ColumnRef') markColumnRef(value, scope)
+    return key !== 'SubLink'
+  })
+}
+
+/** Marks the column a `ColumnRef` names on its alias; one it can't resolve, or a whole row, on every alias it may be
+ *  of. */
+function markColumnRef(columnRef: Node, scope: Scope): void {
+  const found = resolveColumn({ ColumnRef: columnRef }, scope)
+  if (found) {
+    if (found.alias.referenced !== 'all') found.alias.referenced.add(found.column.name)
+    return
+  }
+  const fields = names(columnRef.fields)
+  const name = fields.at(-1)!
+  for (let s: Scope | undefined = scope; s; s = s.parent) {
+    for (const alias of s.aliases.values()) {
+      const qualifierMatches = fields.length >= 2 ? fields.at(-2) === alias.name : true
+      const wholeRow = fields.length === 1 && name === alias.name
+      if (!qualifierMatches && !wholeRow) continue
+      if (name === '*' || wholeRow) alias.referenced = 'all'
+      else if (alias.referenced !== 'all' && alias.table.column.has(name)) alias.referenced.add(name)
+    }
+  }
+}
+
+/** The aliases whose columns `node` names, as far as its column references resolve. */
+function aliasesOf(node: Node, scope: Scope): Set<Scoped> {
+  const aliases = new Set<Scoped>()
+  walk(node, (key, value) => {
+    if (key !== 'ColumnRef') return
+    const found = resolveColumn({ ColumnRef: value }, scope)
+    if (found) aliases.add(found.alias)
+  })
+  return aliases
+}
+
+/** The tables of `scope`'s own `FROM`, those of the subqueries it pulls up included. */
+function ownAliases(scope: Scope): Scoped[] {
+  return [...scope.aliases.values(), ...[...scope.lineages.values()].map((lineage) => lineage.alias)]
+}
+
+// ── Joins ──
+
+/** `a.x = b.y` as an edge from each side to the other. */
+function equalityEdges(conjunct: Node, scope: Scope): Edge[] {
+  const expr = conjunct.A_Expr
+  if (expr?.kind !== 'AEXPR_OP' || names(expr.name)[0] !== '=') return []
+  if (!expr.lexpr.ColumnRef || !expr.rexpr.ColumnRef) return []
+  const left = resolveColumn(expr.lexpr, scope)
+  const right = resolveColumn(expr.rexpr, scope)
+  if (!left || !right || left.alias === right.alias || !compareAlike(left.column, right.column)) return []
+  return [
+    { alias: left.alias, column: left.column, other: right.alias, otherColumn: right.column },
+    { alias: right.alias, column: right.column, other: left.alias, otherColumn: left.column },
+  ]
+}
+
+function usingEquality(column: string, left: Scoped[], right: Scoped[]): Node | undefined {
+  const l = left.find((a) => a.table.column.has(column))
+  const r = right.find((a) => a.table.column.has(column))
+  if (!l || !r) return undefined
+  const ref = (alias: string) => ({
+    ColumnRef: { fields: [{ String: { sval: alias } }, { String: { sval: column } }] },
+  })
+  return { A_Expr: { kind: 'AEXPR_OP', name: [{ String: { sval: '=' } }], lexpr: ref(l.name), rexpr: ref(r.name) } }
+}
+
+/** `table`'s `column` joined to `partnerColumn` of `partner`. */
+function joinOf(table: Table, column: Column, partner: Scoped, partnerColumn: Column): ScopedJoin {
+  const referenced = partner.table.references.some(
+    (key) => key.parent === table.id && key.column === partnerColumn.name && key.parentColumn === column.name,
+  )
+  return { column, partner, partnerColumn, referenced }
+}
+
+// ── Filters ──
+
+/** Compiles each alias's own conditions and routes; returns the equalities tying an alias to another. */
+function applyFilters(filters: Filter[], scope: Scope, operands: Operands): Edge[] {
+  const edges: Edge[] = []
+  const ownFilters = new Map<Scoped, Node[]>()
+  for (const { conjunct, nullableOnly } of filters) {
+    markReferenced(conjunct, scope)
+    if (hasSublink(conjunct)) continue
+    const own = (alias: Scoped) => ownAliases(scope).includes(alias) && appliesTo(alias, nullableOnly)
+    const equalities = equalityEdges(conjunct, scope)
+    for (const edge of equalities) if (own(edge.alias)) edges.push(edge)
+    // An equality of two tables' columns is their join. Any other conjunct tests each of its tables' rows as true for
+    // some values of the other tables' columns: `(a.x = 1 AND b.y = 2) OR a.x = 3` holds only for `a.x` 1 or 3.
+    if (equalities.length > 0) continue
+    for (const alias of aliasesOf(conjunct, scope))
+      if (own(alias)) ownFilters.set(alias, [...(ownFilters.get(alias) ?? []), conjunct])
+  }
+  for (const alias of ownAliases(scope)) {
+    const conjuncts = ownFilters.get(alias) ?? []
+    const resolve = (ref: Node) => {
+      const found = resolveColumn(ref, scope)
+      return found?.alias === alias ? found.column : undefined
+    }
+    const conditions = conjuncts.map((c) => compileCondition(c, resolve, operands))
+    // A pulled up subquery's table already has the subquery's own conditions.
+    alias.condition = allOf(scope.aliases.get(alias.name) === alias ? conditions : [alias.condition, ...conditions])
+    alias.routes = [...alias.routes, ...conjuncts.flatMap((c) => routeOf(c, resolve, operands) ?? [])]
+  }
+  deriveRoutes(edges)
+  return edges
+}
+
+function hasSublink(node: Node): boolean {
+  let found = false
+  walk(node, (key) => {
+    if (key === 'SubLink') found = true
+  })
+  return found
+}
+
+function appliesTo(alias: Scoped, nullableOnly: Scoped[] | undefined): boolean {
+  return nullableOnly ? nullableOnly.includes(alias) : !alias.nullable
+}
+
+// ── Routes ──
+
+function routeOf(conjunct: Node, resolve: (ref: Node) => Column | undefined, operands: Operands): Route | undefined {
+  const expr = conjunct.A_Expr
+  if (!expr || names(expr.name)[0] !== '=' || !expr.lexpr.ColumnRef) return undefined
+  const column = resolve(expr.lexpr)
+  if (!column) return undefined
+  // The operands the condition compares with: routes key the values Postgres gave them.
+  const operand = (node: Node, form?: 'list') => (isOperand(node) ? operands.of(node, { as: column, form }) : undefined)
+  if (expr.kind === 'AEXPR_OP') {
+    const index = operand(expr.rexpr)
+    return index === undefined
+      ? undefined
+      : { kind: 'values', column, values: [{ kind: 'operand', index }], derived: false }
+  }
+  const items =
+    expr.kind === 'AEXPR_IN' ? expr.rexpr.List?.items : expr.kind === 'AEXPR_OP_ANY' && arrayItems(expr.rexpr)
+  if (items) {
+    const indexes = (items as Node[]).map((item) => operand(item))
+    if (indexes.some((index) => index === undefined)) return undefined
+    return {
+      kind: 'values',
+      column,
+      values: indexes.map((index) => ({ kind: 'operand', index: index! })),
+      derived: false,
+    }
+  }
+  if (expr.kind === 'AEXPR_OP_ANY') {
+    const index = operand(expr.rexpr, 'list')
+    return index === undefined ? undefined : { kind: 'anyOf', column, anyOf: index, derived: false }
+  }
+  return undefined
+}
+
+/** `b.y = a.x` and `a.x = $1`: `b.y = $1` too. A `b` row with another value can only join `a` rows the result
+ *  excludes. */
+function deriveRoutes(edges: Edge[]): void {
+  for (let changed = true; changed; ) {
+    changed = false
+    for (const { alias, column, other, otherColumn } of edges) {
+      for (const route of other.routes) {
+        if (route.column !== otherColumn || alias.routes.some((r) => r.column === column && sameValues(r, route)))
+          continue
+        alias.routes.push({ ...route, column, derived: true })
+        if (route.kind === 'values') alias.condition = allOf([alias.condition, inListCondition(column, route.values)])
+        changed = true
+      }
+    }
+  }
+}
+
+function sameValues(a: Route, b: Route): boolean {
+  return (
+    JSON.stringify(a.kind === 'anyOf' ? a.anyOf : a.values) === JSON.stringify(b.kind === 'anyOf' ? b.anyOf : b.values)
+  )
+}
