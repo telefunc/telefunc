@@ -21,7 +21,7 @@ type PendingFrame = {
 }
 
 type PressureLine<Frame extends PendingFrame = PendingFrame> = {
-  queue: Map<symbol, Frame>
+  queue: Set<Frame>
   queued: number
   waitingSince: number
   lastSentAt: number
