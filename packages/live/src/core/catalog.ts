@@ -1,8 +1,8 @@
-export { accessAnswered, accessOf, callsVolatile, mayReturnSet, readsOfCalls, writesOfCalls, union }
+export { accessAnswered, accessOf, callsVolatile, isRowsRead, readsOfCalls, writesOfCalls, union }
 export type { Access, AccessRow, Catalog, RoleAccess, Column, Table, ForeignKey, Write, Written }
 
 import type { Dialect } from './dialect.js'
-import { names, walk, type Node, type RangeVar } from './tree.js'
+import { isAggregateCall, names, walk, type Node, type RangeVar } from './tree.js'
 import type { TableSet } from './vocabulary.js'
 
 /** The kinds of write that fire a table's triggers and rules. */
@@ -162,6 +162,19 @@ function union(sets: TableSet[]): TableSet {
 /** Whether `node` calls one of `Catalog.volatileFunctions`. */
 function callsVolatile(node: unknown, catalog: Catalog): boolean {
   return catalog.calls(node).some((name) => catalog.volatileFunctions.has(name))
+}
+
+/** Whether a plain `SELECT` returns rows of its tables, one per row it reads: it neither groups nor aggregates them,
+ *  nor calls a window function, nor one returning a set, which makes a row none or several (in `ORDER BY` too). */
+function isRowsRead(select: Node, catalog: Catalog): boolean {
+  if (select.groupClause || select.havingClause || select.windowClause) return false
+  if (mayReturnSet(select.targetList, catalog) || mayReturnSet(select.sortClause, catalog)) return false
+  let rows = true
+  walk([select.targetList, select.sortClause], (key, value) => {
+    if (key === 'FuncCall' && (value.over || isAggregateCall(value, catalog.aggregates))) rows = false
+    return key !== 'SubLink'
+  })
+  return rows
 }
 
 /** Whether `node` calls one of `Catalog.setReturningFunctions` outside its subqueries. */

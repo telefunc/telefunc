@@ -1265,6 +1265,26 @@ describe('a live read of a table and a child table of it', () => {
       'update c set w = 1',
       'delete from c where id = 10',
     ],
+    ...['generate_series(1, 3)', 'unnest(array[3, 4, 5])'].map((call) => [
+      `an EXISTS ordered by a set-returning function (${call}), for its last row`,
+      `select p.id from p where exists (select 1 from c where c.pid = p.id order by ${call}) order by p.id`,
+      'update c set w = 1',
+      'delete from c where id = 10',
+    ]),
+    [
+      'an IN ordered by a set-returning function, for its last row',
+      'select id from p where id in (select pid from c order by generate_series(1, 3)) order by id',
+      'update c set w = 1',
+      'delete from c where id = 10',
+    ],
+    // A row of `c` can't reference a row of `p` inserted after it: the new parent has no child.
+    ...['count(*)', '1 + count(*)'].map((target) => [
+      `an EXISTS listing an aggregate (${target}), which returns a row for a parent without children`,
+      `select id from p where exists (select ${target} from c where c.pid = p.id) order by id`,
+      'update c set w = 1',
+      'insert into p values (5, 0)',
+      'alter table c add foreign key (pid) references p',
+    ]),
     [
       'the subquery a page is ordered by the name Postgres gives it',
       'select p.id, (select min(v) from c where c.pid = p.id) from p order by min nulls first, p.id limit 1',
@@ -1308,9 +1328,10 @@ describe('a live read of a table and a child table of it', () => {
       'update p set v = 5 where id = 2',
       'update p set v = 2 where id = 1',
     ],
-  ])('reads the rows an ordinary read does, and watches %s', async (_, text, quiet, write) => {
+  ])('reads the rows an ordinary read does, and watches %s', async (_, text, quiet, write, constraint) => {
     const pglite = await emptyPGlite()
     await pglite.exec(SCHEMA)
+    if (constraint) await pglite.exec(constraint)
     const unwrapped = (await pglite.query(text)).rows
     liveDatabaseOf(pglite, {})
     const read = await watched(pglite, text)

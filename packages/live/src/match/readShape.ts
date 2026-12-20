@@ -2,8 +2,8 @@ export { analyzeRead }
 export type { ReadShape, Alias, TopAlias, ChildAlias, ExistsAlias, AntiAlias, Join, Correlation, Route, SortKey, Bound }
 export type { HiddenColumn, ScopedRead, Scoped, ScopedJoin, ScopedCorrelation, Scope, Lineage, Edge, Analysis }
 
-import { mayReturnSet, type Catalog, type Column, type Table } from '../core/catalog.js'
-import { isAggregateCall, walk, type Node } from '../core/tree.js'
+import { isRowsRead, type Catalog, type Column, type Table } from '../core/catalog.js'
+import type { Node } from '../core/tree.js'
 import { hasCanonicalText } from '../core/types.js'
 import type { TableSet } from '../core/vocabulary.js'
 import type { Condition, ValueSource } from './condition.js'
@@ -200,6 +200,7 @@ function analyzeRead(
     operands: new Operands(catalog),
   }
   const top = analyzeSelect(select, undefined, analysis, { top: true, outputOnly: false })
+  // Any other read is a tally (`analyzeTally()`), or changed by any write to a matching row.
   const returnsRows = top && isRowsRead(select, catalog)
   const distinct = returnsRows && select.distinctClause ? distinctColumns(select, top, analysis) : undefined
   const rows = returnsRows && (!select.distinctClause || distinct) ? top : undefined
@@ -261,20 +262,6 @@ function distinctColumns(select: Node, top: Scope, analysis: Analysis): Column[]
 }
 
 // ── Result keys ──
-
-/** Whether a plain `SELECT` returns rows of its tables: it neither groups nor aggregates them, nor calls a window
- *  function, nor one returning a set, which makes a row none or several. Any other read is a tally
- *  (`analyzeTally()`), or changed by any write to a matching row. */
-function isRowsRead(select: Node, catalog: Catalog): boolean {
-  if (select.groupClause || select.havingClause || select.windowClause) return false
-  if (mayReturnSet(select.targetList, catalog)) return false
-  let rows = true
-  walk(select.targetList, (key, value) => {
-    if (key === 'FuncCall' && (value.over || isAggregateCall(value, catalog.aggregates))) rows = false
-    return key !== 'SubLink'
-  })
-  return rows
-}
 
 function limitValue(node: Node | undefined): Bound | undefined {
   if (!node || node.A_Const?.isnull) return undefined

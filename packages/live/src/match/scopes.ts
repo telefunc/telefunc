@@ -1,6 +1,6 @@
 export { analyzeSelect }
 
-import { mayReturnSet, readsOfCalls, type Catalog, type Column, type Table } from '../core/catalog.js'
+import { isRowsRead, readsOfCalls, type Catalog, type Column, type Table } from '../core/catalog.js'
 import { names, quote, splitAnd, walk, type Node, type RangeVar } from '../core/tree.js'
 import { compareAlike } from '../core/types.js'
 import { ALWAYS } from './condition.js'
@@ -417,8 +417,8 @@ function isCte(name: string, scope: Scope): boolean {
  *  tied to the outer rows by one equality only, each of its rows one row of the subquery. */
 function analyzeExists(sublink: Node, scope: Scope, analysis: Analysis, flags: Flags & { negated?: boolean }): void {
   const subquery = sublink.subselect.SelectStmt
-  const child = oneTableOf(subquery, analyzeSelect(subquery, scope, analysis, flags))
-  if (!child || mayReturnSet(subquery.targetList, analysis.catalog)) return
+  const child = oneTableOf(subquery, analyzeSelect(subquery, scope, analysis, flags), analysis.catalog)
+  if (!child) return
   const outer = child.sub.edges.filter((e) => e.alias === child.alias && e.other !== child.alias)
   if (outer.length !== 1 || outerReferences(subquery.whereClause, child.sub) !== 1) return
   // A row found takes its outer row out: nothing to count.
@@ -435,7 +435,7 @@ function analyzeExists(sublink: Node, scope: Scope, analysis: Analysis, flags: F
 function analyzeIn(sublink: Node, scope: Scope, analysis: Analysis, flags: Flags) {
   analyzeExpression(sublink.testexpr, scope, analysis, { outputOnly: flags.outputOnly })
   const subquery = sublink.subselect.SelectStmt
-  const child = oneTableOf(subquery, analyzeSelect(subquery, scope, analysis, flags))
+  const child = oneTableOf(subquery, analyzeSelect(subquery, scope, analysis, flags), analysis.catalog)
   // Each listed value is one row of the table: no `DISTINCT` or `LIMIT` picks among them.
   if (!child || subquery.distinctClause || subquery.limitCount || subquery.limitOffset) return
   const [target, ...more] = subquery.targetList as Node[]
@@ -453,10 +453,15 @@ function analyzeIn(sublink: Node, scope: Scope, analysis: Analysis, flags: Flags
     deriveRoutes([edge])
 }
 
-/** The one table of a subquery of `sub`'s scope, from a plain `FROM` of it. */
-function oneTableOf(subquery: Node, sub: Scope | undefined): { alias: Scoped; sub: Scope } | undefined {
+/** The one table of a subquery of `sub`'s scope, from a plain `FROM` of it: each of its rows is one row of the
+ *  subquery. */
+function oneTableOf(
+  subquery: Node,
+  sub: Scope | undefined,
+  catalog: Catalog,
+): { alias: Scoped; sub: Scope } | undefined {
   if (sub?.aliases.size !== 1 || sub.opaque.size > 0 || sub.lineages.size > 0) return
-  if (subquery.groupClause || subquery.havingClause) return
+  if (!isRowsRead(subquery, catalog)) return
   // A sample (`TABLESAMPLE`) may keep other rows when the count runs it again.
   if (!subquery.fromClause[0].RangeVar) return
   return { alias: [...sub.aliases.values()][0]!, sub }
