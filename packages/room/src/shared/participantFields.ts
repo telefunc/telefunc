@@ -13,7 +13,7 @@ import { assert } from '../utils/assert.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { freezeMeta } from './freezeMeta.js'
 import { ownMessage, recipientId } from './arguments.js'
-import type { LocalParticipant, ParticipantMeta, Room, Sender, TracksWatchers } from '../types.js'
+import type { LocalParticipant, ParticipantMeta, PresenceState, Room, Sender, TracksWatchers } from '../types.js'
 
 /** What a package's field gets on each view of a room: the room, how to set a member's value there, and the package's
  *  messages. */
@@ -79,11 +79,11 @@ function sendPrivate(me: LocalParticipant, to: string | Sender, field: string, d
 
 /** Who receives any of your `tracks`, such as the tracks of one media source: each person, and each page or server-side
  *  room with nobody to name, once. */
-function watchersOf<P extends ParticipantMeta, Pub>(
-  me: LocalParticipant<P, Pub>,
+function watchersOf<P extends ParticipantMeta, Pub, Pres extends PresenceState>(
+  me: LocalParticipant<P, Pub, Pres>,
   tracks: readonly string[],
-): TracksWatchers<P, Pub> {
-  return backingOf(me).watchersOf(tracks) as TracksWatchers<P, Pub>
+): TracksWatchers<P, Pub, Pres> {
+  return backingOf(me).watchersOf(tracks) as TracksWatchers<P, Pub, Pres>
 }
 
 function participantFields(): ReadonlyMap<string, ParticipantField<unknown>> {
