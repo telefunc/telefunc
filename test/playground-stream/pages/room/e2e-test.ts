@@ -2328,6 +2328,7 @@ function testRoomPresence(lane: LaneView) {
           const { ann, cy, cyAlone, ...r } = await getResult<Record<string, unknown>>('#room-result')
           expect(r).deep.equal({
             heard: [null, { x: 1 }],
+            rebound: [{ x: 1 }],
             cyHeard: [null, { x: 4 }],
             late: [{ x: 1 }],
             benHeard: [null, { x: 2 }],

@@ -802,13 +802,19 @@ function Room() {
           const heard: unknown[] = []
           const late: unknown[] = []
           const benHeard: unknown[] = []
-          const stops = [annThere.onPresence((state) => heard.push(state))]
+          const rebound: unknown[] = []
+          const stopHeard = annThere.onPresence((state) => heard.push(state))
           // Cy's presence rides the same tick as Ann's: a page that follows Ann alone never gets it.
           await onSetActorPresence(roomId, [
             ['Cy', { x: 0 }],
             ['Ann', { x: 1 }],
           ])
           await pollUntil(() => ({ done: heard.length === 2 }))
+          // Ann's only listener replaced a microtask after it stopped, as a React effect that runs again replaces it,
+          // gets Ann's presence without another move.
+          stopHeard()
+          await Promise.resolve()
+          const stops = [annThere.onPresence((state) => rebound.push(state))]
           // Cy moves alone, each move once a server-side listener shows it: a page that follows Ann alone gets no frame.
           await onWatchRoomPresence(roomId)
           const cyAlone = { from: Date.now(), to: 0 }
@@ -853,7 +859,8 @@ function Room() {
           const sameSnapshot = snapshots.length > 0 && snapshots.every(Boolean)
           await onLeavePresenceActors(roomId)
           const { Ann: ann, Cy: cy } = actors
-          setResult(JSON.stringify({ heard, cyHeard, late, benHeard, again, benAgain, sameSnapshot, ann, cy, cyAlone }))
+          const result = { heard, rebound, cyHeard, late, benHeard, again, benAgain, sameSnapshot, ann, cy, cyAlone }
+          setResult(JSON.stringify(result))
         },
       )}
 
