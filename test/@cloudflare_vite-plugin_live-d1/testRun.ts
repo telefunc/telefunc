@@ -36,11 +36,17 @@ async function openOnAnotherShard(shard: string): Promise<Page> {
   // Each try lands on one of the four Durable Objects at random.
   for (let tries = 0; tries < 20; tries++) {
     const context = await page.context().browser()!.newContext()
-    const other = await context.newPage()
-    await other.goto(getServerUrl() + '/')
-    await other.locator('#shard:not(:empty)').waitFor({ state: 'attached' })
-    if ((await other.textContent('#shard')) !== shard) return other
-    await context.close()
+    let kept = false
+    try {
+      const other = await context.newPage()
+      await other.goto(getServerUrl() + '/')
+      await other.locator('#shard:not(:empty)').waitFor({ state: 'attached' })
+      kept = (await other.textContent('#shard')) !== shard
+      if (kept) return other
+    } finally {
+      // The page returned is the caller's to close.
+      if (!kept) await context.close()
+    }
   }
   throw new Error(`Every page landed on ${shard}`)
 }
