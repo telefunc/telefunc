@@ -182,29 +182,38 @@ class Tally {
   /** The `min` or `max`, when it can only be one value. */
   private extreme(aggregate: ColumnAggregate, counts: Count[]): { value: string | null } | undefined {
     const column = this.columnOf(aggregate)
-    const possible = [...this.values(aggregate.column, counts).values()].filter((v) => v.hi > 0)
-    const certain = possible.filter((v) => v.lo > 0)
-    if (certain.length === 0) return possible.length === 0 ? { value: null } : undefined
     const sign = aggregate.kind === 'max' ? 1 : -1
     const beats = (a: string, b: string) => {
       const order = compareValues(a, b, column)
       return order === undefined ? undefined : order * sign > 0
     }
-    let best = certain[0]!
-    for (const v of certain) {
+    const values = this.values(aggregate.column, counts)
+    let possible = false
+    let best: { text: string } | undefined
+    for (const v of values.values()) {
+      if (v.hi <= 0) continue
+      possible = true
+      if (v.lo <= 0) continue
+      best ??= v
       const better = beats(v.text, best.text)
       if (better === undefined) return undefined
       if (better) best = v
     }
+    if (!best) return possible ? undefined : { value: null }
     // A value that may still be there and would win leaves it open.
-    if (possible.some((v) => v !== best && beats(v.text, best.text) !== false)) return undefined
+    for (const v of values.values()) if (v.hi > 0 && v !== best && beats(v.text, best.text) !== false) return undefined
     return { value: best.text }
   }
 
   /** How many distinct values `count(DISTINCT)` may count. */
   private distinct(column: number, counts: Count[]): { lo: number; hi: number } {
-    const values = [...this.values(column, counts).values()]
-    return { lo: values.filter((v) => v.lo > 0).length, hi: values.filter((v) => v.hi > 0).length }
+    let lo = 0
+    let hi = 0
+    for (const v of this.values(column, counts).values()) {
+      if (v.lo > 0) lo++
+      if (v.hi > 0) hi++
+    }
+    return { lo, hi }
   }
 
   /** The non-`NULL` values of `column` in a group, by key, with their counts. */
