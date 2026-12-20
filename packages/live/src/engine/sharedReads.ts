@@ -24,8 +24,7 @@ class WatchedRead {
     shape: ReadShape,
     params: readonly unknown[],
     operands: readonly OperandValue[] | undefined,
-    router: Router,
-    unconfirmed: Promise<void> | undefined,
+    { router, unconfirmed }: { router: Router; unconfirmed: Promise<void> | undefined },
   ) {
     this.read = new LiveRead(shape, params, operands, () => {
       for (const query of [...this.watchers]) query.changed()

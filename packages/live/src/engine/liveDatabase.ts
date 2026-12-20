@@ -113,6 +113,12 @@ type FollowUp = { text: string; values: unknown[]; done(rows: (string | null)[][
 
 type Rows = (string | null)[][]
 
+/** A statement of the app's as it was called: its text, and the values of its parameters. */
+type Sql = { text: string; values: readonly unknown[] }
+
+/** How a statement is planned (`statementFor()`): `live`, the `.live()` query it runs in. */
+type Planning = { rewrite: boolean; live: LiveQuery | undefined; sharing: Sharing | undefined }
+
 /** One kind of database: where its catalog comes from, and how its statements are planned. */
 type Engine = {
   /** Runs the queries the catalog needs through `query`, on the connection about to be used. */
@@ -282,7 +288,7 @@ class LiveDatabase {
     values: readonly unknown[],
     { rewrite = true, sharing }: { rewrite?: boolean; sharing?: Sharing } = {},
   ): AppStatement {
-    return this.planned(connection, text, values, rewrite, currentQuery(), sharing)
+    return this.planned(connection, { text, values }, { rewrite, live: currentQuery(), sharing })
   }
 
   /** For a driver that gets a connection after the call (a `pg.Pool`): a live read joins an identical one running, or
@@ -297,12 +303,13 @@ class LiveDatabase {
     const { diverged, always } = this.poolOf(pool)
     if (!live || !this.isReady() || diverged > 0 || always) return undefined
     const plan = this.planOf(text, this.defaultSearchPath)
-    const key = plan.kind === 'read' && plan.shareable ? this.shareKey(text, values, undefined, rowForm) : undefined
+    const sql = { text, values }
+    const key = plan.kind === 'read' && plan.shareable ? this.shareKey(sql, undefined, rowForm) : undefined
     if (!key || plan.kind !== 'read') return undefined
     const { shared } = this.host()
     const joined = shared.join(key, live)
     if (joined) return { kind: 'joined', joined }
-    const read = this.watched(plan.shape, text, values, live, undefined)
+    const read = this.watched(plan.shape, sql, live, undefined)
     const lead = shared.lead(key, read)
     let settled = false
     const failed = () => {
@@ -318,10 +325,10 @@ class LiveDatabase {
    *  current `.live()` query counts as changed by any write. */
   statementWithTextLater(connection: object): { sent(text: string, values: readonly unknown[]): AppStatement } {
     const live = currentQuery()
-    const anything = live && this.watched(READS_EVERYTHING, '', [], live, undefined)
+    const anything = live && this.watched(READS_EVERYTHING, { text: '', values: [] }, live, undefined)
     return {
       sent: (text, values) => {
-        const statement = this.planned(connection, text, values, false, live, undefined)
+        const statement = this.planned(connection, { text, values }, { rewrite: false, live, sharing: undefined })
         // What committed while it ran is judged now; the statement's own read takes over.
         if (live && anything) {
           anything.read.resolve(undefined)
@@ -332,15 +339,9 @@ class LiveDatabase {
     }
   }
 
-  /** `live`: the `.live()` query the statement runs in. */
-  private planned(
-    connection: object,
-    text: string,
-    values: readonly unknown[],
-    rewrite: boolean,
-    live: LiveQuery | undefined,
-    sharing: Sharing | undefined,
-  ): AppStatement {
+  private planned(connection: object, sql: Sql, planning: Planning): AppStatement {
+    const { text, values } = sql
+    const { rewrite, live, sharing } = planning
     const session = this.session(connection)
     const searchPath = this.searchPathOf(session)
     let plan = withSessionSet(this.planOf(text, searchPath), values)
@@ -360,7 +361,7 @@ class LiveDatabase {
     if (decision.kind !== 'read') sharing?.reservation?.failed()
     switch (decision.kind) {
       case 'read':
-        return this.read(decision.plan, text, values, connection, live, sharing)
+        return this.read(decision.plan, sql, connection, planning)
       case 'widenedWrite':
         return this.widenedWrite(session, decision.plan, values)
       case 'commit':
@@ -497,14 +498,8 @@ class LiveDatabase {
     }
   }
 
-  private read(
-    plan: ReadPlan,
-    text: string,
-    values: readonly unknown[],
-    connection: object,
-    live: LiveQuery | undefined,
-    sharing: Sharing | undefined,
-  ): AppStatement {
+  private read(plan: ReadPlan, sql: Sql, connection: object, { live, sharing }: Planning): AppStatement {
+    const { text, values } = sql
     const session = this.session(connection)
     const keepsSession = !plan.role && !session.isOpen()
     // A read outside `.live()` is sent as written.
@@ -518,15 +513,13 @@ class LiveDatabase {
     }
     const effect = { kind: 'read', keepsSession, unwatched: false } as const
     const key =
-      sharing && !sharing.reservation && plan.shareable
-        ? this.shareKey(text, values, session, sharing.rowForm)
-        : undefined
+      sharing && !sharing.reservation && plan.shareable ? this.shareKey(sql, session, sharing.rowForm) : undefined
     const { shared } = this.host()
     const joined = key ? shared.join(key, live) : undefined
     if (joined)
       return { ...this.sent(session, text, { done: () => {}, kept: [] }), sharing: { kind: 'joined', joined }, effect }
     const reservation = sharing?.reservation && this.kept(sharing.reservation, session)
-    const watched = reservation?.read ?? this.watched(plan.shape, text, values, live, session)
+    const watched = reservation?.read ?? this.watched(plan.shape, sql, live, session)
     const lead = reservation ? reservation.lead : key === undefined ? undefined : shared.lead(key, watched, connection)
     return {
       text: plan.liveText ?? text,
@@ -536,7 +529,7 @@ class LiveDatabase {
       succeeded: (hiddenRows) => {
         for (const event of eventsOf(plan)) apply(event, session, this.owner)
         const rows = plan.liveText && hiddenRows && hiddenRows.length <= PRECISION_BUDGET ? hiddenRows : undefined
-        return this.resolve(watched, plan.shape, rows, text, values, session)
+        return this.resolve(watched, rows, sql, session)
       },
       failed: () => {
         if (reservation) reservation.failed()
@@ -560,7 +553,7 @@ class LiveDatabase {
     plan: UnknownWritePlan,
     live: LiveQuery,
   ): AppStatement {
-    const watched = this.watched(READS_EVERYTHING, '', [], live, undefined)
+    const watched = this.watched(READS_EVERYTHING, { text: '', values: [] }, live, undefined)
     return {
       ...this.sent(session, text, { done: () => {}, kept: [] }),
       succeeded: () => {
@@ -586,44 +579,34 @@ class LiveDatabase {
   }
 
   /** A live read `live` watches, filed in the router; `session`: of the connection it runs on, once known. */
-  private watched(
-    shape: ReadShape,
-    text: string,
-    values: readonly unknown[],
-    live: LiveQuery,
-    session: ConnectionSession | undefined,
-  ): WatchedRead {
-    const operandsKey = this.operandsKey(shape, text, values, session)
+  private watched(shape: ReadShape, sql: Sql, live: LiveQuery, session: ConnectionSession | undefined): WatchedRead {
+    const operandsKey = this.operandsKey(shape, sql, session)
     const operands = !shape.operandQuery ? [] : operandsKey ? this.knownOperands.get(operandsKey) : undefined
-    const read = new WatchedRead(shape, values, operands, this.host().router, this.watchTables(shape))
+    const read = new WatchedRead(shape, sql.values, operands, {
+      router: this.host().router,
+      unconfirmed: this.watchTables(shape),
+    })
     read.watch(live)
     return read
   }
 
   /** Gives a read its result once the queries of ours it needs answered: the state of its tally, and its operands'
    *  values unless known. Returns those queries, for the driver to run. */
-  private resolve(
-    watched: WatchedRead,
-    shape: ReadShape,
-    rows: Rows | undefined,
-    text: string,
-    values: readonly unknown[],
-    session: ConnectionSession,
-  ): FollowUp[] {
+  private resolve(watched: WatchedRead, rows: Rows | undefined, sql: Sql, session: ConnectionSession): FollowUp[] {
+    const { shape } = watched.read
     session.readMade(() => watched.read.undone())
     const followUps: FollowUp[] = []
     const ask = (query: { text: string; params: number[] }) =>
       new Promise<Rows | undefined>((done) =>
-        followUps.push({ text: query.text, values: query.params.map((i) => values[i]), done }),
+        followUps.push({ text: query.text, values: query.params.map((i) => sql.values[i]), done }),
       )
     const { state, operandQuery } = shape
-    const stateRows = rows && state && !(state.onlyWhenEmpty && rows.length > 0) ? ask(state) : undefined
-    const operandRows = operandQuery && watched.read.operands === undefined ? ask(operandQuery) : undefined
-    if (followUps.length === 0) watched.resolve(rows)
-    else {
-      const operandsKey = this.operandsKey(shape, text, values, session)
-      void this.resolveWhenAnswered(watched, shape, rows, stateRows, operandRows, operandsKey)
+    const answers = {
+      state: rows && state && !(state.onlyWhenEmpty && rows.length > 0) ? ask(state) : undefined,
+      operands: operandQuery && watched.read.operands === undefined ? ask(operandQuery) : undefined,
     }
+    if (followUps.length === 0) watched.resolve(rows)
+    else void this.resolveWhenAnswered(watched, rows, answers, this.operandsKey(shape, sql, session))
     // Inside a transaction on Postgres, a query of ours failing would fail the caller's: they run in a savepoint of
     // ours, rolled back after them, which they leave as it was, failed or not.
     if (followUps.length === 0 || !session.isOpen() || !this.engine.failureAbortsTransaction) return followUps
@@ -636,19 +619,18 @@ class LiveDatabase {
     ]
   }
 
+  /** `answers`: the rows of the queries of ours `resolve()` sent, when it sent them. */
   private async resolveWhenAnswered(
     watched: WatchedRead,
-    shape: ReadShape,
     rows: Rows | undefined,
-    stateRows: Promise<Rows | undefined> | undefined,
-    operandRows: Promise<Rows | undefined> | undefined,
+    answers: { state: Promise<Rows | undefined> | undefined; operands: Promise<Rows | undefined> | undefined },
     operandsKey: string | undefined,
   ): Promise<void> {
     const { generation } = this
-    const [state, operandAnswer] = await Promise.all([stateRows, operandRows])
+    const [state, operandAnswer] = await Promise.all([answers.state, answers.operands])
     const operandRow = operandAnswer?.[0]
     // Not answered, or not as asked: they stay unknown, and any change to the tables counts.
-    const operands = operandRow && operandValues(shape.operands, operandRow)
+    const operands = operandRow && operandValues(watched.read.shape.operands, operandRow)
     // Unless the schema changed meanwhile: an identical read may then mean other values.
     if (operands && operandsKey && generation === this.generation) {
       if (this.knownOperands.size >= MAX_KNOWN_OPERANDS) this.knownOperands.clear()
@@ -662,8 +644,7 @@ class LiveDatabase {
    *  connection. */
   private operandsKey(
     shape: ReadShape,
-    text: string,
-    values: readonly unknown[],
+    { text, values }: Sql,
     session: ConnectionSession | undefined,
   ): string | undefined {
     if ((session && !session.answersAsOthers()) || shape.operandQuery?.perConnection) return undefined
@@ -673,12 +654,7 @@ class LiveDatabase {
 
   /** What makes two live reads return the same rows (`SharedReads`); `undefined` when they may not: in a transaction,
    *  or on a connection whose settings may differ from how sessions start (`session`, once known). */
-  private shareKey(
-    text: string,
-    values: readonly unknown[],
-    session: ConnectionSession | undefined,
-    rowForm: string,
-  ): string | undefined {
+  private shareKey({ text, values }: Sql, session: ConnectionSession | undefined, rowForm: string): string | undefined {
     if (session && (session.isOpen() || !session.answersAsOthers())) return undefined
     const valuesKey = keyOfValues(values)
     return valuesKey === undefined ? undefined : `${this.generation}\0${rowForm}\0${valuesKey}\0${text}`
