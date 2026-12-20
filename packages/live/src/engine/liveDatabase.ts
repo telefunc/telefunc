@@ -234,7 +234,10 @@ class LiveDatabase {
 
   /** `ready()` on a driver that answers at once, before each statement on `connection`: sets up its change log for the
    *  loaded catalog through `exec`, once per connection and catalog, again after a setup that failed. */
-  readySync(connection: object, { query, exec }: { query(text: string): string; exec(text: string): void }): void {
+  readySync(
+    connection: object,
+    { query, exec }: { query: (text: string) => string; exec: (text: string) => void },
+  ): void {
     if (!this.catalog) this.loaded(this.engine.loadCatalogSync!(query), true)
     const log = this.engine.changeLog
     const session = this.session(connection)
