@@ -496,6 +496,14 @@ const writeNames = Object.keys(driver.writes).filter(
     (!ROLE_WRITES.includes(name) || WITH_ROLES) &&
     ![...SCRIPTED_WRITES.values()].includes(name),
 )
+/** Writes that roll back all they wrote: no read may change. */
+const ROLLED_BACK_WRITES = ['txRollback', 'batchRollback']
+/** Each rollback the driver has runs alone at a set step too, from halfway: a burst checks no write's own signals. */
+const ISOLATED_ROLLBACKS = new Map(
+  ROLLED_BACK_WRITES.filter((name) => writeNames.includes(name)).map(
+    (name, i) => [Math.floor(STEPS / 2) + i, name] as const,
+  ),
+)
 /** After one of these, connections may differ (reads no longer share): they start halfway, so that sharing is checked.
  *  `stampRead` calls a function of the app's, which may set anything. */
 const SESSION_WRITES = ['setPath', 'notesPath', 'stampRead']
@@ -513,14 +521,17 @@ function ran(write: string): void {
 /** Writes that failed other than by the database's refusal. */
 const failedWrites: string[] = []
 
-/** Runs a write: its own failure is `writeFailed()`'s to judge, and only its own. */
-async function runWrite(write: string, args: WriteArgs): Promise<void> {
+/** Runs a write: its own failure is `writeFailed()`'s to judge, and only its own. Whether it ran: neither skipped,
+ *  refused nor failed. */
+async function runWrite(write: string, args: WriteArgs): Promise<boolean> {
   try {
     // A synchronous driver throws at once.
-    if ((await writer.writes[write]!(args)) === SKIPPED) writeRuns.get(write)!.skipped++
+    if ((await writer.writes[write]!(args)) !== SKIPPED) return true
+    writeRuns.get(write)!.skipped++
   } catch (err) {
     writeFailed(write, err)
   }
+  return false
 }
 
 /** A write the database refused for its data (a deleted row's foreign key) changed nothing. Any other failure fails
@@ -571,8 +582,12 @@ function sqlStateOf(err: unknown): string | undefined {
   return undefined
 }
 
-/** Writes that roll back all they wrote: no read may change. */
-const ROLLED_BACK_WRITES = ['txRollback', 'batchRollback']
+/** How often each write of `ROLLED_BACK_WRITES` ran alone, its reads checked after it. */
+const isolatedRollbacks = new Map<string, number>()
+/** The reads the last scripted write changes: a user joining the tag on the todo of the first. */
+const JOIN_WITNESSES = ['usersByTagTodo', 'taggedNewUsers']
+const LAST_SCRIPTED_STEP = Math.max(...SCRIPTED_WRITES.keys())
+let joinWitnessed = false
 /** Reads a write of `ROLLED_BACK_WRITES` changed. */
 const rolledBackChanges: string[] = []
 /** Reads a write of `ROLLED_BACK_WRITES` invalidated: it committed nothing, so nothing may be announced. */
@@ -582,14 +597,16 @@ const rolledBackInvalidations: string[] = []
 const EMPTIED_BY_DELETE_USER = ['countByDone', 'busyUsers', 'topPriority']
 
 for (let step = 0; step < STEPS; step++) {
-  const write = SCRIPTED_WRITES.get(step) ?? pick(step < STEPS / 2 ? writesBeforeHalf : writeNames)
+  const write =
+    SCRIPTED_WRITES.get(step) ?? ISOLATED_ROLLBACKS.get(step) ?? pick(step < STEPS / 2 ? writesBeforeHalf : writeNames)
   const args = await writeArgs()
   const racing = CHURN && random() < 0.3 ? [pick(subscribers)] : []
   // Committed after one of these reads but before its counts query, it leaves groups the read returned uncounted.
   if (CHURN && write === 'deleteUser')
     racing.push(...subscribers.filter((sub) => EMPTIED_BY_DELETE_USER.includes(sub.shape) && !racing.includes(sub)))
   ran(write)
-  await Promise.all([...racing.map((sub) => subscribe(sub, true)), runWrite(write, args)])
+  const running = runWrite(write, args)
+  await Promise.all([...racing.map((sub) => subscribe(sub, true)), running])
   await queriesAnswered()
   // Lets the transport deliver what the write published, then the server tell its clients.
   for (let i = 0; i < 3; i++) await new Promise((resolve) => setImmediate(resolve))
@@ -609,11 +626,14 @@ for (let step = 0; step < STEPS; step++) {
         `step ${step} ${write}(${JSON.stringify(args)}) → ${sub.shape}(${JSON.stringify(sub.args)})\n  before ${sub.result}\n  after  ${now}`,
       )
     }
+    if (changed && step === LAST_SCRIPTED_STEP && JOIN_WITNESSES.includes(sub.shape)) joinWitnessed = true
     if (changed && ROLLED_BACK_WRITES.includes(write)) rolledBackChanges.push(`step ${step} ${write} → ${sub.shape}`)
     if (sub.invalidated && ROLLED_BACK_WRITES.includes(write))
       rolledBackInvalidations.push(`step ${step} ${write} → ${sub.shape}`)
     if (changed || sub.invalidated) stale.push(sub)
   }
+  if (ROLLED_BACK_WRITES.includes(write) && (await running))
+    isolatedRollbacks.set(write, (isolatedRollbacks.get(write) ?? 0) + 1)
   await Promise.all(stale.map((sub) => subscribe(sub)))
 }
 
@@ -710,11 +730,8 @@ console.log(
   `writes refused of run: ${runs.map(([write, r]) => `${write} ${r.refused}/${r.runs}${r.skipped ? ` (${r.skipped} skipped)` : ''}`).join(', ')}`,
 )
 // A rollback that ran is one whose writes ran before it undid them: neither refused nor skipped.
-const unwitnessed = ROLLED_BACK_WRITES.filter((write) => {
-  const r = writeRuns.get(write)
-  return r !== undefined && r.refused + r.skipped === r.runs
-})
-console.log(`rollbacks never run: ${unwitnessed.length}${unwitnessed.map((write) => ` ${write}`).join('')}`)
+const unwitnessed = [...ISOLATED_ROLLBACKS.values()].filter((write) => !isolatedRollbacks.get(write))
+console.log(`rollbacks never run alone: ${unwitnessed.length}${unwitnessed.map((write) => ` ${write}`).join('')}`)
 const scripted = [...SCRIPTED_WRITES.values()]
 console.log(
   `reads a rolled-back write changed: ${rolledBackChanges.length}${rolledBackChanges
@@ -728,9 +745,10 @@ console.log(
     .map((c) => `\n  ${c}`)
     .join('')}`,
 )
-// The scripted writes make their case once: one refused, or the last changing no read, they made none.
+// The scripted writes make their case once: one refused, or the last changing no read joining them, they made none.
+const joinWatched = subscribers.some((sub) => JOIN_WITNESSES.includes(sub.shape))
 const noCase = scripted.filter(
-  (write, i) => writeRuns.get(write)?.refused || (i === scripted.length - 1 && !byWrite.get(write)?.changes),
+  (write, i) => writeRuns.get(write)?.refused || (i === scripted.length - 1 && joinWatched && !joinWitnessed),
 )
 console.log(`scripted writes that made no case: ${noCase.length}${noCase.map((write) => ` ${write}`).join('')}`)
 console.log(`volatile reads shared: ${sharedVolatile.length} of ${volatile.length}`)
