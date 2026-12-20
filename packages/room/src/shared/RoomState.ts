@@ -298,16 +298,15 @@ class RoomState {
     return this.registerMemberTrack(entry, binaryListener(cb, opts), opts, adder)
   }
 
-  onMember(event: 'change' | 'disconnect' | 'reconnect', cb: () => void, registration: MemberRegistration): () => void {
+  /** A `presence` listener is fired at the end of the task too, as an `onPresence()` one is. */
+  onMember(
+    event: 'change' | 'presence' | 'disconnect' | 'reconnect',
+    cb: () => void,
+    registration: MemberRegistration,
+  ): () => void {
     if (registration.entry.left) return makeDisposer()
-    return this.registerMember(event, cb, registration)
-  }
-
-  /** As `onPresence()`, for the member's presence alone. */
-  onMemberPresence(cb: () => void, registration: MemberRegistration): () => void {
-    if (registration.entry.left) return makeDisposer()
-    const stop = this.registerMember('presence', cb, registration)
-    this.presenceSoon(registration.entry)
+    const stop = this.registerMember(event, cb, registration)
+    if (event === 'presence') this.presenceSoon(registration.entry)
     return stop
   }
 
@@ -526,7 +525,8 @@ class RoomState {
 
   /** A listener of `list` came (`delta` 1) or went (-1); `track` is the track want it turned on or off, if any. The
    *  owner hears each want that crossed. */
-  private bumpListenerCount({ list, entry, asField, delta, track }: ListenerCountChange): void {
+  private bumpListenerCount(change: ListenerCountChange): void {
+    const { list, asField, delta, track } = change
     const on = delta > 0
     const crossed = (count: number) => count === (on ? 1 : 0)
     this._listenerCount += delta
@@ -535,18 +535,26 @@ class RoomState {
     if (crossed(this._listenerCount) || (!asField && crossed(this.ownListenerCount))) {
       this.owner.onWantChanged({ kind: 'listeners' })
     }
-    if (crossed(list.size)) {
-      if (list === this.roomDataListeners) this.owner.onWantChanged({ kind: 'text', member: null, on })
-      else if (list === this.presenceListeners) this.owner.onWantChanged({ kind: 'presence', member: null, on })
-      else if (entry !== undefined && list === this.memberListeners.get(entry)?.data) {
-        toggle(this.textWanted, entry.id, on)
-        this.owner.onWantChanged({ kind: 'text', member: entry.id, on })
-      } else if (entry !== undefined && list === this.memberListeners.get(entry)?.presence) {
-        this.presenceMembers += on ? 1 : -1
-        this.owner.onWantChanged({ kind: 'presence', member: entry.id, on })
-      }
-    }
+    if (crossed(list.size)) this.listWantChanged(change)
     if (track !== null) this.owner.onWantChanged({ kind: 'track', change: track })
+  }
+
+  /** The first listener of `list` came, or its last one went: the room's or `entry`'s messages or presence are wanted,
+   *  or not, from now on. */
+  private listWantChanged({ list, entry, delta }: ListenerCountChange): void {
+    const on = delta > 0
+    if (list === this.roomDataListeners) return this.owner.onWantChanged({ kind: 'text', member: null, on })
+    if (list === this.presenceListeners) return this.owner.onWantChanged({ kind: 'presence', member: null, on })
+    if (entry === undefined) return
+    const lists = this.memberListeners.get(entry)
+    if (list === lists?.data) {
+      toggle(this.textWanted, entry.id, on)
+      return this.owner.onWantChanged({ kind: 'text', member: entry.id, on })
+    }
+    if (list === lists?.presence) {
+      this.presenceMembers += delta
+      this.owner.onWantChanged({ kind: 'presence', member: entry.id, on })
+    }
   }
 
   private fireAll<Args extends unknown[]>(listeners: Listeners<(...args: Args) => unknown>, ...args: Args): void {

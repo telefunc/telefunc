@@ -208,7 +208,7 @@ class RoomRemotes {
           () => (entry.presence === null ? null : this.presenceOf(entry, entry.presence).state),
           cb,
         )
-        return this.holding(state.onMemberPresence(deliver, { entry, adder, options: opts }))
+        return this.holding(state.onMember('presence', deliver, { entry, adder, options: opts }))
       },
       onDisconnect: (cb, opts) => this.holding(state.onMember('disconnect', cb, { entry, adder, options: opts })),
       onReconnect: (cb, opts) => this.holding(state.onMember('reconnect', cb, { entry, adder, options: opts })),
