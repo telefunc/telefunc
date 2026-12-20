@@ -23,7 +23,7 @@ import {
 import { except, integer, real, sqliteTable, text, union } from 'drizzle-orm/sqlite-core'
 import { liveDrizzle } from '@telefunc/live/drizzle'
 import { RAW_READS, rawReads, SQLITE_RAW_READS } from '../rawReads.ts'
-import { refusedByConstraint, rolledBack } from './rollBack.ts'
+import { failsNotNull, ranAnyway, refusedNotNull, rolledBack } from './rollBack.ts'
 import type { OrmDriver } from './types.ts'
 
 /** Drizzle's `tx.rollback()` throws it. */
@@ -393,11 +393,7 @@ function createDrizzleSqlite(
             .set({ priority: value % 5 })
             .where(eq(todos.id, todo))
             .run()
-          try {
-            tx.run(sql`insert into users (id, name, team) values (1, 'taken', 1)`)
-          } catch (err) {
-            refusedByConstraint(err)
-          }
+          failsNotNull(() => tx.run(sql`insert into users (name, team) values (null, 1)`))
         }),
     },
     liveRead: () => db.select().from(todos).where(eq(todos.userId, 1)).live(),
@@ -453,7 +449,7 @@ function withAsyncTransactions(batches: OrmDriver, driver: OrmDriver, db: any): 
             .update(todos)
             .set({ priority: value % 5 })
             .where(eq(todos.id, todo))
-          await tx.run(sql`insert into users (id, name, team) values (1, 'taken', 1)`).catch(refusedByConstraint)
+          await tx.run(sql`insert into users (name, team) values (null, 1)`).then(ranAnyway, refusedNotNull)
         }),
     },
   }
@@ -472,11 +468,12 @@ function withBatches(driver: OrmDriver, db: any): OrmDriver {
         db.batch([newTodo(user, text), db.update(todos).set({ done: true }).where(eq(todos.id, todo))]),
       insertOrphanTag: ({ text }) => db.batch(orphanTag(db, text)),
       // The second statement always fails (`name` is `NOT NULL`): the batch is refused, and the first undone with it.
+      // The first fails first when the user is gone: the write is then refused for its data, as any other is.
       txRollback: async ({ user, text }) => {
         try {
           await db.batch([newTodo(user, text), db.run(sql`insert into users (name, team) values (null, 1)`)])
         } catch (err) {
-          refusedByConstraint(err)
+          refusedNotNull(err)
           return
         }
         throw new Error('A batch committed although one of its statements failed')
