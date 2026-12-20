@@ -65,7 +65,14 @@ import {
   type OperationCall,
 } from './objects.js'
 import { deleteRetained, installRetained, listRetained, readRetained, retainedOwner } from './retained.js'
-import { incarnationScopes, laneRoute, laneSlot, routeLease, routeScope, type RouteInstallation } from './routes.js'
+import {
+  incarnationScopes,
+  isLossyCommit,
+  laneRoute,
+  routeLease,
+  routeScope,
+  type RouteInstallation,
+} from './routes.js'
 import {
   compareExchangeCells,
   heldCell,
@@ -271,7 +278,7 @@ class RoomAuthority {
   async commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitWire> {
     const outcome = this.accept({ target, payload, opts, now: Date.now() })
     if (outcome.kind !== 'accepted') return outcome
-    const lossy = laneSlot(target.inc, target.lane, opts).slot !== undefined
+    const lossy = isLossyCommit(target.lane, opts)
     return await this.deliver({ target, payload, accepted: outcome, lossy })
   }
 
