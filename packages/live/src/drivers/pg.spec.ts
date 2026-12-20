@@ -270,3 +270,123 @@ it.each([
     await pglite.close()
   },
 )
+
+/** A wrapped pool of one connection on a database with `p` holding three rows, and a live read of row 3. */
+async function poolWatchingRow3(): Promise<{ pool: pg.Pool; stale: () => number; end: () => Promise<void> }> {
+  const pglite = await emptyPGlite()
+  await pglite.exec('create table p (id int primary key, v int); insert into p values (1, 0), (2, 0), (3, 0)')
+  const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 1 })
+  await server.start()
+  const pool = new pg.Pool({ connectionString: `postgres://postgres@${server.getServerConn()}/postgres`, max: 1 })
+  liveDatabaseOf(pool, {})
+  const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    readLive(() => pool.query('select v from p where id = $1', [3]), 'the spec'),
+  )
+  let stale = 0
+  cell.onStale(() => stale++)
+  cell.send()
+  const end = async () => {
+    await pool.end()
+    await server.stop()
+    await pglite.close()
+  }
+  return { pool, stale: () => stale, end }
+}
+
+it('sends nothing of a cursor closed before it was sent: the next query runs', async () => {
+  const { pool, end } = await poolWatchingRow3()
+  const client = await pool.connect()
+  await client.query('select 1')
+  const cursor = client.query(new Cursor('select 1'))
+  await cursor.close()
+  expect((await client.query('select 2 as x')).rows).toEqual([{ x: 2 }])
+  client.release()
+  await end()
+})
+
+it.each([
+  [
+    'as its first row arrives',
+    async (cursor: Cursor) => {
+      const closed = new Promise((resolve) => cursor.once('row', () => cursor.close(resolve)))
+      expect(await cursor.read(1)).toEqual([{ id: 1 }])
+      await closed
+    },
+  ],
+  [
+    'right after a read was asked',
+    async (cursor: Cursor) => {
+      const reading = cursor.read(1)
+      await cursor.close()
+      expect(await reading).toEqual([{ id: 1 }])
+    },
+  ],
+  [
+    'right after a read was asked, once sent',
+    async (cursor: Cursor) => {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      const reading = cursor.read(1)
+      await cursor.close()
+      expect(await reading).toEqual([{ id: 1 }])
+    },
+  ],
+])('announces every row of a write through a cursor closed %s', async (_, readAndClose) => {
+  const { pool, stale, end } = await poolWatchingRow3()
+  const client = await pool.connect()
+  await readAndClose(client.query(new Cursor('update p set v = 77 returning id')))
+  client.release()
+  expect((await pool.query('select v from p where id = 3')).rows).toEqual([{ v: 77 }])
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(stale()).toBe(1)
+  await end()
+})
+
+/** What a cursor's result is as its reads and events give it: its keys, its rows when spread, and whether each read
+ *  and event gives the same fields. */
+async function cursorResults(pool: pg.Pool, text: string): Promise<unknown[]> {
+  const client = await pool.connect()
+  const cursor = client.query(new Cursor(text))
+  const results: { fields: unknown[] }[] = []
+  cursor.on('row', (_: unknown, result: { fields: unknown[] }) => results.push(result))
+  cursor.on('end', (result: { fields: unknown[] }) => results.push(result))
+  const read = () =>
+    new Promise<{ rows: unknown[]; result: { fields: unknown[]; rows: unknown[] } }>((resolve, reject) =>
+      cursor.read(2, (err, rows, result) => (err ? reject(err) : resolve({ rows, result: result as never }))),
+    )
+  const shapes: unknown[] = []
+  // Batches of two rows of three, the last one short.
+  for (let rows = 2; rows === 2; ) {
+    const batch = await read()
+    rows = batch.rows.length
+    const { result } = batch
+    results.push(result)
+    shapes.push(Object.keys(result).sort(), { ...result }.rows, result.fields === result.fields)
+  }
+  await cursor.close()
+  client.release()
+  return [...shapes, results.every((result) => result.fields === results[0]!.fields), results.length]
+}
+
+it.each([
+  ['returning rows', 'update p set v = v + 1 returning id'],
+  ['returning none', 'update p set v = v + 1'],
+  ['reading', 'select id from p order by id'],
+])('gives the result of a cursor %s as unwrapped: its own keys, rows and one list of fields', async (_, text) => {
+  const pglite = await emptyPGlite()
+  await pglite.exec('create table p (id int primary key, v int); insert into p values (1, 0), (2, 0), (3, 0)')
+  const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 2 })
+  await server.start()
+  const connectionString = `postgres://postgres@${server.getServerConn()}/postgres`
+  const unwrapped = new pg.Pool({ connectionString, max: 1 })
+  const expected = await cursorResults(unwrapped, text)
+  const pool = new pg.Pool({ connectionString, max: 1 })
+  liveDatabaseOf(pool, {})
+  const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    readLive(() => pool.query('select v from p where id = $1', [3]), 'the spec'),
+  )
+  cell.send()
+  expect(await cursorResults(pool, text)).toEqual(expected)
+  await Promise.all([pool.end(), unwrapped.end()])
+  await server.stop()
+  await pglite.close()
+})
