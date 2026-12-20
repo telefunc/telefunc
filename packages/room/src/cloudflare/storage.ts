@@ -471,6 +471,11 @@ function readCellPage(sql: SqlStore, { inc, prefix, cursor, now, beside }: CellP
   return page
 }
 
+function cellVersion(sql: SqlStore, inc: string, key: string): string | null {
+  const row = sql.exec('SELECT version FROM cell WHERE inc = ? AND key = ?', inc, key).toArray()[0]
+  return row === undefined ? null : String(integerColumn(row, 'version'))
+}
+
 /** A cell's write at `version`: `mutation.bytes` null deletes it. */
 type CellWrite = { inc: string; mutation: CellMutation; version: number; now: number }
 
@@ -517,10 +522,7 @@ function compareExchangeCells(
 ): CellsExchangeOutcome {
   const head = readLiveHead(sql, now)
   if (!isOpenIncarnation(head, inc)) return { kind: 'stale-incarnation' }
-  for (const { key, version } of exchange.expect) {
-    const row = cellRow(sql, inc, key)
-    if ((row === undefined ? null : String(row.version)) !== version) return { kind: 'conflict' }
-  }
+  if (exchange.expect.some(({ key, version }) => cellVersion(sql, inc, key) !== version)) return { kind: 'conflict' }
   // The exchange's writes share one version, taken by the first of them.
   let version: number | undefined
   const write = (mutation: CellMutation) => {
