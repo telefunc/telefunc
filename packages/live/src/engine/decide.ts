@@ -47,8 +47,9 @@ type Facts = {
 
 /** How a statement is sent, and what is learned from it. */
 type Decision =
-  /** A read, sent with its hidden columns when `ReadPlan.liveText` holds them. */
-  | { kind: 'read'; plan: ReadPlan }
+  /** A read, sent with its hidden columns when `ReadPlan.liveText` holds them. `asksRole`: in a `.live()` query, its
+   *  connection's role, or what the role sees, is asked first, and the statement planned again. */
+  | { kind: 'read'; plan: ReadPlan; asksRole: boolean }
   /** A write sent with images of the rows it writes (`WritePlan.text`). */
   | { kind: 'widenedWrite'; plan: WritePlan }
   /** A `COMMIT`, after the queries naming the tables its transaction changed without the catalog naming them. */
@@ -73,7 +74,7 @@ type SessionEvent =
 function decide(plan: Plan, session: ConnectionSession, facts: Facts): Decision {
   switch (plan.kind) {
     case 'read':
-      return { kind: 'read', plan: facts.rewrite ? plan : { ...plan, liveText: undefined } }
+      return decideRead(plan, session, facts)
     case 'write':
       // Sent as written, a write changes its table as a whole.
       if (facts.rewrite && widens(plan, session, facts)) return { kind: 'widenedWrite', plan }
@@ -92,6 +93,20 @@ function decide(plan: Plan, session: ConnectionSession, facts: Facts): Decision 
     case 'logged':
       return asWritten(plan, session, facts)
   }
+}
+
+/** A read's hidden columns, and the query of its state, read columns of the tables of its aliases besides those the app
+ *  reads: sent only when its connection's role may read every column of them (Postgres), which a `.live()` query asks
+ *  first when unknown. */
+function decideRead(plan: ReadPlan, session: ConnectionSession, facts: Facts): Decision {
+  const bare = { kind: 'read', plan: { ...plan, liveText: undefined }, asksRole: false } as const
+  if (!facts.rewrite || !plan.liveText) return bare
+  if (!facts.asksSession) return { kind: 'read', plan, asksRole: false }
+  const role = session.role()
+  const access = role === null ? undefined : facts.access.get(role)
+  if (!access) return { ...bare, asksRole: facts.live !== undefined }
+  const readable = plan.shape.aliases.every((alias) => access.tables.get(alias.table.id)?.readable !== undefined)
+  return readable ? { kind: 'read', plan, asksRole: false } : bare
 }
 
 function asWritten(plan: Plan, session: ConnectionSession, facts: Facts): Decision {

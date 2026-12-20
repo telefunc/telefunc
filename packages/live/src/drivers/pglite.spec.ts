@@ -488,6 +488,24 @@ describe("a live read of a view or a table whose policy calls the app's SQL func
   })
 })
 
+describe('a live read by a role that may read only some columns of its table', () => {
+  it('reads as written, and goes stale on a write to the table', async () => {
+    const pglite = await emptyPGlite()
+    await pglite.exec(`create table n (id int primary key, x int, secret text);
+      insert into n values (1, 1, 'a');
+      create role tenant;
+      grant select (x) on n to tenant;`)
+    liveDatabaseOf(pglite, {})
+    await pglite.query('set role tenant')
+    const read = await watched(pglite, 'select x from n')
+    expect(read.rows).toEqual([{ x: 1 }])
+    await pglite.query('reset role')
+    await written(pglite, 'update n set x = 2 where id = 1')
+    expect(read.stale()).toBe(1)
+    await pglite.close()
+  })
+})
+
 describe('identical live reads reaching a volatile function', () => {
   /** A PGlite holding `schema`, connected as `role` when given: the app's role from the start, as a `SET ROLE` would
    *  keep identical reads from sharing anyway. */

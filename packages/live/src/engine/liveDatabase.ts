@@ -31,7 +31,6 @@ import {
   READS_EVERYTHING,
   type Plan,
   type PositionalWrite,
-  type ReadPlan,
   type UnknownWritePlan,
   type WritePlan,
 } from './plan.js'
@@ -71,8 +70,9 @@ type AppStatement = {
    *    `succeeded` (a write's rows before it). A driver that doesn't send it makes the write count less precisely.
    *    `positional`: the statement as a driver whose rows come as objects sends it with it (D1's `batch()`), when it
    *    returns rows of its own (`WritePlan.positional`).
-   *  - `asks`: the role of a write's connection, unknown yet: plan the statement again once it ran, which may then
-   *    capture its rows. A driver that doesn't sends it as is. */
+   *  - `asks`: the role of the connection of a write or of a live read, or what the role sees, unknown yet: plan the
+   *    statement again once it ran, which may then capture its rows, or bound the read by its result. A driver that
+   *    doesn't sends it as is. */
   first?:
     | { kind: 'reads'; query: FollowUp; positional?: () => Positional | undefined }
     | { kind: 'asks'; query: FollowUp }
@@ -364,7 +364,7 @@ class LiveDatabase {
     if (decision.kind !== 'read') sharing?.reservation?.failed()
     switch (decision.kind) {
       case 'read':
-        return this.read(decision.plan, sql, connection, planning)
+        return this.read(decision, sql, connection, planning)
       case 'widenedWrite':
         return this.widenedWrite(session, decision.plan, values)
       case 'commit':
@@ -496,8 +496,16 @@ class LiveDatabase {
     }
   }
 
-  private read(plan: ReadPlan, sql: Sql, connection: object, { live, sharing }: Planning): AppStatement {
+  private read(
+    { plan, asksRole }: Decision & { kind: 'read' },
+    sql: Sql,
+    connection: object,
+    planning: Planning,
+  ): AppStatement {
     const { text, values } = sql
+    const { live } = planning
+    // Planned again once its role was asked, it shares nothing until then.
+    const sharing = asksRole ? undefined : planning.sharing
     const session = this.session(connection)
     const keepsSession = !plan.role && !session.isOpen()
     // A read outside `.live()` is sent as written.
@@ -519,6 +527,7 @@ class LiveDatabase {
     const reservation = sharing?.reservation && this.kept(sharing.reservation, session)
     const watched = reservation?.read ?? this.watched(plan.shape, sql, live, session)
     const lead = reservation ? reservation.lead : key === undefined ? undefined : shared.lead(key, watched, connection)
+    const asked = asksRole ? this.roleQuery(session) : undefined
     return {
       text: plan.liveText ?? text,
       ...(plan.liveText && plan.liveValues ? { values: plan.liveValues.map((i) => values[i]) } : {}),
@@ -539,8 +548,19 @@ class LiveDatabase {
         return []
       },
       ...(lead && { sharing: { kind: 'leads', answered: (result, copy) => lead.answered(result, copy) } }),
+      // Sent as is by a driver that doesn't ask, it reads as planned; asked, the read planned again replaces it.
+      ...(asked && {
+        first: { kind: 'asks', query: { ...asked, done: (rows) => this.replaced(watched, asked, rows) } },
+      }),
       effect,
     }
+  }
+
+  /** The role of a read's connection, or what it sees, was asked (`asked`): the read planned again replaces
+   *  `watched`. */
+  private replaced(watched: WatchedRead, asked: FollowUp, rows: Rows | undefined): void {
+    watched.drop()
+    asked.done(rows)
   }
 
   /** A statement of a `.live()` query the parser can't read: watched as reading every table, so that any committed
