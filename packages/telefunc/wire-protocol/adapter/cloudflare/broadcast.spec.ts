@@ -923,6 +923,35 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
     remote()
   })
 
+  // Two 540 KiB frames don't fit the link's window together: 2 waits behind 1, which left at 40 ms, for 1's answer at
+  // 60 ms, and has waited 28 ms, within the 50 ms grace, when 3 joins it.
+  it('keeps a short binary burst when its first publish has left the queue', async () => {
+    vi.useFakeTimers()
+    const { state, inObject } = worker()
+    const publish = CloudflareBroadcast.prototype.publishToSubscribers
+    vi.spyOn(CloudflareBroadcast.prototype, 'publishToSubscribers').mockImplementationOnce(async function (
+      this: CloudflareBroadcast,
+      ...args
+    ) {
+      const answer = await publish.apply(this, args)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      return answer
+    })
+    state.grantHeld = new Promise((resolve) => setTimeout(resolve, 40))
+    const local = inObject(() => Broadcast.subscribeBinary('room:test', () => {}))
+    const send = () => inObject(() => Broadcast.publishBinary('room:test', new Uint8Array(540 * 1024), { lossy: true }))
+    const first = send()
+    await vi.advanceTimersByTimeAsync(28)
+    const second = send()
+    await vi.advanceTimersByTimeAsync(28)
+    const third = send()
+    await vi.advanceTimersByTimeAsync(5)
+    const receipts = await Promise.all([first, second, third])
+    await local.opened
+    local()
+    expect(receipts.map(({ seq }) => seq)).toEqual([1, 2, 3])
+  })
+
   it("a subscriber's `ready`, whose first presence write waits behind a publish the key's authority never answers, settles within 10 s", async () => {
     vi.useFakeTimers()
     vi.spyOn(console, 'error').mockImplementation(() => {})

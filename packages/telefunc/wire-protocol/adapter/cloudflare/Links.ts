@@ -51,8 +51,7 @@ type LossyOutcome<T> = { kind: 'sent' | 'replaced'; answer: T } | { kind: 'dropp
 
 /** A lossy frame's `slot`, which a newer frame of it replaces while both wait, and the `barrier` it keeps its order
  *  with, its slot unless given: no frame passes a waiting frame of its barrier, and a reliable one ends the replacement
- *  of those. Its `lossySince` is when the oldest frame it replaces or may replace joined the queue, or it did where
- *  there is none. */
+ *  of those. Its `lossySince` is when it joined the queue, or the oldest frame it replaced did. */
 type Order = { slot: string; barrier: string; lossySince: number } | { slot?: undefined; barrier?: string }
 type Entry = PendingFrame &
   Order & {
@@ -346,8 +345,7 @@ class Links {
     const prior = run.get(slot)
     if (prior !== undefined) {
       if (!this.pressure.canReplace(line, entry)) return false
-      entry.lossySince = prior.lossySince
-      line.duplicateSince = Math.min(line.duplicateSince, entry.lossySince)
+      line.duplicateSince = Math.min(line.duplicateSince, prior.lossySince)
     }
     run.set(slot, entry)
     return true
@@ -542,10 +540,11 @@ class Links {
       // Map the successor first: `shift` prunes a run it leaves empty.
       run.set(entry.slot, entry)
       if (superseded === undefined) continue
-      if (entry.lossySince > cutoff) {
-        line.duplicateSince = Math.min(line.duplicateSince, entry.lossySince)
+      if (superseded.lossySince > cutoff) {
+        line.duplicateSince = Math.min(line.duplicateSince, superseded.lossySince)
         continue
       }
+      entry.lossySince = superseded.lossySince
       this.shift(line, superseded)
       this.replace(superseded, entry)
     }
