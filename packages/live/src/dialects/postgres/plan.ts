@@ -16,6 +16,7 @@ import {
   type SearchPath,
   type SetConfig,
   type SettingsChange,
+  type UnknownWritePlan,
   type WritePlan,
 } from '../../engine/plan.js'
 import { parseStatements, spliceBytes, statementEnd } from './sql.js'
@@ -60,46 +61,23 @@ function planStatement(text: string, catalog: Catalog, searchPath: readonly stri
 
 /** `text` is set when the statement is the whole text, so that it can be rewritten. */
 function planOne(statement: Node, text: string | undefined, names: Names): Plan {
-  const { catalog, searchPath } = names
+  const { catalog } = names
   // A statement's node has one key: its kind.
   const [[kind, node]] = Object.entries(statement) as [[string, Node]]
   // Without the catalog, which a schema change just before may have dropped: a driver's own `COMMIT` doesn't load it.
   if (kind === 'TransactionStmt') return planTransaction(node)
   const functions = catalog.calls(node)
-  const writingCte = ((node.withClause?.ctes ?? []) as Node[]).some((c) => !c.CommonTableExpr.ctequery.SelectStmt)
-  // A read writes what the functions of the app's it calls write (`writesOfCalls()`). Any other statement
-  // calling a writing function may write any table.
-  const read = kind === 'SelectStmt' && !node.intoClause && !writingCte
-  const anyWriter = functions.some((name) => catalog.writingFunctions.has(name))
-  const written: TableSet = read ? writesOfCalls(node, catalog) : anyWriter ? 'all' : new Set()
-  const writing = written === 'all' || written.size > 0
   // A function of the app's whose body may set its session's settings (`Catalog.functionsSettingSession`), its role
   // among them, whatever it is declared to do. Only those the statement calls count: a trigger, a column default or a
   // row level security policy that switched the session's role would be a bug of the app, and counting them would
   // cost a round trip before every write after a write to a table with an `updated_at` trigger.
   const setsSession = functions.some((name) => catalog.functionsSettingSession.has(name))
   const ofCalls = setsSession ? { role: UNKNOWN_ROLE, settings: ANY_SETTINGS } : {}
-  const setConfigs = setConfigsOf(node)
-  if (writing || writingCte || setConfigs.length > 0) {
-    const tables = writing ? written : writtenTables(statement, names)
-    return {
-      kind: 'unknownWrite',
-      tables: DATA_STATEMENTS.has(kind) ? ofRows(tables) : 'all',
-      schemaChange: false,
-      ...(setConfigs.length > 0 ? { setConfigs } : {}),
-      ...ofCalls,
-    }
-  }
+  const writeOfCalls = writeThroughCalls(kind, node, functions, names)
+  if (writeOfCalls) return { ...writeOfCalls, ...ofCalls }
   switch (kind) {
-    case 'SelectStmt': {
-      if (node.intoClause) return { kind: 'unknownWrite', tables: 'all', schemaChange: true }
-      const read = planRead(node, text, catalog, searchPath)
-      // A view or a policy it reads may call a function that writes: the read writes what that writes, as a call of
-      // it in the statement does. Like a trigger's, such a function's role or settings don't count.
-      const writes = writesReached(read.shape, catalog)
-      if (writes) return { kind: 'unknownWrite', tables: ofRows(writes), schemaChange: false, ...ofCalls }
-      return { ...read, ...ofCalls }
-    }
+    case 'SelectStmt':
+      return planSelect(node, text, names, ofCalls)
     case 'InsertStmt':
     case 'UpdateStmt':
     case 'DeleteStmt':
@@ -127,14 +105,56 @@ function planOne(statement: Node, text: string | undefined, names: Names): Plan 
     case 'ClosePortalStmt':
     case 'LockStmt':
       return { kind: 'none' }
-    case 'ExplainStmt': {
-      const analyze = ((node.options ?? []) as Node[]).findLast((o) => o.DefElem?.defname === 'analyze')
-      return analyze && !isOff(analyze.DefElem.arg) ? planOne(node.query, undefined, names) : { kind: 'none' }
-    }
+    case 'ExplainStmt':
+      return planExplain(node, names)
     default:
       // Schema changes, `CALL`, `DO`, `EXECUTE`, `REFRESH MATERIALIZED VIEW`, ...: anything may have changed.
       return { kind: 'unknownWrite', tables: 'all', schemaChange: true, ...sessionSetBy(kind) }
   }
+}
+
+/** A statement writing through what it calls: a function of the app's that writes, a writing CTE, or `set_config()`,
+ *  which may set settings; `undefined` for any other. */
+function writeThroughCalls(kind: string, node: Node, functions: string[], names: Names): UnknownWritePlan | undefined {
+  const { catalog } = names
+  const writingCte = ((node.withClause?.ctes ?? []) as Node[]).some((c) => !c.CommonTableExpr.ctequery.SelectStmt)
+  // A read writes what the functions of the app's it calls write (`writesOfCalls()`). Any other statement
+  // calling a writing function may write any table.
+  const read = kind === 'SelectStmt' && !node.intoClause && !writingCte
+  const anyWriter = functions.some((name) => catalog.writingFunctions.has(name))
+  const written: TableSet = read ? writesOfCalls(node, catalog) : anyWriter ? 'all' : new Set()
+  const writing = written === 'all' || written.size > 0
+  const setConfigs = setConfigsOf(node)
+  if (!writing && !writingCte && setConfigs.length === 0) return undefined
+  const tables = writing ? written : writtenTables({ [kind]: node }, names)
+  return {
+    kind: 'unknownWrite',
+    tables: DATA_STATEMENTS.has(kind) ? ofRows(tables) : 'all',
+    schemaChange: false,
+    ...(setConfigs.length > 0 ? { setConfigs } : {}),
+  }
+}
+
+/** A `SELECT`, which writes with `INTO`, or through a function a view or a policy it reads calls. */
+function planSelect(
+  node: Node,
+  text: string | undefined,
+  names: Names,
+  ofCalls: { role?: RoleChange; settings?: SettingsChange },
+): Plan {
+  if (node.intoClause) return { kind: 'unknownWrite', tables: 'all', schemaChange: true }
+  const read = planRead(node, text, names.catalog, names.searchPath)
+  // A view or a policy it reads may call a function that writes: the read writes what that writes, as a call of
+  // it in the statement does. Like a trigger's, such a function's role or settings don't count.
+  const writes = writesReached(read.shape, names.catalog)
+  if (writes) return { kind: 'unknownWrite', tables: ofRows(writes), schemaChange: false, ...ofCalls }
+  return { ...read, ...ofCalls }
+}
+
+/** An `EXPLAIN`, which runs its statement with `ANALYZE` only. */
+function planExplain(node: Node, names: Names): Plan {
+  const analyze = ((node.options ?? []) as Node[]).findLast((o) => o.DefElem?.defname === 'analyze')
+  return analyze && !isOff(analyze.DefElem.arg) ? planOne(node.query, undefined, names) : { kind: 'none' }
 }
 
 /** Whether an option's value is false, as Postgres reads a Boolean option (`false`, `off`, `0`); none is true. */
@@ -157,23 +177,17 @@ function planWrite(kind: string, node: Node, text: string | undefined, names: Na
   const table = catalog.find(node.relation, names.searchPath)
   const statement = kind === 'InsertStmt' ? 'insert' : kind === 'UpdateStmt' ? 'update' : 'delete'
   const upsert = node.onConflictClause?.action === 'ONCONFLICT_UPDATE'
-  const assignments = (
-    statement === 'update' ? node.targetList : upsert ? node.onConflictClause.targetList : []
-  ) as Node[]
+  const assignments = (statement === 'update' ? node.targetList : upsert ? node.onConflictClause.targetList : []) as
+    | Node[]
+    | undefined
   const assigned = (assignments ?? []).map((t) => t.ResTarget.name as string)
   const also = table ? alsoWrites(table, upsert ? ['insert', 'update'] : [statement], assigned, catalog) : 'all'
   // Sent as written when the catalog can't name what else it changes: the locks naming that name its table too.
   if (!table || !text || also === 'all')
     return { kind: 'unknownWrite', tables: ofRows(writtenTables({ [kind]: node }, names)), schemaChange: false }
-  const hasOld = catalog.serverVersion >= 180000
   const target = quote(node.relation.alias?.aliasname ?? node.relation.relname)
-  // `RETURNING WITH (OLD AS o)` renames the old row: `old` no longer names it.
-  const options = (node.returningClause?.options ?? []) as Node[]
-  const oldName = options.find((o) => o.ReturningOption.option === 'RETURNING_OPTION_OLD')?.ReturningOption.value
-  const old = quote(oldName ?? 'old')
-  const images: WritePlan['images'] = statement === 'delete' ? ['old'] : ['new']
-  if (hasOld && (statement === 'update' || upsert)) images.push('old')
-  if (!hasOld && upsert) images.push('inserted')
+  const old = quote(oldNameOf(node))
+  const images = imagesOf(statement, upsert, catalog.serverVersion >= 180000)
   // Typed: a table without columns gives an empty array.
   const image = (source: string) =>
     `to_json(ARRAY[${table.columns.map((c) => `${source}.${quote(c.name)}::text`).join(', ')}]::text[])::text`
@@ -216,6 +230,22 @@ function planWrite(kind: string, node: Node, text: string | undefined, names: Na
         },
       }),
   }
+}
+
+/** The name of the old row in a write's `RETURNING`: `old`, unless `RETURNING WITH (OLD AS o)` names it `o`. */
+function oldNameOf(node: Node): string {
+  const options = (node.returningClause?.options ?? []) as Node[]
+  const named = options.find((o) => o.ReturningOption.option === 'RETURNING_OPTION_OLD')
+  return named?.ReturningOption.value ?? 'old'
+}
+
+/** The images of its rows a write returns: a delete's old row, the new row of others, and an update's old row too on
+ *  Postgres 18 (`hasOld`), or before it whether an upsert inserted. */
+function imagesOf(statement: WritePlan['statement'], upsert: boolean, hasOld: boolean): WritePlan['images'] {
+  const images: WritePlan['images'] = statement === 'delete' ? ['old'] : ['new']
+  if (hasOld && (statement === 'update' || upsert)) images.push('old')
+  if (!hasOld && upsert) images.push('inserted')
+  return images
 }
 
 function planTransaction(node: Node): Plan {
