@@ -809,6 +809,25 @@ function Room() {
             ['Ann', { x: 1 }],
           ])
           await pollUntil(() => ({ done: heard.length === 2 }))
+          // Cy moves alone, each move once a server-side listener shows it: a page that follows Ann alone gets no frame.
+          await onWatchRoomPresence(roomId)
+          const cyAlone = { from: Date.now(), to: 0 }
+          for (let x = 1; x <= 4; x++) {
+            await onSetActorPresence(roomId, [['Cy', { x }]])
+            const shown = JSON.stringify(['Cy', { x }])
+            await pollUntil(async () => ({
+              done: JSON.stringify(await onGetWatched(`presence:${roomId}`)).includes(shown),
+            }))
+          }
+          // A frame the server sent for the last move lands within one more poll.
+          await new Promise((next) => setTimeout(next, 200))
+          cyAlone.to = Date.now()
+          // Following Cy now gets its last presence without another move.
+          const cyThere = await getParticipantWhenJoined(watcher, actors.Cy!)
+          const cyHeard: unknown[] = []
+          const stopCy = cyThere.onPresence((state) => cyHeard.push(state))
+          await pollUntil(() => ({ done: cyHeard.length === 2 }))
+          stopCy()
           stops.push(benThere.onPresence((state) => benHeard.push(state)))
           await onSetActorPresence(roomId, [['Ben', { x: 2 }]])
           await pollUntil(() => ({ done: benHeard.length === 2 }))
@@ -834,7 +853,7 @@ function Room() {
           const sameSnapshot = snapshots.length > 0 && snapshots.every(Boolean)
           await onLeavePresenceActors(roomId)
           const { Ann: ann, Cy: cy } = actors
-          setResult(JSON.stringify({ heard, late, benHeard, again, benAgain, sameSnapshot, ann, cy }))
+          setResult(JSON.stringify({ heard, cyHeard, late, benHeard, again, benAgain, sameSnapshot, ann, cy, cyAlone }))
         },
       )}
 

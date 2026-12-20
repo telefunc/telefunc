@@ -2303,12 +2303,12 @@ function testRoomPresence(lane: LaneView) {
       expect(r.changes).toBe(0)
     },
   )
-  test("room: a participant's presence listener gets its presence at once, then only its changes, never another participant's, and none it missed while the page didn't listen; the page gets no presence of a participant it doesn't follow; room.onChange() gets the room's snapshot", async () => {
-    const presenceFrames: string[] = []
+  test("room: a participant's presence listener gets its presence at once, then only its changes, never another participant's, and none it missed while the page didn't listen; the page gets no presence of a participant it doesn't follow, and that participant's last one once it follows it; room.onChange() gets the room's snapshot", async () => {
+    const presenceFrames: Array<{ at: number; text: string }> = []
     const onWebSocket = (ws: WebSocket) =>
       ws.on('framereceived', ({ payload }) => {
         const text = typeof payload === 'string' ? payload : payload.toString('utf8')
-        if (text.includes('"__r":"presence"')) presenceFrames.push(text)
+        if (text.includes('"__r":"presence"')) presenceFrames.push({ at: Date.now(), text })
       })
     page.on('websocket', onWebSocket)
     try {
@@ -2318,9 +2318,10 @@ function testRoomPresence(lane: LaneView) {
         await page.click('#test-room-presence-member')
         await autoRetry(async () => {
           if (cut()) return
-          const { ann, cy, ...r } = await getResult<Record<string, unknown>>('#room-result')
+          const { ann, cy, cyAlone, ...r } = await getResult<Record<string, unknown>>('#room-result')
           expect(r).deep.equal({
             heard: [null, { x: 1 }],
+            cyHeard: [null, { x: 4 }],
             late: [{ x: 1 }],
             benHeard: [null, { x: 2 }],
             again: [null],
@@ -2329,8 +2330,11 @@ function testRoomPresence(lane: LaneView) {
           })
           if (lane.transports[0] !== 'ws') return
           // Cy's presence changed in the same tick as Ann's, while the page followed Ann alone.
-          const annFrame = presenceFrames.find((text) => text.includes(String(ann)))
-          expect(present(annFrame, "Ann's presence frame")).not.include(String(cy))
+          const annFrame = presenceFrames.find(({ text }) => text.includes(String(ann)))
+          expect(present(annFrame, "Ann's presence frame").text).not.include(String(cy))
+          // Then Cy moved alone, as a server-side listener saw, while the page still followed Ann alone.
+          const { from, to } = cyAlone as { from: number; to: number }
+          expect(presenceFrames.filter(({ at }) => at >= from && at <= to)).deep.equal([])
         })
       })
     } finally {
