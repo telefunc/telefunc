@@ -73,6 +73,8 @@ const REQUEST_CONTEXT = Symbol.for('telefunc.requestContext')
 
 const random = mulberry32(SEED)
 const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!
+/** The transport's own: how it delivers changes nothing the run picks. */
+const deliveryRandom = mulberry32((SEED ^ 0x9e3779b9) >>> 0)
 
 // ── Database and ORM ──
 
@@ -94,8 +96,8 @@ class UnreliableTransport {
     this.seqs.set(key, info.seq)
     const deliver = () => this.listeners.get(key)?.forEach((onMessage) => onMessage(serialized, info))
     // Two turns at most, so that a step's checks run after every delivery.
-    setImmediate(random() < 0.3 ? () => setImmediate(deliver) : deliver)
-    if (random() < 0.1) setImmediate(deliver)
+    setImmediate(deliveryRandom() < 0.3 ? () => setImmediate(deliver) : deliver)
+    if (deliveryRandom() < 0.1) setImmediate(deliver)
     return info
   }
   listenBinary(): () => void {
