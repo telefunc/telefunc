@@ -140,7 +140,6 @@ type SseRequestMetadata =
 /** A page's connId is a UUID: anything far longer is no page's. */
 const CONN_ID_MAX_LENGTH = 128
 
-/** On the wire, a kind other than `batch` is its name set to `true`. */
 const SSE_REQUEST_FLAGS = ['streamResponse', 'streamRequest'] as const satisfies SseRequestMetadata['kind'][]
 
 /** The metadata as sent: `{ connId }` for `batch`, `{ connId, uplink }` for an indexed upload, or a kind flag. */
