@@ -78,6 +78,35 @@ describe('PGlite capture', () => {
   })
 })
 
+describe('a transaction updating a table of 16 partitions', () => {
+  // Each row it updates is a change to the table and to each partition, which may hold it.
+  it.each([9_999, 10_000, 10_001])(
+    'announces its %i rows once committed, and nothing once rolled back',
+    async (count) => {
+      const pglite = await emptyPGlite()
+      const partitions = Array.from(
+        { length: 16 },
+        (_, i) => `create table weekly_${i} partition of weekly for values from (${i * 1000}) to (${(i + 1) * 1000});`,
+      )
+      await pglite.exec(`create table weekly (id int primary key, v int) partition by range (id); ${partitions.join(' ')}
+        insert into weekly select i, 0 from generate_series(1, 10001) i;
+        create table other (id int primary key); insert into other values (1);`)
+      liveDatabaseOf(pglite, {})
+      const weekly = await watched(pglite, 'select * from weekly where id = 1')
+      const other = await watched(pglite, 'select * from other where id = 1')
+      const update = `update weekly set v = v + 1 where id <= ${count}`
+      for (const text of ['begin', update]) await pglite.query(text)
+      await written(pglite, 'rollback')
+      expect([weekly.stale(), other.stale()]).toEqual([0, 0])
+      for (const text of ['begin', update]) await pglite.query(text)
+      await written(pglite, 'commit')
+      expect([weekly.stale(), other.stale()]).toEqual([1, 0])
+      await pglite.close()
+    },
+    30_000,
+  )
+})
+
 describe('two in-memory PGlite databases', () => {
   it("announce a write to one to the other's reads", async () => {
     const [one, other] = await Promise.all([emptyPGlite(), emptyPGlite()])

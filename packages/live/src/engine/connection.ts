@@ -132,9 +132,9 @@ class ConnectionSession {
     }
     const parts = partsOf(transaction)
     const latest = parts.at(-1)!
-    latest.changes.push(...changes)
-    if (parts.reduce((count, part) => count + part.changes.length, 0) > PRECISION_BUDGET)
-      latest.changes = coarsen(latest.changes)
+    if (parts.reduce((count, part) => count + part.changes.length, changes.length) > PRECISION_BUDGET)
+      latest.changes = coarsen(latest.changes.concat(changes))
+    else for (const change of changes) latest.changes.push(change)
   }
 
   /** A statement failed in the transaction (Postgres): its `COMMIT` then rolls back. */
@@ -197,8 +197,10 @@ class ConnectionSession {
     }
     const released = transaction.savepoints.splice(index)
     const before = transaction.savepoints[index - 1] ?? transaction
-    before.changes = before.changes.concat(...released.map((part) => part.changes))
-    before.undone.push(...released.flatMap((part) => part.undone))
+    for (const part of released) {
+      before.changes = before.changes.concat(part.changes)
+      for (const undone of part.undone) before.undone.push(undone)
+    }
   }
 
   /** Undoes what was done since the savepoint, which stays. */

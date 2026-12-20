@@ -5,7 +5,7 @@ import type { BroadcastTransport } from 'telefunc'
 import { hostLocal } from 'telefunc/__internal'
 import { accessAnswered, type Access, type Catalog, type Table } from '../core/catalog.js'
 import { tablesChangedBy, type Cascade } from '../core/effects.js'
-import { HIDDEN_PREFIX, PRECISION_BUDGET, rowOf, type Change, type Row } from '../core/vocabulary.js'
+import { coarsen, HIDDEN_PREFIX, PRECISION_BUDGET, rowOf, type Change, type Row } from '../core/vocabulary.js'
 import { ChangeFeed } from '../feed/changeFeed.js'
 import { operandValues, type OperandValue } from '../match/operands.js'
 import type { ReadShape } from '../match/readShape.js'
@@ -687,20 +687,13 @@ class LiveDatabase {
   }
 
   /** Records `changes` on `session`, each also as a change to the tables its table's rows are rows of too
-   *  (`Table.ancestors`), or may be (`Table.descendants`), by the columns of the same names. */
+   *  (`Table.ancestors`), or may be (`Table.descendants`), by the columns of the same names. Past `PRECISION_BUDGET`
+   *  of those, as changes to any row of their tables. */
   private record(session: ConnectionSession, changes: Change[]): void {
     const catalog = this.catalog
     // Without a catalog, a schema change just forgot it: it changed any table.
     if (!catalog) return session.record(changes)
-    const recorded: Change[] = []
-    for (const change of changes) {
-      recorded.push(change)
-      const table = catalog.tables.get(change.table)
-      if (!table) continue
-      for (const id of table.ancestors) recorded.push({ ...change, table: id })
-      for (const id of table.descendants) recorded.push({ ...change, table: id })
-    }
-    session.record(recorded)
+    session.record(withRelatives(changes, catalog, PRECISION_BUDGET) ?? withRelatives(coarsen(changes), catalog)!)
   }
 
   /** A statement failed: on Postgres, its transaction rolls back; on SQLite, it did what the statements `kept` do. */
@@ -880,6 +873,21 @@ class LiveDatabase {
       alsoReads === 'all' ? this.catalog!.tables.keys() : [...aliases.map((alias) => alias.table.id), ...alsoReads]
     return this.feedOf(this.host()).watch(['*', ...tables])
   }
+}
+
+/** `changes`, each also as a change to the tables its table's rows are rows of too, or may be; `undefined` past
+ *  `budget` of them. */
+function withRelatives(changes: Change[], catalog: Catalog, budget = Number.POSITIVE_INFINITY): Change[] | undefined {
+  const recorded: Change[] = []
+  for (const change of changes) {
+    recorded.push(change)
+    const table = catalog.tables.get(change.table)
+    if (!table) continue
+    for (const id of table.ancestors) recorded.push({ ...change, table: id })
+    for (const id of table.descendants) recorded.push({ ...change, table: id })
+    if (recorded.length > budget) return undefined
+  }
+  return recorded
 }
 
 function route(router: Router, changes: Change[]): void {
