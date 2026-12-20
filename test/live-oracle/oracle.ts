@@ -665,6 +665,8 @@ const refetchers = subscribers.map((sub) => {
 for (let burst = 0; burst < BURSTS; burst++) {
   for (let i = 0; i < BURST_WRITES; i++) {
     const write = pick(writeNames)
+    // Prisma's node:sqlite adapter fails a commit while another connection steps a read, without the capture too.
+    if (DB === 'node' && write === 'txCommit') await settled()
     const args = await writeArgs()
     ran(write)
     await runWrite(write, args)
