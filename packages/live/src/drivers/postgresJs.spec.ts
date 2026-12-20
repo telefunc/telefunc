@@ -233,3 +233,53 @@ it('asks the role of a transaction of a pool one of whose connections set its se
   await server.stop()
   await pglite.close()
 })
+
+it('ends the queries of ours after a live read on a reserved connection before the app may release it', async () => {
+  const pglite = await emptyPGlite()
+  await pglite.exec('create table p (id int primary key, v int); insert into p values (1, 2)')
+  const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 1 })
+  await server.start()
+  const sql = postgres(`postgres://postgres@${server.getServerConn()}/postgres`, { max: 1, onnotice: () => {} })
+  liveDatabaseOf(sql, {})
+  const reserved = await sql.reserve()
+  const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    readLive(() => reserved`select v from p where id = ${1}`, 'the spec'),
+  )
+  let stale = 0
+  cell.onStale(() => stale++)
+  expect([...(cell.send() as unknown[])]).toEqual([{ v: 2 }])
+  reserved.release()
+  // The pool's one connection, which ran the read.
+  await sql`update p set v = 5 where id = 1`
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(stale).toBe(1)
+  await sql.end()
+  await server.stop()
+  await pglite.close()
+})
+
+it("asks the role of a one-connection pool's diverged connection on it, and gives the connection back", async () => {
+  const pglite = await emptyPGlite()
+  await pglite.exec(`create table p (id int primary key, v int); insert into p values (1, 2);
+    create function bump() returns void language plpgsql as $$ begin execute 'update p set v = v + 1'; end $$;`)
+  const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 1 })
+  await server.start()
+  const sql = postgres(`postgres://postgres@${server.getServerConn()}/postgres`, { max: 1, onnotice: () => {} })
+  liveDatabaseOf(sql, {})
+  // Its settings its own and its role unknown, a live read asks the role first, on the connection it then runs on.
+  await sql`set search_path to public`
+  await sql`reset role`
+  const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    readLive(() => sql`select v from p where id = ${1}`, 'the spec'),
+  )
+  let stale = 0
+  cell.onStale(() => stale++)
+  expect([...(cell.send() as unknown[])]).toEqual([{ v: 2 }])
+  // Its tables unnamed, the write runs in a transaction of ours, on the connection the read gave back.
+  await sql`select bump()`
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(stale).toBe(1)
+  await sql.end()
+  await server.stop()
+  await pglite.close()
+})

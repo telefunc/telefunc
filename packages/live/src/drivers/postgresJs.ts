@@ -184,54 +184,68 @@ async function run(query: Query, target: Target, planned: (statement: AppStateme
   const known = textOf(query)
   const steps = known && query.options.simple && live.split(known.text, 'oneTransaction')
   if (steps) return runSteps(query, steps, { live, sql, pool, client, connection, shared })
+  // The connection of the pool the statement runs on once it needs one: the one its role is asked on, or the one of its
+  // transaction of ours. It goes back to the pool once our queries after the statement ended.
+  let reserved: Reserved | undefined
+  const reserve = async () => {
+    reserved ??= await sql.reserve()
+    query.handler = handlerOf(reserved)
+    return reserved
+  }
   const plan = (text: NonNullable<typeof known>) => () => {
     const statement = rewritten(query, text, { live, connection, client })
     planned(statement)
     return statement
   }
-  let toSend: Awaited<ReturnType<typeof plannedToSend>> | undefined
+  // A connection of a pool whose connections may have different settings answers for itself only.
+  const asks = async (text: string, values: unknown[]) =>
+    oursOn(shared && !live.session(connection).answersAsOthers() ? await reserve() : sql)(text, values)
   try {
-    toSend = known && (await plannedToSend(plan(known), oursOn(sql), ready))
+    const toSend = known && (await plannedToSend(plan(known), asks, ready))
+    if (toSend?.kind === 'joined') return query.resolve(toSend.result as Result)
+    await send(toSend?.statement)
   } catch (err) {
-    return query.reject(err as Error)
-  }
-  if (toSend?.kind === 'joined') return query.resolve(toSend.result as Result)
-  const statement = toSend?.statement
-  // A template with helpers: its text is known once built.
-  const opaque = known ? undefined : live.statementWithTextLater(connection)
-  const sent = () => statement || opaque!.sent(query.string ?? '', query.parameters ?? [])
-  const { resolve, reject } = query
-  const ownAnswer = new Promise<Result>((resolveAnswered, rejectAnswered) => {
-    query.resolve = resolveAnswered
-    query.reject = rejectAnswered
-  })
-  let reserved: Reserved | undefined
-  let result: Result
-  try {
-    if (statement?.beforeCommit?.ownTransaction && shared) {
-      reserved = await sql.reserve()
-      query.handler = handlerOf(reserved)
-    }
-    const on = reserved ?? sql
-    result = await sendWithBeforeCommit(
-      statement || {},
-      () => {
-        query.handler(query)
-        return ownAnswer
-      },
-      (text) => sendOurs(on, text),
-    )
-  } catch (err) {
-    settleUnavailable(sent().failed())
-    return reject(err as Error)
+    query.reject(err as Error)
   } finally {
     reserved?.release()
   }
-  const done = sent()
-  const followUps = done.succeeded(takeHidden(query, result, done), result.command)
-  answered(done, result, copyResult)
-  resolve(result)
-  void runFollowUps(followUps, oursOn(sql))
+
+  /** Sends the statement, with our queries before and after it; a template with helpers (no `statement`) once built. */
+  async function send(statement: AppStatement | undefined): Promise<void> {
+    const opaque = known ? undefined : live.statementWithTextLater(connection)
+    const sent = () => statement || opaque!.sent(query.string ?? '', query.parameters ?? [])
+    const { resolve, reject } = query
+    const ownAnswer = new Promise<Result>((resolveAnswered, rejectAnswered) => {
+      query.resolve = resolveAnswered
+      query.reject = rejectAnswered
+    })
+    let result: Result
+    try {
+      if (statement?.beforeCommit?.ownTransaction && shared) await reserve()
+      const on = reserved ?? sql
+      result = await sendWithBeforeCommit(
+        statement || {},
+        () => {
+          query.handler(query)
+          return ownAnswer
+        },
+        (text) => sendOurs(on, text),
+      )
+    } catch (err) {
+      settleUnavailable(sent().failed())
+      return reject(err as Error)
+    }
+    const done = sent()
+    const followUps = runFollowUps(
+      done.succeeded(takeHidden(query, result, done), result.command),
+      oursOn(reserved ?? sql),
+    )
+    // A connection someone holds is released once they ended: the caller's may be as soon as it has the result.
+    if (!shared) await followUps
+    answered(done, result, copyResult)
+    resolve(result)
+    if (reserved) await followUps
+  }
 }
 
 /** Loads what capturing needs, through a query of ours on `sql`, the client of `connection`, unless loaded. */
