@@ -3,9 +3,9 @@ export type { BufferedSender, Entry, EntryCallback, EntryData }
 
 import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
 import { TAG } from '../../wire/tags.js'
-import { heldSendBytes } from './channelMemory.js'
+import { channelMemory } from './channelMemory.js'
+import { assert } from '../../../utils/assert.js'
 import type { IndexedPeer } from './IndexedPeer.js'
-import { OWN_STREAM } from '../ownStream.js'
 
 /** Callback pair for buffered entries: resolve on flush, reject where the channel ends first. */
 type EntryCallback = {
@@ -23,18 +23,12 @@ interface BufferedSender {
 }
 
 type EntryData = string | Uint8Array
-/** `callback`: null once rejected, and for a lossy send or a publish, which nothing waits on. `lossyOf`: the stream of a
- *  lossy entry, whose next lossy entry takes its place where it is the last; null for one that must arrive. */
-type Entry = {
-  tag: number
-  data: EntryData
-  callback: EntryCallback | null
-  held: number
-  lossyOf: string | null
-}
+/** `callback`: null once rejected, and for a lossy send, which nothing waits on. */
+type Entry = { tag: number; data: EntryData; callback: EntryCallback | null; held: number; lossy: boolean }
 
 /**
- * Holds what a channel sends while no peer is attached (text, binary, ack requests), for `flush` to send in order. It takes all it is given, and counts it: the channel admits each send first.
+ * Holds what a channel sends while no peer is attached (text, binary, ack requests), for `flush` to send in order. It
+ * takes all it is given, and counts it: the channel admits each send first.
  */
 class ServerChannelBuffer<TAck = never> {
   private entries: Entry[] = []
@@ -70,23 +64,29 @@ class ServerChannelBuffer<TAck = never> {
   /** What the next lossy send takes the place of: the last entry's, where that is a lossy send. */
   get replaceableHeld(): number {
     const last = this.entries.at(-1)
-    return last?.lossyOf === OWN_STREAM ? last.held : 0
+    return last?.lossy ? last.held : 0
   }
 
   /** A lossy send of `bytes`, which takes the place of the last entry where that is a lossy send too: between two sends
    *  that must arrive, a page that was away gets only the newest. Holds a copy of binary data, as `pushBinary` does. */
   pushLossy(tag: typeof TAG.TEXT | typeof TAG.BINARY, data: EntryData, bytes: number): void {
-    this.dropReplaced(OWN_STREAM)
+    // Copied first: detached bytes throw before they take the place of the last entry.
     const copy = typeof data === 'string' ? data : new Uint8Array(data)
-    this.keep({ tag, data: copy, callback: null, held: heldSendBytes(bytes), lossyOf: OWN_STREAM })
+    const last = this.entries.at(-1)
+    if (last?.lossy) {
+      this.entries.pop()
+      this.sendBytes -= last.held
+      this.owner._letGoOffline(last.held)
+    }
+    this.keep({ tag, data: copy, callback: null, held: channelMemory.heldSendBytes(bytes), lossy: true })
   }
 
   /** Lets go of its lossy sends, unsent, and of what they held. */
   dropLossy(): void {
     let held = 0
-    for (const entry of this.entries) if (entry.lossyOf !== null) held += entry.held
+    for (const entry of this.entries) if (entry.lossy) held += entry.held
     if (held === 0) return
-    this.entries = this.entries.filter((entry) => entry.lossyOf === null)
+    this.entries = this.entries.filter((entry) => !entry.lossy)
     this.sendBytes -= held
     this.owner._letGoOffline(held)
   }
@@ -108,7 +108,9 @@ class ServerChannelBuffer<TAck = never> {
   rejectAcks(err: Error): void {
     for (const entry of this.entries) {
       if (entry.tag !== TAG.TEXT_ACK_REQ && entry.tag !== TAG.BINARY_ACK_REQ) continue
-      entry.callback?.reject(err)
+      // Its channel ends once: the callback its push gave it is still there.
+      assert(entry.callback !== null)
+      entry.callback.reject(err)
       entry.callback = null
     }
   }
@@ -125,16 +127,7 @@ class ServerChannelBuffer<TAck = never> {
   }
 
   private pushSend(tag: number, data: EntryData, bytes: number, callback: EntryCallback): void {
-    this.keep({ tag, data, callback, held: heldSendBytes(bytes), lossyOf: null })
-  }
-
-  /** The last entry goes, unsent, where it is a lossy one of `stream`. */
-  private dropReplaced(stream: string): void {
-    const last = this.entries.at(-1)
-    if (last?.lossyOf !== stream) return
-    this.entries.pop()
-    this.sendBytes -= last.held
-    this.owner._letGoOffline(last.held)
+    this.keep({ tag, data, callback, held: channelMemory.heldSendBytes(bytes), lossy: false })
   }
 
   private keep(entry: Entry): void {

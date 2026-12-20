@@ -51,8 +51,9 @@ import { addBackendFault, pendingBackendFaults } from '../../failing-backend'
 import { prepareBroadcastApi } from './broadcastApiProbe'
 import { cleanupState } from '../../cleanup-state'
 import { onServerAction } from '../../server-actions'
-import { dropRedisSubscribers, redis } from '../../redis'
-import { refuseChannels } from './refuseChannels'
+import { dropRedisSubscribers } from '../../redis'
+import { allowEveryChannel, refuseChannels } from './refuseChannels'
+import { entryOf, messageOf } from '../../../checked'
 
 type TextMsg = { text: string; from: string }
 
@@ -145,7 +146,7 @@ async function onBroadcastRightAfterSubscribe() {
   for (let i = 0; i < 2000; i++) void busy.publish(i)
   const room = new BroadcastChannel<string>({ key: `room:right-after-test:${crypto.randomUUID()}` })
   const seen: unknown[] = []
-  // publish() resolves once the message is accepted: a store like Redis delivers it to local subscribers after that.
+  // publish() resolves once the message is accepted: a store like Redis may deliver it to local subscribers after that.
   const sawAll = Promise.withResolvers<void>()
   const see = (entry: unknown) => {
     seen.push(entry)
@@ -177,15 +178,27 @@ async function onBroadcastAnswers() {
   return room
 }
 
-/** A listener answers every message on its key while the server waits for a 0 ms timer; then it awaits 3,000 publishes. */
-async function onBroadcastAnsweringLoop() {
+/** A listener answers every message on its key, `paceMs` after it, while the server waits for a 0 ms timer set once the
+ *  first answer came back, or 10 s passed; then it awaits 3,000 publishes. */
+async function onBroadcastAnsweringLoop(paceMs: number) {
   const loop = new BroadcastChannel<number>({ key: `room:loop-test:${crypto.randomUUID()}` })
   let answering = true
+  let answers = 0
+  const answered = Promise.withResolvers<void>()
   loop.subscribe((n) => {
-    if (answering) void loop.publish(n + 1)
+    if (!answering) return
+    if (n > 0) {
+      answers++
+      answered.resolve()
+    }
+    const answer = () => void loop.publish(n + 1)
+    if (paceMs === 0) answer()
+    else setTimeout(answer, paceMs)
   })
   void loop.publish(0)
+  await within10s(answered.promise)
   await new Promise((resolve) => setTimeout(resolve, 0))
+  const answersAtTimer = answers
   answering = false
   const counter = new BroadcastChannel<number>({ key: `room:awaited-test:${crypto.randomUUID()}` })
   let delivered = 0
@@ -195,7 +208,7 @@ async function onBroadcastAnsweringLoop() {
   // On Redis a local delivery comes back through the store after the publish's receipt.
   for (let poll = 0; poll < 50 && delivered < 3000; poll++) await new Promise((resolve) => setTimeout(resolve, 200))
   await Promise.all([loop.close(), counter.close()])
-  return { timerFired: true, deliveredAtLastReceipt, delivered }
+  return { answersAtTimer, deliveredAtLastReceipt, delivered }
 }
 
 /** An instance subscribes and publishes `count` messages of `bytes` bytes in the same turn: Redis's SUBSCRIBE round trip
@@ -204,10 +217,10 @@ async function onBroadcastAnsweringLoop() {
 async function onBroadcastWhileEstablishing(count: number, bytes: number) {
   const room = new BroadcastChannel<string>({ key: `room:held-test:${crypto.randomUUID()}` })
   const seen: string[] = []
-  // publish() resolves once the message is accepted: a store like Redis delivers it to local subscribers after that.
+  // publish() resolves once the message is accepted: a store like Redis may deliver it to local subscribers after that.
   const sawAll = Promise.withResolvers<void>()
   room.subscribe((data) => {
-    seen.push(data[0]!)
+    seen.push(data.charAt(0))
     if (seen.length === count) sawAll.resolve()
   })
   const outcomes = await Promise.all(
@@ -223,17 +236,19 @@ async function onBroadcastWhileEstablishing(count: number, bytes: number) {
   return { outcomes, seen }
 }
 
-/** The store refuses the first subscribe on this key (a test asks it to, see `failBackend()`). */
-/** The store refuses this key's first subscribe (a test asks it to, see `failBackend()`). */
+/** The store refuses this key's first subscribe (a test asks it to, see `failBackend()`): `opened` rejects, and
+ *  `closed` resolves with the error the channel ended with, the store's refusal as its cause. */
 async function onSubscribeRefused() {
   const channel = new BroadcastChannel<{ n: number }>({ key: `room:subscribe-refused:${crypto.randomUUID()}` })
   const subscribed = channel.subscribe(() => {})
-  const outcome = (settled: Promise<unknown>) =>
-    settled.then(
+  const [opened, closed] = await Promise.all([
+    subscribed.opened.then(
       () => 'resolved',
       () => 'rejected',
-    )
-  return { ready: await outcome(subscribed.ready), closed: await outcome(channel.closed) }
+    ),
+    channel.closed,
+  ])
+  return { opened, closed: closed === null ? 'clean' : String(closed.cause) }
 }
 
 /** The store delivers the first message on this key before it acknowledges the subscription (a test asks it to, see
@@ -254,17 +269,16 @@ async function onDeliveredBeforeReady() {
 }
 
 /** The store delivers two messages on this key before it acknowledges the subscription, and a second listener joins
- *  between them; like Redis, the store leaves it to core to keep the first message from that listener. */
+ *  between them: the test driver sends before ready, and core keeps each message to its original recipients. */
 async function onJoinedBeforeReady() {
   const key = `room:joined-before-ready:${crypto.randomUUID()}`
   addBackendFault({ op: 'early', key, times: 2 })
   const first = new BroadcastChannel<{ n: number }>({ key })
   const second = new BroadcastChannel<{ n: number }>({ key })
-  const seen = { first: [] as number[], second: [] as number[] }
+  const seen: { first: number[]; second: number[] } = { first: [], second: [] }
   const { promise: delivered, resolve } = Promise.withResolvers<void>()
   first.subscribe((msg) => seen.first.push(msg.n))
   await first.publish({ n: 1 })
-  addBackendFault({ op: 'published', key })
   second.subscribe((msg) => {
     seen.second.push(msg.n)
     if (msg.n === 2) resolve()
@@ -304,8 +318,12 @@ async function onChatLeaveOnClose() {
 }
 
 async function onGetChatWatched(key: string) {
-  const watched = chatWatched.get(key)!
-  if (watched.received.length > 0) watched.unsubscribe()
+  const watched = entryOf(chatWatched, key)
+  // The page stops asking once it got the message.
+  if (watched.received.length > 0) {
+    watched.unsubscribe()
+    chatWatched.delete(key)
+  }
   return watched.received
 }
 
@@ -323,12 +341,13 @@ async function onServerBroadcastChecks() {
   await Broadcast.publishBinary(key, new Uint8Array([1]))
   await Broadcast.publish(key, 'after-abort')
 
-  // publish() resolves once the message is accepted: a store like Redis delivers it to local subscribers after that.
+  // publish() resolves once the message is accepted: a store like Redis may deliver it to local subscribers after that.
   const leavingSeen = Promise.withResolvers<void>()
   const joiningSeen = Promise.withResolvers<void>()
   const firstSeen = Promise.withResolvers<void>()
 
   const received: string[] = []
+  let unsubscribeRejoined: (() => void) | undefined
   const unsubscribeLeaving = Broadcast.subscribe<string>(`${key}:leaving`, (msg) => {
     received.push(msg)
     unsubscribeLeaving()
@@ -337,7 +356,7 @@ async function onServerBroadcastChecks() {
   const unsubscribeJoining = Broadcast.subscribe<string>(`${key}:joining`, (msg) => {
     received.push(msg)
     unsubscribeJoining()
-    Broadcast.subscribe(`${key}:joining`, () => {})
+    unsubscribeRejoined = Broadcast.subscribe(`${key}:joining`, () => {})
     joiningSeen.resolve()
   })
   await Broadcast.publish(`${key}:leaving`, 'leaving')
@@ -351,6 +370,7 @@ async function onServerBroadcastChecks() {
   await Broadcast.publish(`${key}:static`, 'first')
   await within10s(Promise.all([liveSeen.promise, leavingSeen.promise, joiningSeen.promise, firstSeen.promise]))
   unsubscribeLive()
+  unsubscribeRejoined?.()
   unsubscribe()
   await Broadcast.publish(`${key}:static`, 'second')
 
@@ -358,7 +378,7 @@ async function onServerBroadcastChecks() {
 }
 
 let bugs: string[] | null = null
-onBug((err) => bugs?.push((err as Error).message))
+onBug((err) => bugs?.push(messageOf(err)))
 
 /** Subscribers that throw or reject, and un-awaited publishes the store fails. */
 async function onBroadcastErrors() {
@@ -368,31 +388,35 @@ async function onBroadcastErrors() {
   process.on('unhandledRejection', onUnhandled)
   const key = `room:listener-errors:${crypto.randomUUID()}`
   const channel = new BroadcastChannel<string>({ key })
-  channel.subscribe(() => {
-    throw new Error('broadcast-listener-bug: thrown')
-  })
-  channel.subscribe(async () => {
-    throw new Error('broadcast-listener-bug: rejected')
-  })
-  const seen: string[] = []
-  const { promise: delivered, resolve } = Promise.withResolvers<void>()
-  channel.subscribe((msg) => {
-    seen.push(msg)
-    if (msg === 'b') resolve()
-  })
-  await channel.publish('a')
-  await channel.publish('b')
-  await delivered
+  try {
+    channel.subscribe(() => {
+      throw new Error('broadcast-listener-bug: thrown')
+    })
+    channel.subscribe(async () => {
+      throw new Error('broadcast-listener-bug: rejected')
+    })
+    const seen: string[] = []
+    const { promise: delivered, resolve } = Promise.withResolvers<void>()
+    channel.subscribe((msg) => {
+      seen.push(msg)
+      if (msg === 'b') resolve()
+    })
+    await channel.publish('a')
+    await channel.publish('b')
+    await delivered
 
-  addBackendFault({ op: 'publish', key, times: 2 })
-  channel.publish('lost')
-  Broadcast.publish(key, 'lost')
-  // Node emits 'unhandledRejection' once the microtask queue drains, before the next macrotask.
-  await new Promise(setImmediate)
-  process.off('unhandledRejection', onUnhandled)
-  const reported = bugs.sort()
-  bugs = null
-  return { seen, reported, unhandled: unhandled.length, storeFailedBoth: pendingBackendFaults() === 0 }
+    addBackendFault({ op: 'publish', key, times: 2 })
+    channel.publish('lost')
+    Broadcast.publish(key, 'lost')
+    // Node emits 'unhandledRejection' once the microtask queue drains, before the next macrotask.
+    await new Promise(setImmediate)
+    const reported = bugs.sort()
+    return { seen, reported, unhandled: unhandled.length, storeFailedBoth: pendingBackendFaults() === 0 }
+  } finally {
+    process.off('unhandledRejection', onUnhandled)
+    bugs = null
+    await channel.close()
+  }
 }
 
 /** The server listens on the broadcast it returns, on both kinds, while the page subscribes and unsubscribes. */
@@ -445,9 +469,9 @@ async function onBroadcastSubscriberAborts() {
 /** A loop that read one message and stopped, with the next one queued for it, when its channel closes. */
 async function onBroadcastLoopLeftBehind() {
   const room = new BroadcastChannel<string>({ key: `room:left-behind:${crypto.randomUUID()}` })
-  const { _telefunc } = globalThis as unknown as Ledger
-  const { holders } = _telefunc['channelMemory.ts']
-  const before = new Set(holders)
+  const accounts = globalThis._telefunc?.['channelMemory.ts']?.accounts
+  if (accounts === undefined) throw new Error("Expected the server's channel memory")
+  const before = new Set(accounts)
   const first = room.messages().next()
   const queued = Promise.withResolvers<void>()
   room.subscribe((msg) => {
@@ -457,18 +481,21 @@ async function onBroadcastLoopLeftBehind() {
   await first
   await room.publish('left behind')
   await queued.promise
-  const loop = [...holders].find((holder) => !before.has(holder))
+  const loop = [...accounts].find((account) => !before.has(account))
   const held = loop?.heldBytes
   await room.close()
   return { held, heldOnceClosed: loop?.heldBytes }
 }
-type Ledger = { _telefunc: { 'channelMemory.ts': { holders: Set<{ heldBytes: number }> } } }
+declare global {
+  /** Telefunc's state on the server: here, what its channels' memory holds, by account. */
+  var _telefunc: { 'channelMemory.ts'?: { accounts: Set<{ heldBytes: number }> } } | undefined
+}
 
 /** The first of two subscribers answers message 1 with message 2; both listen until the second sees it, or 10 s pass. */
 async function onBroadcastAnswerOrder() {
   const key = `room:answer-order:${crypto.randomUUID()}`
   const seen: string[] = []
-  // publish() resolves once the message is accepted: a store like Redis delivers it to local subscribers after that.
+  // publish() resolves once the message is accepted: a store like Redis may deliver it to local subscribers after that.
   const sawAnswer = Promise.withResolvers<void>()
   const offFirst = Broadcast.subscribe<number>(key, (n) => {
     seen.push(`first:${n}`)
@@ -485,24 +512,28 @@ async function onBroadcastAnswerOrder() {
   return seen
 }
 
-/** A listener that answers every message on its own key until stop() or a refused publish; returns once it answered, or
- *  10 s pass. */
-async function onBroadcastSelfAnswer() {
+/** A listener that answers every message on its own key, `paceMs` after it, until stop() or a refused publish; returns
+ *  once one of its answers came back, or 10 s pass. */
+async function onBroadcastSelfAnswer(paceMs: number) {
   const key = `room:self-answer:${crypto.randomUUID()}`
   let answers = 0
+  let pending: ReturnType<typeof setTimeout> | undefined
   // A store like Redis delivers a message to local subscribers once it comes back through the store.
   const answered = Promise.withResolvers<void>()
   const off = Broadcast.subscribe<number>(key, (n) => {
     answers++
-    answered.resolve()
+    if (n > 0) answered.resolve()
     // Past the answer bound the publish is rejected, and the listener stops.
-    Promise.resolve(Broadcast.publish(key, n + 1)).catch(() => {})
+    const answer = () => Promise.resolve(Broadcast.publish(key, n + 1)).catch(() => {})
+    if (paceMs === 0) answer()
+    else pending = setTimeout(answer, paceMs)
   })
   void Broadcast.publish(key, 0)
   await within10s(answered.promise)
   return {
     stop: async () => {
       off()
+      clearTimeout(pending)
       return answers
     },
   }
@@ -534,16 +565,22 @@ async function onBroadcastSeqAcrossSubscribers() {
   return seqs
 }
 
-/** A subscriber of both kinds holds a key. A listener's in-memory publishes queue: it gives the key text, binary and text,
- *  a second subscriber then subscribes to both kinds, and the key gets text once more. What the second got, the seqs of
- *  the first publish and of the queued ones, and what the first got with each seq. */
+/** A subscriber of both kinds holds a key, as does a channel of the key. A listener's in-memory publishes queue: it gives
+ *  the key text, binary and text, a second subscriber then subscribes to both kinds, as does the channel again, and the
+ *  key gets text once more. What the second subscriber, the channel's first and its second listeners got, the seqs of the
+ *  first publish and of the queued ones, and what the first subscriber got with each seq. */
 async function onBroadcastJoinWhileQueued() {
   const key = `room:join-queued:${crypto.randomUUID()}`
   const trigger = `room:join-trigger:${crypto.randomUUID()}`
   const held: string[] = []
+  const channel = new BroadcastChannel<string>({ key })
+  const original: Array<string | number> = []
+  const late: Array<string | number> = []
   const offs = [
     Broadcast.subscribe<string>(key, (message, { seq }) => held.push(`${message}:${seq}`)),
     Broadcast.subscribeBinary(key, (data, { seq }) => held.push(`${data.join()}:${seq}`)),
+    channel.subscribe((message) => original.push(message)),
+    channel.subscribeBinary((data) => original.push(...data)),
   ]
   // The key has an order before the listener's publishes.
   const { seq: t0 } = await Broadcast.publish(key, 't0')
@@ -558,33 +595,47 @@ async function onBroadcastJoinWhileQueued() {
       )
       offs.push(Broadcast.subscribe<string>(key, (message) => received.push(message)))
       offs.push(Broadcast.subscribeBinary(key, (data) => received.push(...data)))
+      offs.push(channel.subscribe((message) => late.push(message)))
+      offs.push(channel.subscribeBinary((data) => late.push(...data)))
     }),
   )
   await Broadcast.publish(trigger, 'go')
   const receipts = (await Promise.all(queued)).map(({ seq }) => seq)
   await Broadcast.publish(key, 't4')
   for (const off of offs) off()
-  return { received, t0, receipts, held }
+  return { received, original, late, t0, receipts, held }
 }
 
-/** Two subscribers of both kinds hold a key, and between them one that unsubscribes the second on a message. A listener's
- *  in-memory publishes queue: it gives the key text, then binary. What each of the two got. */
+/** Two subscribers of both kinds hold a key, and between them one that unsubscribes the second on a message; so do two
+ *  listeners of each kind of a channel of the key. A listener's in-memory publishes queue: it gives the key text, then
+ *  binary. What each of the two subscribers and of the channel's two got. */
 async function onBroadcastLeaveWhileQueued() {
   const key = `room:leave-queued:${crypto.randomUUID()}`
   const trigger = `room:leave-trigger:${crypto.randomUUID()}`
+  const channel = new BroadcastChannel<string>({ key })
   const subscribeBoth = (received: Array<string | number>) => [
     Broadcast.subscribe<string>(key, (message) => received.push(message)),
     Broadcast.subscribeBinary(key, (data) => received.push(...data)),
   ]
+  const listenBoth = (received: Array<string | number>) => [
+    channel.subscribe((message) => received.push(message)),
+    channel.subscribeBinary((data) => received.push(...data)),
+  ]
   const left: Array<string | number> = []
   const stayed: Array<string | number> = []
-  const offs = subscribeBoth(stayed)
+  const leftChannel: Array<string | number> = []
+  const stayedChannel: Array<string | number> = []
+  const offs = [...subscribeBoth(stayed), ...listenBoth(stayedChannel)]
   offs.push(
     Broadcast.subscribe(key, () => {
       for (const off of offLeaving) off()
     }),
+    channel.subscribe(() => {
+      for (const off of offLeavingChannel) off()
+    }),
   )
   const offLeaving = subscribeBoth(left)
+  const offLeavingChannel = listenBoth(leftChannel)
   const queued: Array<ReturnType<typeof Broadcast.publish>> = []
   offs.push(
     Broadcast.subscribe(trigger, () => {
@@ -594,7 +645,7 @@ async function onBroadcastLeaveWhileQueued() {
   await Broadcast.publish(trigger, 'go')
   await Promise.all(queued)
   for (const off of offs) off()
-  return { left, stayed }
+  return { left, stayed, leftChannel, stayedChannel }
 }
 
 /** Publishes once on each of `count` distinct keys, each without a subscriber, or each while one subscribes. */
@@ -911,7 +962,7 @@ async function readSlowly(room: BroadcastChannel<string>, kind: 'slow' | 'held')
     for await (const _ of room.messages()) {
       received++
       if (kind === 'slow') await new Promise((resolve) => setTimeout(resolve, 20))
-      else if (received === 1) await room.closed.catch(() => {})
+      else if (received === 1) await room.closed
     }
     return { received, error: null }
   } catch (err) {
@@ -956,5 +1007,5 @@ async function onRefuseRenewals() {
 }
 
 async function onRedisAllowsEveryKey() {
-  await redis?.call('ACL', 'SETUSER', 'default', 'allchannels')
+  await allowEveryChannel()
 }

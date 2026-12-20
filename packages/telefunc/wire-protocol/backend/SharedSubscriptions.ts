@@ -1,10 +1,17 @@
 export { SharedSubscriptions }
-export type { BackendSubscription, SourceRules }
+export type { BackendSubscription, SourceRules, SubscriptionBinding }
 
 import { assert } from '../../utils/assert.js'
 import { createDeferred, type Deferred } from '../../utils/createDeferred.js'
+import { Fifo } from '../../utils/Fifo.js'
+import { markHandled } from '../../utils/markHandled.js'
+import { utf8ByteLength } from '../../utils/utf8ByteLength.js'
+import { ChannelOverflowError } from '../channel/channelErrors.js'
+import { channelMemory } from '../channel/server/channelMemory.js'
+import { MemoryAccount } from '../channel/server/channelMemory.js'
 import { getOrCreate } from '../../utils/getOrCreate.js'
 import { handleCallbackBug } from '../../node/server/runTelefunc/validateTelefunctionError.js'
+import { BackendError } from './BackendError.js'
 import { assertDriverOrdering } from './driverOrdering.js'
 import { stopLogged } from './stopLogged.js'
 import type {
@@ -12,26 +19,48 @@ import type {
   BackendListener,
   BackendPayload,
   BackendReceiver,
+  BroadcastPayload,
   DriverAttempt,
   SubscriptionDriver,
 } from './driver.js'
 import type { OrderingInfo } from './driverOrdering.js'
+import type { BroadcastKind } from '../wire/payloads.js'
 
 /** A consumer's subscription. */
 type BackendSubscription = {
   /** Settles when the current establishment does: replaced after a loss, rejected when it ends for good. */
   readonly ready: Promise<void>
+  /** What `ready` rejects with, from the moment it is `closed` for good; `undefined` until then, and once unsubscribed. */
+  readonly failure: Error | undefined
   state(): AttemptState
   onStateChange(listener: (state: AttemptState) => void): () => void
   unsubscribe(): void
 }
 
-/** How a plane's sources share attempts and what they deliver. */
+/** How a plane's sources share attempts. */
 type SourceRules<Source> = {
-  /** Subscriptions of one key on one host share an attempt. */
+  /** Subscriptions of one key and kind on one host share an attempt. */
   key(source: Source): string
-  /** A string for 'text', bytes for 'binary'. */
-  deliveryKind(source: Source): 'text' | 'binary'
+  /** The consumer its deliveries reach on a host (`SubscriptionDriver.subscribe`). */
+  holder(source: Source): string
+}
+
+/** Whether a payload is what a subscription of each kind delivers: a string for 'text', bytes for 'binary'. */
+const CARRIES: { readonly [Kind in BroadcastKind]: (payload: BackendPayload) => payload is BroadcastPayload<Kind> } = {
+  text: (payload) => typeof payload === 'string',
+  binary: (payload) => typeof payload !== 'string',
+}
+
+/** Where a consumer's subscription goes before its source starts, which may deliver to it or close it before
+ *  `subscribe()` returns. */
+type SubscriptionBinding = { subscription: BackendSubscription | null }
+
+type SubscribeOptions<Source, Kind extends BroadcastKind> = {
+  source: Source
+  delivers: Kind
+  /** Gets what `source` delivers: a string for `'text'`, bytes for `'binary'`. */
+  listener: BackendListener<BroadcastPayload<Kind>>
+  binding?: SubscriptionBinding
 }
 
 type SharedSubscriptionsOptions<Source> = {
@@ -43,77 +72,97 @@ type SharedSubscriptionsOptions<Source> = {
 class SharedSubscriptions<Source> {
   readonly driver: SubscriptionDriver<Source>
   private readonly sources: SourceRules<Source>
-  /** By host and source key. */
-  private readonly slots = new Map<string, SubscriptionSlot<Source>>()
+  /** By what they deliver, then by host and source key. */
+  private readonly slots: { readonly [Kind in BroadcastKind]: Map<string, SubscriptionSlot<Source, Kind>> } = {
+    text: new Map(),
+    binary: new Map(),
+  }
 
   constructor({ driver, sources }: SharedSubscriptionsOptions<Source>) {
     this.driver = driver
     this.sources = sources
   }
 
-  subscribe(source: Source, listener: BackendListener): BackendSubscription {
+  subscribe<Kind extends BroadcastKind>({
+    source,
+    delivers,
+    listener,
+    binding,
+  }: SubscribeOptions<Source, Kind>): BackendSubscription {
     const key = this.sources.key(source)
     const slotKey = JSON.stringify([this.driver.hostKey?.() ?? '', key])
-    const delivers = this.sources.deliveryKind(source)
     const slot = getOrCreate(
-      this.slots,
+      this.slots[delivers],
       slotKey,
-      () => new SubscriptionSlot({ owner: this, source, key, slotKey, delivers }),
+      () => new SubscriptionSlot({ owner: this, source, key, slotKey, delivers, holder: this.sources.holder(source) }),
     )
-    return slot.attach(listener)
+    return slot.attach(listener, binding)
   }
 
   /** Stops what is live and waits on none of it. */
   dispose(): void {
-    for (const slot of [...this.slots.values()]) slot.stop()
+    for (const slot of [...this.slots.text.values(), ...this.slots.binary.values()]) slot.stop()
   }
 
   /** Unmaps `slot`, if it is still the one its key maps. */
-  unmapSlot(slot: SubscriptionSlot<Source>): void {
-    if (this.slots.get(slot.slotKey) === slot) this.slots.delete(slot.slotKey)
+  unmapSlot<Kind extends BroadcastKind>(slot: SubscriptionSlot<Source, Kind>): void {
+    const slots = this.slots[slot.delivers]
+    if (slots.get(slot.slotKey) === slot) slots.delete(slot.slotKey)
   }
 }
 
 /** A message the attempt delivered before it was ready, and the consumers it would have reached then. */
-type EarlyMessage = { payload: BackendPayload; ordering: OrderingInfo; targets: readonly Consumer[] }
+type EarlyMessage<Kind extends BroadcastKind> = {
+  payload: BroadcastPayload<Kind>
+  ordering: OrderingInfo
+  targets: readonly Consumer<Kind>[]
+  bytes: number
+}
 
-type SubscriptionSlotOptions<Source> = {
+type SubscriptionSlotOptions<Source, Kind extends BroadcastKind> = {
   owner: SharedSubscriptions<Source>
   source: Source
   /** The source's key, and the key of the source on its host. */
   key: string
   slotKey: string
-  delivers: 'text' | 'binary'
+  delivers: Kind
+  holder: string
 }
 
 /** One driver attempt, shared by the consumers of its source on its host. */
-class SubscriptionSlot<Source> implements BackendReceiver {
+class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendReceiver {
   readonly slotKey: string
+  readonly delivers: Kind
   private readonly owner: SharedSubscriptions<Source>
   private readonly source: Source
   private readonly key: string
-  private readonly delivers: 'text' | 'binary'
-  private readonly attached = new Set<Consumer>()
+  private readonly carries: (payload: BackendPayload) => payload is BroadcastPayload<Kind>
+  private readonly holder: string
+  private readonly attached = new Set<Consumer<Kind>>()
   /** Taken at a delivery or a state change and dropped when a consumer comes or goes, so each reaches the consumers
    *  it started with. */
-  private snapshot: readonly Consumer[] | null = null
+  private snapshot: readonly Consumer<Kind>[] | null = null
   private current: AttemptState = 'establishing'
   private latestReadiness: Deferred<void> = createReadiness()
+  /** What `latestReadiness` rejects with once it closed for good. */
+  failure: Error | undefined = undefined
   private attempt: DriverAttempt | null = null
   private unobserve: (() => void) | null = null
-  /** What the attempt delivered before its first `ready`, as a consumer sees `ready` before any message, so a driver
-   *  needn't order its acknowledgment before what it delivers. Null from then on: a message after a loss goes out as it
-   *  arrives. */
-  private early: EarlyMessage[] | null = []
+  /** Allocated on the first early message. Null once startup ends, including the drain of messages listeners add. */
+  private early: { messages: Fifo<EarlyMessage<Kind>>; memory: MemoryAccount } | null | undefined
+  /** Set when startup overflowed inside `subscribe()`, to report once the returned attempt stops. */
+  private unreported: Error | null = null
   /** It stopped or closed: what the attempt says from here on is ignored. */
   private finished = false
 
-  constructor({ owner, source, key, slotKey, delivers }: SubscriptionSlotOptions<Source>) {
+  constructor({ owner, source, key, slotKey, delivers, holder }: SubscriptionSlotOptions<Source, Kind>) {
     this.owner = owner
     this.source = source
     this.key = key
     this.slotKey = slotKey
     this.delivers = delivers
+    this.carries = CARRIES[delivers]
+    this.holder = holder
   }
 
   get state(): AttemptState {
@@ -125,15 +174,16 @@ class SubscriptionSlot<Source> implements BackendReceiver {
     return this.latestReadiness.promise
   }
 
-  attach(listener: BackendListener): BackendSubscription {
+  attach(listener: BackendListener<BroadcastPayload<Kind>>, binding?: SubscriptionBinding): BackendSubscription {
     const consumer = new Consumer({ slot: this, listener })
     this.attached.add(consumer)
     this.snapshot = null
-    if (this.attempt === null && !this.finished) this.start()
+    if (binding) binding.subscription = consumer
+    if (this.attached.size === 1) this.start()
     return consumer
   }
 
-  detach(consumer: Consumer): void {
+  detach(consumer: Consumer<Kind>): void {
     this.attached.delete(consumer)
     this.snapshot = null
     if (this.attached.size === 0) this.stop()
@@ -145,20 +195,46 @@ class SubscriptionSlot<Source> implements BackendReceiver {
     if (this.finished) return
     const attempt = this.attempt
     this.finish()
+    if (attempt !== null) stopLogged(() => attempt.unsubscribe())
     this.latestReadiness.resolve()
     this.enter('closed')
-    if (attempt !== null) stopLogged(() => attempt.unsubscribe())
   }
 
-  deliver(payload: BackendPayload, ordering: OrderingInfo): void {
-    if (this.finished || !this.checked(payload, ordering)) return
-    if (this.early !== null) {
-      this.early.push({ payload, ordering, targets: this.targets() })
-      return
+  deliver(delivered: BackendPayload, ordering: OrderingInfo): void {
+    if (this.finished) return
+    const payload = this.checked(delivered, ordering)
+    if (payload === null) return
+    const targets = this.targets()
+    if (this.early === null) return this.dispatch(payload, ordering, targets)
+    const early = (this.early ??= { messages: new Fifo(), memory: new MemoryAccount() })
+
+    // Account for the payload, queue entry and the references in its snapshot before copying the driver's bytes.
+    const bytes =
+      channelMemory.heldFrameBytes(typeof payload === 'string' ? utf8ByteLength(payload) : payload.byteLength) +
+      targets.length * 8
+    if (!early.memory.tryHold(bytes)) {
+      return this.failStartup(
+        new ChannelOverflowError('Backend subscription closed: its startup messages exceeded the channel memory limit'),
+      )
     }
-    // The listener is called here, not through a method of the consumer: one call less on every message.
-    for (const consumer of this.targets()) {
-      // A consumer may leave on an earlier one's listener.
+    try {
+      const owned = typeof payload === 'string' ? payload : new Uint8Array(payload)
+      const { seq, timestamp, rewound } = ordering
+      early.messages.push({
+        payload: owned as BroadcastPayload<Kind>,
+        ordering: { seq, timestamp, rewound },
+        targets,
+        bytes,
+      })
+    } catch (error) {
+      this.failStartup(error)
+    }
+  }
+
+  private dispatch(payload: BroadcastPayload<Kind>, ordering: OrderingInfo, targets: readonly Consumer<Kind>[]): void {
+    for (const consumer of targets) {
+      // A consumer or the slot itself may stop in an earlier listener.
+      if (this.finished) return
       if (!consumer.attached) continue
       // Consumers are isolated from each other: one that throws is reported.
       try {
@@ -172,9 +248,17 @@ class SubscriptionSlot<Source> implements BackendReceiver {
   private start(): void {
     let attempt: DriverAttempt
     try {
-      attempt = this.owner.driver.subscribe(this.source, this)
+      attempt = this.owner.driver.subscribe(this.source, this, this.holder)
     } catch (error) {
-      return this.close(error)
+      if (!this.finished) this.close(error)
+      else this.reportUnreported()
+      return
+    }
+    // A driver can deliver synchronously inside subscribe(), before there is an attempt to stop.
+    if (this.finished) {
+      if (attempt.state() !== 'closed') stopLogged(() => attempt.unsubscribe())
+      this.reportUnreported()
+      return
     }
     this.attempt = attempt
     this.unobserve = attempt.onStateChange((state, reason) => this.attemptChanged(state, reason))
@@ -191,92 +275,131 @@ class SubscriptionSlot<Source> implements BackendReceiver {
   }
 
   private becameReady(): void {
-    if (this.current === 'ready') return
+    const drain = this.early !== null
     this.latestReadiness.resolve()
     this.enter('ready')
+    if (!drain) return
     const early = this.early
-    if (early === null) return
-    this.early = null
-    for (const { payload, ordering, targets } of early) {
-      for (const consumer of targets) {
-        // A consumer may leave, or stop the subscription, on one of them.
-        if (this.finished || !consumer.attached) continue
-        try {
-          consumer.listener(payload, ordering)
-        } catch (error) {
-          console.error(error)
-        }
-      }
+    while (early && !this.finished) {
+      const message = early.messages.shift()
+      if (message === undefined) break
+      const { payload, ordering, targets, bytes } = message
+      early.memory.letGo(bytes)
+      this.dispatch(payload, ordering, targets)
     }
+    this.clearEarly()
+  }
+
+  /** Terminated first so a consumer removed by stopping the attempt still gets the failure; reported only once the
+   *  attempt has stopped, so `onBug` can subscribe again without overlapping it. */
+  private failStartup(error: unknown): void {
+    const attempt = this.attempt
+    const report = this.terminate(error)
+    if (attempt === null) {
+      this.unreported = report
+      return
+    }
+    stopLogged(() => attempt.unsubscribe())
+    handleCallbackBug(report)
+  }
+
+  private reportUnreported(): void {
+    const report = this.unreported
+    this.unreported = null
+    if (report !== null) handleCallbackBug(report)
+  }
+
+  private clearEarly(): void {
+    if (this.early) this.early.memory.release()
+    this.early = null
   }
 
   private lost(): void {
-    if (this.current === 'lost') return
     if (this.current === 'ready') this.latestReadiness = createReadiness()
     this.enter('lost')
   }
 
-  /** Its consumers' `ready` rejects. Closed with a `reason`, it failed, which is reported once, however many consumers
-   *  share it; without one, the backend ended it on purpose. */
   private close(reason: unknown): void {
-    const failure = new Error(`Backend subscription closed: ${this.key}`, reason === undefined ? {} : { cause: reason })
+    const attempt = this.attempt
+    const error = this.terminate(reason)
+    attempt?.releaseAfterClose?.()
+    if (reason !== undefined) handleCallbackBug(error)
+  }
+
+  /** Its consumers' `ready` rejects: with the store's `BackendError` itself where the store refused it, else with this
+   *  error, the driver's `reason` as its cause. */
+  private terminate(reason: unknown): Error {
     this.finish()
+    const error = new Error(`Backend subscription closed: ${this.key}`, reason === undefined ? {} : { cause: reason })
+    // Known before any consumer hears of the close.
+    this.failure = reason instanceof BackendError ? reason : error
     // A resolved readiness can't carry the failure, so `ready` read from here on is a fresh, rejected one.
     if (this.current === 'ready') this.latestReadiness = createReadiness()
     this.enter('closed')
-    this.latestReadiness.reject(failure)
-    if (reason !== undefined) void this.latestReadiness.promise.catch(handleCallbackBug)
+    this.latestReadiness.reject(this.failure)
+    return error
   }
 
   /** Checked once for all consumers; one that fails is reported and dropped. */
-  private checked(payload: BackendPayload, ordering: OrderingInfo): boolean {
+  private checked(payload: BackendPayload, ordering: OrderingInfo): BroadcastPayload<Kind> | null {
     try {
       assertDriverOrdering(ordering)
-      assert((this.delivers === 'text') === (typeof payload === 'string'))
-      return true
+      assert(this.carries(payload))
+      return payload
     } catch (error) {
       console.error(error)
-      return false
+      return null
     }
   }
 
-  /** Stops listening first: the attempt's own `closed` on its unsubscribe is no end. */
+  /** Unmapped and deaf before anything else runs: a subscribe from the attempt's unsubscribe gets a slot of its own, and
+   *  the attempt's own `closed` on its unsubscribe is no end. */
   private finish(): void {
     this.finished = true
-    this.early = null
+    this.owner.unmapSlot(this)
+    this.clearEarly()
     this.unobserve?.()
     this.unobserve = null
     this.attempt = null
-    this.owner.unmapSlot(this)
   }
 
   private enter(state: AttemptState): void {
     this.current = state
-    for (const consumer of this.targets()) consumer.notify(state)
+    for (const consumer of this.targets()) {
+      if (this.current !== state) return
+      consumer.notify(state)
+    }
   }
 
-  private targets(): readonly Consumer[] {
+  private targets(): readonly Consumer<Kind>[] {
     return (this.snapshot ??= [...this.attached])
   }
 }
 
-type ConsumerOptions = { slot: SubscriptionSlot<unknown>; listener: BackendListener }
+type ConsumerOptions<Kind extends BroadcastKind> = {
+  slot: SubscriptionSlot<unknown, Kind>
+  listener: BackendListener<BroadcastPayload<Kind>>
+}
 
 /** One consumer's subscription on a slot. */
-class Consumer implements BackendSubscription {
-  readonly listener: BackendListener
+class Consumer<Kind extends BroadcastKind> implements BackendSubscription {
+  readonly listener: BackendListener<BroadcastPayload<Kind>>
   /** False from its `unsubscribe()` on: the slot calls its listener no more. */
   attached = true
-  private readonly slot: SubscriptionSlot<unknown>
+  private readonly slot: SubscriptionSlot<unknown, Kind>
   private readonly stateListeners = new Set<(state: AttemptState) => void>()
 
-  constructor({ slot, listener }: ConsumerOptions) {
+  constructor({ slot, listener }: ConsumerOptions<Kind>) {
     this.slot = slot
     this.listener = listener
   }
 
   get ready(): Promise<void> {
     return this.attached ? this.slot.readiness : Promise.resolve()
+  }
+
+  get failure(): Error | undefined {
+    return this.attached ? this.slot.failure : undefined
   }
 
   state(): AttemptState {
@@ -299,6 +422,7 @@ class Consumer implements BackendSubscription {
 
   notify(state: AttemptState): void {
     for (const listener of this.stateListeners) {
+      if (this.state() !== state) return
       try {
         listener(state)
       } catch (error) {
@@ -310,6 +434,6 @@ class Consumer implements BackendSubscription {
 
 function createReadiness(): Deferred<void> {
   const readiness = createDeferred()
-  void readiness.promise.catch(() => {})
+  markHandled(readiness.promise)
   return readiness
 }

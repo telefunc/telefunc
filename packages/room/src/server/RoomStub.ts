@@ -5,6 +5,7 @@ import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { ROOM_TRACK_WANTS_MAX, ROOM_VIEW_MEMBERS_MAX } from '../shared/constants.js'
 import {
   assertProtocol,
+  markHandled,
   parsePeerText,
   type PublishBody,
   type BroadcastEndOwner,
@@ -15,23 +16,25 @@ import {
 } from 'telefunc/__internal'
 import type { ShieldValidator } from 'telefunc'
 import type { RoomHandle } from './RoomHandle.js'
+import type { FramedPublish } from './RoomWrites.js'
 import type { RosterStream } from './lifecycle/RosterStream.js'
-import { reportRoomError } from './reportRoomError.js'
+import { reportRoomError } from './common/reportRoomError.js'
 import {
   decodeRoomDeclaration,
+  decodeRoomWantParts,
   decodeRoomPublish,
   decodeRoomRequest,
   type RoomRequest,
   decodeStubBinaryFrame,
   pageFrameMessage,
   isRoomRequest,
-  type RoomDeclaration,
 } from './requests.js'
 import { ReplayGate, heldTextWeight, heldWeight, type LaneHolder, type ReplayHold } from './lifecycle/replay.js'
 import { TailHold, type TailEntry, type TailHoldOwner } from './lifecycle/TailHold.js'
 import { EVERY_MEMBER, EVERY_TRACK, type BinaryFrame, type BinaryWantChange } from '../shared/binary.js'
 import {
   applyBinaryWantChange,
+  binaryWantChangesTo,
   binaryWantsCovers,
   emptyBinaryWants,
   forgetMemberWants,
@@ -49,10 +52,10 @@ import {
   type RoomResult,
   type RoomRosterEvent,
 } from '../shared/protocol.js'
-import type { RoomDataEnvelope } from './protocol.js'
+import type { RoomDataEnvelope } from './common/protocol.js'
 import type { LeaveCause } from '../types.js'
 import { toggle } from '../utils/sets.js'
-import { MemberMessageBodies, orderedBody, trackFrameBody, unorderedEventBody } from './publishBodies.js'
+import { MemberMessageBodies, orderedBody, trackFrameBody, unorderedEventBody } from './common/publishBodies.js'
 import {
   PendingDmReplies,
   assertPublishShield,
@@ -65,7 +68,7 @@ assertIsNotBrowser()
 type RoomStubOptions = {
   room: RoomHandle
   /** Whether every client of the view was sent every member it holds. */
-  roster: Pick<RosterStream, 'settled' | 'sentTo'>
+  roster: RosterStream
   end: ServerBroadcastEnd
   publishShield?: ShieldValidator
   /** The hidden members its response handed the client, which a streamed response may add to after the stub
@@ -78,7 +81,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   /** Its channel to its client. */
   readonly end: ServerBroadcastEnd
   private readonly room: RoomHandle
-  private readonly roster: RoomStubOptions['roster']
+  private readonly roster: RosterStream
   private readonly publishShield: ShieldValidator | undefined
   /** The members its client joined, each with its `selfDelivery`. */
   private readonly members = new Map<string, boolean>()
@@ -87,6 +90,8 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   /** Hidden members its response handed the client: their events are relayed to it alone. */
   private readonly grantedHidden: ReadonlySet<string>
   private readonly dmReplies = new PendingDmReplies()
+  /** The replies to DMs its page got, until each is out. */
+  private readonly replying = new Set<Promise<void>>()
   readonly replay = new ReplayGate()
   private wantsText = false
   private readonly textMemberWants = new Set<string>()
@@ -106,7 +111,9 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
     end.listen((message) => receiveFromPage(end, () => this.receive(message)))
     end.onClose(() => {
       this.dmReplies.drop()
-      room.detachStub(this)
+      // Its members leave once the replies are out, so each sender learns that its recipient went away, not that it left.
+      if (this.replying.size === 0) return room.detachStub(this)
+      void this.detachAfterReplies()
     })
     end.onDisconnect(() => room.setHeldConnected(this, false))
     end.onReconnect(() => room.setHeldConnected(this, true))
@@ -121,11 +128,11 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   _onPagePublishBinary(framed: Uint8Array): Promise<RoomResult> {
     return receiveFromPage(this.end, () => {
       const frame = decodeStubBinaryFrame(framed)
-      return roomResult(this.publishBinary(frame, framed, pageFrameMessage(frame)))
+      return roomResult(this.publishBinary({ frame, framed, message: pageFrameMessage(frame) }))
     })
   }
 
-  /** Control always flows; text follows broadcast/member wants, while binary uses `sub-binary`. */
+  /** Control always flows; text follows the room-wide want and the members' (`_onPageWantParts`), binary the pairs'. */
   _onPageSubscription(kind: BroadcastKind, on: boolean): void {
     if (kind === 'binary' || on === this.wantsText) return
     const before = on ? { all: this.wantsText, members: new Map<string, boolean>() } : null
@@ -134,6 +141,17 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
     // The tail flush precedes the retained back-fill, so the replay dedupes against what the flush relayed.
     if (on) this.flushTail()
     this.room.onHolderTextChanged(this, before)
+  }
+
+  /** The members and pairs the page wants, as its want declares them whole, with the room-wide text before them: applied
+   *  where they differ from what it holds. */
+  _onPageWantParts(parts: unknown): void {
+    const { members, tracks } = decodeRoomWantParts(parts)
+    const texts = new Map<string, boolean>()
+    for (const id of this.textMemberWants) if (!members.has(id)) texts.set(id, false)
+    for (const id of members) if (!this.textMemberWants.has(id)) texts.set(id, true)
+    if (texts.size > 0) this.declareTextWants(texts)
+    for (const change of binaryWantChangesTo(this.binary, tracks)) this.declareBinaryWant(change)
   }
 
   _onPageAttach(): void {
@@ -147,25 +165,14 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   /** A request, sent with an ack, answers with its result; a declaration, sent without one, applies at once. */
   private receive(message: unknown): Promise<RoomResult> | undefined {
     if (isRoomRequest(message)) return roomResult(this.handleRequest(decodeRoomRequest(message)))
-    const declaration = decodeRoomDeclaration(message)
-    this.applyDeclaration(declaration)
+    const { ackId, reply } = decodeRoomDeclaration(message)
+    this.dmReplies.settle(ackId, reply)
     return undefined
   }
 
   async handleRequest(req: RoomRequest): Promise<unknown> {
     if (req.__r === 'req-join') return await this.room.joinStubMember(this, req)
     return await this.room.request(this.requireMember(req.id), req)
-  }
-
-  private applyDeclaration(declaration: RoomDeclaration): void {
-    switch (declaration.__r) {
-      case 'sub-binary':
-        return this.declareBinaryWant(declaration)
-      case 'sub-text':
-        return this.declareTextWants(declaration.members)
-      case 'dm-reply':
-        return this.dmReplies.settle(declaration.ackId, declaration.reply)
-    }
   }
 
   /** The client library names at most `ROOM_TRACK_WANTS_MAX` tracks, so only a peer bypassing it names more. */
@@ -186,9 +193,9 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
     this.room.onHolderBinaryChanged(this, change)
   }
 
-  private declareTextWants(changes: Record<string, boolean>): void {
+  private declareTextWants(changes: Map<string, boolean>): void {
     const members = new Map<string, boolean>()
-    for (const [id, wanted] of Object.entries(changes)) {
+    for (const [id, wanted] of changes) {
       if (wanted === this.textMemberWants.has(id) || (wanted && !this.room.model.hasMember(id))) continue
       members.set(id, !wanted)
       toggle(this.textMemberWants, id, wanted)
@@ -204,10 +211,10 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
     return await this.room.writes.publishText(publish.from, publish.data, publish.retain)
   }
 
-  private async publishBinary(frame: BinaryFrame, framed: Uint8Array, message: unknown): Promise<ChannelPublishAck> {
-    this.requireMember(frame.from)
-    if (frame.text) assertPublishShield(this.publishShield, message)
-    return await this.room.writes.publishBinaryFrame(frame, framed, message)
+  private async publishBinary(publish: FramedPublish): Promise<ChannelPublishAck> {
+    this.requireMember(publish.frame.from)
+    if (publish.frame.text) assertPublishShield(this.publishShield, publish.message)
+    return await this.room.writes.publishBinaryFrame(publish)
   }
 
   // Membership
@@ -240,7 +247,8 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   }
 
   private requireMember(id: string): string {
-    if (!this.members.has(id)) throw new RoomError('Not a participant of this room (joined through this connection)')
+    if (!this.members.has(id))
+      throw new RoomError('NOT_A_PARTICIPANT', 'Not a participant of this room (joined through this connection)')
     return id
   }
 
@@ -248,7 +256,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
    *  `ROOM_VIEW_MEMBERS_MAX`, throws instead, before the join commits. */
   addMember(reqId: number, id: string, selfDelivery: boolean): void {
     if (this.members.size === ROOM_VIEW_MEMBERS_MAX) {
-      throw new RoomError(`A room view joins at most ${ROOM_VIEW_MEMBERS_MAX} participants`)
+      throw new RoomError('LIMIT_REACHED', `A room view joins at most ${ROOM_VIEW_MEMBERS_MAX} participants`)
     }
     this.members.set(id, selfDelivery)
     this.end.deliver(unorderedEventBody({ __r: 'joined', reqId, id }))
@@ -315,9 +323,9 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   }
 
   relayText(serialized: string, bodies: MemberMessageBodies, from: string, ord: OrderingInfo): void {
-    if (this.tail !== null) {
-      this.tail.push({ serialized, ord, from })
-    } else if (this.wantsTextFrom(from)) {
+    if (this.tail !== null) return this.tail.push({ serialized, ord, from })
+    if (ord.rewound) this.replay.rewound(null, '', ord.seq)
+    if (this.wantsTextFrom(from)) {
       const replay = this.replay
       if (replay.holding) {
         const relay = () => this.relayText(serialized, bodies, from, ord)
@@ -327,16 +335,16 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
     }
   }
 
-  relayBinary(body: PublishBody, from: string, track: string, info: OrderingInfo): void {
+  relayBinary(carried: () => PublishBody, from: string, track: string, info: OrderingInfo): void {
+    if (info.rewound) this.replay.rewound(from, track, info.seq)
     if (!this.wantsBinary(from, track)) return
     const replay = this.replay
-    if (
-      replay.holding &&
-      replay.held(from, track, heldWeight(body.frame), () => this.relayBinary(body, from, track, info))
-    ) {
-      return
+    if (replay.holding) {
+      const body = carried()
+      const relay = () => this.relayBinary(() => body, from, track, info)
+      if (replay.held(from, track, heldWeight(body.frame), relay)) return
     }
-    if (replay.admitBinary(from, track, info)) this.end.deliver(body)
+    if (replay.admitBinary(from, track, info)) this.end.deliver(carried())
   }
 
   hold(change: BinaryWantChange | null): ReplayHold {
@@ -361,13 +369,13 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
 
   emitRetainedText(event: RoomDataEnvelope, info: OrderingInfo, serialized: string, hold: ReplayHold): void {
     if (this.replay.admitRetained(hold, event.from, null, info)) {
-      this.end.deliver(orderedBody(serialized, info))
+      this.end.deliver(orderedBody(serialized, info, this.end))
     }
   }
 
   emitRetainedBinary(frame: BinaryFrame, info: OrderingInfo, framed: Uint8Array, hold: ReplayHold): void {
     if (this.replay.admitRetained(hold, frame.from, frame.track, info)) {
-      this.end.deliver(trackFrameBody(frame, framed, info))
+      this.end.deliver(trackFrameBody(frame, framed, info, this.end))
     }
   }
 
@@ -379,7 +387,15 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
 
   /** A closing stub's close waits for the reply, as for the replies a participant stub forwards. */
   private awaitDmReply(ackId: string, sender: string): void {
-    void this.end.trackAck(this.publishDmReply(ackId, sender)).catch(reportRoomError)
+    const replied = this.publishDmReply(ackId, sender)
+    this.replying.add(replied)
+    markHandled(replied.finally(() => this.replying.delete(replied)))
+    void this.end.trackAck(replied).catch(reportRoomError)
+  }
+
+  private async detachAfterReplies(): Promise<void> {
+    await Promise.allSettled(this.replying)
+    this.room.detachStub(this)
   }
 
   private async publishDmReply(ackId: string, sender: string): Promise<void> {
@@ -395,6 +411,10 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
     this.tail = new TailHold({ owner: this, seed })
   }
 
+  get roomId(): string {
+    return this.room.id
+  }
+
   /** Its expiry ends only this stub's want of all text. */
   tailExpired(): void {
     this.tail = null
@@ -408,6 +428,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
     const held = this.tail.take()
     this.tail = null
     for (const { serialized, ord, from } of held) {
+      if (ord.rewound) this.replay.rewound(null, '', ord.seq)
       if (!this.wantsTextFrom(from)) continue
       this.relayTextLive(from, orderedBody(serialized, ord), ord)
     }

@@ -1,39 +1,35 @@
-export { buildInlineResponseBody, encodeErrorPayload }
+export { buildInlineResponseBody }
 
 import type { Readable } from 'node:stream'
 import type { StreamingValueServer } from '../../types.js'
-import { stringify } from '@brillout/json-serializer/stringify'
 import { encodeU32, encodeIndexedFrame, textEncoder } from '../../../wire/envelope.js'
-import { STREAMING_ERROR_FRAME_MARKER, STREAMING_ERROR_TYPE } from '../../../constants.js'
-import type { StreamingErrorFrameAbort, StreamingErrorFrameBug } from '../../../constants.js'
-import { isAbort } from '../../../../node/server/Abort.js'
-import type { AbortError } from '../../../../shared/Abort.js'
-import {
-  handleTelefunctionBug,
-  validateTelefunctionError,
-} from '../../../../node/server/runTelefunc/validateTelefunctionError.js'
+import { STREAMING_ERROR_FRAME_MARKER } from '../../../constants.js'
+import { streamErrorFrame } from '../../../../node/server/runTelefunc/validateTelefunctionError.js'
 import type { ResponseAbortSource } from '../../../../node/server/context/requestContext.js'
-import type { TelefuncId } from '../../../../node/server/runTelefunc/serializeTelefunctionResult.js'
-import { restoreContext } from '../../../../node/server/context/context.js'
-import type { Context } from '../../../../node/server/context/context.js'
-import { createPushReadable } from '../../../../utils/pushReadable.js'
-import { createPushReadableStream } from '../../../../utils/pushReadableStream.js'
+import type { TelefuncId } from '../../../../shared/TelefuncId.js'
+import { createPushSink } from '../../../../utils/pushReadable.js'
 import { Fifo } from '../../../../utils/Fifo.js'
+import { assert } from '../../../../utils/assert.js'
+import { PUMP_TAG, STREAM_CHUNK_PART_BYTES } from '../../sendChunks.js'
 
 const EMPTY = new Uint8Array(0)
 
-type Settled = { entry: StreamingValueServer; result: IteratorResult<Uint8Array<ArrayBuffer>> } | { err: unknown }
+type Settled =
+  | { ok: true; entry: StreamingValueServer; result: IteratorResult<Uint8Array<ArrayBuffer>> }
+  | { ok: false; err: unknown }
 
 /**
  * Stream the inline response body: framed metadata + multiplexed streaming values.
  *
  * Wire shape:
- *   `[u32 metadata_len][metadata_bytes] (([u32 frame_len][u8 index][payload])* | error_frame) [u32 terminator]`
+ *   `[u32 metadata_len][metadata_bytes] (([u32 frame_len][u8 tag][u32 index][payload])* | error_frame) [u32 terminator]`
+ *   - tag: as on a stream's channel (`PUMP_TAG`): a chunk, a part of a chunk larger than `STREAM_CHUNK_PART_BYTES`
+ *     whose rest follows after other streams' frames, or the stream's end.
  *   - terminator: `0x00000000` on success.
  *   - error frame: `0xFFFFFFFF [u32 payload_len][payload]` instead of terminator.
  *
  * For `'binary-inline'`: each frame is the raw bytes.
- * For `'sse-inline'`: `encodeFrame` wraps each frame as `data: <base64>\n\n`.
+ * For `'sse-inline'`: `encodeFrame` makes each frame an SSE event (`encodeSseEvent`).
  *
  * Push-based, not generator-based: the merge loop is a plain `async` function
  * that calls `sink.push(frame)` per emit, into a backpressured sink — `PushReadable`
@@ -53,9 +49,8 @@ function buildInlineResponseBody(runContext: {
   metadataSerialized: string
   producers: StreamingValueServer[]
   telefuncId: TelefuncId
-  context: Context
   abortSignal: AbortSignal
-  responseAbort: Pick<ResponseAbortSource, 'errorPromise' | 'abort'>
+  responseAbort: ResponseAbortSource
   onComplete: () => void
   encodeFrame: (frame: Uint8Array<ArrayBuffer>) => Uint8Array<ArrayBuffer>
   useNodeStream: boolean
@@ -64,7 +59,6 @@ function buildInlineResponseBody(runContext: {
     metadataSerialized,
     producers,
     telefuncId,
-    context,
     abortSignal,
     responseAbort,
     onComplete,
@@ -104,18 +98,19 @@ function buildInlineResponseBody(runContext: {
   }
   // Ends the merge after what settled before it, and stops the producers now: the page may not read the body again.
   const onResponseAborted = (err: unknown) => {
-    settle({ err })
+    settle({ ok: false, err })
     cancelProducers()
   }
 
-  const sink = useNodeStream
-    ? createPushReadable(onConsumerGone, wakeDrain)
-    : createPushReadableStream<Uint8Array<ArrayBuffer>>(onConsumerGone, wakeDrain)
+  const sink = createPushSink(useNodeStream, onConsumerGone, wakeDrain)
 
   // Once the producers stopped, what's left (a frame each that settled, the error) goes without waiting for the page.
   const emit = async (frame: Uint8Array<ArrayBuffer>): Promise<void> => {
     if (cancelled) return
-    if (!sink.push(frame) && !producersStopped) await new Promise<void>((resolve) => (drainResolve = resolve))
+    if (sink.push(frame) || producersStopped) return
+    await new Promise<void>((resolve) => {
+      drainResolve = resolve
+    })
   }
 
   const settle = (item: Settled) => {
@@ -124,55 +119,72 @@ function buildInlineResponseBody(runContext: {
   }
   const pullNext = async (entry: StreamingValueServer) => {
     try {
-      settle({ entry, result: await entry.producer.chunks.next() })
+      settle({ ok: true, entry, result: await entry.producer.next() })
     } catch (err) {
-      settle({ err })
+      settle({ ok: false, err })
     }
   }
 
-  async function mergeProducers() {
-    // The producers' first `.next()` must run inside the synchronous
-    // stretch of the restored context: in sync mode the context global is
-    // cleared on the next macrotask, and the header `emit` below can
-    // suspend until the consumer's first read (the Web sink applies
-    // backpressure from the first push). So start the pulls before
-    // emitting the header.
-    for (const entry of producers) void pullNext(entry)
+  // Each active producer keeps one in-flight next(), and gets the next one once its frame went out.
+  async function merge(open: number): Promise<void> {
+    while (open > 0) {
+      if (settled.length === 0 && !cancelled) {
+        await new Promise<void>((resolve) => {
+          wakeMerge = resolve
+        })
+      }
+      if (cancelled) return
+      const next = settled.shift()
+      assert(next)
+      if (!next.ok) throw next.err
+      const { entry, result } = next
+      if (result.done) {
+        await emit(encodeFrame(encodeIndexedFrame(entry.index, PUMP_TAG.END, EMPTY)))
+        open--
+        continue
+      }
+      const chunk = result.value
+      if (chunk.byteLength > STREAM_CHUNK_PART_BYTES) {
+        await emit(
+          encodeFrame(encodeIndexedFrame(entry.index, PUMP_TAG.PART, chunk.subarray(0, STREAM_CHUNK_PART_BYTES))),
+        )
+        // The rest goes behind what the other streams settled meanwhile.
+        settled.push({ ok: true, entry, result: { done: false, value: chunk.subarray(STREAM_CHUNK_PART_BYTES) } })
+        continue
+      }
+      await emit(encodeFrame(encodeIndexedFrame(entry.index, PUMP_TAG.DATA, chunk)))
+      if (!producersStopped) void pullNext(entry)
+    }
+  }
 
-    // ── Header: [u32 metadata_len][metadata_bytes] — atomic on the wire,
-    // so don't break between the length and its payload.
+  function throwIfResponseAborted() {
+    if (!producersStopped) return
+    const next = settled.shift()
+    assert(next && !next.ok)
+    throw next.err
+  }
+
+  async function mergeProducers() {
+    // The client drains eager values before it can hand the lazy ones to the caller.
+    const eager = producers.filter((entry) => entry.eager)
+    const first = eager.length === 0 ? producers : eager
+    for (const entry of first) void pullNext(entry)
+
     const metadataBytes = textEncoder.encode(metadataSerialized)
     await emit(encodeFrame(encodeU32(metadataBytes.length)))
     await emit(encodeFrame(metadataBytes))
 
-    // ── Multiplexed merge loop ──
-    // Each producer keeps one in-flight `.next()`, and gets the next one once its frame went out, so a fast
-    // producer doesn't starve the others.
-    let open = producers.length
-    while (open > 0) {
-      if (settled.length === 0 && !cancelled) await new Promise<void>((resolve) => (wakeMerge = resolve))
-      // Consumer is gone: bail before emitting a "this producer is done" frame
-      // — would also be misleading for cancelled producers returning done.
-      if (cancelled) return
-      const next = settled.shift()!
-      if ('err' in next) throw next.err
-      const { entry, result } = next
-      if (result.done) {
-        // Empty-payload frame so the client knows this index is done
-        // without waiting for the global terminator.
-        await emit(encodeFrame(encodeIndexedFrame(entry.index, EMPTY)))
-        open--
-        continue
-      }
-      // An empty frame means this index is done, and an empty chunk has no bytes to send.
-      if (result.value.byteLength > 0) {
-        await emit(encodeFrame(encodeIndexedFrame(entry.index, result.value as Uint8Array<ArrayBuffer>)))
-      }
-      void pullNext(entry)
-    }
-    // `emit` is already a no-op if `cancelled` — but we'd rather not allocate
-    // the terminator frame at all when there's no one to receive it.
+    await merge(first.length)
     if (cancelled) return
+    if (first.length < producers.length) {
+      throwIfResponseAborted()
+      for (const entry of producers) {
+        if (!entry.eager) void pullNext(entry)
+      }
+      await merge(producers.length - first.length)
+    }
+    if (cancelled) return
+    throwIfResponseAborted()
     await emit(encodeFrame(encodeU32(0)))
   }
 
@@ -180,20 +192,15 @@ function buildInlineResponseBody(runContext: {
     abortSignal.addEventListener('abort', onConsumerGone, { once: true })
     responseAbort.errorPromise.catch(onResponseAborted)
     try {
-      // The telefunc context is restored around the whole merge loop, like the
-      // channel pump (ChannelResponseBody.ts) does, so `getContext()` works
-      // inside producer bodies (generator code runs lazily, on `.next()`).
-      await restoreContext(context, mergeProducers)
+      await mergeProducers()
     } catch (err) {
       // Cancel producers immediately so peer producers stop emitting work
       // that would never reach the consumer while we emit the error frames.
       cancelProducers()
-      // Propagate aborts to side-channels (request argument channels etc.)
-      // regardless of cancellation state — listeners care even when the
-      // consumer is already gone.
-      if (isAbort(err)) responseAbort.abort(err.abortValue)
+      // Propagates an `Abort()` to side-channels (request argument channels etc.) regardless of cancellation state:
+      // listeners care even when the consumer is already gone.
+      const errorBytes = streamErrorFrame(err, telefuncId, responseAbort)
       // Error frame: [marker][u32 payload_len][payload].
-      const errorBytes = encodeErrorPayload(err, telefuncId)
       await emit(encodeFrame(encodeU32(STREAMING_ERROR_FRAME_MARKER)))
       await emit(encodeFrame(encodeU32(errorBytes.byteLength)))
       await emit(encodeFrame(errorBytes))
@@ -207,37 +214,4 @@ function buildInlineResponseBody(runContext: {
   void runInlineResponse()
 
   return sink.readable
-}
-
-/** Serialize a streaming error as its on-wire payload string. Used by both the
- *  inline path (with a u32 marker prefix) and the channel pump path (with a
- *  tag prefix) — only the framing differs. */
-function encodeErrorPayload(err: unknown, telefuncId: TelefuncId): Uint8Array<ArrayBuffer> {
-  try {
-    validateTelefunctionError(err, telefuncId)
-  } catch (usageErr) {
-    // A non-object or a bare `Abort` thrown: the mistake is what's reported, and the page gets a bug.
-    err = usageErr
-  }
-  let errorPayload: string
-  if (isAbort(err)) {
-    const abortError: AbortError = err
-    try {
-      const payload: StreamingErrorFrameAbort = {
-        type: STREAMING_ERROR_TYPE.ABORT,
-        abortValue: abortError.abortValue,
-      }
-      errorPayload = stringify(payload)
-    } catch (serializationErr) {
-      // Abort value not serializable — fall back to bug.
-      handleTelefunctionBug(serializationErr)
-      const payload: StreamingErrorFrameBug = { type: STREAMING_ERROR_TYPE.BUG }
-      errorPayload = stringify(payload)
-    }
-  } else {
-    handleTelefunctionBug(err)
-    const payload: StreamingErrorFrameBug = { type: STREAMING_ERROR_TYPE.BUG }
-    errorPayload = stringify(payload)
-  }
-  return textEncoder.encode(errorPayload)
 }

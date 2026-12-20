@@ -5,9 +5,7 @@ import { TelefuncStreamBeta } from '../../components'
 
 <TelefuncStreamBeta />
 
-Redis-backed <Link href="/channel#broadcast">broadcast</Link> fan-out across server instances — a `publish()` on any instance reaches every `subscribe()` on every other instance, <Link href="/channel#delivery">at most once</Link>. <Link href="/room">Rooms</Link> work across instances too.
-
-> You only need this if you scale horizontally — see <Link href="/stream/scale" />.
+Use Redis to share <Link href="/channel#broadcast">broadcasts</Link> and <Link href="/room">rooms</Link> across your Telefunc servers.
 
 ## Install
 
@@ -15,7 +13,7 @@ Redis-backed <Link href="/channel#broadcast">broadcast</Link> fan-out across ser
 npm install @telefunc/redis ioredis
 ```
 
-Requires Redis 5 or later.
+Point every Telefunc server at the same Redis 5 or later:
 
 ```ts
 // Environment: server
@@ -27,11 +25,44 @@ const redis = new IORedis('redis://localhost:6379')
 installRedis(redis)
 ```
 
-That single call installs the Redis backend for both Broadcast and Room. Room state and events are then shared across server instances. Call `installRedis()` before your server first uses Broadcast or Room, for example in a module your server entry imports first.
+Call `installRedis()` in your server entry before using Broadcast or Room. Pass your existing [ioredis](https://github.com/redis/ioredis) client to reuse its TLS or authentication settings. Your app and `@telefunc/redis` should resolve the same major version of `ioredis`. To rotate credentials, call `installRedis()` again with a new client for the same Redis deployment. Use `installRedis(redis, { prefix })` for a dedicated key and channel prefix (default: `tf:`, must not contain `{`). Pass a client without ioredis `keyPrefix`: `prefix` namespaces both keys and channels.
 
-### Sharing an existing client
+> Use `maxmemory-policy noeviction` when running rooms, whose state is stored in Redis, and configure <Link href="/stream/scale#sticky-sessions">sticky sessions</Link> for browser connections.
 
-Pass an existing [`ioredis`](https://github.com/redis/ioredis) Redis or Cluster instance to reuse its options, such as TLS or authentication.
+### Redis Cluster
+
+```ts
+// Environment: server
+
+import { Cluster } from 'ioredis'
+import { installRedis } from '@telefunc/redis'
+
+installRedis(new Cluster([{ host: '127.0.0.1', port: 7000 }]))
+```
+
+### Redis Sentinel
+
+```ts
+// /server/index.ts
+// Environment: server
+
+import IORedis from 'ioredis'
+import { installRedis } from '@telefunc/redis'
+
+installRedis(new IORedis({ sentinels: [{ host: '127.0.0.1', port: 26379 }], name: 'mymaster' }))
+```
+
+> Set `name` to the primary group Sentinel monitors. Set `password` for Redis authentication and `sentinelPassword` for Sentinel authentication.
+
+### A Redis user of its own
+
+To give Telefunc a Redis user that may do only what it needs, create it on Redis 7 or later with this [ACL](https://redis.io/docs/latest/operate/oss_and_stack/management/security/acl/) rule, with your prefix in place of `tf:`:
+
+```bash
+redis-cli ACL SETUSER telefunc on '>your-password' '~tf:*' resetchannels '&tf:*' +evalsha +eval +get +set +del +unlink +exists +type +incr +pexpireat +time +hget +hmget +hset +hdel +hexists +hlen +hkeys +hscan +sadd +srem +scard +smembers +sscan +zadd +zrem +zrangebylex +zrangebyscore +publish +subscribe +unsubscribe +ping +info +client\|setname +cluster\|slots +cluster\|info +asking
+```
+
+Then connect as that user, with the same prefix:
 
 ```ts
 // Environment: server
@@ -39,35 +70,48 @@ Pass an existing [`ioredis`](https://github.com/redis/ioredis) Redis or Cluster 
 import IORedis from 'ioredis'
 import { installRedis } from '@telefunc/redis'
 
-const redis = new IORedis(process.env.REDIS_URL, { tls: {} })
-installRedis(redis)
+const redis = new IORedis('redis://telefunc:your-password@localhost:6379')
+installRedis(redis, { prefix: 'tf:' })
 ```
-
-Telefunc duplicates the supplied client as needed without disconnecting it, so you can continue to use it alongside Telefunc.
-
-To prefix Telefunc's Redis keys, pass `installRedis(redis, { prefix })`.
-
-Room keeps its state in Redis: use `maxmemory-policy noeviction`, as any other policy can close a room.
-
-Telefunc's Redis backend takes a message of 28 MiB at most: a `publish()` or `publishBinary()` over that rejects with `ChannelOverflowError`. Telefunc chose this ceiling because, at its default [output buffer limits](https://redis.io/docs/latest/develop/reference/clients/#output-buffer-limits), Redis closes the connection of a server it sends a larger message (measured on Redis 7.4). Raising those limits doesn't lift the ceiling.
 
 ## Errors
 
-While Redis is unreachable, a new subscription's `ready` waits until Redis is back. A subscription already in effect stays, and its callback receives what is published once Redis is back (see <Link href="/channel#delivery">Delivery</Link> for what it missed).
+When Redis can't run a publish or Room operation, use <Link href="/error-handling">`BackendError`</Link> to handle the failure:
 
-A subscription fails when Redis refuses it with `NOPERM` (from its ACL): when it starts, and also when Telefunc subscribes again after the connection to Redis dropped. The server reports the refusal through <Link href="/onBug">`onBug()`</Link> and its log. Telefunc isn't told when Redis allows the key again, so subscribe again once you have restored the key's access.
+```ts
+// Environment: server
 
-> A <Link href="/channel#new-broadcastchannel">`BroadcastChannel`</Link> closes. On the server, its error's `cause` is Redis's error. On the client, the callback you pass to `onClose()` gets a `ChannelClosedError`, and `ready` rejects with one if it hadn't resolved. Call its telefunction again and subscribe to the broadcast it returns.
+import { Broadcast, BackendError } from 'telefunc'
 
-> A `Broadcast.subscribe()` is removed, and its callback receives nothing more. If its `ready` hadn't resolved, it rejects with an error whose `cause` is Redis's error. Call `Broadcast.subscribe()` again.
+try {
+  await Broadcast.publish('chat', { text: 'hello' })
+} catch (err) {
+  if (!(err instanceof BackendError)) throw err
+  console.error(err.code, err.outcome, err.message)
+}
+```
 
-> A `publish()` the server makes to a key while its subscription to that key's text messages is new waits for it, and fails with Redis's error where Redis refuses it: the server's own subscribers would miss it. A failed `Broadcast.subscribeBinary()` does the same to `publishBinary()`. A publish made once the failed subscription is over goes out, and so do publishes of the key's other kind and to other keys.
+| `code` | When |
+|---|---|
+| `unreachable` | Redis is disconnected or took too long to answer. |
+| `unavailable` | Redis can't serve the operation, for example while loading data or at its memory limit. |
+| `denied` | Credentials, permissions, or disabled commands prevent the operation. |
+| `failed` | Redis returned another error. |
 
-## Channels
+Retry a read or a call with `outcome: 'not-run'` after resolving the error. With `'may-have-run'`, check the current state before retrying a write. Repeating a publish or private send can deliver it twice.
 
-`Channel` is per-instance. Reconnects must land on the instance holding the channel's state, so multi-instance deployments need sticky sessions at the load balancer. See <Link href="/stream/scale" />.
+## Subscriptions
+
+For Broadcast, await `subscription.opened` before relying on delivery. A subscription waiting to open during a disconnect can open when Redis comes back. If Redis refuses it, restore access and subscribe again. See <Link href="/channel#delivery" /> for messages missed during a disconnect.
+
+## Limitations
+
+- A message is 28 MiB at most: a larger `publish()` or `publishBinary()` rejects with `ChannelOverflowError`. For a larger payload, publish a reference to it, such as a URL.
+- Redis replicates asynchronously, so a failover can lose a write the old primary acknowledged.
+- Use Sentinel or Cluster for automatic failover.
 
 ## See also
 
 - <Link href="/stream/scale" />
 - <Link href="/channel" />
+- <Link href="/room" />

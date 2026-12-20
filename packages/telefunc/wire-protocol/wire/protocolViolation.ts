@@ -1,33 +1,18 @@
-export { ProtocolViolationError, isProtocolViolationError, assertProtocol, parsePeerText }
+export { ProtocolViolationError, assertProtocol, parsePeerText }
 
 import { parse } from '@brillout/json-serializer/parse'
 
-const protocolViolationErrorBrand = Symbol.for('telefunc.ProtocolViolationError')
+import { markErrorClass } from '../../shared/markErrorClass.js'
 
 /** Raised for every malformed-bytes path. Never `assert`: that one tells the user they found a
  *  telefunc bug, and these bytes are the peer's. */
-class ProtocolViolationError extends Error {
-  readonly [protocolViolationErrorBrand] = true as const
+class ProtocolViolationError extends Error {}
 
-  constructor(
-    debugInfo?: string,
-    readonly target?: unknown,
-  ) {
-    super(debugInfo)
-  }
-}
+markErrorClass(ProtocolViolationError, 'ProtocolViolationError')
 
-function isProtocolViolationError(thing: unknown): thing is ProtocolViolationError {
-  return (
-    thing instanceof ProtocolViolationError ||
-    (typeof thing === 'object' && thing !== null && protocolViolationErrorBrand in thing)
-  )
-}
-
-/** `assert` for peer input, `debugInfo` and all. `target` names the wire to terminate when it
- *  isn't the sender. */
-function assertProtocol(condition: unknown, debugInfo: string, target?: unknown): asserts condition {
-  if (!condition) throw new ProtocolViolationError(debugInfo, target)
+/** `assert` for peer input, `debugInfo` and all. */
+function assertProtocol(condition: unknown, debugInfo: string): asserts condition {
+  if (!condition) throw new ProtocolViolationError(debugInfo)
 }
 
 /** Peer-authored JSON: a parse failure is the peer's, so it surfaces as a protocol violation. */

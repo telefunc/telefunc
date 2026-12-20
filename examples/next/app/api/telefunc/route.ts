@@ -1,7 +1,5 @@
-import { serve, config } from 'telefunc'
+import { serve } from 'telefunc'
 import { getUser } from '../../../auth/getUser'
-
-config.telefuncUrl = '/api/telefunc'
 
 async function handler(request: Request) {
   const context = { user: getUser() }

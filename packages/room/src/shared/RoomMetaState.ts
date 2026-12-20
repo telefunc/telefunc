@@ -67,7 +67,7 @@ class RoomMetaState {
    *  waiting changes that follow. A change past the next seq waits. */
   apply(update: RoomMetaUpdate): RoomMetaUpdate[] {
     if (update.seq <= this._seq) return []
-    if ('changes' in update && update.seq > this._seq + 1) {
+    if (update.changes !== undefined && update.seq > this._seq + 1) {
       this.pendingUpdates.set(update.seq, update)
       return []
     }
@@ -89,7 +89,7 @@ class RoomMetaState {
   private applyOne(update: RoomMetaUpdate): void {
     this._seq = update.seq
     this._object = null
-    if ('meta' in update) {
+    if (update.meta !== undefined) {
       this._entries = new Map(update.meta.map((entry) => [entry[0], entry]))
       this.last = update.meta.at(-1)
       this.ordered = true

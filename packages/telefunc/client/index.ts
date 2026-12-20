@@ -8,9 +8,15 @@ export { close } from './close.js'
 export { Abort } from '../shared/Abort.js'
 export { ShieldValidationError, isShieldValidationError } from '../shared/ShieldValidationError.js'
 export { withContext } from './withContext.js'
+export { createClient } from './createClient.js'
+export type { Client, ClientOptions } from './createClient.js'
 export { ConnectionError } from './ConnectionError.js'
 export { NetworkError } from '../shared/NetworkError.js'
-export { ChannelClosedError, ChannelOverflowError } from '../wire-protocol/channel/channelErrors.js'
+export {
+  ChannelClosedError,
+  ChannelOverflowError,
+  ChannelCloseUnknownError,
+} from '../wire-protocol/channel/channelErrors.js'
 export type { Unsubscribe } from '../wire-protocol/channel/channel.js'
 
 export type { TelefuncClientExtension } from './extensions.js'

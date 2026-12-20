@@ -34,8 +34,6 @@ async function handler(request: Request): Promise<Response> {
 }
 ```
 
-> On Cloudflare Workers, also set the `enable_request_signal` compatibility flag: see <Link href="/onClose#context-signal" />.
-
 
 ## Node.js `req`
 
@@ -84,6 +82,8 @@ const httpResponse = await serve({
 ```
 
 > The `context` parameter is optional — only needed if you use `getContext()`. See <Link href="/getContext#provide" />.
+
+> To serve telefunctions without `.telefunc.js` files, pass them as `serve({ telefunctions })`, see <Link href="/install#without-transformer" />.
 
 
 ## Response object

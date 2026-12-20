@@ -1,16 +1,17 @@
 export { RoomHeartbeat }
 
+import { getRoomPlane } from '../../backend/plane.js'
 import { unrefTimer } from 'telefunc/__internal'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import type { RoomModel } from '../../shared/RoomModel.js'
-import { ROOM_HEARTBEAT_INTERVAL_MS } from '../constants.js'
+import { ROOM_HEARTBEAT_INTERVAL_MS } from '../common/constants.js'
 import type { DemandReport } from '../lanes/DemandReport.js'
 import type { DemandExchange } from '../lanes/DemandExchange.js'
 import { sweepLapsedRoomsSoon } from '../store/directory.js'
-import { reportRoomError } from '../reportRoomError.js'
+import { reportRoomError } from '../common/reportRoomError.js'
 import { reapLapsedLeases } from '../store/lease.js'
 import { maintainHold } from './hold.js'
-import type { RoomIncarnation } from '../protocol.js'
+import type { RoomIncarnation } from '../common/protocol.js'
 import { dropReplacedMetaGenerations } from '../store/meta.js'
 import type { AuthoritySync } from './AuthoritySync.js'
 import type { RoomHosting } from './RoomHosting.js'
@@ -19,14 +20,14 @@ assertIsNotBrowser()
 
 type RoomHeartbeatOptions = {
   /** What it renews at the authority, and redoes where it failed. */
-  hosting: Pick<RoomHosting, 'maintain'>
+  hosting: RoomHosting
   incarnation: RoomIncarnation
-  model: Pick<RoomModel, 'closed'>
-  lanePlan: Pick<LanePlan, 'observing' | 'ownsInbox'>
-  outgoingDemand: Pick<DemandReport, 'reporting'>
+  model: RoomModel
+  lanePlan: LanePlan
+  outgoingDemand: DemandReport
   /** Renews what this process told of its demand. */
-  demandExchange: Pick<DemandExchange, 'renew'>
-  authority: Pick<AuthoritySync, 'reconcileMeta' | 'checkCoverage'>
+  demandExchange: DemandExchange
+  authority: AuthoritySync
 }
 
 /** Graceful departures use events; the heartbeat renews this server's lease and its demand, reaps the lapsed leases
@@ -38,13 +39,13 @@ class RoomHeartbeat {
   private ticking = false
   private checkingCoverage = false
 
-  private readonly hosting: RoomHeartbeatOptions['hosting']
+  private readonly hosting: RoomHosting
   private readonly incarnation: RoomIncarnation
-  private readonly model: RoomHeartbeatOptions['model']
-  private readonly lanePlan: RoomHeartbeatOptions['lanePlan']
-  private readonly outgoingDemand: RoomHeartbeatOptions['outgoingDemand']
-  private readonly demandExchange: RoomHeartbeatOptions['demandExchange']
-  private readonly authority: RoomHeartbeatOptions['authority']
+  private readonly model: RoomModel
+  private readonly lanePlan: LanePlan
+  private readonly outgoingDemand: DemandReport
+  private readonly demandExchange: DemandExchange
+  private readonly authority: AuthoritySync
 
   constructor({
     hosting,
@@ -82,12 +83,14 @@ class RoomHeartbeat {
     try {
       const [renewal, reconciled] = await Promise.allSettled([
         Promise.all([this.demandExchange.renew(), this.hosting.maintain()]),
-        this.model.closed ? null : this.authority.reconcileMeta(),
+        this.model.closed ? null : this.authority.reconcileMeta(getRoomPlane().direct),
       ])
       const head = reconciled.status === 'fulfilled' ? reconciled.value : null
       if (head !== null) {
-        const { id, inc } = this.incarnation
-        await Promise.all([dropReplacedMetaGenerations(id, inc), reapLapsedLeases(this.incarnation)])
+        await Promise.all([
+          getRoomPlane().call((store) => dropReplacedMetaGenerations(store, this.incarnation)),
+          getRoomPlane().call((store) => reapLapsedLeases(store, this.incarnation)),
+        ])
         // Each reads what the reap left.
         if (!this.checkingCoverage) void this.checkCoverage().catch(reportRoomError)
         await maintainHold(this.incarnation, head)

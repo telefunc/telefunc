@@ -1,12 +1,29 @@
-import { expect, fetch, getServerUrl, run, test } from '@brillout/test-e2e'
+import { expect, fetch, getServerUrl, test } from '@brillout/test-e2e'
+import { upgradeStatus } from '../utils'
+import { runPreview } from './previewTest'
 
-run('pnpm run preview')
+runPreview('pnpm run preview')
 
-test('telefunction call', async () => {
-  const response = await fetch(getServerUrl() + '/_telefunc', {
+test("the server's first request, a WebSocket handshake, is refused as the build's `config.channel` says", async () => {
+  expect(await upgradeStatus(new URL(getServerUrl()).origin, '/api/tf')).toBe(400)
+})
+
+test('telefunction call, at a URL of the app', async () => {
+  const response = await fetch(getServerUrl() + '/api/tf', {
     method: 'POST',
     headers: { 'x-telefunc-request': 'txt' },
     body: JSON.stringify({ file: '/hello.telefunc.ts', name: 'onHello', args: ['world'] }),
   })
   expect(await response.text()).toBe('{"ret":"Hello world"}')
+  expect(await (await fetch(getServerUrl() + '/status')).text()).toBe('app response')
+  expect((await fetch(getServerUrl() + '/api/tf/other', { method: 'POST', body: '{}' })).status).toBe(404)
+})
+
+test('telefunction call, of one the server passes in `telefunctions`', async () => {
+  const response = await fetch(getServerUrl() + '/api/tf', {
+    method: 'POST',
+    headers: { 'x-telefunc-request': 'txt' },
+    body: JSON.stringify({ name: 'ping', args: [] }),
+  })
+  expect(await response.text()).toBe('{"ret":"pong"}')
 })

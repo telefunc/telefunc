@@ -10,10 +10,9 @@ import type {
   ChannelPublishAck,
   ChannelPublishInfo,
 } from '../channel.js'
-import { Readiness, neverInEffect, stringifyMessage, withReady, type Unsubscribe } from '../channel.js'
+import { Outcome, neverOpened, stringifyValue, unsubscribeOf, type Unsubscribe } from '../channel.js'
 import { parse } from '@brillout/json-serializer/parse'
 import { stringify } from '@brillout/json-serializer/stringify'
-import { assert } from '../../../utils/assert.js'
 import { encode, type ChannelCtrlFrame, type ChannelDataFrame, type SequencedEncoder } from '../../wire/frame.js'
 import { TAG } from '../../wire/tags.js'
 import type { BroadcastKind } from '../../wire/payloads.js'
@@ -21,19 +20,47 @@ import { PUBLISH_BINARY_HEADER, type WirePublishInfo } from '../../wire/publishI
 import { HEADER } from '../../wire/header.js'
 import { Listeners, type Registration } from '../../../utils/Listeners.js'
 import { broadcastMessages } from '../channelMessages.js'
-import { binaryData, binaryPayload, isLossy, textPayload } from '../broadcastPayload.js'
-import { ChannelClosedError, isExpectedChannelFailure } from '../channelErrors.js'
+import { binaryData, binaryPayload, textPayload } from '../broadcastPayload.js'
+import { ChannelClosedError, ChannelOverflowError } from '../channelErrors.js'
+import { NetworkError } from '../../../shared/NetworkError.js'
 import { classifyTelefuncError } from '../errorClassification.js'
 import { isPromise } from '../../../utils/isPromise.js'
 import { forListener } from '../listenerAnswer.js'
-import { ClientChannel, reportChannelError, type ClientChannelOptions } from './ClientChannel.js'
+import { ClientChannel, reportChannelError, type ClientChannelOptions, type LossySend } from './ClientChannel.js'
 import { EVERY_STREAM } from '../ownStream.js'
+import type { GrantRow } from '../../wire/frame.js'
+import type { LossyStream } from '../LossyStream.js'
+import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
+import { getOrCreate } from '../../../utils/getOrCreate.js'
+import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
+import { assert } from '../../../utils/assert.js'
 
-class ClientBroadcast<T = unknown> extends ClientChannel {
+/** A lossy stream's publishes: those that wait for the wire's path, and the newest that went. */
+type LossyPublishes = {
+  /** Its publishes that wait for the path, taking turns with the other streams'. */
+  readonly mailbox: LossyStream<LossySend>
+  /** Its newest publish that went: a newer one takes its place while it still waits on the wire as the channel's last
+   *  frame, and gets its receipt. */
+  newest: { seq: number; receipt: Promise<ChannelPublishAck> } | null
+  /** Its publishes a newer one took the place of before they went: the next that goes answers them. */
+  readonly skipped: Deferred<ChannelPublishAck>[]
+}
+
+/** A page's end of a Broadcast: it receives `T`, and publishes `Publish`, which is `T` unless the server takes another
+ *  message than it sends. */
+class ClientBroadcast<T = unknown, Publish = T> extends ClientChannel {
+  readonly key: string
   private readonly subscribers: BroadcastListeners<T> = { text: new Listeners(), binary: new Listeners() }
+  /** Reads the parts that changed in this task, until it declares them. */
+  private dueParts: (() => unknown) | null = null
+  /** The lossy publishes of each stream that has one waiting, or the newest that went. */
+  private readonly lossyStreams = new Map<string, LossyPublishes>()
+  /** The stream of the newest lossy publish that went. */
+  private newestLossyStream: string | null = null
 
-  constructor(options: ClientChannelOptions) {
+  constructor({ key, ...options }: ClientChannelOptions & { key: string }) {
     super(options)
+    this.key = key
     // Nothing waits on a publish's credit, so the page grants the largest window from the start.
     this.receiveCredit.widenByteWindow()
   }
@@ -60,28 +87,49 @@ class ClientBroadcast<T = unknown> extends ClientChannel {
     }
   }
 
-  /** @internal A publish of a lossy stream arrived, which the page confirms soon: the server tells by that whether it
-   *  keeps up. */
-  _confirmSoon(): void {
-    this.receiveCredit.confirmSoon()
-  }
-
   /** @internal Changes what it wants the server to send it, as one versioned want: the wire, a reconnect's RECONCILE
    *  entry and each call made while the server hasn't confirmed it carry it. */
   _setSubscribed(kind: BroadcastKind, on: boolean): void {
     if (on === (this._attach.wants?.[kind] ?? false) || this.stopped) return
-    this.connection.sendWant(this, this._attach.changeWant(kind, on))
+    this.connection.sendWant(this, this._attach.changeWant({ [kind]: on }))
   }
 
-  publish(data: ChannelData<T>, options?: BroadcastPublishOptions): Promise<ChannelPublishAck> {
+  /** @internal Changes what an add-on built on it wants beyond its two kinds (`Want`'s `parts`), as `_setSubscribed`
+   *  does, once for all the changes of a task: `parts` reads them when it declares them. */
+  _setWantParts(parts: () => unknown): void {
+    if (this.stopped) return
+    if (this.dueParts === null) this.connection.wantDue(this)
+    this.dueParts = parts
+  }
+
+  /** @internal Declares the parts that changed in this task, if any. */
+  _declareWant(): void {
+    const parts = this.dueParts
+    this.dueParts = null
+    if (parts === null || this.stopped) return
+    this.connection.sendWant(this, this._attach.changeWant({ parts: parts() }))
+  }
+
+  publish(data: ChannelData<Publish>, options?: BroadcastPublishOptions): Promise<ChannelPublishAck> {
     const { lossy = false } = options ?? {}
-    const payload = textPayload(stringifyMessage(data, 'publish'), lossy)
-    return reportingUnexpected(this.sendPublish(encode.publishAckReq, payload, lossy ? 'text' : EVERY_STREAM, lossy))
+    const payload = textPayload(stringifyValue(data, 'publish'), lossy)
+    return reportingUnexpected(
+      this.sendPublish(TEXT_PUBLISH, payload, { stream: lossy ? 'text' : EVERY_STREAM, lossy }),
+    )
   }
 
-  /** @internal A publish that leaves reporting its rejection to the caller. */
-  _publishUnreported(data: ChannelData<T>): Promise<ChannelPublishAck> {
-    return this.sendPublish(encode.publishAckReq, stringifyMessage(data, 'publish'), null, false)
+  /** @internal An add-on's publish, which leaves reporting its rejection to the caller. Its answer is what the
+   *  add-on's own end of the channel answers it with, which only the add-on reads. The serializer holds it whole, bytes
+   *  included. */
+  _publishUnreported(data: ChannelData<Publish>): Promise<unknown> {
+    return this.sendPublish(TEXT_PUBLISH, stringify(data), { stream: null, lossy: false })
+  }
+
+  /** @internal An add-on's request, which its own end of the channel answers. The serializer holds the request and its
+   *  answer whole, bytes included. */
+  _sendRequest(data: unknown): Promise<unknown> {
+    if (this.stopped) throw this.lifecycle.sendRefusal()
+    return this.sendAckReq<unknown, string>(encode.textAckReq, stringify(data)).receipt
   }
 
   override messages(options?: { signal?: AbortSignal }) {
@@ -95,41 +143,111 @@ class ClientBroadcast<T = unknown> extends ClientChannel {
   publishBinary(data: Uint8Array, options?: BroadcastPublishOptions): Promise<ChannelPublishAck> {
     const { lossy = false } = options ?? {}
     return reportingUnexpected(
-      this.sendPublish(encode.publishBinaryAckReq, binaryPayload(data, lossy), lossy ? 'binary' : EVERY_STREAM, lossy),
+      this.sendPublish(BINARY_PUBLISH, binaryPayload(data, lossy), { stream: lossy ? 'binary' : EVERY_STREAM, lossy }),
     )
   }
 
-  /** @internal A publish of `data` as it is, which leaves reporting its rejection to the caller. */
-  _publishBinaryUnreported(data: Uint8Array, stream: string, lossy: boolean): Promise<ChannelPublishAck> {
-    return this.sendPublish(encode.publishBinaryAckReq, data, stream, lossy)
+  /** @internal A publish of `data` as it is, which leaves reporting its rejection to the caller. Its answer is what the
+   *  add-on's own end of the channel answers it with, which only the add-on reads. */
+  _publishBinaryUnreported(data: Uint8Array, stream: string, lossy: boolean): Promise<unknown> {
+    return this.sendPublish(BINARY_PUBLISH, data, { stream, lossy })
   }
 
-  /** Of a lossy `stream`, once its uplink is behind, a publish that still waits to go takes the newer one's data in its
-   *  place, and both get its receipt. A plain publish of the stream, or of `EVERY_STREAM`, ends that place, so no later
-   *  one goes ahead of it. */
-  private sendPublish<D>(
+  /** A lossy publish of `stream` waits for its path in the stream's mailbox, as a lossy send does: a newer one of the
+   *  stream takes its place there, or on the wire while it is the channel's last frame, and gets its receipt. A plain
+   *  publish of the stream, or of `EVERY_STREAM`, goes after the lossy ones of it that wait; one of no stream (`null`),
+   *  an add-on's own, after none. */
+  private sendPublish<D extends string | Uint8Array>(
+    { encodeFrame, keep }: PublishForm<D>,
+    data: D,
+    { stream, lossy }: { stream: string | null; lossy: boolean },
+  ): Promise<ChannelPublishAck> {
+    if (this.stopped) throw this.lifecycle.sendRefusal()
+    const bytes = HEADER + (typeof data === 'string' ? utf8ByteLength(data) : data.byteLength)
+    if (stream === null || !lossy) {
+      if (stream !== null) this.lossyGoesFirst(stream, bytes)
+      return this.sendAckReq<ChannelPublishAck, D>(encodeFrame, data).receipt
+    }
+    const publishes = getOrCreate(this.lossyStreams, stream, () => ({
+      mailbox: this.lossyMailbox(),
+      newest: null,
+      skipped: [],
+    }))
+    const receipt = createDeferred<ChannelPublishAck>()
+    let kept = data
+    this.sendLossy(
+      {
+        bytes,
+        go: () => {
+          const answer = this.publishNewest(stream, publishes, encodeFrame, kept)
+          for (const each of publishes.skipped.splice(0)) each.resolve(answer)
+          receipt.resolve(answer)
+        },
+        keep: () => (kept = keep(kept)),
+        skipped: () => publishes.skipped.push(receipt),
+      },
+      publishes.mailbox,
+    )
+    return receipt.promise
+  }
+
+  /** The lossy publishes of `stream`, or of every stream, that wait go before a plain publish of `bytes` of it, unless
+   *  that one is too large, which throws first. */
+  private lossyGoesFirst(stream: string, bytes: number): void {
+    if (this.lossyStreams.size === 0) return
+    let fits = false
+    for (const [of, { mailbox }] of this.lossyStreams) {
+      if (mailbox.held === null || (stream !== EVERY_STREAM && of !== stream)) continue
+      if (!fits) this.connection.assertFits(this, bytes)
+      fits = true
+      mailbox.flush()
+    }
+  }
+
+  /** Puts a publish in the place of the stream's newest lossy one while that waits on the wire as the channel's last
+   *  frame, so that one's receipt answers it, or sends it. The stream that went before, with nothing waiting, has no
+   *  publish left to take the place of, and is forgotten. */
+  private publishNewest<D>(
+    stream: string,
+    publishes: LossyPublishes,
     encodeFrame: SequencedEncoder<D>,
     data: D,
-    stream: string | null,
-    lossy: boolean,
   ): Promise<ChannelPublishAck> {
-    if (this.stopped) throw new ChannelClosedError()
-    if (stream === null) return this.sendAckReq<ChannelPublishAck, D>(encodeFrame, data)
-    if (!lossy) return this.sendAckReq<ChannelPublishAck, D>(encodeFrame, data, { stream })
-    const replaced = this.connection.replaceWaiting(this, stream, encodeFrame, data)
-    if (replaced === null) return this.sendAckReq<ChannelPublishAck, D>(encodeFrame, data, { stream, lossy })
-    // Both get the receipt of the publish whose place it took, which still waits for its answer: the close waits for
-    // that answer through the first one.
-    const waiting = this.pendingAcks.get(replaced.seq)
-    assert(waiting)
-    return waiting.promise
+    const { newest } = publishes
+    if (newest !== null && this.connection.replaceWaiting(this, newest.seq, encodeFrame, data) !== null) {
+      return newest.receipt
+    }
+    const { seq, receipt } = this.sendAckReq<ChannelPublishAck, D>(encodeFrame, data)
+    publishes.newest = seq === undefined ? null : { seq, receipt }
+    // The ABORT takes its place while it waits as the channel's last frame.
+    this.newestLossySeq = seq
+    const before = this.newestLossyStream
+    if (before !== null && before !== stream && this.lossyStreams.get(before)?.mailbox.held === null) {
+      this.lossyStreams.delete(before)
+    }
+    this.newestLossyStream = stream
+    return receipt
+  }
+
+  /** @internal */
+  override _onGrant(row: GrantRow): void {
+    super._onGrant(row)
+    for (const { mailbox } of this.lossyStreams.values()) mailbox.mayGo()
+  }
+
+  /** @internal */
+  override _stopSending(): void {
+    super._stopSending()
+    for (const { mailbox } of this.lossyStreams.values()) mailbox.flush()
+  }
+
+  protected override disposeLossy(): void {
+    super.disposeLossy()
+    for (const { mailbox } of this.lossyStreams.values()) mailbox.dispose()
   }
 
   subscribeBinary(callback: BroadcastBinaryListener, options: { signal?: AbortSignal } = {}): Unsubscribe {
-    const listener: BroadcastBinaryListener = (payload, info) => {
-      if (isLossy(payload)) this._confirmSoon()
-      return callback(binaryData(payload), info)
-    }
+    const listener: BroadcastBinaryListener = (payload, info) => callback(binaryData(payload), info)
     return this.subscribeWired('binary', listener, options)
   }
 
@@ -143,40 +261,48 @@ class ClientBroadcast<T = unknown> extends ClientChannel {
     if (this._attach.unconfirmedWant === null) this.connection.wantSettled(this)
   }
 
-  override _end(err?: Error): void {
-    super._end(err)
+  override _finalize(err: Error | undefined): void {
+    super._finalize(err)
     // What waits gets the end: one its close callbacks removed too.
-    this._attach.failWants(err ?? new ChannelClosedError())
+    const end = err ?? new ChannelClosedError()
+    for (const { skipped } of this.lossyStreams.values()) for (const { reject } of skipped.splice(0)) reject(end)
+    this.lossyStreams.clear()
+    this._attach.failWants(end)
     this.subscribers.text.clear()
     this.subscribers.binary.clear()
   }
 
-  /** The first listener of a kind subscribes the wire, and the last one's removal unsubscribes it. Its `ready` settles
-   *  once the server confirmed the want this subscriber needs, or the subscriber is removed. */
+  /** The first listener of a kind subscribes the wire, and the last one's removal unsubscribes it. Its `opened` settles
+   *  once the server confirmed the want this subscriber needs, or the subscriber is removed: with the end as known then
+   *  where the close callbacks were called. */
   private subscribeWired<K extends BroadcastKind>(
     kind: K,
     callback: BroadcastListenerByKind<T>[K],
     options: { signal?: AbortSignal },
   ): Unsubscribe {
-    if (options.signal?.aborted) return withReady(() => {})
+    // Read once: a getter returning another signal the second time can't leave the listener unregistered.
+    const { signal } = options
+    if (signal?.aborted) return unsubscribeOf(() => {})
     // A closing one sends no want any more.
-    if (this.stopped) return neverInEffect(this.endError())
-    const readiness = new Readiness()
+    if (this.stopped) return neverOpened(this.endError())
+    const opened = new Outcome()
     if (this.subscribers[kind].size === 0) this._setSubscribed(kind, true)
     const remove = this.subscribers[kind].add(callback, {
-      ...options,
+      signal,
       onRemove: () => {
-        // Once its close callbacks ran, one that waits gets the end, whatever they do.
-        if (!this.lifecycle.closeFired) this._attach.stopWaiting(readiness)
+        // Removed, it can no longer take effect: once its close callbacks were called, that is the end as known now.
+        this._attach.stopWaiting(opened, this.lifecycle.closeFired ? this.endError() : true)
         if (this.subscribers[kind].size === 0) this._setSubscribed(kind, false)
       },
     })
-    this._attach.waitFor(readiness, this._attach.wants?.version ?? 0)
-    return withReady(remove, readiness)
+    const { wants } = this._attach
+    assert(wants !== null)
+    this._attach.waitFor(opened, wants.version)
+    return unsubscribeOf(remove, opened)
   }
 
   private sendReplyData(data: unknown): void {
-    this.sendCredit.count(this.connection.sendSequenced(this, 'data', encode.text, stringify(data)))
+    this.sendCredit.count(this.connection.sendSequenced(this, 'data', encode.text, stringify(data))?.byteLength ?? 0)
   }
 
   protected override dispatchDataFrame(frame: ChannelDataFrame): void {
@@ -194,8 +320,9 @@ class ClientBroadcast<T = unknown> extends ClientChannel {
   /** A publish counts in bytes, consumed once the listeners ran, so the server sees how far behind the page is. */
   private onPeerPublish(payload: string, wireInfo: WirePublishInfo, bytes: number): void {
     this.receiveCredit.onPublishArrived()
+    // The wire carries no type: `T` is what the key's publishers send, as its subscriber declares.
     const parsed = parse(payload) as ChannelData<T>
-    this.deliverPublish(this.subscribers.text.list(), () => parsed, wireInfo, bytes, isLossy(payload))
+    this.deliverPublish(this.subscribers.text.list(), () => parsed, wireInfo, bytes)
   }
 
   /** A `subscribeBinary()` listener reads the payload's mark, as Room's local ones read their own frames. */
@@ -203,20 +330,18 @@ class ClientBroadcast<T = unknown> extends ClientChannel {
     this.receiveCredit.onPublishArrived()
     const list = this.subscribers.binary.list()
     const valueFor = (i: number) => forListener(payload, list, i, HEADER + PUBLISH_BINARY_HEADER)
-    this.deliverPublish(list, valueFor, wireInfo, bytes, false)
+    this.deliverPublish(list, valueFor, wireInfo, bytes)
   }
 
   /** Calls each listener with its value, `valueFor` its index; an `Abort` stops the rest and leaves the publish
-   *  unconsumed. A listener's promise isn't awaited. A `lossy` one is confirmed soon, so the server tells whether the
-   *  page keeps up. */
+   *  unconsumed. A listener's promise isn't awaited. */
   private deliverPublish<V>(
     listeners: readonly Registration<(value: V, info: ChannelPublishInfo) => unknown>[],
     valueFor: (i: number) => V,
     wireInfo: WirePublishInfo,
     bytes: number,
-    lossy: boolean,
   ): void {
-    const info = { key: this.key!, seq: wireInfo.seq, timestamp: wireInfo.timestamp }
+    const info = { key: this.key, seq: wireInfo.seq, timestamp: wireInfo.timestamp }
     for (const [i, { listener }] of listeners.entries()) {
       if (!listener) continue
       try {
@@ -227,7 +352,6 @@ class ClientBroadcast<T = unknown> extends ClientChannel {
       }
     }
     this.receiveCredit.onPublishConsumed(bytes)
-    if (lossy) this._confirmSoon()
   }
 }
 
@@ -243,4 +367,17 @@ async function reportIfBug(publish: Promise<ChannelPublishAck>): Promise<void> {
   } catch (err) {
     if (classifyTelefuncError(err, isExpectedChannelFailure).kind === 'bug') reportChannelError(err)
   }
+}
+
+function isExpectedChannelFailure(err: unknown): err is ChannelClosedError | ChannelOverflowError | NetworkError {
+  return err instanceof ChannelClosedError || err instanceof ChannelOverflowError || err instanceof NetworkError
+}
+
+/** How a publish's data is framed, and kept where it waits: bytes are copied, as their caller may write into its own
+ *  from then on. */
+type PublishForm<D> = { encodeFrame: SequencedEncoder<D>; keep: (data: D) => D }
+const TEXT_PUBLISH: PublishForm<string> = { encodeFrame: encode.publishAckReq, keep: (same) => same }
+const BINARY_PUBLISH: PublishForm<Uint8Array> = {
+  encodeFrame: encode.publishBinaryAckReq,
+  keep: (bytes) => new Uint8Array(bytes),
 }

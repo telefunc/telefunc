@@ -1,4 +1,4 @@
-export { CELL_PAGE_SIZE, DIRECTORY_PAGE_SIZE }
+export { CELL_PAGE_SIZE, DIRECTORY_PAGE_SIZE, cellSelection, retainedSelection }
 export type {
   CellMutation,
   CellExpectation,
@@ -7,11 +7,16 @@ export type {
   CellsExchange,
   CellsExchangeResult,
   CellSelector,
+  CellSelection,
+  CellsBeside,
   CellsRead,
   ExpiringCell,
   ExpiringCellsRead,
+  CommitKept,
   CommitOptions,
+  RequiredCells,
   CommitTarget,
+  DirectoryEntry,
   DirectoryPage,
   EveryMemberLane,
   EveryTrackLane,
@@ -25,6 +30,12 @@ export type {
   HeadExchangeResult,
   HeadNext,
   LaneId,
+  OperationOptions,
+  JoinOperationOptions,
+  OperationName,
+  OperationArgs,
+  OperationValue,
+  OperationOf,
   OperationResult,
   OperationTx,
   RoomDriver,
@@ -35,10 +46,12 @@ export type {
   RoomSubscriptionSource,
 }
 
-import type { reportLaneLost } from '../server/config.js'
+import type { reportLaneLost } from '../server/common/config.js'
 import type { BackendReceiver, DriverAttempt, OrderingInfo, PlaneKey, SubscriptionDriver } from 'telefunc/__internal'
-import type { recordOperation } from './operation.js'
+import type { beforeOperation, recordOperation } from './operation.js'
+import type { OperationArgs, OperationName, OperationOf, OperationValue } from '../server/store/roomOperations.js'
 import type { publishedBytes } from '../server/lanes/lanes.js'
+import { hasKey } from '../shared/hasKey.js'
 
 /** The cells a prefix read's page holds. */
 const CELL_PAGE_SIZE = 1024
@@ -58,7 +71,10 @@ type RoomPlaneKit = {
   everyTrackLaneKey(member: string): string
   CELL_PAGE_SIZE: number
   DIRECTORY_PAGE_SIZE: number
+  cellSelection: typeof cellSelection
+  retainedSelection: typeof retainedSelection
   recordOperation: typeof recordOperation
+  beforeOperation: typeof beforeOperation
   OPERATION_COMMIT_LANE: LaneId
   reportLaneLost: typeof reportLaneLost
   publishedBytes: typeof publishedBytes
@@ -80,6 +96,7 @@ type EveryTrackLane = { kind: 'binary-all'; member: string }
 type EveryMemberLane = { kind: 'binary-track'; track: string }
 
 type RoomHead = {
+  /** The `rev` of the exchange that wrote this head, which the exchange's caller minted. Compared for equality only. */
   rev: string
   currentInc: string | null
   state: 'open' | 'closing' | 'closed'
@@ -103,6 +120,10 @@ type HeadExpectation =
 
 type HeadNext = {
   head: {
+    /** A random id minted for this attempt, which the store keeps as the head's `rev`: never repeating under the
+     *  room's id, it lets an exchange that expects a head meet that head and no later one, whatever the store's clock
+     *  does. */
+    rev: string
     currentInc: string | null
     state: RoomHead['state']
     config: Uint8Array
@@ -121,15 +142,44 @@ type StaleIncarnation = { kind: 'stale-incarnation' }
 
 type HeadExchangeResult = { kind: 'committed'; head: RoomHead } | { kind: 'conflict'; current: RoomHead | null }
 
-/** `bytes: null` deletes the cell. */
-type CellMutation = { key: string; bytes: Uint8Array | null }
+/** What a write keeps of a payload, as its size goes: `delivered`, a commit that hands it to the lane's subscribers;
+ *  `stored`, also a record of its own that a later read takes (a DM's reply, a leave's handoff). */
+type CommitKept = 'delivered' | 'stored'
 
-type CellSelector = { keys: string[] } | { prefix: string }
+/** `bytes: null` deletes the cell. With `lapsesInMs`, the cell lapses that long after the write, by the authority's
+ *  clock (at once where it is negative): a read then lists it among `lapsed`, and a commit that requires it as a
+ *  target refuses (`RequiredCells`). A write without it leaves a cell that never lapses. */
+type CellMutation = { key: string; bytes: Uint8Array | null; lapsesInMs?: number }
+
+/** For each cell under `of` it returns, a read also reads the cell `reference` + that key past `of` and, where that cell
+ *  is there and hasn't lapsed, the cell `target` + its bytes, in the same turn: a reference the driver follows without
+ *  decoding a cell. */
+type CellsBeside = { of: string; reference: string; target: string }
+
+type CellSelector = ({ keys: string[] } | { prefix: string }) & { beside?: CellsBeside }
+type CellSelection = ({ kind: 'keys'; keys: string[] } | { kind: 'prefix'; prefix: string }) & {
+  beside: CellsBeside | undefined
+}
+
+function cellSelection(sel: CellSelector): CellSelection {
+  const { beside } = sel
+  return hasKey(sel, 'keys') ? { kind: 'keys', keys: sel.keys, beside } : { kind: 'prefix', prefix: sel.prefix, beside }
+}
 
 /** The cells found, each with its version, and the authority time of the read; or the incarnation is no longer the
  *  head's. A write gives each cell it writes a version that cell never had in its incarnation. */
 type CellsRead =
-  | { kind: 'read'; cells: Map<string, Uint8Array>; versions: Map<string, string>; now: number }
+  | {
+      kind: 'read'
+      cells: Map<string, Uint8Array>
+      versions: Map<string, string>
+      now: number
+      /** The keys of the cells found that lapsed before `now` (`CellMutation`). */
+      lapsed: Set<string>
+      /** With `beside`: by the key of each cell under `of` whose reference is there, the cell it names, `null` where
+       *  that cell is absent or lapsed. */
+      beside?: Map<string, Uint8Array | null>
+    }
   | StaleIncarnation
 
 /** A cell still at the version read; `null`: still absent. */
@@ -150,15 +200,29 @@ type CellsExchangeResult =
   | { kind: 'conflict' }
   | StaleIncarnation
 
+/** Cells a commit requires, checked in its atomic step: each of `keys` is there, and with `beside`, each of them under
+ *  `of` has a reference whose target is there and hasn't lapsed. A commit that finds one that doesn't hold is
+ *  `stale-cell`, with its key. */
+type RequiredCells = { keys: string[]; beside?: CellsBeside }
+
 /** `owner`: with `retain`, the member the frame is from; `dropMemberLanes()` of that member drops it. */
-type CommitOptions = { retain?: boolean; owner?: string; closingLease?: string; requiredCellKeys?: string[] }
+type CommitOptions = { retain?: boolean; owner?: string; closingLease?: string; required?: RequiredCells }
 
 type RetainedFrame = OrderingInfo & { payload: Uint8Array }
 
 /** One member's binary lanes, or one track's across members. */
 type RetainedOf = { member: string } | { track: string }
 
-type DirectoryPage = { entries: { roomId: string; incTag: string }[]; cursor?: string }
+function retainedSelection(of: RetainedOf): EveryTrackLane | EveryMemberLane {
+  return hasKey(of, 'member') ? { kind: 'binary-all', member: of.member } : { kind: 'binary-track', track: of.track }
+}
+
+/** A room's listing: the incarnation it is listed under, at the version its last put wrote. A put writes a new version
+ *  each time, which no earlier put of any room wrote, so a delete given the version it read deletes nothing a put
+ *  wrote since. */
+type DirectoryEntry = { roomId: string; incTag: string; version: string }
+
+type DirectoryPage = { entries: DirectoryEntry[]; cursor?: string }
 
 type CommitAccepted = {
   kind: 'accepted'
@@ -169,7 +233,8 @@ type CommitAccepted = {
   delivery?: Promise<void>
 }
 
-/** Why a commit was refused: the incarnation isn't open (or its closing lease lapsed), or a required cell is gone. */
+/** Why a commit was refused: the incarnation isn't open (or its closing lease lapsed), or a cell it requires doesn't
+ *  hold (`RequiredCells`). */
 type StaleCommit = StaleIncarnation | { kind: 'stale-cell'; key: string }
 
 type CommitResult = CommitAccepted | StaleCommit
@@ -178,6 +243,8 @@ type CommitResult = CommitAccepted | StaleCommit
 type OperationTx = {
   readonly now: number
   cell(key: string): Uint8Array | undefined
+  /** Whether the cell `key` is there and lapsed before `now` (`CellMutation`). */
+  lapsed(key: string): boolean
   write(mutation: CellMutation): void
   count(count: CellCount): void
   /** Deletes every cell under `prefix`, before the operation's writes. */
@@ -199,7 +266,20 @@ type ExpiringCell = { key: string; bytes: Uint8Array; ttlMs: number }
 type ExpiringCellsRead = { kind: 'read'; cells: Map<string, Uint8Array> } | StaleIncarnation
 
 /** A pure plan, by the name a Cloudflare room authority runs it by. Its args and value cross an RPC there. */
-type RoomOperation<Args, Value> = { readonly name: string; plan(tx: OperationTx, args: Args): Value }
+type RoomOperation<Name extends string, Args, Value> = { readonly name: Name; plan(tx: OperationTx, args: Args): Value }
+
+/** What an operation checks before it is sent. */
+type OperationOptions = {
+  /** Checked before the operation is sent: one no longer wanted isn't, and rejects. */
+  wanted?: () => boolean
+}
+
+/** What a join waits for before it applies. */
+type JoinOperationOptions = OperationOptions & {
+  /** The member's inbox, which delivers before the join applies: a member's join is visible only once its private
+   *  messages reach it. Cloudflare registers the inbox in the join's own transaction. */
+  inbox: { member: string; ready: Promise<void> }
+}
 
 /** An operation that ran: its plan's value, each counted counter as it left it, and its commit. */
 type OperationResult<Value> =
@@ -213,6 +293,10 @@ type RoomSubscriptionSource = {
   roomId: string
   inc: string
   lane: LaneId | EveryTrackLane | EveryMemberLane
+  /** Set where a member's admission opens its inbox: the caller promises to send the operation that carries the inbox
+   *  (`JoinOperationOptions.inbox`) or to unsubscribe it, so a driver that registers the inbox in that operation sends no
+   *  registration of its own. */
+  registeredBy?: 'operation'
 }
 
 /** What a backend implements for Room: durable heads, cells, lanes and retained frames, and lane subscriptions.
@@ -229,7 +313,7 @@ type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
    *  - A key written during the read, and kept, comes if the order puts it after every key returned before the write.
    *    Any other key written or removed during the read may or may not come.
    *  - A `stale-incarnation` page is the last. */
-  readCellPages(roomId: string, inc: string, prefix: string): AsyncIterable<CellsRead>
+  readCellPages(roomId: string, inc: string, prefix: string, beside?: CellsBeside): AsyncIterable<CellsRead>
   compareExchangeCells(roomId: string, inc: string, exchange: CellsExchange): Promise<CellsExchangeResult>
   /** Runs `operation`'s plan while `inc` is open, and applies the writes of the run it validates:
    *  - The plan may run more than once. Redis runs it in this process, again after a run read a cell it hadn't read
@@ -238,32 +322,53 @@ type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
    *  - In a run, a cell the executor hasn't read yet reads as absent.
    *  - `tx.cell()` reads the state the operation found, never the run's own writes.
    *  - Only the validated run's writes are applied, all at once; none if the plan throws.
-   *  - The commit's delivery comes after the writes, separately (`CommitAccepted.delivery`). */
-  runOperation<Args, Value>(
+   *  - The commit's delivery comes after the writes, separately (`CommitAccepted.delivery`).
+   *  Each of Room's operations has a name, which types its args and its value (`OperationOf<N>`). */
+  runOperation<N extends OperationName>(
     roomId: string,
     inc: string,
-    operation: RoomOperation<Args, Value>,
-    args: Args,
-  ): Promise<OperationResult<Value>>
+    operation: OperationOf<N>,
+    args: OperationArgs[N],
+    options?: OperationOptions,
+  ): Promise<OperationResult<OperationValue[N]>>
+  /** Runs `join` as `runOperation()` does, once the member's inbox delivers (`options.inbox`), and not at all if it
+   *  never does. */
+  runJoin(
+    roomId: string,
+    inc: string,
+    join: OperationOf<'join'>,
+    args: OperationArgs['join'],
+    options: JoinOperationOptions,
+  ): Promise<OperationResult<OperationValue['join']>>
   /** Keeps `payload` past the call only as a copy: the caller reuses its bytes. */
   commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult>
-  /** The lane's last commit's seq and timestamp; null before its first, or once its incarnation or member is gone. */
-  readLaneOrder(roomId: string, inc: string, lane: LaneId): Promise<OrderingInfo | null>
+  /** Throws the `ChannelOverflowError` the write of `payload` on `lane` that `kept` names rejects with, and returns
+   *  otherwise: the store's size rule for that write, for a call that must know it before it writes anything else. */
+  assertCommittable(lane: LaneId, payload: Uint8Array, kept: CommitKept): void
+  /** The lane's last commit's seq; null before its first, or once its incarnation or member is gone. */
+  readLaneOrder(roomId: string, inc: string, lane: LaneId): Promise<{ seq: number } | null>
   readRetained(roomId: string, inc: string, lane: LaneId): Promise<RetainedFrame | null>
   /** The lanes holding a retained frame; with `of`, only that member's or that track's binary lanes, at a cost of
    *  their count. */
   listRetained(roomId: string, inc: string, of?: RetainedOf): Promise<LaneId[]>
+  /** Drops what incarnation `inc` left, which its caller read as one no head names, and nothing while the live head
+   *  names it: the caller's read may come before a turn that named it. */
   dropIncarnation(roomId: string, inc: string): Promise<void>
-  /** Lists `roomId` under `incTag`, due at `checkAt` (authority ms) and no sooner than `minDelayMs` from the
-   *  authority's now; an entry due at Infinity is never due. */
+  /** Lists `roomId` under `incTag` at a new version, due at `checkAt` (authority ms) and no sooner than `minDelayMs`
+   *  from the authority's now; an entry due at Infinity is never due. Where the heads are the listing (memory), it
+   *  only schedules the check: of the tag the live head names, or, while it names none, of a tag the next head
+   *  exchange keeps if it names it. */
   directoryPut(roomId: string, incTag: string, checkAt: number, minDelayMs: number): Promise<void>
-  directoryDelete(roomId: string, incTag: string): Promise<void>
-  /** The tag `roomId` is listed under, if it is listed. */
-  directoryGet(roomId: string): Promise<string | undefined>
+  /** Deletes `roomId`'s entry while it is at `version`, the version a list, a due read or a get read: once a put
+   *  wrote it again, nothing. Where the heads are the listing (memory), the room's checks; where its authority keeps
+   *  it (Cloudflare), what its region's directory shows of a version the authority moved past. */
+  directoryDelete(roomId: string, version: string): Promise<void>
+  /** `roomId`'s entry, if it is listed; where the heads are the listing, its live head's incarnation. */
+  directoryGet(roomId: string): Promise<Omit<DirectoryEntry, 'roomId'> | undefined>
   directoryList(prefix: string, cursor?: string): Promise<DirectoryPage>
   /** Up to a page of the entries due at the authority's now, earliest first; an entry stays due until it is put again
    *  or deleted. */
-  directoryDue(): Promise<DirectoryPage['entries']>
+  directoryDue(): Promise<DirectoryEntry[]>
   /** As a Broadcast driver's `subscribe`; an incarnation that isn't open is a refusal. */
-  subscribe(source: RoomSubscriptionSource, receiver: BackendReceiver): DriverAttempt
+  subscribe(source: RoomSubscriptionSource, receiver: BackendReceiver, holder: string): DriverAttempt
 }

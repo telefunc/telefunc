@@ -2,33 +2,51 @@ import { Hono } from 'hono'
 import vike from '@vikejs/hono'
 import { Broadcast, config } from 'telefunc'
 import { Telefunc } from 'telefunc/cloudflare'
+import type { DurableStorage, LeaseRegistered } from 'telefunc/__internal'
+import { authorityCalls, authorityClocks } from './pages/room/authorityCalls'
+import { LAPSED_PRESENCE_REFUSED_FOR_MS, lapsedPresences } from './pages/lapsed-presence/presenceRecords'
+import { present, textAt } from '../checked'
 
-const tf = new Telefunc({ scale: 5 })
+const tf = new Telefunc({
+  scale: 5,
+  context(request) {
+    const user = request.headers.get('x-test-user')
+    return user === null ? {} : { user }
+  },
+})
 
-// The Cloudflare page's Hibernation snippet, assigned after the adapter.
+export type WorkerStorage<T extends DurableStorage = DurableObjectState['storage']> = T
+
 config.channel = {
   reconnectTimeout: 5_000,
-  idleTimeout: 5_000,
   pingInterval: 2_000,
 }
 
 // Cloudflare requires Durable Object classes to be named exports of the worker entry.
 // `wrangler.jsonc`'s `main: "vike:server"` re-exports everything from this file,
 // so these reach Cloudflare's binding resolver intact.
-export class TelefuncDurableObject extends (tf.TelefuncDurableObject as TelefuncDurableObjectWithPresence) {
+export class TelefuncDurableObject extends withPresenceRpcs(tf.TelefuncDurableObject) {
   // Test-only: the key's authority refuses the first presence of each `refused-presence:` key's subscriber.
-  override async telefuncBroadcastPresence(request: PresenceRequest) {
-    if (request.key.startsWith('refused-presence:') && request.bucket !== null && !refusedPresences.has(request.key)) {
+  override async telefuncBroadcastHold(request: PresenceRequest) {
+    if (request.key.startsWith('refused-presence:') && !refusedPresences.has(request.key)) {
       refusedPresences.add(request.key)
       throw new Error('Test: the authority refused the presence')
     }
-    // Test-only: the key's authority refuses a `lapsed-presence:` key's refreshes for 100 s, past its record's 90 s.
-    if (request.key.startsWith('lapsed-presence:') && request.bucket !== null) {
-      const recordedAt = lapsedPresences.get(request.key)
-      if (recordedAt === undefined) lapsedPresences.set(request.key, Date.now())
-      else if (Date.now() - recordedAt < 100_000) throw new Error('Test: the authority refused the refresh')
+    const held = await super.telefuncBroadcastHold(request)
+    if (held !== 'registered' || !request.key.startsWith('lapsed-presence:')) return held
+    const { key, lease } = request
+    const first = lapsedPresences.get(key)
+    if (first === undefined) lapsedPresences.set(key, { lease, recordedAt: Date.now(), rerecorded: false })
+    else if (first.lease === lease) first.rerecorded = true
+    return held
+  }
+
+  override async telefuncBroadcastRenew(request: PresenceRequest) {
+    const first = lapsedPresences.get(request.key)
+    if (first?.lease === request.lease && Date.now() - first.recordedAt < LAPSED_PRESENCE_REFUSED_FOR_MS) {
+      throw new Error('Test: the authority refused the refresh')
     }
-    return super.telefuncBroadcastPresence(request)
+    return super.telefuncBroadcastRenew(request)
   }
 
   // Test-only: each Room delivery a coordinator forwards, and the region of each session that takes one.
@@ -53,45 +71,84 @@ export class TelefuncDurableObject extends (tf.TelefuncDurableObject as Telefunc
   }
 
   // Test-only: the Room Durable Objects called while `/__room-calls` traces, by name, with the room a listing call names.
-  // An inbox's registration replies slowly, so what waits for that reply comes after it in the trace.
   override async telefuncDurableObjectCall(name: string, method: string, args: unknown[]) {
     const room = name === 'room-directory' ? args[0] : null
     const object = this.ctx.id.name ?? null
-    const inbox = method === 'registerRoute' && (args[0] as { laneKey: string }).laneKey.startsWith('inbox:')
+    const inbox = method === 'registerRoute' && textAt(args[0], 'laneKey').startsWith('inbox:')
     roomCalls?.push({ object, method: inbox ? 'registerRoute(inbox)' : method, room })
-    const result = await super.telefuncDurableObjectCall(name, method, args)
-    if (inbox && roomCalls !== null) {
-      await new Promise((resolve) => setTimeout(resolve, 200))
-      roomCalls?.push({ object, method: 'registerRoute(inbox) replied', room })
+    // Test-only: the next call a test set up for this room is refused, or held until it releases it.
+    const next = object !== null ? authorityCalls.get(object) : undefined
+    if (object !== null && next !== undefined && next.matches(method, args)) {
+      if (next.kind === 'refuse') {
+        authorityCalls.delete(object)
+        throw new Error(next.refusal)
+      }
+      next.reached.resolve()
+      await next.release
+      if (authorityCalls.get(object) === next) authorityCalls.delete(object)
     }
-    return result
+    // Test-only: the room's authority reads its clock ahead by what a test set, while it serves the call.
+    const ahead = object !== null ? authorityClocks.get(object) : undefined
+    const call = () => super.telefuncDurableObjectCall(name, method, args)
+    return ahead === undefined ? await call() : await withClockAhead(ahead, call)
   }
 }
 export { TodoListDurableObject } from './database/todoItems'
 
 // The Durable Object's Broadcast RPCs and extension Durable Object RPCs, which its public type doesn't name.
-type PresenceRequest = { key: string; bucket: string | null }
+type PresenceRequest = { key: string; lease: string }
 type DeliveryRequest = { routes: { key: string }[]; payload: string | Uint8Array }
 type TelefuncDurableObjectWithPresence = new (
   ctx: DurableObjectState,
   env: Env,
 ) => InstanceType<typeof tf.TelefuncDurableObject> & {
   fetch(request: Request): Promise<Response>
-  telefuncBroadcastPresence(request: PresenceRequest): Promise<boolean>
-  telefuncBroadcastForward(request: DeliveryRequest & { members: string[] }): Promise<void>
+  telefuncBroadcastHold(request: PresenceRequest): Promise<LeaseRegistered>
+  telefuncBroadcastRenew(request: PresenceRequest): Promise<string>
+  telefuncBroadcastForward(
+    request: DeliveryRequest & { members: string[] },
+  ): Promise<{ lost: number; reason: unknown } | null>
   telefuncBroadcastDeliver(request: DeliveryRequest): Promise<void>
   telefuncDurableObjectCall(name: string, method: string, args: unknown[]): Promise<unknown>
 }
+/** The adapter's class, checked to serve each RPC method this one overrides: a renamed one fails here, where a cast
+ *  would leave its override uncalled. */
+function withPresenceRpcs(base: typeof tf.TelefuncDurableObject): TelefuncDurableObjectWithPresence {
+  if (!servesPresenceRpcs(base)) throw new Error('TelefuncDurableObject lacks an RPC method this one overrides')
+  return base
+}
+function servesPresenceRpcs(base: typeof tf.TelefuncDurableObject): base is TelefuncDurableObjectWithPresence {
+  const methods = [
+    'fetch',
+    'telefuncBroadcastHold',
+    'telefuncBroadcastRenew',
+    'telefuncBroadcastForward',
+    'telefuncBroadcastDeliver',
+    'telefuncDurableObjectCall',
+  ]
+  return methods.every((method) => typeof Reflect.get(base.prototype, method) === 'function')
+}
+const realNow = Date.now
+let callsAhead = 0
+/** `work`, with `Date.now()` `ms` ahead of the real clock until it and every other call ahead settled. */
+async function withClockAhead<T>(ms: number, work: () => Promise<T>): Promise<T> {
+  callsAhead++
+  Date.now = () => realNow() + ms
+  try {
+    return await work()
+  } finally {
+    if (--callsAhead === 0) Date.now = realNow
+  }
+}
 const refusedPresences = new Set<string>()
-const lapsedPresences = new Map<string, number>()
 const refusedDeliveries = new Set<string>()
 let roomCalls: { object: string | null; method: string; room: unknown }[] | null = null
 
 // Test-only: the Room deliveries of the message `/__region-trace` names, as the regions test counts them.
 let tracedMessage: string | null = null
-const regionTrace = {
-  forwards: [] as { members: string[] }[],
-  deliveries: [] as { member: string; region: string | null }[],
+const regionTrace: { forwards: { members: string[] }[]; deliveries: { member: string; region: string | null }[] } = {
+  forwards: [],
+  deliveries: [],
 }
 function isTraced({ routes, payload }: DeliveryRequest): boolean {
   if (tracedMessage === null || !routes.some(({ key }) => key.startsWith('__telefunc_room__:'))) return false
@@ -114,13 +171,20 @@ app.all('/__broadcast-publish-from-worker', async (c) => {
   await Broadcast.publish('worker-publish', { from: 'worker' })
   return c.body(null, 204)
 })
-// Test-only: publishes `?message=` to `?key=` from the Worker, and says whether publish() rejected, with what.
+// Test-only: publishes `?message=` to `?key=` from the Worker, and says whether publish() rejected, with what and why,
+// and whether the cause has the mark Workers RPC gave the error where the session threw it.
 app.all('/__refused-delivery-publish', async (c) => {
-  const rejected = await Promise.resolve(Broadcast.publish(c.req.query('key')!, c.req.query('message')!)).then(
-    () => null,
-    (error: unknown) => String(error),
-  )
-  return c.json({ rejected })
+  const key = c.req.query('key')
+  const message = c.req.query('message')
+  if (key === undefined || message === undefined) return c.text('Pass a key and a message', 400)
+  try {
+    await Broadcast.publish(key, message)
+    return c.json({ rejected: null, cause: null, causeRemote: null })
+  } catch (error) {
+    const cause = error instanceof Error ? error.cause : undefined
+    const causeRemote = typeof cause === 'object' && cause !== null && 'remote' in cause ? cause.remote : null
+    return c.json({ rejected: String(error), cause: String(cause), causeRemote })
+  }
 })
 app.all('/__broadcast-subscribe-from-worker', (c) => {
   try {
@@ -132,7 +196,7 @@ app.all('/__broadcast-subscribe-from-worker', (c) => {
 })
 // A Room Durable Object call before any .telefunc file loads, as a room's alarm() after the Worker restarts.
 app.all('/__room-call-from-worker', async (c) => {
-  const namespace = c.env.TelefuncDurableObject as DurableObjectNamespace<TelefuncDurableObject>
+  const namespace = c.env.TelefuncDurableObject
   await namespace
     .get(namespace.idFromName('__telefunc_room__:x'))
     .telefuncDurableObjectCall('room', 'directoryGet', ['x'])
@@ -147,7 +211,7 @@ app.all('/backlog-run', async (c) => {
 // Test-only: a PUT starts tracing the Room deliveries of `message`; a GET returns what was traced.
 app.all('/__region-trace', (c) => {
   if (c.req.method === 'PUT') {
-    tracedMessage = c.req.query('message')!
+    tracedMessage = present(c.req.query('message'), 'a message')
     regionTrace.forwards.length = 0
     regionTrace.deliveries.length = 0
   }

@@ -9,17 +9,16 @@ export {
 }
 
 import { autoRetry, expect, expectLog, getServerUrl, test } from '@brillout/test-e2e'
+import { fieldOf, listOf, numberOf, present, recordOf, textListOf, textOf } from '../../../checked'
 import {
   dropRedisConnections,
   getRedisChannels,
   getRedisKeys,
-  killInstance,
   moveRedisSlot,
-  restartRedis,
   rewindRedis,
   snapshotRedis,
-  startInstance,
-} from '../../e2e-utils'
+} from '../../backendControl'
+import { killInstance, restartRedis, startInstance } from '../../docker'
 
 type Instance = 'a' | 'b' | 'c' | 'd'
 type RoomView = {
@@ -37,30 +36,32 @@ function testRedisRoomCrossInstance() {
     const message = { kind: 'from-a', nonce: Math.random().toString(36).slice(2) }
     try {
       await retry(30_000, async () => {
-        expect(await request('a', '/api/room-cross-instance/join', roomId, 'POST')).to.deep.equal({
+        expect(await request('a', { path: '/api/room-cross-instance/join', roomId, method: 'POST' })).to.deep.equal({
           ok: true,
           instance: 'A',
         })
       })
       await retry(30_000, async () => {
-        expect(await request('b', '/api/room-cross-instance/join', roomId, 'POST')).to.deep.equal({
+        expect(await request('b', { path: '/api/room-cross-instance/join', roomId, method: 'POST' })).to.deep.equal({
           ok: true,
           instance: 'B',
         })
       })
-      expect(await request('a', '/api/room-cross-instance/publish', roomId, 'POST', message)).to.deep.equal({
+      expect(
+        await request('a', { path: '/api/room-cross-instance/publish', roomId, method: 'POST', body: message }),
+      ).to.deep.equal({
         ok: true,
         instance: 'A',
       })
 
       await retry(10_000, async () => {
-        const observed = await request('b', '/api/room-cross-instance/received', roomId)
+        const observed = await request('b', { path: '/api/room-cross-instance/received', roomId })
         expect(observed).to.deep.equal({ ok: true, instance: 'B', received: [message] })
       })
     } finally {
       await Promise.allSettled([
-        request('a', '/api/room-cross-instance/leave', roomId, 'DELETE'),
-        request('b', '/api/room-cross-instance/leave', roomId, 'DELETE'),
+        request('a', { path: '/api/room-cross-instance/leave', roomId, method: 'DELETE' }),
+        request('b', { path: '/api/room-cross-instance/leave', roomId, method: 'DELETE' }),
       ])
     }
   })
@@ -72,24 +73,32 @@ function testRedisBroadcastCrossInstance() {
     const message = { kind: 'generic-from-a', nonce: Math.random().toString(36).slice(2) }
     try {
       await retry(30_000, async () => {
-        expect(await broadcastRequest('b', '/api/broadcast-cross-instance/subscribe', key, 'POST')).to.deep.equal({
+        expect(
+          await request('b', { path: '/api/broadcast-cross-instance/subscribe', key, method: 'POST' }),
+        ).to.deep.equal({
           ok: true,
           instance: 'B',
         })
       })
-      expect(
-        await broadcastRequest('a', '/api/broadcast-cross-instance/publish', key, 'POST', message),
-      ).to.deep.include({
-        ok: true,
-        instance: 'A',
+      const published = await request('a', {
+        path: '/api/broadcast-cross-instance/publish',
+        key,
+        method: 'POST',
+        body: message,
       })
+      expect(published).to.deep.include({ ok: true, instance: 'A' })
 
       await retry(10_000, async () => {
-        const observed = await broadcastRequest('b', '/api/broadcast-cross-instance/received', key)
-        expect(observed).to.deep.equal({ ok: true, instance: 'B', received: [message] })
+        const observed = await request('b', { path: '/api/broadcast-cross-instance/received', key })
+        expect(observed).to.deep.equal({
+          ok: true,
+          instance: 'B',
+          received: [message],
+          ordering: [{ seq: published.seq, timestamp: published.timestamp }],
+        })
       })
     } finally {
-      await broadcastRequest('b', '/api/broadcast-cross-instance/unsubscribe', key, 'DELETE').catch(() => {})
+      await request('b', { path: '/api/broadcast-cross-instance/unsubscribe', key, method: 'DELETE' }).catch(() => {})
     }
   })
 }
@@ -119,7 +128,7 @@ function testRedisOutages() {
         for (const instance of ['a', 'b', 'd'] as const) {
           const { members } = await view(instance, roomId)
           expect(Object.keys(members)).to.include.members(['Alice', 'Bob', 'Dave'])
-          expect(members.Bob!.score).toBe(2)
+          expect(present(members.Bob, 'Bob').score).toBe(2)
         }
       })
       // Each server reports the outage of its subscriber connection, and b that it can't count what 'lost' took with it.
@@ -163,17 +172,17 @@ function testRedisOutages() {
     try {
       await joinRoom('a', roomId, 'Alice')
       await joinRoom('b', roomId, 'Bob')
-      await broadcastRequest('b', '/api/broadcast-cross-instance/subscribe', key, 'POST')
+      await request('b', { path: '/api/broadcast-cross-instance/subscribe', key, method: 'POST' })
 
       await dropRedisConnections()
       await expectDeliveryResumes(roomId)
       // Delivery is at-most-once while the connection comes back.
       await retry(30_000, async () => {
-        await broadcastRequest('a', '/api/broadcast-cross-instance/publish', key, 'POST', 'probe')
+        await request('a', { path: '/api/broadcast-cross-instance/publish', key, method: 'POST', body: 'probe' })
         expect(await broadcastReceived('b', key)).contains('probe')
       })
       for (const message of ['k1', 'k2', 'k3']) {
-        await broadcastRequest('a', '/api/broadcast-cross-instance/publish', key, 'POST', message)
+        await request('a', { path: '/api/broadcast-cross-instance/publish', key, method: 'POST', body: message })
       }
       await retry(10_000, async () => {
         expect((await broadcastReceived('b', key)).filter((message) => message !== 'probe')).deep.equal([
@@ -183,7 +192,7 @@ function testRedisOutages() {
         ])
       })
 
-      await broadcastRequest('b', '/api/broadcast-cross-instance/unsubscribe', key, 'DELETE')
+      await request('b', { path: '/api/broadcast-cross-instance/unsubscribe', key, method: 'DELETE' })
       await retry(10_000, async () => {
         expect(await getRedisChannels(`*${encodeURIComponent(key)}*`)).deep.equal([])
       })
@@ -191,28 +200,40 @@ function testRedisOutages() {
       expectServerLog('Redis subscriber connection closed')
     } finally {
       await leaveRoom(['a', 'b'], roomId)
-      await broadcastRequest('b', '/api/broadcast-cross-instance/unsubscribe', key, 'DELETE').catch(() => {})
+      await request('b', { path: '/api/broadcast-cross-instance/unsubscribe', key, method: 'DELETE' }).catch(() => {})
     }
   })
 }
 
 function testRedisAcrossServers() {
-  test("broadcast: a key's binary frames reach another server at once after a text publish on it", async () => {
+  test("broadcast: UTF-8 text and binary frames reach another server in order, with the publisher's receipts", async () => {
     const key = newId('redis-kinds')
     try {
-      await broadcastRequest('b', '/api/broadcast-cross-instance/subscribe', key, 'POST')
+      await request('b', { path: '/api/broadcast-cross-instance/subscribe', key, method: 'POST' })
       const start = performance.now()
-      await broadcastRequest('a', '/api/broadcast-cross-instance/publish', key, 'POST', 'text')
+      const text = 'Zażółć 😀'
+      const receipts = [
+        await request('a', { path: '/api/broadcast-cross-instance/publish', key, method: 'POST', body: text }),
+      ]
       for (const n of [1, 2, 3, 4, 5]) {
-        await broadcastRequest('a', '/api/broadcast-cross-instance/publish?kind=binary', key, 'POST', n)
+        receipts.push(
+          await request('a', {
+            path: '/api/broadcast-cross-instance/publish?kind=binary',
+            key,
+            method: 'POST',
+            body: n,
+          }),
+        )
       }
       await retry(10_000, async () => {
-        expect(await broadcastReceived('b', key)).deep.equal(['text', ...[1, 2, 3, 4, 5].map((n) => `binary:${n}`)])
+        const result = await request('b', { path: '/api/broadcast-cross-instance/received', key })
+        expect(result.received).deep.equal([text, ...[1, 2, 3, 4, 5].map((n) => `binary:${n}`)])
+        expect(result.ordering).deep.equal(receipts.map(({ seq, timestamp }) => ({ seq, timestamp })))
       })
       // A frame held for a missing predecessor waits one second.
       expect(performance.now() - start).lessThan(800)
     } finally {
-      await broadcastRequest('b', '/api/broadcast-cross-instance/unsubscribe', key, 'DELETE').catch(() => {})
+      await request('b', { path: '/api/broadcast-cross-instance/unsubscribe', key, method: 'DELETE' }).catch(() => {})
     }
   })
 
@@ -223,7 +244,11 @@ function testRedisAcrossServers() {
       for (const instance of instances) await joinRoom(instance, roomId, instance.toUpperCase())
       const joined = await Promise.all(
         instances.map((instance) =>
-          request(instance, `/api/room-cross-instance/join-many?count=249&name=${instance}`, roomId, 'POST'),
+          request(instance, {
+            path: `/api/room-cross-instance/join-many?count=249&name=${instance}`,
+            roomId,
+            method: 'POST',
+          }),
         ),
       )
       expect(joined.map((result) => result.joined)).deep.equal([249, 249, 249, 249])
@@ -255,18 +280,23 @@ function testRedisAcrossServers() {
       })
 
       // Bob's server watches the cam track of every member: Alice's server learns it is wanted.
-      await request('b', '/api/room-cross-instance/watch?track=cam', roomId, 'POST')
+      await request('b', { path: '/api/room-cross-instance/watch?track=cam', roomId, method: 'POST' })
       await retry(30_000, async () => {
         expect((await view('a', roomId)).events).contains('demand:cam:true')
       })
-      await request('a', '/api/room-cross-instance/watch?track=cam', roomId, 'POST')
+      await request('a', { path: '/api/room-cross-instance/watch?track=cam', roomId, method: 'POST' })
       for (const [instance, n] of [
         ['a', 1],
         ['b', 2],
         ['a', 3],
         ['b', 4],
       ] as const) {
-        await request(instance, '/api/room-cross-instance/publish-binary?track=cam', roomId, 'POST', n)
+        await request(instance, {
+          path: '/api/room-cross-instance/publish-binary?track=cam',
+          roomId,
+          method: 'POST',
+          body: n,
+        })
       }
       await retry(10_000, async () => {
         for (const instance of ['a', 'b'] as const) {
@@ -285,12 +315,17 @@ function testRedisAcrossServers() {
       await joinRoom('a', roomId, 'Alice')
       await joinRoom('b', roomId, 'Bob')
       await publish('a', roomId, 'kept', true)
-      await request('b', '/api/room-cross-instance/watch?track=cam', roomId, 'POST')
-      await request('a', '/api/room-cross-instance/publish-binary?track=cam&retain=true', roomId, 'POST', 1)
-      await request('b', '/api/room-cross-instance/join-many?count=20&name=guest', roomId, 'POST')
+      await request('b', { path: '/api/room-cross-instance/watch?track=cam', roomId, method: 'POST' })
+      await request('a', {
+        path: '/api/room-cross-instance/publish-binary?track=cam&retain=true',
+        roomId,
+        method: 'POST',
+        body: 1,
+      })
+      await request('b', { path: '/api/room-cross-instance/join-many?count=20&name=guest', roomId, method: 'POST' })
       await setMeta('a', roomId, { topic: 'closing' }, 'room')
       await leaveRoom(['b'], roomId)
-      await request('a', '/api/room-cross-instance/close', roomId, 'POST')
+      await request('a', { path: '/api/room-cross-instance/close', roomId, method: 'POST' })
       const keys = await getRedisKeys(`*{${encodeURIComponent(roomId)}}*`)
       expect(keys.length).greaterThan(0)
       expect(keys.filter(({ ttl }) => ttl < 0).map(({ key }) => key)).deep.equal([])
@@ -306,7 +341,7 @@ function testRedisClusterReshard() {
     try {
       await joinRoom('a', roomId, 'Alice')
       await joinRoom('b', roomId, 'Bob')
-      await request('b', '/api/room-cross-instance/watch?track=cam', roomId, 'POST')
+      await request('b', { path: '/api/room-cross-instance/watch?track=cam', roomId, method: 'POST' })
       await retry(30_000, async () => {
         expect((await view('a', roomId)).events).contains('demand:cam:true')
       })
@@ -317,12 +352,11 @@ function testRedisClusterReshard() {
       })
       let published = 0
       do {
-        await request(
-          'a',
-          `/api/room-cross-instance/publish-many?from=${published + 1}&count=20&track=cam`,
+        await request('a', {
+          path: `/api/room-cross-instance/publish-many?from=${published + 1}&count=20&track=cam`,
           roomId,
-          'POST',
-        )
+          method: 'POST',
+        })
         published += 20
       } while (!moved)
       expect((await moving).moved).greaterThan(0)
@@ -340,24 +374,25 @@ function testRedisClusterReshard() {
 
 function testRedisInstallAgain() {
   test('broadcast: installRedis() called again for the same Redis keeps the servers delivering, and for another database throws', async () => {
-    const installAgain = async (db: number) =>
-      (await (
+    const installAgain = async (db: number) => {
+      const answer: unknown = await (
         await fetch(`${getServerUrl()}/api/redis/install-again?bench_instance=a&db=${db}`, { method: 'POST' })
-      ).json()) as {
-        error: string | null
-      }
+      ).json()
+      const error = fieldOf(answer, 'error')
+      return { error: error === null ? null : textOf(error) }
+    }
     expect(await installAgain(0)).deep.equal({ error: null })
     expect((await installAgain(1)).error).contains('Install one backend per process')
 
     const key = newId('redis-install-again')
     try {
-      await broadcastRequest('b', '/api/broadcast-cross-instance/subscribe', key, 'POST')
-      await broadcastRequest('a', '/api/broadcast-cross-instance/publish', key, 'POST', 'after')
+      await request('b', { path: '/api/broadcast-cross-instance/subscribe', key, method: 'POST' })
+      await request('a', { path: '/api/broadcast-cross-instance/publish', key, method: 'POST', body: 'after' })
       await retry(10_000, async () => {
         expect(await broadcastReceived('b', key)).deep.equal(['after'])
       })
     } finally {
-      await broadcastRequest('b', '/api/broadcast-cross-instance/unsubscribe', key, 'DELETE').catch(() => {})
+      await request('b', { path: '/api/broadcast-cross-instance/unsubscribe', key, method: 'DELETE' }).catch(() => {})
     }
   })
 }
@@ -369,7 +404,7 @@ function testServerCrash() {
       await joinRoom('a', roomId, 'Alice', 1000)
       await joinRoom('b', roomId, 'Bob')
       // Alice's server keeps watching the room Bob alone holds.
-      await request('a', '/api/room-cross-instance/member-leave', roomId, 'POST')
+      await request('a', { path: '/api/room-cross-instance/member-leave', roomId, method: 'POST' })
       killInstance('b')
       await retry(3 * 60_000 + 10_000, async () => {
         expect((await view('a', roomId)).events).to.include.members(['leave:Bob:disconnected', 'close'])
@@ -377,7 +412,7 @@ function testServerCrash() {
     } finally {
       startInstance('b')
       await retry(30_000, async () => {
-        await request('b', '/api/room-cross-instance/leave', roomId, 'DELETE')
+        await request('b', { path: '/api/room-cross-instance/leave', roomId, method: 'DELETE' })
       })
     }
   })
@@ -387,16 +422,16 @@ function testServerCrash() {
     try {
       await joinRoom('a', roomId, 'Alice')
       await joinRoom('b', roomId, 'Bob')
-      await request('b', '/api/room-cross-instance/join-many?name=Carol&count=1', roomId, 'POST')
+      await request('b', { path: '/api/room-cross-instance/join-many?name=Carol&count=1', roomId, method: 'POST' })
       await retry(10_000, async () => {
         expect((await view('a', roomId)).count).equal(3)
       })
-      await request('a', '/api/room-cross-instance/member-leave', roomId, 'POST')
-      await request('a', '/api/room-cross-instance/listen?on=false', roomId, 'POST')
-      await request('b', '/api/room-cross-instance/member-leave', roomId, 'POST')
+      await request('a', { path: '/api/room-cross-instance/member-leave', roomId, method: 'POST' })
+      await request('a', { path: '/api/room-cross-instance/listen?on=false', roomId, method: 'POST' })
+      await request('b', { path: '/api/room-cross-instance/member-leave', roomId, method: 'POST' })
       // Past the two minutes the room keeps why Bob left: no frame and no record tells server A anything any more.
       await new Promise((resolve) => setTimeout(resolve, 2 * 60_000 + 5_000))
-      await request('a', '/api/room-cross-instance/listen?on=true', roomId, 'POST')
+      await request('a', { path: '/api/room-cross-instance/listen?on=true', roomId, method: 'POST' })
       await retry(30_000, async () => {
         const seen = await view('a', roomId)
         expect(seen.events).to.include('leave:Bob:unknown')
@@ -439,12 +474,19 @@ function newId(label: string) {
 async function joinRoom(instance: Instance, roomId: string, name: string, departureTimeout?: number) {
   const query = `&name=${name}${departureTimeout === undefined ? '' : `&departureTimeout=${departureTimeout}`}`
   await retry(30_000, async () => {
-    expect(await request(instance, `/api/room-cross-instance/join?${query}`, roomId, 'POST')).deep.include({ ok: true })
+    expect(
+      await request(instance, { path: `/api/room-cross-instance/join?${query}`, roomId, method: 'POST' }),
+    ).deep.include({ ok: true })
   })
 }
 
 async function publish(instance: Instance, roomId: string, message: unknown, retain = false) {
-  await request(instance, `/api/room-cross-instance/publish?retain=${retain}`, roomId, 'POST', message)
+  await request(instance, {
+    path: `/api/room-cross-instance/publish?retain=${retain}`,
+    roomId,
+    method: 'POST',
+    body: message,
+  })
 }
 
 async function setMeta(
@@ -453,24 +495,41 @@ async function setMeta(
   attributes: Record<string, unknown>,
   target: 'member' | 'room' = 'member',
 ) {
-  await request(instance, `/api/room-cross-instance/meta?target=${target}`, roomId, 'POST', attributes)
+  await request(instance, {
+    path: `/api/room-cross-instance/meta?target=${target}`,
+    roomId,
+    method: 'POST',
+    body: attributes,
+  })
 }
 
 async function received(instance: Instance, roomId: string): Promise<unknown[]> {
-  return (await request(instance, '/api/room-cross-instance/received', roomId)).received as unknown[]
+  return listOf((await request(instance, { path: '/api/room-cross-instance/received', roomId })).received)
 }
 
 async function broadcastReceived(instance: Instance, key: string): Promise<unknown[]> {
-  return (await broadcastRequest(instance, '/api/broadcast-cross-instance/received', key)).received as unknown[]
+  return listOf((await request(instance, { path: '/api/broadcast-cross-instance/received', key })).received)
 }
 
 async function view(instance: Instance, roomId: string): Promise<RoomView> {
-  return (await request(instance, '/api/room-cross-instance/view', roomId)) as unknown as RoomView
+  const answer = await request(instance, { path: '/api/room-cross-instance/view', roomId })
+  const records = (value: unknown) =>
+    Object.fromEntries(Object.entries(recordOf(value)).map(([key, each]) => [key, recordOf(each)]))
+  return {
+    count: numberOf(answer.count),
+    members: records(answer.members),
+    stored: records(answer.stored),
+    meta: recordOf(answer.meta),
+    frames: textListOf(answer.frames),
+    events: textListOf(answer.events),
+  }
 }
 
 async function leaveRoom(instances: Instance[], roomId: string) {
   await Promise.allSettled(
-    instances.map((instance) => request(instance, '/api/room-cross-instance/leave', roomId, 'DELETE')),
+    instances.map((instance) =>
+      request(instance, { path: '/api/room-cross-instance/leave', roomId, method: 'DELETE' }),
+    ),
   )
 }
 
@@ -478,33 +537,25 @@ function retry(timeout: number, assertion: () => Promise<void>): Promise<void> {
   return autoRetry(assertion, { timeout })
 }
 
-async function request(
-  instance: Instance,
-  pathname: string,
-  resourceId: string,
-  method: 'GET' | 'POST' | 'DELETE' = 'GET',
-  body?: unknown,
-  queryName: 'roomId' | 'key' = 'roomId',
-): Promise<Record<string, unknown>> {
-  const url = new URL(pathname, getServerUrl())
+/** A call to one instance's test API, about a room or a broadcast key. */
+type InstanceRequest = {
+  path: string
+  method?: 'GET' | 'POST' | 'DELETE'
+  body?: unknown
+} & ({ roomId: string } | { key: string })
+
+async function request(instance: Instance, call: InstanceRequest): Promise<Record<string, unknown>> {
+  const { path, method = 'GET', body } = call
+  const url = new URL(path, getServerUrl())
   url.searchParams.set('bench_instance', instance)
-  url.searchParams.set(queryName, resourceId)
+  if ('roomId' in call) url.searchParams.set('roomId', call.roomId)
+  else url.searchParams.set('key', call.key)
   const response = await fetch(url, {
     method,
     headers: body === undefined ? undefined : { 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
-  const payload = (await response.json()) as Record<string, unknown>
-  if (!response.ok) throw new Error(`${method} ${pathname} failed (${response.status}): ${JSON.stringify(payload)}`)
+  const payload = recordOf(await response.json())
+  if (!response.ok) throw new Error(`${method} ${path} failed (${response.status}): ${JSON.stringify(payload)}`)
   return payload
-}
-
-async function broadcastRequest(
-  instance: Instance,
-  pathname: string,
-  key: string,
-  method: 'GET' | 'POST' | 'DELETE' = 'GET',
-  body?: unknown,
-): Promise<Record<string, unknown>> {
-  return request(instance, pathname, key, method, body, 'key')
 }

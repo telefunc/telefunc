@@ -9,8 +9,10 @@ export {
 export type { BackendFault }
 
 import {
+  createDeferred,
   DriverAttempt,
   installBackend,
+  markHandled,
   MemoryBackend,
   type BackendPayload,
   type BackendReceiver,
@@ -25,19 +27,17 @@ import {
   ROOM_PLANE,
   type CellsRead,
   type CommitResult,
-  type RoomDriver,
   type RoomPlane,
   type RoomSubscriptionSource,
 } from '@telefunc/room/backend'
-import { createDeferred } from './createDeferred'
+import { fieldOf, listOf, optionalFieldOf, present, textAt, textListOf, textOf } from '../checked'
 
 /** `op` is a driver method (its next matching call rejects; with `after`, once it ran, as a store whose reply is lost),
  *  'subscribe' (the next matching subscribe throws, a refusal), 'deliver' (the next message a matching subscription
  *  gets is dropped), 'lost' (a matching subscription is lost right before its next message, as a store that keeps
  *  delivering while it restores its link), 'early' (the next matching subscription is ready only after its first
- *  message, as a store whose acknowledgment comes after what it delivered; each further time, one message later),
- *  'handoff' (the next matching Room commit's handoff rejects once it committed, as a fan-out that failed) or
- *  'published' (the next matching call answers 0, as a store that doesn't fix a publish's recipients, like Redis).
+ *  message, as a store whose acknowledgment comes after what it delivered; each further time, one message later)
+ *  or 'handoff' (the next matching Room commit's handoff rejects once it committed, as a fan-out that failed).
  *  `roomId`, or `key` (a Broadcast key, the start of a Room cell key the call reads or writes, a commit's or a
  *  subscription's lane kind or a required cell, or an operation's name), narrows what matches. */
 type BackendFault = { op: string; roomId?: string; key?: string; times?: number; after?: boolean }
@@ -47,23 +47,29 @@ type Call = { roomId?: string; keys: string[] }
 type CellPagesHold = { roomId: string; key: string; pages: number; wait: () => Promise<void> }
 type RetainedReadsHold = { roomId: string; waiting: number; released: Promise<void> }
 
-const { faults, subscriptions, holds, holding, retainedHolds, holdingRetained } = ((
-  globalThis as Record<symbol, unknown>
-)[Symbol.for('playground-stream:failingBackend')] ??= {
-  faults: [],
-  subscriptions: new Set(),
-  holds: [],
-  holding: new WeakSet(),
-  retainedHolds: [],
-  holdingRetained: new WeakSet(),
-}) as {
+type FailingBackendState = {
   faults: (BackendFault & { times: number })[]
   subscriptions: Set<FailingAttempt>
   holds: CellPagesHold[]
-  holding: WeakSet<RoomDriver>
+  holding: WeakSet<RoomPlane['direct']['reads']>
   retainedHolds: RetainedReadsHold[]
-  holdingRetained: WeakSet<RoomPlane>
+  holdingRetained: WeakSet<RoomPlane['direct']['reads']>
 }
+
+declare global {
+  /** The faults and holds, per process: a dev server's second module graph shares the first one's. */
+  var playgroundFailingBackend: FailingBackendState | undefined
+}
+
+const { faults, subscriptions, holds, holding, retainedHolds, holdingRetained } =
+  (globalThis.playgroundFailingBackend ??= {
+    faults: [],
+    subscriptions: new Set(),
+    holds: [],
+    holding: new WeakSet(),
+    retainedHolds: [],
+    holdingRetained: new WeakSet(),
+  })
 
 type FailingAttemptOptions = {
   source: Source
@@ -146,11 +152,11 @@ function installFailingBackend() {
 
 /** `memory`, failing what a test asks it to fail. */
 function failing<Driver extends SubscriptionDriver<Source>>(memory: Driver): Driver {
-  const subscribe = (source: Source, outer: BackendReceiver): DriverAttempt => {
+  const subscribe = (source: Source, outer: BackendReceiver, holder: string): DriverAttempt => {
     if (takeFault('subscribe', callOf(source))) throw new Error('failing-backend: subscribe refused')
     const attempt = new FailingAttempt({ source, outer })
     subscriptions.add(attempt)
-    attempt.follow(memory.subscribe(source, attempt))
+    attempt.follow(memory.subscribe(source, attempt, holder))
     return attempt
   }
   return new Proxy(memory, {
@@ -158,18 +164,18 @@ function failing<Driver extends SubscriptionDriver<Source>>(memory: Driver): Dri
       if (op === 'subscribe') return subscribe
       const value = Reflect.get(target, op)
       if (typeof value !== 'function' || typeof op !== 'string') return value
-      if (op === 'published')
-        return (key: string) => (takeFault(op, { keys: [key] }) ? 0 : Reflect.apply(value, target, [key]))
       return (...args: unknown[]) => {
         const call = callOfArgs(op, args)
         if (op === 'commitLane' && takeFault('handoff', call)) {
-          return handoffLost(Reflect.apply(value, target, args) as Promise<CommitResult>)
+          const commit = Reflect.apply(value, target, args)
+          if (!(commit instanceof Promise)) throw new Error('failing-backend: a commit that is no promise')
+          return handoffLost(commit)
         }
         const fault = takeFault(op, call)
         if (!fault) return Reflect.apply(value, target, args)
         const error = new Error(`failing-backend: ${op} failed`)
         if (fault.after) {
-          return (Reflect.apply(value, target, args) as Promise<unknown>).then(() => Promise.reject(error))
+          return Promise.resolve(Reflect.apply(value, target, args)).then(() => Promise.reject(error))
         }
         return value.constructor.name === 'AsyncGeneratorFunction'
           ? (async function* () {
@@ -185,8 +191,7 @@ function failing<Driver extends SubscriptionDriver<Source>>(memory: Driver): Dri
 async function handoffLost(commit: Promise<CommitResult>): Promise<CommitResult> {
   const result = await commit
   if (result.kind !== 'accepted' || result.delivery === undefined) return result
-  const delivery = Promise.reject(new Error('failing-backend: handoff lost'))
-  delivery.catch(() => {})
+  const delivery = markHandled(Promise.reject(new Error('failing-backend: handoff lost')))
   return { ...result, delivery }
 }
 
@@ -217,11 +222,13 @@ function holdCellPages(roomId: string, key: string, pages: number): { reached: P
     return released.promise
   }
   holds.push({ roomId, key, pages, wait })
-  const { driver } = getRoomPlane()
-  if (!holding.has(driver)) {
-    holding.add(driver)
-    const read = driver.readCellPages.bind(driver)
-    driver.readCellPages = (roomId, inc, prefix) => heldCellPages(read(roomId, inc, prefix), takeHold(roomId, prefix))
+  // Room reads cell pages through the plane's reads, which every store of the plane shares.
+  const { reads } = getRoomPlane().direct
+  if (!holding.has(reads)) {
+    holding.add(reads)
+    const read = reads.readCellPages.bind(reads)
+    reads.readCellPages = (roomId, inc, prefix, beside) =>
+      heldCellPages(read(roomId, inc, prefix, beside), takeHold(roomId, prefix))
   }
   return { reached: reached.promise, release: released.resolve }
 }
@@ -232,11 +239,12 @@ function holdRetainedReads(roomId: string): { held: () => number; release: () =>
   const released = createDeferred()
   const hold: RetainedReadsHold = { roomId, waiting: 0, released: released.promise }
   retainedHolds.push(hold)
-  const plane = getRoomPlane()
-  if (!holdingRetained.has(plane)) {
-    holdingRetained.add(plane)
-    const read = plane.readRetained.bind(plane)
-    plane.readRetained = async (roomId, inc, lane) => {
+  // Room reads retained frames through the plane's reads, which every store of the plane shares.
+  const { reads } = getRoomPlane().direct
+  if (!holdingRetained.has(reads)) {
+    holdingRetained.add(reads)
+    const read = reads.readRetained.bind(reads)
+    reads.readRetained = async (roomId, inc, lane) => {
       const hold = lane.kind === 'binary' ? retainedHolds.find((hold) => hold.roomId === roomId) : undefined
       if (hold !== undefined) {
         hold.waiting++
@@ -271,14 +279,15 @@ async function* heldCellPages(pages: AsyncIterable<CellsRead>, hold: CellPagesHo
 function takeFault(op: string, call: Call): BackendFault | null {
   const index = faults.findIndex((fault) => fault.op === op && matches(fault, call))
   if (index === -1) return null
-  const fault = faults[index]!
+  const fault = present(faults[index], 'the fault')
   if (--fault.times === 0) faults.splice(index, 1)
   return fault
 }
 
 function matches(fault: { roomId?: string; key?: string }, call: Call): boolean {
   if (fault.roomId !== undefined && fault.roomId !== call.roomId) return false
-  return fault.key === undefined || call.keys.some((key) => key.startsWith(fault.key!))
+  const { key } = fault
+  return key === undefined || call.keys.some((each) => each.startsWith(key))
 }
 
 function callOf(source: Source): Call {
@@ -286,22 +295,30 @@ function callOf(source: Source): Call {
 }
 
 function callOfArgs(op: string, args: unknown[]): Call {
-  if (op === 'publish') return { keys: [(args[0] as BroadcastRoute).key] }
+  const [first, , selector] = args
+  if (op === 'publish') return { keys: [textAt(first, 'key')] }
   if (op === 'commitLane') {
-    const target = args[0] as { roomId: string; lane: { kind: string } }
-    const opts = args[2] as { requiredCellKeys?: string[] } | undefined
-    return { roomId: target.roomId, keys: [target.lane.kind, ...(opts?.requiredCellKeys ?? [])] }
+    const required = optionalFieldOf(args[2], 'requiredCellKeys')
+    return {
+      roomId: textAt(first, 'roomId'),
+      keys: [textAt(fieldOf(first, 'lane'), 'kind'), ...(required === undefined ? [] : textListOf(required))],
+    }
   }
-  const [roomId, , selector] = args as [string, string, unknown]
-  if (op === 'runOperation') return { roomId, keys: [(selector as { name: string }).name] }
-  if (op === 'readCellPages') return { roomId, keys: [selector as string] }
+  const roomId = typeof first === 'string' ? first : undefined
+  if (op === 'runOperation') return { roomId, keys: [textAt(selector, 'name')] }
+  if (op === 'readCellPages') return { roomId, keys: [textOf(selector)] }
   if (op === 'readCells') {
-    const sel = selector as { keys: string[] } | { prefix: string }
-    return { roomId, keys: 'keys' in sel ? sel.keys : [sel.prefix] }
+    const keys = optionalFieldOf(selector, 'keys')
+    return { roomId, keys: keys === undefined ? [textAt(selector, 'prefix')] : textListOf(keys) }
   }
   if (op === 'compareExchangeCells') {
-    const cx = selector as { expect: { key: string }[]; mutations: { key: string }[]; counts?: { key: string }[] }
-    return { roomId, keys: [...cx.expect, ...cx.mutations, ...(cx.counts ?? [])].map((cell) => cell.key) }
+    const counts = optionalFieldOf(selector, 'counts')
+    const cells = [
+      ...listOf(fieldOf(selector, 'expect')),
+      ...listOf(fieldOf(selector, 'mutations')),
+      ...(counts === undefined ? [] : listOf(counts)),
+    ]
+    return { roomId, keys: cells.map((cell) => textAt(cell, 'key')) }
   }
   return { roomId, keys: [] }
 }

@@ -1,8 +1,7 @@
 export { assert, assertUsage, assertWarning }
 
 const projectName = '@telefunc/room'
-const version = '0.1.0'
-const errorPrefix = `[${projectName}@${version}]`
+const errorPrefix = `[${projectName}]`
 
 function assert(condition: unknown, debugInfo?: unknown): asserts condition {
   if (condition) return

@@ -49,7 +49,11 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
   })
 
   test('a form POST without the `x-telefunc-request` header is rejected', async () => {
-    for (const action of ['/_telefunc', '/_telefunc?_telefunc=txt']) {
+    // Without either of Telefunc's marks, the request is the app's.
+    for (const [action, status, text] of [
+      ['/_telefunc', 404, 'Not found'],
+      ['/_telefunc?_telefunc=txt', 400, 'Malformed Telefunc Request'],
+    ] as const) {
       await page.goto(`${getServerUrl()}/`)
       const responsePromise = page.waitForResponse(
         (resp) => resp.url() === `${getServerUrl()}${action}` && resp.request().isNavigationRequest(),
@@ -69,9 +73,10 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
       }, action)
       const resp = await responsePromise
       expect(resp.request().headers()['x-telefunc-request']).toBe(undefined)
-      expect(resp.status()).toBe(400)
-      expect(await resp.text()).toBe('Malformed Telefunc Request')
+      expect(resp.status()).toBe(status)
+      expect(await resp.text()).toBe(text)
     }
+    expectLog('the server responded with a status of 404', { filter: (log) => log.logSource === 'Browser Error' })
     expectLog('the server responded with a status of 400', { filter: (log) => log.logSource === 'Browser Error' })
     if (isDev) {
       expectLog('The `x-telefunc-request` header of the HTTP request is missing', {

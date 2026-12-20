@@ -1,5 +1,4 @@
 export { Admission }
-export type { AdmissionOptions }
 
 import { participantLeftError, roomClosedError } from '../shared/errors.js'
 import type { ParticipantMeta } from '../types.js'

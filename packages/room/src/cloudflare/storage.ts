@@ -1,12 +1,11 @@
-/// <reference types="@cloudflare/workers-types" />
 export {
   initSchema,
-  writeListing,
-  deleteListing,
-  readListing,
-  claimListingBucket,
-  readListingBucket,
-  settleDueListing,
+  listWithHead,
+  readListedEntry,
+  readUnsentListing,
+  settleListing,
+  resendListing,
+  relistOver,
   readLiveHead,
   deleteLapsedHead,
   listOrphanIncarnations,
@@ -14,6 +13,7 @@ export {
   nextMaintenanceDeadline,
   compareExchangeHead,
   readCells,
+  heldCell,
   readExpiringCells,
   writeExpiringCell,
   deleteExpiredCells,
@@ -25,9 +25,16 @@ export {
   dropLaneOrderRows,
   dropIncarnationRows,
   keyRange,
+  storeHandoff,
+  listHandoffs,
+  deleteHandoff,
+  storeAnswer,
+  readStoredAnswer,
+  recordAnswerLoss,
+  deleteExpiredAnswers,
 }
 
-export type { CellPage }
+export type { CellPage, Handoff, ListingPlace, AnswerKey, KeptAnswer }
 
 // Room-DO `transactionSync` makes head exchanges, cell batches, and order advance atomic under authority time.
 
@@ -38,16 +45,33 @@ import {
   type CellsExchangeResult,
   type HeadExpectation,
   type HeadNext,
-  type CellSelector,
+  type CellSelection,
+  type CellsBeside,
   type CellsRead,
-  type DirectoryPage,
   type ExpiringCell,
   type ExpiringCellsRead,
   type StaleIncarnation,
+  type DirectoryEntry,
 } from '../backend/contract.js'
+import {
+  blobColumn,
+  dropLeaseScopes,
+  initLeaseSchema,
+  integerColumn,
+  nextLeaseSweep,
+  nullableIntegerColumn,
+  nullableTextColumn,
+  textColumn,
+  type LeaseOrder,
+  type SqlRow,
+  type SqlStore,
+} from 'telefunc/__internal'
+import { incarnationScopes } from './routes.js'
 import {
   countCell,
   encodeCellCounter,
+  hasLapsed,
+  type HeldCell,
   headExpectationHolds,
   isOpenIncarnation,
   materializeHead,
@@ -61,18 +85,7 @@ import { assert } from '../utils/assert.js'
 /** A head exchange's result, with the stored head: the authority hands out its public view. */
 type HeadExchangeOutcome = { kind: 'committed'; head: StoredHead } | { kind: 'conflict'; current: StoredHead | null }
 
-/** The `head` row as SQLite hands it back: its BLOB column arrives as an ArrayBuffer. */
-type HeadRow = {
-  rev: string
-  inc: string | null
-  state: string
-  config: ArrayBuffer
-  lease_id: string | null
-  lease_until: number | null
-  expires_at: number | null
-}
-
-function initSchema(sql: SqlStorage): void {
+function initSchema(sql: SqlStore): void {
   // The DO is the room: `head` is one row or absent; `gen` is each installed incarnation's last cell version. `listing`
   // is the room's listing, one row or none.
   sql.exec(`
@@ -81,7 +94,8 @@ function initSchema(sql: SqlStorage): void {
        lease_id TEXT, lease_until INTEGER, expires_at INTEGER);
     CREATE TABLE IF NOT EXISTS gen (inc TEXT PRIMARY KEY, revision INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS cell
-      (inc TEXT NOT NULL, key TEXT NOT NULL, bytes BLOB NOT NULL, version INTEGER NOT NULL, PRIMARY KEY (inc, key));
+      (inc TEXT NOT NULL, key TEXT NOT NULL, bytes BLOB NOT NULL, version INTEGER NOT NULL, lapses_at INTEGER,
+       PRIMARY KEY (inc, key));
     CREATE TABLE IF NOT EXISTS expiring_cell
       (inc TEXT NOT NULL, key TEXT NOT NULL, bytes BLOB NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY (inc, key));
     CREATE INDEX IF NOT EXISTS expiring_cell_expires_at ON expiring_cell(expires_at);
@@ -94,60 +108,91 @@ function initSchema(sql: SqlStorage): void {
     CREATE TABLE IF NOT EXISTS rt_chunk
       (inc TEXT NOT NULL, lane_key TEXT NOT NULL, i INTEGER NOT NULL, bytes BLOB NOT NULL,
        PRIMARY KEY (inc, lane_key, i));
-    CREATE TABLE IF NOT EXISTS route
-      (room_id TEXT NOT NULL, inc TEXT NOT NULL, lane_key TEXT NOT NULL, session_do_id TEXT NOT NULL,
-       lease_id TEXT NOT NULL, bucket TEXT NOT NULL, expires_at INTEGER NOT NULL,
-       PRIMARY KEY (inc, lane_key, session_do_id));
-    CREATE INDEX IF NOT EXISTS route_expires_at ON route(expires_at);
-    CREATE TABLE IF NOT EXISTS listing (room_id TEXT PRIMARY KEY, inc_tag TEXT NOT NULL, check_at INTEGER);
-    CREATE TABLE IF NOT EXISTS listing_bucket (id INTEGER PRIMARY KEY CHECK (id = 1), bucket TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS handoff
+      (inc TEXT NOT NULL, seq INTEGER NOT NULL, lane_key TEXT NOT NULL, ts INTEGER NOT NULL, payload BLOB NOT NULL,
+       resume_at INTEGER NOT NULL, PRIMARY KEY (inc, lane_key, seq));
+    CREATE TABLE IF NOT EXISTS stored_answer
+      (scope TEXT NOT NULL, holder TEXT NOT NULL, grant_id INTEGER NOT NULL, seq INTEGER NOT NULL, inc TEXT NOT NULL,
+       commit_seq INTEGER, answer BLOB NOT NULL, lost TEXT, kept_until INTEGER NOT NULL,
+       PRIMARY KEY (scope, holder, grant_id, seq));
+    CREATE INDEX IF NOT EXISTS stored_answer_kept_until ON stored_answer(kept_until);
+    CREATE TABLE IF NOT EXISTS listing
+      (id INTEGER PRIMARY KEY CHECK (id = 1), room_id TEXT NOT NULL, inc_tag TEXT, bucket TEXT NOT NULL,
+       version INTEGER NOT NULL, due_at INTEGER);
   `)
+  initLeaseSchema(sql)
 }
 
-/** A NULL check_at is never due. */
-function writeListing(sql: SqlStorage, roomId: string, incTag: string, checkAt: number): void {
+/** The room's listing, as its region's directory is to show it: the incarnation its head lists, or none. `version`
+ *  counts its changes; `dueAt` is when the alarm sends it, null once the directory has this version. */
+type Listing = { roomId: string; incTag: string | null; bucket: string; version: number; dueAt: number | null }
+
+/** Where a room is listed: its id, and the bucket of the call that first lists it, whose region's directory lists it
+ *  for good, as the authority itself never moves. */
+type ListingPlace = { roomId: string; bucket: string }
+
+function readListingRow(sql: SqlStore): Listing | null {
+  const row = sql.exec('SELECT room_id, inc_tag, bucket, version, due_at FROM listing WHERE id = 1').toArray()[0]
+  if (row === undefined) return null
+  return {
+    roomId: textColumn(row, 'room_id'),
+    incTag: nullableTextColumn(row, 'inc_tag'),
+    bucket: textColumn(row, 'bucket'),
+    version: integerColumn(row, 'version'),
+    dueAt: nullableIntegerColumn(row, 'due_at'),
+  }
+}
+
+/** Lists what `head` lists, an open or closing incarnation, or nothing: a change is a new version, due `now`. */
+function listWithHead(sql: SqlStore, head: StoredHead | null, now: number, place?: ListingPlace): void {
+  const incTag = head !== null && head.state !== 'closed' ? head.currentInc : null
+  const listing = readListingRow(sql)
+  if ((listing?.incTag ?? null) === incTag) return
+  const at = listing ?? place
+  // A room never listed has nothing to unlist; one listed has its place.
+  if (at === undefined) return
   sql.exec(
-    'INSERT OR REPLACE INTO listing (room_id, inc_tag, check_at) VALUES (?, ?, ?)',
-    roomId,
+    'INSERT OR REPLACE INTO listing (id, room_id, inc_tag, bucket, version, due_at) VALUES (1, ?, ?, ?, ?, ?)',
+    at.roomId,
     incTag,
-    checkAt === Infinity ? null : checkAt,
+    at.bucket,
+    (listing?.version ?? 0) + 1,
+    now,
   )
 }
 
-/** Deletes iff the stored tag matches (a stale tag is a no-op). */
-function deleteListing(sql: SqlStorage, roomId: string, incTag: string): void {
-  sql.exec('DELETE FROM listing WHERE room_id = ? AND inc_tag = ?', roomId, incTag)
+/** What the alarm lists once a head lapsed. */
+function settleListing(sql: SqlStore, now: number): void {
+  listWithHead(sql, readLiveHead(sql, now), now)
 }
 
-function readListing(sql: SqlStorage, roomId: string): string | undefined {
-  return sql.exec<{ inc_tag: string }>('SELECT inc_tag FROM listing WHERE room_id = ?', roomId).toArray()[0]?.inc_tag
+/** The incarnation the listing names, at its version. */
+function readListedEntry(sql: SqlStore): Omit<DirectoryEntry, 'roomId'> | undefined {
+  const listing = readListingRow(sql)
+  return listing === null || listing.incTag === null
+    ? undefined
+    : { incTag: listing.incTag, version: String(listing.version) }
 }
 
-/** The bucket whose region's directory lists this authority's room: its first listing's, kept for good, as the
- *  authority itself never moves. */
-function claimListingBucket(sql: SqlStorage, bucket: string): string {
-  sql.exec('INSERT OR IGNORE INTO listing_bucket (id, bucket) VALUES (1, ?)', bucket)
-  return readListingBucket(sql)!
+/** The listing while its directory may not have its version: the alarm sends it at `dueAt`, any send before. */
+function readUnsentListing(sql: SqlStore): Listing | null {
+  const listing = readListingRow(sql)
+  return listing !== null && listing.dueAt !== null ? listing : null
 }
 
-function readListingBucket(sql: SqlStorage): string | null {
-  return sql.exec<{ bucket: string }>('SELECT bucket FROM listing_bucket WHERE id = 1').toArray()[0]?.bucket ?? null
+/** `version` is due again at `dueAt`, or never (null) once the directory has it; a newer version stays due. */
+function resendListing(sql: SqlStore, version: number, dueAt: number | null): void {
+  sql.exec('UPDATE listing SET due_at = ? WHERE id = 1 AND version = ?', dueAt, version)
 }
 
-/** Its listing once due: due again when the head that still names it may lapse, or else deleted and returned, as
- *  `repairRoomIndex()` does for a directory's sweep. */
-function settleDueListing(sql: SqlStorage, now: number): DirectoryPage['entries'][number] | null {
-  const due = sql
-    .exec<{ room_id: string; inc_tag: string }>('SELECT room_id, inc_tag FROM listing WHERE check_at <= ?', now)
-    .toArray()[0]
-  if (due === undefined) return null
-  const head = readLiveHead(sql, now)
-  if (head?.currentInc === due.inc_tag) {
-    writeListing(sql, due.room_id, due.inc_tag, head.expiresAt ?? Infinity)
-    return null
-  }
-  deleteListing(sql, due.room_id, due.inc_tag)
-  return { roomId: due.room_id, incTag: due.inc_tag }
+/** A new version of a listing the directory has, due `now`, unless it is at `readVersion`: the directory was found
+ *  showing that version, which the listing moved past, as after a call delivered later than its successors. */
+function relistOver(sql: SqlStore, readVersion: number, now: number): void {
+  sql.exec(
+    'UPDATE listing SET version = version + 1, due_at = ? WHERE id = 1 AND due_at IS NULL AND version IS NOT ?',
+    now,
+    readVersion,
+  )
 }
 
 /** The strings of `column` starting with `prefix`, past `cursor` if given, as a range, so a query seeks its index
@@ -165,66 +210,89 @@ function keyRange(column: string, prefix: string, cursor?: string): { where: str
 /** The least string above every string starting with `prefix` (TEXT compares by code point), or null for none. */
 function prefixEnd(prefix: string): string | null {
   const codePoints = [...prefix]
-  while (codePoints.length > 0) {
-    const next = codePoints.pop()!.codePointAt(0)! + 1
+  for (let last = codePoints.pop(); last !== undefined; last = codePoints.pop()) {
+    const point = last.codePointAt(0)
+    assert(point !== undefined)
+    const next = point + 1
     if (next <= 0x10ffff) return codePoints.join('') + String.fromCodePoint(next === 0xd800 ? 0xe000 : next)
   }
   return null
 }
 
 /** A lapsed tombstone reads absent; `now` is authority time. */
-function readLiveHead(sql: SqlStorage, now: number): StoredHead | null {
-  const row = sql.exec<HeadRow>('SELECT * FROM head WHERE id = 1').toArray()[0]
+function readLiveHead(sql: SqlStore, now: number): StoredHead | null {
+  const row = sql
+    .exec('SELECT rev, inc, state, config, lease_id, lease_until, expires_at FROM head WHERE id = 1')
+    .toArray()[0]
   if (row === undefined) return null
-  if (row.expires_at !== null && row.expires_at <= now) return null
+  const expiresAt = nullableIntegerColumn(row, 'expires_at')
+  if (expiresAt !== null && expiresAt <= now) return null
   const head: StoredHead = {
-    rev: row.rev,
-    currentInc: row.inc,
-    state: row.state as StoredHead['state'],
-    config: new Uint8Array(row.config),
-    expiresAt: row.expires_at,
+    rev: textColumn(row, 'rev'),
+    currentInc: nullableTextColumn(row, 'inc'),
+    state: headState(row),
+    config: new Uint8Array(blobColumn(row, 'config')),
+    expiresAt,
   }
-  if (row.lease_id !== null && row.lease_until !== null) head.closeLease = { id: row.lease_id, until: row.lease_until }
+  const leaseId = nullableTextColumn(row, 'lease_id')
+  const leaseUntil = nullableIntegerColumn(row, 'lease_until')
+  if (leaseId !== null && leaseUntil !== null) head.closeLease = { id: leaseId, until: leaseUntil }
   return head
 }
 
+function headState(row: SqlRow): StoredHead['state'] {
+  const state = textColumn(row, 'state')
+  if (state === 'open' || state === 'closing' || state === 'closed') return state
+  throw new Error(`The head row holds the state '${state}', which no head has`)
+}
+
 /** A lapsed head is reclaimed here: this backend has no native head TTL. */
-function deleteLapsedHead(sql: SqlStorage, now: number): void {
+function deleteLapsedHead(sql: SqlStore, now: number): void {
   sql.exec('DELETE FROM head WHERE id = 1 AND expires_at IS NOT NULL AND expires_at <= ?', now)
 }
 
 /** Installed incarnations other than `currentInc`. */
-function listOrphanIncarnations(sql: SqlStorage, currentInc: string | null): string[] {
+function listOrphanIncarnations(sql: SqlStore, currentInc: string | null): string[] {
   return sql
-    .exec<{ inc: string }>('SELECT inc FROM gen WHERE inc IS NOT ?', currentInc)
+    .exec('SELECT inc FROM gen WHERE inc IS NOT ?', currentInc)
     .toArray()
-    .map((row) => row.inc)
+    .map((row) => textColumn(row, 'inc'))
 }
 
 /** Whether `inc`'s incarnation is stored: `dropIncarnationRows` deletes it with its routes. */
-function hasIncarnation(sql: SqlStorage, inc: string): boolean {
+function hasIncarnation(sql: SqlStore, inc: string): boolean {
   return sql.exec('SELECT 1 FROM gen WHERE inc = ?', inc).toArray().length > 0
 }
 
 /** When the alarm's sweep next has work: `now` while an orphaned incarnation waits, else the first lapse of a head, a
- *  route or an expiring cell, or the listing's check, or null for none. */
-function nextMaintenanceDeadline(sql: SqlStorage, now: number): number | null {
+ *  close lease, an expiring cell or a stored answer, the listing's next send, or when a route's session DO may be
+ *  dropped, or null for none. */
+function nextMaintenanceDeadline(sql: SqlStore, now: number): number | null {
   if (listOrphanIncarnations(sql, readLiveHead(sql, now)?.currentInc ?? null).length > 0) return now
-  // Each table takes its own MIN, so the route table's seeks its expires_at index.
-  return sql
-    .exec<{
-      deadline: number | null
-    }>(
-      'SELECT MIN(deadline) AS deadline FROM (SELECT MIN(expires_at) AS deadline FROM head ' +
-        'UNION ALL SELECT MIN(expires_at) FROM route UNION ALL SELECT MIN(expires_at) FROM expiring_cell ' +
-        'UNION ALL SELECT MIN(check_at) FROM listing)',
-    )
-    .toArray()[0]!.deadline
+  // Cloudflare's SQLite caps a compound SELECT at five terms.
+  const deadlines = sql
+    .exec(`
+      SELECT
+        (SELECT MIN(expires_at) FROM head) AS head_exp,
+        -- A close lease has run out once authority time passed its end.
+        (SELECT MIN(lease_until) + 1 FROM head WHERE state = 'closing') AS close_exp,
+        (SELECT MIN(expires_at) FROM expiring_cell) AS cell_exp,
+        (SELECT MIN(due_at) FROM listing) AS list_due,
+        (SELECT MIN(resume_at) FROM handoff) AS handoff_at,
+        (SELECT MIN(kept_until) FROM stored_answer) AS answer_exp
+    `)
+    .one()
+  let next = nextLeaseSweep(sql)
+  for (const column of Object.keys(deadlines)) {
+    const deadline = nullableIntegerColumn(deadlines, column)
+    if (deadline !== null && (next === null || deadline < next)) next = deadline
+  }
+  return next
 }
 
 /** Called inside `transactionSync`; a lost race returns the current head. */
 function compareExchangeHead(
-  sql: SqlStorage,
+  sql: SqlStore,
   expected: HeadExpectation,
   next: HeadNext,
   now: number,
@@ -234,8 +302,8 @@ function compareExchangeHead(
   return { kind: 'committed', head: storeHead(sql, next, now) }
 }
 
-function storeHead(sql: SqlStorage, next: HeadNext, now: number): StoredHead {
-  const head = materializeHead(next, now, crypto.randomUUID())
+function storeHead(sql: SqlStore, next: HeadNext, now: number): StoredHead {
+  const head = materializeHead(next, now)
   sql.exec(
     'INSERT OR REPLACE INTO head (id, rev, inc, state, config, lease_id, lease_until, expires_at) ' +
       'VALUES (1, ?, ?, ?, ?, ?, ?, ?)',
@@ -263,59 +331,104 @@ function storeHead(sql: SqlStorage, next: HeadNext, now: number): StoredHead {
   return head
 }
 
-type CellRow = { key: string; bytes: ArrayBuffer; version: number }
+/** `lapsesAt`: the authority time a cell written with `lapsesInMs` lapses at. */
+type CellRow = { key: string; bytes: ArrayBuffer; version: number; lapsesAt: number | null }
+
+const CELL_COLUMNS = 'key, bytes, version, lapses_at'
+
+function cellRecord(row: SqlRow): CellRow {
+  return {
+    key: textColumn(row, 'key'),
+    bytes: blobColumn(row, 'bytes'),
+    version: integerColumn(row, 'version'),
+    lapsesAt: nullableIntegerColumn(row, 'lapses_at'),
+  }
+}
 
 /** A prefix read's page, with the cursor its next page reads after while cells may remain. */
 type CellPage = (Extract<CellsRead, { kind: 'read' }> & { cursor?: string }) | StaleIncarnation
 
-function cellPage(rows: CellRow[], now: number): Extract<CellPage, { kind: 'read' }> {
-  return {
+/** Rows of `inc` read at `now`, and the cells to read beside them. */
+type RowsRead = { inc: string; rows: CellRow[]; now: number; beside: CellsBeside | undefined }
+
+function cellPage(sql: SqlStore, read: RowsRead): Extract<CellPage, { kind: 'read' }> {
+  const { rows, now } = read
+  const page: Extract<CellPage, { kind: 'read' }> = {
     kind: 'read',
     cells: new Map(rows.map((row) => [row.key, new Uint8Array(row.bytes)])),
     versions: new Map(rows.map((row) => [row.key, String(row.version)])),
     now,
+    lapsed: new Set(rows.filter((row) => rowLapsed(row, now)).map((row) => row.key)),
   }
+  const beside = cellsBeside(sql, read)
+  if (beside !== undefined) page.beside = beside
+  return page
 }
 
-function selectCellRows(sql: SqlStorage, inc: string, sel: CellSelector): CellRow[] {
-  if ('keys' in sel) {
-    return sel.keys.flatMap((key) =>
-      sql.exec<CellRow>('SELECT key, bytes, version FROM cell WHERE inc = ? AND key = ?', inc, key).toArray(),
-    )
+/** By the key of each row under `beside.of` whose reference is there, the cell it names, `null` where it is absent or
+ *  lapsed; undefined for a read with nothing to read beside its rows. */
+function cellsBeside(sql: SqlStore, { inc, rows, now, beside }: RowsRead): Map<string, Uint8Array | null> | undefined {
+  if (beside === undefined) return undefined
+  const besides = new Map<string, Uint8Array | null>()
+  for (const { key } of rows) {
+    if (!key.startsWith(beside.of)) continue
+    const reference = cellRow(sql, inc, beside.reference + key.slice(beside.of.length))
+    if (reference === undefined) continue
+    const target = cellRow(sql, inc, beside.target + referenceDecoder.decode(reference.bytes))
+    besides.set(key, target === undefined || rowLapsed(target, now) ? null : new Uint8Array(target.bytes))
   }
+  return besides
+}
+
+const referenceDecoder = new TextDecoder()
+
+function rowLapsed(row: CellRow, now: number): boolean {
+  return hasLapsed(row.lapsesAt ?? undefined, now)
+}
+
+function cellRow(sql: SqlStore, inc: string, key: string): CellRow | undefined {
+  const row = sql.exec(`SELECT ${CELL_COLUMNS} FROM cell WHERE inc = ? AND key = ?`, inc, key).toArray()[0]
+  return row === undefined ? undefined : cellRecord(row)
+}
+
+/** The cell `key` as a commit's check of its required cells finds it (`unheldRequiredCell()`). */
+function heldCell(sql: SqlStore, inc: string, key: string, now: number): HeldCell | undefined {
+  const row = cellRow(sql, inc, key)
+  return row && { bytes: new Uint8Array(row.bytes), lapsed: rowLapsed(row, now) }
+}
+
+function selectCellRows(sql: SqlStore, inc: string, sel: CellSelection): CellRow[] {
+  if (sel.kind === 'keys') return sel.keys.flatMap((key) => cellRow(sql, inc, key) ?? [])
   const range = keyRange('key', sel.prefix)
   return sql
-    .exec<CellRow>(`SELECT key, bytes, version FROM cell WHERE inc = ? AND ${range.where}`, inc, ...range.args)
+    .exec(`SELECT ${CELL_COLUMNS} FROM cell WHERE inc = ? AND ${range.where}`, inc, ...range.args)
     .toArray()
+    .map(cellRecord)
 }
 
 /** Reads stay available while closing; a stale incarnation is one the head is absent for or doesn't name. */
-function readCells(sql: SqlStorage, inc: string, sel: CellSelector, now: number): CellsRead {
+function readCells(sql: SqlStore, inc: string, sel: CellSelection, now: number): CellsRead {
   const head = readLiveHead(sql, now)
   if (head === null || head.currentInc !== inc) return { kind: 'stale-incarnation' }
-  return cellPage(selectCellRows(sql, inc, sel), now)
+  return cellPage(sql, { inc, rows: selectCellRows(sql, inc, sel), now, beside: sel.beside })
 }
 
 /** The expiring cells of `keys` that haven't expired; the alarm deletes the others. */
-function readExpiringCells(sql: SqlStorage, inc: string, keys: readonly string[], now: number): ExpiringCellsRead {
+function readExpiringCells(sql: SqlStore, inc: string, keys: readonly string[], now: number): ExpiringCellsRead {
   const head = readLiveHead(sql, now)
   if (head === null || head.currentInc !== inc) return { kind: 'stale-incarnation' }
   const cells = new Map<string, Uint8Array>()
   for (const key of keys) {
     const row = sql
-      .exec<{ bytes: ArrayBuffer }>(
-        'SELECT bytes FROM expiring_cell WHERE inc = ? AND key = ? AND expires_at > ?',
-        inc,
-        key,
-        now,
-      )
+      .exec('SELECT bytes FROM expiring_cell WHERE inc = ? AND key = ? AND expires_at > ?', inc, key, now)
       .toArray()[0]
-    if (row !== undefined) cells.set(key, new Uint8Array(row.bytes))
+    if (row !== undefined) cells.set(key, new Uint8Array(blobColumn(row, 'bytes')))
   }
   return { kind: 'read', cells }
 }
 
-function writeExpiringCell(sql: SqlStorage, inc: string, { key, bytes, ttlMs }: ExpiringCell, now: number): void {
+function writeExpiringCell(sql: SqlStore, { inc, cell, now }: { inc: string; cell: ExpiringCell; now: number }): void {
+  const { key, bytes, ttlMs } = cell
   sql.exec(
     'INSERT OR REPLACE INTO expiring_cell (inc, key, bytes, expires_at) VALUES (?, ?, ?, ?)',
     inc,
@@ -325,76 +438,101 @@ function writeExpiringCell(sql: SqlStorage, inc: string, { key, bytes, ttlMs }: 
   )
 }
 
-function deleteExpiredCells(sql: SqlStorage, now: number): void {
+function deleteExpiredCells(sql: SqlStore, now: number): void {
   sql.exec('DELETE FROM expiring_cell WHERE expires_at <= ?', now)
 }
 
-function readCellPage(sql: SqlStorage, inc: string, prefix: string, cursor: string | undefined, now: number): CellPage {
+/** A page of the cells under `prefix`, after `cursor`. */
+type CellPageRead = {
+  inc: string
+  prefix: string
+  cursor: string | undefined
+  now: number
+  beside: CellsBeside | undefined
+}
+
+function readCellPage(sql: SqlStore, { inc, prefix, cursor, now, beside }: CellPageRead): CellPage {
   const head = readLiveHead(sql, now)
   if (head === null || head.currentInc !== inc) return { kind: 'stale-incarnation' }
   const range = keyRange('key', prefix, cursor)
   const rows = sql
-    .exec<CellRow>(
-      `SELECT key, bytes, version FROM cell WHERE inc = ? AND ${range.where} ORDER BY key LIMIT ?`,
+    .exec(
+      `SELECT ${CELL_COLUMNS} FROM cell WHERE inc = ? AND ${range.where} ORDER BY key LIMIT ?`,
       inc,
       ...range.args,
       CELL_PAGE_SIZE,
     )
     .toArray()
-  const page = cellPage(rows, now)
-  if (rows.length === CELL_PAGE_SIZE) page.cursor = rows[rows.length - 1]!.key
+    .map(cellRecord)
+  const page = cellPage(sql, { inc, rows, now, beside })
+  const last = rows[CELL_PAGE_SIZE - 1]
+  if (last !== undefined) page.cursor = last.key
   return page
 }
 
-function readRevision(sql: SqlStorage, inc: string): number {
-  const row = sql.exec<{ revision: number }>('SELECT revision FROM gen WHERE inc = ?', inc).toArray()[0]
-  return row?.revision ?? 0
+function readRevision(sql: SqlStore, inc: string): number {
+  const row = sql.exec('SELECT revision FROM gen WHERE inc = ?', inc).toArray()[0]
+  return row === undefined ? 0 : integerColumn(row, 'revision')
 }
 
-function cellVersion(sql: SqlStorage, inc: string, key: string): string | null {
-  const row = sql.exec<{ version: number }>('SELECT version FROM cell WHERE inc = ? AND key = ?', inc, key).toArray()[0]
-  return row === undefined ? null : String(row.version)
+function cellVersion(sql: SqlStore, inc: string, key: string): string | null {
+  const row = sql.exec('SELECT version FROM cell WHERE inc = ? AND key = ?', inc, key).toArray()[0]
+  return row === undefined ? null : String(integerColumn(row, 'version'))
 }
 
-function writeCell(sql: SqlStorage, inc: string, key: string, bytes: Uint8Array | null, version: number): void {
+/** A cell's write: `bytes` null deletes it, and `lapsesAt` is null for a cell that never lapses. */
+type CellWrite = { inc: string; key: string; bytes: Uint8Array | null; version: number; lapsesAt: number | null }
+
+function writeCell(sql: SqlStore, { inc, key, bytes, version, lapsesAt }: CellWrite): void {
   if (bytes === null) sql.exec('DELETE FROM cell WHERE inc = ? AND key = ?', inc, key)
-  else sql.exec('INSERT OR REPLACE INTO cell (inc, key, bytes, version) VALUES (?, ?, ?, ?)', inc, key, bytes, version)
+  else {
+    sql.exec(
+      'INSERT OR REPLACE INTO cell (inc, key, bytes, version, lapses_at) VALUES (?, ?, ?, ?, ?)',
+      inc,
+      key,
+      bytes,
+      version,
+      lapsesAt,
+    )
+  }
 }
 
 /** Deletes the incarnation's cells under `prefix`. */
-function dropCellPrefix(sql: SqlStorage, inc: string, prefix: string): void {
+function dropCellPrefix(sql: SqlStore, inc: string, prefix: string): void {
   const range = keyRange('key', prefix)
   sql.exec(`DELETE FROM cell WHERE inc = ? AND ${range.where}`, inc, ...range.args)
 }
 
 /** Cell writes are all-or-nothing while every expected cell is at its version, and require an open head. */
-function compareExchangeCells(sql: SqlStorage, inc: string, exchange: CellsExchange, now: number): CellsExchangeResult {
+function compareExchangeCells(sql: SqlStore, inc: string, exchange: CellsExchange, now: number): CellsExchangeResult {
   const head = readLiveHead(sql, now)
   if (!isOpenIncarnation(head, inc)) return { kind: 'stale-incarnation' }
   if (exchange.expect.some(({ key, version }) => cellVersion(sql, inc, key) !== version)) return { kind: 'conflict' }
   sql.exec('UPDATE gen SET revision = revision + 1 WHERE inc = ?', inc)
   const version = readRevision(sql, inc)
-  for (const mutation of exchange.mutations) writeCell(sql, inc, mutation.key, mutation.bytes, version)
+  for (const { key, bytes, lapsesInMs } of exchange.mutations) {
+    writeCell(sql, { inc, key, bytes, version, lapsesAt: lapsesInMs === undefined ? null : now + lapsesInMs })
+  }
   const counters = new Map<string, CellCounter>()
   for (const count of exchange.counts ?? []) {
-    const current = selectCellRows(sql, inc, { keys: [count.key] })[0]
+    const current = cellRow(sql, inc, count.key)
     const counted = countCell(current === undefined ? undefined : new Uint8Array(current.bytes), count, now)
     if (counted === null) continue
-    if (counted.written) writeCell(sql, inc, count.key, encodeCellCounter(counted.counter), version)
+    if (counted.written) {
+      writeCell(sql, { inc, key: count.key, bytes: encodeCellCounter(counted.counter), version, lapsesAt: null })
+    }
     counters.set(count.key, counted.counter)
   }
   return { kind: 'committed', counters }
 }
 
-function readOrder(sql: SqlStorage, inc: string, domain: string): OrderingInfo | null {
-  const row = sql
-    .exec<{ seq: number; ts: number }>('SELECT seq, ts FROM ord WHERE inc = ? AND domain = ?', inc, domain)
-    .toArray()[0]
-  return row === undefined ? null : { seq: row.seq, timestamp: row.ts }
+function readOrder(sql: SqlStore, inc: string, domain: string): OrderingInfo | null {
+  const row = sql.exec('SELECT seq, ts FROM ord WHERE inc = ? AND domain = ?', inc, domain).toArray()[0]
+  return row === undefined ? null : { seq: integerColumn(row, 'seq'), timestamp: integerColumn(row, 'ts') }
 }
 
 /** `seq` strictly increases for the lifetime of a domain instance. */
-function advanceOrder(sql: SqlStorage, inc: string, domain: string, now: number): OrderingInfo {
+function advanceOrder(sql: SqlStore, inc: string, domain: string, now: number): OrderingInfo {
   const mark = nextOrdering(readOrder(sql, inc, domain) ?? undefined, now)
   sql.exec(
     'INSERT OR REPLACE INTO ord (inc, domain, seq, ts) VALUES (?, ?, ?, ?)',
@@ -407,7 +545,7 @@ function advanceOrder(sql: SqlStorage, inc: string, domain: string, now: number)
 }
 
 /** A member's binary lanes are a primary-key range: their keys share its prefix. */
-function dropLaneOrderRows(sql: SqlStorage, inc: string, member: string): void {
+function dropLaneOrderRows(sql: SqlStore, inc: string, member: string): void {
   const range = keyRange('domain', binaryLaneKeyPrefix(member))
   sql.exec(
     `DELETE FROM ord WHERE inc = ? AND (domain = ? OR (${range.where}))`,
@@ -417,8 +555,92 @@ function dropLaneOrderRows(sql: SqlStorage, inc: string, member: string): void {
   )
 }
 
-function dropIncarnationRows(sql: SqlStorage, inc: string): void {
-  for (const table of ['cell', 'expiring_cell', 'ord', 'rt_manifest', 'rt_chunk', 'route', 'gen']) {
+function dropIncarnationRows(sql: SqlStore, inc: string): void {
+  for (const table of ['cell', 'expiring_cell', 'ord', 'rt_manifest', 'rt_chunk', 'gen', 'handoff']) {
     sql.exec(`DELETE FROM ${table} WHERE inc = ?`, inc)
   }
+  dropLeaseScopes(sql, incarnationScopes(inc))
+}
+
+/** A commit stored with its transaction until it was handed on, so a restart in between hands it on still. */
+type Handoff = { inc: string; laneKey: string; seq: number; timestamp: number; payload: Uint8Array }
+
+function storeHandoff(sql: SqlStore, handoff: Handoff, resumeAt: number): void {
+  const { inc, laneKey, seq, timestamp, payload } = handoff
+  sql.exec(
+    'INSERT INTO handoff (inc, seq, lane_key, ts, payload, resume_at) VALUES (?, ?, ?, ?, ?, ?)',
+    inc,
+    seq,
+    laneKey,
+    timestamp,
+    payload,
+    resumeAt,
+  )
+}
+
+/** Every commit not yet handed on, in the order it was committed. */
+function listHandoffs(sql: SqlStore): Handoff[] {
+  return sql
+    .exec('SELECT inc, seq, lane_key, ts, payload FROM handoff ORDER BY inc, lane_key, seq')
+    .toArray()
+    .map((row) => ({
+      inc: textColumn(row, 'inc'),
+      laneKey: textColumn(row, 'lane_key'),
+      seq: integerColumn(row, 'seq'),
+      timestamp: integerColumn(row, 'ts'),
+      payload: new Uint8Array(blobColumn(row, 'payload')),
+    }))
+}
+
+function deleteHandoff(sql: SqlStore, { inc, laneKey, seq }: Pick<Handoff, 'inc' | 'laneKey' | 'seq'>): void {
+  sql.exec('DELETE FROM handoff WHERE inc = ? AND lane_key = ? AND seq = ?', inc, laneKey, seq)
+}
+
+/** The write that registered an inbox lease in an operation's transaction: the lease's scope and holder, and the order
+ *  the holder sent it under. */
+type AnswerKey = { scope: string; holder: string; order: LeaseOrder }
+/** What that operation answered, its commit's `seq` if it committed, and why the commit's hand-on lost it, if it did. */
+type KeptAnswer = { answer: Uint8Array; lost: string | null }
+
+/** An operation's answer, kept by `key` until `keptUntil`, with its commit's `seq` if it committed. */
+type StoredAnswerRow = { key: AnswerKey; inc: string; answer: Uint8Array; commitSeq: number | null; keptUntil: number }
+
+function storeAnswer(sql: SqlStore, { key, inc, answer, commitSeq, keptUntil }: StoredAnswerRow): void {
+  const { scope, holder, order } = key
+  sql.exec(
+    'INSERT INTO stored_answer (scope, holder, grant_id, seq, inc, commit_seq, answer, kept_until) ' +
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    scope,
+    holder,
+    order.grant,
+    order.seq,
+    inc,
+    commitSeq,
+    answer,
+    keptUntil,
+  )
+}
+
+function readStoredAnswer(sql: SqlStore, { scope, holder, order }: AnswerKey): KeptAnswer | null {
+  const row = sql
+    .exec(
+      'SELECT answer, lost FROM stored_answer WHERE scope = ? AND holder = ? AND grant_id = ? AND seq = ?',
+      scope,
+      holder,
+      order.grant,
+      order.seq,
+    )
+    .toArray()[0]
+  return row === undefined
+    ? null
+    : { answer: new Uint8Array(blobColumn(row, 'answer')), lost: nullableTextColumn(row, 'lost') }
+}
+
+/** The hand-on of `inc`'s commit `commitSeq` lost it: the answer of the operation that committed it says so. */
+function recordAnswerLoss(sql: SqlStore, inc: string, commitSeq: number, lost: string): void {
+  sql.exec('UPDATE stored_answer SET lost = ? WHERE inc = ? AND commit_seq = ?', lost, inc, commitSeq)
+}
+
+function deleteExpiredAnswers(sql: SqlStore, now: number): void {
+  sql.exec('DELETE FROM stored_answer WHERE kept_until <= ?', now)
 }

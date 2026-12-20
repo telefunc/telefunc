@@ -27,7 +27,7 @@ const categories = [
   'Miscellaneous',
 ] as const satisfies Config['categories']
 
-const headingsDetached = [...misc(), ...guidesMore()] satisfies HeadingDetachedDefinition[]
+const headingsDetached = [...migrations(), ...misc(), ...guidesMore()] satisfies HeadingDetachedDefinition[]
 
 const headings = [
   {
@@ -97,6 +97,11 @@ const headings = [
     level: 2,
     title: 'React Router',
     url: '/react-router',
+  },
+  {
+    level: 2,
+    title: 'NestJS',
+    url: '/nestjs',
   },
   {
     level: 4,
@@ -322,6 +327,15 @@ const headings = [
   },
   {
     level: 4,
+    title: 'Client',
+  },
+  {
+    level: 2,
+    title: '`createClient()`',
+    url: '/createClient',
+  },
+  {
+    level: 4,
     title: 'Stream',
   },
   {
@@ -335,22 +349,12 @@ const headings = [
     title: '`Room`',
     url: '/room',
     sectionTitles: [
-      'Install',
       'Create and join a room',
       "Show who's in the room",
-      'Update your name or status',
       'Send a message to everyone',
-      'Check the message type',
       'Send a private message',
-      'Send from the server',
       'Control who can join and post',
-      'Remove a participant',
-      'Run a game loop or a bot on the server',
       'Stream audio or video',
-      'Give late joiners the current state',
-      'Load chat history',
-      'Leave a room',
-      'Close a room',
       'Run on multiple servers',
       'Methods',
     ],
@@ -386,6 +390,17 @@ const headings = [
   },
 ] as const satisfies HeadingDefinition[]
 
+function migrations() {
+  return (
+    [
+      {
+        title: '`provideTelefuncContext()` Migration',
+        url: '/migration/provideTelefuncContext',
+      },
+    ] as const
+  ).map((h) => ({ ...h, category: 'Miscellaneous' as const })) satisfies HeadingDetachedDefinition[]
+}
+
 function misc() {
   return (
     [
@@ -412,6 +427,10 @@ function misc() {
       {
         title: '❌ Non-function exports',
         url: '/warning/non-function-export',
+      },
+      {
+        title: '❌ Multiple versions',
+        url: '/warning/version-mismatch',
       },
     ] as const
   ).map((h) => ({ ...h, category: 'Miscellaneous' as const })) satisfies HeadingDetachedDefinition[]

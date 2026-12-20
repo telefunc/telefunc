@@ -15,12 +15,25 @@ export {
   onCloseHeld,
   onSubscribeHeld,
   onMetaKeyOrder,
-  onThrowingReceiver,
+  onThrowingListener,
+  onTwoRoutes,
+  onJoinClosing,
+  onJoinRefused,
+  onReplyOutcome,
+  onRemovalOutcome,
+  onJoinOutcome,
+  onMetaUpdateOutcome,
+  onSendOutcome,
+  onBesideRead,
+  onSendAfterLapse,
+  onSendToClaimed,
 }
 
 import { Broadcast, BroadcastChannel, onBug } from 'telefunc'
-import { Room, type LeaveCause } from '@telefunc/room'
-import { getRoomPlane } from '@telefunc/room/backend'
+import { Room, RoomError, type LeaveCause } from '@telefunc/room'
+import { getRoomPlane, type CellsBeside, type CellsRead } from '@telefunc/room/backend'
+import { authorityCalls, authorityClocks, type AuthorityCall } from './authorityCalls'
+import { entryOf } from '../../../checked'
 
 async function onRoomRoundTrip() {
   const id = `telefunction-${crypto.randomUUID()}`
@@ -81,7 +94,7 @@ async function onPublishFrom(id: string, message: string) {
 }
 
 async function onReceived(id: string, page: string) {
-  return listeners.get(`${id}:${page}`)!.got.filter((message) => !message.includes('ready:'))
+  return entryOf(listeners, `${id}:${page}`).got.filter((message) => !message.includes('ready:'))
 }
 
 /** Rooms whose ids differ in their last character, listed by prefix. */
@@ -132,7 +145,7 @@ async function onCloseWhenLeft() {
 }
 
 let bugs: string[] | null = null
-onBug((err) => bugs?.push((err as Error).message))
+onBug((err) => bugs?.push(err instanceof Error ? err.message : String(err)))
 
 // The views of a room each page holds, by the id the test gave it.
 const heldViews = new Map<string, Room>()
@@ -150,7 +163,7 @@ async function onCloseHeld(id: string) {
 /** Subscribes the held view, waits for it to close, and returns the bugs reported meanwhile. */
 async function onSubscribeHeld(id: string) {
   bugs = []
-  const room = heldViews.get(id)!
+  const room = entryOf(heldViews, id)
   const { promise, resolve } = Promise.withResolvers<LeaveCause>()
   room.onClose(resolve)
   room.subscribe(() => {})
@@ -172,30 +185,311 @@ async function onMetaKeyOrder() {
   return { merged: Object.entries(merged), replaced: Object.entries(replaced) }
 }
 
-/** A store handing a control frame to a receiver that throws: no write sees its delivery lost, and the next frame still
- *  reaches it. */
-async function onThrowingReceiver() {
-  const id = `throwing-receiver:${crypto.randomUUID()}`
-  await Room.create(id)
-  const { driver } = getRoomPlane()
-  const inc = (await driver.readHead(id))!.currentInc!
-  let calls = 0
-  const attempt = driver.subscribe(
-    { roomId: id, inc, lane: { kind: 'control' } },
-    {
-      deliver() {
-        calls++
-        throw new Error('Test: a receiver throws')
-      },
-    },
+/** A server listener that throws, ahead of a healthy one on the same room: both hear every message. */
+async function onThrowingListener() {
+  const id = `throwing-listener:${crypto.randomUUID()}`
+  const room = await Room.getOrCreate(id)
+  let thrower = 0
+  let healthy = 0
+  room.subscribe(() => {
+    thrower++
+    throw new Error('Test: a listener throws')
+  })
+  room.subscribe(() => void healthy++)
+  const me = await room.join()
+  await me.publish('first')
+  await me.publish('second')
+  for (let i = 0; i < 50 && (thrower < 2 || healthy < 2); i++) await new Promise((resolve) => setTimeout(resolve, 100))
+  await Room.close(id)
+  return { thrower, healthy }
+}
+
+/** What each of two listeners of one handle got of a member's frames m1…m40 on track 't': one listens to her every
+ *  track, the other to every member's 't'. */
+async function onTwoRoutes() {
+  const id = `two-routes:${crypto.randomUUID()}`
+  const room = await Room.create(id)
+  Room.guard(room, { anyoneCanJoin: true })
+  const alice = await room.join({ meta: { name: 'Alice' } })
+  const view = await Room.get(id)
+  const aliceHere = view.getParticipant(alice.id)
+  if (aliceHere === null) throw new Error(`${id}'s view has no Alice`)
+  const heard: Record<'everyTrack' | 'everyMember', string[]> = { everyTrack: [], everyMember: [] }
+  const named = (data: Uint8Array) => `m${data[0]}`
+  aliceHere.subscribeBinary((data) => void heard.everyTrack.push(named(data)))
+  view.subscribeBinary((data) => void heard.everyMember.push(named(data)), { track: 't' })
+  const lists = Object.values(heard)
+  const frame = (n: number) => Uint8Array.from([n])
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+  // Both subscriptions are live once each heard a frame.
+  for (let tries = 0; lists.some((list) => list.length === 0) && tries < 400; tries++) {
+    await alice.publishBinary(frame(0), { track: 't' })
+    await sleep(25)
+  }
+  await sleep(200)
+  for (const list of lists) list.length = 0
+  for (let n = 1; n <= 40; n++) await alice.publishBinary(frame(n), { track: 't' })
+  for (let tries = 0; !lists.every((list) => list.includes('m40')) && tries < 400; tries++) await sleep(25)
+  // Long enough for a second copy to arrive.
+  await sleep(200)
+  await Room.close(id)
+  return heard
+}
+
+/** The name of a room's authority, as `telefuncDurableObjectCall` sees it. */
+const authorityOf = (roomId: string) => `__telefunc_room__:${roomId}`
+
+/** A call that registers a member's inbox: its route's registration, or the join that registers it in its own write. */
+function isInboxRegistration(method: string, [route]: unknown[]): boolean {
+  if (method === 'runJoinWithInbox') return true
+  if (method !== 'registerRoute' || typeof route !== 'object' || route === null || !('laneKey' in route)) return false
+  return typeof route.laneKey === 'string' && route.laneKey.startsWith('inbox:')
+}
+
+/** Holds the next call of room `roomId`'s authority that `matches` where it reached the authority, until `release()`. */
+function holdNextCall(roomId: string, matches: AuthorityCall['matches']) {
+  const reached = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  authorityCalls.set(authorityOf(roomId), { matches, kind: 'hold', reached, release: release.promise })
+  return { reached: reached.promise, release: () => release.resolve() }
+}
+
+const failureOf = (error: unknown) => ({
+  message: error instanceof Error ? error.message : String(error),
+  cause: error instanceof Error && error.cause instanceof Error ? error.cause.message : null,
+})
+
+/** Joins a room that closes while its authority holds the join's inbox registration: what the join gets, and when. */
+async function onJoinClosing() {
+  const roomId = `join-closing:${crypto.randomUUID()}`
+  const room = await Room.create(roomId)
+  const registration = holdNextCall(roomId, isInboxRegistration)
+  const startedAt = Date.now()
+  const joining = room.join().then(
+    () => ({ joined: true, failure: null }),
+    (error: unknown) => ({ joined: false, failure: failureOf(error) }),
   )
-  while (attempt.state() !== 'ready') await new Promise((resolve) => setTimeout(resolve, 10))
-  const write = (n: number) =>
-    Room.setMeta(id, { n }).then(
-      () => 'written',
-      (error: Error) => error.message,
+  await registration.reached
+  await Room.close(roomId)
+  registration.release()
+  const outcome = await joining
+  return { ...outcome, seconds: Math.round((Date.now() - startedAt) / 100) / 10 }
+}
+
+/** Joins a room whose authority refuses the join's write of its inbox, while another participant is in it: what the
+ *  join gets, who is left in the room, and the joins the other participant saw up to the next one, which its room's
+ *  control lane delivers after any it announced before. */
+async function onJoinRefused() {
+  const roomId = `join-refused:${crypto.randomUUID()}`
+  const room = await Room.create(roomId)
+  await room.join({ meta: { name: 'other' } })
+  const seen: unknown[] = []
+  room.onJoin((member) => void seen.push(member.meta.name))
+  const refusal = 'Test: the authority refused the inbox'
+  authorityCalls.set(authorityOf(roomId), { matches: isInboxRegistration, kind: 'refuse', refusal })
+  const outcome = await room.join({ meta: { name: 'refused' } }).then(
+    () => ({ joined: true, failure: null }),
+    (error: unknown) => ({ joined: false, failure: failureOf(error) }),
+  )
+  const next = await room.join({ meta: { name: 'next' } })
+  await next.leave()
+  const members = (await Room.get(roomId)).count
+  await Room.close(roomId)
+  return { ...outcome, members, seen }
+}
+
+// The calls the size tests make, each with one value of `length` characters in a new room. A Durable Object's SQLite
+// storage refuses a row over 8 MiB and 34 bytes; the tests find each call's longest value and run it one longer.
+
+/** What `call` told its caller: resolved, or the name of the error it rejected with. */
+const outcomeOf = (call: Promise<unknown>) =>
+  call.then(
+    () => 'resolved',
+    (error: unknown) => (error instanceof Error ? error.name : 'not an Error'),
+  )
+
+async function inNewRoom<T>(run: (room: Room, id: string) => Promise<T>) {
+  const id = `row-limit:${crypto.randomUUID()}`
+  const room = await Room.create(id)
+  try {
+    return await run(room, id)
+  } finally {
+    await Room.close(id)
+  }
+}
+
+/** What the sender of an acknowledged DM whose answer has `length` characters was told by the time a later small DM to
+ *  the same member had its answer. */
+async function onReplyOutcome(length: number) {
+  return inNewRoom(async (room) => {
+    const sender = await room.join()
+    const recipient = await room.join()
+    recipient.listen((data) => (data === 'large' ? 'v'.repeat(length) : 'small'))
+    let told = 'not told'
+    void outcomeOf(sender.send(recipient.id, 'large', { ack: true })).then((outcome) => (told = outcome))
+    await sender.send(recipient.id, 'small', { ack: true })
+    return { told }
+  })
+}
+
+/** A removal by identity, with a reason of `length` characters, of a visible tab and a hidden one: what it told, and
+ *  the visible tabs the store holds after it. */
+async function onRemovalOutcome(length: number) {
+  return inNewRoom(async (room, id) => {
+    await room.join({ identity: 'u1' })
+    await room.join({ identity: 'u1', hidden: true })
+    const told = await outcomeOf(Room.removeParticipant(id, { identity: 'u1', reason: 'r'.repeat(length) }))
+    return { told, visible: (await Room.getParticipants(id)).length }
+  })
+}
+
+/** A join with an identity of 1,000 characters and a meta value of `length`: what it told, the participants it left,
+ *  and what the next join is told. */
+async function onJoinOutcome(length: number) {
+  return inNewRoom(async (room, id) => {
+    const told = await outcomeOf(room.join({ identity: 'i'.repeat(1000), meta: { m: 'm'.repeat(length) } }))
+    const participants = (await Room.getParticipants(id)).length
+    return { told, participants, nextJoin: await outcomeOf(room.join({ identity: 'small' })) }
+  })
+}
+
+/** A `Room.updateMeta()` of a key of 1,000 characters and a value of `length`: what it told, the meta's keys after it,
+ *  and what the next update is told. */
+async function onMetaUpdateOutcome(length: number) {
+  return inNewRoom(async (_room, id) => {
+    await Room.setMeta(id, { seed: 's' })
+    const told = await outcomeOf(Room.updateMeta(id, { ['k'.repeat(1000)]: 'v'.repeat(length) }))
+    const keys = Object.keys((await Room.get(id)).meta)
+    return { told, keys, nextUpdate: await outcomeOf(Room.updateMeta(id, { n: '1' })) }
+  })
+}
+
+/** What a `Room.send()` by id with `length` characters of data told: its commit hands the message on and keeps no
+ *  row of it. */
+async function onSendOutcome(length: number) {
+  return inNewRoom(async (room, id) => {
+    const recipient = await room.join()
+    return { told: await outcomeOf(Room.send(id, { id: recipient.id }, 'v'.repeat(length))) }
+  })
+}
+
+const BESIDE: CellsBeside = { of: 'tm:', reference: 'tml:', target: 'tl:' }
+
+/** A cell per filler member, each referencing lease `L1`: with the three below, a prefix read takes two pages. */
+const FILLERS = Array.from({ length: 1024 }, (_, i) => `tm:f${String(i).padStart(4, '0')}`)
+
+/** `tm:a` references a lease that is there, `tm:b` one that isn't, `tm:c` none; `tx:a` isn't under `of`. */
+const BESIDE_CELLS: Record<string, string> = {
+  'tm:a': 'A',
+  'tml:a': 'L1',
+  'tl:L1': 'lease one',
+  'tm:b': 'B',
+  'tml:b': 'L2',
+  'tm:c': 'C',
+  'tx:a': 'X',
+  ...Object.fromEntries(
+    FILLERS.flatMap((key) => [
+      [key, 'F'],
+      [`tml:${key.slice(3)}`, 'L1'],
+    ]),
+  ),
+}
+
+function besideText(read: CellsRead): Record<string, string | null> | 'none' {
+  if (read.kind !== 'read' || read.beside === undefined) return 'none'
+  const decoder = new TextDecoder()
+  return Object.fromEntries([...read.beside].map(([key, bytes]) => [key, bytes && decoder.decode(bytes)]))
+}
+
+/** What the store reads beside a room's cells: by key, on each page of a prefix read, and without `beside`. */
+async function onBesideRead() {
+  return inNewRoom(async (_room, id) => {
+    const { direct } = getRoomPlane()
+    const inc = (await direct.reads.readHead(id))?.currentInc
+    if (typeof inc !== 'string') throw new Error(`room ${id} has no incarnation`)
+    const encoder = new TextEncoder()
+    const mutations = Object.entries(BESIDE_CELLS).map(([key, text]) => ({ key, bytes: encoder.encode(text) }))
+    const written = (await direct.compareExchangeCells(id, inc, { expect: [], mutations })).kind
+    const keys = ['tm:a', 'tm:b', 'tm:c', 'tx:a', 'tm:absent']
+    const byKey = besideText(await direct.reads.readCells(id, inc, { keys, beside: BESIDE }))
+    const pages: (Record<string, string | null> | 'none')[] = []
+    for await (const page of direct.reads.readCellPages(id, inc, 'tm:', BESIDE)) pages.push(besideText(page))
+    const read: Record<string, string | null> = Object.assign({}, ...pages)
+    const fillers = FILLERS.filter((key) => read[key] === 'lease one').length
+    const others = Object.fromEntries(Object.entries(read).filter(([key]) => !FILLERS.includes(key)))
+    const plain = besideText(await direct.reads.readCells(id, inc, { keys }))
+    return {
+      written,
+      byKey,
+      pages: pages.length > 1,
+      without: pages.filter((page) => page === 'none').length,
+      fillers,
+      others,
+      plain,
+    }
+  })
+}
+
+// A message reaches a participant only while its lease hosts it at the commit that delivers it, by the authority's
+// clock. A lease lapses 120 s after its server last wrote it (packages/room/src/server/common/constants.ts).
+const PAST_LEASE_MS = 121_000
+
+/** A commit to a member's inbox. */
+function isInboxCommit(method: string, [target]: unknown[]): boolean {
+  if (method !== 'commitLane' || typeof target !== 'object' || target === null || !('lane' in target)) return false
+  const { lane } = target
+  return typeof lane === 'object' && lane !== null && 'kind' in lane && lane.kind === 'inbox'
+}
+
+/** A member's leave. */
+function isLeave(method: string, [, request]: unknown[]): boolean {
+  if (method !== 'runOperation' || typeof request !== 'object' || request === null) return false
+  return 'name' in request && request.name === 'leave'
+}
+
+/** A `Room.send()` by identity whose tab's lease lapses after its lookup, before its inbox commit: its receipts, or
+ *  what it was told. The inbox's route lapses too, 90 s after its last renewal, so a commit the authority takes hands
+ *  the message to no one and the send is told it may not be delivered. */
+async function onSendAfterLapse() {
+  return inNewRoom(async (room, id) => {
+    await room.join({ identity: 'person' })
+    const commit = holdNextCall(id, isInboxCommit)
+    const sending = Room.send(id, { identity: 'person' }, 'private message')
+    await commit.reached
+    authorityClocks.set(authorityOf(id), PAST_LEASE_MS)
+    commit.release()
+    return await sending
+      .then(
+        (receipts) => ({ receipts: receipts.length }),
+        (error: unknown) => ({ told: failureOf(error).message }),
+      )
+      .finally(() => authorityClocks.delete(authorityOf(id)))
+  })
+}
+
+/** A participant's send to a tab this session's view lists, whose lease lapsed and a reap claimed, while the reap's
+ *  leave of the tab waits: what the send is told. */
+async function onSendToClaimed() {
+  return inNewRoom(async (room, id) => {
+    const old = await room.join({ identity: 'old' })
+    const leave = holdNextCall(id, isLeave)
+    authorityClocks.set(authorityOf(id), PAST_LEASE_MS)
+    const reading = Room.getParticipants(id).then(
+      () => 'read',
+      (error: unknown) => failureOf(error).message,
     )
-  const writes = [await write(1), await write(2)]
-  await attempt.unsubscribe()
-  return { writes, calls }
+    await leave.reached
+    authorityClocks.delete(authorityOf(id))
+    const sender = await room.join({ identity: 'live' })
+    const sent = await sender.send(old.id, 'hello').then(
+      () => 'delivered',
+      (error: unknown) =>
+        error instanceof RoomError && error.code === 'PARTICIPANT_NOT_FOUND'
+          ? 'participant not found'
+          : failureOf(error).message,
+    )
+    leave.release()
+    await reading
+    return { sent }
+  })
 }

@@ -1,104 +1,92 @@
-export { remoteTelefunctionCall }
+export { remoteTelefunctionCall, callTelefunction }
+export type { Call }
 
 import { makeHttpRequest } from './remoteTelefunctionCall/makeHttpRequest.js'
 import { serializeTelefunctionArguments } from './remoteTelefunctionCall/serializeTelefunctionArguments.js'
-import { resolveClientConfig } from './clientConfig.js'
+import { resolveEndpoint } from './remoteTelefunctionCall/resolveEndpoint.js'
+import { CallAbort } from './remoteTelefunctionCall/CallAbort.js'
+import { getClientExtensionTypes } from './clientConfig.js'
+import type { ClientState } from './clientState.js'
 import { assertUsage } from '../utils/assert.js'
 import { isBrowser } from '../utils/isBrowser.js'
-import { objectAssign } from '../utils/objectAssign.js'
+import { isReactNative } from '../utils/isReactNative.js'
 import { setAbortController } from './abort.js'
 import { getPendingContext, type ClientCallContext } from './withContext.js'
 import { addAsyncGeneratorInterface } from './remoteTelefunctionCall/asyncGeneratorInterface.js'
+import type { TelefuncId } from '../shared/TelefuncId.js'
 
+type Call = {
+  id: TelefuncId
+  args: unknown[]
+  abort: CallAbort
+  /** What `withContext()` gave the call. */
+  options: ClientCallContext | null
+}
+
+/** The call of a `.telefunc` file's stub. */
 function remoteTelefunctionCall(
   telefuncFilePath: string,
   telefunctionName: string,
   telefunctionArgs: unknown[],
 ): Promise<unknown> {
-  assertUsage(isBrowser(), 'The Telefunc Client is meant to be run only in the browser.')
-  return callTelefunction({ telefuncFilePath, telefunctionName, telefunctionArgs }, getPendingContext())
+  assertStubCallable()
+  return callTelefunction({ telefunctionName, telefuncFilePath }, telefunctionArgs, null)
 }
 
+/** The bundler gives the stub to the browser and to React Native. */
+function assertStubCallable(): void {
+  if (isBrowser() || isReactNative()) return
+  const { WorkerGlobalScope } = globalThis as typeof globalThis & { WorkerGlobalScope?: typeof Object }
+  assertUsage(
+    !(typeof WorkerGlobalScope === 'function' && globalThis instanceof WorkerGlobalScope),
+    'A .telefunc file cannot be called inside a Web Worker: call your telefunctions with createClient() instead, see https://telefunc.com/createClient',
+  )
+  assertUsage(
+    false,
+    "A .telefunc file transformed for the browser was called on the server: make sure your bundler doesn't transform .telefunc files for the server, see https://telefunc.com/transformer",
+  )
+}
+
+/** Every call: a stub's, or a `createClient()` client's. `options`: what `withContext()` gave the call. */
 function callTelefunction(
-  telefunction: { telefuncFilePath: string; telefunctionName: string; telefunctionArgs: unknown[] },
-  callClientContext: ClientCallContext | null,
+  id: TelefuncId,
+  args: unknown[],
+  client: ClientState | null,
+  options: ClientCallContext | null = getPendingContext(),
 ): Promise<unknown> {
-  const callContext = {}
-
-  objectAssign(callContext, telefunction)
-
-  // Calling again takes its own `signal`: the first call's belongs to that call.
-  objectAssign(callContext, {
-    recall: ({ signal }: { signal?: AbortSignal } = {}) =>
-      callTelefunction(telefunction, { ...callClientContext, signal }),
-  })
-
-  const clientConfig = resolveClientConfig()
-  objectAssign(callContext, clientConfig)
-
-  if (callClientContext?.telefuncUrl) {
-    objectAssign(callContext, { telefuncUrl: callClientContext.telefuncUrl })
+  const abort = new CallAbort(id, options?.signal)
+  let result: Promise<unknown>
+  if (abort.signal.aborted) {
+    // Aborted before it's made, the call reads none of its arguments.
+    result = abort.rejectCall()
+  } else {
+    result = startCall({ id, args, abort, options }, client)
   }
-
-  const connectionKey = callClientContext?.channel?.connectionKey
-  if (connectionKey) {
-    objectAssign(callContext, { connectionKey })
-  }
-
-  const channelIdleTimeout = callClientContext?.channel?.idleTimeout
-  if (channelIdleTimeout !== undefined) {
-    objectAssign(callContext, { channelIdleTimeout })
-  }
-
-  if (callClientContext?.headers) {
-    objectAssign(callContext, {
-      headers: { ...callContext.headers, ...callClientContext.headers },
-    })
-  }
-
-  if (callClientContext?.stream?.transport) {
-    objectAssign(callContext, {
-      stream: { transport: callClientContext.stream.transport },
-    })
-  }
-
-  if (callClientContext?.channel?.transports) {
-    objectAssign(callContext, {
-      channel: { transports: callClientContext.channel.transports },
-    })
-  }
-
-  if (callClientContext?.extensions) {
-    objectAssign(callContext, {
-      extensions: callClientContext.extensions,
-    })
-  }
-
-  const abortController = createAbortController(callClientContext?.signal)
-  objectAssign(callContext, { abortController })
-
-  const { httpRequestBody, requestCloseHandlers } = serializeTelefunctionArguments(callContext)
-  objectAssign(callContext, { httpRequestBody, requestCloseHandlers })
-
-  const telefunctionReturnPromise = makeHttpRequest(callContext)
-
-  setAbortController(telefunctionReturnPromise, abortController)
-  addAsyncGeneratorInterface(telefunctionReturnPromise, abortController)
-
-  return telefunctionReturnPromise
+  setAbortController(result, abort.controller)
+  addAsyncGeneratorInterface(result, abort.controller)
+  return result
 }
 
-/** Create an AbortController optionally wired to an external signal. */
-function createAbortController(signal?: AbortSignal): AbortController {
-  const abortController = new AbortController()
-
-  if (signal) {
-    if (signal.aborted) {
-      abortController.abort()
-    } else {
-      signal.addEventListener('abort', () => abortController.abort(), { once: true })
-    }
+function startCall(call: Call, client: ClientState | null): Promise<unknown> {
+  const { id, args, abort, options } = call
+  if (client?.invoke && options?.telefuncUrl === undefined) {
+    assertUsage(
+      !options?.headers,
+      'Cannot send HTTP `headers` on an in-process call of a client bound by `new Telefunc({ telefunctions, client })`: pass `withContext()` a `telefuncUrl` to call the server over HTTP.',
+    )
+    return client.invoke(call)
   }
-
-  return abortController
+  const callContext = {
+    ...id,
+    ...resolveEndpoint(client, options),
+    ...getClientExtensionTypes(),
+    connectionKey: options?.channel?.connectionKey,
+    channelIdleTimeout: options?.channel?.idleTimeout,
+    extensions: options?.extensions,
+    abort,
+    // Calling again takes its own `signal`: the first call's belongs to that call.
+    recall: ({ signal }: { signal?: AbortSignal } = {}) => callTelefunction(id, args, client, { ...options, signal }),
+  }
+  const { httpRequestBody, requestCloseHandlers } = serializeTelefunctionArguments(callContext, args)
+  return makeHttpRequest({ ...callContext, httpRequestBody, requestCloseHandlers })
 }

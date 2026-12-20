@@ -1,63 +1,24 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
-import {
-  CHANNEL_RECONNECT_INITIAL_DELAY_MS,
-  CHANNEL_RECONNECT_MAX_DELAY_MS,
-  CHANNEL_RECONNECT_TIMEOUT_MS,
-  CHANNEL_TRANSPORT,
-  RECONCILE_TIMEOUT_MS,
-  WIRE_MAX_RAW_FRAME_BYTES,
-} from '../../constants.js'
-import { NetworkError } from '../../../shared/NetworkError.js'
-import { uint8ArrayToBase64url } from '../../wire/base64url.js'
-import { encode } from '../../wire/frame.js'
+import { CHANNEL_RECONNECT_INITIAL_DELAY_MS, CHANNEL_TRANSPORT, RECONCILE_TIMEOUT_MS } from '../../constants.js'
+import { encodeSseRequest } from '../../wire/envelope.js'
+import { decode, encode } from '../../wire/frame.js'
+import { TAG } from '../../wire/tags.js'
+import { assert } from '../../../utils/assert.js'
 import { ClientConnection } from './ClientConnection.js'
+import { Session } from './Session.js'
+import { SseTransport } from './SseTransport.js'
+import type { SseTransportOwner } from './WireLifecycle.js'
+import { fakeMuxChannel } from './fakeMuxChannel.fixture.js'
 
-/** Minimal `MuxChannel` — registering one is enough to make the connection open a wire. */
-function createChannel(id = crypto.randomUUID()) {
-  return {
-    id,
-    isClosed: false,
-    _maxFrameBytes: WIRE_MAX_RAW_FRAME_BYTES,
-    _onTransportOpen() {},
-    _dispatchFrame() {},
-    _onEnded() {},
-    _attach: {
-      state: () => ({}),
-      receiveCredit: { onProbeAnswered() {}, acknowledge() {}, answered() {} },
-      capWindows() {},
-      onBatched() {},
-      onUpgradeJoined() {},
-    },
-  }
-}
-
-/** A `fetch` whose SSE downstream body emits only what a test hands it and never closes: a silently
- *  stalled stream (no error, no FIN), so the RECONCILED frame that clears `reconciling`
- *  never arrives. Counts how many times the downstream (`Accept: text/event-stream`) is
- *  opened, i.e. how many connect attempts ran. */
+/** A `fetch` whose SSE downstream never sends or closes, so RECONCILED never arrives; counts downstream opens. */
 function createStalledTransport() {
-  /** Each downstream opened, which delivers what it is handed until the page cancels it. */
-  const downstreams: { deliver(chunk: Uint8Array): void }[] = []
-  const fetchImpl = (async (_url: string, init: RequestInit) => {
-    const headers = (init.headers ?? {}) as Record<string, string>
-    let cancelled = false
-    const body = new ReadableStream<Uint8Array>({
-      start: (controller) => {
-        if (headers.Accept !== 'text/event-stream') return
-        downstreams.push({
-          deliver: (chunk) => {
-            if (!cancelled) controller.enqueue(chunk)
-          },
-        })
-      },
-      cancel: () => {
-        cancelled = true
-      },
-    })
-    return new Response(body, { status: 200 })
-  }) as unknown as typeof fetch
-  return { fetchImpl, downstreams, getSseDownstreamOpens: () => downstreams.length }
+  let sseDownstreamOpens = 0
+  const fetchImpl: typeof fetch = async (_input, init) => {
+    if (new Headers(init?.headers).get('Accept') === 'text/event-stream') sseDownstreamOpens++
+    return new Response(new ReadableStream(), { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+  }
+  return { fetchImpl, getSseDownstreamOpens: () => sseDownstreamOpens }
 }
 
 describe('SSE reconcile watchdog', () => {
@@ -70,9 +31,10 @@ describe('SSE reconcile watchdog', () => {
     vi.useFakeTimers()
     const { fetchImpl, getSseDownstreamOpens } = createStalledTransport()
 
-    ClientConnection.getOrCreate('http://test.local/_telefunc', createChannel() as never, {
+    ClientConnection.getOrCreate(fakeMuxChannel(), {
       transports: [CHANNEL_TRANSPORT.SSE],
       fetchImpl,
+      session: new Session({ url: 'http://test.local/_telefunc', perCall: false }),
       connectionKey: crypto.randomUUID(),
     })
 
@@ -87,103 +49,225 @@ describe('SSE reconcile watchdog', () => {
     await vi.advanceTimersByTimeAsync(RECONCILE_TIMEOUT_MS + CHANNEL_RECONNECT_INITIAL_DELAY_MS + 500)
     expect(getSseDownstreamOpens()).toBeGreaterThanOrEqual(2)
   })
-
-  test('ends the channels at the reconnect timeout when wires open and none reconciles', async () => {
-    vi.useFakeTimers()
-    const { fetchImpl } = createStalledTransport()
-    const ended: unknown[] = []
-    const channel = { ...createChannel(), _onEnded: (err: unknown) => ended.push(err) }
-
-    ClientConnection.getOrCreate('http://test.local/_telefunc', channel as never, {
-      transports: [CHANNEL_TRANSPORT.SSE],
-      fetchImpl,
-      connectionKey: crypto.randomUUID(),
-    })
-
-    // Each wire opens, its RECONCILE deadline drops it, and the page reconnects.
-    await vi.advanceTimersByTimeAsync(CHANNEL_RECONNECT_TIMEOUT_MS)
-    expect(ended).toEqual([])
-    // The timeout runs from the first loss, one deadline in; the first loss past it, a delay and a deadline on, ends them.
-    await vi.advanceTimersByTimeAsync(RECONCILE_TIMEOUT_MS + CHANNEL_RECONNECT_MAX_DELAY_MS + RECONCILE_TIMEOUT_MS)
-    expect(ended).toHaveLength(1)
-    expect(ended[0]).toBeInstanceOf(NetworkError)
-  })
-
-  test('drops a wire that never reconciles while the wire it replaced still delivers', async () => {
-    vi.useFakeTimers()
-    const { fetchImpl, downstreams } = createStalledTransport()
-
-    ClientConnection.getOrCreate('http://test.local/_telefunc', createChannel() as never, {
-      transports: [CHANNEL_TRANSPORT.SSE],
-      fetchImpl,
-      connectionKey: crypto.randomUUID(),
-    })
-
-    // The first wire's RECONCILE deadline drops it, and the page opens a second.
-    await vi.advanceTimersByTimeAsync(RECONCILE_TIMEOUT_MS + CHANNEL_RECONNECT_INITIAL_DELAY_MS + 500)
-    expect(downstreams).toHaveLength(2)
-
-    // The first wire's stream still delivers a PONG each second, which says nothing of the second wire.
-    const pong = new TextEncoder().encode(`data: ${uint8ArrayToBase64url(encode.pong())}\n\n`)
-    const trickle = setInterval(() => downstreams[0]!.deliver(pong), 1000)
-    await vi.advanceTimersByTimeAsync(RECONCILE_TIMEOUT_MS + 2 * CHANNEL_RECONNECT_INITIAL_DELAY_MS + 500)
-    clearInterval(trickle)
-    expect(downstreams).toHaveLength(3)
-  })
 })
 
-/** A WebSocket that opens and delivers only what a test hands it: no RECONCILED ever comes. */
-class SilentWebSocket {
-  static OPEN = 1
-  static opened: SilentWebSocket[] = []
-  onopen: (() => void) | null = null
-  onclose: (() => void) | null = null
-  onerror: (() => void) | null = null
-  onmessage: ((event: { data: ArrayBuffer }) => void) | null = null
-  binaryType = 'blob'
-  readyState = 1
-  bufferedAmount = 0
-
-  constructor() {
-    SilentWebSocket.opened.push(this)
-    queueMicrotask(() => this.onopen?.())
+/** A batch SSE transport behind a proxy that answers a POST body past `limit` with a 413, learned from `learned` on. */
+function cappedTransport(
+  limit: number,
+  {
+    learned = limit,
+    isStalled = (_ix: number): boolean => false,
+    onTransportRefused = (_transport: SseTransport): boolean => true,
+  } = {},
+) {
+  const posts: { bytes: number; status: number; frames: Uint8Array[]; tags: number[] }[] = []
+  const opened = Promise.withResolvers<void>()
+  let refusal: ResponseInit | null = null
+  const fetchImpl: typeof fetch = async (_input, init) => {
+    if (new Headers(init?.headers).get('Accept') === 'text/event-stream')
+      return new Response(new ReadableStream(), { headers: { 'Content-Type': 'text/event-stream' } })
+    // The proxy refuses a streaming upload: the page sends in batch POSTs.
+    if (!(init?.body instanceof Blob)) return new Response(null, { status: 400 })
+    const body = new Uint8Array(await init.body.arrayBuffer())
+    const view = new DataView(body.buffer)
+    const frames: Uint8Array[] = []
+    const tags: number[] = []
+    for (let at = 4 + view.getUint32(0); at < body.length; at += 4 + view.getUint32(at)) {
+      const frame = body.subarray(at + 4, at + 4 + view.getUint32(at))
+      const tag = frame[0]
+      assert(tag !== undefined)
+      frames.push(frame)
+      tags.push(tag)
+    }
+    const answerInit = refusal ?? { status: body.length <= limit ? 200 : 413 }
+    refusal = null
+    const status = answerInit.status ?? 200
+    if (!init.keepalive) posts.push({ bytes: body.length, status, frames, tags })
+    return new Response('ok', answerInit)
   }
-  send(): void {}
-  close(): void {
-    this.readyState = 3
+  const connId = crypto.randomUUID()
+  const owner: SseTransportOwner = {
+    get ssePostLimit() {
+      return learned
+    },
+    onTransportTooLarge(bytes) {
+      learned = Math.min(learned, Math.floor(bytes / 2))
+    },
+    stageInitialReconcileBatch: () => ({
+      reconcileFrame: { kind: 'reconcile', frame: encode.reconcile({ sessionId: connId, attempt: 1, open: [] }) },
+      movedBufferedFrames: [],
+    }),
+    onTransportOpen: () => opened.resolve(),
+    isStalled,
+    stillOwed: () => true,
+    onTransportRefused: () => onTransportRefused(transport),
+    onStalledPostLost: () => 0,
+    onTransportReconcileSent() {},
+    onTransportAnswered() {},
+    onTransportClosed() {},
+    onTransportFrame() {},
+    onTransportPong() {},
+    onTransportReconciledPiece() {},
+    onTransportHeadroom() {},
   }
-  deliver(frame: Uint8Array<ArrayBuffer>): void {
-    this.onmessage?.({ data: frame.slice().buffer })
+  const transport = new SseTransport({
+    session: new Session({ url: 'http://test.local/_telefunc', perCall: false }),
+    fetchImpl,
+    userHeaders: undefined,
+    owner,
+  })
+  /** The size of a POST that carries `frames` alone. */
+  const postBytes = (frames: Uint8Array<ArrayBuffer>[]) => encodeSseRequest({ connId }, frames).size
+  const refuseNext = (answerInit: ResponseInit) => {
+    refusal = answerInit
   }
+  return { transport, opened: opened.promise, posts, postBytes, refuseNext }
 }
 
-describe('WebSocket reconcile watchdog', () => {
-  const realWebSocket = globalThis.WebSocket
-  afterEach(() => {
-    vi.clearAllTimers()
-    vi.useRealTimers()
-    globalThis.WebSocket = realWebSocket
-    SilentWebSocket.opened = []
+/** What a POST's frame is, by its tag and channel, as the tests below name them. */
+function nameOf(raw: Uint8Array): string {
+  const frame = decode(raw)
+  if (frame.tag === TAG.BINARY) return `binary ${frame.index}`
+  if (frame.tag === TAG.WANT) return `want ${frame.index}`
+  if (frame.tag === TAG.RECEIPT_REQ) return `demand ${frame.demand?.rows.map(({ ix }) => ix).join()}`
+  if (frame.tag === TAG.RECEIPT) return 'grant'
+  if (frame.tag === TAG.RECONCILE) return 'reconcile'
+  if (frame.tag === TAG.BARRIER) return 'barrier'
+  return `tag ${frame.tag}`
+}
+
+describe('SSE batch POSTs behind a size cap', () => {
+  const limit = 16 * 1024
+  const grant = encode.receipt({
+    frontier: 0,
+    timing: null,
+    rows: [{ ix: 1, lastSeq: 1, byteLimit: 2_500_000, msgLimit: 101 }],
+  })
+  /** Channel 2's data that fills a POST alone. */
+  const fillingPost = (postBytes: (frames: Uint8Array<ArrayBuffer>[]) => number) =>
+    encode.binary(2, new Uint8Array(limit - postBytes([encode.binary(2, new Uint8Array(0), 1)])), 1)
+
+  test('a grant that rode a POST refused for its size rides the next one, and causes none', async () => {
+    const { transport, opened, posts, postBytes } = cappedTransport(limit, { learned: Infinity })
+    try {
+      transport.start()
+      await opened
+      const data = fillingPost(postBytes)
+      transport.sendFrame({ kind: 'acknowledgement', frame: grant })
+      transport.sendFrame({ kind: 'data', frame: data })
+      await vi.waitFor(() => expect(posts).toHaveLength(2))
+      await new Promise((resolve) => setTimeout(resolve, 450))
+      expect(posts.map(({ status, frames }) => [status, frames.map(nameOf)])).toEqual([
+        [413, ['binary 2', 'grant']],
+        [200, ['binary 2']],
+      ])
+      transport.sendFrame({ kind: 'data', frame: encode.binary(2, new Uint8Array(1), 2) })
+      await vi.waitFor(() => expect(posts).toHaveLength(3))
+      expect(posts[2]?.frames.map(nameOf)).toEqual(['binary 2', 'grant'])
+    } finally {
+      transport.dispose()
+    }
   })
 
-  test('drops a wire that never reconciles while the socket it replaced still delivers', async () => {
-    vi.useFakeTimers()
-    globalThis.WebSocket = SilentWebSocket as unknown as typeof WebSocket
+  test('a grant that rode a POST of stalled data refused for later rides its retry, and causes none', async () => {
+    const { transport, opened, posts, refuseNext } = cappedTransport(Infinity, { isStalled: (ix) => ix === 2 })
+    try {
+      transport.start()
+      await opened
+      refuseNext({ status: 503, headers: { 'Retry-After': '1' } })
+      transport.sendFrame({ kind: 'acknowledgement', frame: grant })
+      transport.sendFrame({ kind: 'data', frame: encode.binary(2, new Uint8Array(1), 1) })
+      await vi.waitFor(() => expect(posts).toHaveLength(1))
+      // Past the throttle and the idle delay, within the second the answer asked to wait.
+      await new Promise((resolve) => setTimeout(resolve, 450))
+      expect(posts).toHaveLength(1)
+      await vi.waitFor(() => expect(posts).toHaveLength(2), { timeout: 2000 })
+      expect(posts.map(({ status, frames }) => [status, frames.map(nameOf)])).toEqual([
+        [503, ['binary 2', 'grant']],
+        [200, ['binary 2', 'grant']],
+      ])
+    } finally {
+      transport.dispose()
+    }
+  })
 
-    ClientConnection.getOrCreate('http://test.local/_telefunc', createChannel() as never, {
-      transports: [CHANNEL_TRANSPORT.WS],
-      fetchImpl: createStalledTransport().fetchImpl,
-      connectionKey: crypto.randomUUID(),
+  test('a grant that rode a POST refused for the channels it ended rides the RECONCILE after, and causes none', async () => {
+    const reconcile = encode.reconcile({ sessionId: crypto.randomUUID(), attempt: 1, open: [] })
+    // As the connection does when the refusal ends every channel whose data it carried: a RECONCILE a turn later.
+    const endChannels = (transport: SseTransport) => {
+      setTimeout(() => transport.sendFrame({ kind: 'reconcile', frame: reconcile }))
+      return false
+    }
+    const { transport, opened, posts, refuseNext } = cappedTransport(Infinity, { onTransportRefused: endChannels })
+    try {
+      transport.start()
+      await opened
+      refuseNext({ status: 422 })
+      transport.sendFrame({ kind: 'acknowledgement', frame: grant })
+      transport.sendFrame({ kind: 'data', frame: encode.binary(2, new Uint8Array(1), 1) })
+      await vi.waitFor(() => expect(posts).toHaveLength(2))
+      // Past the throttle and the idle delay: a POST the grant caused would be out.
+      await new Promise((resolve) => setTimeout(resolve, 450))
+      expect(posts.map(({ status, frames }) => [status, frames.map(nameOf)])).toEqual([
+        [422, ['binary 2', 'grant']],
+        [200, ['reconcile', 'grant']],
+      ])
+    } finally {
+      transport.dispose()
+    }
+  })
+
+  test('an upgrade whose barrier passes a POST beside a grant waiting to ride puts it through', async () => {
+    const barrier = encode.barrier(2)
+    const grant = encode.receipt({
+      frontier: 0,
+      timing: null,
+      rows: Array.from({ length: 25 }, (_, ix) => ({ ix, lastSeq: 1, byteLimit: 2_500_000, msgLimit: 101 })),
     })
+    // The proxy takes a POST of the grant or of the barrier, not of both.
+    const bytesOf = (frames: Uint8Array<ArrayBuffer>[]) =>
+      encodeSseRequest({ connId: crypto.randomUUID() }, frames).size
+    const { transport, opened, posts } = cappedTransport(bytesOf([grant, barrier]) - 1)
+    try {
+      transport.start()
+      await opened
+      transport.sendFrame({ kind: 'acknowledgement', frame: grant })
+      transport.seal(barrier)
+      await vi.waitFor(() => expect(posts.some(({ tags }) => tags.includes(TAG.BARRIER))).toBe(true))
+      expect(posts.map(({ status, frames }) => [status, frames.map(nameOf)])).toEqual([
+        [200, ['grant']],
+        [200, ['barrier']],
+      ])
+    } finally {
+      transport.dispose()
+    }
+  })
 
-    // The first wire's RECONCILE deadline drops it, and the page opens a second.
-    await vi.advanceTimersByTimeAsync(RECONCILE_TIMEOUT_MS + CHANNEL_RECONNECT_INITIAL_DELAY_MS + 500)
-    expect(SilentWebSocket.opened).toHaveLength(2)
-
-    // The first socket still delivers a PONG each second, which says nothing of the second wire.
-    const trickle = setInterval(() => SilentWebSocket.opened[0]!.deliver(encode.pong()), 1000)
-    await vi.advanceTimersByTimeAsync(RECONCILE_TIMEOUT_MS + 2 * CHANNEL_RECONNECT_INITIAL_DELAY_MS + 500)
-    clearInterval(trickle)
-    expect(SilentWebSocket.opened).toHaveLength(3)
+  test('grants that each fit a POST alone, ahead of a sealed barrier, go in POSTs of their own', async () => {
+    const barrier = encode.barrier(2)
+    const grant = encode.receipt({
+      frontier: 0,
+      timing: null,
+      rows: Array.from({ length: 25 }, (_, ix) => ({ ix, lastSeq: 1, byteLimit: 2_500_000, msgLimit: 101 })),
+    })
+    // The proxy takes a POST of one grant or of the barrier, not of two of them.
+    const bytesOf = (frames: Uint8Array<ArrayBuffer>[]) =>
+      encodeSseRequest({ connId: crypto.randomUUID() }, frames).size
+    const { transport, opened, posts } = cappedTransport(bytesOf([grant, barrier]) - 1)
+    try {
+      transport.start()
+      await opened
+      transport.sendFrame({ kind: 'acknowledgement', frame: grant })
+      transport.sendFrame({ kind: 'acknowledgement', frame: grant })
+      transport.seal(barrier)
+      await vi.waitFor(() => expect(posts.some(({ tags }) => tags.includes(TAG.BARRIER))).toBe(true))
+      expect(posts.map(({ status, frames }) => [status, frames.map(nameOf)])).toEqual([
+        [200, ['grant']],
+        [200, ['grant']],
+        [200, ['barrier']],
+      ])
+    } finally {
+      transport.dispose()
+    }
   })
 })

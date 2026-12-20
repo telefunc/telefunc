@@ -9,63 +9,85 @@ export {
   onPublishBesideRefusedSubscribe,
   onRedisChannelDenied,
   onRedisSubscribeFailure,
+  onPublishAcrossSeqBoundary,
 }
 
-import type { Socket } from 'node:net'
+import { Socket } from 'node:net'
 import type { Redis } from 'ioredis'
 import { Broadcast, BroadcastChannel, config, onBug } from 'telefunc'
 import type { BroadcastRoute, DriverAttempt } from 'telefunc/__internal'
 // Only `installRedis()` is public, and it takes one backend per process.
-import { REDIS_COMMANDS } from '../../../../packages/redis/dist/commands.js'
+import { REDIS_COMMANDS, type RedisCommand } from '../../../../packages/redis/dist/commands.js'
 import type { SubscriberSocket } from '../../../../packages/redis/dist/ioredis.js'
 import { RedisBackend } from '../../../../packages/redis/dist/RedisBackend.js'
 import { RedisConnection } from '../../../../packages/redis/dist/RedisConnection.js'
-import { dropRedisSubscribers, redis } from '../../redis'
+import { dropRedisSubscribers, redis, whileRedisSubscribersDown } from '../../redis'
 import { sleep } from '../../sleep'
-import { refuseChannels } from './refuseChannels'
+import { allowEveryChannel, refuseChannels } from './refuseChannels'
+import { present } from '../../../checked'
 
 /** On the page's `start`, the server's Redis connection drops, and it publishes 3 binary frames from one reused buffer
  *  while ioredis reconnects. */
 async function onBinaryBroadcastAcrossReconnect() {
   const room = new BroadcastChannel<{ start: true }>({ key: `room:reconnect-test:${crypto.randomUUID()}` })
   room.subscribe(() => {
-    redis!.disconnect(true)
+    present(redis, 'a Redis: REDIS_URL is set').disconnect(true)
     const bytes = new Uint8Array(64)
     for (let i = 1; i <= 3; i++) void room.publishBinary(bytes.fill(i))
   })
   return room
 }
 
-/** This server's subscriber connection drops during these publishes of both kinds to one key: each publish of a kind
- *  arrives or is reported. */
+/** Publishes of both kinds to one key, while this server's subscriber connection is up, then while it is dropped and
+ *  kept down, then once it may come back: each publish of a kind arrives or is reported, and each one made while the
+ *  connection was down is reported. */
 async function onBroadcastSubscriberDropped() {
   const key = `room:subscriber-dropped:${crypto.randomUUID()}`
-  const text = { published: 0, received: 0, reported: 0 }
-  const binary = { published: 0, received: 0, reported: 0 }
+  const text = { published: 0, publishedWhileDown: 0, received: 0, reported: 0 }
+  const binary = { published: 0, publishedWhileDown: 0, received: 0, reported: 0 }
   const unsubscribeText = Broadcast.subscribe(key, () => text.received++)
   const unsubscribeBinary = Broadcast.subscribeBinary(key, () => binary.received++)
-  config.broadcast.onDeliveryLost = ({ reason }) => {
+  const before = reported.length
+  const monitorBug = `broadcast-listener-bug: delivery loss monitor ${key}`
+  config.broadcast.onDeliveryLost = ({ key: lostKey, reason }) => {
+    if (lostKey !== key) return
     const kind = reason.includes('binary') ? binary : text
     kind.reported += Number.parseInt(reason)
+    const error = new Error(`${monitorBug}:${kind === text ? 'text' : 'binary'}`)
+    if (kind === text) throw error
+    return Promise.reject(error)
   }
-  const published: unknown[] = []
-  for (let i = 0; i < 600; i++) {
-    if (i === 100) {
-      await Promise.all(published)
-      await dropRedisSubscribers()
+  const publish = async (count: number, whileDown: boolean) => {
+    const published: unknown[] = []
+    for (let i = 0; i < count; i++) {
+      const kind = i % 2 === 0 ? text : binary
+      kind.published++
+      if (whileDown) kind.publishedWhileDown++
+      published.push(kind === text ? Broadcast.publish(key, i) : Broadcast.publishBinary(key, new Uint8Array(1)))
     }
-    const kind = i % 2 === 0 ? text : binary
-    kind.published++
-    published.push(kind === text ? Broadcast.publish(key, i) : Broadcast.publishBinary(key, new Uint8Array(1)))
-    await sleep(1)
+    await Promise.all(published)
   }
-  await Promise.all(published)
-  // Long enough to reconnect and read where the key starts.
-  await sleep(1_000)
-  config.broadcast.onDeliveryLost = ({ key, reason }) => console.error(`Broadcast delivery of '${key}' lost: ${reason}`)
-  unsubscribeText()
-  unsubscribeBinary()
-  return { text, binary }
+  try {
+    await publish(200, false)
+    await whileRedisSubscribersDown(() => publish(200, true))
+    await publish(200, false)
+    // The subscription has read its new start once every publish has arrived or been reported.
+    const settled = () => [text, binary].every(({ published, received, reported }) => received + reported >= published)
+    for (let tries = 1; !settled() && tries <= 200; tries++) await sleep(50)
+    const bugs = [
+      ...new Set(
+        reported
+          .slice(before)
+          .filter((msg) => msg.startsWith(monitorBug))
+          .map((msg) => msg.slice(monitorBug.length + 1)),
+      ),
+    ].sort()
+    return { text, binary, bugs }
+  } finally {
+    config.broadcast = {}
+    unsubscribeText()
+    unsubscribeBinary()
+  }
 }
 
 /** Redis's replies stop reaching a subscriber connection, as in a partition, which closes no socket: the server notices,
@@ -78,7 +100,7 @@ async function onBroadcastSubscriberSilent() {
     await receivedCount(received, 1)
     // Two pings at rest: an answered one keeps the connection.
     await sleep(21_000)
-    ;(sockets[0] as unknown as { stream: Socket }).stream.pause()
+    tcpSocketOf(present(sockets[0], 'a subscriber socket')).pause()
     await backend.publish(route, 'missed')
     for (let tries = 1; reported.length === 0 && tries <= 300; tries++) await sleep(100)
     await backend.publish(route, 'after')
@@ -96,18 +118,18 @@ async function onBroadcastPublishedDuringResume() {
   const { connection, backend, sockets, reported, received, stop } = ownRedisBackend(route)
   let resuming = false
   const run = connection.run.bind(connection)
-  connection.run = (async (command: never, input: never) => {
+  connection.run = async <Input, Output>(command: RedisCommand<Input, Output>, input: Input) => {
     if (resuming && command === REDIS_COMMANDS.broadcastStart) {
       resuming = false
       await backend.publish(route, 'during the read')
     }
     return run(command, input)
-  }) as typeof connection.run
+  }
   try {
     await backend.publish(route, 'before')
     await receivedCount(received, 1)
     resuming = true
-    sockets[0]!.disconnect()
+    present(sockets[0], 'a subscriber socket').disconnect()
     await receivedCount(received, 2)
     await backend.publish(route, 'after')
     await receivedCount(received, 3)
@@ -127,27 +149,34 @@ async function onBroadcastStartReadFailed() {
     await backend.publish(route, 'before')
     await receivedCount(received, 1)
     const run = connection.run.bind(connection)
-    let failed = false
-    connection.run = (async (command: never, input: never) => {
-      if (command === REDIS_COMMANDS.broadcastStart && !failed) {
-        failed = true
-        throw new Error('the start read failed')
-      }
+    let startReads = 0
+    connection.run = async <Input, Output>(command: RedisCommand<Input, Output>, input: Input) => {
+      if (command === REDIS_COMMANDS.broadcastStart && startReads++ === 0) throw new Error('the start read failed')
       return run(command, input)
-    }) as typeof connection.run
-    const binary = backend.subscribe({ key: route.key, kind: 'binary' }, { deliver() {} })
+    }
+    const binary = backend.subscribe({ key: route.key, kind: 'binary' }, { deliver() {} }, 'binary')
     await backend.publish(route, 'beside the failed read')
     await receivedCount(received, 2)
-    return { received, reported, binary: binary.state() }
+    return { received, reported, binary: binary.state(), startReads }
   } finally {
     await stop()
   }
 }
 
+/** The TCP socket under an ioredis connection. */
+function tcpSocketOf(connection: object): Socket {
+  const stream = 'stream' in connection ? connection.stream : undefined
+  if (!(stream instanceof Socket)) throw new Error(`Expected an ioredis connection's socket, read ${String(stream)}`)
+  return stream
+}
+
 /** A backend of the test's own, as `installRedis()` takes one per process, subscribed to `route`: what arrives, what the
  *  key's `onDeliveryLost` reports and the subscriber sockets it opens. `stop()` ends all of it. */
 function ownRedisBackend(route: BroadcastRoute) {
-  const connection = new RedisConnection({ redis: redis!.duplicate(), prefix: 'tf:' })
+  const connection = new RedisConnection({
+    redis: present(redis, 'a Redis: REDIS_URL is set').duplicate(),
+    prefix: 'tf:',
+  })
   const backend = new RedisBackend({ connection })
   const sockets: SubscriberSocket[] = []
   const open = connection.openSubscriberSocket.bind(connection)
@@ -161,7 +190,7 @@ function ownRedisBackend(route: BroadcastRoute) {
     if (key === route.key) reported.push(reason)
   }
   const received: string[] = []
-  const attempt = backend.subscribe(route, { deliver: (value) => received.push(value as string) })
+  const attempt = backend.subscribe(route, { deliver: (value) => received.push(String(value)) }, 'text')
   const stop = async () => {
     config.broadcast.onDeliveryLost = ({ key, reason }) =>
       console.error(`Broadcast delivery of '${key}' lost: ${reason}`)
@@ -199,14 +228,15 @@ async function receivedCount(received: unknown[], count: number) {
  *  `default`, so it gets its own backend: `installRedis()` takes one per process. */
 async function onRedisSubscribeFailure() {
   const user = `subscribe-test-${crypto.randomUUID()}`
-  await redis!.acl('SETUSER', user, 'on', '>test', '~*', '&*', '+@all', '-subscribe')
-  const client = redis!.duplicate({ username: user, password: 'test', retryStrategy: () => null })
+  const store = present(redis, 'a Redis: REDIS_URL is set')
+  await store.acl('SETUSER', user, 'on', '>test', '~*', '&*', '+@all', '-subscribe')
+  const client = store.duplicate({ username: user, password: 'test', retryStrategy: () => null })
   client.on('error', () => {})
   const backend = new RedisBackend({ connection: new RedisConnection({ redis: client, prefix: 'tf:' }) })
   const text = { key: user, kind: 'text' } as const
   const received: string[] = []
   const subscribe = (receive: (value: string) => void) =>
-    backend.subscribe(text, { deliver: (value) => receive(value as string) })
+    backend.subscribe(text, { deliver: (value) => receive(String(value)) }, 'text')
   let attempt: DriverAttempt | undefined
   try {
     await subscribeRefused(client, user)
@@ -216,7 +246,7 @@ async function onRedisSubscribeFailure() {
       backend.publish({ key: user, kind: 'binary' }, new Uint8Array(1)),
     ])
     await backend.publish(text, 'later')
-    await redis!.acl('SETUSER', user, '+subscribe')
+    await store.acl('SETUSER', user, '+subscribe')
     // Dragonfly applies an ACL change to an open connection a moment after it answers, so a new subscription may still
     // be refused.
     let delivered: Promise<void>
@@ -242,7 +272,7 @@ async function onRedisSubscribeFailure() {
     await attempt?.unsubscribe()
     client.disconnect()
     // Also closes the backend's command connection, which runs as `user` too.
-    await redis!.acl('DELUSER', user)
+    await store.acl('DELUSER', user)
   }
 }
 
@@ -251,14 +281,15 @@ async function onRedisSubscribeFailure() {
  *  user is this test's own, as in `onRedisSubscribeFailure`. */
 async function onRedisChannelDenied() {
   const user = `channel-test-${crypto.randomUUID()}`
-  await redis!.acl('SETUSER', user, 'on', '>test', '~*', 'resetchannels', '&*allowed*', '+@all')
-  const client = redis!.duplicate({ username: user, password: 'test', retryStrategy: () => null })
+  const store = present(redis, 'a Redis: REDIS_URL is set')
+  await store.acl('SETUSER', user, 'on', '>test', '~*', 'resetchannels', '&*allowed*', '+@all')
+  const client = store.duplicate({ username: user, password: 'test', retryStrategy: () => null })
   client.on('error', () => {})
   const backend = new RedisBackend({ connection: new RedisConnection({ redis: client, prefix: 'tf:' }) })
   const route = (name: string) => ({ key: `${user}:${name}`, kind: 'text' }) as const
   const received: string[] = []
   const subscribe = (name: string) =>
-    backend.subscribe(route(name), { deliver: (value) => received.push(`${name}: ${value}`) })
+    backend.subscribe(route(name), { deliver: (value) => received.push(`${name}: ${value}`) }, name)
   const up = subscribe('allowed-up')
   const upChanges: string[] = []
   let denied: DriverAttempt | undefined
@@ -285,7 +316,34 @@ async function onRedisChannelDenied() {
   } finally {
     await Promise.all([up.unsubscribe(), denied?.unsubscribe(), fresh?.unsubscribe()])
     client.disconnect()
-    await redis!.acl('DELUSER', user)
+    await store.acl('DELUSER', user)
+  }
+}
+
+/** Starts a key's sequence in Redis 2 short of 2^32, then publishes 3 texts on it: the seq each publish returned, and
+ *  what this server's subscriber received. */
+async function onPublishAcrossSeqBoundary() {
+  if (!redis) throw new Error('The playground runs without Redis')
+  const key = `room:seq-boundary:${crypto.randomUUID()}`
+  // The transport's order record for the key, under its default prefix and the client's database: its seq, then each
+  // kind's count and last publish's id, none yet (zero).
+  const orderKey = `tf:${redis.options.db ?? 0}:seq:{${encodeURIComponent(key)}}`
+  const record = Buffer.alloc(40)
+  record.writeDoubleLE(2 ** 32 - 2, 0)
+  await redis.set(orderKey, record)
+  const received: { text: string; seq: number }[] = []
+  const unsubscribe = Broadcast.subscribe<string>(key, (text, { seq }) => {
+    received.push({ text, seq })
+  })
+  try {
+    await unsubscribe.opened
+    const published: number[] = []
+    for (const text of ['a', 'b', 'c']) published.push((await Broadcast.publish(key, text)).seq)
+    for (let i = 0; i < 25 && received.length < 3; i++) await new Promise((resolve) => setTimeout(resolve, 100))
+    return { published, received }
+  } finally {
+    unsubscribe()
+    await redis.del(orderKey)
   }
 }
 
@@ -323,7 +381,7 @@ async function onBroadcastRenewalRefused() {
   try {
     const subscribed = Broadcast.subscribe<string>(key, (text) => heard.push(text))
     unsubscribe.push(subscribed)
-    await subscribed.ready
+    await subscribed.opened
     await Broadcast.publish(key, 'before')
     await receivedCount(heard, 1)
     if (!(await refuseChannels())) return { refusesChannels: false }
@@ -339,7 +397,7 @@ async function onBroadcastRenewalRefused() {
       const again = Broadcast.subscribe<string>(key, (text) => fresh.push(text))
       unsubscribe.push(again)
       if (
-        await again.ready.then(
+        await again.opened.then(
           () => true,
           () => tries === 50,
         )
@@ -349,11 +407,11 @@ async function onBroadcastRenewalRefused() {
     }
     await Broadcast.publish(key, 'after')
     await receivedCount(fresh, 1)
-    const ready = await subscribed.ready.then(
+    const opened = await subscribed.opened.then(
       () => 'resolved',
       () => 'rejected',
     )
-    return { ready, reports: reportsWhileRefused, heard, fresh }
+    return { opened, reports: reportsWhileRefused, heard, fresh }
   } finally {
     for (const stop of unsubscribe) stop()
     await redis.call('ACL', 'SETUSER', 'default', 'allchannels')
@@ -373,19 +431,19 @@ async function onPublishBesideRefusedSubscribe() {
     const received: string[] = []
     const subscribed = Broadcast.subscribe<string>(key, (text) => received.push(text))
     unsubscribe.push(subscribed)
-    const refusedReady = await refused.ready.then(
+    const refusedOpened = await refused.opened.then(
       () => 'resolved',
       () => 'rejected',
     )
-    await subscribed.ready
+    await subscribed.opened
     const published = await Promise.resolve(Broadcast.publish(key, 'beside')).then(
       () => 'sent',
       (err: unknown) => String(err),
     )
     for (let i = 0; i < 25 && received.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 100))
-    return { refusedReady, published, received }
+    return { refusedOpened, published, received }
   } finally {
     for (const stop of unsubscribe) stop()
-    await redis.call('ACL', 'SETUSER', 'default', 'allchannels')
+    await allowEveryChannel()
   }
 }

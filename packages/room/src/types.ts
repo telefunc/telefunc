@@ -11,6 +11,7 @@ export type {
   LocalParticipant,
   RemoteParticipant,
   TrackDemand,
+  TracksWatchers,
   Sender,
   SendGuard,
   PublishGuard,
@@ -36,24 +37,23 @@ type RoomShield<Pub> = {
   }
 }
 
-/** Room metadata (e.g. topic). Must be serializable. Read-only: freezing doesn't lock a `Map`, `Set`, `Date` or
- *  `Uint8Array` in it, so build a new value to change any of it. */
+/** Room metadata (e.g. topic). Must be serializable. Read-only as Room hands it to you: build a new value to change
+ *  any of it. */
 type RoomMeta = Record<string, unknown>
-/** Participant metadata (e.g. name, score). Must be serializable. Read-only: freezing doesn't lock a `Map`, `Set`,
- *  `Date` or `Uint8Array` in it, so build a new value to change any of it. */
+/** Participant metadata (e.g. name, score). Must be serializable. Read-only as Room hands it to you: build a new value
+ *  to change any of it. */
 type ParticipantMeta = Record<string, unknown>
-/** A meta as Room hands it to you: its records and arrays read-only all the way down. A `Map`, `Set`, `Date` or
- *  `Uint8Array` in it keeps its type, and the rule that meta is read-only. */
-type ReadonlyMeta<T> = T extends
-  | Date
-  | Map<unknown, unknown>
-  | Set<unknown>
-  | ArrayBufferView
-  | ((...args: never[]) => unknown)
-  ? T
-  : T extends object
-    ? { readonly [K in keyof T]: ReadonlyMeta<T[K]> }
-    : T
+/** A meta as Room hands it to you: read-only all the way down. Its objects and arrays are frozen, the methods that
+ *  change a `Map`, `Set` or `Date` in it throw, and each read of a typed array in it gets a copy of its own. */
+type ReadonlyMeta<T> = T extends Map<infer K, infer V>
+  ? ReadonlyMap<ReadonlyMeta<K>, ReadonlyMeta<V>>
+  : T extends Set<infer V>
+    ? ReadonlySet<ReadonlyMeta<V>>
+    : T extends Date | ArrayBufferView | ((...args: never[]) => unknown)
+      ? T
+      : T extends object
+        ? { readonly [K in keyof T]: ReadonlyMeta<T[K]> }
+        : T
 
 /** A verified sender: a plain `{ id, meta, identity }`, or a live `RemoteParticipant`, which has the same fields. */
 type Sender<P extends ParticipantMeta = ParticipantMeta> = {
@@ -253,7 +253,7 @@ type Room<M extends RoomMeta = RoomMeta, P extends ParticipantMeta = Participant
   ): () => void
   /** Receive all members' binary frames, optionally filtered to one track at the source. */
   subscribeBinary(callback: BinaryListener<P>, options?: { track?: string; signal?: AbortSignal }): () => void
-  /** Iterate participant messages until aborted, closed, or the loop ends. */
+  /** Iterate default-track messages and all binary frames until aborted, closed, or the loop ends. */
   messages(options?: { signal?: AbortSignal }): AsyncIterableIterator<RoomMessage<Pub, P>>
 
   /** A participant joined. */
@@ -308,8 +308,8 @@ type LocalParticipant<P extends ParticipantMeta = ParticipantMeta, Pub = unknown
 
   /** Your tracks that someone receives now, by track name in code-unit order (as `sort()` orders strings). */
   readonly demand: readonly TrackDemand<P, Pub>[]
-  /** What you show changed: your `meta`, whether you are connected, or `demand`. Changes made in one task call it
-   *  once. */
+  /** What you show changed: your `meta`, whether you are connected, or `demand`. Synchronous changes are reported
+   *  together. */
   onChange(callback: () => void, options?: { signal?: AbortSignal }): () => void
   /** Replace your metadata wholesale. Propagates to all observers in real time. Takes a new object, or one built from
    *  the read-only meta Room handed you. */
@@ -326,6 +326,12 @@ type LocalParticipant<P extends ParticipantMeta = ParticipantMeta, Pub = unknown
   /** The page holding you reaches the room again. */
   onReconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
 } & RoomShield<Pub>
+
+/** Who receives some of your tracks: each person, and each page or server-side room with nobody to name, once. */
+type TracksWatchers<P extends ParticipantMeta = ParticipantMeta, Pub = unknown> = {
+  readonly watchers: RemoteParticipant<P, Pub>[]
+  readonly watcherCount: number
+}
 
 /** One of your tracks that someone receives now. */
 type TrackDemand<P extends ParticipantMeta = ParticipantMeta, Pub = unknown> = {

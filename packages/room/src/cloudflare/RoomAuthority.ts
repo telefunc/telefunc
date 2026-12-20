@@ -1,6 +1,5 @@
-/// <reference types="@cloudflare/workers-types" />
 export { RoomAuthority }
-export type { AcceptedCommitWire, CommitWire, OperationWire, RegisterWire, RenewWire }
+export type { AcceptedCommitWire, CommitWire, InboxLease, OperationWire, RegisterWire, RenewWire }
 
 // A room's authority owns its time, state and fanout.
 
@@ -15,44 +14,61 @@ import type {
   RoomHead,
   StaleCommit,
   CellSelector,
+  CellsBeside,
   CellsRead,
   CommitOptions,
+  CommitTarget,
   RetainedFrame,
   RetainedOf,
-  DirectoryPage,
   ExpiringCellsRead,
+  DirectoryEntry,
 } from '../backend/contract.js'
+import { cellSelection, retainedSelection } from '../backend/contract.js'
 import {
+  LEASE_CALL_DEADLINE_MS,
   OrderedStubs,
+  grantHolder,
+  leaseRegistered,
+  liveLeases,
+  registerLease,
+  removeLease,
+  renewLease,
+  sweepLeases,
   type CloudflareExtensionKit,
+  type CloudflareRegions,
+  type DurableStorage,
+  type SqlStore,
+  type LeaseOrder,
+  type LeaseRegistered,
+  type LeaseRemoved,
   type OrderingInfo,
   type TelefuncExtensionNamespace,
 } from 'telefunc/__internal'
 import { assert } from '../utils/assert.js'
-import { OPERATION_COMMIT_LANE } from '../backend/operation.js'
-import { ROOM_OPERATIONS, recordRequest, type RoomOperationRequest } from '../server/store/roomOperations.js'
-import { lostReason } from '../server/lanes/lanes.js'
-import { reportLaneLost } from '../server/config.js'
-import { encodeLaneKey, everyMemberLaneKey, everyTrackLaneKey } from '../backend/laneKey.js'
-import { commitPreconditionHolds, isOpenIncarnation, publicHead } from '../backend/semantics.js'
-import { Fanout } from './Fanout.js'
-import { openRegionDirectory, type RegionDirectoryStub } from './objects.js'
-import { deleteRetained, installRetained, listRetained, readRetained, retainedOwner } from './retained.js'
+import { OPERATION_COMMIT_LANE, type OperationWrites } from '../backend/operation.js'
 import {
-  deleteExpiredRoutes,
-  deleteRoute,
-  renewRoute,
-  snapshotRoutes,
-  type RouteInstallation,
-  upsertRoute,
-} from './routes.js'
+  ROOM_OPERATIONS,
+  recordRequest,
+  type OperationArgs,
+  type OperationName,
+  type OperationValue,
+  type RoomOperationRequest,
+} from '../server/store/roomOperations.js'
+import { decodeRoomRecord, encodeRoomRecord, lostReason } from '../server/lanes/lanes.js'
+import { ROOM_CLOUDFLARE_PREFIX, ROOM_TOMBSTONE_TTL_MS } from '../server/common/constants.js'
+import { fieldsOf, numberOf, textOf } from '../shared/readers.js'
+import { reportLaneLost } from '../server/common/config.js'
+import { encodeLaneKey, everyMemberLaneKey, everyTrackLaneKey } from '../backend/laneKey.js'
+import { commitPreconditionHolds, isOpenIncarnation, publicHead, unheldRequiredCell } from '../backend/semantics.js'
+import { ROOM_JOIN_DEADLINE_MS, openRegionDirectory, type RegionDirectoryStub } from './objects.js'
+import { deleteRetained, installRetained, listRetained, readRetained, retainedOwner } from './retained.js'
+import { laneRoute, routeLease, routeScope, type RouteInstallation } from './routes.js'
 import {
   advanceOrder,
-  claimListingBucket,
   compareExchangeCells,
+  heldCell,
   compareExchangeHead,
   dropCellPrefix,
-  deleteListing,
   dropIncarnationRows,
   dropLaneOrderRows,
   initSchema,
@@ -63,15 +79,27 @@ import {
   readCells,
   readCellPage,
   readLiveHead,
-  readListing,
-  readListingBucket,
+  readListedEntry,
+  readUnsentListing,
   readOrder,
-  settleDueListing,
-  writeListing,
+  listWithHead,
+  relistOver,
+  resendListing,
+  settleListing,
   type CellPage,
+  type ListingPlace,
   readExpiringCells,
   writeExpiringCell,
   deleteExpiredCells,
+  storeHandoff,
+  listHandoffs,
+  deleteHandoff,
+  type AnswerKey,
+  type Handoff,
+  storeAnswer,
+  readStoredAnswer,
+  recordAnswerLoss,
+  deleteExpiredAnswers,
 } from './storage.js'
 
 /** An inbox or control commit replies once its delivery was handed off, with why it was lost, if it was. */
@@ -81,36 +109,106 @@ type AcceptedCommitWire = {
   timestamp: number
   lost?: string
 }
-/** A commit the transaction accepted: its order, the lanes it reaches, and the routes subscribed to them then. */
-type AcceptedCommit = { kind: 'accepted'; mark: OrderingInfo; laneKeys: string[]; routes: RouteInstallation[] }
+/** A session DO subscribed to a lane, and the bucket it is in. */
+type RouteHolder = { holder: string; bucket: string }
+const routeHolder = (holder: string, bucket: string): RouteHolder => ({ holder, bucket })
+/** A commit the transaction accepted: its order, the lanes it reaches, and the session DOs subscribed to them then. */
+type AcceptedCommit = { kind: 'accepted'; mark: OrderingInfo; laneKeys: string[]; routes: RouteHolder[] }
 type CommitWire = AcceptedCommitWire | StaleCommit
-/** An operation that ran, with its commit's receipt, or its incarnation stale. */
-type OperationWire =
-  | { kind: 'done'; value: unknown; counters: Map<string, CellCounter>; commit?: AcceptedCommitWire }
+/** An operation that ran, with its commit's receipt, or its incarnation stale, or the inbox lease it carried overtaken
+ *  by a later write of its session's on that inbox. */
+type OperationWire<Value> =
+  | {
+      kind: 'done'
+      value: Value
+      counters: Map<string, CellCounter>
+      commit?: AcceptedCommitWire
+      /** Set where it registered the inbox lease it carried, now or when it came before. */
+      registered?: true
+    }
   | { kind: 'stale-incarnation' }
+  | { kind: 'overtaken' }
+/** A member's exact inbox lease, which a join registers in its own transaction, under the session's `order`. */
+type InboxLease = { route: RouteInstallation; order: LeaseOrder }
+/** What a join that registered its inbox lease answered, kept by the lease's order for a copy of it that comes
+ *  again. */
+type StoredAnswer<Value> = {
+  value: Value
+  counters: Map<string, CellCounter>
+  commit?: { seq: number; timestamp: number }
+}
+/** The inbox lease an operation registers, and how its stored answer's value reads back: a join's, the one operation
+ *  that carries an inbox. */
+type CarriedInbox<Value> = { lease: InboxLease; valueOf(stored: unknown): Value }
 
-/** A route registered, or refused because its incarnation is dropped or closing. */
-type RegisterWire = 'registered' | 'dropped'
+/** A join's value as `encodeRoomRecord()` stored it. */
+function joinValueOf(value: unknown): OperationValue['join'] {
+  assert(value === 'joined' || value === 'lease-lost', "A stored join's value is neither 'joined' nor 'lease-lost'")
+  return value
+}
+
+/** A `StoredAnswer` as `encodeRoomRecord()` wrote it, its counters rebuilt key by key and its value by `valueOf`. */
+function storedAnswerOf<Value>(bytes: Uint8Array, valueOf: (stored: unknown) => Value): StoredAnswer<Value> {
+  const fields = fieldsOf(decodeRoomRecord(bytes), 'A stored answer')
+  const stored = fields.counters
+  assert(stored instanceof Map, "A stored answer's counters are not a map")
+  const counters = new Map<string, CellCounter>()
+  for (const [key, counter] of stored) {
+    const { value, changedAt } = fieldsOf(counter, 'A stored counter')
+    counters.set(textOf(key, "A stored counter's key"), {
+      value: numberOf(value, "A stored counter's value"),
+      changedAt: numberOf(changedAt, "A stored counter's change time"),
+    })
+  }
+  const answer: StoredAnswer<Value> = { value: valueOf(fields.value), counters }
+  if (fields.commit !== undefined) {
+    const { seq, timestamp } = fieldsOf(fields.commit, "A stored answer's commit")
+    answer.commit = {
+      seq: numberOf(seq, "A stored answer's commit seq"),
+      timestamp: numberOf(timestamp, "A stored answer's commit time"),
+    }
+  }
+  return answer
+}
+
+/** A route registered, refused because its incarnation is dropped or closing, or not, as `registerLease()` says. */
+type RegisterWire = LeaseRegistered | 'dropped'
 /** A route renewed, lapsed on its own, or deleted with its dropped incarnation. */
 type RenewWire = 'renewed' | 'lapsed' | 'dropped'
 
 const ROOM_MAINTENANCE_RETRY_MS = 30_000
+/** How long a join's answer is kept for a copy of it: a copy that comes past the join's deadline has no caller waiting
+ *  for it. */
+const ANSWER_KEPT_MS = ROOM_JOIN_DEADLINE_MS
+/** When the alarm hands on a stored commit whose hand-on this run of the object hasn't settled. */
+const ROOM_HANDOFF_RESUME_MS = 10_000
 const SEMANTIC_LANE: LaneId = { kind: 'semantic' }
+const CONTROL_LANE: LaneId = { kind: 'control' }
 
 /** Room's part of a Durable Object that is a room's authority, fanning out through Broadcast's `regions`. Its tables are
  *  created on first use. */
 class RoomAuthority {
-  private readonly ctx: DurableObjectState
+  private readonly ctx: { storage: DurableStorage; waitUntil(promise: Promise<unknown>): void }
   private readonly getNamespace: () => TelefuncExtensionNamespace
-  private readonly fanout: Fanout
+  private readonly regions: CloudflareRegions
   /** Its calls to its listing's region directory, which reach it in the order the listing changed. */
   private readonly directoryCalls = new OrderedStubs<RegionDirectoryStub>()
+  /** The listing's versions this run is sending, one call at a time, until none is unsent. */
+  private showing: Promise<void> | null = null
+  private directoryUnavailable = false
+  /** The alarm as this run set it, or undefined until it sets one: the first schedule of a run sets it, whatever an
+   *  earlier run had set. */
+  private alarmAt: number | null | undefined = undefined
+  /** The stored commits this run of the object is handing on, each to why its hand-on lost it, or null. */
+  private readonly handingOn = new Map<string, Promise<string | null>>()
+  /** Whether this run handed on what an earlier one stored and didn't. */
+  private resumed = false
   private schema = false
 
-  constructor(ctx: DurableObjectState, { regions, getNamespace }: CloudflareExtensionKit) {
+  constructor(ctx: RoomAuthority['ctx'], { regions, getNamespace }: CloudflareExtensionKit) {
     this.ctx = ctx
     this.getNamespace = getNamespace
-    this.fanout = new Fanout({ regions })
+    this.regions = regions
   }
 
   async readHead(): Promise<RoomHead | null> {
@@ -118,25 +216,34 @@ class RoomAuthority {
     return head === null ? null : publicHead(head, head.config)
   }
 
-  async compareExchangeHead(expected: HeadExpectation, next: HeadNext): Promise<HeadExchangeResult> {
+  /** Lists what the head it stores lists, at `place`, in the same transaction: no call but a head's change lists a
+   *  room or unlists it. */
+  async compareExchangeHead(
+    expected: HeadExpectation,
+    next: HeadNext,
+    place: ListingPlace,
+  ): Promise<HeadExchangeResult> {
     const now = Date.now()
-    const outcome = this.transaction((sql) => compareExchangeHead(sql, expected, next, now))
-    await this.scheduleMaintenanceIfNeeded()
+    const outcome = await this.scheduledTransaction((sql) => {
+      const exchanged = compareExchangeHead(sql, expected, next, now)
+      if (exchanged.kind === 'committed') listWithHead(sql, exchanged.head, now, place)
+      return exchanged
+    })
     if (outcome.kind === 'committed') return { kind: 'committed', head: publicHead(outcome.head, outcome.head.config) }
     const { current } = outcome
     return { kind: 'conflict', current: current === null ? null : publicHead(current, current.config) }
   }
 
   async readCells(inc: string, sel: CellSelector): Promise<CellsRead> {
-    return readCells(this.sql(), inc, sel, Date.now())
+    return readCells(this.sql(), inc, cellSelection(sel), Date.now())
   }
 
   async readExpiringCells(inc: string, keys: readonly string[]): Promise<ExpiringCellsRead> {
     return readExpiringCells(this.sql(), inc, keys, Date.now())
   }
 
-  async readCellPage(inc: string, prefix: string, cursor?: string): Promise<CellPage> {
-    return readCellPage(this.sql(), inc, prefix, cursor, Date.now())
+  async readCellPage(inc: string, prefix: string, cursor?: string, beside?: CellsBeside): Promise<CellPage> {
+    return readCellPage(this.sql(), { inc, prefix, cursor, now: Date.now(), beside })
   }
 
   async compareExchangeCells(inc: string, exchange: CellsExchange): Promise<CellsExchangeResult> {
@@ -144,71 +251,165 @@ class RoomAuthority {
     return this.transaction((sql) => compareExchangeCells(sql, inc, exchange, now))
   }
 
-  async commitLane(inc: string, lane: LaneId, payload: Uint8Array, opts?: CommitOptions): Promise<CommitWire> {
+  async commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitWire> {
     const now = Date.now()
     const outcome = this.transaction((sql): StaleCommit | AcceptedCommit => {
-      if (!commitPreconditionHolds(readLiveHead(sql, now), inc, lane.kind, opts?.closingLease, now)) {
+      const { inc, lane } = target
+      const commit = { inc, laneKind: lane.kind, closingLease: opts?.closingLease, now }
+      if (!commitPreconditionHolds(readLiveHead(sql, now), commit)) {
         return { kind: 'stale-incarnation' }
       }
-      if (opts?.requiredCellKeys !== undefined) {
-        const required = readCells(sql, inc, { keys: opts.requiredCellKeys }, now)
-        assert(required.kind === 'read') // the precondition just found this incarnation open
-        const missing = opts.requiredCellKeys.find((cell) => !required.cells.has(cell))
-        if (missing !== undefined) return { kind: 'stale-cell', key: missing }
-      }
-      return commitIn(sql, inc, lane, payload, opts ?? {}, now)
+      const unheld = opts?.required && unheldRequiredCell(opts.required, (key) => heldCell(sql, inc, key, now))
+      if (unheld !== undefined) return { kind: 'stale-cell', key: unheld }
+      return commitIn(sql, { inc, lane, payload, retain: opts?.retain, owner: opts?.owner, now })
     })
     if (outcome.kind !== 'accepted') return outcome
-    return await this.deliver(inc, lane, payload, outcome)
+    return await this.deliver({ target, payload, accepted: outcome })
   }
 
-  /** Runs the operation `request` names in one transaction, which a plan that throws rolls back, then fans its commit
-   *  out. */
-  async runOperation(inc: string, request: RoomOperationRequest): Promise<OperationWire> {
+  /** Runs the operation `request` names in one transaction, which a plan that throws rolls back, then hands its commit
+   *  on. */
+  async runOperation<N extends OperationName>(
+    inc: string,
+    request: RoomOperationRequest<N>,
+  ): Promise<OperationWire<OperationValue[N]>> {
+    const wire = await this.operate(inc, request, undefined)
+    assert(wire !== 'regrant') // only an inbox lease's write is under a grant
+    return wire
+  }
+
+  /** Runs a join as `runOperation()` does, and the same transaction registers the member's exact inbox lease, and
+   *  keeps the answer by the lease's order: a copy of the call that comes within the call's deadline is answered as
+   *  the call was, its commit's loss included, and changes nothing. A join that writes nothing registers nothing. */
+  async runJoinWithInbox(
+    inc: string,
+    args: OperationArgs['join'],
+    inbox: InboxLease,
+  ): Promise<OperationWire<OperationValue['join']> | 'regrant'> {
+    return this.operate(inc, { name: 'join', args }, { lease: inbox, valueOf: joinValueOf })
+  }
+
+  private async operate<N extends OperationName>(
+    inc: string,
+    request: RoomOperationRequest<N>,
+    inbox: CarriedInbox<OperationValue[N]> | undefined,
+  ): Promise<OperationWire<OperationValue[N]> | 'regrant'> {
     assert(Object.hasOwn(ROOM_OPERATIONS, request.name))
     const now = Date.now()
-    const outcome = this.transaction((sql) => {
-      if (!isOpenIncarnation(readLiveHead(sql, now), inc)) return { kind: 'stale-incarnation' } as const
-      const { value, writes } = recordRequest(request, { now, cell: (key) => selectCell(sql, inc, key, now) })
-      for (const prefix of writes.prefixes) dropCellPrefix(sql, inc, prefix)
-      const exchange = { expect: [], mutations: writes.mutations, counts: writes.counts }
-      const exchanged = compareExchangeCells(sql, inc, exchange, now)
-      assert(exchanged.kind === 'committed') // nothing expected, in an incarnation found open
-      for (const member of writes.members) {
-        dropLaneOrderRows(sql, inc, member)
-        for (const lane of listRetained(sql, inc, { member })) deleteRetained(sql, inc, lane)
-        if (retainedOwner(sql, inc, SEMANTIC_LANE) === member) deleteRetained(sql, inc, SEMANTIC_LANE)
-      }
-      for (const cell of writes.expiring) writeExpiringCell(sql, inc, cell, now)
-      const commit = writes.commit === null ? null : commitIn(sql, inc, OPERATION_COMMIT_LANE, writes.commit, {}, now)
-      const expiring = writes.expiring.length > 0
-      return { kind: 'done', value, counters: exchanged.counters, commit, payload: writes.commit, expiring } as const
-    })
+    // The inbox lease it registers, and the order the session sent it under, by which its answer is kept.
+    const carried =
+      inbox === undefined ? null : { inbox, lease: { ...routeLease(inbox.lease.route), order: inbox.lease.order } }
+    // The value of a plan that wrote nothing, whose transaction then rolls back the inbox lease it registered.
+    const unwritten: { plan: Unwritten<OperationValue[N]> | null } = { plan: null }
+    let outcome: OperationOutcome<OperationValue[N]>
+    try {
+      outcome = this.transaction((sql) => {
+        const planned = operationIn(sql, { inc, request, carried, now })
+        if (planned.kind !== 'unwritten') return planned
+        unwritten.plan = planned
+        throw new NothingWritten()
+      })
+    } catch (error) {
+      if (!(error instanceof NothingWritten) || unwritten.plan === null) throw error
+      return { kind: 'done', value: unwritten.plan.value, counters: new Map() }
+    }
+    if (outcome.kind === 'regrant') return 'regrant'
+    if (outcome.kind === 'repeated') return this.answerAgain(inc, outcome)
     if (outcome.kind !== 'done') return outcome
-    // The alarm deletes the expiring cells, as no server may be on the room by then.
-    if (outcome.expiring) await this.scheduleMaintenanceIfNeeded()
-    const { value, counters, commit, payload } = outcome
-    if (commit === null || payload === null) return { kind: 'done', value, counters }
-    return { kind: 'done', value, counters, commit: await this.deliver(inc, OPERATION_COMMIT_LANE, payload, commit) }
+    const { value, counters, handoff } = outcome
+    // In this turn, so it leaves before anything committed after it.
+    const handing = handoff === null ? null : this.handOn(handoff)
+    // The alarm deletes the expiring cells and the stored answer, as no server may be on the room by then, and hands on
+    // a commit whose hand-on didn't settle.
+    if (outcome.expiring || handoff !== null || carried !== null) await this.scheduleMaintenanceIfNeeded()
+    const done: OperationWire<OperationValue[N]> = { kind: 'done', value, counters }
+    if (inbox !== undefined) done.registered = true
+    if (handoff !== null && handing !== null) done.commit = await receiptOf(handoff, handing)
+    return done
+  }
+
+  /** A copy of an operation that registered its inbox lease: answered as the operation was, its commit's loss
+   *  included, once its hand-on settled. */
+  private async answerAgain<Value>(inc: string, { answer, lost }: Repeated<Value>): Promise<OperationWire<Value>> {
+    const { value, counters, commit } = answer
+    if (commit === undefined) return { kind: 'done', value, counters, registered: true }
+    this.resumeHandoffs()
+    const handing = this.handingOn.get(
+      handoffKey({ inc, laneKey: encodeLaneKey(OPERATION_COMMIT_LANE), seq: commit.seq }),
+    )
+    // One this run isn't handing on was handed on before, as its answer says.
+    const receipt = await receiptOf(commit, handing ?? Promise.resolve(lost))
+    return { kind: 'done', value, counters, commit: receipt, registered: true }
+  }
+
+  /** Hands every commit an earlier run of the object stored and didn't hand on, in commit order, before anything this
+   *  run commits; once per run, and again on the alarm. */
+  private resumeHandoffs(again = false): void {
+    if (this.resumed && !again) return
+    this.resumed = true
+    for (const handoff of listHandoffs(this.sql())) this.ctx.waitUntil(this.handOn(handoff))
+  }
+
+  /** Hands a stored commit on to the session DOs subscribed to its lane now, once per run of the object; its row goes
+   *  once the hand-on settled, lost or not. */
+  private handOn(handoff: Handoff): Promise<string | null> {
+    this.resumeHandoffs()
+    const key = handoffKey(handoff)
+    const handing = this.handingOn.get(key)
+    if (handing !== undefined) return handing
+    const { inc, laneKey, seq, timestamp, payload } = handoff
+    const routes = liveLeases(this.sql(), [routeScope(inc, laneKey)], Date.now(), routeHolder)
+    const delivery = this.forward({ inc, laneKeys: [laneKey], routes, payload, info: { seq, timestamp }, owed: true })
+    const handed = this.settleHandOn(handoff, delivery)
+    this.handingOn.set(key, handed)
+    return handed
+  }
+
+  /** Once `handoff`'s hand-on settled, its row goes, and the answer of the operation that committed it keeps why it was
+   *  lost, if it was, in the same transaction. */
+  private async settleHandOn(handoff: Handoff, delivery: Promise<void>): Promise<string | null> {
+    const lost = await lostReason(delivery)
+    try {
+      this.transaction((sql) => {
+        deleteHandoff(sql, handoff)
+        if (lost !== null) recordAnswerLoss(sql, handoff.inc, handoff.seq, lost)
+      })
+    } finally {
+      this.handingOn.delete(handoffKey(handoff))
+    }
+    return lost
   }
 
   /** Fans a commit out; an inbox or control commit's receipt waits for its handoff. */
-  private async deliver(
-    inc: string,
-    lane: LaneId,
-    payload: Uint8Array,
-    { mark, laneKeys, routes }: AcceptedCommit,
-  ): Promise<AcceptedCommitWire> {
-    const delivery = this.fanout.send(inc, laneKeys, routes, payload, mark)
+  private async deliver({ target, payload, accepted }: Delivered): Promise<AcceptedCommitWire> {
+    this.resumeHandoffs()
+    const { roomId, inc, lane } = target
+    const { mark, laneKeys, routes } = accepted
+    const owed = lane.kind === 'inbox' || lane.kind === 'control'
+    const delivery = this.forward({ inc, laneKeys, routes, payload, info: mark, owed })
     const receipt: AcceptedCommitWire = { kind: 'accepted', seq: mark.seq, timestamp: mark.timestamp }
-    if (lane.kind !== 'inbox' && lane.kind !== 'control') {
+    if (!owed) {
       // No committer awaits a data or binary frame's handoff, so a lost one is reported here.
-      void reportIfLost(delivery, routes, lane)
+      this.ctx.waitUntil(reportIfLost(delivery, roomId, lane))
       return receipt
     }
-    const lost = await lostReason(delivery)
+    const lost =
+      lane.kind === 'inbox' && routes.length === 0
+        ? `no session holds the inbox of '${lane.member}'`
+        : await lostReason(delivery)
     if (lost !== null) receipt.lost = lost
     return receipt
+  }
+
+  /** Hands a frame committed on `laneKeys` to the session DO of every route, once per session DO however many of the
+   *  lanes it subscribes to; the returned delivery resolves once each took it, and rejects once one failed to take
+   *  it, or, where `owed`, had no receiver for it. The incarnation picks one coordinator per bucket, preserving
+   *  commit order at each session DO. */
+  private forward({ inc, laneKeys, routes, payload, info, owed }: Forward): Promise<void> {
+    const members = new Map(routes.map(({ holder, bucket }) => [holder, { member: holder, bucket }]))
+    const routed = laneKeys.map((laneKey) => laneRoute(inc, laneKey))
+    const delivery = owed ? { routes: routed, payload, info, owed: true as const } : { routes: routed, payload, info }
+    return this.regions.forward(ROOM_CLOUDFLARE_PREFIX + inc, delivery, members.values())
   }
 
   async readLaneOrder(inc: string, lane: LaneId): Promise<OrderingInfo | null> {
@@ -220,15 +421,19 @@ class RoomAuthority {
   }
 
   async listRetained(inc: string, of?: RetainedOf): Promise<LaneId[]> {
-    return listRetained(this.sql(), inc, of)
+    return listRetained(this.sql(), inc, of === undefined ? undefined : retainedSelection(of))
   }
 
-  async registerRoute(route: RouteInstallation): Promise<RegisterWire> {
+  /** A grant for a session DO's writes of routes here (`leases.ts` of core). */
+  async grantHolder(sessionDoId: string): Promise<number> {
+    return this.scheduledTransaction((sql) => grantHolder(sql, sessionDoId, Date.now()))
+  }
+
+  async registerRoute(route: RouteInstallation, order: LeaseOrder): Promise<RegisterWire> {
     const now = Date.now()
     const registration = this.transaction((sql): RegisterWire => {
       if (!isOpenIncarnation(readLiveHead(sql, now), route.inc)) return 'dropped'
-      upsertRoute(sql, route, now)
-      return 'registered'
+      return leaseRegistered(registerLease(sql, { lease: routeLease(route), order, now }))
     })
     if (registration === 'registered') await this.scheduleMaintenanceIfNeeded()
     return registration
@@ -238,98 +443,140 @@ class RoomAuthority {
    *  subscription. */
   async renewRoutes(routes: RouteInstallation[]): Promise<RenewWire[]> {
     const now = Date.now()
-    const renewals = this.transaction((sql) =>
+    return this.scheduledTransaction((sql) =>
       routes.map((route): RenewWire => {
-        if (renewRoute(sql, route, now)) return 'renewed'
+        if (renewLease(sql, { lease: routeLease(route), now }) === 'renewed') return 'renewed'
         return hasIncarnation(sql, route.inc) ? 'lapsed' : 'dropped'
       }),
     )
-    await this.scheduleMaintenanceIfNeeded()
-    return renewals
   }
 
-  async unsubscribeRoute(route: RouteInstallation): Promise<void> {
-    this.transaction((sql) => deleteRoute(sql, route))
-    await this.scheduleMaintenanceIfNeeded()
+  async unsubscribeRoute(route: RouteInstallation, order: LeaseOrder): Promise<LeaseRemoved> {
+    const lease = routeLease(route)
+    return this.scheduledTransaction((sql) => removeLease(sql, { lease, order, now: Date.now() }))
   }
 
   async dropIncarnation(inc: string): Promise<void> {
-    this.transaction((sql) => dropIncarnationRows(sql, inc))
-    await this.scheduleMaintenanceIfNeeded()
-  }
-
-  /** Lists the room, and tells its region's directory when `incTag` is new here: `bucket`'s, if it is the room's first
-   *  listing. */
-  async directoryPut(
-    roomId: string,
-    incTag: string,
-    checkAt: number,
-    minDelayMs: number,
-    bucket: string,
-  ): Promise<void> {
-    const at = Math.max(checkAt, Date.now() + minDelayMs)
-    const newlyListedIn = this.transaction((sql) => {
-      const listed = readListing(sql, roomId) === incTag
-      writeListing(sql, roomId, incTag, at)
-      const listedIn = claimListingBucket(sql, bucket)
-      return listed ? null : listedIn
+    await this.scheduledTransaction((sql) => {
+      if (readLiveHead(sql, Date.now())?.currentInc !== inc) dropIncarnationRows(sql, inc)
     })
-    await Promise.all([
-      newlyListedIn !== null && this.callDirectory(newlyListedIn, (directory) => directory.add(roomId, incTag)),
-      this.scheduleMaintenanceIfNeeded(),
-    ])
   }
 
-  /** Its region directory forgets `incTag` even when the listing here is gone or newer, as after an alarm that couldn't
-   *  reach it. */
-  async directoryDelete(roomId: string, incTag: string): Promise<void> {
-    this.transaction((sql) => deleteListing(sql, roomId, incTag))
-    await this.unlistInItsRegion(roomId, incTag)
+  /** Sends the listing to its region's directory, waiting for the directory's answer; a call that fails leaves it due
+   *  for the alarm. With `readVersion`, the version a repair found the directory showing, it sends it also when the
+   *  directory has it, unless the listing is still at that version. */
+  async directoryShow(readVersion?: string): Promise<void> {
+    const now = Date.now()
+    await this.scheduledTransaction((sql) => {
+      settleListing(sql, now)
+      if (readVersion !== undefined) relistOver(sql, Number(readVersion), now)
+    })
+    // The listing is stored: what the directory shows of it follows, here or from the alarm.
+    await this.showInDirectory()
   }
 
-  async directoryGet(roomId: string): Promise<string | undefined> {
-    return readListing(this.sql(), roomId)
+  async directoryGet(): Promise<Omit<DirectoryEntry, 'roomId'> | undefined> {
+    return readListedEntry(this.sql())
   }
 
   async alarm(): Promise<void> {
+    // Cloudflare unsets the alarm that runs this.
+    this.alarmAt = null
     try {
-      const unlisted = this.runSweep(Date.now())
-      if (unlisted) await this.unlistInItsRegion(unlisted.roomId, unlisted.incTag)
+      this.resumeHandoffs(true)
+      this.finishStoppedClose(Date.now())
+      await Promise.allSettled(this.handingOn.values())
+      this.runSweep(Date.now())
+      await this.scheduleMaintenanceIfNeeded()
+      await this.showInDirectory()
     } finally {
       await this.scheduleMaintenanceIfNeeded()
     }
   }
 
-  /** Storage only: a session whose route lapsed or whose incarnation went learns it at its next renewal. Returns the
-   *  listing it deleted, for its region directory to forget too. */
-  private runSweep(now: number): DirectoryPage['entries'][number] | null {
-    return this.transaction((sql) => {
-      const unlisted = settleDueListing(sql, now)
+  /** Finishes the close of a closing head whose close lease ran out, as its closer would have (`finishClose()`): in one
+   *  transaction its `closed` frame, stored until handed on, and its closed tombstone, which unlists the room. The
+   *  frame is handed on to the routes of its incarnation, which the sweep then drops as orphaned. */
+  private finishStoppedClose(now: number): void {
+    const handoff = this.transaction((sql): Handoff | null => {
+      const head = readLiveHead(sql, now)
+      if (head?.state !== 'closing' || head.closeLease === undefined || head.closeLease.until >= now) return null
+      const inc = head.currentInc
+      assert(inc !== null) // a closing head names its incarnation
+      const handoff = storeCommit(sql, { inc, lane: CONTROL_LANE, payload: encodeRoomRecord({ __r: 'closed' }), now })
+      const closed = compareExchangeHead(
+        sql,
+        { form: 'finalize', rev: head.rev, lease: head.closeLease.id },
+        {
+          head: { rev: crypto.randomUUID(), currentInc: null, state: 'closed', config: head.config },
+          ttlMs: ROOM_TOMBSTONE_TTL_MS,
+        },
+        now,
+      )
+      assert(closed.kind === 'committed') // the closing head just read, under its own lease
+      listWithHead(sql, closed.head, now)
+      return handoff
+    })
+    if (handoff !== null) void this.handOn(handoff)
+  }
+
+  /** Storage only: a session whose route lapsed or whose incarnation went learns it at its next renewal, and the
+   *  listing of a lapsed head goes. */
+  private runSweep(now: number): void {
+    this.transaction((sql) => {
+      settleListing(sql, now)
       const currentInc = readLiveHead(sql, now)?.currentInc ?? null
       deleteLapsedHead(sql, now)
-      deleteExpiredRoutes(sql, now)
+      sweepLeases(sql, now)
       deleteExpiredCells(sql, now)
+      deleteExpiredAnswers(sql, now)
       for (const inc of listOrphanIncarnations(sql, currentInc)) dropIncarnationRows(sql, inc)
-      return unlisted
     })
   }
 
-  private async unlistInItsRegion(roomId: string, incTag: string): Promise<void> {
-    const listedIn = readListingBucket(this.sql())
-    if (listedIn !== null) await this.callDirectory(listedIn, (directory) => directory.remove(roomId, incTag))
+  /** The listing's unsent version to its region's directory, and each newer one that comes meanwhile; one whose call
+   *  fails is due again a retry from now. */
+  private showInDirectory(): Promise<void> {
+    this.showing ??= this.sendListing().finally(() => {
+      this.showing = null
+    })
+    return this.showing
   }
 
-  private callDirectory(bucket: string, invoke: (directory: RegionDirectoryStub) => Promise<void>): Promise<void> {
-    return this.directoryCalls.call(bucket, () => openRegionDirectory(this.getNamespace(), bucket), invoke)
+  private async sendListing(): Promise<void> {
+    for (let unsent = readUnsentListing(this.sql()); unsent !== null; unsent = readUnsentListing(this.sql())) {
+      const { roomId, incTag, bucket, version } = unsent
+      const open = () => openRegionDirectory(this.getNamespace(), bucket)
+      try {
+        const show = (directory: RegionDirectoryStub) => directory.show(roomId, incTag, version)
+        const options = { deadline: Date.now() + LEASE_CALL_DEADLINE_MS }
+        await this.directoryCalls.call({ target: bucket, open, invoke: show, options })
+      } catch (error) {
+        if (!this.directoryUnavailable)
+          console.error(new Error(`Could not sync Room directory for '${roomId}'`, { cause: error }))
+        this.directoryUnavailable = true
+        await this.scheduledTransaction((sql) => resendListing(sql, version, Date.now() + ROOM_MAINTENANCE_RETRY_MS))
+        return
+      }
+      this.directoryUnavailable = false
+      await this.scheduledTransaction((sql) => resendListing(sql, version, null))
+    }
   }
 
   /** The schema is created outside the transaction, so a refused first write can't roll it back. */
-  private transaction<T>(fn: (sql: SqlStorage) => T): T {
+  private transaction<T>(fn: (sql: SqlStore) => T): T {
     const sql = this.sql()
     return this.ctx.storage.transactionSync(() => fn(sql))
   }
 
-  private sql(): SqlStorage {
+  /** Runs `fn` in a transaction, then sets the alarm to what it stored. */
+  private async scheduledTransaction<T>(fn: (sql: SqlStore) => T): Promise<T> {
+    const result = this.transaction(fn)
+    await this.scheduleMaintenanceIfNeeded()
+    return result
+  }
+
+  private sql(): SqlStore {
     if (!this.schema) {
       initSchema(this.ctx.storage.sql)
       this.schema = true
@@ -337,51 +584,188 @@ class RoomAuthority {
     return this.ctx.storage.sql
   }
 
-  private async scheduleMaintenanceIfNeeded(): Promise<void> {
+  /** Sets the alarm to the next deadline in the turn of the write that stored it, with no `await` between them, so
+   *  both are stored or neither. */
+  private scheduleMaintenanceIfNeeded(): Promise<void> {
     const now = Date.now()
     const deadline = nextMaintenanceDeadline(this.sql(), now)
-    const currentAlarm = await this.ctx.storage.getAlarm()
+    const current = this.alarmAt
     if (deadline === null) {
-      if (currentAlarm !== null) await this.ctx.storage.deleteAlarm()
-      return
+      if (current === null) return Promise.resolve()
+      this.alarmAt = null
+      return this.ctx.storage.deleteAlarm()
     }
     const nextAlarm = deadline <= now ? now + ROOM_MAINTENANCE_RETRY_MS : deadline
-    if (currentAlarm === nextAlarm) return
+    if (current === nextAlarm) return Promise.resolve()
     // Never postpone an already-scheduled retry for work that is due now.
-    if (deadline <= now && currentAlarm !== null && currentAlarm <= nextAlarm) return
-    await this.ctx.storage.setAlarm(nextAlarm)
+    if (deadline <= now && current !== undefined && current !== null && current <= nextAlarm) return Promise.resolve()
+    this.alarmAt = nextAlarm
+    return this.ctx.storage.setAlarm(nextAlarm)
   }
 }
 
+/** An operation's transaction: a copy answered as kept, which it looks up before the current head; then a stale
+ *  incarnation, a refused inbox lease, a carried plan that writes nothing, or the plan applied, its commit stored for
+ *  the caller to hand on. */
+function operationIn<N extends OperationName>(
+  sql: SqlStore,
+  { inc, request, carried, now }: OperationIn<N>,
+): OperationOutcome<OperationValue[N]> | Unwritten<OperationValue[N]> {
+  if (carried !== null) {
+    const kept = readStoredAnswer(sql, carried.lease)
+    if (kept !== null)
+      return { kind: 'repeated', answer: storedAnswerOf(kept.answer, carried.inbox.valueOf), lost: kept.lost }
+  }
+  if (!isOpenIncarnation(readLiveHead(sql, now), inc)) return { kind: 'stale-incarnation' }
+  const lease = carried?.lease ?? null
+  const refusal = lease === null ? null : inboxRefusal(registerLease(sql, { lease, order: lease.order, now }))
+  if (refusal !== null) return refusal
+  const { value, writes } = recordRequest(request, {
+    now,
+    cell: (key) => heldCell(sql, inc, key, now)?.bytes,
+    lapsed: (key) => heldCell(sql, inc, key, now)?.lapsed === true,
+  })
+  if (lease !== null && writesNothing(writes)) return { kind: 'unwritten', value }
+  const applied = applyOperation(sql, { inc, value, writes, now })
+  if (lease !== null) keepAnswer(sql, { lease, inc, applied, now })
+  return applied
+}
+
 /** Orders a commit on `lane` in a transaction that found the incarnation open, and retains it with `retain`. */
-function commitIn(
-  sql: SqlStorage,
-  inc: string,
-  lane: LaneId,
-  payload: Uint8Array,
-  { retain, owner }: Pick<CommitOptions, 'retain' | 'owner'>,
-  now: number,
-): AcceptedCommit {
+function commitIn(sql: SqlStore, { inc, lane, payload, retain, owner, now }: CommitIn): AcceptedCommit {
   const key = encodeLaneKey(lane)
   const mark = advanceOrder(sql, inc, key, now)
-  if (retain === true) installRetained(sql, inc, lane, payload, mark, owner)
+  if (retain === true) installRetained(sql, { inc, lane, payload, mark, owner })
   // A binary commit also reaches its member's every-track lane and its track's every-member lane.
   const laneKeys =
     lane.kind === 'binary' ? [key, everyTrackLaneKey(lane.member), everyMemberLaneKey(lane.track)] : [key]
-  return { kind: 'accepted', mark, laneKeys, routes: snapshotRoutes(sql, inc, laneKeys, now) }
+  const routes = liveLeases(
+    sql,
+    laneKeys.map((laneKey) => routeScope(inc, laneKey)),
+    now,
+    routeHolder,
+  )
+  return { kind: 'accepted', mark, laneKeys, routes }
 }
 
-function selectCell(sql: SqlStorage, inc: string, key: string, now: number): Uint8Array | undefined {
-  const read = readCells(sql, inc, { keys: [key] }, now)
-  assert(read.kind === 'read') // the operation found this incarnation open
-  return read.cells.get(key)
+/** An operation's outcome in its transaction. */
+type OperationOutcome<Value> =
+  | OperationApplied<Value>
+  | { kind: 'stale-incarnation' }
+  | { kind: 'overtaken' }
+  | { kind: 'regrant' }
+  | Repeated<Value>
+/** A carried operation's plan that wrote nothing: its transaction rolls back the inbox lease it registered. */
+type Unwritten<Value> = { kind: 'unwritten'; value: Value }
+/** A copy of an operation, answered as the operation was. */
+type Repeated<Value> = { kind: 'repeated'; answer: StoredAnswer<Value>; lost: string | null }
+/** An operation, with the inbox lease it registers and keeps its answer by, if it carries one. */
+type OperationIn<N extends OperationName> = {
+  inc: string
+  request: RoomOperationRequest<N>
+  carried: { inbox: CarriedInbox<OperationValue[N]>; lease: AnswerKey & { lease: string; bucket: string } } | null
+  now: number
+}
+/** A commit on `lane` of `inc`, retained where `retain`, from `owner`. */
+type CommitIn = { inc: string; lane: LaneId; payload: Uint8Array; retain?: boolean; owner?: string; now: number }
+/** A commit stored until handed on. */
+type StoredCommit = { inc: string; lane: LaneId; payload: Uint8Array; now: number }
+type PlannedWrites<Value> = { inc: string; value: Value; writes: OperationWrites; now: number }
+/** An applied operation's answer, kept by its inbox `lease`. */
+type KeptOperation<Value> = { lease: AnswerKey; inc: string; applied: OperationApplied<Value>; now: number }
+/** An accepted commit to fan out. */
+type Delivered = { target: CommitTarget; payload: Uint8Array; accepted: AcceptedCommit }
+/** A frame committed on `laneKeys`, for the session DO of every route; `owed` where a receiver must take it. */
+type Forward = {
+  inc: string
+  laneKeys: readonly string[]
+  routes: RouteHolder[]
+  payload: Uint8Array
+  info: OrderingInfo
+  owed: boolean
+}
+type OperationApplied<Value> = {
+  kind: 'done'
+  value: Value
+  counters: Map<string, CellCounter>
+  /** Its commit, stored until handed on, or null where it committed nothing. */
+  handoff: Handoff | null
+  expiring: boolean
 }
 
-/** A commit nobody subscribes to has no route. A delivery that can be lost has one, and each route is this room's. */
-async function reportIfLost(delivery: Promise<void>, routes: RouteInstallation[], lane: LaneId): Promise<void> {
+/** Rolls back an inbox lease's registration where its plan wrote nothing. */
+class NothingWritten extends Error {}
+
+/** Why an operation's inbox lease registration refuses it, or null where it registered. */
+function inboxRefusal(written: LeaseRegistered | 'repeated'): { kind: 'regrant' } | { kind: 'overtaken' } | null {
+  if (written === 'registered') return null
+  if (written === 'regrant') return { kind: 'regrant' }
+  // A later write of the session's on the inbox came first, or this copy came once its answer's time was over.
+  return { kind: 'overtaken' }
+}
+
+/** Keeps an operation's answer by its inbox lease's order, for a copy of it that comes again. */
+function keepAnswer<Value>(sql: SqlStore, { lease, inc, applied, now }: KeptOperation<Value>): void {
+  const { value, counters, handoff } = applied
+  const answer: StoredAnswer<Value> = { value, counters }
+  if (handoff !== null) answer.commit = { seq: handoff.seq, timestamp: handoff.timestamp }
+  const commitSeq = handoff?.seq ?? null
+  storeAnswer(sql, { key: lease, inc, answer: encodeRoomRecord(answer), commitSeq, keptUntil: now + ANSWER_KEPT_MS })
+}
+
+function writesNothing({ prefixes, members, mutations, counts, expiring, commit }: OperationWrites): boolean {
+  return [prefixes, members, mutations, counts, expiring].every((writes) => writes.length === 0) && commit === null
+}
+
+/** Applies a plan's writes in a transaction that found `inc` open; its commit is stored until handed on. */
+function applyOperation<Value>(
+  sql: SqlStore,
+  { inc, value, writes, now }: PlannedWrites<Value>,
+): OperationApplied<Value> {
+  for (const prefix of writes.prefixes) dropCellPrefix(sql, inc, prefix)
+  const exchange = { expect: [], mutations: writes.mutations, counts: writes.counts }
+  const exchanged = compareExchangeCells(sql, inc, exchange, now)
+  assert(exchanged.kind === 'committed') // nothing expected, in an incarnation found open
+  for (const member of writes.members) {
+    dropLaneOrderRows(sql, inc, member)
+    for (const lane of listRetained(sql, inc, { kind: 'binary-all', member })) deleteRetained(sql, inc, lane)
+    if (retainedOwner(sql, inc, SEMANTIC_LANE) === member) deleteRetained(sql, inc, SEMANTIC_LANE)
+  }
+  for (const cell of writes.expiring) writeExpiringCell(sql, { inc, cell, now })
+  const handoff =
+    writes.commit === null ? null : storeCommit(sql, { inc, lane: OPERATION_COMMIT_LANE, payload: writes.commit, now })
+  return { kind: 'done', value, counters: exchanged.counters, handoff, expiring: writes.expiring.length > 0 }
+}
+
+/** Orders a commit on `lane` and stores it until handed on. */
+function storeCommit(sql: SqlStore, { inc, lane, payload, now }: StoredCommit): Handoff {
+  const laneKey = encodeLaneKey(lane)
+  const { seq, timestamp } = advanceOrder(sql, inc, laneKey, now)
+  const handoff = { inc, laneKey, seq, timestamp, payload }
+  storeHandoff(sql, handoff, now + ROOM_HANDOFF_RESUME_MS)
+  return handoff
+}
+
+/** A stored commit's receipt, once its hand-on settled. */
+async function receiptOf(
+  { seq, timestamp }: { seq: number; timestamp: number },
+  handing: Promise<string | null>,
+): Promise<AcceptedCommitWire> {
+  const receipt: AcceptedCommitWire = { kind: 'accepted', seq, timestamp }
+  const lost = await handing
+  if (lost !== null) receipt.lost = lost
+  return receipt
+}
+
+function handoffKey({ inc, laneKey, seq }: Pick<Handoff, 'inc' | 'laneKey' | 'seq'>): string {
+  return JSON.stringify([inc, laneKey, seq])
+}
+
+/** A data or binary frame a subscribed session DO didn't take is reported as lost on its room's lane. */
+async function reportIfLost(delivery: Promise<void>, roomId: string, lane: LaneId): Promise<void> {
   try {
     await delivery
   } catch (error) {
-    reportLaneLost(routes[0]!.roomId, lane, String(error))
+    reportLaneLost(roomId, lane, String(error))
   }
 }

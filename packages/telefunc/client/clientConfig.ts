@@ -1,17 +1,11 @@
 export { configUser as config }
-export { resolveClientConfig }
+export { resolveClientConfig, getClientExtensionTypes }
 export { getStreamTransport }
 
 import { assertUsage, assertWarning } from '../utils/assert.js'
 import { isObject } from '../utils/isObject.js'
-import type { LazyResponseTypes, TelefuncClientExtension } from './extensions.js'
-import type {
-  ReplacerType,
-  ReviverType,
-  TypeContract,
-  ClientReplacerContext,
-  ClientReviverContext,
-} from '../wire-protocol/values/types.js'
+import type { TelefuncClientExtension } from './extensions.js'
+import type { Endpoint } from './remoteTelefunctionCall/resolveEndpoint.js'
 import {
   DEFAULT_CLIENT_CHANNEL_TRANSPORTS,
   DEFAULT_STREAM_TRANSPORT,
@@ -54,17 +48,6 @@ type ConfigUser = {
   channel: ChannelConfigUser
   /** Registered client extensions. Use `config.extensions.push(ext)` to add. */
   extensions: TelefuncClientExtension[]
-}
-
-type ConfigResolved = {
-  telefuncUrl: string
-  headers: Record<string, string> | null
-  fetch: typeof globalThis.fetch | null
-  stream?: StreamConfigUser
-  channel: { transports: ChannelTransports }
-  extensionResponseTypes: ReviverType<TypeContract, ClientReviverContext>[]
-  extensionLazyResponseTypes: LazyResponseTypes[]
-  extensionRequestTypes: ReplacerType<TypeContract, ClientReplacerContext>[]
 }
 
 const configState: ConfigUser = { stream: {}, channel: {}, extensions: [] }
@@ -123,13 +106,20 @@ const configUser: ConfigUser = new Proxy({} as ConfigUser, {
   },
 })
 
-function resolveClientConfig(): ConfigResolved {
+/** The endpoint of the `.telefunc` files' stubs. */
+function resolveClientConfig(): Endpoint {
   return {
-    headers: configState.headers ?? configState.httpHeaders ?? null,
+    headers: configState.headers ?? configState.httpHeaders,
     telefuncUrl: configState.telefuncUrl || '/_telefunc',
-    fetch: configState.fetch ?? null,
+    fetch: configState.fetch,
     stream: configState.stream.transport ? { ...configState.stream } : undefined,
     channel: { transports: configState.channel.transports ?? [...DEFAULT_CLIENT_CHANNEL_TRANSPORTS] },
+  }
+}
+
+/** The extensions' types, which every call uses: a stub's, and a `createClient()` client's. */
+function getClientExtensionTypes() {
+  return {
     extensionResponseTypes: configState.extensions.flatMap((ext) => ext.responseTypes ?? []),
     extensionLazyResponseTypes: configState.extensions.flatMap((ext) => ext.lazyResponseTypes ?? []),
     extensionRequestTypes: configState.extensions.flatMap((ext) => ext.requestTypes ?? []),
@@ -196,11 +186,4 @@ function applyChannelConfig(val: unknown): void {
   configState.channel = next
 }
 
-export type {
-  ConfigUser,
-  ConfigResolved,
-  StreamConfigUser,
-  ChannelConfigUser,
-  ChannelTransports,
-  TelefuncClientExtension,
-}
+export type { ConfigUser, StreamConfigUser, ChannelConfigUser, ChannelTransports, TelefuncClientExtension }

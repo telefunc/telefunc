@@ -9,11 +9,12 @@ export {
   disposeBackend,
 }
 export type { PlaneDefinition }
+import { onBroadcastTransportChange } from '../../node/server/serverConfig.js'
 import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import type { BroadcastDriver, PlaneKey, SubscriptionDriver } from './driver.js'
-import { BroadcastPlane } from './broadcast/BroadcastPlane.js'
-import { TransportBroadcastDriver, type BroadcastTransport } from './broadcast/TransportBroadcastDriver.js'
-import { MemoryBackend } from './memory/MemoryBackend.js'
+import { BroadcastPlane } from './BroadcastPlane.js'
+import { TransportBroadcastDriver, type BroadcastTransport } from './TransportBroadcastDriver.js'
+import { MemoryBackend } from './MemoryBackend.js'
 import { assertUsage } from '../../utils/assert.js'
 import { getOrCreate } from '../../utils/getOrCreate.js'
 
@@ -33,6 +34,7 @@ type PlaneDriver = SubscriptionDriver<never>
 
 /** An extension's plane, which `backendPlane()` builds once per installed backend. */
 type PlaneDefinition<Kit, Driver extends PlaneDriver, Plane extends BackendPlane> = {
+  readonly name: string
   /** The key a backend serves it under in `planes`. */
   readonly key: PlaneKey<string, Kit, Driver>
   /** What the extension gives a backend's `planes` entry to build its driver with. */
@@ -58,11 +60,18 @@ const state = getGlobalObject<{
 
 const FALLBACK_KEY = [Symbol.for('telefunc.memoryBackend')]
 
+onBroadcastTransportChange(configureBroadcastTransport)
+
 /** Installs the process's one backend and returns it. Re-evaluating an entry with the same `key` returns the installed
  *  one; the key names the factory's configuration, so that backend is the one the factory would build. */
 function installBackend<B extends BroadcastDriver>(factory: () => B, key: readonly unknown[]): B {
   const installed = state.installed
-  if (installed === null) return install(factory, key, false).backend as B
+  if (installed === null) {
+    const backend = factory()
+    install(backend, key, false)
+    return backend
+  }
+  // The same key names the same factory configuration, so the installed backend is the `B` it built.
   if (sameKey(installed.key, key)) return installed.backend as B
   assertUsage(
     !installed.fallback,
@@ -95,14 +104,14 @@ function unfollowBroadcastPlane(follower: BroadcastPlaneFollower): void {
 function getBroadcastPlane(): BroadcastPlane {
   if (state.broadcast) return state.broadcast
   const { transport } = state
-  return (state.broadcast = transport
-    ? transportBroadcastPlane(transport)
-    : new BroadcastPlane({ driver: currentBackend().backend }))
+  const driver = transport ? new TransportBroadcastDriver({ transport }) : currentBackend().backend
+  return (state.broadcast = new BroadcastPlane({ driver, isCurrent: (plane) => state.broadcast === plane }))
 }
 
 /** Broadcast on `transport` alone, apart from the installed one: an add-on's messages on a transport the app gives it. */
 function transportBroadcastPlane(transport: BroadcastTransport): BroadcastPlane {
-  return new BroadcastPlane({ driver: new TransportBroadcastDriver({ transport }) })
+  // No transport replaces it.
+  return new BroadcastPlane({ driver: new TransportBroadcastDriver({ transport }), isCurrent: () => true })
 }
 
 /** The installed backend's `plane`, built on first use. */
@@ -111,16 +120,19 @@ function backendPlane<Kit, Driver extends PlaneDriver, Plane extends BackendPlan
 ): Plane {
   assertUsage(
     !(state.transport && (state.installed?.fallback ?? true)),
-    'config.broadcast.transport configures Broadcast only, and this call needs a full backend: install the Redis ' +
-      'backend or use the Cloudflare adapter.',
+    `config.broadcast.transport configures Broadcast only. To use ${plane.name}, install the Redis backend with \`installRedis()\` or use the Cloudflare adapter.`,
   )
   const installed = currentBackend()
+  // `planes` holds each plane under its own key, a type a `Map` can't tie to its key.
   return getOrCreate(installed.planes, plane.key, () => {
     let driver: Driver
     if (installed.fallback) driver = plane.memoryDriver()
     else {
       const server = installed.backend.planes?.find(({ key }) => key === plane.key)
-      assertUsage(server, `The installed backend doesn't serve ${String(plane.key)}, which this call needs`)
+      assertUsage(
+        server,
+        `The installed backend doesn't support ${plane.name}. Use a backend that supports it, such as \`installRedis()\` or the Cloudflare adapter.`,
+      )
       // servePlane() or serveCloudflarePlane() typed the entry by its key, which is plane.key
       driver = (server.build as (kit: Kit) => Driver)(plane.kit)
     }
@@ -140,9 +152,9 @@ function disposeBackend(): void {
   for (const plane of installed?.planes.values() ?? []) plane.dispose()
 }
 
-function install(factory: () => BroadcastDriver, key: readonly unknown[], fallback: boolean): Installed {
+function install(backend: BroadcastDriver, key: readonly unknown[], fallback: boolean): Installed {
   const installed: Installed = {
-    backend: factory(),
+    backend,
     key,
     fallback,
     planes: new Map(),
@@ -152,7 +164,7 @@ function install(factory: () => BroadcastDriver, key: readonly unknown[], fallba
 }
 
 function currentBackend(): Installed {
-  return state.installed ?? install(() => new MemoryBackend(), FALLBACK_KEY, true)
+  return state.installed ?? install(new MemoryBackend(), FALLBACK_KEY, true)
 }
 
 function sameKey(a: readonly unknown[], b: readonly unknown[]): boolean {

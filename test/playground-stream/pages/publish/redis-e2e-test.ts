@@ -12,7 +12,7 @@ function testRedisReconnect() {
       async () => {
         const result = await getResult('#redis-beside-refused-result')
         refuses = result.refusesChannels !== false
-        if (refuses) expect(result).deep.equal({ refusedReady: 'rejected', published: 'sent', received: ['beside'] })
+        if (refuses) expect(result).deep.equal({ refusedOpened: 'rejected', published: 'sent', received: ['beside'] })
       },
       { timeout: 20_000 },
     )
@@ -27,7 +27,7 @@ function testRedisReconnect() {
       async () => {
         const result = await getResult('#redis-renewal-refused-result')
         refuses = result.refusesChannels !== false
-        if (refuses) expect(result).deep.equal({ ready: 'resolved', reports: 1, heard: ['before'], fresh: ['after'] })
+        if (refuses) expect(result).deep.equal({ opened: 'resolved', reports: 1, heard: ['before'], fresh: ['after'] })
       },
       { timeout: 30_000 },
     )
@@ -57,6 +57,21 @@ function testRedisReconnect() {
         deniedPublishTold: true,
         upChanges: [],
         received: ['allowed-fresh: next to it', 'allowed-up: after', 'allowed-up: first'],
+      })
+    })
+  })
+
+  test("broadcast: publishes across a key's 2^32nd sequence number in Redis reach its subscriber with the seq each publish returned", async () => {
+    await navigate(`${getServerUrl()}/publish`)
+    await page.click('#test-redis-seq-boundary')
+    await autoRetry(async () => {
+      expect(await getResult('#redis-seq-boundary-result')).deep.equal({
+        published: [2 ** 32 - 1, 2 ** 32, 2 ** 32 + 1],
+        received: [
+          { text: 'a', seq: 2 ** 32 - 1 },
+          { text: 'b', seq: 2 ** 32 },
+          { text: 'c', seq: 2 ** 32 + 1 },
+        ],
       })
     })
   })
@@ -95,14 +110,19 @@ function testBroadcastRedisSubscriberDropped() {
     await page.click('#test-redis-subscriber-dropped')
     await autoRetry(
       async () => {
-        const result = await getResult<Record<'text' | 'binary', Record<string, number>> | null>(
+        type Counts = { published: number; publishedWhileDown: number; received: number; reported: number }
+        const { text, binary, bugs } = await getResult<{ text: Counts; binary: Counts; bugs: string[] }>(
           '#redis-subscriber-dropped-result',
         )
-        expect(result).not.toBe(null)
-        for (const { published, received, reported } of Object.values(result!)) {
-          expect(published).toBe(300)
-          expect(reported! > 0).toBe(true)
-          expect(received! + reported!).toBe(300)
+        expect(bugs).deep.equal(['binary', 'text'])
+        for (const [kind, { published, publishedWhileDown, received, reported }] of Object.entries({ text, binary })) {
+          expect({ kind, published, publishedWhileDown }).deep.equal({ kind, published: 300, publishedWhileDown: 100 })
+          // What was published while the connection was down can't have arrived: the row can't pass with nothing lost.
+          expect({ kind, reportedWhileDown: reported >= publishedWhileDown }).deep.equal({
+            kind,
+            reportedWhileDown: true,
+          })
+          expect({ kind, accounted: received + reported }).deep.equal({ kind, accounted: published })
         }
       },
       { timeout: 15_000 },
@@ -150,10 +170,11 @@ function testBroadcastRedisSubscriberDropped() {
           received: ['before', 'beside the failed read'],
           reported: [],
           binary: 'ready',
+          startReads: 2,
         })
       },
       { timeout: 10_000 },
     )
-    expectLog('the start read failed')
+    expectLog("Telefunc's Redis backend can't reach Redis at")
   })
 }

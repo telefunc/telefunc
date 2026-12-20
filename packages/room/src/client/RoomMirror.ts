@@ -1,5 +1,4 @@
 export { RoomMirror }
-export type { RoomMirrorOptions, MirrorEvent }
 
 import {
   joinedMember,
@@ -9,9 +8,8 @@ import {
   type RoomCtrlEnvelope,
   type RoomRosterEvent,
   type RoomSnapshotMetadata,
-  type SenderStamp,
 } from '../shared/protocol.js'
-import { RoomModel, type RoomModelOwner } from '../shared/RoomModel.js'
+import { RoomModel, type RoomModelOwner, type SenderClaim } from '../shared/RoomModel.js'
 import { RosterIntake } from './RosterIntake.js'
 import { heldConnection } from './page.js'
 import type { LeaveCause, Sender } from '../types.js'
@@ -20,8 +18,8 @@ import type { LeaveCause, Sender } from '../types.js'
 type MirrorEvent = RoomRosterEvent | Extract<RoomCtrlEnvelope, { __r: 'join' | 'leave' | 'p-meta' | 'update' }>
 
 type RoomMirrorOptions = {
-  /** The room as the response carried it. */
-  snapshot: RoomSnapshotMetadata
+  /** The room as the response carried it, without the channel it came on. */
+  snapshot: Omit<RoomSnapshotMetadata, 'channelId'>
   /** Every leave the model applies, after its views' callbacks. */
   onMemberLeft: (id: string, cause: LeaveCause) => void
   /** Each member meta the model applies, from an event, an accepted write, a stamp or a roster. */
@@ -42,7 +40,7 @@ class RoomMirror implements RoomModelOwner {
     this.model = new RoomModel({
       roomId: snapshot.roomId,
       meta: snapshot.meta,
-      seed: { members: snapshot.members },
+      seed: snapshot.members,
       metaSeq: snapshot.metaSeq,
       closed: snapshot.closed,
       owner: this,
@@ -70,11 +68,12 @@ class RoomMirror implements RoomModelOwner {
     }
   }
 
-  /** The meta and identity a message's sender had at its send, a newer meta it was stamped with applied first (see
+  /** The meta and identity of a message's sender: the newer of its stamp and the member's meta here, which a newer
+   *  stamp updates first; for a member this side doesn't hold yet, its stamp or the roster still arriving (see
    *  `RoomModel.resolveSender`). */
-  senderOf(stamp: { from: string } & Partial<SenderStamp>): Pick<Sender, 'meta' | 'identity'> {
+  senderOf(stamp: SenderClaim): Pick<Sender, 'meta' | 'identity'> {
     const resolved = this.model.resolveSender(stamp)
-    if (!('entry' in resolved)) return resolved.sender
+    if (resolved.kind === 'snapshot') return resolved.sender
     return { meta: resolved.entry.meta.object, identity: resolved.entry.identity }
   }
 

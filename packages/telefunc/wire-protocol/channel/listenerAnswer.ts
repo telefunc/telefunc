@@ -1,8 +1,8 @@
 export { listenerAnswer, forListener, soleAnswer, TWO_ANSWERS }
 
-import { stringify } from '@brillout/json-serializer/stringify'
 import { HEADER } from '../wire/header.js'
 import type { Registration } from '../../utils/Listeners.js'
+import { stringifyValue } from './channel.js'
 
 /** What `listeners[i]` gets of `value`: bytes of its own, which it may keep or transfer without touching another
  *  listener's. The last takes `value` itself where its buffer holds only it and the `ahead` bytes its frame has before
@@ -14,7 +14,7 @@ function forListener<T>(value: T, listeners: readonly unknown[], i: number, ahea
 }
 
 /** What `soleAnswer` returns once two listeners answered. */
-const TWO_ANSWERS = Symbol('TWO_ANSWERS')
+const TWO_ANSWERS = Symbol.for('telefunc.twoAnswers')
 
 /** Calls each of `listeners` with `data` and `args` in turn, awaiting each, and returns the value of the one that
  *  returned something: `undefined` answers nothing, so listeners that only observe can stand beside the one that
@@ -35,11 +35,13 @@ async function soleAnswer<T, A extends unknown[]>(
   return answer
 }
 
-/** `soleAnswer`, serialized: null once two listeners answered. What `stringify` throws propagates. */
+/** `soleAnswer`, as `serialize` writes it: null once two listeners answered. What `serialize` throws propagates: by
+ *  default, the refusal of bytes in the answer, which JSON would turn into an object. */
 async function listenerAnswer<T>(
   listeners: readonly Registration<(data: T) => unknown>[],
   data: T,
+  serialize: (answer: unknown) => string = (answer) => stringifyValue(answer, 'answer'),
 ): Promise<string | null> {
   const answer = await soleAnswer(listeners, data)
-  return answer === TWO_ANSWERS ? null : stringify(answer)
+  return answer === TWO_ANSWERS ? null : serialize(answer)
 }

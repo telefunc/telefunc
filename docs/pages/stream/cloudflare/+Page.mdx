@@ -1,14 +1,21 @@
-import { Link, Warning, Advanced } from '@brillout/docpress'
+import { Link, Warning } from '@brillout/docpress'
 import { TelefuncStreamBeta } from '../../../components'
-
-**Environment**: server.
 
 <TelefuncStreamBeta />
 
-Use <Link href="/stream">Telefunc Stream</Link> on [Cloudflare](https://cloudflare.com) (its [Cloudflare Workers](https://www.cloudflare.com/products/workers/) platform).
+Use <Link href="/stream">Telefunc Stream</Link> on [Cloudflare Workers](https://www.cloudflare.com/products/workers/).
 
 
 ## Setup
+
+Install Telefunc, Vite, Cloudflare's Vite plugin and Wrangler:
+
+```bash
+npm install telefunc
+npm install --save-dev vite @cloudflare/vite-plugin wrangler
+```
+
+Add the Telefunc handler to your Worker:
 
 ```ts
 // worker.ts
@@ -25,20 +32,24 @@ export default {
     const response = await telefunc.serve({ request, env })
     if (response) return response
 
+    // Your app's other routes
     return new Response('Not found', { status: 404 })
   },
 }
 ```
+
+Bind its Durable Object in Wrangler:
 
 {/* spellcheck-ignore:on */}
 
 ```jsonc
 // wrangler.jsonc
 {
-  "compatibility_date": "2025-08-15", // or later
-  // nodejs_als (or nodejs_compat): Room, and server code that subscribes to a broadcast, need it.
-  // enable_request_signal: a Worker's request.signal aborts when its client disconnects.
-  "compatibility_flags": ["nodejs_als", "enable_request_signal"],
+  "name": "my-app",
+  "main": "./worker.ts",
+  "compatibility_date": "2026-11-17",
+  // Required on compatibility_date before 2026-08-04
+  "compatibility_flags": ["nodejs_als"],
   "durable_objects": {
     "bindings": [
       { "name": "TelefuncDurableObject", "class_name": "TelefuncDurableObject" }
@@ -50,17 +61,42 @@ export default {
 }
 ```
 
-> `nodejs_als` (or `nodejs_compat`, which includes it) is needed only when your server code subscribes to a broadcast. Without it, `Broadcast.subscribe()` throws an error that names the flag. So does `subscribe()` on a `BroadcastChannel` the client hasn't received yet, such as in the telefunction that returns it. Telefunctions, channels, and a `BroadcastChannel` the client subscribes to work without it.
+If your Worker already uses a KV-backed `TelefuncDurableObject`, bind a new class name on the same Worker or deploy a fresh Worker. Declare the class under `new_sqlite_classes`. Either option ends existing live sessions.
 
 {/* spellcheck-ignore:off */}
 
-> `enable_request_signal` is what lets <Link href="/onClose#context-signal">`context.signal` and `onClose()`</Link> see a client that disconnects before its telefunction answers.
+> Run `npx wrangler types` to generate `Env`.
 
-> Fundamentally, channels are stateful: the server holds live state for each open channel. Cloudflare Workers, however, are stateless and ephemeral — any request can be served by any worker, and nothing is remembered between requests. The state therefore needs to live somewhere else — Durable Objects are Cloudflare's primitive for exactly that: each channel lives on a Durable Object, which holds the connection and its state.
->
-> The Durable Object binding is required whenever you use `telefunc/cloudflare`. If your app doesn't use `Channel`, `Broadcast`, or `Room`, you can skip this binding and use <Link href="/serve"><code>serve()</code></Link> instead, keeping `enable_request_signal`.
->
-> See <Link href="#architecture" /> for implementation details.
+Build the Worker with <Link href="/vite-plugin">Telefunc's Vite plugin</Link> and Cloudflare's [Vite plugin](https://developers.cloudflare.com/workers/vite-plugin/):
+
+```ts
+// vite.config.ts
+
+import { defineConfig } from 'vite'
+import { cloudflare } from '@cloudflare/vite-plugin'
+import { telefunc } from 'telefunc/vite'
+
+export default defineConfig({
+  plugins: [telefunc(), cloudflare()],
+})
+```
+
+Add your page as `index.html`, next to `vite.config.ts`:
+
+```html
+<!-- index.html -->
+
+<!doctype html>
+<html>
+  <body>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
+```
+
+Add the <Link href="/channel#new-channel">clock example</Link> with the browser code in `main.ts` and the telefunction in `Clock.telefunc.ts`. Run `npx vite dev` to develop, and `npx vite build` followed by `npx wrangler deploy` to deploy.
+
+> For rooms, also install <Link href="/room#install">`@telefunc/room`</Link>. For apps that use regular telefunctions and streams, see <Link href="/serve" />.
 
 ## Context
 
@@ -77,61 +113,31 @@ const telefunc = new Telefunc({
 See: <Link href="/Telefunc" />.
 
 
-## Architecture
+## Session affinity
 
-Telefunc uses [Durable Objects](https://developers.cloudflare.com/durable-objects/) for <Link href="/channel">channel</Link> state and <Link href="/channel#broadcast">broadcast</Link> fan-out. Channel state is in-memory JavaScript (closures, callbacks, local variables), so it must live on the same Durable Object that holds the WebSocket connection.
-
-### Regions
-
-Telefunc maps each request to one of six geographic regions using Cloudflare's colocation data:
-
-| Region | Code |
-|---|---|
-| West North America | `wnam` |
-| East North America | `enam` |
-| West Europe | `weur` |
-| East Europe | `eeur` |
-| Asia Pacific | `apac` |
-| Oceania | `oc` |
-
-Each region runs its own Durable Objects so that channel state stays close to users.
-
-### Session affinity
-
-Every telefunction call and channel message from a client must reach the **same Durable Object** — otherwise that client's channel state would be unavailable.
-
-The client sends a session token with every request, as the `session` query parameter. Telefunc routes all requests with the same token to the same Durable Object, in the region nearest to the client.
-
-That Durable Object names its region in its responses' `x-telefunc-home` header, and the client then sends it as the `home` query parameter, so its requests reach the same Durable Object from any region.
+Telefunc routes each client's channels to its [Durable Object](https://developers.cloudflare.com/durable-objects/) automatically. Session Durable Objects stay active while channels are open, and Cloudflare bills for that time.
 
 <Warning>
 
-**CDN / reverse proxy** — make sure the `session` and `home` query parameters aren't stripped from requests, nor the `x-telefunc-home` header from responses (a cross-origin server exposes it with `Access-Control-Expose-Headers`). Without the token, each request would be routed to a random Durable Object and channel state would be lost.
+If you proxy Telefunc requests, preserve the `session` and `home` query parameters and the `x-telefunc-home` response header. For a cross-origin client, expose `x-telefunc-home` with `Access-Control-Expose-Headers`.
 
 </Warning>
 
+## Rooms and broadcasts
 
-### Rooms
+Telefunc delivers room messages and broadcasts across regions. Call `Room.publish()` and `Broadcast.publish()` anywhere in your Worker, including cron triggers and queue consumers. Install server-side room and broadcast listeners in a telefunction or channel handler.
 
-<Link href="/room">Room</Link> calls such as `Room.create()`, `Room.publish()` and `Room.close()` work anywhere in your Worker, including cron triggers and queue consumers. A server-side listener (`subscribe()`, `onJoin()`, …) runs on the Durable Object of the client whose request installed it (see <Link href="#session-affinity" />), so install it inside a telefunction or a channel handler.
-
-A room's state lives in one Durable Object, in the room's region: the region of the client that created the room (or the <Link href="#configuration">`locationFallback`</Link> region, for a room created from a cron trigger or a queue consumer).
-
-A participant outside the room's region waits one round trip to the room's region for `room.join()`, leaving, changing their participant metadata or sending a message. `Room.join(id)` reads the room first.
-
-A join, a leave, a metadata change and a private message also wait until they have reached the Durable Object of each participant concerned, which adds the round trip from the room's region to the furthest of those Durable Objects. Messages and join and leave events travel from the room's region to each participant, so a participant outside the room's region receives them about half a round trip later than one in it.
-
-The room's state is kept in its Durable Object's storage, so the room survives a deployment. A participant's connection doesn't: when the Durable Object holding the connection is evicted, the participant's `me.onLeave()` gets `cause.type: 'disconnected'`. Telefunc doesn't rejoin it for you: from `me.onLeave()`, call the telefunction that returned the room again (see <Link href="/room#create-and-join-a-room" />). The other participants see the old participant leave about two minutes later. That is the room's own timer, separate from the broadcast <Link href="#presence">presence</Link> TTL.
+> A server-side subscription ends if Cloudflare evicts the session Durable Object that holds it.
 
 ## Scaling
 
-By default, Telefunc creates one Durable Object per region. Increase capacity with `scale`:
+By default, Telefunc creates one session Durable Object per region; room and broadcast authorities are additional objects. Increase capacity with `scale`:
 
 ```ts
 const telefunc = new Telefunc({ scale: 4 })
 ```
 
-This creates 4 Durable Objects per region, and Telefunc distributes sessions across them.
+This creates 4 session Durable Objects per region, and Telefunc distributes sessions across them.
 
 ### Per-region scale
 
@@ -141,85 +147,22 @@ const telefunc = new Telefunc({
 })
 ```
 
-Only specified regions get Durable Objects. Requests from unspecified regions fall back to <Link href="#configuration">`locationFallback`</Link>.
-
-
-## Distributed broadcast
-
-<Link href="/channel#broadcast">Broadcasts</Link> fan out across all regions automatically.
-
-`publish()` works anywhere in your Worker, including cron triggers and queue consumers. A server-side `subscribe()` runs on the Durable Object of the client whose request installed it, so subscribe inside a telefunction or a channel handler. The subscription lives in that Durable Object's memory and ends when Cloudflare evicts the object, so it serves a client that stays connected.
-
-> While a subscription exists, its Durable Object can stay in memory, and be billed, after the client has left. Remove the subscription when the client leaves.
-
-### How it works
-
-<Advanced>
-
-You can skip this section — it's Telefunc's internal fan-out, not anything you configure.
-
-</Advanced>
-
-```
-Publisher (Durable Object)
-  → Authority DO (one per key — assigns sequence numbers)
-    → Coordinators (one per active region)
-      → Durable Objects (deliver to local subscribers)
-```
-
-1. The publisher forwards the message to an **authority** Durable Object for the key.
-2. The authority assigns a monotonic sequence number, reads the key's presence from its own storage, and forwards to each region with subscribers.
-3. Each region's coordinator fans out to the Durable Objects in that region.
-4. Each Durable Object delivers to its local subscribers.
-
-### Ordering
-
-<Link href="/channel#broadcast">Broadcast</Link> publishes for a given `key` go through a single authority, which assigns a <Link href="/channel#broadcast">monotonic `seq`</Link>. Every subscriber receives them in `seq` order. The publishes of one Durable Object's telefunctions and channel handlers get their `seq` in call order. Any others get it in the order they reach the authority.
-
-### Presence
-
-Each key's authority records which Durable Objects have subscribers, in its own storage:
-
-| Setting | Value |
-|---|---|
-| TTL | 90 seconds |
-| Refresh | every 30 seconds |
-
-A Durable Object registers with the authority on its first subscription to a key and withdraws on its last unsubscribe. If a Durable Object is evicted (e.g. during a deployment), its record lapses after 90 seconds and fan-out skips it. A Durable Object that can't refresh for that long misses what is published until a refresh succeeds, and then <Link href="/broadcast-config">`config.broadcast.onDeliveryLost`</Link> is called.
+Requests from regions you omit use <Link href="#configuration">`locationFallback`</Link>. Include that region in the map.
 
 
 ## Delivery guarantees
 
-### Channel messages (`send` / `listen`)
+Channels hold reliable messages for reconnecting clients within <Link href="/channel-config">`config.channel.maxMemory`</Link> (64 MiB by default on Cloudflare). See <Link href="/channel#reconnection" />.
 
-| Guarantee | Details |
-|---|---|
-| Ordering | Messages are delivered in order. |
-| Buffering | The server holds messages while the client is disconnected, up to <Link href="/channel-config">`config.channel.maxMemory`</Link> (default on Cloudflare: 64 MiB, as a Durable Object's memory is limited to 128 MB). A message clears once the client confirms it. |
-| Replay | On reconnect, missing messages are resent and duplicates are ignored. |
-| Acknowledgements | `send(data, { ack: true })` resolves when the other side processes the message. |
-| Loss | If the disconnection lasts longer than `config.channel.reconnectTimeout`, the channel closes with <Link href="/channel#errors">`NetworkError`</Link>. |
-
-### Broadcast messages (`publish` / `subscribe`)
-
-| Guarantee | Details |
-|---|---|
-| Ordering | Every subscriber receives a key's publishes in `seq` order, which is call order for the publishes of one Durable Object's telefunctions and channel handlers. |
-| Delivery | `publish()` resolves once the message has reached every Durable Object with subscribers. If a Durable Object can't take it, `publish()` rejects. That Durable Object's subscribers miss the message, while every other subscriber still gets it, so publishing it again delivers it twice to them. Delivery to clients then happens over the channel connection. |
-| Failed registration | A subscription takes effect once its Durable Object is <Link href="#presence">registered</Link> for the key. If that first registration fails, the subscription fails. Where Cloudflare marks the failure `.retryable` and not `.overloaded`, Telefunc tries the registration again every 30 seconds, for as long as it fails that way. The server-side `ready` waits meanwhile. |
-
-> Once a broadcast message reaches a Durable Object, it has the same buffering and replay guarantees as regular channel messages.
-
-When a registration fails in a way Telefunc doesn't try again, the server reports the failure through <Link href="/onBug">`onBug()`</Link> and its log. Each `BroadcastChannel` that waited on it closes. On the client, the callback you pass to `onClose()` gets a `ChannelClosedError`, and `ready` rejects with one. Call its telefunction again and subscribe to the broadcast it returns. Each `Broadcast.subscribe()` that waited on it is removed, and its `ready` rejects with an error whose `cause` is the error the registration failed with: call `Broadcast.subscribe()` again. A failed registration doesn't fail publishes to the key. A refresh that fails ends no subscription (see <Link href="#presence">Presence</Link>).
-
+For broadcasts, await `subscription.opened` before relying on delivery. A publish resolves once it reaches every Durable Object registered for the key. If it rejects, some subscribers may already have received it, so publishing again can deliver it twice.
 
 ## Configuration
 
 ```js
 const telefunc = new Telefunc({
-  bindingName: 'TelefuncDurableObject',  // DO binding name (default)
+  bindingName: 'TelefuncDurableObject',  // The binding's `name` in Wrangler (default)
   instanceName: 'telefunc',              // Base name for DO instances (default)
-  scale: 1,                              // DOs per region (default)
+  scale: 1,                              // Session DOs per region (default)
   locationFallback: 'weur',              // Fallback region (default)
   jurisdiction: 'eu',                    // Restrict DOs to a jurisdiction (optional, no default)
 })
@@ -227,31 +170,9 @@ const telefunc = new Telefunc({
 
 See also: <Link href="/Telefunc" />.
 
-## Hibernation
-
-> **[Hibernation](https://developers.cloudflare.com/durable-objects/best-practices/websockets/#why-use-hibernation) while channels are open isn't supported.**
->
-> Channel state is in-memory JavaScript. If the Durable Object hibernates, that state is gone. Telefunc keeps the Durable Object alive while channels are open.
-
-The Durable Object can hibernate once all channels are closed, no clients remain connected and no server-side subscription is left. A client that disconnected keeps its channels open for `reconnectTimeout`, so lower it to hibernate sooner.
-
-```ts
-import { config } from 'telefunc'
-
-// Shorter window = hibernate sooner, less disconnect tolerance
-config.channel = {
-  reconnectTimeout: 5_000,
-  pingInterval: 2_000
-}
-```
-
 ## Workers Free
 
-Cloudflare [lists](https://developers.cloudflare.com/workers/platform/limits/#cpu-time) 10 ms of CPU time per HTTP request on Workers Free. It states: "Each isolate has some built-in flexibility to allow for cases where your Worker infrequently runs over the configured limit. If your Worker starts hitting the limit consistently, its execution will be terminated according to the limit configured." The client then gets Error 1102.
-
-> In one test of about 8 minutes of light traffic on Workers Free, 16 of 305 invocations ran past 10 ms of CPU and none was stopped. The highest was 55 ms, rendering a page with Vike, and a request to `/_telefunc` reached 34 ms.
->
-> Sustained use on Workers Free wasn't measured, so this doesn't show that an app stays within the limit.
+Workers Free allows 10 ms of [CPU time](https://developers.cloudflare.com/workers/platform/limits/#cpu-time) per HTTP request. A Worker that exceeds that CPU limit is stopped, and the client gets Error 1102.
 
 
 ## See also
@@ -259,4 +180,3 @@ Cloudflare [lists](https://developers.cloudflare.com/workers/platform/limits/#cp
 - <Link href="/stream/scale" />
 - <Link href="/Telefunc" />
 - <Link href="/channel" />
-- <Link href="/stream" />

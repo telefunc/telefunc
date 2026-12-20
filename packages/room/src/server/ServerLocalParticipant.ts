@@ -4,7 +4,6 @@ import { handleCallbackBug } from 'telefunc/__internal'
 import { assertUsage } from '../utils/assert.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { type TrackKey } from '../shared/binary.js'
-import { ROOM_BUG_MESSAGE } from '../shared/errors.js'
 import { ownMessage } from '../shared/arguments.js'
 import {
   type MemberMetaUpdate,
@@ -17,9 +16,10 @@ import {
 import { ParticipantBase, type ParticipantBaseOptions } from '../shared/ParticipantBase.js'
 import { RoomParticipantStub, type RoomParticipantStubOptions } from './RoomParticipantStub.js'
 import type { RoomDemand } from './lanes/RoomDemand.js'
-import { reportRoomError } from './reportRoomError.js'
-import type { RemoteParticipant, Sender } from '../types.js'
-import { RoomHandle } from './RoomHandle.js'
+import { reportRoomError } from './common/reportRoomError.js'
+import type { Sender } from '../types.js'
+import type { RoomHandle } from './RoomHandle.js'
+import type { RoomRemotes } from '../shared/RoomView.js'
 assertIsNotBrowser()
 
 const SERVER_PARTICIPANT_BRAND: unique symbol = Symbol.for('telefunc.ServerRoomParticipant')
@@ -31,7 +31,7 @@ type ServerLocalParticipantOptions = {
   room: RoomHandle
   participant: ParticipantBaseOptions['participant']
   /** Holds who receives the participant's tracks, once for the whole room. */
-  incomingDemand: Pick<RoomDemand, 'watchesOf'>
+  incomingDemand: RoomDemand
 }
 
 /** Server-side `LocalParticipant`, returned by `ServerRoom.join()`. Its acts go to its room's writes. */
@@ -42,9 +42,8 @@ class ServerLocalParticipant extends ParticipantBase {
   private metaMirror: MetaMirror | null = null
   /** The client holding this participant, which its inbox forwards to instead of local listeners. */
   private holder: RoomParticipantStub | null = null
-  protected readonly _bugMessage = ROOM_BUG_MESSAGE
 
-  private readonly incomingDemand: ServerLocalParticipantOptions['incomingDemand']
+  private readonly incomingDemand: RoomDemand
 
   constructor({ room, participant, incomingDemand }: ServerLocalParticipantOptions) {
     super({ participant, rewinds: room.model.metaRewinds, link: room })
@@ -61,12 +60,8 @@ class ServerLocalParticipant extends ParticipantBase {
     return this.incomingDemand.watchesOf(this.id)
   }
 
-  protected _shownParticipants(ids: ReadonlySet<string>): RemoteParticipant[] {
-    return this.room.remotes.shownOf(ids)
-  }
-
-  protected _followRoom(onChange: () => void): () => void {
-    return this.room.state.onChange(onChange, undefined, 'app')
+  protected get _remotes(): RoomRemotes {
+    return this.room.remotes
   }
 
   protected _deliverPrivate(field: string, from: string, data: unknown): void {
@@ -75,6 +70,7 @@ class ServerLocalParticipant extends ParticipantBase {
 
   /** @internal Who receives one of its tracks changed, which the client holding it hears too. */
   _demandChanged(track: TrackKey, change: DemandChange): void {
+    this._demandStale(track)
     this._changed()
     this.holder?.demandChanged(track, change)
   }
@@ -114,12 +110,7 @@ class ServerLocalParticipant extends ParticipantBase {
     page,
   }: Omit<RoomParticipantStubOptions, 'room' | 'participant'> & { page: string }): ParticipantStubMetadata {
     // A LocalParticipant has one holder; rebinding would overwrite its inbox forwarder and let either close drop it.
-    assertUsage(
-      this.holder === null,
-      'This LocalParticipant is already bound to a client and cannot be handed to another. A LocalParticipant is a ' +
-        'single member: give each client its own join(), or share a getParticipants() view (which is read-only) ' +
-        'instead.',
-    )
+    assertUsage(this.holder === null, 'This participant already belongs to a client: call join() for each client')
     this.holder = new RoomParticipantStub({ room: this.room, participant: this, end, publishShield })
     // It is at the holder's page from now on, not at its server-side room's.
     this.room.replica.placeAtPage(this.holder, page)

@@ -2,33 +2,36 @@ export { ServerReplay }
 export type { Dropped }
 
 import { assert } from '../../../utils/assert.js'
-import { HELD_SEND_OVERHEAD_BYTES, heldPublishBytes, hold, letGo, type MemoryHolder } from './channelMemory.js'
-import type { PublishBody } from './PublishBody.js'
+import { channelMemory, type MemoryAccount, type PublishBody } from './channelMemory.js'
+import { encode } from '../../wire/frame.js'
+import { isClosingTag } from '../../wire/tags.js'
+import { PublishQueue } from './PublishQueue.js'
 import { SeqQueue } from '../SeqQueue.js'
 import { EVERY_STREAM } from '../ownStream.js'
 
-/** `alone`: sent with nothing of its channel's unconfirmed, publish or frame, so nothing waits ahead of its confirmation. */
-type Publish = { head: Uint8Array<ArrayBuffer>; body: PublishBody; at: number; alone: boolean }
+/** When a channel's unconfirmed data was dated, at a loss of its page's wire. */
+type Stall = { since: number }
 /** The publishes that went, by seq, oldest first, and their bodies' bytes. */
 type Dropped = { seqs: number[]; bytes: number }
 
 /** What a channel sent and its page hasn't confirmed, for a reconnect to send again: its own frames, and its publishes,
- *  each a head and a reference to the body its subscribers share. Each queue is in seq order: acknowledged entries leave
- *  from its oldest end, publishes past a gap from its newest, and skipped ones from among the newest. */
+ *  each a channel index and a reference to the body its subscribers share. Each queue is in seq order and loses entries only at
+ *  its ends: acknowledged ones from the oldest, publishes skipped or past a gap from the newest. */
 class ServerReplay {
   private readonly frames = new SeqQueue<Uint8Array<ArrayBuffer>>()
-  private readonly publishes = new SeqQueue<Publish>()
-  private readonly holder: MemoryHolder
+  private readonly publishes = new PublishQueue()
+  private readonly account: MemoryAccount
   private issuedSeq = 0
   private pushedSeq = 0
-  /** When its page last began moving to a wire: what it hadn't confirmed then is confirmed over that wire. */
-  private movedAt = 0
+  /** The seq of an end it sent without keeping it, `maxMemory` having no room for it; 0 once its page has it. */
+  private unkeptEnd = 0
+  private stallDate: Stall | null = null
   /** How many lossy publishes of each stream it holds, from its first lossy publish on: until then every publish is
    *  owed, and nothing below walks. */
   private lossyHeld: Map<string, number> | null = null
 
-  constructor(holder: MemoryHolder) {
-    this.holder = holder
+  constructor(account: MemoryAccount) {
+    this.account = account
   }
 
   /** The last seq handed out (see `nextSeq`). */
@@ -42,15 +45,27 @@ class ServerReplay {
 
   push(seq: number, frame: Uint8Array<ArrayBuffer>): void {
     this.pushed(seq)
+    const bytes = channelMemory.heldFrameBytes(frame.byteLength)
+    // An end that doesn't fit goes unkept: a page that misses it gets a replay loss in its place (`lacksEndAfter`).
+    const tag = frame[0]
+    assert(tag !== undefined)
+    if (isClosingTag(tag) && !channelMemory.hasRoomFor(bytes)) {
+      this.unkeptEnd = seq
+      return
+    }
     this.frames.push(seq, frame)
-    hold(this.holder, frame.byteLength + HELD_SEND_OVERHEAD_BYTES)
+    this.account.hold(bytes)
   }
 
-  pushPublish(seq: number, head: Uint8Array<ArrayBuffer>, body: PublishBody): void {
+  /** Whether a page that has every frame through `lastSeq` lacks an end it didn't keep. */
+  lacksEndAfter(lastSeq: number): boolean {
+    return this.unkeptEnd > lastSeq
+  }
+
+  pushPublish(seq: number, index: number, body: PublishBody): void {
     this.pushed(seq)
-    const alone = this.publishes.length === 0 && this.frames.length === 0
-    this.publishes.push(seq, { head, body, at: performance.now(), alone })
-    hold(this.holder, body)
+    this.publishes.push(seq, index, body)
+    this.account.hold(body)
     const { stream } = body
     if (body.lossy && stream !== null) {
       this.lossyHeld ??= new Map()
@@ -58,27 +73,32 @@ class ServerReplay {
     }
   }
 
-  /** The least time a publish waited for its page's confirmation, `Infinity` before the first. One sent with nothing
-   *  unconfirmed ahead of it waited for the path alone, so its confirmation sets it, also where the path got slower; one
-   *  sent behind others, publishes or frames, only lowers it. */
-  leastConfirmMs = Number.POSITIVE_INFINITY
+  /** Since when its page hasn't confirmed what it holds, across the page's losses of its wire; null while the page
+   *  confirms something of it after each. */
+  get stall(): Stall | null {
+    return this.stallDate
+  }
+
+  /** Whether it holds something its page hasn't confirmed. */
+  get unconfirmed(): boolean {
+    return this.frames.length > 0 || this.publishes.length > 0
+  }
+
+  /** Its page's wire went at `at`: what the page hasn't confirmed is dated from then, unless it is already. */
+  dateStall(at: number): void {
+    if (this.stallDate === null && this.unconfirmed) this.stallDate = { since: at }
+  }
 
   /** The page has every frame through `lastSeq`, which a reconnect never asks for again: they go. */
   acknowledge(lastSeq: number): void {
+    if (lastSeq >= this.unkeptEnd) this.unkeptEnd = 0
     const frames = this.frames.indexAfter(lastSeq)
     for (let i = 0; i < frames; i++) this.letFrameGo(this.frames.at(i))
     this.frames.dropOldest(frames)
     const publishes = this.publishes.indexAfter(lastSeq)
-    if (publishes === 0) return
-    // Only the oldest can be alone: the others were sent while it was unconfirmed.
-    const alone = this.publishes.at(0).alone
-    const newest = this.publishes.at(publishes - 1)
-    for (let i = 0; i < publishes; i++) this.letPublishGo(this.publishes.at(i))
+    if (frames > 0 || publishes > 0) this.stallDate = null
+    for (let i = 0; i < publishes; i++) this.letPublishGo(this.publishes.bodyAt(i))
     this.publishes.dropOldest(publishes)
-    // Sent before the wire its confirmation came on: its page may have had it long before.
-    if (newest.at < this.movedAt) return
-    const confirmMs = performance.now() - newest.at
-    this.leastConfirmMs = alone ? confirmMs : Math.min(this.leastConfirmMs, confirmMs)
   }
 
   /** The frames after `afterSeq` in seq order, each publish's head and then its body. A channel's are all there, as
@@ -93,17 +113,29 @@ class ServerReplay {
         out.push(this.frames.at(f++))
         continue
       }
-      const { head, body } = this.publishes.at(p++)
-      out.push(head, body.frame)
+      out.push(encode.publishTo(this.publishes.indexAt(p), this.publishes.seqAt(p)), this.publishes.bodyAt(p).frame)
+      p++
     }
     return out
+  }
+
+  /** It holds nothing: its page confirmed all it sent, or what it didn't went unsent. */
+  get isEmpty(): boolean {
+    return this.frames.length === 0 && this.publishes.length === 0 && this.unkeptEnd === 0
+  }
+
+  /** Whether all it holds is frames `test` passes, no publish among them. */
+  holdsOnly(test: (frame: Uint8Array<ArrayBuffer>) => boolean): boolean {
+    if (this.publishes.length > 0) return false
+    for (let i = 0; i < this.frames.length; i++) if (!test(this.frames.at(i))) return false
+    return true
   }
 
   /** What its newest `count` publishes hold. */
   heldByNewestPublishes(count: number): number {
     let held = 0
     for (let i = Math.max(0, this.publishes.length - count); i < this.publishes.length; i++)
-      held += heldPublishBytes(this.publishes.at(i).body)
+      held += this.publishes.bodyAt(i).heldBytes
     return held
   }
 
@@ -119,54 +151,56 @@ class ServerReplay {
 
   /** Its newest `droppable` publishes go, for a newer one to take their place: the page's `info.seq` shows what it
    *  skipped. Receipts stay. The older ones are on the wire, which a reconnect may have to send again. */
-  dropUnhanded(droppable: number): Dropped {
+  dropNewestPublishes(droppable: number): Dropped {
     const dropped: Dropped = { seqs: [], bytes: 0 }
     for (let i = Math.min(this.publishes.length, droppable); i > 0; i--) {
       dropped.seqs.push(this.publishes.seqAt(this.publishes.length - 1))
-      const publish = this.publishes.pop()
-      dropped.bytes += publish.body.frame.byteLength
-      this.letPublishGo(publish)
+      const body = this.publishes.pop()
+      dropped.bytes += body.frame.byteLength
+      this.letPublishGo(body)
     }
     dropped.seqs.reverse()
     return dropped
   }
 
-  /** Replacement. Of its newest `droppable`, the lossy publishes of `stream` that no plain one of the stream followed go:
-   *  its page's `info.seq` shows what it skipped. */
-  dropLossyOf(stream: string, droppable: number): Dropped {
-    // Nothing of the stream older than its oldest lossy publish can go, so the walk ends there.
+  /** Of its newest `droppable` publishes, the lossy ones of `stream` that a newer one of it takes the place of: those
+   *  its page isn't owed. */
+  dropReplaceableOf(stream: string, droppable: number): Dropped {
     let lossyLeft = this.lossyHeld?.get(stream) ?? 0
-    if (lossyLeft === 0) return { seqs: [], bytes: 0 }
-    const goes: number[] = []
-    this.walkNewest(droppable, (index, { body }, owed) => {
-      if (body.stream !== stream) return
-      // A plain publish of the stream, or a lossy one before it: every older one of the stream is owed too.
-      if (owed) return false
-      goes.push(index)
-      return --lossyLeft > 0
+    return this.takeNewest(droppable, (body, owed) => {
+      if (lossyLeft === 0) return 'stop'
+      if (body.stream !== stream) return 'keep'
+      // What is older is followed by what its page is owed.
+      if (owed) return 'stop'
+      lossyLeft--
+      return 'take'
     })
-    return this.take(goes)
   }
 
-  /** A close. Of its newest `droppable`, each stream keeps its newest lossy publish and those its page is owed; the
-   *  lossy ones a newer one of their stream made stale go. */
-  dropStaleLossy(droppable: number): Dropped {
+  /** A close. Of its newest `droppable`, each stream, or only `stream`, keeps its newest lossy publish and those its
+   *  page is owed; the lossy ones a newer one of their stream made stale go. */
+  dropStaleLossy(droppable: number, only?: string): Dropped {
     const newestKept = new Set<string>()
-    const goes: number[] = []
-    this.walkNewest(droppable, (index, { body: { stream } }, owed) => {
-      if (owed || stream === null) return
-      if (newestKept.has(stream)) goes.push(index)
-      else newestKept.add(stream)
+    return this.takeNewest(droppable, ({ stream }, owed) => {
+      if (owed || stream === null || (only !== undefined && stream !== only)) return 'keep'
+      if (newestKept.has(stream)) return 'take'
+      newestKept.add(stream)
+      return 'keep'
     })
-    return this.take(goes)
   }
 
-  /** Shedding. Where its holder holds more than `toBytes` and one of its newest `droppable` publishes would have to go
-   *  (any at 0; above 0, one its page is owed), the oldest of them goes with every frame after it, receipts too, so
-   *  nothing reaches the page past the gap. Returns how many publishes went. */
+  /** An abort. Of its newest `droppable`, the lossy publishes its page isn't owed go. */
+  dropLossy(droppable: number): Dropped {
+    if (this.lossyHeld === null) return { seqs: [], bytes: 0 }
+    return this.takeNewest(droppable, (_body, owed) => (owed ? 'keep' : 'take'))
+  }
+
+  /** For a page that may miss none of what it is owed: where its account holds more than `toBytes`, and one of its
+   *  newest `droppable` publishes would have to go (any at 0; above 0, one its page is owed), the oldest of them goes with
+   *  every frame after it, receipts too, so nothing reaches the page past the gap. Returns how many publishes went. */
   dropFromGap(toBytes: number, droppable: number): number {
     const waiting = Math.min(this.publishes.length, droppable)
-    if (waiting === 0 || this.holder.heldBytes <= toBytes) return 0
+    if (waiting === 0 || this.account.heldBytes <= toBytes) return 0
     if (toBytes > 0 && !this.owedOver(toBytes, waiting)) return 0
     const gap = this.publishes.seqAt(this.publishes.length - waiting)
     while (this.frames.length > 0 && this.frames.seqAt(this.frames.length - 1) >= gap)
@@ -175,39 +209,29 @@ class ServerReplay {
     return waiting
   }
 
-  /** Its page began moving to a wire, or attached one: what it hasn't confirmed is confirmed over that wire. */
-  moving(): void {
-    this.movedAt = performance.now()
-  }
-
-  /** Since when the oldest publish its page hasn't confirmed waits for that: since it was sent, or since its page began
-   *  moving to the wire that confirms it. `undefined` with none. */
-  get unconfirmedSince(): number | undefined {
-    return this.publishes.length > 0 ? Math.max(this.publishes.at(0).at, this.movedAt) : undefined
-  }
-
   /** The body of the newest publish it holds. */
   newestPublish(): PublishBody | undefined {
-    return this.publishes.length > 0 ? this.publishes.at(this.publishes.length - 1).body : undefined
+    return this.publishes.length > 0 ? this.publishes.bodyAt(this.publishes.length - 1) : undefined
   }
 
   dispose(): void {
+    this.stallDate = null
     while (this.frames.length > 0) this.letFrameGo(this.frames.pop())
     while (this.publishes.length > 0) this.letPublishGo(this.publishes.pop())
   }
 
   /** Walks its newest `count` publishes from the newest. `owed`: its page must get it, as a plain one, or as a lossy one
    *  that a plain one of its stream, or of every stream, followed. `visit` returns false to stop. */
-  private walkNewest(count: number, visit: (index: number, publish: Publish, owed: boolean) => boolean | void): void {
+  private walkNewest(count: number, visit: (index: number, body: PublishBody, owed: boolean) => boolean | void): void {
     let followed: Set<string> | null = null
     const oldest = Math.max(0, this.publishes.length - count)
     for (let i = this.publishes.length - 1; i >= oldest; i--) {
-      const publish = this.publishes.at(i)
-      const { stream, lossy } = publish.body
+      const body = this.publishes.bodyAt(i)
+      const { stream, lossy } = body
       const owed =
         !lossy || stream === null || (followed !== null && (followed.has(stream) || followed.has(EVERY_STREAM)))
       if (!lossy && stream !== null) (followed ??= new Set()).add(stream)
-      if (visit(i, publish, owed) === false) return
+      if (visit(i, body, owed) === false) return
     }
   }
 
@@ -217,11 +241,22 @@ class ServerReplay {
     if (this.lossyHeld === null) return waiting > 1
     let owedCount = 0
     let replaceableBytes = 0
-    this.walkNewest(waiting, (_index, { body }, owed) => {
+    this.walkNewest(waiting, (_index, body, owed) => {
       if (owed) owedCount++
       else replaceableBytes += body.frame.byteLength
     })
-    return owedCount > 1 && this.holder.heldBytes - replaceableBytes > toBytes
+    return owedCount > 1 && this.account.heldBytes - replaceableBytes > toBytes
+  }
+
+  /** Takes those of its newest `count` publishes that `pick` says go, visiting them newest first until it says stop. */
+  private takeNewest(count: number, pick: (body: PublishBody, owed: boolean) => 'take' | 'keep' | 'stop'): Dropped {
+    const goes: number[] = []
+    this.walkNewest(count, (index, body, owed) => {
+      const picked = pick(body, owed)
+      if (picked === 'take') goes.push(index)
+      return picked !== 'stop'
+    })
+    return this.take(goes)
   }
 
   /** Takes out the publishes at `indices`, newest first. */
@@ -229,9 +264,9 @@ class ServerReplay {
     const dropped: Dropped = { seqs: [], bytes: 0 }
     for (const index of indices) {
       dropped.seqs.push(this.publishes.seqAt(index))
-      const publish = this.publishes.removeAt(index)
-      dropped.bytes += publish.body.frame.byteLength
-      this.letPublishGo(publish)
+      const body = this.publishes.removeAt(index)
+      dropped.bytes += body.frame.byteLength
+      this.letPublishGo(body)
     }
     dropped.seqs.reverse()
     return dropped
@@ -243,11 +278,11 @@ class ServerReplay {
   }
 
   private letFrameGo(frame: Uint8Array<ArrayBuffer>): void {
-    letGo(this.holder, frame.byteLength + HELD_SEND_OVERHEAD_BYTES)
+    this.account.letGo(channelMemory.heldFrameBytes(frame.byteLength))
   }
 
-  private letPublishGo({ body }: Publish): void {
-    letGo(this.holder, body)
+  private letPublishGo(body: PublishBody): void {
+    this.account.letGo(body)
     const { stream } = body
     if (!body.lossy || stream === null || this.lossyHeld === null) return
     const held = this.lossyHeld.get(stream) ?? 0

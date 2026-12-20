@@ -1,21 +1,27 @@
-export { STORE_DM_REPLY, storeDmReply, takeDmReply, takeDmReplies, dropDmReply }
+export { STORE_DM_REPLY, storeDmReply, readDmReply, takeDmReplies, dropDmReply }
+export type { DmReplyKey }
 
-import { getRoomPlane } from '../../backend/plane.js'
+import type { RoomStore } from '../../backend/RoomStore.js'
 import type { RoomOperation } from '../../backend/contract.js'
 import { Slice } from '../../shared/Slice.js'
 import { roomClosedError } from '../../shared/errors.js'
 import type { RoomResult } from '../../shared/protocol.js'
 import { deleteCells, readOpenCells } from './cellStore.js'
 import { runOperation } from './operations.js'
-import { decodeRoomRecord, encodeRoomRecord } from '../lanes/lanes.js'
+import type { RoomIncarnationId } from '../common/protocol.js'
+import { dmReplyOf } from '../lanes/lanes.js'
 import { ackIdOfDmReplyCellKey, dmReplyCellKey, dmReplyCellPrefix, memberCellKey } from './cells.js'
 
-// A DM's reply, stored for its sender to take until the sender leaves.
+// A DM's reply, stored for its sender to take until the sender leaves: the `dm-ack` frame's own bytes, which read as the
+// reply they carry.
 
-type StoreDmReplyArgs = { sender: string; ackId: string; reply: Uint8Array }
+/** A stored reply's key: the DM's sender, and its `ackId`. */
+type DmReplyKey = { sender: string; ackId: string }
+
+type StoreDmReplyArgs = DmReplyKey & { reply: Uint8Array }
 
 /** Kept only while its sender is a member, whose leave drops what it never settled. */
-const STORE_DM_REPLY: RoomOperation<StoreDmReplyArgs, void> = {
+const STORE_DM_REPLY: RoomOperation<'storeDmReply', StoreDmReplyArgs, void> = {
   name: 'storeDmReply',
   plan(tx, { sender, ackId, reply }) {
     if (tx.cell(memberCellKey(sender)) !== undefined) tx.write({ key: dmReplyCellKey(sender, ackId), bytes: reply })
@@ -23,38 +29,40 @@ const STORE_DM_REPLY: RoomOperation<StoreDmReplyArgs, void> = {
 }
 
 async function storeDmReply(
-  roomId: string,
-  inc: string,
-  sender: string,
-  ackId: string,
-  reply: RoomResult,
+  store: RoomStore,
+  room: RoomIncarnationId,
+  key: DmReplyKey,
+  reply: Uint8Array,
 ): Promise<void> {
-  await runOperation({ id: roomId, inc }, STORE_DM_REPLY, { sender, ackId, reply: encodeRoomRecord(reply) })
+  await runOperation(store, room, STORE_DM_REPLY, { ...key, reply })
 }
 
-/** The reply stored for `ackId`, deleted as it is read, or null if none is. */
-async function takeDmReply(roomId: string, inc: string, sender: string, ackId: string): Promise<RoomResult | null> {
+/** The reply stored for `ackId`, or null if none is. */
+async function readDmReply(
+  store: RoomStore,
+  room: RoomIncarnationId,
+  { sender, ackId }: DmReplyKey,
+): Promise<RoomResult | null> {
   const key = dmReplyCellKey(sender, ackId)
-  const raw = (await readOpenCells(roomId, inc, [key])).cells.get(key)
-  if (raw === undefined) return null
-  await dropDmReply(roomId, inc, sender, ackId)
-  return decodeRoomRecord<RoomResult>(raw)
+  const raw = (await readOpenCells(store, room, [key])).cells.get(key)
+  return raw === undefined ? null : dmReplyOf(raw)
 }
 
-/** Every reply stored for `sender`, by `ackId`, deleted a page at a time as it is read. */
-async function takeDmReplies(roomId: string, inc: string, sender: string): Promise<Map<string, RoomResult>> {
-  const plane = getRoomPlane()
-  const replies = new Map<string, RoomResult>()
+/** Every reply stored for `sender`, with its `ackId`; each page is deleted once its replies were taken. */
+async function* takeDmReplies(
+  store: RoomStore,
+  room: RoomIncarnationId,
+  sender: string,
+): AsyncGenerator<[ackId: string, reply: RoomResult], void> {
   const slice = new Slice()
-  for await (const page of plane.driver.readCellPages(roomId, inc, dmReplyCellPrefix(sender))) {
-    if (page.kind === 'stale-incarnation') throw roomClosedError(roomId)
-    for (const [key, raw] of page.cells) replies.set(ackIdOfDmReplyCellKey(key), decodeRoomRecord<RoomResult>(raw))
-    if (!(await deleteCells(roomId, inc, page.cells.keys()))) throw roomClosedError(roomId)
+  for await (const page of store.reads.readCellPages(room.id, room.inc, dmReplyCellPrefix(sender))) {
+    if (page.kind === 'stale-incarnation') throw roomClosedError(room.id)
+    for (const [key, raw] of page.cells) yield [ackIdOfDmReplyCellKey(key), dmReplyOf(raw)]
+    if (!(await deleteCells(store, room, page.cells.keys()))) throw roomClosedError(room.id)
     if (slice.over) await slice.next()
   }
-  return replies
 }
 
-async function dropDmReply(roomId: string, inc: string, sender: string, ackId: string): Promise<void> {
-  if (!(await deleteCells(roomId, inc, [dmReplyCellKey(sender, ackId)]))) throw roomClosedError(roomId)
+async function dropDmReply(store: RoomStore, room: RoomIncarnationId, { sender, ackId }: DmReplyKey): Promise<void> {
+  if (!(await deleteCells(store, room, [dmReplyCellKey(sender, ackId)]))) throw roomClosedError(room.id)
 }

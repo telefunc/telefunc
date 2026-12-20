@@ -1,10 +1,9 @@
 export { RoomDemand }
-export type { RoomDemandOptions }
 
 import { EVERY_MEMBER, DEFAULT_TRACK, type EveryMember } from '../../shared/binary.js'
 import { getOrCreate } from 'telefunc/__internal'
-import { ROOM_DEMAND_TTL_MS } from '../constants.js'
-import type { DemandEntry, RoomDemandPage, WhoEntry } from '../protocol.js'
+import { ROOM_DEMAND_TTL_MS } from '../common/constants.js'
+import type { DemandEntry, RoomDemandPage, WhoEntry } from '../common/protocol.js'
 import { runAll, setChange, toggle } from '../../utils/sets.js'
 import { Slice } from '../../shared/Slice.js'
 import type { PublishedTracks } from './PublishedTracks.js'
@@ -39,7 +38,7 @@ type RoomDemandOptions = {
   /** The members this process owns, by their owning handle, kept current by the replica. */
   ownedMembers: ReadonlyMap<string, MemberOwner>
   /** A report of a member's every track covers the tracks it published on. */
-  publishedTracks: Pick<PublishedTracks, 'has' | 'namedTracks'>
+  publishedTracks: PublishedTracks
 }
 
 /** The demand for the members a process owns: every process's reports, each process's leased, and who receives each
@@ -64,7 +63,7 @@ class RoomDemand {
   private settling = false
 
   private readonly ownedMembers: ReadonlyMap<string, MemberOwner>
-  private readonly publishedTracks: RoomDemandOptions['publishedTracks']
+  private readonly publishedTracks: PublishedTracks
 
   constructor({ ownedMembers, publishedTracks }: RoomDemandOptions) {
     this.ownedMembers = ownedMembers
@@ -87,7 +86,7 @@ class RoomDemand {
     reporter.page = page.page
     let tellsAgain = false
     for (const want of page.wants) {
-      if (!('again' in want)) {
+      if (want.kind !== 'again') {
         this.take(instance, want, want.on)
       } else if (want.again) {
         tellsAgain = true
@@ -121,18 +120,18 @@ class RoomDemand {
    *  owner keeps its pairs; ownership is fixed from before the member exists anywhere. */
   take(instance: string, entry: DemandEntry, on: boolean): void {
     const report: Report = { instance, on, generation: this.reporters.get(instance)?.generation ?? 0 }
-    if ('page' in entry) {
+    if (entry.kind === 'who') {
       this.takeWho(entry, report)
-    } else if ('except' in entry) {
+    } else if (entry.kind === 'track' || entry.kind === 'except') {
       this.takeTrack(entry, report)
     } else if (!this.ownedMembers.has(entry.member)) {
       return
-    } else if ('byMember' in entry) {
+    } else if (entry.kind === 'fetched') {
       const { member } = entry
       const held = this.fetched.get(member)?.has(instance) === true
       lease(this.fetched, member, report)
       if (held !== on) this.queueFetched(instance, member)
-    } else if ('track' in entry) {
+    } else if (entry.kind === 'pair') {
       const { member, track } = entry
       const byTrack = getOrCreate(this.pairs, member, () => new Map())
       if (lease(byTrack, track, report)) this.queue(track, member)
@@ -145,15 +144,13 @@ class RoomDemand {
 
   /** A member this process owns from now on is received on each track reported of every member, unless excepted. */
   owned(member: string): void {
-    for (const track of this.tracks.keys()) this.queue(track, member)
-    this.settle()
+    for (const track of this.tracks.keys()) this.queueAndSettle(track, member)
   }
 
   /** The member publishes on a named track it didn't before, which a report of its every track covers from now on. */
   published(member: string, track: string): void {
     if (!this.members.has(member)) return
-    this.queue(track, member)
-    this.settle()
+    this.queueAndSettle(track, member)
   }
 
   /** Drops the reporters whose lease lapsed, and all they told: a step per entry once one did. */
@@ -270,14 +267,19 @@ class RoomDemand {
   /** Queues each owned member's track the scope covers: `undefined` for every one. */
   private queueCovered(member: string | undefined, track: string | undefined): void {
     if (track !== undefined) return this.queue(track, member ?? EVERY_MEMBER)
-    for (const owned of member === undefined ? this.ownedMembers.keys() : [member]) this.queueEveryTrack(owned)
+    for (const owned of member === undefined ? this.ownedMembers.keys() : [member]) {
+      for (const ownedTrack of this.everyTrackOf(owned)) this.queue(ownedTrack, owned)
+    }
   }
 
-  private takeTrack(entry: Extract<DemandEntry, { except: unknown }>, { instance, on, generation }: Report): void {
+  private takeTrack(
+    entry: Extract<DemandEntry, { kind: 'track' | 'except' }>,
+    { instance, on, generation }: Report,
+  ): void {
     const leases = this.tracks.get(entry.track)
     const held = leases?.get(instance)
     // A member's change follows its track's entry; a lease this process lost comes whole with the generation it asks.
-    if ('member' in entry) {
+    if (entry.kind === 'except') {
       if (held === undefined) return
       toggle(held.except, entry.member, on)
       return this.queue(entry.track, entry.member)
@@ -285,12 +287,12 @@ class RoomDemand {
     const { track, except } = entry
     const byMember = entry.byMember === true
     if (!on) {
-      if (held === undefined) return
-      leases!.delete(instance)
-      if (leases!.size === 0) this.tracks.delete(track)
+      if (leases === undefined || held === undefined) return
+      leases.delete(instance)
+      if (leases.size === 0) this.tracks.delete(track)
       return this.queueLease(track, { instance, was: held, now: undefined })
     }
-    if (held !== undefined && held.byMember === byMember && sameMembers(held.except, except)) {
+    if (held?.byMember === byMember && sameMembers(held.except, except)) {
       held.generation = generation
       return
     }
@@ -304,7 +306,10 @@ class RoomDemand {
    *  both are fetched alike, else every member. */
   private queueLease(track: string, { instance, was, now }: TrackLeaseChange): void {
     for (const [other, lease] of this.tracks.get(track) ?? []) {
-      if (other !== instance && !lease.byMember) return this.queueEach(track, lease.except)
+      if (other !== instance && !lease.byMember) {
+        for (const member of lease.except) this.queue(track, member)
+        return
+      }
     }
     if (was !== undefined && now !== undefined && was.byMember === now.byMember) {
       for (const member of was.except) if (!now.except.has(member)) this.queue(track, member)
@@ -319,20 +324,17 @@ class RoomDemand {
     for (const [track, leases] of this.tracks) if (leases.get(instance)?.byMember) this.queue(track, member)
   }
 
-  private queueEach(track: string, members: Iterable<string>): void {
-    for (const member of members) this.queue(track, member)
-  }
-
-  private queueEveryTrack(member: string): void {
-    for (const track of this.everyTrackOf(member)) this.queue(track, member)
-  }
-
   private queue(track: string, member: string | EveryMember): void {
     const due = this.due.get(track)
     if (due === EVERY_MEMBER) return
     if (member === EVERY_MEMBER) this.due.set(track, EVERY_MEMBER)
     else if (due) due.add(member)
     else this.due.set(track, new Set([member]))
+  }
+
+  private queueAndSettle(track: string, member: string): void {
+    this.queue(track, member)
+    this.settle()
   }
 
   /** Tells what is due a slice at a time, from the next microtask on, so the entries told in one turn are told as one
@@ -437,7 +439,9 @@ function changeOf(was: TrackWatch | undefined, now: TrackWatch): DemandChange | 
 }
 
 /** Takes, renews or drops a reporter's lease on a who-entry, and whether the entry came or went. */
-function leaseWho(scope: WhoScope, { page, by }: WhoEntry, { instance, on, generation }: Report): boolean {
+function leaseWho(scope: WhoScope, entry: WhoEntry, report: Report): boolean {
+  const { page, by } = entry
+  const { instance, on, generation } = report
   const key = `${page} ${by ?? ''}`
   const held = scope.get(key)
   if (on) {

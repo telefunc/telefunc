@@ -1,4 +1,5 @@
 export { ChannelDemo }
+export type { ChannelState }
 
 import { prepareIteratorAck, sendIteratorAck, type IteratorAckOptions } from './iteratorAckProbe'
 import { sendOwnBytes, listenOwnBytesAlone, listenOwnBytesBeside } from './ownBytesProbe'
@@ -19,10 +20,12 @@ import { LossySends, LossyFromPage, initialLossySendsState, type LossySendsState
 import { ChannelsQueued, AcksWaiting, initialSendsPastMemoryState, type SendsPastMemoryState } from './SendsPastMemory'
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Abort as TelefuncAbort, abort, ChannelOverflowError, close, withContext } from 'telefunc/client'
+import { Abort as TelefuncAbort, abort, ChannelOverflowError, close, createClient, withContext } from 'telefunc/client'
 import {
   onChannelInit,
   onChannelAbortTest,
+  onChannelAbortUnsendable,
+  onChannelCounted,
   onChannelPerSendAck,
   onChannelHookInstrument,
   onChannelBinary,
@@ -83,7 +86,38 @@ import {
   onChannelLateOpenAbort,
 } from './Channel.telefunc'
 
-type AcrossFlipPage = { publishAcrossFlip(bytes: number): Promise<void>; sendAcrossFlip(): Promise<void> }
+declare global {
+  interface Window {
+    /** The across-flip row's publish of `bytes`, and its send once the page took the new wire. */
+    publishAcrossFlip?: (bytes: number) => Promise<unknown>
+    sendAcrossFlip?: () => Promise<unknown>
+    /** Lets the send-order row go on. */
+    sendOrderGo?: (value: unknown) => void
+    /** Opens a channel the server keeps open (`onChannelPerSendAck`): 'opened', or the message it ended with. */
+    openAckChannel?: () => Promise<string>
+    /** Opens a channel the server aborts with a reason it can't send (`onChannelAbortUnsendable`), and how it ended. */
+    abortWithUnsendable?: (
+      reason: 'circular' | 'oversize',
+      beforeOpen: boolean,
+    ) => Promise<{ id: string; isAbort: boolean; abortValue: unknown }>
+    /** Opens a channel the server counts the messages of (`onChannelCounted`), over `transports` when given, as `name`,
+     *  on the connection of `connectionKey`, else on one of its own, through `client` when set: its id once it opened, or
+     *  the message it ended with. */
+    openCounted?: (
+      transports?: ('sse' | 'ws')[],
+      slot?: { name?: string; connectionKey?: string; client?: boolean },
+    ) => Promise<{ id: string } | { ended: string }>
+    /** Sends `msg` on the channel `openCounted()` opened as `name`: its answer, or the message the send failed with. */
+    sendCounted?: (msg: string, name?: string) => Promise<string>
+    /** How the channel `openCounted()` opened as `name` ended: the message it ended with. */
+    countedEnd?: (name?: string) => Promise<string>
+    /** How many messages of the binary burst row arrived so far. */
+    burstReceived?: number
+  }
+}
+
+/** The page's own client of the server's `telefunctions` (`+server.ts`), at the relative URL `/_telefunc`. */
+const api = createClient<{ onChannelCounted: typeof onChannelCounted }>()
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -124,7 +158,6 @@ type ChannelState = {
   /** ch2 values are strictly +100 each time. */
   multiCh2IsMonotonic: boolean | null
   clientAbortServerChannelId: string | null
-  clientAbortServerOnOpenFired: boolean | null
   earlyCloseChannelId: string | null
   ackListenerAbortErr: { isAbort: boolean; abortValue: unknown } | null
   heldBytes: number | null
@@ -227,7 +260,6 @@ const initialState: ChannelState = {
   multiCh1IsMonotonic: null,
   multiCh2IsMonotonic: null,
   clientAbortServerChannelId: null,
-  clientAbortServerOnOpenFired: null,
   earlyCloseChannelId: null,
   ackListenerAbortErr: null,
   heldBytes: null,
@@ -320,6 +352,13 @@ async function runIteratorAck(iteratorCase: IteratorAckOptions & { direction: 's
   return result
 }
 
+/** Shows `text` in the page's element at `selector`. */
+function showResult(selector: string, text: string) {
+  const output = document.querySelector(selector)
+  if (!output) throw new Error(`Expected ${selector} on the page`)
+  output.textContent = text
+}
+
 function timestamp() {
   return new Date().toLocaleTimeString('en-US', { hour12: false, fractionalSecondDigits: 3 })
 }
@@ -348,9 +387,6 @@ function ChannelDemo() {
   const binaryChannelRef = useRef<Awaited<ReturnType<typeof onChannelBinary>>['channel'] | null>(null)
   const multiCh1Ref = useRef<Awaited<ReturnType<typeof onChannelMulti>>['channel1'] | null>(null)
   const multiCh2Ref = useRef<Awaited<ReturnType<typeof onChannelMulti>>['channel2'] | null>(null)
-  const clientAbortServerChannelRef = useRef<
-    Awaited<ReturnType<typeof onChannelClientAbortInstrument>>['channel'] | null
-  >(null)
   const ackListenerAbortChannelRef = useRef<Awaited<ReturnType<typeof onChannelAckListenerAbort>>['channel'] | null>(
     null,
   )
@@ -362,6 +398,7 @@ function ChannelDemo() {
     Awaited<ReturnType<typeof onChannelServerPendingAckAbort>>['channel'] | null
   >(null)
   const abortThenSendChannelRef = useRef<Awaited<ReturnType<typeof onChannelAbortThenSend>>['channel'] | null>(null)
+  const pacedChannelRef = useRef<Awaited<ReturnType<typeof onChannelPaced>>['channel'] | null>(null)
   const pendingAckAbortChannelRef = useRef<Awaited<ReturnType<typeof onChannelPendingAckAbort>>['channel'] | null>(null)
   const clientAbortThenSendChannelRef = useRef<
     Awaited<ReturnType<typeof onChannelClientAbortThenSend>>['channel'] | null
@@ -399,7 +436,6 @@ function ChannelDemo() {
       binaryChannelRef.current?.close()
       multiCh1Ref.current?.close()
       multiCh2Ref.current?.close()
-      clientAbortServerChannelRef.current?.close()
       ackListenerAbortChannelRef.current?.close()
       ackListenerBugChannelRef.current?.close()
       clientAckListenerBugChannelRef.current?.close()
@@ -436,7 +472,7 @@ function ChannelDemo() {
     })
     channel.onClose((err) => {
       addLog('system', `onClose fired — err=${err ? err.message : 'none'}`)
-      setChannelState((s) => ({ ...s, mainChannelOnCloseFiredClean: err === undefined }))
+      setChannelState((s) => ({ ...s, mainChannelOnCloseFiredClean: err === null }))
     })
     channel.listen((msg) => {
       addLog('in', JSON.stringify(msg))
@@ -514,6 +550,47 @@ function ChannelDemo() {
     addLog('system', 'abort(result) called')
   }, [addLog])
 
+  useEffect(() => {
+    window.openAckChannel = async () => {
+      const { channel } = await openChannel(onChannelPerSendAck)
+      return new Promise<string>((resolve) => {
+        channel.onOpen(() => resolve('opened'))
+        channel.onClose((err) => resolve(err instanceof Error ? err.message : String(err)))
+      })
+    }
+    const counted = new Map<
+      string,
+      { channel: { send(msg: string, options: { ack: true }): Promise<string> }; end: Promise<string> }
+    >()
+    window.openCounted = async (
+      transports,
+      { name = '', connectionKey = crypto.randomUUID(), client = false } = {},
+    ) => {
+      const context = { connectionKey, ...(transports ? { transports } : {}) }
+      const open = client ? api.onChannelCounted : onChannelCounted
+      const { id, channel } = await openChannel(withContext(open, { channel: context }))
+      const end = new Promise<string>((resolve) =>
+        channel.onClose((err) => resolve(err instanceof Error ? err.message : String(err))),
+      )
+      counted.set(name, { channel, end })
+      return Promise.race([
+        new Promise<{ id: string }>((resolve) => channel.onOpen(() => resolve({ id }))),
+        end.then((ended) => ({ ended })),
+      ])
+    }
+    window.sendCounted = (msg, name = '') =>
+      counted
+        .get(name)!
+        .channel.send(msg, { ack: true })
+        .catch((err: unknown) => (err instanceof Error ? err.message : String(err)))
+    window.countedEnd = (name = '') => counted.get(name)!.end
+    window.abortWithUnsendable = async (reason, beforeOpen) => {
+      const { id, channel } = await openChannel(() => onChannelAbortUnsendable(reason, beforeOpen))
+      const err = await new Promise<unknown>((resolve) => channel.onClose(resolve))
+      return { id, isAbort: err instanceof TelefuncAbort, abortValue: (err as { abortValue?: unknown }).abortValue }
+    }
+  }, [])
+
   const testServerAbort = useCallback(async () => {
     addLog('system', 'Starting server-abort test...')
     const { channel } = await openChannel(onChannelAbortTest)
@@ -553,7 +630,7 @@ function ChannelDemo() {
     setChannelState((s) => ({ ...s, hookChannelId: channelId }))
     channel.onClose((err) => {
       addLog('system', `hook-channel onClose fired — err=${err ? err.message : 'none'}`)
-      setChannelState((s) => ({ ...s, hookClientOnCloseClean: err === undefined }))
+      setChannelState((s) => ({ ...s, hookClientOnCloseClean: err === null }))
       hookChannelRef.current = null
     })
     channel.listen((msg) => {
@@ -601,33 +678,11 @@ function ChannelDemo() {
   }, [addLog])
 
   const testClientAbortServer = useCallback(async () => {
-    if (clientAbortServerChannelRef.current && !clientAbortServerChannelRef.current.isClosed) {
-      const channelId = channelState.clientAbortServerChannelId
-      clientAbortServerChannelRef.current.abort({ reason: 'client-abort' })
-      clientAbortServerChannelRef.current = null
-      addLog('system', `client abort() sent for channel ${channelId}`)
-      return
-    }
-
     addLog('system', 'Starting client-abort-server test...')
     const { channel, channelId } = await openChannel(onChannelClientAbortInstrument)
-    clientAbortServerChannelRef.current = channel
     setChannelState((s) => ({ ...s, clientAbortServerChannelId: channelId }))
     channel.abort({ reason: 'client-abort' })
-    clientAbortServerChannelRef.current = null
     addLog('system', `client abort() sent for channel ${channelId}`)
-  }, [addLog, channelState.clientAbortServerChannelId])
-
-  const openClientAbortServerChannel = useCallback(async () => {
-    addLog('system', 'Starting client-abort-server test...')
-    const { channel, channelId } = await openChannel(onChannelClientAbortInstrument)
-    channel.onOpen(() => {
-      addLog('system', `client-abort-server channel acknowledged: ${channelId}`)
-      setChannelState((s) => ({ ...s, clientAbortServerOnOpenFired: true }))
-    })
-    clientAbortServerChannelRef.current = channel
-    setChannelState((s) => ({ ...s, clientAbortServerChannelId: channelId, clientAbortServerOnOpenFired: false }))
-    addLog('system', `client-abort-server channel opened: ${channelId}`)
   }, [addLog])
 
   const testEarlyClose = useCallback(async () => {
@@ -852,9 +907,9 @@ function ChannelDemo() {
     if (!channel || channel.isClosed) return
     addLog('system', `queueing send({ ack: true }) + close() for channel ${channelId}`)
     const ackPromise = channel.send('offline-close', { ack: true })
-    // As long as the server keeps the channel for a page that went away (`reconnectTimeout`, 60 s): under Docker the page
-    // reconnects once the proxy is back, and a backoff step of up to 5 s later.
-    const closePromise = channel.close({ timeout: 60_000 })
+    // Made offline, the close waits for the page to be back: its timeout is past any test's, so it doesn't count how
+    // long the page stays offline, which in Docker includes the proxy's restart.
+    const closePromise = channel.close({ timeout: 300_000 })
     void closePromise.finally(() => {
       clientPendingAckCloseReconnectChannelRef.current = null
     })
@@ -877,7 +932,7 @@ function ChannelDemo() {
     channel.listen((msg) => `ack:${msg}`)
     channel.onClose((err) => {
       serverPendingAckCloseReconnectChannelRef.current = null
-      setChannelState((s) => ({ ...s, serverPendingAckCloseReconnectClientOnCloseClean: err === undefined }))
+      setChannelState((s) => ({ ...s, serverPendingAckCloseReconnectClientOnCloseClean: err === null }))
       addLog('system', `server-pending-ack-close reconnect channel closed — err=${err ? err.message : 'none'}`)
     })
     serverPendingAckCloseReconnectChannelRef.current = channel
@@ -1002,7 +1057,7 @@ function ChannelDemo() {
     const first = await openChannel(() => onChannelSendOrder(id))
     await first.opened
     await new Promise((go) => {
-      ;(window as any).sendOrderGo = go
+      window.sendOrderGo = go
       setChannelState((s) => ({ ...s, sendOrder: { id, sent: false } }))
     })
     await onChannelSendOrder(id)
@@ -1150,7 +1205,7 @@ function ChannelDemo() {
     const ended = new Promise<string | null>((resolve) => {
       channel.listenBinary((data) => {
         received.push(new DataView(data.buffer, data.byteOffset).getUint32(0))
-        ;(window as unknown as { __burstReceived: number }).__burstReceived = received.length
+        window.burstReceived = received.length
       })
       channel.listen(() => resolve(null))
       channel.onClose((err) => resolve(err?.name ?? 'none'))
@@ -1165,6 +1220,7 @@ function ChannelDemo() {
   const testPaced = useCallback(async (run: { burst: number; tick: number; everyMs: number; ticks: number }) => {
     setChannelState((s) => ({ ...s, paced: null }))
     const { channel, channelId } = await openChannel(onChannelPaced)
+    pacedChannelRef.current = channel
     setChannelState((s) => ({ ...s, paced: { channelId, receivedBytes: 0, closeErr: null, ended: false } }))
     const expected = run.burst * 1024 * 1024 + run.ticks * run.tick
     let receivedBytes = 0
@@ -1196,7 +1252,7 @@ function ChannelDemo() {
       channel.listen((message) => {
         if (message === 'end') return resolve(null)
         received.push(Number.parseInt(message))
-        if (received.length % 500 === 0) progressed()
+        if (received.length % 50 === 0) progressed()
         if (received.length === count) resolve(null)
       })
       channel.onClose((err) => resolve(err?.name ?? 'none'))
@@ -1227,7 +1283,7 @@ function ChannelDemo() {
     const { channel } = await openChannel(onChannelOpenBurst)
     let received = 0
     channel.listen(() => {
-      if (++received < 500) return
+      if (++received < 2000) return
       setChannelState((s) => ({ ...s, openBurstReceived: received }))
       channel.close()
     })
@@ -1259,13 +1315,16 @@ function ChannelDemo() {
 
   const testLateOpenAbort = useCallback(async () => {
     const { channel } = await openChannel(onChannelLateOpenAbort)
-    const err = await channel.closed.catch((error) => error)
-    document.querySelector('#channel-late-abort-result')!.textContent = err.abortValue
+    const outcome = await channel.closed
+    showResult(
+      '#channel-late-abort-result',
+      outcome instanceof TelefuncAbort ? String(outcome.abortValue) : String(outcome),
+    )
   }, [])
 
   const testBudgets = useCallback(async () => {
     const { bytes } = await openChannel(onChannelBudgets)
-    document.querySelector('#channel-budgets-result')!.textContent = JSON.stringify({ bytes: bytes.id })
+    showResult('#channel-budgets-result', JSON.stringify({ bytes: bytes.id }))
   }, [])
 
   const testAtLimit = useCallback(async () => {
@@ -1279,9 +1338,10 @@ function ChannelDemo() {
 
   const testOwnBytes = useCallback(async () => {
     const { alone, beside } = await openChannel(onChannelOwnBytes)
+    const notOwnBytes: Record<string, number> = {}
     const report = (notOwn: Record<string, number>) => {
-      const output = document.querySelector('#channel-own-bytes-result')!
-      output.textContent = JSON.stringify({ ...JSON.parse(output.textContent || '{}'), ...notOwn })
+      Object.assign(notOwnBytes, notOwn)
+      showResult('#channel-own-bytes-result', JSON.stringify(notOwnBytes))
     }
     listenOwnBytesAlone(alone, (notOwn) => report({ alone: notOwn }))
     listenOwnBytesBeside(beside, (notOwn) => report({ beside: notOwn }))
@@ -1298,7 +1358,7 @@ function ChannelDemo() {
     )
     const next = await channel.send('next', { ack: true })
     const result = { id: channel.id, refused, next, isClosed: channel.isClosed }
-    document.querySelector('#channel-offline-budgets-result')!.textContent = JSON.stringify(result)
+    showResult('#channel-offline-budgets-result', JSON.stringify(result))
   }, [])
 
   const testCreditFailure = useCallback(async () => {
@@ -1306,10 +1366,10 @@ function ChannelDemo() {
     const sends = Array.from({ length: 300 }, () => channel.send('x'))
     channel.abort('capacity-failure')
     const results = await Promise.allSettled(sends)
-    document.querySelector('#channel-credit-result')!.textContent = JSON.stringify({
-      id: channel.id,
-      rejected: results.some((r) => r.status === 'rejected' && r.reason.abortValue === 'capacity-failure'),
-    })
+    showResult(
+      '#channel-credit-result',
+      JSON.stringify({ id: channel.id, resolved: results.every((r) => r.status === 'fulfilled') }),
+    )
   }, [])
 
   const testAckOwnership = useCallback(async () => {
@@ -1320,11 +1380,10 @@ function ChannelDemo() {
       () => true,
     )
     await channel.close()
-    document.querySelector('#channel-ack-ownership-result')!.textContent = JSON.stringify({ answer, conflict })
+    showResult('#channel-ack-ownership-result', JSON.stringify({ answer, conflict }))
   }, [])
 
   const testIteratorAck = useCallback(async () => {
-    const output = document.querySelector('#channel-iterator-ack-result')!
     const results = []
     try {
       for (const direction of ['server', 'client'] as const) {
@@ -1334,14 +1393,13 @@ function ChannelDemo() {
           }
         }
       }
-      output.textContent = JSON.stringify(results)
+      showResult('#channel-iterator-ack-result', JSON.stringify(results))
     } catch (err) {
-      output.textContent = String(err)
+      showResult('#channel-iterator-ack-result', String(err))
     }
   }, [])
 
   const testApi = useCallback(async () => {
-    const output = document.querySelector('#channel-api-result')!
     try {
       const { channel } = await openChannel(onChannelApiProbe)
       await channel.opened
@@ -1370,14 +1428,12 @@ function ChannelDemo() {
       await messages.return?.()
       await channel.close()
       await channel.closed
-      output.textContent = JSON.stringify({
-        text,
-        binary: { type: binary.type, data: Array.from(binary.data) },
-        aborted,
-        removedHeard,
-      })
+      showResult(
+        '#channel-api-result',
+        JSON.stringify({ text, binary: { type: binary.type, data: Array.from(binary.data) }, aborted, removedHeard }),
+      )
     } catch (err) {
-      output.textContent = String(err)
+      showResult('#channel-api-result', String(err))
     }
   }, [])
 
@@ -1468,9 +1524,8 @@ function ChannelDemo() {
       received.push(body.length)
       setChannelState((s) => ({ ...s, acrossFlip: { received: [...received] } }))
     })
-    const page = window as unknown as AcrossFlipPage
-    page.publishAcrossFlip = (bytes) => onPublishAcrossFlip(key, bytes)
-    page.sendAcrossFlip = () => control.send('after-flip')
+    window.publishAcrossFlip = (bytes) => onPublishAcrossFlip(key, bytes)
+    window.sendAcrossFlip = () => control.send('after-flip')
     setChannelState((s) => ({ ...s, acrossFlip: { received } }))
   }, [])
 
@@ -1595,14 +1650,6 @@ function ChannelDemo() {
             className="px-3 py-1.5 text-sm rounded bg-pink-600 text-white hover:bg-pink-700"
           >
             Test Multi Channel
-          </button>
-          <button
-            id="channel-test-client-abort-server-open"
-            type="button"
-            onClick={openClientAbortServerChannel}
-            className="px-3 py-1.5 text-sm rounded bg-rose-500 text-white hover:bg-rose-600"
-          >
-            Open Client Abort → Server
           </button>
           <button
             id="channel-test-client-abort-server"
@@ -1914,9 +1961,18 @@ function ChannelDemo() {
               Server Sends Paced ({name})
             </button>
           ))}
+          <button
+            id="channel-test-paced-close"
+            type="button"
+            onClick={() => pacedChannelRef.current?.close()}
+            className="px-3 py-1.5 text-sm rounded bg-sky-700 text-white hover:bg-sky-800"
+          >
+            Close The Paced Channel
+          </button>
           {(
             [
               ['unawaited', 6000],
+              ['unawaited', 3000],
               ['awaited', 6000],
               ['acks', 18000],
             ] as const
@@ -1937,7 +1993,7 @@ function ChannelDemo() {
             onClick={testOpenBurst}
             className="px-3 py-1.5 text-sm rounded bg-sky-700 text-white hover:bg-sky-800"
           >
-            Server Sends 500 Small Messages as It Opens
+            Server Sends 2,000 Small Messages as It Opens
           </button>
           <button
             id="channel-test-fresh-binary"
@@ -1962,8 +2018,7 @@ function ChannelDemo() {
           <button
             id="channel-test-config-checks"
             onClick={async () => {
-              const checks = await onChannelConfigChecks()
-              document.querySelector('#channel-config-checks-result')!.textContent = JSON.stringify(checks)
+              showResult('#channel-config-checks-result', JSON.stringify(await onChannelConfigChecks()))
             }}
           >
             Test what config.channel refuses

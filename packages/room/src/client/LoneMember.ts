@@ -1,9 +1,7 @@
 export { LoneMember }
 
-import { assert } from '../utils/assert.js'
 import type { ChannelPublishAck, ClientBroadcast } from 'telefunc/__internal'
 import {
-  hasRoomTag,
   inboxMessageFromWire,
   leaveCauseFromWire,
   type MemberRequest,
@@ -11,28 +9,24 @@ import {
   type ParticipantStubNotice,
   type ParticipantStubRequest,
 } from '../shared/protocol.js'
-import { roomResultValue } from '../shared/errors.js'
+import { publishAck, roomResultValue } from '../shared/errors.js'
 import { RoomState, type RoomStateOwner } from '../shared/RoomState.js'
 import { RoomRemotes } from '../shared/RoomView.js'
-import {
-  ClientParticipant,
-  acceptedMeta,
-  reportClientCallbackError,
-  request,
-  sendDmReply,
-  type PageLink,
-} from './ClientParticipant.js'
+import { ClientParticipant, reportClientCallbackError, type PageLink } from './ClientParticipant.js'
+import { deliverDm, request } from './stubChannel.js'
 import { RoomMirror } from './RoomMirror.js'
 import { roomsOf } from './page.js'
 import type { Sender } from '../types.js'
 
-type LoneMemberOptions = { end: ClientBroadcast; metadata: ParticipantStubMetadata }
+/** A participant stub's channel: it relays the stub's notices, and takes no text publish (one goes as a request). */
+type LoneMemberChannel = ClientBroadcast<ParticipantStubNotice, never>
+type LoneMemberOptions = { end: LoneMemberChannel; metadata: ParticipantStubMetadata }
 
 /** A server's `LocalParticipant` that a telefunction returned alone: the page's participant, on a channel of its own
  *  to the participant's stub, and the room it lists its watchers by. */
 class LoneMember implements PageLink {
   readonly participant: ClientParticipant
-  private readonly end: ClientBroadcast
+  private readonly end: LoneMemberChannel
   private readonly room: LoneRoom
 
   constructor({ end, metadata }: LoneMemberOptions) {
@@ -56,24 +50,27 @@ class LoneMember implements PageLink {
 
   /** Its stub takes a text publish as a request. */
   async publishText(_from: string, data: unknown, retain: boolean | undefined): Promise<ChannelPublishAck> {
-    const req: ParticipantStubRequest = { __r: 'req-publish', data }
+    const req: Extract<ParticipantStubRequest, { __r: 'req-publish' }> = { __r: 'req-publish', data }
     if (retain) req.retain = true
-    return (await request(this.end, req)) as ChannelPublishAck
+    return await request(this.end, req)
   }
 
   async publishFrame(framed: Uint8Array, stream: string, lossy: boolean): Promise<ChannelPublishAck> {
-    return roomResultValue<ChannelPublishAck>(this.end._publishBinaryUnreported(framed, stream, lossy))
+    return publishAck(await roomResultValue(this.end._publishBinaryUnreported(framed, stream, lossy)))
   }
 
   /** Its own meta, as the room accepted it, lands here as its stub's `p-meta` notices of it do; its leave ends it and
    *  its channel. */
   async request(_from: string, req: MemberRequest): Promise<unknown> {
+    if (req.__r === 'req-set-meta' || req.__r === 'req-update-meta') {
+      const accepted = await request(this.end, req)
+      this.participant._acceptMeta(accepted)
+      return accepted
+    }
     const value = await request(this.end, req)
-    const accepted = acceptedMeta(req, value)
-    if (accepted) this.participant._acceptMeta(accepted)
     if (req.__r === 'req-leave') {
       this.participant._onLeft({ type: 'left' })
-      void this.end.close().catch(() => {})
+      void this.end.close()
     }
     return value
   }
@@ -91,9 +88,7 @@ class LoneMember implements PageLink {
     for (const room of roomsOf(this.room.id)) room.state.applyPrivate(field, from, data)
   }
 
-  private onNotice(notice: unknown): void {
-    assert(hasRoomTag(notice))
-    const msg = notice as ParticipantStubNotice
+  private onNotice(msg: ParticipantStubNotice): void {
     const { participant } = this
     switch (msg.__r) {
       case 'roster':
@@ -113,8 +108,7 @@ class LoneMember implements PageLink {
       case 'demand-state':
         return participant._applyDemandState(msg.tracks)
       case 'dm':
-        if (msg.ackId === undefined) return participant._deliverMessage(inboxMessageFromWire(msg))
-        return sendDmReply(this.end, msg.ackId, participant._deliverMessageAck(inboxMessageFromWire(msg)))
+        return deliverDm(this.end, participant, inboxMessageFromWire(msg))
       case 'left':
         return participant._onLeft(leaveCauseFromWire(msg))
     }
@@ -128,9 +122,9 @@ class LoneRoom implements RoomStateOwner {
   readonly mirror: RoomMirror
   readonly remotes: RoomRemotes
 
-  constructor({ channelId, roomId }: ParticipantStubMetadata) {
+  constructor({ roomId }: ParticipantStubMetadata) {
     this.mirror = new RoomMirror({
-      snapshot: { channelId, roomId, meta: [], metaSeq: 0, closed: false, members: [] },
+      snapshot: { roomId, meta: [], metaSeq: 0, closed: false, members: [] },
       onMemberLeft: () => {},
       onMemberMeta: () => {},
     })

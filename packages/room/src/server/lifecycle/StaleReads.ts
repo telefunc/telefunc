@@ -3,14 +3,14 @@ export { StaleReads }
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import { assertWarning } from '../../utils/assert.js'
 import type { RoomModel } from '../../shared/RoomModel.js'
-import { ROOM_HEARTBEAT_INTERVAL_MS } from '../constants.js'
+import { ROOM_HEARTBEAT_INTERVAL_MS } from '../common/constants.js'
 import type { LanePlan } from '../lanes/LanePlan.js'
 assertIsNotBrowser()
 
 type StaleReadsOptions = {
   roomId: string
-  model: Pick<RoomModel, 'closed'>
-  lanePlan: Pick<LanePlan, 'observing'>
+  model: RoomModel
+  lanePlan: LanePlan
 }
 
 /** A view nothing follows answers as of when it was last current: its `Room.get()`, or the end of the follow that kept
@@ -22,8 +22,8 @@ class StaleReads {
   private warned = false
 
   private readonly roomId: string
-  private readonly model: StaleReadsOptions['model']
-  private readonly lanePlan: StaleReadsOptions['lanePlan']
+  private readonly model: RoomModel
+  private readonly lanePlan: LanePlan
 
   constructor({ roomId, model, lanePlan }: StaleReadsOptions) {
     this.roomId = roomId

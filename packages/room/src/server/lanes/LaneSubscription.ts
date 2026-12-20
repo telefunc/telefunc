@@ -1,17 +1,24 @@
 export { LaneSubscription }
-export type { LaneAddress, LaneSubscriptionOptions, LaneSubscriptionOwner }
+export type { LaneAddress, LaneSubscriptionOwner }
 
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
-import { createDeferred, type Deferred } from 'telefunc/__internal'
+import { BackendError, createDeferred, markHandled, type Deferred } from 'telefunc/__internal'
 import type { BackendListener, BackendSubscription, OrderingInfo } from 'telefunc/__internal'
 import type { RoomSubscriptionSource } from '../../backend/contract.js'
+import { roomClosedError } from '../../shared/errors.js'
 assertIsNotBrowser()
 
 /** The plan that holds a lane subscription: it subscribes the lane, takes what the lane delivers, and is told as the
  *  lane ends, recovers, and goes pending or ready. */
 interface LaneSubscriptionOwner {
-  /** One attempt at `address`, delivering to `listener`. */
-  subscribeLane(address: LaneAddress, listener: BackendListener<Uint8Array>): BackendSubscription
+  /** The room whose lanes it subscribes. */
+  readonly roomId: string
+  /** One attempt at `address`, delivering to `listener`, registered as `registeredBy` says. */
+  subscribeLane(
+    address: LaneAddress,
+    listener: BackendListener<Uint8Array>,
+    registeredBy?: RoomSubscriptionSource['registeredBy'],
+  ): BackendSubscription
   onLaneDelivery(lane: LaneSubscription, payload: Uint8Array, info: OrderingInfo): void
   /** The lane ended for good: its incarnation was dropped, or it failed. */
   onLaneEnded(lane: LaneSubscription): void
@@ -63,39 +70,24 @@ class LaneSubscription {
     return this.readyPromise
   }
 
-  /** The lane is wanted: it subscribes unless it has a subscription, which its driver keeps or which ended for good. */
-  start(): void {
+  /** The lane is wanted: it subscribes unless it has a subscription, which its driver keeps or which ended for good. A
+   *  subscription it makes is registered as `registeredBy` says. */
+  start(registeredBy?: RoomSubscriptionSource['registeredBy']): void {
     this.isWanted = true
-    if (this.subscription === null) this.subscribe()
+    if (this.subscription === null) this.subscribe(registeredBy)
   }
 
-  private subscribe(): void {
+  private subscribe(registeredBy: RoomSubscriptionSource['registeredBy']): void {
     this.ensurePendingReady()
-    const subscription = this.owner.subscribeLane(this.address, this.listener)
+    const subscription = this.owner.subscribeLane(this.address, this.listener, registeredBy)
     this.subscription = subscription
-    let wasReady = subscription.state() === 'ready'
-    if (wasReady) this.settleReady()
-    let lostAfterReady = false
-    const settleOnReady = async () => {
-      try {
-        await subscription.ready
-      } catch {
-        return // an end is handled once, on `closed`
-      }
-      if (this.subscription === subscription && subscription.state() === 'ready') {
-        wasReady = true
-        this.settleReady()
-      }
-    }
-    void settleOnReady()
+    if (subscription.state() === 'ready') this.settleReady()
     this.unobserve = subscription.onStateChange((state) => {
       if (state === 'lost') {
-        if (wasReady) lostAfterReady = true
         this.ensurePendingReady()
       } else if (state === 'ready') {
-        if (lostAfterReady) this.owner.onLaneRecovered()
-        wasReady = true
-        lostAfterReady = false
+        // Delivering already, it was lost since.
+        if (this._delivering) this.owner.onLaneRecovered()
         this.settleReady()
       } else if (state === 'closed') {
         this.ended(subscription)
@@ -105,8 +97,9 @@ class LaneSubscription {
     if (subscription.state() === 'closed') this.ended(subscription)
   }
 
-  /** Core rejects `ready` right after announcing `closed`: with the driver's reason as the cause where the lane failed
-   *  (Redis refused it), which its readiness rejects with; without one where the backend dropped its incarnation. */
+  /** Core rejects `ready` right after announcing `closed`: where the lane failed, with the store's `BackendError` (Redis
+   *  refused it) or with the driver's reason as the cause, which its readiness rejects with; with neither where the
+   *  backend dropped its incarnation, so the room closed, which its readiness rejects with. */
   private ended(subscription: BackendSubscription): void {
     void this.endOnReadyFailure(subscription, this.ensurePendingReady())
   }
@@ -116,7 +109,8 @@ class LaneSubscription {
       await subscription.ready
     } catch (failure) {
       if (this.subscription !== subscription) return
-      if (failure instanceof Error && failure.cause !== undefined) pending.reject(failure)
+      const failed = failure instanceof BackendError || (failure instanceof Error && failure.cause !== undefined)
+      pending.reject(failed ? failure : roomClosedError(this.owner.roomId))
       this.owner.onLaneEnded(this)
     }
   }
@@ -141,7 +135,7 @@ class LaneSubscription {
     if (this.pendingReady !== null) return this.pendingReady
     const pending = createDeferred()
     // A failure is reported once by core; a consumer that waits on `ready` gets it too.
-    void pending.promise.catch(() => {})
+    markHandled(pending.promise)
     this.pendingReady = pending
     this.readyPromise = pending.promise
     this.owner.onLanePending(this, true)

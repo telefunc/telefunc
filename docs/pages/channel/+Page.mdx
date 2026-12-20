@@ -1,17 +1,17 @@
 import { Link, Warning } from '@brillout/docpress'
 import { TelefuncStreamBeta } from '../../components'
 
-**Environment**: server.
+**Environment**: server & client.
 
 <TelefuncStreamBeta />
 
-The following low-level **primitives** enable all kinds of <Link href="/stream">stream</Link> use case.
+Use these <Link href="/stream">stream</Link> **primitives** to send live updates between your server and browser, or to broadcast updates to a group:
 
 - <Link href="#new-channel"><code>new Channel()</code></Link> — direct messages between one server and one client.
 - <Link href="#broadcast"><code>Broadcast</code></Link> — a keyed pub/sub bus (`publish()`/`subscribe()`), server-side.
 - <Link href="#new-broadcastchannel"><code>new BroadcastChannel()</code></Link> — broadcast also on the client-side.
 
-> Building on these, <Link href="/room">`Room`</Link> adds multi-party rooms with presence, participant metadata, private messages, and admin controls.
+> Use <Link href="/room">`Room`</Link> for presence, private messages, and per-participant tracks.
 
 > You can use them for one-way streams (aka streaming) as well as two-way streams (aka real-time):
 > - Chat rooms
@@ -23,9 +23,9 @@ The following low-level **primitives** enable all kinds of <Link href="/stream">
 
 > For short-lived callbacks (e.g. progress updates), <Link href="/stream#callback">function passing</Link> is usually simpler.
 
-> By default, channels and broadcasts use [SSE](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events) and work without extra server setup. When <Link href="/transport#channel-transport">WebSocket is enabled</Link>, the client starts on SSE and seamlessly upgrades to WebSocket in the background.
+> By default, channels and broadcasts use [Server-Sent Events (SSE)](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events) and work without extra server setup. When <Link href="/transport#channel-transport">WebSocket is enabled</Link>, the client starts on SSE and switches to WebSocket when available.
 
-> **Needs a long-running server.** A channel holds a connection open for its entire lifetime, so channels and broadcasts don't work on serverless platforms that enforce a short time limit on connections (e.g. Vercel, AWS Lambda). See <Link href="/stream/cloudflare" /> for using channels on Cloudflare Workers, and <Link href="/stream/scale" /> for running multiple server instances.
+> Run channels on a server that keeps connections open. See <Link href="/stream/cloudflare" /> for Cloudflare Workers and <Link href="/stream/scale" /> for multiple servers.
 
 > For channel configurations, see:
 > - <Link href="/channel-config" />
@@ -46,12 +46,8 @@ import { Channel } from 'telefunc'
 
 export async function onClock() {
   const channel = new Channel()
-  channel.onOpen(async () => {
-    while (!channel.isClosed) {
-      await channel.send(Date.now())
-      await new Promise((resolve) => setTimeout(resolve, 1000))
-    }
-  })
+  const interval = setInterval(() => channel.send(Date.now()), 1000)
+  channel.onClose(() => clearInterval(interval))
   return { channel: channel.client }
 }
 ```
@@ -69,6 +65,8 @@ channel.listen((time) => console.log(time)) // 1700000000000, 1700000001000, ...
 ```
 
 > The channel outlives the telefunction call: both ends can `send()` and `listen()` until either side closes it.
+
+> Pass `new Channel({ id })` to supply your own ID. The default is a random UUID.
 
 Two-way example:
 
@@ -104,57 +102,22 @@ channel.send('Hello!')
 | `send(data, { ack: true })` | Send and await acknowledgement. |
 | `sendBinary(data)` | Send binary data. Await to apply backpressure. |
 | `sendBinary(data, { ack: true })` | Send binary and await acknowledgement. |
-| `send(data, { lossy: true })` | Send where only the newest matters. A receiver that falls behind skips to the newest. |
-| `sendBinary(data, { lossy: true })` | Send binary where only the newest matters. |
+| `send(data, { lossy: true })` | Send where only the newest message matters, such as a pointer's position: a receiver that falls behind skips to the newest. |
+| `sendBinary(data, { lossy: true })` | Send binary where only the newest message matters. |
 | `listen(cb)` | Receive messages. Return a value to ack. Returns an unlisten function. |
 | `listenBinary(cb)` | Receive binary. Return a value to ack. Returns an unlisten function. |
-| `opened` | Promise that resolves on open; rejects if the channel ends before opening. |
-| `closed` | Promise that resolves on clean close; rejects on failure. |
-| `messages({ signal })` | Iterate `{ type: 'text' \| 'binary', data }` messages; abort to stop. |
-| `onOpen(cb)` | Called when the channel opens. Returns a function that removes the callback. |
-| `onClose(cb)` | Called when the channel closes. Returns a function that removes the callback. |
+| `messages({ signal })` | Receive text and binary messages in a `for await` loop. |
+| `onOpen(cb)` | Called when the channel opens. |
+| `onClose(cb)` | Called when the channel closes. |
 | `onDisconnect(cb)` / `onReconnect(cb)` | Called when the other side becomes unreachable / is back. See <Link href="#reconnection" />. |
 | `isConnected` | `true` from `onOpen` until `onClose`, except while the other side is unreachable. |
-| `close()` | Close gracefully. |
+| `opened` | Promise that resolves when the channel opens. |
+| `closed` | Promise that resolves when the channel has closed: with `null`, or with the error it ended with. |
+| `close()` | Close gracefully. Resolves with `null` once closed, or with the error it ended with. |
 | `abort(value?)` | Terminate immediately. |
 
+> `onOpen()` and `onClose()` return a function that removes the callback. `listen()`, `listenBinary()`, `onOpen()` and `onClose()` also accept `{ signal }` as their second argument: aborting it removes the callback.
 
-> `listen()`, `listenBinary()`, `onOpen()` and `onClose()` accept `{ signal }` as their second argument. Aborting the signal removes that registration.
-
-> Message listeners are called in registration order. A listener that an earlier listener removed doesn't get that message.
-
-### Receive messages in a loop
-
-You can receive text and binary messages with an async loop:
-
-```ts
-// Clock.tsx
-// Environment: client
-
-import { onClock } from './Clock.telefunc'
-
-const { channel } = await onClock()
-const controller = new AbortController()
-const { signal } = controller
-
-try {
-  for await (const m of channel.messages({ signal })) {
-    console.log(m.type, m.data)
-  }
-} catch (err) {
-  if (err !== signal.reason) throw err
-}
-```
-
-> `controller.abort()` makes the loop throw `signal.reason`. Aborting or breaking out of the loop leaves the channel open.
-
-> Listeners and active iterators each receive the incoming messages. An iterator starts listening at its first `next()` call.
-
-> Without `{ ack: true }`, listener callbacks are called before the iterator's loop resumes. Their returned promises can still be pending.
-
-> With `{ ack: true }`, callbacks and iterators are awaited in registration order. Advance past the message or stop iteration to let later listeners or iterators receive it.
-
-> To return an acknowledgement value, use `listen()` or `listenBinary()`. An iterator supplies `undefined` when you advance past the message or stop iteration.
 
 ### TypeScript
 
@@ -218,15 +181,16 @@ On the server, `send()` sends `ServerMessage`. On the client, `send()` sends `Cl
 
 ### Acknowledgements
 
-> Exactly one listener may return an acknowledgement value. Other listeners can observe the message and return `undefined`; two answers reject the send.
-
 #### Channel-wide
 
 ```ts
 const channel = new Channel<ClientToServer, ServerToClient>({ ack: true })
 
 // Every send() returns a Promise with the listener's return value
-const ack = await channel.send({ type: 'status', text: 'OK' })
+const ack = await channel.send({ type: 'system', text: 'OK' })
+
+// Opt out for a single send
+await channel.send({ type: 'system', text: 'OK' }, { ack: false }) // Promise<void>, no ack value
 ```
 
 #### Per-send
@@ -235,10 +199,7 @@ const ack = await channel.send({ type: 'status', text: 'OK' })
 const channel = new Channel<ClientToServer, ServerToClient>()
 
 // Opt in for a single send
-const ack = await channel.send(data, { ack: true })
-
-// Opt out on an ack-default channel
-await channel.send(data, { ack: false }) // Promise<void>, no ack value
+const ack = await channel.send({ type: 'system', text: 'OK' }, { ack: true })
 
 // Binary acks work the same way
 const binaryAck = await channel.sendBinary(frame, { ack: true })
@@ -252,30 +213,25 @@ Send and receive raw binary alongside structured messages:
 
 ```ts
 // Server
-await channel.sendBinary(new Uint8Array([1, 2, 3]))
-const unlisten = channel.listenBinary((data) => {
+channel.listenBinary((data) => {
   console.log(data.byteLength)
   return { processed: true } // ack value (optional)
 })
-unlisten() // stop listening
+await channel.sendBinary(new Uint8Array([1, 2, 3]))
 
-// Client — same API
-await channel.sendBinary(new Uint8Array(buffer))
+// Client
 channel.listenBinary((data) => {
   console.log(data.byteLength)
 })
+await channel.sendBinary(new Uint8Array([1, 2, 3]))
 
 // Binary acks
-const ack = await channel.sendBinary(frame, { ack: true })
+const ack = await channel.sendBinary(new Uint8Array([1, 2, 3]), { ack: true })
 ```
-
-> `send()` and `publish()` serialize their data as JSON, so they throw at the call when given a `Uint8Array`, another typed array or an `ArrayBuffer`: bytes go through `sendBinary()` and `publishBinary()`.
-
-A message the client sends must be under 64 MiB (32 MiB on Cloudflare with the `'ws'` transport). Over that, `send()`, `sendBinary()`, `publish()` and `publishBinary()` each throw at the call, before returning a promise, and the channel stays open.
 
 ### Backpressure
 
-Without <Link href="#skip-to-the-newest">`lossy`</Link>, both `send()` and `sendBinary()` return a `Promise` that resolves when the receiver has capacity for more data. Await them in a loop to apply [backpressure](https://en.wikipedia.org/wiki/Backpressure_routing):
+Both `send()` and `sendBinary()` return a `Promise` that resolves when the receiver has capacity for more data. Await them in a loop to apply [backpressure](https://en.wikipedia.org/wiki/Backpressure_routing):
 
 ```ts
 for (const frame of frames) {
@@ -283,158 +239,53 @@ for (const frame of frames) {
 }
 ```
 
-Fire-and-forget is also fine — a send goes out as soon as the connection has room, whether or not you await it:
-
-```ts
-channel.send({ type: 'ping' }) // no await needed
-```
-
-On the server, `send()` works the same whether the client is connected, offline, or hasn't opened the channel yet:
-
-- It holds each message until the client confirms it, up to the default per-channel limit of 320 MiB, within <Link href="/channel-config">`maxMemory`</Link> for all channels. An awaited `send()` resolves once the client has room, so a sender that awaits builds no backlog.
-- A `send()` past that rejects with `ChannelOverflowError`, and that message isn't delivered. The channel stays open, and later sends that fit go through.
-
-So fire-and-forget can leave a gap: the client never gets a `send()` the server refused. Telefunc logs a warning at a channel's first refused `send()`.
-
-To fix it, `await` each `send()` before the next, as in the clock example above, or send slower.
-
-On the client, fire-and-forget has a limit too: the server holds each message until your `listen()` callbacks are done with it, within the same limits, and a client that sends more than fits has its channel closed with `ChannelOverflowError`.
-
-A publish waits for no subscriber, so a `BroadcastChannel` refuses none: the server holds up to the same per-channel limit for its client, within `maxMemory`, and past that the channel closes with `ChannelOverflowError`. Between two publishes without `lossy`, it holds only the newest <Link href="#lossy-broadcast">lossy</Link> one.
-
-> On a slow uplink, a client's large message delays what that client sends after it, on all its channels, until the large message has gone up. A 4 MiB `sendBinary()` at 1 MiB/s delays them by about 3 s. Only later messages wait, and what the server sends keeps arriving. To keep later messages quick, split the large one into smaller sends.
-
-> Over SSE, the server can't pause a message on its way to the client. Encoding adds a third, so 8 MiB at 1 MiB/s takes about 11 s. A later `send()` of up to 16 KiB on another channel goes as soon as that 8 MiB message is out, ahead of what's queued behind it. Every other later message from the server waits behind what's queued before it. What the client sends still reaches the server.
-
-> A server's `close()` waits for the client's answer, up to its timeout of 5 s by default. When a message on its way takes longer, as the 8 MiB one above does, the `close()` times out: the channel ends on the server, and `onClose()` receives a `ChannelClosedError`. To avoid that, pass a longer timeout, such as `close({ timeout: 20_000 })`.
-
-#### When held messages clear
-
-| Held | Where | Limit | Clears |
-|---|---|---|---|
-| A channel's `send()`s | Server | 320 MiB per channel by default, within `maxMemory` | As the client confirms them, in batches, once its `listen()` callbacks are done, including the promises they return |
-| A client's `send()`s | Server | See above, within `maxMemory` | As your `listen()` callbacks are done with each, including the promises they return; a stream's chunks, as your telefunction reads them |
-| A `BroadcastChannel`'s publishes | Server | See above, within `maxMemory` | As the client confirms them, in batches, once its `subscribe()` callbacks have returned. Their promises aren't awaited |
-| A `BroadcastChannel`'s `messages()` loop | Where the loop runs | 2 MiB past its next message | As the loop reaches each message |
+For an occasional update, you can call `channel.send(data)` without waiting. See <Link href="/channel-config">the channel configuration</Link> for the memory limit and <Link href="#errors" /> for what happens when a backlog fills it.
 
 ### Skip to the newest
 
-Where only the newest message matters, such as a pointer's position, pass `lossy: true` to that send. A receiver that keeps up still gets every message. A receiver falls behind when it leaves a message unconfirmed for longer than its connection takes to confirm one, and it then skips to the newest. This holds both ways, on the way to the client and on the client's own way up:
+Pass `lossy: true` when only the latest value matters. A receiver that falls behind skips superseded values:
 
-```ts
-// Pointer.telefunc.ts
-// Environment: server
-
-import { Channel } from 'telefunc'
-
-type Position = { x: number; y: number }
-type PointerMove = (position: Position) => void
-
-export async function onFollowPointer(userId: string) {
-  const channel = new Channel<PointerMove, PointerMove>()
-  channel.listen((position) => moveMyPointer(position))
-  onPointerMove(userId, (position) => channel.send(position, { lossy: true }))
-  return { channel: channel.client }
-}
-```
-
-```ts
-// Pointer.tsx
+```js
+// Pointer.js
 // Environment: client
 
-import { onFollowPointer } from './Pointer.telefunc'
-
-const userId = 'alice'
-const { channel } = await onFollowPointer(userId)
-channel.listen((position) => drawPointer(userId, position))
-window.addEventListener('pointermove', (e) => channel.send({ x: e.clientX, y: e.clientY }, { lossy: true }))
+const onMove = ({ clientX, clientY }) => channel.send({ x: clientX, y: clientY }, { lossy: true })
+window.addEventListener('pointermove', onMove)
+channel.onClose(() => window.removeEventListener('pointermove', onMove))
 ```
 
-> A channel's lossy sends in one direction replace each other whatever they hold, so send the values that change together as one message, such as one pointer's `x` and `y`.
+> Lossy sends work in both directions. Leave out `lossy` for messages you want delivered in order, such as the final position of a drag. Use `ack: true` only on reliable sends.
 
-> A send without `lossy` is never skipped, and nothing passes it: the lossy sends that arrive stay on the side of it they were sent on. The newest lossy send made before it is delivered too. A graceful `close()` delivers the newest first, and `abort()` drops it.
-
-> Awaiting a lossy call never waits for the receiver. A lossy `send()` resolves at once. `lossy` can't be combined with `ack: true`: a skipped message has no answer.
-
-> A receiver skips only what its connection hasn't carried yet: a slow `for await` loop over `messages()` still reads every message that arrived.
 
 ## `Broadcast`
 
-`Broadcast` is a keyed pub/sub **bus**: a message published to a `key` reaches every subscriber of that `key` — server-side subscribers (via `Broadcast.subscribe()`) and clients bridged into the `key` (via <Link href="#new-broadcastchannel">`new BroadcastChannel()`</Link>). Publishers and subscribers are decoupled; all they share is the `key` string.
-
-The static methods run purely on the server — no client, no handle, no lifecycle — and take the `key` as their first argument:
+Use `Broadcast` to publish messages to everyone subscribed to a key on the server:
 
 ```ts
+// Environment: server
+
 import { Broadcast } from 'telefunc'
 
-// Publish to every subscriber of the key
+const unsubscribe = Broadcast.subscribe('room:lobby', (message, info) => {
+  console.log(message, info.seq)
+})
+await unsubscribe.opened
+
 await Broadcast.publish('room:lobby', { text: 'Hello!' })
-
-// Subscribe on the server
-const unsub = Broadcast.subscribe('room:lobby', (msg, info) => {
-  console.log(msg, info.seq)
-})
+unsubscribe()
 ```
 
-`subscribe()` receives this `info`, and `publish()` resolves to the same fields:
+The listener receives `{ key, seq, timestamp }` as its second argument. The publish resolves to the same fields. Use `publishBinary()` and `subscribeBinary()` for bytes.
 
-```js
-info.key        // 'room:lobby' — the broadcast key
-info.seq        // monotonic sequence number for this key
-info.timestamp  // server timestamp (Unix epoch ms)
-```
-
-`publish()` resolves to `info` once the message is accepted.
-
-`seq` counts the publishes on a `key`, `publish()` and `publishBinary()` together. Each publish adds exactly 1, so a jump means a subscriber missed messages:
-
-```ts
-let lastSeq = null
-Broadcast.subscribe('room:lobby', (msg, info) => {
-  if (lastSeq !== null && info.seq > lastSeq + 1) console.warn(`Missed ${info.seq - lastSeq - 1} messages`)
-  lastSeq = info.seq
-})
-```
-
-> A subscriber sees only its kind of message: to check `seq` on a key that mixes text and binary, count `subscribe()` and `subscribeBinary()` together.
-
-> `Broadcast.subscribe()` returns a function that unsubscribes. Its `ready` promise resolves once the subscription is in effect, or once you unsubscribe. While the server can't reach Redis, a new subscription's `ready` waits. A subscription already in effect stays: its callback receives what is published once Redis is back, and <Link href="#delivery">Delivery</Link> says what it missed.
-
-> A subscription fails when Redis, Cloudflare or your <Link href="/broadcast-config">`BroadcastTransport`</Link> refuses it (see <Link href="/redis#errors">Redis errors</Link>). Telefunc then removes it, and your callback receives nothing more. If `ready` hadn't resolved yet, it rejects with an error whose `cause` is the refusal. The server reports the failure through <Link href="/onBug">`onBug()`</Link> and its log. To receive again, call `Broadcast.subscribe()` again.
+> Await the unsubscribe function's `opened` promise before relying on delivery. On the server, capture values from `getContext()` before subscribing and use them inside the callback.
 
 ### Delivery
 
-When `publish()` rejects depends on where Broadcast runs:
+Broadcast delivers to subscribers on the same server by default. To publish across servers, see <Link href="/stream/scale#broadcast" />.
 
-- In memory (the default), with `ChannelOverflowError`, when a `subscribe()` callback, before its first `await`, publishes a message that would take those waiting past 320 MiB, or one that answers a chain of answers 10,000 deep, which is taken for a callback that answers its own messages without end. With none waiting, a message goes through whatever its size. A publish from anywhere else never gets this error.
-- With <Link href="/redis">`@telefunc/redis`</Link>, when Redis can't run the publish, for example while the connection is down. It also rejects with `ChannelOverflowError` when a publish to a key this server has only just subscribed to would take the publishes waiting on that subscription past the default per-channel limit of 320 MiB, or `maxMemory`. With none waiting, a message goes through whatever its size.
-- With a <Link href="/broadcast-config">`BroadcastTransport`</Link>, when its `send()` or `sendBinary()` throws or rejects, with that error.
-- On Cloudflare, when a server <Link href="/stream/cloudflare#delivery-guarantees">couldn't take it</Link>.
+The receipt's `seq` orders publishes for a key, including text and binary. Use it to spot gaps. A Redis failover can rewind the sequence.
 
-A rejected publish may still have reached some subscribers (on Cloudflare, every subscriber the failed server doesn't hold), so publishing it again can deliver it twice to them.
-
-`publish()` is at most once: with <Link href="/redis">`@telefunc/redis`</Link>, a server whose connection to Redis drops never gets what is published before it reconnects, though `publish()` resolved. That server's <Link href="/broadcast-config">`config.broadcast.onDeliveryLost`</Link> is called with how many it missed, and logs them by default.
-
-> A Redis failover or flush can hide the count: that server may report fewer than it missed, or that it doesn't know how many. If the Redis that takes over holds exactly what that server last got, `onDeliveryLost` isn't called.
-
-A failed `publish()` you neither `await` nor `.catch()` gives your code no error (see <Link href="#errors">errors</Link>). To see failures, `await` it or add `.catch()`.
-
-| Broadcast transport | Across server instances | After a restart |
-|---|---|---|
-| In-memory (default) | Each server has its own | Starts over when the server restarts |
-| `@telefunc/redis` | One counter, so a message has the same `seq` on every instance | Continues across server restarts. Starts over at 1 if Redis loses its data |
-| Cloudflare | One counter, so a message has the same `seq` everywhere | Continues |
-
-> In memory, a key's counter lasts while the key has a subscriber on that server. Once the key has no subscriber left there, its next publish gets a `seq` above every one that server has issued.
-
-Awaiting `publish()` doesn't wait for any subscriber's client to keep up: a client that falls behind a broadcast gets every message the server holds for it, and past that the channel closes with `ChannelOverflowError` (see <Link href="#errors">errors</Link>). Other channels on its connection wait behind what's held for it. Where only the newest message matters, publish it <Link href="#lossy-broadcast">lossy</Link>: a client that falls behind then skips to the newest, and `info.seq` jumps over what it skipped.
-
-A `subscribe()` callback's `async` work isn't awaited, on the page or on the server: the next message arrives whether or not your callback is done. Telefunc doesn't limit how many calls of your callback are unfinished, so if it can fall behind, limit them in your code.
-For example, a callback that does an `await fetch()` for each message should queue them, and drop or merge what it can't keep up with.
-
-> By default, broadcast is in-memory — messages only reach subscribers on the same server. This works out-of-the-box for single-server deployments.
->
-> For <Link href="/stream/scale">scaling horizontally</Link>, you must configure `Broadcast` to publish across all server instances — see <Link href="/stream/scale#broadcast" />
+> With Redis, messages published during a subscriber's Redis disconnection are missed. See <Link href="/broadcast-config">`onDeliveryLost`</Link> to refresh state, <Link href="/redis#errors" /> for Redis publish errors, and <Link href="/stream/cloudflare#delivery-guarantees" /> for Cloudflare delivery.
 
 
 ## `new BroadcastChannel()`
@@ -448,12 +299,7 @@ For example, a callback that does an `await fetch()` for each message should que
 
 <Warning>
 
-**Keys are capabilities** — anyone who knows the `key` joins the group. Secure a broadcast in one of two ways:
-- **Guard the key**: derive it from **authorized server-side context** (e.g. the user ID from <Link href="/getContext">`getContext()`</Link>), never from client-side input.
-- **Guard the payload**: whatever you `publish()` reaches every subscriber, so broadcast only non-sensitive data. That's how <Link href="/tanstack-query"><code>@telefunc/tanstack-query</code></Link> stays safe — it broadcasts only a *"refetch"* signal, and each client loads the actual data through its own authorized telefunction.
-
-See also:
-- <Link href="/stream#authorization" />
+Returning a `BroadcastChannel` gives the client access to its key. For private broadcasts, derive the key from authorized server-side context, such as the user ID from <Link href="/getContext">`getContext()`</Link>. To use a public key with private data, publish a refresh signal and fetch the data through an authorized telefunction. See <Link href="/stream#authorization" />.
 </Warning>
 
 ### Chat example
@@ -462,26 +308,29 @@ See also:
 // Chat.telefunc.ts
 // Environment: server
 
-import { BroadcastChannel } from 'telefunc'
+import { Broadcast, BroadcastChannel } from 'telefunc'
 
 type ChatMessage = { user: string; text: string }
 
+// A public chat: any page may join any room, under any name
 export async function onJoinChat(room: string, username: string) {
-  const chat = new BroadcastChannel<ChatMessage>({ key: `chat:${room}` })
+  const key = `chat:${room}`
+  const chat = new BroadcastChannel<ChatMessage>({ key })
 
   chat.onOpen(() => {
     chat.publish({ user: 'system', text: `${username} joined` })
   })
 
   chat.onClose(() => {
-    chat.publish({ user: 'system', text: `${username} left` })
+    // The channel is closed: publish from the server
+    Broadcast.publish(key, { user: 'system', text: `${username} left` })
   })
 
   return chat
 }
 ```
 
-> Unlike channels (`new Channel()`), no `.client` is needed: broadcast is symmetric — the same instance has the same message type on both ends (no directional flip).
+> Return the `BroadcastChannel` itself. Both ends use the same message type.
 
 ```ts
 // Chat.tsx
@@ -492,48 +341,32 @@ import { onJoinChat } from './Chat.telefunc'
 const chat = await onJoinChat('lobby', 'Alice')
 
 // Receive messages published to the key, including this instance's own publishes
-chat.subscribe((msg, info) => {
+const unsubscribe = chat.subscribe((msg, info) => {
   console.log(`#${info.seq} ${msg.user}: ${msg.text}`)
 })
+await unsubscribe.opened
 
 // Publish to every subscriber of the key
 chat.publish({ user: 'Alice', text: 'Hello!' })
 ```
 
-> The page receives what is published once its subscription is in effect. Return the earlier messages along with the broadcast, as in `return { chat, history }`. A telefunction the page calls after `subscribe()` runs once the subscription is in effect, so the page receives what that telefunction publishes. If the subscription fails first, or isn't in effect within 15 s (<Link href="/channel-config">`connectTtl`</Link>), the broadcast closes before the telefunction runs, and the page's `ready` and `onClose()` get a `ChannelClosedError` that says its subscription didn't take effect.
+> A telefunction called after `subscribe()` runs once the subscription is in effect. For a plain HTTP request such as fetching a snapshot, await `unsubscribe.opened` first.
 
-> `subscribe()` returns a function that unsubscribes, with a `ready` promise, on the page and on the server alike. `ready` resolves once the subscription is in effect, so that a publish from any server reaches it, or once you unsubscribe. It rejects if the broadcast closes first, or has closed already. For example, `await unsubscribe.ready` before you fetch a snapshot from a plain HTTP route, so that nothing published after the snapshot is missed. On Cloudflare, a publish from another location can still miss it for a while: see <Link href="/stream/cloudflare#delivery-guarantees">Delivery guarantees</Link>.
-
-### Receive broadcast messages in a loop
-
-```ts
-// Chat.tsx
-// Environment: client
-
-const controller = new AbortController()
-for await (const message of chat.messages({ signal: controller.signal })) {
-  console.log(message.type, message.data, message.info.seq)
-}
-```
-
-> `messages()` works on both server and client. Each message includes the same `info` as a subscription callback. The loop follows the <Link href="#receive-messages-in-a-loop">channel loop's cancellation and close behavior</Link>.
-
-> A publish doesn't wait for a slow loop. The loop holds up to 2 MiB of messages past its next one. Beyond that, the loop ends with `ChannelOverflowError`, on the server and on the client.
-
-> `subscribe()`, `subscribeBinary()`, `onOpen()` and `onClose()` accept `{ signal }` after the callback. The static `Broadcast.subscribe()` and `Broadcast.subscribeBinary()` accept it too. Aborting removes that registration.
+To receive messages in a loop, use `for await (const { type, data, info } of chat.messages({ signal }))`. Breaking out of the loop leaves the broadcast open. The loop holds up to 2 MiB of pending messages past its next message and frees them as you read.
 
 ### Notifications
 
-A per-user key with a subscribe-only client — the server returns a `BroadcastChannel` keyed to the user, and the client only listens:
+A per-user key: the server returns a `BroadcastChannel` keyed to the signed-in user, and the client listens:
 
 ```ts
 // Notifications.telefunc.ts
 // Environment: server
 
-import { BroadcastChannel, getContext } from 'telefunc'
+import { Abort, BroadcastChannel, getContext } from 'telefunc'
 
 export async function onListenNotifications() {
   const context = getContext()
+  if (!context.userId) throw Abort()
   const broadcast = new BroadcastChannel({ key: `notifications:${context.userId}` })
   // Send a toast to *all* clients matching the user id, i.e. on all the tabs of
   // all the user's devices.
@@ -547,16 +380,18 @@ export async function onListenNotifications() {
 // Notifications.tsx
 // Environment: client
 
+import { onListenNotifications } from './Notifications.telefunc'
+
 const broadcast = await onListenNotifications()
 broadcast.subscribe((n) => showToast(n))
 ```
 
 ### Lossy broadcast
 
-Where only the newest message matters, such as a price, publish it with `lossy: true`, and a client that falls behind <Link href="#skip-to-the-newest">skips to the newest</Link>:
+Where only the newest message matters, such as a price, publish with `lossy: true`. A subscriber that falls behind skips to the newest message:
 
 ```ts
-// prices.ts
+// Prices.ts
 // Environment: server
 
 import { Broadcast } from 'telefunc'
@@ -564,56 +399,29 @@ import { Broadcast } from 'telefunc'
 stockFeed.on('price', ({ symbol, price }) => Broadcast.publish(`price:${symbol}`, price, { lossy: true }))
 ```
 
-```ts
-// Price.telefunc.ts
-// Environment: server
-
-import { BroadcastChannel } from 'telefunc'
-
-export async function onWatchPrice(symbol: string) {
-  return new BroadcastChannel<number>({ key: `price:${symbol}` })
-}
-```
-
-```ts
-// Price.tsx
-// Environment: client
-
-import { onWatchPrice } from './Price.telefunc'
-
-const price = await onWatchPrice('ACME')
-price.subscribe((value, info) => showPrice(value, info.seq))
-```
-
-> `lossy: true` works on every publish: `Broadcast.publish()` and `Broadcast.publishBinary()`, and a `BroadcastChannel`'s `publish()` and `publishBinary()`, on the server and the client.
-
-> `info.seq` jumps over the messages a client skipped. A client skips to the newest of the whole key, so give each value its own key, such as one per pointer.
-
-> `publish()` resolves with the server's receipt. A client's lossy `publish()` that a newer one replaced before it left resolves with the newer one's receipt.
-
-> A publish without `lossy` is never skipped, and nothing passes it: the lossy publishes that arrive stay on the side of it they were published on. A client that falls behind such publishes gets every one, and past what the server holds for it the channel closes with `ChannelOverflowError` (see <Link href="#broadcast" />). To catch up, load the state again and call the telefunction for a new channel.
+Give each value its own key and subscribe to that key with a `BroadcastChannel`. Use `lossy` with `publish()` or `publishBinary()` on either Broadcast API.
 
 ### `BroadcastChannel` methods
 
 | Method | Description |
 |---|---|
-| `opened` | Promise that resolves on open; rejects if the channel ends before opening. |
-| `closed` | Promise that resolves on clean close; rejects on failure. |
-| `messages({ signal }?)` | Receive text and binary messages with publish info in an async loop. |
-| `publish(data)` | Publish to every subscriber of the key. Returns a receipt. |
-| `subscribe(cb, { signal }?)` | Receive `(data, info)`. Returns an unsubscribe function, with a `ready` promise. |
-| `publishBinary(data)` | Publish raw binary to every subscriber. Returns a receipt. |
-| `publish(data, { lossy: true })` | Publish where only the newest matters. A client that falls behind skips to the newest. |
-| `publishBinary(data, { lossy: true })` | Publish binary where only the newest matters. |
-| `subscribeBinary(cb, { signal }?)` | Receive `(data, info)` for binary messages. Returns an unsubscribe function, with a `ready` promise. |
-| `onOpen(cb)` | Called when the channel opens. Returns a function that removes the callback. |
-| `onClose(cb)` | Called when the channel closes. Returns a function that removes the callback. |
+| `publish(data, { lossy? }?)` | Publish to every subscriber of the key. Returns a receipt. |
+| `subscribe(cb)` | Receive `(data, info)`. Returns an unsubscribe function, whose `opened` promise resolves once the subscription is in effect. |
+| `publishBinary(data, { lossy? }?)` | Publish raw binary to every subscriber of the key. Returns a receipt. |
+| `subscribeBinary(cb)` | Receive `(data, info)` for binary messages. Returns an unsubscribe function. |
+| `messages({ signal })` | Receive text and binary messages, each with its `info`, in a `for await` loop. |
+| `onOpen(cb)` | Called when the channel opens. |
+| `onClose(cb)` | Called when the channel closes. |
 | `onDisconnect(cb)` / `onReconnect(cb)` | Called when the other side becomes unreachable / is back. See <Link href="#reconnection" />. |
 | `isConnected` | `true` from `onOpen` until `onClose`, except while the other side is unreachable. |
-| `close()` | Close gracefully. |
+| `opened` | Promise that resolves when the channel opens. |
+| `closed` | Promise that resolves when the channel has closed: with `null`, or with the error it ended with. |
+| `close()` | Close gracefully. Resolves with `null` once closed, or with the error it ended with. |
 | `abort(abortValue?)` | Terminate immediately. |
 
 > The instance is bound to its `key`, so `publish(data)` / `subscribe(cb)` take no key. The static <Link href="#broadcast"><code>Broadcast.publish(key, data)</code></Link> / `Broadcast.subscribe(key, cb)` have no `onOpen` / `onClose` / `close` / `abort` since there's no instance to manage.
+
+> Pass `{ signal }` after a subscription or event callback to remove it on abort. Static `Broadcast.subscribe()` and `Broadcast.subscribeBinary()` accept it too.
 
 
 ## `new BroadcastChannel()` VS `new Channel()`
@@ -622,11 +430,11 @@ price.subscribe((value, info) => showPrice(value, info.seq))
 
 The difference is what a message is addressed to: a channel message is addressed to *someone*, a broadcast message is addressed to *a topic* (the `key`).
 
-A channel is a conversation, like a phone call: two fixed ends (the server and the one client that received the channel), private to them, ending when either side hangs up.
+A channel connects the server and the one client that received it, privately, until either side closes it.
 
-A broadcast is an announcement, like a radio frequency: whoever tunes in to the `key` receives everything published to it, members come and go, and the `key` belongs to no one.
+A broadcast delivers everything published to its `key` to whoever subscribes. Subscribers come and go, and the `key` belongs to no one.
 
-Only the two ends of a channel can use it, while anything that knows a broadcast's `key` can join it. A channel ends when either side closes it, while a broadcast outlives any single member.
+Server code can join a broadcast by its `key`. A client joins when a telefunction gives it a `BroadcastChannel` for that key.
 
 ### Comparison
 
@@ -635,7 +443,7 @@ Only the two ends of a channel can use it, while anything that knows a broadcast
 | Topology | One server ↔ one client | All members sharing a `key` (server and client) |
 | Methods | `send()` / `listen()` | `publish()` / `subscribe()` |
 | Delivery | The other end | Every subscriber of the `key`, including the publisher |
-| Message type | Asymmetric:<ul><li>Two different types: `Channel<ClientMessageType, ServerMessageType>`</li><li>The server uses the `new Channel()` instance, a new one in each telefunction call, and returns `channel.client` to the client</li></ul> | Symmetric:<ul><li>Same type for every member: `BroadcastChannel<MessageType>`</li><li>The server uses and returns the same `BroadcastChannel` instance, a new one in each telefunction call</li></ul> |
+| Message type | Asymmetric:<ul><li>Two different types: `Channel<ClientMessageType, ServerMessageType>`</li><li>The server uses the `new Channel()` instance, and returns `channel.client` to the client</li></ul> | Symmetric:<ul><li>Same type for every member: `BroadcastChannel<MessageType>`</li><li>The server uses and returns the same `BroadcastChannel` instance</li></ul> |
 | Message return | The other end's reply (if `{ ack: true }`) | A receipt: `{ key, seq, timestamp }` |
 | Skip to the newest | Per send, in either direction: `send(data, { lossy: true })` | Per publish, from any member: `publish(data, { lossy: true })` |
 | `close()` | Closes the channel for both ends | Detaches this member; the group lives on |
@@ -644,26 +452,18 @@ Only the two ends of a channel can use it, while anything that knows a broadcast
 
 ## Errors
 
-A rejected `send()`, `sendBinary()`, `publish()` or `publishBinary()` you neither `await` nor `.catch()` never becomes an unhandled rejection. An expected failure (one of the errors below, or data the server's validation refused) stays silent. In the browser, a `publish()` or `publishBinary()` that fails from a bug in Telefunc is logged to the console. To observe a failure, `await` the call or use `.catch()`.
-
-A call that can't start throws instead of rejecting: one on a closed channel, or a client's message over the size limit in <Link href="#binary-data" />. `.catch()` doesn't see that throw, so put a `try` around the call.
-
-A channel closes when one of its ends closes or aborts it, and when its client stays gone longer than `reconnectTimeout`. A slow client doesn't close a `Channel`, and neither does a refused `send()`. Two things do: a client that sends more than the server holds while your `listen()` callbacks work on what it sent, and a client with so many `send(data, { ack: true })` or `publish()` calls waiting for their answers at once that the server can't hold even their refusals. The channel then closes with `ChannelOverflowError`. A `BroadcastChannel` also closes, with `ChannelOverflowError`, where its client would miss a message, and where the server can't hold even the newest <Link href="#lossy-broadcast">lossy</Link> publish for its client.
-
-Channels and broadcasts signal failure through four errors:
+Use `await` inside `try` to handle errors from a send or publish.
 
 | Error | When | Channel state | Recovery |
 |---|---|---|---|
 | `Abort` | Either side called `abort(value)`, or a callback threw `Abort` | Closed | Inspect `err.abortValue` |
-| `NetworkError` (`isChannel: true`) | The client stayed gone longer than `reconnectTimeout` | Closed | Auto-closed — recreate if needed |
+| `NetworkError` (`isChannel: true`) | Offline longer than `reconnectTimeout`, or missed more messages than the replay buffer holds | Closed | Recreate if needed |
 | `ChannelClosedError` | `send()` on a closed channel | Closed | Recreate the channel |
-| `ChannelClosedError` (broadcast) | On the client, where a `BroadcastChannel`'s subscription didn't take effect on the server, or ended there after it took effect | Closed | In both cases, call its telefunction again and subscribe to the broadcast it returns |
-| `ChannelOverflowError` (`send()`) | The message would pass the default per-channel limit of 320 MiB, or `maxMemory`. For a client's `send(data, { ack: true })`, also where the server can't hold the answer | **Open**; only that message is lost | `await` each `send()` before the next. Split a message past the per-channel limit: awaiting doesn't help it, and neither does `maxMemory`. Raise `maxMemory` only where all channels together hold too much |
-| `ChannelOverflowError` (closed) | A `BroadcastChannel`'s client fell behind what the server holds for it; for lossy publishes, the server couldn't hold even the newest one. For any channel, its client sent more than the server holds while your `listen()` callbacks or a stream's reader work on what it sent, or had so many `send(data, { ack: true })` or `publish()` calls waiting for their answers at once that the server couldn't hold even their refusals | Closed | Call its telefunction again, then publish with `lossy: true`, `await` each send and acknowledged call before the next, or raise `maxMemory` |
-| `ChannelOverflowError` (`messages()`) | Its loop fell over 2 MiB behind the publishes, past its next message, or `maxMemory` is held and it's behind | The loop ends, the broadcast stays open | Handle each message faster, or use `subscribe()` |
-| `ChannelOverflowError` (`publish()`) | With no Redis or other transport installed, a `subscribe()` callback published more than 320 MiB before its first `await` | Open | Publish less from the callback |
+| `ChannelOverflowError` | A `send()` exceeded the memory budget, or wasn't awaited while another waited for room | **Open** | Only that `send()` rejects; `await` your sends for backpressure |
+| `ChannelOverflowError` | A broadcast subscriber fell behind | Closed | Rejoin, read faster, or use `lossy: true` |
+| `BackendError` (`publish()`) | With <Link href="/redis">`@telefunc/redis`</Link>, Redis couldn't run the publish | Open | See <Link href="/redis#errors">Redis errors</Link> |
 
-> A graceful `close()` isn't an error (`onClose(err)` receives `undefined`).
+> A graceful `close()` isn't an error (`onClose(err)` receives `null`).
 
 See also:
 - <Link href="/stream#error-handling" />
@@ -672,17 +472,9 @@ See also:
 
 ## Reconnection
 
-If the connection drops, Telefunc reconnects automatically and resumes existing channels and broadcasts:
+If the connection drops, Telefunc reconnects automatically: messages sent while offline are delivered in order, within the <Link href="/channel-config">memory budget</Link> (`lossy` ones may be skipped), and messages lost in the disconnect are resent while the replay buffer holds them. Use `onDisconnect()`, `onReconnect()`, and `isConnected` to show connection status.
 
-- Messages sent while offline are held and delivered in order on reconnect, up to the default per-channel limit of 320 MiB, within <Link href="/channel-config">`maxMemory`</Link>.
-- Messages lost in the disconnect are resent after reconnect, if the client is back within `reconnectTimeout`.
-- Otherwise, the channel closes with `NetworkError`.
-- A `BroadcastChannel` holds up to the default per-channel limit of 320 MiB of what's published while its client is away, and closes with `ChannelOverflowError` past that. It keeps only the newest `lossy` publish between two publishes without `lossy`, and `info.seq` shows the jump.
-- While its client is away, a `Channel` keeps the newest `lossy` send between two sends without `lossy`.
-- `onOpen()` fires only on initial open, `onClose()` only on permanent close.
-- `onDisconnect()` fires on both ends when the connection drops, and `onReconnect()` once it's back; `isConnected` is `false` in between. If it doesn't come back within `reconnectTimeout`, `onClose(err)` fires with a `NetworkError` instead of `onReconnect()`.
-
-> Reconnection is automatic — you don't need to handle it in your application code. Use `onDisconnect()` and `onReconnect()` to show it, for example a "reconnecting…" badge, or to act on it, for example saving whether a member is online.
+> If the client can't get back within <Link href="/channel-config">`reconnectTimeout`</Link>, or missed more messages than the replay buffer holds, the channel closes with `NetworkError`. Call its telefunction again to open a new one.
 
 
 ## See also

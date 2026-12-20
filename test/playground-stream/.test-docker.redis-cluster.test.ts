@@ -1,4 +1,4 @@
-import { setupDockerRun } from './.testRun-docker'
+import { runLane } from './lane'
 import {
   testRedisBroadcastCrossInstance,
   testRedisClusterReshard,
@@ -7,9 +7,11 @@ import {
 import { testRoomMetaReads } from './pages/room/e2e-test'
 
 // The playgrounds start once the stack's Redis Cluster has formed.
-if (setupDockerRun('pnpm test:docker:redis-cluster', 5 * 60_000)) {
-  testRedisRoomCrossInstance()
-  testRedisBroadcastCrossInstance()
-  testRedisClusterReshard()
-  testRoomMetaReads()
-}
+runLane({
+  server: 'docker',
+  stream: 'channel',
+  channel: 'sse',
+  compose: 'redis-cluster',
+  additionalTimeout: 5 * 60_000,
+  suites: [testRedisRoomCrossInstance, testRedisBroadcastCrossInstance, testRedisClusterReshard, testRoomMetaReads],
+})

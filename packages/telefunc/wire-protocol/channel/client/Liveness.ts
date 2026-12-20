@@ -3,11 +3,12 @@ export type { LivenessOwner }
 
 import type { ChannelTable } from './ChannelTable.js'
 import type { ClientChannelTransport } from './ClientConnection.js'
-import type { SendGate } from './SendGate.js'
+import type { SendQueue } from './SendQueue.js'
 import { CHANNEL_PING_INTERVAL_MIN_MS, CHANNEL_PING_INTERVAL_MS } from '../../constants.js'
 import { encode, type PingEntry, type PongEntry } from '../../wire/frame.js'
 import { pingDeadline } from '../../wire/pingDeadline.js'
 import { Heartbeat } from './Heartbeat.js'
+import { assert } from '../../../utils/assert.js'
 
 /** The connection's wire lifecycle, which drops a wire whose PONG came late. */
 interface LivenessOwner {
@@ -17,7 +18,7 @@ interface LivenessOwner {
 type LivenessOptions = {
   owner: LivenessOwner
   channels: ChannelTable
-  gate: SendGate
+  sendQueue: SendQueue
 }
 
 /** The heartbeat on the connection's wire: each PING names the closed channels the server attached, and its PONG says
@@ -25,15 +26,15 @@ type LivenessOptions = {
 class Liveness {
   private readonly owner: LivenessOwner
   private readonly channels: ChannelTable
-  private readonly gate: SendGate
+  private readonly sendQueue: SendQueue
   private pingIntervalMs = CHANNEL_PING_INTERVAL_MS
-  /** The heartbeat last installed is the provisional one before a first RECONCILED (see `beatFromReconcile`). */
-  private provisionalHeartbeat = false
+  /** Which heartbeat was installed last: a provisional one runs before the first RECONCILED sets the interval. */
+  private heartbeatKind: 'none' | 'provisional' | 'confirmed' = 'none'
 
-  constructor({ owner, channels, gate }: LivenessOptions) {
+  constructor({ owner, channels, sendQueue }: LivenessOptions) {
     this.owner = owner
     this.channels = channels
-    this.gate = gate
+    this.sendQueue = sendQueue
   }
 
   /** The PING interval the last RECONCILED set. */
@@ -48,24 +49,24 @@ class Liveness {
     else this.installProvisional(transport)
   }
 
-  /** Idempotent once a RECONCILED set the interval; replaces a provisional heartbeat. Its first PING goes at once. */
+  /** Does nothing when the wire already beats at `intervalMs`; replaces a provisional heartbeat. Queues its first PING. */
   install(transport: ClientChannelTransport, intervalMs: number): void {
-    if (this.beatsAt(transport, intervalMs)) return
+    if (this.beats(transport, 'confirmed') && this.pingIntervalMs === intervalMs) return
     this.pingIntervalMs = intervalMs
-    this.provisionalHeartbeat = false
+    this.heartbeatKind = 'confirmed'
     this.replaceHeartbeat(transport, intervalMs).start(true)
   }
 
-  /** Before a first RECONCILED: at the shortest interval, its first PING one interval on; an install replaces it. */
+  /** Before the first RECONCILED: beats at the shortest interval, its first PING one interval later. */
   private installProvisional(transport: ClientChannelTransport): void {
-    if (this.beatsAt(transport, CHANNEL_PING_INTERVAL_MIN_MS)) return
-    this.provisionalHeartbeat = true
+    // A wire's one RECONCILE before its first RECONCILED installs it, and a lost wire's heartbeat is detached.
+    assert(!this.beats(transport, 'provisional'))
+    this.heartbeatKind = 'provisional'
     this.replaceHeartbeat(transport, CHANNEL_PING_INTERVAL_MIN_MS).start(false)
   }
 
-  /** The wire beats at `intervalMs` as a RECONCILED set it. */
-  private beatsAt(transport: ClientChannelTransport, intervalMs: number): boolean {
-    return transport.heartbeat !== null && !this.provisionalHeartbeat && this.pingIntervalMs === intervalMs
+  private beats(transport: ClientChannelTransport, kind: 'provisional' | 'confirmed'): boolean {
+    return transport.heartbeat !== null && this.heartbeatKind === kind
   }
 
   /** Hands the wire a heartbeat at `intervalMs` in place of the one it had, not started. */
@@ -73,7 +74,7 @@ class Liveness {
     transport.detachHeartbeat()
     const heartbeat = new Heartbeat({
       intervalMs,
-      pongTimeoutMs: pingDeadline(intervalMs),
+      pongTimeoutMs: pingDeadline(intervalMs, transport.type),
       send: () => this.beat(transport),
       onDead: () => this.owner.onWireLate(transport),
     })
@@ -86,12 +87,19 @@ class Liveness {
     for (const { ix, lastSeq } of ended) {
       const record = this.channels.get(ix)
       if (record === undefined || record.state.tag !== 'closed') continue
-      if (lastSeq === null) this.gate.release(record)
+      if (lastSeq === null) this.sendQueue.release(record)
       else this.channels.serverHas(record, record.state, this.channels.sentThrough(ix, lastSeq))
     }
+    // What the frames of one let go held back may go.
+    this.sendQueue.sendRunnable()
   }
 
-  /** Each open channel acknowledges what arrived since its last WINDOW, then the PING goes. */
+  /** A PING at once, outside the heartbeat, naming the closed channels: its PONG tells how far the server has them. */
+  pingNow(transport: ClientChannelTransport): void {
+    transport.sendPing(this.buildPing(), true)
+  }
+
+  /** Each open channel acknowledges what arrived since its last grant, then the PING goes. */
   private beat(transport: ClientChannelTransport): void {
     for (const { channel, state } of this.channels.values())
       if (state.tag !== 'closed') channel._attach.receiveCredit.acknowledge()
@@ -106,9 +114,9 @@ class Liveness {
       const { ix, state } = record
       if (state.tag !== 'closed' || state.initial) continue
       if (state.reported && record.replay.length === 0) {
-        queued ??= this.gate.queuedIxes()
+        queued ??= this.sendQueue.queuedIxes()
         if (!queued.has(ix)) {
-          this.gate.release(record)
+          this.sendQueue.release(record)
           continue
         }
       }

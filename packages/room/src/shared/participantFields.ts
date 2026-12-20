@@ -1,11 +1,19 @@
-export { defineParticipantField, sendPrivate, participantFields, fieldValue, ownFieldValue }
-export type { ParticipantField, ParticipantFieldView }
+export {
+  defineParticipantField,
+  sendPrivate,
+  watchersOf,
+  participantFields,
+  fieldValue,
+  ownFieldValue,
+  localParticipantKey,
+}
+export type { ParticipantField, ParticipantFieldView, LocalBacking }
 
+import { assert } from '../utils/assert.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { freezeMeta } from './freezeMeta.js'
 import { ownMessage, recipientId } from './arguments.js'
-import type { ParticipantBase } from './ParticipantBase.js'
-import type { LocalParticipant, Room, Sender } from '../types.js'
+import type { LocalParticipant, ParticipantMeta, Room, Sender, TracksWatchers } from '../types.js'
 
 /** What a package's field gets on each view of a room: the room, how to set a member's value there, and the package's
  *  messages. */
@@ -27,10 +35,31 @@ type ParticipantField<T> = {
   attach(view: ParticipantFieldView<T>): () => void
 }
 
+const localParticipantKey: unique symbol = Symbol.for('telefunc.room.localParticipantKey')
+type LocalBacking = {
+  watchersOf(tracks: readonly string[]): TracksWatchers
+  sendPrivate(to: string, field: string, data: unknown): Promise<void>
+}
+
+/** The key also reads through the tether proxy over a participant returned directly to a browser. */
+function backingOf(me: LocalParticipant): LocalBacking {
+  const backing = (me as LocalParticipant & { [localParticipantKey]?: LocalBacking })[localParticipantKey]
+  assert(backing)
+  return backing
+}
+
 // One registry for every copy of Room in the process: a second copy of the package defines its fields again.
-const { fields } = getGlobalObject('shared/participantFields.ts', () => ({
-  fields: new Map<string, ParticipantField<unknown>>(),
-}))
+function createGlobalObject() {
+  return {
+    fields: new Map<string, ParticipantField<unknown>>(),
+  }
+}
+declare module '../utils/getGlobalObject.js' {
+  interface GlobalObjects {
+    'shared/participantFields.ts': ReturnType<typeof createGlobalObject>
+  }
+}
+const { fields } = getGlobalObject('shared/participantFields.ts', createGlobalObject)
 
 /** `name` on every participant, and on every participant of `room.snapshot()`, as the package sets it. A name defined
  *  already keeps its first definition, as every copy of the package in the process shares the field. */
@@ -38,14 +67,23 @@ function defineParticipantField<T>(name: string, field: ParticipantField<T>): vo
   if (fields.has(name)) return
   fields.set(name, {
     initial: ownFieldValue(field.initial),
-    attach: field.attach as ParticipantField<unknown>['attach'],
+    attach: (view) => field.attach(view),
   })
 }
 
 /** A package's message to `to`, which `to`'s side hands to the field `field`'s `onPrivate()`, never to the app's
  *  `listen()`. It goes through the room's send guards as any message a member sends. */
 function sendPrivate(me: LocalParticipant, to: string | Sender, field: string, data: unknown): Promise<void> {
-  return (me as ParticipantBase)._sendPrivate(recipientId(to), field, data)
+  return backingOf(me).sendPrivate(recipientId(to), field, data)
+}
+
+/** Who receives any of your `tracks`, such as the tracks of one media source: each person, and each page or server-side
+ *  room with nobody to name, once. */
+function watchersOf<P extends ParticipantMeta, Pub>(
+  me: LocalParticipant<P, Pub>,
+  tracks: readonly string[],
+): TracksWatchers<P, Pub> {
+  return backingOf(me).watchersOf(tracks) as TracksWatchers<P, Pub>
 }
 
 function participantFields(): ReadonlyMap<string, ParticipantField<unknown>> {
@@ -58,7 +96,7 @@ function fieldValue(fieldsSet: Readonly<Record<string, unknown>>, name: string):
 }
 
 /** A field's value as Room keeps it: its own copy, frozen deeply, which nothing the package does to its value changes. */
-function ownFieldValue<T>(value: T): T {
+function ownFieldValue(value: unknown): unknown {
   const owned = ownMessage(value)
   return typeof owned === 'object' && owned !== null ? freezeMeta(owned) : owned
 }

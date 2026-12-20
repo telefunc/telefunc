@@ -7,9 +7,9 @@ import type { ChannelPublishInfo, OrderingInfo } from 'telefunc/__internal'
 import { EVERY_MEMBER, EVERY_TRACK, type BinaryFrame, type BinaryWantChange } from '../../shared/binary.js'
 import { applyBinaryWantChange, binaryWantsCovers, emptyBinaryWants, type BinaryWants } from '../lanes/binaryWants.js'
 import type { MemberWants } from '../../shared/protocol.js'
-import type { RoomDataEnvelope } from '../protocol.js'
+import type { RoomDataEnvelope } from '../common/protocol.js'
 import type { RoomState } from '../../shared/RoomState.js'
-import { ROOM_REPLAY_HOLD_BYTES_MAX, ROOM_REPLAY_HOLD_ENTRY_BYTES } from '../constants.js'
+import { ROOM_REPLAY_HOLD_BYTES_MAX, ROOM_REPLAY_HOLD_ENTRY_BYTES } from '../common/constants.js'
 assertIsNotBrowser()
 
 type HeldFrame = { from: string; bytes: number; relay: () => void }
@@ -40,9 +40,6 @@ class ReplayHold {
   held: HeldFrame[] = []
   bytes = 0
   holding = true
-  /** Once flushed early: each lane's first live frame the holder got, which a retained frame read later is older than
-   *  only if the holder never got it. */
-  readonly firstLive = new Map<string, Map<string, OrderingInfo>>()
 
   constructor({ change, gate }: ReplayHoldOptions) {
     this.change = change
@@ -59,7 +56,8 @@ class ReplayHold {
     )
   }
 
-  /** Lets the held frames go before the read settled: the retained frames it reads later follow them. */
+  /** Lets the held frames go before the read settled: a retained frame it reads later goes out only on a lane the holder
+   *  got no live frame on meanwhile. */
   flush(): void {
     this.gate.flush(this)
   }
@@ -71,51 +69,56 @@ class ReplayHold {
   }
 }
 
-/** One holder's order across retained replay and live frames, per sender: a frame is admitted only if it is newer than
- *  every frame the holder already has from that sender on its lane. A replayed retained frame can win the race against
- *  live frames committed before it, so this drops its live echo and the sender's older frames, and a retained frame
- *  older than the sender's live stream, unless its replay let its held frames go early. Another sender's frames are
- *  never dropped by it. */
+/** One holder's order across retained replay and live frames, per sender: a frame is admitted only if its seq is above
+ *  every frame's the holder already has from that sender on its lane. A replayed retained frame can win the race
+ *  against live frames committed before it, so this drops its live echo and the sender's older frames. One read after
+ *  its replay let its held frames go early goes out only where the holder got nothing live on its lane meanwhile: after
+ *  newer frames, it would set the lane's state back. Another sender's frames are never dropped by it, except where a
+ *  failover rewound their lane (`rewound()`). */
 class ReplayGate {
-  private readonly high = new Map<string, OrderingInfo>()
+  /** The text lane's seq of each sender's last admitted message. */
+  private readonly high = new Map<string, number>()
   /** Binary lanes by sender, then track, so a sender's leave forgets only its own. */
-  private readonly binaryHigh = new Map<string, Map<string, OrderingInfo>>()
+  private readonly binaryHigh = new Map<string, Map<string, number>>()
   /** The binary replays whose reads haven't settled. */
   private readonly replays = new Set<ReplayHold>()
-  /** The late retained frames the holder got while some replay is pending: overlapping replays read the same one. */
-  private readonly lateRetained = new Set<string>()
   private _holding = 0
   private heldBytes = 0
 
   admit(key: string, info: OrderingInfo): boolean {
-    const first = !this.high.has(key)
-    if (!admitInto(this.high, key, info)) return false
-    if (first) this.firstLive(key, null, info)
-    return true
+    return admitInto(this.high, key, info)
   }
 
   admitBinary(member: string, track: string, info: OrderingInfo): boolean {
-    const high = getOrCreate(this.binaryHigh, member, () => new Map())
-    const first = !high.has(track)
-    if (!admitInto(high, track, info)) return false
-    if (first) this.firstLive(member, track, info)
-    return true
+    return admitInto(
+      getOrCreate(this.binaryHigh, member, () => new Map()),
+      track,
+      info,
+    )
   }
 
   /** A retained frame `hold` read, or with `track` null its retained message: once the hold let its frames go early, it
-   *  follows them unless the holder got it live already, or from an overlapping replay. */
+   *  goes out only where the holder has had nothing on its lane. */
   admitRetained(hold: ReplayHold, member: string, track: string | null, info: OrderingInfo): boolean {
-    if (track === null) {
-      if (hold.holding || !this.high.has(member)) return this.admit(member, info)
-    } else if (hold.holding || !this.binaryHigh.get(member)?.has(track)) {
-      return this.admitBinary(member, track, info)
+    if (track === null) return (hold.holding || !this.high.has(member)) && this.admit(member, info)
+    return (hold.holding || !this.binaryHigh.get(member)?.has(track)) && this.admitBinary(member, track, info)
+  }
+
+  /** A failover replaced what the lane delivered from `seq` on, and the frame at `seq` follows: the holds that would
+   *  hold the lane's frames let theirs go first, as they came before it, and the lane's marks drop below `seq`, so the
+   *  new history's frames are admitted. `member` null is the text lane, which every sender shares. A retained frame read
+   *  later goes out only on a lane that had nothing yet, as after any early flush. */
+  rewound(member: string | null, track: string, seq: number): void {
+    for (const hold of this.replays) {
+      if (member === null ? hold.change !== null : !hold.covers(member, track)) continue
+      this.flush(hold)
     }
-    const firstLive = hold.firstLive.get(member)?.get(track ?? '')
-    if (firstLive === undefined || !isNewer(firstLive, info)) return false
-    const key = JSON.stringify([member, track, info.seq, info.timestamp])
-    if (this.lateRetained.has(key)) return false
-    this.lateRetained.add(key)
-    return true
+    if (member === null) {
+      for (const [sender, last] of this.high) if (last >= seq) this.high.set(sender, seq - 1)
+      return
+    }
+    const high = this.binaryHigh.get(member)
+    if (high !== undefined && (high.get(track) ?? 0) >= seq) high.set(track, seq - 1)
   }
 
   /** A sender no text want covers any more starts afresh: a later subscription gets its retained message again. */
@@ -164,10 +167,15 @@ class ReplayGate {
       hold.held.push({ from: member, bytes, relay })
       hold.bytes += bytes
       this.heldBytes += bytes
-      if (this.heldBytes > ROOM_REPLAY_HOLD_BYTES_MAX) for (const replay of this.replays) replay.flush()
+      if (this.heldBytes > ROOM_REPLAY_HOLD_BYTES_MAX) this.flushAll()
       return true
     }
     return false
+  }
+
+  /** Lets what every replay holds go before its read settled: past the cap, or as the room closes. */
+  flushAll(): void {
+    for (const replay of this.replays) replay.flush()
   }
 
   /** The holder is gone: what its replays hold is dropped. */
@@ -177,7 +185,6 @@ class ReplayGate {
       hold.held = []
     }
     this.replays.clear()
-    this.lateRetained.clear()
     this._holding = 0
     this.heldBytes = 0
   }
@@ -194,16 +201,6 @@ class ReplayGate {
 
   end(hold: ReplayHold): void {
     this.replays.delete(hold)
-    if (this.replays.size === 0) this.lateRetained.clear()
-  }
-
-  /** A lane's first receipt, for each replay covering it that let its frames go early. */
-  private firstLive(member: string, track: string | null, info: OrderingInfo): void {
-    for (const hold of this.replays) {
-      if (hold.holding || !hold.covers(member, track)) continue
-      const lanes = getOrCreate(hold.firstLive, member, () => new Map())
-      if (!lanes.has(track ?? '')) lanes.set(track ?? '', info)
-    }
   }
 
   private unhold(hold: ReplayHold, bytes: number): void {
@@ -212,16 +209,10 @@ class ReplayGate {
   }
 }
 
-/** A later time is newer whatever the seq: a commit never sets its lane's time back,
- *  and a failover may rewind its seq. */
-function isNewer(info: OrderingInfo, than: OrderingInfo): boolean {
-  return info.timestamp > than.timestamp || (info.timestamp === than.timestamp && info.seq > than.seq)
-}
-
-function admitInto(high: Map<string, OrderingInfo>, key: string, info: OrderingInfo): boolean {
+function admitInto(high: Map<string, number>, key: string, { seq }: OrderingInfo): boolean {
   const last = high.get(key)
-  if (last !== undefined && !isNewer(info, last)) return false
-  high.set(key, info)
+  if (last !== undefined && seq <= last) return false
+  high.set(key, seq)
   return true
 }
 
@@ -263,7 +254,7 @@ class LocalHolder implements LaneHolder {
   /** The members whose own messages its page doesn't get back (`PageIndex`). */
   private suppressed: ReadonlySet<string> = new Set()
   private readonly participants: LocalHolderOptions['participants']
-  private readonly replay = new ReplayGate()
+  readonly replay = new ReplayGate()
   readonly binaryWants: BinaryWants = emptyBinaryWants()
 
   constructor({ state, participants }: LocalHolderOptions) {
@@ -324,6 +315,7 @@ class LocalHolder implements LaneHolder {
   }
 
   relayText(event: RoomDataEnvelope, info: OrderingInfo, serialized: string): void {
+    if (info.rewound) this.replay.rewound(null, '', info.seq)
     if (!this.wantsTextFrom(event.from)) return
     const replay = this.replay
     if (replay.holding) {
@@ -334,6 +326,7 @@ class LocalHolder implements LaneHolder {
   }
 
   relayBinary(frame: BinaryFrame, info: OrderingInfo): void {
+    if (info.rewound) this.replay.rewound(frame.from, frame.track, info.seq)
     if (!this.wantsBinary(frame.from, frame.track)) return
     const { from, track } = frame
     const replay = this.replay

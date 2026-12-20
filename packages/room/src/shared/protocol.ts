@@ -1,5 +1,5 @@
 // Room wire envelopes, requests and notices, shared by client and server.
-export { hasRoomTag, joinedMember, inboxMessageFromWire, dmNotice, leaveCauseFromWire, leaveCauseToWire, watchStates }
+export { joinedMember, inboxMessageFromWire, dmNotice, leaveCauseFromWire, leaveCauseToWire, watchStates }
 export type {
   MemberSnapshot,
   RoomSnapshotMetadata,
@@ -24,6 +24,7 @@ export type {
   RoomFailure,
   RoomResult,
   RoomStubRequest,
+  RoomWantParts,
   ParticipantStubRequest,
   MemberMutationRequest,
   MemberRequest,
@@ -33,10 +34,11 @@ export type {
   WireLeaveCause,
 }
 
-import { isRecord, ownLeaveCause, removedCause } from './arguments.js'
+import { ownLeaveCause, removedCause } from './arguments.js'
 import type { TrackKey } from './binary.js'
 import type { SetChange } from '../utils/sets.js'
 import type { LeaveCause, ParticipantMeta } from '../types.js'
+import type { RoomErrorCode } from './RoomError.js'
 
 type MemberSnapshot = {
   id: string
@@ -94,8 +96,8 @@ type RoomMetaEntry = [key: string, value: unknown, placeSeq: number, placeIndex:
 
 /** The room meta at `seq`, whole, or as the write at `seq` changed it: a key it removed as `[key]`. */
 type RoomMetaUpdate =
-  | { __r: 'update'; seq: number; meta: RoomMetaEntry[] }
-  | { __r: 'update'; seq: number; changes: (RoomMetaEntry | [key: string])[] }
+  | { __r: 'update'; seq: number; meta: RoomMetaEntry[]; changes?: never }
+  | { __r: 'update'; seq: number; changes: (RoomMetaEntry | [key: string])[]; meta?: never }
 
 /** A `LeaveCause` on the wire: no `cause` means the member left on its own. */
 type WireLeaveCause = { cause?: 'removed' | 'disconnected' | 'closed' | 'unknown'; reason?: unknown }
@@ -138,28 +140,29 @@ type RoomDmEnvelope = {
   __r: 'dm'
   to: string
   from: string
-  fromMeta?: ParticipantMeta | null
-  fromMetaSeq?: number
-  fromIdentity?: string
-  fromDisconnected?: true
   data: unknown
   ackId?: string
   /** A package's message: for the field of that name (`defineParticipantField()`), never the app's `listen()`. */
   field?: string
-}
+} & (SenderStamp | UnstampedDm)
+/** A DM with no stamp: the server's (`Room.send()`), whose `fromMeta` is null, or one relayed to a client that can
+ *  already name its sender. */
+type UnstampedDm = { fromMeta?: null } & { [K in Exclude<keyof SenderStamp, 'fromMeta'>]?: never }
 
 /** A member's meta and connection at `seq`, whole, or as the write at `seq` changed them: a merge, with a key it
  *  removed as `undefined`, or the connection of the page holding the member. */
 type MemberMetaUpdate =
-  | { seq: number; meta: ParticipantMeta; disconnected?: true }
-  | { seq: number; attrs: ParticipantMeta }
-  | { seq: number; connected: boolean }
+  | { seq: number; meta: ParticipantMeta; disconnected?: true; attrs?: never; connected?: never }
+  | { seq: number; attrs: ParticipantMeta; meta?: never; connected?: never }
+  | { seq: number; connected: boolean; meta?: never; attrs?: never }
 type WholeMemberUpdate = Extract<MemberMetaUpdate, { meta: ParticipantMeta }>
 
-/** A safe Room failure: an Abort's value, or a caller-facing message tagged with the error it rejects as. */
+/** A safe Room failure: an Abort's value, or a caller-facing message tagged with the error it rejects as, a
+ *  `RoomError`'s with its code. */
 type RoomFailure =
   | { ok: false; kind: 'abort'; abortValue: unknown }
-  | { ok: false; kind: 'shield' | 'overflow' | 'error'; message: string }
+  | { ok: false; kind: 'shield' | 'overflow'; message: string }
+  | { ok: false; kind: 'error'; code: RoomErrorCode; message: string }
 
 /** A Room answer: to a request or publish, or an ack DM's reply; the value the call resolves to, or what it rejects
  *  with. */
@@ -175,16 +178,16 @@ type MemberMutationRequest =
 /** What a member asks of its room: the requests both stubs take, and what a server participant does itself. */
 type MemberRequest = MemberMutationRequest | { __r: 'req-leave' }
 
-/** Client→server requests on a room stub; `id` is the acting member. The room-wide text want rides the Broadcast
- *  subscription, which attaches again before `onOpen`. */
+/** Client→server requests on a room stub; `id` is the acting member. */
 type RoomStubRequest =
   | { __r: 'req-join'; reqId: number; meta: ParticipantMeta; selfDelivery: boolean }
   | (MemberRequest & { id: string })
   | { __r: 'dm-reply'; ackId: string; reply: RoomResult }
-  /** A `BinaryWantChange`, with `null` for `EVERY_MEMBER` and `EVERY_TRACK`. */
-  | { __r: 'sub-binary'; member: string | null; track: string | null; on: boolean }
-  /** Changes only: each member whose own want changed. */
-  | { __r: 'sub-text'; members: Record<string, boolean> }
+
+/** What a page wants of its room besides the room-wide messages: the members whose messages it wants, and the member and
+ *  track pairs whose bytes it wants, `null` naming every member or every track. The parts of its broadcast's want, which
+ *  carries the room-wide one as its text. */
+type RoomWantParts = { members: string[]; tracks: Array<[member: string | null, track: string | null]> }
 
 /** Client→server requests on a participant stub; an ack DM's reply is a `dm-reply`, as on a room stub. */
 type ParticipantStubRequest = { __r: 'req-publish'; data: unknown; retain?: boolean } | MemberRequest
@@ -278,9 +281,4 @@ function joinedMember(event: Extract<RoomCtrlEnvelope, { __r: 'join' }>): Member
   }
   if (event.hidden) member.hidden = true
   return member
-}
-
-/** All room messages are tagged with `__r`: envelopes, requests, and notices alike. */
-function hasRoomTag(value: unknown): value is { __r: string } {
-  return isRecord(value) && typeof value.__r === 'string'
 }

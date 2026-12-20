@@ -1,48 +1,46 @@
 export { ClientRoomHandle }
-export type { ClientRoomHandleOptions }
+export type { ClientRoomEvent, ClientRoomHandleOptions }
 
 import { assert, assertUsage } from '../utils/assert.js'
 import type { ChannelPublishAck, ChannelPublishInfo, ClientBroadcast } from 'telefunc/__internal'
 import { EVERY_MEMBER, EVERY_TRACK, decodeBinaryFrame, type BinaryWantChange } from '../shared/binary.js'
 import { normalizeJoinOptions } from '../shared/arguments.js'
 import {
-  hasRoomTag,
   inboxMessageFromWire,
   leaveCauseFromWire,
-  type InboxMessage,
   type MemberRequest,
   type RoomDemandEvent,
   type RoomDataPublish,
   type RoomDmEnvelope,
-  type SenderStamp,
   type RoomEnvelope,
   type RoomJoinedEvent,
   type RoomRosterEvent,
   type RoomSnapshotMetadata,
-  type RoomStubRequest,
+  type RoomWantParts,
 } from '../shared/protocol.js'
 import { departureCause } from '../shared/RoomModel.js'
 import { RoomState, type RoomStateOwner, type WantChange } from '../shared/RoomState.js'
 import { RoomRemotes } from '../shared/RoomView.js'
 import { ROOM_TRACK_WANTS_MAX } from '../shared/constants.js'
-import { roomResultValue } from '../shared/errors.js'
+import { publishAck, roomResultValue } from '../shared/errors.js'
 import { RoomMirror } from './RoomMirror.js'
-import {
-  ClientParticipant,
-  acceptedMeta,
-  reportClientCallbackError,
-  request,
-  sendDmReply,
-  type PageLink,
-} from './ClientParticipant.js'
+import { ClientParticipant, reportClientCallbackError, type PageLink } from './ClientParticipant.js'
+import { deliverDm, request } from './stubChannel.js'
 import { addRoom } from './page.js'
+import { toggle } from '../utils/sets.js'
 import type { JoinOptions, LeaveCause, Sender } from '../types.js'
 
-/** What a room's stub relays to its client on the text lane. */
-type ClientRoomEvent = RoomEnvelope | RoomDmEnvelope | RoomRosterEvent | RoomJoinedEvent | RoomDemandEvent
+/** What a room's stub relays to its client on the text lane: none of the room's own demand asks, which pass only
+ *  between its server instances. */
+type ClientRoomEvent =
+  | Exclude<RoomEnvelope, { __r: 'demand-ask' }>
+  | RoomDmEnvelope
+  | RoomRosterEvent
+  | RoomJoinedEvent
+  | RoomDemandEvent
 
 type ClientRoomHandleOptions = {
-  end: ClientBroadcast
+  end: ClientBroadcast<ClientRoomEvent, RoomDataPublish>
   snapshot: RoomSnapshotMetadata
 }
 
@@ -52,12 +50,16 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
   readonly state: RoomState
   /** The app's participants of the room, which the user's `Room` and the handle's participants hand out. */
   readonly remotes: RoomRemotes
-  private readonly end: ClientBroadcast
+  private readonly end: ClientBroadcast<ClientRoomEvent, RoomDataPublish>
   private readonly mirror: RoomMirror
   private readonly localParticipants = new Map<string, ClientParticipant>()
   private readonly joins = new PendingJoins()
   /** The wants turned off in this task, by `wantKey`. */
   private readonly offsDue = new Map<string, WantChange>()
+  /** The members whose messages it wants, and the member and track pairs whose bytes it wants, by `wantKey`: its
+   *  want's parts. */
+  private readonly memberTexts = new Set<string>()
+  private readonly tracks = new Map<string, [member: string | null, track: string | null]>()
 
   constructor({ end, snapshot }: ClientRoomHandleOptions) {
     this.end = end
@@ -70,7 +72,7 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
     this.remotes = new RoomRemotes({ state: this.state, adder: 'app' })
 
     // Delivery handlers are local-only. What the server relays is driven by the declared wants: control always arrives,
-    // text while subscribed, binary per `sub-binary`.
+    // text while subscribed room-wide or to its member, binary per its pairs.
     end._subscribeLocal('text', (envelope, info) => this.onEnvelope(envelope, info))
     end._subscribeLocal('binary', (framed, info) => this.onBinaryFrame(framed, info))
     // Wire death; a server `Room.close()` arrives before it, as the `closed` event.
@@ -96,21 +98,16 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
   async join(options?: JoinOptions): Promise<ClientParticipant> {
     assertUsage(
       options?.identity === undefined,
-      'join() options.identity is server-assigned: identity is trusted, so set it where trust lives, in the ' +
-        'granting telefunction (server-side join()), not on the client.',
+      "join() options.identity is server-only: set it in the telefunction's server-side join()",
     )
     assertUsage(
       options?.hidden === undefined,
-      'join() options.hidden is server-side only: a hidden participant is created by the granting telefunction ' +
-        '(server-side join({ hidden: true })), not by a client.',
+      "join() options.hidden is server-only: set it in the telefunction's server-side join()",
     )
     const { meta, selfDelivery } = normalizeJoinOptions(options)
     const reqId = this.joins.start()
     try {
-      const { id, joinedAt } = (await request(this.end, { __r: 'req-join', reqId, meta, selfDelivery })) as {
-        id: string
-        joinedAt: number
-      }
+      const { id, joinedAt } = await request(this.end, { __r: 'req-join', reqId, meta, selfDelivery })
       const participant = new ClientParticipant({
         link: this,
         // A page's join carries no identity: it's server-assigned (see JoinOptions.identity).
@@ -135,9 +132,12 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
    *  participant its accepted meta, as each member meta it applies, and its leave ends the participant (the relayed one
    *  is absorbed). */
   async request(from: string, req: MemberRequest): Promise<unknown> {
+    if (req.__r === 'req-set-meta' || req.__r === 'req-update-meta') {
+      const accepted = await request(this.end, { ...req, id: from })
+      this.mirror.model.applyParticipantMeta(from, accepted)
+      return accepted
+    }
     const value = await request(this.end, { ...req, id: from })
-    const accepted = acceptedMeta(req, value)
-    if (accepted) this.mirror.model.applyParticipantMeta(from, accepted)
     if (req.__r === 'req-leave') this.mirror.model.applyLeave(from, { type: 'left' })
     return value
   }
@@ -146,11 +146,11 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
   async publishText(from: string, data: unknown, retain?: boolean): Promise<ChannelPublishAck> {
     const publish: RoomDataPublish = { __r: 'data', from, data }
     if (retain) publish.retain = true
-    return roomResultValue<ChannelPublishAck>(this.end._publishUnreported(publish))
+    return publishAck(await roomResultValue(this.end._publishUnreported(publish)))
   }
 
   async publishFrame(framed: Uint8Array, stream: string, lossy: boolean): Promise<ChannelPublishAck> {
-    return roomResultValue<ChannelPublishAck>(this.end._publishBinaryUnreported(framed, stream, lossy))
+    return publishAck(await roomResultValue(this.end._publishBinaryUnreported(framed, stream, lossy)))
   }
 
   get isConnected(): boolean {
@@ -201,12 +201,13 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
     this.offsDue.clear()
   }
 
-  /** Room-wide text wants ride the Broadcast subscription, which attaches again before the channel's `onOpen`.
-   *  Declarations are replayed channel messages, so the server keeps them across reconnects: each carries only what
-   *  changed: a member's text want, or the binary want. */
+  /** Every want rides the broadcast's: the room-wide text as its text, the members' and the pairs' as its parts. The
+   *  page declares it at each attach, and each call it makes before the server confirmed it carries it, so the server
+   *  applies it before that call runs. */
   private declare(change: WantChange): void {
     if (this.mirror.model.closed) {
-      this.end._setSubscribed('text', false) // a closed room takes no declaration
+      // A closed room keeps no want: the page drops its room-wide text and declares nothing else.
+      this.end._setSubscribed('text', false)
       return
     }
     switch (change.kind) {
@@ -214,25 +215,23 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
         return
       case 'text':
         if (change.member === null) return this.end._setSubscribed('text', change.on)
-        // Declared under the room-wide stream too, so the server keeps these members' lane when that stream stops.
-        return this.notify({ __r: 'sub-text', members: { [change.member]: change.on } })
-      case 'track':
-        return this.notify({ __r: 'sub-binary', ...trackWantOnWire(change.change) })
+        toggle(this.memberTexts, change.member, change.on)
+        return this.declareParts()
+      case 'track': {
+        const { member, track, on } = trackWantOnWire(change.change)
+        if (on) this.tracks.set(wantKey(change), [member, track])
+        else this.tracks.delete(wantKey(change))
+        return this.declareParts()
+      }
     }
+  }
+
+  private declareParts(): void {
+    this.end._setWantParts((): RoomWantParts => ({ members: [...this.memberTexts], tracks: [...this.tracks.values()] }))
   }
 
   /** Plain DM fires local listeners; ack DM returns their reply through the symmetric `dm-reply`/`dm-ack` path. */
-  private deliverDm(participant: ClientParticipant, msg: InboxMessage): void {
-    if (msg.ackId === undefined) {
-      participant._deliverMessage(msg)
-      return
-    }
-    sendDmReply(this.end, msg.ackId, participant._deliverMessageAck(msg))
-  }
-
-  private onEnvelope(envelope: unknown, rawInfo: ChannelPublishInfo): void {
-    assert(hasRoomTag(envelope))
-    const event = envelope as ClientRoomEvent
+  private onEnvelope(event: ClientRoomEvent, rawInfo: ChannelPublishInfo): void {
     if (this.joins.hold(event, rawInfo)) return
     switch (event.__r) {
       case 'joined':
@@ -266,11 +265,11 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
         const msg = inboxMessageFromWire(event)
         // A room-authored DM has no sender to resolve.
         if (event.from !== '') {
-          const sender = this.mirror.senderOf(event as RoomDmEnvelope & Partial<SenderStamp>)
+          const sender = this.mirror.senderOf(event)
           msg.fromMeta = sender.meta
           msg.fromIdentity = sender.identity
         }
-        this.deliverDm(local, msg)
+        deliverDm(this.end, local, msg)
         return
       }
     }
@@ -279,7 +278,6 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
   private onBinaryFrame(framed: Uint8Array, rawInfo: ChannelPublishInfo): void {
     const frame = decodeBinaryFrame(framed)
     assert(frame)
-    if (frame.lossy) this.end._confirmSoon()
     this.state.applyBinary(frame, { key: this.id, seq: rawInfo.seq, timestamp: rawInfo.timestamp })
   }
 
@@ -290,16 +288,11 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
     for (const local of this.localParticipants.values()) local._onLeft(departureCause(cause))
     this.localParticipants.clear()
   }
-
-  /** A closed channel's server side is gone with its wants. */
-  private notify(notice: RoomStubRequest): void {
-    if (!this.end.isClosed) void this.end.send(notice, { ack: false }).catch(() => {})
-  }
 }
 
 /** A join awaiting its ack: the member the server admitted, once `joined` names it, and the events naming that
  *  member. */
-type PendingJoin = { id: string | null; held: Array<{ envelope: unknown; rawInfo: ChannelPublishInfo }> }
+type PendingJoin = { id: string | null; held: Array<{ envelope: ClientRoomEvent; rawInfo: ChannelPublishInfo }> }
 
 /** The joins awaiting their ack, by request, and by the member `joined` named. The server relays to a member from its
  *  admission, before the ack registers it on the page, so the events naming it wait for its ack. */
@@ -315,10 +308,11 @@ class PendingJoins {
     return reqId
   }
 
-  /** `joined` named the member the request `reqId` admitted. */
+  /** `joined` named the member the request `reqId` admitted: the server sends it before the join's answer, which settles
+   *  the request (`server/joinOrder.spec.ts`). */
   named(reqId: number, id: string): void {
     const join = this.byRequest.get(reqId)
-    if (join === undefined) return
+    assert(join, { reqId })
     join.id = id
     this.byMember.set(id, join)
   }

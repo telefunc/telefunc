@@ -1,5 +1,4 @@
 export { newHoldConfig, newRoomHold, holdDelta, afterHoldChange, scheduleNewRoomClose, maintainHold, cancelClose }
-export type { HoldDelta }
 
 // An unheld room closes on its own: the server whose write leaves it unheld closes it on a timer, and the head's lapse,
 // which every heartbeat on the room keeps ahead, removes it if no server is left to.
@@ -12,12 +11,12 @@ import { getRoomPlane } from '../../backend/plane.js'
 import type { CellCount, CellCounter, HeadNext, RoomHead } from '../../backend/contract.js'
 import { decodeCellCounter, isOpenIncarnation } from '../../backend/semantics.js'
 import { TIMER_DELAY_MAX_MS } from '../../shared/constants.js'
-import { ROOM_HEARTBEAT_INTERVAL_MS, ROOM_LAPSE_AFTER_CLOSE_MS, ROOM_LEASE_TTL_MS } from '../constants.js'
-import type { HoldConfig, RoomIncarnation } from '../protocol.js'
+import { ROOM_HEARTBEAT_INTERVAL_MS, ROOM_LAPSE_AFTER_CLOSE_MS, ROOM_LEASE_TTL_MS } from '../common/constants.js'
+import type { HoldConfig, RoomIncarnation } from '../common/protocol.js'
 import { HOLDS_CELL_KEY, JOINS_CELL_KEY } from '../store/cells.js'
 import { closeIncarnation } from './close.js'
 import { EXCHANGE_CONFLICT, retryCompareExchange } from '../store/retryCompareExchange.js'
-import { reportRoomError } from '../reportRoomError.js'
+import { reportRoomError } from '../common/reportRoomError.js'
 assertIsNotBrowser()
 
 /** What holds a room (its non-hidden members and pages' views), and how many joins it had. */
@@ -71,7 +70,7 @@ function holdRecord(config: HoldConfig, counters: ReadonlyMap<string, CellCounte
 /** Null once the incarnation is gone, and for a room without hold timeouts, which counts nothing. */
 async function readHoldRecord({ id, inc, hold }: RoomIncarnation): Promise<HoldRecord | null> {
   if (hold === null) return null
-  const read = await getRoomPlane().driver.readCells(id, inc, { keys: [HOLDS_CELL_KEY, JOINS_CELL_KEY] })
+  const read = await getRoomPlane().direct.reads.readCells(id, inc, { keys: [HOLDS_CELL_KEY, JOINS_CELL_KEY] })
   if (read.kind === 'stale-incarnation' || read.cells.size === 0) return null
   const counters = new Map<string, CellCounter>()
   for (const [key, raw] of read.cells) counters.set(key, decodeCellCounter(raw))
@@ -126,19 +125,19 @@ async function extendLapse(
   let known = opts?.head
   const timeout = unheldTimeout(record)
   const ttlMs = timeout === Infinity ? undefined : ROOM_LEASE_TTL_MS + timeout + 2 * ROOM_HEARTBEAT_INTERVAL_MS
-  const plane = getRoomPlane()
+  const { direct } = getRoomPlane()
   await retryCompareExchange(async () => {
-    const head = known ?? (await plane.driver.readHead(id))
+    const head = known ?? (await direct.reads.readHead(id))
     known = undefined
     if (!isOpenIncarnation(head, inc)) return
     const { expiresAt } = head
     if (!firstHold && ttlMs === undefined && expiresAt === undefined) return
     const bothLapse = ttlMs !== undefined && expiresAt !== undefined
     if (!firstHold && bothLapse && expiresAt >= record.readAt + ttlMs - ROOM_HEARTBEAT_INTERVAL_MS) return
-    const result = await plane.compareExchangeHead(
+    const result = await direct.compareExchangeHead(
       id,
       { form: 'rev', rev: head.rev },
-      { head: { currentInc: inc, state: 'open', config: head.config }, ttlMs },
+      { head: { rev: crypto.randomUUID(), currentInc: inc, state: 'open', config: head.config }, ttlMs },
     )
     return result.kind === 'conflict' ? EXCHANGE_CONFLICT : undefined
   })
@@ -146,9 +145,17 @@ async function extendLapse(
 
 /** One close timer per room in this process, with the incarnation it closes; it checks the record again when it
  *  fires. */
-const { closeTimers } = getGlobalObject('server/lifecycle/hold.ts', () => ({
-  closeTimers: new Map<string, { inc: string; timer: ReturnType<typeof setTimeout> }>(),
-}))
+function createGlobalObject() {
+  return {
+    closeTimers: new Map<string, { inc: string; timer: ReturnType<typeof setTimeout> }>(),
+  }
+}
+declare module '../../utils/getGlobalObject.js' {
+  interface GlobalObjects {
+    'server/lifecycle/hold.ts': ReturnType<typeof createGlobalObject>
+  }
+}
+const { closeTimers } = getGlobalObject('server/lifecycle/hold.ts', createGlobalObject)
 
 function scheduleClose(room: RoomIncarnation, closesIn: number): void {
   clearTimeout(closeTimers.get(room.id)?.timer)
@@ -174,5 +181,5 @@ async function closeIfUnheld(room: RoomIncarnation): Promise<void> {
   const record = await readHoldRecord(room)
   if (record?.closesIn === undefined) return // held again
   if (record.closesIn > 0) return scheduleClose(room, record.closesIn)
-  await closeIncarnation(room.id, room.inc)
+  await getRoomPlane().call((store) => closeIncarnation(store, room.id, room.inc))
 }

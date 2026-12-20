@@ -106,13 +106,14 @@ type ReviverType<C extends TypeContract = TypeContract, Context = unknown> = {
 // ===== Producer =====
 
 type StreamingProducer = {
-  chunks: AsyncIterator<Uint8Array<ArrayBuffer>>
-  cancel: (reason?: unknown) => void
+  next(): Promise<IteratorResult<Uint8Array<ArrayBuffer>, unknown>>
+  cancel(reason?: unknown): void
 }
 
 type StreamingValueServer = {
   producer: StreamingProducer
   index: number
+  eager: boolean
 }
 
 // ===== Contexts =====
@@ -149,11 +150,11 @@ type ClientReviverContext = {
     ack?: boolean
     maxFrameBytes?: number
   }): ClientChannel<ClientToServer, ServerToClient>
-  createBroadcastChannel<T = unknown>(opts: {
+  createBroadcastChannel<T = unknown, Publish = T>(opts: {
     channelId: string
     key: string
     maxFrameBytes?: number
-  }): ClientBroadcast<T>
+  }): ClientBroadcast<T, Publish>
   receiveStream(metadata: StreamingMetadata): StreamSource
   /** Gives a derived value its owner's explicit-close lifetime without changing its identity. */
   shareLifecycle(child: object, owner: object): void
@@ -163,8 +164,8 @@ type ClientReviverContext = {
 
 /** Context for all server-side request revivers (File/Blob + Function + ReadableStream). */
 type ServerReviverContext = {
-  registerFile(index: number, size: number): void
-  consumeFile(index: number, size: number): ReadableStream<Uint8Array<ArrayBuffer>>
+  /** Registers a file of the call's body. */
+  registerFile(index: number, size: number): () => ReadableStream<Uint8Array<ArrayBuffer>>
   createChannel<ClientToServer = unknown, ServerToClient = unknown>(opts: {
     id: string
     ack?: boolean
@@ -181,11 +182,15 @@ type ServerReplacerContext = {
   createChannel<ClientToServer = unknown, ServerToClient = unknown>(opts?: {
     ack?: boolean
   }): ServerChannel<ClientToServer, ServerToClient>
-  /** Registers a channel with the response lifecycle. Also installs shield validators if the channel has shields. */
+  /** Registers a channel with the response lifecycle: the response carries it, with its shield validators, once
+   *  serialized. */
   registerChannel(channel: ServerChannel<any, any>): void
   /** Creates and registers the server end of a page's `ClientBroadcast`. */
   createBroadcastChannel(): ServerBroadcastEnd
-  sendStream(createProducer: () => StreamingProducer): {
+  sendStream(
+    createProducer: () => StreamingProducer,
+    options?: { eager: true },
+  ): {
     metadata: StreamingMetadata
     close: () => Promise<void> | void
     abort: (abortError: AbortError) => void
@@ -221,7 +226,7 @@ type ClientReplacerContext = {
 
 // ===== Metadata =====
 
-type StreamingMetadata = { channelId: string } | { __index: number }
+type StreamingMetadata = { channelId: string; __index?: never } | { __index: number; channelId?: never }
 
 /** Request-direction (client→server): bytes are framed back-to-back in the request body,
  *  so the reader needs an explicit `index` and `size` to know where this file starts and ends. */
@@ -255,7 +260,8 @@ type ReadableStreamRequestContract = TypeContract<
   ReadableStream<Uint8Array<ArrayBuffer>>,
   { channelId: string }
 >
-type PromiseContract = TypeContract<Promise<unknown>, Promise<unknown>, StreamingMetadata>
+/** `call`: the promise of a call, which may resolve to an async generator. */
+type PromiseContract = TypeContract<Promise<unknown>, Promise<unknown>, StreamingMetadata & { call?: true }>
 type FileRequestContract = TypeContract<File, File, FileMetadata>
 type BlobRequestContract = TypeContract<Blob, Blob, BlobMetadata>
 type FileResponseContract = TypeContract<File, PendingValue<File>, FileResponseMetadata>

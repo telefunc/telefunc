@@ -1,15 +1,32 @@
 export { RedisSubscriptions, neverReachedSubscription }
+export type { DeliveryFence }
 
-import { randomUUID } from 'node:crypto'
-import type { BackendReceiver, OrderingInfo } from 'telefunc/__internal'
-import { DriverAttempt, createDeferred, unrefTimer, type Deferred } from 'telefunc/__internal'
+import type { BackendReceiver } from 'telefunc/__internal'
+import {
+  DriverAttempt,
+  createDeferred,
+  getOrCreate,
+  heldFrameBytes,
+  markHandled,
+  MemoryAccount,
+  unrefTimer,
+  type Deferred,
+} from 'telefunc/__internal'
+import { assert } from './assert.js'
 import type { CommitChannels, FenceTokens } from './keys.js'
-import { REDIS_DELIVERY_FENCE_BYTE, REDIS_DELIVERY_FENCE_TOKEN_LENGTH } from './commands.js'
-import { isRefusal, type SubscriberSocket } from './ioredis.js'
-import { decodeOrderingFrame } from './orderingFrame.js'
+import { slotOf, type FormerMaster, type RedisClient, type SubscriberSocket } from './ioredis.js'
+import { LaneHistory, type LaneFrame, type LaneRoute } from './LaneHistory.js'
+import { decodeLaneFrame } from './orderingFrame.js'
+import { historyOf, type LaneStart, type Starts } from './orderRecord.js'
+import { isLoginRefusal, isRefusal, redisFailure } from './redisFailure.js'
 import type { RedisConnection } from './RedisConnection.js'
 
+/** What the subscriptions read of the backend's connection: their socket, how many nodes it may sit on, and the client
+ *  a failure is told against. */
 type RedisSubscriptionsOptions = { connection: RedisConnection }
+
+/** A commit's delivery fence: its channels' `tokens`, and `delivery`, once each armed subscription saw the commit. */
+type DeliveryFence = { tokens: FenceTokens; delivery: Promise<void>; cancel(): void }
 
 /** What a driver's frames carry, and how long its lanes' order lasts. */
 type FrameShape = {
@@ -29,12 +46,20 @@ type RedisAttemptOptions = {
   /** A Room lane's incarnation channel: a message on it means the incarnation was dropped. */
   invalidationChannel: string | null
   frames: FrameShape
-  /** Each of its lanes' last commit, by the lane key its frames carry on a fan-in channel and `''` on another; null
-   *  once a Room source's incarnation is not the open head. */
-  readStarts: () => Promise<Map<string, OrderingInfo> | null>
+  /** On a fan-in channel, the channel of the lane a frame's lane key names: a lane is one across the channels that
+   *  carry it. */
+  laneChannel: ((laneKey: string) => string) | null
+  /** Each of its lanes' last commit, by the lane key its frames carry on a fan-in channel and `''` on another, and the
+   *  history that says so. For a Room source: `'ended'` once its room's stored head says its incarnation ended, null
+   *  once no stored head says so. `on`: a former master (`followMoves`) to read them from. */
+  readStarts: (on?: RedisClient) => Promise<Starts | 'ended' | null>
   receiver: BackendReceiver
   /** Pub/sub keeps no log, so what a drop or the reorder wait passed by is gone. `null`: how many isn't known. */
   reportMissed: (count: number | null) => void
+  /** The consumer its frames reach on this connection, by name (`SubscriptionDriver.subscribe`'s). The attempts of one
+   *  holder share each lane's order, so a commit two of them carry reaches it once, and they tell it once of each
+   *  history they leave. */
+  holder: string
 }
 
 /** The subscriber connection; `id` tells work that awaited across a drop that it is stale. */
@@ -54,16 +79,47 @@ type SocketState =
 
 type ConnectedSocket = Extract<SocketState, { phase: 'connected' }>
 
-/** A lane's last place delivered, and the frames parked past a missing one, by their predecessor's place, until it
- *  arrives or the wait ends. */
-type LaneOrder = {
-  last: number
-  lastTimestamp: number
-  parked: Map<number, LaneFrame> | null
-  releaseTimer: ReturnType<typeof setTimeout> | null
-}
+/** A lane an attempt carries, and the highest place the attempt brought it. */
+type CarriedLane = { history: LaneHistory; passed: number }
 
-type LaneFrame = { lane: string; place: number; payload: Uint8Array; info: OrderingInfo; token: string | null }
+/** The attempts with one holder: each lane's order they share, and the histories they told it they left. */
+class Holder {
+  readonly name: string
+  attempts = 0
+  private readonly lanes = new Map<string, LaneHistory>()
+  private readonly left = new Set<string>()
+
+  constructor(name: string) {
+    this.name = name
+  }
+
+  /** The lane named `channel`, which `route` now carries. */
+  joinLane(channel: string, route: LaneRoute): LaneHistory {
+    const lane = getOrCreate(this.lanes, channel, () => new LaneHistory())
+    lane.routes.add(route)
+    return lane
+  }
+
+  /** `route` carries the lane no more; it is forgotten once no attempt does. */
+  leaveLane(channel: string, lane: LaneHistory, route: LaneRoute): void {
+    lane.leave(route)
+    if (lane.done && this.lanes.get(channel) === lane) this.lanes.delete(channel)
+  }
+
+  /** Frames an attempt that left brought on the lane named `channel`, which the lane didn't decide yet. */
+  adopt(channel: string, frames: LaneFrame[]): void {
+    this.lanes.get(channel)?.adopt(frames)
+  }
+
+  /** Whether moving from the history `from` to `to` is news to the holder: it is told once of each history it leaves.
+   *  A read that finds a history it was told it left (its old master still answering) is of that failover. A promotion
+   *  starts a new history, so a later failover leaves another one. */
+  leaves(from: string, to: string): boolean {
+    if (this.left.has(from) || this.left.has(to)) return false
+    this.left.add(from)
+    return true
+  }
+}
 
 const textDecoder = new TextDecoder()
 
@@ -75,9 +131,6 @@ function neverReachedSubscription(count: number | null, noun: string): string {
 
 const RECONNECT_DELAY_MIN_MS = 50
 const RECONNECT_DELAY_MAX_MS = 2_000
-// Redis Cluster forwards a channel's frames from the old and the new slot owner over separate bus links during a
-// reshard or a failover, so the old owner's last frame can arrive after the new owner's first.
-const REORDER_WAIT_MS = 1_000
 // A partition closes no socket, and pub/sub is silent while nothing is published, so only a ping can tell.
 const SUBSCRIBER_PING_MS = 10_000
 
@@ -91,6 +144,8 @@ class RedisSubscriptions {
   private readonly connection: RedisConnection
   /** Every channel some attempt needs, with the attempts that listen on it. */
   private readonly byChannel = new Map<string, Set<RedisAttempt>>()
+  /** Each holder some attempt delivers to, by its name. */
+  private readonly holders = new Map<string, Holder>()
   /** The channels some attempt started or stopped needing since the last sync read them. */
   private changedChannels = new Set<string>()
   /** The attempts that may await confirmation; a sync confirms those its connection covers. */
@@ -104,6 +159,8 @@ class RedisSubscriptions {
   private reconnectDelay = RECONNECT_DELAY_MIN_MS
   /** An establishing attempt reports no failure, so the first one of an outage is reported here. */
   private outageReported = false
+  /** The subscriber's logins refused in a row, each on the node after the last one's. */
+  private refusedLogins = 0
   /** The next try of start reads that failed, the wait before it, and whether this run of failures was reported. */
   private readRetry: ReturnType<typeof setTimeout> | null = null
   private readRetryDelay = RECONNECT_DELAY_MIN_MS
@@ -114,7 +171,9 @@ class RedisSubscriptions {
   }
 
   subscribe(options: RedisAttemptOptions): DriverAttempt {
-    const attempt = new RedisAttempt({ ...options, owner: this })
+    const holder = getOrCreate(this.holders, options.holder, () => new Holder(options.holder))
+    holder.attempts++
+    const attempt = new RedisAttempt({ ...options, owner: this, holder })
     this.establishingCount++
     const settled = () => this.establishingCount--
     void attempt.firstReady.then(settled, settled)
@@ -148,14 +207,15 @@ class RedisSubscriptions {
     return pending
   }
 
+  /** Sends that waited for each of ours on `channels` that was never ready yet went out before it was. */
+  passedBySends(channels: readonly string[]): void {
+    for (const channel of channels) for (const attempt of this.byChannel.get(channel) ?? []) attempt.passedBySends()
+  }
+
   /** Arms a delivery fence on the ready attempts of each channel the commit is published on: `delivery` settles
    *  once each saw the commit. */
-  prepareFence(channels: CommitChannels): {
-    tokens: FenceTokens
-    delivery: Promise<void>
-    cancel(): void
-  } {
-    const token = randomUUID()
+  prepareFence(channels: CommitChannels): DeliveryFence {
+    const token = crypto.randomUUID()
     const arm = (channel: string | null) => {
       const attempts = channel === null ? [] : [...(this.byChannel.get(channel) ?? [])]
       return { attempts, armed: attempts.flatMap((attempt) => attempt.prepareFence(token) ?? []) }
@@ -164,9 +224,8 @@ class RedisSubscriptions {
     const everyTrack = arm(channels.everyTrack)
     const everyMember = arm(channels.everyMember)
     const all = [lane, everyTrack, everyMember]
-    const delivery = Promise.all(all.flatMap((channel) => channel.armed)).then(() => {})
     // The subscriber connection can drop before the commit awaiting this delivery returns.
-    void delivery.catch(() => {})
+    const delivery = markHandled(Promise.all(all.flatMap((channel) => channel.armed)).then(() => {}))
     const tokenOf = (channel: { armed: unknown[] }) => (channel.armed.length === 0 ? '' : token)
     return {
       tokens: { lane: tokenOf(lane), everyTrack: tokenOf(everyTrack), everyMember: tokenOf(everyMember) },
@@ -180,6 +239,7 @@ class RedisSubscriptions {
   /** Forgets an attempt that unsubscribed or ended. */
   detach(attempt: RedisAttempt): void {
     this.unconfirmed.delete(attempt)
+    if (--attempt.holder.attempts === 0) this.holders.delete(attempt.holder.name)
     for (const channel of attempt.channels) {
       const attempts = this.byChannel.get(channel)
       attempts?.delete(attempt)
@@ -202,7 +262,7 @@ class RedisSubscriptions {
     try {
       socket = await this.connection.openSubscriberSocket()
     } catch (error) {
-      return this.lost(id, error)
+      return this.lostSocket(id, this.failure(error))
     }
     if (!this.isCurrent(id)) return socket.disconnect()
     connecting.socket = socket
@@ -211,13 +271,13 @@ class RedisSubscriptions {
     })
     let lastError: unknown = new Error('Redis subscriber connection closed')
     socket.on('error', (error: unknown) => {
-      lastError = error
+      lastError = this.failure(error)
     })
-    socket.on('close', () => this.lost(id, lastError))
+    socket.on('close', () => this.lostSocket(id, lastError))
     try {
       await socket.connect()
     } catch (error) {
-      return this.lost(id, error)
+      return this.lostSocket(id, this.failure(error))
     }
     if (!this.isCurrent(id)) return
     const connected: ConnectedSocket = {
@@ -235,7 +295,9 @@ class RedisSubscriptions {
 
   /** A ping still unanswered at the next one means the connection went silent. */
   private async ping(connection: ConnectedSocket): Promise<void> {
-    if (connection.awaitingPong) return this.lost(connection.id, new Error('Redis subscriber connection went silent'))
+    if (connection.awaitingPong) {
+      return this.lost(connection.id, new Error('Redis subscriber connection went silent'), false)
+    }
     connection.awaitingPong = true
     try {
       await connection.socket.ping()
@@ -245,13 +307,82 @@ class RedisSubscriptions {
     connection.awaitingPong = false
   }
 
-  private lost(id: number, error: unknown): void {
-    if (!this.isCurrent(id)) return
+  /** Moves the subscriptions to a connection of the connection's current client, as a resume after a loss. */
+  reconnect(): void {
+    if (this.socket.phase === 'idle') return
+    this.loseAll(new Error("Telefunc's Redis backend moved to a client installed with other connection options"))
+    this.reconnectDelay = RECONNECT_DELAY_MIN_MS
+    void this.connect()
+  }
+
+  /** Cluster slots whose master changed, each with the master it had. A ready attempt on one goes on, under its key's
+   *  master now, where it already follows that master's history or the old master shows it lost nothing
+   *  (`lostNothing`). Anywhere else the old master may have accepted what the new one lacks, and the attempt reads
+   *  where its key stands again (`reread`). `former` reaches a node. */
+  async followMoves(moved: Map<number, string>, former: (node: string) => Promise<FormerMaster | null>): Promise<void> {
+    const nodes = new Map<string, Promise<FormerMaster | null>>()
+    const follow = async (attempt: RedisAttempt) => {
+      const before = moved.get(slotOf(attempt.channel))
+      if (before === undefined) return
+      const history = attempt.history
+      if (history === null || attempt.state() !== 'ready') return
+      const old = await getOrCreate(nodes, before, () => former(before))
+      let starts: Starts | null = null
+      try {
+        starts = await lostNothing(attempt, old, history)
+      } catch {
+        // An answer it can't read proves nothing.
+      }
+      if (starts !== null) return attempt.followHistory(starts.authority)
+      this.reread(attempt)
+    }
+    try {
+      await Promise.all([...this.attempts()].map(follow))
+    } finally {
+      for (const node of nodes.values()) void closeFormerMaster(node)
+    }
+  }
+
+  /** A ready attempt reads where its key stands again, on its connection, as a resume after a cut does; its key is told
+   *  if that read finds a history it left. Its fences stay, as their frames can still arrive, and a failed read is
+   *  tried again (`retryRead`). */
+  reread(attempt: RedisAttempt): void {
+    if (attempt.state() !== 'ready') return
+    attempt.reread()
+    this.unconfirmed.add(attempt)
+    this.syncChannels()
+  }
+
+  private loseAll(error: unknown): void {
     this.disconnect()
     for (const attempt of this.attempts()) {
       attempt.lose(error)
       this.unconfirmed.add(attempt)
     }
+  }
+
+  /** The subscriber socket's end, or its opening's, or its first SUBSCRIBE's refusal of its login: the one place a
+   *  refusal of the subscriber's login is decided. It stands once each node the subscriber can sit on refused it in
+   *  turn, at connect or at the first command: while a node of a Cluster may still let it in, the next socket goes
+   *  there, as after a drop. A login counts as let in once a sync of the channels succeeds on it, not when its socket
+   *  connects, which it does before Redis checks the login where the client has no ready check. */
+  private lostSocket(id: number, error: unknown): void {
+    if (!this.isCurrent(id)) return
+    this.refusedLogins = isRefusal(error) ? this.refusedLogins + 1 : 0
+    this.lost(id, error, this.refusedLogins >= this.connection.subscriberNodeCount())
+  }
+
+  private lost(id: number, error: unknown, stands: boolean): void {
+    if (!this.isCurrent(id)) return
+    // A refusal, such as a refused login, stands until an operator changes the password or the ACL: the subscriptions
+    // end with it, and the backend doesn't connect again for them.
+    if (stands) {
+      this.refusedLogins = 0
+      this.disconnect()
+      for (const attempt of this.attempts()) attempt.fail(error)
+      return
+    }
+    this.loseAll(error)
     // A listener may have released the last attempt, or opened one that is already connecting.
     if (this.byChannel.size === 0 || this.socket.phase !== 'idle') return
     if (!this.outageReported) {
@@ -293,11 +424,13 @@ class RedisSubscriptions {
     try {
       await this.syncChannelsOnce(connection)
     } catch (error) {
-      // The connection dropped, or Redis can't serve it now (`BUSY`, `LOADING`): start over on a fresh one.
-      return this.lost(connection.id, error)
+      // The connection dropped, Redis can't serve it now (`BUSY`, `LOADING`), or it refused the login: start over on a
+      // fresh one.
+      return this.lostSocket(connection.id, this.failure(error))
     }
     // Recovered once the channels are subscribed, not when the socket connects: a SUBSCRIBE Redis can't serve keeps
-    // backing off.
+    // backing off, and a node that refused the login at it counts as refusing.
+    this.refusedLogins = 0
     this.reconnectDelay = RECONNECT_DELAY_MIN_MS
     this.outageReported = false
   }
@@ -324,18 +457,22 @@ class RedisSubscriptions {
   }
 
   /** Redis refuses a whole SUBSCRIBE over one channel it denies, leaving the connection as it was: each channel then
-   *  goes alone, so only a denied one's attempts fail. */
+   *  goes alone, so only a denied one's attempts fail. A refused login is the node's, not a channel's: it ends the
+   *  socket (`lostSocket()`). */
   private async subscribeMissing(connection: ConnectedSocket, channels: string[]): Promise<void> {
     const { id, socket, subscribed } = connection
     try {
       await socket.subscribe(...channels)
-    } catch (error) {
-      if (!isRefusal(error)) throw error
+    } catch (thrown) {
+      const error = this.failure(thrown)
+      if (!isRefusal(error) || isLoginRefusal(error)) throw error
       if (!this.isCurrent(id)) return
       if (channels.length > 1) {
         await Promise.all(channels.map((channel) => this.subscribeMissing(connection, [channel])))
       } else {
-        for (const attempt of [...(this.byChannel.get(channels[0]!) ?? [])]) attempt.fail(error)
+        const [channel] = channels
+        assert(channel !== undefined)
+        for (const attempt of [...(this.byChannel.get(channel) ?? [])]) attempt.fail(error)
       }
       return
     }
@@ -359,25 +496,27 @@ class RedisSubscriptions {
   /** Its channels are subscribed on a live connection: ready from where each lane stands now, unless its incarnation is
    *  no longer open. */
   private async confirm(attempt: RedisAttempt, { id, socket }: ConnectedSocket): Promise<void> {
-    let starts: Map<string, OrderingInfo> | null
+    let starts: Starts | 'ended' | null
     try {
       starts = await attempt.readStarts()
       // A resume delivers what the starts count that reached this connection. A frame published just before the read can
       // still be on its way, and the acknowledgment of a repeated SUBSCRIBE comes after it.
       if (!attempt.establishing) await socket.subscribe(...attempt.channels)
-    } catch (error) {
+    } catch (thrown) {
       if (!this.isCurrent(id)) return
-      // A refusal stands until an operator changes Redis's ACL. Any other failure (a command-connection error) is tried
-      // again, as a drop is: the attempt awaits confirmation meanwhile, and the shared subscriber connection stays.
+      const error = this.failure(thrown)
+      // A refusal stands until an operator changes Redis's ACL or the password. Any other failure (a command-connection
+      // error, `READONLY` during a failover, `LOADING`) is tried again, as a drop is: the attempt awaits confirmation
+      // meanwhile, and the shared subscriber connection stays.
       if (isRefusal(error)) return attempt.fail(error)
       return this.retryRead(attempt, error)
     }
     if (!this.isCurrent(id)) return
     this.readRetryDelay = RECONNECT_DELAY_MIN_MS
     this.readFailureReported = false
-    if (starts !== null) return attempt.markReady(starts)
-    // Closed on purpose since the caller read it open; gone after a loss, it may have gone with Redis's data.
-    if (attempt.establishing) return attempt.end()
+    if (starts !== null && starts !== 'ended') return attempt.markReady(starts)
+    // Ended, as its head says or before it was ready; with no head saying so after a loss, Redis may have lost it.
+    if (starts === 'ended' || attempt.establishing) return attempt.end()
     attempt.fail(new Error(`subscribeLane: the incarnation of '${attempt.channel}' is not open`))
   }
 
@@ -397,6 +536,12 @@ class RedisSubscriptions {
     this.readRetryDelay = Math.min(this.readRetryDelay * 2, RECONNECT_DELAY_MAX_MS)
   }
 
+  /** What the backend reports of an error of the subscriber connection (`redisFailure()`): SUBSCRIBE and PING write
+   *  nothing. */
+  private failure(error: unknown): unknown {
+    return redisFailure(error, this.connection.client, false)
+  }
+
   private attempts(): Set<RedisAttempt> {
     const all = new Set<RedisAttempt>()
     for (const attempts of this.byChannel.values()) for (const attempt of attempts) all.add(attempt)
@@ -404,25 +549,37 @@ class RedisSubscriptions {
   }
 
   private dispatch(channel: string, frame: Buffer): void {
-    for (const attempt of [...(this.byChannel.get(channel) ?? [])]) attempt.receive(channel, frame)
+    // One that leaves meanwhile is passed over; one that joins holds the frame as early, for its start to order.
+    for (const attempt of this.byChannel.get(channel) ?? []) attempt.receive(channel, frame)
   }
 }
 
-/** One source on the shared connection: delivers its lanes in place order to core's `receiver`. */
-class RedisAttempt extends DriverAttempt {
+/** One source on the shared connection: hands each frame to its lane, which decides it once across the attempts that
+ *  carry the lane, and delivers what its lane delivers through it to core's `receiver`. */
+class RedisAttempt extends DriverAttempt implements LaneRoute {
   readonly channel: string
   readonly invalidationChannel: string | null
   readonly readStarts: RedisAttemptOptions['readStarts']
   readonly channels: readonly string[]
+  readonly holder: Holder
+  private readonly tell: RedisAttemptOptions['reportMissed']
   private readonly owner: RedisSubscriptions
   private readonly receiver: BackendReceiver
-  private readonly reportMissed: RedisAttemptOptions['reportMissed']
+  private readonly laneChannel: RedisAttemptOptions['laneChannel']
   private readonly fences = new Map<string, Deferred<void>>()
-  /** Each lane's order: an every-track or every-member channel carries many binary lanes, keyed by lane key; any other
-   *  channel one lane, keyed `''`. */
-  private orders = new Map<string, LaneOrder>()
+  /** Each lane it carries: an every-track or every-member channel carries many binary lanes, keyed by lane key; any
+   *  other channel one lane, keyed `''`. */
+  private readonly lanes = new Map<string, CarriedLane>()
+  /** The history of its last ready start, from its first: a start from another can lack what it missed. */
+  private authority: string | null = null
   /** The frames that arrived while it awaited confirmation, ordered once it knows where each lane starts. */
-  private early: Buffer[] = []
+  private early: LaneFrame[] = []
+  private earlyMemory: MemoryAccount | undefined
+  private earlyOverflow = false
+  /** A frame in another form was dropped and reported. */
+  private foreignReported = false
+  /** Sends that waited for its first ready went out before it: that ready tells it may have missed some. */
+  private passedBySend = false
   private readonly firstReadiness = createDeferred()
   /** Settles on its first ready or its end. Rejects if it fails before either, for the sends waiting on it. */
   readonly firstReady: Promise<void> = this.firstReadiness.promise
@@ -433,18 +590,22 @@ class RedisAttempt extends DriverAttempt {
     channel,
     invalidationChannel,
     frames,
+    laneChannel,
     readStarts,
     receiver,
-    reportMissed,
-  }: RedisAttemptOptions & { owner: RedisSubscriptions }) {
+    reportMissed: tell,
+    holder,
+  }: Omit<RedisAttemptOptions, 'holder'> & { owner: RedisSubscriptions; holder: Holder }) {
     super()
     this.owner = owner
     this.channel = channel
     this.invalidationChannel = invalidationChannel
     this.frames = frames
+    this.laneChannel = laneChannel
     this.readStarts = readStarts
     this.receiver = receiver
-    this.reportMissed = reportMissed
+    this.tell = tell
+    this.holder = holder
     this.channels = invalidationChannel === null ? [channel] : [channel, invalidationChannel]
     // Its first state change ends its establishment: ready, or closed.
     this.onStateChange(() => this.firstReadiness.resolve())
@@ -483,52 +644,110 @@ class RedisAttempt extends DriverAttempt {
     return state === 'establishing' || state === 'lost'
   }
 
-  /** A lane missing from `starts` has no commit yet. A first establish promises nothing from before it is ready; on a
-   *  resume, what reached the new subscription while the starts were read goes out, and only the rest was missed. */
-  markReady(starts: Map<string, OrderingInfo>): void {
+  /** The history its last ready start came from, its node's replication id. */
+  get history(): string | null {
+    return this.authority === null ? null : historyOf(this.authority)
+  }
+
+  /** Whether its lanes got all that `there`, a former master's starts, holds: each lane's commit there is one the lane
+   *  delivered or started at, or the one `here`, its key's master now, holds too. */
+  holds(there: ReadonlyMap<string, LaneStart>, here: ReadonlyMap<string, LaneStart>): boolean {
+    for (const [laneKey, start] of there) {
+      const now = here.get(laneKey)
+      if (now !== undefined && now.place === start.place && now.id === start.id) continue
+      if (this.lanes.get(laneKey)?.history.knows(start) !== true) return false
+    }
+    return true
+  }
+
+  /** Sends that waited for its first ready went out before it, if it is still to come. */
+  passedBySends(): void {
+    if (this.establishing) this.passedBySend = true
+  }
+
+  /** `LaneRoute`: what a drop or the reorder wait passed by. */
+  reportMissed(count: number): void {
+    this.tell(count)
+  }
+
+  /** `LaneRoute`: its start read found a lane's record replaced within the history it follows. */
+  replaced(): void {
+    this.tell(null)
+  }
+
+  /** `LaneRoute`: a frame its lane can't place. It reads where its key stands, and the frame waits for that read. */
+  forked(frame: LaneFrame): void {
+    this.owner.reread(this)
+    if (this.awaitsConfirmation()) this.holdEarly(frame)
+    else this.dropped(frame)
+  }
+
+  /** Its key's history goes on under `authority`, the master its key moved to, where it lost nothing in the move. */
+  followHistory(authority: string): void {
+    if (this.state() !== 'ready') return
+    this.authority = authority
+    for (const { history } of this.lanes.values()) history.follows = historyOf(authority)
+  }
+
+  /** Its lanes start at `starts`; a lane missing from them has no commit yet. A first establish promises nothing from
+   *  before it is ready; each lane compares its start with what it delivered and the history it follows. A read that
+   *  leaves a history the attempt or one of its lanes followed tells its key, once for that history, that it doesn't
+   *  know what it missed. */
+  markReady({ authority, starts }: Starts): void {
     if (!this.awaitsConfirmation()) return
     const resuming = this.state() === 'lost'
-    const early = this.early.map((message) => this.decodeLaneFrame(message))
-    this.early = []
-    const missed = resuming ? this.missedBefore(starts) : 0
-    const arrived = resuming && missed !== null ? this.arrivedOfMissed(early, starts) : []
-    this.orders = new Map()
-    for (const [lane, start] of starts) {
-      this.orders.set(lane, { last: start.seq, lastTimestamp: start.timestamp, parked: null, releaseTimer: null })
-    }
+    const before = resuming ? this.history : null
+    this.authority = authority
+    const now = historyOf(authority)
+    const early = this.takeEarlyByLane()
+    const lanes = new Set([...starts.keys(), ...early.keys()])
+    if (resuming) this.settleMissingLanes(lanes)
     this.transition('ready')
-    const neverArrived = missed === null ? null : missed - arrived.length
-    if (neverArrived !== 0) this.reportMissed(neverArrived)
-    for (const { payload, info, token } of arrived) {
+    const left = this.historiesLeft(lanes, before, now)
+    let news = this.passedBySend || this.earlyOverflow
+    this.passedBySend = false
+    this.earlyOverflow = false
+    for (const history of left) news = this.holder.leaves(history, now) || news
+    if (news) this.tell(null)
+    for (const laneKey of lanes) {
       // A consumer may close the lane.
       if (this.state() !== 'ready') return
-      this.deliver(payload, info, token)
-    }
-    for (const frame of early) {
-      if (this.state() !== 'ready') return
-      this.order(frame)
+      const lane = this.laneOf(laneKey)
+      const pass = (frame: LaneFrame) => this.pass(lane, frame)
+      lane.history.establish(this, {
+        start: starts.get(laneKey),
+        early: early.get(laneKey) ?? [],
+        resuming,
+        passed: pass,
+        history: now,
+        resumedFrom: before ?? now,
+      })
     }
   }
 
-  /** The frames held that its lanes' starts count as passed by, in place order. */
-  private arrivedOfMissed(early: LaneFrame[], starts: Map<string, OrderingInfo>): LaneFrame[] {
-    const arrived = early.filter(({ lane, place }) => {
-      return place > (this.orders.get(lane)?.last ?? 0) && place <= (starts.get(lane)?.seq ?? 0)
-    })
-    return arrived.sort((a, b) => a.place - b.place)
+  /** The lanes it had before it was lost that `lanes` misses. Where lanes end with their members, such a lane left with
+   *  its member and goes; otherwise its order went with Redis's data, and it joins `lanes`. */
+  private settleMissingLanes(lanes: Set<string>): void {
+    for (const [laneKey, { history }] of this.lanes) {
+      if (lanes.has(laneKey)) continue
+      if (!this.frames.lanesEndWithMembers) {
+        lanes.add(laneKey)
+        continue
+      }
+      this.holder.leaveLane(this.laneName(laneKey), history, this)
+      this.lanes.delete(laneKey)
+    }
   }
 
-  /** What its lost connection passed by, or null once a lane's order is behind what it delivered: a failover's rewind or
-   *  a flush took the count with it. */
-  private missedBefore(starts: Map<string, OrderingInfo>): number | null {
-    if (!this.frames.lanesEndWithMembers && this.orders.size > starts.size) return null
-    let missed = 0
-    for (const [lane, start] of starts) {
-      const last = this.orders.get(lane)?.last ?? 0
-      if (start.seq < last) return null
-      missed += start.seq - last
+  /** The histories other than `now` that the attempt, from `before`, or one of `lanes` followed. */
+  private historiesLeft(lanes: Set<string>, before: string | null, now: string): Set<string> {
+    const left = new Set<string>()
+    if (before !== null && before !== now) left.add(before)
+    for (const laneKey of lanes) {
+      const follows = this.laneOf(laneKey).history.follows
+      if (follows !== null && follows !== now) left.add(follows)
     }
-    return missed
+    return left
   }
 
   fail(error: unknown): void {
@@ -539,19 +758,86 @@ class RedisAttempt extends DriverAttempt {
     this.transition('closed', error)
   }
 
+  /** Its connection dropped: what its lanes wait for can't arrive, and the commits awaiting its fences see `error`. */
   lose(error: unknown): void {
-    this.early = []
+    this.takeEarly()
     if (this.state() !== 'ready') return
-    // What arrived goes out: what it waits for can no longer arrive on this connection.
-    for (const order of this.orders.values()) if (order.parked !== null) this.release(order)
+    for (const { history } of this.lanes.values()) history.releaseParked()
     this.rejectFences(error)
+    this.transition('lost')
+  }
+
+  /** It reads where its key stands again, on the connection it has: what arrives meanwhile waits for that read. */
+  reread(): void {
     this.transition('lost')
   }
 
   receive(channel: string, message: Buffer): void {
     if (channel === this.invalidationChannel) return this.end()
-    if (this.state() === 'ready') return this.order(this.decodeLaneFrame(message))
-    if (this.awaitsConfirmation()) this.early.push(message)
+    if (this.state() === 'ready') {
+      const frame = this.decode(message)
+      if (frame === null) return
+      const lane = this.laneOf(frame.lane)
+      return lane.history.offer(frame, this.pass(lane, frame))
+    }
+    if (!this.awaitsConfirmation()) return
+    const frame = this.decode(message)
+    if (frame !== null) this.holdEarly(frame)
+  }
+
+  private holdEarly(frame: LaneFrame): void {
+    if (this.earlyOverflow) return this.dropped(frame)
+    const memory = (this.earlyMemory ??= new MemoryAccount())
+    const bytes = heldFrameBytes(frame.payload.byteLength + frame.lane.length * 2)
+    if (!memory.tryHold(bytes)) {
+      this.earlyOverflow = true
+      for (const queued of this.takeEarly()) this.dropped(queued)
+      return this.dropped(frame)
+    }
+    // A Redis parser's payload can be a view of a larger socket read.
+    this.early.push({ ...frame, payload: Uint8Array.from(frame.payload) })
+  }
+
+  private takeEarly(): LaneFrame[] {
+    const frames = this.early
+    this.early = []
+    this.earlyMemory?.release()
+    this.earlyMemory = undefined
+    return frames
+  }
+
+  /** `takeEarly()`'s frames by lane, each lane's in the order they came. */
+  private takeEarlyByLane(): Map<string, LaneFrame[]> {
+    const byLane = new Map<string, LaneFrame[]>()
+    for (const frame of this.takeEarly()) getOrCreate(byLane, frame.lane, () => []).push(frame)
+    return byLane
+  }
+
+  /** `LaneRoute`: a frame its lane delivers. */
+  deliver({ payload, info, token }: LaneFrame, rewound: boolean): void {
+    try {
+      if (this.state() === 'closed') return
+      const delivered = this.frames.text ? textDecoder.decode(payload) : Uint8Array.from(payload)
+      this.receiver.deliver(delivered, rewound ? { ...info, rewound } : info)
+    } catch (error) {
+      // Thrown back into the socket's read, it would reach neither the attempts beside this one nor anyone's handler.
+      console.error(error)
+    } finally {
+      this.settleFence(token)
+    }
+  }
+
+  /** `LaneRoute`: a frame its lane drops. */
+  dropped({ token }: LaneFrame): void {
+    this.settleFence(token)
+  }
+
+  /** `LaneRoute`: what a lane waited for isn't coming. `lost` says it may have missed messages, which is what makes
+   *  Room catch up (`deliveries-lost`). */
+  waitEnded(): void {
+    if (this.state() !== 'ready') return
+    this.transition('lost')
+    if (this.state() === 'lost') this.transition('ready')
   }
 
   /** Its incarnation was dropped: closed on purpose, with no reason. */
@@ -568,118 +854,85 @@ class RedisAttempt extends DriverAttempt {
     this.owner.detach(this)
   }
 
-  /** A frame on the wire: its commit's fence token, if armed; its lane key and its place, if its shape has them; then
-   *  the ordering frame. */
-  private decodeLaneFrame(message: Buffer): LaneFrame {
-    const fenced = message[0] === REDIS_DELIVERY_FENCE_BYTE
-    const token = fenced ? message.toString('latin1', 1, 1 + REDIS_DELIVERY_FENCE_TOKEN_LENGTH) : null
-    let frame = fenced ? message.subarray(1 + REDIS_DELIVERY_FENCE_TOKEN_LENGTH) : message
-    let lane = ''
-    const { fanIn, placed } = this.frames
-    if (fanIn) {
-      const end = 2 + frame.readUInt16BE(0)
-      lane = frame.toString('latin1', 2, end)
-      frame = frame.subarray(end)
-    }
-    const { payload, info } = decodeOrderingFrame(placed ? frame.subarray(8) : frame)
-    const place = placed ? Number(frame.readBigUInt64BE(0)) : info.seq
-    return { lane, place, payload, info, token }
+  /** The lane a frame's lane key names, which it carries from now on. */
+  private laneOf(laneKey: string): CarriedLane {
+    return getOrCreate(this.lanes, laneKey, () => ({
+      history: this.holder.joinLane(this.laneName(laneKey), this),
+      passed: 0,
+    }))
   }
 
-  /** Delivers each lane in order: a frame whose predecessor is past the last delivered waits `REORDER_WAIT_MS` for it,
-   *  and one at or below the last delivered is dropped. Its commit's fence settles once it is delivered or dropped. */
-  private order(frame: LaneFrame): void {
-    let order = this.orders.get(frame.lane)
-    if (order === undefined) {
-      // A lane with no commit when the attempt went live: every one of its commits is after.
-      order = { last: 0, lastTimestamp: 0, parked: null, releaseTimer: null }
-      this.orders.set(frame.lane, order)
-    }
-    if (frame.place === order.last + 1) {
-      this.advance(order, frame)
-      if (order.parked !== null) this.drain(order)
-      return
-    }
-    if (frame.place > order.last) return this.park(order, frame)
-    // A commit never sets its lane's time back, so a later time on a place at or below the last is a failover's rewind.
-    if (frame.info.timestamp <= order.lastTimestamp) return this.settleFence(frame.token)
-    if (order.parked !== null) this.release(order)
-    this.advance(order, frame)
+  private laneName(laneKey: string): string {
+    return this.laneChannel === null ? this.channel : this.laneChannel(laneKey)
   }
 
-  private advance(order: LaneOrder, { place, payload, info, token }: LaneFrame): void {
-    order.last = place
-    order.lastTimestamp = info.timestamp
-    this.deliver(payload, info, token)
+  /** The highest place it brought `lane` before `frame`, which it now brought. */
+  private pass(lane: CarriedLane, frame: LaneFrame): number {
+    const before = lane.passed
+    lane.passed = Math.max(before, frame.place)
+    return before
   }
 
-  private park(order: LaneOrder, frame: LaneFrame): void {
-    const predecessor = frame.place - 1
-    if (order.parked?.has(predecessor)) return this.settleFence(frame.token)
-    order.parked ??= new Map()
-    order.parked.set(predecessor, frame)
-    if (order.releaseTimer !== null) return
-    order.releaseTimer = unrefTimer(setTimeout(() => this.gapTimedOut(order), REORDER_WAIT_MS))
+  /** The message's frame, or null for one in another form. */
+  private decode(message: Buffer): LaneFrame | null {
+    return decodeLaneFrame(message, this.frames, this) ?? this.dropForeign()
   }
 
-  /** What the lane waited for isn't coming. `lost` says it may have missed messages, which is what makes Room catch up
-   *  (`deliveries-lost`), and it goes on from the parked frames. */
-  private gapTimedOut(order: LaneOrder): void {
-    this.transition('lost')
-    if (this.state() !== 'lost') return
-    this.transition('ready')
-    this.release(order)
-  }
-
-  /** The parked frames that now follow in order. */
-  private drain(order: LaneOrder): void {
-    const parked = order.parked!
-    for (let next = parked.get(order.last); next !== undefined; next = parked.get(order.last)) {
-      // A consumer may close the lane.
-      if (this.state() !== 'ready') return
-      parked.delete(order.last)
-      this.advance(order, next)
-    }
-    if (parked.size > 0) return
-    clearTimeout(order.releaseTimer!)
-    order.parked = null
-    order.releaseTimer = null
-  }
-
-  /** The wait ended: every parked frame goes out in place order, past what never arrived. */
-  private release(order: LaneOrder): void {
-    clearTimeout(order.releaseTimer!)
-    const parked = [...order.parked!.values()].sort((a, b) => a.place - b.place)
-    order.parked = null
-    order.releaseTimer = null
-    let missed = 0
-    for (const frame of parked) {
-      if (this.state() !== 'ready') break
-      missed += frame.place - order.last - 1
-      this.advance(order, frame)
-    }
-    if (missed > 0) this.reportMissed(missed)
+  /** A frame in a form Telefunc's scripts don't write, from another client publishing to the channel: reported once. */
+  private dropForeign(): null {
+    if (this.foreignReported) return null
+    this.foreignReported = true
+    console.error(
+      new Error(
+        `Telefunc's Redis backend dropped a message on ${this.channel} that isn't in the form Telefunc publishes: a ` +
+          'client other than Telefunc published to its channel',
+      ),
+    )
+    return null
   }
 
   private forgetFrames(): void {
-    for (const order of this.orders.values()) if (order.releaseTimer !== null) clearTimeout(order.releaseTimer)
-    this.orders.clear()
-    this.early = []
-  }
-
-  private deliver(payload: Uint8Array, info: OrderingInfo, token: string | null): void {
-    try {
-      this.receiver.deliver(this.frames.text ? textDecoder.decode(payload) : Uint8Array.from(payload), info)
-    } catch (error) {
-      // Thrown back into the socket's read, it would reach neither the attempts beside this one nor anyone's handler.
-      console.error(error)
-    } finally {
-      this.settleFence(token)
+    const early = this.takeEarlyByLane()
+    for (const [laneKey, { history }] of this.lanes) {
+      this.holder.leaveLane(this.laneName(laneKey), history, this)
     }
+    this.lanes.clear()
+    // What it brought and its lanes didn't decide yet stays theirs, where another attempt carries them.
+    for (const [laneKey, frames] of early) this.holder.adopt(this.laneName(laneKey), frames)
   }
 
   private rejectFences(error: unknown): void {
     for (const fence of this.fences.values()) fence.reject(error)
     this.fences.clear()
   }
+}
+
+/** Closes the connection `node` opened to a former master, if it opened one. */
+async function closeFormerMaster(node: Promise<FormerMaster | null>): Promise<void> {
+  const former = await node
+  former?.close()
+}
+
+/** The starts of `attempt`'s key's master now, where the attempt follows that master's history already, or `old`, the
+ *  master its slot had, shows that it lost nothing of `history`, its own, in the move; else null. It lost nothing where
+ *  `old` gave the slot away by resharding, as master of that history (the slot took its keys, and the bus delivers);
+ *  where it rejoined the new master by a partial resync, which Redis grants only to a node with nothing the new master
+ *  lacks; and where, not yet resynced, each lane got all its record holds there. */
+async function lostNothing(attempt: RedisAttempt, old: FormerMaster | null, history: string): Promise<Starts | null> {
+  const here = await attempt.readStarts()
+  if (here === null || here === 'ended') return null
+  if (historyOf(here.authority) === history) return here
+  if (old === null) return null
+  if (old.master) {
+    // One that still serves the slot may yet accept what the new master lacks.
+    if (old.history !== history || (await old.serves(attempt.channel)) !== false) return null
+    return here
+  }
+  if (old.previous === history) return here
+  if (old.history !== history) return null
+  const replica = await old.replicaReader()
+  if (replica === null) return null
+  const there = await attempt.readStarts(replica)
+  if (there === null || there === 'ended' || historyOf(there.authority) !== history) return null
+  return attempt.holds(there.starts, here.starts) ? here : null
 }

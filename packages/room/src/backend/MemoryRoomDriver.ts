@@ -14,34 +14,45 @@ import type {
   HeadExchangeResult,
   HeadExpectation,
   HeadNext,
+  CommitKept,
   LaneId,
   RoomDriver,
   RoomHead,
   RoomSubscriptionSource,
   CellSelector,
+  CellsBeside,
   CellsRead,
   CommitAccepted,
   CommitOptions,
   CommitTarget,
+  JoinOperationOptions,
+  OperationArgs,
+  OperationName,
+  OperationOf,
+  OperationOptions,
   OperationResult,
+  OperationValue,
   RetainedFrame,
   RetainedOf,
   RoomOperation,
+  DirectoryEntry,
   DirectoryPage,
 } from './contract.js'
-import { CELL_PAGE_SIZE, DIRECTORY_PAGE_SIZE } from './contract.js'
+import { CELL_PAGE_SIZE, DIRECTORY_PAGE_SIZE, cellSelection, retainedSelection } from './contract.js'
 import { encodeLaneKey } from './laneKey.js'
-import { OPERATION_COMMIT_LANE, recordOperation } from './operation.js'
+import { OPERATION_COMMIT_LANE, beforeOperation, recordOperation } from './operation.js'
 import {
   commitPreconditionHolds,
   countCell,
   encodeCellCounter,
+  hasLapsed,
   headExpectationHolds,
   isOpenIncarnation,
   materializeHead,
   nextOrdering,
   publicHead,
   type StoredHead,
+  unheldRequiredCell,
 } from './semantics.js'
 import {
   type BackendReceiver,
@@ -54,10 +65,13 @@ import {
   unrefTimer,
 } from 'telefunc/__internal'
 import { SortedIds, compareCodePoints } from '../utils/SortedIds.js'
-import { MemoryCommitQueue } from './MemoryCommitQueue.js'
+import { TIMER_DELAY_MAX_MS } from '../shared/constants.js'
+import { MemoryCommitQueue, type MemoryAttempt } from './MemoryCommitQueue.js'
+import { assert } from '../utils/assert.js'
 
 type Expiring = { expiresAt: number | null }
-type StoredCell = { bytes: Uint8Array; version: string }
+/** `lapsesAt`: the authority time the cell lapses at, for one written with `lapsesInMs`. */
+type StoredCell = { bytes: Uint8Array; version: string; lapsesAt?: number }
 type RetainedEntry = { lane: LaneId; payload: Uint8Array; seq: number; timestamp: number; owner?: string }
 
 type Incarnation = {
@@ -82,13 +96,25 @@ type Incarnation = {
   everyTrackSubs: Subscribers
   /** Every-member subscriptions by track, likewise. */
   everyMemberSubs: Subscribers
+  /** Its lanes' subscriptions, which end with it. */
+  attempts: Set<MemoryAttempt>
 }
 
-type RoomRecord = { head: StoredHead | null; incarnations: Map<string, Incarnation> }
+/** A room's one lapse timer, and when it fires: at its head's lapse, or a timer's range before it. */
+type LapseTimer = { firesAt: number; timer: ReturnType<typeof setTimeout> }
 
-type DirectoryEntry = { incTag: string; checkAt: number }
-/** A directory entry's check, current while its entry is still due at `at`. */
-type DirectoryCheck = { at: number; roomId: string }
+/** When room `roomId` is due under `incTag`, and where it is in the due heap (-1: not in it). */
+type DueCheck = { at: number; roomId: string; room: RoomRecord; incTag: string; place: number }
+
+type RoomRecord = {
+  head: StoredHead | null
+  incarnations: Map<string, Incarnation>
+  lapse: LapseTimer | null
+  /** Its due checks by tag: the tag its head names, or, while it names none, those of the creates waiting for it. */
+  due: Map<string, DueCheck>
+  /** Its listing's version: a new one at each put and each head turn that names another incarnation. */
+  version: string
+}
 
 /** About 10 ms of commits. */
 const COMMITS_BETWEEN_TURNS = 1024
@@ -122,6 +148,7 @@ function newIncarnation(): Incarnation {
     subs: new Map(),
     everyTrackSubs: new Map(),
     everyMemberSubs: new Map(),
+    attempts: new Set(),
   }
 }
 
@@ -179,29 +206,42 @@ function takePage(keys: Iterator<string>, seen: Set<string>): string[] {
   return page
 }
 
-function cellsRead(incarnation: Incarnation, keys: Iterable<string>, now: number): CellsRead {
+const referenceDecoder = new TextDecoder()
+
+function cellsRead(incarnation: Incarnation, keys: Iterable<string>, now: number, beside?: CellsBeside): CellsRead {
   const cells = new Map<string, Uint8Array>()
   const versions = new Map<string, string>()
+  const lapsed = new Set<string>()
+  const besides = beside === undefined ? undefined : new Map<string, Uint8Array | null>()
   for (const key of keys) {
     const cell = incarnation.cells.get(key)
     if (cell === undefined) continue
     cells.set(key, copyBytes(cell.bytes))
     versions.set(key, cell.version)
+    if (hasLapsed(cell.lapsesAt, now)) lapsed.add(key)
+    if (beside === undefined || besides === undefined || !key.startsWith(beside.of)) continue
+    const reference = incarnation.cells.get(beside.reference + key.slice(beside.of.length))
+    if (reference === undefined) continue
+    const target = incarnation.cells.get(beside.target + referenceDecoder.decode(reference.bytes))
+    const live = target !== undefined && !hasLapsed(target.lapsesAt, now)
+    besides.set(key, live ? copyBytes(target.bytes) : null)
   }
-  return { kind: 'read', cells, versions, now }
+  return besides === undefined
+    ? { kind: 'read', cells, versions, now, lapsed }
+    : { kind: 'read', cells, versions, now, lapsed, beside: besides }
 }
 
-function setCell(incarnation: Incarnation, key: string, bytes: Uint8Array | null, version: string): void {
-  if (bytes === null) {
-    if (!incarnation.cells.delete(key)) return
-    for (const prefix of separatorPrefixes(key)) unindex(incarnation.cellsByPrefix, prefix, key)
-    return
-  }
+function setCell(incarnation: Incarnation, key: string, cell: StoredCell): void {
   if (!incarnation.cells.has(key)) {
     for (const prefix of separatorPrefixes(key))
       getOrCreate(incarnation.cellsByPrefix, prefix, () => new Set()).add(key)
   }
-  incarnation.cells.set(key, { bytes: copyBytes(bytes), version })
+  incarnation.cells.set(key, cell)
+}
+
+function deleteCell(incarnation: Incarnation, key: string): void {
+  if (!incarnation.cells.delete(key)) return
+  for (const prefix of separatorPrefixes(key)) unindex(incarnation.cellsByPrefix, prefix, key)
 }
 
 /** Writes an expiring cell, replacing one at its key, and the timer that deletes it, which may run late. */
@@ -221,13 +261,27 @@ function applyCells(
   mutations: readonly CellMutation[],
   counts: readonly CellCount[],
 ): Map<string, CellCounter> {
-  const version = String(++incarnation.version)
-  for (const mutation of mutations) setCell(incarnation, mutation.key, mutation.bytes, version)
+  // A revision only for what is written: an operation that writes nothing writes no revision, as on Redis.
+  let version: string | undefined
+  const written = () => (version ??= String(++incarnation.version))
+  const now = Date.now()
+  for (const { key, bytes, lapsesInMs } of mutations) {
+    // A delete writes the revision too.
+    const version = written()
+    if (bytes === null) {
+      deleteCell(incarnation, key)
+      continue
+    }
+    const cell: StoredCell = { bytes: copyBytes(bytes), version }
+    if (lapsesInMs !== undefined) cell.lapsesAt = now + lapsesInMs
+    setCell(incarnation, key, cell)
+  }
   const counters = new Map<string, CellCounter>()
   for (const count of counts) {
-    const counted = countCell(incarnation.cells.get(count.key)?.bytes, count, Date.now())
+    const counted = countCell(incarnation.cells.get(count.key)?.bytes, count, now)
     if (counted === null) continue
-    if (counted.written) setCell(incarnation, count.key, encodeCellCounter(counted.counter), version)
+    if (counted.written)
+      setCell(incarnation, count.key, { bytes: encodeCellCounter(counted.counter), version: written() })
     counters.set(count.key, counted.counter)
   }
   return counters
@@ -245,7 +299,9 @@ function deleteRetainedEntry(incarnation: Incarnation, lane: LaneId): void {
 function dropMemberLanes(incarnation: Incarnation, member: string): void {
   incarnation.memberOrders.delete(member)
   for (const key of [...(incarnation.retainedOf.get(member) ?? [])]) {
-    deleteRetainedEntry(incarnation, incarnation.retained.get(key)!.lane)
+    const entry = incarnation.retained.get(key)
+    assert(entry !== undefined)
+    deleteRetainedEntry(incarnation, entry.lane)
   }
   if (incarnation.retained.get(SEMANTIC_LANE_KEY)?.owner === member) deleteRetainedEntry(incarnation, SEMANTIC_LANE)
 }
@@ -268,50 +324,57 @@ class EndedAttempt extends DriverAttempt {
 
 class MemoryRoomDriver implements RoomDriver {
   private readonly rooms = new Map<string, RoomRecord>()
-  private readonly directory = new Map<string, DirectoryEntry>()
-  /** The directory's room ids in code point order, so a page reads only its own ids. The first list sorts them, and
-   *  each list merges in the puts and deletes since the one before: a server that never lists pays nothing per put. */
+  /** The ids of the rooms whose head names an incarnation, which are the listing, in code point order, so a page reads
+   *  only its own ids. The first list sorts them, and each list merges in the head turns since the one before: a
+   *  server that never lists pays nothing per head turn. */
   private sortedIds: SortedIds | null = null
-  /** A min-heap by `at` of the checks each put scheduled; a check its entry no longer has is dropped when reached. */
-  private readonly directoryChecks: DirectoryCheck[] = []
-  private revSeq = 0
+  private readonly dueChecks = new DueChecks()
+  /** The listing versions written so far, so no two puts or turns of any room write the same one. */
+  private listingVersions = 0
   private readonly commits = new MemoryCommitQueue({ commitsBetweenTurns: COMMITS_BETWEEN_TURNS })
 
   async readHead(roomId: string): Promise<RoomHead | null> {
-    const head = this.liveHead(this.rooms.get(roomId))
+    const head = this.liveHead(roomId, this.rooms.get(roomId))
     return head === null ? null : publicHead(head, copyBytes(head.config))
   }
 
   async compareExchangeHead(roomId: string, expected: HeadExpectation, next: HeadNext): Promise<HeadExchangeResult> {
-    const current = this.liveHead(this.rooms.get(roomId))
+    const current = this.liveHead(roomId, this.rooms.get(roomId))
     if (!headExpectationHolds(expected, current, Date.now())) {
       const currentView = current === null ? null : publicHead(current, copyBytes(current.config))
       return { kind: 'conflict', current: currentView }
     }
     // Only an exchange that actually applies materializes a room record.
-    const head = this.storeHead(this.roomFor(roomId), next)
+    const head = this.storeHead(roomId, this.roomFor(roomId), next)
     return { kind: 'committed', head: publicHead(head, copyBytes(head.config)) }
   }
 
-  private storeHead(room: RoomRecord, next: HeadNext): StoredHead {
-    const materialized = materializeHead(next, Date.now(), `rev-${++this.revSeq}`)
+  /** The head's turn: an incarnation the head stops naming ends in it, whatever call about it comes later. */
+  private storeHead(roomId: string, room: RoomRecord, next: HeadNext): StoredHead {
+    const materialized = materializeHead(next, Date.now())
     const stored = { ...materialized, config: copyBytes(materialized.config) }
+    const named = room.head?.currentInc ?? null
     room.head = stored
+    this.followHead(roomId, room, named)
+    for (const inc of [...room.incarnations.keys()]) if (inc !== stored.currentInc) this.endIncarnation(room, inc)
     if (stored.currentInc !== null) {
       const incarnation = this.incarnation(room, stored.currentInc)
       if (next.counts !== undefined) applyCells(incarnation, [], next.counts)
     }
+    this.scheduleLapse(roomId, room)
     return stored
   }
 
   async readCells(roomId: string, inc: string, sel: CellSelector): Promise<CellsRead> {
     const incarnation = this.readableIncarnation(roomId, inc)
     if (incarnation === null) return { kind: 'stale-incarnation' }
-    return cellsRead(incarnation, 'keys' in sel ? sel.keys : cellKeysWithPrefix(incarnation, sel.prefix), Date.now())
+    const selection = cellSelection(sel)
+    const keys = selection.kind === 'keys' ? selection.keys : cellKeysWithPrefix(incarnation, selection.prefix)
+    return cellsRead(incarnation, keys, Date.now(), selection.beside)
   }
 
   /** Skips a key it returned that was removed and added again (see `liveKeysWithPrefix`). */
-  async *readCellPages(roomId: string, inc: string, prefix: string): AsyncGenerator<CellsRead> {
+  async *readCellPages(roomId: string, inc: string, prefix: string, beside?: CellsBeside): AsyncGenerator<CellsRead> {
     let keys: Generator<string> | null = null
     const seen = new Set<string>()
     let page: string[]
@@ -323,14 +386,14 @@ class MemoryRoomDriver implements RoomDriver {
       }
       keys ??= liveKeysWithPrefix(incarnation, prefix)
       page = takePage(keys, seen)
-      yield cellsRead(incarnation, page, Date.now())
+      yield cellsRead(incarnation, page, Date.now(), beside)
     } while (page.length === CELL_PAGE_SIZE)
   }
 
   /** Closing tails may read; only writes require an open head. */
   private readableIncarnation(roomId: string, inc: string): Incarnation | null {
     const room = this.rooms.get(roomId)
-    const head = this.liveHead(room)
+    const head = this.liveHead(roomId, room)
     if (room === undefined || head === null || head.currentInc !== inc) return null
     return this.incarnation(room, inc)
   }
@@ -349,7 +412,7 @@ class MemoryRoomDriver implements RoomDriver {
 
   async compareExchangeCells(roomId: string, inc: string, exchange: CellsExchange): Promise<CellsExchangeResult> {
     const room = this.rooms.get(roomId)
-    const head = this.liveHead(room)
+    const head = this.liveHead(roomId, room)
     if (room === undefined || !isOpenIncarnation(head, inc)) return { kind: 'stale-incarnation' }
     const incarnation = this.incarnation(room, inc)
     if (exchange.expect.some(({ key, version }) => (incarnation.cells.get(key)?.version ?? null) !== version))
@@ -357,25 +420,52 @@ class MemoryRoomDriver implements RoomDriver {
     return { kind: 'committed', counters: applyCells(incarnation, exchange.mutations, exchange.counts ?? []) }
   }
 
-  /** Synchronous from its read to its commit's seq, so nothing runs between. */
-  async runOperation<Args, Value>(
+  async runOperation<N extends OperationName>(
     roomId: string,
     inc: string,
-    operation: RoomOperation<Args, Value>,
+    operation: OperationOf<N>,
+    args: OperationArgs[N],
+    options?: OperationOptions,
+  ): Promise<OperationResult<OperationValue[N]>> {
+    await beforeOperation(options)
+    return this.operate(roomId, inc, operation, args)
+  }
+
+  async runJoin(
+    roomId: string,
+    inc: string,
+    join: OperationOf<'join'>,
+    args: OperationArgs['join'],
+    options: JoinOperationOptions,
+  ): Promise<OperationResult<OperationValue['join']>> {
+    await beforeOperation(options)
+    return this.operate(roomId, inc, join, args)
+  }
+
+  /** Synchronous from its read to its commit's seq, so nothing runs between. */
+  private async operate<Args, Value>(
+    roomId: string,
+    inc: string,
+    operation: RoomOperation<string, Args, Value>,
     args: Args,
   ): Promise<OperationResult<Value>> {
     const room = this.rooms.get(roomId)
-    if (room === undefined || !isOpenIncarnation(this.liveHead(room), inc)) return { kind: 'stale-incarnation' }
+    if (room === undefined || !isOpenIncarnation(this.liveHead(roomId, room), inc)) return { kind: 'stale-incarnation' }
     const incarnation = this.incarnation(room, inc)
+    const now = Date.now()
     const { value, writes } = recordOperation(operation, args, {
-      now: Date.now(),
+      now,
       cell: (key) => {
         const cell = incarnation.cells.get(key)
         return cell === undefined ? undefined : copyBytes(cell.bytes)
       },
+      lapsed: (key) => {
+        const cell = incarnation.cells.get(key)
+        return cell !== undefined && hasLapsed(cell.lapsesAt, now)
+      },
     })
     for (const prefix of writes.prefixes) {
-      for (const key of [...cellKeysWithPrefix(incarnation, prefix)]) setCell(incarnation, key, null, '')
+      for (const key of [...cellKeysWithPrefix(incarnation, prefix)]) deleteCell(incarnation, key)
     }
     const counters = applyCells(incarnation, writes.mutations, writes.counts)
     for (const cell of writes.expiring) setExpiring(incarnation, cell)
@@ -395,15 +485,25 @@ class MemoryRoomDriver implements RoomDriver {
     opts?: CommitOptions,
   ): Promise<CommitResult> {
     const room = this.rooms.get(roomId)
-    const head = this.liveHead(room)
-    if (room === undefined || !commitPreconditionHolds(head, inc, lane.kind, opts?.closingLease, Date.now())) {
+    const head = this.liveHead(roomId, room)
+    const now = Date.now()
+    const commit = { inc, laneKind: lane.kind, closingLease: opts?.closingLease, now }
+    if (room === undefined || !commitPreconditionHolds(head, commit)) {
       return { kind: 'stale-incarnation' }
     }
     const incarnation = this.incarnation(room, inc)
-    const missing = opts?.requiredCellKeys?.find((key) => !incarnation.cells.has(key))
-    if (missing !== undefined) return { kind: 'stale-cell', key: missing }
+    const unheld =
+      opts?.required &&
+      unheldRequiredCell(opts.required, (key) => {
+        const cell = incarnation.cells.get(key)
+        return cell && { bytes: cell.bytes, lapsed: hasLapsed(cell.lapsesAt, now) }
+      })
+    if (unheld !== undefined) return { kind: 'stale-cell', key: unheld }
     return await this.commitOn(incarnation, lane, payload, opts)
   }
+
+  /** The memory store has no size rule: it keeps a payload at any size, delivered or stored. */
+  assertCommittable(_lane: LaneId, _payload: Uint8Array, _kept: CommitKept): void {}
 
   /** Assigns the commit's seq and queues its delivery in one synchronous step, so deliveries run in seq order. */
   private async commitOn(
@@ -449,7 +549,7 @@ class MemoryRoomDriver implements RoomDriver {
   }
 
   async readLaneOrder(roomId: string, inc: string, lane: LaneId): Promise<OrderingInfo | null> {
-    const incarnation = this.rooms.get(roomId)?.incarnations.get(inc)
+    const incarnation = this.storedIncarnation(roomId, inc)
     const order =
       lane.kind === 'inbox' || lane.kind === 'binary' ? incarnation?.memberOrders.get(lane.member) : incarnation?.order
     const mark = order?.get(encodeLaneKey(lane))
@@ -457,22 +557,30 @@ class MemoryRoomDriver implements RoomDriver {
   }
 
   async readRetained(roomId: string, inc: string, lane: LaneId): Promise<RetainedFrame | null> {
-    const entry = this.rooms.get(roomId)?.incarnations.get(inc)?.retained.get(encodeLaneKey(lane))
+    const entry = this.storedIncarnation(roomId, inc)?.retained.get(encodeLaneKey(lane))
     if (entry === undefined) return null
     return { payload: copyBytes(entry.payload), seq: entry.seq, timestamp: entry.timestamp }
   }
 
   async listRetained(roomId: string, inc: string, of?: RetainedOf): Promise<LaneId[]> {
-    const incarnation = this.rooms.get(roomId)?.incarnations.get(inc)
+    const incarnation = this.storedIncarnation(roomId, inc)
     if (incarnation === undefined) return []
     if (of === undefined) return Array.from(incarnation.retained.values(), (entry) => copyLane(entry.lane))
-    const keys = 'member' in of ? incarnation.retainedOf.get(of.member) : incarnation.retainedOfTrack.get(of.track)
-    return Array.from(keys ?? [], (key) => copyLane(incarnation.retained.get(key)!.lane))
+    const selection = retainedSelection(of)
+    const keys =
+      selection.kind === 'binary-all'
+        ? incarnation.retainedOf.get(selection.member)
+        : incarnation.retainedOfTrack.get(selection.track)
+    return Array.from(keys ?? [], (key) => {
+      const entry = incarnation.retained.get(key)
+      assert(entry !== undefined)
+      return copyLane(entry.lane)
+    })
   }
 
   subscribe({ roomId, inc, lane }: RoomSubscriptionSource, receiver: BackendReceiver): DriverAttempt {
     const room = this.rooms.get(roomId)
-    if (room === undefined || !isOpenIncarnation(this.liveHead(room), inc)) return new EndedAttempt()
+    if (room === undefined || !isOpenIncarnation(this.liveHead(roomId, room), inc)) return new EndedAttempt()
     // Registration is durable before `ready` resolves: a commit accepted after this point must see it.
     const incarnation = this.incarnation(room, inc)
     let subscribers: Subscribers
@@ -488,118 +596,270 @@ class MemoryRoomDriver implements RoomDriver {
       key = encodeLaneKey(lane)
     }
     // Ready once what was committed before it is delivered: a lane it replaces delivers those first.
-    return this.commits.subscribe(subscribers, key, receiver)
+    return this.commits.subscribe(subscribers, key, receiver, incarnation.attempts)
   }
 
+  /** Drops nothing a live head names: that incarnation ends in the turn its head stops naming it. */
   async dropIncarnation(roomId: string, inc: string): Promise<void> {
     const room = this.rooms.get(roomId)
-    if (room === undefined) return
-    const incarnation = room.incarnations.get(inc)
-    if (incarnation === undefined) return // already dropped (the janitor is resumable)
-    for (const { timer } of incarnation.expiring.values()) clearTimeout(timer)
-    room.incarnations.delete(inc)
-    this.releaseWhenLapsed(roomId, room)
+    if (room === undefined || this.liveHead(roomId, room)?.currentInc === inc) return
+    this.endIncarnation(room, inc)
   }
 
+  /** The heads are the listing, so this only schedules, at a new version: the check of the tag the head names, or,
+   *  while it names none, of a create's tag, which the next head turn keeps if it names it. */
   async directoryPut(roomId: string, incTag: string, checkAt: number, minDelayMs: number): Promise<void> {
     const at = Math.max(checkAt, Date.now() + minDelayMs)
-    if (!this.directory.has(roomId)) this.sortedIds?.add(roomId)
-    this.directory.set(roomId, { incTag, checkAt: at })
-    if (at !== Infinity) pushCheck(this.directoryChecks, { at, roomId })
+    const named = this.liveHead(roomId, this.rooms.get(roomId))?.currentInc ?? null
+    if (named !== null && named !== incTag) return
+    const room = at === Infinity ? this.rooms.get(roomId) : this.roomFor(roomId)
+    if (room === undefined) return
+    room.version = this.nextListingVersion()
+    if (at === Infinity) this.unschedule(roomId, room, incTag)
+    else this.schedule(room, roomId, incTag, at)
   }
 
-  async directoryDelete(roomId: string, incTag: string): Promise<void> {
-    if (this.directory.get(roomId)?.incTag !== incTag) return
-    this.directory.delete(roomId)
-    this.sortedIds?.delete(roomId)
+  /** The room's checks, while its listing is at `version`: a repair acting on an earlier read can't unschedule what a
+   *  put or a head turn did since. */
+  async directoryDelete(roomId: string, version: string): Promise<void> {
+    const room = this.rooms.get(roomId)
+    if (room === undefined || room.version !== version) return
+    for (const incTag of [...room.due.keys()]) this.unschedule(roomId, room, incTag)
   }
 
-  async directoryGet(roomId: string): Promise<string | undefined> {
-    return this.directory.get(roomId)?.incTag
+  async directoryGet(roomId: string): Promise<Omit<DirectoryEntry, 'roomId'> | undefined> {
+    const room = this.rooms.get(roomId)
+    const incTag = this.liveHead(roomId, room)?.currentInc ?? null
+    return room === undefined || incTag === null ? undefined : { incTag, version: room.version }
   }
 
   async directoryList(prefix: string, cursor?: string): Promise<DirectoryPage> {
     // The ids under `prefix` sit together in code point order; a page starts past the cursor.
     const from = cursor !== undefined && compareCodePoints(cursor, prefix) > 0 ? cursor : prefix
     const entries: DirectoryPage['entries'] = []
-    this.sortedIds ??= new SortedIds(this.directory.keys())
+    const now = Date.now()
+    this.sortedIds ??= new SortedIds(this.listedIds())
     for (const roomId of this.sortedIds.from(from)) {
       if (!roomId.startsWith(prefix)) break
       if (roomId === cursor) continue
-      if (entries.length === DIRECTORY_PAGE_SIZE) return { entries, cursor: entries.at(-1)!.roomId }
-      entries.push({ roomId, incTag: this.directory.get(roomId)!.incTag })
+      // A lapsed head goes here, before it counts toward the page.
+      const room = this.rooms.get(roomId)
+      const incTag = this.liveHead(roomId, room, now)?.currentInc ?? null
+      if (room === undefined || incTag === null) continue
+      const last = entries.at(-1)
+      if (last !== undefined && entries.length === DIRECTORY_PAGE_SIZE) return { entries, cursor: last.roomId }
+      entries.push({ roomId, incTag, version: room.version })
     }
     return { entries }
   }
 
-  async directoryDue(): Promise<DirectoryPage['entries']> {
-    const now = Date.now()
-    // A put twice at the same time scheduled two checks, both current.
-    const due = new Map<string, DirectoryCheck>()
-    while (due.size < DIRECTORY_PAGE_SIZE && this.directoryChecks.length > 0 && this.directoryChecks[0]!.at <= now) {
-      const check = popCheck(this.directoryChecks)
-      if (this.directory.get(check.roomId)?.checkAt === check.at) due.set(check.roomId, check)
-    }
-    // Still due until put again or deleted.
-    for (const check of due.values()) pushCheck(this.directoryChecks, check)
-    return Array.from(due.keys(), (roomId) => ({ roomId, incTag: this.directory.get(roomId)!.incTag }))
+  /** Still due until put again, or retired with the tag its head stops naming. */
+  async directoryDue(): Promise<DirectoryEntry[]> {
+    return this.dueChecks.due(Date.now(), DIRECTORY_PAGE_SIZE).map(({ roomId, incTag, room }) => ({
+      roomId,
+      incTag,
+      version: room.version,
+    }))
   }
 
   // ── internals ──
 
   private roomFor(roomId: string): RoomRecord {
-    return getOrCreate(this.rooms, roomId, () => ({ head: null, incarnations: new Map() }))
+    return getOrCreate(this.rooms, roomId, () => ({
+      head: null,
+      incarnations: new Map(),
+      lapse: null,
+      due: new Map(),
+      version: this.nextListingVersion(),
+    }))
   }
 
-  /** A room with no incarnation left is forgotten once its tombstone lapses (this backend's revs are never reused). */
-  private releaseWhenLapsed(roomId: string, room: RoomRecord): void {
-    if (this.rooms.get(roomId) !== room || room.incarnations.size > 0) return
-    const head = this.liveHead(room)
-    if (head === null) {
-      this.rooms.delete(roomId)
-      return
+  private nextListingVersion(): string {
+    this.listingVersions += 1
+    return String(this.listingVersions)
+  }
+
+  private *listedIds(): Generator<string> {
+    for (const [roomId, room] of this.rooms) if ((room.head?.currentInc ?? null) !== null) yield roomId
+  }
+
+  /** The listing and the due checks follow the head, in its turn. It is listed while it names an incarnation, whose
+   *  check stays while every other goes; the turn that first names it schedules its first check from the head's own
+   *  lapse, or the create's put if that is sooner. */
+  private followHead(roomId: string, room: RoomRecord, before: string | null): void {
+    const named = room.head?.currentInc ?? null
+    if (named !== before) room.version = this.nextListingVersion()
+    if (before === null && named !== null) this.sortedIds?.add(roomId)
+    if (before !== null && named === null) this.sortedIds?.delete(roomId)
+    for (const tag of [...room.due.keys()]) if (tag !== named) this.unschedule(roomId, room, tag)
+    const lapse = room.head?.expiresAt ?? null
+    if (named === null || named === before || lapse === null) return
+    this.schedule(room, roomId, named, Math.min(room.due.get(named)?.at ?? Infinity, lapse))
+  }
+
+  private schedule(room: RoomRecord, roomId: string, incTag: string, at: number): void {
+    this.dueChecks.set(
+      getOrCreate(room.due, incTag, () => ({ at, roomId, room, incTag, place: -1 })),
+      at,
+    )
+  }
+
+  /** A record left with nothing goes too: a create's check that no head took. */
+  private unschedule(roomId: string, room: RoomRecord, incTag: string): void {
+    const check = room.due.get(incTag)
+    if (check === undefined) return
+    room.due.delete(incTag)
+    this.dueChecks.remove(check)
+    const empty = room.head === null && room.due.size === 0 && room.incarnations.size === 0
+    if (empty && this.rooms.get(roomId) === room) this.rooms.delete(roomId)
+  }
+
+  /** What incarnation `inc` stored, as a read sees it: none once its room's head lapsed. Closing tails and history
+   *  reads may read an incarnation the head no longer names. */
+  private storedIncarnation(roomId: string, inc: string): Incarnation | undefined {
+    const room = this.rooms.get(roomId)
+    this.liveHead(roomId, room)
+    return room?.incarnations.get(inc)
+  }
+
+  /** One timer per room, firing at its head's lapse: armed when a lapse appears or moves earlier than it fires,
+   *  cleared when the lapse goes. A lapse pushed out keeps it; it re-arms when it fires. */
+  private scheduleLapse(roomId: string, room: RoomRecord): void {
+    const at = room.head?.expiresAt ?? null
+    if (at !== null && room.lapse !== null && room.lapse.firesAt <= at) return
+    if (room.lapse !== null) clearTimeout(room.lapse.timer)
+    room.lapse = null
+    if (at !== null) this.armLapse(roomId, room, at)
+  }
+
+  /** At most a timer's range ahead, so a lapse past it fires early and re-arms for the rest. */
+  private armLapse(roomId: string, room: RoomRecord, at: number): void {
+    const delay = Math.min(Math.max(at - Date.now(), 0), TIMER_DELAY_MAX_MS)
+    const lapse: LapseTimer = {
+      firesAt: Date.now() + delay,
+      timer: unrefTimer(setTimeout(() => this.lapseFired(roomId, room, lapse), delay)),
     }
-    if (head.expiresAt === null) return
-    unrefTimer(setTimeout(() => this.releaseWhenLapsed(roomId, room), head.expiresAt - Date.now()))
+    room.lapse = lapse
+  }
+
+  /** Only the room's armed timer acts, and only on the head's lapse as the store's clock has it now. */
+  private lapseFired(roomId: string, room: RoomRecord, lapse: LapseTimer): void {
+    if (room.lapse !== lapse || this.rooms.get(roomId) !== room) return
+    room.lapse = null
+    const at = room.head?.expiresAt ?? null
+    if (at === null) return
+    if (at > Date.now()) return this.armLapse(roomId, room, at)
+    this.collect(roomId, room)
+  }
+
+  /** The room's head lapsed: the head goes with every incarnation it held, in this turn, for good. */
+  private collect(roomId: string, room: RoomRecord): void {
+    if ((room.head?.currentInc ?? null) !== null) this.sortedIds?.delete(roomId)
+    for (const tag of [...room.due.keys()]) this.unschedule(roomId, room, tag)
+    for (const inc of [...room.incarnations.keys()]) this.endIncarnation(room, inc)
+    if (room.lapse !== null) clearTimeout(room.lapse.timer)
+    room.lapse = null
+    room.head = null
+    if (this.rooms.get(roomId) === room) this.rooms.delete(roomId)
+  }
+
+  /** Its data goes now, and its lanes end once what was committed on them is delivered. */
+  private endIncarnation(room: RoomRecord, inc: string): void {
+    const incarnation = room.incarnations.get(inc)
+    if (incarnation === undefined) return // already ended (the janitor is resumable)
+    for (const { timer } of incarnation.expiring.values()) clearTimeout(timer)
+    room.incarnations.delete(inc)
+    this.commits.endAfterDeliveries(incarnation.attempts)
   }
 
   private incarnation(room: RoomRecord, inc: string): Incarnation {
     return getOrCreate(room.incarnations, inc, newIncarnation)
   }
 
-  /** Lazy TTL: a lapsed tombstone reads as absent, which is what reopens an absence epoch. */
-  private liveHead(room: RoomRecord | undefined): StoredHead | null {
+  /** A head the store's clock finds lapsed is collected here, before its timer, and reads as absent from then on,
+   *  which is what reopens an absence epoch. */
+  private liveHead(roomId: string, room: RoomRecord | undefined, now?: number): StoredHead | null {
     const head = room?.head ?? null
-    return head === null || isExpired(head, Date.now()) ? null : head
+    if (room === undefined || head === null || !isExpired(head, now ?? Date.now())) return head
+    this.collect(roomId, room)
+    return null
   }
 }
 
-function pushCheck(checks: DirectoryCheck[], check: DirectoryCheck): void {
-  let at = checks.push(check) - 1
-  while (at > 0) {
-    const parent = (at - 1) >> 1
-    if (checks[parent]!.at <= check.at) break
-    checks[at] = checks[parent]!
-    at = parent
-  }
-  checks[at] = check
-}
+/** The due checks in a min-heap by `at`. Each knows its place, so a put moves it and a retire removes it: every node
+ *  is a live check. */
+class DueChecks {
+  private readonly heap: DueCheck[] = []
 
-function popCheck(checks: DirectoryCheck[]): DirectoryCheck {
-  const top = checks[0]!
-  const last = checks.pop()!
-  if (checks.length === 0) return top
-  let at = 0
-  for (;;) {
-    let child = 2 * at + 1
-    if (child >= checks.length) break
-    if (child + 1 < checks.length && checks[child + 1]!.at < checks[child]!.at) child++
-    if (checks[child]!.at >= last.at) break
-    checks[at] = checks[child]!
-    at = child
+  get size(): number {
+    return this.heap.length
   }
-  checks[at] = last
-  return top
+
+  /** Adds `check` at `at`, or moves it there. */
+  set(check: DueCheck, at: number): void {
+    check.at = at
+    if (check.place === -1) this.place(check, this.heap.length)
+    this.up(check.place)
+    this.down(check.place)
+  }
+
+  remove(check: DueCheck): void {
+    const at = check.place
+    if (at === -1) return
+    check.place = -1
+    const last = this.heap.pop()
+    if (last === undefined || last === check) return
+    this.place(last, at)
+    this.up(at)
+    this.down(at)
+  }
+
+  /** Up to `limit` checks due at `now`, earliest first, which stay due. */
+  due(now: number, limit: number): DueCheck[] {
+    const taken: DueCheck[] = []
+    for (let top = this.heap[0]; top !== undefined && top.at <= now && taken.length < limit; top = this.heap[0]) {
+      this.remove(top)
+      taken.push(top)
+    }
+    for (const check of taken) this.set(check, check.at)
+    return taken
+  }
+
+  private place(check: DueCheck, at: number): void {
+    this.heap[at] = check
+    check.place = at
+  }
+
+  private up(from: number): void {
+    const check = this.heap[from]
+    if (check === undefined) return
+    let at = from
+    while (at > 0) {
+      const parentAt = (at - 1) >> 1
+      const parent = this.heap[parentAt]
+      if (parent === undefined || parent.at <= check.at) break
+      this.place(parent, at)
+      at = parentAt
+    }
+    this.place(check, at)
+  }
+
+  private down(from: number): void {
+    const check = this.heap[from]
+    if (check === undefined) return
+    let at = from
+    for (;;) {
+      const leftAt = 2 * at + 1
+      const left = this.heap[leftAt]
+      if (left === undefined) break
+      const right = this.heap[leftAt + 1]
+      const [child, childAt] = right !== undefined && right.at < left.at ? [right, leftAt + 1] : [left, leftAt]
+      if (child.at >= check.at) break
+      this.place(child, at)
+      at = childAt
+    }
+    this.place(check, at)
+  }
 }
 
 function unindex(index: Map<string, Set<string>>, of: string, key: string): void {

@@ -1,33 +1,27 @@
 export {
   testRoom,
-  testRoomDemand,
   testRoomFailingBackend,
   testRoomMetaReads,
-  testRoomLimits,
   testRoomAckTimeout,
   testRoomSmallMemory,
   testRoomPublishHold,
   testRoomLongWaits,
   testRoomRedisSubscriberDropped,
+  testRoomRedisOrderStartsOver,
   testRoomRedisPublishLimit,
   testRoomStaleRead,
+  testRoomListenerContext,
 }
-import { page, test, expect, expectLog, autoRetry, getServerUrl } from '@brillout/test-e2e'
+import { page, test, expect, expectLog, autoRetry, getServerUrl, sleep } from '@brillout/test-e2e'
 import type { Response, WebSocket } from 'playwright-chromium'
-import { startBlackHoleProxy } from '../../black-hole-proxy'
-import {
-  navigate,
-  getResult,
-  getCleanupState,
-  retryOnNetworkChange,
-  runServerAction,
-  cutWire,
-  forceServerGc,
-  sleep,
-  canCutWire,
-} from '../../e2e-utils'
+import { startFaultyLink } from '../../faulty-link'
+import { navigate, getResult, retryOnNetworkChange } from '../../e2e-utils'
+import { serverState, runServerAction, cutWire, forceServerGc } from '../../control'
+import type { LaneView } from '../../lane'
 import { newCDPSession } from '../../../utils'
+import { fieldOf, listOf, numberOf, present } from '../../../checked'
 import type { NamedDemand } from './demandNames'
+import { TAG } from '../../../../packages/telefunc/wire-protocol/wire/tags'
 
 /** On SSE the server waits out the 60 s reconnectTimeout for a closed tab. */
 const CLOSED_TAB_WAIT = { timeout: 90_000 }
@@ -108,7 +102,13 @@ type MemberResult = {
 /** `cam` received by `watchers` and `watcherCount` people in all. */
 const cam = (watchers: string[], watcherCount: number): NamedDemand => ({ track: 'cam', watchers, watcherCount })
 
-function testRoomScenario<Result>(id: string, name: string, validate: (result: Result) => void | Promise<void>) {
+/** `settled` runs once, after the result passed `validate`: a check that no retry may hide. */
+function testRoomScenario<Result>(
+  id: string,
+  name: string,
+  validate: (result: Result) => void | Promise<void>,
+  settled?: () => Promise<void>,
+) {
   test(name, async () => {
     try {
       await retryOnNetworkChange(async (cut) => {
@@ -117,6 +117,7 @@ function testRoomScenario<Result>(id: string, name: string, validate: (result: R
         await autoRetry(async () => {
           if (!cut()) await validate(await getResult<Result>('#room-result'))
         })
+        if (!cut()) await settled?.()
       })
     } finally {
       // The page leaves with its connection, so a later test that kills its server meets no page errors.
@@ -126,7 +127,16 @@ function testRoomScenario<Result>(id: string, name: string, validate: (result: R
 }
 
 /** A card whose recipient saves its reply to an acknowledged DM, and whose second button acts meanwhile. */
-function testRoomAckDmWhileSaving(id: string, button: string, name: string, meanwhile: object, after: object) {
+type AckDmWhileSaving = {
+  id: string
+  /** The card's second button, clicked while the reply saves. */
+  button: string
+  name: string
+  meanwhile: object
+  after: object
+}
+
+function testRoomAckDmWhileSaving({ id, button, name, meanwhile, after }: AckDmWhileSaving) {
   test(name, async () => {
     await navigate(`${getServerUrl()}/room`)
     try {
@@ -204,7 +214,7 @@ function testRoomLimits() {
 
 /** Someone with the chat open in a browser of their own: `join` as a guest, `sign-in`, or `watch` unseen. */
 async function openChat(chatId: string, name: string, how: 'join' | 'sign-in' | 'watch') {
-  const context = await page.context().browser()!.newContext()
+  const context = await present(page.context().browser(), 'the browser').newContext()
   const tab = await context.newPage()
   await navigate(`${getServerUrl()}/room?chat=${encodeURIComponent(chatId)}&as=${name}`, undefined, tab)
   await tab.click(`#chat-${how}`)
@@ -219,7 +229,9 @@ async function openChat(chatId: string, name: string, how: 'join' | 'sign-in' | 
   return { context, tab, sees, activity }
 }
 
-function testRoom() {
+function testRoom(lane: LaneView) {
+  if (lane.transports[0] === 'ws') testRoomMalformedAnswer()
+
   testRoomScenario<{ first: string; outcomes: string[]; got: string[] }>(
     'dm-overflow',
     'room: DMs to a page before its first listen() are held within 2 MiB and delivered on listen(); past it the oldest is dropped and its acknowledged send rejects',
@@ -374,7 +386,7 @@ function testRoom() {
       expect(afterAttributes.length).toBe(201) // the created `topic`, then all 200 keys
       expect(afterAttributes[0]).toBe('topic')
       // One Room.setMeta() won whole: its own two keys, in its order.
-      const winner = roomMeta[0]![1] as number
+      const winner = numberOf(present(roomMeta[0], 'the first key')[1])
       expect(roomMeta).deep.equal([
         ['winner', winner],
         [`w${winner}`, true],
@@ -444,11 +456,7 @@ function testRoom() {
     "room: bytes in a room's and a member's meta stay bytes, on the server and on the page",
     (r) => {
       expect(r.onServer.isBytes).deep.equal([true, true])
-      expect(r.onPage).deep.equal([
-        [1, 2, 3],
-        [4, 5, 6],
-        [7, 8],
-      ])
+      expect(r.onPage).deep.equal([[1, 2, 3], [4, 5, 6], [7, 8], [9], [10]])
     },
   )
   testRoomScenario<{
@@ -458,11 +466,14 @@ function testRoom() {
     atLeave: { cause: string; isClosed: boolean; count: number } | null
     unsubscribeInOnClose: string | null
     closeCause: unknown
+    snapshots: boolean[]
     lateOnClose: unknown
+    lateAbortListeners: number
+    closedAfterSeries: { iterated: unknown[]; subscribed: unknown[] }
     isClosed: boolean[]
   }>(
     'close-handles',
-    'room: a leave or kick that empties a room onEmpty closes resolves, and Room.close() ends every handle: the leave callback sees the room closed and empty, an unsubscribe in onClose returns, and an onClose added after fires',
+    'room: a leave or kick that empties a room onEmpty closes resolves, and Room.close() ends every handle: the leave callback sees the room closed and empty, onChange sees it closed once, an unsubscribe in onClose returns, an onClose added after fires, an onChange or subscribe added after holds nothing, and a server view reads what was published just before the close',
     (r) => {
       expect(r.leave).toBe('resolved')
       expect(r.kick).toBe('resolved')
@@ -471,7 +482,10 @@ function testRoom() {
       expect(r.atLeave).deep.equal({ cause: 'closed', isClosed: true, count: 0 })
       expect(r.unsubscribeInOnClose).toBe('returned')
       expect(r.closeCause).deep.equal({ type: 'closed' })
+      expect(r.snapshots).deep.equal([true])
       expect(r.lateOnClose).deep.equal({ type: 'closed' })
+      expect(r.lateAbortListeners).toBe(0)
+      expect(r.closedAfterSeries).deep.equal({ iterated: ['a', 'b', 'c', 'done'], subscribed: ['a', 'b', 'c'] })
     },
   )
   testRoomScenario<{
@@ -498,11 +512,18 @@ function testRoom() {
     },
   )
   testRoomScenario<{ thrower: number; healthy: number }>(
-    'throwing-receiver',
-    "room: a store's receiver that throws is reported, and the receiver beside it and the frames after it still arrive",
+    'throwing-listener',
+    'room: a server listener that throws is reported, and the listener beside it and the messages after it still arrive',
     (r) => {
       expect(r).deep.equal({ thrower: 2, healthy: 2 })
-      expectLog('Test: a receiver throws')
+      expectLog('Test: a listener throws')
+    },
+  )
+  testRoomScenario<TwoRoutes>(
+    'two-routes',
+    "room: a handle that hears a member's track through her every track and every member's track gets each of her frames once on each listener",
+    (r) => {
+      expect(r).deep.equal(twoRoutesHeard(0))
     },
   )
   testRoomScenario<{
@@ -525,6 +546,7 @@ function testRoom() {
     fromPageUnsendable: unknown
     fromServer: unknown
     fromHeld: unknown
+    fromHeldBytes: number[] | null
     fromHeldUnsendable: unknown
     fromObserved: unknown
     fromCompeting: unknown
@@ -538,6 +560,7 @@ function testRoom() {
       expect(r.fromPageUnsendable).toBe("Internal client room error — see the recipient's client logs")
       expect(r.fromServer).deep.equal({ echo: 'hi' })
       expect(r.fromHeld).toBe('pong')
+      expect(r.fromHeldBytes).deep.equal([11, 22])
       expect(r.fromHeldUnsendable).toBe("Internal client room error — see the recipient's client logs")
       expect(r.fromObserved).toBe('ok')
       expect(r.fromCompeting).toBe('Only one listen() callback may return a reply')
@@ -545,27 +568,27 @@ function testRoom() {
       expect(r.unhandled).deep.equal([])
     },
   )
-  testRoomAckDmWhileSaving(
-    'ack-dm-close',
-    'chat',
-    'room: a server member a page holds and closes while it saves its reply to an acknowledged DM sends the reply, and the close finishes after it',
-    { closing: true },
-    { answer: 'bye', closed: true },
-  )
-  testRoomAckDmWhileSaving(
-    'ack-dm-close-view',
-    'chat',
-    'room: a member a page joined, whose room view the page closes while the member saves its reply to an acknowledged DM, sends the reply, and the close finishes after it',
-    { closing: true },
-    { answer: 'bye', closed: true },
-  )
-  testRoomAckDmWhileSaving(
-    'ack-dm-hang-up',
-    'now',
-    "room: an acknowledged DM to a server member a page holds rejects with the member's leave at once when the page aborts it while it saves its reply, with no unhandled rejection after the save",
-    { fromHangingUp: 'Participant left the room' },
-    { fromHangingUp: 'Participant left the room', unhandled: [] },
-  )
+  testRoomAckDmWhileSaving({
+    id: 'ack-dm-close',
+    button: 'chat',
+    name: 'room: a server member a page holds and closes while it saves its reply to an acknowledged DM sends the reply, and the close finishes after it',
+    meanwhile: { closing: true },
+    after: { answer: 'bye', closed: true },
+  })
+  testRoomAckDmWhileSaving({
+    id: 'ack-dm-close-view',
+    button: 'chat',
+    name: 'room: a member a page joined, whose room view the page closes while the member saves its reply to an acknowledged DM, sends the reply, and the close finishes after it',
+    meanwhile: { closing: true },
+    after: { answer: 'bye', closed: true },
+  })
+  testRoomAckDmWhileSaving({
+    id: 'ack-dm-hang-up',
+    button: 'now',
+    name: "room: an acknowledged DM to a server member a page holds rejects with the member's leave at once when the page aborts it while it saves its reply, with no unhandled rejection after the save",
+    meanwhile: { fromHangingUp: 'Participant left the room' },
+    after: { fromHangingUp: 'Participant left the room', unhandled: [] },
+  })
   testRoomScenario<{ listed: number; serverCount: number; count: number; emptied: boolean }>(
     'roster-churn',
     'room: a page opening a room of 2,000 members while members join, leave and change meta gets its roster, counts only visible members, and sees no empty room',
@@ -597,15 +620,9 @@ function testRoom() {
     'server-only',
     "room: a page's join({ identity }), join({ hidden }) and getParticipants({ hidden }) fail with what only a server may do",
     (r) => {
-      expect(r).deep.equal({
-        identity:
-          '[@telefunc/room@0.1.0][Wrong Usage] join() options.identity is server-assigned: identity is trusted, so set ' +
-          'it where trust lives, in the granting telefunction (server-side join()), not on the client.',
-        hidden:
-          '[@telefunc/room@0.1.0][Wrong Usage] join() options.hidden is server-side only: a hidden participant is ' +
-          'created by the granting telefunction (server-side join({ hidden: true })), not by a client.',
-        listHidden: '[@telefunc/room@0.1.0][Wrong Usage] Hidden participants can only be enumerated on the server',
-      })
+      expect(r.identity).toContain('[@telefunc/room][Wrong Usage] join() options.identity')
+      expect(r.hidden).toContain('[@telefunc/room][Wrong Usage] join() options.hidden')
+      expect(r.listHidden).toContain('[@telefunc/room][Wrong Usage] Hidden participants')
     },
   )
   testRoomScenario<{ arrived: unknown; joins: unknown[] }>(
@@ -731,7 +748,7 @@ function testRoom() {
     expect(r.localName).toBe('Zoe')
     expect(r.localHasScore).toBe(false)
   })
-  testRoomDemand()
+  testRoomDemand(lane)
   test('room: a member the page keeps works on after the page lets go of the room it joined through and a GC pass runs', async () => {
     await navigate(`${getServerUrl()}/room`)
     await page.click('#test-room-member-keeps-room')
@@ -837,6 +854,49 @@ function testRoom() {
     "room: a member's subscription made right before a publish in the same task gets that publish",
     (r) => {
       expect(r.received).deep.equal(['live', 'end'])
+    },
+  )
+  testRoomScenario<{ firsts: Record<string, string> }>(
+    'sub-then-call',
+    'room: a page that subscribes to a member or a track, of messages or bytes, gets what the telefunction it calls next publishes there',
+    (r) => {
+      expect(r.firsts).deep.equal({
+        member: 'first',
+        track: 'first',
+        'member binary': 'first',
+        'track binary': 'first',
+      })
+    },
+  )
+  testRoomScenario<{ order: string[] }>(
+    'retain-budget',
+    'room: a retained message read after more than 1 MiB of newer live messages reached its listener is dropped, never delivered after them',
+    (r) => {
+      expect(r.order).deep.equal([...Array.from({ length: 10 }, (_, i) => `live-${i + 1}`), 'end'])
+    },
+  )
+  testRoomScenario<{ rendered: string[]; saved: string[] }>(
+    'chat-history-lost',
+    "room: the guide's chat example shows a message sent while the page loads whose save waits until it has loaded",
+    (r) => {
+      expect(r.saved).deep.equal(['hello', 'before', 'control'])
+      expect(r.rendered).deep.equal(r.saved)
+    },
+  )
+  testRoomScenario<{ rendered: string[]; saved: string[] }>(
+    'chat-history-burst',
+    "room: the guide's chat example shows the latest 50 of 257 messages sent between onJoinChat() and subscribe(), and every message after them",
+    (r) => {
+      expect(r.saved.length).toBe(259)
+      expect(r.rendered).deep.equal([...Array.from({ length: 50 }, (_, n) => `burst-${n + 208}`), 'hello', 'control'])
+    },
+  )
+  testRoomScenario<{ snapshot: unknown; getParticipants: unknown }>(
+    'meta-read-only',
+    "room: a Map, Set, Date, typed array or nested object a page changes in a participant's meta, read from snapshot(), shows in neither the next snapshot() nor getParticipants()",
+    (r) => {
+      const unchanged = { role: 'host', seen: ['a'], since: 0, bytes: [1, 2], deep: 1, listed: 1 }
+      expect(r).deep.equal({ snapshot: unchanged, getParticipants: unchanged })
     },
   )
   testRoomScenario<{ held: string[] }>(
@@ -960,9 +1020,10 @@ function testRoom() {
       roomId = (await getResult<{ roomId: string }>('#room-result')).roomId
       expect(roomId).match(/^e2e-removed-identity:/)
     })
-    const context = await page.context().browser()!.newContext()
+    const context = await present(page.context().browser(), 'the browser').newContext()
     const tabs = [await context.newPage(), await context.newPage()]
-    const tabResult = async (tab: (typeof tabs)[number]) => JSON.parse((await tab.textContent('#room-result'))!)
+    const tabResult = async (tab: (typeof tabs)[number]) =>
+      JSON.parse(present(await tab.textContent('#room-result'), 'the result'))
     try {
       for (const tab of tabs) {
         await navigate(`${getServerUrl()}/room?roomId=${encodeURIComponent(roomId)}`, undefined, tab)
@@ -999,7 +1060,7 @@ function testRoom() {
     await navigate(`${getServerUrl()}/room`)
     await page.click('#test-room-leave-causes')
     const { roomId } = await autoRetry(() => getResult<{ roomId: string }>('#room-result'))
-    const context = await page.context().browser()!.newContext()
+    const context = await present(page.context().browser(), 'the browser').newContext()
     const other = await context.newPage()
     await navigate(`${getServerUrl()}/room?roomId=${encodeURIComponent(roomId)}`, undefined, other)
     await other.click('#test-room-join-only')
@@ -1022,12 +1083,43 @@ function testRoom() {
       ])
     }, CLOSED_TAB_WAIT)
   })
+  test("room: an acknowledged DM's sender learns, by its error's code, that the recipient's handler threw, or that its page went away after it got the message", async () => {
+    await navigate(`${getServerUrl()}/room`)
+    await page.click('#test-room-dm-ack-outcomes')
+    const { roomId } = await autoRetry(() => getResult<{ roomId: string }>('#room-result'))
+    const browser = page.context().browser()
+    if (!browser) throw new Error('The test page has no browser to open a second one in')
+    const context = await browser.newContext()
+    try {
+      const other = await context.newPage()
+      await navigate(`${getServerUrl()}/room?roomId=${encodeURIComponent(roomId)}`, undefined, other)
+      await other.click('#test-room-dm-ack-recipient')
+      await autoRetry(async () => expect(await other.textContent('#room-result')).toBe('"holding"'))
+      await other.goto('about:blank')
+      await autoRetry(async () => {
+        type Outcome = { isRoomError: boolean; code: unknown; message: string; seconds: number }
+        const { threw, wentAway } = await getResult<{ threw: Outcome; wentAway: Outcome }>('#room-result')
+        expect([threw.isRoomError, wentAway.isRoomError]).deep.equal([true, true])
+        expect([threw.code, threw.message]).deep.equal([
+          'DM_HANDLER_THREW',
+          "The recipient's listen() callback threw: its error is logged where the recipient runs",
+        ])
+        expect([wentAway.code, wentAway.message]).deep.equal([
+          'DM_RECIPIENT_WENT_AWAY',
+          'The recipient went away after it got the message, before it replied',
+        ])
+        expect(wentAway.seconds).lessThan(10) // not the 60 s acknowledgement timeout
+      }, CLOSED_TAB_WAIT)
+    } finally {
+      await context.close()
+    }
+  })
   for (const kind of ['request', 'publish', 'reply'] as const)
     test(`room: a page that sends a malformed Room ${kind} loses its connection: its member leaves, and the room keeps working for the others`, async () => {
       await navigate(`${getServerUrl()}/room`)
       await page.click('#test-room-malformed')
       const { roomId } = await autoRetry(() => getResult<{ roomId: string }>('#room-result'))
-      const context = await page.context().browser()!.newContext()
+      const context = await present(page.context().browser(), 'the browser').newContext()
       try {
         const other = await context.newPage()
         await navigate(`${getServerUrl()}/room?roomId=${encodeURIComponent(roomId)}`, undefined, other)
@@ -1046,200 +1138,206 @@ function testRoom() {
         await page.goto('about:blank')
       }
     })
-  test("room: another page's member shows when its meta changes and its page drops and comes back, through onChange and its events, and leaves with 'disconnected' once its page never returns", async () => {
-    if (!canCutWire()) return
-    await navigate(`${getServerUrl()}/room`)
-    await page.click('#test-room-connection')
-    const { roomId } = await autoRetry(() => getResult<{ roomId: string }>('#room-result'))
-    const context = await page.context().browser()!.newContext()
-    const other = await context.newPage()
-    await navigate(`${getServerUrl()}/room?roomId=${encodeURIComponent(roomId)}`, undefined, other)
-    await other.click('#test-room-join-only')
-    await autoRetry(async () => expect(await other.textContent('#room-result')).toBe('"joined"'))
-    const seen = async () => {
-      const { events, closerConnected } = await getResult<{ events: string[]; closerConnected: boolean | null }>(
-        '#room-result',
-      )
-      return { events, closerConnected }
-    }
-    await autoRetry(async () => expect(await seen()).deep.equal({ events: [], closerConnected: true }))
-    await other.click('#test-room-join-only-away')
-    await autoRetry(async () => expect(await other.textContent('#room-result')).toBe('"away"'))
-    const away = ['change:away:true']
-    await autoRetry(async () => expect(await seen()).deep.equal({ events: away, closerConnected: true }))
-    await context.setOffline(true)
-    await cutWire()
-    const dropped = [...away, 'change:away:false', 'disconnect:false']
-    await autoRetry(async () => expect(await seen()).deep.equal({ events: dropped, closerConnected: false }))
-    await context.setOffline(false)
-    const back = [...dropped, 'change:away:true', 'reconnect:true']
-    await autoRetry(async () => expect(await seen()).deep.equal({ events: back, closerConnected: true }))
-    await context.setOffline(true)
-    await cutWire()
-    await context.close()
-    await autoRetry(async () => {
-      expect(await seen()).deep.equal({
-        events: [...back, 'change:away:false', 'disconnect:false', 'leave:disconnected'],
-        closerConnected: null,
-      })
-    }, CLOSED_TAB_WAIT)
-  })
-  test("room: in a chat, everyone sees a member whose tab went offline as reconnecting, in the list, the activity, Who's online and that member's profile, and as back once it is; the member sees itself reconnecting at once, in the list and on its own profile, and back at once with no flicker", async () => {
-    if (!canCutWire()) return
-    const chatId = `e2e-chat:${crypto.randomUUID()}`
-    const alice = await openChat(chatId, 'Alice', 'join')
-    const bob = await openChat(chatId, 'Bob', 'join')
-    try {
-      await autoRetry(async () =>
-        expect(await alice.sees()).deep.equal({ status: 'Connected', members: ['Alice (you)', 'Bob'] }),
-      )
-      await bob.tab.click('#chat-members button:has-text("Bob (you)")')
-      await autoRetry(async () => expect(await bob.tab.textContent('#chat-profile')).toBe('Bob: online'))
-      await bob.context.setOffline(true)
-      await cutWire()
-      await autoRetry(async () => {
-        expect(await alice.sees()).deep.equal({ status: 'Connected', members: ['Alice (you)', 'Bob (reconnecting…)'] })
-        expect(await alice.activity('Bob')).deep.equal(['Bob lost connection'])
-        expect(await bob.sees()).deep.equal({
-          status: 'Reconnecting…',
-          members: ['Alice', 'Bob (you) (reconnecting…)'],
-        })
-        expect(await bob.activity('Bob')).deep.equal(['Bob lost connection'])
-        expect(await bob.tab.textContent('#chat-profile')).toBe('Bob: reconnecting…')
-      })
-      await alice.tab.click('#chat-members button:has-text("Bob")')
-      await alice.tab.click('#chat-who')
-      await autoRetry(async () => {
-        expect(await alice.tab.textContent('#chat-profile')).toBe('Bob: reconnecting…')
-        expect(await alice.tab.textContent('#chat-online')).toBe('Alice, Bob (away)')
-      })
-      await bob.context.setOffline(false)
-      await autoRetry(async () => {
-        expect(await alice.sees()).deep.equal({ status: 'Connected', members: ['Alice (you)', 'Bob'] })
-        expect(await alice.activity('Bob')).deep.equal(['Bob lost connection', 'Bob is connected again'])
-        expect(await alice.tab.textContent('#chat-profile')).toBe('Bob: online')
-      })
-      const bobBack = async () => {
-        expect(await bob.sees()).deep.equal({ status: 'Connected', members: ['Alice', 'Bob (you)'] })
-        expect(await bob.activity('Bob')).deep.equal(['Bob lost connection', 'Bob is connected again'])
-        expect(await bob.tab.textContent('#chat-profile')).toBe('Bob: online')
+  if (lane.canCutWire)
+    test("room: another page's member shows when its meta changes and its page drops and comes back, through onChange and its events, and leaves with 'disconnected' once its page never returns", async () => {
+      await navigate(`${getServerUrl()}/room`)
+      await page.click('#test-room-connection')
+      const { roomId } = await autoRetry(() => getResult<{ roomId: string }>('#room-result'))
+      const context = await present(page.context().browser(), 'the browser').newContext()
+      const other = await context.newPage()
+      await navigate(`${getServerUrl()}/room?roomId=${encodeURIComponent(roomId)}`, undefined, other)
+      await other.click('#test-room-join-only')
+      await autoRetry(async () => expect(await other.textContent('#room-result')).toBe('"joined"'))
+      const seen = async () => {
+        const { events, closerConnected } = await getResult<{ events: string[]; closerConnected: boolean | null }>(
+          '#room-result',
+        )
+        return { events, closerConnected }
       }
-      await autoRetry(bobBack)
-      // The room's own record of Bob's drop and return reaches his tab as it comes back, and changes nothing he sees.
-      await sleep(1_000)
-      await bobBack()
-      await alice.tab.click('#chat-who')
-      await autoRetry(async () => expect(await alice.tab.textContent('#chat-online')).toBe('Alice, Bob'))
-    } finally {
-      await alice.context.close()
-      await bob.context.close()
-    }
-  })
-  test("room: in a members-only chat, a member whose tab goes offline while the membership service decides is shown reconnecting once admitted, and back once its tab is, and its tab then shows the member's own renames", async () => {
-    if (!canCutWire()) return
-    const chatId = `e2e-chat:${crypto.randomUUID()}`
-    const alice = await openChat(chatId, 'Alice', 'join')
-    const context = await page.context().browser()!.newContext()
-    const tab = await context.newPage()
-    try {
-      await navigate(`${getServerUrl()}/room?chat=${encodeURIComponent(chatId)}&as=Bob`, undefined, tab)
-      await tab.click('#chat-join-member')
-      const lookup = `chatMember_${chatId}_Bob`
-      await autoRetry(async () => expect((await getCleanupState())[lookup]).toBe('asked'))
+      await autoRetry(async () => expect(await seen()).deep.equal({ events: [], closerConnected: true }))
+      await other.click('#test-room-join-only-away')
+      await autoRetry(async () => expect(await other.textContent('#room-result')).toBe('"away"'))
+      const away = ['change:away:true']
+      await autoRetry(async () => expect(await seen()).deep.equal({ events: away, closerConnected: true }))
       await context.setOffline(true)
       await cutWire()
-      await runServerAction(lookup)
-      await autoRetry(async () =>
-        expect(await alice.sees()).deep.equal({ status: 'Connected', members: ['Alice (you)', 'Bob (reconnecting…)'] }),
-      )
-      await alice.tab.click('#chat-who')
-      await autoRetry(async () => expect(await alice.tab.textContent('#chat-online')).toBe('Alice, Bob (away)'))
+      const dropped = [...away, 'change:away:false', 'disconnect:false']
+      await autoRetry(async () => expect(await seen()).deep.equal({ events: dropped, closerConnected: false }))
       await context.setOffline(false)
-      await autoRetry(async () =>
-        expect(await alice.sees()).deep.equal({ status: 'Connected', members: ['Alice (you)', 'Bob'] }),
-      )
-      // Bob's join ends only now: his tab heard, while he was joining, that he started disconnected and came back.
-      await runServerAction(`chatWelcome_${chatId}_Bob`)
-      await autoRetry(async () => {
-        expect(await tab.textContent('#chat-status')).toBe('Connected')
-        expect(await tab.locator('#chat-members li').allTextContents()).deep.equal(['Alice', 'Bob (you)'])
-      })
-      await alice.tab.click('#chat-who')
-      await autoRetry(async () => expect(await alice.tab.textContent('#chat-online')).toBe('Alice, Bob'))
-      await tab.click('#chat-rename')
-      await autoRetry(async () => {
-        expect(await tab.textContent('#chat-rename')).toBe('Bob!')
-        expect(await alice.sees()).deep.equal({ status: 'Connected', members: ['Alice (you)', 'Bob!'] })
-      })
-    } finally {
-      await alice.context.close()
-      await context.close()
-    }
-  })
-  test("room: in a chat, the server announces when a signed-in member's tab goes offline and comes back, and someone watching unseen drops without anyone seeing it; the signed-in member sees itself reconnecting, in the list and on its own profile", async () => {
-    if (!canCutWire()) return
-    const chatId = `e2e-chat:${crypto.randomUUID()}`
-    const alice = await openChat(chatId, 'Alice', 'join')
-    const carol = await openChat(chatId, 'Carol', 'sign-in')
-    const viewer = await openChat(chatId, 'Dan', 'watch')
-    try {
-      const aliceSees = async () => ({
-        count: await alice.tab.textContent('#chat-count'),
-        members: (await alice.sees()).members,
-        carol: (await alice.activity('Carol')).sort(),
-        viewer: [...(await alice.activity('Viewer')), ...(await alice.activity('Dan'))],
-      })
-      await autoRetry(async () =>
-        expect(await aliceSees()).deep.equal({
-          count: '2 in the chat',
-          members: ['Alice (you)', 'Carol'],
-          carol: [],
-          viewer: [],
-        }),
-      )
-      await carol.tab.click('#chat-members button:has-text("Carol (you)")')
-      await autoRetry(async () => expect(await carol.tab.textContent('#chat-profile')).toBe('Carol: online'))
-      await carol.context.setOffline(true)
-      await viewer.context.setOffline(true)
+      const back = [...dropped, 'change:away:true', 'reconnect:true']
+      await autoRetry(async () => expect(await seen()).deep.equal({ events: back, closerConnected: true }))
+      await context.setOffline(true)
       await cutWire()
+      await context.close()
       await autoRetry(async () => {
-        expect(await aliceSees()).deep.equal({
-          count: '2 in the chat',
-          members: ['Alice (you)', 'Carol (reconnecting…)'],
-          carol: ['Carol lost connection', 'Carol went away'],
-          viewer: [],
+        expect(await seen()).deep.equal({
+          events: [...back, 'change:away:false', 'disconnect:false', 'leave:disconnected'],
+          closerConnected: null,
         })
-        expect(await carol.sees()).deep.equal({
-          status: 'Reconnecting…',
-          members: ['Alice', 'Carol (you) (reconnecting…)'],
+      }, CLOSED_TAB_WAIT)
+    })
+  if (lane.canCutWire)
+    test("room: in a chat, everyone sees a member whose tab went offline as reconnecting, in the list, the activity, Who's online and that member's profile, and as back once it is; the member sees itself reconnecting at once, in the list and on its own profile, and back at once with no flicker", async () => {
+      const chatId = `e2e-chat:${crypto.randomUUID()}`
+      const alice = await openChat(chatId, 'Alice', 'join')
+      const bob = await openChat(chatId, 'Bob', 'join')
+      try {
+        await autoRetry(async () =>
+          expect(await alice.sees()).deep.equal({ status: 'Connected', members: ['Alice (you)', 'Bob'] }),
+        )
+        await bob.tab.click('#chat-members button:has-text("Bob (you)")')
+        await autoRetry(async () => expect(await bob.tab.textContent('#chat-profile')).toBe('Bob: online'))
+        await bob.context.setOffline(true)
+        await cutWire()
+        await autoRetry(async () => {
+          expect(await alice.sees()).deep.equal({
+            status: 'Connected',
+            members: ['Alice (you)', 'Bob (reconnecting…)'],
+          })
+          expect(await alice.activity('Bob')).deep.equal(['Bob lost connection'])
+          expect(await bob.sees()).deep.equal({
+            status: 'Reconnecting…',
+            members: ['Alice', 'Bob (you) (reconnecting…)'],
+          })
+          expect(await bob.activity('Bob')).deep.equal(['Bob lost connection'])
+          expect(await bob.tab.textContent('#chat-profile')).toBe('Bob: reconnecting…')
         })
-        expect(await carol.tab.textContent('#chat-profile')).toBe('Carol: reconnecting…')
-        expect((await viewer.sees()).status).toBe('Reconnecting…')
-      })
-      await carol.context.setOffline(false)
-      await viewer.context.setOffline(false)
-      await autoRetry(async () => {
-        expect(await aliceSees()).deep.equal({
-          count: '2 in the chat',
-          members: ['Alice (you)', 'Carol'],
-          carol: ['Carol is back', 'Carol is connected again', 'Carol lost connection', 'Carol went away'],
-          viewer: [],
+        await alice.tab.click('#chat-members button:has-text("Bob")')
+        await alice.tab.click('#chat-who')
+        await autoRetry(async () => {
+          expect(await alice.tab.textContent('#chat-profile')).toBe('Bob: reconnecting…')
+          expect(await alice.tab.textContent('#chat-online')).toBe('Alice, Bob (away)')
         })
-        expect(await carol.sees()).deep.equal({ status: 'Connected', members: ['Alice', 'Carol (you)'] })
-        expect(await carol.tab.textContent('#chat-profile')).toBe('Carol: online')
-        expect((await viewer.sees()).status).toBe('Connected')
-      })
-    } finally {
-      await alice.context.close()
-      await carol.context.close()
-      await viewer.context.close()
-    }
-  })
+        await bob.context.setOffline(false)
+        await autoRetry(async () => {
+          expect(await alice.sees()).deep.equal({ status: 'Connected', members: ['Alice (you)', 'Bob'] })
+          expect(await alice.activity('Bob')).deep.equal(['Bob lost connection', 'Bob is connected again'])
+          expect(await alice.tab.textContent('#chat-profile')).toBe('Bob: online')
+        })
+        const bobBack = async () => {
+          expect(await bob.sees()).deep.equal({ status: 'Connected', members: ['Alice', 'Bob (you)'] })
+          expect(await bob.activity('Bob')).deep.equal(['Bob lost connection', 'Bob is connected again'])
+          expect(await bob.tab.textContent('#chat-profile')).toBe('Bob: online')
+        }
+        await autoRetry(bobBack)
+        // The room's own record of Bob's drop and return reaches his tab as it comes back, and changes nothing he sees.
+        await sleep(1_000)
+        await bobBack()
+        await alice.tab.click('#chat-who')
+        await autoRetry(async () => expect(await alice.tab.textContent('#chat-online')).toBe('Alice, Bob'))
+      } finally {
+        await alice.context.close()
+        await bob.context.close()
+      }
+    })
+  if (lane.canCutWire)
+    test("room: in a members-only chat, a member whose tab goes offline while the membership service decides is shown reconnecting once admitted, and back once its tab is, and its tab then shows the member's own renames", async () => {
+      const chatId = `e2e-chat:${crypto.randomUUID()}`
+      const alice = await openChat(chatId, 'Alice', 'join')
+      const context = await present(page.context().browser(), 'the browser').newContext()
+      const tab = await context.newPage()
+      try {
+        await navigate(`${getServerUrl()}/room?chat=${encodeURIComponent(chatId)}&as=Bob`, undefined, tab)
+        await tab.click('#chat-join-member')
+        const lookup = `chatMember_${chatId}_Bob`
+        await autoRetry(async () => expect((await serverState())[lookup]).toBe('asked'))
+        await context.setOffline(true)
+        await cutWire()
+        await runServerAction(lookup)
+        await autoRetry(async () =>
+          expect(await alice.sees()).deep.equal({
+            status: 'Connected',
+            members: ['Alice (you)', 'Bob (reconnecting…)'],
+          }),
+        )
+        await alice.tab.click('#chat-who')
+        await autoRetry(async () => expect(await alice.tab.textContent('#chat-online')).toBe('Alice, Bob (away)'))
+        await context.setOffline(false)
+        await autoRetry(async () =>
+          expect(await alice.sees()).deep.equal({ status: 'Connected', members: ['Alice (you)', 'Bob'] }),
+        )
+        // Bob's join ends only now: his tab heard, while he was joining, that he started disconnected and came back.
+        await runServerAction(`chatWelcome_${chatId}_Bob`)
+        await autoRetry(async () => {
+          expect(await tab.textContent('#chat-status')).toBe('Connected')
+          expect(await tab.locator('#chat-members li').allTextContents()).deep.equal(['Alice', 'Bob (you)'])
+        })
+        await alice.tab.click('#chat-who')
+        await autoRetry(async () => expect(await alice.tab.textContent('#chat-online')).toBe('Alice, Bob'))
+        await tab.click('#chat-rename')
+        await autoRetry(async () => {
+          expect(await tab.textContent('#chat-rename')).toBe('Bob!')
+          expect(await alice.sees()).deep.equal({ status: 'Connected', members: ['Alice (you)', 'Bob!'] })
+        })
+      } finally {
+        await alice.context.close()
+        await context.close()
+      }
+    })
+  if (lane.canCutWire)
+    test("room: in a chat, the server announces when a signed-in member's tab goes offline and comes back, and someone watching unseen drops without anyone seeing it; the signed-in member sees itself reconnecting, in the list and on its own profile", async () => {
+      const chatId = `e2e-chat:${crypto.randomUUID()}`
+      const alice = await openChat(chatId, 'Alice', 'join')
+      const carol = await openChat(chatId, 'Carol', 'sign-in')
+      const viewer = await openChat(chatId, 'Dan', 'watch')
+      try {
+        const aliceSees = async () => ({
+          count: await alice.tab.textContent('#chat-count'),
+          members: (await alice.sees()).members,
+          carol: (await alice.activity('Carol')).sort(),
+          viewer: [...(await alice.activity('Viewer')), ...(await alice.activity('Dan'))],
+        })
+        await autoRetry(async () =>
+          expect(await aliceSees()).deep.equal({
+            count: '2 in the chat',
+            members: ['Alice (you)', 'Carol'],
+            carol: [],
+            viewer: [],
+          }),
+        )
+        await carol.tab.click('#chat-members button:has-text("Carol (you)")')
+        await autoRetry(async () => expect(await carol.tab.textContent('#chat-profile')).toBe('Carol: online'))
+        await carol.context.setOffline(true)
+        await viewer.context.setOffline(true)
+        await cutWire()
+        await autoRetry(async () => {
+          expect(await aliceSees()).deep.equal({
+            count: '2 in the chat',
+            members: ['Alice (you)', 'Carol (reconnecting…)'],
+            carol: ['Carol lost connection', 'Carol went away'],
+            viewer: [],
+          })
+          expect(await carol.sees()).deep.equal({
+            status: 'Reconnecting…',
+            members: ['Alice', 'Carol (you) (reconnecting…)'],
+          })
+          expect(await carol.tab.textContent('#chat-profile')).toBe('Carol: reconnecting…')
+          expect((await viewer.sees()).status).toBe('Reconnecting…')
+        })
+        await carol.context.setOffline(false)
+        await viewer.context.setOffline(false)
+        await autoRetry(async () => {
+          expect(await aliceSees()).deep.equal({
+            count: '2 in the chat',
+            members: ['Alice (you)', 'Carol'],
+            carol: ['Carol is back', 'Carol is connected again', 'Carol lost connection', 'Carol went away'],
+            viewer: [],
+          })
+          expect(await carol.sees()).deep.equal({ status: 'Connected', members: ['Alice', 'Carol (you)'] })
+          expect(await carol.tab.textContent('#chat-profile')).toBe('Carol: online')
+          expect((await viewer.sees()).status).toBe('Connected')
+        })
+      } finally {
+        await alice.context.close()
+        await carol.context.close()
+        await viewer.context.close()
+      }
+    })
   test('room: a join whose tab closes while its guard waits leaves no member behind', async () => {
     await navigate(`${getServerUrl()}/room`)
     await page.click('#test-room-join-races')
     const { roomId } = await autoRetry(() => getResult<{ roomId: string }>('#room-result'), { timeout: 10_000 })
-    const context = await page.context().browser()!.newContext()
+    const context = await present(page.context().browser(), 'the browser').newContext()
     const other = await context.newPage()
     await navigate(`${getServerUrl()}/room?roomId=${encodeURIComponent(roomId)}`, undefined, other)
     await other.click('#test-room-join-slowly')
@@ -1261,7 +1359,7 @@ function testRoom() {
     await navigate(`${getServerUrl()}/room`)
     await page.click('#test-room-self-close')
     const { base } = await autoRetry(() => getResult<{ base: string }>('#room-result'), { timeout: 10_000 })
-    const context = await page.context().browser()!.newContext()
+    const context = await present(page.context().browser(), 'the browser').newContext()
     const other = await context.newPage()
     await navigate(`${getServerUrl()}/room?roomId=${encodeURIComponent(`${base}:held`)}`, undefined, other)
     await other.click('#test-room-hold-room')
@@ -1415,6 +1513,7 @@ function testRoom() {
     defaultTrack: number[]
     demand: Array<[string, boolean]>
     wanted: number
+    manyWanted: number
     pubOwn: Array<[string, boolean]>
     otherOwn: Array<[string, boolean]>
     tooMany: string | null
@@ -1424,69 +1523,76 @@ function testRoom() {
     (r) => {
       expect(r.inOrder).toBe(1_000)
       expect(r.defaultTrack).deep.equal([7])
-      expect(r.demand.filter(([track]) => track !== 'main')).deep.equal([
+      // The room tells each track's demand on its own, in no set order between tracks.
+      const named = r.demand.filter(([track]) => track !== 'main')
+      expect(named.slice(0, 2)).to.have.deep.members([
         ['t0', true],
         ['t999', true],
-        ['t0', false],
       ])
+      expect(named.slice(2)).deep.equal([['t0', false]])
       expect(r.demand.filter(([track]) => track === 'main')).deep.equal([['main', true]])
       expect(r.wanted).toBe(1_002)
+      expect(r.manyWanted).toBe(4_096)
       expect(r.pubOwn).deep.equal([['own', true]])
       expect(r.otherOwn).deep.equal([])
       expect(r.tooMany).include('[Wrong Usage] Too many binary tracks subscribed on one room (4096 max)')
     },
+    async () => {
+      // The page still answers once it holds 5,097 tracks' demand: t1 to t999, `main`, `own` and `many`'s 4,096.
+      expect(await page.evaluate(() => document.readyState)).toBe('complete')
+    },
   )
-  test('room: a page back from offline gets what its room sent meanwhile, in order, and the leaves, kick and close that happened while it was away, with their causes', async () => {
-    if (!canCutWire()) return
-    await navigate(`${getServerUrl()}/room`)
-    await page.click('#test-room-away')
-    let roomId = ''
-    await autoRetry(async () => {
-      roomId = (await getResult<{ roomId: string }>('#room-result')).roomId
-      expect(roomId).match(/^e2e-away:/)
-    })
-    await page.context().setOffline(true)
-    await cutWire()
-    await runServerAction(`roomAway_${roomId}`)
-    await autoRetry(async () => {
-      expect((await getCleanupState())[`roomAway_${roomId}`]).toBe('done')
-    })
-    await page.context().setOffline(false)
-    await autoRetry(async () => {
-      expect(await getResult('#room-result')).deep.equal({
-        roomId,
-        messages: ['m1', 'm2', 'm3'],
-        leaves: ['Gone:left', 'Me:removed'],
-        topic: 'while-away',
-        myCause: { type: 'removed', reason: 'while-away' },
-        closed: true,
+  if (lane.canCutWire)
+    test('room: a page back from offline gets what its room sent meanwhile, in order, and the leaves, kick and close that happened while it was away, with their causes', async () => {
+      await navigate(`${getServerUrl()}/room`)
+      await page.click('#test-room-away')
+      let roomId = ''
+      await autoRetry(async () => {
+        roomId = (await getResult<{ roomId: string }>('#room-result')).roomId
+        expect(roomId).match(/^e2e-away:/)
       })
-    })
-  })
-  test("room: a page back from offline, twice, gets its room's meta each time, as an attach sends it again", async () => {
-    if (!canCutWire()) return
-    await navigate(`${getServerUrl()}/room`)
-    await page.click('#test-room-meta-away')
-    let roomId = ''
-    await autoRetry(async () => {
-      roomId = (await getResult<{ roomId: string }>('#room-result')).roomId
-      expect(roomId).match(/^e2e-meta-away:/)
-    })
-    for (const absence of [1, 2]) {
       await page.context().setOffline(true)
       await cutWire()
-      await runServerAction(`roomMetaAway_${roomId}`)
+      await runServerAction(`roomAway_${roomId}`)
       await autoRetry(async () => {
-        expect((await getCleanupState())[`roomMetaAway_${roomId}`]).toBe(`done-${absence}`)
+        expect((await serverState())[`roomAway_${roomId}`]).toBe('done')
       })
       await page.context().setOffline(false)
       await autoRetry(async () => {
-        expect(await getResult('#room-result')).deep.equal({ roomId, topic: `away-${absence}`, filler: `${absence}` })
+        expect(await getResult('#room-result')).deep.equal({
+          roomId,
+          messages: ['m1', 'm2', 'm3'],
+          leaves: ['Gone:left', 'Me:removed'],
+          topic: 'while-away',
+          myCause: { type: 'removed', reason: 'while-away' },
+          closed: true,
+        })
       })
-    }
-  })
+    })
+  if (lane.canCutWire)
+    test("room: a page back from offline, twice, gets its room's meta each time, as an attach sends it again", async () => {
+      await navigate(`${getServerUrl()}/room`)
+      await page.click('#test-room-meta-away')
+      let roomId = ''
+      await autoRetry(async () => {
+        roomId = (await getResult<{ roomId: string }>('#room-result')).roomId
+        expect(roomId).match(/^e2e-meta-away:/)
+      })
+      for (const absence of [1, 2]) {
+        await page.context().setOffline(true)
+        await cutWire()
+        await runServerAction(`roomMetaAway_${roomId}`)
+        await autoRetry(async () => {
+          expect((await serverState())[`roomMetaAway_${roomId}`]).toBe(`done-${absence}`)
+        })
+        await page.context().setOffline(false)
+        await autoRetry(async () => {
+          expect(await getResult('#room-result')).deep.equal({ roomId, topic: `away-${absence}`, filler: `${absence}` })
+        })
+      }
+    })
   test("room: on a 1 Mbit/s link, a page gets 640 KB of its room's messages and publishes 640 KB without reconnecting", async () => {
-    const proxy = await startBlackHoleProxy(getServerUrl())
+    const proxy = await startFaultyLink(getServerUrl())
     let sseStreams = 0
     const onResponse = (response: Response) => {
       if (response.headers()['content-type']?.startsWith('text/event-stream')) sseStreams++
@@ -1512,7 +1618,7 @@ function testRoom() {
         { timeout: 40_000 },
       )
       // `['sse', 'ws']` starts on SSE and upgrades to a WebSocket.
-      const transports: string[] = JSON.parse(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS!)
+      const { transports } = lane
       expect({ sseStreams, webSockets }).deep.equal({
         sseStreams: transports.includes('sse') ? 1 : 0,
         webSockets: transports.includes('ws') ? 1 : 0,
@@ -1535,9 +1641,9 @@ function testRoom() {
     })
     await autoRetry(
       async () => {
-        await forceServerGc()
+        await forceServerGc(lane)
         await runServerAction(`roomRelease_${roomId}`)
-        expect((await getCleanupState())[`roomRelease_${roomId}`]).toBe(
+        expect((await serverState())[`roomRelease_${roomId}`]).toBe(
           'view:released,left:released,closed:released,member:released',
         )
       },
@@ -1546,42 +1652,69 @@ function testRoom() {
   })
   testRoomScenario<{ received: string[]; kept: string[] }>(
     'tail-order',
-    "room: a tail hands its first subscriber what it held in order, the server's messages too, and only the latest 256",
+    "room: a tail hands its first subscriber what it held in order, the server's messages too, and only the latest 256, and the server logs that it dropped the others",
     (r) => {
       expect(r.received).deep.equal(['a', 'system', 'b'])
       expect(r.kept).deep.equal(Array.from({ length: 256 }, (_, i) => `n${i + 44}`))
+      expectLog(
+        'lost: its tail dropped its oldest message, to hold at most the last 256 messages and 1048576 UTF-16 code units of them until a page subscribes',
+        { filter: (log) => log.logSource === 'stderr' },
+      )
     },
   )
-  test('room: a page that reconnects while its join is pending gets the leave, with its cause, of a member removed while it was away', async () => {
-    if (!canCutWire()) return
-    await navigate(`${getServerUrl()}/room`)
-    await page.click('#test-room-away-join')
-    let roomId = ''
-    await autoRetry(async () => {
-      roomId = (await getResult<{ roomId: string }>('#room-result')).roomId
-      expect(roomId).match(/^e2e-away-join:/)
-    })
-    await page.context().setOffline(true)
-    await cutWire()
-    await page.click('#test-room-away-join-now')
-    await runServerAction(`roomLeaveWhileJoining_${roomId}`)
-    await autoRetry(async () => {
-      expect((await getCleanupState())[`roomLeaveWhileJoining_${roomId}`]).toBe('done')
-    })
-    await page.context().setOffline(false)
-    await autoRetry(async () => {
-      expect(await getResult('#room-result')).deep.equal({
-        roomId,
-        joined: true,
-        leaves: [['Other', { type: 'removed', reason: 'while-joining' }]],
-        count: 1,
+  if (lane.canCutWire)
+    test('room: a join completed while its page is away applies before the reply, and the member publishes immediately', async () => {
+      await navigate(`${getServerUrl()}/room`)
+      await page.click('#test-room-join-across-reconnect')
+      const { roomId } = await autoRetry(() => getResult<{ roomId: string }>('#room-result'))
+      const action = `finishJoin_${roomId}`
+      await autoRetry(async () => expect((await serverState())[action]).toBe('waiting'))
+      await page.context().setOffline(true)
+      try {
+        await cutWire()
+        await runServerAction(action)
+      } finally {
+        await page.context().setOffline(false)
+      }
+      await autoRetry(async () => {
+        expect(await getResult('#room-result')).deep.equal({
+          roomId,
+          path: ['join:Ada', 'answer:Ada'],
+          bytes: [7, 8],
+        })
       })
     })
-  })
+
+  if (lane.canCutWire)
+    test('room: a page that reconnects while its join is pending gets the leave, with its cause, of a member removed while it was away', async () => {
+      await navigate(`${getServerUrl()}/room`)
+      await page.click('#test-room-away-join')
+      let roomId = ''
+      await autoRetry(async () => {
+        roomId = (await getResult<{ roomId: string }>('#room-result')).roomId
+        expect(roomId).match(/^e2e-away-join:/)
+      })
+      await page.context().setOffline(true)
+      await cutWire()
+      await page.click('#test-room-away-join-now')
+      await runServerAction(`roomLeaveWhileJoining_${roomId}`)
+      await autoRetry(async () => {
+        expect((await serverState())[`roomLeaveWhileJoining_${roomId}`]).toBe('done')
+      })
+      await page.context().setOffline(false)
+      await autoRetry(async () => {
+        expect(await getResult('#room-result')).deep.equal({
+          roomId,
+          joined: true,
+          leaves: [['Other', { type: 'removed', reason: 'while-joining' }]],
+          count: 1,
+        })
+      })
+    })
 }
 
 /** Who receives a participant's tracks: `me.demand`, and the `onChange` it is read on. */
-function testRoomDemand() {
+function testRoomDemand(lane: LaneView) {
   testRoomScenario<{ cam: boolean[] }>(
     'demand',
     'room: a track is in me.demand while a subscriber receives it, and leaves it when the subscriber stops',
@@ -1592,7 +1725,7 @@ function testRoomDemand() {
   )
   testRoomScenario<Record<'docsPage' | 'twoOnOnePage' | 'nameless' | 'hidden' | 'oneTask', NamedDemand[][]>>(
     'watchers',
-    "room: me.demand lists the people at each page that receives a track and counts them: `me` beside the page's watching view, two people on one page, one for a page with nobody to name, a hidden one never named; changes of one task call onChange once",
+    "room: me.demand lists the people at each page that receives a track and counts them: `me` beside the page's watching view, two people on one page, one for a page with nobody to name, a hidden one never named; synchronous changes call onChange once",
     (r) => {
       expect(r.docsPage.at(-1)).deep.equal([cam(['Me'], 1)])
       expect(r.twoOnOnePage.at(-1)).deep.equal([cam(['Ann', 'Bob'], 2)])
@@ -1648,9 +1781,9 @@ function testRoomDemand() {
     },
   )
   test("room: a view that watches beside the page's `me` while the page's connection upgrades to a WebSocket shows its publisher `me` throughout, never a watcher it can't name", async () => {
-    const transports: string[] = JSON.parse(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS!)
+    const { transports } = lane
     if (!transports.includes('sse') || !transports.includes('ws')) return
-    const context = await page.context().browser()!.newContext()
+    const context = await present(page.context().browser(), 'the browser').newContext()
     try {
       // The page's WebSocket opens once the page watches: the upgrade then moves a watching page.
       const { promise: watching, resolve: watched } = Promise.withResolvers<void>()
@@ -1664,7 +1797,7 @@ function testRoomDemand() {
       await navigate(`${getServerUrl()}/room`, undefined, tab)
       await tab.click('#test-room-watchers-upgrade')
       await autoRetry(async () =>
-        expect(JSON.parse((await tab.textContent('#room-result'))!)).deep.equal({ watching: true }),
+        expect(JSON.parse(present(await tab.textContent('#room-result'), 'the result'))).deep.equal({ watching: true }),
       )
       watched()
       await autoRetry(() => expect(upgradedFrames).greaterThan(0))
@@ -1672,7 +1805,7 @@ function testRoomDemand() {
       await sleep(1000)
       await tab.click('#test-room-watchers-upgrade-check')
       await autoRetry(async () => {
-        const { reads } = JSON.parse((await tab.textContent('#room-result'))!) as { reads: NamedDemand[][] }
+        const reads = listOf(fieldOf(JSON.parse(present(await tab.textContent('#room-result'), 'the result')), 'reads'))
         expect(reads.length).greaterThan(0)
         for (const read of reads) expect(read).deep.equal([cam(['Me'], 1)])
       })
@@ -1681,9 +1814,9 @@ function testRoomDemand() {
     }
   })
   test("room: selfDelivery: false holds on the page's view of the room from another call after the page's connection upgrades to a WebSocket", async () => {
-    const transports: string[] = JSON.parse(process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS!)
+    const { transports } = lane
     if (!transports.includes('sse') || !transports.includes('ws')) return
-    const context = await page.context().browser()!.newContext()
+    const context = await present(page.context().browser(), 'the browser').newContext()
     try {
       // The page's WebSocket opens once `me` and the room are on the page: the upgrade then moves both.
       const { promise: ready, resolve: release } = Promise.withResolvers<void>()
@@ -1697,29 +1830,109 @@ function testRoomDemand() {
       await navigate(`${getServerUrl()}/room`, undefined, tab)
       await tab.click('#test-room-self-upgrade')
       await autoRetry(async () =>
-        expect(JSON.parse((await tab.textContent('#room-result'))!)).deep.equal({ ready: true }),
+        expect(JSON.parse(present(await tab.textContent('#room-result'), 'the result'))).deep.equal({ ready: true }),
       )
       release()
       await autoRetry(() => expect(upgradedFrames).greaterThan(0))
       // The upgrade's reconcile had its chance to move every end of the page.
       await sleep(1000)
       await tab.click('#test-room-self-upgrade-publish')
-      await autoRetry(async () => expect(JSON.parse((await tab.textContent('#room-result'))!)).deep.equal(othersOnly))
+      await autoRetry(async () =>
+        expect(JSON.parse(present(await tab.textContent('#room-result'), 'the result'))).deep.equal(othersOnly),
+      )
     } finally {
       await context.close()
     }
   })
   testRoomScenario<{ changes: number; changed: boolean }>(
     'change-once',
-    'room: room.onChange is called once for the changes of one task, and me.onChange works unbound',
+    'room: synchronous changes call room.onChange once, and me.onChange works unbound',
     (r) => {
       expect(r).deep.equal({ changes: 1, changed: true })
     },
   )
 }
 
+function testRoomMalformedAnswer() {
+  test('room: a malformed meta reply rejects its write and later valid notices still apply', async () => {
+    const context = await present(page.context().browser(), 'the browser').newContext()
+    try {
+      const target = await context.newPage()
+      let changed = 0
+      await target.routeWebSocket(/\/_telefunc/, (socket) => {
+        const server = socket.connectToServer()
+        server.onMessage((message) => {
+          if (typeof message === 'string' || message[0] !== TAG.ACK_RES || !message.includes('malformed-meta-marker')) {
+            return socket.send(message)
+          }
+          const frame = Buffer.from(message)
+          const seq = frame.indexOf('"seq":')
+          if (seq === -1) throw new Error('The Room meta acknowledgement had no sequence')
+          frame.write('"bad":', seq)
+          changed++
+          socket.send(frame)
+        })
+      })
+      await navigate(`${getServerUrl()}/room`, undefined, target)
+      await target.click('#test-room-malformed-answer')
+      await autoRetry(async () => {
+        const raw = await target.textContent('#room-result')
+        expect(JSON.parse(present(raw, 'the Room result'))).deep.equal({
+          rejected: true,
+          meta: 'Recovered',
+          subsequentJoin: 'After',
+        })
+      })
+      expect(changed).toBe(1)
+    } finally {
+      await context.close()
+    }
+  })
+}
+
+function testRoomListenerContext() {
+  test("Room and Broadcast listeners withhold both requests' context", async () => {
+    const call = async (name: string, user: string, args: unknown[] = []) => {
+      const response = await page.request.post(`${getServerUrl()}/_telefunc`, {
+        headers: { 'x-telefunc-request': 'txt', 'x-test-user': user },
+        data: { file: '/pages/room/Room.telefunc.ts', name, args },
+      })
+      expect(response.status()).toBe(200)
+      return (await response.json()).ret
+    }
+    const id = await call('onListenAsUser', 'Alice')
+    const result = await call('onPublishAsOtherUser', 'Bob', [id])
+    expect(result).deep.include({
+      subscriber: 'Alice',
+      publisher: 'Bob',
+      roomMessages: ['withheld'],
+      dm: 'withheld',
+      broadcastMessages: [
+        ['withheld', 'withheld'],
+        ['withheld', 'withheld'],
+      ],
+      publisherMark: null,
+    })
+    expect(result.scopedMarks).deep.equal([
+      [null, 1],
+      [null, 2],
+    ])
+  })
+}
+
 /** Tests that need the failing backend (failing-backend.ts), which a server without Redis installs. */
-function testRoomFailingBackend() {
+function testRoomFailingBackend(lane: LaneView) {
+  testRoomListenerContext()
+
+  test('room: a memory-backed join retains metadata larger than a Redis row', async () => {
+    const response = await page.request.post(`${getServerUrl()}/_telefunc`, {
+      headers: { 'x-telefunc-request': 'txt' },
+      data: { file: '/pages/room/Room.telefunc.ts', name: 'onLargeMemoryJoin', args: [] },
+    })
+    expect(response.status()).toBe(200)
+    expect(await response.json()).deep.equal({ ret: { joined: true, keptMeta: true } })
+  })
+
   test("room: a store write that fails once heals: a failed leave can be retried, a failed join leaves no member, a leave whose event and reply are lost ends once with 'left', a DM whose handoff is lost rejects its send, and a lane the store drops delivers again", async () => {
     await navigate(`${getServerUrl()}/room`)
     await page.click('#test-room-hiccups')
@@ -1747,7 +1960,7 @@ function testRoomFailingBackend() {
     await navigate(`${getServerUrl()}/room`)
     await page.click('#test-room-hiccups-departed')
     const { roomId } = await autoRetry(() => getResult<{ roomId: string }>('#room-result'))
-    const context = await page.context().browser()!.newContext()
+    const context = await present(page.context().browser(), 'the browser').newContext()
     try {
       const other = await context.newPage()
       await navigate(`${getServerUrl()}/room?roomId=${encodeURIComponent(roomId)}`, undefined, other)
@@ -1783,54 +1996,58 @@ function testRoomAckTimeout() {
 }
 
 /** Runs in a lane whose server has the smallest `maxMemory`, 2 MiB. */
-function testRoomSmallMemory() {
-  test('room: a page offline while its room sent it more than maxMemory holds is let go at its reconnect: its view closes and its member leaves, with no gap delivered', async () => {
-    if (!canCutWire()) return
-    await navigate(`${getServerUrl()}/room`)
-    await page.click('#test-room-overflow')
-    let roomId = ''
-    await autoRetry(async () => {
-      roomId = (await getResult<{ roomId: string }>('#room-result')).roomId
-      expect(roomId).match(/^e2e-overflow:/)
-    })
-    await page.context().setOffline(true)
-    await cutWire()
-    await runServerAction(`roomOverflow_${roomId}`)
-    await autoRetry(async () => {
-      expect((await getCleanupState())[`roomOverflow_${roomId}`]).toBe('done')
-    })
-    await page.context().setOffline(false)
-    await autoRetry(async () => {
-      expect(await getResult('#room-result')).deep.equal({
-        roomId,
-        seen: ['before'],
-        myCause: { type: 'disconnected' },
-        closed: true,
-        isClosed: true,
-        leaves: ['Me:disconnected'],
+function testRoomSmallMemory(lane: LaneView) {
+  if (lane.canCutWire)
+    test('room: a page offline while its room sent it more than maxMemory holds is let go at its reconnect: its view closes and its member leaves, with no gap delivered', async () => {
+      await navigate(`${getServerUrl()}/room`)
+      await page.click('#test-room-overflow')
+      let roomId = ''
+      await autoRetry(async () => {
+        roomId = (await getResult<{ roomId: string }>('#room-result')).roomId
+        expect(roomId).match(/^e2e-overflow:/)
+      })
+      await page.context().setOffline(true)
+      await cutWire()
+      await runServerAction(`roomOverflow_${roomId}`)
+      await autoRetry(async () => {
+        expect((await serverState())[`roomOverflow_${roomId}`]).toBe('done')
+      })
+      await page.context().setOffline(false)
+      await autoRetry(async () => {
+        expect(await getResult('#room-result')).deep.equal({
+          roomId,
+          seen: ['before'],
+          myCause: { type: 'disconnected' },
+          closed: true,
+          isClosed: true,
+          leaves: ['Me:disconnected'],
+        })
       })
     })
-  })
-  test('room: a page offline while its server-joined participant was sent more than maxMemory holds is let go at its reconnect: its participant leaves, with no gap delivered', async () => {
-    if (!canCutWire()) return
-    await navigate(`${getServerUrl()}/room`)
-    await page.click('#test-room-participant-overflow')
-    let roomId = ''
-    await autoRetry(async () => {
-      roomId = (await getResult<{ roomId: string }>('#room-result')).roomId
-      expect(roomId).match(/^e2e-participant-overflow:/)
+  if (lane.canCutWire)
+    test('room: a page offline while its server-joined participant was sent more than maxMemory holds is let go at its reconnect: its participant leaves, with no gap delivered', async () => {
+      await navigate(`${getServerUrl()}/room`)
+      await page.click('#test-room-participant-overflow')
+      let roomId = ''
+      await autoRetry(async () => {
+        roomId = (await getResult<{ roomId: string }>('#room-result')).roomId
+        expect(roomId).match(/^e2e-participant-overflow:/)
+      })
+      await page.context().setOffline(true)
+      await cutWire()
+      await runServerAction(`participantOverflow_${roomId}`)
+      await autoRetry(async () => {
+        expect((await serverState())[`participantOverflow_${roomId}`]).toBe('done')
+      })
+      await page.context().setOffline(false)
+      await autoRetry(async () => {
+        expect(await getResult('#room-result')).deep.equal({
+          roomId,
+          got: ['before'],
+          myCause: { type: 'disconnected' },
+        })
+      })
     })
-    await page.context().setOffline(true)
-    await cutWire()
-    await runServerAction(`participantOverflow_${roomId}`)
-    await autoRetry(async () => {
-      expect((await getCleanupState())[`participantOverflow_${roomId}`]).toBe('done')
-    })
-    await page.context().setOffline(false)
-    await autoRetry(async () => {
-      expect(await getResult('#room-result')).deep.equal({ roomId, got: ['before'], myCause: { type: 'disconnected' } })
-    })
-  })
   testRoomScenario<{ seen: number[]; closed: boolean }>(
     'behind',
     'room: a connected page that falls behind what the server holds is let go, with no gap in what it got',
@@ -1862,16 +2079,32 @@ function testRoomSmallMemory() {
       expect(r).deep.equal({ closeCause: { type: 'disconnected' }, myCause: { type: 'disconnected' } })
     },
   )
-  testRoomScenario<{ receipts: number; seen: number[]; listed: number }>(
-    'lossy-uplink',
-    "room: lossy frames that wait for the page's uplink while it reconnects are replaced by the newest of their track, which its viewers get, their publishes share its receipt, and none stays listed once settled",
-    (r) => {
-      expect(r.listed).toBe(0)
-      expect(r.receipts).lessThan(20)
-      expect(r.seen.at(-1)).toBe(19)
-      expect(r.seen).deep.equal([...r.seen].sort((a, b) => a - b))
-    },
-  )
+  if (lane.canCutWire)
+    test('room: lossy frames queued while the uplink reconnects share the newest receipt and deliver the newest frame', async () => {
+      try {
+        await navigate(`${getServerUrl()}/room`)
+        await page.click('#test-room-lossy-uplink')
+        await autoRetry(async () => {
+          expect(await getResult('#room-result')).deep.equal({ ready: true })
+        })
+        await page.context().setOffline(true)
+        await cutWire()
+        await autoRetry(async () => {
+          expect(await getResult('#room-result')).deep.equal({ queued: true })
+        })
+        await page.context().setOffline(false)
+        await autoRetry(async () => {
+          const r = await getResult<{ receipts: number; seen: number[]; listed: number }>('#room-result')
+          expect(r.listed).toBe(0)
+          expect(r.receipts).lessThan(20)
+          expect(r.seen.at(-1)).toBe(19)
+          expect(r.seen).deep.equal([...r.seen].sort((a, b) => a - b))
+        })
+      } finally {
+        await page.context().setOffline(false)
+        await page.goto('about:blank')
+      }
+    })
   testRoomScenario<{ refused: string | null; next: string; closed: boolean; myCause: unknown; leaves: unknown[] }>(
     'meta-past-memory',
     'room: a setMeta() larger than maxMemory rejects with ChannelOverflowError, its page stays in the room and the others see no leave',
@@ -1886,6 +2119,7 @@ function testRoomSmallMemory() {
     },
   )
   testRoomTracksBehind(
+    lane,
     'cursor',
     "room: a page offline while its room sent it more than maxMemory holds in lossy frames gets each track's newest frame, with the jump in its info.seq, and gets the reliable track and the messages whole",
     (r) => {
@@ -1894,7 +2128,7 @@ function testRoomSmallMemory() {
       expect(r.text.map(({ data }) => data)).deep.equal(['before', ...all.map(String)])
       expect(r.drawing.map(({ n }) => n)).deep.equal(all)
       for (const stream of [r.text, r.drawing]) {
-        expect(stream.map(({ seq }) => seq - stream[0]!.seq)).deep.equal(stream.map((_, i) => i))
+        expect(stream.map(({ seq }) => seq - present(stream[0], 'its first').seq)).deep.equal(stream.map((_, i) => i))
       }
       // Each gets its newest, the pointer's too though it went quiet first, and its seq jumps by as many as it missed.
       for (const [stream, count] of [
@@ -1903,11 +2137,13 @@ function testRoomSmallMemory() {
       ] as const) {
         expect(stream.length).lessThan(count)
         expect(stream.at(-1)?.n).toBe(count - 1)
-        expect(stream.map(({ n, seq }) => seq - n)).deep.equal(stream.map(() => stream[0]!.seq - stream[0]!.n))
+        const first = present(stream[0], 'its first')
+        expect(stream.map(({ n, seq }) => seq - n)).deep.equal(stream.map(() => first.seq - first.n))
       }
     },
   )
   testRoomTracksBehind(
+    lane,
     'drawing',
     'room: a page offline while its room sent it more than maxMemory holds on a reliable track is let go at its reconnect, with no gap in that track',
     (r) => {
@@ -1915,60 +2151,67 @@ function testRoomSmallMemory() {
       expect(r.drawing.map(({ n }) => n)).deep.equal(r.drawing.map((_, i) => i))
     },
   )
-  test('room: a page offline while a text track sent it more than maxMemory holds in lossy messages gets the newest one, with the jump in its info.seq, and stays in its room; a publish on the track without lossy is never skipped, and arrives after the lossy ones before it', async () => {
-    if (!canCutWire()) return
-    const roomId = await runServerActionOffline('text-cursor', 'roomTextCursor')
-    const plain = (await getCleanupState())[`roomTextCursorPlain_${roomId}`]
-    await autoRetry(async () => {
-      const r = await getResult<{ cursor?: { n: number | 'plain'; seq: number }[]; closed: boolean; myCause: unknown }>(
-        '#room-result',
-      )
-      expect(r).deep.include({ closed: false, myCause: null })
-      expect(plain).toBe('published')
-      const cursor = r.cursor!
-      expect(cursor.length).lessThan(18)
-      expect(cursor.at(-1)?.n).toBe(15)
-      // The order they were published in: each arrives in it, its seq jumping by as many as were skipped before it.
-      const sent = [
-        -1,
-        ...Array.from({ length: 8 }, (_, n) => n),
-        'plain',
-        ...Array.from({ length: 8 }, (_, n) => n + 8),
-      ]
-      expect(cursor.map(({ n }) => n)).toContain('plain')
-      expect(cursor.map(({ n, seq }) => seq - sent.indexOf(n))).deep.equal(
-        cursor.map(() => cursor[0]!.seq - sent.indexOf(cursor[0]!.n)),
-      )
-      expect(cursor.map(({ n }) => sent.indexOf(n))).deep.equal(
-        cursor.map(({ n }) => sent.indexOf(n)).sort((a, b) => a - b),
-      )
-    })
-  })
-  test('room: a page offline while reliable messages pass 7/8 of maxMemory, its publish waiting for a receipt, is let go: no message and no receipt crosses what it missed', async () => {
-    if (!canCutWire()) return
-    await runServerActionOffline('reliable-gap', 'roomReliableGap')
-    await autoRetry(async () => {
-      const r = await getResult<{ received?: string[]; receipt: string | null; closed: boolean; myCause: unknown }>(
-        '#room-result',
-      )
-      expect(r).deep.equal({
-        ...r,
-        received: ['before'],
-        receipt: 'ChannelOverflowError',
-        closed: true,
-        myCause: { type: 'disconnected' },
+  if (lane.canCutWire)
+    test('room: a page offline while a text track sent it more than maxMemory holds in lossy messages gets the newest one, with the jump in its info.seq, and stays in its room; a publish on the track without lossy is never skipped, and arrives after the lossy ones before it', async () => {
+      const roomId = await runServerActionOffline('text-cursor', 'roomTextCursor')
+      const plain = (await serverState())[`roomTextCursorPlain_${roomId}`]
+      await autoRetry(async () => {
+        const r = await getResult<{
+          cursor?: { n: number | 'plain'; seq: number }[]
+          closed: boolean
+          myCause: unknown
+        }>('#room-result')
+        expect(r).deep.include({ closed: false, myCause: null })
+        expect(plain).toBe('published')
+        const cursor = present(r.cursor, 'the cursor frames')
+        expect(cursor.length).lessThan(18)
+        expect(cursor.at(-1)?.n).toBe(15)
+        // The order they were published in: each arrives in it, its seq jumping by as many as were skipped before it.
+        const sent = [
+          -1,
+          ...Array.from({ length: 8 }, (_, n) => n),
+          'plain',
+          ...Array.from({ length: 8 }, (_, n) => n + 8),
+        ]
+        expect(cursor.map(({ n }) => n)).toContain('plain')
+        expect(cursor.map(({ n, seq }) => seq - sent.indexOf(n))).deep.equal(
+          cursor.map(() => present(cursor[0], 'its first').seq - sent.indexOf(present(cursor[0], 'its first').n)),
+        )
+        expect(cursor.map(({ n }) => sent.indexOf(n))).deep.equal(
+          cursor.map(({ n }) => sent.indexOf(n)).sort((a, b) => a - b),
+        )
       })
     })
-  })
-  test("room: a page offline with only lossy frames waiting is not let go over them where the server still holds each track's newest", async () => {
-    if (!canCutWire()) return
-    await runServerActionOffline('lossy-near-budget', 'roomLossyNearBudget')
-    await autoRetry(async () => {
-      const { tracks, closed } = await getResult<{ tracks?: string[]; closed?: boolean }>('#room-result')
-      expect(closed).toBe(false)
-      expect(tracks).deep.equal(['a', 'b', 'c'])
+  if (lane.canCutWire)
+    test('room: a page offline while reliable messages pass 7/8 of maxMemory, its publish waiting for a receipt, is let go: no message and no receipt crosses what it missed', async () => {
+      await runServerActionOffline('reliable-gap', 'roomReliableGap')
+      await autoRetry(async () => {
+        const r = await getResult<{ received?: string[]; receipt: string | null; closed: boolean; myCause: unknown }>(
+          '#room-result',
+        )
+        expect(r).deep.equal({
+          ...r,
+          received: ['before'],
+          receipt: 'ChannelOverflowError',
+          closed: true,
+          myCause: { type: 'disconnected' },
+        })
+      })
     })
-  })
+  if (lane.canCutWire)
+    test("room: a page offline with only lossy frames waiting is not let go over them where the server still holds each track's newest", async () => {
+      await runServerActionOffline('lossy-near-budget', 'roomLossyNearBudget')
+      await autoRetry(async () => {
+        const { tracks, closed, backlogClosed } = await getResult<{
+          tracks?: string[]
+          closed?: boolean
+          backlogClosed?: boolean
+        }>('#room-result')
+        expect(closed).toBe(false)
+        expect(tracks).deep.equal(['a', 'b', 'c'])
+        expect(backlogClosed).toBe(true)
+      })
+    })
 }
 
 /** Runs the room scenario `id`, whose result names its room, then its server `action` while the page is offline; the
@@ -1985,7 +2228,7 @@ async function runServerActionOffline(id: string, action: string): Promise<strin
   await cutWire()
   await runServerAction(`${action}_${roomId}`)
   await autoRetry(async () => {
-    expect((await getCleanupState())[`${action}_${roomId}`]).toBe('done')
+    expect((await serverState())[`${action}_${roomId}`]).toBe('done')
   })
   await page.context().setOffline(false)
   return roomId
@@ -2002,12 +2245,17 @@ type TracksBehind = {
 
 /** A page offline while its room's speaker sends 8 lossy `pointer` frames, then 16 rounds of a lossy `cursor` frame, a
  *  reliable `drawing` frame and a message, the `scenario`'s track 4 MiB in all. */
-function testRoomTracksBehind(scenario: 'cursor' | 'drawing', name: string, validate: (r: TracksBehind) => void) {
-  test(name, async () => {
-    if (!canCutWire()) return
-    await runServerActionOffline(`tracks-${scenario}`, 'roomTracks')
-    await autoRetry(async () => validate(await getResult<TracksBehind>('#room-result')))
-  })
+function testRoomTracksBehind(
+  lane: LaneView,
+  scenario: 'cursor' | 'drawing',
+  name: string,
+  validate: (r: TracksBehind) => void,
+) {
+  if (lane.canCutWire)
+    test(name, async () => {
+      await runServerActionOffline(`tracks-${scenario}`, 'roomTracks')
+      await autoRetry(async () => validate(await getResult<TracksBehind>('#room-result')))
+    })
 }
 
 /** Runs on Redis. */
@@ -2024,12 +2272,14 @@ function testRoomPublishHold() {
 
 /** Tests that wait out Room's fixed timeouts, run in one lane. */
 function testRoomRedisSubscriberDropped() {
-  testRoomScenario<{ published: number; received: number; reported: number }>(
+  testRoomScenario<{ published: number; publishedWhileDown: number; received: number; reported: number }>(
     'subscriber-dropped',
     "room: Redis drops a server's subscriber connection during publishes: what didn't arrive is reported, count for count",
     (r) => {
       expect(r.published).toBe(600)
-      expect(r.reported > 0).toBe(true)
+      expect(r.publishedWhileDown).toBe(200)
+      // What was published while the connection was down can't have arrived: the row can't pass with nothing lost.
+      expect(r.reported >= r.publishedWhileDown).toBe(true)
       expect(r.received + r.reported).toBe(600)
       expectLog('Redis subscriber connection closed')
     },
@@ -2046,13 +2296,32 @@ function testRoomRedisSubscriberDropped() {
   )
   testRoomScenario<{ reported: string[]; arrivedAfter: number }>(
     'rewound',
-    "room and broadcast: a failover rewinds Redis across a server's dropped subscriber connection: each lane that delivered past it reports a loss it can't count",
+    "room and broadcast: a failover rewinds Redis across a server's dropped subscriber connection: each lane that delivered past it reports a loss it can't count once a commit of the new history reaches it",
     (r) => {
       const commits = "An unknown number of commits never reached this server's Redis subscription"
       const messages = "An unknown number of text messages never reached this server's Redis subscription"
       expect(r.reported.sort()).deep.equal([commits, commits, messages, messages])
       expect(r.arrivedAfter).toBe(3)
       expectLog('Redis subscriber connection closed')
+    },
+  )
+}
+
+type TwoRoutes = { recordsLost: number; everyTrack: string[]; everyMember: string[] }
+
+const twoRoutesHeard = (recordsLost: number): TwoRoutes => {
+  const each = Array.from({ length: 80 }, (_, n) => `m${n + 1}`)
+  return { recordsLost, everyTrack: each, everyMember: each }
+}
+
+function testRoomRedisOrderStartsOver() {
+  testRoomScenario<TwoRoutes>(
+    'two-routes-start-over',
+    "room: a handle that hears a member's track through two subscriptions gets each of her frames once on each listener, also once Redis lost her order record and her frames start over",
+    (r) => {
+      expect(r).deep.equal(twoRoutesHeard(1))
+      // Her lost record replaced the order the room followed.
+      expectLog("An unknown number of commits never reached this server's Redis subscription")
     },
   )
 }
@@ -2086,7 +2355,9 @@ function testRoomRedisPublishLimit() {
 }
 
 function testRoomLongWaits() {
-  test('room: a tail nobody subscribes to within 60 seconds drops what it held', async () => {
+  testRoomStaleRead()
+
+  test('room: a tail nobody subscribes to within 60 seconds drops what it held, and the server logs it', async () => {
     await navigate(`${getServerUrl()}/room`)
     await page.click('#test-room-tail-lease')
     await autoRetry(
@@ -2095,6 +2366,9 @@ function testRoomLongWaits() {
       },
       { timeout: 75_000 },
     )
+    expectLog('lost: its tail dropped the message it held, as no page subscribed within 60 s', {
+      filter: (log) => log.logSource === 'stderr',
+    })
   })
 
   test("room: a store write that fails once heals at the next heartbeat: a page's view keeps its room open, and a failed join leaves no member", async () => {

@@ -1,20 +1,13 @@
 export { handleError }
 export { logError }
-export { describeValue }
 
 import type { ViteDevServer } from 'vite'
 import { hasProp } from '../../../utils/hasProp.js'
 import { getViteDevServer } from '../globalContext.js'
-import { StreamTruncatedError } from '../../../wire-protocol/wire/BodyReader.js'
-import { isNetworkError } from '../../../shared/NetworkError.js'
+import { isPeerGone } from './isPeerGone.js'
 
 function handleError(err: unknown) {
-  // The peer left: mid-upload, mid-channel, or before the response. Not bugs, nothing to log. Node's own errors
-  // (`ERR_STREAM_PREMATURE_CLOSE`, and `ERR_STREAM_UNABLE_TO_PIPE` for a streamed body) can only be duck-typed.
-  if (err instanceof StreamTruncatedError) return
-  if (isNetworkError(err) && err.isChannel) return
-  if (hasProp(err, 'code') && (err.code === 'ERR_STREAM_PREMATURE_CLOSE' || err.code === 'ERR_STREAM_UNABLE_TO_PIPE'))
-    return
+  if (isPeerGone(err)) return
   logError(err)
 }
 
@@ -43,9 +36,10 @@ function viteErrorCleanup(err: unknown, viteDevServer: ViteDevServer | null) {
   if (!viteDevServer) {
     return false
   }
-  if (hasProp(err, 'stack')) {
-    // Apply source maps
-    viteDevServer.ssrFixStacktrace(err as Error)
+  try {
+    if (hasProp(err, 'stack')) viteDevServer.ssrFixStacktrace(err as Error)
+  } catch {
+    // Vite's source mapping can read an inaccessible stack.
   }
 }
 
@@ -57,8 +51,19 @@ function describeError(err: unknown): string {
   let error = err
   while (error !== undefined && !seen.has(error)) {
     seen.add(error)
-    texts.push((hasProp(error, 'stack') && String(error.stack)) || describeValue(error))
-    error = hasProp(error, 'cause') ? error.cause : undefined
+    let stack: string | undefined
+    try {
+      if (hasProp(error, 'stack')) stack = String(error.stack)
+    } catch {
+      // An inaccessible stack still leaves the error and its cause to report.
+    }
+    texts.push(stack || describeValue(error))
+    try {
+      error = hasProp(error, 'cause') ? error.cause : undefined
+    } catch {
+      // A cause can be an accessor. The error itself is still worth reporting.
+      break
+    }
   }
   return texts.join('\n[cause]: ')
 }
@@ -70,7 +75,11 @@ function describeValue(value: unknown): string {
   try {
     text = String(value)
   } catch {
-    return toJson(value) ?? Object.prototype.toString.call(value)
+    try {
+      return toJson(value) ?? Object.prototype.toString.call(value)
+    } catch {
+      return '[unreadable error]'
+    }
   }
   return text === '[object Object]' ? (toJson(value) ?? text) : text
 }

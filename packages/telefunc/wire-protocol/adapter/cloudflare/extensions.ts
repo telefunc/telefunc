@@ -5,6 +5,7 @@ export {
   getCloudflareExtensionPlanes,
   currentCloudflareMember,
   currentCloudflareHostKey,
+  extensionStub,
   CLOUDFLARE_BUCKETS,
 }
 export type {
@@ -12,6 +13,7 @@ export type {
   CloudflareExtension,
   CloudflareExtensionDurableObject,
   CloudflareExtensionKit,
+  CloudflareExtensionMethods,
   CloudflareMember,
   CloudflarePlaneKit,
   CloudflareRegions,
@@ -21,7 +23,6 @@ export type {
 
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { assertUsage } from '../../../utils/assert.js'
-import { isAsyncMode } from '../../../node/server/context/context.js'
 import { servePlane } from '../../backend/driver.js'
 import type {
   BackendReceiver,
@@ -34,6 +35,7 @@ import type {
 import type { OrderingInfo } from '../../backend/driverOrdering.js'
 import { currentCloudflareSession } from './session.js'
 import { DEFAULT_BROADCAST_BUCKETS } from './routing.js'
+import type { DurableStorage } from './sqlStorage.js'
 
 // The types name no Cloudflare global, so that telefunc/__internal type-checks without @cloudflare/workers-types.
 
@@ -51,8 +53,9 @@ type TelefuncExtensionStub = {
   telefuncDurableObjectCall(name: string, method: string, args: unknown[]): Promise<unknown>
 }
 
-/** A sequenced payload for the subscribers of `routes` on each member DO it reaches. */
-type BroadcastDelivery = { routes: BroadcastRoute[]; payload: BroadcastPayload; info: OrderingInfo }
+/** A sequenced payload for the subscribers of `routes` on each member DO it reaches. `owed`: its sender awaits every
+ *  receiver, so a member DO that has none for a route it wasn't released from counts it lost. */
+type BroadcastDelivery = { routes: BroadcastRoute[]; payload: BroadcastPayload; info: OrderingInfo; owed?: true }
 
 /** The buckets a Durable Object can be placed in, by `locationHint`. */
 const CLOUDFLARE_BUCKETS: readonly string[] = DEFAULT_BROADCAST_BUCKETS
@@ -95,24 +98,46 @@ type CloudflareMember = {
   subscribeLocal(route: BroadcastRoute, receiver: BackendReceiver): () => void
 }
 
-/** An extension's part of a Durable Object: the methods its calls reach, by name, which are all a call can reach of
- *  it, and its alarm. */
+/** The methods an extension's Durable Object serves, by name, which are all a call can reach of it. */
+type CloudflareExtensionMethods = Readonly<Record<string, (...args: never[]) => Promise<unknown>>>
+
+/** An extension's part of a Durable Object: its methods and its alarm. */
 type CloudflareExtensionDurableObject = {
-  methods: Readonly<Record<string, (...args: never[]) => Promise<unknown>>>
+  methods: CloudflareExtensionMethods
   alarm?(): Promise<void>
+}
+
+/** The extension `name`'s `methods` of the Durable Object `stub` reaches, as the extension's `Methods` declares them,
+ *  each called through the object's `telefuncDurableObjectCall()`. */
+function extensionStub<Methods extends CloudflareExtensionMethods>(
+  stub: TelefuncExtensionStub,
+  name: string,
+  methods: readonly (keyof Methods & string)[],
+): Methods {
+  const call =
+    (method: string) =>
+    (...args: unknown[]) =>
+      stub.telefuncDurableObjectCall(name, method, args)
+  const called: CloudflareExtensionMethods = Object.fromEntries(methods.map((method) => [method, call(method)]))
+  // The one place an extension's declared methods meet the Durable Object's untyped call, as a Broadcast's declared `T`
+  // meets its parsed payload (`ServerBroadcast`'s delivery).
+  return called as Methods
 }
 
 type CloudflareExtension = {
   name: string
-  /** Builds the extension's part of a Durable Object, once, on its first `telefuncDurableObjectCall()`; `ctx` and
-   *  `env` are the Durable Object's `DurableObjectState` and `Cloudflare.Env`. Its `alarm()` gets the Durable Object's
-   *  alarms. */
-  durableObject?: (ctx: never, env: never, kit: CloudflareExtensionKit) => CloudflareExtensionDurableObject
+  /** Builds the extension's part of a Durable Object, once, on its first `telefuncDurableObjectCall()`; `ctx` holds the
+   *  Durable Object's storage. Its `alarm()` gets the Durable Object's alarms. */
+  durableObject?: (
+    ctx: { storage: DurableStorage; waitUntil(promise: Promise<unknown>): void },
+    kit: CloudflareExtensionKit,
+  ) => CloudflareExtensionDurableObject
   /** The backend planes the Cloudflare backend serves for the extension; `serveCloudflarePlane()` makes each. */
   planes?: readonly CloudflarePlane[]
 }
 
-declare const servedCloudflarePlane: unique symbol
+/** Marks a plane `serveCloudflarePlane()` made. */
+const servedCloudflarePlane: unique symbol = Symbol('servedCloudflarePlane')
 
 /** How the Cloudflare backend builds one of an extension's planes, from Cloudflare's kit. Only `serveCloudflarePlane()`
  *  makes one, so an entry in `planes` was checked against its key. */
@@ -137,9 +162,7 @@ function serveCloudflarePlane<Key extends PlaneKey>(
   key: Key,
   build: (kit: CloudflarePlaneKit) => PlaneOf<Key>['driver'],
 ): CloudflarePlane {
-  const entry: Omit<CloudflarePlane, typeof servedCloudflarePlane> = { key, build }
-  // The brand is the type's only: it marks what this function checked
-  return entry as CloudflarePlane
+  return { key, build, [servedCloudflarePlane]: true }
 }
 
 function getCloudflareExtension(name: string): CloudflareExtension | undefined {
@@ -155,12 +178,6 @@ function currentCloudflareMember(): CloudflareMember | undefined {
  *  subscription delivers to that session. */
 function currentCloudflareHostKey(): string {
   const member = currentCloudflareMember()
-  assertUsage(
-    member !== undefined || isAsyncMode(),
-    // spellcheck-ignore  nodejs_als is Cloudflare's AsyncLocalStorage compatibility flag
-    'Server code that subscribes on Cloudflare finds its session through AsyncLocalStorage: add "nodejs_als" to the ' +
-      'compatibility_flags of your wrangler.jsonc',
-  )
   assertUsage(
     member !== undefined,
     'A Cloudflare subscription delivers to a Telefunc session: subscribe from a telefunction or a channel handler, ' +

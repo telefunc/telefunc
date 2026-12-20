@@ -1,11 +1,13 @@
 export { RoomView, RoomRemotes, remoteBacking }
 
+import { assert } from '../utils/assert.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { type ChannelPublishInfo, tetherTo, untether, type TELEFUNC_SHIELDS } from 'telefunc/__internal'
 import type { ListenerOptions } from './disposer.js'
 import type { MemberEntry, ResolvedSender } from './RoomModel.js'
-import type { Adder, MessageListener, RoomState, TrackListenerOptions } from './RoomState.js'
+import type { Adder, DeliveryInfo, RoomState, TrackListenerOptions } from './RoomState.js'
 import { fieldValue, participantFields } from './participantFields.js'
+import { ownDelivered } from './arguments.js'
 import { roomMessages } from './messages.js'
 import type { MemberSnapshot } from './protocol.js'
 import type {
@@ -19,8 +21,11 @@ import type {
   Sender,
 } from '../types.js'
 
-/** What the state hands a listener: a message's info, or a frame's (and a message's on a track) with its track. */
-type TakenInfo = ChannelPublishInfo | (ChannelPublishInfo & BinaryFrameInfo)
+/** A listener the app gives `subscribe()` or `subscribeBinary()`. `info` is `any` because the public `subscribe()`
+ *  overloads type it by `options.track`, which no implementation signature ties to the listener: with `unknown`, a
+ *  room's class doesn't implement `Room` (TS2420), and as overloads over `info: DeliveryInfo & { from: Sender | null }`,
+ *  the track overload isn't compatible with its implementation (TS2394). */
+type ViewListener<Data> = (data: Data, info: any) => unknown
 
 /** The participant `snapshot()` lists, with the meta, connection and package fields it shows. */
 type ShownParticipant = {
@@ -34,9 +39,17 @@ type ShownParticipant = {
  *  participants `snapshot()` lists of it share one. */
 type RemoteBacking = { state: RoomState; entry: MemberEntry }
 
-const { remoteBackings } = getGlobalObject('shared/RoomView.ts', () => ({
-  remoteBackings: new WeakMap<object, RemoteBacking>(),
-}))
+function createGlobalObject() {
+  return {
+    remoteBackings: new WeakMap<object, RemoteBacking>(),
+  }
+}
+declare module '../utils/getGlobalObject.js' {
+  interface GlobalObjects {
+    'shared/RoomView.ts': ReturnType<typeof createGlobalObject>
+  }
+}
+const { remoteBackings } = getGlobalObject('shared/RoomView.ts', createGlobalObject)
 
 /** The state and entry behind a minted `RemoteParticipant` (`null` for anything else). */
 function remoteBacking(value: unknown): RemoteBacking | null {
@@ -69,15 +82,22 @@ class RoomRemotes {
 
   /** Who a listener hears from: the member's remote, or the snapshot of a sender this room doesn't know. */
   sender(from: ResolvedSender): Sender {
-    return 'entry' in from ? this.of(from.entry) : from.sender
+    return from.kind === 'member' ? this.of(from.entry) : from.sender
   }
 
   /** A listener as the state calls it, with the sender it resolved, which the listener gets as `info.from`: `null` for
    *  the server. */
-  taking<Data>(
-    callback: (data: Data, info: any) => unknown,
-  ): (data: Data, info: TakenInfo, from: ResolvedSender | null) => unknown {
-    return (data, info, from) => callback(data, withSender(info, from && this.sender(from)))
+  taking<Data>(callback: ViewListener<Data>): (data: Data, info: DeliveryInfo, from: ResolvedSender | null) => unknown {
+    return (data, info, sender) => {
+      const from = sender && this.sender(sender)
+      const { key, seq, timestamp } = info
+      // A listener owns its info and delivered value. A spread costs about 200 more instructions per message (the Room bench).
+      if (info.kind === 'track') {
+        // `fireTrack` already gave this listener bytes or a message of its own.
+        return callback(data, { key, seq, timestamp, track: info.track, meta: ownDelivered(info.meta), from })
+      }
+      return callback(ownDelivered(data), { key, seq, timestamp, from })
+    }
   }
 
   visible(): RemoteParticipant[] {
@@ -144,14 +164,14 @@ class RoomRemotes {
       get isConnected() {
         return model.isConnected(entry)
       },
-      subscribe: (cb: MessageListener<[]>, opts?: TrackListenerOptions) =>
+      subscribe: (cb: ViewListener<unknown>, opts?: TrackListenerOptions) =>
         this.holding(state.subscribeMember(entry, this.taking(cb), opts, adder)),
       subscribeBinary: (cb, opts) => this.holding(state.subscribeMemberBinary(entry, this.taking(cb), opts, adder)),
-      onChange: (cb, opts) => this.holding(state.onMember(entry, 'change', cb, opts, adder)),
-      onDisconnect: (cb, opts) => this.holding(state.onMember(entry, 'disconnect', cb, opts, adder)),
-      onReconnect: (cb, opts) => this.holding(state.onMember(entry, 'reconnect', cb, opts, adder)),
+      onChange: (cb, opts) => this.holding(state.onMember('change', cb, { entry, adder, options: opts })),
+      onDisconnect: (cb, opts) => this.holding(state.onMember('disconnect', cb, { entry, adder, options: opts })),
+      onReconnect: (cb, opts) => this.holding(state.onMember('reconnect', cb, { entry, adder, options: opts })),
       onLeave: (cb: (cause: LeaveCause) => void, opts?: ListenerOptions) =>
-        this.holding(state.onMemberLeave(entry, cb, opts, adder)),
+        this.holding(state.onMemberLeave(cb, { entry, adder, options: opts })),
     }
     for (const name of participantFields().keys()) {
       Object.defineProperty(remote, name, { get: () => fieldValue(entry.fields, name), enumerable: true })
@@ -186,7 +206,9 @@ class RoomRemotes {
     }
     for (const name of participantFields().keys()) values[name] = ownValue(fieldValue(fields, name))
     const participant: RemoteParticipant = Object.freeze(Object.create(remote, values))
-    remoteBackings.set(participant, remoteBackings.get(remote)!)
+    const backing = remoteBackings.get(remote)
+    assert(backing !== undefined)
+    remoteBackings.set(participant, backing)
     this.shown.set(entry, { meta, isConnected, fields, participant })
     return participant
   }
@@ -238,7 +260,7 @@ class RoomView {
     return this._read.snapshot()
   }
 
-  subscribe(callback: MessageListener<[]>, options?: TrackListenerOptions): () => void {
+  subscribe(callback: ViewListener<unknown>, options?: TrackListenerOptions): () => void {
     const remotes = this._remotes
     return remotes.state.subscribe(remotes.taking(callback), options, remotes.adder)
   }
@@ -252,7 +274,7 @@ class RoomView {
   }
 
   messages(options?: ListenerOptions): AsyncIterableIterator<RoomMessage> {
-    return roomMessages(this, options?.signal)
+    return roomMessages(this, options?.signal, this._remotes.state.messageMemory())
   }
 
   onJoin(callback: (member: RemoteParticipant) => void, options?: ListenerOptions): () => void {
@@ -276,15 +298,6 @@ class RoomView {
   onChange(callback: () => void, options?: ListenerOptions): () => void {
     return this._remotes.state.onChange(callback, options, this._remotes.adder)
   }
-}
-
-/** `info` with its sender: the listener's own object, built field by field, as a spread costs about 200 instructions
- *  a message more (the Room bench). */
-function withSender(info: TakenInfo, from: Sender | null): TakenInfo & { from: Sender | null } {
-  const { key, seq, timestamp } = info
-  return 'track' in info
-    ? { key, seq, timestamp, track: info.track, meta: info.meta, from }
-    : { key, seq, timestamp, from }
 }
 
 /** A snapshot participant's value: its own, so it shadows the remote's getter. */

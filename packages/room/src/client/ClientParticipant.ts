@@ -1,41 +1,14 @@
-export { ClientParticipant, acceptedMeta, reportClientCallbackError, request, sendDmReply }
+export { ClientParticipant, reportClientCallbackError }
 export type { PageLink }
 
 import { getOrCreate } from 'telefunc/__internal'
-import type { ClientBroadcast } from 'telefunc/__internal'
 import type { TrackKey } from '../shared/binary.js'
-import type {
-  RoomResult,
-  ParticipantStubRequest,
-  MemberMetaUpdate,
-  MemberRequest,
-  DemandChange,
-  TrackWatch,
-  TrackWatchState,
-  RoomStubRequest,
-} from '../shared/protocol.js'
-import { CLIENT_ROOM_BUG_MESSAGE, roomResultValue } from '../shared/errors.js'
+import type { DemandChange, TrackWatch, TrackWatchState } from '../shared/protocol.js'
 import { ParticipantBase, type MemberLink } from '../shared/ParticipantBase.js'
 import type { RoomRemotes } from '../shared/RoomView.js'
 import { heldConnectionChanged, holdMember, holdRoomOpen, letGoOfMember, releaseRoom } from './page.js'
 import { withChange } from '../utils/sets.js'
-import type { LeaveCause, LocalParticipant, RemoteParticipant, Sender } from '../types.js'
-
-/** A reply that can't be sent is reported, and the sender gets an error instead. */
-function sendDmReply(end: ClientBroadcast, ackId: string, reply: Promise<RoomResult>): void {
-  const declare = (answer: RoomResult): RoomStubRequest => ({ __r: 'dm-reply', ackId, reply: answer })
-  end._sendReply(reply.then(declare), declare({ ok: false, kind: 'error', message: CLIENT_ROOM_BUG_MESSAGE }))
-}
-
-/** An acked request on a room's or a participant's channel, as its value or the error it failed with. */
-async function request(end: ClientBroadcast, req: RoomStubRequest | ParticipantStubRequest): Promise<unknown> {
-  return roomResultValue(end.send(req, { ack: true }))
-}
-
-/** The meta the room accepted, which a meta write resolves to. */
-function acceptedMeta(req: MemberRequest, value: unknown): MemberMetaUpdate | null {
-  return req.__r === 'req-set-meta' || req.__r === 'req-update-meta' ? (value as MemberMetaUpdate) : null
-}
+import type { LeaveCause, LocalParticipant, Sender } from '../types.js'
 
 /** Where a page's participant acts, and the room it lists the other participants by: the room it joined through
  *  (`ClientRoomHandle`), or, for one a telefunction returned alone, its own channel (`LoneMember`). */
@@ -53,7 +26,6 @@ interface PageLink extends MemberLink {
 /** A page's `LocalParticipant`: joined through a room the page holds, or returned alone by a telefunction. */
 class ClientParticipant extends ParticipantBase<PageLink> {
   private readonly watches = new Map<TrackKey, TrackWatch>()
-  protected readonly _bugMessage = CLIENT_ROOM_BUG_MESSAGE
   /** Weak: the room reaches this member, so a strong one would hold the room open for good. */
   private handle: WeakRef<LocalParticipant> | null = null
 
@@ -110,6 +82,7 @@ class ClientParticipant extends ParticipantBase<PageLink> {
     const watch = { watchers: withChange(was?.watchers, change), pages: withChange(was?.pages, change.pages) }
     if (watch.watchers.size === 0 && watch.pages.size === 0) this.watches.delete(track)
     else this.watches.set(track, watch)
+    this._demandStale(track)
     this._changed()
   }
 
@@ -119,6 +92,7 @@ class ClientParticipant extends ParticipantBase<PageLink> {
     for (const { track, watchers, pages } of tracks) {
       this.watches.set(track, { watchers: new Set(watchers), pages: new Set(pages) })
     }
+    this._demandStale()
     this._changed()
   }
 
@@ -127,12 +101,8 @@ class ClientParticipant extends ParticipantBase<PageLink> {
     return this.link.resolveSender(id)
   }
 
-  protected _shownParticipants(ids: ReadonlySet<string>): RemoteParticipant[] {
-    return this.link.remotes.shownOf(ids)
-  }
-
-  protected _followRoom(onChange: () => void): () => void {
-    return this.link.remotes.state.onChange(onChange, undefined, 'app')
+  protected get _remotes(): RoomRemotes {
+    return this.link.remotes
   }
 
   protected _deliverPrivate(field: string, from: string, data: unknown): void {

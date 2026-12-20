@@ -1,7 +1,7 @@
 export { createRequestReviver, resolveDeferredRevivals, serverRequestTypes }
 export type { DeferredRevival }
 
-import type { Reviver } from '@brillout/json-serializer/parse'
+import { parse, type Reviver } from '@brillout/json-serializer/parse'
 import { fileReviver } from './file.js'
 import { blobReviver } from './blob.js'
 import { functionReviver } from './function.js'
@@ -9,9 +9,10 @@ import { readableStreamReviver } from './readableStream.js'
 import type { ServerReviverContext, ReviverType, TypeContract } from '../../types.js'
 import type { AbortError } from '../../../../shared/Abort.js'
 import { assertIsNotBrowser } from '../../../../utils/assertIsNotBrowser.js'
-import { assert } from '../../../../utils/assert.js'
+import { get } from '../../../../utils/get.js'
 import { isObject } from '../../../../utils/isObject.js'
 import { set } from '../../../../utils/set.js'
+import { assertProtocol } from '../../../wire/protocolViolation.js'
 assertIsNotBrowser()
 
 /** File before Blob — File extends Blob, so must be checked first. */
@@ -34,11 +35,13 @@ function createRequestReviver(extensionTypes: ReviverType<TypeContract, ServerRe
 } {
   const deferreds: DeferredRevival[] = []
   const allTypes = [...serverRequestTypes, ...extensionTypes]
-  const reviver: Reviver = (path, value, parser) => {
+  const reviver: Reviver = (path, value) => {
     for (const type of allTypes) {
       if (!value.startsWith(type.prefix)) continue
-      const metadata = parser(value.slice(type.prefix.length))
-      assert(isObject(metadata))
+      assertProtocol(path.length >= 2 && path[0] === 'args', `a value outside the call's arguments: ${path.join('.')}`)
+      // Parse metadata without this reviver so nested wire strings cannot re-enter and enqueue into `deferreds`.
+      const metadata = parse(value.slice(type.prefix.length))
+      assertProtocol(isObject(metadata), `${type.prefix} metadata is not an object`)
       const entry: DeferredRevival = { type, metadata, path }
       deferreds.push(entry)
       return { replacement: entry, resolved: true }
@@ -62,8 +65,12 @@ function resolveDeferredRevivals(
   }) => unknown,
 ): void {
   for (const entry of deferreds) {
-    assert(entry.path[0] === 'args', `deferred revival outside args tree: ${entry.path.join('.')}`)
+    assertProtocol(
+      entry.path.length >= 2 && entry.path[0] === 'args',
+      `deferred revival outside args tree: ${entry.path.join('.')}`,
+    )
     const subPath = entry.path.slice(1)
+    assertProtocol(get(args, subPath) === entry, `deferred revival slot mismatch: ${entry.path.join('.')}`)
     const revived = entry.type.revive(entry.metadata as never, getContext(subPath))
     set(args, subPath, handOut(revived))
   }

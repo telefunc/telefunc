@@ -1,6 +1,8 @@
 export { Listeners }
 export type { Registration }
 
+import { assert } from './assert.js'
+
 /** One `add()`: its `listener` is null once it is removed. */
 type Entry<T> = { listener: T | null }
 type Registration<T> = Readonly<Entry<T>>
@@ -47,8 +49,17 @@ class Listeners<T> {
     this.snapshot = NO_LISTENERS
   }
 
+  /** The registrations as a dispatch walking them meets them: it reaches the ones added meanwhile too, as a `Set`'s
+   *  iteration does, and skips a removed one by its null `listener`. */
+  live(): Iterable<Registration<T>> {
+    return this.registrations ?? NO_LISTENERS
+  }
+
   list(): readonly Registration<T>[] {
-    return (this.snapshot ??= [...this.registrations!.values()])
+    if (this.snapshot !== undefined) return this.snapshot
+    // Only a change of `registrations` clears the snapshot.
+    assert(this.registrations !== null)
+    return (this.snapshot = [...this.registrations.values()])
   }
 }
 

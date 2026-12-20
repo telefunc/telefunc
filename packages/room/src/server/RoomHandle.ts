@@ -1,15 +1,14 @@
 export { RoomHandle }
 export type { RoomHandleOptions }
 
-import { type ChannelPublishAck, handleCallbackBug, type OrderingInfo } from 'telefunc/__internal'
+import { type ChannelPublishAck, handleCallbackBug, MemoryAccount, type OrderingInfo } from 'telefunc/__internal'
 import { assert, assertUsage } from '../utils/assert.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { decodeBinaryFrame, decodeFrameMessage, type BinaryWantChange } from '../shared/binary.js'
 import { RoomError, roomClosedError } from '../shared/errors.js'
-import { normalizeJoinOptions, ownMetadata } from '../shared/arguments.js'
+import { normalizeJoinOptions, ownMetadata, type NormalizedJoinOptions } from '../shared/arguments.js'
 import {
   inboxMessageFromWire,
-  type SenderStamp,
   type RoomDmEnvelope,
   type MemberMetaUpdate,
   type MemberRequest,
@@ -17,13 +16,13 @@ import {
   type DemandChange,
   type RoomResult,
 } from '../shared/protocol.js'
-import type { RoomDataEnvelope, RoomIncarnation } from './protocol.js'
+import type { RoomDataEnvelope, RoomIncarnation } from './common/protocol.js'
 import { departureCause, type RoomModel } from '../shared/RoomModel.js'
 import { RoomState, type RoomStateOwner, type WantChange } from '../shared/RoomState.js'
 import { RoomRemotes } from '../shared/RoomView.js'
 import { type MemberLink } from '../shared/ParticipantBase.js'
 import { RoomStub, type RoomStubOptions } from './RoomStub.js'
-import { MemberMessageBodies } from './publishBodies.js'
+import { MemberMessageBodies } from './common/publishBodies.js'
 import type { RoomRequest } from './requests.js'
 import { LocalHolder, type LaneHolder, type TextWantsChange } from './lifecycle/replay.js'
 import { TailHold, type TailHoldOwner } from './lifecycle/TailHold.js'
@@ -36,27 +35,32 @@ import type { RoomHosting } from './lifecycle/RoomHosting.js'
 import { RoomWrites, type RoomWritesOwner } from './RoomWrites.js'
 import { withinRoomHorizon } from './lanes/lanes.js'
 import { closeAfterReconnectWindow } from './pageRequests.js'
-import { reportRoomError } from './reportRoomError.js'
+import { reportRoomError } from './common/reportRoomError.js'
 import { Admission } from './Admission.js'
-import { Admissions, type AdmissionsOwner } from './lifecycle/admit.js'
+import { Admissions, type AdmissionsOwner } from './Admissions.js'
 import { evictMember } from './store/members.js'
+import { getRoomPlane } from '../backend/plane.js'
+import type { RoomStore } from '../backend/RoomStore.js'
 import type { JoinOptions, LeaveCause, LocalParticipant } from '../types.js'
 import type { RoomGuards } from './roomStatics.js'
 import { ServerLocalParticipant } from './ServerLocalParticipant.js'
 assertIsNotBrowser()
 
+/** A server participant admitted in a call, whose after-join hook is still to run (`RoomHandle.finishJoin()`). */
+type ServerJoin = { admission: Admission; participant: ServerLocalParticipant }
+
 type RoomHandleOptions = {
   replica: RoomReplica
   /** Where the handle's holders' wants replan. */
-  lanePlan: Pick<LanePlan, 'textChanged' | 'binaryChanged' | 'observing'>
+  lanePlan: LanePlan
   /** For the handle's stubs. */
-  roster: Pick<RosterStream, 'settled' | 'sentTo'>
+  roster: RosterStream
   /** For the handle's participants. */
-  incomingDemand: Pick<RoomDemand, 'watchesOf'>
+  incomingDemand: RoomDemand
   /** For the handle's writes. */
   acks: PendingDmAcks
   /** Hosts the members the handle admits, and evicts again one whose eviction failed. */
-  hosting: Pick<RoomHosting, 'lease' | 'evictLater'>
+  hosting: RoomHosting
 }
 
 /** One `Room.get()`'s handle on a room: its guards, its tail, the stubs it opened, its participants and its listeners,
@@ -67,12 +71,7 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
   readonly incarnation: RoomIncarnation
   /** What this process shares of the incarnation. */
   readonly replica: RoomReplica
-  // What the handle is to the room: its tail, its stubs, its listeners and the members it owns (`localParticipants`,
-  // `stubOf`). The replica derives the lanes' roles from them (`RoomReplica.reconsider()`), so each change is one
-  // transition: the handle changes the collection, then tells the replica in the same turn, through `own()`,
-  // `release()`, `attachStub()`, `detachStub()`, `tailChanged()` or `listenersChanged()`. A leave or a close the
-  // replica applies runs the other way: the replica disowns the member, the handle forgets it (`memberLeft()`,
-  // `teardown()`), and the replica reconsiders the handle.
+  // Update handle ownership and reconsider lanes in the same turn: the replica derives the lanes from it.
   /** `Room.get({ tail: true })`'s hold until a stub attaches and takes it. */
   private tail: TailHold | null = null
   private declaredGuards: RoomGuards | null = null
@@ -88,9 +87,9 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
   private readonly admissions: Admissions
   readonly writes: RoomWrites
 
-  private readonly lanePlan: RoomHandleOptions['lanePlan']
-  private readonly roster: RoomHandleOptions['roster']
-  private readonly incomingDemand: RoomHandleOptions['incomingDemand']
+  private readonly lanePlan: LanePlan
+  private readonly roster: RosterStream
+  private readonly incomingDemand: RoomDemand
 
   constructor({ replica, lanePlan, roster, incomingDemand, acks, hosting }: RoomHandleOptions) {
     this.replica = replica
@@ -102,14 +101,11 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
     this.remotes = new RoomRemotes({ state: this.state, adder: 'app' })
     this.local = new LocalHolder({ state: this.state, participants: this.localParticipants })
     this.admissions = new Admissions({ owner: this, replica, lanePlan, hosting })
-    this.writes = new RoomWrites({
-      owner: this,
-      incarnation: this.incarnation,
-      model: replica.model,
-      replica,
-      acks,
-      localParticipants: this.localParticipants,
-    })
+    this.writes = new RoomWrites({ owner: this, replica, acks, localParticipants: this.localParticipants })
+  }
+
+  messageMemory(): MemoryAccount {
+    return new MemoryAccount()
   }
 
   get model(): RoomModel {
@@ -134,18 +130,33 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
   }
 
   async join(options?: JoinOptions): Promise<LocalParticipant> {
+    const normalized = normalizeJoinOptions(options)
+    const joining = await getRoomPlane().call((store) => this.admitParticipant(store, normalized))
+    return await this.finishJoin(joining)
+  }
+
+  /** A server participant's join, as steps of the call `store` is of; `finishJoin()` finishes it once that call answered. */
+  async admitParticipant(
+    store: RoomStore,
+    { meta, selfDelivery, identity, hidden }: NormalizedJoinOptions,
+  ): Promise<ServerJoin> {
     this.assertNotKnownClosed()
-    const { meta, selfDelivery, identity, hidden } = normalizeJoinOptions(options)
     const admission = new Admission({ meta, identity, hidden })
     const participant = new ServerLocalParticipant({
       room: this,
       participant: { id: admission.id, meta, selfDelivery, identity },
       incomingDemand: this.incomingDemand,
     })
-    await this.admissions.admit(admission, () => {
+    await this.admissions.admit(store, admission, () => {
       this.localParticipants.set(admission.id, participant)
       this.replica.own(admission.id, this)
     })
+    return { admission, participant }
+  }
+
+  /** The participant `admitParticipant()` admitted, after its after-join hook: app code after the join's call answered. */
+  async finishJoin({ admission, participant }: ServerJoin): Promise<LocalParticipant> {
+    await this.admissions.afterJoin(admission)
     return participant
   }
 
@@ -174,12 +185,16 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
   publishFrame(framed: Uint8Array): Promise<ChannelPublishAck> {
     const frame = decodeBinaryFrame(framed)
     assert(frame !== null)
-    return this.writes.publishBinaryFrame(frame, framed, frame.text ? decodeFrameMessage(frame) : frame.payload)
+    return this.writes.publishBinaryFrame({
+      frame,
+      framed,
+      message: frame.text ? decodeFrameMessage(frame) : frame.payload,
+    })
   }
 
   async removeMember(id: string, cause: LeaveCause): Promise<void> {
     if (this.model.closed) return // close() already removed everyone
-    await evictMember(this.incarnation, id, cause)
+    await getRoomPlane().call((store) => evictMember(store, this.incarnation, id, cause))
     this.model.applyLeave(id, cause)
   }
 
@@ -240,7 +255,7 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
     // A client that joined through a stub gets the DM relayed (its `ackId` rides along) and answers with `dm-reply`.
     if (holder instanceof RoomStub) {
       if (envelope.fromMetaSeq !== undefined) {
-        this.replica.applyStamp(envelope.from, envelope as RoomDmEnvelope & SenderStamp)
+        this.replica.applyStamp(envelope.from, envelope)
       }
       const bodies = new MemberMessageBodies({ serialized, info, envelope })
       return holder.relayDm(bodies, envelope)
@@ -266,6 +281,10 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
     this.tail = new TailHold({ owner: this })
     // Text ingestion comes up before any stub exists.
     await withinRoomHorizon(this.replica.tailChanged(this))
+  }
+
+  get roomId(): string {
+    return this.id
   }
 
   tailExpired(): void {
@@ -340,6 +359,7 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
     // A page joins only where the telefunction that gave it the room decided who may.
     if (this.guards?.onBeforeJoin === undefined && this.guards?.anyoneCanJoin !== true) {
       throw new RoomError(
+        'JOIN_NOT_GUARDED',
         `A page called join() on room ${this.id}, but the telefunction that returned the room doesn't say who may ` +
           'join: call Room.guard(room, { onBeforeJoin }) there to admit whom you choose, or ' +
           'Room.guard(room, { anyoneCanJoin: true }) to admit anyone',
@@ -347,14 +367,17 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
     }
     this.assertNotKnownClosed()
     const admission = new Admission({ meta: ownMetadata(req.meta), identity: null, hidden: false })
-    await this.admissions.admit(admission, () => {
-      stub.addMember(req.reqId, admission.id, req.selfDelivery)
-      this.replica.pageEndChanged(stub, admission.id)
-      if (this.stubs.has(stub)) {
-        this.stubOf.set(admission.id, stub)
-        this.replica.own(admission.id, this)
-      }
-    })
+    await getRoomPlane().call((store) =>
+      this.admissions.admit(store, admission, () => {
+        stub.addMember(req.reqId, admission.id, req.selfDelivery)
+        this.replica.pageEndChanged(stub, admission.id)
+        if (this.stubs.has(stub)) {
+          this.stubOf.set(admission.id, stub)
+          this.replica.own(admission.id, this)
+        }
+      }),
+    )
+    await this.admissions.afterJoin(admission)
     return { id: admission.id, joinedAt: admission.joinedAt }
   }
 
@@ -390,7 +413,7 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
 
   /** A stub that is not attached holds no lanes. */
   private holdsLanes(holder: LaneHolder): boolean {
-    return holder === this.local || this.stubs.has(holder as RoomStub)
+    return holder === this.local || (holder instanceof RoomStub && this.stubs.has(holder))
   }
 
   /** Whether this handle observes the room: a client stub, a participant, or a listener besides the package fields'. */
@@ -398,7 +421,7 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
     return this.stubs.size > 0 || this.localParticipants.size > 0 || this.state.ownListenerCount > 0
   }
 
-  /** Runs the package fields on the handle's view while it is observed, and stops them when it no longer is. */
+  /** Runs the package fields on the handle's view while it is observed, and stops them once it isn't. */
   syncFields(): void {
     if (this.isObserved()) this.state.attachFields()
     else this.state.detachFields()

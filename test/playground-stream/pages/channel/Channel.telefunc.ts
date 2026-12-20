@@ -1,6 +1,8 @@
 export {
   onChannelInit,
   onChannelAbortTest,
+  onChannelAbortUnsendable,
+  onChannelCounted,
   onChannelPerSendAck,
   onChannelHookInstrument,
   onChannelBinary,
@@ -70,9 +72,10 @@ export {
 import { prepareIteratorAck, sendIteratorAck, type IteratorAckOptions } from './iteratorAckProbe'
 import { sendOwnBytes, listenOwnBytesAlone, listenOwnBytesBeside } from './ownBytesProbe'
 
-import { Channel, Abort, Broadcast, BroadcastChannel, config } from 'telefunc'
+import { Channel, Abort, Broadcast, BroadcastChannel, NetworkError, config } from 'telefunc'
 import { cleanupState } from '../../cleanup-state'
 import { cutWireSockets } from '../../wire-sockets'
+import { onServerAction, forgetServerAction } from '../../server-actions'
 
 type ServerMessage = { type: 'tick'; count: number } | { type: 'echo'; text: string } | { type: 'welcome' }
 type ClientMessage = { type: 'ping' } | { type: 'echo'; text: string }
@@ -80,23 +83,6 @@ type Ack = string
 type ClientToServer = (msg: ClientMessage) => Ack
 type ServerToClient = (msg: ServerMessage) => Ack
 type CloseError = { message?: string; abortValue?: unknown } | undefined
-
-function exerciseChannelTypeApi() {
-  const ch = new Channel<(msg: string) => undefined, (msg: number) => Promise<void>>({ ack: true })
-
-  const ackFromClient: Promise<void> = ch.send(1)
-  void ackFromClient
-
-  ch.listen((msg) => {
-    const text: string = msg
-    void text
-    return undefined
-  })
-
-  const oneWay = new Channel<never, (msg: string) => void>()
-  const ackFromServer: Promise<void> = oneWay.send('hello', { ack: true })
-  void ackFromServer
-}
 
 function formatCloseError(err: CloseError): string {
   if (!err) return 'none'
@@ -106,8 +92,10 @@ function formatCloseError(err: CloseError): string {
 
 async function onChannelInit() {
   const ch = new Channel<ClientToServer, ServerToClient>({ ack: true })
+  // A send the channel's end rejects: closed, aborted, or its connection gone (its page left, or lost).
   const swallowClosedChannel = (err: any) => {
-    if (ch.isClosed && (err?.name === 'ChannelClosedError' || err instanceof Abort)) return
+    if (ch.isClosed && (err?.name === 'ChannelClosedError' || err instanceof Abort || err instanceof NetworkError))
+      return
     throw err
   }
 
@@ -158,6 +146,39 @@ async function onChannelAbortTest() {
     ch.abort({ reason: 'test-abort', code: 42 })
   }, 400)
   return { channel: ch.client }
+}
+
+/** A channel whose server writes each message it gets to `cleanupState[`counted_${id}`]`, in order, and answers it. */
+async function onChannelCounted() {
+  const ch = new Channel<(msg: string) => string, never>()
+  const id = crypto.randomUUID()
+  const got: string[] = []
+  ch.listen((msg) => {
+    got.push(msg)
+    cleanupState[`counted_${id}`] = JSON.stringify(got)
+    return `ack:${msg}`
+  })
+  return { id, channel: ch.client }
+}
+
+/** A channel the server aborts, before or once its page opened it, with a reason it can't send: one JSON can't hold, or
+ *  one past the 320 MiB a channel holds by default (`maxChannelMemory`). `cleanupState[`abortUnsendable_${id}`]` says what the `abort()` call did. */
+async function onChannelAbortUnsendable(reason: 'circular' | 'oversize', beforeOpen: boolean) {
+  const ch = new Channel<never, never>()
+  const id = crypto.randomUUID()
+  const abort = () => {
+    const circular: { self?: unknown } = {}
+    circular.self = circular
+    try {
+      ch.abort(reason === 'circular' ? circular : 'x'.repeat(320 * 1024 * 1024 + 1))
+      cleanupState[`abortUnsendable_${id}`] = 'returned'
+    } catch (err) {
+      cleanupState[`abortUnsendable_${id}`] = `threw ${err instanceof Error ? err.constructor.name : typeof err}`
+    }
+  }
+  if (beforeOpen) abort()
+  else ch.onOpen(abort)
+  return { id, channel: ch.client }
 }
 
 /**
@@ -248,12 +269,12 @@ async function onChannelAckListenerAbort() {
   return { channel: ch.client }
 }
 
-type HeldBytesState = { channel: { heldBytes: number } | undefined; lateAnswer: Promise<void> }
-/** The channel `onChannelHeldBytes` reads what it holds of, once a listener's late answer went. */
-const heldBytesState = ((globalThis as Record<symbol, unknown>)[Symbol.for('telefunc__heldBytesState')] ??= {
-  channel: undefined,
-  lateAnswer: Promise.resolve(),
-}) as HeldBytesState
+type HeldBytesState = { channel: object | undefined; lateAnswer: Promise<void> }
+declare global {
+  /** What `onChannelHeldBytes` reads of the channel a row made, once a listener's late answer went. */
+  var telefuncHeldBytesState: HeldBytesState | undefined
+}
+const heldBytesState = (globalThis.telefuncHeldBytesState ??= { channel: undefined, lateAnswer: Promise.resolve() })
 
 /** A listener's `Abort` ends the channel from inside the delivery of the message it got. */
 async function onChannelListenerAbortHolds() {
@@ -261,7 +282,7 @@ async function onChannelListenerAbortHolds() {
   ch.listen(() => {
     throw Abort('stop')
   })
-  heldBytesState.channel = ch as unknown as { heldBytes: number }
+  heldBytesState.channel = ch
   return { channel: ch.client }
 }
 
@@ -269,23 +290,25 @@ async function onChannelListenerAbortHolds() {
 async function onChannelLateAnswerHolds() {
   const ch = new Channel<(msg: string) => string, never>()
   const closed = new Promise<void>((resolve) => ch.onClose(() => resolve()))
-  let markAnswered!: () => void
-  heldBytesState.lateAnswer = new Promise((resolve) => {
-    markAnswered = resolve
-  })
+  const { promise: lateAnswer, resolve: markAnswered } = Promise.withResolvers<void>()
+  heldBytesState.lateAnswer = lateAnswer
   ch.listen(async (msg) => {
     if (msg !== 'late') return msg
     await closed
     setTimeout(markAnswered)
     return msg
   })
-  heldBytesState.channel = ch as unknown as { heldBytes: number }
+  heldBytesState.channel = ch
   return { channel: ch.client }
 }
 
 async function onChannelHeldBytes() {
   await heldBytesState.lateAnswer
-  return heldBytesState.channel!.heldBytes
+  const { channel } = heldBytesState
+  if (!channel) throw new Error('No channel held bytes yet')
+  const heldBytes = (channel as { _memory?: { heldBytes?: unknown } })._memory?.heldBytes
+  if (typeof heldBytes !== 'number') throw new Error('Expected a server channel')
+  return heldBytes
 }
 
 async function onChannelAckListenerBug() {
@@ -485,20 +508,15 @@ async function onChannelLongerCloseAfterPeer() {
   return { channel: ch.client }
 }
 
-// Global store keyed by channel id — survives across telefunc invocations.
-const SERVER_CLOSE_RECONNECT_STORE_KEY = Symbol.for('telefunc__serverCloseReconnectStore')
-function getServerCloseReconnectStore(): Map<string, Channel<never, (msg: string) => string>> {
-  return ((globalThis as any)[SERVER_CLOSE_RECONNECT_STORE_KEY] ??= new Map())
-}
-
 /**
  * Channel for reconnect-tolerant server-initiated close semantics.
- * After opening, the test triggers send({ack:true}) + close() via /api/server-close-trigger
- * while the client is offline.  The buffered frames are replayed after reconnect; the
- * client acks; both sides close cleanly.
+ * After opening, the test runs the server action `serverClose_<id>` while the client is offline: the server sends with
+ * `{ ack: true }` and closes. The buffered frames are replayed after reconnect; the client acks; both sides close
+ * cleanly.
  *
  * cleanupState keys:
- *   serverClose_<id>_closeResult     = 'pending' | '0' | '1'
+ *   serverClose_<id>_ackResult        = 'pending' | the client's answer | 'error'
+ *   serverClose_<id>_closeResult      = 'pending' | 'clean' | the close's error name
  *   serverClose_<id>_serverOnCloseErr = 'pending' | 'none' | error message
  */
 async function onChannelServerPendingAckCloseReconnectOpen() {
@@ -506,12 +524,31 @@ async function onChannelServerPendingAckCloseReconnectOpen() {
   const id = ch.id
   cleanupState[`serverClose_${id}_closeResult`] = 'pending'
   cleanupState[`serverClose_${id}_serverOnCloseErr`] = 'pending'
-  getServerCloseReconnectStore().set(id, ch)
+  onServerAction(`serverClose_${id}`, () => {
+    void recordAck(ch)
+    // As long as the server keeps the channel for its page that went away (`reconnectTimeout`, 60 s): the page reconnects
+    // once it is back, and a backoff step of up to 5 s later.
+    void recordClose(ch, 60_000)
+  })
   ch.onClose((err) => {
-    getServerCloseReconnectStore().delete(id)
+    forgetServerAction(`serverClose_${id}`)
     cleanupState[`serverClose_${id}_serverOnCloseErr`] = formatCloseError(err as CloseError)
   })
   return { channel: ch.client, channelId: id }
+}
+
+async function recordAck(ch: Channel<never, (msg: string) => string>) {
+  cleanupState[`serverClose_${ch.id}_ackResult`] = 'pending'
+  try {
+    cleanupState[`serverClose_${ch.id}_ackResult`] = String(await ch.send('offline-close', { ack: true }))
+  } catch {
+    cleanupState[`serverClose_${ch.id}_ackResult`] = 'error'
+  }
+}
+
+async function recordClose(ch: Channel<never, (msg: string) => string>, timeout: number) {
+  const outcome = await ch.close({ timeout })
+  cleanupState[`serverClose_${ch.id}_closeResult`] = outcome?.name ?? 'clean'
 }
 
 /**
@@ -791,7 +828,7 @@ async function onChannelBinaryBurst() {
   return { channel: ch.client, channelId: ch.id }
 }
 
-async function sendFitted(ch: Channel<any, string>, message: string): Promise<boolean> {
+async function sendFitted<ClientToServer>(ch: Channel<ClientToServer, string>, message: string): Promise<boolean> {
   try {
     await ch.send(message)
     return true
@@ -805,6 +842,7 @@ async function sendFitted(ch: Channel<any, string>, message: string): Promise<bo
  * `ticks` times, none of them awaited, until one is refused.
  * cleanupState keys:
  *   paced_<id> = why that send was refused, or `done`
+ *   paced_<id>_closed = `yes` once the channel closed
  */
 async function onChannelPaced() {
   const ch = new Channel<(run: { burst: number; tick: number; everyMs: number; ticks: number }) => void, never>()
@@ -819,6 +857,9 @@ async function onChannelPaced() {
       void ch.sendBinary(new Uint8Array(tick)).catch(refused)
     }
     cleanupState[`paced_${ch.id}`] = refusal ?? 'done'
+  })
+  ch.onClose(() => {
+    cleanupState[`paced_${ch.id}_closed`] = 'yes'
   })
   return { channel: ch.client, channelId: ch.id }
 }
@@ -852,11 +893,11 @@ async function onChannelTextBurst() {
   return { channel: ch.client, channelId: id }
 }
 
-/** As it opens, sends 500 small messages without awaiting them. */
+/** As it opens, sends 2,000 small messages without awaiting them. */
 async function onChannelOpenBurst() {
   const ch = new Channel<never, number>()
   ch.onOpen(() => {
-    for (let seq = 0; seq < 500; seq++) void ch.send(seq).catch(() => {})
+    for (let seq = 0; seq < 2000; seq++) void ch.send(seq).catch(() => {})
   })
   return { channel: ch.client }
 }
@@ -897,7 +938,7 @@ async function onChannelLinkShare() {
 /** A broadcast that publishes `count` bodies of `bytes`, `lossy` or not, closes or aborts, as a channel beside it asks,
  *  and answers its pings.
  *  After `'away'`, the page's next publish drops its connections: one body follows on the cut wire, ahead of that
- *  publish's receipt, and 16 more while the page is away (it retries after 500 ms). `'last'` answers the ordinal of the
+ *  publish's receipt, and 16 more while the page is away (the card has it wait its whole first delay, 500 ms). `'last'` answers the ordinal of the
  *  newest `<ordinal>:…` text its server subscription got. `'past memory'` publishes three bodies, then one of 3 MiB. */
 async function onChannelPublishesBehind(
   bytes = 4 * 1024 * 1024,
@@ -923,7 +964,7 @@ async function onChannelPublishesBehind(
       setTimeout(cutWireSockets, 50)
       return 'cut'
     }
-    if (msg === 'close') return String(await broadcast.close({ timeout: 20_000 }))
+    if (msg === 'close') return (await broadcast.close({ timeout: 20_000 }))?.name ?? 'clean'
     if (msg === 'abort') {
       // In the same turn, so the abort comes while all but the first still wait for the wire.
       publish(3)
@@ -1016,7 +1057,7 @@ async function onChannelsQueuedBeforeReturn() {
         await channel.sendBinary(new Uint8Array(1024 * 1024))
         return 'delivered'
       } catch (err) {
-        return (err as Error).name
+        return err instanceof Error ? err.name : String(err)
       }
     }
     const queued = queuedOutcome()
@@ -1160,7 +1201,7 @@ async function onChannelConfigChecks() {
       config.channel = { pingInterval: 1000, ...channel }
       return null
     } catch (err) {
-      return (err as Error).message
+      return err instanceof Error ? err.message : String(err)
     }
   }
   return {
@@ -1202,7 +1243,7 @@ async function onChannelAwaitedFromOffline() {
         await ch.sendBinary(new Uint8Array(bytes))
         sends.push('sent')
       } catch (err) {
-        sends.push((err as Error).message)
+        sends.push(err instanceof Error ? err.message : String(err))
       }
     }
     cleanupState[`awaitedFromOffline_${ch.id}`] = JSON.stringify(sends)
@@ -1211,15 +1252,16 @@ async function onChannelAwaitedFromOffline() {
   return { channel: ch.client, channelId: ch.id }
 }
 
-// 2 MiB is these 2,096,631 UTF-8 bytes, the two quotes around them, a frame's 7 bytes and a held send's 512.
+// A channel's limit, 2 MiB less the eighth kept for sends waiting for room, is these 1,834,487 UTF-8 bytes, the two
+// quotes around them, a frame's 7 bytes and a held send's 512.
 const atLimitTexts = {
-  twoBytes: `${'é'.repeat(1_048_315)}x`,
-  threeBytes: '€'.repeat(698_877),
-  fourBytes: `${'😀'.repeat(524_157)}xxx`,
+  twoBytes: `${'é'.repeat(917_243)}x`,
+  threeBytes: `${'€'.repeat(611_495)}xx`,
+  fourBytes: `${'😀'.repeat(458_621)}xxx`,
 }
 
-/** A channel sending, as its first send, the text of `kind` that fits `maxMemory` to the byte, or one byte more. Told, it
- *  closes: `maxMemory` is the server's, and the next channel needs all of it.
+/** A channel sending, as its first send, the text of `kind` that fits its limit to the byte, or one byte more. Told, it
+ *  closes: `maxMemory` is the server's, and the next channel needs all it may hold.
  *  cleanupState: atLimit_<kind>_<fits|over> = `accepted`, or why the send was refused. */
 async function onChannelAtLimit(kind: keyof typeof atLimitTexts, over: boolean) {
   const ch = new Channel<never, string>()
@@ -1230,7 +1272,7 @@ async function onChannelAtLimit(kind: keyof typeof atLimitTexts, over: boolean) 
       await ch.send(over ? `${atLimitTexts[kind]}x` : atLimitTexts[kind], { ack: true })
     } catch (err) {
       // The page has no listener to answer the send that went.
-      if ((err as Error).name === 'ChannelOverflowError') cleanupState[name] = (err as Error).message
+      if (err instanceof Error && err.name === 'ChannelOverflowError') cleanupState[name] = err.message
     }
     ch.close()
   })
@@ -1270,9 +1312,7 @@ async function onChannelCreditFailure() {
     const sends = Array.from({ length: 300 }, () => ch.send('x'))
     ch.abort('capacity-failure')
     void Promise.allSettled(sends).then((results) => {
-      cleanupState[`credit_${ch.id}`] = String(
-        results.some((r) => r.status === 'rejected' && r.reason.abortValue === 'capacity-failure'),
-      )
+      cleanupState[`credit_${ch.id}`] = String(results.every((r) => r.status === 'fulfilled'))
     })
   })
   return { channel: ch.client }

@@ -1,12 +1,12 @@
 export { DemandExchange }
-export type { DemandExchangeOptions }
 
+import { getRoomPlane } from '../../backend/plane.js'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import type { RoomCtrlEnvelope } from '../../shared/protocol.js'
 import { Slice } from '../../shared/Slice.js'
-import type { DemandEntry, RoomIncarnation } from '../protocol.js'
-import { reportRoomError } from '../reportRoomError.js'
-import { GossipOutbox } from '../GossipOutbox.js'
+import type { DemandEntry, RoomIncarnation } from '../common/protocol.js'
+import { reportRoomError } from '../common/reportRoomError.js'
+import { GossipOutbox } from './GossipOutbox.js'
 import { DemandReport, type DemandReportOwner } from './DemandReport.js'
 import type { RoomDemand } from './RoomDemand.js'
 import { commitLane, controlLane, decodeDemandPage, encodeRoomRecord } from './lanes.js'
@@ -69,9 +69,11 @@ class DemandExchange implements DemandReportOwner {
     const ask: DemandAsk = { __r: 'demand-ask', instance: this.outgoingDemand.instance }
     if (of) ask.of = of
     // A stale commit is a closed room's, which has no demand.
-    void commitLane(controlLane(this.incarnation.id, this.incarnation.inc), encodeRoomRecord(ask)).catch(
-      reportRoomError,
-    )
+    void commitLane(
+      getRoomPlane().direct,
+      controlLane(this.incarnation.id, this.incarnation.inc),
+      encodeRoomRecord(ask),
+    ).catch(reportRoomError)
   }
 
   /** The demand lane stopped: what the other processes told lapses unread. */
@@ -103,9 +105,9 @@ class DemandExchange implements DemandReportOwner {
   }
 
   private async tellAll(): Promise<void> {
-    this.gossip.push({ again: true })
+    this.gossip.push({ kind: 'again', again: true })
     const slice = new Slice()
     for (const _ of this.outgoingDemand.all()) if (slice.over) await slice.next()
-    this.gossip.push({ again: false })
+    this.gossip.push({ kind: 'again', again: false })
   }
 }

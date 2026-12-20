@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import {
   onReturnReadableStream,
   onReturnAsyncGenerator,
+  onReadRequestUser,
   onReturnGeneratorWithMeta,
   onReturnEmptyGenerator,
   onReturnDelayedStream,
@@ -31,9 +32,21 @@ import {
   onReturnFinishedAndEndlessStreams,
   onReturnFailingStream,
   onGeneratorFinallyThrows,
+  onYieldLargeString,
+  onReturnPromiseOfLargeString,
+  onReturnStreamWithEmptyChunk,
+  onStreamThenCircular,
+  onReadUpload,
   onReturnAsyncGenerator as onNextCall,
 } from './Streaming.telefunc'
-import { Abort as TelefuncAbort, abort } from 'telefunc/client'
+import { Abort as TelefuncAbort, abort, withContext } from 'telefunc/client'
+
+async function readRequestUser(user: string) {
+  const read = withContext(onReadRequestUser, { headers: { 'x-test-user': user } })
+  const users: (string | null)[] = []
+  for await (const value of read()) users.push(value)
+  return users
+}
 
 function Streaming() {
   const [result, setResult] = useState<string>('')
@@ -128,6 +141,17 @@ function Streaming() {
         }}
       >
         Empty generator
+      </button>
+
+      <button
+        id="test-request-context"
+        onClick={async () => {
+          setResult('')
+          const users = await Promise.all([readRequestUser('alice'), readRequestUser('bob')])
+          setResult(JSON.stringify(users))
+        }}
+      >
+        Concurrent request context
       </button>
 
       <pre id="streaming-result">{result}</pre>
@@ -482,7 +506,7 @@ function Streaming() {
           try {
             for await (const v of onGeneratorThrowsNonObject()) values.push(v)
             setResult(JSON.stringify({ error: false, values }))
-          } catch (e: any) {
+          } catch (e) {
             setResult(JSON.stringify({ error: true, isBug: !(e instanceof TelefuncAbort), values }))
           }
         }}
@@ -767,8 +791,8 @@ function Streaming() {
           abort(returned)
           try {
             setResult(JSON.stringify({ firstBytes: await firstDone }))
-          } catch (err: any) {
-            setResult(JSON.stringify({ error: err.message }))
+          } catch (err) {
+            setResult(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }))
           }
         }}
       >
@@ -785,7 +809,9 @@ function Streaming() {
           let secondBytes = 0
           for (let i = 0; i < 7; i++) {
             await new Promise((resolve) => setTimeout(resolve, 1000))
-            secondBytes += (await reader.read()).value!.byteLength
+            const read = await reader.read()
+            if (read.done) throw new Error('The second stream ended early')
+            secondBytes += read.value.byteLength
           }
           reader.releaseLock()
           secondBytes += await byteCount(second)
@@ -800,10 +826,11 @@ function Streaming() {
         onClick={async () => {
           setResult('')
           const { file, stream } = await onReturnFileBesideLargeStream()
-          setResult(JSON.stringify({ fileBytes: file.size, streamBytes: await byteCount(stream) }))
+          const fileBytes = Array.from(new Uint8Array(await file.arrayBuffer()))
+          setResult(JSON.stringify({ fileBytes, streamBytes: await byteCount(stream) }))
         }}
       >
-        A large file beside a large stream
+        A slow file beside a large stream
       </button>
 
       <button
@@ -822,7 +849,11 @@ function Streaming() {
       </button>
       <button
         id="test-many-tiny-chunks-cancel"
-        onClick={() => (returnedRef.current as ReadableStreamDefaultReader).cancel()}
+        onClick={() => {
+          const reader = returnedRef.current
+          if (!(reader instanceof ReadableStreamDefaultReader)) throw new Error('No stream of tiny chunks is read')
+          return reader.cancel()
+        }}
       >
         Cancel the stream of tiny chunks
       </button>
@@ -859,6 +890,67 @@ function Streaming() {
         }}
       >
         One 256 MiB chunk
+      </button>
+
+      <button
+        id="test-values-larger-than-a-part"
+        onClick={async () => {
+          setResult('')
+          const yielded: string[] = []
+          for await (const value of onYieldLargeString()) yielded.push(value)
+          const { promise } = await onReturnPromiseOfLargeString()
+          const resolved = await promise
+          const chunks: number[][] = []
+          for await (const chunk of await onReturnStreamWithEmptyChunk()) chunks.push(Array.from(chunk))
+          setResult(
+            JSON.stringify({
+              yielded: yielded.map((value) => (value === 'x'.repeat(3_000_000) ? 'x * 3e6' : value)),
+              resolved: resolved === 'y'.repeat(3_000_000) ? 'y * 3e6' : resolved.length,
+              chunks,
+            }),
+          )
+        }}
+      >
+        Values larger than a channel part
+      </button>
+
+      <button
+        id="test-stream-then-circular"
+        onClick={async () => {
+          setResult('')
+          try {
+            await onStreamThenCircular()
+            setResult(JSON.stringify({ error: 'none' }))
+          } catch (err) {
+            setResult(JSON.stringify({ error: (err as Error).message }))
+          }
+        }}
+      >
+        Stream beside a value that can't be serialized
+      </button>
+
+      <button
+        id="test-upload-chunk-not-bytes"
+        onClick={async () => {
+          setResult('')
+          const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              // A string, as a JavaScript app enqueues one.
+              controller.enqueue('str' as unknown as Uint8Array)
+              controller.close()
+            },
+          })
+          let call = 'resolved'
+          let read = ''
+          try {
+            read = await onReadUpload(stream)
+          } catch (err) {
+            call = (err as Error).message
+          }
+          setResult(JSON.stringify({ call, read }))
+        }}
+      >
+        Upload a chunk that isn't a Uint8Array
       </button>
 
       {(['finish-first', 'cancel-first'] as const).map((order) => (

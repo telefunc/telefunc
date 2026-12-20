@@ -1,5 +1,5 @@
 export { WantsIndex }
-export type { Affected, WantsIndexOptions, WantsIndexOwner }
+export type { WantsIndexOwner }
 
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import { getOrCreate } from 'telefunc/__internal'
@@ -189,9 +189,10 @@ class WantsIndex {
    *  after it: the change flipped it only where no other holder receives the pair. */
   namedPairChange(
     holder: LaneHolder,
-    { member: scope, track, on }: BinaryWantChange & { track: TrackKey },
+    change: BinaryWantChange & { track: TrackKey },
     member: string,
   ): [before: boolean, after: boolean] {
+    const { member: scope, track, on } = change
     const coverers = [this.everyMember.get(track), this.members.get(member)?.get(track)]
     const others = this.coveredBy(member, track, coverers, holder)
     if (others || holder.suppressedMembers().has(member)) return [others, others]

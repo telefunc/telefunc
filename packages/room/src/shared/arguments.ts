@@ -2,6 +2,7 @@ export {
   assertKnownOptions,
   assertPublishOptions,
   isRecord,
+  ownDelivered,
   ownMessage,
   ownMetadata,
   ownLeaveCause,
@@ -12,8 +13,10 @@ export {
   unknownLeaveCause,
   senderSnapshot,
   ownMetaArgument,
+  ownParticipantRef,
   recipientId,
 }
+export type { NormalizedJoinOptions, OwnedParticipantRef }
 
 import { parse } from '@brillout/json-serializer/parse'
 import { isObject } from 'telefunc/__internal'
@@ -22,6 +25,7 @@ import { assertUsage } from '../utils/assert.js'
 import { assignAttributes } from './MemberMeta.js'
 import { freezeMeta } from './freezeMeta.js'
 import type { JoinOptions, LeaveCause, ParticipantMeta, PublishOptions, RoomMeta, Sender } from '../types.js'
+import { assert } from '../utils/assert.js'
 
 function assertPublishOptions(options: PublishOptions | undefined): void {
   assertKnownOptions(options, ['track', 'lossy', 'retain'], 'publish()')
@@ -40,15 +44,26 @@ function assertPublishOptions(options: PublishOptions | undefined): void {
 function isRecord(value: unknown): value is Record<string, unknown> {
   if (!isObject(value) || Array.isArray(value)) return false
   const prototype = Object.getPrototypeOf(value)
-  return prototype === null || (Object.getPrototypeOf(prototype) === null && prototype.constructor?.name === 'Object')
+  // This realm's plain objects first; one from another realm has its own `Object.prototype`.
+  if (prototype === Object.prototype || prototype === null) return true
+  return Object.getPrototypeOf(prototype) === null && prototype.constructor?.name === 'Object'
 }
 /** A value as it is now, detached from the caller's object: what its receivers decode. */
-function ownMessage<T>(value: T): T {
-  return parse(stringify(value)) as T
+function ownMessage(value: unknown): unknown {
+  return parse(stringify(value))
+}
+/** A delivered value of the listener's own, which it may write into or transfer without touching another's. */
+function ownDelivered<T>(value: T): T {
+  if (typeof value !== 'object' || value === null) return value
+  if (value instanceof Uint8Array) return new Uint8Array(value) as T
+  return ownMessage(value) as T
 }
 /** Take ownership of metadata at a state boundary and expose only the owned value, frozen. */
-function ownMetadata<T extends RoomMeta | ParticipantMeta>(meta: T): T {
-  return freezeMeta(ownMessage(meta))
+function ownMetadata(meta: RoomMeta | ParticipantMeta): Record<string, unknown> {
+  const owned = ownMessage(meta)
+  // A record decodes as a record.
+  assert(isRecord(owned))
+  return freezeMeta(owned)
 }
 function ownLeaveCause(cause: LeaveCause): LeaveCause {
   return Object.freeze({ ...cause })
@@ -91,13 +106,9 @@ function assertParticipantIdentity(identity: unknown, where: string): asserts id
 function assertKnownOptions(options: object | null | undefined, known: readonly string[], what: string): void {
   for (const key of Object.keys(options ?? {})) assertUsage(known.includes(key), `Unknown ${what} option: ${key}`)
 }
+type NormalizedJoinOptions = { meta: ParticipantMeta; selfDelivery: boolean; identity: string | null; hidden: boolean }
 /** Validates `join(options)` and resolves each option's default. */
-function normalizeJoinOptions(options: JoinOptions | undefined): {
-  meta: ParticipantMeta
-  selfDelivery: boolean
-  identity: string | null
-  hidden: boolean
-} {
+function normalizeJoinOptions(options: JoinOptions | undefined): NormalizedJoinOptions {
   assertUsage(options === undefined || isRecord(options), 'join() options should be an object')
   assertKnownOptions(options, ['meta', 'selfDelivery', 'identity', 'hidden'], 'join()')
   const meta = options?.meta ?? {}
@@ -117,4 +128,17 @@ function normalizeJoinOptions(options: JoinOptions | undefined): {
     identity: options?.identity ?? null,
     hidden: options?.hidden ?? false,
   }
+}
+
+type OwnedParticipantRef = { kind: 'id'; id: string } | { kind: 'identity'; identity: string }
+function ownParticipantRef(target: unknown): OwnedParticipantRef {
+  assertUsage(isObject(target), 'The participant ref should be { id } or { identity }')
+  if (Object.hasOwn(target, 'id')) {
+    const { id } = target
+    assertUsage(typeof id === 'string' && id.length > 0, 'The participant { id } should be a non-empty string')
+    return { kind: 'id', id }
+  }
+  const { identity } = target
+  assertParticipantIdentity(identity, 'The participant ref { identity }')
+  return { kind: 'identity', identity }
 }

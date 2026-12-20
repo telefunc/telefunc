@@ -41,8 +41,9 @@ type PublishResult = OrderingInfo
  * was unsubscribed.
  */
 type SubscriptionDriver<Source> = {
-  /** Returns the attempt at once, establishing or ready; throws a refusal it knows now. */
-  subscribe(source: Source, receiver: BackendReceiver): DriverAttempt
+  /** Returns the attempt at once, establishing or ready; throws a refusal it knows now. `holder` names the consumer
+   *  `receiver` reaches on this host: a commit its attempts' sources carry reaches it once, through one of them. */
+  subscribe(source: Source, receiver: BackendReceiver, holder: string): DriverAttempt
   /** This host's key, read at each subscribe: absent, the process; on Cloudflare this session DO's incarnation, and a
    *  usage error outside one. */
   hostKey?(): string
@@ -50,20 +51,19 @@ type SubscriptionDriver<Source> = {
 
 /**
  * What `installBackend()` installs: Broadcast's driver, and the driver of each other plane it serves. An ordering's
- * `seq` is a positive safe integer that grows with every publish on a key, of either kind; its `timestamp` is a
- * non-negative safe integer (ms) that never goes back on a key.
+ * `seq` is a positive safe integer that grows with every publish on a key, of either kind, unless a failover replaced
+ * the key's history; its `timestamp` is a non-negative safe integer (ms).
  */
 type BroadcastDriver = SubscriptionDriver<BroadcastRoute> & {
   /** Keeps `payload` past the call only as a copy: the caller reuses its bytes. A publish this host makes after
-   *  `subscribe()` returned reaches that subscription, so a driver whose publish can overtake its own subscribe (Redis,
-   *  on its two connections) holds the publish until the subscription is ready. */
+   *  `subscribe()` returned reaches that subscription. */
   publish<Kind extends BroadcastKind>(
     route: BroadcastRoute<Kind>,
     payload: BroadcastPayload<Kind>,
   ): PublishResult | Promise<PublishResult>
-  /** Memory only, as it fixes a publish's recipients as it publishes: the `seq` of `key`'s last publish, so a consumer
-   *  joining a live attempt skips what was published before it. */
-  published?(key: string): number
+  /** Memory only, as it fixes a publish's recipients as it publishes: while publishes made from listeners wait, queues
+   *  `then` behind them and returns true, so a consumer that joins meanwhile skips what was published before it. */
+  afterQueued?(then: () => void): boolean
   /** The planes this backend serves; each is built on its first `backendPlane()` call, given the `kit` the extension
    *  passes it. */
   readonly planes?: readonly PlaneServer[]
@@ -90,6 +90,7 @@ type PlaneServer = { readonly key: PlaneKey; build(kit: never): unknown; readonl
 
 /** The key `Key` types, by its name, which the compiler checks against `Key`. */
 function planeKey<Key extends PlaneKey>(name: Key extends PlaneKey<infer Name> ? Name : never): Key {
+  // `Key`'s brand is a type only, which no runtime symbol carries.
   return Symbol.for(name) as Key
 }
 
@@ -107,7 +108,9 @@ function servePlane<Key extends PlaneKey>(
 /**
  * Core's end of one attempt. Deliver each source's messages in `seq` order, as they arrive: one that comes before the
  * attempt's first `ready` is kept by core and reaches the consumers right after it, and one after a loss goes out as
- * it arrives. What a receiver throws is a bug the driver reports: it goes on with its other receivers and messages.
+ * it arrives. Where a failover replaced what was delivered, the new history goes out in its own order, its first
+ * message marked `rewound`. What a receiver throws is a bug the driver reports: it goes on with its other receivers and
+ * messages.
  */
 type BackendReceiver = {
   deliver(payload: BackendPayload, ordering: OrderingInfo): void
@@ -140,6 +143,9 @@ abstract class DriverAttempt {
   /** Core stops listening first, calls it at most once and never on a closed attempt, and waits on nothing it returns:
    *  what it throws or rejects with is logged. */
   abstract unsubscribe(): Promise<void>
+
+  /** Releases a closed attempt after consumers see the refusal and before reporting. */
+  releaseAfterClose?(): void
 
   /** `lost` on a drop, `ready` again after it, `closed` with the reason. */
   protected transition(state: Exclude<AttemptState, 'establishing'>, reason?: unknown): void {

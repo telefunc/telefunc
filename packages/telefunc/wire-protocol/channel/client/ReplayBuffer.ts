@@ -1,10 +1,14 @@
 export { ReplayBuffer }
+export type { ReplayEntry, Stall }
 
+import type { OutboundFrameKind } from './ClientConnection.js'
+import { readTag } from '../../wire/header.js'
 import { replayKindOf, type ReplayKind } from '../../wire/tags.js'
 import { assert } from '../../../utils/assert.js'
 import { SeqQueue } from '../SeqQueue.js'
 
-/** Sent sequenced frames till their peer acks them, in queues by tag; a data queue evicts its oldest past its budget. */
+/** Sent sequenced frames, each with the kind it was sent with, till their peer acks them, in queues by tag; a data
+ *  queue evicts its oldest past its budget. */
 class ReplayBuffer {
   /** Each kind's queue, made at its first frame. */
   private readonly queues: Partial<Record<ReplayKind, ReplayQueue>> = {}
@@ -14,6 +18,23 @@ class ReplayBuffer {
   private pushedSeq = 0
   /** The highest seq the peer acknowledged. */
   private acknowledgedSeq = 0
+  private stallDate: Stall | null = null
+
+  /** Since when what was handed out past what the peer acknowledged has waited for it: dated at a loss, and only the
+   *  peer acknowledging more clears it. */
+  get stall(): Stall | null {
+    return this.stallDate
+  }
+
+  /** The highest seq the peer acknowledged. */
+  get acknowledged(): number {
+    return this.acknowledgedSeq
+  }
+
+  /** A try was lost at `at`: what the peer hasn't acknowledged is dated from then, unless it is already. */
+  dateStall(at: number): void {
+    if (this.stallDate === null && this.acknowledgedSeq < this.issuedSeq) this.stallDate = { since: at }
+  }
 
   /** The last seq handed out (see `nextSeq`). */
   get seq(): number {
@@ -30,14 +51,15 @@ class ReplayBuffer {
     return ++this.issuedSeq
   }
 
-  /** Stores a frame, its seq no less than the last pushed, in its queue; none larger than the queue's budget. */
-  push(seq: number, frame: Uint8Array<ArrayBuffer>): void {
+  /** Stores a frame, its kind and when its connection handed it among all its channels' frames (`handed`), its seq no
+   *  less than the last pushed, in its queue; none larger than the queue's budget. */
+  push(seq: number, frame: Uint8Array<ArrayBuffer>, kind: OutboundFrameKind, handed: number): void {
     assert(seq <= this.issuedSeq)
     assert(seq >= this.pushedSeq)
     this.pushedSeq = seq
-    const kind = replayKindOf(frame[0]!)
-    const queue = (this.queues[kind] ??= new ReplayQueue(this.budgets[kind]))
-    queue.push(seq, frame)
+    const replayKind = replayKindOf(readTag(frame))
+    const queue = (this.queues[replayKind] ??= new ReplayQueue(this.budgets[replayKind]))
+    queue.push({ kind, frame, handed, seq })
   }
 
   /** The peer has every frame through `lastSeq`, which a reconnect never asks for again: they go. */
@@ -45,18 +67,17 @@ class ReplayBuffer {
     // Nothing new: its queues dropped through it.
     if (lastSeq <= this.acknowledgedSeq) return
     this.acknowledgedSeq = lastSeq
+    this.stallDate = null
     for (const kind of REPLAY_KINDS) this.queues[kind]?.acknowledge(lastSeq)
   }
 
   /** The frames with afterSeq < seq <= throughSeq, by seq, or null if it dropped one of them. */
-  getAfter(afterSeq: number, throughSeq: number): Uint8Array<ArrayBuffer>[] | null {
-    let run: Run = { seqs: [], frames: [] }
-    for (const kind of REPLAY_KINDS) {
-      const queue = this.queues[kind]
-      if (queue) run = mergeBySeq(run, queue.getAfter(afterSeq, throughSeq))
-    }
+  getAfter(afterSeq: number, throughSeq: number): ReplayEntry[] | null {
+    // Each queue's run is in seq order already, so the sort only merges them.
+    const run = REPLAY_KINDS.flatMap((kind) => this.queues[kind]?.getAfter(afterSeq, throughSeq) ?? [])
+    run.sort((a, b) => a.seq - b.seq)
     // Every seq through the highest pushed was pushed, each to one queue, so one missing was dropped.
-    return run.frames.length >= Math.min(throughSeq, this.pushedSeq) - afterSeq ? run.frames : null
+    return run.length >= Math.min(throughSeq, this.pushedSeq) - afterSeq ? run : null
   }
 
   get length(): number {
@@ -65,43 +86,27 @@ class ReplayBuffer {
     return length
   }
 
+  /** Lets go of every frame it holds; its seqs stay. */
   dispose(): void {
     for (const kind of REPLAY_KINDS) this.queues[kind]?.dispose()
-    this.issuedSeq = 0
-    this.pushedSeq = 0
-    this.acknowledgedSeq = 0
+    this.stallDate = null
   }
 }
+
+/** When a channel's unacknowledged data was dated: a frame the page read from the server after it shows a server that
+ *  could have acknowledged it. */
+type Stall = { since: number }
 
 const REPLAY_KINDS: readonly ReplayKind[] = ['text', 'binary', 'closing']
 
-type Run = { seqs: number[]; frames: Uint8Array<ArrayBuffer>[] }
-
-/** Merges two sorted runs by their stored seq values. */
-function mergeBySeq(a: Run, b: Run): Run {
-  if (a.frames.length === 0) return b
-  if (b.frames.length === 0) return a
-  const length = a.frames.length + b.frames.length
-  const seqs: number[] = new Array(length)
-  const frames: Uint8Array<ArrayBuffer>[] = new Array(length)
-  let ai = 0
-  let bi = 0
-  for (let ri = 0; ri < length; ri++) {
-    if (bi >= b.frames.length || (ai < a.frames.length && a.seqs[ai]! <= b.seqs[bi]!)) {
-      seqs[ri] = a.seqs[ai]!
-      frames[ri] = a.frames[ai++]!
-    } else {
-      seqs[ri] = b.seqs[bi]!
-      frames[ri] = b.frames[bi++]!
-    }
-  }
-  return { seqs, frames }
-}
+/** A stored frame, with its seq, the kind it was sent with and when its connection handed it among all its channels'
+ *  frames. */
+type ReplayEntry = { kind: OutboundFrameKind; frame: Uint8Array<ArrayBuffer>; handed: number; seq: number }
 
 /** One kind's frames, oldest first, within a byte budget; `ReplayBuffer` keeps one per replay kind, made at its first
  *  frame. */
 class ReplayQueue {
-  private readonly frames = new SeqQueue<Uint8Array<ArrayBuffer>>()
+  private readonly frames = new SeqQueue<ReplayEntry>()
   private totalBytes = 0
   private readonly maxBytes: number
 
@@ -113,29 +118,29 @@ class ReplayQueue {
     return this.frames.length
   }
 
-  /** Stores an encoded frame and evicts the oldest while over the budget; none larger than the budget. */
-  push(seq: number, frame: Uint8Array<ArrayBuffer>): void {
-    const bytes = frame.byteLength
-    if (bytes > this.maxBytes) return
-    this.frames.push(seq, frame)
+  /** Stores an encoded frame, none larger than the budget as no frame passes the server's limit, and evicts the oldest
+   *  while over the budget. */
+  push(entry: ReplayEntry): void {
+    const bytes = entry.frame.byteLength
+    assert(bytes <= this.maxBytes)
+    this.frames.push(entry.seq, entry)
     this.totalBytes += bytes
     let evicted = 0
-    while (this.totalBytes > this.maxBytes) this.totalBytes -= this.frames.at(evicted++).byteLength
+    while (this.totalBytes > this.maxBytes) this.totalBytes -= this.frames.at(evicted++).frame.byteLength
     this.frames.dropOldest(evicted)
   }
 
   acknowledge(lastSeq: number): void {
     const acknowledged = this.frames.indexAfter(lastSeq)
-    for (let i = 0; i < acknowledged; i++) this.totalBytes -= this.frames.at(i).byteLength
+    for (let i = 0; i < acknowledged; i++) this.totalBytes -= this.frames.at(i).frame.byteLength
     this.frames.dropOldest(acknowledged)
   }
 
   /** The stored frames with afterSeq < seq <= throughSeq. */
-  getAfter(afterSeq: number, throughSeq: number): Run {
-    const run: Run = { seqs: [], frames: [] }
+  getAfter(afterSeq: number, throughSeq: number): ReplayEntry[] {
+    const run: ReplayEntry[] = []
     for (let i = this.frames.indexAfter(afterSeq); i < this.frames.length && this.frames.seqAt(i) <= throughSeq; i++) {
-      run.seqs.push(this.frames.seqAt(i))
-      run.frames.push(this.frames.at(i))
+      run.push(this.frames.at(i))
     }
     return run
   }

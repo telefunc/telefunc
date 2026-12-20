@@ -1,6 +1,8 @@
 export {
   headExpectationHolds,
   commitPreconditionHolds,
+  hasLapsed,
+  unheldRequiredCell,
   isOpenIncarnation,
   materializeHead,
   publicHead,
@@ -9,10 +11,11 @@ export {
   encodeCellCounter,
   decodeCellCounter,
 }
-export type { StoredHead }
+export type { StoredHead, HeldCell }
 
-import type { CellCount, CellCounter, HeadExpectation, HeadNext, LaneId, RoomHead } from './contract.js'
-import type { OrderingInfo } from 'telefunc/__internal'
+import type { CellCount, CellCounter, HeadExpectation, HeadNext, LaneId, RequiredCells, RoomHead } from './contract.js'
+import { isObject, type OrderingInfo } from 'telefunc/__internal'
+import { assert } from '../utils/assert.js'
 
 // The authority rules both TypeScript drivers apply; Redis spells the same rules in Lua.
 
@@ -24,8 +27,8 @@ type StoredHead = Omit<RoomHead, 'expiresAt'> & { expiresAt: number | null }
 
 /** The exchange's next head as stored: its expiry and close-lease deadline are minted here, from authority time, and
  *  never supplied by a caller. */
-function materializeHead(next: HeadNext, now: number, rev: string): StoredHead {
-  const { currentInc, state, config, closeLease } = next.head
+function materializeHead(next: HeadNext, now: number): StoredHead {
+  const { rev, currentInc, state, config, closeLease } = next.head
   const { ttlMs } = next
   const stored: StoredHead = { rev, currentInc, state, config, expiresAt: ttlMs === undefined ? null : now + ttlMs }
   if (closeLease !== undefined) stored.closeLease = { id: closeLease.id, until: now + closeLease.durationMs }
@@ -41,7 +44,7 @@ function publicHead(head: StoredHead, config: Uint8Array): RoomHead {
 }
 
 function isOpenIncarnation<H extends Omit<RoomHead, 'expiresAt'>>(head: H | null, inc: string): head is H {
-  return head !== null && head.currentInc === inc && head.state === 'open'
+  return head?.currentInc === inc && head.state === 'open'
 }
 
 function headExpectationHolds(
@@ -64,10 +67,12 @@ function headExpectationHolds(
 /** A lane commit needs its incarnation open; only the close's own control commit lands while it is closing. */
 function commitPreconditionHolds(
   head: Omit<RoomHead, 'expiresAt'> | null,
-  inc: string,
-  laneKind: LaneId['kind'],
-  closingLease: string | undefined,
-  now: number,
+  {
+    inc,
+    laneKind,
+    closingLease,
+    now,
+  }: { inc: string; laneKind: LaneId['kind']; closingLease: string | undefined; now: number },
 ): boolean {
   if (head === null || head.currentInc !== inc) return false
   if (closingLease === undefined) return head.state === 'open'
@@ -79,6 +84,31 @@ function commitPreconditionHolds(
   )
 }
 
+/** Whether a cell that lapses at `lapsesAt` (authority time, none for a cell that never lapses) has lapsed by `now`. */
+function hasLapsed(lapsesAt: number | undefined, now: number): boolean {
+  return lapsesAt !== undefined && lapsesAt < now
+}
+
+/** A cell as a commit's check of its required cells finds it. */
+type HeldCell = { bytes: Uint8Array; lapsed: boolean }
+
+const referenceDecoder = new TextDecoder()
+
+/** The first of `required.keys` that doesn't hold (`RequiredCells`), each cell as `cell` finds it; none once all hold. */
+function unheldRequiredCell(
+  { keys, beside }: RequiredCells,
+  cell: (key: string) => HeldCell | undefined,
+): string | undefined {
+  for (const key of keys) {
+    if (cell(key) === undefined) return key
+    if (beside === undefined || !key.startsWith(beside.of)) continue
+    const reference = cell(beside.reference + key.slice(beside.of.length))
+    const target = reference && cell(beside.target + referenceDecoder.decode(reference.bytes))
+    if (target === undefined || target.lapsed) return key
+  }
+  return undefined
+}
+
 /** `seq` strictly increases per domain; `timestamp` is authority time, clamped so it never goes back. */
 function nextOrdering(previous: OrderingInfo | undefined, now: number): OrderingInfo {
   return { seq: (previous?.seq ?? 0) + 1, timestamp: Math.max(now, previous?.timestamp ?? 0) }
@@ -88,9 +118,10 @@ function nextOrdering(previous: OrderingInfo | undefined, now: number): Ordering
  *  null when absent and not created. */
 function countCell(
   current: Uint8Array | undefined,
-  { delta, create }: CellCount,
+  count: CellCount,
   now: number,
 ): { counter: CellCounter; written: boolean } | null {
+  const { delta, create } = count
   if (current === undefined) return create ? { counter: { value: delta, changedAt: now }, written: true } : null
   const counter = decodeCellCounter(current)
   return delta === 0
@@ -102,6 +133,11 @@ function encodeCellCounter(counter: CellCounter): Uint8Array {
   return counterTextEncoder.encode(JSON.stringify(counter))
 }
 
+/** A counter cell as `encodeCellCounter()` wrote it. */
 function decodeCellCounter(bytes: Uint8Array): CellCounter {
-  return JSON.parse(counterTextDecoder.decode(bytes)) as CellCounter
+  const counter: unknown = JSON.parse(counterTextDecoder.decode(bytes))
+  assert(isObject(counter), 'A counter cell is not an object')
+  const { value, changedAt } = counter
+  assert(typeof value === 'number' && typeof changedAt === 'number', 'A counter cell has no value or change time')
+  return { value, changedAt }
 }

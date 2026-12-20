@@ -5,6 +5,7 @@ export { assertInfo }
 export { getProjectError }
 export { errorPrefix }
 
+import { assertSingleInstance } from './assertSingleInstance.js'
 import { createErrorWithCleanStackTrace } from './createErrorWithCleanStackTrace.js'
 import { getGlobalObject } from './getGlobalObject.js'
 import { projectInfo } from './projectInfo.js'
@@ -23,13 +24,11 @@ function assert(condition: unknown, debugInfo?: unknown): asserts condition {
     return
   }
 
-  const debugStr = (() => {
-    if (!debugInfo) {
-      return ''
-    }
+  let debugStr = ''
+  if (debugInfo) {
     const debugInfoSerialized = typeof debugInfo === 'string' ? debugInfo : '`' + JSON.stringify(debugInfo) + '`'
-    return `Debug info (this is for the ${projectInfo.projectName} maintainers; you can ignore this): ${debugInfoSerialized}.`
-  })()
+    debugStr = `Debug info (this is for the ${projectInfo.projectName} maintainers; you can ignore this): ${debugInfoSerialized}.`
+  }
 
   const link = 'https://github.com/telefunc/telefunc/issues/new'
   const internalError = createErrorWithCleanStackTrace(
@@ -65,7 +64,11 @@ function getProjectError(errorMessage: string) {
   return pluginError
 }
 
-const globalObject = getGlobalObject<{ alreadyLogged: Set<string> }>('assert.ts', { alreadyLogged: new Set() })
+const globalObject = getGlobalObject<{ alreadyLogged: Set<string>; version?: string }>('assert.ts', {
+  alreadyLogged: new Set(),
+  version: projectInfo.projectVersion,
+})
+assertSingleInstance(globalObject, assertWarning)
 function assertWarning(
   condition: unknown,
   errorMessage: string,
