@@ -40,8 +40,7 @@ function batchFailed(session: ConnectionSession, planned: readonly { statement: 
 
 /** The batch committed, its results in the order it sent them (`batch.appIndex`): tells each statement its rows, by
  *  `rowsOf` (a query of ours) and `decode` (the app's statement, from its results without the query of ours), then runs
- *  the queries of ours they need next through `rows`. A result that fails to decode still commits its statement, as
- *  having changed what it may have changed, and the first such error is thrown once all of them were told. */
+ *  the queries of ours they need next through `rows`. */
 async function batchCommitted<R, A>(
   session: ConnectionSession,
   {
@@ -62,27 +61,19 @@ async function batchCommitted<R, A>(
 ): Promise<A[]> {
   const answers: A[] = []
   const followUps: FollowUp[] = []
-  let undecoded: { error: unknown } | undefined
   let at = 0
   session.begin()
   for (const [index, { statement }] of planned.entries()) {
     const own: R[] = []
     while (batch.appIndex[at] === index) own.push(results[at++]!)
     const first = readsFirst(statement)
-    let firstRows: Rows | undefined
-    let decoded: { answer: A; hiddenRows: Rows } | undefined
-    try {
-      firstRows = first && rowsOf(own.shift()!)
-      decoded = decode(statement, own)
-    } catch (error) {
-      undecoded ??= { error }
-    }
+    const firstRows = first && rowsOf(own.shift()!)
+    const { answer, hiddenRows } = decode(statement, own)
     first?.done(firstRows)
-    if (decoded) answers.push(decoded.answer)
-    followUps.push(...statement.succeeded(decoded?.hiddenRows))
+    answers.push(answer)
+    followUps.push(...statement.succeeded(hiddenRows))
   }
   session.commit()
   await runFollowUps(followUps, rows)
-  if (undecoded) throw undecoded.error
   return answers
 }
