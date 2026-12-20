@@ -52,6 +52,9 @@ class PresenceExchange {
   /** The relays that failed in a row: only the first one's tick is armed again, so a backend that stays down gets
    *  what failed with the next change or ask, never once per tick. */
   private failedRelays = 0
+  /** Whether a tick dropped a presence for a member the model didn't know yet, as an answer to an ask may reach a view
+   *  before its roster read lists the member. */
+  private missedUnknown = false
 
   constructor({ incarnation, model, instance }: PresenceExchangeOptions) {
     this.incarnation = incarnation
@@ -91,10 +94,17 @@ class PresenceExchange {
 
   /** Asks every other process for its members' presence. */
   ask(): void {
+    this.missedUnknown = false
     const ask: PresenceAsk = { __r: 'presence-ask', instance: this.instance }
     const { id, inc } = this.incarnation
     // A stale commit is a closed room's, which has no presence.
     void commitLane(getRoomPlane().direct, controlLane(id, inc), encodeRoomRecord(ask)).catch(reportRoomError)
+  }
+
+  /** The roster read reconciled into the model: presence a tick dropped for a member it didn't list yet is asked for
+   *  again, while the presence lane delivers. */
+  rosterReconciled(presenceReady: boolean): void {
+    if (this.missedUnknown && presenceReady) this.ask()
   }
 
   /** The member left: its presence went from the model with it, and no tick sends it again. */
@@ -151,6 +161,7 @@ class PresenceExchange {
     this.owned.clear()
     this.outgoing.clear()
     this.incoming.clear()
+    this.missedUnknown = false
   }
 
   private flush(): void {
@@ -186,7 +197,10 @@ class PresenceExchange {
   /** Applies what came since the last tick; returns what it changed. */
   private apply(): PresenceEntry[] {
     const changed: PresenceEntry[] = []
-    for (const entry of this.incoming) if (this.model.setPresence(...entry)) changed.push(entry)
+    for (const entry of this.incoming) {
+      if (this.model.setPresence(...entry)) changed.push(entry)
+      else if (entry[1] !== null && !this.model.hasMember(entry[0])) this.missedUnknown = true
+    }
     this.incoming.clear()
     return changed
   }

@@ -295,6 +295,7 @@ class AuthoritySync {
         this.deliveryBehind(),
       ])
       if (this.model.closed || !(await this.roster.reconcile({ ...roster, departing, behind }, events))) return
+      this.lanePlan.rosterReconciled()
       // A view still behind is covered by the frames in flight, or else by the next heartbeat's read.
       if (behind) return
     } finally {
