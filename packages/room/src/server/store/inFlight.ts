@@ -1,7 +1,7 @@
 export { eachInFlight, allSettledOrThrow, failingAfter }
 
 import { Slice } from '../../shared/Slice.js'
-import { ROOM_BACKEND_CALLS_IN_FLIGHT_MAX } from '../constants.js'
+import { ROOM_BACKEND_CALLS_IN_FLIGHT_MAX } from '../common/constants.js'
 
 // Siblings that each run to their end before the first failure is told: an eviction or a send goes on after another
 // failed.

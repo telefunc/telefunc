@@ -1,7 +1,7 @@
 export { DemandReport }
 export type { DemandReportOwner }
 
-import type { DemandEntry, WhoEntry } from '../protocol.js'
+import type { DemandEntry, WhoEntry } from '../common/protocol.js'
 import { hasEntry, toggle, toggleEntry } from '../../utils/sets.js'
 
 /** The room's demand exchange, which tells the other processes and this one each change of the planner's demand. */

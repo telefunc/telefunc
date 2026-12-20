@@ -303,7 +303,7 @@ describe.runIf(runs)('a call whose reap of a lapsed lease is refused while the r
       // Once the claim lapses, two reapers come at once: one removes the rest.
       await admin.hset(lapsesOf(values), `session:claim:${lease}`, '0')
       await Promise.all([Room.getParticipants(room.id), Room.getParticipants(room.id)])
-      const afterNextReap = await reapedOnce(admin, room.id, values, lease, member)
+      const afterNextReap = await reapedOnce(admin, { id: room.id, values, lease, member })
       admin.disconnect()
 
       expect({
@@ -349,10 +349,13 @@ async function lapsedWithViews(
   return { values, lease, member, held: Number(held) }
 }
 
-/** What the store holds of `lease` once its reaps ended: its views, its cell, whether its member is listed, and the
- *  room's holds. Each view's hold and the member's left the count once when it is the count before the views, less
- *  the member. */
-async function reapedOnce(admin: Redis, id: string, values: string, lease: string, member: string) {
+/** What the store holds of `lease` in room `id`, whose cells are at `values`, once its reaps ended: its views, its
+ *  cell, whether its `member` is listed, and the room's holds. Each view's hold and the member's left the count once
+ *  when it is the count before the views, less the member. */
+async function reapedOnce(
+  admin: Redis,
+  { id, values, lease, member }: { id: string; values: string; lease: string; member: string },
+) {
   return {
     viewsLeft: (await admin.hkeys(values)).filter((key) => key.startsWith(`v:${lease}:`)).length,
     leaseLeft:
@@ -429,7 +432,7 @@ describe.runIf(runs)('a reap of a lapsed lease that runs longer than half its cl
       reap.release()
       await reaping
       vi.restoreAllMocks()
-      const afterReap = await reapedOnce(admin, room.id, values, lease, member)
+      const afterReap = await reapedOnce(admin, { id: room.id, values, lease, member })
       admin.disconnect()
 
       expect({ claimKept, renewals: reap.renewals, afterReap }).toEqual({
@@ -468,7 +471,7 @@ describe.runIf(runs)('a reap of a lapsed lease that runs longer than its claim',
       vi.restoreAllMocks()
       await sleep(2_000)
       process.off('unhandledRejection', onUnhandled)
-      const afterBoth = await reapedOnce(admin, room.id, values, lease, member)
+      const afterBoth = await reapedOnce(admin, { id: room.id, values, lease, member })
       admin.disconnect()
 
       expect({

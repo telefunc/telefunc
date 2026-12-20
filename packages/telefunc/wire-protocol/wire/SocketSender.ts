@@ -48,7 +48,8 @@ type Early = {
  *  wire's control and other channels' turns go. What the path has no room for waits in its channel's lane (`WireMux`)
  *  for a receipt, so that one channel's backlog holds up no other's. A publish's shared body goes whole right behind
  *  its PUBLISH_TO, or in pieces each a PIECE descriptor and then a message of the body's own bytes. Shared bodies go
- *  separately on sockets that avoid copies; otherwise small bodies are gathered with their headers when they fit. */
+ *  separately on sockets that avoid copies or while copies are capped; otherwise small bodies are gathered with their
+ *  headers when they fit. */
 class SocketSender implements WireQueue {
   readonly path = new PathEstimate()
   private readonly socket: MessageSocket
@@ -246,7 +247,8 @@ class SocketSender implements WireQueue {
     this.gather(head, true)
     if (body === undefined) return
     // Every subscriber's wire sends this same body: where the socket sends it uncopied, it goes alone.
-    if (!this.copiesOnSend && isPublishBody(body[0])) {
+    // Under a copy cap it goes alone too, so its copy is charged before the next publish takes that room.
+    if (isPublishBody(body[0]) && (!this.copiesOnSend || Number.isFinite(this.owner.copyRoom?.()))) {
       this.flush()
       this.counted(body)
       this.give(body, false)

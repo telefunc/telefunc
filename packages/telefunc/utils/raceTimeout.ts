@@ -1,6 +1,7 @@
 export { raceTimeout }
 
-import { createDeferred, unrefTimer } from 'telefunc/__internal'
+import { createDeferred } from './createDeferred.js'
+import { unrefTimer } from './unrefTimer.js'
 
 /** Settles like `promise`, or like `onTimeout()` once `ms` pass first. */
 async function raceTimeout<T>(promise: Promise<T>, ms: number, onTimeout: () => T): Promise<T> {

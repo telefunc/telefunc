@@ -47,34 +47,51 @@ export class TelefuncDurableObject extends withTestRpcs(tf.TelefuncDurableObject
     const link = super.telefuncLink()
     // The session's own link class, so that a delivery refused here fails as one the session threw on.
     const SessionLink = link.constructor as new (receive: (frame: Frame) => unknown) => SessionLink
-    return new SessionLink(async (frame) => {
-      switch (frame.kind) {
-        case 'forward':
-          if (isTraced(frame.request)) regionTrace.forwards.push({ members: frame.request.members })
-          break
-        case 'deliver': {
-          const { delivery } = frame
-          if (isTraced(delivery)) {
-            regionTrace.deliveries.push({ member: this.ctx.id.toString(), region: this.region })
-          }
-          const refused = delivery.routes.find(({ key }) => key.startsWith('refused-delivery:'))?.key
-          if (refused !== undefined && payloadText(delivery).includes('refused') && !refusedDeliveries.has(refused)) {
-            refusedDeliveries.add(refused)
-            throw new Error('Test: the session refused the delivery')
-          }
-          if (this.region !== 'wnam') break
-          // Test-only: the session in wnam dies on a `killed-session:` key's message 'kill'.
-          const killed = delivery.routes.some(({ key }) => key.startsWith('killed-session:'))
-          if (killed && payloadText(delivery).includes('kill')) this.ctx.abort('Test: the session was killed')
-          // Test-only: the session in wnam takes none of a key's deliveries while its page holds them.
-          await heldDeliveries.get(delivery.routes[0]?.key ?? '')?.promise
-          break
-        }
+    const trace = (frame: Frame) => this.trace(frame)
+    const effectOf = (frame: Frame) => this.testEffect(frame)
+    return new (class extends SessionLink {
+      override take(frames: Frame[]) {
+        frames.forEach(trace)
+        // A batch no test acts on goes to the session as it came.
+        if (frames.every((frame) => effectOf(frame) === null)) return link.take(frames)
+        return super.take(frames)
       }
+    })(async (frame) => {
+      await effectOf(frame)?.()
       const [answer] = await link.take([frame])
       if (answer.ok) return answer.value
       throw answer.error.error
     })
+  }
+
+  /** Test-only: records the forwards and deliveries of the message `/__region-trace` names. */
+  private trace(frame: Frame): void {
+    if (frame.kind === 'forward' && isTraced(frame.request)) {
+      regionTrace.forwards.push({ members: frame.request.members })
+    }
+    if (frame.kind === 'deliver' && isTraced(frame.delivery)) {
+      regionTrace.deliveries.push({ member: this.ctx.id.toString(), region: this.region })
+    }
+  }
+
+  /** Test-only: what the session does to a delivery a test acts on before it takes it, or null for any other frame. */
+  private testEffect(frame: Frame): (() => unknown) | null {
+    if (frame.kind !== 'deliver') return null
+    const { delivery } = frame
+    const refused = delivery.routes.find(({ key }) => key.startsWith('refused-delivery:'))?.key
+    if (refused !== undefined && payloadText(delivery).includes('refused') && !refusedDeliveries.has(refused)) {
+      return () => {
+        refusedDeliveries.add(refused)
+        throw new Error('Test: the session refused the delivery')
+      }
+    }
+    if (this.region !== 'wnam') return null
+    // The session in wnam dies on a `killed-session:` key's message 'kill'.
+    const killed = delivery.routes.some(({ key }) => key.startsWith('killed-session:'))
+    if (killed && payloadText(delivery).includes('kill')) return () => this.ctx.abort('Test: the session was killed')
+    // The session in wnam takes none of a key's deliveries while its page holds them.
+    const held = heldDeliveries.get(delivery.routes[0]?.key ?? '')
+    return held === undefined ? null : () => held.promise
   }
 
   // Test-only: the Room Durable Objects called while `/__room-calls` traces, by name, with the room a listing call names.
@@ -193,10 +210,19 @@ function isTraced({ routes, payload }: DeliveryRequest): boolean {
 function payloadText({ payload }: DeliveryRequest): string {
   return typeof payload === 'string' ? payload : new TextDecoder().decode(payload)
 }
-// Test-only: a page's `test-colo` cookie names the Cloudflare colo its requests come from.
-function withTestColo(request: Request): Request {
-  const colo = /(?:^|;\s*)test-colo=([A-Z]+)/.exec(request.headers.get('cookie') ?? '')?.[1]
-  return colo ? new Request(request, { cf: { ...request.cf, colo } }) : request
+const TEST_COLO = /(?:^|;\s*)test-colo=([A-Z]+)/
+const TEST_SESSION = /(?:^|;\s*)test-session=([\w-]+)/
+// Test-only: a page's `test-colo` cookie names the Cloudflare colo its requests come from, and its `test-session` cookie
+// the session token they are routed by, so that two pages reach one session Durable Object.
+function withTestRouting(request: Request): Request {
+  const cookie = request.headers.get('cookie') ?? ''
+  const colo = TEST_COLO.exec(cookie)?.[1]
+  const located = colo ? new Request(request, { cf: { ...request.cf, colo } }) : request
+  const session = TEST_SESSION.exec(cookie)?.[1]
+  const url = new URL(located.url)
+  if (session === undefined || !url.searchParams.has('session')) return located
+  url.searchParams.set('session', session)
+  return new Request(url, located)
 }
 
 const app = new Hono<{ Bindings: Env }>()
@@ -272,7 +298,7 @@ app.all('/__room-calls', (c) => {
 })
 // Telefunc answers its requests and WebSocket upgrades; Vike renders the rest.
 app.use(async (c, next) => {
-  const response = await tf.serve({ request: withTestColo(c.req.raw), env: c.env })
+  const response = await tf.serve({ request: withTestRouting(c.req.raw), env: c.env })
   if (response) return response
   await next()
 })

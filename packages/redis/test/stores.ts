@@ -14,16 +14,21 @@ export {
   endReached,
   snapshot,
   changedKeys,
+  until,
+  holdUnsubscribes,
+  oversizeJoin,
   type Store,
 }
 
 import { setTimeout as sleep } from 'node:timers/promises'
 import { isDeepStrictEqual } from 'node:util'
 import { Redis } from 'ioredis'
-import { inject } from 'vitest'
+import { inject, vi } from 'vitest'
 import { BackendError } from 'telefunc'
+import { raceTimeout } from 'telefunc/__internal'
 import { Room } from '@telefunc/room'
 import { installRedis } from '../src/index.js'
+import { RedisConnection } from '../src/RedisConnection.js'
 import { docker, RUN_LABEL, removeInBackground, runs, STORES, type Store } from './docker.js'
 import { forwarder, pointNowhere, type Forwarder } from './forwarder.js'
 
@@ -170,4 +175,80 @@ async function hashFields(admin: Redis, key: string): Promise<[field: Buffer, va
 function changedKeys(before: Map<string, unknown>, after: Map<string, unknown>): string[] {
   const keys = new Set([...before.keys(), ...after.keys()])
   return [...keys].filter((key) => !isDeepStrictEqual(before.get(key), after.get(key))).sort()
+}
+
+/** Whether `check` held within `ms`, asked every 20 ms. */
+async function until(check: () => Promise<boolean>, ms: number): Promise<boolean> {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(20)) if (await check()) return true
+  return check()
+}
+
+// A join whose meta is past the size the store commits: the backend's next UNSUBSCRIBE is held until the row saw
+// the inbox the join opened still subscribed, then let go.
+
+/** While set, the next UNSUBSCRIBE of the backend's subscriber tells its channels and waits for `release`. */
+let unsubscribeHeld: { reached: PromiseWithResolvers<string[]>; release: PromiseWithResolvers<void> } | null = null
+
+/** Every subscriber socket the backend opens, its first included, holds an UNSUBSCRIBE while a row asks. */
+function holdUnsubscribes(): void {
+  const open = RedisConnection.prototype.openSubscriberSocket
+  vi.spyOn(RedisConnection.prototype, 'openSubscriberSocket').mockImplementation(async function (
+    this: RedisConnection,
+  ) {
+    const socket = await open.call(this)
+    const unsubscribe = socket.unsubscribe.bind(socket)
+    socket.unsubscribe = async (...channels: string[]) => {
+      const held = unsubscribeHeld
+      if (held !== null) {
+        unsubscribeHeld = null
+        held.reached.resolve(channels)
+        await held.release.promise
+      }
+      return unsubscribe(...channels)
+    }
+    return socket
+  })
+}
+
+type OversizeJoinRow = {
+  room: Room
+  /** The store whose keys are the deployment's. */
+  admin: Redis
+  /** Each channel's subscribers on the deployment. */
+  subscribers: (channels: readonly string[]) => Promise<number[]>
+}
+
+/** The join's answer, the keys it changed, the inboxes its UNSUBSCRIBE named, their subscribers while it was held, and
+ *  whether they went once it was let go. */
+async function oversizeJoin({ room, admin, subscribers }: OversizeJoinRow) {
+  // A first member holds this server's lease on the room and its subscriptions, so what the join leaves is what
+  // changes.
+  await room.join({ meta: { name: 'first' } })
+  await sleep(200)
+  const before = await snapshot(admin)
+  const held = { reached: Promise.withResolvers<string[]>(), release: Promise.withResolvers<void>() }
+  unsubscribeHeld = held
+  try {
+    const refused = room.join({ meta: { big: 'g'.repeat(29 * 1024 * 1024) } }).then(
+      () => 'resolved',
+      (error: unknown) => told(error),
+    )
+    const unsubscribing = await raceTimeout(held.reached.promise, 30_000, () => [])
+    const inbox = unsubscribing.filter((channel) => channel.includes(':inbox:'))
+    const whileHeld = inbox.length === 0 ? [] : await subscribers(inbox)
+    held.release.resolve()
+    const gone =
+      inbox.length > 0 && (await until(async () => (await subscribers(inbox)).every((count) => count === 0), 5_000))
+    const answer = await refused
+    const changed = changedKeys(before, await snapshot(admin))
+    return { answer, changed, inboxes: inbox.length, whileHeld, gone }
+  } finally {
+    unsubscribeHeld = null
+    held.release.resolve()
+  }
+}
+
+function told(error: unknown) {
+  if (!(error instanceof Error)) return { value: typeof error }
+  return { name: error.name, outcome: 'outcome' in error ? String(error.outcome) : 'none' }
 }

@@ -40,16 +40,16 @@ import {
   currentCloudflareMember,
   markHandled,
 } from 'telefunc/__internal'
-import type { AcceptedCommitWire, OperationCall, OperationWire } from './RoomAuthority.js'
+import type { AcceptedCommitWire, OperationWire } from './RoomAuthority.js'
 import { currentRoomSessionSubscriptions } from './RoomSessionSubscriptions.js'
 import {
   ROOM_JOIN_DEADLINE_MS,
+  encodeOperationCall,
   openRegionDirectory,
   openRoomAuthority,
   type CloudflareRoomAuthorityStub,
 } from './objects.js'
-import { operationRequest, type RoomOperationRequest } from '../server/store/roomOperations.js'
-import { encodeRoomRecord } from '../server/lanes/lanes.js'
+import { operationRequest } from '../server/store/roomOperations.js'
 import { compareCodePoints } from '../utils/SortedIds.js'
 import { assert } from '../utils/assert.js'
 import { OPERATION_COMMIT_LANE, beforeOperation } from '../backend/operation.js'
@@ -110,17 +110,14 @@ class CloudflareRoomDriver implements RoomDriver {
     return this.call(roomId, (authority) => authority.compareExchangeCells(inc, exchange), bytes)
   }
 
-  async commitLane(
-    { roomId, inc, lane }: CommitTarget,
-    payload: Uint8Array,
-    opts?: CommitOptions,
-  ): Promise<CommitResult> {
+  async commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult> {
     const session = currentRoomSessionSubscriptions()
+    const { lane } = target
     // Through a session's link, a view would carry its whole buffer across Workers RPC and keep it while it waits.
     const wire = await rowLimited(
       session
-        ? session.commitLane([roomId, inc, lane, new Uint8Array(payload), opts])
-        : this.stub(roomId).commitLane(roomId, inc, lane, payload, opts),
+        ? session.commitLane([target, new Uint8Array(payload), opts])
+        : this.stub(target.roomId).commitLane(target, payload, opts),
     )
     if (wire.kind !== 'replaced') return wire.kind === 'accepted' ? acceptedCommit(lane, wire) : wire
     const { by } = wire
@@ -146,11 +143,9 @@ class CloudflareRoomDriver implements RoomDriver {
     options?: OperationOptions,
   ): Promise<OperationResult<OperationValue[N]>> {
     await beforeOperation(options)
-    const request = operationRequest(operation, args)
-    const payload = operationPayload(request as RoomOperationRequest)
-    const call = (request.name === 'storeDmReply' ? request : { name: request.name, args: payload }) as OperationCall<N>
-    const answer = await this.call(roomId, (authority) => authority.runOperation(inc, call), payload.byteLength)
-    return operationResult(request.name, answer)
+    const { call, bytes } = encodeOperationCall(operationRequest(operation, args))
+    const answer = await this.call(roomId, (authority) => authority.runOperation(inc, call), bytes)
+    return operationResult(operation.name, answer)
   }
 
   /** As `runOperation()`. A join that waits for this session's inbox of its member, which the join registers, carries
@@ -239,12 +234,6 @@ class CloudflareRoomDriver implements RoomDriver {
   }
 }
 
-/** The bytes a call of `request` weighs on its link: a DM reply's, which goes as it is, or the encoded arguments that
- *  go in its place. */
-function operationPayload(request: RoomOperationRequest): Uint8Array {
-  return request.name === 'storeDmReply' ? request.args.reply : encodeRoomRecord(request.args)
-}
-
 /** The row limit of a Durable Object's SQLite storage, workerd's `MAX_ROW_LENGTH`
  *  (https://github.com/cloudflare/workerd/blob/v1.20261110.1/src/workerd/util/sqlite.h#L78): the length of a row's
  *  whole record, its header and every column. */
@@ -265,6 +254,7 @@ async function rowLimited<T>(call: Promise<T>): Promise<T> {
     if (!(error instanceof Error && error.message.endsWith(': SQLITE_TOOBIG'))) throw error
     throw new ChannelOverflowError(
       `Telefunc's Cloudflare backend takes a stored row of ${CLOUDFLARE_ROW_MAX_BYTES} bytes at most, with its key, and this call's is longer`,
+      { cause: error },
     )
   }
 }

@@ -28,7 +28,7 @@ function holdMember(member: LocalParticipant): void {
   heldConnectionChanged(member.id, null)
 }
 
-/** `member` left: the page holds it no longer, unless it already holds another of that id. */
+/** `member` left: the page lets go of it, unless it already holds another of that id. */
 function letGoOfMember(member: LocalParticipant): void {
   if (heldMembers.get(member.id) === member) heldMembers.delete(member.id)
 }

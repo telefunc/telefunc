@@ -51,8 +51,8 @@ type LossyOutcome<T> = { kind: 'sent' | 'replaced'; answer: T } | { kind: 'dropp
 
 /** A lossy frame's `slot`, which a newer frame of it replaces while both wait, and the `barrier` it keeps its order
  *  with, its slot unless given: no frame passes a waiting frame of its barrier, and a reliable one ends the replacement
- *  of those. */
-type Order = { slot: string; barrier: string } | { slot?: undefined; barrier?: string }
+ *  of those. Its `lossySince` is when it joined the queue, or the oldest frame it replaced did. */
+type Order = { slot: string; barrier: string; lossySince: number } | { slot?: undefined; barrier?: string }
 type Entry = PendingFrame &
   Order & {
     answer: Deferred<unknown>
@@ -67,6 +67,7 @@ type Entry = PendingFrame &
      *  larger than `LARGE_BYTES`. */
     batched: boolean
   }
+type LossyEntry = Extract<Entry, { slot: string }>
 /** Frames that go as one take, the calls their answers settle, and whether its carrier's pace let it go. */
 type PendingTake = { frames: Frame[]; answers: Deferred<unknown>[]; paced: boolean }
 type OpenCarrier = {
@@ -85,7 +86,7 @@ type Timer = { timer: ReturnType<typeof setTimeout>; done: Deferred<void> }
 type Line = PressureLine<Entry> & {
   target: LinkTarget
   /** By barrier, then slot, the waiting lossy frame a newer one of that slot replaces. */
-  slots: Map<string, Map<string, symbol>>
+  slots: Map<string, Map<string, LossyEntry>>
   inFlight: number
   windowBytes: number
   /** The bytes in flight of the frames larger than `LARGE_BYTES`, which have a window of their own. */
@@ -132,8 +133,8 @@ class Links {
     this.peer = peer
     this.keepAlive = keepAlive
     this.pressure = new LinkPressure<Entry, Line>(this.lines, {
-      coalesce: (line) => this.coalesceSlots(line),
-      drop: (line, key, entry) => this.drop(line, key, entry),
+      coalesce: (line, cutoff) => this.coalesceSlots(line, cutoff),
+      drop: (line, entry) => this.drop(line, entry),
       shed: (line) => this.fail(line, queueBudgetError(line.target.name)),
       pump: (line) => this.pump(line),
       keepAlive,
@@ -178,7 +179,7 @@ class Links {
         return this.take(carrier, frame, entry.batched)
       },
     }
-    this.enqueue(target, Symbol(), entry)
+    this.enqueue(target, entry)
     return entry.answer.promise
   }
 
@@ -198,7 +199,7 @@ class Links {
     target: LinkTarget,
     invoke: Invoke<TelefuncExtensionStub, T> | Promise<Invoke<TelefuncExtensionStub, T>>,
     options?: CallOptions & { slot?: string; barrier?: string },
-  ): Promise<T | LossyOutcome<T>> {
+  ): Promise<unknown> {
     this.sweepPauses()
     const payloadBytes = options?.bytes ?? 0
     const entry: Entry = {
@@ -213,16 +214,14 @@ class Links {
       options,
     }
     if (typeof invoke === 'function') entry.send = this.invokeOn(entry, invoke)
-    const place = Symbol()
-    const line = this.enqueue(target, place, entry)
-    const answer = entry.answer.promise as Promise<T | LossyOutcome<T>>
+    const line = this.enqueue(target, entry)
     if (line === undefined) {
       if (typeof invoke !== 'function') markHandled(invoke)
-      return answer
+      return entry.answer.promise
     }
-    if (typeof invoke !== 'function') void this.prepareInvoke(line, place, entry, invoke)
-    if (options?.deadline === undefined) return answer
-    return this.withDeadline(line, place, entry, answer, options.deadline)
+    if (typeof invoke !== 'function') void this.prepareInvoke(line, entry, invoke)
+    const deadline = options?.deadline
+    return deadline === undefined ? entry.answer.promise : this.withDeadline(line, entry, deadline)
   }
 
   /** How `entry`'s call makes `invoke` through a carrier: on the peer where it is unary, else as a frame of a take. */
@@ -239,26 +238,26 @@ class Links {
   /** `entry` may go once its deferred invoke is ready; where that fails, its call fails with it. */
   private async prepareInvoke<T>(
     line: Line,
-    place: symbol,
     entry: Entry,
     deferred: Promise<Invoke<TelefuncExtensionStub, T>>,
   ): Promise<void> {
     try {
       entry.send = this.invokeOn(entry, await deferred)
     } catch (error) {
-      this.cancel(line, place, entry, error)
+      this.cancel(line, entry, error)
       return
     }
-    if (line.queue.get(place) === entry) this.pump(line)
+    if (line.queue.has(entry)) this.pump(line)
   }
 
-  /** `answer`, unless `deadline` passes first: then the call fails, not sent where `entry` still waits. */
-  private withDeadline<T>(line: Line, place: symbol, entry: Entry, answer: Promise<T>, deadline: number): Promise<T> {
+  /** `entry`'s answer, unless `deadline` passes first: then its call fails, not sent where `entry` still waits. */
+  private withDeadline(line: Line, entry: Entry, deadline: number): Promise<unknown> {
+    const answer = entry.answer.promise
     const late = createDeferred<never>()
     const timer = setTimeout(
       () => {
         const { name } = line.target
-        if (line.queue.get(place) === entry) this.cancel(line, place, entry, new CallNotSent(name, 'past its deadline'))
+        if (line.queue.has(entry)) this.cancel(line, entry, new CallNotSent(name, 'past its deadline'))
         else late.reject(new CallTimedOut(name))
       },
       Math.max(0, deadline - Date.now()),
@@ -290,21 +289,36 @@ class Links {
   }
 
   /** Queues `entry` on the line to `target`, unless the pressure refuses it: then its call ends now. */
-  private enqueue(target: LinkTarget, key: symbol, entry: Entry): Line | undefined {
+  private enqueue(target: LinkTarget, entry: Entry): Line | undefined {
     const existing = this.lines.get(target.name)
     if (!this.pressure.canEnqueue(entry, existing, existing !== undefined && waits(existing, entry))) {
       if (entry.slot === undefined) this.rejectEntry(entry, queueBudgetError(target.name))
       else this.dropEntry(entry)
       return undefined
     }
-    const prior = existing === undefined ? this.lastSends.get(target.name) : undefined
-    const line = existing ?? {
+    const line = existing ?? this.openLine(target)
+    if (this.takesSlot(line, entry)) {
+      if (line.queue.size === 0) line.waitingSince = Date.now()
+      line.queue.add(entry)
+      this.pressure.count(line, entry, 1)
+    } else {
+      this.dropEntry(entry)
+    }
+    this.pump(line)
+    return line
+  }
+
+  /** A new line to `target`, sparse where it opens over `IDLE_MS` after its target's last send. */
+  private openLine(target: LinkTarget): Line {
+    const prior = this.lastSends.get(target.name)
+    this.lastSends.delete(target.name)
+    const line: Line = {
       target,
-      queue: new Map(),
+      queue: new Set(),
       slots: new Map(),
       queued: 0,
       waitingSince: 0,
-      hasDuplicates: false,
+      duplicateSince: Infinity,
       inFlight: 0,
       windowBytes: 0,
       largeBytes: 0,
@@ -313,32 +327,28 @@ class Links {
       lastSentAt: -Infinity,
       sparse: prior !== undefined && Date.now() - prior > IDLE_MS,
     }
-    const { slot, barrier } = entry
-    if (existing === undefined) {
-      this.lastSends.delete(target.name)
-      this.lines.set(target.name, line)
-    }
-    if (slot === undefined) {
-      if (barrier !== undefined) line.slots.delete(barrier)
-    } else {
-      // A frame past the queue budget replaces only once the line's slots are coalesced.
-      if (entry.bytes > QUEUE_BYTES && line.slots.get(barrier)?.has(slot)) this.coalesceSlots(line)
-      const run = getOrCreate(line.slots, barrier, () => new Map<string, symbol>())
-      if (run.has(slot)) {
-        if (!this.pressure.canReplace(line, entry)) {
-          this.dropEntry(entry)
-          this.pump(line)
-          return line
-        }
-        line.hasDuplicates = true
-      }
-      run.set(slot, key)
-    }
-    if (line.queue.size === 0) line.waitingSince = Date.now()
-    line.queue.set(key, entry)
-    this.pressure.count(line, entry, 1)
-    this.pump(line)
+    this.lines.set(target.name, line)
     return line
+  }
+
+  /** Whether `entry` waits on `line`: a reliable frame ends the replacement of its barrier's waiting frames, and a lossy
+   *  one replaces the waiting frame of its slot, unless the pressure refuses that. */
+  private takesSlot(line: Line, entry: Entry): boolean {
+    if (entry.slot === undefined) {
+      if (entry.barrier !== undefined) line.slots.delete(entry.barrier)
+      return true
+    }
+    const { slot, barrier } = entry
+    // A frame past the queue budget replaces only once the line's slots are coalesced.
+    if (entry.bytes > QUEUE_BYTES && line.slots.get(barrier)?.has(slot)) this.coalesceSlots(line)
+    const run = getOrCreate(line.slots, barrier, () => new Map<string, LossyEntry>())
+    const prior = run.get(slot)
+    if (prior !== undefined) {
+      if (!this.pressure.canReplace(line, entry)) return false
+      line.duplicateSince = Math.min(line.duplicateSince, prior.lossySince)
+    }
+    run.set(slot, entry)
+    return true
   }
 
   close(): void {
@@ -351,10 +361,10 @@ class Links {
     this.pressure.coalesceWhenBehind(line)
     const now = Date.now()
     const pass: Pass = { held: false }
-    for (const [key, entry] of line.queue) {
+    for (const entry of line.queue.values()) {
       const verdict = this.verdict(line, entry, pass, now)
       if (verdict === 'stop') break
-      if (verdict === 'send') this.sendEntry(line, key, entry, entry.batched && !pass.held, now)
+      if (verdict === 'send') this.sendEntry(line, entry, { paced: entry.batched && !pass.held, now })
     }
     if (line.queue.size === 0 && line.inFlight === 0 && line.carrier.kind !== 'open') {
       this.lines.delete(line.target.name)
@@ -371,14 +381,13 @@ class Links {
     if (slot !== undefined && pass.passed?.has(barrier)) return 'skip'
     const held = heldBack(pass, entry)
     if (held !== undefined) return held
-    const window = windowOf(entry)
-    if (line[window] > 0 && line[window] + entry.bytes > (entry.settledCap ?? WINDOW_BYTES)) {
-      if (window !== 'largeBytes' || slot === undefined) return 'stop'
+    const blocked = blockedBy(line, entry)
+    if (blocked === 'largeBytes' && slot !== undefined) {
       pass.passed ??= new Set()
       pass.passed.add(barrier)
       return 'skip'
     }
-    if (line.carrier.kind === 'unary' && entry.opens && line.inFlight > 0) return 'stop'
+    if (blocked !== undefined) return 'stop'
     const { carrier } = line
     if (entry.batched && carrier.kind === 'open' && carrier.pending?.paced !== true) {
       pass.held ||= !carrier.pace.takes(now)
@@ -388,12 +397,12 @@ class Links {
 
   /** Sends `entry` through `line`'s carrier, which it opens where the line has none; `paced`, its take counts against
    *  the carrier's pace. */
-  private sendEntry(line: Line, key: symbol, entry: Entry, paced: boolean, now: number): void {
+  private sendEntry(line: Line, entry: Entry, { paced, now }: { paced: boolean; now: number }): void {
     const { send } = entry
     assert(send !== undefined)
     assert(line.carrier.kind !== 'draining')
     if (line.carrier.kind === 'unary' && entry.opens) line.carrier = { kind: 'closed' }
-    this.shift(line, key, entry)
+    this.shift(line, entry)
     try {
       this.checkWanted(line.target.name, entry.options)
     } catch (error) {
@@ -494,49 +503,51 @@ class Links {
     }
   }
 
-  private cancel(line: Line, key: symbol, entry: Entry, error: unknown): void {
-    if (line.queue.get(key) !== entry) return
-    this.shift(line, key, entry)
+  private cancel(line: Line, entry: Entry, error: unknown): void {
+    if (!line.queue.has(entry)) return
+    this.shift(line, entry)
     this.rejectEntry(entry, error)
     this.pump(line)
   }
 
-  private shift(line: Line, key: symbol, entry: Entry): void {
-    line.queue.delete(key)
+  private shift(line: Line, entry: Entry): void {
     const { slot, barrier } = entry
+    line.queue.delete(entry)
     if (slot !== undefined) {
       const run = line.slots.get(barrier)
-      if (run?.get(slot) === key) run.delete(slot)
+      if (run?.get(slot) === entry) run.delete(slot)
       if (run?.size === 0) line.slots.delete(barrier)
     }
     this.pressure.count(line, entry, -1)
     if (line.queue.size === 0) {
       line.waitingSince = 0
-      line.hasDuplicates = false
+      line.duplicateSince = Infinity
     }
   }
 
-  private coalesceSlots(line: Line): void {
-    if (!line.hasDuplicates) return
+  /** Replaces each waiting lossy frame with the newer one of its slot, where their run began by `cutoff`. */
+  private coalesceSlots(line: Line, cutoff = Infinity): void {
+    if (line.duplicateSince === Infinity) return
     line.slots.clear()
-    for (const [key, entry] of line.queue) {
-      const { slot, barrier } = entry
-      if (barrier === undefined) continue
-      if (slot === undefined) {
-        line.slots.delete(barrier)
+    line.duplicateSince = Infinity
+    for (const entry of line.queue.values()) {
+      if (entry.slot === undefined) {
+        if (entry.barrier !== undefined) line.slots.delete(entry.barrier)
         continue
       }
-      const run = getOrCreate(line.slots, barrier, () => new Map<string, symbol>())
-      const prior = run.get(slot)
+      const run = getOrCreate(line.slots, entry.barrier, () => new Map<string, LossyEntry>())
+      const superseded = run.get(entry.slot)
       // Map the successor first: `shift` prunes a run it leaves empty.
-      run.set(slot, key)
-      if (prior === undefined) continue
-      const superseded = line.queue.get(prior)
-      assert(superseded)
-      this.shift(line, prior, superseded)
+      run.set(entry.slot, entry)
+      if (superseded === undefined) continue
+      if (superseded.lossySince > cutoff) {
+        line.duplicateSince = Math.min(line.duplicateSince, superseded.lossySince)
+        continue
+      }
+      entry.lossySince = superseded.lossySince
+      this.shift(line, superseded)
       this.replace(superseded, entry)
     }
-    line.hasDuplicates = false
   }
 
   /** `entry` takes on the calls waiting on `superseded`, and its call too while the frames of all waiting calls fit
@@ -545,11 +556,11 @@ class Links {
   private replace(superseded: Entry, entry: Entry): void {
     const { answer, bytes, replaced } = superseded
     this.replacedHolders.delete(superseded)
-    const holds = entry.replacedBytes + superseded.replacedBytes + bytes
+    const holds = superseded.replacedBytes + bytes
     while (this.replacedBytes + bytes > HARD_QUEUE_BYTES) {
       let victim: Entry | undefined
       for (const holder of this.replacedHolders) {
-        if (holder !== entry && holder.replacedBytes > (victim?.replacedBytes ?? holds)) victim = holder
+        if (holder.replacedBytes > (victim?.replacedBytes ?? holds)) victim = holder
       }
       if (victim === undefined) break
       for (const waiter of this.release(victim)) waiter.resolve({ kind: 'dropped' })
@@ -561,14 +572,13 @@ class Links {
     } else {
       answer.resolve({ kind: 'dropped' })
     }
-    replaced.push(...entry.replaced)
     entry.replaced = replaced
     entry.replacedBytes += superseded.replacedBytes
     if (entry.replacedBytes > 0) this.replacedHolders.add(entry)
   }
 
-  private drop(line: Line, key: symbol, entry: Entry): void {
-    this.shift(line, key, entry)
+  private drop(line: Line, entry: Entry): void {
+    this.shift(line, entry)
     this.dropEntry(entry)
   }
 
@@ -577,7 +587,7 @@ class Links {
     line.queue.clear()
     line.slots.clear()
     line.waitingSince = 0
-    line.hasDuplicates = false
+    line.duplicateSince = Infinity
     if (line.inFlight === 0) this.lines.delete(line.target.name)
     if (line.carrier.kind === 'open') this.dispose(line, line.carrier)
     else line.carrier = { kind: 'draining' }
@@ -670,15 +680,22 @@ function heldBack(pass: Pass, { slot, barrier }: Entry): 'skip' | 'stop' | undef
 }
 
 function orderOf({ slot, barrier }: { slot?: string; barrier?: string } = {}): Order {
-  return slot === undefined ? { barrier } : { slot, barrier: barrier ?? slot }
+  return slot === undefined ? { barrier } : { slot, barrier: barrier ?? slot, lossySince: Date.now() }
 }
 
-/** Whether `entry` would wait on `line` instead of leaving in its next pump: behind its queue, a draining carrier or a
- *  full window. The pace holds only lossy frames. */
+/** Whether `entry` would wait on `line` instead of leaving in its next pump: behind its queue, a draining or switching
+ *  carrier or a full window. The pace holds only lossy frames. */
 function waits(line: Line, entry: Entry): boolean {
   if (line.queue.size > 0 || line.carrier.kind === 'draining') return true
+  return blockedBy(line, entry) !== undefined
+}
+
+/** What `entry` waits for on `line`: its full window, or the unary calls in flight before it opens a link. */
+function blockedBy(line: Line, entry: Entry): ReturnType<typeof windowOf> | 'unary' | undefined {
   const window = windowOf(entry)
-  return line[window] > 0 && line[window] + entry.bytes > (entry.settledCap ?? WINDOW_BYTES)
+  if (line[window] > 0 && line[window] + entry.bytes > (entry.settledCap ?? WINDOW_BYTES)) return window
+  if (line.carrier.kind === 'unary' && entry.opens && line.inFlight > 0) return 'unary'
+  return undefined
 }
 
 function isSettled(line: Line): boolean {

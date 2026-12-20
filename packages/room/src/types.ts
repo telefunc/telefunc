@@ -308,8 +308,8 @@ type LocalParticipant<P extends ParticipantMeta = ParticipantMeta, Pub = unknown
 
   /** Your tracks that someone receives now, by track name in code-unit order (as `sort()` orders strings). */
   readonly demand: readonly TrackDemand<P, Pub>[]
-  /** What you show changed: your `meta`, whether you are connected, or `demand`. Changes made in one task call it
-   *  once. */
+  /** What you show changed: your `meta`, whether you are connected, or `demand`. Synchronous changes are reported
+   *  together. */
   onChange(callback: () => void, options?: { signal?: AbortSignal }): () => void
   /** Replace your metadata wholesale. Propagates to all observers in real time. Takes a new object, or one built from
    *  the read-only meta Room handed you. */

@@ -4,14 +4,14 @@ import { getRoomPlane } from '../../backend/plane.js'
 import { unrefTimer } from 'telefunc/__internal'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import type { RoomModel } from '../../shared/RoomModel.js'
-import { ROOM_HEARTBEAT_INTERVAL_MS } from '../constants.js'
+import { ROOM_HEARTBEAT_INTERVAL_MS } from '../common/constants.js'
 import type { DemandReport } from '../lanes/DemandReport.js'
 import type { DemandExchange } from '../lanes/DemandExchange.js'
 import { sweepLapsedRoomsSoon } from '../store/directory.js'
-import { reportRoomError } from '../reportRoomError.js'
+import { reportRoomError } from '../common/reportRoomError.js'
 import { reapLapsedLeases } from '../store/lease.js'
 import { maintainHold } from './hold.js'
-import type { RoomIncarnation } from '../protocol.js'
+import type { RoomIncarnation } from '../common/protocol.js'
 import { dropReplacedMetaGenerations } from '../store/meta.js'
 import type { AuthoritySync } from './AuthoritySync.js'
 import type { RoomHosting } from './RoomHosting.js'
@@ -87,9 +87,8 @@ class RoomHeartbeat {
       ])
       const head = reconciled.status === 'fulfilled' ? reconciled.value : null
       if (head !== null) {
-        const { id, inc } = this.incarnation
         await Promise.all([
-          getRoomPlane().call((store) => dropReplacedMetaGenerations(store, id, inc)),
+          getRoomPlane().call((store) => dropReplacedMetaGenerations(store, this.incarnation)),
           getRoomPlane().call((store) => reapLapsedLeases(store, this.incarnation)),
         ])
         // Each reads what the reap left.

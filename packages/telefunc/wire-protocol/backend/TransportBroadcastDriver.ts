@@ -1,7 +1,7 @@
 export { TransportBroadcastDriver }
 export type { BroadcastTransport }
 
-import { isOrdering } from '../driverOrdering.js'
+import { isOrdering } from './driverOrdering.js'
 import {
   DriverAttempt,
   type BackendReceiver,
@@ -9,10 +9,10 @@ import {
   type BroadcastPayload,
   type BroadcastRoute,
   type PublishResult,
-} from '../driver.js'
-import { assertUsage } from '../../../utils/assert.js'
-import { isPromise } from '../../../utils/isPromise.js'
-import { stopLogged } from '../stopLogged.js'
+} from './driver.js'
+import { assertUsage } from '../../utils/assert.js'
+import { isPromise } from '../../utils/isPromise.js'
+import { stopLogged } from './stopLogged.js'
 
 /** `seq`: positive safe integer, one order per key across both kinds; `timestamp`: non-negative safe integer. */
 type BroadcastTransport = {
@@ -104,10 +104,15 @@ class ListenAttempt extends DriverAttempt {
     return Promise.resolve()
   }
 
-  private refused(err: unknown): void {
+  releaseAfterClose(): void {
+    if (this.confirming.attempt === null) return
     this.confirming.attempt = null
-    this.transition('closed', refusal(err))
     this.stop()
+  }
+
+  private refused(err: unknown): void {
+    this.transition('closed', refusal(err))
+    this.releaseAfterClose()
   }
 
   /** As the method it is, where `listen()` returned an object. */

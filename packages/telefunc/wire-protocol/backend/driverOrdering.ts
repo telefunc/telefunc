@@ -12,7 +12,7 @@ function isOrdering({ seq, timestamp }: OrderingInfo): boolean {
   return Number.isSafeInteger(seq) && seq > 0 && Number.isSafeInteger(timestamp) && timestamp >= 0
 }
 
-/** `seq` strictly increases per key; `timestamp` is the caller's clock, clamped so it never goes back. */
+/** Increments the supplied sequence and floors the caller's time at the supplied timestamp. */
 function nextOrdering(previous: OrderingInfo | null | undefined, now: number): OrderingInfo {
   return { seq: (previous?.seq ?? 0) + 1, timestamp: Math.max(now, previous?.timestamp ?? 0) }
 }

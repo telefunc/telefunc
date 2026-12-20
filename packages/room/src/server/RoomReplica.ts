@@ -16,12 +16,12 @@ import { PageIndex, type PageEnd } from './lanes/PageIndex.js'
 import { DM_FAILURE, RoomError } from '../shared/errors.js'
 import { joinedMember, leaveCauseFromWire, leaveCauseToWire, watchStates } from '../shared/protocol.js'
 import type { MemberMetaUpdate, RoomCtrlEnvelope, SenderStamp } from '../shared/protocol.js'
-import type { RoomConfigRecord, RoomDmAckEnvelope, RoomIncarnation } from './protocol.js'
+import type { RoomConfigRecord, RoomDmAckEnvelope, RoomIncarnation } from './common/protocol.js'
 import { RoomModel, type RoomSeed, type ServerModelOwner } from '../shared/RoomModel.js'
 import type { LeaveCause } from '../types.js'
 import { AuthoritySync, type AuthorityChange, type AuthoritySyncOwner } from './lifecycle/AuthoritySync.js'
 import { PendingDmAcks } from './PendingDmAcks.js'
-import { reportRoomError } from './reportRoomError.js'
+import { reportRoomError } from './common/reportRoomError.js'
 import {
   SEMANTIC_LANE,
   decodeCtrlEnvelope,
@@ -42,7 +42,7 @@ import { StaleReads } from './lifecycle/StaleReads.js'
 import { toggle } from '../utils/sets.js'
 import type { RoomStub } from './RoomStub.js'
 import type { RoomParticipantStub } from './RoomParticipantStub.js'
-import { MemberMessageBodies, orderedBody, trackFrameBody, unorderedEventBody } from './publishBodies.js'
+import { MemberMessageBodies, orderedBody, trackFrameBody, unorderedEventBody } from './common/publishBodies.js'
 import { LanePlan, type LaneDelivery, type LaneEvent, type LanePlanOwner } from './lanes/LanePlan.js'
 import { RoomHeartbeat } from './lifecycle/RoomHeartbeat.js'
 assertIsNotBrowser()
@@ -253,7 +253,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.reconsider(handle)
     this.stubs.add(stub)
     this.rosterClients.add(stub)
-    this.hosting.hostView(stub)
+    this.hosting.hostView(stub.end)
     this.placeAtPage(stub, page)
     this.lanePlan.holderChanged(stub)
   }
@@ -274,7 +274,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.leavePage(stub)
     this.stubs.delete(stub)
     this.rosterClients.delete(stub)
-    void this.hosting.dropView(stub)
+    void this.hosting.dropView(stub.end)
     this.lanePlan.holderGone(stub)
   }
 
@@ -385,6 +385,9 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
         if (this.model.metaWaiting) this.authority.metaWaiting()
         return
       case 'closed':
+        // What the replays hold came before the close: it goes out while the views that want it are open.
+        for (const handle of this.receivers) handle.local.replay.flushAll()
+        for (const stub of this.stubs) stub.replay.flushAll()
         if (!this.model.applyClosed()) return
         relay()
         this.teardown()
@@ -450,7 +453,8 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     }
   }
 
-  private async readRetainedBinary(holder: LaneHolder, { member, track }: BinaryWantChange, hold: ReplayHold) {
+  private async readRetainedBinary(holder: LaneHolder, change: BinaryWantChange, hold: ReplayHold) {
+    const { member, track } = change
     try {
       await this.authority.ensureRoster()
       await (member === EVERY_MEMBER ? this.lanePlan.binaryReady() : this.lanePlan.pairsReady(member, track))
@@ -560,8 +564,8 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
 
   private async settleStoredReplies(member: string): Promise<void> {
     try {
-      const replies = await takeDmReplies(getRoomPlane().direct, this.id, this.incarnation.inc, member)
-      for (const [ackId, reply] of replies) this.acks.settle(ackId, reply)
+      const replies = takeDmReplies(getRoomPlane().direct, this.incarnation, member)
+      for await (const [ackId, reply] of replies) this.acks.settle(ackId, reply)
     } catch (error) {
       reportRoomError(error)
     }
@@ -569,9 +573,8 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
 
   private dmAcked(envelope: RoomDmAckEnvelope): void {
     this.acks.settle(envelope.ackId, envelope)
-    void dropDmReply(getRoomPlane().direct, this.id, this.incarnation.inc, envelope.to, envelope.ackId).catch(
-      reportRoomError,
-    )
+    const key = { sender: envelope.to, ackId: envelope.ackId }
+    void dropDmReply(getRoomPlane().direct, this.incarnation, key).catch(reportRoomError)
   }
 
   private relayControl(event: PresenceEvent, carried: () => PublishBody): void {

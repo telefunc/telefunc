@@ -21,7 +21,7 @@ import type { TelefuncServerExtension } from './extensions.js'
 import { registerShieldType } from './shield.js'
 import { isTelefuncFilePath } from '../../utils/isTelefuncFilePath.js'
 import { toPosixPath, pathIsAbsolute, assertPosixPath } from '../../utils/path.js'
-import type { BroadcastTransport } from '../../wire-protocol/backend/broadcast/TransportBroadcastDriver.js'
+import type { BroadcastTransport } from '../../wire-protocol/backend/TransportBroadcastDriver.js'
 import {
   CHANNEL_CONNECT_TTL_MS,
   CHANNEL_HOLD_MAX_BYTES,
@@ -614,6 +614,8 @@ function parseMemorySize(value: unknown): number | null {
 function applyBroadcastConfig(val: unknown): void {
   assertUsage(isObject(val), 'config.broadcast should be an object')
   const next: BroadcastConfigUser = {}
+  // A transport in effect stays without `transport`: the running Broadcast can't return to the installed backend.
+  if (configState.broadcast.transport) next.transport = configState.broadcast.transport
   for (const [key, value] of Object.entries(val)) {
     if (key === 'transport') {
       assertUsage(

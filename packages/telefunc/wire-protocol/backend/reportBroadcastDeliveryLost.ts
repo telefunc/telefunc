@@ -1,8 +1,8 @@
 export { reportBroadcastDeliveryLost }
 
-import { handleCallbackBug } from '../../../node/server/runTelefunc/validateTelefunctionError.js'
-import { isPromise } from '../../../utils/isPromise.js'
-import { config } from '../../../node/server/serverConfig.js'
+import { handleCallbackBug } from '../../node/server/runTelefunc/validateTelefunctionError.js'
+import { isPromise } from '../../utils/isPromise.js'
+import { config } from '../../node/server/serverConfig.js'
 
 /** Tells the app of messages its backend lost: delivery is at-most-once, so nothing else hears of them. What its
  *  callback throws, or what a promise it returns rejects with, is the app's bug. */

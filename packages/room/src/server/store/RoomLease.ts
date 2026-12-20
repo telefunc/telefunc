@@ -2,7 +2,7 @@ export { RoomLease, leaseMutation, leaseHosting, runHosted }
 export type { LeaseState }
 
 import type { CellCounter, CellMutation, OperationTx } from '../../backend/contract.js'
-import { ROOM_LEASE_TTL_MS } from '../constants.js'
+import { ROOM_LEASE_TTL_MS } from '../common/constants.js'
 import { leaseCellKey, leaseClaimCellKey } from './cells.js'
 
 /** The lease's cell, written again: it lapses `ROOM_LEASE_TTL_MS` from now. */

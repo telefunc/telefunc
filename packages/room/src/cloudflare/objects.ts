@@ -8,8 +8,10 @@ export {
   roomAuthorityTarget,
   regionDirectoryTarget,
   openRegionDirectory,
+  encodeOperationCall,
+  decodeOperationCall,
 }
-export type { CloudflareRoomAuthorityStub }
+export type { CloudflareRoomAuthorityStub, OperationCall }
 
 // Room's Durable Objects share the Telefunc namespace with sessions and Broadcast: a room's authority, and each
 // region's directory, which lists the rooms whose authority it was first written from.
@@ -26,9 +28,11 @@ import {
   ROOM_CLOUDFLARE_EXTENSION,
   ROOM_CLOUDFLARE_PREFIX,
   ROOM_DIRECTORY_CLOUDFLARE_EXTENSION,
-} from '../server/constants.js'
+} from '../server/common/constants.js'
 import type { RegionDirectory } from './RegionDirectory.js'
 import type { RoomAuthority } from './RoomAuthority.js'
+import { decodeRoomRecord, encodeRoomRecord } from '../server/lanes/lanes.js'
+import type { OperationName, RoomOperationRequest } from '../server/store/roomOperations.js'
 
 /** How long a session waits for a room's authority to answer a member's join, which carries the member's inbox: the
  *  authority's wait for the join's owed hand-on, the horizon, then a call's own. */
@@ -58,6 +62,29 @@ const ROOM_AUTHORITY_METHODS = [
 ] as const satisfies readonly (keyof RoomAuthority)[]
 
 type CloudflareRoomAuthorityStub = Pick<RoomAuthority, (typeof ROOM_AUTHORITY_METHODS)[number]>
+
+/** An operation as a call carries it: a DM reply as it is, any other as its encoded arguments. */
+type OperationCall<N extends OperationName = OperationName> =
+  | RoomOperationRequest<Extract<N, 'storeDmReply'>>
+  | { name: Exclude<N, 'storeDmReply'>; args: Uint8Array }
+
+/** `request` as a call carries it, and the bytes the call weighs on its link: the DM reply's, or the encoded
+ *  arguments. */
+function encodeOperationCall<N extends OperationName>(
+  request: RoomOperationRequest<N>,
+): { call: OperationCall<N>; bytes: number }
+function encodeOperationCall(request: RoomOperationRequest): { call: OperationCall; bytes: number } {
+  if (request.name === 'storeDmReply') return { call: request, bytes: request.args.reply.byteLength }
+  const args = encodeRoomRecord(request.args)
+  return { call: { name: request.name, args }, bytes: args.byteLength }
+}
+
+function decodeOperationCall<N extends OperationName>(call: OperationCall<N>): RoomOperationRequest<N>
+function decodeOperationCall(call: OperationCall): RoomOperationRequest {
+  if (call.name === 'storeDmReply') return call
+  // The arguments `encodeOperationCall()` encoded for the operation `call` names.
+  return { name: call.name, args: decodeRoomRecord(call.args) } as RoomOperationRequest
+}
 
 /** `roomId`'s authority, placed in `bucket` if this `get()` creates it: Cloudflare places a Durable Object on its first
  *  `get()` and never moves it. */

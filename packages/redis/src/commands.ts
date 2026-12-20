@@ -5,7 +5,7 @@ export {
   REDIS_COMMANDS,
   assertCommittable,
 }
-export type { CommitInput, RedisCommand }
+export type { CommitInput, CommitReply, RedisCommand }
 
 // Every Lua script and the one command table that registers and invokes them.
 
@@ -141,11 +141,13 @@ function heldReplyLua(reply: string, holds: Hold, key: string, otherwise?: strin
 end`
 }
 
+const LOCAL_PREFIX = /^local /
+
 /** Lua that makes `call`, the first command on the key `key` names, with its arguments as Lua expressions, by
  *  `redis.pcall` into `target` (a Lua name, `local` or not), checked by `heldReplyLua`. */
 function heldCallLua(target: string, holds: Hold, call: string, key: string): string {
   return `${target} = redis.pcall(${call})
-${heldReplyLua(target.replace(/^local /, ''), holds, key)}`
+${heldReplyLua(target.replace(LOCAL_PREFIX, ''), holds, key)}`
 }
 
 /** Lua that declares `name`, the table `raw` decodes to, refused where `raw` isn't the JSON Telefunc writes; `what`
@@ -822,6 +824,18 @@ function namesEach<Name extends string>(
 const COMMIT_KEY = luaRefs('KEYS', COMMIT_KEYS)
 const COMMIT_ARG = luaRefs('ARGV', COMMIT_ARGS)
 
+/** Where COMMIT's body reads its keys (`K`) and args (`A`, of the Lua table `args`): COMMIT's own KEYS and ARGV, or the
+ *  tables OPERATION hands `tf_commit`, which runs past OPERATION's own writes (`inOperation`). */
+type CommitLayout = {
+  K: Record<keyof typeof COMMIT_KEYS, string>
+  A: Record<keyof typeof COMMIT_ARGS, string>
+  args: string
+  inOperation: boolean
+}
+/** Where a commit's checks run: in COMMIT's body before its writes, or in OPERATION before OPERATION's first write. */
+type CheckPhase = 'commit' | 'operation'
+const COMMIT_ALONE: CommitLayout = { K: COMMIT_KEY, A: COMMIT_ARG, args: 'ARGV', inOperation: false }
+
 /** What each of COMMIT's KEYS holds, by `COMMIT_KEYS`' names: an order is a string, or a member lane's order hash. */
 const COMMIT_HOLD = {
   head: 'string',
@@ -866,14 +880,11 @@ end`
 
 /** The checks of what COMMIT writes after its lane's order (`ALLOWED_LUA`). Run from OPERATION, past OPERATION's own
  *  writes, its reads and its order's write are checked too. */
-function commitAllowedLua(
-  K: Record<keyof typeof COMMIT_KEYS, string>,
-  A: Record<keyof typeof COMMIT_ARGS, string>,
-  afterWrites: boolean,
-) {
+function commitAllowedLua(layout: CommitLayout, phase: CheckPhase) {
+  const { K, A } = layout
   const memberLane = `(${A.laneKind} == 'inbox' or ${A.laneKind} == 'binary')`
   return `${
-    afterWrites
+    phase === 'operation'
       ? `tf_allowed('HEXISTS', ${K.cellValues}, '')
 if ${memberLane} then
   tf_allowed('HGET', ${K.order}, '')
@@ -908,15 +919,10 @@ end`
 /** The checks of the keys COMMIT writes after its lane's order that no command before reads, on the commits that write
  *  them (`prev`, a Lua name, tells whether the lane has a commit yet). Run from OPERATION, past OPERATION's own writes,
  *  its head and its required cells' hash are checked too, unless OPERATION's checks cover them. */
-function commitHoldsLua(
-  K: Record<keyof typeof COMMIT_KEYS, string>,
-  A: Record<keyof typeof COMMIT_ARGS, string>,
-  args: string,
-  prev: string,
-  afterWrites: boolean,
-) {
+function commitHoldsLua(layout: CommitLayout, prev: string, phase: CheckPhase) {
+  const { K, A, args } = layout
   return `${
-    afterWrites
+    phase === 'operation'
       ? `if ${K.head} ~= ${OPERATION_KEY.head} then ${holdsCheckLua(K.head, COMMIT_HOLD.head)} end
 if #${args} > ${COMMIT_ARGS.requiredCells} then
   ${holdsCheckLua(K.cellValues, COMMIT_HOLD.cellValues)}
@@ -941,14 +947,10 @@ if ${A.retain} == '1' then
 end`
 }
 
-/** COMMIT's body, reading its keys from `K` and its args from `A`, a table `args` names. Run from OPERATION, its keys
- *  are checked before OPERATION's first write (`commitHoldsLua`). */
-function commitLua(
-  K: Record<keyof typeof COMMIT_KEYS, string>,
-  A: Record<keyof typeof COMMIT_ARGS, string>,
-  args: string,
-  afterWrites: boolean,
-) {
+/** COMMIT's body, where `layout` says. Run from OPERATION, its keys are checked before OPERATION's first write
+ *  (`commitHoldsLua`). */
+function commitLua(layout: CommitLayout) {
+  const { K, A, args } = layout
   return `local head_key, order_key, retained_key, channel_key, incarnation_keys_key =
   ${K.head}, ${K.order}, ${K.retained}, ${K.channel}, ${K.incarnationKeys}
 local now = tf_now()
@@ -989,8 +991,8 @@ end
 local member_lane = ${A.laneKind} == 'inbox' or ${A.laneKind} == 'binary'
 ${laneOrderLua('order_key', 'member_lane', A.laneKey, ['base', 'prev', 'had_commit'])}
 local seq = base + 1
-${commitAllowedLua(K, A, false)}
-${afterWrites ? '' : commitHoldsLua(K, A, args, 'had_commit', false)}
+${commitAllowedLua(layout, 'commit')}
+${layout.inOperation ? '' : commitHoldsLua(layout, 'had_commit', 'commit')}
 -- tostring keeps only 14 significant digits.
 local seq_text = string.format('%.0f', seq)
 local ts_text = string.format('%.0f', now)
@@ -1046,7 +1048,7 @@ return '{"kind":"accepted","seq":' .. seq_text .. ',"timestamp":' .. ts_text .. 
 
 const COMMIT_LUA = `${ALLOWED_LUA}${HEAD_PRELUDE}
 ${REDIS_ORDERING_FRAME_LUA}${ORDER_RECORD_LUA}
-${commitLua(COMMIT_KEY, COMMIT_ARG, 'ARGV', false)}`
+${commitLua(COMMIT_ALONE)}`
 
 // Deletes one lane's retained frame. `member` and `track` are the retained lanes of a binary lane's member and its
 // track; another lane repeats `retained` for both, and its owner leaves `owners`.
@@ -1092,6 +1094,12 @@ const OPERATION_KEY = luaRefs('KEYS', OPERATION_KEYS)
 /** The KEYS and ARGV of the commit an operation carries, as OPERATION's tables CK and CA hold them. */
 const COMMIT_IN_OPERATION_KEY = luaRefs('CK', COMMIT_KEYS)
 const COMMIT_IN_OPERATION_ARG = luaRefs('CA', COMMIT_ARGS)
+const COMMIT_IN_OPERATION: CommitLayout = {
+  K: COMMIT_IN_OPERATION_KEY,
+  A: COMMIT_IN_OPERATION_ARG,
+  args: 'CA',
+  inOperation: true,
+}
 const OPERATION_HOLD = {
   head: 'string',
   rev: 'string',
@@ -1122,7 +1130,7 @@ function planHoldsLua(field: 'retained' | 'trackLanes' | 'expiring', at: number)
 
 const OPERATION_LUA = `${ALLOWED_LUA}${HEAD_PRELUDE}${REDIS_ORDERING_FRAME_LUA}${ORDER_RECORD_LUA}${cellWritesLua(OPERATION_KEY.cellLapses)}${RETAINED_DELETE_FN_LUA}
 local function tf_commit(CK, CA)
-${commitLua(COMMIT_IN_OPERATION_KEY, COMMIT_IN_OPERATION_ARG, 'CA', true)}
+${commitLua(COMMIT_IN_OPERATION)}
 end
 ${jsonLua('plan', 'ARGV[2]', "'the operation'")}
 local rev_key, incarnation_keys_key = ${OPERATION_KEY.rev}, ${OPERATION_KEY.incarnationKeys}
@@ -1171,7 +1179,7 @@ for _, lane in ipairs(plan.trackLanes) do
 end
 for _, cell in ipairs(plan.expiring) do tf_allowed('SET', KEYS[cell[3]], '', 'PX', '1') end
 if plan.commit[1] then
-${commitAllowedLua(COMMIT_IN_OPERATION_KEY, COMMIT_IN_OPERATION_ARG, true)}
+${commitAllowedLua(COMMIT_IN_OPERATION, 'operation')}
 end
 -- What a later write could fail on, checked before the first.
 for _, cell in ipairs(plan.expiring) do
@@ -1189,7 +1197,7 @@ if plan.commit[1] then
   local commit_kind = ${COMMIT_IN_OPERATION_ARG.laneKind}
   local commit_member_lane = commit_kind == 'inbox' or commit_kind == 'binary'
   ${laneOrderLua(COMMIT_IN_OPERATION_KEY.order, 'commit_member_lane', COMMIT_IN_OPERATION_ARG.laneKey, ['commit_base', 'commit_prev', 'commit_had'])}
-  ${commitHoldsLua(COMMIT_IN_OPERATION_KEY, COMMIT_IN_OPERATION_ARG, 'CA', 'commit_had', true)}
+  ${commitHoldsLua(COMMIT_IN_OPERATION, 'commit_had', 'operation')}
 end
 -- The keys the writes below reach that no command above read: the cell keys a write reaches unread, the members'
 -- dropped frames and lane sets, and the expiring cells.

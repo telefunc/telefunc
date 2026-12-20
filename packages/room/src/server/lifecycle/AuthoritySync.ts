@@ -3,16 +3,15 @@ export type { AuthorityChange, AuthoritySyncOwner }
 
 import { assert } from '../../utils/assert.js'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
-import { raceTimeout } from '../../utils/raceTimeout.js'
-import { createDeferred, unrefTimer, type OrderingInfo } from 'telefunc/__internal'
+import { createDeferred, raceTimeout, unrefTimer, type OrderingInfo } from 'telefunc/__internal'
 import { getRoomPlane } from '../../backend/plane.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
 import type { RoomHead } from '../../backend/contract.js'
-import { ROOM_HORIZON_MS, ROOM_META_REPAIR_MS } from '../constants.js'
-import type { RoomIncarnation } from '../protocol.js'
+import { ROOM_HORIZON_MS, ROOM_META_REPAIR_MS } from '../common/constants.js'
+import type { RoomIncarnation } from '../common/protocol.js'
 import type { RoomModel } from '../../shared/RoomModel.js'
 import type { RoomCtrlEnvelope } from '../../shared/protocol.js'
-import { reportRoomError } from '../reportRoomError.js'
+import { reportRoomError } from '../common/reportRoomError.js'
 import { CONTROL_LANE, openConfig } from '../lanes/lanes.js'
 import { readLeaveCauses, reapAndReadRoster } from '../store/roster.js'
 import { dropReplacedMetaGenerations, readRoomMeta, readRoomMetaSeq } from '../store/meta.js'
@@ -94,9 +93,8 @@ class AuthoritySync {
 
   async reconcileAuthority(): Promise<void> {
     if (this.model.closed || !(await this.reconcileMeta(getRoomPlane().direct))) return
-    const { id, inc } = this.incarnation
     await Promise.all([
-      getRoomPlane().call((store) => dropReplacedMetaGenerations(store, id, inc)),
+      getRoomPlane().call((store) => dropReplacedMetaGenerations(store, this.incarnation)),
       this.refreshMembers(),
     ])
   }

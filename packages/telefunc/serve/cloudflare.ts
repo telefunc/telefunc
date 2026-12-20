@@ -340,5 +340,5 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
 function durableObjectMethod(methods: CloudflareExtensionMethods, name: string, method: string) {
   const call = Object.hasOwn(methods, method) ? methods[method] : undefined
   assertUsage(call, `The Cloudflare extension ${name} serves no Durable Object method ${method}()`)
-  return (args: unknown[]) => Reflect.apply(call, methods, args)
+  return (args: unknown[]): Promise<unknown> => Reflect.apply(call, methods, args)
 }

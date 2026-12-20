@@ -2,8 +2,8 @@ export { unorderedEventBody, orderedBody, trackFrameBody, MemberMessageBodies }
 
 import { stringify } from '@brillout/json-serializer/stringify'
 import { PublishBody, type OrderingInfo, type ServerBroadcastEnd } from 'telefunc/__internal'
-import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
-import type { BinaryFrame } from '../shared/binary.js'
+import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
+import type { BinaryFrame } from '../../shared/binary.js'
 import type {
   ParticipantStubNotice,
   RoomCtrlEnvelope,
@@ -11,22 +11,27 @@ import type {
   RoomDmEnvelope,
   RoomJoinedEvent,
   RoomRosterEvent,
-} from '../shared/protocol.js'
+} from '../../shared/protocol.js'
 import type { RoomDataEnvelope } from './protocol.js'
-import { encodeLaneKey } from '../backend/laneKey.js'
+import { encodeLaneKey } from '../../backend/laneKey.js'
 assertIsNotBrowser()
 
 /** An event an instance originates, outside any lane's order, which a page never misses. */
 function unorderedEventBody(
   event: RoomCtrlEnvelope | RoomRosterEvent | RoomJoinedEvent | RoomDemandEvent | ParticipantStubNotice,
 ): PublishBody {
-  return PublishBody.from(stringify(event), { seq: 0, timestamp: Date.now() }, null, false)
+  return PublishBody.from({
+    payload: stringify(event),
+    info: { seq: 0, timestamp: Date.now() },
+    stream: null,
+    lossy: false,
+  })
 }
 
 /** A message or an event as its lane carried it, which a page never misses: its room's `info.seq` stays
  *  whole. A retained one read for `to` alone ends no other page. */
 function orderedBody(serialized: string, info: OrderingInfo, to?: ServerBroadcastEnd): PublishBody {
-  return PublishBody.from(serialized, info, null, false, to)
+  return PublishBody.from({ payload: serialized, info, stream: null, lossy: false, to })
 }
 
 /** A track's frame as its lane carried it, in its track's stream. One published with `lossy: true` gives way to a newer
@@ -39,7 +44,7 @@ function trackFrameBody(
   to?: ServerBroadcastEnd,
 ): PublishBody {
   const stream = encodeLaneKey({ kind: 'binary', member: frame.from, track: frame.track })
-  return PublishBody.from(framed, info, stream, frame.lossy, to)
+  return PublishBody.from({ payload: framed, info, stream, lossy: frame.lossy, to })
 }
 
 /** A member's message as its lane carried it, stamped, and without the stamp, each made once for every client. */

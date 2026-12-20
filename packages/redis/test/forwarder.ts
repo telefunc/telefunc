@@ -36,6 +36,8 @@ type Forwarder = {
   hold: (direction: Direction) => void
   /** Forwards everything that way again. */
   flow: (direction: Direction) => void
+  /** Whether a connection holds bytes that it doesn't forward that way. */
+  waiting: (direction: Direction) => boolean
   /** Forgets the connections it took and forwards everything both ways again: a row's start. */
   clear: () => void
   /** Resolves once `seen()` holds, which it asks again each time a byte moves or a connection opens or ends. */
@@ -81,8 +83,8 @@ async function forwarder(): Promise<Forwarder> {
   let connections = 0
   const passages: Passage[] = []
   const held: Record<Direction, boolean> = { toStore: false, toClient: false }
-  /** Each open connection's way to drop it and to forward what its sockets hold. */
-  const open = new Map<Passage, { drop: () => void; pump: () => void }>()
+  /** Each open connection's way to drop it, to forward what its sockets hold, and to tell whether they hold some. */
+  const open = new Map<Passage, { drop: () => void; pump: () => void; waiting: (direction: Direction) => boolean }>()
   const waiters = new Set<{ seen: () => boolean; resolve: () => void }>()
   const ask = () => {
     for (const waiter of waiters) {
@@ -113,7 +115,11 @@ async function forwarder(): Promise<Forwarder> {
       client.destroy()
       store.destroy()
     }
-    open.set(passage, { drop, pump: () => pumps.forEach((pump) => pump()) })
+    open.set(passage, {
+      drop,
+      pump: () => pumps.forEach((pump) => pump()),
+      waiting: (direction) => (direction === 'toStore' ? client : store).readableLength > 0,
+    })
     for (const socket of [client, store]) {
       socket.on('error', end)
       socket.on('end', end)
@@ -177,6 +183,7 @@ async function forwarder(): Promise<Forwarder> {
       held[direction] = false
       pumpAll()
     },
+    waiting: (direction) => [...open.values()].some(({ waiting }) => waiting(direction)),
     clear: () => {
       passages.length = 0
       connections = 0

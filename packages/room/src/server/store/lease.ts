@@ -20,9 +20,9 @@ export {
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import type { CellMutation, OperationTx, RoomOperation } from '../../backend/contract.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
-import { ROOM_CLOSE_LEASE_MS } from '../constants.js'
+import { ROOM_CLOSE_LEASE_MS } from '../common/constants.js'
 import { afterHoldChange, holdDelta } from '../lifecycle/hold.js'
-import type { HoldConfig, RoomIncarnation } from '../protocol.js'
+import type { HoldConfig, RoomIncarnation } from '../common/protocol.js'
 import {
   LEASE_CELL_PREFIX,
   leaseCellKey,
@@ -110,7 +110,7 @@ const CLAIM_LEASE: RoomOperation<'claimLease', LeaseCleanArgs, boolean> = {
   },
 }
 
-/** Writes `cleaner`'s claim again; false once it no longer names `cleaner`. */
+/** Writes `cleaner`'s claim again; false where the claim doesn't name `cleaner`. */
 const RENEW_CLAIM: RoomOperation<'renewClaim', LeaseCleanArgs, boolean> = {
   name: 'renewClaim',
   plan(tx, { lease, cleaner }) {
@@ -159,7 +159,7 @@ async function renewLease(store: RoomStore, room: RoomIncarnation, lease: RoomLe
  *  views; then the lease. A claim lapses `ROOM_CLOSE_LEASE_MS` after it was last written, so a claimant that stops or
  *  fails leaves the rest to the next within that. */
 async function reapLapsedLeases(store: RoomStore, room: RoomIncarnation): Promise<void> {
-  await reapLeases(store, room, await readPrefixAt(store, room.id, room.inc, LEASE_CELL_PREFIX))
+  await reapLeases(store, room, await readPrefixAt(store, room, LEASE_CELL_PREFIX))
 }
 
 /** False once none of the leases and claims read had lapsed. */
@@ -222,7 +222,7 @@ async function evictLeaseMembers(
   lease: string,
   claim: LeaseClaim,
 ): Promise<void> {
-  const marks = await readPrefix(store, room.id, room.inc, leaseMemberCellPrefix(lease))
+  const marks = await readPrefix(store, room, leaseMemberCellPrefix(lease))
   await eachInFlight(marks.keys(), async (key) => {
     if (await claim.held()) await evictMember(store, room, memberIdOfLeaseMemberKey(key), { type: 'disconnected' })
   })
@@ -234,7 +234,7 @@ async function removeLeaseViews(
   lease: string,
   claim: LeaseClaim,
 ): Promise<void> {
-  const views = await readPrefix(store, room.id, room.inc, leaseViewCellPrefix(lease))
+  const views = await readPrefix(store, room, leaseViewCellPrefix(lease))
   await eachInFlight(views.keys(), async (key) => {
     if (await claim.held()) await removeView(store, room, key)
   })

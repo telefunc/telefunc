@@ -509,6 +509,45 @@ function channelOf(raw: Uint8Array): number | undefined {
   return tag !== 0 && !isWireCtrlTag(tag) && raw.byteLength >= HEADER ? readU16(raw, 1) : undefined
 }
 
+function decodePingEntries(payload: Uint8Array): PingEntry[] {
+  assertProtocol(payload.length % PING_ENTRY_BYTES === 0, 'PING payload')
+  const ended: PingEntry[] = []
+  for (let offset = 0; offset < payload.length; offset += PING_ENTRY_BYTES) {
+    const ix = readU16(payload, offset)
+    ended.push({ ix, lastSeq: readU32(payload, offset + 2) })
+  }
+  return ended
+}
+
+function decodePongEntries(payload: Uint8Array): PongEntry[] {
+  assertProtocol(payload.length % PONG_ENTRY_BYTES === 0, 'PONG payload')
+  const ended: PongEntry[] = []
+  for (let offset = 0; offset < payload.length; offset += PONG_ENTRY_BYTES) {
+    const ix = readU16(payload, offset)
+    const held = payload[offset + 2] === 1
+    ended.push({ ix, lastSeq: held ? readU32(payload, offset + 3) : null })
+  }
+  return ended
+}
+
+/** A RECEIPT_REQ's demand: its round, then a row per channel, each channel once. */
+function decodeDemand(payload: Uint8Array): Demand {
+  const tail = payload.length - 4
+  assertProtocol(tail >= 0 && tail % DEMAND_ROW_BYTES === 0, 'RECEIPT_REQ payload')
+  assertProtocol(tail / DEMAND_ROW_BYTES <= MAX_CHANNELS_PER_CONNECTION, 'RECEIPT_REQ over the channel cap')
+  const rows: Demand['rows'] = []
+  const seen = new Set<number>()
+  for (let offset = 4; offset < payload.length; offset += DEMAND_ROW_BYTES) {
+    const ix = readU16(payload, offset)
+    const axes = payload[offset + 2] as number
+    assertProtocol(!seen.has(ix), 'RECEIPT_REQ names a channel twice')
+    assertProtocol(axes >= 1 && axes <= 3, `RECEIPT_REQ axes ${axes}`)
+    seen.add(ix)
+    rows.push({ ix, axes })
+  }
+  return { roundUs: readU32(payload, 0), rows }
+}
+
 function decode(frame: Uint8Array): DecodedFrame {
   assertProtocol(frame.length >= HEADER, 'frame too short')
   const tag = frame[0] as number
@@ -557,25 +596,10 @@ function decode(frame: Uint8Array): DecodedFrame {
       return { tag: TAG.ACK_RES, index, seq, bytes, ackedSeq, status, text }
     }
 
-    case TAG.PING: {
-      assertProtocol(payload.length % PING_ENTRY_BYTES === 0, 'PING payload')
-      const ended: PingEntry[] = []
-      for (let offset = 0; offset < payload.length; offset += PING_ENTRY_BYTES) {
-        const ix = readU16(payload, offset)
-        ended.push({ ix, lastSeq: readU32(payload, offset + 2) })
-      }
-      return { tag: TAG.PING, ended }
-    }
-    case TAG.PONG: {
-      assertProtocol(payload.length % PONG_ENTRY_BYTES === 0, 'PONG payload')
-      const ended: PongEntry[] = []
-      for (let offset = 0; offset < payload.length; offset += PONG_ENTRY_BYTES) {
-        const ix = readU16(payload, offset)
-        const held = payload[offset + 2] === 1
-        ended.push({ ix, lastSeq: held ? readU32(payload, offset + 3) : null })
-      }
-      return { tag: TAG.PONG, ended }
-    }
+    case TAG.PING:
+      return { tag: TAG.PING, ended: decodePingEntries(payload) }
+    case TAG.PONG:
+      return { tag: TAG.PONG, ended: decodePongEntries(payload) }
     case TAG.FIN:
       return { tag: TAG.FIN }
     case TAG.END:
@@ -618,21 +642,7 @@ function decode(frame: Uint8Array): DecodedFrame {
     case TAG.RECEIPT_REQ: {
       const mark = readU32(frame, SEQ_OFFSET)
       assertProtocol(mark !== 0, 'RECEIPT_REQ of mark 0')
-      if (payload.length === 0) return { tag: TAG.RECEIPT_REQ, mark, demand: null }
-      const tail = payload.length - 4
-      assertProtocol(tail >= 0 && tail % DEMAND_ROW_BYTES === 0, 'RECEIPT_REQ payload')
-      assertProtocol(tail / DEMAND_ROW_BYTES <= MAX_CHANNELS_PER_CONNECTION, 'RECEIPT_REQ over the channel cap')
-      const rows: Demand['rows'] = []
-      const seen = new Set<number>()
-      for (let offset = 4; offset < payload.length; offset += DEMAND_ROW_BYTES) {
-        const ix = readU16(payload, offset)
-        const axes = payload[offset + 2] as number
-        assertProtocol(!seen.has(ix), 'RECEIPT_REQ names a channel twice')
-        assertProtocol(axes >= 1 && axes <= 3, `RECEIPT_REQ axes ${axes}`)
-        seen.add(ix)
-        rows.push({ ix, axes })
-      }
-      return { tag: TAG.RECEIPT_REQ, mark, demand: { roundUs: readU32(payload, 0), rows } }
+      return { tag: TAG.RECEIPT_REQ, mark, demand: payload.length === 0 ? null : decodeDemand(payload) }
     }
 
     case TAG.CLOSE:

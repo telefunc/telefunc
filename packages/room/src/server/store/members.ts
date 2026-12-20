@@ -11,13 +11,13 @@ import {
   type RoomCtrlEnvelope,
   type WireLeaveCause,
 } from '../../shared/protocol.js'
-import type { HoldConfig, RoomMemberRecord, RoomIncarnation } from '../protocol.js'
+import type { HoldConfig, RoomMemberRecord, RoomIncarnation } from '../common/protocol.js'
 import type { LeaveCause, ParticipantMeta } from '../../types.js'
 import { memberMetaMutations } from './meta.js'
 import { runOperation, settledOperation } from './operations.js'
 import { encodeRoomRecord, memberRecordOf } from '../lanes/lanes.js'
 import { afterHoldChange, holdDelta } from '../lifecycle/hold.js'
-import { ROOM_DEPARTING_RECORD_MS } from '../constants.js'
+import { ROOM_DEPARTING_RECORD_MS } from '../common/constants.js'
 import {
   departingCellKey,
   dmReplyCellPrefix,

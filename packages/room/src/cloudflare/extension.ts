@@ -3,7 +3,7 @@
 // `CloudflareRoomDriver`.
 
 import { registerCloudflareExtension, serveCloudflarePlane } from 'telefunc/__internal'
-import { ROOM_CLOUDFLARE_EXTENSION, ROOM_DIRECTORY_CLOUDFLARE_EXTENSION } from '../server/constants.js'
+import { ROOM_CLOUDFLARE_EXTENSION, ROOM_DIRECTORY_CLOUDFLARE_EXTENSION } from '../server/common/constants.js'
 import { ROOM_PLANE } from '../backend/plane.js'
 import { RegionDirectory } from './RegionDirectory.js'
 import { RoomAuthority } from './RoomAuthority.js'

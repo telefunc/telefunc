@@ -1147,7 +1147,7 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
     const existing = this.channels.get(open.id)?.channel
     if (existing) {
       entry.state.attaching.add(existing)
-      return this.attachChannel(existing, open, entry, replay)
+      return this.attachChannel(existing, open, entry.sender, replay)
     }
     if (open.initial && !awaited) this.awaitChannel(open, entry)
     return null
@@ -1177,7 +1177,7 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
       return this.endFault(entry.wire, { scope: 'session', cause: 'unreadable' })
     }
     entry.state.attaching.add(channel)
-    const handle = this.attachChannel(channel, awaited.open, entry, false)
+    const handle = this.attachChannel(channel, awaited.open, entry.sender, false)
     entry.state.attaching.delete(channel)
     if (!handle) {
       entry.state.awaited.expire(awaited)
@@ -1215,7 +1215,7 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
   private attachChannel(
     channel: ServerChannel,
     open: ReconcileOpenEntry,
-    { sender }: WireEntry,
+    sender: WireEntry['sender'],
     replay: boolean,
   ): ChannelHandle | null {
     const buffer = channel._replayBuffer

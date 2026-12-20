@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getRoomPlane } from '../../backend/plane.js'
 import { RoomModel } from '../../shared/RoomModel.js'
-import { ROOM_HEARTBEAT_INTERVAL_MS } from '../constants.js'
+import { ROOM_HEARTBEAT_INTERVAL_MS } from '../common/constants.js'
 import { DemandExchange } from '../lanes/DemandExchange.js'
 import { LanePlan } from '../lanes/LanePlan.js'
 import { encodeRoomRecord } from '../lanes/lanes.js'
 import { PageIndex } from '../lanes/PageIndex.js'
 import { PublishedTracks } from '../lanes/PublishedTracks.js'
 import { RoomDemand } from '../lanes/RoomDemand.js'
-import type { RoomIncarnation } from '../protocol.js'
+import type { RoomIncarnation } from '../common/protocol.js'
 import { holdViews, renewLease } from '../store/lease.js'
 import { RoomLease } from '../store/RoomLease.js'
 import { AuthoritySync, type AuthorityChange } from './AuthoritySync.js'
@@ -32,7 +32,7 @@ function replicaParts(incarnation: RoomIncarnation, applyControl: (change: Autho
   const roster = new RosterStream({ model, clients: new Set() })
   const authority = new AuthoritySync({ owner, incarnation, roster, model, lanePlan })
   const hosting = new RoomHosting({ incarnation })
-  return { model, lanePlan, outgoingDemand, demandExchange, roster, authority, hosting }
+  return { model, lanePlan, outgoingDemand, demandExchange, authority, hosting }
 }
 
 /** A room in the memory store that a page's view holds, and the heartbeat of the server whose lease holds it. */

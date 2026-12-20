@@ -127,7 +127,16 @@ function testRoomScenario<Result>(
 }
 
 /** A card whose recipient saves its reply to an acknowledged DM, and whose second button acts meanwhile. */
-function testRoomAckDmWhileSaving(id: string, button: string, name: string, meanwhile: object, after: object) {
+type AckDmWhileSaving = {
+  id: string
+  /** The card's second button, clicked while the reply saves. */
+  button: string
+  name: string
+  meanwhile: object
+  after: object
+}
+
+function testRoomAckDmWhileSaving({ id, button, name, meanwhile, after }: AckDmWhileSaving) {
   test(name, async () => {
     await navigate(`${getServerUrl()}/room`)
     try {
@@ -457,11 +466,14 @@ function testRoom(lane: LaneView) {
     atLeave: { cause: string; isClosed: boolean; count: number } | null
     unsubscribeInOnClose: string | null
     closeCause: unknown
+    snapshots: boolean[]
     lateOnClose: unknown
+    lateAbortListeners: number
+    closedAfterSeries: { iterated: unknown[]; subscribed: unknown[] }
     isClosed: boolean[]
   }>(
     'close-handles',
-    'room: a leave or kick that empties a room onEmpty closes resolves, and Room.close() ends every handle: the leave callback sees the room closed and empty, an unsubscribe in onClose returns, and an onClose added after fires',
+    'room: a leave or kick that empties a room onEmpty closes resolves, and Room.close() ends every handle: the leave callback sees the room closed and empty, onChange sees it closed once, an unsubscribe in onClose returns, an onClose added after fires, an onChange or subscribe added after holds nothing, and a server view reads what was published just before the close',
     (r) => {
       expect(r.leave).toBe('resolved')
       expect(r.kick).toBe('resolved')
@@ -470,7 +482,10 @@ function testRoom(lane: LaneView) {
       expect(r.atLeave).deep.equal({ cause: 'closed', isClosed: true, count: 0 })
       expect(r.unsubscribeInOnClose).toBe('returned')
       expect(r.closeCause).deep.equal({ type: 'closed' })
+      expect(r.snapshots).deep.equal([true])
       expect(r.lateOnClose).deep.equal({ type: 'closed' })
+      expect(r.lateAbortListeners).toBe(0)
+      expect(r.closedAfterSeries).deep.equal({ iterated: ['a', 'b', 'c', 'done'], subscribed: ['a', 'b', 'c'] })
     },
   )
   testRoomScenario<{
@@ -553,27 +568,27 @@ function testRoom(lane: LaneView) {
       expect(r.unhandled).deep.equal([])
     },
   )
-  testRoomAckDmWhileSaving(
-    'ack-dm-close',
-    'chat',
-    'room: a server member a page holds and closes while it saves its reply to an acknowledged DM sends the reply, and the close finishes after it',
-    { closing: true },
-    { answer: 'bye', closed: true },
-  )
-  testRoomAckDmWhileSaving(
-    'ack-dm-close-view',
-    'chat',
-    'room: a member a page joined, whose room view the page closes while the member saves its reply to an acknowledged DM, sends the reply, and the close finishes after it',
-    { closing: true },
-    { answer: 'bye', closed: true },
-  )
-  testRoomAckDmWhileSaving(
-    'ack-dm-hang-up',
-    'now',
-    "room: an acknowledged DM to a server member a page holds rejects with the member's leave at once when the page aborts it while it saves its reply, with no unhandled rejection after the save",
-    { fromHangingUp: 'Participant left the room' },
-    { fromHangingUp: 'Participant left the room', unhandled: [] },
-  )
+  testRoomAckDmWhileSaving({
+    id: 'ack-dm-close',
+    button: 'chat',
+    name: 'room: a server member a page holds and closes while it saves its reply to an acknowledged DM sends the reply, and the close finishes after it',
+    meanwhile: { closing: true },
+    after: { answer: 'bye', closed: true },
+  })
+  testRoomAckDmWhileSaving({
+    id: 'ack-dm-close-view',
+    button: 'chat',
+    name: 'room: a member a page joined, whose room view the page closes while the member saves its reply to an acknowledged DM, sends the reply, and the close finishes after it',
+    meanwhile: { closing: true },
+    after: { answer: 'bye', closed: true },
+  })
+  testRoomAckDmWhileSaving({
+    id: 'ack-dm-hang-up',
+    button: 'now',
+    name: "room: an acknowledged DM to a server member a page holds rejects with the member's leave at once when the page aborts it while it saves its reply, with no unhandled rejection after the save",
+    meanwhile: { fromHangingUp: 'Participant left the room' },
+    after: { fromHangingUp: 'Participant left the room', unhandled: [] },
+  })
   testRoomScenario<{ listed: number; serverCount: number; count: number; emptied: boolean }>(
     'roster-churn',
     'room: a page opening a room of 2,000 members while members join, leave and change meta gets its roster, counts only visible members, and sees no empty room',
@@ -1710,7 +1725,7 @@ function testRoomDemand(lane: LaneView) {
   )
   testRoomScenario<Record<'docsPage' | 'twoOnOnePage' | 'nameless' | 'hidden' | 'oneTask', NamedDemand[][]>>(
     'watchers',
-    "room: me.demand lists the people at each page that receives a track and counts them: `me` beside the page's watching view, two people on one page, one for a page with nobody to name, a hidden one never named; changes of one task call onChange once",
+    "room: me.demand lists the people at each page that receives a track and counts them: `me` beside the page's watching view, two people on one page, one for a page with nobody to name, a hidden one never named; synchronous changes call onChange once",
     (r) => {
       expect(r.docsPage.at(-1)).deep.equal([cam(['Me'], 1)])
       expect(r.twoOnOnePage.at(-1)).deep.equal([cam(['Ann', 'Bob'], 2)])
@@ -1831,7 +1846,7 @@ function testRoomDemand(lane: LaneView) {
   })
   testRoomScenario<{ changes: number; changed: boolean }>(
     'change-once',
-    'room: room.onChange is called once for the changes of one task, and me.onChange works unbound',
+    'room: synchronous changes call room.onChange once, and me.onChange works unbound',
     (r) => {
       expect(r).deep.equal({ changes: 1, changed: true })
     },
