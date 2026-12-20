@@ -378,6 +378,24 @@ describe('SQLite capture', () => {
     expect({ refetched, stale: await again() }).not.toEqual({ refetched: { x: 'a' }, stale: 0 })
   })
 
+  it('runs nothing of a write whose iterator was closed before its first row, and the write once it was read', async () => {
+    const { db, path } = open('create table p (id integer primary key, v int); insert into p values (1, 2), (2, 3)')
+    const other = new DatabaseSync(path)
+    const sum = () => other.prepare('select sum(v) as v from p').get()
+    const stale = await watch(other, 'select sum(v) as v from p')
+    const write = 'update p set v = v + 10 returning id'
+    const closed = db.prepare(write).iterate()
+    expect(sum()).toEqual({ v: 5 })
+    expect(closed.return!().done).toBe(true)
+    expect(sum()).toEqual({ v: 5 })
+    expect(await stale()).toBe(0)
+    const read = db.prepare(write).iterate()
+    expect(read.next()).toEqual({ done: false, value: { id: 1 } })
+    expect(read.return!().done).toBe(true)
+    expect(sum()).toEqual({ v: 25 })
+    expect(await stale()).toBe(1)
+  })
+
   it.each([
     ["begin; update t set x = 'c' where id = 2; savepoint s", 'rollback to s; release s; commit'],
     ["update t set x = 'c' where id = 2; begin", 'rollback'],

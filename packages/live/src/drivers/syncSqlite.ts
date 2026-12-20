@@ -124,9 +124,10 @@ function captureSyncSqlite(driver: SyncSqlite, live: LiveDatabase) {
     method,
     /** The app's statement method `iterate`, which runs its statement as its rows are read: a read outside `.live()`
      *  gets the driver's own iterator. A live read is done once its iterator ran out, was closed or failed; its rows
-     *  come without their hidden columns. A write runs to its end at once: SQLite makes all its changes on its first
-     *  step and holds its `RETURNING` rows in memory (https://www.sqlite.org/lang_returning.html), so running it now
-     *  loses no laziness, and its implicit transaction commits before the app's next statement on the connection. */
+     *  come without their hidden columns. A write runs to its end on its first row: SQLite makes all its changes on its
+     *  first step and holds its `RETURNING` rows in memory (https://www.sqlite.org/lang_returning.html), so running it
+     *  then loses no laziness, and its implicit transaction commits before the app's next statement on the connection.
+     *  Closed before, it never runs. */
     iterate(statement: SyncStatement, native: (...params: unknown[]) => Iterator<unknown>, rowsKind: () => RowsKind) {
       return (...params: unknown[]) => {
         const { planned, sendOurs, keepHidden } = plan(statement, params, rowsKind())
@@ -135,14 +136,15 @@ function captureSyncSqlite(driver: SyncSqlite, live: LiveDatabase) {
           planned.text === statement.text ? native(...params) : (sendOurs('iterate') as Iterator<unknown>),
         )
         let hiddenRows: (string | null)[][] | undefined = []
-        const iterator = whenDone(rows, {
-          row: (row) => {
-            hiddenRows = keepHidden([row], hiddenRows)
-          },
-          succeeded: () => settle(planned.succeeded(hiddenRows), 'commit'),
-          failed: () => settle(planned.failed(), 'rollback'),
-        })
-        return planned.effect?.kind === 'loggedWrite' ? readToItsEnd(iterator) : iterator
+        const watched = () =>
+          whenDone(rows, {
+            row: (row) => {
+              hiddenRows = keepHidden([row], hiddenRows)
+            },
+            succeeded: () => settle(planned.succeeded(hiddenRows), 'commit'),
+            failed: () => settle(planned.failed(), 'rollback'),
+          })
+        return planned.effect?.kind === 'loggedWrite' ? readOnFirstRow(rows, watched) : watched()
       }
     },
     exec,
@@ -185,13 +187,27 @@ function captureSyncSqlite(driver: SyncSqlite, live: LiveDatabase) {
   }
 }
 
-/** The rows `iterator` gives, read to its end now, through an iterator that can be closed as a driver's can. */
-function readToItsEnd<T>(iterator: Iterator<T>): Iterator<T> {
+/** The rows `iterator` gives, read to its end through `watched()` once the first is asked for, through an iterator
+ *  that can be closed as a driver's can: closed before, `iterator` is closed without a step. */
+function readOnFirstRow<T>(iterator: Iterator<T>, watched: () => Iterator<T>): Iterator<T> {
+  let started = false
+  const rows = (function* () {
+    started = true
+    yield* readToItsEnd(watched())
+  })()
+  const close = rows.return.bind(rows)
+  rows.return = (value) => {
+    if (!started) iterator.return?.()
+    return close(value)
+  }
+  return rows
+}
+
+/** The rows `iterator` gives, read to its end now. */
+function readToItsEnd<T>(iterator: Iterator<T>): T[] {
   const rows: T[] = []
   for (let row = iterator.next(); !row.done; row = iterator.next()) rows.push(row.value)
-  return (function* () {
-    yield* rows
-  })()
+  return rows
 }
 
 /** `iterator`, telling `done` of each row it gives, and once, of how it ended: it ran out, was closed or failed. */
