@@ -424,6 +424,13 @@ function derivedView(derive: typeof derived, shape: string, rows: LiveCell<unkno
 
 // ── The run ──
 
+// A shape the driver doesn't read would leave nothing checked, and the run passing.
+const unknownShapes = SHAPES?.filter((shape) => !Object.hasOwn(driver.reads, shape)) ?? []
+if (unknownShapes.length > 0)
+  throw new Error(
+    `SHAPES names ${unknownShapes.join(', ')}, which ${ORM} on DB=${DB} doesn't read. Its reads: ${Object.keys(driver.reads).join(', ')}.`,
+  )
+
 // Values of the seeded todos in Postgres's text form, for the `spelled*` shapes to spell (not on SQLite).
 const seeded = SQLITE
   ? []
