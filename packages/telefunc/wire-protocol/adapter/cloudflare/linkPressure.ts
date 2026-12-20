@@ -24,6 +24,8 @@ type PressureLine<Frame extends PendingFrame = PendingFrame> = {
   queue: Set<Frame>
   queued: number
   waitingSince: number
+  /** Since when the line's replaceable lossy frames have waited. */
+  lossySince: number
   lastSentAt: number
   hasDuplicates: boolean
   settledBytes: number
@@ -155,7 +157,7 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
   }
 
   coalesceWhenBehind(line: Line): void {
-    if (line.hasDuplicates && (Date.now() >= line.waitingSince + BLIP_MS || this.ordinary.bytes > QUEUE_BYTES)) {
+    if (line.hasDuplicates && (Date.now() >= line.lossySince + BLIP_MS || this.ordinary.bytes > QUEUE_BYTES)) {
       this.actions.coalesce(line)
     }
   }

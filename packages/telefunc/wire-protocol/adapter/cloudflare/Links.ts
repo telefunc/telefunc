@@ -317,6 +317,7 @@ class Links {
       slots: new Map(),
       queued: 0,
       waitingSince: 0,
+      lossySince: 0,
       hasDuplicates: false,
       inFlight: 0,
       windowBytes: 0,
@@ -340,6 +341,7 @@ class Links {
     }
     // A frame past the queue budget replaces only once the line's slots are coalesced.
     if (entry.bytes > QUEUE_BYTES && line.slots.get(barrier)?.has(slot)) this.coalesceSlots(line)
+    if (line.slots.size === 0) line.lossySince = Date.now()
     const run = getOrCreate(line.slots, barrier, () => new Map<string, Entry>())
     if (run.has(slot)) {
       if (!this.pressure.canReplace(line, entry)) return false

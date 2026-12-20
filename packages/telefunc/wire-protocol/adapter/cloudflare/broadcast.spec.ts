@@ -869,6 +869,25 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
     for (const unsubscribe of subscribers) unsubscribe()
   })
 
+  // The two updates wait 20 ms behind the grant, well within the 50 ms a lossy frame may wait before it is coalesced.
+  it('two lossy publishes the Durable Object makes while its subscription waits for its grant both reach a subscriber', async () => {
+    vi.useFakeTimers()
+    const { state, inObject, sessions } = worker()
+    const heard: string[] = []
+    const remote = inObject(() => Broadcast.subscribe<string>('room:test', (text) => heard.push(text)), sessions.second)
+    await vi.advanceTimersByTimeAsync(0)
+    await remote.opened
+    state.grantHeld = new Promise((resolve) => setTimeout(resolve, 80))
+    const local = inObject(() => Broadcast.subscribe('room:test', () => {}))
+    await vi.advanceTimersByTimeAsync(60)
+    const publishes = ['a', 'b'].map((text) => inObject(() => Broadcast.publish('room:test', text, { lossy: true })))
+    await vi.advanceTimersByTimeAsync(21)
+    await Promise.all([local.opened, ...publishes])
+    expect(heard).toEqual(['a', 'b'])
+    local()
+    remote()
+  })
+
   it("a subscriber's `ready`, whose first presence write waits behind a publish the key's authority never answers, settles within 10 s", async () => {
     vi.useFakeTimers()
     vi.spyOn(console, 'error').mockImplementation(() => {})
