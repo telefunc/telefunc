@@ -226,3 +226,47 @@ it.each(['a connect listener', 'onConnect'] as const)(
     await pglite.close()
   },
 )
+
+it.each([
+  ['loaded again', true],
+  ['not loaded yet', false],
+] as const)(
+  'answers identical pool reads whose leader asked its role while another client changed the schema, %s',
+  async (_, reload) => {
+    const pglite = await emptyPGlite()
+    await pglite.exec('create table p (id int primary key, v int); insert into p values (1, 2)')
+    const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 2 })
+    await server.start()
+    const pool = new pg.Pool({ connectionString: `postgres://postgres@${server.getServerConn()}/postgres`, max: 2 })
+    liveDatabaseOf(pool, {})
+    await pool.query('select 1')
+    const [asking, other] = [await pool.connect(), await pool.connect()]
+    // Its role unknown, the client asks it first; its answer arrives once the schema changed.
+    await asking.query('reset all')
+    const stream = (asking as unknown as { connection: { stream: NodeJS.ReadableStream } }).connection.stream
+    stream.pause()
+    asking.release()
+    const read = () =>
+      store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+        readLive(() => pool.query('select v from p where id = $1', [1]), 'the spec'),
+      )
+    const reading = Promise.all([read(), read()])
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    await other.query('create table q (id int)')
+    if (reload) await other.query('select 1')
+    stream.resume()
+    other.release()
+    const cells = await reading
+    const stale = cells.map(() => 0)
+    cells.forEach((cell, i) => {
+      cell.onStale(() => stale[i]!++)
+      expect((cell.send() as pg.QueryResult).rows).toEqual([{ v: 2 }])
+    })
+    await pool.query('update p set v = 3 where id = 1')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(stale).toEqual([1, 1])
+    await pool.end()
+    await server.stop()
+    await pglite.close()
+  },
+)

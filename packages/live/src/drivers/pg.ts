@@ -238,10 +238,14 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
   /** A query of ours: its rows, as arrays of text. */
   const sendOurs = async (text: string) =>
     ((await query({ text, rowMode: 'array' })) as PgResult).rows as (string | null)[][]
+  /** Loads the schema unless known, through this client. */
+  const ready = async () => {
+    if (!live.isReady()) await live.ready(client, runOurs)
+  }
   /** Once our follow-up queries ended and the schema is known: what the caller sends next comes after both. */
   const free = async () => {
     await followingUp.get(client)
-    if (!live.isReady()) await live.ready(client, runOurs)
+    await ready()
   }
   client.query = (config: unknown, values?: unknown, callback?: PgCallback) => {
     if (isSubmittable(config)) return submit(config)
@@ -273,14 +277,17 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
         steps,
         (text) => run({ ...queryConfig, text }, undefined, () => {}) as Promise<PgResult>,
       )
+    // A read reserved before it had a connection is planned once: kept or failed then, not planned again.
+    let reserved = reservation
     const plan = () => {
       const statement = live.statementFor(client, queryConfig.text, queryConfig.values ?? [], {
-        sharing: isShareable(queryConfig) ? { rowForm, reservation } : undefined,
+        sharing: isShareable(queryConfig) ? { rowForm, reservation: reserved } : undefined,
       })
+      reserved = undefined
       planned(statement)
       return statement
     }
-    const toSend = await plannedToSend(plan, arrays)
+    const toSend = await plannedToSend(plan, arrays, ready)
     if (toSend.kind === 'joined') return parsedFor(toSend.result as SharedPgResult, queryConfig)
     const { statement } = toSend
     const leads = statement.sharing?.kind === 'leads'
@@ -340,11 +347,9 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
         settleWhenDone(observer, live.statementFor(client, submittable.text, values, { rewrite: false }))
         return query(submittable)
       }
-      let statement = live.statementFor(client, submittable.text, values)
-      if (statement.first?.kind === 'asks') {
-        await runFollowUps([statement.first.query], arrays)
-        statement = live.statementFor(client, submittable.text, values)
-      }
+      const toSend = await plannedToSend(() => live.statementFor(client, submittable.text, values), arrays, ready)
+      // Planned without sharing, it joins no read.
+      const { statement } = toSend as Extract<typeof toSend, { kind: 'send' }>
       if (statement.text !== submittable.text) {
         submittable.text = statement.text
         if (submittable.name) submittable.name += HIDDEN_PREFIX

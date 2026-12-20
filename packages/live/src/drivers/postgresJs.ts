@@ -175,8 +175,9 @@ async function run(query: Query, target: Target, planned: (statement: AppStateme
   live.pooled(connection, pool, 'any')
   // As postgres.js does: `.values()` and the like are called before it runs.
   await Promise.resolve()
+  const ready = () => whenReady(live, sql, connection)
   try {
-    await whenReady(live, sql, connection)
+    await ready()
   } catch (err) {
     return query.reject(err as Error)
   }
@@ -188,7 +189,12 @@ async function run(query: Query, target: Target, planned: (statement: AppStateme
     planned(statement)
     return statement
   }
-  const toSend = known && (await plannedToSend(plan(known), oursOn(sql)))
+  let toSend: Awaited<ReturnType<typeof plannedToSend>> | undefined
+  try {
+    toSend = known && (await plannedToSend(plan(known), oursOn(sql), ready))
+  } catch (err) {
+    return query.reject(err as Error)
+  }
   if (toSend?.kind === 'joined') return query.resolve(toSend.result as Result)
   const statement = toSend?.statement
   // A template with helpers: its text is known once built.

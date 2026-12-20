@@ -504,7 +504,9 @@ class LiveDatabase {
   ): AppStatement {
     const { text, values } = sql
     const { live } = planning
-    // Planned again once its role was asked, it shares nothing until then.
+    // Planned again once its role was asked, it shares nothing until then: the reads that joined a read reserved before
+    // it had a connection run their own.
+    if (asksRole) planning.sharing?.reservation?.failed()
     const sharing = asksRole ? undefined : planning.sharing
     const session = this.session(connection)
     const keepsSession = !plan.role && !session.isOpen()

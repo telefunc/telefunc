@@ -131,7 +131,7 @@ function captureExecutor(executor: Executor, isStarting: () => boolean, captured
       planned(statement)
       return statement
     }
-    const toSend = await plannedToSend(plan, arrays)
+    const toSend = await plannedToSend(plan, arrays, ready)
     if (toSend.kind === 'joined') return toSend.result as Results
     const sent = toSend.statement
     const result = await run(sent, () => withBeforeCommit(sent, (send) => send(sent.text, params, options)))
