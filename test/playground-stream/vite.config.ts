@@ -37,6 +37,7 @@ export default {
         persistState: false,
       }),
       cloudflareServerEntry(),
+      nodeOnlyLiveOrmDatabases(),
     ],
   ],
   build: {
@@ -53,6 +54,20 @@ function cloudflareServerEntry(): Plugin {
     load: {
       filter: { id: /\/\+server\.ts$/ },
       handler: () => "export * from './server.cloudflare'\nexport { default } from './server.cloudflare'",
+    },
+  }
+}
+
+/** The Live ORM page's databases (PGlite, better-sqlite3) run on Node: the Workers build leaves them out. */
+function nodeOnlyLiveOrmDatabases(): Plugin {
+  return {
+    name: 'playground-stream:node-only-live-orm-databases',
+    enforce: 'pre',
+    load: {
+      filter: { id: /\/pages\/live-orm\/databases\/index\.ts$/ },
+      handler: () =>
+        "export const ORMS = ['drizzle', 'prisma', 'kysely', 'drizzle-sqlite']\n" +
+        "export function getDatabase() { throw new Error('The Live ORM page runs on Node, not on Cloudflare Workers') }",
     },
   }
 }
