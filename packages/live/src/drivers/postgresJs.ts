@@ -148,7 +148,7 @@ function captureScope(scope: Scope, transaction: object, client: Target, targets
 
 /** Patches the `Query` class of this copy of postgres.js once; returns the handlers whose queries are captured. */
 function captureQueries(query: Query): WeakMap<object, Target> {
-  const known = (query as unknown as Record<symbol, WeakMap<object, Target>>)[TARGETS]
+  const known = Reflect.get(query, TARGETS) as WeakMap<object, Target> | undefined
   if (known) return known
   const targets = new WeakMap<object, Target>()
   const turns = new Turns()
@@ -184,13 +184,13 @@ async function run(query: Query, target: Target, planned: (statement: AppStateme
   const steps = known && query.options.simple && live.split(known.text, 'oneTransaction')
   if (steps) return runSteps(query, steps, { live, sql, pool, client, connection, shared })
   const plan = (text: NonNullable<typeof known>) => () => {
-    const statement = rewritten(query, text, live, connection, client)
+    const statement = rewritten(query, text, { live, connection, client })
     planned(statement)
     return statement
   }
   const toSend = known && (await plannedToSend(plan(known), oursOn(sql)))
-  if (toSend && toSend.kind === 'joined') return query.resolve(toSend.result as Result)
-  const statement = toSend && toSend.statement
+  if (toSend?.kind === 'joined') return query.resolve(toSend.result as Result)
+  const statement = toSend?.statement
   // A template with helpers: its text is known once built.
   const opaque = known ? undefined : live.statementWithTextLater(connection)
   const sent = () => statement || opaque!.sent(query.string ?? '', query.parameters ?? [])
@@ -236,9 +236,7 @@ async function whenReady(live: LiveDatabase, sql: PostgresJs): Promise<void> {
 function rewritten(
   query: Query,
   known: { text: string; args: unknown[] },
-  live: LiveDatabase,
-  connection: object,
-  client: number,
+  { live, connection, client }: { live: LiveDatabase; connection: object; client: number },
 ) {
   // Rows reach the caller other than as the result: can't strip what the statement would add.
   const asWritten = Boolean(query.cursorFn || query.forEachFn || query.onlyDescribe || query.streaming)
@@ -320,8 +318,7 @@ function copyResult(result: Result): Result | undefined {
   const copy = new (result.constructor as new () => Result)()
   for (const row of rows) copy.push(row)
   for (const key of Object.getOwnPropertyNames(result)) {
-    if (key !== 'length' && !ARRAY_INDEX.test(key))
-      (copy as unknown as Record<string, unknown>)[key] = (result as unknown as Record<string, unknown>)[key]
+    if (key !== 'length' && !ARRAY_INDEX.test(key)) Reflect.set(copy, key, Reflect.get(result, key))
   }
   return copy
 }
