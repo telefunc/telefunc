@@ -2,10 +2,12 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { serve } from './telefunc.js'
 import { shield } from './shield.js'
+import { config as serverConfig } from './serverConfig.js'
 import type { Telefunctions } from './runTelefunc/telefunctions.js'
 import { Telefunc } from '../../serve/node.js'
 import { getContext, provideTelefuncContext } from './context/getContext.js'
 import { createClient } from '../../client/createClient.js'
+import { config as clientConfig } from '../../client/clientConfig.js'
 import { withContext } from '../../client/withContext.js'
 import { close } from '../../client/close.js'
 import { abort } from '../../client/abort.js'
@@ -99,6 +101,61 @@ describe('createClient()', () => {
     await withContext(alice.greet, { headers: { AUTHORIZATION: 'admin' } })('c')
     expect(requests.map((request) => request.headers.get('authorization'))).toEqual(['alice', null, 'admin'])
   })
+
+  it('calls a telefunction again with its arguments as the call sent them, which the caller changed since', async () => {
+    // A response revived as what calls its telefunction again, as `@telefunc/live` revives a `Live`.
+    const again = {}
+    const prefix = '!TelefuncAgain:'
+    const replace = () => ({ metadata: {}, close() {}, abort() {} })
+    serverConfig.extensions.push({
+      name: 'again',
+      responseTypes: [{ prefix, detect: (v): v is object => v === again, replace }],
+    })
+    clientConfig.extensions.push({
+      name: 'again',
+      responseTypes: [{ prefix, revive: (_, context) => ({ value: context.recall, close() {}, abort() {} }) }],
+    })
+    onTestFinished(() => {
+      serverConfig.extensions.pop()
+      clientConfig.extensions.pop()
+    })
+    const users: number[] = []
+    const load = shield({ user: shield.type.number }, async ({ user }) => {
+      users.push(user)
+      return again
+    })
+    const server = new Telefunc({ telefunctions: { load } })
+    const client = createClient<{ load: (filter: { user: number }) => Promise<() => Promise<unknown>> }>({
+      fetch: async (input, init) =>
+        (await server.serve({ request: new Request(new URL(String(input), 'http://a'), init) }))!,
+    })
+    const filter = { user: 1 }
+    const recall = await client.load(filter)
+    filter.user = 3
+    await recall()
+    expect(users).toEqual([1, 1])
+  })
+
+  it.skipIf(!(globalThis as { gc?: () => void }).gc)(
+    'leaves the arguments of a call collectable while its response is pending',
+    async () => {
+      const response = Promise.withResolvers<Response>()
+      const client = createClient<{ save: (batch: object) => Promise<number> }>({ fetch: () => response.promise })
+      // In a function of its own: the test's frame doesn't hold the argument.
+      const send = () => {
+        const batch = { rows: [1, 2, 3] }
+        return { batch: new WeakRef(batch), saved: client.save(batch) }
+      }
+      const { batch, saved } = send()
+      for (let i = 0; i < 8; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        ;(globalThis as { gc?: () => void }).gc!()
+      }
+      expect(batch.deref()).toBeUndefined()
+      response.resolve(new Response('{"ret":3}'))
+      expect(await saved).toBe(3)
+    },
+  )
 
   it("keys a telefunction by its client's URL and header names, in any case, never by their values", () => {
     const key = (client: object) => (client as { greet: { _key: string } }).greet._key

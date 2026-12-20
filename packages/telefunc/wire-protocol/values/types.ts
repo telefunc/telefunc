@@ -158,7 +158,8 @@ type ClientReviverContext = {
   receiveStream(metadata: StreamingMetadata): StreamSource
   /** Gives a derived value its owner's explicit-close lifetime without changing its identity. */
   shareLifecycle(child: object, owner: object): void
-  /** Calls the telefunction again with the same arguments and call options, except `signal`: it gets the one passed. */
+  /** Calls the telefunction again with the arguments as the call sent them, and its call options except `signal`: it
+   *  gets the one passed. */
   recall: (opts?: { signal?: AbortSignal }) => Promise<unknown>
 }
 
