@@ -72,9 +72,12 @@ test('A message a page sends as it leaves reaches the server once after the uplo
   const context = await browser.newContext({ ignoreHTTPSErrors: true })
   try {
     const own = await context.newPage()
-    // Heard before Telefunc's own listener, as Chromium ends the page's uploads.
+    // The app's own beacon, then a send, heard before Telefunc's listener, as Chromium ends the page's uploads.
     await own.addInitScript(() =>
-      addEventListener('pagehide', () => document.querySelector<HTMLButtonElement>('#send-echo-btn')?.click()),
+      addEventListener('pagehide', () => {
+        localStorage.setItem('beacon', String(navigator.sendBeacon('/about', new Blob([new Uint8Array(30_000)]))))
+        document.querySelector<HTMLButtonElement>('#send-echo-btn')?.click()
+      }),
     )
     let uploadFins = 0
     own.on('websocket', (ws) =>
@@ -86,9 +89,11 @@ test('A message a page sends as it leaves reaches the server once after the uplo
     await own.locator('#hydrated').waitFor()
     await own.click('#connect-btn')
     await autoRetry(async () => expect(uploadFins).greaterThan(0))
-    await own.fill('#echo-input', 'uploaded')
+    // Maybe not acknowledged yet as the page leaves: with the beacon, more than a page's `keepalive` requests share.
+    const uploaded = 'uploaded'.padEnd(50_000, 'w')
+    await own.fill('#echo-input', uploaded)
     await own.click('#send-echo-btn')
-    const echo = JSON.stringify({ type: 'echo', text: 'uploaded' })
+    const echo = JSON.stringify({ type: 'echo', text: uploaded })
     // Sent, then echoed back on the same channel.
     await autoRetry(async () => expect((await own.locator('#log').textContent())?.split(echo).length).toBe(3))
     const text = `departing-${crypto.randomUUID().slice(0, 8)}`
@@ -100,6 +105,10 @@ test('A message a page sends as it leaves reaches the server once after the uplo
       expectLog(received, { filter: ({ logText }) => (times += logText.split(received).length - 1) > 0 })
       expect(times).toBe(1)
     })
+    await own.goto(`${getServerUrl()}/about`)
+    expect(await own.evaluate(() => localStorage.getItem('beacon'))).toBe('true')
+    // Vite's HTTP/2 preview drops a `Connection` header from its answer to the beacon, and warns.
+    expectLog('The provided connection header is not valid')
   } finally {
     await context.close()
   }

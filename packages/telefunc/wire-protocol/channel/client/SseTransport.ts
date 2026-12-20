@@ -1111,7 +1111,7 @@ class SseTransport implements UpgradeSource {
     for (const cb of this.drainCallbacks.splice(0)) cb()
   }
 
-  dispose(): void {
+  dispose(): boolean {
     const abortController = this.transportAbort
     this.resetOpenState()
     this.flushScheduler.cancel()
@@ -1123,6 +1123,7 @@ class SseTransport implements UpgradeSource {
     abortController?.abort()
     this.closeAbandonedTransport()
     this.settleDrained()
+    return false
   }
 
   // ── Persistent client→server stream-request POST (half-duplex streaming body) ──

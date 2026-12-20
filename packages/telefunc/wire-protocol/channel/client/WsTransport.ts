@@ -18,8 +18,8 @@ import { TAG, isPublishBody } from '../../wire/tags.js'
 import { pairPublishes, type ReceivedFrame } from './pairPublishes.js'
 import { WireLink } from './WireLink.js'
 import type { ReadyPayload, ReconciledPayload, UploadChainOffer } from '../../wire/payloads.js'
-import type { OutboundFrame, PageLeft } from './ClientConnection.js'
-import type { TransportOwner } from './WireLifecycle.js'
+import type { OutboundFrame } from './ClientConnection.js'
+import type { WsTransportOwner } from './WireLifecycle.js'
 import type { ProbeOwner, ProbeWire, UpgradeTarget } from './Upgrade.js'
 import type { Heartbeat } from './Heartbeat.js'
 import { pinnedUploadUrl, type Session } from './Session.js'
@@ -160,23 +160,23 @@ class PageSocket {
     })
   }
 
-  /** The page left for good. Uploads that carry its uplink end with the close, which names the last one, unless the
-   *  leave request carries what they may lose: a close ending the session first would leave that nothing to reach. */
-  closeForPageHide({ framesInLeave }: PageLeft): void {
-    const { uploads } = this
+  /** The page left for good: the socket closes after what its sender holds. Uploads that carry its uplink end with the
+   *  close, which names the last one. Chromium may have ended them already, so where they took its uplink, the socket
+   *  first sends a FIN and `unacknowledged()`: true where it did. */
+  closeForPageHide(unacknowledged: () => Uint8Array<ArrayBuffer>[]): boolean {
+    const { uploads, ws } = this
     try {
-      if (uploads?.switched && framesInLeave) return closeSocket(this.ws)
-      if (uploads?.carries) {
-        this.sender.flush()
-        // An upload that fails as it takes the flushed messages ends them all.
-        if (uploads.carries) {
-          this.ws.close(WS_CLOSE_PAGE_LEFT, pageLeftUploadReason(uploads.endForPageHide()))
-          return
-        }
-      }
-      this.ws.close(WS_CLOSE_PAGE_LEFT)
+      this.sender.flush()
+      // An upload that fails as it takes the flushed messages ends them all.
+      const reason = uploads?.carries ? pageLeftUploadReason(uploads.endForPageHide()) : undefined
+      const frames = uploads?.switched && ws.readyState === WebSocket.OPEN ? unacknowledged() : []
+      if (frames.length > 0) ws.send(encode.fin())
+      for (const frame of frames) ws.send(frame)
+      ws.close(WS_CLOSE_PAGE_LEFT, reason)
+      return frames.length > 0
     } catch {
       // Ignore errors from closing an already closing socket during unload.
+      return false
     } finally {
       this.close()
     }
@@ -207,7 +207,7 @@ const IDLE_SOCKET: SocketState = { tag: 'idle' }
 type WsTransportOptions = {
   session: Session
   uploadRequests: WireFetch | null
-  owner: TransportOwner
+  owner: WsTransportOwner
 }
 
 class WsTransport implements UpgradeTarget {
@@ -231,7 +231,7 @@ class WsTransport implements UpgradeTarget {
   private readonly session: Session
   private readonly uploadRequests: WireFetch | null
   private uploadsRefused = false
-  private readonly owner: TransportOwner
+  private readonly owner: WsTransportOwner
 
   constructor({ session, uploadRequests, owner }: WsTransportOptions) {
     this.owner = owner
@@ -528,13 +528,14 @@ class WsTransport implements UpgradeTarget {
     this.owner.onTransportClosed(this, { kind: end.kind === 'wire-lost' ? 'lost' : end.kind })
   }
 
-  /** The page leaves for good: so does the wire it left, where uploads carried its uplink, unless the leave request
-   *  carries what they lost. */
-  private abandonedPageLeft({ framesInLeave }: PageLeft): void {
+  /** The page leaves for good: so does the wire it left, where uploads carried its uplink. True where it sent what the
+   *  server hasn't acknowledged. */
+  private abandonedPageLeft(): boolean {
     const abandoned = this.abandoned
-    if (framesInLeave || !abandoned?.socket.uploads?.switched || abandoned.ws.readyState !== WebSocket.OPEN) return
-    abandoned.ws.close(WS_CLOSE_PAGE_LEFT)
-    this.closeAbandonedTransport()
+    if (!abandoned?.socket.uploads?.switched) return false
+    this.abandoned = null
+    abandoned.ws.onmessage = abandoned.ws.onclose = null
+    return abandoned.socket.closeForPageHide(() => this.owner.unacknowledged())
   }
 
   sendPing(frame: Uint8Array<ArrayBuffer>, now = false): void {
@@ -558,21 +559,24 @@ class WsTransport implements UpgradeTarget {
     socket.socket.sender.send(frame)
   }
 
-  dispose(left?: PageLeft): void {
+  dispose(reason?: 'pageLeft'): boolean {
     this.letGoConnecting()
     // A socket sends what it was handed before its close.
     this.probed?.dispose()
     const socket = this.socket
     this.socket = IDLE_SOCKET
+    let told = false
     if (socket.tag === 'open') {
       const { ws, socket: pageSocket } = socket
       ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null
-      if (left) pageSocket.closeForPageHide(left)
+      if (reason === 'pageLeft') told = pageSocket.closeForPageHide(() => this.owner.unacknowledged())
       else pageSocket.closeForLeave(pingDeadline(this.pingInterval, CHANNEL_TRANSPORT.WS))
     }
-    if (left) this.abandonedPageLeft(left)
+    // The wire it left holds the page's last attempt only where no socket opened since.
+    if (reason === 'pageLeft' && this.abandonedPageLeft() && socket.tag !== 'open') told = true
     this.closeAbandonedTransport()
     this.settleDrained()
+    return told
   }
 }
 

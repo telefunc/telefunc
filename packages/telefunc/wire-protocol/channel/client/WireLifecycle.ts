@@ -1,5 +1,5 @@
 export { WireLifecycle }
-export type { TransportOwner, SseTransportOwner, WireLifecycleOwner }
+export type { TransportOwner, SseTransportOwner, WsTransportOwner, WireLifecycleOwner }
 
 import type { ReceivedFrame } from './pairPublishes.js'
 import { parse } from '@brillout/json-serializer/parse'
@@ -25,7 +25,7 @@ import { isSequencedFrame, tellsLastRead } from '../../wire/frame.js'
 import { SEQ_OFFSET, readU16, readU32 } from '../../wire/header.js'
 import { TAG, isSequencedTag } from '../../wire/tags.js'
 import type { ChannelFrame, PongEntry } from '../../wire/frame.js'
-import { LEAVE_FRAMES_MAX_BYTES, type ReconciledPayload } from '../../wire/payloads.js'
+import type { ReconciledPayload } from '../../wire/payloads.js'
 
 import { ChannelTable, type ChannelRecord } from './ChannelTable.js'
 import { SendQueue, type SendQueueOwner, type WireSends } from './SendQueue.js'
@@ -40,7 +40,7 @@ import { SseTransport } from './SseTransport.js'
 import { REQUEST_KIND } from '../../wire/requestKind.js'
 import { postLeave } from './leave.js'
 
-import type { ClientChannelTransport, ClientConnectionOptions, MuxChannel, PageLeft } from './ClientConnection.js'
+import type { ClientChannelTransport, ClientConnectionOptions, MuxChannel } from './ClientConnection.js'
 import type { TransportEnd } from './readAnswer.js'
 
 /** An attempt not open within 3 × the last open R is cut: TCP's first timeout from R (RFC 6298 §2.2)… */
@@ -89,6 +89,12 @@ interface SseTransportOwner extends TransportOwner {
   stageInitialReconcileBatch(): ReconcileBatch
 }
 
+/** What the WebSocket transport also asks of its connection, for a page that leaves. */
+interface WsTransportOwner extends TransportOwner {
+  /** What the page sent that the server hasn't acknowledged, in the order the page sent it. */
+  unacknowledged(): Uint8Array<ArrayBuffer>[]
+}
+
 /** The frames that answer a RECONCILE: from an abandoned wire, they answer one the next wire's replaced. */
 const ANSWERS_RECONCILE: ReadonlySet<number> = new Set([TAG.RECONCILED, TAG.RECONCILE_TAKEN, TAG.ATTACH_RESULT])
 
@@ -133,7 +139,9 @@ type WireLifecycleOptions = {
 
 /** The wire a connection's channels ride, from its first open to its idle close: the transports, the reconnects and the
  *  upgrade, the liveness and the attach exchange, and the frames the wire delivers to the channels. */
-class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner, UpgradeOwner, AttachExchangeOwner {
+class WireLifecycle
+  implements SseTransportOwner, WsTransportOwner, SendQueueOwner, LivenessOwner, UpgradeOwner, AttachExchangeOwner
+{
   private readonly owner: WireLifecycleOwner
   private readonly connectionOptions: ClientConnectionOptions
   transport: ClientChannelTransport
@@ -929,7 +937,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   /** Starts the idle timer on a live wire with no channel open and nothing queued; the transport drains first. */
   private startTtlIfIdle(): void {
     // The expired timer whose PING asked for the closed channels' frames holds till the server has them all.
-    if (this.idle?.confirming && this.channels.delivered) return this.dispose()
+    if (this.idle?.confirming && this.channels.delivered) return void this.dispose()
     if (!this.connected || this.idle) return
     if (!this.sendQueue.idle || !this.channels.idle) return
     const idle: IdleTimer = {
@@ -943,7 +951,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   private async disposeOnceDrained(idle: IdleTimer): Promise<void> {
     await this.transport.drained()
     if (this.idle !== idle || !this.channels.idle) return
-    if (this.channels.delivered) return this.dispose()
+    if (this.channels.delivered) return void this.dispose()
     idle.confirming = true
     this.liveness.pingNow(this.transport)
   }
@@ -954,21 +962,23 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.idle = null
   }
 
-  /** The page left for good: the server ends its session at once, whatever wire it holds or lost, once its channels
-   *  have what the page sent that the wire may not have brought. */
+  /** The page left for good: the server ends its session at once, whatever wire it holds or lost. */
   private leave(): void {
     const { lastAttempt } = this.exchange
-    let frames: Uint8Array<ArrayBuffer>[] = []
-    if (lastAttempt !== null) {
-      const { session, fetchImpl, headers } = this.connectionOptions
-      frames = this.channels.unacknowledged(LEAVE_FRAMES_MAX_BYTES)
-      postLeave({ url: session.requestUrl(REQUEST_KIND.LEAVE), fetchImpl, headers, leave: lastAttempt, frames })
-    }
-    this.dispose({ framesInLeave: frames.length > 0 })
+    // A socket that sent what its uploads may have lost says it in its close: a leave request could end the session
+    // before that arrives.
+    if (this.dispose('pageLeft') || lastAttempt === null) return
+    const { session, fetchImpl, headers } = this.connectionOptions
+    postLeave({ url: session.requestUrl(REQUEST_KIND.LEAVE), fetchImpl, headers, leave: lastAttempt })
   }
 
-  private dispose(left?: PageLeft): void {
-    if (this.closed) return
+  unacknowledged(): Uint8Array<ArrayBuffer>[] {
+    return [...this.channels.unacknowledged(), ...this.sendQueue.unhanded()]
+  }
+
+  /** `pageLeft`: true where its socket told the server, with what the server hasn't acknowledged. */
+  private dispose(reason?: 'pageLeft'): boolean {
+    if (this.closed) return false
     globalThis.removeEventListener?.('pagehide', this.onPageHide)
     this.stopIdle()
     this.exchange.cancelRegisterReconcile()
@@ -977,12 +987,14 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.endRecovery()
     this.upgrade.dispose()
     this.state = { tag: 'closed' }
-    this.sendQueue.clear()
     this.transport.detachHeartbeat()
-    this.transport.dispose(left)
+    // A socket leaving the page sends what the queue holds too.
+    const told = this.transport.dispose(reason)
+    this.sendQueue.clear()
     this.channels.clear()
     this.exchange.forgetWire()
     this.owner.onDisposed()
+    return told
   }
 
   stageInitialReconcileBatch(): ReconcileBatch {
