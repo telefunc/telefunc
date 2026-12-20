@@ -28,6 +28,7 @@ import { ROOM_TRACK_WANTS_MAX } from '../shared/constants.js'
 import { PresenceTick } from '../shared/PresenceTick.js'
 import { publishAck, roomResultValue } from '../shared/errors.js'
 import { RoomMirror } from './RoomMirror.js'
+import { PresenceWant } from './PresenceWant.js'
 import { ClientParticipant, reportClientCallbackError, type PageLink } from './ClientParticipant.js'
 import { deliverDm, request } from './stubChannel.js'
 import { addRoom, heldPresenceChanged, holdsMember } from './page.js'
@@ -65,12 +66,8 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
    *  want's parts. */
   private readonly memberTexts = new Set<string>()
   private readonly tracks = new Map<string, [member: string | null, track: string | null]>()
-  /** Whether it wants every participant's presence, and the members whose presence it wants: the last part of its
-   *  want. */
-  private wantsPresenceAll = false
-  private readonly presenceMembers = new Set<string>()
-  /** Whether a presence want turned off since the parts were last declared. */
-  private presenceNarrowed = false
+  /** Whose presence it wants: the last part of its want. */
+  private readonly presence: PresenceWant
   /** Sends its members' presence at most once per interval, each member's newest. */
   private readonly presenceTick = new PresenceTick(() => this.sendPresence())
 
@@ -81,6 +78,7 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
       onMemberLeft: (id, cause) => this.memberLeft(id, cause),
       onMemberMeta: (id, update) => this.localParticipants.get(id)?._acceptMeta(update),
     })
+    this.presence = new PresenceWant({ model: this.mirror.model, holdsOnPage: holdsMember })
     this.state = new RoomState({ model: this.mirror.model, owner: this, trackWantsMax: ROOM_TRACK_WANTS_MAX })
     this.remotes = new RoomRemotes({ state: this.state, adder: 'app' })
 
@@ -257,37 +255,16 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
         return this.declareParts()
       }
       case 'presence':
-        if (change.member === null) this.wantsPresenceAll = change.on
-        else toggle(this.presenceMembers, change.member, change.on)
-        this.presenceNarrowed ||= !change.on
+        this.presence.change(change.member, change.on)
         return this.declareParts()
     }
   }
 
-  /** The server stops sending these members' presence: what the page has of it would go stale. The page's own members
-   *  keep theirs. */
-  private forgetUnwantedPresence(): void {
-    this.presenceNarrowed = false
-    if (this.wantsPresenceAll) return
-    const model = this.mirror.model
-    for (const { id, presence } of model.entries()) {
-      if (presence !== null && !holdsMember(id) && !this.presenceMembers.has(id)) model.setPresence(id, null)
-    }
-  }
-
-  /** Whether the page shows `member`'s presence as the server tells it: one it wants, and not one of its own. */
-  private takesPresenceOf(member: string): boolean {
-    return (this.wantsPresenceAll || this.presenceMembers.has(member)) && !holdsMember(member)
-  }
-
-  /** The page forgets the presence it stopped wanting as it declares the parts, not before: a want turned off and on
-   *  again in between keeps what the page has, which the server doesn't send again. */
   private declareParts(): void {
     this.end._setWantParts((): RoomWantParts => {
-      if (this.presenceNarrowed) this.forgetUnwantedPresence()
       const parts: RoomWantParts = { members: [...this.memberTexts], tracks: [...this.tracks.values()] }
-      if (this.wantsPresenceAll) parts.presence = true
-      else if (this.presenceMembers.size > 0) parts.presence = [...this.presenceMembers]
+      const presence = this.presence.declare()
+      if (presence !== undefined) parts.presence = presence
       return parts
     })
   }
@@ -321,7 +298,7 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
         this.localParticipants.get(event.member)?._applyDemandState(event.tracks)
         return
       case 'presence':
-        return this.applyPresence(event)
+        return this.presence.apply(event)
       case 'dm': {
         // Relayed from this member's private inbox: only its own stub ever receives it.
         const local = this.localParticipants.get(event.to)
@@ -337,15 +314,6 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
         return
       }
     }
-  }
-
-  /** The presence of the other members it wants, as the server tells it, each of its own members showing what it sent:
-   *  one it stopped wanting since the server sent it is dropped. With `all`, a member it doesn't list has none. */
-  private applyPresence({ entries, all }: RoomPresenceEvent): void {
-    const model = this.mirror.model
-    const told = new Map(entries)
-    if (all) for (const id of model.memberIds()) if (!told.has(id)) told.set(id, null)
-    for (const [id, presence] of told) if (this.takesPresenceOf(id)) model.setPresence(id, presence)
   }
 
   private onBinaryFrame(framed: Uint8Array, rawInfo: ChannelPublishInfo): void {
