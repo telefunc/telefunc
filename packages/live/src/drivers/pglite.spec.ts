@@ -996,6 +996,24 @@ describe('a live read of a table and a child table of it', () => {
       'insert into c values (12, 99, 1, 0)',
       'insert into c values (13, 3, 1, 0)',
     ],
+    [
+      'the column a page is ordered by the position of, past a *',
+      'select *, id as k from p order by 2 limit 1',
+      'update c set w = 1',
+      'insert into p values (5, 0)',
+    ],
+    [
+      'the column a page is ordered by the position of, past a qualified *',
+      'select p.*, id as k from p order by 2 limit 1',
+      'update c set w = 1',
+      'insert into p values (5, 0)',
+    ],
+    [
+      'the column a page is ordered by the position of, by the rows it returned',
+      'select id, v from p order by 2 limit 1',
+      'insert into p values (6, 9)',
+      'insert into p values (5, 0)',
+    ],
   ])('reads the rows an ordinary read does, and watches %s', async (_, text, quiet, write) => {
     const pglite = await emptyPGlite()
     await pglite.exec(SCHEMA)

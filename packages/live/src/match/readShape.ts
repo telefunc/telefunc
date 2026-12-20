@@ -298,7 +298,10 @@ function sortKeys(select: Node, scope: Scope): ScopedSortKey[] | undefined {
 function sortColumn(node: Node, select: Node, scope: Scope): { alias: Scoped; column: Column } | undefined {
   const targets = (select.targetList ?? []) as Node[]
   if (node.A_Const?.ival) {
-    const target = targets[(node.A_Const.ival.ival ?? 0) - 1]?.ResTarget
+    const listed = targets.slice(0, node.A_Const.ival.ival ?? 0)
+    // A `*` lists as many columns as its table has: the position counts them.
+    if (listed.some((t) => t.ResTarget.val.ColumnRef?.fields.at(-1).A_Star)) return undefined
+    const target = listed.at(-1)?.ResTarget
     return target?.val.ColumnRef ? resolveColumn(target.val, scope) : undefined
   }
   if (!node.ColumnRef) return undefined
