@@ -280,7 +280,8 @@ function filtersOneTable(select: Node): boolean {
   if (select.groupClause || select.havingClause || select.distinctClause || select.windowClause) return false
   if (select.limitCount || select.limitOffset || select.fromClause?.length !== 1 || !select.fromClause[0].RangeVar)
     return false
-  return (select.targetList as Node[]).every((target) => target.ResTarget.val.ColumnRef)
+  const targets = (select.targetList ?? []) as Node[]
+  return targets.length > 0 && targets.every((target) => target.ResTarget.val.ColumnRef)
 }
 
 /** A subquery of `filtersOneTable()`, analyzed in `parent`: its rows are rows of its table, so a condition on its

@@ -165,7 +165,8 @@ function planRead(
   if (shape.hiddenColumns.length === 0 || !text) return { kind: 'read', shape, liveText: undefined, shareable }
   const { dialect } = catalog
   const splices = shape.hiddenAt ?? [
-    { from: dialect.topLevelFrom(text), columns: shape.hiddenColumns.map((c) => c.expression) },
+    // `SELECT FROM t` has no list to append to.
+    { from: select.targetList && dialect.topLevelFrom(text), columns: shape.hiddenColumns.map((c) => c.expression) },
   ]
   if (splices.some((s) => s.from === undefined)) return { kind: 'read', shape, liveText: undefined, shareable }
   let liveText = text

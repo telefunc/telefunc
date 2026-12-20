@@ -1020,6 +1020,19 @@ describe('a live read of a table and a child table of it', () => {
       'update c set w = 1',
       'insert into p values (5, 0)',
     ],
+    ['its rows, listing no column', 'select from p', 'update c set w = 1', 'insert into p values (5, 0)'],
+    [
+      'its rows, of a subquery listing no column',
+      'select * from (select from p) as t',
+      'update c set w = 1',
+      'insert into p values (5, 0)',
+    ],
+    [
+      'its rows, of a UNION listing no column',
+      'select from p where v > 1 union all select from p',
+      'update c set w = 1',
+      'insert into p values (5, 0)',
+    ],
   ])('reads the rows an ordinary read does, and watches %s', async (_, text, quiet, write) => {
     const pglite = await emptyPGlite()
     await pglite.exec(SCHEMA)

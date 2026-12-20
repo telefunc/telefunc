@@ -275,7 +275,9 @@ function setTreeOf(node: Node, context: TallyContext, branches: SetBranch[]): Se
 /** A plain `SELECT` of one table's columns, as a branch of a set operation. */
 function setBranchOf(select: Node, context: TallyContext): SetBranch | undefined {
   const alias = context.tableOf(select)
-  if (!alias || select.groupClause || select.havingClause || distinctOrWindowed(select)) return undefined
+  // Without columns, its hidden ones would have no list to join.
+  if (!alias || !select.targetList || select.groupClause || select.havingClause || distinctOrWindowed(select))
+    return undefined
   const columns: Column[] = []
   for (const target of select.targetList as Node[]) {
     const value = target.ResTarget.val
