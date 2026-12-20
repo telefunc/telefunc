@@ -175,7 +175,10 @@ async function run(query: Query, target: Target, planned: (statement: AppStateme
   live.pooled(connection, pool, 'any')
   // As postgres.js does: `.values()` and the like are called before it runs.
   await Promise.resolve()
-  const ready = () => whenReady(live, sql, connection)
+  // The connection of the pool the statement runs on once it needs one: the one its role is asked on, or the one of its
+  // transaction of ours. It goes back to the pool once our queries after the statement ended.
+  let reserved: Reserved | undefined
+  const ready = () => whenReady(live, reserved ?? sql, connection)
   try {
     await ready()
   } catch (err) {
@@ -184,9 +187,6 @@ async function run(query: Query, target: Target, planned: (statement: AppStateme
   const known = textOf(query)
   const steps = known && query.options.simple && live.split(known.text, 'oneTransaction')
   if (steps) return runSteps(query, steps, { live, sql, pool, client, connection, shared })
-  // The connection of the pool the statement runs on once it needs one: the one its role is asked on, or the one of its
-  // transaction of ours. It goes back to the pool once our queries after the statement ended.
-  let reserved: Reserved | undefined
   const reserve = async () => {
     reserved ??= await sql.reserve()
     query.handler = handlerOf(reserved)

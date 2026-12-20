@@ -283,3 +283,37 @@ it("asks the role of a one-connection pool's diverged connection on it, and give
   await server.stop()
   await pglite.close()
 })
+
+it("loads the schema another client changed on the connection a one-connection pool's read reserved to ask its role", async () => {
+  const pglite = await emptyPGlite()
+  await pglite.exec('create table p (id int primary key, v int); insert into p values (1, 2)')
+  const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 2 })
+  await server.start()
+  const url = `postgres://postgres@${server.getServerConn()}/postgres`
+  const [sql, other] = [postgres(url, { max: 1, onnotice: () => {} }), postgres(url, { max: 1, onnotice: () => {} })]
+  for (const client of [sql, other]) liveDatabaseOf(client, {})
+  await other`select 1`
+  // The app holds the pool's one connection, whose settings it made its own: a read waits for it to ask its role.
+  const held = await sql.reserve()
+  await held`set search_path to public`
+  await held`reset role`
+  const reserve = sql.reserve.bind(sql)
+  const reserving = new Promise<void>((resolve) => {
+    sql.reserve = () => {
+      resolve()
+      return reserve()
+    }
+  })
+  const reading = store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    readLive(() => sql`select v from public.p where id = ${1}`, 'the spec'),
+  )
+  await reserving
+  // Its role, once asked, answers for a schema that changed.
+  await other`create table q (id int)`
+  held.release()
+  expect([...((await reading).send() as unknown[])]).toEqual([{ v: 2 }])
+  expect([...(await sql`select 42 as x`)]).toEqual([{ x: 42 }])
+  await Promise.all([sql.end(), other.end()])
+  await server.stop()
+  await pglite.close()
+})
