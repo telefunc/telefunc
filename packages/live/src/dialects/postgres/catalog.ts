@@ -253,23 +253,12 @@ async function loadCatalog(query: (text: string) => Promise<string>): Promise<Ca
     const found = tables.get(`${table.schemaname}.${table.relname}`)
     return found ? [found] : []
   }
-  const writingFunctions = new Set(row.functions.filter(([, writing]) => writing).map(([name]) => name))
-  /** The functions whose defaults don't parse: a call of one may run anything. */
-  const unreadDefaults = new Set<string>()
-  const overloads = new Map<string, Overload[]>()
-  for (const [name, , defaultsText, argumentNames, argumentModes, inputCount, variadic] of row.functions) {
-    const parsed = defaultsText === null ? [] : parseStatements(`SELECT ${defaultsText}`)
-    // Defaults that don't parse may call anything.
-    if (!parsed) {
-      writingFunctions.add(name)
-      unreadDefaults.add(name)
-    }
-    const defaults = ((parsed?.[0]?.SelectStmt.targetList ?? []) as Node[]).map((target) => target.ResTarget.val)
-    const inputs = argumentNames
-      ? argumentNames.filter((_, i) => !argumentModes || INPUT_MODES.has(argumentModes[i]!))
-      : Array<string>(inputCount).fill('')
-    overloads.set(name, [...(overloads.get(name) ?? []), { inputs, defaults, variadic }])
-  }
+  const { overloads, unreadDefaults } = overloadsOf(row.functions)
+  // Defaults that don't parse may call anything.
+  const writingFunctions = new Set([
+    ...row.functions.filter(([, writing]) => writing).map(([name]) => name),
+    ...unreadDefaults,
+  ])
   /** `called`, with the functions the defaults of any of their overloads call: their calls aren't known. */
   const withDefaultCalls = (called: string[]): string[] => {
     const defaults: Node[] = []
@@ -316,43 +305,7 @@ async function loadCatalog(query: (text: string) => Promise<string>): Promise<Ca
     },
   }
   for (const t of row.tables) {
-    const columns = t.columns.map(
-      ([name, category, type, sqlType, collation, deterministic, generated, baseSchema, baseName, typmod]): Column => ({
-        name,
-        category,
-        type,
-        sqlType,
-        base: [baseSchema, baseName],
-        // A `char(n)`'s modifier is `n` plus a 4-byte header.
-        ...(baseName === 'bpchar' && typmod >= 4 ? { charLength: typmod - 4 } : {}),
-        deterministic,
-        orderableText: ['C', 'POSIX', 'ucs_basic'].includes(collation) || (collation === 'default' && row.cOrdering),
-        ...(generated ? { generated: true as const } : {}),
-      }),
-    )
-    const triggers = t.triggers ?? []
-    const table: Table = {
-      id: `${t.schema}.${t.name}`,
-      sqlName: `${quote(t.schema)}.${quote(t.name)}`,
-      columns,
-      column: new Map(columns.map((c) => [c.name, c])),
-      primaryKey: t.primaryKey ?? [],
-      isView: t.view !== null,
-      alsoReads: new Set(),
-      alsoWrites: { insert: new Set(), update: new Set(), delete: new Set(), truncate: new Set() },
-      referencedBy: (t.referencedBy ?? []).map(([table, columns, parentColumns, onDelete, onUpdate]) => ({
-        table,
-        ...(columns.length === 1 ? { column: columns[0], parentColumn: parentColumns[0] } : {}),
-        onDelete,
-        onUpdate,
-      })),
-      references: (t.references ?? []).map(([column, parent, parentColumn]) => ({ column, parent, parentColumn })),
-      ancestors: [],
-      descendants: [],
-      updateChangesOtherColumns: triggers.some(
-        ([type]) => (type & TRIGGER_ROW) !== 0 && (type & TRIGGER_BEFORE) !== 0 && (type & TRIGGER_UPDATE) !== 0,
-      ),
-    }
+    const table = tableOf(t, row.cOrdering)
     tables.set(table.id, table)
     byName.set(t.name, [...(byName.get(t.name) ?? []), table])
   }
@@ -368,21 +321,8 @@ async function loadCatalog(query: (text: string) => Promise<string>): Promise<Ca
   catalog.functionsSettingSession = settingSession
   for (const t of row.tables) {
     const { alsoWrites } = tables.get(`${t.schema}.${t.name}`)!
-    for (const [type, language, definition] of t.triggers ?? []) {
-      // A trigger resolves names with the `search_path` of the session that fires it: any schema's table may be meant.
-      const written = tablesWrittenBy(
-        statementsOfBody(language, definition)?.statements ?? null,
-        anySchema,
-        catalog,
-        functionWrites,
-      )
-      for (const [bit, write] of TRIGGER_EVENTS) if (type & bit) alsoWrites[write] = union([alsoWrites[write], written])
-    }
-    for (const [event, definition] of t.rules ?? []) {
-      const write = RULE_EVENTS[event]!
-      // Printed for the loading session: its `search_path` resolves them.
-      alsoWrites[write] = union([alsoWrites[write], tablesWrittenByRule(definition, catalog, functionWrites)])
-    }
+    for (const [write, written] of triggerAndRuleWrites(t, anySchema, catalog, functionWrites))
+      alsoWrites[write] = union([alsoWrites[write], written])
     const defaultsWrite = withDefaultCalls(t.defaultCalls ?? [])
       .filter((name) => catalog.writingFunctions.has(name))
       .map((name) => functionWrites.get(name) ?? 'all')
@@ -399,19 +339,109 @@ async function loadCatalog(query: (text: string) => Promise<string>): Promise<Ca
     const changes: Written[] = [...written].map((id) => [id, undefined])
     functionWrites.set(name, tablesChangedBy(changes, catalog))
   }
-  for (const t of row.tables) {
-    const table = tables.get(`${t.schema}.${t.name}`)!
-    const reads = [...(t.view ? [t.view] : []), ...(t.rls ? (t.policies ?? []).map((p) => `select 1 where ${p}`) : [])]
-    // Printed for the loading session: its `search_path` resolves them.
-    const parsed = reads.map((sql) => parseStatements(sql))
-    const named = (t: RangeVar) => catalog.named(t, catalog.defaultSearchPath)
-    table.alsoReads = union(parsed.map((statements) => tablesReadBy(statements, named, catalog)))
-    table.volatile = parsed.some((statements) => !statements || callsVolatile(statements, catalog))
-    const writes = union(parsed.map((statements) => (statements ? writesOfCalls(statements, catalog) : 'all')))
-    if (writes === 'all' || writes.size > 0) table.writes = writes
-    if (t.view && !t.barrier) table.definition = qualified(parsed[0]!, catalog.defaultSearchPath, tables)
-  }
+  for (const t of row.tables) addViewAndPolicyReads(tables.get(`${t.schema}.${t.name}`)!, t, catalog, tables)
   return catalog
+}
+
+/** Each function's overloads, by name, and the functions whose defaults don't parse: a call of one may run
+ *  anything. */
+function overloadsOf(functions: CatalogRow['functions']): {
+  overloads: Map<string, Overload[]>
+  unreadDefaults: Set<string>
+} {
+  const unreadDefaults = new Set<string>()
+  const overloads = new Map<string, Overload[]>()
+  for (const [name, , defaultsText, argumentNames, argumentModes, inputCount, variadic] of functions) {
+    const parsed = defaultsText === null ? [] : parseStatements(`SELECT ${defaultsText}`)
+    if (!parsed) unreadDefaults.add(name)
+    const defaults = ((parsed?.[0]?.SelectStmt.targetList ?? []) as Node[]).map((target) => target.ResTarget.val)
+    const inputs = argumentNames
+      ? argumentNames.filter((_, i) => !argumentModes || INPUT_MODES.has(argumentModes[i]!))
+      : Array<string>(inputCount).fill('')
+    overloads.set(name, [...(overloads.get(name) ?? []), { inputs, defaults, variadic }])
+  }
+  return { overloads, unreadDefaults }
+}
+
+/** A table or view as the catalog query tells it, before what names other tables (`loadCatalog()`'s second pass). */
+function tableOf(t: CatalogRow['tables'][number], cOrdering: boolean): Table {
+  const columns = t.columns.map(
+    ([name, category, type, sqlType, collation, deterministic, generated, baseSchema, baseName, typmod]): Column => ({
+      name,
+      category,
+      type,
+      sqlType,
+      base: [baseSchema, baseName],
+      // A `char(n)`'s modifier is `n` plus a 4-byte header.
+      ...(baseName === 'bpchar' && typmod >= 4 ? { charLength: typmod - 4 } : {}),
+      deterministic,
+      orderableText: ['C', 'POSIX', 'ucs_basic'].includes(collation) || (collation === 'default' && cOrdering),
+      ...(generated ? { generated: true as const } : {}),
+    }),
+  )
+  const triggers = t.triggers ?? []
+  return {
+    id: `${t.schema}.${t.name}`,
+    sqlName: `${quote(t.schema)}.${quote(t.name)}`,
+    columns,
+    column: new Map(columns.map((c) => [c.name, c])),
+    primaryKey: t.primaryKey ?? [],
+    isView: t.view !== null,
+    alsoReads: new Set(),
+    alsoWrites: { insert: new Set(), update: new Set(), delete: new Set(), truncate: new Set() },
+    referencedBy: (t.referencedBy ?? []).map(([table, columns, parentColumns, onDelete, onUpdate]) => ({
+      table,
+      ...(columns.length === 1 ? { column: columns[0], parentColumn: parentColumns[0] } : {}),
+      onDelete,
+      onUpdate,
+    })),
+    references: (t.references ?? []).map(([column, parent, parentColumn]) => ({ column, parent, parentColumn })),
+    ancestors: [],
+    descendants: [],
+    updateChangesOtherColumns: triggers.some(
+      ([type]) => (type & TRIGGER_ROW) !== 0 && (type & TRIGGER_BEFORE) !== 0 && (type & TRIGGER_UPDATE) !== 0,
+    ),
+  }
+}
+
+/** What `t`'s triggers and rules write, by the write firing them. */
+function triggerAndRuleWrites(
+  t: CatalogRow['tables'][number],
+  anySchema: (table: RangeVar) => Table[],
+  catalog: Catalog,
+  functionWrites: Map<string, TableSet>,
+): [Write, TableSet][] {
+  const writes: [Write, TableSet][] = []
+  for (const [type, language, definition] of t.triggers ?? []) {
+    // A trigger resolves names with the `search_path` of the session that fires it: any schema's table may be meant.
+    const statements = statementsOfBody(language, definition)?.statements ?? null
+    const written = tablesWrittenBy(statements, anySchema, catalog, functionWrites)
+    for (const [bit, write] of TRIGGER_EVENTS) if (type & bit) writes.push([write, written])
+  }
+  for (const [event, definition] of t.rules ?? []) {
+    // Printed for the loading session: its `search_path` resolves them.
+    writes.push([RULE_EVENTS[event]!, tablesWrittenByRule(definition, catalog, functionWrites)])
+  }
+  return writes
+}
+
+/** What reading `table` reads besides it, calls and writes: through its view's query, or its row level security
+ *  policies. */
+function addViewAndPolicyReads(
+  table: Table,
+  t: CatalogRow['tables'][number],
+  catalog: Catalog,
+  tables: Map<string, Table>,
+): void {
+  const reads = [...(t.view ? [t.view] : []), ...(t.rls ? (t.policies ?? []).map((p) => `select 1 where ${p}`) : [])]
+  // Printed for the loading session: its `search_path` resolves them.
+  const parsed = reads.map((sql) => parseStatements(sql))
+  const named = (t: RangeVar) => catalog.named(t, catalog.defaultSearchPath)
+  table.alsoReads = union(parsed.map((statements) => tablesReadBy(statements, named, catalog)))
+  table.volatile = parsed.some((statements) => !statements || callsVolatile(statements, catalog))
+  const writes = union(parsed.map((statements) => (statements ? writesOfCalls(statements, catalog) : 'all')))
+  if (writes === 'all' || writes.size > 0) table.writes = writes
+  if (t.view && !t.barrier) table.definition = qualified(parsed[0]!, catalog.defaultSearchPath, tables)
 }
 
 /** A view's statements as one `SELECT` whose tables are all qualified by the schema the loading session's `search_path`
@@ -468,41 +498,55 @@ function effectsOfFunctions(
   named: (table: RangeVar) => Table[],
   catalog: Catalog,
 ): { reads: Map<string, TableSet>; writes: Map<string, TableSet>; settingSession: Set<string> } {
-  const reads = new Map<string, TableSet>()
-  const writes = new Map<string, TableSet>()
-  /** What each function reads and writes, given what the functions it calls read and write so far. */
-  const effects: [name: string, read: () => TableSet, written: () => TableSet][] = []
-  const bodies: Parsed[] = []
-  for (const [name, writing, , , , , , definition, support, plpgsql] of functions) {
-    // Parsed once: each pass walks them again.
+  const known: Known = { reads: new Map(), writes: new Map(), named, catalog, unreadDefaults }
+  // Parsed once: each pass walks them again.
+  const bodies = functions.map(([name, writing, , , , , , definition, support, plpgsql]): Parsed => {
     const body =
       definition !== null ? bodyOf(definition) : plpgsql !== null ? statementsOfBody('plpgsql', plpgsql) : null
-    bodies.push({ name, writing, body, support })
-    const read = support ? () => readBySupport(support, reads) : () => tablesReadByBody(body, named, catalog, reads)
-    const written: () => TableSet = unreadDefaults.has(name)
-      ? () => 'all'
-      : support
-        ? () => writtenBySupport(support, catalog, writes)
-        : writing
-          ? () => tablesWrittenBy(body?.statements ?? null, named, catalog, writes)
-          : () => new Set()
-    effects.push([name, read, written])
-  }
-  for (const [name] of effects) {
-    reads.set(name, new Set())
-    writes.set(name, new Set())
+    return { name, writing, body, support }
+  })
+  for (const { name } of bodies) {
+    known.reads.set(name, new Set())
+    known.writes.set(name, new Set())
   }
   for (let grew = true; grew; ) {
     grew = false
-    for (const [name, read, written] of effects) {
-      if (grown(reads, name, read())) grew = true
-      if (grown(writes, name, written())) {
-        catalog.writingFunctions.add(name)
+    for (const parsed of bodies) {
+      if (grown(known.reads, parsed.name, readByCall(parsed, known))) grew = true
+      if (grown(known.writes, parsed.name, writtenByCall(parsed, known))) {
+        catalog.writingFunctions.add(parsed.name)
         grew = true
       }
     }
   }
-  return { reads, writes, settingSession: functionsSettingSession(bodies, unreadDefaults, catalog) }
+  return {
+    reads: known.reads,
+    writes: known.writes,
+    settingSession: functionsSettingSession(bodies, unreadDefaults, catalog),
+  }
+}
+
+/** What the functions of the app's read and write so far, by name (`effectsOfFunctions()`); `named`, the tables a name
+ *  in their bodies may mean; `unreadDefaults`, those whose defaults don't parse. */
+type Known = {
+  reads: Map<string, TableSet>
+  writes: Map<string, TableSet>
+  named: (table: RangeVar) => Table[]
+  catalog: Catalog
+  unreadDefaults: ReadonlySet<string>
+}
+
+/** What a call of a function reads, given what the functions it calls read so far. */
+function readByCall({ body, support }: Parsed, { reads, named, catalog }: Known): TableSet {
+  return support ? readBySupport(support, reads) : tablesReadByBody(body, named, catalog, reads)
+}
+
+/** What a call of a function writes, given what the functions it calls write so far. */
+function writtenByCall({ name, writing, body, support }: Parsed, known: Known): TableSet {
+  const { writes, named, catalog } = known
+  if (known.unreadDefaults.has(name)) return 'all'
+  if (support) return writtenBySupport(support, catalog, writes)
+  return writing ? tablesWrittenBy(body?.statements ?? null, named, catalog, writes) : new Set()
 }
 
 /** A function of the app's, its body parsed (`effectsOfFunctions()`). */
