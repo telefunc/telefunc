@@ -166,6 +166,35 @@ describe('a transaction setting its search_path LOCAL, as an app with a schema p
   })
 })
 
+describe('a table of one name in two schemas, which a role or a search_path tells apart', () => {
+  // Sessions start with `"$user", public`: `p` is `public.p` for the login, `tenant.p` for the role `tenant`.
+  const SCHEMA = `create role tenant;
+    create schema tenant;
+    create table p (id int primary key, v int);
+    create table tenant.p (id int primary key, v int);
+    insert into p values (1, 2);
+    insert into tenant.p values (1, 1);
+    grant usage on schema tenant to tenant;
+    grant select, update on p, tenant.p to tenant;
+    set search_path to "$user", public;`
+
+  it.each([
+    ['SET ROLE', ['set role tenant', 'update p set v = 22 where id = 1', 'reset role']],
+    ['set_config()', ["select set_config('role', 'tenant', false)", 'update p set v = 22 where id = 1', 'reset role']],
+    ['SET LOCAL ROLE', ['begin', 'set local role tenant', 'update p set v = 22 where id = 1', 'commit']],
+  ])('watches the table a name means after %s', async (_, texts) => {
+    const pglite = await emptyPGlite()
+    await pglite.exec(SCHEMA)
+    liveDatabaseOf(pglite, {})
+    const read = await watched(pglite, 'select * from tenant.p where id = 1')
+    for (const text of texts) await pglite.query(text)
+    await written(pglite, 'select 1')
+    expect((await pglite.query('select v from tenant.p')).rows).toEqual([{ v: 22 }])
+    expect(read.stale()).toBe(1)
+    await pglite.close()
+  })
+})
+
 describe('identical live reads on one PGlite', () => {
   const READ = 'select id, done from todos order by id'
 

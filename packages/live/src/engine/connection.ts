@@ -104,8 +104,11 @@ class ConnectionSession {
     return role === LOGIN ? this.owner.login() : role
   }
 
+  /** The `search_path` the connection's statements run with. One as sessions start is unknown under another role than
+   *  the one they start as: it may name the role's own schema (`$user`), or schemas only some roles may use. */
   searchPath(): SearchPath {
-    return this.current().searchPath
+    const { role, searchPath } = this.current()
+    return searchPath === 'default' && role !== LOGIN && role !== this.owner.login() ? 'unknown' : searchPath
   }
 
   /** Whether the connection's settings may differ from how sessions start: until its transaction ends, or for good. */
