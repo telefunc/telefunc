@@ -28,7 +28,6 @@ interface UploadChainOwner {
   pendingTurns(): Promise<unknown> | null
   canReply(): boolean
   onWireBytes(): void
-  onUploadLost(): void
   endFault(fault: UploadFault): void
   acknowledgeUpload(index: number): void
 }
@@ -324,7 +323,7 @@ class UploadChain {
     if (state.tag === 'active') {
       this.state = { ...state, tag: 'lost', maxIndex: state.turn - 1, tail: { frames: [], bytes: 0 } }
       this.capAt(this.state, state.turn - 1)
-      this.socketTimer.arm(performance.now() + UPLOAD_LOSS_CLOSE_GRACE_MS, () => this.owner.onUploadLost())
+      this.socketTimer.arm(performance.now() + UPLOAD_LOSS_CLOSE_GRACE_MS, () => this.owner.endFault({ scope: 'loss' }))
     } else if (state.tag === 'lost' || state.tag === 'tail' || state.tag === 'draining')
       this.capAt(state, state.turn - 1)
   }

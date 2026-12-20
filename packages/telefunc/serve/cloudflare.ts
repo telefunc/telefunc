@@ -35,7 +35,6 @@ import type { Telefunc as TelefuncNamespace } from '../node/server/context/getCo
 import type { CloudflareScale, LocationBucket } from '../wire-protocol/adapter/cloudflare/routing.js'
 import { SESSION_HOME_HEADER, STATUS_CODE_WIRE_VERSION } from '../wire-protocol/constants.js'
 import { CloudflareBackend } from '../wire-protocol/adapter/cloudflare/CloudflareBackend.js'
-import { uploadLossCloseGrace } from '../wire-protocol/adapter/cloudflare/uploadLossCloseGrace.js'
 import {
   getCloudflareExtension,
   type CloudflareExtensionDurableObject,
@@ -120,10 +119,7 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
       bufferedAmount: () => undefined,
       copiesOnSend: true,
       // A Durable Object bills each incoming WebSocket message as a twentieth of a request.
-      uploads: {
-        wireHome: (request) => readForwardedTarget(request)?.locationBucket,
-        ...uploadLossCloseGrace(),
-      },
+      uploadHome: (request) => readForwardedTarget(request)?.locationBucket,
     }),
   })
   function telefuncNamespace(env: Cloudflare.Env): TelefuncDurableObjectNamespace {
