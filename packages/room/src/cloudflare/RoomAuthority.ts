@@ -83,8 +83,7 @@ import {
   settleListing,
   sequenceKey,
   sequencePrefix,
-  type CellStore,
-  type TransactionChanges,
+  type Transaction,
   type CellPage,
   type ListingPlace,
   readExpiringCells,
@@ -212,14 +211,12 @@ class RoomAuthority {
   /** Whether this run handed on what an earlier one stored and didn't. */
   private resumed = false
   private snapshot: CommitSnapshot | undefined
-  private readonly cells: CellStore
   private readonly leases: Leases<RouteHolder>
   private readonly sequences: SequenceBlocks
 
   constructor(ctx: RoomAuthority['ctx'], { regions, links }: CloudflareExtensionKit) {
     this.ctx = ctx
     initSchema(ctx.storage.sql)
-    this.cells = { sql: ctx.storage.sql }
     this.sequences = new SequenceBlocks(ctx.storage.sql)
     this.leases = new Leases(ctx.storage.sql)
     this.links = links
@@ -239,9 +236,9 @@ class RoomAuthority {
     place: ListingPlace,
   ): Promise<HeadExchangeResult> {
     const now = Date.now()
-    const outcome = await this.scheduledTransaction((cells, changes) => {
-      const exchanged = compareExchangeHead(cells, changes, expected, next, now)
-      if (exchanged.kind === 'committed') listWithHead(cells.sql, exchanged.head, now, place)
+    const outcome = await this.scheduledTransaction((tx) => {
+      const exchanged = compareExchangeHead(tx, { expected, next, now })
+      if (exchanged.kind === 'committed') listWithHead(tx.sql, exchanged.head, now, place)
       return exchanged
     })
     if (outcome.kind === 'committed') return { kind: 'committed', head: publicHead(outcome.head, outcome.head.config) }
@@ -250,7 +247,7 @@ class RoomAuthority {
   }
 
   async readCells(inc: string, sel: CellSelector): Promise<CellsRead> {
-    return readCells(this.cells, inc, cellSelection(sel), Date.now())
+    return readCells(this.ctx.storage.sql, inc, cellSelection(sel), Date.now())
   }
 
   async readExpiringCells(inc: string, keys: readonly string[]): Promise<ExpiringCellsRead> {
@@ -258,13 +255,13 @@ class RoomAuthority {
   }
 
   async readCellPage(inc: string, prefix: string, cursor?: string, beside?: CellsBeside): Promise<CellPage> {
-    return readCellPage(this.cells, { inc, prefix, cursor, now: Date.now(), beside })
+    return readCellPage(this.ctx.storage.sql, { inc, prefix, cursor, now: Date.now(), beside })
   }
 
   async compareExchangeCells(inc: string, exchange: CellsExchange): Promise<CellsExchangeResult> {
     const now = Date.now()
     const outcome = this.transaction(
-      (cells, changes) => compareExchangeCells(cells, changes, inc, exchange, now),
+      (tx) => compareExchangeCells(tx, { inc, exchange, now }),
       (result) => result.kind === 'extended',
     )
     return outcome.kind === 'extended' ? { kind: 'committed', counters: new Map() } : outcome
@@ -300,8 +297,8 @@ class RoomAuthority {
     const mark =
       opts?.retain === true
         ? this.transaction(
-            ({ sql }, { undo }) => {
-              const mark = this.sequences.next(orderKey, now, { undo, blockSize })
+            ({ sql, sequences, undo }) => {
+              const mark = sequences.next(orderKey, now, { undo, blockSize })
               installRetained(sql, { inc, lane, payload, mark, owner: opts.owner })
               return mark
             },
@@ -315,7 +312,7 @@ class RoomAuthority {
    *  where no head is live. */
   private commitSnapshot(now: number): CommitSnapshot | null {
     if (this.snapshot !== undefined && this.snapshot.until > now) return this.snapshot
-    const head = readLiveHead(this.cells.sql, now)
+    const head = readLiveHead(this.ctx.storage.sql, now)
     if (head === null) return null
     this.snapshot = { head, until: head.expiresAt ?? Infinity, cells: new Map() }
     return this.snapshot
@@ -325,7 +322,7 @@ class RoomAuthority {
   private unheldCell(snapshot: CommitSnapshot, inc: string, required: RequiredCells, now: number): string | undefined {
     return unheldRequiredCell(required, (key) =>
       getOrCreate(snapshot.cells, key, () => {
-        const cell = heldCell(this.cells, inc, key, now)
+        const cell = heldCell(this.ctx.storage.sql, inc, key, now)
         if (cell?.lapsesAt != null && !cell.lapsed) snapshot.until = Math.min(snapshot.until, cell.lapsesAt + 1)
         return cell
       }),
@@ -372,8 +369,8 @@ class RoomAuthority {
     let outcome: OperationOutcome<OperationValue[N]>
     try {
       outcome = this.transaction(
-        (cells, changes) => {
-          const planned = this.operationIn(cells, changes, { inc, request, carried, now })
+        (tx) => {
+          const planned = this.operationIn(tx, { inc, request, carried, now })
           if (planned.kind !== 'unwritten') return planned
           unwritten.plan = planned
           throw new NothingWritten()
@@ -403,11 +400,10 @@ class RoomAuthority {
    *  incarnation, a refused inbox lease, a carried plan that writes nothing, or the plan applied, its commit stored for
    *  the caller to hand on. */
   private operationIn<N extends OperationName>(
-    cells: CellStore,
-    changes: TransactionChanges,
+    tx: Transaction,
     { inc, request, carried, now }: OperationIn<N>,
   ): OperationOutcome<OperationValue[N]> | Unwritten<OperationValue[N]> {
-    const { sql } = cells
+    const { sql } = tx
     if (carried !== null) {
       const kept = readStoredAnswer(sql, carried.lease)
       if (kept !== null)
@@ -419,11 +415,11 @@ class RoomAuthority {
     if (refusal !== null) return refusal
     const { value, writes } = recordRequest(request, {
       now,
-      cell: (key) => heldCell(cells, inc, key, now)?.bytes,
-      lapsed: (key) => heldCell(cells, inc, key, now)?.lapsed === true,
+      cell: (key) => heldCell(sql, inc, key, now)?.bytes,
+      lapsed: (key) => heldCell(sql, inc, key, now)?.lapsed === true,
     })
     if (lease !== null && writesNothing(writes)) return { kind: 'unwritten', value }
-    const applied = applyOperation(cells, changes, { inc, value, writes, now })
+    const applied = applyOperation(tx, { inc, value, writes, now })
     if (lease !== null) keepAnswer(sql, { lease, inc, applied, now })
     return applied
   }
@@ -556,9 +552,9 @@ class RoomAuthority {
   }
 
   async dropIncarnation(inc: string): Promise<void> {
-    await this.scheduledTransaction((cells, changes) => {
-      if (readLiveHead(cells.sql, Date.now())?.currentInc === inc) return
-      this.dropIncarnationState(cells, changes, inc)
+    await this.scheduledTransaction((tx) => {
+      if (readLiveHead(tx.sql, Date.now())?.currentInc === inc) return
+      this.dropIncarnationState(tx, inc)
     })
   }
 
@@ -598,23 +594,21 @@ class RoomAuthority {
    *  transaction its `closed` frame, stored until handed on, and its closed tombstone, which unlists the room. The
    *  frame is handed on to the routes of its incarnation, which the sweep then drops as orphaned. */
   private finishStoppedClose(now: number): void {
-    const handoff = this.transaction((cells, changes): Handoff | null => {
-      const { sql } = cells
+    const handoff = this.transaction((tx): Handoff | null => {
+      const { sql } = tx
       const head = readLiveHead(sql, now)
       if (head?.state !== 'closing' || head.closeLease === undefined || head.closeLease.until >= now) return null
       const inc = head.currentInc
       assert(inc !== null) // a closing head names its incarnation
-      const handoff = storeControlHandoff(sql, changes, { inc, payload: encodeRoomRecord({ __r: 'closed' }), now })
-      const closed = compareExchangeHead(
-        cells,
-        changes,
-        { form: 'finalize', rev: head.rev, lease: head.closeLease.id },
-        {
+      const handoff = storeControlHandoff(tx, { inc, payload: encodeRoomRecord({ __r: 'closed' }), now })
+      const closed = compareExchangeHead(tx, {
+        expected: { form: 'finalize', rev: head.rev, lease: head.closeLease.id },
+        next: {
           head: { rev: crypto.randomUUID(), currentInc: null, state: 'closed', config: head.config },
           ttlMs: ROOM_TOMBSTONE_TTL_MS,
         },
         now,
-      )
+      })
       assert(closed.kind === 'committed') // the closing head just read, under its own lease
       listWithHead(sql, closed.head, now)
       return handoff
@@ -625,8 +619,8 @@ class RoomAuthority {
   /** Storage only: a session whose route lapsed or whose incarnation went learns it at its next renewal, and the
    *  listing of a lapsed head goes. */
   private runSweep(now: number): void {
-    this.transaction((cells, changes) => {
-      const { sql } = cells
+    this.transaction((tx) => {
+      const { sql } = tx
       settleListing(sql, now)
       const currentInc = readLiveHead(sql, now)?.currentInc ?? null
       deleteLapsedHead(sql, now)
@@ -634,14 +628,14 @@ class RoomAuthority {
       deleteExpiredCells(sql, now)
       deleteExpiredAnswers(sql, now)
       const orphans = listOrphanIncarnations(sql, currentInc)
-      for (const inc of orphans) this.dropIncarnationState(cells, changes, inc)
+      for (const inc of orphans) this.dropIncarnationState(tx, inc)
     })
   }
 
-  private dropIncarnationState(cells: CellStore, changes: TransactionChanges, inc: string): void {
-    this.sequences.forget(sequencePrefix(inc), changes.undo)
+  private dropIncarnationState({ sql, sequences, undo }: Transaction, inc: string): void {
+    sequences.forget(sequencePrefix(inc), undo)
     this.leases.drop(incarnationScopes(inc))
-    dropIncarnationRows(cells, inc)
+    dropIncarnationRows(sql, inc)
   }
 
   /** The listing's unsent version to its region's directory, and each newer one that comes meanwhile; one whose call
@@ -679,24 +673,21 @@ class RoomAuthority {
 
   /** Runs `fn` in one SQLite transaction; a throw also undoes its in-memory sequence changes. The commit
    *  snapshot stays only where `keepsReads` says the result changed nothing it read. */
-  private transaction<T>(
-    fn: (cells: CellStore, changes: TransactionChanges) => T,
-    keepsReads?: (result: T) => boolean,
-  ): T {
-    const changes: TransactionChanges = { undo: [], sequences: this.sequences }
+  private transaction<T>(fn: (tx: Transaction) => T, keepsReads?: (result: T) => boolean): T {
+    const tx: Transaction = { sql: this.ctx.storage.sql, sequences: this.sequences, undo: [] }
     try {
-      const result = this.ctx.storage.transactionSync(() => fn(this.cells, changes))
+      const result = this.ctx.storage.transactionSync(() => fn(tx))
       if (keepsReads?.(result) !== true) this.snapshot = undefined
       return result
     } catch (error) {
       this.snapshot = undefined
-      for (const undo of changes.undo.reverse()) undo()
+      for (const undo of tx.undo.reverse()) undo()
       throw error
     }
   }
 
   /** Runs `fn` in a transaction, then sets the alarm to what it stored. */
-  private async scheduledTransaction<T>(fn: (cells: CellStore, changes: TransactionChanges) => T): Promise<T> {
+  private async scheduledTransaction<T>(fn: (tx: Transaction) => T): Promise<T> {
     const result = this.transaction(fn)
     await this.scheduleMaintenanceIfNeeded()
     return result
@@ -799,15 +790,14 @@ function writesNothing({ prefixes, members, mutations, counts, expiring, commit 
 
 /** Applies a plan's writes in a transaction that found `inc` open; its commit is stored until handed on. */
 function applyOperation<Value>(
-  cells: CellStore,
-  changes: TransactionChanges,
+  tx: Transaction,
   { inc, value, writes, now }: PlannedWrites<Value>,
 ): OperationApplied<Value> {
-  const { sql } = cells
-  const { sequences, undo } = changes
-  for (const prefix of writes.prefixes) dropCellPrefix(cells, inc, prefix)
+  const { sql, sequences, undo } = tx
+  for (const prefix of writes.prefixes) dropCellPrefix(sql, inc, prefix)
   const counts = writes.counts.length === 0 ? undefined : writes.counts
-  const exchanged = compareExchangeCells(cells, changes, inc, { expect: [], mutations: writes.mutations, counts }, now)
+  const exchange = { expect: [], mutations: writes.mutations, counts }
+  const exchanged = compareExchangeCells(tx, { inc, exchange, now })
   assert(exchanged.kind === 'committed' || exchanged.kind === 'extended')
   for (const member of writes.members) {
     sequences.forget(sequenceKey(inc, encodeLaneKey({ kind: 'inbox', member })), undo)
@@ -816,8 +806,7 @@ function applyOperation<Value>(
     if (retainedOwner(sql, inc, SEMANTIC_LANE) === member) deleteRetained(sql, inc, SEMANTIC_LANE)
   }
   for (const cell of writes.expiring) writeExpiringCell(sql, { inc, cell, now })
-  const handoff =
-    writes.commit === null ? null : storeControlHandoff(sql, changes, { inc, payload: writes.commit, now })
+  const handoff = writes.commit === null ? null : storeControlHandoff(tx, { inc, payload: writes.commit, now })
   return {
     kind: 'done',
     value,
@@ -834,8 +823,7 @@ function applyOperation<Value>(
 }
 
 /** Orders a commit on the control lane and stores it until handed on. */
-function storeControlHandoff(sql: SqlStore, changes: TransactionChanges, { inc, payload, now }: StoredCommit): Handoff {
-  const { sequences, undo } = changes
+function storeControlHandoff({ sql, sequences, undo }: Transaction, { inc, payload, now }: StoredCommit): Handoff {
   const mark = sequences.next(sequenceKey(inc, CONTROL_LANE_KEY), now, { undo, blockSize: 1 })
   const handoff = { inc, laneKey: CONTROL_LANE_KEY, ...mark, payload }
   storeHandoff(sql, handoff, now + ROOM_HANDOFF_RESUME_MS)

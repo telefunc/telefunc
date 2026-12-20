@@ -33,7 +33,7 @@ export {
   sequenceKey,
 }
 
-export type { CellStore, TransactionChanges, CellPage, Handoff, ListingPlace, AnswerKey }
+export type { Transaction, CellPage, Handoff, ListingPlace, AnswerKey }
 
 // Room-DO `transactionSync` makes head exchanges and cell batches atomic under authority time.
 
@@ -79,10 +79,8 @@ import { assert } from '../utils/assert.js'
 /** A head exchange's result, with the stored head: the authority hands out its public view. */
 type HeadExchangeOutcome = { kind: 'committed'; head: StoredHead } | { kind: 'conflict'; current: StoredHead | null }
 
-/** A room's cells. Each lapsing cell stores its exact lapse, so a later run refuses the commits this one would. */
-type CellStore = { sql: SqlStore }
-/** What a transaction undoes in memory where it throws, and the sequences it takes numbers of. */
-type TransactionChanges = { undo: (() => void)[]; sequences: SequenceBlocks }
+/** A write's SQLite transaction, the sequences it takes numbers of, and what it undoes in memory where it throws. */
+type Transaction = { sql: SqlStore; sequences: SequenceBlocks; undo: (() => void)[] }
 type CellsExchangeOutcome = CellsExchangeResult | { kind: 'extended' }
 
 function initSchema(sql: SqlStore): void {
@@ -287,19 +285,16 @@ function nextMaintenanceDeadline(sql: SqlStore, now: number): number | null {
 
 /** Called inside `transactionSync`; a lost race returns the current head. */
 function compareExchangeHead(
-  cells: CellStore,
-  changes: TransactionChanges,
-  expected: HeadExpectation,
-  next: HeadNext,
-  now: number,
+  tx: Transaction,
+  { expected, next, now }: { expected: HeadExpectation; next: HeadNext; now: number },
 ): HeadExchangeOutcome {
-  const current = readLiveHead(cells.sql, now)
+  const current = readLiveHead(tx.sql, now)
   if (!headExpectationHolds(expected, current, now)) return { kind: 'conflict', current }
-  return { kind: 'committed', head: storeHead(cells, changes, next, now) }
+  return { kind: 'committed', head: storeHead(tx, { next, now }) }
 }
 
-function storeHead(cells: CellStore, changes: TransactionChanges, next: HeadNext, now: number): StoredHead {
-  const { sql } = cells
+function storeHead(tx: Transaction, { next, now }: { next: HeadNext; now: number }): StoredHead {
+  const { sql } = tx
   const head = materializeHead(next, now)
   sql.exec(
     'INSERT OR REPLACE INTO head (id, rev, inc, state, config, lease_id, lease_until, expires_at) ' +
@@ -316,20 +311,16 @@ function storeHead(cells: CellStore, changes: TransactionChanges, next: HeadNext
   if (head.currentInc !== null) {
     sql.exec('INSERT OR IGNORE INTO gen (inc) VALUES (?)', head.currentInc)
     if (next.counts !== undefined) {
-      const counted = compareExchangeCells(
-        cells,
-        changes,
-        head.currentInc,
-        { expect: [], mutations: [], counts: next.counts },
-        now,
-      )
+      const exchange = { expect: [], mutations: [], counts: next.counts }
+      const counted = compareExchangeCells(tx, { inc: head.currentInc, exchange, now })
       assert(counted.kind === 'committed') // the head just stored names it
     }
   }
   return head
 }
 
-/** `lapsesAt`: the authority time a cell written with `lapsesInMs` lapses at. */
+/** `lapsesAt`: the authority time a cell written with `lapsesInMs` lapses at, stored so a later run refuses the commits
+ *  this one would. */
 type CellRow = {
   key: string
   bytes: ArrayBuffer
@@ -356,7 +347,7 @@ type CellPage = (Extract<CellsRead, { kind: 'read' }> & { cursor?: string }) | S
 /** Rows of `inc` read at `now`, and the cells to read beside them. */
 type RowsRead = { inc: string; rows: CellRow[]; now: number; beside: CellsBeside | undefined }
 
-function cellPage(cells: CellStore, read: RowsRead): Extract<CellPage, { kind: 'read' }> {
+function cellPage(sql: SqlStore, read: RowsRead): Extract<CellPage, { kind: 'read' }> {
   const { rows, now } = read
   const page: Extract<CellPage, { kind: 'read' }> = {
     kind: 'read',
@@ -365,24 +356,21 @@ function cellPage(cells: CellStore, read: RowsRead): Extract<CellPage, { kind: '
     now,
     lapsed: new Set(rows.filter((row) => rowLapsed(row, now)).map((row) => row.key)),
   }
-  const beside = cellsBeside(cells, read)
+  const beside = cellsBeside(sql, read)
   if (beside !== undefined) page.beside = beside
   return page
 }
 
 /** By the key of each row under `beside.of` whose reference is there, the cell it names, `null` where it is absent or
  *  lapsed; undefined for a read with nothing to read beside its rows. */
-function cellsBeside(
-  cells: CellStore,
-  { inc, rows, now, beside }: RowsRead,
-): Map<string, Uint8Array | null> | undefined {
+function cellsBeside(sql: SqlStore, { inc, rows, now, beside }: RowsRead): Map<string, Uint8Array | null> | undefined {
   if (beside === undefined) return undefined
   const besides = new Map<string, Uint8Array | null>()
   for (const { key } of rows) {
     if (!key.startsWith(beside.of)) continue
-    const reference = cellRow(cells, inc, beside.reference + key.slice(beside.of.length))
+    const reference = cellRow(sql, inc, beside.reference + key.slice(beside.of.length))
     if (reference === undefined) continue
-    const target = cellRow(cells, inc, beside.target + referenceDecoder.decode(reference.bytes))
+    const target = cellRow(sql, inc, beside.target + referenceDecoder.decode(reference.bytes))
     besides.set(key, target === undefined || rowLapsed(target, now) ? null : new Uint8Array(target.bytes))
   }
   return besides
@@ -394,36 +382,36 @@ function rowLapsed(row: CellRow, now: number): boolean {
   return hasLapsed(row.lapsesAt ?? undefined, now)
 }
 
-function cellRow({ sql }: CellStore, inc: string, key: string): CellRow | undefined {
+function cellRow(sql: SqlStore, inc: string, key: string): CellRow | undefined {
   const row = sql.exec(`SELECT ${CELL_COLUMNS} FROM cell WHERE inc = ? AND key = ?`, inc, key).toArray()[0]
   return row === undefined ? undefined : cellRecord(row)
 }
 
 /** The cell `key` as a commit's check of its required cells finds it (`unheldRequiredCell()`). */
 function heldCell(
-  cells: CellStore,
+  sql: SqlStore,
   inc: string,
   key: string,
   now: number,
 ): (HeldCell & { lapsesAt: number | null }) | undefined {
-  const row = cellRow(cells, inc, key)
+  const row = cellRow(sql, inc, key)
   return row && { bytes: new Uint8Array(row.bytes), lapsed: rowLapsed(row, now), lapsesAt: row.lapsesAt }
 }
 
-function selectCellRows(cells: CellStore, inc: string, sel: CellSelection): CellRow[] {
-  if (sel.kind === 'keys') return sel.keys.flatMap((key) => cellRow(cells, inc, key) ?? [])
+function selectCellRows(sql: SqlStore, inc: string, sel: CellSelection): CellRow[] {
+  if (sel.kind === 'keys') return sel.keys.flatMap((key) => cellRow(sql, inc, key) ?? [])
   const range = keyRange('key', sel.prefix)
-  return cells.sql
+  return sql
     .exec(`SELECT ${CELL_COLUMNS} FROM cell WHERE inc = ? AND ${range.where}`, inc, ...range.args)
     .toArray()
     .map(cellRecord)
 }
 
 /** Reads stay available while closing; a stale incarnation is one the head is absent for or doesn't name. */
-function readCells(cells: CellStore, inc: string, sel: CellSelection, now: number): CellsRead {
-  const head = readLiveHead(cells.sql, now)
+function readCells(sql: SqlStore, inc: string, sel: CellSelection, now: number): CellsRead {
+  const head = readLiveHead(sql, now)
   if (head === null || head.currentInc !== inc) return { kind: 'stale-incarnation' }
-  return cellPage(cells, { inc, rows: selectCellRows(cells, inc, sel), now, beside: sel.beside })
+  return cellPage(sql, { inc, rows: selectCellRows(sql, inc, sel), now, beside: sel.beside })
 }
 
 /** The expiring cells of `keys` that haven't expired; the alarm deletes the others. */
@@ -464,8 +452,7 @@ type CellPageRead = {
   beside: CellsBeside | undefined
 }
 
-function readCellPage(cells: CellStore, { inc, prefix, cursor, now, beside }: CellPageRead): CellPage {
-  const { sql } = cells
+function readCellPage(sql: SqlStore, { inc, prefix, cursor, now, beside }: CellPageRead): CellPage {
   const head = readLiveHead(sql, now)
   if (head === null || head.currentInc !== inc) return { kind: 'stale-incarnation' }
   const range = keyRange('key', prefix, cursor)
@@ -478,7 +465,7 @@ function readCellPage(cells: CellStore, { inc, prefix, cursor, now, beside }: Ce
     )
     .toArray()
     .map(cellRecord)
-  const page = cellPage(cells, { inc, rows, now, beside })
+  const page = cellPage(sql, { inc, rows, now, beside })
   const last = rows[CELL_PAGE_SIZE - 1]
   if (last !== undefined) page.cursor = last.key
   return page
@@ -487,9 +474,8 @@ function readCellPage(cells: CellStore, { inc, prefix, cursor, now, beside }: Ce
 /** A cell's write at `version`: `mutation.bytes` null deletes it. */
 type CellWrite = { inc: string; mutation: CellMutation; version: number; now: number }
 
-function writeCell(cells: CellStore, { inc, mutation, version, now }: CellWrite): void {
+function writeCell(sql: SqlStore, { inc, mutation, version, now }: CellWrite): void {
   const { key, bytes, lapsesInMs } = mutation
-  const { sql } = cells
   if (bytes === null) {
     sql.exec('DELETE FROM cell WHERE inc = ? AND key = ?', inc, key)
     return
@@ -507,62 +493,56 @@ function writeCell(cells: CellStore, { inc, mutation, version, now }: CellWrite)
   )
 }
 
-function extendLapse(cells: CellStore, inc: string, mutation: CellMutation, now: number): boolean {
+function extendLapse(sql: SqlStore, inc: string, mutation: CellMutation, now: number): boolean {
   const { key, bytes, lapsesInMs } = mutation
   if (bytes === null || lapsesInMs === undefined) return false
-  const row = cellRow(cells, inc, key)
+  const row = cellRow(sql, inc, key)
   if (row === undefined || row.lapseMs !== lapsesInMs || rowLapsed(row, now)) return false
   const stored = new Uint8Array(row.bytes)
   if (stored.length !== bytes.length || !stored.every((byte, index) => byte === bytes[index])) return false
-  cells.sql.exec('UPDATE cell SET lapses_at = ? WHERE inc = ? AND key = ?', now + lapsesInMs, inc, key)
+  sql.exec('UPDATE cell SET lapses_at = ? WHERE inc = ? AND key = ?', now + lapsesInMs, inc, key)
   return true
 }
 
 /** Deletes the incarnation's cells under `prefix`. */
-function dropCellPrefix(cells: CellStore, inc: string, prefix: string): void {
+function dropCellPrefix(sql: SqlStore, inc: string, prefix: string): void {
   const range = keyRange('key', prefix)
-  cells.sql.exec(`DELETE FROM cell WHERE inc = ? AND ${range.where}`, inc, ...range.args)
+  sql.exec(`DELETE FROM cell WHERE inc = ? AND ${range.where}`, inc, ...range.args)
 }
 
 /** Cell writes are all-or-nothing while every expected cell is at its version, and require an open head. */
 function compareExchangeCells(
-  cells: CellStore,
-  changes: TransactionChanges,
-  inc: string,
-  exchange: CellsExchange,
-  now: number,
+  { sql, sequences, undo }: Transaction,
+  { inc, exchange, now }: { inc: string; exchange: CellsExchange; now: number },
 ): CellsExchangeOutcome {
-  const head = readLiveHead(cells.sql, now)
+  const head = readLiveHead(sql, now)
   if (!isOpenIncarnation(head, inc)) return { kind: 'stale-incarnation' }
-  const { sequences, undo } = changes
   for (const { key, version } of exchange.expect) {
-    const row = cellRow(cells, inc, key)
+    const row = cellRow(sql, inc, key)
     if ((row === undefined ? null : String(row.version)) !== version) return { kind: 'conflict' }
   }
-  const versionKey = sequenceKey(inc, 'ver')
+  // The exchange's writes share one version, taken by the first of them.
   let version: number | undefined
+  const write = (mutation: CellMutation) => {
+    version ??= sequences.nextVersion(sequenceKey(inc, 'ver'), undo)
+    writeCell(sql, { inc, mutation, version, now })
+  }
   for (const mutation of exchange.mutations) {
-    if (extendLapse(cells, inc, mutation, now)) continue
-    version ??= sequences.nextVersion(versionKey, undo)
-    writeCell(cells, { inc, mutation, version, now })
+    if (!extendLapse(sql, inc, mutation, now)) write(mutation)
   }
   if (version === undefined && exchange.counts === undefined) return { kind: 'extended' }
   const counters = new Map<string, CellCounter>()
   for (const count of exchange.counts ?? []) {
-    const current = cellRow(cells, inc, count.key)
+    const current = cellRow(sql, inc, count.key)
     const counted = countCell(current && new Uint8Array(current.bytes), count, now)
     if (counted === null) continue
-    if (counted.written) {
-      version ??= sequences.nextVersion(versionKey, undo)
-      const mutation = { key: count.key, bytes: encodeCellCounter(counted.counter) }
-      writeCell(cells, { inc, mutation, version, now })
-    }
+    if (counted.written) write({ key: count.key, bytes: encodeCellCounter(counted.counter) })
     counters.set(count.key, counted.counter)
   }
   return { kind: 'committed', counters }
 }
 
-function dropIncarnationRows({ sql }: CellStore, inc: string): void {
+function dropIncarnationRows(sql: SqlStore, inc: string): void {
   for (const table of ['cell', 'expiring_cell', 'rt_manifest', 'rt_chunk', 'gen', 'handoff']) {
     sql.exec(`DELETE FROM ${table} WHERE inc = ?`, inc)
   }
