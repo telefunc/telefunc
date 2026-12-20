@@ -9,12 +9,7 @@ import { SocketSender } from '../wire/SocketSender.js'
 import { StreamSender } from '../wire/StreamSender.js'
 import { TAG } from '../wire/tags.js'
 import { ProtocolViolationError } from '../wire/protocolViolation.js'
-import {
-  LOSSY_CONFIRM_SLACK_MS,
-  WIRE_COPY_RETRY_MS,
-  WIRE_MARK_MIN_BYTES,
-  WIRE_SEND_AHEAD_MIN_BYTES,
-} from '../constants.js'
+import { LOSSY_CONFIRM_SLACK_MS, WIRE_MARK_MIN_BYTES, WIRE_SEND_AHEAD_MIN_BYTES } from '../constants.js'
 
 beforeEach(() => vi.useFakeTimers({ now: 0, toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'] }))
 afterEach(() => vi.useRealTimers())
@@ -327,6 +322,7 @@ describe('the rate', () => {
     vi.advanceTimersByTime(110)
     path.receipt(receiptOf(first.end, first.id, 55), 110)
     path.receipt(receiptOf(second.end, second.id, 55, { mark: first.id, us: 500 }), 110)
+    expect(path.rate).toBe(16 * 1024)
     expect(path.room()).toBeGreaterThan(100 * 4096)
   })
 
@@ -444,10 +440,9 @@ describe('the lossy pace', () => {
   )
 })
 
-/** A `carrier`'s sender, whose path measured 512 B/ms in a round the path bound: unless `freeAtStart`, its socket holds
- *  no copies and its stream asks for nothing till `frees` runs. */
-function senderOn(carrier: 'socket' | 'stream', { freeAtStart }: { freeAtStart: boolean }) {
-  let free = freeAtStart
+/** A `carrier`'s sender, whose path measured 512 B/ms in a round the path bound: unless `free`, its socket holds no
+ *  copies and its stream asks for nothing. */
+function senderOn(carrier: 'socket' | 'stream', { free }: { free: boolean }) {
   const sender =
     carrier === 'socket'
       ? new SocketSender({
@@ -478,47 +473,54 @@ function senderOn(carrier: 'socket' | 'stream', { freeAtStart }: { freeAtStart: 
     vi.advanceTimersByTime(64)
     path.receipt(receiptOf(path.sent, mark, performance.now() - 2), performance.now())
   }
-  const frees = () => {
-    free = true
-    if (sender instanceof StreamSender) sender.asks()
-    else vi.advanceTimersByTime(WIRE_COPY_RETRY_MS)
-  }
-  return { sender, frees }
+  return sender
+}
+
+/** A RECONCILE of one channel goes whole; one of 1,024 channels takes more than a piece. */
+function reconcile(going: 'whole' | 'in pieces') {
+  const channels = going === 'whole' ? 1 : 1024
+  const open = Array.from({ length: channels }, (_, ix) => ({ id: `channel-${ix}`, ix, lastSeq: 0 }))
+  return encode.reconcile({ sessionId: 'session', attempt: 2, open })
 }
 
 // Opening another channel on the wire sends a RECONCILE, then the path stands idle.
 describe('a control frame', () => {
-  test.each([
+  const cases = [
     ['socket', 'whole'],
     ['socket', 'in pieces'],
     ['stream', 'whole'],
-  ] as const)('ends its pass on a %s, going %s, so that the path resumes after it stood idle', (carrier, going) => {
-    const { sender } = senderOn(carrier, { freeAtStart: true })
-    const { path } = sender
-    expect(path.fallsBehind(524_288, performance.now(), performance.now())).toBe(true)
-    // The releases of 10,000 channels take more than a piece.
-    const released = going === 'whole' ? [] : Array.from({ length: 10_000 }, (_, ix) => ix)
-    const reconcile = encode.reconcile({ sessionId: 'session', attempt: 2, open: [], released })
-    expect(reconcile.byteLength > path.sizes(1_000).piece).toBe(going === 'in pieces')
-    sender.send(reconcile)
-    sender.endTask()
-    vi.advanceTimersByTime(17_500)
-    const now = performance.now()
-    expect(path.takesLossy(65_536, now)).toBe(true)
-    expect(path.fallsBehind(524_288, now, now)).toBe(false)
-  })
+  ] as const
 
-  test.each(['socket', 'stream'] as const)(
-    'leaves the busy run of data that waits on a %s through the idle',
-    (carrier) => {
-      const { sender, frees } = senderOn(carrier, { freeAtStart: false })
+  test.each(cases)(
+    'ends its pass on a %s, going %s, so that the path resumes after it stood idle',
+    (carrier, going) => {
+      const sender = senderOn(carrier, { free: true })
       const { path } = sender
-      sender.send(encode.reconcile({ sessionId: 'session', attempt: 2, open: [] }))
-      sender.send(encode.binary(0, new Uint8Array(1_000), 1))
+      expect(path.fallsBehind(524_288, performance.now(), performance.now())).toBe(true)
+      const control = reconcile(going)
+      expect(control.byteLength > path.sizes(1_000).piece).toBe(going === 'in pieces')
+      sender.send(control)
       sender.endTask()
       vi.advanceTimersByTime(17_500)
-      frees()
       const now = performance.now()
+      expect(path.takesLossy(65_536, now)).toBe(true)
+      expect(path.fallsBehind(524_288, now, now)).toBe(false)
+    },
+  )
+
+  test.each(cases)(
+    'leaves the busy run of data that waits on a %s through the idle, beside one going %s',
+    (carrier, going) => {
+      const sender = senderOn(carrier, { free: false })
+      const { path } = sender
+      const control = reconcile(going)
+      // The data waits as the control frame goes: a stream's first write takes its last pull, a socket lacks copy room.
+      if (carrier === 'stream') sender.send(control)
+      sender.send(encode.binary(0, new Uint8Array(1_000), 1))
+      if (carrier === 'socket') sender.send(control)
+      sender.endTask()
+      const now = performance.now() + 17_500
+      path.takesLossy(65_536, now)
       expect(path.fallsBehind(524_288, now, now)).toBe(true)
     },
   )
