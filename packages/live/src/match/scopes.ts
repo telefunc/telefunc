@@ -59,7 +59,7 @@ function analyzeSelect(stmt: Node, parent: Scope | undefined, analysis: Analysis
   for (const filter of from.filters) analyzeFilter(filter, scope, analysis, flags)
   for (const target of (stmt.targetList ?? []) as Node[])
     analyzeExpression(target, scope, analysis, { outputOnly: flags.top || flags.outputOnly })
-  for (const clause of [stmt.groupClause, stmt.havingClause, stmt.distinctClause, stmt.windowClause])
+  for (const clause of [stmt.groupClause, stmt.havingClause, stmt.distinctClause, stmt.windowClause, stmt.valuesLists])
     analyzeExpression(clause, scope, analysis, { outputOnly: flags.outputOnly })
   analyzeOrdering(stmt, scope, analysis)
   tieAliases(edges, flags)
@@ -135,7 +135,7 @@ function analyzeSublinks(node: unknown, scope: Scope, analysis: Analysis, { outp
   walk(node, (key, value) => {
     if (key !== 'SubLink') return true
     analyzeSelect(value.subselect.SelectStmt, scope, analysis, { top: false, outputOnly })
-    if (value.testexpr) markReferenced(value.testexpr, scope)
+    if (value.testexpr) analyzeExpression(value.testexpr, scope, analysis, { outputOnly })
     return false
   })
 }
@@ -311,7 +311,7 @@ function analyzeExists(sublink: Node, scope: Scope, analysis: Analysis, flags: F
 /** `outer.y IN (SELECT child.x FROM child WHERE …)`, or `= ANY (…)`, in the outer `WHERE`: as `EXISTS (… AND child.x =
  *  outer.y)`, the subquery referencing no outer row. */
 function analyzeIn(sublink: Node, scope: Scope, analysis: Analysis, flags: Flags) {
-  markReferenced(sublink.testexpr, scope)
+  analyzeExpression(sublink.testexpr, scope, analysis, { outputOnly: flags.outputOnly })
   const subquery = sublink.subselect.SelectStmt
   const child = oneTableOf(subquery, analyzeSelect(subquery, scope, analysis, flags))
   // Each listed value is one row of the table: no `DISTINCT` or `LIMIT` picks among them.

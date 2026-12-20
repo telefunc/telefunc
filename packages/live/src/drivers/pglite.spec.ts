@@ -939,3 +939,38 @@ describe('a live read of a partitioned table or one of its partitions', () => {
     await pglite.close()
   })
 })
+
+describe('a live read of a table and a child table of it', () => {
+  const SCHEMA = `create table p (id int primary key, v int);
+    create table c (id int primary key, pid int, v int, w int);
+    insert into p values (1, 2), (2, 3), (3, 4), (4, 1);
+    insert into c values (10, 1, 1, 0), (11, 2, 2, 0);`
+
+  it.each([
+    [
+      'the subquery whose value an IN tests',
+      'select id from p where (select max(v) from c) in (select v from p) order by id',
+      'update c set w = 1',
+      'update c set v = 77',
+    ],
+    [
+      'a subquery in the VALUES an IN lists',
+      'select id from p where id in (values ((select max(pid) from c))) order by id',
+      'update c set w = 1',
+      'update c set pid = 4',
+    ],
+  ])('reads the rows an ordinary read does, and watches %s', async (_, text, quiet, write) => {
+    const pglite = await emptyPGlite()
+    await pglite.exec(SCHEMA)
+    liveDatabaseOf(pglite, {})
+    const read = await watched(pglite, text)
+    const before = (await pglite.query(text)).rows
+    expect(read.rows).toEqual(before)
+    await written(pglite, quiet)
+    expect(read.stale()).toBe(0)
+    await written(pglite, write)
+    expect((await pglite.query(text)).rows).not.toEqual(before)
+    expect(read.stale()).toBe(1)
+    await pglite.close()
+  })
+})
