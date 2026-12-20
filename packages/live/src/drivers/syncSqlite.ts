@@ -69,8 +69,11 @@ function captureSyncSqlite(driver: SyncSqlite, live: LiveDatabase) {
   }
   /** After a statement of the app's: the transaction the driver is in, then the queries of ours the statement needs. */
   const session = live.session(db)
+  /** The writes read through `iterate()` that ran and haven't ended: outside a transaction, SQLite commits the
+   *  statements of the connection once they all ended. */
+  let openWrites = 0
   const settle = (followUps: FollowUp[], ended: 'commit' | 'rollback') => {
-    session.reconcile(driver.inTransaction(), ended)
+    session.reconcile(driver.inTransaction() || openWrites > 0, ended)
     for (const followUp of followUps) runFollowUp(followUp)
   }
   /** Plans a statement of the app's, called with `params` through a method that returns rows as `rows`. */
@@ -124,10 +127,9 @@ function captureSyncSqlite(driver: SyncSqlite, live: LiveDatabase) {
     method,
     /** The app's statement method `iterate`, which runs its statement as its rows are read: a read outside `.live()`
      *  gets the driver's own iterator. A live read is done once its iterator ran out, was closed or failed; its rows
-     *  come without their hidden columns. A write runs to its end on its first row: SQLite makes all its changes on its
-     *  first step and holds its `RETURNING` rows in memory (https://www.sqlite.org/lang_returning.html), so running it
-     *  then loses no laziness, and its implicit transaction commits before the app's next statement on the connection.
-     *  Closed before, it never runs. */
+     *  come without their hidden columns. A write runs on its first step, and outside a transaction commits once the
+     *  connection's statements all ended: its changes, and those of the statements run meanwhile, count from then.
+     *  Closed before its first step, it never runs. */
     iterate(statement: SyncStatement, native: (...params: unknown[]) => Iterator<unknown>, rowsKind: () => RowsKind) {
       return (...params: unknown[]) => {
         const { planned, sendOurs, keepHidden } = plan(statement, params, rowsKind())
@@ -136,15 +138,30 @@ function captureSyncSqlite(driver: SyncSqlite, live: LiveDatabase) {
           planned.text === statement.text ? native(...params) : (sendOurs('iterate') as Iterator<unknown>),
         )
         let hiddenRows: (string | null)[][] | undefined = []
-        const watched = () =>
-          whenDone(rows, {
-            row: (row) => {
-              hiddenRows = keepHidden([row], hiddenRows)
-            },
+        const row = (row: unknown) => {
+          hiddenRows = keepHidden([row], hiddenRows)
+        }
+        if (planned.effect?.kind !== 'loggedWrite')
+          return whenDone(rows, {
+            row,
             succeeded: () => settle(planned.succeeded(hiddenRows), 'commit'),
             failed: () => settle(planned.failed(), 'rollback'),
           })
-        return planned.effect?.kind === 'loggedWrite' ? readOnFirstRow(rows, watched) : watched()
+        const close = rows.return?.bind(rows)
+        const watched = whenDone(rows, {
+          row,
+          succeeded: () => {
+            openWrites--
+            // Its changes join the transaction, which ends with the connection's last statement.
+            for (const followUp of planned.succeeded(hiddenRows)) runFollowUp(followUp)
+            settle([], 'commit')
+          },
+          failed: () => {
+            openWrites--
+            settle(planned.failed(), 'rollback')
+          },
+        })
+        return onFirstStep(watched, close, () => openWrites++)
       }
     },
     exec,
@@ -187,27 +204,25 @@ function captureSyncSqlite(driver: SyncSqlite, live: LiveDatabase) {
   }
 }
 
-/** The rows `iterator` gives, read to its end through `watched()` once the first is asked for, through an iterator
- *  that can be closed as a driver's can: closed before, `iterator` is closed without a step. */
-function readOnFirstRow<T>(iterator: Iterator<T>, watched: () => Iterator<T>): Iterator<T> {
+/** `iterator`, telling `stepped` before its first step, which runs its statement: closed before, it closes through
+ *  `close` and tells nothing more. */
+function onFirstStep<T>(
+  iterator: Iterator<T>,
+  close: ((value?: unknown) => IteratorResult<T>) | undefined,
+  stepped: () => void,
+): Iterator<T> {
   let started = false
-  const rows = (function* () {
-    started = true
-    yield* readToItsEnd(watched())
-  })()
-  const close = rows.return.bind(rows)
-  rows.return = (value) => {
-    if (!started) iterator.return?.()
-    return close(value)
+  const next = iterator.next.bind(iterator)
+  const watchedClose = iterator.return?.bind(iterator)
+  iterator.next = (...args: [] | [unknown]) => {
+    if (!started) {
+      started = true
+      stepped()
+    }
+    return next(...args)
   }
-  return rows
-}
-
-/** The rows `iterator` gives, read to its end now. */
-function readToItsEnd<T>(iterator: Iterator<T>): T[] {
-  const rows: T[] = []
-  for (let row = iterator.next(); !row.done; row = iterator.next()) rows.push(row.value)
-  return rows
+  if (watchedClose) iterator.return = (value?: unknown) => (started ? watchedClose(value) : close!(value))
+  return iterator
 }
 
 /** `iterator`, telling `done` of each row it gives, and once, of how it ended: it ran out, was closed or failed. */
