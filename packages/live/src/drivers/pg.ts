@@ -225,7 +225,7 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
   /** Once our follow-up queries ended and the schema is known: what the caller sends next comes after both. */
   const free = async () => {
     await followingUp.get(client)
-    if (!live.isReady()) await live.ready(runOurs)
+    if (!live.isReady()) await live.ready(client, runOurs)
   }
   client.query = (config: unknown, values?: unknown, callback?: PgCallback) => {
     if (isSubmittable(config)) return submit(config)

@@ -193,6 +193,25 @@ describe('a table of one name in two schemas, which a role or a search_path tell
     expect(read.stale()).toBe(1)
     await pglite.close()
   })
+
+  it('watches the table a name means once the catalog loaded on a session with a search_path of its own', async () => {
+    const pglite = await emptyPGlite()
+    await pglite.exec(SCHEMA)
+    liveDatabaseOf(pglite, {})
+    // The schema change makes the next statement load the catalog again, with the session's `search_path`.
+    for (const text of [
+      'set search_path to tenant',
+      'create table q (id int)',
+      'select 1',
+      'set search_path to default',
+    ])
+      await pglite.query(text)
+    const read = await watched(pglite, 'select * from public.p where id = 1')
+    await written(pglite, 'update p set v = 5 where id = 1')
+    expect((await pglite.query('select v from public.p')).rows).toEqual([{ v: 5 }])
+    expect(read.stale()).toBe(1)
+    await pglite.close()
+  })
 })
 
 describe('identical live reads on one PGlite', () => {

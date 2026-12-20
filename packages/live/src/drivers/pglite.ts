@@ -107,7 +107,7 @@ function captureExecutor(executor: Executor, isStarting: () => boolean, captured
     if (live.isReady()) return
     // A database just created starts first; once its database runs, its `query()` doesn't wait for the rest.
     if (!connection.ready) await connection.waitReady
-    await live.ready(async (text) => firstValue(await query(text)))
+    await live.ready(connection, async (text) => firstValue(await query(text)))
   }
   /** Queued on the database now: it runs before anything the caller sends next. */
   const arrays = async (text: string, values: unknown[]) =>

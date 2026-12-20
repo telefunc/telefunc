@@ -71,7 +71,7 @@ function captureLibsql(client: Libsql, live: LiveDatabase): void {
   const migrate = client.migrate.bind(client)
   const transaction = client.transaction.bind(client)
   const executeMultiple = client.executeMultiple.bind(client)
-  const ready = readyThrough(live, execute)
+  const ready = readyThrough(live, client, execute)
   const plan = planOn(live, client)
   const session = live.session(client)
   const turns = new Turns()
@@ -191,7 +191,7 @@ function captureTransaction(tx: Transaction, live: LiveDatabase): void {
   const rollback = tx.rollback.bind(tx)
   const close = tx.close.bind(tx)
   // A statement of the transaction may have changed the schema, which `live` then loads again.
-  const ready = readyThrough(live, execute)
+  const ready = readyThrough(live, tx, execute)
   const plan = planOn(live, tx)
   const session = live.session(tx)
   session.begin()
@@ -249,11 +249,11 @@ function captureTransaction(tx: Transaction, live: LiveDatabase): void {
 
 type Rows = (string | null)[][]
 
-/** How to load what capturing needs, through `execute`. */
-function readyThrough(live: LiveDatabase, execute: (statement: InStatement) => Promise<ResultSet>) {
+/** How to load what capturing needs, through `execute` on `connection`. */
+function readyThrough(live: LiveDatabase, connection: object, execute: (statement: InStatement) => Promise<ResultSet>) {
   return async () => {
     if (live.isReady()) return
-    await live.ready(async (text) => (await execute(text)).rows[0]![0] as string)
+    await live.ready(connection, async (text) => (await execute(text)).rows[0]![0] as string)
   }
 }
 

@@ -109,7 +109,7 @@ function capturePostgresJs(sql: PostgresJs, live: LiveDatabase): void {
   const begin = sql.begin.bind(sql)
   sql.begin = async (...args) => {
     // Its `BEGIN` is planned in the callback, before a statement of it would load the catalog.
-    await whenReady(live, sql)
+    await whenReady(live, sql, target.connection ?? {})
     const callback = args.pop() as (scope: Scope) => unknown
     return begin(...args, (scope: Scope) => {
       const transaction = {}
@@ -176,7 +176,7 @@ async function run(query: Query, target: Target, planned: (statement: AppStateme
   // As postgres.js does: `.values()` and the like are called before it runs.
   await Promise.resolve()
   try {
-    await whenReady(live, sql)
+    await whenReady(live, sql, connection)
   } catch (err) {
     return query.reject(err as Error)
   }
@@ -228,9 +228,9 @@ async function run(query: Query, target: Target, planned: (statement: AppStateme
   void runFollowUps(followUps, oursOn(sql))
 }
 
-/** Loads what capturing needs, through a query of ours on `sql`, unless loaded. */
-async function whenReady(live: LiveDatabase, sql: PostgresJs): Promise<void> {
-  if (!live.isReady()) await live.ready(async (text) => ((await ours(sql, text))[0] as string[])[0]!)
+/** Loads what capturing needs, through a query of ours on `sql`, the client of `connection`, unless loaded. */
+async function whenReady(live: LiveDatabase, sql: PostgresJs, connection: object): Promise<void> {
+  if (!live.isReady()) await live.ready(connection, async (text) => ((await ours(sql, text))[0] as string[])[0]!)
 }
 
 function rewritten(

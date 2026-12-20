@@ -156,8 +156,9 @@ type Host = {
   router: Router
   shared: SharedReads
   feed: ChangeFeed | undefined
-  /** The catalog it loads, and the catalog generation it started in. */
-  loadingCatalog: { generation: number; catalog: Promise<Catalog> } | undefined
+  /** The catalog it loads, the catalog generation it started in, and whether the connection loading it had the
+   *  settings sessions start with. */
+  loadingCatalog: { generation: number; catalog: Promise<Catalog>; asSessionsStart: boolean } | undefined
 }
 
 /** Everything one wrapped database shares between its connections: what it knows of the schema, the live reads,
@@ -177,6 +178,9 @@ class LiveDatabase {
   }
   /** The role the catalog was first loaded as, which every connection starts as. */
   private login: string | undefined
+  /** The `search_path` sessions start with, as the catalog tells it; `undefined` when it was loaded on a connection
+   *  whose settings differed. */
+  private defaultSearchPath: readonly string[] | undefined
   private readonly transport: BroadcastTransport | undefined
   private readonly name: string | undefined
   /** The channel of the database's changes, named once the catalog loaded. */
@@ -200,18 +204,20 @@ class LiveDatabase {
     return this.catalog !== undefined
   }
 
-  /** Loads what `statementFor()` needs; `query` runs our catalog query on the connection about to be used. */
-  async ready(query: (text: string) => Promise<string>): Promise<void> {
+  /** Loads what `statementFor()` needs; `query` runs our catalog query on `connection`, about to be used. */
+  async ready(connection: object, query: (text: string) => Promise<string>): Promise<void> {
     while (!this.catalog) {
       const host = this.host()
       const { generation } = this
-      if (host.loadingCatalog?.generation !== generation)
-        host.loadingCatalog = { generation, catalog: this.engine.loadCatalog(query) }
+      if (host.loadingCatalog?.generation !== generation) {
+        const asSessionsStart = this.session(connection).answersAsOthers()
+        host.loadingCatalog = { generation, catalog: this.engine.loadCatalog(query), asSessionsStart }
+      }
       const loading = host.loadingCatalog
       try {
         const catalog = await loading.catalog
         // Unless the schema changed while it loaded: it may be from before the change, and loads again.
-        if (generation === this.generation) this.loaded(catalog)
+        if (generation === this.generation) this.loaded(catalog, loading.asSessionsStart)
       } finally {
         // A failure fails the statement waiting for it; the next one tries again.
         if (host.loadingCatalog === loading) host.loadingCatalog = undefined
@@ -222,7 +228,7 @@ class LiveDatabase {
   /** `ready()` on a driver that answers at once, before each statement on `connection`: sets up its change log for the
    *  loaded catalog through `exec`, once per connection and catalog, again after a setup that failed. */
   readySync(connection: object, { query, exec }: { query(text: string): string; exec(text: string): void }): void {
-    if (!this.catalog) this.loaded(this.engine.loadCatalogSync!(query))
+    if (!this.catalog) this.loaded(this.engine.loadCatalogSync!(query), true)
     const log = this.engine.changeLog
     const session = this.session(connection)
     if (!log || session.changeLog?.generation === this.generation) return
@@ -236,7 +242,7 @@ class LiveDatabase {
    *  write's changes going to the savepoint it was made in; `oneTransaction`, writes Postgres runs as one transaction
    *  (none begins or ends one, or changes the schema). */
   split(text: string, as: 'independent' | 'transaction' | 'oneTransaction'): string[] | undefined {
-    const path = this.catalog!.defaultSearchPath
+    const path = this.defaultSearchPath
     if (as !== 'independent') return splits(this.planOf(text, path), as) ? this.engine.split?.(text) : undefined
     // Each planned alone, as it is then sent.
     const statements = this.engine.split?.(text)
@@ -289,7 +295,7 @@ class LiveDatabase {
     const live = currentQuery()
     const { diverged, always } = this.poolOf(pool)
     if (!live || !this.isReady() || diverged > 0 || always) return undefined
-    const plan = this.planOf(text, this.catalog!.defaultSearchPath)
+    const plan = this.planOf(text, this.defaultSearchPath)
     const key = plan.kind === 'read' && plan.shareable ? this.shareKey(text, values, undefined, rowForm) : undefined
     if (!key || plan.kind !== 'read') return undefined
     const { shared } = this.host()
@@ -851,7 +857,7 @@ class LiveDatabase {
   private searchPathOf(session: ConnectionSession): readonly string[] | undefined {
     const searchPath = session.searchPath()
     if (searchPath === 'unknown') return undefined
-    return searchPath === 'default' ? this.catalog!.defaultSearchPath : searchPath
+    return searchPath === 'default' ? this.defaultSearchPath : searchPath
   }
 
   /** `text`'s plan, once `isReady()`, for a session with `searchPath`. */
@@ -875,8 +881,10 @@ class LiveDatabase {
     return state
   }
 
-  private loaded(catalog: Catalog): void {
+  /** `asSessionsStart`: it was loaded on a connection with the settings sessions start with, its `search_path` theirs. */
+  private loaded(catalog: Catalog, asSessionsStart: boolean): void {
     this.catalog = catalog
+    this.defaultSearchPath = asSessionsStart ? catalog.defaultSearchPath : undefined
     this.login ??= this.catalog.role
     this.access.set(this.catalog.role, this.catalog.access)
     // The app's name for the database, or its own. One no other process opens is a channel of its own: another one in

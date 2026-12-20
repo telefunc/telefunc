@@ -72,7 +72,7 @@ function captureSession(session: D1Session, db: D1, live: LiveDatabase): () => P
   const database = live.session(db)
   const ready = async () => {
     if (live.isReady()) return
-    await live.ready(async (text) => (await prepare(text).raw())[0]![0] as string)
+    await live.ready(db, async (text) => (await prepare(text).raw())[0]![0] as string)
   }
   /** Sends a query of ours: its rows, as arrays. */
   const arrays = async (text: string, values: unknown[]) =>
