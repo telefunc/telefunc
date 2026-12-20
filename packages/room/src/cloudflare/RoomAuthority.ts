@@ -821,7 +821,7 @@ function applyOperation<Value>(
   return {
     kind: 'done',
     value,
-    counters: exchanged.kind === 'committed' ? exchanged.counters : new Map(),
+    counters: exchanged.kind === 'committed' ? exchanged.counters : new Map<string, CellCounter>(),
     handoff,
     expiring: writes.expiring.length > 0,
     wrote:

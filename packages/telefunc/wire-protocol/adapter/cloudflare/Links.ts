@@ -198,7 +198,7 @@ class Links {
     target: LinkTarget,
     invoke: Invoke<TelefuncExtensionStub, T> | Promise<Invoke<TelefuncExtensionStub, T>>,
     options?: CallOptions & { slot?: string; barrier?: string },
-  ): Promise<T | LossyOutcome<T>> {
+  ): Promise<unknown> {
     this.sweepPauses()
     const payloadBytes = options?.bytes ?? 0
     const entry: Entry = {
@@ -215,7 +215,7 @@ class Links {
     if (typeof invoke === 'function') entry.send = this.invokeOn(entry, invoke)
     const place = Symbol()
     const line = this.enqueue(target, place, entry)
-    const answer = entry.answer.promise as Promise<T | LossyOutcome<T>>
+    const answer = entry.answer.promise
     if (line === undefined) {
       if (typeof invoke !== 'function') markHandled(invoke)
       return answer
@@ -298,7 +298,7 @@ class Links {
       return undefined
     }
     const prior = existing === undefined ? this.lastSends.get(target.name) : undefined
-    const line = existing ?? {
+    const line: Line = existing ?? {
       target,
       queue: new Map(),
       slots: new Map(),
