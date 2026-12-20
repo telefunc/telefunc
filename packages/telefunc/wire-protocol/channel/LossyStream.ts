@@ -100,16 +100,12 @@ class LossyStream<U> {
   }
 
   /** Its path took more: its oldest value goes where the path takes it, a value a turn, so that each stream waiting on
-   *  the path gets its turn (`RoomWakes`), but those that waited past the path's round and slack go uncommitted, all
-   *  but the newest, which takes their place. Returns whether one went. */
+   *  the path gets its turn (`RoomWakes`). Returns whether one went. */
   private readonly wake = (): boolean => {
     const path = this.host.path()
     if (path === null) {
       this.flush()
       return false
-    }
-    if (this.busySince !== null && this.mailbox.length > 1 && path.fallsBehind(0, this.busySince, performance.now())) {
-      while (this.mailbox.length > 1) this.letGoOldest()
     }
     const oldest = this.mailbox.peek()
     const goes = oldest !== undefined && !this.host.outOfCredit() && path.takes(oldest.bytes)
@@ -132,12 +128,6 @@ class LossyStream<U> {
   /** Those that wait go, uncommitted. */
   dispose(): void {
     for (let unit = this.shift(); unit !== undefined; unit = this.shift()) this.host.letGo(unit)
-  }
-
-  private letGoOldest(): void {
-    const unit = this.shift()
-    assert(unit !== undefined)
-    this.host.letGo(unit)
   }
 
   private commitOldest(): void {
