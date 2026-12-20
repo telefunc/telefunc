@@ -1,5 +1,5 @@
 export { captureSyncSqlite }
-export type { RowsKind }
+export type { RowsKind, TransactionFunction }
 
 import { assertUsage } from '../util/assert.js'
 import type { FollowUp, LiveDatabase, AppStatement } from '../engine/liveDatabase.js'
@@ -28,6 +28,11 @@ const SAVEPOINT = '__live'
 /** How a method returns rows: as objects, as arrays, or in a form whose last columns can't be taken (one value per
  *  row, nested by table, as bytes, or as they're read). */
 type RowsKind = 'objects' | 'arrays' | 'other'
+
+/** A transaction function, with one of each behavior (`deferred`, …) on it, as `db.transaction(fn)` makes on
+ *  better-sqlite3 and bun:sqlite. */
+type TransactionFunction<Behavior extends string> = ((...args: unknown[]) => unknown) &
+  Record<Behavior, (...args: unknown[]) => unknown>
 
 /** Captures a synchronous SQLite driver; its catalog loads now: the driver answers at once, so no statement waits. */
 function captureSyncSqlite(driver: SyncSqlite, live: LiveDatabase) {
@@ -136,28 +141,42 @@ function captureSyncSqlite(driver: SyncSqlite, live: LiveDatabase) {
       }
     },
     exec,
-    /** A transaction function: it runs `BEGIN` (or a savepoint, inside another) and its end past the statements the
-     *  capture sees, and calls `call` on what it's called on, as the driver's own does. */
-    transaction(call: (...args: unknown[]) => unknown) {
-      return function (this: unknown, ...args: unknown[]) {
-        const nested = driver.inTransaction()
-        if (nested) session.savepoint(SAVEPOINT)
-        else session.begin()
-        let result: unknown
-        try {
-          result = call.apply(this, args)
-        } catch (err) {
-          if (nested) {
-            session.rollbackTo(SAVEPOINT)
-            session.release(SAVEPOINT)
-          } else session.rollback()
-          throw err
-        }
-        if (nested) session.release(SAVEPOINT)
-        else session.commit()
-        return result
+    /** `db.transaction()`: each transaction function `native` makes, and each of its `behaviors`, runs `BEGIN` (or a
+     *  savepoint, inside another) and its end past the statements the capture sees. */
+    transactions<Behavior extends string>(
+      native: (fn: (...args: unknown[]) => unknown) => TransactionFunction<Behavior>,
+      behaviors: readonly Behavior[],
+    ): (fn: (...args: unknown[]) => unknown) => TransactionFunction<Behavior> {
+      return (fn) => {
+        const made = native(fn)
+        const wrapped = transaction(made) as TransactionFunction<Behavior>
+        const byBehavior: Record<Behavior, unknown> = wrapped
+        for (const behavior of behaviors) byBehavior[behavior] = transaction(made[behavior])
+        return wrapped
       }
     },
+  }
+
+  /** A transaction function that calls `call` on what it's called on, as the driver's own does. */
+  function transaction(call: (...args: unknown[]) => unknown) {
+    return function (this: unknown, ...args: unknown[]) {
+      const nested = driver.inTransaction()
+      if (nested) session.savepoint(SAVEPOINT)
+      else session.begin()
+      let result: unknown
+      try {
+        result = call.apply(this, args)
+      } catch (err) {
+        if (nested) {
+          session.rollbackTo(SAVEPOINT)
+          session.release(SAVEPOINT)
+        } else session.rollback()
+        throw err
+      }
+      if (nested) session.release(SAVEPOINT)
+      else session.commit()
+      return result
+    }
   }
 }
 

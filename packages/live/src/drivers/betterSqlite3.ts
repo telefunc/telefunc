@@ -2,7 +2,7 @@ export { captureBetterSqlite3, isBetterSqlite3 }
 export type { BetterSqlite3 }
 
 import type { LiveDatabase } from '../engine/liveDatabase.js'
-import { captureSyncSqlite, type RowsKind } from './syncSqlite.js'
+import { captureSyncSqlite, type RowsKind, type TransactionFunction } from './syncSqlite.js'
 
 // The parts of better-sqlite3 used here, so that `better-sqlite3` stays the app's dependency.
 type Prepared = {
@@ -15,12 +15,11 @@ type Prepared = {
   expand(toggle?: boolean): Prepared
   safeIntegers(toggle?: boolean): Prepared
 }
-type TransactionFunction = ((...args: unknown[]) => unknown) & Record<Behavior, (...args: unknown[]) => unknown>
 type Behavior = 'default' | 'deferred' | 'immediate' | 'exclusive'
 type BetterSqlite3 = {
   prepare(text: string): Prepared
   exec(text: string): unknown
-  transaction(fn: (...args: unknown[]) => unknown): TransactionFunction
+  transaction(fn: (...args: unknown[]) => unknown): TransactionFunction<Behavior>
   defaultSafeIntegers(toggle?: boolean): BetterSqlite3
   readonly inTransaction: boolean
   readonly memory: boolean
@@ -93,10 +92,5 @@ function captureBetterSqlite3(db: BetterSqlite3, live: LiveDatabase): void {
   }
 
   // `db.transaction(fn)` runs `BEGIN` (or a savepoint, inside another) and its end past `prepare()`.
-  db.transaction = (fn) => {
-    const native = transaction(fn)
-    const wrapped = capture.transaction(native) as TransactionFunction
-    for (const behavior of BEHAVIORS) wrapped[behavior] = capture.transaction(native[behavior])
-    return wrapped
-  }
+  db.transaction = capture.transactions(transaction, BEHAVIORS)
 }

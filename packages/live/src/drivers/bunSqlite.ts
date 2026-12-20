@@ -2,7 +2,7 @@ export { captureBunSqlite, isBunSqlite }
 export type { BunSqlite }
 
 import type { LiveDatabase } from '../engine/liveDatabase.js'
-import { captureSyncSqlite, type RowsKind } from './syncSqlite.js'
+import { captureSyncSqlite, type RowsKind, type TransactionFunction } from './syncSqlite.js'
 
 // The parts of bun:sqlite used here.
 type Prepared = {
@@ -15,14 +15,13 @@ type Prepared = {
   as(Class: new () => unknown): Prepared
   safeIntegers(toggle?: boolean): Prepared
 }
-type TransactionFunction = ((...args: unknown[]) => unknown) & Record<Behavior, (...args: unknown[]) => unknown>
 type Behavior = 'deferred' | 'immediate' | 'exclusive'
 type BunSqlite = {
   prepare(text: string, ...params: unknown[]): Prepared
   query(text: string): Prepared
   run(text: string, ...params: unknown[]): unknown
   exec(text: string, ...params: unknown[]): unknown
-  transaction(fn: (...args: unknown[]) => unknown): TransactionFunction
+  transaction(fn: (...args: unknown[]) => unknown): TransactionFunction<Behavior>
   readonly inTransaction: boolean
 }
 
@@ -95,10 +94,5 @@ function captureBunSqlite(db: BunSqlite, live: LiveDatabase): void {
   db.run = db.exec = (text, ...params) => capture.exec(text, params, (text) => run(text, ...params))
 
   // `db.transaction(fn)` runs `BEGIN` (or a savepoint, inside another) and its end past `prepare()`.
-  db.transaction = (fn) => {
-    const native = transaction(fn)
-    const wrapped = capture.transaction(native) as TransactionFunction
-    for (const behavior of BEHAVIORS) wrapped[behavior] = capture.transaction(native[behavior])
-    return wrapped
-  }
+  db.transaction = capture.transactions(transaction, BEHAVIORS)
 }
