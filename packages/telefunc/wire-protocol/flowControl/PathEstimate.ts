@@ -46,7 +46,7 @@ type Sizes = { piece: number; turn: number; whole: number }
 const MARKS_KEPT = 16
 /** How many delivery rates the capacity keeps the fastest of. */
 const BUSY_ROUNDS = 10
-/** A span shorter than this carried its bytes within this: the coarsest clock a browser gives a page. */
+/** In ms, the least span a delivery rate or a round trip is taken over: a shorter one carried its bytes within it. */
 const CLOCK_MS = 1
 /** A forward leg this much past its least, or a quarter of the base round trip if more, is a queue where the arrivals
  *  between two marks fell this much further behind their sends. */
