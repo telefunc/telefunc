@@ -4,6 +4,7 @@ export type { RoomParticipantStubOptions }
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import {
   ProtocolViolationError,
+  markHandled,
   type BroadcastEndOwner,
   type ChannelPublishAck,
   type PublishBody,
@@ -11,15 +12,16 @@ import {
 } from 'telefunc/__internal'
 import type { ShieldValidator } from 'telefunc'
 import type { RoomHandle } from './RoomHandle.js'
+import type { FramedPublish } from './RoomWrites.js'
 import type { ServerLocalParticipant } from './ServerLocalParticipant.js'
 import {
-  decodeParticipantDeclaration,
+  decodeRoomDeclaration,
   decodeParticipantFrame,
   decodeParticipantRequest,
   isRoomRequest,
   pageFrameMessage,
 } from './requests.js'
-import type { BinaryFrame, TrackKey } from '../shared/binary.js'
+import type { TrackKey } from '../shared/binary.js'
 import { DM_FAILURE, participantLeftError } from '../shared/errors.js'
 import {
   leaveCauseToWire,
@@ -32,8 +34,8 @@ import {
   type MemberSnapshot,
   type RoomResult,
 } from '../shared/protocol.js'
-import { unorderedEventBody } from './publishBodies.js'
-import { reportRoomError } from './reportRoomError.js'
+import { unorderedEventBody } from './common/publishBodies.js'
+import { reportRoomError } from './common/reportRoomError.js'
 import {
   PendingDmReplies,
   assertPublishShield,
@@ -84,14 +86,14 @@ class RoomParticipantStub implements BroadcastEndOwner {
   _onPagePublishBinary(framed: Uint8Array): Promise<RoomResult> {
     return receiveFromPage(this.end, () => {
       const frame = decodeParticipantFrame(framed, this.participant.id)
-      return roomResult(this.publishFrame(frame, framed, pageFrameMessage(frame)))
+      return roomResult(this.publishFrame({ frame, framed, message: pageFrameMessage(frame) }))
     })
   }
 
-  private async publishFrame(frame: BinaryFrame, framed: Uint8Array, message: unknown): Promise<ChannelPublishAck> {
-    if (frame.text) assertPublishShield(this.publishShield, message)
+  private async publishFrame(publish: FramedPublish): Promise<ChannelPublishAck> {
+    if (publish.frame.text) assertPublishShield(this.publishShield, publish.message)
     this.assertActive()
-    return await this.room.writes.publishBinaryFrame(frame, framed, message)
+    return await this.room.writes.publishBinaryFrame(publish)
   }
 
   _onPageAttach(): void {
@@ -104,7 +106,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
   /** A request, sent with an ack, answers with its result; an ack DM's reply, sent without one, settles that DM. */
   private receive(message: unknown): Promise<RoomResult> | undefined {
     if (isRoomRequest(message)) return roomResult(this.handleRequest(decodeParticipantRequest(message)))
-    const { ackId, reply } = decodeParticipantDeclaration(message)
+    const { ackId, reply } = decodeRoomDeclaration(message)
     this.dmReplies.settle(ackId, reply)
     return undefined
   }
@@ -201,7 +203,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
 
   /** Its close waits for the reply's commit, as a room stub's does (`awaitDmReply`). */
   trackReply(replied: Promise<void>): void {
-    if (!this.end.isClosed) void this.end.trackAck(replied).catch(() => {})
+    if (!this.end.isClosed) markHandled(this.end.trackAck(replied))
   }
 
   /** A closed stub's client gets nothing: a body sent after an overflow ended it would arrive after a gap. */

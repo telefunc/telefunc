@@ -2,7 +2,7 @@ export { reapAndReadRoster, readLeaveCauses, reapAndReadMembersById, reapAndCoun
 
 import { assert } from '../../utils/assert.js'
 import type { MemberSnapshot } from '../../shared/protocol.js'
-import type { RoomMemberRecord, RoomIncarnation } from '../protocol.js'
+import type { RoomMemberRecord, RoomIncarnation } from '../common/protocol.js'
 import type { LeaveCause, ParticipantMeta } from '../../types.js'
 import { memberMetaOf, readMembersMetaCells, type MemberMetaCells } from './meta.js'
 import { readOpenCells, readPrefix, readPrefixAt, type Kept } from './cellStore.js'
@@ -42,15 +42,12 @@ const HOSTED_MEMBERS: Kept = { beside: MEMBER_LEASE_BESIDE, keeps: hosts }
 
 /** Live members, read again after a lapsed lease's were removed. */
 async function reapAndReadRoster(store: RoomStore, room: RoomIncarnation): Promise<Roster> {
-  const [leases, roster] = await Promise.all([
-    readPrefixAt(store, room.id, room.inc, LEASE_CELL_PREFIX),
-    readRoster(store, room),
-  ])
+  const [leases, roster] = await Promise.all([readPrefixAt(store, room, LEASE_CELL_PREFIX), readRoster(store, room)])
   return (await reapLeases(store, room, leases)) ? await readRoster(store, room) : roster
 }
 
 async function readRoster(store: RoomStore, room: RoomIncarnation): Promise<Roster> {
-  const { cells, left } = await readPrefixAt(store, room.id, room.inc, MEMBER_CELL_PREFIX, HOSTED_MEMBERS)
+  const { cells, left } = await readPrefixAt(store, room, MEMBER_CELL_PREFIX, HOSTED_MEMBERS)
   // After the member read: each member's cells are as new as its record or newer, so the updates after the record's
   // seq bring a view to them.
   const metaCells = await readMembersMetaCells(store, room, cells)
@@ -89,7 +86,7 @@ async function reapAndReadMembersById(
   checkBeforeWriting?: CommitFitsBeforeWriting,
 ): Promise<MemberSnapshot[]> {
   const [leases, members] = await Promise.all([
-    readPrefixAt(store, room.id, room.inc, LEASE_CELL_PREFIX),
+    readPrefixAt(store, room, LEASE_CELL_PREFIX),
     readMembersById(store, room, ids),
   ])
   checkBeforeWriting?.(members)
@@ -100,7 +97,7 @@ async function reapAndReadMembersById(
 }
 
 async function readMembersById(store: RoomStore, room: RoomIncarnation, ids: string[]): Promise<MemberSnapshot[]> {
-  const read = await readOpenCells(store, room.id, room.inc, ids.map(memberCellKey), MEMBER_LEASE_BESIDE)
+  const read = await readOpenCells(store, room, ids.map(memberCellKey), MEMBER_LEASE_BESIDE)
   const { cells } = read
   const metaCells = new Map<string, MemberMetaCells>()
   const entries = ids.flatMap((id) => {
@@ -149,16 +146,13 @@ function memberSnapshot(id: string, record: RoomMemberRecord, meta: ParticipantM
 
 /** Read again after a lapsed lease's members were removed. */
 async function reapAndCountPresence(store: RoomStore, room: RoomIncarnation): Promise<number> {
-  const [leases, count] = await Promise.all([
-    readPrefixAt(store, room.id, room.inc, LEASE_CELL_PREFIX),
-    countPresence(store, room),
-  ])
+  const [leases, count] = await Promise.all([readPrefixAt(store, room, LEASE_CELL_PREFIX), countPresence(store, room)])
   return (await reapLeases(store, room, leases)) ? await countPresence(store, room) : count
 }
 
 /** The members that host and aren't hidden, from their records alone: a count reads no meta. */
 async function countPresence(store: RoomStore, room: RoomIncarnation): Promise<number> {
-  const { cells } = await readPrefixAt(store, room.id, room.inc, MEMBER_CELL_PREFIX, HOSTED_MEMBERS)
+  const { cells } = await readPrefixAt(store, room, MEMBER_CELL_PREFIX, HOSTED_MEMBERS)
   let count = 0
   for (const raw of cells.values()) {
     if (!memberRecordOf(raw).hidden) count++
@@ -174,7 +168,7 @@ async function reapAndResolveIdentity(
   checkBeforeWriting?: CommitFitsBeforeWriting,
 ): Promise<MemberSnapshot[]> {
   const prefix = identityCellPrefix(identity)
-  const markers = await readPrefix(store, room.id, room.inc, prefix)
+  const markers = await readPrefix(store, room, prefix)
   const ids = Array.from(markers.keys(), (key) => key.slice(prefix.length))
   const members = await reapAndReadMembersById(store, room, ids, checkBeforeWriting)
   // A member and its identity marker are written and removed in one compare-exchange.

@@ -11,12 +11,12 @@ import { getRoomPlane } from '../../backend/plane.js'
 import type { CellCount, CellCounter, HeadNext, RoomHead } from '../../backend/contract.js'
 import { decodeCellCounter, isOpenIncarnation } from '../../backend/semantics.js'
 import { TIMER_DELAY_MAX_MS } from '../../shared/constants.js'
-import { ROOM_HEARTBEAT_INTERVAL_MS, ROOM_LAPSE_AFTER_CLOSE_MS, ROOM_LEASE_TTL_MS } from '../constants.js'
-import type { HoldConfig, RoomIncarnation } from '../protocol.js'
+import { ROOM_HEARTBEAT_INTERVAL_MS, ROOM_LAPSE_AFTER_CLOSE_MS, ROOM_LEASE_TTL_MS } from '../common/constants.js'
+import type { HoldConfig, RoomIncarnation } from '../common/protocol.js'
 import { HOLDS_CELL_KEY, JOINS_CELL_KEY } from '../store/cells.js'
 import { closeIncarnation } from './close.js'
 import { EXCHANGE_CONFLICT, retryCompareExchange } from '../store/retryCompareExchange.js'
-import { reportRoomError } from '../reportRoomError.js'
+import { reportRoomError } from '../common/reportRoomError.js'
 assertIsNotBrowser()
 
 /** What holds a room (its non-hidden members and pages' views), and how many joins it had. */

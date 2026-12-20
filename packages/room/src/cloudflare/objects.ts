@@ -26,7 +26,7 @@ import {
   ROOM_CLOUDFLARE_EXTENSION,
   ROOM_CLOUDFLARE_PREFIX,
   ROOM_DIRECTORY_CLOUDFLARE_EXTENSION,
-} from '../server/constants.js'
+} from '../server/common/constants.js'
 import type { RegionDirectory } from './RegionDirectory.js'
 import type { RoomAuthority } from './RoomAuthority.js'
 

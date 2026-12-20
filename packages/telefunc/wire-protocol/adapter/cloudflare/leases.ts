@@ -49,8 +49,10 @@ const CHECKPOINT_MS = 3_600_000
 /** Where a write stands among its holder's writes: the grant its authority issued to the holder, then the holder's
  *  sequence number. */
 type LeaseOrder = { grant: number; seq: number }
-/** A holder DO's lease on a scope, whose deliveries go to the holder in `bucket`. */
-type Lease = { scope: string; holder: string; lease: string; bucket: string }
+/** A holder DO's lease on a scope. */
+type HeldLease = { scope: string; holder: string; lease: string }
+/** A held lease whose deliveries go to the holder in `bucket`. */
+type Lease = HeldLease & { bucket: string }
 /** `stale`: a later write of the holder on the scope came first. `regrant`: the holder's grant is not that one. */
 type LeaseRegistered = 'registered' | 'stale' | 'regrant'
 /** `repeated`: this register reached the authority before, and is the row's latest write. */
@@ -104,7 +106,8 @@ class Leases<Recipient> {
   }
 
   /** Called inside a transaction, which may also write the room state that needs this lease. */
-  register({ scope, holder, lease, bucket }: Lease, order: LeaseOrder, now: number): LeaseWritten {
+  register({ lease: held, order, now }: { lease: Lease; order: LeaseOrder; now: number }): LeaseWritten {
+    const { scope, holder, lease, bucket } = held
     if (!this.isCurrentGrant(holder, order.grant, now)) return 'regrant'
     const fence = this.readFence(scope, holder)
     if (fence !== null && isSame(order, lease, fence)) return 'repeated'
@@ -125,7 +128,8 @@ class Leases<Recipient> {
   }
 
   /** A lapsed lease stays lapsed until its holder registers it again. */
-  renew(scope: string, holder: string, lease: string, now: number): LeaseRenewed {
+  renew({ lease: held, now }: { lease: HeldLease; now: number }): LeaseRenewed {
+    const { scope, holder, lease } = held
     const row = this.sql
       .exec('SELECT expires_at FROM telefunc_lease WHERE scope = ? AND holder = ? AND lease = ?', scope, holder, lease)
       .toArray()[0]
@@ -149,7 +153,8 @@ class Leases<Recipient> {
   }
 
   /** Ends only this lease and fences off earlier writes, even if its register has not arrived. */
-  remove(scope: string, holder: string, lease: string, order: LeaseOrder, now: number): LeaseRemoved {
+  remove({ lease: held, order, now }: { lease: HeldLease; order: LeaseOrder; now: number }): LeaseRemoved {
+    const { scope, holder, lease } = held
     if (!this.isCurrentGrant(holder, order.grant, now)) return 'regrant'
     const fence = this.readFence(scope, holder)
     if (fence === null) {

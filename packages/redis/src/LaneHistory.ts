@@ -54,6 +54,18 @@ const RING_SIZE = 32
 const REORDER_WAIT_MS = 1_000
 const NO_START: LaneStart = { place: 0, id: NO_ID }
 
+/** A route ready on a lane: at `start` (none: the lane had no commit), with the frames that reached it before (`early`),
+ *  `passed` counting a frame its start passed by. `history`: the history its start was read from, by default the one the
+ *  lane follows; `resumedFrom`: the history of a resuming route's last start, which a lane new to it had no commit on. */
+type LaneReady = {
+  start: LaneStart | undefined
+  early: LaneFrame[]
+  resuming: boolean
+  passed: (frame: LaneFrame) => number
+  history?: string
+  resumedFrom?: string
+}
+
 /**
  * One lane's order for one consumer, across its subscriptions on the connection that carry it. Redis pub/sub keeps no
  * log and a failover may promote a replica that lacks the last commits, so a frame's place alone can't tell a copy or a
@@ -97,21 +109,14 @@ class LaneHistory {
     return this.routes.size === 0
   }
 
-  /** `route` is ready at `start` (none: the lane had no commit), read from `history`, with the frames that reached it
-   *  before. On a first establish, those its start covers are dropped and the rest go out. A start of another history
-   *  than the lane follows is followed as a history it never saw; on its own history, a resume compares the start with
-   *  what the lane delivered, and a route that joins a running lane drops only what its start covers that the lane is
-   *  past. `resumedFrom`: the history of the route's last start, which a lane new to a resuming route had no commit on.
-   *  Returns the history it left, if any. */
-  establish(
-    route: LaneRoute,
-    start: LaneStart | undefined,
-    early: LaneFrame[],
-    resuming: boolean,
-    passed: (frame: LaneFrame) => number,
-    history: string = this.follows ?? '',
-    resumedFrom: string = history,
-  ): string | null {
+  /** `route` is ready as `ready` says. On a first establish, the early frames its start covers are dropped and the
+   *  rest go out. A start of another history than the lane follows is followed as a history it never saw; on its own
+   *  history, a resume compares the start with what the lane delivered, and a route that joins a running lane drops
+   *  only what its start covers that the lane is past. Returns the history it left, if any. */
+  establish(route: LaneRoute, ready: LaneReady): string | null {
+    const { start, early, resuming, passed } = ready
+    const history = ready.history ?? this.follows ?? ''
+    const resumedFrom = ready.resumedFrom ?? history
     const first = !this.started
     if (first) {
       this.started = true

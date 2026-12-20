@@ -5,6 +5,7 @@ import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { ROOM_TRACK_WANTS_MAX, ROOM_VIEW_MEMBERS_MAX } from '../shared/constants.js'
 import {
   assertProtocol,
+  markHandled,
   parsePeerText,
   type PublishBody,
   type BroadcastEndOwner,
@@ -15,8 +16,9 @@ import {
 } from 'telefunc/__internal'
 import type { ShieldValidator } from 'telefunc'
 import type { RoomHandle } from './RoomHandle.js'
+import type { FramedPublish } from './RoomWrites.js'
 import type { RosterStream } from './lifecycle/RosterStream.js'
-import { reportRoomError } from './reportRoomError.js'
+import { reportRoomError } from './common/reportRoomError.js'
 import {
   decodeRoomDeclaration,
   decodeRoomWantParts,
@@ -50,10 +52,10 @@ import {
   type RoomResult,
   type RoomRosterEvent,
 } from '../shared/protocol.js'
-import type { RoomDataEnvelope } from './protocol.js'
+import type { RoomDataEnvelope } from './common/protocol.js'
 import type { LeaveCause } from '../types.js'
 import { toggle } from '../utils/sets.js'
-import { MemberMessageBodies, orderedBody, trackFrameBody, unorderedEventBody } from './publishBodies.js'
+import { MemberMessageBodies, orderedBody, trackFrameBody, unorderedEventBody } from './common/publishBodies.js'
 import {
   PendingDmReplies,
   assertPublishShield,
@@ -111,7 +113,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
       this.dmReplies.drop()
       // Its members leave once the replies are out, so each sender learns that its recipient went away, not that it left.
       if (this.replying.size === 0) return room.detachStub(this)
-      void Promise.allSettled(this.replying).then(() => room.detachStub(this))
+      void this.detachAfterReplies()
     })
     end.onDisconnect(() => room.setHeldConnected(this, false))
     end.onReconnect(() => room.setHeldConnected(this, true))
@@ -126,7 +128,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   _onPagePublishBinary(framed: Uint8Array): Promise<RoomResult> {
     return receiveFromPage(this.end, () => {
       const frame = decodeStubBinaryFrame(framed)
-      return roomResult(this.publishBinary(frame, framed, pageFrameMessage(frame)))
+      return roomResult(this.publishBinary({ frame, framed, message: pageFrameMessage(frame) }))
     })
   }
 
@@ -209,10 +211,10 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
     return await this.room.writes.publishText(publish.from, publish.data, publish.retain)
   }
 
-  private async publishBinary(frame: BinaryFrame, framed: Uint8Array, message: unknown): Promise<ChannelPublishAck> {
-    this.requireMember(frame.from)
-    if (frame.text) assertPublishShield(this.publishShield, message)
-    return await this.room.writes.publishBinaryFrame(frame, framed, message)
+  private async publishBinary(publish: FramedPublish): Promise<ChannelPublishAck> {
+    this.requireMember(publish.frame.from)
+    if (publish.frame.text) assertPublishShield(this.publishShield, publish.message)
+    return await this.room.writes.publishBinaryFrame(publish)
   }
 
   // Membership
@@ -387,8 +389,13 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   private awaitDmReply(ackId: string, sender: string): void {
     const replied = this.publishDmReply(ackId, sender)
     this.replying.add(replied)
-    void replied.finally(() => this.replying.delete(replied)).catch(() => {})
+    markHandled(replied.finally(() => this.replying.delete(replied)))
     void this.end.trackAck(replied).catch(reportRoomError)
+  }
+
+  private async detachAfterReplies(): Promise<void> {
+    await Promise.allSettled(this.replying)
+    this.room.detachStub(this)
   }
 
   private async publishDmReply(ackId: string, sender: string): Promise<void> {

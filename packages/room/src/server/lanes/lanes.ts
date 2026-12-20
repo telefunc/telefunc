@@ -30,8 +30,7 @@ export type { CommitFitsBeforeWriting, CommitsOf, LaneAccepted, LaneCommit, Size
 
 import { parse } from '@brillout/json-serializer/parse'
 import { stringify } from '@brillout/json-serializer/stringify'
-import { utf8ByteLength } from 'telefunc/__internal'
-import { raceTimeout } from '../../utils/raceTimeout.js'
+import { raceTimeout, utf8ByteLength } from 'telefunc/__internal'
 import type { RoomStore } from '../../backend/RoomStore.js'
 import type {
   CommitAccepted,
@@ -66,11 +65,11 @@ import type {
   RoomDmAckEnvelope,
   RoomIncarnation,
   RoomMemberRecord,
-} from '../protocol.js'
+} from '../common/protocol.js'
 import { RoomError, participantGoneError, publishDroppedError, roomClosedError } from '../../shared/errors.js'
 import { assert } from '../../utils/assert.js'
-import { ROOM_HORIZON_MS } from '../constants.js'
-import { reportDeliveryLost } from '../config.js'
+import { ROOM_HORIZON_MS } from '../common/constants.js'
+import { reportDeliveryLost } from '../common/config.js'
 import { memberIdOfCellKey } from '../store/cells.js'
 
 const roomTextEncoder = new TextEncoder()

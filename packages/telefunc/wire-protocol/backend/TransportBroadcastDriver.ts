@@ -1,7 +1,7 @@
 export { TransportBroadcastDriver }
 export type { BroadcastTransport }
 
-import { isOrdering } from '../driverOrdering.js'
+import { isOrdering } from './driverOrdering.js'
 import {
   DriverAttempt,
   type BackendReceiver,
@@ -9,10 +9,10 @@ import {
   type BroadcastPayload,
   type BroadcastRoute,
   type PublishResult,
-} from '../driver.js'
-import { assertUsage } from '../../../utils/assert.js'
-import { isPromise } from '../../../utils/isPromise.js'
-import { stopLogged } from '../stopLogged.js'
+} from './driver.js'
+import { assertUsage } from '../../utils/assert.js'
+import { isPromise } from '../../utils/isPromise.js'
+import { stopLogged } from './stopLogged.js'
 
 /** `seq`: positive safe integer, one order per key across both kinds; `timestamp`: non-negative safe integer. */
 type BroadcastTransport = {

@@ -42,11 +42,13 @@ async function onStartupOrder() {
 
 async function onStartupOverload() {
   const key = 'startup-overload'
-  const { send, open, stopped } = installStartupTransport()
+  // The broker's connection and the stalled subscriber share a lifecycle: stopping the one aborts the other.
+  const lifecycle = new AbortController()
+  const { send, open, stopped } = installStartupTransport(() => lifecycle.abort())
   const frame = new Uint8Array(640 * 1024)
   const seen: number[] = []
   const record = (bytes: Uint8Array) => seen.push(byteAt(bytes))
-  const stalled = Broadcast.subscribeBinary(key, record)
+  const stalled = Broadcast.subscribeBinary(key, record, { signal: lifecycle.signal })
   try {
     for (const value of [1, 2, 3]) {
       frame[0] = value
@@ -80,7 +82,7 @@ async function onStartupOverload() {
 }
 
 /** A broker that acknowledges on demand and uses the same receive buffer and ordering record for consecutive messages. */
-function installStartupTransport() {
+function installStartupTransport(onUnsubscribe?: () => void) {
   type Sink = Parameters<NonNullable<typeof config.broadcast.transport>['listenBinary']>[1]
   let listener: { receive: Sink; open: () => void } | undefined
   let receiveBuffer: Uint8Array | undefined
@@ -111,6 +113,7 @@ function installStartupTransport() {
           unsubscribe() {
             listener = undefined
             unsubscribed++
+            onUnsubscribe?.()
           },
         }
       },

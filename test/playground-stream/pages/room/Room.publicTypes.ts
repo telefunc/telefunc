@@ -54,7 +54,7 @@ type _ClientSurface = AssertAll<
 >
 
 // The server's private message resolves to one receipt per tab it reached: one for `{ id }`, a list for `{ identity }`.
-async function assertSendReceipts(statics: typeof Server.Room) {
+async function _assertSendReceipts(statics: typeof Server.Room) {
   const toMember = await statics.send('lobby', { id: 'p1' }, 'hi')
   const toUser = await statics.send('lobby', { identity: 'user-1' }, 'hi')
   type _Receipts = AssertAll<
@@ -62,7 +62,7 @@ async function assertSendReceipts(statics: typeof Server.Room) {
   >
 }
 
-function assertTrackInfo(room: ClientRoom, member: ServerRemote) {
+function _assertTrackInfo(room: ClientRoom, member: ServerRemote) {
   room.subscribe((_message, info) => void info.track, { track: 'cursor' })
   member.subscribe((_message, info) => void info.meta, { track: 'cursor' })
   // @ts-expect-error a message on no track has no track in its info

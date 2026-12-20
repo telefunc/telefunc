@@ -110,17 +110,14 @@ class CloudflareRoomDriver implements RoomDriver {
     return this.call(roomId, (authority) => authority.compareExchangeCells(inc, exchange), bytes)
   }
 
-  async commitLane(
-    { roomId, inc, lane }: CommitTarget,
-    payload: Uint8Array,
-    opts?: CommitOptions,
-  ): Promise<CommitResult> {
+  async commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult> {
     const session = currentRoomSessionSubscriptions()
+    const { lane } = target
     // Through a session's link, a view would carry its whole buffer across Workers RPC and keep it while it waits.
     const wire = await rowLimited(
       session
-        ? session.commitLane([roomId, inc, lane, new Uint8Array(payload), opts])
-        : this.stub(roomId).commitLane(roomId, inc, lane, payload, opts),
+        ? session.commitLane([target, new Uint8Array(payload), opts])
+        : this.stub(target.roomId).commitLane(target, payload, opts),
     )
     if (wire.kind !== 'replaced') return wire.kind === 'accepted' ? acceptedCommit(lane, wire) : wire
     const { by } = wire
@@ -265,6 +262,7 @@ async function rowLimited<T>(call: Promise<T>): Promise<T> {
     if (!(error instanceof Error && error.message.endsWith(': SQLITE_TOOBIG'))) throw error
     throw new ChannelOverflowError(
       `Telefunc's Cloudflare backend takes a stored row of ${CLOUDFLARE_ROW_MAX_BYTES} bytes at most, with its key, and this call's is longer`,
+      { cause: error },
     )
   }
 }

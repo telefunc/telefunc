@@ -17,7 +17,6 @@ import type {
   OperationArgs,
   OperationName,
   OperationOf,
-  OperationOptions,
   OperationResult,
   OperationValue,
   RetainedFrame,
@@ -85,11 +84,8 @@ class RoomStore {
     inc: string,
     operation: OperationOf<N>,
     args: OperationArgs[N],
-    options?: OperationOptions,
   ): Promise<OperationResult<OperationValue[N]>> {
-    return this.write(async () =>
-      checkedOperation(await this.driver.runOperation(roomId, inc, operation, args, options)),
-    )
+    return this.write(async () => checkedOperation(await this.driver.runOperation(roomId, inc, operation, args)))
   }
 
   runJoin(
@@ -129,18 +125,13 @@ class RoomStore {
 
 /** Every cells exchange is checked here: a counted cell is counted once and isn't also written, which a driver's check
  *  of each count before the exchange's first write rests on. */
-function assertCellsExchangeWellFormed(exchange: CellsExchange): void {
-  const malformed = malformedCount(exchange)
-  assert(malformed === null, malformed)
-}
-
-/** What makes the exchange's counts ones no caller makes, or null. */
-function malformedCount({ mutations, counts = [] }: CellsExchange): string | null {
+function assertCellsExchangeWellFormed({ mutations, counts = [] }: CellsExchange): void {
   for (const [i, { key }] of counts.entries()) {
-    if (counts.findIndex((other) => other.key === key) < i) return `cells exchange: ${key} is counted twice`
-    if (mutations.some((mutation) => mutation.key === key)) return `cells exchange: ${key} is both counted and written`
+    if (counts.findIndex((other) => other.key === key) < i) assert(false, `cells exchange: ${key} is counted twice`)
+    if (mutations.some((mutation) => mutation.key === key)) {
+      assert(false, `cells exchange: ${key} is both counted and written`)
+    }
   }
-  return null
 }
 
 /** Every head write is checked here; drivers only compare-exchange. */

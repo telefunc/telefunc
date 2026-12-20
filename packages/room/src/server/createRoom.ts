@@ -1,17 +1,17 @@
 export { tryCreateRoom }
 
-import type { RoomStore } from '../../backend/RoomStore.js'
-import type { HeadExpectation, HeadNext, RoomHead } from '../../backend/contract.js'
-import type { RoomConfigRecord, RoomIncarnation } from '../protocol.js'
-import { encodeRoomRecord } from '../lanes/lanes.js'
-import type { ServerRoom } from '../room.js'
-import { RoomReplica } from '../RoomReplica.js'
-import { metaEntriesAt } from '../../shared/RoomMetaState.js'
-import { EXCHANGE_CONFLICT, retryCompareExchange } from '../store/retryCompareExchange.js'
-import { cleanupFinalizedIncarnation, takeOverClose } from './close.js'
-import { newHoldConfig, newRoomHold, scheduleNewRoomClose } from './hold.js'
-import { listRoom, sweepLapsedRoomsSoon } from '../store/directory.js'
-import type { NormalizedRoomOptions } from '../lazyRoom.js'
+import type { RoomStore } from '../backend/RoomStore.js'
+import type { HeadExpectation, HeadNext, RoomHead } from '../backend/contract.js'
+import type { RoomConfigRecord, RoomIncarnation } from './common/protocol.js'
+import { encodeRoomRecord } from './lanes/lanes.js'
+import type { ServerRoom } from './room.js'
+import { RoomReplica } from './RoomReplica.js'
+import { metaEntriesAt } from '../shared/RoomMetaState.js'
+import { EXCHANGE_CONFLICT, retryCompareExchange } from './store/retryCompareExchange.js'
+import { cleanupFinalizedIncarnation, takeOverClose } from './lifecycle/close.js'
+import { newHoldConfig, newRoomHold, scheduleNewRoomClose } from './lifecycle/hold.js'
+import { listRoom, sweepLapsedRoomsSoon } from './store/directory.js'
+import type { NormalizedRoomOptions } from './lazyRoom.js'
 
 // A create reads the head until it may replace it, and replaces it in one compare-exchange, which counts the new
 // incarnation's holds and sets its lapse; a head that changed under the exchange sends it back to the read. Then it

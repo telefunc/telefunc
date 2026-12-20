@@ -1,4 +1,5 @@
 export { STORE_DM_REPLY, storeDmReply, readDmReply, takeDmReplies, dropDmReply }
+export type { DmReplyKey }
 
 import type { RoomStore } from '../../backend/RoomStore.js'
 import type { RoomOperation } from '../../backend/contract.js'
@@ -7,13 +8,17 @@ import { roomClosedError } from '../../shared/errors.js'
 import type { RoomResult } from '../../shared/protocol.js'
 import { deleteCells, readOpenCells } from './cellStore.js'
 import { runOperation } from './operations.js'
+import type { RoomIncarnationId } from '../common/protocol.js'
 import { dmReplyOf } from '../lanes/lanes.js'
 import { ackIdOfDmReplyCellKey, dmReplyCellKey, dmReplyCellPrefix, memberCellKey } from './cells.js'
 
 // A DM's reply, stored for its sender to take until the sender leaves: the `dm-ack` frame's own bytes, which read as the
 // reply they carry.
 
-type StoreDmReplyArgs = { sender: string; ackId: string; reply: Uint8Array }
+/** A stored reply's key: the DM's sender, and its `ackId`. */
+type DmReplyKey = { sender: string; ackId: string }
+
+type StoreDmReplyArgs = DmReplyKey & { reply: Uint8Array }
 
 /** Kept only while its sender is a member, whose leave drops what it never settled. */
 const STORE_DM_REPLY: RoomOperation<'storeDmReply', StoreDmReplyArgs, void> = {
@@ -25,52 +30,39 @@ const STORE_DM_REPLY: RoomOperation<'storeDmReply', StoreDmReplyArgs, void> = {
 
 async function storeDmReply(
   store: RoomStore,
-  roomId: string,
-  inc: string,
-  sender: string,
-  ackId: string,
+  room: RoomIncarnationId,
+  key: DmReplyKey,
   reply: Uint8Array,
 ): Promise<void> {
-  await runOperation(store, { id: roomId, inc }, STORE_DM_REPLY, { sender, ackId, reply })
+  await runOperation(store, room, STORE_DM_REPLY, { ...key, reply })
 }
 
 /** The reply stored for `ackId`, or null if none is. */
 async function readDmReply(
   store: RoomStore,
-  roomId: string,
-  inc: string,
-  sender: string,
-  ackId: string,
+  room: RoomIncarnationId,
+  { sender, ackId }: DmReplyKey,
 ): Promise<RoomResult | null> {
   const key = dmReplyCellKey(sender, ackId)
-  const raw = (await readOpenCells(store, roomId, inc, [key])).cells.get(key)
+  const raw = (await readOpenCells(store, room, [key])).cells.get(key)
   return raw === undefined ? null : dmReplyOf(raw)
 }
 
-/** Every reply stored for `sender`, by `ackId`, deleted a page at a time as it is read. */
-async function takeDmReplies(
+/** Every reply stored for `sender`, with its `ackId`; each page is deleted once its replies were taken. */
+async function* takeDmReplies(
   store: RoomStore,
-  roomId: string,
-  inc: string,
+  room: RoomIncarnationId,
   sender: string,
-): Promise<Map<string, RoomResult>> {
-  const replies = new Map<string, RoomResult>()
+): AsyncGenerator<[ackId: string, reply: RoomResult], void> {
   const slice = new Slice()
-  for await (const page of store.reads.readCellPages(roomId, inc, dmReplyCellPrefix(sender))) {
-    if (page.kind === 'stale-incarnation') throw roomClosedError(roomId)
-    for (const [key, raw] of page.cells) replies.set(ackIdOfDmReplyCellKey(key), dmReplyOf(raw))
-    if (!(await deleteCells(store, roomId, inc, page.cells.keys()))) throw roomClosedError(roomId)
+  for await (const page of store.reads.readCellPages(room.id, room.inc, dmReplyCellPrefix(sender))) {
+    if (page.kind === 'stale-incarnation') throw roomClosedError(room.id)
+    for (const [key, raw] of page.cells) yield [ackIdOfDmReplyCellKey(key), dmReplyOf(raw)]
+    if (!(await deleteCells(store, room, page.cells.keys()))) throw roomClosedError(room.id)
     if (slice.over) await slice.next()
   }
-  return replies
 }
 
-async function dropDmReply(
-  store: RoomStore,
-  roomId: string,
-  inc: string,
-  sender: string,
-  ackId: string,
-): Promise<void> {
-  if (!(await deleteCells(store, roomId, inc, [dmReplyCellKey(sender, ackId)]))) throw roomClosedError(roomId)
+async function dropDmReply(store: RoomStore, room: RoomIncarnationId, { sender, ackId }: DmReplyKey): Promise<void> {
+  if (!(await deleteCells(store, room, [dmReplyCellKey(sender, ackId)]))) throw roomClosedError(room.id)
 }

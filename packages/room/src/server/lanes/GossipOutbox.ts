@@ -1,13 +1,13 @@
 export { GossipOutbox }
 
 import { Fifo } from 'telefunc/__internal'
-import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
-import { getRoomPlane } from '../backend/plane.js'
-import { ROOM_DEMAND_PAGE_ENTRIES, ROOM_GOSSIP_IN_FLIGHT_MAX } from './constants.js'
-import type { RoomDemandPage, RoomIncarnation } from './protocol.js'
-import { reportRoomError } from './reportRoomError.js'
-import { DEMAND_LANE, encodeDemandPage } from './lanes/lanes.js'
-import { Slice } from '../shared/Slice.js'
+import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
+import { getRoomPlane } from '../../backend/plane.js'
+import { ROOM_DEMAND_PAGE_ENTRIES, ROOM_GOSSIP_IN_FLIGHT_MAX } from '../common/constants.js'
+import type { RoomDemandPage, RoomIncarnation } from '../common/protocol.js'
+import { reportRoomError } from '../common/reportRoomError.js'
+import { DEMAND_LANE, encodeDemandPage } from './lanes.js'
+import { Slice } from '../../shared/Slice.js'
 assertIsNotBrowser()
 
 type Want = RoomDemandPage['wants'][number]

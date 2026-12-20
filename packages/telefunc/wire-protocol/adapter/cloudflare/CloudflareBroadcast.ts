@@ -12,7 +12,7 @@ import { Links, viewedInvoke, type CallOptions, type Invoke, type LossyOutcome }
 import { extensionStub } from './extensions.js'
 import type { BroadcastPayload, BroadcastRoute, PublishResult } from '../../backend/driver.js'
 import { isLossy, ownBinaryPayload } from '../../channel/broadcastPayload.js'
-import { broadcastRouteKey } from '../../backend/broadcast/routeKey.js'
+import { broadcastRouteKey } from '../../backend/routeKey.js'
 import { assert } from '../../../utils/assert.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { currentCloudflareSession } from './session.js'
@@ -39,6 +39,15 @@ const LEASE_METHODS = [
   'telefuncBroadcastRenew',
   'telefuncBroadcastRelease',
 ] as const satisfies readonly (keyof BroadcastLeaseMethods)[]
+
+/** A call through `links` to the authority of `key`, opened in `locationHint`'s bucket. */
+type AuthorityCall<T> = {
+  links: Links
+  key: string
+  locationHint: LocationBucket | null
+  invoke: Invoke<BroadcastLeaseMethods, T> | Promise<Invoke<BroadcastLeaseMethods, T>>
+  options?: CallOptions
+}
 
 type CloudflareBroadcastOptions = {
   baseInstanceName: string
@@ -95,13 +104,7 @@ class CloudflareBroadcast {
     }
   }
 
-  callAuthority<T>(
-    links: Links,
-    key: string,
-    locationHint: LocationBucket | null,
-    invoke: Invoke<BroadcastLeaseMethods, T> | Promise<Invoke<BroadcastLeaseMethods, T>>,
-    options?: CallOptions,
-  ): Promise<T> {
+  callAuthority<T>({ links, key, locationHint, invoke, options }: AuthorityCall<T>): Promise<T> {
     const view = (peer: TelefuncExtensionStub) =>
       extensionStub<BroadcastLeaseMethods>(peer, BROADCAST_LEASE_EXTENSION, LEASE_METHODS)
     return links.call(

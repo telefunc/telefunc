@@ -1,28 +1,27 @@
 export { Admissions }
 export type { AdmissionsOwner }
 
-import { getRoomPlane } from '../../backend/plane.js'
-import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
-import { roomClosedError } from '../../shared/errors.js'
-import type { RoomCtrlEnvelope } from '../../shared/protocol.js'
-import type { RoomMemberRecord } from '../protocol.js'
-import type { Admission } from '../Admission.js'
-import type { RoomModel } from '../../shared/RoomModel.js'
-import type { RoomReplica } from '../RoomReplica.js'
-import type { LanePlan } from '../lanes/LanePlan.js'
-import type { RoomHosting } from './RoomHosting.js'
-import type { RoomGuardHooks } from '../roomStatics.js'
-import { runAfterHook } from '../RoomWrites.js'
-import { readOpenConfig } from '../lanes/lanes.js'
-import { reportRoomError } from '../reportRoomError.js'
-import { evictMember, joinMember } from '../store/members.js'
-import type { RoomStore } from '../../backend/RoomStore.js'
-import type { LeaveCause } from '../../types.js'
+import { markHandled } from 'telefunc/__internal'
+import { getRoomPlane } from '../backend/plane.js'
+import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
+import { roomClosedError } from '../shared/errors.js'
+import type { RoomCtrlEnvelope } from '../shared/protocol.js'
+import type { RoomMemberRecord } from './common/protocol.js'
+import type { Admission } from './Admission.js'
+import type { RoomModel } from '../shared/RoomModel.js'
+import type { RoomReplica } from './RoomReplica.js'
+import type { LanePlan } from './lanes/LanePlan.js'
+import type { RoomHosting } from './lifecycle/RoomHosting.js'
+import { runAfterHook, type RoomWritesOwner } from './RoomWrites.js'
+import { readOpenConfig } from './lanes/lanes.js'
+import { reportRoomError } from './common/reportRoomError.js'
+import { evictMember, joinMember } from './store/members.js'
+import type { RoomStore } from '../backend/RoomStore.js'
+import type { LeaveCause } from '../types.js'
 assertIsNotBrowser()
 
 /** What a handle's joins ask of it. */
-interface AdmissionsOwner {
-  readonly guards: Partial<RoomGuardHooks> | null
+interface AdmissionsOwner extends RoomWritesOwner {
   /** Whether a holder here holds member `id`. */
   holds(id: string): boolean
   /** Member `id`'s join applied. */
@@ -114,7 +113,7 @@ class Admissions {
       // The member's inbox delivers (within the horizon) before its join applies, which the driver sees to.
       const inbox = { member: id, ready: this.replica.openInbox(id) }
       // Awaited once the join applied; where the join fails, that failure is the admission's.
-      inbox.ready.catch(() => {})
+      markHandled(inbox.ready)
       admission.assertLive(this.model)
       // The member's record and its join event are one write, so its leave always follows its join. Not sent once the
       // admission was abandoned, whose own error it then rejects with.

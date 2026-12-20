@@ -20,23 +20,25 @@ export {
   retainedOfKey,
   retainedOfTrackKey,
   channelKey,
-  commitChannels,
+  commitRoute,
   incarnationInvalidationChannel,
   directoryIndexKey,
   directoryTagsKey,
   expiringCellKey,
   directoryChecksKey,
 }
-export type { CommitChannels, FenceTokens }
+export type { CommitChannels, CommitRoute, FenceTokens }
 
 // Redis keys. Every per-room key shares `{rid}`, so a room is one Cluster slot.
 
 import type { BroadcastRoute } from 'telefunc/__internal'
-import type { LaneId, RoomPlaneKit } from '@telefunc/room/backend'
+import type { CommitTarget, RoomPlaneKit } from '@telefunc/room/backend'
 
 /** The channels a commit is published on: its lane's, and for a binary commit also the every-track channel of its
  *  member and the every-member channel of its track. */
 type CommitChannels = { lane: string; everyTrack: string | null; everyMember: string | null }
+/** A commit's lane key and the channels it is published on. */
+type CommitRoute = { laneKey: string; channels: CommitChannels }
 /** Each commit channel's delivery-fence token, `''` where no local subscription awaits the commit. */
 type FenceTokens = { [Channel in keyof CommitChannels]: string }
 
@@ -61,17 +63,17 @@ function broadcastSequenceKey(prefix: string, key: string): string {
   return sequenceKeyOf(prefix, broadcastTag(key))
 }
 function broadcastChannel(prefix: string, route: BroadcastRoute): string {
-  return channelOf(prefix, route, broadcastTag(route.key))
+  return channelOf(prefix, route.kind, broadcastTag(route.key))
 }
 /** A publish's keys, its key's order record and its kind's channel, from one encoding of its key. */
 function broadcastPublishKeys(prefix: string, route: BroadcastRoute): [order: string, channel: string] {
   const tag = broadcastTag(route.key)
-  return [sequenceKeyOf(prefix, tag), channelOf(prefix, route, tag)]
+  return [sequenceKeyOf(prefix, tag), channelOf(prefix, route.kind, tag)]
 }
 function sequenceKeyOf(prefix: string, tag: string): string {
   return `${prefix}seq:${tag}`
 }
-function channelOf(prefix: string, { kind }: BroadcastRoute, tag: string): string {
+function channelOf(prefix: string, kind: BroadcastRoute['kind'], tag: string): string {
   return `${prefix}${kind === 'text' ? 't' : 'b'}:${tag}`
 }
 
@@ -146,19 +148,17 @@ function retainedOfTrackKey(prefix: string, roomId: string, inc: string, track: 
 function channelKey(prefix: string, roomId: string, inc: string, laneKey: string): string {
   return channelsPrefix(prefix, roomId, inc) + laneKey
 }
-function commitChannels(
-  prefix: string,
-  roomId: string,
-  inc: string,
-  lane: LaneId,
-  laneKey: string,
-  kit: RoomPlaneKit,
-): CommitChannels {
+function commitRoute(prefix: string, target: CommitTarget, kit: RoomPlaneKit): CommitRoute {
+  const { roomId, inc, lane } = target
+  const laneKey = kit.encodeLaneKey(lane)
   const channels = channelsPrefix(prefix, roomId, inc)
   return {
-    lane: channels + laneKey,
-    everyTrack: lane.kind === 'binary' ? channels + kit.everyTrackLaneKey(lane.member) : null,
-    everyMember: lane.kind === 'binary' ? channels + kit.everyMemberLaneKey(lane.track) : null,
+    laneKey,
+    channels: {
+      lane: channels + laneKey,
+      everyTrack: lane.kind === 'binary' ? channels + kit.everyTrackLaneKey(lane.member) : null,
+      everyMember: lane.kind === 'binary' ? channels + kit.everyMemberLaneKey(lane.track) : null,
+    },
   }
 }
 /** What every lane channel of an incarnation starts with. */

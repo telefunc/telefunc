@@ -162,14 +162,15 @@ class RoomSessionSubscriptions {
   async commitLane(
     args: Parameters<CloudflareRoomAuthorityStub['commitLane']>,
   ): Promise<CommitWire | DroppedCommit | { kind: 'replaced'; by: CommitWire }> {
-    const [roomId, inc, lane, payload, opts] = args
-    const target = this.authorityTarget(roomId)
+    const [commit, payload, opts] = args
+    const { lane } = commit
+    const target = this.authorityTarget(commit.roomId)
     const invoke = (peer: TelefuncExtensionStub) => roomAuthorityStub(peer).commitLane(...args)
     const options = {
       bytes: payload.byteLength,
       opensLink: lane.kind !== 'control' && lane.kind !== 'inbox',
     }
-    const { slot, barrier } = laneSlot(inc, lane, opts)
+    const { slot, barrier } = laneSlot(commit.inc, lane, opts)
     if (slot === undefined) return this.member.links.call(target, invoke, { ...options, barrier })
     const outcome = await this.member.links.call(target, invoke, { ...options, slot })
     if (outcome.kind === 'dropped') return outcome

@@ -167,11 +167,11 @@ class RoomRemotes {
       subscribe: (cb: ViewListener<unknown>, opts?: TrackListenerOptions) =>
         this.holding(state.subscribeMember(entry, this.taking(cb), opts, adder)),
       subscribeBinary: (cb, opts) => this.holding(state.subscribeMemberBinary(entry, this.taking(cb), opts, adder)),
-      onChange: (cb, opts) => this.holding(state.onMember(entry, 'change', cb, opts, adder)),
-      onDisconnect: (cb, opts) => this.holding(state.onMember(entry, 'disconnect', cb, opts, adder)),
-      onReconnect: (cb, opts) => this.holding(state.onMember(entry, 'reconnect', cb, opts, adder)),
+      onChange: (cb, opts) => this.holding(state.onMember('change', cb, { entry, adder, options: opts })),
+      onDisconnect: (cb, opts) => this.holding(state.onMember('disconnect', cb, { entry, adder, options: opts })),
+      onReconnect: (cb, opts) => this.holding(state.onMember('reconnect', cb, { entry, adder, options: opts })),
       onLeave: (cb: (cause: LeaveCause) => void, opts?: ListenerOptions) =>
-        this.holding(state.onMemberLeave(entry, cb, opts, adder)),
+        this.holding(state.onMemberLeave(cb, { entry, adder, options: opts })),
     }
     for (const name of participantFields().keys()) {
       Object.defineProperty(remote, name, { get: () => fieldValue(entry.fields, name), enumerable: true })

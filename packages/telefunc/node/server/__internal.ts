@@ -24,6 +24,7 @@ export { Listeners } from '../../utils/Listeners.js'
 export { markHandled } from '../../utils/markHandled.js'
 export { nextTurn } from '../../wire-protocol/flowControl/macrotaskYield.js'
 export { unrefTimer } from '../../utils/unrefTimer.js'
+export { raceTimeout } from '../../utils/raceTimeout.js'
 export { utf8ByteLength } from '../../utils/utf8ByteLength.js'
 
 // An add-on that drives a page's channel ends: Room's stubs and its client.
@@ -59,14 +60,14 @@ export { BackendCall } from '../../wire-protocol/backend/BackendCall.js'
 export type { BackendSubscription, SourceRules } from '../../wire-protocol/backend/SharedSubscriptions.js'
 export { SharedSubscriptions } from '../../wire-protocol/backend/SharedSubscriptions.js'
 export { assertDriverOrdering, isOrdering } from '../../wire-protocol/backend/driverOrdering.js'
-export { reportBroadcastDeliveryLost } from '../../wire-protocol/backend/broadcast/reportBroadcastDeliveryLost.js'
-export { MemoryBackend } from '../../wire-protocol/backend/memory/MemoryBackend.js'
+export { reportBroadcastDeliveryLost } from '../../wire-protocol/backend/reportBroadcastDeliveryLost.js'
+export { MemoryBackend } from '../../wire-protocol/backend/MemoryBackend.js'
 export {
   addSubscriber,
   removeSubscriber,
   deliverTo,
   type Subscribers,
-} from '../../wire-protocol/backend/memory/memorySubscribers.js'
+} from '../../wire-protocol/backend/memorySubscribers.js'
 export { isCloudflareWorkers } from '../../utils/isCloudflareWorkers.js'
 export { ChannelOverflowError } from '../../wire-protocol/channel/channelErrors.js'
 

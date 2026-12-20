@@ -2,12 +2,12 @@ export { RosterStream }
 
 import type { PublishBody } from 'telefunc/__internal'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
-import { ROOM_ROSTER_PART_MEMBERS } from '../constants.js'
+import { ROOM_ROSTER_PART_MEMBERS } from '../common/constants.js'
 import type { MemberSnapshot, RoomRosterEvent } from '../../shared/protocol.js'
 import { Slice } from '../../shared/Slice.js'
 import type { MembershipEvent, RoomModel, RosterRead } from '../../shared/RoomModel.js'
-import { reportRoomError } from '../reportRoomError.js'
-import { unorderedEventBody } from '../publishBodies.js'
+import { reportRoomError } from '../common/reportRoomError.js'
+import { unorderedEventBody } from '../common/publishBodies.js'
 assertIsNotBrowser()
 
 /** One part of a roster stream: its index, its members' ids, and whether a part follows. */

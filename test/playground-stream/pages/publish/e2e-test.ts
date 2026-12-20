@@ -458,30 +458,41 @@ function testPublish(lane: LaneView) {
 
   // The in-memory backend's queue: Redis and Cloudflare deliver to the subscribers a key has once a message comes back.
   if (lane.inMemoryBroadcast) {
-    test('broadcast: a subscriber that comes while publishes queue gets only what is published after it, and the queued publishes take the next seqs, the same in their receipts and their delivery, text and binary alike', async () => {
+    test("broadcast: a subscriber that comes while publishes queue, or a channel's listener whose channel is subscribed already, gets only what is published after it, and the queued publishes take the next seqs, the same in their receipts and their delivery, text and binary alike", async () => {
       await navigate(`${getServerUrl()}/publish`)
       await page.click('#test-broadcast-join-while-queued')
 
       await autoRetry(async () => {
-        const { received, t0, receipts, held } = await getResult<{
+        const { received, original, late, t0, receipts, held } = await getResult<{
           received: unknown[]
+          original: unknown[]
+          late: unknown[]
           t0: number
           receipts: number[]
           held: string[]
         }>('#publish-result')
-        expect(received).deep.equal(['t4'])
+        expect({ received, original, late }).deep.equal({
+          received: ['t4'],
+          original: ['t0', 't1', 2, 't3', 't4'],
+          late: ['t4'],
+        })
         expect(receipts).deep.equal([t0 + 1, t0 + 2, t0 + 3])
         expect(held).deep.equal([`t0:${t0}`, `t1:${t0 + 1}`, `2:${t0 + 2}`, `t3:${t0 + 3}`, `t4:${t0 + 4}`])
       })
     })
 
-    test("broadcast: a subscriber unsubscribed during the delivery of a listener's first publish gets neither it nor the next, and the one that stays gets each once, text and binary alike", async () => {
+    test("broadcast: a subscriber or a channel's listener unsubscribed during the delivery of a listener's first publish gets neither it nor the next, and the one that stays gets each once, text and binary alike", async () => {
       await navigate(`${getServerUrl()}/publish`)
       await page.click('#test-broadcast-leave-while-queued')
 
       await autoRetry(async () => {
-        const result = await getResult<{ left: unknown[]; stayed: unknown[] }>('#publish-result')
-        expect(result).deep.equal({ left: [], stayed: ['t1', 2] })
+        const result = await getResult<{
+          left: unknown[]
+          stayed: unknown[]
+          leftChannel: unknown[]
+          stayedChannel: unknown[]
+        }>('#publish-result')
+        expect(result).deep.equal({ left: [], stayed: ['t1', 2], leftChannel: [], stayedChannel: ['t1', 2] })
       })
     })
   }
