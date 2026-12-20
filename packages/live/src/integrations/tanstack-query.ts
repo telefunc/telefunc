@@ -19,7 +19,6 @@ type Fetch = { signal: AbortSignal; stop: () => void }
 /** What the fetches of one `QueryClient` hand their `Live` to, whichever copy of this package made it. Kept per
  *  client, not per `watch()` call: `queryFn: watch(onGetTodos)` makes a new function on each render. */
 type Watcher = {
-  version: 1
   start(query: Query, signal: AbortSignal): (value: Live<unknown>) => void
 }
 const watchers = processWide('tanstackWatchers', () => new WeakMap<QueryClient, Watcher>())
@@ -76,16 +75,13 @@ function watch<T, TArgs extends unknown[]>(
 
 function watcherOf(client: QueryClient): Watcher {
   let watcher = watchers.get(client)
-  if (watcher) {
-    assertUsage(watcher.version === 1, 'Two versions of `@telefunc/live` watch one QueryClient: install one version.')
-    return watcher
-  }
+  if (watcher) return watcher
   const slots = new Map<Query, Slot>()
   client.getQueryCache().subscribe((event) => {
     const slot = slots.get(event.query)
     if (slot) onCacheEvent(event, slot)
   })
-  watcher = { version: 1, start }
+  watcher = { start }
   watchers.set(client, watcher)
   return watcher
 

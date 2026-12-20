@@ -506,14 +506,6 @@ describe('watch()', () => {
     stop()
   })
 
-  it('refuses a QueryClient that an incompatible version of the package watches', async () => {
-    client = new QueryClient()
-    const { call } = telefunction()
-    const shared = (globalThis as any)[Symbol.for('@telefunc/live')].tanstackWatchers
-    shared.set(client, { version: 2 })
-    await expect(client.fetchQuery({ queryKey: ['todos'], queryFn: watch(call) })).rejects.toThrow('[Wrong Usage]')
-  })
-
   it('fetches again on remount when a refetch is cancelled before returning after the previous value closed', async () => {
     for (const rejects of [false, true]) {
       client = new QueryClient()
