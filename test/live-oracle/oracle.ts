@@ -510,12 +510,22 @@ function ran(write: string): void {
 /** Writes that failed other than by the database's refusal. */
 const failedWrites: string[] = []
 
+/** Runs a write: its own failure is `writeFailed()`'s to judge, and only its own. */
+async function runWrite(write: string, args: WriteArgs): Promise<void> {
+  try {
+    // A synchronous driver throws at once.
+    await writer.writes[write]!(args)
+  } catch (err) {
+    writeFailed(write, err)
+  }
+}
+
 /** A write the database refused for its data (a deleted row's foreign key) changed nothing. Any other failure fails
  *  the run, once is enough: a syntax error or a missing column is the wrapper's, and a refused privilege is what a
  *  widened role's write would cause. */
 function writeFailed(write: string, err: unknown): void {
   const sqlState = sqlStateOf(err)
-  if (sqlState !== undefined && refusedForData(sqlState)) {
+  if (sqlState !== undefined && refusedForData(sqlState, err)) {
     writeRuns.get(write)!.refused++
     if (VERBOSE) console.log(`write ${write} refused: ${String(err).slice(0, 120)}`)
   } else failedWrites.push(`${write} (SEED=${SEED}, ${sqlState ?? 'no code'}): ${String(err).slice(0, 200)}`)
@@ -527,12 +537,23 @@ const CONSTRAINT_VIOLATION = /^23[0-9A-Z]{3}$/
 const SQLITE_CONSTRAINT = /^SQLITE_CONSTRAINT(_\w+)?$/
 /** SQLite's result code as node:sqlite gives it, a number: `SQLITE_CONSTRAINT` is 19 in its low byte. */
 const SQLITE_CODE = /^SQLITE_(\d+)$/
+/** A missing required value, by Postgres's SQLSTATE, SQLite's extended code (1299 as a number) or its message. */
+const NOT_NULL = /^(23502|SQLITE_CONSTRAINT_NOTNULL|SQLITE_1299)$|NOT NULL constraint failed/
 
-/** Whether the database refused the write for the rows it would write, the only refusal a write expects. */
-function refusedForData(sqlState: string): boolean {
+/** Whether the database refused the write for the rows it would write, the only refusal a write expects. No write
+ *  leaves out a required value but those written to, which expect that refusal themselves. */
+function refusedForData(sqlState: string, err: unknown): boolean {
+  if (NOT_NULL.test(sqlState) || NOT_NULL.test(causesOf(err))) return false
   if (CONSTRAINT_VIOLATION.test(sqlState) || SQLITE_CONSTRAINT.test(sqlState)) return true
   const code = SQLITE_CODE.exec(sqlState)
   return code !== null && (Number(code[1]) & 0xff) === 19
+}
+
+/** The messages of an error and its causes. */
+function causesOf(err: unknown): string {
+  const messages: string[] = []
+  for (let e = err as { cause?: unknown } | undefined; e; e = e.cause as typeof e) messages.push(String(e))
+  return messages.join('\n')
 }
 
 /** The database's error code, found along the error's causes: an ORM wraps the driver's error, and so do the writes.
@@ -565,11 +586,7 @@ for (let step = 0; step < STEPS; step++) {
   if (CHURN && write === 'deleteUser')
     racing.push(...subscribers.filter((sub) => EMPTIED_BY_DELETE_USER.includes(sub.shape) && !racing.includes(sub)))
   ran(write)
-  try {
-    await Promise.all([...racing.map((sub) => subscribe(sub, true)), writer.writes[write]!(args)])
-  } catch (err) {
-    writeFailed(write, err)
-  }
+  await Promise.all([...racing.map((sub) => subscribe(sub, true)), runWrite(write, args)])
   await queriesAnswered()
   // Lets the transport deliver what the write published, then the server tell its clients.
   for (let i = 0; i < 3; i++) await new Promise((resolve) => setImmediate(resolve))
@@ -627,8 +644,7 @@ for (let burst = 0; burst < BURSTS; burst++) {
     const write = pick(writeNames)
     const args = await writeArgs()
     ran(write)
-    // A synchronous driver throws at once.
-    await (async () => writer.writes[write]!(args))().catch((err) => writeFailed(write, err))
+    await runWrite(write, args)
   }
   await settled()
   for (const sub of subscribers) {
