@@ -1225,6 +1225,18 @@ describe('a live read of a table and a child table of it', () => {
       'delete from c where id = 10',
     ],
     [
+      'the subquery of a left join lateral before a page, whose ties it returns',
+      'select p.id from p left join lateral (select c.id from c where c.pid = p.id order by v fetch first 1 row with ties) child on true order by p.id limit 4 offset 1',
+      'update c set w = 1',
+      'insert into c values (12, 1, 1, 0)',
+    ],
+    [
+      'the subquery of a left join lateral before a page, whose aggregate a set-returning function expands',
+      'select p.id from p left join lateral (select generate_series(1, count(*)) from c where c.pid = p.id) child on true order by p.id limit 4 offset 1',
+      'update c set w = 1',
+      'insert into c values (12, 1, 1, 0)',
+    ],
+    [
       'the columns a natural join compares',
       'select p.id from p natural join c',
       'update c set w = 1',

@@ -1,7 +1,7 @@
 export { analyzeSelect }
 
 import { readsOfCalls, type Catalog, type Column, type Table } from '../core/catalog.js'
-import { isAggregateCall, names, quote, splitAnd, walk, type Node, type RangeVar } from '../core/tree.js'
+import { names, quote, splitAnd, walk, type Node, type RangeVar } from '../core/tree.js'
 import { compareAlike } from '../core/types.js'
 import { ALWAYS } from './condition.js'
 import {
@@ -354,28 +354,21 @@ function addSubselect(sub: Node, nullable: boolean, from: FromItems): Scoped[] {
 /** Whether a null-extended `LATERAL` subquery of the outer `FROM` only fills columns of the outer rows: nothing past
  *  the joins tests its columns, and before an `OFFSET` it joins each outer row to one row at most. */
 function onlyFills(sub: Node, from: FromItems): boolean {
-  const { select, scope, analysis } = from
+  const { select, scope } = from
   const name = sub.alias?.aliasname
   // An unqualified column no table of the scope has is the subquery's.
   const has = (column: string) => column === name || !ownAliases(scope).some((a) => a.table.column.has(column))
   if (mayUse(pastJoins(from), name, has)) return false
   // An outer row skipped as several rows moves the page.
-  return !select.limitOffset || atMostOneRow(sub.subquery.SelectStmt, analysis.catalog)
+  return !select.limitOffset || atMostOneRow(sub.subquery.SelectStmt)
 }
 
-/** Whether a `SELECT` returns one row at most: under `LIMIT` 0 or 1, or as an aggregate of all its rows. */
-function atMostOneRow(select: Node, catalog: Pick<Catalog, 'aggregates'>): boolean {
+/** Whether a `SELECT` returns one row at most: under `LIMIT` 0 or 1, without `WITH TIES`. An aggregate of all its rows
+ *  may still return several: a function returning a set expands its one row (`generate_series(1, count(*))`). */
+function atMostOneRow(select: Node): boolean {
   if (select.op && select.op !== 'SETOP_NONE') return false
-  if (select.limitCount?.A_Const?.ival && (select.limitCount.A_Const.ival.ival ?? 0) <= 1) return true
-  if (select.groupClause) return false
-  let aggregate = false
-  let windowed = false
-  walk(select.targetList, (key, value) => {
-    if (key === 'FuncCall' && value.over) windowed = true
-    else if (key === 'FuncCall' && isAggregateCall(value, catalog.aggregates)) aggregate = true
-    return key !== 'SubLink'
-  })
-  return aggregate && !windowed
+  if (select.limitOption === 'LIMIT_OPTION_WITH_TIES') return false
+  return Boolean(select.limitCount?.A_Const?.ival) && (select.limitCount.A_Const.ival.ival ?? 0) <= 1
 }
 
 /** Whether a `SELECT` only filters one table's rows and lists its columns: `SELECT a, b AS c FROM t WHERE …`. A
