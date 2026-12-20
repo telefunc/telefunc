@@ -196,10 +196,19 @@ function isTraced({ routes, payload }: DeliveryRequest): boolean {
 function payloadText({ payload }: DeliveryRequest): string {
   return typeof payload === 'string' ? payload : new TextDecoder().decode(payload)
 }
-// Test-only: a page's `test-colo` cookie names the Cloudflare colo its requests come from.
-function withTestColo(request: Request): Request {
-  const colo = /(?:^|;\s*)test-colo=([A-Z]+)/.exec(request.headers.get('cookie') ?? '')?.[1]
-  return colo ? new Request(request, { cf: { ...request.cf, colo } }) : request
+const TEST_COLO = /(?:^|;\s*)test-colo=([A-Z]+)/
+const TEST_SESSION = /(?:^|;\s*)test-session=([\w-]+)/
+// Test-only: a page's `test-colo` cookie names the Cloudflare colo its requests come from, and its `test-session` cookie
+// the session token they are routed by, so that two pages reach one session Durable Object.
+function withTestRouting(request: Request): Request {
+  const cookie = request.headers.get('cookie') ?? ''
+  const colo = TEST_COLO.exec(cookie)?.[1]
+  const located = colo ? new Request(request, { cf: { ...request.cf, colo } }) : request
+  const session = TEST_SESSION.exec(cookie)?.[1]
+  const url = new URL(located.url)
+  if (session === undefined || !url.searchParams.has('session')) return located
+  url.searchParams.set('session', session)
+  return new Request(url, located)
 }
 
 const app = new Hono<{ Bindings: Env }>()
@@ -275,7 +284,7 @@ app.all('/__room-calls', (c) => {
 })
 // Telefunc answers its requests and WebSocket upgrades; Vike renders the rest.
 app.use(async (c, next) => {
-  const response = await tf.serve({ request: withTestColo(c.req.raw), env: c.env })
+  const response = await tf.serve({ request: withTestRouting(c.req.raw), env: c.env })
   if (response) return response
   await next()
 })
