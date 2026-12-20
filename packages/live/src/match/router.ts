@@ -8,14 +8,16 @@ import type { LiveRead } from './liveRead.js'
 import type { OperandValue } from './operands.js'
 import type { Alias, Route } from './readShape.js'
 
-/** The live reads of one table: by the value each requires of a column, and those that require none. */
+/** The live reads of one table: by the value each requires of a column, and those that require none. A column is
+ *  the catalog's: a table created again gets new columns, maybe comparing their values otherwise. */
 type TableIndex = {
-  byColumn: Map<string, { column: Column; byValue: Map<string, Set<LiveRead>> }>
+  byColumn: Map<Column, Map<string, Set<LiveRead>>>
   unrouted: Set<LiveRead>
 }
 
-/** Where a read is filed: in `set`, and when `set` is a value's, under `key` in `owner`. */
-type Filing = { set: Set<LiveRead>; owner?: Map<string, Set<LiveRead>>; key?: string }
+/** Where a read is filed: in `set`, of `table`'s index when it has one, and when `set` is a value's, under `key` in
+ *  `owner`. */
+type Filing = { set: Set<LiveRead>; table?: string; owner?: Map<string, Set<LiveRead>>; key?: string }
 
 /** Finds the live reads a change can reach without visiting the others: a read filtering `user_id = 7` is only
  *  looked at for changes to rows whose `user_id` was or is 7. */
@@ -28,28 +30,24 @@ class Router {
 
   add(read: LiveRead): void {
     const filings: Filing[] = []
-    const file = (set: Set<LiveRead>, owner?: Map<string, Set<LiveRead>>, key?: string) => {
-      set.add(read)
-      filings.push({ set, owner, key })
+    const file = (filing: Filing) => {
+      filing.set.add(read)
+      filings.push(filing)
     }
     const { aliases, alsoReads } = read.shape
-    if (alsoReads === 'all') file(this.everyTable)
-    else for (const table of alsoReads) file(this.index(table).unrouted)
+    if (alsoReads === 'all') file({ set: this.everyTable })
+    else for (const table of alsoReads) file({ set: this.index(table).unrouted, table })
     for (const alias of aliases) {
-      const index = this.index(alias.table.id)
+      const table = alias.table.id
       const route = read.operands && this.narrowestRoute(alias, read.operands)
       if (!route) {
-        file(index.unrouted)
+        file({ set: this.index(table).unrouted, table })
         continue
       }
-      const { column } = route
-      const { byValue } = getOrCreate(index.byColumn, column.name, () => ({ column, byValue: new Map() }))
-      for (const key of route.keys)
-        file(
-          getOrCreate(byValue, key, () => new Set()),
-          byValue,
-          key,
-        )
+      for (const key of route.keys) {
+        const byValue = getOrCreate(this.index(table).byColumn, route.column, () => new Map())
+        file({ set: getOrCreate(byValue, key, () => new Set()), table, owner: byValue, key })
+      }
     }
     this.filings.set(read, filings)
   }
@@ -62,10 +60,12 @@ class Router {
   }
 
   remove(read: LiveRead): void {
-    for (const { set, owner, key } of this.filings.get(read) ?? []) {
+    const filings = this.filings.get(read) ?? []
+    for (const { set, owner, key } of filings) {
       set.delete(read)
       if (owner && set.size === 0) owner.delete(key!)
     }
+    for (const { table } of filings) if (table !== undefined) this.prune(table)
     this.filings.delete(read)
   }
 
@@ -73,7 +73,7 @@ class Router {
   watches(table: string): boolean {
     if (this.everyTable.size > 0) return true
     const index = this.tables.get(table)
-    return !!index && (index.unrouted.size > 0 || [...index.byColumn.values()].some((c) => c.byValue.size > 0))
+    return !!index && (index.unrouted.size > 0 || index.byColumn.size > 0)
   }
 
   route(change: Change): void {
@@ -87,7 +87,7 @@ class Router {
     for (const index of indexes) {
       if (!index) continue
       add(index.unrouted)
-      for (const { column, byValue } of index.byColumn.values()) {
+      for (const [column, byValue] of index.byColumn) {
         const keys = rowsOf(change).map((row) => keyOf(row[column.name], column))
         // An unknown value may be any of them.
         if (keys.length === 0 || keys.includes(undefined)) byValue.forEach(add)
@@ -130,6 +130,14 @@ class Router {
 
   private index(table: string): TableIndex {
     return getOrCreate(this.tables, table, () => ({ byColumn: new Map(), unrouted: new Set() }))
+  }
+
+  /** Drops the entries of `table` no read is filed under, the columns of a table dropped since included. */
+  private prune(table: string): void {
+    const index = this.tables.get(table)
+    if (!index) return
+    for (const [column, byValue] of index.byColumn) if (byValue.size === 0) index.byColumn.delete(column)
+    if (index.unrouted.size === 0 && index.byColumn.size === 0) this.tables.delete(table)
   }
 }
 

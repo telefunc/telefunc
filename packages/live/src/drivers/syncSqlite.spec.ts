@@ -436,6 +436,19 @@ describe('SQLite capture', () => {
     expect(refused).toEqual([])
   })
 
+  it('compares a value as the table created again compares it, once the reads of the dropped one are gone', async () => {
+    const { db } = open('create table t (id integer primary key, v text)')
+    const before = await watch(db, "select * from t where v = 'xx'")
+    db.prepare("insert into t (v) values ('xx')").run()
+    expect(await before()).toBe(1)
+    db.exec('drop table t; create table t (id integer primary key, v text collate nocase)')
+    const after = await watch(db, "select * from t where v = 'xx'")
+    db.prepare("insert into t (v) values ('yy')").run()
+    expect(await after()).toBe(0)
+    db.prepare("insert into t (v) values ('XX')").run()
+    expect(await after()).toBe(1)
+  })
+
   it('announces no change twice once a transaction rolled back', async () => {
     const { db } = open(TWO_ROWS)
     db.prepare("update t set x = 'c' where id = 1").run()
