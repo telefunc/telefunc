@@ -643,3 +643,56 @@ for (const { removedBy, listen } of [
     }
   })
 }
+
+it('a synchronous retry from `onBug` after a broker refusal runs after the refused listener is stopped', async () => {
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const stop = new AbortController()
+  const held = abortListeners(stop.signal)
+  const trace: string[] = []
+  const seen: unknown[] = []
+  let receive: ((payload: string, info: { seq: number; timestamp: number }) => void) | undefined
+  let attempt = 0
+  let retry: Unsubscribe | undefined
+  let reports = 0
+  try {
+    configureBroadcastTransport({
+      ...brokerListening((_key, onMessage) => {
+        const n = ++attempt
+        trace.push(`listen ${n}`)
+        if (receive) throw new Error('still registered')
+        receive = onMessage
+        const unsubscribe = () => {
+          trace.push(`stop ${n}`)
+          receive = undefined
+          if (n === 1) stop.abort()
+        }
+        return n === 1 ? { opened: Promise.reject(new Error(REFUSAL)), unsubscribe } : unsubscribe
+      }),
+      send: (_key, payload) => {
+        const info = { seq: 1, timestamp: 0 }
+        receive?.(payload, info)
+        return info
+      },
+    })
+    reportedBug = () => {
+      reports++
+      if (reports === 1) retry = Broadcast.subscribe('news', (value) => seen.push(value))
+    }
+    const first = Broadcast.subscribe('news', () => {}, { signal: stop.signal })
+
+    expect(await outcome(first.opened)).toBe(REFUSAL)
+    expect(retry).toBeDefined()
+    expect(await outcome(retry!.opened)).toBe('resolved')
+    await Broadcast.publish('news', 42)
+
+    expect(trace).toEqual(['listen 1', 'stop 1', 'listen 2'])
+    expect(seen).toEqual([42])
+    expect(reports).toBe(1)
+    expect(held()).toBe(0)
+    retry!()
+  } finally {
+    reportedBug = undefined
+    errors.mockRestore()
+    disposeBackend()
+  }
+})

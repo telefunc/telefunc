@@ -261,17 +261,17 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
       return
     }
     this.attempt = attempt
-    this.unobserve = attempt.onStateChange((state, reason) => this.attemptChanged(state, reason))
+    this.unobserve = attempt.onStateChange((state, reason, cleanup) => this.attemptChanged(state, reason, cleanup))
     const state = attempt.state()
     // What it said before `subscribe()` returned.
     if (state !== 'establishing') this.attemptChanged(state, undefined)
   }
 
-  private attemptChanged(state: Exclude<AttemptState, 'establishing'>, reason: unknown): void {
+  private attemptChanged(state: Exclude<AttemptState, 'establishing'>, reason: unknown, cleanup?: () => void): void {
     if (this.finished) return
     if (state === 'ready') return this.becameReady()
     if (state === 'lost') return this.lost()
-    this.close(reason)
+    this.close(reason, cleanup)
   }
 
   private becameReady(): void {
@@ -319,8 +319,9 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
     this.enter('lost')
   }
 
-  private close(reason: unknown): void {
+  private close(reason: unknown, cleanup?: () => void): void {
     const error = this.terminate(reason)
+    cleanup?.()
     if (reason !== undefined) handleCallbackBug(error)
   }
 
