@@ -35,7 +35,6 @@ export type { ChannelPublishAck, ChannelPublishInfo } from '../../wire-protocol/
 
 export { publishedData } from '../../wire-protocol/channel/broadcastPayload.js'
 export { isChannelOverflowError } from '../../wire-protocol/channel/channelErrors.js'
-export { isNetworkError } from '../../shared/NetworkError.js'
 export {
   ProtocolViolationError,
   assertProtocol,

@@ -63,7 +63,7 @@ function shapeOf(result: unknown): unknown {
   }
 }
 
-const store = ((globalThis as any)._telefunc['getContext/async.ts'].asyncStore ??= new AsyncLocalStorage())
+const store = ((globalThis as any)._telefunc['context/context.ts'].asyncStore ??= new AsyncLocalStorage())
 
 /** How many stale signals a live read of `t`'s row `id` gets from now on. */
 async function signals(db: Driver, id: number): Promise<() => number> {

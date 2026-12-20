@@ -109,7 +109,7 @@ class UnreliableTransport {
 }
 
 const telefuncGlobals = (globalThis as any)._telefunc
-const store: AsyncLocalStorage<object> = (telefuncGlobals['getContext/async.ts'].asyncStore ??= new AsyncLocalStorage())
+const store: AsyncLocalStorage<object> = (telefuncGlobals['context/context.ts'].asyncStore ??= new AsyncLocalStorage())
 
 // A racing read's rows reach the app 10 ms late, so that the write racing it can commit after the read's snapshot
 // and be announced before the read's result is known.

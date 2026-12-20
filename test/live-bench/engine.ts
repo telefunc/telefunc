@@ -60,7 +60,7 @@ const query = queries[VARIANT as keyof typeof queries]
 
 // ── Live reads, one per user ──
 
-const store: AsyncLocalStorage<object> = ((globalThis as any)._telefunc['getContext/async.ts'].asyncStore ??=
+const store: AsyncLocalStorage<object> = ((globalThis as any)._telefunc['context/context.ts'].asyncStore ??=
   new AsyncLocalStorage())
 const REQUEST_CONTEXT = Symbol.for('telefunc.requestContext')
 let invalidations = 0

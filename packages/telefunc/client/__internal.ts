@@ -7,7 +7,6 @@ export { tetherTo, untether } from '../utils/wrapProxy.js'
 export { MAX_CHANNELS_PER_CONNECTION, PUBLISH_HOLD_BYTES } from '../wire-protocol/constants.js'
 export { isChannelOverflowError } from '../wire-protocol/channel/channelErrors.js'
 export type { ClientBroadcast } from '../wire-protocol/channel/client/ClientBroadcast.js'
-export { isNetworkError } from '../shared/NetworkError.js'
 
 // Utilities the add-ons share with core.
 export { createDeferred, type Deferred } from '../utils/createDeferred.js'

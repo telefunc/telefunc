@@ -11,7 +11,7 @@ import { assertUsage } from '../utils/assert.js'
 import { isBrowser } from '../utils/isBrowser.js'
 import { isReactNative } from '../utils/isReactNative.js'
 import { setAbortController } from './abort.js'
-import { getPendingContext, type ClientCallContext } from './withContext.js'
+import { getPendingContext, withContext, type ClientCallContext } from './withContext.js'
 import { addAsyncGeneratorInterface } from './remoteTelefunctionCall/asyncGeneratorInterface.js'
 import type { TelefuncId } from '../shared/TelefuncId.js'
 
@@ -47,13 +47,9 @@ function assertStubCallable(): void {
   )
 }
 
-/** Every call: a stub's, or a `createClient()` client's. `options`: what `withContext()` gave the call. */
-function callTelefunction(
-  id: TelefuncId,
-  args: unknown[],
-  client: ClientState | null,
-  options: ClientCallContext | null = getPendingContext(),
-): Promise<unknown> {
+/** Every call: a stub's, or a `createClient()` client's. */
+function callTelefunction(id: TelefuncId, args: unknown[], client: ClientState | null): Promise<unknown> {
+  const options = getPendingContext()
   const abort = new CallAbort(id, options?.signal)
   let result: Promise<unknown>
   if (abort.signal.aborted) {
@@ -85,7 +81,8 @@ function startCall(call: Call, client: ClientState | null): Promise<unknown> {
     extensions: options?.extensions,
     abort,
     // Calling again takes its own `signal`: the first call's belongs to that call.
-    recall: ({ signal }: { signal?: AbortSignal } = {}) => callTelefunction(id, args, client, { ...options, signal }),
+    recall: ({ signal }: { signal?: AbortSignal } = {}) =>
+      withContext(() => callTelefunction(id, args, client), { ...options, signal })(),
   }
   const { httpRequestBody, requestCloseHandlers } = serializeTelefunctionArguments(callContext, args)
   return makeHttpRequest({ ...callContext, httpRequestBody, requestCloseHandlers })

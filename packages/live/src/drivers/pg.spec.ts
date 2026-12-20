@@ -11,7 +11,7 @@ import { liveDatabaseOf } from './database.js'
 import { readLive } from '../engine/liveQuery.js'
 import { emptyPGlite } from '../test/pglite.js'
 
-const store = ((globalThis as any)._telefunc['getContext/async.ts'].asyncStore ??= new AsyncLocalStorage())
+const store = ((globalThis as any)._telefunc['context/context.ts'].asyncStore ??= new AsyncLocalStorage())
 
 /** The `amount` that the live read of each of `pools`, made for one database, gets when they run at once. */
 async function amountsOf(pools: (connectionString: string) => pg.Pool[]): Promise<unknown[]> {

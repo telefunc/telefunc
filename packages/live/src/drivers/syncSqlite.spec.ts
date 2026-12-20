@@ -41,7 +41,7 @@ DatabaseSync.prototype.exec = function (this: DatabaseSync, text: string) {
 const folder = mkdtempSync(join(tmpdir(), 'live-sqlite-'))
 afterAll(() => rmSync(folder, { recursive: true, force: true }))
 const telefunc = (globalThis as any)._telefunc
-const calls: AsyncLocalStorage<object> = (telefunc['getContext/async.ts'].asyncStore ??= new AsyncLocalStorage())
+const calls: AsyncLocalStorage<object> = (telefunc['context/context.ts'].asyncStore ??= new AsyncLocalStorage())
 
 let files = 0
 /** A connection on a new file, which `setup` creates; wrapped before it, unless `wrap` is `'later'`. */

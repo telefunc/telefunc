@@ -12,7 +12,7 @@ import { liveDatabaseOf } from './database.js'
 import { readLive } from '../engine/liveQuery.js'
 
 const telefunc = (globalThis as any)._telefunc
-const calls: AsyncLocalStorage<object> = (telefunc['getContext/async.ts'].asyncStore ??= new AsyncLocalStorage())
+const calls: AsyncLocalStorage<object> = (telefunc['context/context.ts'].asyncStore ??= new AsyncLocalStorage())
 
 /** A stand-in for a Worker's D1 binding (`env.DB`), on a node:sqlite database in memory: the parts `@telefunc/live`
  *  calls. */

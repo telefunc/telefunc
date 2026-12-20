@@ -58,7 +58,7 @@ const liveDb = liveDrizzle(drizzle({ client: live.pool }))
 
 // ── Clients watching their own user's todos ──
 
-const store: AsyncLocalStorage<object> = ((globalThis as any)._telefunc['getContext/async.ts'].asyncStore ??=
+const store: AsyncLocalStorage<object> = ((globalThis as any)._telefunc['context/context.ts'].asyncStore ??=
   new AsyncLocalStorage())
 const REQUEST_CONTEXT = Symbol.for('telefunc.requestContext')
 

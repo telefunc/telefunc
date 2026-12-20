@@ -12,7 +12,7 @@ import { readLive } from '../engine/liveQuery.js'
 import type { LiveCell } from '../live/live.js'
 import { emptyPGlite } from '../test/pglite.js'
 
-const store = ((globalThis as any)._telefunc['getContext/async.ts'].asyncStore ??= new AsyncLocalStorage())
+const store = ((globalThis as any)._telefunc['context/context.ts'].asyncStore ??= new AsyncLocalStorage())
 
 /** A live read of `text`, as a telefunction runs one: its rows, and how many stale signals it got since. */
 async function watched(pglite: PGlite, text: string) {
@@ -121,7 +121,7 @@ describe('a live read on a transport confirming its listeners later', () => {
         listening.add(key)
         const { promise, resolve } = Promise.withResolvers<void>()
         confirmations.push(resolve)
-        return { ready: promise, unsubscribe: () => listening.delete(key) }
+        return { opened: promise, unsubscribe: () => listening.delete(key) }
       },
       listenBinary: () => () => {},
       send: () => ({ seq: 0, timestamp: 0 }),

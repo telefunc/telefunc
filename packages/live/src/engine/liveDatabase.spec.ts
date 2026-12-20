@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest'
 import type { Catalog } from '../core/catalog.js'
 import { type Engine, LiveDatabase } from './liveDatabase.js'
 
-const store = ((globalThis as any)._telefunc['getContext/async.ts'].asyncStore ??= new AsyncLocalStorage())
+const store = ((globalThis as any)._telefunc['context/context.ts'].asyncStore ??= new AsyncLocalStorage())
 
 function onHost<T>(id: string, call: () => T): T {
   return store.run({ [Symbol.for('telefunc.channelMux')]: { hostId: id, hostLocals: new Map() } }, call)

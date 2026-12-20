@@ -10,7 +10,7 @@ import { liveDatabaseOf } from './database.js'
 import { readLive } from '../engine/liveQuery.js'
 import { emptyPGlite } from '../test/pglite.js'
 
-const store = ((globalThis as any)._telefunc['getContext/async.ts'].asyncStore ??= new AsyncLocalStorage())
+const store = ((globalThis as any)._telefunc['context/context.ts'].asyncStore ??= new AsyncLocalStorage())
 
 it('gives identical live reads of two postgres.js clients each its own rows, and shares those of one client', async () => {
   const pglite = await emptyPGlite()

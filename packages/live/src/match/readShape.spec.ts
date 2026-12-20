@@ -97,7 +97,7 @@ async function liveAfter(schema: string, read: (db: ReturnType<typeof liveDb>) =
   await pglite.exec(schema)
   const db = liveDb(pglite)
   // A telefunction call, as telefunc's server runs one: the response sends the `Live`.
-  const store = ((globalThis as any)._telefunc['getContext/async.ts'].asyncStore ??= new AsyncLocalStorage())
+  const store = ((globalThis as any)._telefunc['context/context.ts'].asyncStore ??= new AsyncLocalStorage())
   const live = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => read(db).live())
   const [sent, before] = [live.send(), await read(db)]
   let stale = false

@@ -131,9 +131,10 @@ class ChangeFeed {
   private subscribe(table: string): Listening {
     // Numbered by this subscription's transport: one replacing it numbers its messages anew.
     const received: Received = { highest: undefined, recent: [] }
-    const subscription = this.plane().subscribe(this.route(table), (payload, { seq }) =>
-      this.receive(table, payload, seq, received),
-    )
+    const subscription = this.plane().subscribe({
+      route: this.route(table),
+      listener: (payload, { seq }) => this.receive(table, payload, seq, received),
+    })
     // Closed at once, it failed: the next read subscribes again.
     if (subscription.state() === 'closed') return { subscription, holders: 0, stopFollowing: () => {} }
     const listening: Listening = {
