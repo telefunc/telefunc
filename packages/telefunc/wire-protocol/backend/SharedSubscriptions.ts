@@ -150,6 +150,8 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
   private unobserve: (() => void) | null = null
   /** Allocated on the first early message. Null once startup ends, including the drain of messages listeners add. */
   private early: { messages: Fifo<EarlyMessage<Kind>>; memory: MemoryAccount } | null | undefined
+  /** Set when startup overflowed inside `subscribe()`, to report once the returned attempt stops. */
+  private unreported: Error | null = null
   /** It stopped or closed: what the attempt says from here on is ignored. */
   private finished = false
 
@@ -249,11 +251,13 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
       attempt = this.owner.driver.subscribe(this.source, this, this.holder)
     } catch (error) {
       if (!this.finished) this.close(error)
+      else this.reportUnreported()
       return
     }
     // A driver can deliver synchronously inside subscribe(), before there is an attempt to stop.
     if (this.finished) {
       if (attempt.state() !== 'closed') stopLogged(() => attempt.unsubscribe())
+      this.reportUnreported()
       return
     }
     this.attempt = attempt
@@ -286,11 +290,23 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
     this.clearEarly()
   }
 
-  /** Closed first: stopping its attempt may remove a consumer, which then still gets the failure. */
+  /** Terminated first so a consumer removed by stopping the attempt still gets the failure; reported only once the
+   *  attempt has stopped, so `onBug` can subscribe again without overlapping it. */
   private failStartup(error: unknown): void {
     const attempt = this.attempt
-    this.close(error)
-    if (attempt !== null) stopLogged(() => attempt.unsubscribe())
+    const report = this.terminate(error)
+    if (attempt === null) {
+      this.unreported = report
+      return
+    }
+    stopLogged(() => attempt.unsubscribe())
+    handleCallbackBug(report)
+  }
+
+  private reportUnreported(): void {
+    const report = this.unreported
+    this.unreported = null
+    if (report !== null) handleCallbackBug(report)
   }
 
   private clearEarly(): void {
@@ -303,10 +319,14 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
     this.enter('lost')
   }
 
-  /** Its consumers' `ready` rejects: with the store's `BackendError` itself where the store refused it, else with this
-   *  error, the driver's `reason` as its cause. Closed with a `reason`, it failed, which is reported once as this error,
-   *  however many consumers share it; without one, the backend ended it on purpose. */
   private close(reason: unknown): void {
+    const error = this.terminate(reason)
+    if (reason !== undefined) handleCallbackBug(error)
+  }
+
+  /** Its consumers' `ready` rejects: with the store's `BackendError` itself where the store refused it, else with this
+   *  error, the driver's `reason` as its cause. */
+  private terminate(reason: unknown): Error {
     this.finish()
     const error = new Error(`Backend subscription closed: ${this.key}`, reason === undefined ? {} : { cause: reason })
     // Known before any consumer hears of the close.
@@ -315,7 +335,7 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
     if (this.current === 'ready') this.latestReadiness = createReadiness()
     this.enter('closed')
     this.latestReadiness.reject(this.failure)
-    if (reason !== undefined) handleCallbackBug(error)
+    return error
   }
 
   /** Checked once for all consumers; one that fails is reported and dropped. */
