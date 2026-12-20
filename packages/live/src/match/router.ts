@@ -1,5 +1,6 @@
 export { Router }
 
+import { getOrCreate } from 'telefunc/__internal'
 import type { Column } from '../core/catalog.js'
 import { valueKey } from '../core/types.js'
 import type { Row, Change } from '../core/vocabulary.js'
@@ -42,10 +43,10 @@ class Router {
         continue
       }
       const { column } = route
-      const { byValue } = entryOf(index.byColumn, column.name, () => ({ column, byValue: new Map() }))
+      const { byValue } = getOrCreate(index.byColumn, column.name, () => ({ column, byValue: new Map() }))
       for (const key of route.keys)
         file(
-          entryOf(byValue, key, () => new Set()),
+          getOrCreate(byValue, key, () => new Set()),
           byValue,
           key,
         )
@@ -128,18 +129,8 @@ class Router {
   }
 
   private index(table: string): TableIndex {
-    return entryOf(this.tables, table, () => ({ byColumn: new Map(), unrouted: new Set() }))
+    return getOrCreate(this.tables, table, () => ({ byColumn: new Map(), unrouted: new Set() }))
   }
-}
-
-/** The value of `key` in `map`, set to `create()` first when it has none. */
-function entryOf<K, V>(map: Map<K, V>, key: K, create: () => V): V {
-  let value = map.get(key)
-  if (value === undefined) {
-    value = create()
-    map.set(key, value)
-  }
-  return value
 }
 
 function rowsOf(change: Change): Row[] {
