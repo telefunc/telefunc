@@ -150,7 +150,7 @@ type ClientReviverContext = {
     ack?: boolean
     maxFrameBytes?: number
   }): ClientChannel<ClientToServer, ServerToClient>
-  createBroadcast<T = unknown, Publish = T>(opts: {
+  createBroadcastChannel<T = unknown, Publish = T>(opts: {
     channelId: string
     key: string
     maxFrameBytes?: number
