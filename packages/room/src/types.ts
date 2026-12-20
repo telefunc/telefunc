@@ -61,6 +61,11 @@ type ReadonlyMeta<T> = T extends Map<infer K, infer V>
         ? { readonly [K in keyof T]: ReadonlyMeta<T[K]> }
         : T
 
+/** A presence update: the presence's keys, where an optional one also takes `undefined`, which deletes it. */
+type PresenceUpdate<T> = {
+  readonly [K in keyof T]: undefined extends T[K] ? ReadonlyMeta<T[K]> | undefined : ReadonlyMeta<T[K]>
+}
+
 /** A verified sender: a plain `{ id, meta, identity }`, or a live `RemoteParticipant`, which has the same fields. */
 type Sender<P extends ParticipantMeta = ParticipantMeta> = {
   readonly id: string
@@ -364,7 +369,7 @@ type LocalParticipant<
    *  second, keeps it in memory only, and removes it when you leave. Pass `null` to clear it. */
   setPresence(presence: ReadonlyMeta<Pres> | null): void
   /** Merge presence per key; `undefined` deletes an optional key. */
-  updatePresence(presence: ReadonlyMeta<Pres>): void
+  updatePresence(presence: PresenceUpdate<Pres>): void
 
   leave(): Promise<void>
   /** You left. `cause.type` says how: `'left'` (you), `'removed'` (kicked, with the kick's `reason`), `'closed'` (the
