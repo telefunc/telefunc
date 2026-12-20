@@ -255,7 +255,7 @@ function distinctColumns(select: Node, top: Scope, analysis: Analysis): Column[]
     columns.push(found!.column)
   }
   // An order by another column would be a hidden column too: part of each output row, telling apart equal rows.
-  const sorted = sortExpressions(select).map((expression) => sortColumn(expression, top))
+  const sorted = sortExpressions(select, top).map((expression) => sortColumn(expression, top))
   if (sorted.some((found) => found?.alias !== alias || !columns.includes(found!.column))) return undefined
   return columns.every(hasCanonicalText) ? columns : undefined
 }
@@ -287,7 +287,7 @@ function sortKeys(select: Node, scope: Scope): ScopedSortKey[] | undefined {
   // Without `ORDER BY` the database returns the rows in any order.
   if (!select.sortClause) return undefined
   const keys: ScopedSortKey[] = []
-  const expressions = sortExpressions(select)
+  const expressions = sortExpressions(select, scope)
   for (const [i, item] of (select.sortClause as Node[]).entries()) {
     const sortBy = item.SortBy
     const found = sortColumn(expressions[i], scope)

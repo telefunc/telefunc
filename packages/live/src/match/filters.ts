@@ -63,9 +63,9 @@ function unqualifiedColumn(name: string, scope: Scope): { alias: Scoped; column:
   return undefined
 }
 
-/** The expression each `ORDER BY` item of `select` sorts by: the select list's item it names by position or by name,
- *  else itself; `undefined` when its position can't be told. */
-function sortExpressions(select: Node): (Node | undefined)[] {
+/** The expression each `ORDER BY` item of `select`, analyzed in `scope`, sorts by: the select list's item it names by
+ *  position or by name, else itself; `undefined` when its position can't be told. */
+function sortExpressions(select: Node, scope: Scope): (Node | undefined)[] {
   const targets = (select.targetList ?? []) as Node[]
   return ((select.sortClause ?? []) as Node[]).map(({ SortBy: { node } }) => {
     if (node.A_Const?.ival) {
@@ -76,13 +76,17 @@ function sortExpressions(select: Node): (Node | undefined)[] {
     }
     const fields = node.ColumnRef && names(node.ColumnRef.fields)
     // A qualified name is a column of the input; an unqualified one names an item of the select list first.
-    return fields?.length === 1 ? sortedByName(targets, fields[0]!, node) : node
+    return fields?.length === 1 ? sortedByName(targets, fields[0]!, node, scope) : node
   })
 }
 
 /** The expression an `ORDER BY name` sorts by: the select list's item named so, else the input column `node`;
  *  `undefined` when that can't be told. */
-function sortedByName(targets: Node[], name: string, node: Node): Node | undefined {
+function sortedByName(targets: Node[], name: string, node: Node, scope: Scope): Node | undefined {
+  // SQLite sorts by the first item so named, which may be a column a `*` before lists; Postgres fails the query.
+  const wildcard = targets.findIndex((t) => wildcardMayList(t.ResTarget.val, name, scope))
+  const item = targets.findIndex((t) => (t.ResTarget.name ?? implicitName(t.ResTarget.val)) === name)
+  if (wildcard !== -1 && item > wildcard) return undefined
   // Two items of one name fail the query, unless they're the same expression.
   const labeled = targets.filter((t) => t.ResTarget.name === name)
   if (labeled.length > 0) return labeled.length === 1 ? labeled[0]!.ResTarget.val : undefined
@@ -90,6 +94,18 @@ function sortedByName(targets: Node[], name: string, node: Node): Node | undefin
   if (unlabeled.some((val) => !implicitName(val))) return undefined
   const named = unlabeled.filter((val) => implicitName(val) === name)
   return named.length > 1 ? undefined : (named[0] ?? node)
+}
+
+/** Whether the item `val` of the select list of `scope` is a `*` or a `t.*` that may list a column named `name`: one of
+ *  its tables has one, or a subquery or function in its `FROM` may. */
+function wildcardMayList(val: Node, name: string, scope: Scope): boolean {
+  const fields = val.ColumnRef ? names(val.ColumnRef.fields) : []
+  if (fields.at(-1) !== '*') return false
+  const qualifier = fields.at(-2)
+  const listed = (each: string) => qualifier === undefined || each === qualifier
+  if ([...scope.opaque].some(listed)) return true
+  if ([...scope.aliases].some(([each, alias]) => listed(each) && alias.table.column.has(name))) return true
+  return [...scope.lineages].some(([each, lineage]) => listed(each) && lineage.columns.has(name))
 }
 
 /** The name Postgres gives an item of the select list without `AS`, when it's that of its column or function:

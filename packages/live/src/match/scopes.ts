@@ -67,7 +67,7 @@ function analyzeSelect(stmt: Node, parent: Scope | undefined, analysis: Analysis
   for (const analyzeSubquery of from.subqueries) analyzeSubquery()
   for (const filter of from.filters) analyzeFilter(filter, scope, analysis, flags)
   // An item a page is ordered by decides which outer rows the page holds.
-  const ordered = flags.top ? pageOrder(stmt) : []
+  const ordered = flags.top ? pageOrder(stmt, scope) : []
   for (const target of (stmt.targetList ?? []) as Node[]) {
     const ordersPage = ordered.includes(undefined) || ordered.includes(target.ResTarget.val)
     analyzeExpression(target, scope, analysis, { outputOnly: flags.outputOnly || (flags.top && !ordersPage) })
@@ -130,14 +130,14 @@ function unpairFilteredSides(from: FromItems): void {
 }
 
 /** What tests the rows past their joins' `ON`: the `WHERE`, an inner join's `ON`, and the order of a page. */
-function pastJoins({ select, filters }: FromItems): (Node | undefined)[] {
+function pastJoins({ select, scope, filters }: FromItems): (Node | undefined)[] {
   const tests = filters.filter((filter) => !filter.nullableOnly).map((filter) => filter.conjunct)
-  return [...tests, ...pageOrder(select)]
+  return [...tests, ...pageOrder(select, scope)]
 }
 
 /** The expressions a page is ordered by (`sortExpressions()`); none without `LIMIT` or `OFFSET`. */
-function pageOrder(select: Node): (Node | undefined)[] {
-  return select.limitCount || select.limitOffset ? sortExpressions(select) : []
+function pageOrder(select: Node, scope: Scope): (Node | undefined)[] {
+  return select.limitCount || select.limitOffset ? sortExpressions(select, scope) : []
 }
 
 /** Whether `nodes` may use a column of the alias `name`, in their subqueries too: a column it `has`, unqualified. An

@@ -643,6 +643,30 @@ describe('SQLite capture', () => {
       'update n set rowid = 5 where rowid = 1',
     ],
     [
+      'the column a page is ordered by the name of, which a * before the item named so lists',
+      'select p.*, p.id as v, p.id as stable from p order by v limit 1',
+      'update c set w = 1',
+      'insert into p values (5, 0)',
+    ],
+    [
+      'the item a page is ordered by the name of, before a * listing a column so named',
+      'select p.id as v, p.*, p.id as stable from p order by v limit 1',
+      'update p set v = 0 where id = 3',
+      'delete from p where id = 1',
+    ],
+    [
+      'the item a page is ordered by the name of, past a * listing no column so named',
+      'select p.*, p.id as other from p order by other limit 1',
+      'update p set v = 0 where id = 3',
+      'delete from p where id = 1',
+    ],
+    [
+      'the column a page is ordered by the name of, which a * lists',
+      'select * from p order by v limit 1',
+      'update p set v = 9 where id = 3',
+      'update p set v = 0 where id = 3',
+    ],
+    [
       'the columns a natural join compares',
       'select p.id from p natural join c',
       'update c set w = 1',
