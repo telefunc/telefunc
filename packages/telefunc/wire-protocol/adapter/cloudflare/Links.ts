@@ -557,11 +557,11 @@ class Links {
   private replace(superseded: Entry, entry: Entry): void {
     const { answer, bytes, replaced } = superseded
     this.replacedHolders.delete(superseded)
-    const holds = entry.replacedBytes + superseded.replacedBytes + bytes
+    const holds = superseded.replacedBytes + bytes
     while (this.replacedBytes + bytes > HARD_QUEUE_BYTES) {
       let victim: Entry | undefined
       for (const holder of this.replacedHolders) {
-        if (holder !== entry && holder.replacedBytes > (victim?.replacedBytes ?? holds)) victim = holder
+        if (holder.replacedBytes > (victim?.replacedBytes ?? holds)) victim = holder
       }
       if (victim === undefined) break
       for (const waiter of this.release(victim)) waiter.resolve({ kind: 'dropped' })
@@ -573,7 +573,6 @@ class Links {
     } else {
       answer.resolve({ kind: 'dropped' })
     }
-    replaced.push(...entry.replaced)
     entry.replaced = replaced
     entry.replacedBytes += superseded.replacedBytes
     if (entry.replacedBytes > 0) this.replacedHolders.add(entry)
