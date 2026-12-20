@@ -148,7 +148,10 @@ class UploadChain {
 
   private open(index: number): OpeningUpload {
     const upload = this.openUpload(index)
-    const timer = setTimeout(() => this.openTimedOut(upload), this.options.openTimeoutMs)
+    const timer = setTimeout(
+      () => this.fail({ kind: index === 0 ? 'probe-failed' : 'wire-lost', sticky: false }),
+      this.options.openTimeoutMs,
+    )
     void this.readEnd(upload)
     return { upload, timer }
   }
@@ -157,12 +160,6 @@ class UploadChain {
     const { requests, id } = this.options
     const { upload, headerBytes } = openStreamUpload(requests, { connId: id, uplink: index }, { expects: '200' })
     return { ...upload, index, bodyBytes: headerBytes, messages: 0 }
-  }
-
-  private openTimedOut(upload: ChainUpload): void {
-    const state = this.state
-    if (state.tag === 'closed' || state.next?.upload !== upload) return
-    this.fail({ kind: state.tag === 'opening' ? 'probe-failed' : 'wire-lost', sticky: false })
   }
 
   private async readEnd(upload: ChainUpload): Promise<void> {
