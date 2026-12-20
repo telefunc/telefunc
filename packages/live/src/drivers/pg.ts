@@ -80,6 +80,8 @@ const CAPTURED = Symbol.for('@telefunc/live/captured')
 const RESERVATION = Symbol('reservation')
 /** Type parsers that keep each value's text: a shared read's callers each parse it their own way. */
 const AS_TEXT = { getTypeParser: () => (text: string) => text }
+/** How many rows of ours a cursor reads at once when the app's statement returns none. */
+const HIDDEN_BATCH = 256
 /** The follow-up queries of ours a client still runs, one after the other; settles once they all ended. */
 const followingUp = new WeakMap<PgClient, Promise<void>>()
 /** The pools and the clients of no pool captured, numbered (`rowFormOf()`). */
@@ -413,6 +415,9 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
     /** Postgres runs a write to its end on the first read, and gives its rows a batch at a time: closed before its
      *  last ones, the rows it changed are unknown. */
     let rowsRead: 'none' | 'some' | 'all' = 'none'
+    /** The rows Postgres returned: when the app's statement returns none (`oursOnly`), one for each row it wrote. */
+    let returned = 0
+    let oursOnly = false
     let sent = false
     let cancelled = false
     let ended: (() => void) | undefined
@@ -430,6 +435,7 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
     cursor.emit = (event, ...args) => {
       if (event === 'row') {
         if (rowsRead === 'none') rowsRead = 'some'
+        returned++
         // Past the limit they aren't kept: a cursor reads rows a batch at a time to keep memory low.
         hiddenRows = keepHiddenValues([args[0]], hidden, Array.isArray(args[0]), hiddenRows)
         // The app's statement returns no rows: only ours do.
@@ -442,32 +448,40 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
       rowsRead = 'all'
       commandComplete(message)
     }
-    /** The reads asked whose rows haven't come, and a close asked after them before the cursor was sent: `pg` sends
-     *  those reads first once it sent the cursor, and the close once their rows came. */
+    /** The reads asked whose rows haven't come, and the closes asked after them before the cursor was sent or while
+     *  they read a write to its end: one close is sent once their rows came. */
     let reading = 0
-    let closeAfterReads: ((err?: Error) => void) | undefined
+    let closesAfterReads: ((err?: Error) => void)[] = []
     const read = cursor.read.bind(cursor)
     cursor.read = (count, callback) => {
       if (!callback)
         return new Promise((resolve, reject) => cursor.read(count, (err, rows) => (err ? reject(err) : resolve(rows))))
       reading++
-      return read(count, (err, rows, result) => {
+      const delivered = (err: Error | null, rows: unknown[], result: unknown) => {
+        // Its rows are all ours: read on to the write's end, else the app's empty batch would look like the end.
+        if (!err && rows.length > 0 && rowsRead !== 'all' && oursOnly)
+          return read(Math.max(count, HIDDEN_BATCH), delivered)
         reading--
-        if (reading === 0 && closeAfterReads) {
-          close(closeAfterReads)
-          closeAfterReads = undefined
+        if (reading === 0 && closesAfterReads.length > 0) {
+          const closes = closesAfterReads
+          closesAfterReads = []
+          close((closeErr) => {
+            for (const closed of closes) closed(closeErr)
+          })
         }
         callback(err, err || statement!.returnsRows ? rows : [], err ? result : resultOf(result))
-      })
+      }
+      return read(count, delivered)
     }
     cursor.close = (callback) => {
       if (!callback)
         return new Promise<void>((resolve, reject) => cursor.close((err) => (err ? reject(err) : resolve())))
-      if (sent) return close(callback)
-      if (reading > 0) {
-        closeAfterReads = callback
+      // Before it was sent, or while a write returning no rows is read to its end, it closes once those reads ended.
+      if (reading > 0 && (!sent || oursOnly)) {
+        closesAfterReads.push(callback)
         return
       }
+      if (sent) return close(callback)
       // Closed before it was sent, with nothing to read: it never is, and `pg`'s close calls back at once.
       cancelled = true
       settle()
@@ -477,8 +491,9 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
     observer.ready = settle
     const begin = (s: AppStatement) => {
       statement = s
+      oursOnly = !s.returnsRows
       hidden = hiddenNames(s)
-      visible = visibleResult(s)
+      visible = visibleResult(s, () => returned)
       // Closed while it was planned: not sent, it changed nothing.
       if (cancelled) queueFollowUps(s.succeeded([]))
       else sent = true
@@ -490,15 +505,22 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
 
 /** How a cursor's result reaches its caller: its own when the statement adds no column; else its own properties as
  *  `pg` fills them, copied at each delivery, with one list of fields without the hidden ones, and neither fields nor
- *  rows when the app's statement returns none. */
-function visibleResult(statement: AppStatement): (result: PgResult) => PgResult {
+ *  rows when the app's statement returns none: its count, once it ended, is then the rows it wrote (`returned`), which
+ *  Postgres counts for the last batch only. */
+function visibleResult(statement: AppStatement, returned: () => number): (result: PgResult) => PgResult {
   if (statement.hiddenColumns === 0 && statement.returnsRows) return (result) => result
   let visible: PgResult | undefined
   let fields: PgResult['fields'] | undefined
   return (result) => {
     visible ??= Object.create(Object.getPrototypeOf(result)) as PgResult
     fields ??= statement.returnsRows ? result.fields.slice(0, result.fields.length - statement.hiddenColumns) : []
-    return Object.assign(visible, result, { fields }, !statement.returnsRows && { rows: [] })
+    const ended = result.rowCount !== null
+    return Object.assign(
+      visible,
+      result,
+      { fields },
+      !statement.returnsRows && { rows: [], ...(ended && { rowCount: returned() }) },
+    )
   }
 }
 

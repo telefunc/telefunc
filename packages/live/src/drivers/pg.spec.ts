@@ -500,3 +500,87 @@ it('runs a live read asking its role before the statement the app sends after it
   client.release()
   await end()
 })
+
+/** A write returning no rows through a cursor of `pool`, a read of `count` rows: what it gives, what another connection
+ *  then sees, and the client's next query, sent without closing the cursor unless it `closesAtOnce`, right after the
+ *  read. */
+async function writeThroughCursor(
+  pool: pg.Pool,
+  text: string,
+  count: number,
+  closesAtOnce: boolean,
+): Promise<unknown[]> {
+  const [client, other] = [await pool.connect(), await pool.connect()]
+  const cursor = client.query(new Cursor(text))
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  const reading = new Promise((resolve, reject) =>
+    cursor.read(count, (err, rows, result) => {
+      if (err) return reject(err)
+      const { rowCount, command, fields } = result as pg.QueryResult
+      resolve({ rows, rowCount, command, fields, state: (cursor as unknown as { state: string }).state })
+    }),
+  )
+  const closing = closesAtOnce ? cursor.close() : undefined
+  const read = await reading
+  const seen = (await other.query('select sum(v)::int as sum from p')).rows
+  const next = (await client.query('select 3 as x')).rows
+  await (closing ?? cursor.close())
+  client.release()
+  other.release()
+  return [read, seen, next]
+}
+
+it.each([
+  ['more rows than read', 'update p set v = v + 1', 1, false],
+  ['more rows than read, closed at once', 'update p set v = v + 1', 1, true],
+  ['as many rows as read', 'update p set v = v + 1', 3, false],
+  ['fewer rows than read', 'update p set v = v + 1', 10, false],
+  ['no row', 'update p set v = v + 1 where id = 0', 1, false],
+] as const)(
+  'gives a write returning no rows through a cursor, changing %s, as unwrapped: done and committed after its first read',
+  async (_, text, count, closesAtOnce) => {
+    const pglite = await emptyPGlite()
+    const rows = 'insert into p values (1, 0), (2, 0), (3, 0)'
+    await pglite.exec(`create table p (id int primary key, v int); ${rows}`)
+    const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 4 })
+    await server.start()
+    const connectionString = `postgres://postgres@${server.getServerConn()}/postgres`
+    const unwrapped = new pg.Pool({ connectionString, max: 2 })
+    const expected = await writeThroughCursor(unwrapped, text, count, closesAtOnce)
+    const changed = text.includes('id = 0') ? 0 : 3
+    expect(expected).toEqual([
+      { rows: [], rowCount: changed, command: 'UPDATE', fields: [], state: 'done' },
+      [{ sum: changed }],
+      [{ x: 3 }],
+    ])
+    await pglite.exec(`truncate p; ${rows}`)
+    const pool = new pg.Pool({ connectionString, max: 2 })
+    liveDatabaseOf(pool, {})
+    const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+      readLive(() => pool.query('select v from p where id = $1', [3]), 'the spec'),
+    )
+    let stale = 0
+    cell.onStale(() => stale++)
+    cell.send()
+    expect(await writeThroughCursor(pool, text, count, closesAtOnce)).toEqual(expected)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(stale).toBe(changed === 0 ? 0 : 1)
+    await Promise.all([pool.end(), unwrapped.end()])
+    await server.stop()
+    await pglite.close()
+  },
+)
+
+it('calls back every close of a cursor asked with a read before it was sent', async () => {
+  const { pool, end } = await poolWatchingRow3()
+  const client = await pool.connect()
+  await client.query('select 1')
+  const cursor = client.query(new Cursor('select id from p order by id'))
+  const reading = cursor.read(1)
+  const closes = [cursor.close(), cursor.close()]
+  expect(await reading).toEqual([{ id: 1 }])
+  await Promise.all(closes)
+  expect((await client.query('select 2 as x')).rows).toEqual([{ x: 2 }])
+  client.release()
+  await end()
+})
