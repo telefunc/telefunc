@@ -20,12 +20,17 @@ import {
 } from 'telefunc/__internal'
 import type { DroppedCommit, LaneId, RoomSubscriptionSource } from '../backend/contract.js'
 import { encodeLaneKey } from '../backend/laneKey.js'
-import { encodeRoomRecord } from '../server/lanes/lanes.js'
 import { assert } from '../utils/assert.js'
 import { laneRoute, laneSlot, routeScope, type RouteInstallation } from './routes.js'
 import type { CommitWire, OperationWire, RegisterWire, RenewWire } from './RoomAuthority.js'
 import type { OperationArgs, OperationValue } from '../server/store/roomOperations.js'
-import { roomAuthorityStub, roomAuthorityTarget, type CloudflareRoomAuthorityStub } from './objects.js'
+import {
+  encodeOperationCall,
+  roomAuthorityStub,
+  roomAuthorityTarget,
+  type CloudflareRoomAuthorityStub,
+  type OperationCall,
+} from './objects.js'
 
 const ROOM_SESSION = Symbol.for('telefunc.room.cloudflareSession')
 const REGISTER_RETRY_MIN_MS = 100
@@ -104,11 +109,11 @@ class RoomSessionSubscriptions {
       wanted: () => attempt.state() !== 'closed' && options.wanted?.() !== false,
       paused: true,
     }
-    const payload = encodeRoomRecord(args)
+    const { call, bytes } = encodeOperationCall({ name: 'join', args })
     const wire = await this.grants.send(
       roomId,
       () => this.grantHere(roomId, callOptions),
-      (order) => this.carry(attempt, payload, order, { ...callOptions, bytes: payload.byteLength }),
+      (order) => this.carry(attempt, call, order, { ...callOptions, bytes }),
     )
     if (wire.kind === 'done' && wire.registered === true) attempt.registeredBy()
     return wire
@@ -119,7 +124,7 @@ class RoomSessionSubscriptions {
    *  if that came, and applies it once, so an operation whose answer was lost learns what it did. */
   private async carry(
     attempt: CloudflareRoomAttempt,
-    payload: Uint8Array,
+    call: OperationCall<'join'>,
     order: Promise<LeaseOrder>,
     options: CallOptions,
   ): Promise<OperationWire<OperationValue['join']> | 'regrant'> {
@@ -141,7 +146,7 @@ class RoomSessionSubscriptions {
         return (authority: CloudflareRoomAuthorityStub) => {
           sent = true
           attempt.sending()
-          return authority.runJoinWithInbox(inc, payload, { route: attempt.route, order: granted })
+          return authority.runJoinWithInbox(inc, call, { route: attempt.route, order: granted })
         }
       }
     }

@@ -40,16 +40,16 @@ import {
   currentCloudflareMember,
   markHandled,
 } from 'telefunc/__internal'
-import type { AcceptedCommitWire, OperationCall, OperationWire } from './RoomAuthority.js'
+import type { AcceptedCommitWire, OperationWire } from './RoomAuthority.js'
 import { currentRoomSessionSubscriptions } from './RoomSessionSubscriptions.js'
 import {
   ROOM_JOIN_DEADLINE_MS,
+  encodeOperationCall,
   openRegionDirectory,
   openRoomAuthority,
   type CloudflareRoomAuthorityStub,
 } from './objects.js'
-import { operationRequest, type RoomOperationRequest } from '../server/store/roomOperations.js'
-import { encodeRoomRecord } from '../server/lanes/lanes.js'
+import { operationRequest } from '../server/store/roomOperations.js'
 import { compareCodePoints } from '../utils/SortedIds.js'
 import { assert } from '../utils/assert.js'
 import { OPERATION_COMMIT_LANE, beforeOperation } from '../backend/operation.js'
@@ -143,11 +143,9 @@ class CloudflareRoomDriver implements RoomDriver {
     options?: OperationOptions,
   ): Promise<OperationResult<OperationValue[N]>> {
     await beforeOperation(options)
-    const request = operationRequest(operation, args)
-    const payload = operationPayload(request as RoomOperationRequest)
-    const call = (request.name === 'storeDmReply' ? request : { name: request.name, args: payload }) as OperationCall<N>
-    const answer = await this.call(roomId, (authority) => authority.runOperation(inc, call), payload.byteLength)
-    return operationResult(request.name, answer)
+    const { call, bytes } = encodeOperationCall(operationRequest(operation, args))
+    const answer = await this.call(roomId, (authority) => authority.runOperation(inc, call), bytes)
+    return operationResult(operation.name, answer)
   }
 
   /** As `runOperation()`. A join that waits for this session's inbox of its member, which the join registers, carries
@@ -234,12 +232,6 @@ class CloudflareRoomDriver implements RoomDriver {
   private bucketHere(): string {
     return currentCloudflareMember()?.bucket ?? this.locationFallback
   }
-}
-
-/** The bytes a call of `request` weighs on its link: a DM reply's, which goes as it is, or the encoded arguments that
- *  go in its place. */
-function operationPayload(request: RoomOperationRequest): Uint8Array {
-  return request.name === 'storeDmReply' ? request.args.reply : encodeRoomRecord(request.args)
 }
 
 /** The row limit of a Durable Object's SQLite storage, workerd's `MAX_ROW_LENGTH`

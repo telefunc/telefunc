@@ -1,5 +1,5 @@
 export { RoomAuthority }
-export type { AcceptedCommitWire, CommitWire, OperationCall, OperationWire, RegisterWire, RenewWire }
+export type { AcceptedCommitWire, CommitWire, OperationWire, RegisterWire, RenewWire }
 
 // A room's authority owns its time, state and fanout.
 
@@ -47,7 +47,6 @@ import { OPERATION_COMMIT_LANE, type OperationWrites } from '../backend/operatio
 import {
   ROOM_OPERATIONS,
   recordRequest,
-  type OperationArgs,
   type OperationName,
   type OperationValue,
   type RoomOperationRequest,
@@ -58,7 +57,13 @@ import { fieldsOf, numberOf, textOf } from '../shared/readers.js'
 import { reportLaneLost } from '../server/common/config.js'
 import { binaryLaneKeyPrefix, encodeLaneKey, everyMemberLaneKey, everyTrackLaneKey } from '../backend/laneKey.js'
 import { commitPreconditionHolds, isOpenIncarnation, publicHead, unheldRequiredCell } from '../backend/semantics.js'
-import { ROOM_JOIN_DEADLINE_MS, regionDirectoryStub, regionDirectoryTarget } from './objects.js'
+import {
+  ROOM_JOIN_DEADLINE_MS,
+  decodeOperationCall,
+  regionDirectoryStub,
+  regionDirectoryTarget,
+  type OperationCall,
+} from './objects.js'
 import { deleteRetained, installRetained, listRetained, readRetained, retainedOwner } from './retained.js'
 import { incarnationScopes, laneRoute, laneSlot, routeLease, routeScope, type RouteInstallation } from './routes.js'
 import {
@@ -113,10 +118,6 @@ const routeHolder = (holder: string, bucket: string): RouteHolder => ({ holder, 
 /** A commit the transaction accepted: its order, the lanes it reaches, and the session DOs subscribed to them then. */
 type AcceptedCommit = { kind: 'accepted'; mark: OrderingInfo; laneKeys: string[]; routes: RouteHolder[] }
 type CommitWire = AcceptedCommitWire | StaleCommit
-/** An operation as a call carries it: a DM reply as it is, any other as its encoded arguments. */
-type OperationCall<N extends OperationName = OperationName> =
-  | RoomOperationRequest<Extract<N, 'storeDmReply'>>
-  | { name: Exclude<N, 'storeDmReply'>; args: Uint8Array }
 /** An operation that ran, with its commit's receipt, or its incarnation stale, or the inbox lease it carried overtaken
  *  by a later write of its session's on that inbox. */
 type OperationWire<Value> =
@@ -335,9 +336,7 @@ class RoomAuthority {
     inc: string,
     request: OperationCall<N>,
   ): Promise<OperationWire<OperationValue[N]>> {
-    const { name, args } = request
-    const decoded = args instanceof Uint8Array ? { name, args: decodeRoomRecord(args) } : request
-    const wire = await this.operate(inc, decoded as RoomOperationRequest<N>, undefined)
+    const wire = await this.operate(inc, decodeOperationCall(request), undefined)
     assert(wire !== 'regrant') // only an inbox lease's write is under a grant
     return wire
   }
@@ -347,11 +346,10 @@ class RoomAuthority {
    *  the call was, its commit's loss included, and changes nothing. A join that writes nothing registers nothing. */
   async runJoinWithInbox(
     inc: string,
-    payload: Uint8Array,
+    join: OperationCall<'join'>,
     inbox: InboxLease,
   ): Promise<OperationWire<OperationValue['join']> | 'regrant'> {
-    const args = decodeRoomRecord(payload) as OperationArgs['join']
-    return this.operate(inc, { name: 'join', args }, { lease: inbox, valueOf: joinValueOf })
+    return this.operate(inc, decodeOperationCall(join), { lease: inbox, valueOf: joinValueOf })
   }
 
   private async operate<N extends OperationName>(
