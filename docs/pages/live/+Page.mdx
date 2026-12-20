@@ -15,7 +15,7 @@ Live database queries — end a read with `.live()`, and a client showing its ro
 npm install @telefunc/live
 ```
 
-Wrap your database once, where your app creates it, before its first query. The database client is a `pg.Pool` or `pg.Client`, a postgres.js `sql`, or a PGlite database, on Postgres 17 and above. Kysely and Prisma don't expose the pool they use: pass it as the second argument.
+Wrap your database once, where your app creates it, before its first query. The database client is a `pg.Pool` or `pg.Client`, a postgres.js `sql`, or a PGlite database, on Postgres 17 and above. Kysely and Prisma 8 don't expose the pool they use: pass it as the second argument.
 
 ```ts
 // database.ts
@@ -52,7 +52,7 @@ const pool = new pg.Pool({ connectionString })
 export const db = livePrisma(postgres({ contract, pg: pool }), pool)
 ```
 
-> There isn't any other setup: Telefunc finds `@telefunc/*` packages in your `package.json` and auto-loads them.
+> Telefunc finds `@telefunc/*` packages in your `package.json` and auto-loads them.
 
 ### SQLite
 
@@ -108,6 +108,8 @@ import { liveDrizzle } from '@telefunc/live/drizzle'
 export const db = liveDrizzle(drizzle(env.DB))
 ```
 
+With Kysely, pass the D1 binding its dialect uses as the second argument: `liveKysely(db, env.DB)`.
+
 {/* spellcheck-ignore:on */}
 ```jsonc
 // wrangler.jsonc
@@ -145,7 +147,7 @@ export function getDb() {
 }
 ```
 
-> The pools of one database share what `@telefunc/live` knows about it: its schema is read once, not on each request.
+> Pools with the same connection settings share what `@telefunc/live` knows about the database, such as its schema: a pool per request doesn't read it again.
 
 
 ## Usage
@@ -169,16 +171,18 @@ export async function onAddTodo(userId: number, text: string) {
 }
 ```
 
-The same read with Kysely and with Prisma:
+The same read with Kysely and with Prisma 8:
 
 ```ts
+// Kysely
 await db.selectFrom('todos').selectAll().where('userId', '=', userId).orderBy('id').live()
+// Prisma on Postgres
 await db.orm.public.Todo.where({ userId }).orderBy((todo) => todo.id.asc()).live()
+// Prisma on SQLite
+await db.orm.Todo.where({ userId }).orderBy((todo) => todo.id.asc()).live()
 ```
 
-`.live()` runs the query and resolves to a `Live<Todo[]>`: the rows are its `data`. Reads without `.live()`, and writes, run as before.
-
-> Forgetting `.live()` is a type error where the client uses the telefunction: `watch()` below takes a telefunction returning a `Live`.
+The query returns a `Live<Todo[]>`. Read the rows from its `data` property. Reads without `.live()`, and writes, run as before.
 
 ### With TanStack Query
 
@@ -196,7 +200,9 @@ const { data: todos } = useQuery({
 })
 ```
 
-`todos` is the rows. The query's data updates when a write changes the rows `onGetTodos()` read. When the telefunction fails on a refetch, for example with an `Abort()`, the query gets its error.
+The query's data updates when a write changes the rows `onGetTodos()` read. When the telefunction fails on a refetch, for example with an `Abort()`, the query gets its error.
+
+> Forgetting `.live()` is a type error: `watch()` takes a telefunction returning a `Live`.
 
 A query rendered on the server shows its rows in the HTML, then fetches once more in the browser to go live. On a query with `staleTime: 'static'`, which TanStack Query never refetches, `watch()` throws.
 
@@ -257,9 +263,7 @@ export async function onGetOpenCount(userId: number) {
 }
 ```
 
-The derived value changes when a value its callback read changes.
-
-> `derived()` runs the callback once. When a value it read changes, the client calls your telefunction again.
+> The callback runs once. When a value it read changes, the client calls your telefunction again.
 
 A telefunction returns a `Live` as its value, not inside an object or an array. To return several, combine them with `derived()`:
 
@@ -291,7 +295,9 @@ A client refetches when a committed write, through a wrapped database, changes r
 
 When `@telefunc/live` can't tell whether a write changed the result (a function call in the query, a statement it doesn't follow, a write of more than 10,000 rows), it refetches. On SQLite through better-sqlite3, `bun:sqlite` or Prisma, a write of more than 1,000 rows refetches every query of the tables it writes.
 
-On Postgres, row precision needs your role to `SELECT` every column of the tables a query reads and a write writes: otherwise a write refetches every query of the tables it writes, and a query refetches on more writes to its tables. When row-level security applies to your role, a write without `.returning()` refetches every query of its table. When a statement may have switched roles, the next live read or write that needs the role can take one extra round trip.
+On Postgres, a write refetches every query of the tables it writes, and a query refetches on more writes to its tables, when your role can't `SELECT` every column of the tables they read and write. With row-level security on your role, so does a write without `.returning()`.
+
+> When a statement may have switched roles, the next live read or write that needs the role can take one extra round trip.
 
 The refetch is an ordinary call of your telefunction: its <Link href="/permissions">permission checks</Link> run again, and no row is sent to a client otherwise. Writes that don't go through your app (another app, a migration, `psql`) aren't seen.
 
@@ -300,20 +306,22 @@ The refetch is an ordinary call of your telefunction: its <Link href="/permissio
 
 A query that keeps changing refetches at most every 100 ms, one refetch at a time, and while its `Live` is open, the last change the client is told of is always fetched.
 
-When many queries change at once, for example a public feed, the server tells clients to refetch as fast as it can serve them: right away while it has time to spare, in turn while it's busy. Writes stay fast, and results update as often as the server can afford.
+When many queries change at once, for example a public feed, the server tells clients to refetch as fast as it can serve them: right away while it has time to spare, in turn while it's busy.
 
 On Postgres, identical queries (same SQL, same parameters, same connection pool or client) refetching at the same time can run once on the database, outside a transaction and on connections whose settings no statement changed. Your telefunction still runs for each client, with its permission checks. A query calling a volatile function, such as `random()` or `nextval()`, runs for each client, and so may one returning a value your driver parses into a class of your own.
 
-After a statement that may change a setting (`SET`, `set_config()`, a `DO` block, a procedure or a function of yours), the queries on its connection run on their own: until its transaction ends for a `LOCAL` setting, else until `RESET ALL`, `DISCARD ALL` or the connection closes. On postgres.js, which doesn't tell which connection ran a statement, the queries of its client run on their own for good after a setting that isn't `LOCAL`.
+Queries stop sharing their runs on a connection that ran a statement which may change a setting (`SET`, `set_config()`, a `DO` block, a procedure or a function of yours).
+
+> They share again once its transaction ends for a `LOCAL` setting, else after `RESET ALL`, `DISCARD ALL` or once the connection closes. On postgres.js, which doesn't tell which connection ran a statement, the queries of its client stop sharing for good after a setting that isn't `LOCAL`.
 
 > Bun and Deno don't report how busy the server is: there, clients are told right away.
 
 
 ## Multiple servers
 
-On several servers, a write refetches the queries on every server through the backend <Link href="/channel#broadcast">Broadcast</Link> uses: <Link href="/redis">install Redis</Link> on Node, and on Cloudflare Workers it's built in. With neither a backend nor another transport (below), a write is seen by the server that made it only. When a subscription loses readiness or a later sequence number reveals a gap, every query of that table refetches.
+On several servers, a write refetches the queries on every server through the backend <Link href="/channel#broadcast">Broadcast</Link> uses: on Node, <Link href="/redis">install Redis</Link> and configure <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>; on Cloudflare Workers it's built in. With neither a backend nor another transport (below), a write is seen by the server that made it only. When a subscription loses readiness or a later sequence number reveals a gap, every query of that table refetches.
 
-> To carry the changes over another transport, pass a <Link href="/broadcast-config">`BroadcastTransport`</Link> as `transport`: `liveDrizzle(db, { transport })`, `liveKysely(db, pool, { transport })`, `livePrisma(prisma, pool, { transport })`.
+> To carry the changes over another transport, pass a <Link href="/broadcast-config">`BroadcastTransport`</Link> as `transport`: `liveDrizzle(db, { transport })`, `liveKysely(db, pool, { transport })`, `livePrisma(prisma, pool, { transport })`. It carries the rows a write changed, every column of them, so keep it between your servers: a browser only receives a signal to refetch.
 
 
 ## See also
