@@ -51,8 +51,9 @@ type LossyOutcome<T> = { kind: 'sent' | 'replaced'; answer: T } | { kind: 'dropp
 
 /** A lossy frame's `slot`, which a newer frame of it replaces while both wait, and the `barrier` it keeps its order
  *  with, its slot unless given: no frame passes a waiting frame of its barrier, and a reliable one ends the replacement
- *  of those. */
-type Order = { slot: string; barrier: string } | { slot?: undefined; barrier?: string }
+ *  of those. Its `lossySince` is when the oldest frame it replaces or may replace joined the queue, or it did where
+ *  there is none. */
+type Order = { slot: string; barrier: string; lossySince: number } | { slot?: undefined; barrier?: string }
 type Entry = PendingFrame &
   Order & {
     answer: Deferred<unknown>
@@ -67,6 +68,7 @@ type Entry = PendingFrame &
      *  larger than `LARGE_BYTES`. */
     batched: boolean
   }
+type LossyEntry = Extract<Entry, { slot: string }>
 /** Frames that go as one take, the calls their answers settle, and whether its carrier's pace let it go. */
 type PendingTake = { frames: Frame[]; answers: Deferred<unknown>[]; paced: boolean }
 type OpenCarrier = {
@@ -85,7 +87,7 @@ type Timer = { timer: ReturnType<typeof setTimeout>; done: Deferred<void> }
 type Line = PressureLine<Entry> & {
   target: LinkTarget
   /** By barrier, then slot, the waiting lossy frame a newer one of that slot replaces. */
-  slots: Map<string, Map<string, Entry>>
+  slots: Map<string, Map<string, LossyEntry>>
   inFlight: number
   windowBytes: number
   /** The bytes in flight of the frames larger than `LARGE_BYTES`, which have a window of their own. */
@@ -132,7 +134,7 @@ class Links {
     this.peer = peer
     this.keepAlive = keepAlive
     this.pressure = new LinkPressure<Entry, Line>(this.lines, {
-      coalesce: (line) => this.coalesceSlots(line),
+      coalesce: (line, cutoff) => this.coalesceSlots(line, cutoff),
       drop: (line, entry) => this.drop(line, entry),
       shed: (line) => this.fail(line, queueBudgetError(line.target.name)),
       pump: (line) => this.pump(line),
@@ -317,8 +319,7 @@ class Links {
       slots: new Map(),
       queued: 0,
       waitingSince: 0,
-      lossySince: 0,
-      hasDuplicates: false,
+      duplicateSince: Infinity,
       inFlight: 0,
       windowBytes: 0,
       largeBytes: 0,
@@ -334,18 +335,19 @@ class Links {
   /** Whether `entry` waits on `line`: a reliable frame ends the replacement of its barrier's waiting frames, and a lossy
    *  one replaces the waiting frame of its slot, unless the pressure refuses that. */
   private takesSlot(line: Line, entry: Entry): boolean {
-    const { slot, barrier } = entry
-    if (slot === undefined) {
-      if (barrier !== undefined) line.slots.delete(barrier)
+    if (entry.slot === undefined) {
+      if (entry.barrier !== undefined) line.slots.delete(entry.barrier)
       return true
     }
+    const { slot, barrier } = entry
     // A frame past the queue budget replaces only once the line's slots are coalesced.
     if (entry.bytes > QUEUE_BYTES && line.slots.get(barrier)?.has(slot)) this.coalesceSlots(line)
-    if (line.slots.size === 0) line.lossySince = Date.now()
-    const run = getOrCreate(line.slots, barrier, () => new Map<string, Entry>())
-    if (run.has(slot)) {
+    const run = getOrCreate(line.slots, barrier, () => new Map<string, LossyEntry>())
+    const prior = run.get(slot)
+    if (prior !== undefined) {
       if (!this.pressure.canReplace(line, entry)) return false
-      line.hasDuplicates = true
+      entry.lossySince = prior.lossySince
+      line.duplicateSince = Math.min(line.duplicateSince, entry.lossySince)
     }
     run.set(slot, entry)
     return true
@@ -521,29 +523,32 @@ class Links {
     this.pressure.count(line, entry, -1)
     if (line.queue.size === 0) {
       line.waitingSince = 0
-      line.hasDuplicates = false
+      line.duplicateSince = Infinity
     }
   }
 
-  private coalesceSlots(line: Line): void {
-    if (!line.hasDuplicates) return
+  /** Replaces each waiting lossy frame with the newer one of its slot, where their run began by `cutoff`. */
+  private coalesceSlots(line: Line, cutoff = Infinity): void {
+    if (line.duplicateSince === Infinity) return
     line.slots.clear()
+    line.duplicateSince = Infinity
     for (const entry of line.queue.values()) {
-      const { slot, barrier } = entry
-      if (barrier === undefined) continue
-      if (slot === undefined) {
-        line.slots.delete(barrier)
+      if (entry.slot === undefined) {
+        if (entry.barrier !== undefined) line.slots.delete(entry.barrier)
         continue
       }
-      const run = getOrCreate(line.slots, barrier, () => new Map<string, Entry>())
-      const superseded = run.get(slot)
+      const run = getOrCreate(line.slots, entry.barrier, () => new Map<string, LossyEntry>())
+      const superseded = run.get(entry.slot)
       // Map the successor first: `shift` prunes a run it leaves empty.
-      run.set(slot, entry)
+      run.set(entry.slot, entry)
       if (superseded === undefined) continue
+      if (entry.lossySince > cutoff) {
+        line.duplicateSince = Math.min(line.duplicateSince, entry.lossySince)
+        continue
+      }
       this.shift(line, superseded)
       this.replace(superseded, entry)
     }
-    line.hasDuplicates = false
   }
 
   /** `entry` takes on the calls waiting on `superseded`, and its call too while the frames of all waiting calls fit
@@ -583,7 +588,7 @@ class Links {
     line.queue.clear()
     line.slots.clear()
     line.waitingSince = 0
-    line.hasDuplicates = false
+    line.duplicateSince = Infinity
     if (line.inFlight === 0) this.lines.delete(line.target.name)
     if (line.carrier.kind === 'open') this.dispose(line, line.carrier)
     else line.carrier = { kind: 'draining' }
@@ -676,7 +681,7 @@ function heldBack(pass: Pass, { slot, barrier }: Entry): 'skip' | 'stop' | undef
 }
 
 function orderOf({ slot, barrier }: { slot?: string; barrier?: string } = {}): Order {
-  return slot === undefined ? { barrier } : { slot, barrier: barrier ?? slot }
+  return slot === undefined ? { barrier } : { slot, barrier: barrier ?? slot, lossySince: Date.now() }
 }
 
 /** Whether `entry` would wait on `line` instead of leaving in its next pump: behind its queue, a draining or switching

@@ -874,7 +874,8 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
     for (const unsubscribe of subscribers) unsubscribe()
   })
 
-  // The two updates wait 20 ms behind the grant, well within the 50 ms a lossy frame may wait before it is coalesced.
+  // The two text updates wait 20 ms behind the grant, well within the 50 ms a lossy frame may wait before it is
+  // coalesced, while the first binary update, which waited 80 ms, gives way to the second.
   it('two lossy publishes the Durable Object makes while its subscription waits for its grant both reach a subscriber', async () => {
     vi.useFakeTimers()
     const { state, inObject, sessions } = worker()
@@ -884,11 +885,40 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
     await remote.opened
     state.grantHeld = new Promise((resolve) => setTimeout(resolve, 80))
     const local = inObject(() => Broadcast.subscribe('room:test', () => {}))
+    const binary = () => inObject(() => Broadcast.publishBinary('room:test', Uint8Array.of(5), { lossy: true }))
+    const first = binary()
     await vi.advanceTimersByTimeAsync(60)
-    const publishes = ['a', 'b'].map((text) => inObject(() => Broadcast.publish('room:test', text, { lossy: true })))
+    const texts = ['a', 'b'].map((text) => inObject(() => Broadcast.publish('room:test', text, { lossy: true })))
+    const publishes = [first, ...texts, binary()]
     await vi.advanceTimersByTimeAsync(21)
-    await Promise.all([local.opened, ...publishes])
-    expect(heard).toEqual(['a', 'b'])
+    const receipts = await Promise.all(publishes)
+    await local.opened
+    expect({ heard, seqs: receipts.map(({ seq }) => seq) }).toEqual({ heard: ['a', 'b'], seqs: [3, 1, 2, 3] })
+    local()
+    remote()
+  })
+
+  // `a` and `b` wait 80 ms behind the grant, past the 50 ms a lossy frame may wait, and `c` and `d` 20 ms.
+  it('two lossy publishes the Durable Object makes before a reliable one coalesce once they waited 50 ms for its grant, and two after it that waited less both reach a subscriber', async () => {
+    vi.useFakeTimers()
+    const { state, inObject, sessions } = worker()
+    const heard: string[] = []
+    const remote = inObject(() => Broadcast.subscribe<string>('room:test', (text) => heard.push(text)), sessions.second)
+    await vi.advanceTimersByTimeAsync(0)
+    await remote.opened
+    state.grantHeld = new Promise((resolve) => setTimeout(resolve, 80))
+    const local = inObject(() => Broadcast.subscribe('room:test', () => {}))
+    const lossy = (text: string) => inObject(() => Broadcast.publish('room:test', text, { lossy: true }))
+    const older = [lossy('a'), lossy('b'), inObject(() => Broadcast.publish('room:test', 'R'))]
+    await vi.advanceTimersByTimeAsync(60)
+    const later = [lossy('c'), lossy('d')]
+    await vi.advanceTimersByTimeAsync(21)
+    const receipts = await Promise.all([...older, ...later])
+    await local.opened
+    expect({ heard, seqs: receipts.map(({ seq }) => seq) }).toEqual({
+      heard: ['b', 'R', 'c', 'd'],
+      seqs: [1, 1, 2, 3, 4],
+    })
     local()
     remote()
   })

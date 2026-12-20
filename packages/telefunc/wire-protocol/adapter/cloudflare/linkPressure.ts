@@ -24,10 +24,9 @@ type PressureLine<Frame extends PendingFrame = PendingFrame> = {
   queue: Set<Frame>
   queued: number
   waitingSince: number
-  /** Since when the line's replaceable lossy frames have waited. */
-  lossySince: number
+  /** The earliest start of a slot's run whose waiting frames may replace one another: `Infinity` where none may. */
+  duplicateSince: number
   lastSentAt: number
-  hasDuplicates: boolean
   settledBytes: number
 }
 
@@ -38,7 +37,7 @@ type Relief<Frame, Line> =
   | { kind: 'shed'; line: Line }
   | { kind: 'wait'; until: number }
 type PressureActions<Frame, Line> = {
-  coalesce(line: Line): void
+  coalesce(line: Line, cutoff?: number): void
   drop(line: Line, entry: Frame): void
   shed(line: Line): void
   pump(line: Line): void
@@ -157,9 +156,9 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
   }
 
   coalesceWhenBehind(line: Line): void {
-    if (line.hasDuplicates && (Date.now() >= line.lossySince + BLIP_MS || this.ordinary.bytes > QUEUE_BYTES)) {
-      this.actions.coalesce(line)
-    }
+    if (line.duplicateSince === Infinity) return
+    const cutoff = this.ordinary.bytes > QUEUE_BYTES ? Infinity : Date.now() - BLIP_MS
+    if (line.duplicateSince <= cutoff) this.actions.coalesce(line, cutoff)
   }
 
   afterPump(line: Line): void {
@@ -250,7 +249,7 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
 
     if (this.ordinary.bytes > QUEUE_BYTES) {
       for (const line of this.lines.values()) {
-        if (!line.hasDuplicates) continue
+        if (line.duplicateSince === Infinity) continue
         this.actions.coalesce(line)
         this.touched.add(line)
         this.updateSettledPressure(line)
