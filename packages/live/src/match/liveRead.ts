@@ -119,18 +119,11 @@ class LiveRead {
     if (this.tally) return this.tally.changed(alias, { old, now, surely: oldSurely && newSurely, several })
     const result = this.result
     if (!result) return true
-    switch (alias.role) {
-      case 'other':
-        return true
-      case 'child':
-        return this.childChanged(result, alias, matching)
-      case 'exists':
-        return this.existsChanged(result, alias, matching)
-      case 'anti':
-        return this.antiChanged(result, alias, matching)
-      case 'top':
-        return this.topChanged(result, alias, matching)
-    }
+    if (alias.role === 'other') return true
+    if (alias.role === 'child') return this.childChanged(result, alias, matching)
+    if (alias.role === 'exists') return this.existsChanged(result, alias, matching)
+    if (alias.role === 'anti') return this.antiChanged(result, alias, matching)
+    return this.topChanged(result, alias, matching)
   }
 
   /** `change`'s rows as `alias` sees them; `undefined` when neither may match, or nothing the read uses changed. */
