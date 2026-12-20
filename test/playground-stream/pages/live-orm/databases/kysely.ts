@@ -6,6 +6,7 @@ import { liveKysely } from '@telefunc/live/kysely'
 import { Kysely, type Generated } from 'kysely'
 import { PGliteDialect } from 'kysely-pglite-dialect'
 import type { Database } from '.'
+import { ROLL_BACK, rolledBack } from './rollBack'
 
 type Tables = {
   todos: { id: Generated<number>; text: string }
@@ -51,9 +52,9 @@ function createKyselyDatabase(client: PGlite): Database {
         .transaction()
         .execute(async (trx) => {
           await trx.insertInto('todos').values({ text }).execute()
-          throw new Error('Roll back')
+          throw ROLL_BACK
         })
-        .catch(() => {})
+        .catch((err: unknown) => rolledBack(err))
     },
   }
 }

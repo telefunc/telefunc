@@ -9,6 +9,7 @@ import { livePrisma } from '@telefunc/live/prisma'
 import pg from 'pg'
 import contractJson from './prisma-contract.json'
 import type { Database } from '.'
+import { ROLL_BACK, rolledBack } from './rollBack'
 
 // `prisma contract emit` also writes the contract's types, but they import Prisma packages an app can't resolve
 // (8.0.0-rc.23), so the rows are typed here.
@@ -73,9 +74,9 @@ async function createPrismaDatabase(pglite: PGlite): Promise<Database> {
       await db
         .transaction(async (tx: { orm: any }) => {
           await orm(tx).Todo.create({ text })
-          throw new Error('Roll back')
+          throw ROLL_BACK
         })
-        .catch(() => {})
+        .catch((err: unknown) => rolledBack(err))
     },
   }
 }
