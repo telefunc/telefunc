@@ -1072,6 +1072,19 @@ describe('a live read of a table and a child table of it', () => {
     await pglite.close()
   })
 
+  it('reads and writes a table as it is again once ROLLBACK TO undid a change of its columns', async () => {
+    const pglite = await emptyPGlite()
+    await pglite.exec(SCHEMA)
+    liveDatabaseOf(pglite, {})
+    const undone = ['begin', 'savepoint s', 'alter table p add column x int', 'select * from p']
+    for (const text of [...undone, 'rollback to s', 'release s', 'commit']) await pglite.query(text)
+    const read = await watched(pglite, 'select * from p where id = 1')
+    expect(read.rows).toEqual([{ id: 1, v: 2 }])
+    await written(pglite, 'update p set v = 9 where id = 1')
+    expect(read.stale()).toBe(1)
+    await pglite.close()
+  })
+
   it('watches the side of a Drizzle left join its where() tests', async () => {
     const pglite = await emptyPGlite()
     await pglite.exec(SCHEMA)

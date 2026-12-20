@@ -474,6 +474,16 @@ describe('SQLite capture', () => {
     expect(cell.send()).toEqual(db.prepare(text).all())
   })
 
+  it('reads and writes a table as it is again once ROLLBACK TO undid a change of its columns', async () => {
+    const { db } = open(TWO_ROWS)
+    db.exec('begin; savepoint s; alter table t add column y text')
+    db.prepare('select * from t').all()
+    db.exec('rollback to s; release s; commit')
+    const stale = await watch(db, 'select * from t where id = 1')
+    db.prepare("update t set x = 'c' where id = 1").run()
+    expect(await stale()).toBe(1)
+  })
+
   it('announces no change twice once a transaction rolled back', async () => {
     const { db } = open(TWO_ROWS)
     db.prepare("update t set x = 'c' where id = 1").run()

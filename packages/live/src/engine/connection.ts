@@ -210,6 +210,8 @@ class ConnectionSession {
     transaction.settings = savepoint.settings
     transaction.local = savepoint.local
     transaction.failed = false
+    // The schema may be as before the savepoint again; the transaction rolled back would undo it all the same.
+    if (transaction.changedSchema) this.owner.forgetSchema()
   }
 
   /** After a statement, for a driver that tells whether the connection is in a transaction (`open`): SQLite rolls one
