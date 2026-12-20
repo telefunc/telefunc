@@ -12,7 +12,7 @@ export {
 }
 export type { Decision, Facts, SessionEvent }
 
-import type { Access, Catalog } from '../core/catalog.js'
+import type { Catalog, RoleAccess } from '../core/catalog.js'
 import { tablesChangedBy } from '../core/effects.js'
 import { SCHEMA_CHANGE, UNNAMED, type Change } from '../core/vocabulary.js'
 import type { ConnectionSession, SessionOwner } from './connection.js'
@@ -41,8 +41,8 @@ type Facts = {
   asksSession: boolean
   /** SQLite: each connection logs the rows its statements change (`Engine.changeLog`). */
   logged: boolean
-  /** What each role sees of the tables, by role name. */
-  access: ReadonlyMap<string, ReadonlyMap<string, Access>>
+  /** What each role sees, by role name. */
+  access: ReadonlyMap<string, RoleAccess>
 }
 
 /** How a statement is sent, and what is learned from it. */
@@ -108,7 +108,7 @@ function asWritten(plan: Plan, session: ConnectionSession, facts: Facts): Decisi
  *  doesn't filter it, unless the write has a `RETURNING` of its own, filtered the same. */
 function widens(plan: WritePlan, session: ConnectionSession, facts: Facts): boolean {
   const role = session.role()
-  const access = role === null ? undefined : facts.access.get(role)?.get(plan.table.id)
+  const access = role === null ? undefined : facts.access.get(role)?.tables.get(plan.table.id)
   if (!access) return false
   const readable = access.readable === 'table' || (access.readable === 'columns' && !plan.images.includes('inserted'))
   return readable && (!access.rowSecurity || plan.hadReturning)
@@ -220,11 +220,15 @@ function sessionChangeOf(plan: Plan): { role?: RoleChange; settings?: SettingsCh
   }
 }
 
-/** Whether `plan` may set its session's `search_path`, if only until its transaction ends. */
+/** Whether `plan` may change how its session's `search_path` resolves names, if only until its transaction ends: it
+ *  sets it, or the role, which may use other schemas. */
 function changesPath(plan: Plan): boolean {
   return plansOf(plan).some((p) => {
-    const { settings } = sessionChangeOf(p)
-    return settings !== undefined && (settings.searchPath !== undefined || settings.scope === 'reset')
+    const { role, settings } = sessionChangeOf(p)
+    return (
+      role !== undefined ||
+      (settings !== undefined && (settings.searchPath !== undefined || settings.scope === 'reset'))
+    )
   })
 }
 

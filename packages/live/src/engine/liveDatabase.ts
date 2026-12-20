@@ -3,7 +3,7 @@ export type { AppStatement, FollowUp, Positional, LiveOptions, Sharing, Reservat
 
 import type { BroadcastTransport } from 'telefunc'
 import { hostLocal } from 'telefunc/__internal'
-import { accessAnswered, type Access, type Catalog, type Table } from '../core/catalog.js'
+import { accessAnswered, type Catalog, type RoleAccess, type Table } from '../core/catalog.js'
 import { tablesChangedBy, type Cascade } from '../core/effects.js'
 import { coarsen, HIDDEN_PREFIX, PRECISION_BUDGET, rowOf, type Change, type Row } from '../core/vocabulary.js'
 import { ChangeFeed, type Watching } from '../feed/changeFeed.js'
@@ -195,8 +195,8 @@ class LiveDatabase {
   private readonly hosts = Symbol('@telefunc/live host')
   /** The pools of the connections `pooled()` told. */
   private readonly pools = new WeakMap<object, Pool>()
-  /** What each role sees of the tables (`Access`), by role name: learned by a query run as that role. */
-  private access = new Map<string, Map<string, Access>>()
+  /** What each role sees (`RoleAccess`), by role name: learned by a query run as that role. */
+  private access = new Map<string, RoleAccess>()
   /** The values Postgres gave a read's operands, by its text and parameters: an identical read doesn't ask again. */
   private knownOperands = new Map<string, OperandValue[]>()
 
@@ -741,7 +741,7 @@ class LiveDatabase {
     const access = role === null ? undefined : this.access.get(role)
     const { router } = this.host()
     return cascades.flatMap((cascade) => {
-      const seen = access?.get(cascade.table.id)
+      const seen = access?.tables.get(cascade.table.id)
       if (!seen?.readable || seen.rowSecurity || !cascade.reach.some((table) => router.watches(table))) return []
       return [cascade, ...this.cascadesRead(cascade.next, session)]
     })
@@ -816,11 +816,17 @@ class LiveDatabase {
     route(host.router, changes)
   }
 
-  /** What unqualified names on `session` resolve against; `undefined` when unknown. */
+  /** What unqualified names on `session` resolve against; `undefined` when unknown. Postgres skips the schemas of a
+   *  `search_path` its role may not use: unknown, until what the role may use is, unless it names one schema (a name
+   *  not in it then names no table). */
   private searchPathOf(session: ConnectionSession): readonly string[] | undefined {
     const searchPath = session.searchPath()
     if (searchPath === 'unknown') return undefined
-    return searchPath === 'default' ? this.defaultSearchPath : searchPath
+    if (searchPath === 'default') return this.defaultSearchPath
+    if (searchPath.length <= 1) return searchPath
+    const role = session.role()
+    const usable = role === null ? undefined : this.access.get(role)?.schemas
+    return usable && searchPath.filter((schema) => usable.has(schema))
   }
 
   /** `text`'s plan, once `isReady()`, for a session with `searchPath`. */
@@ -849,7 +855,7 @@ class LiveDatabase {
     this.catalog = catalog
     this.defaultSearchPath = asSessionsStart ? catalog.defaultSearchPath : undefined
     this.login ??= this.catalog.role
-    this.access.set(this.catalog.role, this.catalog.access)
+    this.access.set(this.catalog.role, { tables: this.catalog.access, schemas: this.catalog.schemas })
     // The app's name for the database, or its own. One no other process opens is a channel of its own: another one in
     // this process is another database.
     this.database ??=

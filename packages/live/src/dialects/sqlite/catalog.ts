@@ -140,6 +140,7 @@ function catalogOf(answer: string, changeLog: boolean): Catalog {
     database: row.file === '' ? undefined : (row.file ?? 'main'),
     role: '',
     access: new Map(),
+    schemas: new Set(['main']),
     serverVersion: 0,
     tables,
     functions: new Set(),

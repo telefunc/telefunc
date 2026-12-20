@@ -260,6 +260,33 @@ describe('a table of one name in two schemas, which a role or a search_path tell
     await pglite.close()
   })
 
+  // Postgres skips a schema of the `search_path` the role may not use.
+  it.each([
+    ['may not use', '', 'public.p', 'tenant.p'],
+    ['may use', 'grant usage on schema tenant to tenant;', 'tenant.p', 'public.p'],
+  ])('watches the table a search_path names for a role that %s its first schema', async (_, usage, meant, other) => {
+    const pglite = await emptyPGlite()
+    await pglite.exec(`create role tenant;
+      create schema tenant;
+      create table p (id int primary key, v int);
+      create table tenant.p (id int primary key, v int);
+      insert into p values (1, 2);
+      insert into tenant.p values (1, 1);
+      grant select, update on p, tenant.p to tenant;
+      ${usage}`)
+    liveDatabaseOf(pglite, {})
+    for (const text of ['set search_path to tenant, public', 'set role tenant']) await pglite.query(text)
+    await written(pglite, 'select 1')
+    const read = await watched(pglite, 'select * from p where id = 1')
+    expect(read.rows).toEqual([{ id: 1, v: meant === 'public.p' ? 2 : 1 }])
+    await pglite.query('reset role')
+    await written(pglite, `update ${other} set v = 5`)
+    expect(read.stale()).toBe(0)
+    await written(pglite, `update ${meant} set v = 6`)
+    expect(read.stale()).toBe(1)
+    await pglite.close()
+  })
+
   it('watches the table a name means once the catalog loaded on a session with a search_path of its own', async () => {
     const pglite = await emptyPGlite()
     await pglite.exec(SCHEMA)

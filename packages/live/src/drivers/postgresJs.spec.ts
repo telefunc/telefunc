@@ -173,3 +173,42 @@ it.each([
   await sql.end({ timeout: 0 })
   await pglite.close()
 })
+
+it.each([
+  ['search_path', 'set search_path to tenant'],
+  ['role', 'set role tenant'],
+])('watches the table a name means on a connection reserved after another one set its %s', async (_, set) => {
+  // Sessions start with `"$user", public`: `p` is `public.p` for the login, `tenant.p` for the role `tenant`.
+  const pglite = await emptyPGlite()
+  await pglite.exec(`create role tenant;
+    create schema tenant;
+    create table p (id int primary key, v int);
+    create table tenant.p (id int primary key, v int);
+    insert into p values (1, 2);
+    insert into tenant.p values (1, 1);
+    grant usage on schema tenant to tenant;
+    grant select, update on p, tenant.p to tenant;
+    set search_path to "$user", public;`)
+  const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 1 })
+  await server.start()
+  const sql = postgres(`postgres://postgres@${server.getServerConn()}/postgres`, { max: 1, onnotice: () => {} })
+  liveDatabaseOf(sql, {})
+  const first = await sql.reserve()
+  await first.unsafe(set)
+  first.release()
+  // The pool's one connection, with what the first reservation set.
+  const second = await sql.reserve()
+  const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    readLive(() => second`select v from p where id = ${1}`, 'the spec'),
+  )
+  let stale = 0
+  cell.onStale(() => stale++)
+  expect([...(cell.send() as unknown[])]).toEqual([{ v: 1 }])
+  await second`update tenant.p set v = 5 where id = 1`
+  second.release()
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(stale).toBe(1)
+  await sql.end()
+  await server.stop()
+  await pglite.close()
+})

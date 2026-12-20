@@ -1,4 +1,4 @@
-export { ACCESS_ROWS, ACCESS_QUERY, ROLE_QUERY, LOCKED_TABLES }
+export { ACCESS_ROWS, USABLE_SCHEMAS, ACCESS_QUERY, ROLE_QUERY, LOCKED_TABLES }
 
 // What a Postgres session asks about its role: what it sees of each table, and the tables its transaction locked.
 
@@ -11,13 +11,19 @@ const ACCESS_ROWS = `select coalesce(json_agg(json_build_array(n.nspname || '.' 
   from pg_class c join pg_namespace n on n.oid = c.relnamespace
   where c.relkind in ('r', 'p', 'v', 'm', 'f') and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname !~ '^pg_toast'`
 
-/** The current role, and what it sees of each table: run as the role it asks about (`row_security_active()` takes
- *  none). */
-const ACCESS_QUERY = `select json_build_object('role', current_user, 'access', (${ACCESS_ROWS}))::text`
+/** The schemas the current role may use: a `search_path` naming another one skips it. */
+const USABLE_SCHEMAS = `select coalesce(json_agg(nspname), '[]') from pg_namespace
+  where has_schema_privilege(oid, 'USAGE')`
+
+/** The current role, what it sees of each table, and the schemas it may use: run as the role it asks about
+ *  (`row_security_active()` takes none). */
+const ACCESS_QUERY = `select json_build_object('role', current_user, 'access', (${ACCESS_ROWS}),
+  'schemas', (${USABLE_SCHEMAS}))::text`
 
 /** `ACCESS_QUERY`, without what the role sees when it's one of those its parameter lists (a JSON array): `null`. */
 const ROLE_QUERY = `select json_build_object('role', current_user, 'access', case when current_user::text in
-  (select json_array_elements_text($1::json)) then null else (${ACCESS_ROWS}) end)::text`
+  (select json_array_elements_text($1::json)) then null else (${ACCESS_ROWS}) end,
+  'schemas', (${USABLE_SCHEMAS}))::text`
 
 /** The tables the transaction locked as a write does, or more strongly (`TRUNCATE`): an explicit `LOCK TABLE`, which
  *  writes nothing, lists its table too. */

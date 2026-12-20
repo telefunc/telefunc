@@ -1,5 +1,5 @@
 export { accessAnswered, accessOf, callsVolatile, readsOfCalls, writesOfCalls, union }
-export type { Access, AccessRow, Catalog, Column, Table, ForeignKey, Write, Written }
+export type { Access, AccessRow, Catalog, RoleAccess, Column, Table, ForeignKey, Write, Written }
 
 import type { Dialect } from './dialect.js'
 import type { Node, RangeVar } from './tree.js'
@@ -15,6 +15,10 @@ type Written = readonly [table: string, write: Write | undefined]
  *  `xmax` aren't among them), and whether row level security filters the rows it reads, and so those a `RETURNING`
  *  gives it. */
 type Access = { readable: 'table' | 'columns' | undefined; rowSecurity: boolean }
+
+/** What a role sees of each table (`Access`), by table id, and the schemas it may use, which its `search_path` names
+ *  tables from. */
+type RoleAccess = { tables: ReadonlyMap<string, Access>; schemas: ReadonlySet<string> }
 
 type Column = {
   name: string
@@ -98,9 +102,11 @@ type Catalog = {
   /** The name the database's changes go to the other servers under; `undefined` for a database no other process can
    *  open (in memory, or a temporary file): two of those are two databases. */
   database: string | undefined
-  /** The role that loaded the catalog, which connections start as, and what it sees of each table, by id. */
+  /** The role that loaded the catalog, which connections start as, what it sees of each table, by id, and the schemas
+   *  it may use. */
   role: string
   access: Map<string, Access>
+  schemas: ReadonlySet<string>
   serverVersion: number
   tables: Map<string, Table>
   /** User-defined functions: a statement calling one may read any table (but those `functionReads` names), and write
@@ -169,10 +175,14 @@ function writesOfCalls(node: unknown, catalog: Catalog): TableSet {
   return union(called.map((name) => catalog.functionWrites?.get(name) ?? 'all'))
 }
 
-/** The role `ACCESS_QUERY` or `ROLE_QUERY` ran as, and what it sees of each table, from its answer. */
-function accessAnswered(answer: string): { role: string; access: Map<string, Access> | undefined } {
-  const { role, access } = JSON.parse(answer) as { role: string; access: AccessRow[] | null }
-  return { role, access: access ? accessOf(access) : undefined }
+/** The role `ACCESS_QUERY` or `ROLE_QUERY` ran as, and what it sees, from its answer. */
+function accessAnswered(answer: string): { role: string; access: RoleAccess | undefined } {
+  const { role, access, schemas } = JSON.parse(answer) as {
+    role: string
+    access: AccessRow[] | null
+    schemas: string[]
+  }
+  return { role, access: access ? { tables: accessOf(access), schemas: new Set(schemas) } : undefined }
 }
 
 /** `ACCESS_ROWS`' rows by table id. */

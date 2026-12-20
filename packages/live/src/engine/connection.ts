@@ -101,20 +101,30 @@ class ConnectionSession {
   /** The role the connection's statements run as now; `null` when unknown. */
   role(): string | null {
     const { role } = this.current()
-    return role === LOGIN ? this.owner.login() : role
+    if (role !== LOGIN) return role
+    return this.inherits() ? null : this.owner.login()
   }
 
   /** The `search_path` the connection's statements run with. One as sessions start is unknown under another role than
-   *  the one they start as: it may name the role's own schema (`$user`), or schemas only some roles may use. */
+   *  the one they start as: it may name the role's own schema (`$user`), or schemas only some roles may use; and on a
+   *  connection standing for any of its pool's, once a statement changed one's settings for good. */
   searchPath(): SearchPath {
     const { role, searchPath } = this.current()
-    return searchPath === 'default' && role !== LOGIN && role !== this.owner.login() ? 'unknown' : searchPath
+    if (searchPath !== 'default') return searchPath
+    const asStarted = !this.inherits() && (role === LOGIN || role === this.owner.login())
+    return asStarted ? 'default' : 'unknown'
   }
 
   /** Whether the connection's settings may differ from how sessions start: until its transaction ends, or for good. */
   diverged(): 'no' | 'transaction' | 'persistent' {
     if (this.settings.diverged) return 'persistent'
     return this.transaction && this.current().diverged ? 'transaction' : 'no'
+  }
+
+  /** Whether the connection stands for any of its pool's, one of which a statement changed the settings of for good:
+   *  what its own statements didn't set may be what that one did. */
+  private inherits(): boolean {
+    return this.pool?.connection === 'any' && this.pool.of.always
   }
 
   /** Whether a read on the connection answers as on any connection of the database whose settings no statement

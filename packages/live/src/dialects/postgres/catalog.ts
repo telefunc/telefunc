@@ -17,7 +17,7 @@ import {
 import { tablesChangedBy, WRITES_OF_ANY_KIND } from '../../core/effects.js'
 import { names, quote, tablesIn, walk, type Node, type RangeVar } from '../../core/tree.js'
 import type { TableSet } from '../../core/vocabulary.js'
-import { ACCESS_ROWS } from './access.js'
+import { ACCESS_ROWS, USABLE_SCHEMAS } from './access.js'
 import { POSTGRES } from './dialect.js'
 import { loadParser, parseStatements } from './sql.js'
 
@@ -25,6 +25,7 @@ type CatalogRow = {
   database: string
   role: string
   access: AccessRow[]
+  schemas: string[]
   searchPath: string[]
   serverVersion: number
   cOrdering: boolean
@@ -103,6 +104,7 @@ select json_build_object(
   'database', current_database(),
   'role', current_user,
   'access', (${ACCESS_ROWS}),
+  'schemas', (${USABLE_SCHEMAS}),
   'searchPath', current_schemas(false),
   'serverVersion', current_setting('server_version_num')::int,
   'cOrdering', (select datlocprovider in ('c', 'b') and datcollate in ('C', 'POSIX') from pg_database where datname = current_database()),
@@ -273,6 +275,7 @@ async function loadCatalog(query: (text: string) => Promise<string>): Promise<Ca
     database: row.database,
     role: row.role,
     access: accessOf(row.access),
+    schemas: new Set(row.schemas),
     serverVersion: row.serverVersion,
     tables,
     functions: new Set(row.functions.map(([name]) => name)),
