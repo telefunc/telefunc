@@ -25,7 +25,7 @@ import { isSequencedFrame, tellsLastRead } from '../../wire/frame.js'
 import { SEQ_OFFSET, readU16, readU32 } from '../../wire/header.js'
 import { TAG, isSequencedTag } from '../../wire/tags.js'
 import type { ChannelFrame, PongEntry } from '../../wire/frame.js'
-import type { ReconciledPayload } from '../../wire/payloads.js'
+import { LEAVE_FRAMES_MAX_BYTES, type ReconciledPayload } from '../../wire/payloads.js'
 
 import { ChannelTable, type ChannelRecord } from './ChannelTable.js'
 import { SendQueue, type SendQueueOwner, type WireSends } from './SendQueue.js'
@@ -40,7 +40,7 @@ import { SseTransport } from './SseTransport.js'
 import { REQUEST_KIND } from '../../wire/requestKind.js'
 import { postLeave } from './leave.js'
 
-import type { ClientChannelTransport, ClientConnectionOptions, MuxChannel } from './ClientConnection.js'
+import type { ClientChannelTransport, ClientConnectionOptions, MuxChannel, PageLeft } from './ClientConnection.js'
 import type { TransportEnd } from './readAnswer.js'
 
 /** An attempt not open within 3 × the last open R is cut: TCP's first timeout from R (RFC 6298 §2.2)… */
@@ -954,17 +954,20 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.idle = null
   }
 
-  /** The page left for good: the server ends its session at once, whatever wire it holds or lost. */
+  /** The page left for good: the server ends its session at once, whatever wire it holds or lost, once its channels
+   *  have what the page sent that the wire may not have brought. */
   private leave(): void {
     const { lastAttempt } = this.exchange
+    let frames: Uint8Array<ArrayBuffer>[] = []
     if (lastAttempt !== null) {
       const { session, fetchImpl, headers } = this.connectionOptions
-      postLeave({ url: session.requestUrl(REQUEST_KIND.LEAVE), fetchImpl, headers, leave: lastAttempt })
+      frames = this.channels.unacknowledged(LEAVE_FRAMES_MAX_BYTES)
+      postLeave({ url: session.requestUrl(REQUEST_KIND.LEAVE), fetchImpl, headers, leave: lastAttempt, frames })
     }
-    this.dispose('pageLeft')
+    this.dispose({ framesInLeave: frames.length > 0 })
   }
 
-  private dispose(reason?: 'pageLeft'): void {
+  private dispose(left?: PageLeft): void {
     if (this.closed) return
     globalThis.removeEventListener?.('pagehide', this.onPageHide)
     this.stopIdle()
@@ -976,7 +979,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.state = { tag: 'closed' }
     this.sendQueue.clear()
     this.transport.detachHeartbeat()
-    this.transport.dispose(reason)
+    this.transport.dispose(left)
     this.channels.clear()
     this.exchange.forgetWire()
     this.owner.onDisposed()

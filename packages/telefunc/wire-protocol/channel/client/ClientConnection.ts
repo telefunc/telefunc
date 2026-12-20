@@ -7,6 +7,7 @@ export type {
   MuxConnection,
   OutboundFrame,
   OutboundFrameKind,
+  PageLeft,
 }
 
 import type { ReceivedFrame } from './pairPublishes.js'
@@ -163,9 +164,12 @@ type ClientChannelTransport = {
   detachHeartbeat(): void
   /** Settles once the frames it was handed have left it, or its wire is gone. */
   drained(): Promise<void>
-  /** `pageLeft`: the page left for good, which a WebSocket says in its close code. */
-  dispose(reason?: 'pageLeft'): void
+  /** `left`: the page left for good. */
+  dispose(left?: PageLeft): void
 }
+
+/** The page left for good. `framesInLeave`: its leave request carries what the server may lack of what it sent. */
+type PageLeft = { framesInLeave: boolean }
 
 /** A channel whose want changed in this task, which it declares once. */
 type DueWant = { _declareWant(): void }

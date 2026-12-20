@@ -32,7 +32,7 @@ import { ProtocolViolationError, assertProtocol } from '../../wire/protocolViola
 import { frameRefusal, type Refusal } from '../../refusal.js'
 import { ChannelPageLeftError } from '../channelErrors.js'
 import { END_CAUSE, type FrameRefusalCause, type SessionCause } from '../endCause.js'
-import type { ChannelFrame, PingEntry, PongEntry } from '../../wire/frame.js'
+import type { ChannelFrame, PingEntry, PongEntry, SequencedFrame } from '../../wire/frame.js'
 import { PREPARE_MAX_FRAME_BYTES, WIRE_MAX_CTRL_FRAME_BYTES } from '../../wire/payloads.js'
 import type {
   CallWant,
@@ -513,10 +513,13 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
     this.stages.abandon(session.id)
   }
 
-  /** The page left for good: its session ends with `ChannelPageLeftError`, and no attempt up to `attempt` retakes it. */
-  leave(sessionId: string, attempt: number): void {
+  /** The page left for good: its channels get `frames`, what it sent that its wire may not have brought, and its
+   *  session ends with `ChannelPageLeftError`; no attempt up to `attempt` retakes it. */
+  leave(sessionId: string, attempt: number, frames: SequencedFrame[]): void {
     const session = this.sessions.advanceAttempt(sessionId, attempt)
     if (session === undefined) return
+    // A channel takes each seq once, whether the wire brought it too or not.
+    for (const frame of frames) this.dispatchChannelFrame(session, frame)
     if (session.holder !== null) this.closeWire(session.holder, { how: 'pageLeft', refusal: null })
     else this.detachSession(session, 'pageLeft')
   }

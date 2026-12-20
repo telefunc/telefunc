@@ -1,11 +1,12 @@
 export { ChannelTable }
 export type { ChannelRecord, ClosedState }
 
-import type { ReplayBuffer } from './ReplayBuffer.js'
+import type { ReplayBuffer, ReplayEntry } from './ReplayBuffer.js'
 import type { MuxChannel } from './ClientConnection.js'
 import { assert } from '../../../utils/assert.js'
 import { seqNear, seqThrough } from '../../wire/seq.js'
 import type { SequencedFrame } from '../../wire/frame.js'
+import { U32_SIZE } from '../../wire/envelope.js'
 
 /** `closed`: unregistered, and kept till released, as the RECONCILE releasing it, or a new wire's leaving it out, ends
  *  it on the server. */
@@ -132,6 +133,23 @@ class ChannelTable {
   /** The server has what the page sent on channel `ix` through `lastSeq`, which its replay lets go. */
   serverHasThrough(ix: number, lastSeq: number): void {
     this.records.get(ix)?.replay.acknowledge(lastSeq)
+  }
+
+  /** What the page sent that the server hasn't acknowledged, in the order the page handed it; none where its frames,
+   *  each with its length, pass `maxBytes`. A channel the server ended, or whose replay let some go, adds none. */
+  unacknowledged(maxBytes: number): Uint8Array<ArrayBuffer>[] {
+    const entries: ReplayEntry[] = []
+    let bytes = 0
+    for (const { replay } of this.records.values()) {
+      const run = replay.getAfter(replay.acknowledged, replay.seq)
+      if (run === null) continue
+      for (const entry of run) {
+        bytes += U32_SIZE + entry.frame.byteLength
+        entries.push(entry)
+      }
+      if (bytes > maxBytes) return []
+    }
+    return entries.sort((a, b) => a.handed - b.handed).map(({ frame }) => frame)
   }
 
   /** Whether a RECONCILE lists it as `initial`: the server hasn't attached it yet. */

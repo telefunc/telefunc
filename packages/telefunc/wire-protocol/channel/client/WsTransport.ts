@@ -18,7 +18,7 @@ import { TAG, isPublishBody } from '../../wire/tags.js'
 import { pairPublishes, type ReceivedFrame } from './pairPublishes.js'
 import { WireLink } from './WireLink.js'
 import type { ReadyPayload, ReconciledPayload, UploadChainOffer } from '../../wire/payloads.js'
-import type { OutboundFrame } from './ClientConnection.js'
+import type { OutboundFrame, PageLeft } from './ClientConnection.js'
 import type { TransportOwner } from './WireLifecycle.js'
 import type { ProbeOwner, ProbeWire, UpgradeTarget } from './Upgrade.js'
 import type { Heartbeat } from './Heartbeat.js'
@@ -160,10 +160,12 @@ class PageSocket {
     })
   }
 
-  /** The page left for good. Uploads that carry its uplink end with the close, which names the last one. */
-  closeForPageHide(): void {
+  /** The page left for good. Uploads that carry its uplink end with the close, which names the last one, unless the
+   *  leave request carries what they may lose: a close ending the session first would leave that nothing to reach. */
+  closeForPageHide({ framesInLeave }: PageLeft): void {
     const { uploads } = this
     try {
+      if (uploads?.switched && framesInLeave) return closeSocket(this.ws)
       if (uploads?.carries) {
         this.sender.flush()
         // An upload that fails as it takes the flushed messages ends them all.
@@ -526,10 +528,11 @@ class WsTransport implements UpgradeTarget {
     this.owner.onTransportClosed(this, { kind: end.kind === 'wire-lost' ? 'lost' : end.kind })
   }
 
-  /** The page leaves for good: so does the wire it left, where uploads carried its uplink. */
-  private abandonedPageLeft(): void {
+  /** The page leaves for good: so does the wire it left, where uploads carried its uplink, unless the leave request
+   *  carries what they lost. */
+  private abandonedPageLeft({ framesInLeave }: PageLeft): void {
     const abandoned = this.abandoned
-    if (!abandoned?.socket.uploads?.switched || abandoned.ws.readyState !== WebSocket.OPEN) return
+    if (framesInLeave || !abandoned?.socket.uploads?.switched || abandoned.ws.readyState !== WebSocket.OPEN) return
     abandoned.ws.close(WS_CLOSE_PAGE_LEFT)
     this.closeAbandonedTransport()
   }
@@ -555,7 +558,7 @@ class WsTransport implements UpgradeTarget {
     socket.socket.sender.send(frame)
   }
 
-  dispose(reason?: 'pageLeft'): void {
+  dispose(left?: PageLeft): void {
     this.letGoConnecting()
     // A socket sends what it was handed before its close.
     this.probed?.dispose()
@@ -564,10 +567,10 @@ class WsTransport implements UpgradeTarget {
     if (socket.tag === 'open') {
       const { ws, socket: pageSocket } = socket
       ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null
-      if (reason === 'pageLeft') pageSocket.closeForPageHide()
+      if (left) pageSocket.closeForPageHide(left)
       else pageSocket.closeForLeave(pingDeadline(this.pingInterval, CHANNEL_TRANSPORT.WS))
     }
-    if (reason === 'pageLeft') this.abandonedPageLeft()
+    if (left) this.abandonedPageLeft(left)
     this.closeAbandonedTransport()
     this.settleDrained()
   }

@@ -9,6 +9,7 @@ export {
   PREPARE_MAX_FRAME_BYTES,
   WIRE_MAX_CTRL_FRAME_BYTES,
   LEAVE_MAX_BYTES,
+  LEAVE_FRAMES_MAX_BYTES,
 }
 export type {
   ReconcileOpenEntry,
@@ -121,6 +122,10 @@ type LeavePayload = {
 
 /** Largest leave the server will read: the widest one the checks admit. */
 const LEAVE_MAX_BYTES = JSON.stringify({ sessionId: WIDEST_ISSUED_ID, attempt: MAX_U32 } satisfies LeavePayload).length
+
+/** The most a leave carries of the frames the server may lack, each with its length: a page's `keepalive` requests
+ *  together get 64 KiB (Fetch standard). */
+const LEAVE_FRAMES_MAX_BYTES = 48 * 1024
 
 type ReadyPayload = {
   /** What the probe may send before its upgrade commits: the bytes its receiver counts (`countsFrontier`). */

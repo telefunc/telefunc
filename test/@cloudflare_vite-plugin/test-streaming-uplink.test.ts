@@ -1,4 +1,4 @@
-import { autoRetry, expect, getServerUrl, page, run, test } from '@brillout/test-e2e'
+import { autoRetry, expect, expectLog, getServerUrl, page, run, test } from '@brillout/test-e2e'
 import { fieldOf, listOf, numberAt, textListOf } from '../checked'
 import { holdTelefuncFin } from '../utils'
 import { clickRoomCard } from './testRun'
@@ -61,6 +61,45 @@ test('A channel whose old event stream stalls after the upload handoff reconnect
     // Sent, then echoed back on the same channel.
     await autoRetry(async () => expect((await own.locator('#log').textContent())?.split(echo).length).toBe(3))
     expect(await own.locator('#log').textContent()).not.toContain('Closed:')
+  } finally {
+    await context.close()
+  }
+})
+
+test('A message a page sends as it leaves reaches the server once after the upload handoff', async () => {
+  const browser = page.context().browser()
+  if (browser === null) throw new Error('no browser')
+  const context = await browser.newContext({ ignoreHTTPSErrors: true })
+  try {
+    const own = await context.newPage()
+    // Heard before Telefunc's own listener, as Chromium ends the page's uploads.
+    await own.addInitScript(() =>
+      addEventListener('pagehide', () => document.querySelector<HTMLButtonElement>('#send-echo-btn')?.click()),
+    )
+    let uploadFins = 0
+    own.on('websocket', (ws) =>
+      ws.on('framesent', ({ payload }) => {
+        if (typeof payload !== 'string' && payload.equals(UPLOAD_FIN)) uploadFins++
+      }),
+    )
+    await own.goto(`${getServerUrl()}/channel`)
+    await own.locator('#hydrated').waitFor()
+    await own.click('#connect-btn')
+    await autoRetry(async () => expect(uploadFins).greaterThan(0))
+    await own.fill('#echo-input', 'uploaded')
+    await own.click('#send-echo-btn')
+    const echo = JSON.stringify({ type: 'echo', text: 'uploaded' })
+    // Sent, then echoed back on the same channel.
+    await autoRetry(async () => expect((await own.locator('#log').textContent())?.split(echo).length).toBe(3))
+    const text = `departing-${crypto.randomUUID().slice(0, 8)}`
+    await own.fill('#echo-input', text)
+    await own.goto('about:blank')
+    const received = `[server] received: { type: 'echo', text: '${text}' }`
+    await autoRetry(() => {
+      let times = 0
+      expectLog(received, { filter: ({ logText }) => (times += logText.split(received).length - 1) > 0 })
+      expect(times).toBe(1)
+    })
   } finally {
     await context.close()
   }
