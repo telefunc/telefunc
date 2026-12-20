@@ -387,9 +387,12 @@ function triggerOf(
  *  the connection's triggers of a previous catalog (`CHANGE_LOG_TRIGGERS`), dropped first. A row's image names its
  *  columns: one the table no longer has, or doesn't have yet, is unknown. */
 function changeLogSetup(catalog: Catalog, ours: string[]): string[] {
-  const drops = ours.map((name) => `DROP TRIGGER IF EXISTS temp.${quote(name)}`)
-  const creates = [...catalog.tables.values()].flatMap((table) => {
-    if (table.isView || table.virtual) return []
+  const statements = [
+    `CREATE TEMP TABLE IF NOT EXISTS ${CHANGES} ("id" INTEGER PRIMARY KEY, "table" TEXT, "kind" TEXT, "old" TEXT, "new" TEXT)`,
+    ...ours.map((name) => `DROP TRIGGER IF EXISTS temp.${quote(name)}`),
+  ]
+  for (const table of catalog.tables.values()) {
+    if (table.isView || table.virtual) continue
     const image = (row: string) =>
       `json_object(${table.columns.map((c) => `${sqlString(c.name)}, ${SQLITE.text(`${row}.${quote(c.name)}`, c)}`).join(', ')})`
     const images = {
@@ -397,18 +400,15 @@ function changeLogSetup(catalog: Catalog, ours: string[]): string[] {
       update: [image('OLD'), image('NEW')],
       delete: [image('OLD'), 'NULL'],
     }
-    return Object.entries(images).map(
-      ([kind, [old, now]]) =>
+    for (const [kind, [old, now]] of Object.entries(images)) {
+      statements.push(
         `CREATE TEMP TRIGGER ${quote(`__live_${table.id}_${kind}`)} AFTER ${kind.toUpperCase()} ON ${table.sqlName} BEGIN ` +
-        `INSERT INTO ${CHANGES_TABLE} ("id", "table", "kind", "old", "new") VALUES (total_changes() + 1, ${sqlString(table.id)}, '${kind}', ${old}, ${now}); ` +
-        `DELETE FROM ${CHANGES_TABLE} WHERE "id" <= total_changes() - ${LOGGED_CHANGES}; END`,
-    )
-  })
-  return [
-    `CREATE TEMP TABLE IF NOT EXISTS ${CHANGES} ("id" INTEGER PRIMARY KEY, "table" TEXT, "kind" TEXT, "old" TEXT, "new" TEXT)`,
-    ...drops,
-    ...creates,
-  ]
+          `INSERT INTO ${CHANGES_TABLE} ("id", "table", "kind", "old", "new") VALUES (total_changes() + 1, ${sqlString(table.id)}, '${kind}', ${old}, ${now}); ` +
+          `DELETE FROM ${CHANGES_TABLE} WHERE "id" <= total_changes() - ${LOGGED_CHANGES}; END`,
+      )
+    }
+  }
+  return statements
 }
 
 /** The changes `READ_CHANGES` gave after the count `after`; `undefined` past `LOGGED_ROWS`, or when the log may no

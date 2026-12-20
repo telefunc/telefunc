@@ -349,13 +349,23 @@ function writtenTables(statement: Node, { catalog, searchPath }: Names): TableSe
     for (const { table: id } of table.referencedBy)
       if (!written.some(([other]) => other === id)) written.push([id, 'truncate'])
   }
-  // A read of a view or of a table with row level security policies calls the functions they call.
-  const reached = read.flatMap((table) =>
-    table.alsoReads === 'all'
-      ? [...catalog.tables.values()]
-      : [table, ...[...table.alsoReads].flatMap((id) => catalog.tables.get(id) ?? [])],
-  )
+  const reached = reachedBy(read, catalog)
   return union([tablesChangedBy(written, catalog), ...reached.flatMap((table) => table.writes ?? [])])
+}
+
+/** The tables reading `read` reaches: a read of a view or of a table with row level security policies calls the
+ *  functions they call. */
+function reachedBy(read: Table[], catalog: Catalog): Table[] {
+  const reached: Table[] = []
+  for (const table of read) {
+    if (table.alsoReads === 'all') return [...catalog.tables.values()]
+    reached.push(table)
+    for (const id of table.alsoReads) {
+      const also = catalog.tables.get(id)
+      if (also) reached.push(also)
+    }
+  }
+  return reached
 }
 
 /** The write each `WHEN` clause of a `MERGE` makes; `DO NOTHING` makes none, and another any kind. */
