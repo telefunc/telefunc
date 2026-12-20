@@ -328,11 +328,6 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.rosterClients.delete(stub)
   }
 
-  /** Whether the participant stub's client was sent every member, as the view holds them. */
-  rosterSentTo(stub: RoomParticipantStub): boolean {
-    return this.roster.sentTo(stub) && this.roster.settled
-  }
-
   /** The end is at the page `key` names, or at its own (`PageIndex.place`); its page's people and wants are told in the
    *  next planning pass. */
   placeAtPage(end: PageEnd, key?: string): void {

@@ -20,8 +20,8 @@ interface RosterClient {
   relayEventBody(body: PublishBody): void
   /** A roster part's members this client gets: `visible`, or with the hidden members of `part` it was handed. */
   rosterMembers(part: MemberSnapshot[], visible: MemberSnapshot[]): MemberSnapshot[]
-  /** It was sent every member, as the view holds them. */
-  rosterSettled(): void
+  /** It was sent every member, as the view holds them. Optional where a client asks only about members it knows. */
+  rosterSettled?(): void
 }
 
 type RosterStreamOptions = {
@@ -77,7 +77,7 @@ class RosterStream {
       return true
     } finally {
       this.reconciling = false
-      for (const client of this.clients) if (this.sentTo(client)) client.rosterSettled()
+      for (const client of this.clients) if (this.sentTo(client)) client.rosterSettled?.()
     }
   }
 
@@ -145,7 +145,7 @@ class RosterStream {
     client.relayEventBody(body)
     if (part.more) return
     this.streamOf.delete(client)
-    if (this.settled) client.rosterSettled()
+    if (this.settled) client.rosterSettled?.()
   }
 }
 

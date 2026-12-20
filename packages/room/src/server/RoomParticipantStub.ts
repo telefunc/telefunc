@@ -272,20 +272,15 @@ class RoomParticipantStub implements BroadcastEndOwner {
     return visible
   }
 
-  /** `RosterClient`: its client names every member a presence body names. */
-  rosterSettled(): void {
-    this.room.replica.presenceExchange.caughtUp(this)
-  }
-
   /** `BroadcastEndOwner`: no presence body waits for its client any more. */
   _onLossyDrained(stream: string): void {
     if (stream === PRESENCE_STREAM) this.room.replica.presenceExchange.caughtUp(this)
   }
 
-  /** Whether its client takes a presence body now: it is attached, took the last one, and was sent every member a body
-   *  names. */
+  /** Whether its client takes a presence body now: it is attached and took the last one. A standalone holder asks only
+   *  about watchers it already knows, so it never waits for the rest of the roster. */
   takesPresence(): boolean {
-    return this.end.isAttached && !this.end.holdsLossy(PRESENCE_STREAM) && this.room.replica.rosterSentTo(this)
+    return this.end.isAttached && !this.end.holdsLossy(PRESENCE_STREAM)
   }
 
   /** Its client shows its own participant's presence from its notices. */
