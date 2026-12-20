@@ -6,6 +6,7 @@ import { topLevel } from '../../core/dialect.js'
 import { quote } from '../../core/tree.js'
 import { HIDDEN_PREFIX, type TableSet } from '../../core/vocabulary.js'
 import {
+  namesHiddenColumns,
   planRead,
   READS_EVERYTHING,
   type ChangedTables,
@@ -133,7 +134,7 @@ function planWrite(statement: Ast, text: string | undefined, catalog: Catalog): 
   const replaces = write.or === 'Replace' || (table ? table.conflictReplace === true : true)
   if (catalog.changeLog)
     return { kind: 'logged', tables: whole, also: replaces || table?.virtual ? whole : replacedBy(whole, catalog) }
-  const widens = !replaces && table && text && !table.virtual && !table.isView
+  const widens = !replaces && table && text && !table.virtual && !table.isView && !namesHiddenColumns(text, [table])
   const widened = widens ? widenedWrite(statement, text, table, catalog) : undefined
   const plan = widened ?? { kind: 'unknownWrite' as const, tables: whole, schemaChange: false }
   return failureKeeps(write, whole, catalog) ? plan : { ...plan, undoneByFailure: true }

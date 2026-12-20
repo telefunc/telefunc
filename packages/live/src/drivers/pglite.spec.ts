@@ -1039,6 +1039,12 @@ describe('a live read of a table and a child table of it', () => {
       'update c set w = 1',
       'update p set v = 9 where id = 1',
     ],
+    [
+      'its rows, listing a column named as a hidden one',
+      'select v as "__live_0" from p where id = 1',
+      'update p set v = 5 where id = 2',
+      'update p set v = 9 where id = 1',
+    ],
   ])('reads the rows an ordinary read does, and watches %s', async (_, text, quiet, write) => {
     const pglite = await emptyPGlite()
     await pglite.exec(SCHEMA)
@@ -1050,6 +1056,18 @@ describe('a live read of a table and a child table of it', () => {
     expect(read.stale()).toBe(0)
     await written(pglite, write)
     expect((await pglite.query(text)).rows).not.toEqual(before)
+    expect(read.stale()).toBe(1)
+    await pglite.close()
+  })
+
+  it('returns the column a write returns named as a hidden one', async () => {
+    const pglite = await emptyPGlite()
+    await pglite.exec(SCHEMA)
+    liveDatabaseOf(pglite, {})
+    const read = await watched(pglite, 'select * from p where id = 1')
+    const { rows } = await pglite.query('update p set v = 7 where id = 1 returning v as "__live_0"')
+    expect(rows).toEqual([{ __live_0: 7 }])
+    await written(pglite, 'select 1')
     expect(read.stale()).toBe(1)
     await pglite.close()
   })

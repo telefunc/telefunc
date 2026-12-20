@@ -465,6 +465,15 @@ describe('SQLite capture', () => {
     expect(stale).toBe(1)
   })
 
+  it('reads a column named as a hidden one as an ordinary read does', async () => {
+    const { db } = open(TWO_ROWS)
+    const text = 'select x as "__live_0" from t where id = 1'
+    const cell = await calls.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+      readLive(async () => db.prepare(text).all(), 'liveDatabaseOfFile()'),
+    )
+    expect(cell.send()).toEqual(db.prepare(text).all())
+  })
+
   it('announces no change twice once a transaction rolled back', async () => {
     const { db } = open(TWO_ROWS)
     db.prepare("update t set x = 'c' where id = 1").run()

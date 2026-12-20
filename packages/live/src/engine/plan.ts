@@ -1,4 +1,14 @@
-export { planRead, plansOf, writesReached, ofRows, setConfigsChange, READS_EVERYTHING, ROLE_SETTINGS, UNKNOWN_ROLE }
+export {
+  planRead,
+  plansOf,
+  writesReached,
+  ofRows,
+  setConfigsChange,
+  namesHiddenColumns,
+  READS_EVERYTHING,
+  ROLE_SETTINGS,
+  UNKNOWN_ROLE,
+}
 export type {
   Plan,
   ReadPlan,
@@ -162,7 +172,9 @@ function planRead(
 ): ReadPlan {
   const shape = instrument(analyzeRead(select, { catalog, searchPath, text }))
   const shareable = !callsVolatile(select, catalog) && !reachesVolatile(shape, catalog) && !samplesAnew(select)
-  if (shape.hiddenColumns.length === 0 || !text) return { kind: 'read', shape, liveText: undefined, shareable }
+  const tables = shape.aliases.map((alias) => alias.table)
+  if (shape.hiddenColumns.length === 0 || !text || namesHiddenColumns(text, tables))
+    return { kind: 'read', shape, liveText: undefined, shareable }
   const { dialect } = catalog
   const splices = shape.hiddenAt ?? [
     // `SELECT FROM t` has no list to append to.
@@ -176,6 +188,13 @@ function planRead(
     liveText = dialect.insertAt(liveText, from!, `, ${hidden.join(', ')} `)
   }
   return { kind: 'read', shape, liveText, shareable }
+}
+
+/** Whether a statement's own columns may have the names of the hidden columns it would be sent with: its text names
+ *  one (`v AS "__live_0"`), or a table it reads has one (`*`). A row holds one value per name: ours would take theirs. */
+function namesHiddenColumns(text: string, tables: readonly Table[]): boolean {
+  if (text.toLowerCase().includes(HIDDEN_PREFIX)) return true
+  return tables.some((table) => table.columns.some((column) => column.name.startsWith(HIDDEN_PREFIX)))
 }
 
 /** The tables a read reaches: its own and those its views and policies read, or every table when what it reads isn't

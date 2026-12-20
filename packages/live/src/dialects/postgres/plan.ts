@@ -5,6 +5,7 @@ import { tablesChangedBy, alsoWrites, cascadesOf } from '../../core/effects.js'
 import { names, quote, walk, type Node } from '../../core/tree.js'
 import { HIDDEN_PREFIX, type TableSet } from '../../core/vocabulary.js'
 import {
+  namesHiddenColumns,
   ofRows,
   planRead,
   writesReached,
@@ -183,7 +184,7 @@ function planWrite(kind: string, node: Node, text: string | undefined, names: Na
   const assigned = (assignments ?? []).map((t) => t.ResTarget.name as string)
   const also = table ? alsoWrites(table, upsert ? ['insert', 'update'] : [statement], assigned, catalog) : 'all'
   // Sent as written when the catalog can't name what else it changes: the locks naming that name its table too.
-  if (!table || !text || also === 'all')
+  if (!table || !text || also === 'all' || namesHiddenColumns(text, [table]))
     return { kind: 'unknownWrite', tables: ofRows(writtenTables({ [kind]: node }, names)), schemaChange: false }
   const target = quote(node.relation.alias?.aliasname ?? node.relation.relname)
   const old = quote(oldNameOf(node))
