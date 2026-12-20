@@ -1,7 +1,7 @@
 export { analyzeSelect }
 
-import { readsOfCalls, type Column, type Table } from '../core/catalog.js'
-import { names, quote, splitAnd, walk, type Node, type RangeVar } from '../core/tree.js'
+import { readsOfCalls, type Catalog, type Column, type Table } from '../core/catalog.js'
+import { isAggregateCall, names, quote, splitAnd, walk, type Node, type RangeVar } from '../core/tree.js'
 import { compareAlike } from '../core/types.js'
 import { ALWAYS } from './condition.js'
 import {
@@ -10,7 +10,9 @@ import {
   joinOf,
   markReferenced,
   ownAliases,
+  referencesAll,
   resolveColumn,
+  sortExpressions,
   usingEquality,
   type Filter,
 } from './filters.js'
@@ -21,8 +23,15 @@ import type { Analysis, Edge, Lineage, Scope, Scoped } from './readShape.js'
 type Flags = { top: boolean; outputOnly: boolean }
 
 /** What a scope's `FROM` items add besides its tables: the conditions of their joins, and the subqueries to analyze
- *  once the scope's own tables are known. */
-type FromItems = { scope: Scope; analysis: Analysis; filters: Filter[]; subqueries: (() => void)[]; flags: Flags }
+ *  once the scope's own tables are known. `select`: the `SELECT` of the scope. */
+type FromItems = {
+  select: Node
+  scope: Scope
+  analysis: Analysis
+  filters: Filter[]
+  subqueries: (() => void)[]
+  flags: Flags
+}
 
 // ── Scopes ──
 
@@ -49,7 +58,7 @@ function analyzeSelect(stmt: Node, parent: Scope | undefined, analysis: Analysis
   addCalledReads(stmt, analysis)
 
   // This scope's own tables first: subqueries below derive their routes from them.
-  const from: FromItems = { scope, analysis, filters: [], subqueries: [], flags }
+  const from: FromItems = { select: stmt, scope, analysis, filters: [], subqueries: [], flags }
   for (const item of (stmt.fromClause ?? []) as Node[]) addFromItem(item, false, from)
   for (const conjunct of splitAnd(stmt.whereClause)) from.filters.push({ conjunct })
   const edges = applyFilters(from.filters, scope, analysis.operands)
@@ -57,12 +66,16 @@ function analyzeSelect(stmt: Node, parent: Scope | undefined, analysis: Analysis
 
   for (const analyzeSubquery of from.subqueries) analyzeSubquery()
   for (const filter of from.filters) analyzeFilter(filter, scope, analysis, flags)
-  for (const target of (stmt.targetList ?? []) as Node[])
-    analyzeExpression(target, scope, analysis, { outputOnly: flags.top || flags.outputOnly })
+  // An item a page is ordered by decides which outer rows the page holds.
+  const ordered = flags.top ? pageOrder(stmt) : []
+  for (const target of (stmt.targetList ?? []) as Node[]) {
+    const ordersPage = ordered.includes(undefined) || ordered.includes(target.ResTarget.val)
+    analyzeExpression(target, scope, analysis, { outputOnly: flags.outputOnly || (flags.top && !ordersPage) })
+  }
   for (const clause of [stmt.groupClause, stmt.havingClause, stmt.distinctClause, stmt.windowClause, stmt.valuesLists])
     analyzeExpression(clause, scope, analysis, { outputOnly: flags.outputOnly })
   analyzeOrdering(stmt, scope, analysis)
-  if (flags.top) unpairFilteredSides(stmt, from)
+  if (flags.top) unpairFilteredSides(from)
   tieAliases(edges, flags)
   return scope
 }
@@ -108,21 +121,34 @@ function analyzeFilter(filter: Filter, scope: Scope, analysis: Analysis, flags: 
 /** A null-extended side tested past its join's `ON` (in the `WHERE`, an inner join's `ON`, or the order of a page) may
  *  take the outer rows it attaches to out of the result, or bring them in: its rows are judged by its condition alone,
  *  not by those rows. */
-function unpairFilteredSides(stmt: Node, { scope, filters }: FromItems): void {
-  const tests = filters.filter((filter) => !filter.nullableOnly).map((filter) => filter.conjunct)
-  if (stmt.limitCount || stmt.limitOffset) tests.push(stmt.sortClause)
-  for (const [name, alias] of scope.aliases)
-    if (alias.nullable && alias.role === 'top' && mayUse(tests, name, alias.table)) alias.role = 'other'
+function unpairFilteredSides(from: FromItems): void {
+  const tests = pastJoins(from)
+  for (const [name, alias] of from.scope.aliases) {
+    const has = (column: string) => column === name || alias.table.column.has(column)
+    if (alias.nullable && alias.role === 'top' && mayUse(tests, name, has)) alias.role = 'other'
+  }
 }
 
-/** Whether `node` may use a column of the alias `name` of `table`, in its subqueries too. */
-function mayUse(node: unknown, name: string, table: Table): boolean {
+/** What tests the rows past their joins' `ON`: the `WHERE`, an inner join's `ON`, and the order of a page. */
+function pastJoins({ select, filters }: FromItems): (Node | undefined)[] {
+  const tests = filters.filter((filter) => !filter.nullableOnly).map((filter) => filter.conjunct)
+  return [...tests, ...pageOrder(select)]
+}
+
+/** The expressions a page is ordered by (`sortExpressions()`); none without `LIMIT` or `OFFSET`. */
+function pageOrder(select: Node): (Node | undefined)[] {
+  return select.limitCount || select.limitOffset ? sortExpressions(select) : []
+}
+
+/** Whether `nodes` may use a column of the alias `name`, in their subqueries too: a column it `has`, unqualified. An
+ *  `undefined` node may use any. */
+function mayUse(nodes: (Node | undefined)[], name: string | undefined, has: (column: string) => boolean): boolean {
+  if (nodes.includes(undefined)) return true
   let uses = false
-  walk(node, (key, value) => {
+  walk(nodes, (key, value) => {
     if (key !== 'ColumnRef') return
     const fields = names(value.fields)
-    const column = fields.at(-1)!
-    if (fields.length >= 2 ? fields.at(-2) === name : column === name || table.column.has(column)) uses = true
+    if (fields.length >= 2 ? fields.at(-2) === name : has(fields.at(-1)!)) uses = true
   })
   return uses
 }
@@ -244,7 +270,10 @@ function addLineage(name: string, lineage: Lineage, nullable: boolean, scope: Sc
 
 /** A join's sides; its `ON` and `USING` conditions filter both sides' rows, or the null-extended side's alone. */
 function addJoin(join: Node, nullable: boolean, from: FromItems): Scoped[] {
+  if (join.alias) return addNamedJoin(join, nullable, from)
+  const { scope } = from
   const type = join.jointype as string
+  const unlisted = scope.opaque.size + scope.lineages.size
   const leftNullable = nullable || type === 'JOIN_RIGHT' || type === 'JOIN_FULL'
   // spellcheck-ignore: `larg` is the parse tree's name
   const left = addFromItem(join.larg, leftNullable, from)
@@ -253,16 +282,58 @@ function addJoin(join: Node, nullable: boolean, from: FromItems): Scoped[] {
   // An `ON` condition decides which rows of the null-extended side join; the other side's rows appear anyway.
   const filtered = type === 'JOIN_INNER' ? undefined : type === 'JOIN_LEFT' ? right : type === 'JOIN_RIGHT' ? left : []
   for (const conjunct of splitAnd(join.quals)) from.filters.push({ conjunct, nullableOnly: filtered })
-  for (const column of names(join.usingClause)) {
+  const known = scope.opaque.size + scope.lineages.size === unlisted
+  for (const column of joinedColumns(join, left, right, known)) {
     const conjunct = usingEquality(column, left, right)
     if (conjunct) from.filters.push({ conjunct, nullableOnly: filtered })
   }
   return [...left, ...right]
 }
 
+/** `(a JOIN b …) AS j` hides `a` and `b`: their rows are read whole, as `j`'s, whose columns are unknown here. */
+function addNamedJoin(join: Node, nullable: boolean, from: FromItems): Scoped[] {
+  const { scope } = from
+  const before = new Set([...scope.aliases.keys(), ...scope.lineages.keys(), ...scope.opaque])
+  addJoin({ ...join, alias: undefined }, nullable, from)
+  for (const [name, alias] of scope.aliases) {
+    if (before.has(name)) continue
+    hide(alias)
+    scope.aliases.delete(name)
+  }
+  for (const [name, lineage] of scope.lineages) {
+    if (before.has(name)) continue
+    hide(lineage.alias)
+    scope.lineages.delete(name)
+  }
+  for (const name of scope.opaque) if (!before.has(name)) scope.opaque.delete(name)
+  scope.opaque.add(join.alias.aliasname)
+  return []
+}
+
+/** The columns a join's `USING` names, or those both sides of a `NATURAL` join have. A side whose columns aren't all
+ *  `known` may have any column in common with the other: every column of both sides counts as used. */
+function joinedColumns(join: Node, left: Scoped[], right: Scoped[], known: boolean): string[] {
+  if (!join.isNatural) return names(join.usingClause)
+  if (known) return commonColumns(left, right)
+  for (const alias of [...left, ...right]) referencesAll(alias)
+  return []
+}
+
+/** The names of the columns both sides of a `NATURAL` join have. */
+function commonColumns(left: Scoped[], right: Scoped[]): string[] {
+  const has = (side: Scoped[], name: string) => side.some((alias) => alias.table.column.has(name))
+  return left.flatMap((alias) => alias.table.columns.map((c) => c.name)).filter((name) => has(right, name))
+}
+
+function hide(alias: Scoped): void {
+  alias.role = 'other'
+  referencesAll(alias)
+}
+
 /** A subquery in `FROM`: read as its table when it only filters one, else analyzed once the scope's own tables are
  *  known, its columns unknown here. */
-function addSubselect(sub: Node, nullable: boolean, { scope, analysis, subqueries, flags }: FromItems): Scoped[] {
+function addSubselect(sub: Node, nullable: boolean, from: FromItems): Scoped[] {
+  const { scope, analysis, subqueries, flags } = from
   if (!sub.lateral && sub.alias && !sub.alias.colnames && filtersOneTable(sub.subquery.SelectStmt)) {
     const lineage = pullUp(sub.subquery.SelectStmt, scope.parent, analysis, {
       top: false,
@@ -272,11 +343,39 @@ function addSubselect(sub: Node, nullable: boolean, { scope, analysis, subquerie
     scope.opaque.add(sub.alias.aliasname)
     return []
   }
-  const lateralOutput = sub.lateral && nullable && (flags.top || flags.outputOnly)
-  const subFlags = { top: false, outputOnly: flags.outputOnly || lateralOutput }
-  subqueries.push(() => analyzeSelect(sub.subquery.SelectStmt, sub.lateral ? scope : scope.parent, analysis, subFlags))
+  subqueries.push(() => {
+    const outputOnly = flags.outputOnly || (sub.lateral && nullable && flags.top && onlyFills(sub, from))
+    analyzeSelect(sub.subquery.SelectStmt, sub.lateral ? scope : scope.parent, analysis, { top: false, outputOnly })
+  })
   if (sub.alias) scope.opaque.add(sub.alias.aliasname)
   return []
+}
+
+/** Whether a null-extended `LATERAL` subquery of the outer `FROM` only fills columns of the outer rows: nothing past
+ *  the joins tests its columns, and before an `OFFSET` it joins each outer row to one row at most. */
+function onlyFills(sub: Node, from: FromItems): boolean {
+  const { select, scope, analysis } = from
+  const name = sub.alias?.aliasname
+  // An unqualified column no table of the scope has is the subquery's.
+  const has = (column: string) => column === name || !ownAliases(scope).some((a) => a.table.column.has(column))
+  if (mayUse(pastJoins(from), name, has)) return false
+  // An outer row skipped as several rows moves the page.
+  return !select.limitOffset || atMostOneRow(sub.subquery.SelectStmt, analysis.catalog)
+}
+
+/** Whether a `SELECT` returns one row at most: under `LIMIT` 0 or 1, or as an aggregate of all its rows. */
+function atMostOneRow(select: Node, catalog: Pick<Catalog, 'aggregates'>): boolean {
+  if (select.op && select.op !== 'SETOP_NONE') return false
+  if (select.limitCount?.A_Const?.ival && (select.limitCount.A_Const.ival.ival ?? 0) <= 1) return true
+  if (select.groupClause) return false
+  let aggregate = false
+  let windowed = false
+  walk(select.targetList, (key, value) => {
+    if (key === 'FuncCall' && value.over) windowed = true
+    else if (key === 'FuncCall' && isAggregateCall(value, catalog.aggregates)) aggregate = true
+    return key !== 'SubLink'
+  })
+  return aggregate && !windowed
 }
 
 /** Whether a `SELECT` only filters one table's rows and lists its columns: `SELECT a, b AS c FROM t WHERE …`. A

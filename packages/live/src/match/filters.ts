@@ -1,4 +1,5 @@
-export { resolveColumn, markReferenced, ownAliases, joinOf, usingEquality, applyFilters, deriveRoutes }
+export { resolveColumn, sortExpressions, markReferenced, referencesAll, ownAliases, joinOf, usingEquality }
+export { applyFilters, deriveRoutes }
 export type { Filter }
 
 import type { Column, Table } from '../core/catalog.js'
@@ -10,6 +11,10 @@ import type { Edge, Route, Scope, Scoped, ScopedJoin } from './readShape.js'
 
 /** A conjunct of a scope's `WHERE`, or of a join's `ON` or `USING`, which filters only `nullableOnly`'s rows. */
 type Filter = { conjunct: Node; nullableOnly?: Scoped[] }
+
+/** The columns a table has without declaring them: Postgres's system columns, and SQLite's names of the rowid. No row
+ *  of a change holds them. */
+const SYSTEM_COLUMNS = new Set(['tableoid', 'xmin', 'cmin', 'xmax', 'cmax', 'ctid', 'rowid', '_rowid_', 'oid'])
 
 // ── Columns ──
 
@@ -58,6 +63,23 @@ function unqualifiedColumn(name: string, scope: Scope): { alias: Scoped; column:
   return undefined
 }
 
+/** The expression each `ORDER BY` item of `select` sorts by: the select list's item it names by position or by name,
+ *  else itself; `undefined` when its position can't be told. */
+function sortExpressions(select: Node): (Node | undefined)[] {
+  const targets = (select.targetList ?? []) as Node[]
+  return ((select.sortClause ?? []) as Node[]).map(({ SortBy: { node } }) => {
+    if (node.A_Const?.ival) {
+      const listed = targets.slice(0, node.A_Const.ival.ival ?? 0)
+      // A `*` lists as many columns as its table has: the position counts them.
+      if (listed.some((t) => t.ResTarget.val.ColumnRef?.fields.at(-1).A_Star)) return undefined
+      return listed.at(-1)?.ResTarget.val
+    }
+    const fields = node.ColumnRef && names(node.ColumnRef.fields)
+    const named = fields?.length === 1 && targets.find((t) => t.ResTarget.name === fields[0])
+    return named ? named.ResTarget.val : node
+  })
+}
+
 /** Marks every column `node` uses on the aliases it may belong to; an unresolvable or whole-row reference marks
  *  them all. */
 function markReferenced(node: unknown, scope: Scope): void {
@@ -72,7 +94,7 @@ function markReferenced(node: unknown, scope: Scope): void {
 function markColumnRef(columnRef: Node, scope: Scope): void {
   const found = resolveColumn({ ColumnRef: columnRef }, scope)
   if (found) {
-    if (found.alias.referenced !== 'all') found.alias.referenced.add(found.column.name)
+    found.alias.referenced.add(found.column.name)
     return
   }
   const fields = names(columnRef.fields)
@@ -82,10 +104,14 @@ function markColumnRef(columnRef: Node, scope: Scope): void {
       const qualifierMatches = fields.length >= 2 ? fields.at(-2) === alias.name : true
       const wholeRow = fields.length === 1 && name === alias.name
       if (!qualifierMatches && !wholeRow) continue
-      if (name === '*' || wholeRow) alias.referenced = 'all'
-      else if (alias.referenced !== 'all' && alias.table.column.has(name)) alias.referenced.add(name)
+      if (name === '*' || wholeRow) referencesAll(alias)
+      else if (alias.table.column.has(name) || SYSTEM_COLUMNS.has(name)) alias.referenced.add(name)
     }
   }
+}
+
+function referencesAll(alias: Scoped): void {
+  for (const column of alias.table.columns) alias.referenced.add(column.name)
 }
 
 /** The aliases whose columns `node` names, as far as its column references resolve. */

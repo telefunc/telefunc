@@ -6,7 +6,17 @@ import { PRECISION_BUDGET, type Change, type Row } from '../core/vocabulary.js'
 import { isTrue, mayBeTrue } from './condition.js'
 import { SEED_LIMIT } from './instrument.js'
 import type { OperandValue } from './operands.js'
-import type { Alias, AntiAlias, ChildAlias, ExistsAlias, Join, ReadShape, SortKey, TopAlias } from './readShape.js'
+import type {
+  Alias,
+  AntiAlias,
+  Bound,
+  ChildAlias,
+  ExistsAlias,
+  Join,
+  ReadShape,
+  SortKey,
+  TopAlias,
+} from './readShape.js'
 import { Tally } from './tally.js'
 
 /** What the read returned, as far as the matcher needs it. */
@@ -15,6 +25,8 @@ type Result = {
   full: boolean
   /** The limit may have left rows out: the page is full, or its limit's value isn't known. */
   cut: boolean
+  /** The offset may have skipped rows: its value isn't known to be 0. */
+  skipped: boolean
   /** A hidden column's canonical keys of its values; `undefined` entries can't be keyed. Keyed when a change first
    *  asks: most results are replaced by a refetch before any change does. */
   values(hidden: number): Set<string | undefined>
@@ -187,9 +199,9 @@ class LiveRead {
 
   private mayEnter(result: Result, alias: TopAlias, row: Row, inserted: boolean): boolean {
     if (alias.nullable) {
-      // A row of the null-extended side only joins outer rows, which only the limit may leave out of the result: a side
-      // tested past its join's `ON` isn't `top` (`unpairFilteredSides()`).
-      if (alias.partners.length === 0 || result.cut) return true
+      // A row of the null-extended side only joins outer rows, which only the limit and the offset may leave out of the
+      // result: a side tested past its join's `ON` isn't `top` (`unpairFilteredSides()`).
+      if (alias.partners.length === 0 || result.cut || result.skipped) return true
       return alias.partners.every(({ column, hidden }) => inResult(result, row[column.name], column, hidden))
     }
     if (!alias.joins.every((join) => mayHavePartner(result, join, row, inserted))) return false
@@ -283,16 +295,24 @@ class LiveRead {
     }
   }
 
-  /** Whether the page of `returned` rows is full, and whether its limit may have left rows out. */
-  private pageOf(returned: number): { full: boolean; cut: boolean } {
-    const { limit } = this.shape
-    const limitText =
-      limit?.kind === 'param' ? paramText(this.params[limit.index]) : limit?.kind === 'const' ? limit.text : undefined
+  /** Whether the page of `returned` rows is full, whether its limit may have left rows out, and whether its offset
+   *  may have skipped some. */
+  private pageOf(returned: number): { full: boolean; cut: boolean; skipped: boolean } {
+    const { limit, offset } = this.shape
+    const limitText = limit && this.boundText(limit)
     // `LIMIT NULL` is no limit, and so is a negative one on SQLite.
     const count = limitText === null ? -1 : Number(limitText)
     const known = limit !== undefined && !Number.isNaN(count)
     const full = known && count >= 0 && returned >= count
-    return { full, cut: full || (limit !== undefined && !known) }
+    // `OFFSET NULL` skips none, and so does a negative one on SQLite.
+    const offsetText = offset && this.boundText(offset)
+    const skipped = offset !== undefined && offsetText !== null && !(Number(offsetText) <= 0)
+    return { full, cut: full || (limit !== undefined && !known), skipped }
+  }
+
+  private boundText(bound: Bound): string | null | undefined {
+    if (bound.kind === 'param') return paramText(this.params[bound.index])
+    return bound.kind === 'const' ? bound.text : undefined
   }
 }
 
@@ -380,8 +400,7 @@ function seedKeys(text: string | null | undefined, column: Column): Set<string |
 
 /** Nothing the statement uses changed. */
 function unchanged(alias: Alias, old: Row, now: Row): boolean {
-  const columns = alias.referenced === 'all' ? alias.table.columns.map((c) => c.name) : alias.referenced
-  for (const name of columns) {
+  for (const name of alias.referenced) {
     const before = old[name]
     if (before === undefined || before !== now[name]) return false
   }

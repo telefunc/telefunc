@@ -127,6 +127,7 @@ class Lowering {
       if (constraint?.On) node.quals = this.expression(constraint.On)
       else if (constraint?.Using)
         node.usingClause = (constraint.Using as Ast[][]).map((name) => ({ String: { sval: objectName(name).at(-1)! } }))
+      else if (constraint === 'Natural') node.isNatural = true
       else if (constraint !== 'None' && constraint !== undefined) throw new CannotLower('join constraint')
       tree = { JoinExpr: node }
     }

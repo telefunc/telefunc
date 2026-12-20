@@ -1083,12 +1083,75 @@ describe('a live read of a table and a child table of it', () => {
       'update p set v = 5 where id = 2',
       'update p set v = 9 where id = 1',
     ],
+    [
+      'the side of a left join, by the rows it attaches to before a page',
+      'select p.id from p left join c on p.id = c.pid order by p.id limit 4 offset 1',
+      'update c set w = 1',
+      'insert into c values (12, 1, 1, 0)',
+    ],
+    [
+      'the side of a left join a page is ordered by the name of',
+      'select p.id, c.v as k from p left join c on p.id = c.pid order by k nulls first, p.id limit 1',
+      'update c set w = 1',
+      'delete from c where id = 10',
+    ],
+    [
+      'the side of a left join a page is ordered by the position of',
+      'select p.id, c.v from p left join c on p.id = c.pid order by 2 nulls first, p.id limit 1',
+      'update c set w = 1',
+      'delete from c where id = 10',
+    ],
+    [
+      'the subquery of a left join lateral its WHERE tests',
+      'select p.id from p left join lateral (select id from c where c.pid = p.id limit 1) child on true where child.id is null order by p.id',
+      'update c set w = 1',
+      'delete from c where id = 10',
+    ],
+    [
+      'the subquery a page is ordered by the name of',
+      'select p.id, (select min(v) from c where c.pid = p.id) as k from p order by k nulls first, p.id limit 1',
+      'update c set w = 1',
+      'delete from c where id = 10',
+    ],
+    [
+      'the columns a natural join compares',
+      'select p.id from p natural join c',
+      'update c set w = 1',
+      'update c set id = 1, v = 2 where id = 10',
+    ],
+    [
+      'the side of a natural left join its WHERE tests',
+      'select p.id from p natural left join c where c.pid is null order by p.id',
+      'update c set w = 1',
+      'update c set id = 1, v = 2 where id = 10',
+    ],
+    [
+      'the tables of a join named as a whole',
+      'select * from (p join c on p.id = c.pid) as j',
+      'update c set w = 1 where id = 99',
+      'update c set w = 1',
+    ],
+    ['its groups, listing no column', 'select from p group by id', 'update c set w = 1', 'insert into p values (5, 0)'],
+    [
+      'the version of its row',
+      'select xmin from p where id = 1',
+      'update p set v = 5 where id = 2',
+      'update p set v = 2 where id = 1',
+    ],
+    [
+      'the place of its row',
+      'select t.ctid from p t where id = 1',
+      'update p set v = 5 where id = 2',
+      'update p set v = 2 where id = 1',
+    ],
   ])('reads the rows an ordinary read does, and watches %s', async (_, text, quiet, write) => {
     const pglite = await emptyPGlite()
     await pglite.exec(SCHEMA)
+    const unwrapped = (await pglite.query(text)).rows
     liveDatabaseOf(pglite, {})
     const read = await watched(pglite, text)
     const before = (await pglite.query(text)).rows
+    expect(before).toEqual(unwrapped)
     expect(read.rows).toEqual(before)
     await written(pglite, quiet)
     expect(read.stale()).toBe(0)

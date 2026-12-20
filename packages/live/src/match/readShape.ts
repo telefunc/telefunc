@@ -3,11 +3,11 @@ export type { ReadShape, Alias, TopAlias, ChildAlias, ExistsAlias, AntiAlias, Jo
 export type { HiddenColumn, ScopedRead, Scoped, ScopedJoin, ScopedCorrelation, Scope, Lineage, Edge, Analysis }
 
 import type { Catalog, Column, Table } from '../core/catalog.js'
-import { isAggregateCall, names, walk, type Node } from '../core/tree.js'
+import { isAggregateCall, walk, type Node } from '../core/tree.js'
 import { hasCanonicalText } from '../core/types.js'
 import type { TableSet } from '../core/vocabulary.js'
 import type { Condition, ValueSource } from './condition.js'
-import { resolveColumn } from './filters.js'
+import { resolveColumn, sortExpressions } from './filters.js'
 import { Operands, type Operand } from './operands.js'
 import { analyzeSelect } from './scopes.js'
 import type { TallyShape } from './tallyShape.js'
@@ -53,8 +53,8 @@ type AliasOf = {
   /** True on every row that can be part of the result (conditions on this table alone). */
   condition: Condition
   routes: Route[]
-  /** The columns the statement uses; `all` for `*` or a whole-row reference. */
-  referenced: ReadonlySet<string> | 'all'
+  /** The columns the statement uses, every one for `*` or a whole-row reference. */
+  referenced: ReadonlySet<string>
 }
 
 /** In the outer `FROM` of a read returning rows. */
@@ -137,7 +137,7 @@ type ScopedSortKey = { column: Column; alias: Scoped; descending: boolean; nulls
 
 /** A table occurrence as the scopes find it: its role may change until the whole statement is analyzed. */
 type Scoped = Omit<AliasOf, 'referenced'> & {
-  referenced: Set<string> | 'all'
+  referenced: Set<string>
   role: Alias['role']
   /** For `child` and `exists` (one): the outer rows it is tied to. */
   correlations: ScopedCorrelation[]
@@ -254,6 +254,9 @@ function distinctColumns(select: Node, top: Scope, analysis: Analysis): Column[]
     if (found?.alias !== alias) return undefined
     columns.push(found!.column)
   }
+  // An order by another column would be a hidden column too: part of each output row, telling apart equal rows.
+  const sorted = sortExpressions(select).map((expression) => sortColumn(expression, top))
+  if (sorted.some((found) => found?.alias !== alias || !columns.includes(found!.column))) return undefined
   return columns.every(hasCanonicalText) ? columns : undefined
 }
 
@@ -282,9 +285,10 @@ function sortKeys(select: Node, scope: Scope): ScopedSortKey[] | undefined {
   // Without `ORDER BY` the database returns the rows in any order.
   if (!select.sortClause) return undefined
   const keys: ScopedSortKey[] = []
-  for (const item of select.sortClause as Node[]) {
+  const expressions = sortExpressions(select)
+  for (const [i, item] of (select.sortClause as Node[]).entries()) {
     const sortBy = item.SortBy
-    const found = sortColumn(sortBy.node, select, scope)
+    const found = sortColumn(expressions[i], scope)
     // A pulled up subquery's table can't be named in the select list.
     if (!found || sortBy.useOp || scope.aliases.get(found.alias.name) !== found.alias) return undefined
     const descending = sortBy.sortby_dir === 'SORTBY_DESC'
@@ -295,20 +299,7 @@ function sortKeys(select: Node, scope: Scope): ScopedSortKey[] | undefined {
   return keys
 }
 
-function sortColumn(node: Node, select: Node, scope: Scope): { alias: Scoped; column: Column } | undefined {
-  const targets = (select.targetList ?? []) as Node[]
-  if (node.A_Const?.ival) {
-    const listed = targets.slice(0, node.A_Const.ival.ival ?? 0)
-    // A `*` lists as many columns as its table has: the position counts them.
-    if (listed.some((t) => t.ResTarget.val.ColumnRef?.fields.at(-1).A_Star)) return undefined
-    const target = listed.at(-1)?.ResTarget
-    return target?.val.ColumnRef ? resolveColumn(target.val, scope) : undefined
-  }
-  if (!node.ColumnRef) return undefined
-  const fields = names(node.ColumnRef.fields)
-  if (fields.length === 1) {
-    const target = targets.find((t) => t.ResTarget.name === fields[0])?.ResTarget
-    if (target) return target.val.ColumnRef ? resolveColumn(target.val, scope) : undefined
-  }
-  return resolveColumn(node, scope)
+/** The column an `ORDER BY` item sorts by (`sortExpressions()`), when it is one. */
+function sortColumn(expression: Node | undefined, scope: Scope): { alias: Scoped; column: Column } | undefined {
+  return expression?.ColumnRef ? resolveColumn(expression, scope) : undefined
 }

@@ -97,7 +97,9 @@ function analyzeTally(select: Node, context: TallyContext): TallyAnalysis | unde
 /** A grouped (or whole-table) aggregate of one table, whose `HAVING` and outputs the counts decide. */
 function analyzeGroups(select: Node, context: TallyContext): TallyAnalysis | undefined {
   const alias = context.tableOf(select)
-  if (!alias || context.aliases.length !== 1 || distinctOrWindowed(select) || limitedOrWith(select)) return undefined
+  // Without columns (`SELECT FROM t GROUP BY x`), its hidden ones would have no list to join.
+  if (!alias || !select.targetList) return undefined
+  if (context.aliases.length !== 1 || distinctOrWindowed(select) || limitedOrWith(select)) return undefined
   const columnOf = (node: Node | undefined) => (node?.ColumnRef ? context.columnOf(select, node) : undefined)
   const columns: Column[] = []
   for (const item of (select.groupClause ?? []) as Node[]) {

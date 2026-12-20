@@ -587,6 +587,98 @@ describe('SQLite capture', () => {
     expect(await stale()).toBe(1)
   })
 
+  it.each([
+    [
+      'the side of a left join, by the rows it attaches to before a page',
+      'select p.id from p left join c on p.id = c.pid order by p.id limit 4 offset 1',
+      'update c set w = 1',
+      'insert into c values (12, 1, 1, 0)',
+    ],
+    [
+      'the side of a left join a page is ordered by the name of',
+      'select p.id, c.v as k from p left join c on p.id = c.pid order by k nulls first, p.id limit 1',
+      'update c set w = 1',
+      'delete from c where id = 10',
+    ],
+    [
+      'the side of a left join a page is ordered by the position of',
+      'select p.id, c.v from p left join c on p.id = c.pid order by 2 nulls first, p.id limit 1',
+      'update c set w = 1',
+      'delete from c where id = 10',
+    ],
+    [
+      'the subquery a page is ordered by the name of',
+      'select p.id, (select min(v) from c where c.pid = p.id) as k from p order by k nulls first, p.id limit 1',
+      'update c set w = 1',
+      'delete from c where id = 10',
+    ],
+    [
+      'a SELECT DISTINCT ordered by another column',
+      'select distinct x from n order by y',
+      'update c set w = 1',
+      "insert into n values (3, 'other', 0)",
+    ],
+    [
+      'a SELECT DISTINCT whose page is ordered by another column',
+      'select distinct x from n order by id limit 2',
+      'update c set w = 1',
+      "insert into n values (0, 'other', 0)",
+    ],
+    [
+      'a SELECT DISTINCT ordered by its column',
+      'select distinct x from n order by x',
+      'update n set y = 5 where id = 1',
+      "insert into n values (3, 'other', 0)",
+    ],
+    [
+      'the rowid of a row',
+      'select rowid from p where rowid = 1',
+      'update c set w = 1',
+      'update p set rowid = 5 where rowid = 1',
+    ],
+    [
+      'the rowid of a row of an INTEGER PRIMARY KEY',
+      'select rowid from n where rowid = 1',
+      'update c set w = 1',
+      'update n set rowid = 5 where rowid = 1',
+    ],
+    [
+      'the columns a natural join compares',
+      'select p.id from p natural join c',
+      'update c set w = 1',
+      'update c set id = 1, v = 2 where id = 10',
+    ],
+    [
+      'the side of a natural left join its WHERE tests',
+      'select p.id from p natural left join c where c.pid is null order by p.id',
+      'update c set w = 1',
+      'update c set id = 1, v = 2 where id = 10',
+    ],
+  ])('reads the rows an ordinary read does, and watches %s', async (_, text, quiet, write) => {
+    const { db, path } = open(
+      `create table p (id int primary key, v int); create table c (id int primary key, pid int, v int, w int);
+      create table n (id integer primary key, x text, y int);
+      insert into p values (1, 2), (2, 3), (3, 4), (4, 1); insert into c values (10, 1, 1, 0), (11, 2, 2, 0);
+      insert into n values (1, 'same', 1), (2, 'same', 2)`,
+      'later',
+    )
+    const unwrapped = db.prepare(text).all()
+    liveDatabaseOfFile(path, {})
+    const cell = await calls.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+      readLive(async () => db.prepare(text).all(), 'liveDatabaseOfFile()'),
+    )
+    let stale = 0
+    cell.onStale(() => stale++)
+    expect(cell.send()).toEqual(unwrapped)
+    db.exec(quiet)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(stale).toBe(0)
+    db.exec(write)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(db.prepare(text).all()).not.toEqual(unwrapped)
+    expect(stale).toBe(1)
+  })
+
   it("logs a connection's writes once its change log was set up, after a setup that failed", async () => {
     const { db, path } = open(TWO_ROWS)
     const stale = await watch(db, 'select x from t where id = 1')
