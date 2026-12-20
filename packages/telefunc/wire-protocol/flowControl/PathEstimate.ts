@@ -46,7 +46,7 @@ type Sizes = { piece: number; turn: number; whole: number }
 const MARKS_KEPT = 16
 /** How many delivery rates the capacity keeps the fastest of. */
 const BUSY_ROUNDS = 10
-/** Spans shorter than this say nothing of a rate: the coarsest clock a browser gives a page. */
+/** A span shorter than this carried its bytes within this: the coarsest clock a browser gives a page. */
 const CLOCK_MS = 1
 /** A forward leg this much past its least, or a quarter of the base round trip if more, is a queue where the arrivals
  *  between two marks fell this much further behind their sends. */
@@ -77,7 +77,8 @@ class PathEstimate {
   /** The busy run under way, by the first mark it sends: data handed with every mark answered and less than a mark's
    *  worth in flight, after a pass that ended with nothing waiting, starts the next. Two marks of one busy run bound a rate. */
   private busy = 1
-  /** Data waited for room since the last mark: the rate up to the next is the path's, not only what the sender had. */
+  /** Data waited for a measured path's room since the last mark: the rate up to the next is the path's, not only what
+   *  the sender had. */
   private held = false
   /** A lossy value went since the last mark: a mark may ride its bytes, for the receiver to time. */
   private lossyWent = false
@@ -185,7 +186,8 @@ class PathEstimate {
    *  on, however empty the path gets meanwhile. Otherwise the next bytes start a new one where every mark is answered
    *  and less than a mark's worth is in flight, so that no rate takes in the time the path stood idle. */
   rests(blocked: boolean): void {
-    this.held ||= blocked
+    // Before a rate is measured, data waits on the send-ahead's own window: that says nothing of the path.
+    this.held ||= blocked && this.measured
     this.from = blocked ? (this.from ?? { sent: this.sent, at: performance.now() }) : null
   }
 
@@ -221,10 +223,10 @@ class PathEstimate {
   /** Whether `unmarked` bytes, `since` ms after the last mark, call for a prompt mark (`takeDueMark`). */
   private prompts(unmarked: number, since: number): boolean {
     if (this.state !== 'calm' && since >= this.cadence) return true
-    // Its receipt's delivery rate spans the busy run from its start, so the run's bytes make its train.
-    const secondOfRun = !this.measured && this.nextMark === this.busy + 1 && this.flight >= WIRE_MARK_MIN_BYTES
-    if (secondOfRun) return true
-    return unmarked >= WIRE_MARK_MIN_BYTES && since >= WIRE_MARK_GAP_MS && 2 * unmarked >= this.room() + this.flight
+    if (unmarked < WIRE_MARK_MIN_BYTES) return false
+    // A mark's worth behind the run's first, its receipt times the train between them, which no round trip sits in.
+    const secondOfRun = !this.measured && this.nextMark === this.busy + 1
+    return secondOfRun || (since >= WIRE_MARK_GAP_MS && 2 * unmarked >= this.room() + this.flight)
   }
 
   /** Whether a mark as urgent as `blocked` calls for is unanswered: an ask where data waits and the receipts come by
@@ -296,18 +298,22 @@ class PathEstimate {
     const { span } = timing
     const prior = span === null ? undefined : this.marks.find((each) => each.id === span.mark)
     const spanned = span !== null && prior !== undefined && prior.busy === mark.busy && mark.end > prior.end
-    const lag = spanned ? span.us / 1000 - (mark.at - prior.at) : 0
-    const spreads = lag > QUEUE_SLACK_MS
-    this.time(mark, timing.arrivedMs, timing.writtenMs, at, lag)
-    // The delivery rate: what was read since the mark went, over the longer of the span its sends took and the span its
-    // receipts took.
-    const delivered = this.took - mark.tookAt
-    const elapsed = Math.max(mark.at - mark.firstSentAt, at - mark.deliveredAt)
+    const sentIn = spanned ? mark.at - prior.at : 0
+    const arrivedIn = spanned ? span.us / 1000 : 0
+    const spreads = arrivedIn - sentIn > QUEUE_SLACK_MS
+    this.time(mark, timing.arrivedMs, timing.writtenMs, at, arrivedIn - sentIn)
+    // The delivery rate: the train since the mark the receipt spans, over the longer of its sends' span and its arrivals'
+    // span on the receiver's clock, which holds no round trip; else what was read since the mark went, over the longer
+    // of the span its sends took and the span its receipts took.
+    const delivered = spanned ? mark.end - prior.end : this.took - mark.tookAt
+    const elapsed = spanned
+      ? Math.max(CLOCK_MS, sentIn, arrivedIn)
+      : Math.max(CLOCK_MS, mark.at - mark.firstSentAt, at - mark.deliveredAt)
     this.deliveredAt = at
     this.firstSentAt = mark.at
     // A round where nothing waited for room, no queue stood and the path didn't spread out measured the sender.
     const pathBound = mark.held || this.queued > 0 || spreads
-    if (delivered > 0 && elapsed >= CLOCK_MS) this.sampled(delivered, elapsed, pathBound)
+    if (delivered > 0) this.sampled(delivered, elapsed, pathBound)
     return newly > 0
   }
 
@@ -520,11 +526,12 @@ class PathEstimate {
     return Math.max(0, this.lossyAt - now)
   }
 
-  /** A lossy value waits: the round's rate is the path's, and once measured, the path is contested. */
+  /** A lossy value waits: once measured, the round's rate is the path's, and the path is contested. */
   private holdsLossy(now: number): false {
-    this.held = true
     this.probeHeld = true
-    if (this.measured) this.contend(now)
+    if (!this.measured) return false
+    this.held = true
+    this.contend(now)
     return false
   }
 

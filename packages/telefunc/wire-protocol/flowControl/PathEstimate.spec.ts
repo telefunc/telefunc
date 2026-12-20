@@ -292,21 +292,36 @@ describe('riding marks', () => {
 })
 
 describe('the rate', () => {
-  /** What a round sent at once from an empty path delivers per ms: its bytes over their time on the link and the round
-   *  trip. */
-  const delivered = (bytes: number, { rate, oneWay }: { rate: number; oneWay: number }) =>
-    bytes / (bytes / rate + 2 * oneWay)
-
-  test('a receipt measures what the link delivered since its mark went', () => {
+  test("a busy run's first round measures the link by the train between two marks, with no round trip in it", () => {
     const { path, send, deliver } = link({ rate: 50, oneWay: 200 })
     send(64 * 1024)
     send(64 * 1024)
     deliver()
     const rate = path.rate
-    expect(rate).toBeCloseTo(delivered(128 * 1024, { rate: 50, oneWay: 200 }), 1)
+    expect(rate).toBeCloseTo(50, 1)
     expect(path.baseRtt).toBeGreaterThanOrEqual(400)
     vi.advanceTimersByTime(3_600_000)
     expect(path.rate).toBe(rate)
+  })
+
+  // A hundred 4 KiB values handed at once on a fresh path 55 ms each way, whose link carries a mark's worth within a
+  // clock's span: the rest of them go after one round trip.
+  test("a fresh path's first round leaves room for a burst on a fast link a long round trip away", () => {
+    const path = new PathEstimate()
+    const marks: { id: number; end: number }[] = []
+    while (path.room() > 0) {
+      path.handed(4096)
+      const mark = path.takeDueMark(0, null)
+      if (mark !== null) marks.push({ id: reqOf(mark).mark, end: path.sent })
+    }
+    path.rests(true)
+    expect(path.takeDueMark(0, 'data')).toBe(null)
+    expect(marks.map(({ end }) => end)).toEqual([8 * 4096, 12 * 4096])
+    const [first, second] = marks as [{ id: number; end: number }, { id: number; end: number }]
+    vi.advanceTimersByTime(110)
+    path.receipt(receiptOf(first.end, first.id, 55), 110)
+    path.receipt(receiptOf(second.end, second.id, 55, { mark: first.id, us: 500 }), 110)
+    expect(path.room()).toBeGreaterThan(100 * 4096)
   })
 
   test('a queue on the way back alone leaves the forward rate as it was', () => {
@@ -319,7 +334,7 @@ describe('the rate', () => {
       send(64 * 1024)
       deliver(2_000)
     }
-    expect(path.rate).toBeCloseTo(delivered(128 * 1024, { rate: 50, oneWay: 200 }), 1)
+    expect(path.rate).toBeCloseTo(50, 1)
   })
 })
 
@@ -346,8 +361,8 @@ describe('the lossy pace', () => {
   // Waiting all but 10 ms of a round trip and the slack, a value arrives past them where the path takes 20 ms to carry it.
   test('values fall behind where their wait and their time on the path pass a round trip and the slack', () => {
     const { path, send, deliver } = link({ rate: 50, oneWay: 200 })
-    // Data waited for room: the path bound the round that measures it.
-    path.rests(true)
+    // The arrivals spread out past their sends: the path bound the round that measures it.
+    send(64 * 1024)
     send(64 * 1024)
     deliver()
     const now = performance.now()
@@ -356,22 +371,29 @@ describe('the lossy pace', () => {
     expect(path.fallsBehind(1, since, now)).toBe(false)
   })
 
-  // A first burst handed at once times its round trip with it: the rate it gives is only what the sender had.
-  test('values fall behind by their wait alone while only the sender bound the rounds that measured the path', () => {
-    const { path, send, deliver } = link({ rate: 50, oneWay: 200 })
-    send(64 * 1024)
-    deliver()
-    const now = performance.now()
-    expect(path.fallsBehind(2 * (path.baseRtt + LOSSY_CONFIRM_SLACK_MS) * path.rate, now, now)).toBe(false)
-    expect(path.fallsBehind(1, now - (path.baseRtt + LOSSY_CONFIRM_SLACK_MS + 1), now)).toBe(true)
-  })
+  // A first burst handed at once times its round trip with it: the rate it gives is only what the sender had. Data or a
+  // lossy value that waits on it before a rate is measured waits on the send-ahead's own window.
+  test.each(['nothing', 'data', 'a lossy value'])(
+    'values fall behind by their wait alone while only the sender bound the rounds that measured the path, %s held',
+    (held) => {
+      const { path, send, deliver } = link({ rate: 50, oneWay: 200 })
+      path.handed(WIRE_SEND_AHEAD_MIN_BYTES)
+      if (held === 'data') path.rests(true)
+      if (held === 'a lossy value') expect(path.takesLossy(1000, 0)).toBe(false)
+      send(1)
+      deliver()
+      const now = performance.now()
+      expect(path.fallsBehind(2 * (path.baseRtt + LOSSY_CONFIRM_SLACK_MS) * path.rate, now, now)).toBe(false)
+      expect(path.fallsBehind(1, now - (path.baseRtt + LOSSY_CONFIRM_SLACK_MS + 1), now)).toBe(true)
+    },
+  )
 
   // A path that held data at 512 B/ms stands idle: its rate stays the prior its lossy pace starts from, though the path
   // may be faster now.
   test('values fall behind by their wait alone after the path stood idle, its rate kept', () => {
     const { path, send, deliver } = link({ rate: 512, oneWay: 2 })
-    path.rests(true)
-    send(65_536)
+    send(32_768)
+    send(32_768)
     deliver()
     path.rests(false)
     const before = performance.now()
