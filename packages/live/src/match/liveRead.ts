@@ -2,7 +2,7 @@ export { LiveRead }
 
 import type { Column } from '../core/catalog.js'
 import { compareValues, paramText, tupleKey, valueKey, type HiddenValue } from '../core/types.js'
-import type { Change, Row } from '../core/vocabulary.js'
+import { PRECISION_BUDGET, type Change, type Row } from '../core/vocabulary.js'
 import { isTrue, mayBeTrue } from './condition.js'
 import { SEED_LIMIT } from './instrument.js'
 import type { OperandValue } from './operands.js'
@@ -87,18 +87,24 @@ class LiveRead {
 
   consider(change: Change): void {
     if (this.affected) return
-    if (this.pending) {
-      this.pending.push(change)
+    if (!this.pending) {
+      if (this.affects(change)) this.affect()
       return
     }
-    if (!this.affects(change)) return
-    this.affected = true
-    this.onAffected()
+    this.pending.push(change)
+    // Past the budget, the changes waiting aren't kept: any of them may alter the result.
+    if (this.pending.length > PRECISION_BUDGET) {
+      this.pending = []
+      this.affect()
+    }
   }
 
   /** The transaction it ran in undid what it may have returned (`ConnectionSession.readMade()`). */
   undone(): void {
-    if (this.affected) return
+    if (!this.affected) this.affect()
+  }
+
+  private affect(): void {
     this.affected = true
     this.onAffected()
   }
@@ -406,6 +412,8 @@ function growSeeds(seeds: Result['seeds'], alias: TopAlias, row: Row): void {
     const value = row[column.name]
     if (value === undefined) seeds.set(seed, undefined)
     else if (value !== null) seeds.get(seed)?.add(valueKey(value, column))
+    // Past the limit, as for a result listing too many: unknown.
+    if ((seeds.get(seed)?.size ?? 0) > SEED_LIMIT) seeds.set(seed, undefined)
   }
 }
 
