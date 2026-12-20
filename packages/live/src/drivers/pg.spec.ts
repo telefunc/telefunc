@@ -87,6 +87,69 @@ it('announces every row of a write through a cursor closed before its last rows'
   await pglite.close()
 })
 
+/** Writes through two cursors of `pool`, one returning rows and one not, a batch at a time: what each read and event
+ *  gave. */
+async function readThroughCursors(pool: pg.Pool, rowMode: 'array' | undefined): Promise<unknown[]> {
+  const client = await pool.connect()
+  const given: unknown[] = []
+  const names = (result: { fields: { name: string }[] }) => result.fields.map((field) => field.name)
+  const writing = client.query(new Cursor('update t set x = x + 1 returning id', [], { rowMode }))
+  // Listened to once the cursor was submitted, as an app may.
+  writing.on('row', (row: unknown, result: { fields: { name: string }[] }) => given.push(row, names(result)))
+  writing.on('end', (result: { fields: { name: string }[] }) => given.push('end', names(result)))
+  given.push(await writing.read(1))
+  // The last batch, of exactly the size asked for, through a callback.
+  given.push(
+    await new Promise((resolve, reject) =>
+      writing.read(2, (err, rows, result) => (err ? reject(err) : resolve([rows, names(result)]))),
+    ),
+  )
+  given.push(await writing.read(1))
+  await writing.close()
+  const quiet = client.query(new Cursor('update t set x = x + 1 where id = 1', [], { rowMode }))
+  quiet.on('row', (row: unknown) => given.push(row))
+  quiet.on('end', (result: { fields: unknown[]; rows: unknown[] }) => given.push('end', result.fields, result.rows))
+  given.push(await quiet.read(10))
+  await quiet.close()
+  client.release()
+  return given
+}
+
+it.each([
+  ['objects', undefined, [{ id: 1 }], [{ id: 2 }, { id: 3 }]],
+  ['arrays', 'array', [[1]], [[2], [3]]],
+] as const)(
+  'reads a write through a cursor a batch at a time, as %s, as unwrapped: no hidden column in its events and reads',
+  async (_, rowMode, first, rest) => {
+    const pglite = await emptyPGlite()
+    const rows = 'insert into t values (1, 0), (2, 0), (3, 0)'
+    await pglite.exec(`create table t (id int primary key, x int); ${rows}`)
+    const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 2 })
+    await server.start()
+    const connectionString = `postgres://postgres@${server.getServerConn()}/postgres`
+    const unwrapped = new pg.Pool({ connectionString, max: 1 })
+    const expected = await readThroughCursors(unwrapped, rowMode)
+    expect(expected.slice(0, 3)).toEqual([first[0], ['id'], first])
+    // The same rows, in the same order.
+    await pglite.exec(`truncate t; ${rows}`)
+    const pool = new pg.Pool({ connectionString, max: 1 })
+    liveDatabaseOf(pool, {})
+    const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+      readLive(() => pool.query('select x from t where id = $1', [3]), 'the spec'),
+    )
+    let stale = 0
+    cell.onStale(() => stale++)
+    cell.send()
+    expect(await readThroughCursors(pool, rowMode)).toEqual(expected)
+    expect(expected).toContainEqual([rest, ['id']])
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(stale).toBe(1)
+    await Promise.all([pool.end(), unwrapped.end()])
+    await server.stop()
+    await pglite.close()
+  },
+)
+
 it('watches the table a read waiting for a connection, and one joining it, read by the search_path of the connection it gets', async () => {
   const pglite = await emptyPGlite()
   await pglite.exec(`create schema tenant;

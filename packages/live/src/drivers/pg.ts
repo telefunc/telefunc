@@ -8,7 +8,7 @@ import type { FollowUp, LiveDatabase, Reservation, AppStatement } from '../engin
 import { assertUsage } from '../util/assert.js'
 import { processWide } from '../util/processWide.js'
 import { inOneTransaction, sendWithBeforeCommit } from './beforeCommit.js'
-import { keepHiddenValues, takeHiddenFields, takeHiddenValues } from './hiddenColumns.js'
+import { hiddenNames, keepHiddenValues, takeHiddenFields, takeHiddenValues } from './hiddenColumns.js'
 import { answered, plannedToSend } from './pgAsync.js'
 import { Turns } from './turns.js'
 
@@ -65,7 +65,10 @@ type Submittable = {
   /** Without `callback`, returns a promise of the rows. */
   read?: (count: number, callback?: (err: Error | null, rows: unknown[], result: unknown) => void) => unknown
   close?: (callback?: (err?: Error) => void) => unknown
+  /** Its result as `pg` fills it, row by row: `pg` parses each row by its fields. */
   _result?: { fields: { name: string }[] }
+  /** Emits `row` with each row and the result, and `end` with the result (`pg-cursor` is an `EventEmitter`). */
+  emit?: (event: string | symbol, ...args: unknown[]) => boolean
   handleError?: (err: Error, connection?: unknown) => void
   handleReadyForQuery?: (connection: unknown) => void
 }
@@ -382,18 +385,23 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
     }
   }
 
-  /** Strips the hidden columns from the rows of a cursor as they are read; returns how to give it its statement, and
-   *  when the statement settled: once its last rows were read (`pg` is ready for the next query before they are), it
-   *  was closed, or it failed. */
+  /** Strips the hidden columns from the rows of a cursor before any reaches the caller, by its `row` events or its
+   *  reads, and from the result it gives them; returns how to give it its statement, and when the statement settled:
+   *  once its last rows were read (`pg` is ready for the next query before they are), it was closed, or it failed. */
   function captureCursor(
     cursor: Cursor,
     observer: Observer,
   ): { begin: (statement: AppStatement) => void; settled: Promise<void> } {
     const read = cursor.read.bind(cursor)
     const close = cursor.close.bind(cursor)
+    const emit = cursor.emit?.bind(cursor)
     let statement: AppStatement | undefined
+    let hidden: string[] = []
     let hiddenRows: (string | null)[][] | undefined = []
-    let hidden: string[] | undefined
+    /** The rows of the batch being read whose hidden columns a `row` event took. */
+    let taken = 0
+    /** The result as the caller sees it: the cursor's own, which `pg` keeps parsing rows by, without hidden fields. */
+    let visible: object | undefined
     /** Postgres runs the statement on the first read, a write to its end: closed before its last rows, they're
      *  unknown. */
     let rowsRead: 'none' | 'some' | 'all' = 'none'
@@ -406,14 +414,23 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
       if (err) return settleUnavailable(statement.failed())
       queueFollowUps(statement.succeeded(rowsRead === 'some' ? undefined : hiddenRows))
     }
-    /** Takes the hidden columns of a batch of `count` rows read; settles once they were the last. */
-    const took = (rows: unknown[], count: number) => {
-      hidden ??= takeHiddenFields(cursor._result?.fields ?? [], statement!)
-      // Past the limit they aren't kept: a cursor reads rows a batch at a time to keep memory low.
+    // Past the limit they aren't kept: a cursor reads rows a batch at a time to keep memory low.
+    const take = (rows: unknown[]) => {
       hiddenRows = keepHiddenValues(rows, hidden, Array.isArray(rows[0]), hiddenRows)
-      rowsRead = rows.length < count || rows.length === 0 ? 'all' : 'some'
-      if (rowsRead === 'all') settle()
     }
+    const resultOf = (result: unknown) =>
+      result === cursor._result ? (visible ??= visibleResult(cursor, statement!)) : result
+    if (emit)
+      cursor.emit = (event, ...args) => {
+        if (event === 'row') {
+          take([args[0]])
+          taken++
+          // The app's statement returns no rows: only ours do.
+          return statement!.returnsRows && emit('row', args[0], resultOf(args[1]))
+        }
+        if (event === 'end') return emit('end', resultOf(args[0]))
+        return emit(event, ...args)
+      }
     cursor.read = (count, callback) => {
       if (!callback)
         return new Promise((resolve, reject) => cursor.read(count, (err, rows) => (err ? reject(err) : resolve(rows))))
@@ -422,8 +439,12 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
           settle(err)
           return callback(err, rows, result)
         }
-        took(rows, count)
-        callback(err, statement!.returnsRows ? rows : [], result)
+        // Those no `row` event took.
+        take(rows.slice(taken))
+        taken = 0
+        rowsRead = rows.length < count || rows.length === 0 ? 'all' : 'some'
+        if (rowsRead === 'all') settle()
+        callback(err, statement!.returnsRows ? rows : [], resultOf(result))
       })
     }
     let closed = false
@@ -436,11 +457,21 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
     observer.failed = settle
     const begin = (s: AppStatement) => {
       statement = s
+      hidden = hiddenNames(s)
       // Closed before it was sent: it returns nothing.
       if (closed) settle()
     }
     return { begin, settled }
   }
+}
+
+/** A cursor's result as its caller sees it: its own, which `pg` keeps filling, without the hidden fields, and with
+ *  neither fields nor rows when the app's statement returns none. */
+function visibleResult(cursor: Cursor, statement: AppStatement): object {
+  const result = cursor._result!
+  if (!statement.returnsRows) return Object.create(result, { fields: { value: [] }, rows: { value: [] } })
+  const fields = () => result.fields.slice(0, result.fields.length - statement.hiddenColumns)
+  return Object.create(result, { fields: { get: fields } })
 }
 
 /** How the client is done with a submittable, as its handlers tell: `failed` when it failed, `ready` once the client
