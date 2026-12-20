@@ -192,7 +192,7 @@ class PresenceExchange {
   }
 
   /** Each page gets the presence it wants of the members it doesn't hold: what changed, or all of it once it catches up,
-   *  so a page that falls behind loses nothing. Pages that want the same entries share one body. */
+   *  so a page that falls behind loses nothing. Pages taking the full batch share its body. */
   private send(changed: PresenceEntry[]): void {
     let delta: PublishBody | null = null
     let all: PublishBody | null = null
