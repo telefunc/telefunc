@@ -2423,13 +2423,18 @@ function testRoomPresence(lane: LaneView) {
       }
       // Her server clears what her page shares.
       await carol.tab.fill('#chat-draft', 'later')
-      await autoRetry(async () => expect(await alice.typing()).deep.equal(['Carol: later']))
+      await autoRetry(async () => {
+        expect(await alice.typing()).deep.equal(['Carol: later'])
+        expect(await bob.typing()).deep.equal(['Carol: later'])
+      })
       await runServerAction(`chatClear_${chatId}_Carol`)
       await autoRetry(async () => {
         expect(await alice.typing()).deep.equal([])
+        expect(await bob.typing()).deep.equal([])
         expect(await present(carol, 'Carol').typing()).deep.equal([])
       })
       if (!lane.canCutWire) return
+      // Carol's draft and its clear reached Bob before his count: no frame of theirs lands after it.
       const bobFramesBeforeCut = bob.presenceFrames()
       await bob.tab.fill('#chat-draft', 'back soon')
       await autoRetry(async () => expect(await alice.typing()).deep.equal(['Bob: back soon']))
