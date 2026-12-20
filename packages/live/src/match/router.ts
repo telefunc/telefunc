@@ -5,12 +5,16 @@ import { valueKey } from '../core/types.js'
 import type { Row, Change } from '../core/vocabulary.js'
 import type { LiveRead } from './liveRead.js'
 import type { OperandValue } from './operands.js'
+import type { Alias, Route } from './readShape.js'
 
 /** The live reads of one table: by the value each requires of a column, and those that require none. */
 type TableIndex = {
   byColumn: Map<string, { column: Column; byValue: Map<string, Set<LiveRead>> }>
   unrouted: Set<LiveRead>
 }
+
+/** Where a read is filed: in `set`, and when `set` is a value's, under `key` in `owner`. */
+type Filing = { set: Set<LiveRead>; owner?: Map<string, Set<LiveRead>>; key?: string }
 
 /** Finds the live reads a change can reach without visiting the others: a read filtering `user_id = 7` is only
  *  looked at for changes to rows whose `user_id` was or is 7. */
@@ -19,13 +23,10 @@ class Router {
   /** Reads that may read any table. */
   private readonly everyTable = new Set<LiveRead>()
   /** Where each read is filed, to remove it (and the index entry it leaves empty). */
-  private readonly filings = new Map<
-    LiveRead,
-    { set: Set<LiveRead>; owner?: Map<string, Set<LiveRead>>; key?: string }[]
-  >()
+  private readonly filings = new Map<LiveRead, Filing[]>()
 
   add(read: LiveRead): void {
-    const filings: { set: Set<LiveRead>; owner?: Map<string, Set<LiveRead>>; key?: string }[] = []
+    const filings: Filing[] = []
     const file = (set: Set<LiveRead>, owner?: Map<string, Set<LiveRead>>, key?: string) => {
       set.add(read)
       filings.push({ set, owner, key })
@@ -35,29 +36,19 @@ class Router {
     else for (const table of alsoReads) file(this.index(table).unrouted)
     for (const alias of aliases) {
       const index = this.index(alias.table.id)
-      // Filed under the route allowing the fewest values, which the fewest changes reach.
-      let route: { column: Column; keys: Set<string> } | undefined
-      for (const r of alias.routes) {
-        const keys = read.operands && this.keysOf(r, read.operands)
-        if (keys && (!route || keys.size < route.keys.size)) route = { column: r.column, keys }
-      }
+      const route = read.operands && this.narrowestRoute(alias, read.operands)
       if (!route) {
         file(index.unrouted)
         continue
       }
-      let byColumn = index.byColumn.get(route.column.name)
-      if (!byColumn) {
-        byColumn = { column: route.column, byValue: new Map() }
-        index.byColumn.set(route.column.name, byColumn)
-      }
-      for (const key of route.keys) {
-        let set = byColumn.byValue.get(key)
-        if (!set) {
-          set = new Set()
-          byColumn.byValue.set(key, set)
-        }
-        file(set, byColumn.byValue, key)
-      }
+      const { column } = route
+      const { byValue } = entryOf(index.byColumn, column.name, () => ({ column, byValue: new Map() }))
+      for (const key of route.keys)
+        file(
+          entryOf(byValue, key, () => new Set()),
+          byValue,
+          key,
+        )
     }
     this.filings.set(read, filings)
   }
@@ -105,8 +96,21 @@ class Router {
     return reached
   }
 
+  /** Of `alias`'s routes, the one allowing the fewest values, which the fewest changes reach. */
+  private narrowestRoute(
+    alias: Alias,
+    operands: readonly OperandValue[],
+  ): { column: Column; keys: Set<string> } | undefined {
+    let route: { column: Column; keys: Set<string> } | undefined
+    for (const r of alias.routes) {
+      const keys = this.keysOf(r, operands)
+      if (keys && (!route || keys.size < route.keys.size)) route = { column: r.column, keys }
+    }
+    return route
+  }
+
   /** The keys of the values a route allows; `undefined` when one isn't known. */
-  private keysOf(route: LiveRead['shape']['aliases'][number]['routes'][number], operands: readonly OperandValue[]) {
+  private keysOf(route: Route, operands: readonly OperandValue[]) {
     const texts =
       route.kind === 'anyOf'
         ? operands[route.anyOf]
@@ -124,13 +128,18 @@ class Router {
   }
 
   private index(table: string): TableIndex {
-    let index = this.tables.get(table)
-    if (!index) {
-      index = { byColumn: new Map(), unrouted: new Set() }
-      this.tables.set(table, index)
-    }
-    return index
+    return entryOf(this.tables, table, () => ({ byColumn: new Map(), unrouted: new Set() }))
   }
+}
+
+/** The value of `key` in `map`, set to `create()` first when it has none. */
+function entryOf<K, V>(map: Map<K, V>, key: K, create: () => V): V {
+  let value = map.get(key)
+  if (value === undefined) {
+    value = create()
+    map.set(key, value)
+  }
+  return value
 }
 
 function rowsOf(change: Change): Row[] {
