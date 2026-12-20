@@ -69,6 +69,8 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
    *  want. */
   private wantsPresenceAll = false
   private readonly presenceMembers = new Set<string>()
+  /** Whether a presence want turned off since the parts were last declared. */
+  private presenceNarrowed = false
   /** Sends its members' presence at most once per interval, each member's newest. */
   private readonly presenceTick = new PresenceTick(() => this.sendPresence())
 
@@ -257,7 +259,7 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
       case 'presence':
         if (change.member === null) this.wantsPresenceAll = change.on
         else toggle(this.presenceMembers, change.member, change.on)
-        if (!change.on) this.forgetUnwantedPresence()
+        this.presenceNarrowed ||= !change.on
         return this.declareParts()
     }
   }
@@ -265,6 +267,7 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
   /** The server stops sending these members' presence: what the page has of it would go stale. The page's own members
    *  keep theirs. */
   private forgetUnwantedPresence(): void {
+    this.presenceNarrowed = false
     if (this.wantsPresenceAll) return
     const model = this.mirror.model
     for (const { id, presence } of model.entries()) {
@@ -277,8 +280,11 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
     return (this.wantsPresenceAll || this.presenceMembers.has(member)) && !holdsMember(member)
   }
 
+  /** The page forgets the presence it stopped wanting as it declares the parts, not before: a want turned off and on
+   *  again in between keeps what the page has, which the server doesn't send again. */
   private declareParts(): void {
     this.end._setWantParts((): RoomWantParts => {
+      if (this.presenceNarrowed) this.forgetUnwantedPresence()
       const parts: RoomWantParts = { members: [...this.memberTexts], tracks: [...this.tracks.values()] }
       if (this.wantsPresenceAll) parts.presence = true
       else if (this.presenceMembers.size > 0) parts.presence = [...this.presenceMembers]
