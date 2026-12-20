@@ -670,9 +670,8 @@ class PendingProbe implements ProbeWire {
   }
 }
 
-/** Closes `ws`, with `WS_CLOSE_PAGE_LEFT` where the page left for good. */
-function closeSocket(ws: WebSocket, reason?: 'pageLeft'): void {
+function closeSocket(ws: WebSocket): void {
   try {
-    ws.close(reason === 'pageLeft' ? WS_CLOSE_PAGE_LEFT : undefined)
+    ws.close()
   } catch {}
 }
