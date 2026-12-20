@@ -22,7 +22,7 @@ const ACCESS_QUERY = `select json_build_object('role', current_user, 'access', (
 
 /** `ACCESS_QUERY`, without what the role sees when it's one of those its parameter lists (a JSON array): `null`. */
 const ROLE_QUERY = `select json_build_object('role', current_user, 'access', case when current_user::text in
-  (select json_array_elements_text($1::json)) then null else (${ACCESS_ROWS}) end,
+  (select json_array_elements_text($1::text::json)) then null else (${ACCESS_ROWS}) end,
   'schemas', (${USABLE_SCHEMAS}))::text`
 
 /** The tables the transaction locked as a write does, or more strongly (`TRUNCATE`): an explicit `LOCK TABLE`, which

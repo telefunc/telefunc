@@ -212,3 +212,24 @@ it.each([
   await server.stop()
   await pglite.close()
 })
+
+it('asks the role of a transaction of a pool one of whose connections set its search_path, and watches its read', async () => {
+  const pglite = await emptyPGlite()
+  await pglite.exec('create table p (id int primary key, v int); insert into p values (1, 2)')
+  const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 2 })
+  await server.start()
+  const sql = postgres(`postgres://postgres@${server.getServerConn()}/postgres`, { max: 2, onnotice: () => {} })
+  liveDatabaseOf(sql, {})
+  await sql`set search_path to public`
+  const transaction = () => sql.begin((tx) => [tx`select v from public.p`, tx`select 1 as one`])
+  const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => readLive(transaction, 'the spec'))
+  let stale = 0
+  cell.onStale(() => stale++)
+  expect((cell.send() as unknown[][]).map((rows) => [...rows])).toEqual([[{ v: 2 }], [{ one: 1 }]])
+  await sql`update p set v = 5 where id = 1`
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(stale).toBe(1)
+  await sql.end()
+  await server.stop()
+  await pglite.close()
+})
