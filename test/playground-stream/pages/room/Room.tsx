@@ -2115,7 +2115,7 @@ function Room() {
         releaseMe2()
         await onWatcherLeaves(roomId, 'Sam')
         await pollUntil(() => ({
-          result: { reads, watcherPresence, afterPublisherLeft },
+          result: { reads, watcherPresence, beforeLeave, afterPublisherLeft },
           done: readsAt(reads, [cam([], 1)]),
         }))
         releaseMe()

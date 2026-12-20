@@ -21,7 +21,7 @@ import { PresenceWant } from './PresenceWant.js'
 import { heldPresenceChanged, ownMember, roomsOf } from './page.js'
 import { PresenceTick } from '../shared/PresenceTick.js'
 import { assertUsage } from '../utils/assert.js'
-import type { Sender } from '../types.js'
+import type { LeaveCause, Sender } from '../types.js'
 
 /** A participant stub's channel: it relays the stub's notices, and takes no text publish (one goes as a request). */
 type LoneMemberChannel = ClientBroadcast<ParticipantStubNotice, never>
@@ -52,11 +52,7 @@ class LoneMember implements PageLink {
     }
 
     end._subscribeLocal('text', (notice) => this.onNotice(notice))
-    end.onClose(() => {
-      this.presenceTick.stop()
-      participant._onLeft({ type: 'disconnected' })
-      this.room.mirror.model.applyClosed({ type: 'disconnected' })
-    })
+    end.onClose(() => this.left({ type: 'disconnected' }))
     // Held from its channel's open: before it, the channel reads disconnected.
     end.onOpen(() => participant._holdOnPage())
     end.onDisconnect(() => participant._onDisconnected())
@@ -88,9 +84,7 @@ class LoneMember implements PageLink {
     }
     const value = await request(this.end, req)
     if (req.__r === 'req-leave') {
-      this.presenceTick.stop()
-      this.participant._onLeft({ type: 'left' })
-      this.room.mirror.model.applyClosed({ type: 'disconnected' })
+      this.left({ type: 'left' })
       void this.end.close()
     }
     return value
@@ -155,9 +149,14 @@ class LoneMember implements PageLink {
       case 'dm':
         return deliverDm(this.end, participant, inboxMessageFromWire(msg))
       case 'left':
-        this.presenceTick.stop()
-        return participant._onLeft(leaveCauseFromWire(msg))
+        return this.left(leaveCauseFromWire(msg))
     }
+  }
+
+  private left(cause: LeaveCause): void {
+    this.presenceTick.stop()
+    this.participant._onLeft(cause)
+    this.room.mirror.model.applyClosed({ type: 'disconnected' })
   }
 }
 

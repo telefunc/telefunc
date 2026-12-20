@@ -1770,12 +1770,18 @@ function testRoomDemand(lane: LaneView) {
       expect(r.tracks).deep.equal([cam(['Sam', 'Tia'], 3), { track: 'mic', watchers: [], watcherCount: 1 }])
     },
   )
-  testRoomScenario<{ reads: NamedDemand[][]; watcherPresence: unknown[]; afterPublisherLeft: unknown[] }>(
+  testRoomScenario<{
+    reads: NamedDemand[][]
+    watcherPresence: unknown[]
+    beforeLeave: unknown[]
+    afterPublisherLeft: unknown[]
+  }>(
     'watchers-alone',
     "room: a `me` a server returned alone, with no room of it on the page, names who receives its track, and shows that watcher's presence, meta change and leave",
     (r) => {
       expect(r.reads).deep.include([cam(['Sam'], 1)])
       expect(r.watcherPresence).deep.equal([null, { x: 23 }, { x: 24 }, { x: 25 }])
+      expect(r.beforeLeave.at(-1)).deep.equal({ x: 25 })
       expect(r.afterPublisherLeft).deep.equal([])
       expect(r.reads).deep.include([cam(['Samuel'], 1)])
       expect(r.reads.at(-1)).deep.equal([cam([], 1)]) // the server room still receives it, with nobody to name
