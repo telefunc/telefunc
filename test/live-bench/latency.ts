@@ -228,6 +228,7 @@ const settledSeconds = (performance.now() - loadStart) / 1000
 // Counted before the isolated writes, which refetch on their own.
 const loadInvalidations = invalidations
 const loadRefetches = refetches
+const loadEngineNs = engineNs
 const maxClientRefetches = Math.max(...clients.map((c) => c.refetches))
 const isolated = MODE === 'live' ? await isolatedWrites() : undefined
 
@@ -276,7 +277,7 @@ console.log(
       max: percentile(isolated.invalidation, 100),
     },
     isolatedRefetchMs: isolated && { p50: percentile(isolated.refetch, 50), max: percentile(isolated.refetch, 100) },
-    engineUsPerWrite: Number((Number(engineNs / 1000n) / writeLatencies.length).toFixed(1)),
+    engineUsPerWrite: Number((Number(loadEngineNs / 1000n) / writeLatencies.length).toFixed(1)),
     invalidationsPerSecond: Math.round(loadInvalidations / loadSeconds),
     refetchesPerSecond: Math.round(loadRefetches / loadSeconds),
     maxRefetchesPerClientPerSecond: Number((maxClientRefetches / loadSeconds).toFixed(1)),
