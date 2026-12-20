@@ -75,9 +75,29 @@ function sortExpressions(select: Node): (Node | undefined)[] {
       return listed.at(-1)?.ResTarget.val
     }
     const fields = node.ColumnRef && names(node.ColumnRef.fields)
-    const named = fields?.length === 1 && targets.find((t) => t.ResTarget.name === fields[0])
-    return named ? named.ResTarget.val : node
+    // A qualified name is a column of the input; an unqualified one names an item of the select list first.
+    return fields?.length === 1 ? sortedByName(targets, fields[0]!, node) : node
   })
+}
+
+/** The expression an `ORDER BY name` sorts by: the select list's item named so, else the input column `node`;
+ *  `undefined` when that can't be told. */
+function sortedByName(targets: Node[], name: string, node: Node): Node | undefined {
+  // Two items of one name fail the query, unless they're the same expression.
+  const labeled = targets.filter((t) => t.ResTarget.name === name)
+  if (labeled.length > 0) return labeled.length === 1 ? labeled[0]!.ResTarget.val : undefined
+  const unlabeled = targets.filter((t) => !t.ResTarget.name).map((t) => t.ResTarget.val as Node)
+  if (unlabeled.some((val) => !implicitName(val))) return undefined
+  const named = unlabeled.filter((val) => implicitName(val) === name)
+  return named.length > 1 ? undefined : (named[0] ?? node)
+}
+
+/** The name Postgres gives an item of the select list without `AS`, when it's that of its column or function:
+ *  `undefined` for the other forms, whose names it takes from what they hold (`min` for `(select min(v) …)`). */
+function implicitName(node: Node): string | undefined {
+  if (node.ColumnRef) return names(node.ColumnRef.fields).at(-1)
+  if (node.FuncCall) return names(node.FuncCall.funcname).at(-1)
+  return undefined
 }
 
 /** Marks every column `node` uses on the aliases it may belong to; an unresolvable or whole-row reference marks

@@ -1237,6 +1237,18 @@ describe('a live read of a table and a child table of it', () => {
       'insert into c values (12, 1, 1, 0)',
     ],
     [
+      'the subquery a page is ordered by the name Postgres gives it',
+      'select p.id, (select min(v) from c where c.pid = p.id) from p order by min nulls first, p.id limit 1',
+      'update c set w = 1',
+      'delete from c where id = 10',
+    ],
+    [
+      'the subquery a page is ordered by the name Postgres gives it, which a column of its table has',
+      'select p.id, (select v from c where c.pid = p.id limit 1) from p order by v nulls first, p.id limit 1',
+      'update c set w = 1',
+      'delete from c where id = 10',
+    ],
+    [
       'the columns a natural join compares',
       'select p.id from p natural join c',
       'update c set w = 1',
