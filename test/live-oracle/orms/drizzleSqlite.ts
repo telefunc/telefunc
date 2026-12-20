@@ -18,11 +18,16 @@ import {
   relations,
   sql,
   sum,
+  TransactionRollbackError,
 } from 'drizzle-orm'
 import { except, integer, real, sqliteTable, text, union } from 'drizzle-orm/sqlite-core'
 import { liveDrizzle } from '@telefunc/live/drizzle'
 import { RAW_READS, rawReads, SQLITE_RAW_READS } from '../rawReads.ts'
+import { refusedByConstraint, rolledBack } from './rollBack.ts'
 import type { OrmDriver } from './types.ts'
+
+/** Drizzle's `tx.rollback()` throws it. */
+const isRollback = (err: unknown) => err instanceof TransactionRollbackError
 
 const users = sqliteTable('users', {
   id: integer('id').primaryKey(),
@@ -362,7 +367,9 @@ function createDrizzleSqlite(
               .run()
             tx.rollback()
           })
-        } catch {}
+        } catch (err) {
+          rolledBack(err, isRollback)
+        }
       },
       savepointRollback: ({ todo, user, text }) =>
         db.transaction((tx: any) => {
@@ -375,7 +382,9 @@ function createDrizzleSqlite(
                 .run()
               inner.rollback()
             })
-          } catch {}
+          } catch (err) {
+            rolledBack(err, isRollback)
+          }
         }),
       // A statement that fails in a transaction undoes only itself: the transaction commits the rest.
       txFailedStatement: ({ todo, value }) =>
@@ -386,7 +395,9 @@ function createDrizzleSqlite(
             .run()
           try {
             tx.run(sql`insert into users (id, name, team) values (1, 'taken', 1)`)
-          } catch {}
+          } catch (err) {
+            refusedByConstraint(err)
+          }
         }),
     },
     liveRead: () => db.select().from(todos).where(eq(todos.userId, 1)).live(),
@@ -424,7 +435,7 @@ function withAsyncTransactions(batches: OrmDriver, driver: OrmDriver, db: any): 
             await newTodo(tx, user, text)
             tx.rollback()
           })
-          .catch(() => {}),
+          .catch((err: unknown) => rolledBack(err, isRollback)),
       savepointRollback: ({ todo, user, text }) =>
         db.transaction(async (tx: any) => {
           await tx.update(todos).set({ text }).where(eq(todos.id, todo))
@@ -433,7 +444,7 @@ function withAsyncTransactions(batches: OrmDriver, driver: OrmDriver, db: any): 
               await newTodo(inner, user, `${text}!`)
               inner.rollback()
             })
-            .catch(() => {})
+            .catch((err: unknown) => rolledBack(err, isRollback))
         }),
       // A statement that fails in a transaction undoes only itself: the transaction commits the rest.
       txFailedStatement: ({ todo, value }) =>
@@ -442,7 +453,7 @@ function withAsyncTransactions(batches: OrmDriver, driver: OrmDriver, db: any): 
             .update(todos)
             .set({ priority: value % 5 })
             .where(eq(todos.id, todo))
-          await tx.run(sql`insert into users (id, name, team) values (1, 'taken', 1)`).catch(() => {})
+          await tx.run(sql`insert into users (id, name, team) values (1, 'taken', 1)`).catch(refusedByConstraint)
         }),
     },
   }
@@ -464,7 +475,8 @@ function withBatches(driver: OrmDriver, db: any): OrmDriver {
       txRollback: async ({ user, text }) => {
         try {
           await db.batch([newTodo(user, text), db.run(sql`insert into users (name, team) values (null, 1)`)])
-        } catch {
+        } catch (err) {
+          refusedByConstraint(err)
           return
         }
         throw new Error('A batch committed although one of its statements failed')

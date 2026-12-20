@@ -8,6 +8,7 @@ import { POSTGRES_RAW_READS, RAW_READS, rawReads } from '../rawReads.ts'
 import { arrayOf, CODES, COLUMN_TYPES, METRICS, REFS, type Spelling } from '../spellings.ts'
 import { EVENT_TAG, eventQuery } from './eventQuery.ts'
 import { exclaim } from './exclaim.ts'
+import { ROLL_BACK, rolledBack } from './rollBack.ts'
 import type { OrmDriver } from './types.ts'
 
 function createKysely(client: any, kind: 'pg' | 'pglite', transport?: BroadcastTransport): OrmDriver {
@@ -354,9 +355,9 @@ function createKysely(client: any, kind: 'pg' | 'pglite', transport?: BroadcastT
           .transaction()
           .execute(async (tx) => {
             await tx.insertInto('todos').values({ user_id: user, text }).execute()
-            throw new Error('roll back')
+            throw ROLL_BACK
           })
-          .catch(() => {}),
+          .catch((err: unknown) => rolledBack(err)),
       savepointRollback: async ({ todo, user, text }) => {
         const tx = await db.startTransaction().execute()
         try {

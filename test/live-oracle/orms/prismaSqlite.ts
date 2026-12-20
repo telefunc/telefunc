@@ -4,6 +4,7 @@ import sqlite from '@prisma/orm-sqlite/runtime'
 import { contractFromJson } from '@prisma/orm-sqlite/static'
 import contractJson from './prisma-sqlite-contract.json' with { type: 'json' }
 import { livePrisma } from '@telefunc/live/prisma-sqlite'
+import { ROLL_BACK, rolledBack } from './rollBack.ts'
 import type { OrmDriver } from './types.ts'
 
 const NICKS = ['ann', 'ANN', 'Bob', 'bob', 'cy', 'Dee']
@@ -174,9 +175,9 @@ function createPrismaSqlite(path: string): OrmDriver {
         db
           .transaction(async (tx: any) => {
             await tx.orm.Todo.create({ userId: user, text, updatedAt: '2026-11-12T00:00:00.000Z' })
-            throw new Error('roll back')
+            throw ROLL_BACK
           })
-          .catch(() => {}),
+          .catch((err: unknown) => rolledBack(err)),
     },
     async close() {
       await db.close?.()

@@ -4,6 +4,7 @@ import type BetterSqlite3 from 'better-sqlite3'
 import { Kysely, SqliteDialect, sql } from 'kysely'
 import { jsonArrayFrom } from 'kysely/helpers/sqlite'
 import { liveKysely } from '@telefunc/live/kysely'
+import { ROLL_BACK, rolledBack } from './rollBack.ts'
 import type { OrmDriver } from './types.ts'
 
 const NICKS = ['ann', 'ANN', 'Bob', 'bob', 'cy', 'Dee']
@@ -277,9 +278,9 @@ function createKyselySqlite(client: BetterSqlite3.Database): OrmDriver {
           .transaction()
           .execute(async (tx) => {
             await tx.insertInto('todos').values({ user_id: user, text }).execute()
-            throw new Error('rolled back')
+            throw ROLL_BACK
           })
-          .catch(() => {}),
+          .catch((err: unknown) => rolledBack(err)),
       rawBump: ({ user }) => sql`update todos set priority = priority + 1 where user_id = ${user}`.execute(db),
     },
     liveRead: () => db.selectFrom('todos').selectAll().where('user_id', '=', 1).live(),

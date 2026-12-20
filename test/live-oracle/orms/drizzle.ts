@@ -20,6 +20,7 @@ import {
   relations,
   sql,
   sum,
+  TransactionRollbackError,
 } from 'drizzle-orm'
 import { drizzle as drizzlePg } from 'drizzle-orm/node-postgres'
 import {
@@ -44,7 +45,11 @@ import { arrayOf, CODES, COLUMN_TYPES, METRICS, REFS, type Spelling } from '../s
 import { cursorRead } from './cursorRead.ts'
 import { EVENT_TAG, eventQuery } from './eventQuery.ts'
 import { exclaim } from './exclaim.ts'
+import { rolledBack } from './rollBack.ts'
 import type { OrmDriver } from './types.ts'
+
+/** Drizzle's `tx.rollback()` throws it. */
+const isRollback = (err: unknown) => err instanceof TransactionRollbackError
 
 const users = pgTable('users', {
   id: serial('id').primaryKey(),
@@ -392,7 +397,7 @@ function createDrizzle(
             await tx.insert(todos).values({ userId: user, text, updatedAt: new Date() })
             tx.rollback()
           })
-          .catch(() => {}),
+          .catch((err: unknown) => rolledBack(err, isRollback)),
       savepointRollback: ({ todo, user, text }) =>
         db.transaction(async (tx: any) => {
           await tx.update(todos).set({ text }).where(eq(todos.id, todo))
@@ -401,7 +406,7 @@ function createDrizzle(
               await inner.insert(todos).values({ userId: user, text: `${text}!`, updatedAt: new Date() })
               inner.rollback()
             })
-            .catch(() => {})
+            .catch((err: unknown) => rolledBack(err, isRollback))
         }),
       // A role that can't read `todos` whole: a write isn't widened, or the app's own write fails.
       restrictedInsert: ({ user, text }) =>
