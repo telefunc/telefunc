@@ -175,8 +175,8 @@ class PathEstimate {
     // path stood idle, whatever went unmarked before.
     const answered = this.from === null && this.markedUpTo <= this.took
     if ((answered && this.flight < WIRE_MARK_MIN_BYTES) || this.stoodIdle(now)) {
-      this.startRun(now)
       if (this.quietSince(now) && this.measured && !this.onPrior) this.resume(now)
+      else this.startRun(now)
     }
     this.from ??= { sent: this.sent, at: now }
     this.lastSentAt = now
