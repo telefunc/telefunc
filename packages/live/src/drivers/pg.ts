@@ -422,10 +422,19 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
     let cancelled = false
     let ended: (() => void) | undefined
     const settled = new Promise<void>((resolve) => (ended = resolve))
+    /** The reads asked before the statement was planned: asked of `pg` once it tells how many rows each gets at once. */
+    let unplanned: (() => void)[] = []
+    const readUnplanned = () => {
+      const reads = unplanned
+      unplanned = []
+      for (const readBatch of reads) readBatch()
+    }
     const settle = (err?: Error | null) => {
       if (!ended) return
       ended()
       ended = undefined
+      // Failed before it was planned: `pg` fails the reads asked.
+      readUnplanned()
       if (!sent) return
       if (err) return settleUnavailable(statement!.failed())
       queueFollowUps(statement!.succeeded(rowsRead === 'some' ? undefined : hiddenRows))
@@ -459,8 +468,7 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
       reading++
       const delivered = (err: Error | null, rows: unknown[], result: unknown) => {
         // Its rows are all ours: read on to the write's end, else the app's empty batch would look like the end.
-        if (!err && rows.length > 0 && rowsRead !== 'all' && oursOnly)
-          return read(Math.max(count, HIDDEN_BATCH), delivered)
+        if (!err && rows.length > 0 && rowsRead !== 'all' && oursOnly) return read(HIDDEN_BATCH, delivered)
         reading--
         if (reading === 0 && closesAfterReads.length > 0) {
           const closes = closesAfterReads
@@ -471,7 +479,10 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
         }
         callback(err, err || statement!.returnsRows ? rows : [], err ? result : resultOf(result))
       }
-      return read(count, delivered)
+      // Rows all ours come a batch of ours at a time, however many the app asked for (`0`: all of them).
+      const readBatch = () => read(oursOnly ? HIDDEN_BATCH : count, delivered)
+      if (statement) return readBatch()
+      unplanned.push(readBatch)
     }
     cursor.close = (callback) => {
       if (!callback)
@@ -494,6 +505,7 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
       oursOnly = !s.returnsRows
       hidden = hiddenNames(s)
       visible = visibleResult(s, () => returned)
+      readUnplanned()
       // Closed while it was planned: not sent, it changed nothing.
       if (cancelled) queueFollowUps(s.succeeded([]))
       else sent = true

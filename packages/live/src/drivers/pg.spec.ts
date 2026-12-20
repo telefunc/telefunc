@@ -600,6 +600,61 @@ it.each([
   },
 )
 
+it.each([0, 20_000])(
+  'asks pg for the rows of ours of a write returning none a batch at a time, the app reading %i rows of its cursor',
+  async (count) => {
+    const pglite = await emptyPGlite()
+    await pglite.exec(
+      'create table p (id int primary key, v int); insert into p select i, 0 from generate_series(1, 10001) i',
+    )
+    const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 2 })
+    await server.start()
+    const pool = new pg.Pool({ connectionString: `postgres://postgres@${server.getServerConn()}/postgres`, max: 2 })
+    liveDatabaseOf(pool, {})
+    const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+      readLive(() => pool.query('select v from p where id = $1', [3]), 'the spec'),
+    )
+    cell.send()
+    // The batches the cursors ask Postgres for.
+    const batches: number[] = []
+    const prototype = Cursor.prototype as unknown as { _getRows(rows: number, callback: unknown): void }
+    const getRows = prototype._getRows
+    prototype._getRows = function (rows, callback) {
+      batches.push(rows)
+      return getRows.call(this, rows, callback)
+    }
+    try {
+      const client = await pool.connect()
+      // Asked before the write is planned.
+      const writing = client.query(new Cursor('update p set v = v + 1'))
+      const read = await new Promise((resolve, reject) =>
+        writing.read(count, (err, rows, result) => {
+          if (err) return reject(err)
+          const { rowCount, command } = result as pg.QueryResult
+          resolve({ rows, rowCount, command })
+        }),
+      )
+      expect(read).toEqual({ rows: [], rowCount: 10001, command: 'UPDATE' })
+      expect(batches.length).toBeGreaterThan(1)
+      expect(batches.every((rows) => rows > 0 && rows <= 256)).toBe(true)
+      expect((await client.query('select 3 as x')).rows).toEqual([{ x: 3 }])
+      await writing.close()
+      // The app's own rows come as many at a time as it asks for.
+      batches.length = 0
+      const reading = client.query(new Cursor('select id from p'))
+      expect(await reading.read(count)).toHaveLength(10001)
+      await reading.close()
+      expect(batches).toEqual([count])
+      client.release()
+    } finally {
+      prototype._getRows = getRows
+    }
+    await pool.end()
+    await server.stop()
+    await pglite.close()
+  },
+)
+
 it('calls back every close of a cursor asked with a read before it was sent', async () => {
   const { pool, end } = await poolWatchingRow3()
   const client = await pool.connect()
