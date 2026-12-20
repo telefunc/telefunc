@@ -311,11 +311,9 @@ When `@telefunc/live` can't tell whether a write changed the result (a function 
 
 > On SQLite through better-sqlite3, `bun:sqlite` or Prisma, a write of more than 1,000 rows refetches every query of the tables it writes.
 
-> On Postgres, a write refetches every query of the tables it writes when its role can't `SELECT` the table in full, or when row-level security applies to its role and the write has no `.returning()`. On tables with row-level security, `.returning()` keeps row precision. After a `DO` block, a procedure, `set_config()` or a function of yours, which may switch the role, the next write first asks the database its role: one more round trip.
+> On Postgres, row precision needs your role to `SELECT` every column of the tables a query reads and a write writes. A write refetches every query of the tables it writes when its role can't `SELECT` the table in full, or when row-level security applies to its role and the write has no `.returning()`; a query whose role can't `SELECT` its tables in full refetches on more writes to them. On tables with row-level security, `.returning()` keeps row precision. When a statement may have switched roles, the next live read or write that needs the role can take one extra round trip.
 
-> The refetch is an ordinary call of your telefunction: its <Link href="/permissions">permission checks</Link> run again, and no row is sent to a client otherwise.
-
-> Writes that don't go through your app — another app, a migration, `psql` — aren't seen.
+The refetch is an ordinary call of your telefunction: its <Link href="/permissions">permission checks</Link> run again, and no row is sent to a client otherwise. Writes that don't go through your app (another app, a migration, `psql`) aren't seen.
 
 
 ## Under load
