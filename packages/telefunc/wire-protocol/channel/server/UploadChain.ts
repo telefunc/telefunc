@@ -242,14 +242,14 @@ class UploadChain {
 
   private cancelParked(parked: ParkedUpload): void {
     const state = this.state
-    if (state.tag === 'pre-fin' && state.parked === parked) {
+    if (state.tag === 'pre-fin') {
       this.socketTimer.disarm()
       this.state = { tag: 'retired-pre-fin' }
       parked.wake('no-wire')
       return
     }
-    if (state.tag === 'pre-fin' || state.tag === 'retired-pre-fin' || state.tag === 'closed') return
-    if (state.parked.get(parked.index) !== parked) return
+    assert(state.tag !== 'retired-pre-fin')
+    assert(state.tag !== 'closed')
     state.parked.delete(parked.index)
     // The uploads after it wait on its bytes: a leaving chain stops before it, a live one ends and its close wakes them.
     parked.wake('truncated')
