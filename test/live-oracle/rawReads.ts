@@ -37,6 +37,11 @@ const RAW_READS: Record<string, RawRead> = {
   distinctAmounts: (sql) => sql`select distinct amount from todos order by amount`,
   // `3` is the star's third column, `team`.
   firstByTeam: (sql) => sql`select *, id as k from users order by 3, id limit 2`,
+  // Empty until a tag on a todo no user's id is, then a user of that id, come (`insertOrphanTag`, `insertTaggedUser`):
+  // the user is the first row joining the tag.
+  taggedNewUsers: (sql) =>
+    sql`select users.id, tags.id as tag from users join tags on tags.todo_id = users.id where tags.todo_id = 1000000
+      order by users.id, tags.id`,
   priorityOther: (sql, { user, low }) =>
     sql`select id, priority is distinct from ${low} as other from todos where user_id = ${user} order by id`,
 }
