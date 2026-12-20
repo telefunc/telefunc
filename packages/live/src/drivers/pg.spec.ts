@@ -483,3 +483,20 @@ it.each(['commit', 'rollback'] as const)(
     await endPool()
   },
 )
+
+it('runs a live read asking its role before the statement the app sends after it on its client', async () => {
+  const { pool, end } = await poolWatchingRow3()
+  const client = await pool.connect()
+  // Its settings its own, the client's role is asked before the read.
+  await client.query('reset all')
+  const read = "select current_setting('application_name') as setting, v from p where id = 3"
+  const reading = store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    readLive(() => client.query(read), 'the spec'),
+  )
+  const setting = client.query("set application_name to 'later'")
+  const [cell] = await Promise.all([reading, setting])
+  expect((cell.send() as pg.QueryResult).rows).toEqual([{ setting: '', v: 0 }])
+  expect((await client.query(read)).rows).toEqual([{ setting: 'later', v: 0 }])
+  client.release()
+  await end()
+})

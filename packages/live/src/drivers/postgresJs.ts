@@ -167,7 +167,7 @@ function captureQueries(query: Query): WeakMap<object, Target> {
   return targets
 }
 
-/** `planned` is told each statement it plans. */
+/** `planned` is told each statement it queues on its connection. */
 async function run(query: Query, target: Target, planned: (statement: AppStatement) => void = () => {}): Promise<void> {
   const { live, sql, pool, client, connection = {}, shared } = target
   // Which of the pool's connections a statement runs on isn't told: the same one after a transaction or a reserved
@@ -192,16 +192,12 @@ async function run(query: Query, target: Target, planned: (statement: AppStateme
     query.handler = handlerOf(reserved)
     return reserved
   }
-  const plan = (text: NonNullable<typeof known>) => () => {
-    const statement = rewritten(query, text, { live, connection, client })
-    planned(statement)
-    return statement
-  }
   // A connection of a pool whose connections may have different settings answers for itself only.
   const asks = async (text: string, values: unknown[]) =>
     oursOn(shared && !live.session(connection).answersAsOthers() ? await reserve() : sql)(text, values)
   try {
-    const toSend = known && (await plannedToSend(plan(known), asks, ready))
+    const plan = known && (() => rewritten(query, known, { live, connection, client }))
+    const toSend = plan && (await plannedToSend(plan, asks, ready))
     if (toSend?.kind === 'joined') return query.resolve(toSend.result as Result)
     await send(toSend?.statement)
   } catch (err) {
@@ -227,6 +223,8 @@ async function run(query: Query, target: Target, planned: (statement: AppStateme
         statement || {},
         () => {
           query.handler(query)
+          // Queued on its connection: what the caller sends next may be queued after it.
+          if (statement) planned(statement)
           return ownAnswer
         },
         (text) => sendOurs(on, text),

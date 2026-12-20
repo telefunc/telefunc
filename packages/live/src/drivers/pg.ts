@@ -286,7 +286,6 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
         sharing: isShareable(queryConfig) ? { rowForm, reservation: reserved } : undefined,
       })
       reserved = undefined
-      planned(statement)
       return statement
     }
     const toSend = await plannedToSend(plan, arrays, ready)
@@ -294,9 +293,15 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
     const { statement } = toSend
     const leads = statement.sharing?.kind === 'leads'
     const config = leads ? { ...queryConfig, rowMode: 'array' as const, types: AS_TEXT } : queryConfig
+    const send = () => {
+      const sending = query(sent(config, statement))
+      // Queued on the client: what the caller sends next may be queued after it.
+      planned(statement)
+      return sending
+    }
     let result: PgResult | PgResult[]
     try {
-      result = await sendWithBeforeCommit(statement, () => query(sent(config, statement)), sendOurs)
+      result = await sendWithBeforeCommit(statement, send, sendOurs)
     } catch (err) {
       settleUnavailable(statement.failed())
       throw err

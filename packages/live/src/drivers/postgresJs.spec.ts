@@ -317,3 +317,22 @@ it("loads the schema another client changed on the connection a one-connection p
   await server.stop()
   await pglite.close()
 })
+
+it('runs a live read asking its role before the statement the app sends after it on a one-connection pool', async () => {
+  const pglite = await emptyPGlite()
+  await pglite.exec('create table p (id int primary key, v int); insert into p values (1, 2)')
+  const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 1 })
+  await server.start()
+  const sql = postgres(`postgres://postgres@${server.getServerConn()}/postgres`, { max: 1, onnotice: () => {} })
+  liveDatabaseOf(sql, {})
+  await sql`reset all`
+  const reading = store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    readLive(() => sql`select current_setting('application_name') as setting, v from p where id = ${1}`, 'the spec'),
+  )
+  const setting = sql`set application_name to 'later'`
+  const [cell] = await Promise.all([reading, setting])
+  expect([...(cell.send() as unknown[])]).toEqual([{ setting: '', v: 2 }])
+  await sql.end()
+  await server.stop()
+  await pglite.close()
+})
