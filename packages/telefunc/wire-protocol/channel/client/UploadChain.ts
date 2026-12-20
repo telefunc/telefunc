@@ -59,7 +59,7 @@ class UploadChain {
     return this.state.tag === 'carrying'
   }
 
-  /** Whether the uploads took the uplink, which then never comes back to the socket. */
+  /** Whether the uploads took the uplink: ordinary traffic then never comes back to the socket. */
   get switched(): boolean {
     const state = this.state
     return state.tag === 'carrying' || (state.tag === 'closed' && state.switched)

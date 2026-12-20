@@ -91,7 +91,8 @@ interface SseTransportOwner extends TransportOwner {
 
 /** What the WebSocket transport also asks of its connection, for a page that leaves. */
 interface WsTransportOwner extends TransportOwner {
-  /** What the page sent that the server hasn't acknowledged, in the order the page sent it. */
+  /** What the page sent that the server hasn't acknowledged: handed frames in handoff order, then queued frames in each
+   *  channel's order. */
   unacknowledged(): Uint8Array<ArrayBuffer>[]
 }
 

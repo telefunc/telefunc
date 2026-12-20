@@ -30,7 +30,8 @@ const TAG = {
   PING: 0x01 as const,
   /** Server → client heartbeat: a `PongEntry` per channel the PING names. */
   PONG: 0x02 as const,
-  /** FIN ends one direction. During upgrade it ends the old downlink. During upload handoff it ends the WebSocket uplink. */
+  /** FIN ends one direction. During upgrade it ends the old downlink. During upload handoff it ends the WebSocket uplink;
+   *  a second FIN precedes a leaving page's sequenced tail. */
   FIN: 0x03 as const,
   /** Client → server on every (re)connect, and as channels open. JSON payload (`ReconcilePayload`). */
   RECONCILE: 0x04 as const,

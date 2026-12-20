@@ -315,7 +315,6 @@ class UploadChain {
     }
   }
 
-  /** Where the page left, its socket's close, or its deadline, still ends the wire. */
   /** A leaving page's uploads end before its socket's close, which says it left and may bring what they lost: the
    *  socket gets the time that close takes before the loss ends the wire. */
   private uploadLost(): void {
