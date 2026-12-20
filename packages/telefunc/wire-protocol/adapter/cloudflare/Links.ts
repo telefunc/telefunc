@@ -135,7 +135,7 @@ class Links {
     this.keepAlive = keepAlive
     this.pressure = new LinkPressure<Entry, Line>(this.lines, {
       coalesce: (line) => this.coalesceSlots(line),
-      drop: (line, _key, entry) => this.drop(line, entry),
+      drop: (line, entry) => this.drop(line, entry),
       shed: (line) => this.fail(line, queueBudgetError(line.target.name)),
       pump: (line) => this.pump(line),
       keepAlive,

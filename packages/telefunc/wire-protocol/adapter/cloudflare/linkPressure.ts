@@ -29,7 +29,7 @@ type PressureLine<Frame extends PendingFrame = PendingFrame> = {
   settledBytes: number
 }
 
-type Victim<Frame, Line> = { line: Line; key: symbol; entry: Frame }
+type Victim<Frame, Line> = { line: Line; entry: Frame }
 /** What a pressure pass frees next: a lossy frame it drops, a line it sheds, or none until `until`. */
 type Relief<Frame, Line> =
   | { kind: 'drop'; victim: Victim<Frame, Line> }
@@ -37,7 +37,7 @@ type Relief<Frame, Line> =
   | { kind: 'wait'; until: number }
 type PressureActions<Frame, Line> = {
   coalesce(line: Line): void
-  drop(line: Line, key: symbol, entry: Frame): void
+  drop(line: Line, entry: Frame): void
   shed(line: Line): void
   pump(line: Line): void
   keepAlive?: (task: Promise<void>) => void
@@ -303,12 +303,12 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
       const stalled = deadline <= now
       if (!hard && !stalled) continue
       let lineReliable = 0
-      for (const [key, entry] of line.queue) {
+      for (const entry of line.queue.values()) {
         const share = this.ordinary.share(entry)
         if (entry.slot === undefined) {
           lineReliable += share
         } else if (lossy === undefined || share > lossyShare) {
-          lossy = { line, key, entry }
+          lossy = { line, entry }
           lossyShare = share
         }
       }
@@ -329,14 +329,13 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
       let lossy: Victim<Frame, Line> | undefined
       let lossyShare = 0
       for (const line of this.largeLines) {
-        const first = line.queue.entries().next().value
-        if (first === undefined) continue
-        const [key, entry] = first
+        const entry = line.queue.values().next().value
+        if (entry === undefined) continue
         const share = this.large.share(entry)
         // Choose the newer frame on a tie.
         if (entry.slot !== undefined) {
           if (share >= lossyShare) {
-            lossy = { line, key, entry }
+            lossy = { line, entry }
             lossyShare = share
           }
         } else if (share >= heaviestShare) {
@@ -350,8 +349,8 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
     }
   }
 
-  private drop({ line, key, entry }: Victim<Frame, Line>): void {
-    this.actions.drop(line, key, entry)
+  private drop({ line, entry }: Victim<Frame, Line>): void {
+    this.actions.drop(line, entry)
     this.updateSettledPressure(line)
     this.touched.add(line)
   }
