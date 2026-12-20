@@ -314,7 +314,7 @@ Queries stop sharing their runs on a connection that ran a statement which may c
 
 > They share again once its transaction ends for a `LOCAL` setting, else after `RESET ALL`, `DISCARD ALL` or once the connection closes. On postgres.js, which doesn't tell which connection ran a statement, the queries of its client stop sharing for good after a setting that isn't `LOCAL`.
 
-> Bun and Deno don't report how busy the server is: there, clients are told right away.
+Bun and Deno don't report how busy the server is: there, clients are told right away. On Deno, Telefunc doesn't use `AsyncLocalStorage` because of [denoland/deno#37184](https://github.com/denoland/deno/issues/37184), so call `.live()` before any `await`.
 
 
 ## Multiple servers

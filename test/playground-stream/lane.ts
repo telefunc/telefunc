@@ -254,7 +254,8 @@ function fullSuite(lane: LaneView) {
   testLiveQuery()
 
   // Its databases (PGlite, better-sqlite3) run in the Node, Bun and Deno servers outside Docker.
-  if (!inDocker && lane.runtime !== 'cloudflare') testLiveOrm()
+  // TODO: remove once https://github.com/denoland/deno/pull/37204 is released (`LiveOrm.telefunc.ts` awaits `getDatabase()` before `.live()`).
+  if (!inDocker && lane.runtime !== 'cloudflare' && lane.runtime !== 'deno') testLiveOrm()
 
   testRxjs(lane)
 
