@@ -673,6 +673,24 @@ describe('SQLite capture', () => {
       'delete from p where id = 1',
     ],
     [
+      'the column a page is ordered by the name of, which a * lists past a column of that name',
+      'select p.v, p.*, p.id as v, p.id as stable from p order by v limit 1',
+      'update c set w = 1',
+      'insert into p values (5, 0)',
+    ],
+    [
+      "the column a page is ordered by the name of, which a * lists past another table's column of that name",
+      'select c.v, p.* from p join c on p.id = c.pid order by v limit 1',
+      'update c set w = 1',
+      'insert into c values (12, 4, 99, 0)',
+    ],
+    [
+      'the item a page is ordered by the name of, past a column of that name',
+      'select p.v, p.id as v from p order by v limit 1',
+      'update p set v = 0 where id = 3',
+      'delete from p where id = 1',
+    ],
+    [
       'the item a page is ordered by the name of, past a * listing no column so named',
       'select p.*, p.id as other from p order by other limit 1',
       'update p set v = 0 where id = 3',

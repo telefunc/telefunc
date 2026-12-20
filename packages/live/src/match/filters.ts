@@ -83,10 +83,11 @@ function sortExpressions(select: Node, scope: Scope): (Node | undefined)[] {
 /** The expression an `ORDER BY name` sorts by: the select list's item named so, else the input column `node`;
  *  `undefined` when that can't be told. */
 function sortedByName(targets: Node[], name: string, node: Node, scope: Scope): Node | undefined {
-  // SQLite sorts by the first item so named, which may be a column a `*` before lists; Postgres fails the query.
+  // SQLite sorts by the first item `AS` names so or a `*` lists, ahead of a column listed without `AS`, and a `*`
+  // lists the input's column; Postgres fails the query when two items of the name differ.
   const wildcard = targets.findIndex((t) => wildcardMayList(t.ResTarget.val, name, scope))
-  const item = targets.findIndex((t) => (t.ResTarget.name ?? implicitName(t.ResTarget.val)) === name)
-  if (wildcard !== -1 && item > wildcard) return undefined
+  const labeledAt = targets.findIndex((t) => t.ResTarget.name === name)
+  if (wildcard !== -1 && (labeledAt === -1 || wildcard < labeledAt)) return node
   // Two items of one name fail the query, unless they're the same expression.
   const labeled = targets.filter((t) => t.ResTarget.name === name)
   if (labeled.length > 0) return labeled.length === 1 ? labeled[0]!.ResTarget.val : undefined
