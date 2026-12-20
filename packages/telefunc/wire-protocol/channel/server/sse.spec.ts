@@ -156,8 +156,9 @@ test('a page that stays silent past the ping deadline loses its wire', async () 
 })
 
 /** A page on SSE alone, its channel registered on the server, whose upload the network takes up to 512 KiB ahead and
- *  the request reads 4 KiB at a time: at once while `link.up` is `'fast'`, at about 80 kB/s once `'crawling'`, not at
- *  all once `'stopped'`. The event stream of the open numbered `link.withheld` delivers nothing more from then on. */
+ *  the request reads 4 KiB at a time: at once while `link.up` is `'fast'`, at about 80 kB/s once `'crawling'`, but for
+ *  1.75 s at its read numbered `link.pausedRead`, not at all once `'stopped'`. The event stream of the open numbered
+ *  `link.withheld` delivers nothing more from then on. */
 function pageOnSlowingLink() {
   const channel = new ServerChannel()
   const delivered: number[][] = []
@@ -166,7 +167,7 @@ function pageOnSlowingLink() {
     return 'ok'
   })
   getChannelMux().registerChannel(channel)
-  const link = { up: 'fast' as 'fast' | 'crawling' | 'stopped', opens: 0, withheld: 0 }
+  const link = { up: 'fast' as 'fast' | 'crawling' | 'stopped', opens: 0, withheld: 0, crawled: 0, pausedRead: 0 }
   const fetchImpl = async (url: string | URL | Request, init: RequestInit = {}) => {
     const open = new Headers(init.headers).get('accept') === 'text/event-stream' ? ++link.opens : 0
     let body = init.body
@@ -183,7 +184,10 @@ function pageOnSlowingLink() {
               chunk = value
             }
             if (link.up === 'stopped') await new Promise(() => {})
-            if (link.up === 'crawling' && chunk.length > 1024) await new Promise((resolve) => setTimeout(resolve, 50))
+            if (link.up === 'crawling' && chunk.length > 1024) {
+              const delay = ++link.crawled === link.pausedRead ? 1_750 : 50
+              await new Promise((resolve) => setTimeout(resolve, delay))
+            }
             controller.enqueue(chunk.slice(0, 4096))
             chunk = chunk.subarray(4096)
           },
@@ -225,6 +229,7 @@ function pageOnSlowingLink() {
 
 test.each([
   { upload: 'a large frame', sent: [[256 * 1024, 42, 42]], updates: false },
+  { upload: 'a large frame, pausing for 1.75 s,', sent: [[256 * 1024, 42, 42]], updates: false, pausedRead: 23 },
   {
     upload: 'a burst of frames',
     sent: Array.from({ length: 12 }, (_, i) => [32 * 1024, 10 + i, 10 + i]),
@@ -233,8 +238,9 @@ test.each([
   { upload: 'a large frame, as the server sends updates', sent: [[256 * 1024, 10, 10]], updates: true },
 ])(
   'a page whose streaming upload slows to a crawl as it sends $upload keeps its wire',
-  async ({ sent, updates }) => {
+  async ({ sent, updates, pausedRead = 0 }) => {
     const { channel, page, delivered, link } = pageOnSlowingLink()
+    link.pausedRead = pausedRead
     const received: number[] = []
     page.listenBinary((bytes) => void received.push(bytes.length))
     const pings = vi.spyOn(ChannelMux.prototype as unknown as { handlePing(): void }, 'handlePing')
@@ -285,11 +291,12 @@ test('a page whose streaming upload crawls drops its wire by its ping deadline o
     // The upload still arrives, which keeps the server's side of the wire up: only the page's deadline ends it.
     link.withheld = 1
     await vi.waitFor(() => expect(link.opens).toBe(2), { timeout: 3_500, interval: 20 })
-    // The upload stops in the middle of the next frame: the server sends no more receipts, and the page hears nothing.
+    // The upload stops in the middle of the next frame: the server answers its last bytes, then sends no more receipts,
+    // and ends the wire a ping deadline after them.
     page.sendBinary(new Uint8Array(256 * 1024).fill(2), { ack: true }).catch(() => {})
     await new Promise((resolve) => setTimeout(resolve, 1_200))
     link.up = 'stopped'
-    await vi.waitFor(() => expect(link.opens).toBe(3), { timeout: 3_500, interval: 20 })
+    await vi.waitFor(() => expect(link.opens).toBe(3), { timeout: 5_000, interval: 20 })
   } finally {
     page.abort()
     channel.close()

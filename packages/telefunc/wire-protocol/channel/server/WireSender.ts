@@ -20,6 +20,7 @@ import { eventBytes, recordBytes } from '../../wire/carrierBytes.js'
 import { MemoryAccount, channelMemory } from './channelMemory.js'
 import { RoomWakes } from '../LossyStream.js'
 import { Fifo } from '../../../utils/Fifo.js'
+import { DeadlineTimer } from '../DeadlineTimer.js'
 
 type WireSenderOptions = {
   wire: Wire
@@ -72,6 +73,11 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   private largestSent = 0
   /** When the last receipt `uploadArrived` sent went. */
   private progressAt = Number.NEGATIVE_INFINITY
+  /** When bytes of the page's streaming upload last arrived. */
+  private uploadAt = Number.NEGATIVE_INFINITY
+  /** Waits for the receipt `uploadArrived` owes to fall due, whether or not more bytes arrive by then. */
+  private readonly progressTimer = new DeadlineTimer({ unref: true })
+  private progressArmed = false
   /** A RECONCILED is owed: what is sent meanwhile is held behind it. */
   private owed = false
   /** What was sent while a RECONCILED was owed, each channel's in order: channels' frames, which their replay also
@@ -175,14 +181,31 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   }
 
   /** Bytes of the page's streaming upload arrived. Its PING waits behind the frame they belong to, so once its event
-   *  stream took nothing for longer than the page waits to send it, the receipt goes, which tells the page the wire is
-   *  alive: at most one each such wait, however long it is held. */
+   *  stream took nothing for longer than the page waits to send it, the receipt goes, whether or not more bytes arrive
+   *  by then, which tells the page the wire is alive: at most one each such wait, however long it is held. */
   uploadArrived(): void {
+    assert(this.mode.kind === 'buffered')
+    this.uploadAt = performance.now()
+    if (!this.progressArmed) this.sendProgress()
+  }
+
+  /** Sends the receipt for the upload bytes that arrived since the event stream last sent, once it is due. */
+  private readonly sendProgress = (): void => {
+    this.progressArmed = false
     const { mode } = this
     assert(mode.kind === 'buffered')
-    const now = performance.now()
+    // A wire that ended, or whose session moved to another wire, tells the page nothing.
+    if (this.state !== 'open' || this.heldChannels() === undefined) return
+    const answeredAt = Math.max(mode.queue.lastSentAt, this.progressAt)
+    // What the event stream sent since the bytes arrived told the page the wire is alive.
+    if (this.uploadAt <= answeredAt) return
     // A quarter interval past the page's PING, whose PONG goes first where nothing holds it back.
-    if (now - Math.max(mode.queue.lastSentAt, this.progressAt) < 1.25 * this.pingInterval) return
+    const dueAt = answeredAt + 1.25 * this.pingInterval
+    const now = performance.now()
+    if (now < dueAt) {
+      this.progressArmed = true
+      return this.progressTimer.arm(dueAt, this.sendProgress)
+    }
     this.progressAt = now
     this.send(this.ingress.take())
   }
@@ -248,6 +271,7 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     // Not measured: the session moved off the wire, so its channels' frames it holds would count as the wire's own.
     if (this.state !== 'open') return
     this.state = 'sealed'
+    this.progressTimer.disarm()
     mode.queue.seal(last)
   }
 
@@ -343,6 +367,7 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     this.owed = false
     this.held.clear()
     this.roomWakes.clear()
+    this.progressTimer.disarm()
     if (this.mode.kind === 'socket') this.mode.sender.close()
     this.releaseCopies(Number.POSITIVE_INFINITY)
     this.releaseMemory()
