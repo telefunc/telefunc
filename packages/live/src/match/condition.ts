@@ -112,13 +112,14 @@ function compileExpression(
       const right = scalar(expr.rexpr, { as })
       const leftOperand = typeOf(right) ? scalar(expr.lexpr, { as: typeOf(right) }) : left
       const distinct = expr.kind === 'AEXPR_DISTINCT'
+      const equals = comparison('=', leftOperand, right)
       return (row, operands) => {
         const a = read(leftOperand, row, operands)
         const b = read(right, row, operands)
         // Never `NULL`: two `NULL`s aren't distinct, and a `NULL` is distinct from any other value.
         if (a === undefined || b === undefined) return TRUE | FALSE
         if (a === null || b === null) return (a === b) !== distinct ? TRUE : FALSE
-        const equal = compare('=', leftOperand, right, row, operands)
+        const equal = equals(row, operands)
         return distinct ? not(equal) : equal
       }
     }
@@ -155,13 +156,16 @@ function compileExpression(
     case 'AEXPR_BETWEEN_SYM':
     case 'AEXPR_NOT_BETWEEN_SYM': {
       const [low, high] = (expr.rexpr.List.items as Node[]).map((bound) => scalar(bound, { as }))
-      const within = (from: ValueSource, to: ValueSource, row: Row, operands: readonly OperandValue[]) =>
-        and(compare('>=', left, from, row, operands), compare('<=', left, to, row, operands))
-      const symmetric = expr.kind.endsWith('_SYM')
-      const between: Condition = (row, operands) => {
-        const forward = within(low!, high!, row, operands)
-        return symmetric ? or(forward, within(high!, low!, row, operands)) : forward
+      const within = (from: ValueSource, to: ValueSource): Condition => {
+        const atLeast = comparison('>=', left, from)
+        const atMost = comparison('<=', left, to)
+        return (row, operands) => and(atLeast(row, operands), atMost(row, operands))
       }
+      const symmetric = expr.kind.endsWith('_SYM')
+      const forward = within(low!, high!)
+      const backward = within(high!, low!)
+      const between: Condition = (row, operands) =>
+        symmetric ? or(forward(row, operands), backward(row, operands)) : forward(row, operands)
       return expr.kind.startsWith('AEXPR_BETWEEN') ? between : (row, operands) => not(between(row, operands))
     }
     case 'AEXPR_LIKE':
@@ -276,22 +280,10 @@ const COMPARISONS: Record<string, (c: -1 | 0 | 1) => boolean> = {
 const EQUALITIES = new Set(['=', '<>', '!='])
 
 function comparison(operator: string, left: ValueSource, right: ValueSource): Condition {
-  return (row, operands) => compare(operator, left, right, row, operands)
-}
-
-function compare(
-  operator: string,
-  left: ValueSource,
-  right: ValueSource,
-  row: Row,
-  operands: readonly OperandValue[],
-): Truth {
-  const a = read(left, row, operands)
-  const b = read(right, row, operands)
   // Two columns of different types: the type to compare as isn't known.
   const [x, y] = [typeOf(left), typeOf(right)]
-  if (x && y && x.type !== y.type) return truthOf(operator, a, b, undefined)
-  return truthOf(operator, a, b, x ?? y)
+  const as = x && y && x.type !== y.type ? undefined : (x ?? y)
+  return (row, operands) => truthOf(operator, read(left, row, operands), read(right, row, operands), as)
 }
 
 /** `a operator b`, both in Postgres's text form, compared as values of `column` (`undefined`: unknown). */
