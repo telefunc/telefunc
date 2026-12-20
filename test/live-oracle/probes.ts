@@ -72,8 +72,8 @@ const probes: Record<string, () => void> = {
   /** Reads are told apart by their parameters' JSON, which writes `NaN` and the infinities as `null`. */
   'value-keys'() {
     const shareKey = database.shareKey
-    database.shareKey = function (text: string, values: unknown[], ...rest: unknown[]) {
-      return shareKey.call(this, text, JSON.parse(JSON.stringify(values)), ...rest)
+    database.shareKey = function (sql: { values: unknown[] }, session: unknown, rowForm: string) {
+      return shareKey.call(this, { ...sql, values: JSON.parse(JSON.stringify(sql.values)) }, session, rowForm)
     }
   },
   /** An update reaches the reads filed under its new row's values only, not those of the row it changed. */
@@ -286,12 +286,10 @@ const probes: Record<string, () => void> = {
   /** An operand's value is the text the app sent, its casts dropped, rather than the value Postgres gave it. */
   'operand-text'() {
     const resolveWhenAnswered = database.resolveWhenAnswered
-    database.resolveWhenAnswered = function (watched: any, shape: any, ...rest: any[]) {
-      const [rows, stateRows, operandRows, key] = rest
-      const asSent = operandRows?.then(
-        (answered: any) => answered && [sentTexts(shape, watched.read.params, answered[0])],
-      )
-      return resolveWhenAnswered.call(this, watched, shape, rows, stateRows, asSent, key)
+    database.resolveWhenAnswered = function (watched: any, rows: unknown, answers: any, key: unknown) {
+      const { shape, params } = watched.read
+      const asSent = answers.operands?.then((answered: any) => answered && [sentTexts(shape, params, answered[0])])
+      return resolveWhenAnswered.call(this, watched, rows, { ...answers, operands: asSent }, key)
     }
   },
   /** Each copy of the package tracks `derived()`'s dependencies on its own: values one copy reads aren't seen by
@@ -302,15 +300,15 @@ const probes: Record<string, () => void> = {
   /** A `NULL` list (`= ANY(NULL)`) is taken as an empty one: `ANY` is `FALSE` and `ALL` `TRUE`, where SQL gives `NULL`. */
   'null-list'() {
     const resolveWhenAnswered = database.resolveWhenAnswered
-    database.resolveWhenAnswered = function (watched: any, shape: any, ...rest: any[]) {
-      const [rows, stateRows, operandRows, key] = rest
-      const asEmpty = operandRows?.then(
+    database.resolveWhenAnswered = function (watched: any, rows: unknown, answers: any, key: unknown) {
+      const { operands } = watched.read.shape
+      const asEmpty = answers.operands?.then(
         (answered: any) =>
           answered && [
-            answered[0].map((value: unknown, i: number) => (shape.operands[i].list && value === null ? '[]' : value)),
+            answered[0].map((value: unknown, i: number) => (operands[i].list && value === null ? '[]' : value)),
           ],
       )
-      return resolveWhenAnswered.call(this, watched, shape, rows, stateRows, asEmpty, key)
+      return resolveWhenAnswered.call(this, watched, rows, { ...answers, operands: asEmpty }, key)
     }
   },
   /** Unqualified names keep resolving by the loading session's `search_path` after a session may have changed it. */
@@ -411,17 +409,17 @@ const probes: Record<string, () => void> = {
 /** Changes the catalog as it's loaded, before a database reads it: each database of a host gets the host's one. */
 function loadedCatalog(change: (catalog: any) => void) {
   const loaded = database.loaded
-  database.loaded = function (catalog: unknown) {
+  database.loaded = function (catalog: unknown, asSessionsStart: boolean) {
     change(catalog)
-    return loaded.call(this, catalog)
+    return loaded.call(this, catalog, asSessionsStart)
   }
 }
 
 /** Changes the catalog as its query returns it (`CatalogRow`), before it's read. */
 function catalogRow(change: (row: any) => void) {
   const ready = database.ready
-  database.ready = function (query: (text: string) => Promise<string>) {
-    return ready.call(this, async (text: string) => {
+  database.ready = function (connection: object, query: (text: string) => Promise<string>) {
+    return ready.call(this, connection, async (text: string) => {
       const answer = await query(text)
       // The catalog's answer, told by its shape: the query's text changes with what it reads.
       const row = answer.startsWith('{') ? JSON.parse(answer) : undefined
