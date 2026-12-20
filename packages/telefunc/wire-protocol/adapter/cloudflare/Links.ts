@@ -379,14 +379,13 @@ class Links {
     if (slot !== undefined && pass.passed?.has(barrier)) return 'skip'
     const held = heldBack(pass, entry)
     if (held !== undefined) return held
-    const window = windowOf(entry)
-    if (line[window] > 0 && line[window] + entry.bytes > (entry.settledCap ?? WINDOW_BYTES)) {
-      if (window !== 'largeBytes' || slot === undefined) return 'stop'
+    const blocked = blockedBy(line, entry)
+    if (blocked === 'largeBytes' && slot !== undefined) {
       pass.passed ??= new Set()
       pass.passed.add(barrier)
       return 'skip'
     }
-    if (line.carrier.kind === 'unary' && entry.opens && line.inFlight > 0) return 'stop'
+    if (blocked !== undefined) return 'stop'
     const { carrier } = line
     if (entry.batched && carrier.kind === 'open' && carrier.pending?.paced !== true) {
       pass.held ||= !carrier.pace.takes(now)
@@ -678,12 +677,19 @@ function orderOf({ slot, barrier }: { slot?: string; barrier?: string } = {}): O
   return slot === undefined ? { barrier } : { slot, barrier: barrier ?? slot }
 }
 
-/** Whether `entry` would wait on `line` instead of leaving in its next pump: behind its queue, a draining carrier or a
- *  full window. The pace holds only lossy frames. */
+/** Whether `entry` would wait on `line` instead of leaving in its next pump: behind its queue, a draining or switching
+ *  carrier or a full window. The pace holds only lossy frames. */
 function waits(line: Line, entry: Entry): boolean {
   if (line.queue.size > 0 || line.carrier.kind === 'draining') return true
+  return blockedBy(line, entry) !== undefined
+}
+
+/** What `entry` waits for on `line`: its full window, or the unary calls in flight before it opens a link. */
+function blockedBy(line: Line, entry: Entry): ReturnType<typeof windowOf> | 'unary' | undefined {
   const window = windowOf(entry)
-  return line[window] > 0 && line[window] + entry.bytes > (entry.settledCap ?? WINDOW_BYTES)
+  if (line[window] > 0 && line[window] + entry.bytes > (entry.settledCap ?? WINDOW_BYTES)) return window
+  if (line.carrier.kind === 'unary' && entry.opens && line.inFlight > 0) return 'unary'
+  return undefined
 }
 
 function isSettled(line: Line): boolean {

@@ -841,6 +841,34 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
     expect(receipts).toEqual(Array.from({ length: 10 }, () => [1, 2]))
   })
 
+  // C's publish must wait for C's presence renewal before its link opens, so it is the one past its share.
+  it("a publish waiting for its key's presence renewal is refused past the outgoing budget, not another key's earlier publish", async () => {
+    vi.useFakeTimers()
+    const { state, inObject, sessions } = worker()
+    const subscribers = [
+      inObject(() => Broadcast.subscribe('C', () => {})),
+      ...['A', 'B'].map((key) => inObject(() => Broadcast.subscribeBinary(key, () => {}), sessions.second)),
+    ]
+    await vi.advanceTimersByTimeAsync(0)
+    await Promise.all(subscribers.map(({ opened }) => opened))
+    const answers = Promise.withResolvers<void>()
+    state.held = answers.promise
+    state.waitForDelivery = () => answers.promise
+    await vi.advanceTimersByTimeAsync(30_000)
+    const refused: string[] = []
+    const publish = (key: string, mib: number) =>
+      Promise.resolve(inObject(() => Broadcast.publishBinary(key, new Uint8Array(mib * 1024 * 1024)))).catch(() => {
+        refused.push(key)
+      })
+    const publishes = [publish('A', 8), publish('A', 12), publish('B', 9), publish('B', 11), publish('C', 11)]
+    await vi.advanceTimersByTimeAsync(5)
+    answers.resolve()
+    await vi.advanceTimersByTimeAsync(10)
+    await Promise.all(publishes)
+    expect(refused).toEqual(['C'])
+    for (const unsubscribe of subscribers) unsubscribe()
+  })
+
   it("a subscriber's `ready`, whose first presence write waits behind a publish the key's authority never answers, settles within 10 s", async () => {
     vi.useFakeTimers()
     vi.spyOn(console, 'error').mockImplementation(() => {})
