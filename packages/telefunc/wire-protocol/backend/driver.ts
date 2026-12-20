@@ -118,8 +118,10 @@ type BackendReceiver = {
 
 type AttemptState = 'establishing' | 'ready' | 'lost' | 'closed'
 
-/** `reason` is what the backend gave, as it gave it: a broker may refuse with any value. */
-type StateListener = (state: Exclude<AttemptState, 'establishing'>, reason?: unknown) => void
+/** `reason` is what the backend gave, as it gave it: a broker may refuse with any value. `cleanup`, when given, runs
+ *  after the attempt is marked closed (so a synchronous abort it triggers still sees the refusal) and before reporting
+ *  the failure (so a retry from `onBug` sees the old registration released). */
+type StateListener = (state: Exclude<AttemptState, 'establishing'>, reason?: unknown, cleanup?: () => void) => void
 
 /**
  * One driver subscription to a source. It starts `establishing`; the driver makes it `ready` once every publish made
@@ -144,10 +146,10 @@ abstract class DriverAttempt {
    *  what it throws or rejects with is logged. */
   abstract unsubscribe(): Promise<void>
 
-  /** `lost` on a drop, `ready` again after it, `closed` with the reason. */
-  protected transition(state: Exclude<AttemptState, 'establishing'>, reason?: unknown): void {
+  /** `lost` on a drop, `ready` again after it, `closed` with the reason and any cleanup to run before reporting. */
+  protected transition(state: Exclude<AttemptState, 'establishing'>, reason?: unknown, cleanup?: () => void): void {
     if (this.current === state || this.current === 'closed') return
     this.current = state
-    for (const listener of this.listeners) listener(state, reason)
+    for (const listener of this.listeners) listener(state, reason, cleanup)
   }
 }
