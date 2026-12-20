@@ -6,6 +6,7 @@ export { sendRefusedWarning }
 export { upgradeStatus }
 export { rawRequestStatus }
 export { exposeSendUnreadable, sessionEndedByUnreadable }
+export { holdTelefuncFin }
 export { testSessionEnd }
 export type { SessionEndPage }
 
@@ -42,6 +43,10 @@ declare global {
     sendUnreadable?: () => boolean
     /** Each of the page's WebSockets that closed, in order: the code and reason the browser handed the page. */
     socketCloses?: { code: number; reason: string }[]
+    /** `holdTelefuncFin()`'s: the page's old wire's FIN reached it and is held, and what releases it. */
+    holdsTelefuncFin?: boolean
+    telefuncFinHeld?: () => void
+    releaseTelefuncFin?: () => void
   }
 }
 
@@ -276,5 +281,37 @@ function testRunClassic(
       const html = await fetchHtml('/about')
       expect(html).toContain('<h1>About</h1>')
     })
+  }
+}
+
+/** Run in the page: its event streams are read through a stream that stops at the first FIN event, `data: ` and the FIN
+ *  frame's base64url, until `window.releaseTelefuncFin()`. Self-contained, as Playwright sends it to the page as source. */
+function holdTelefuncFin() {
+  const finEvent = 'data: AwAAAAAAAA\n'
+  let release = () => {}
+  const released = new Promise<void>((resolve) => (release = resolve))
+  window.releaseTelefuncFin = release
+  let finHeld = false
+  const fetch = globalThis.fetch
+  globalThis.fetch = async (input, init) => {
+    const response = await fetch(input, init)
+    const { body } = response
+    if (body === null || !response.headers.get('Content-Type')?.includes('text/event-stream')) return response
+    const decoder = new TextDecoder()
+    let tail = '\n'
+    const holdsFin = new TransformStream<Uint8Array, Uint8Array>({
+      async transform(chunk, controller) {
+        const text = tail + decoder.decode(chunk, { stream: true })
+        tail = text.slice(-finEvent.length)
+        if (!finHeld && text.includes(`\n${finEvent}`)) {
+          finHeld = true
+          window.holdsTelefuncFin = true
+          window.telefuncFinHeld?.()
+          await released
+        }
+        controller.enqueue(chunk)
+      },
+    })
+    return new Response(body.pipeThrough(holdsFin), response)
   }
 }

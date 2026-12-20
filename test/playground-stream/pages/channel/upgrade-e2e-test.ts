@@ -10,11 +10,11 @@ export { testUpgrade, testOtherWireVersionAndOrigins, testWebSocketUnanswered }
 
 import { page, test, expect, expectLog, autoRetry, getServerUrl } from '@brillout/test-e2e'
 import type { Page, Request, WebSocket, WebSocketRoute } from 'playwright-chromium'
-import { navigate, getResult, holdTelefuncFin } from '../../e2e-utils'
+import { navigate, getResult } from '../../e2e-utils'
 import { serverState, resetServerState, dropNextWebSocket, swallowNextWebSocketAnswer } from '../../control'
 import type { LaneView } from '../../lane'
 import type { ChannelState } from './Channel'
-import { rawRequestStatus, upgradeStatus } from '../../../utils'
+import { holdTelefuncFin, rawRequestStatus, upgradeStatus } from '../../../utils'
 
 type FrameCounts = { received: number }
 
