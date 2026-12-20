@@ -287,6 +287,32 @@ describe('a Live in the browser', () => {
     expect(state.signals).toHaveLength(6)
   })
 
+  it('waits 500 ms again after a failure that follows a call made again that succeeded, without a reconnect', async () => {
+    const { state, call } = app()
+    const live = call()
+    const failing = async () => {
+      throw new ConnectionError()
+    }
+    state.recall = failing
+    state.write()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(state.signals).toHaveLength(1)
+    // The server can be reached again, and no reconnect tells: the call made again after 500 ms succeeds.
+    state.recall = async () => call()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(state.signals).toHaveLength(2)
+    expect(live.data).toBe(1)
+    state.recall = failing
+    state.write()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(state.signals).toHaveLength(3)
+    await vi.advanceTimersByTimeAsync(499)
+    expect(state.signals).toHaveLength(3)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(state.signals).toHaveLength(4)
+    expect(live.isClosed).toBe(false)
+  })
+
   it("makes the call waiting to be made again, and no other, when writes come while the server can't be reached", async () => {
     const { state, call } = app()
     const live = call()
