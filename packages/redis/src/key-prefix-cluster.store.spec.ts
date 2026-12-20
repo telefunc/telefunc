@@ -110,3 +110,40 @@ describe.runIf(runs)('key prefixes on a Cluster', () => {
     }, 120_000)
   }
 })
+
+describe('installRedis() option checks on reinstall', () => {
+  for (const kind of ['standalone', 'cluster'] as const) {
+    it(`${kind}: rejects ioredis keyPrefix on reinstall and keeps an existing holder intact`, async () => {
+      const script = `
+import assert from 'node:assert/strict'
+import { Cluster, Redis } from 'ioredis'
+import { installRedis } from '@telefunc/redis'
+const kind = process.argv[1]
+const valid = kind === 'cluster'
+  ? new Cluster([{ host: '127.0.0.1', port: 6379 }], { lazyConnect: true })
+  : new Redis({ host: '127.0.0.1', lazyConnect: true })
+const sameWithPrefix = kind === 'cluster'
+  ? new Cluster([{ host: '127.0.0.1', port: 6379 }], { lazyConnect: true, redisOptions: { keyPrefix: 'tenant:' } })
+  : new Redis({ host: '127.0.0.1', lazyConnect: true, keyPrefix: 'tenant:' })
+const otherWithPrefix = kind === 'cluster'
+  ? new Cluster([{ host: '127.0.0.1', port: 6379 }], { lazyConnect: true, redisOptions: { username: 'other', keyPrefix: 'tenant:' } })
+  : new Redis({ host: '127.0.0.1', lazyConnect: true, username: 'other', keyPrefix: 'tenant:' })
+try {
+  installRedis(valid)
+  assert.equal(valid.listenerCount('end'), 1)
+  assert.throws(() => installRedis(sameWithPrefix), /keyPrefix/)
+  assert.equal(sameWithPrefix.listenerCount('end'), 0)
+  assert.throws(() => installRedis(otherWithPrefix), /keyPrefix/)
+  assert.equal(valid.listenerCount('end'), 1)
+} finally {
+  valid.disconnect()
+  sameWithPrefix.disconnect()
+  otherWithPrefix.disconnect()
+}
+process.exit(0)
+`
+      const cwd = fileURLToPath(new URL('..', import.meta.url))
+      await promisify(execFile)(process.execPath, ['--input-type=module', '-e', script, kind], { cwd })
+    })
+  }
+})

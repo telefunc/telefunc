@@ -6,6 +6,7 @@ export {
   StoreRequest,
   sendRequest,
   scriptOf,
+  checkClientOptions,
   createCommandClient,
   createSubscriberSocket,
   subscriberNodeCount,
@@ -314,10 +315,8 @@ const SLOTS_REFRESH_MS = 5_000
 /** How long a command of the backend waits for its reply where the app's client sets no `commandTimeout`. */
 const COMMAND_TIMEOUT_MS = 15_000
 
-/** A clone of the app's client for the backend's commands: it never resends a command (at-most-once), never holds one
- *  it can't write yet (`nextReady()` waits for it to be ready instead), fails one whose reply doesn't come in time, and
- *  reads masters only (Room reads are strongly consistent). */
-function createCommandClient(redis: RedisClient): RedisClient {
+/** Rejects client options the Redis backend can't support, before any backend lookup or connection change. */
+function checkClientOptions(redis: RedisClient): void {
   // A Cluster copies redisOptions.keyPrefix to its own options, so this reads either form.
   if (redis.options.keyPrefix) {
     throw new Error(
@@ -332,6 +331,13 @@ function createCommandClient(redis: RedisClient): RedisClient {
         'primary: leave out `role`',
     )
   }
+}
+
+/** A clone of the app's client for the backend's commands: it never resends a command (at-most-once), never holds one
+ *  it can't write yet (`nextReady()` waits for it to be ready instead), fails one whose reply doesn't come in time, and
+ *  reads masters only (Room reads are strongly consistent). */
+function createCommandClient(redis: RedisClient): RedisClient {
+  checkClientOptions(redis)
   const commandTimeout = commandTimeoutOf(redis) ?? COMMAND_TIMEOUT_MS
   const commands = isCluster(redis)
     ? redis.duplicate([], {
