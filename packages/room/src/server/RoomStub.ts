@@ -248,7 +248,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   }
 
   holdsOnPage(id: string): boolean {
-    return this.pageHeld.has(id) || this.members.has(id)
+    return this.pageHeld.has(id)
   }
 
   heldMembers(): IterableIterator<string> {
