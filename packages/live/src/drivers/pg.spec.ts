@@ -121,3 +121,45 @@ it('watches the table a read waiting for a connection, and one joining it, read 
   await server.stop()
   await pglite.close()
 })
+
+it.each(['a connect listener', 'onConnect'] as const)(
+  'watches the table a read means on a connection whose search_path %s of the pool set before the wrap',
+  async (setup) => {
+    const pglite = await emptyPGlite()
+    await pglite.exec(`create schema tenant;
+      create table p (id int primary key, v int);
+      create table tenant.p (id int primary key, v int);
+      insert into p values (1, 1);
+      insert into tenant.p values (1, 5);`)
+    const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 1 })
+    await server.start()
+    let tenant = false
+    const toTenant = async (client: pg.ClientBase) => {
+      if (tenant) await client.query('set search_path to tenant, public')
+    }
+    const connectionString = `postgres://postgres@${server.getServerConn()}/postgres`
+    const pool = new pg.Pool({ connectionString, max: 1, ...(setup === 'onConnect' && { onConnect: toTenant }) })
+    if (setup === 'a connect listener') pool.on('connect', (client) => void toTenant(client))
+    liveDatabaseOf(pool, {})
+    // The catalog loads on a connection as sessions start; the next one is the tenant's.
+    await pool.query('select 1')
+    const first = await pool.connect()
+    await new Promise((resolve) => {
+      first.once('end', resolve)
+      first.release(true)
+    })
+    tenant = true
+    const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+      readLive(() => pool.query('select * from p where id = $1', [1]), 'the spec'),
+    )
+    let stale = 0
+    cell.onStale(() => stale++)
+    expect((cell.send() as pg.QueryResult).rows).toEqual([{ id: 1, v: 5 }])
+    await pool.query('update tenant.p set v = 7 where id = 1')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(stale).toBe(1)
+    await pool.end()
+    await server.stop()
+    await pglite.close()
+  },
+)

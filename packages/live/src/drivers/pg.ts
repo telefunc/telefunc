@@ -45,6 +45,7 @@ type PgClient = {
 type CheckedOut = PgClient & { release: (err?: Error | boolean) => void }
 type PgPool = {
   on(event: 'connect', listener: (client: PgClient) => void): unknown
+  prependListener?(event: 'connect', listener: (client: PgClient) => void): unknown
   connect: (callback?: (...args: any[]) => void) => any
   query: (...args: any[]) => any
   totalCount: number
@@ -52,7 +53,8 @@ type PgPool = {
   Client?: new (
     options: unknown,
   ) => PgClient
-  options?: unknown
+  /** `onConnect`: the app's setup of each client it opens, before the `connect` event. */
+  options?: { onConnect?(client: PgClient): unknown }
 }
 /** A `pg-cursor` (Prisma reads and writes through one), or another object `pg` submits. */
 type Submittable = {
@@ -86,11 +88,22 @@ function capturePg(database: PgPool | PgClient, live: LiveDatabase): void {
   )
   const rowForm = rowFormOf(database)
   if (!isPgPool(database)) return captureClient(database, live, rowForm)
-  database.on('connect', (client) => {
+  // Before the app's setup of the client, which may change its session: `onConnect`, then `connect` listeners.
+  const attach = (client: PgClient) => {
+    if (CAPTURED in client) return
     captureClient(client, live, rowForm)
     live.pooled(client, database, 'own')
     client.on?.('end', () => live.connectionEnded(client))
-  })
+  }
+  if (database.prependListener) database.prependListener('connect', attach)
+  else database.on('connect', attach)
+  const options = database.options
+  const onConnect = options?.onConnect
+  if (options && typeof onConnect === 'function')
+    options.onConnect = (client) => {
+      attach(client)
+      return onConnect.call(options, client)
+    }
   checkOutForCaller(database)
   shareReadsBeforeConnecting(database, live, rowForm)
 }
