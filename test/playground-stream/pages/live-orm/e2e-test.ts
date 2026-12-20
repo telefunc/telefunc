@@ -31,13 +31,15 @@ function testLiveOrm() {
 
       // A todo from another tab: it sorts after the first two todos, so their list stays.
       const context2 = await page.context().browser()!.newContext()
-      const page2 = await context2.newPage()
-      await open(page2, url())
-      await write(page2, 'add-todo', `${orm} todo from tab 2`)
-      await expectList(page, 'todos', `${orm} todo from tab 2`)
-      await expectList(page, 'todos-with-notes', `${orm} todo from tab 2: -`)
-      await page2.close()
-      await context2.close()
+      try {
+        const page2 = await context2.newPage()
+        await open(page2, url())
+        await write(page2, 'add-todo', `${orm} todo from tab 2`)
+        await expectList(page, 'todos', `${orm} todo from tab 2`)
+        await expectList(page, 'todos-with-notes', `${orm} todo from tab 2: -`)
+      } finally {
+        await context2.close()
+      }
 
       // A last write and its refetch: a refetch the writes above caused would have completed by now.
       await write(page, 'add-note-to-2', `${orm} note of 2`)
