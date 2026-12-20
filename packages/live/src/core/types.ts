@@ -6,6 +6,8 @@ import type { Column } from './catalog.js'
 
 /** A value of a read's hidden column: its text, `null`, or `undefined` when unknown. */
 type HiddenValue = string | null | undefined
+/** A date and time's fields, as written. */
+type DateTime = Record<'year' | 'month' | 'day' | 'hour' | 'minute' | 'second', string>
 
 /** How the matcher reproduces what the database does with the values of one category of types (`Column.category`),
  *  from their text form. Where it can't reproduce it exactly, a comparison or a key is `undefined`: the caller then
@@ -279,7 +281,7 @@ function dateTimeOf(text: string, type: string): bigint | undefined {
 
 /** The UTC time of a date and time, the year as written (`Date.UTC()` reads 0 to 99 as 1900 to 1999); `undefined`
  *  beyond the dates JavaScript holds. */
-function utcMilliseconds(year: string, month: string, day: string, hour: string, minute: string, second: string) {
+function utcMilliseconds({ year, month, day, hour, minute, second }: DateTime) {
   const date = new Date(0)
   date.setUTCFullYear(Number(year), Number(month) - 1, Number(day))
   date.setUTCHours(Number(hour), Number(minute), Number(second))
@@ -294,7 +296,7 @@ function microseconds(text: string, withZone: boolean, dateOnly: boolean): bigin
   const m = DATE_TIME.exec(text.trim())
   if (!m) return undefined
   const [, year, month, day, hour = '0', minute = '0', second = '0', fraction = '', zone] = m
-  const utc = utcMilliseconds(year!, month!, day!, hour, minute, second)
+  const utc = utcMilliseconds({ year: year!, month: month!, day: day!, hour, minute, second })
   if (utc === undefined) return undefined
   if (dateOnly) return BigInt(utc)
   // A value without a zone is read in the session's time zone, which isn't known here.

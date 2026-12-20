@@ -24,6 +24,9 @@ type Pglite = Executor & {
   /** Its database runs: from then on, until `waitReady` resolves, it runs statements of its own. */
   ready: boolean
 }
+/** A captured database. `transaction`: PGlite's own, which holds the database while a statement and ours run in a
+ *  transaction of ours. `turns`: a call through one of its executors starts once the one before it ended. */
+type Captured = { connection: Pglite; live: LiveDatabase; transaction: TransactionOf; turns: Turns }
 
 const CAPTURED = Symbol.for('@telefunc/live/captured')
 
@@ -39,7 +42,8 @@ function capturePglite(pglite: Pglite, live: LiveDatabase): void {
   const transaction: TransactionOf = pglite.transaction.bind(pglite)
   // A transaction holds the database: `pglite.query()` waits for it, its own statements don't.
   const turns = new Turns()
-  const ready = captureExecutor(pglite, pglite, live, startingStatements(pglite), transaction, turns)
+  const captured: Captured = { connection: pglite, live, transaction, turns }
+  const ready = captureExecutor(pglite, startingStatements(pglite), captured)
   // PGlite sends its own `BEGIN` and `COMMIT`, past `query()`.
   const session = live.session(pglite)
   pglite.transaction = <T>(callback: (tx: Transaction) => Promise<T>): Promise<T> =>
@@ -53,7 +57,7 @@ function capturePglite(pglite: Pglite, live: LiveDatabase): void {
         const query = tx.query.bind(tx)
         let rolledBack = false
         session.begin()
-        captureExecutor(tx, pglite, live, () => false, transaction, turns)
+        captureExecutor(tx, () => false, captured)
         const rollback = tx.rollback.bind(tx)
         tx.rollback = async () => {
           await rollback()
@@ -94,17 +98,9 @@ function startingStatements(pglite: Pglite): () => boolean {
 }
 
 /** Returns how to load what capturing needs, through `executor`'s own `query()`. `isStarting`: the statement is one
- *  PGlite runs while it starts, sent as it is (ours wait for it to have started). `transaction`: PGlite's own, which
- *  holds the database while a statement and ours run in a transaction of ours. `turns`: a call through `executor`
- *  starts once the one before it ended. */
-function captureExecutor(
-  executor: Executor,
-  connection: Pglite,
-  live: LiveDatabase,
-  isStarting: () => boolean,
-  transaction: TransactionOf,
-  turns: Turns,
-): () => Promise<void> {
+ *  PGlite runs while it starts, sent as it is (ours wait for it to have started). */
+function captureExecutor(executor: Executor, isStarting: () => boolean, captured: Captured): () => Promise<void> {
+  const { connection, live, transaction, turns } = captured
   const query = executor.query.bind(executor)
   const exec = executor.exec.bind(executor)
   const ready = async () => {

@@ -4,10 +4,8 @@ export { instrument, SEED_LIMIT }
 // it. Each hidden column is made with what reads it, so the matcher reads each by its index.
 
 import type { Column } from '../core/catalog.js'
-import type { Dialect } from '../core/dialect.js'
 import { quote, type Node } from '../core/tree.js'
 import type { ValueSource } from './condition.js'
-import type { Operand } from './operands.js'
 import type {
   Alias,
   Correlation,
@@ -55,7 +53,7 @@ function resultKeys(read: ScopedRead, rows: NonNullable<ScopedRead['rows']>): Re
       return { partner, join: { column, partnerColumn, referenced, hidden: undefined, seed: undefined } }
     const joinHidden = hidden(partner, partnerColumn)
     const routes = partner.routes.filter((r) => !r.derived)
-    const seed = routes.length > 0 ? add(seedOf(partner, partnerColumn, routes, operands, dialect)) : undefined
+    const seed = routes.length > 0 ? add(seedOf(partner, partnerColumn, routes, read)) : undefined
     if (seed !== undefined) seeds.add(seed)
     return { partner, join: { column, partnerColumn, referenced, hidden: joinHidden, seed } }
   }
@@ -163,7 +161,9 @@ function commonOf({ name, table, nullable, condition, routes, referenced }: Scop
 }
 
 /** The distinct `column` values of `alias`'s rows its `routes` allow, as a JSON array; up to `SEED_LIMIT + 1`. */
-function seedOf(alias: Scoped, column: Column, routes: Route[], operands: Operand[], dialect: Dialect): string {
+function seedOf(alias: Scoped, column: Column, routes: Route[], read: ScopedRead): string {
+  const { dialect } = read.catalog
+  const operands = read.operands.list
   const name = quote(alias.name)
   const value = (source: ValueSource) => (source.kind === 'operand' ? operands[source.index]!.expression : 'NULL')
   const where = routes.map((route) =>
