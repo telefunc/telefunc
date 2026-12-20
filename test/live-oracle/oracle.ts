@@ -498,12 +498,11 @@ const writeNames = Object.keys(driver.writes).filter(
 const SESSION_WRITES = ['setPath', 'notesPath', 'stampRead']
 const writesBeforeHalf = writeNames.filter((name) => !SESSION_WRITES.includes(name))
 
-/** How often each write ran, how often the database refused it, and how often for anything but its data (a racing
- *  delete's foreign key): one refused every time for that tests nothing. */
-const writeRuns = new Map<string, { runs: number; refused: number; refusedNotForData: number }>()
+/** How often each write ran, and how often the database refused it for its data. */
+const writeRuns = new Map<string, { runs: number; refused: number }>()
 
 function ran(write: string): void {
-  const runs = writeRuns.get(write) ?? { runs: 0, refused: 0, refusedNotForData: 0 }
+  const runs = writeRuns.get(write) ?? { runs: 0, refused: 0 }
   runs.runs++
   writeRuns.set(write, runs)
 }
@@ -511,16 +510,29 @@ function ran(write: string): void {
 /** Writes that failed other than by the database's refusal. */
 const failedWrites: string[] = []
 
-/** A write the database refused (a deleted row's foreign key) changed nothing; any other failure is the wrapper's. A
- *  role's write may only be refused for its data: a refused privilege is what a widened write would cause. */
+/** A write the database refused for its data (a deleted row's foreign key) changed nothing. Any other failure fails
+ *  the run, once is enough: a syntax error or a missing column is the wrapper's, and a refused privilege is what a
+ *  widened role's write would cause. */
 function writeFailed(write: string, err: unknown): void {
   const sqlState = sqlStateOf(err)
-  if (sqlState !== undefined && (!ROLE_WRITES.includes(write) || sqlState.startsWith('23'))) {
-    const runs = writeRuns.get(write)!
-    runs.refused++
-    if (!sqlState.startsWith('23')) runs.refusedNotForData++
+  if (sqlState !== undefined && refusedForData(sqlState)) {
+    writeRuns.get(write)!.refused++
     if (VERBOSE) console.log(`write ${write} refused: ${String(err).slice(0, 120)}`)
-  } else failedWrites.push(`${write}: ${String(err).slice(0, 200)}`)
+  } else failedWrites.push(`${write} (SEED=${SEED}, ${sqlState ?? 'no code'}): ${String(err).slice(0, 200)}`)
+}
+
+/** A Postgres integrity constraint violation (class 23). */
+const CONSTRAINT_VIOLATION = /^23[0-9A-Z]{3}$/
+/** SQLite's constraint failure by name, `SQLITE_CONSTRAINT` or one of its extended codes. */
+const SQLITE_CONSTRAINT = /^SQLITE_CONSTRAINT(_\w+)?$/
+/** SQLite's result code as node:sqlite gives it, a number: `SQLITE_CONSTRAINT` is 19 in its low byte. */
+const SQLITE_CODE = /^SQLITE_(\d+)$/
+
+/** Whether the database refused the write for the rows it would write, the only refusal a write expects. */
+function refusedForData(sqlState: string): boolean {
+  if (CONSTRAINT_VIOLATION.test(sqlState) || SQLITE_CONSTRAINT.test(sqlState)) return true
+  const code = SQLITE_CODE.exec(sqlState)
+  return code !== null && (Number(code[1]) & 0xff) === 19
 }
 
 /** The database's error code, found along the error's causes: an ORM wraps the driver's error, and so do the writes.
@@ -675,10 +687,6 @@ console.log(`writes failed other than by the database: ${failedWrites.length}`)
 const runs = [...writeRuns].sort(([a], [b]) => a.localeCompare(b))
 console.log(`writes refused of run: ${runs.map(([write, r]) => `${write} ${r.refused}/${r.runs}`).join(', ')}`)
 const scripted = [...SCRIPTED_WRITES.values()]
-const alwaysRefused = runs
-  .filter(([write, r]) => !scripted.includes(write) && r.runs >= 5 && r.refusedNotForData === r.runs)
-  .map(([write]) => write)
-console.log(`writes refused every time: ${alwaysRefused.length}${alwaysRefused.map((write) => ` ${write}`).join('')}`)
 console.log(
   `reads a rolled-back write changed: ${rolledBackChanges.length}${rolledBackChanges
     .slice(0, 3)
@@ -711,7 +719,6 @@ const failed =
   burstMisses > 0 ||
   heldRows > 0 ||
   failedWrites.length > 0 ||
-  alwaysRefused.length > 0 ||
   rolledBackChanges.length > 0 ||
   rolledBackInvalidations.length > 0 ||
   noCase.length > 0 ||
