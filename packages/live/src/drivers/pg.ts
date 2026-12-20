@@ -393,6 +393,15 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
       if (err) return settleUnavailable(statement.failed())
       queueFollowUps(statement.succeeded(rowsRead === 'some' ? undefined : hiddenRows))
     }
+    /** Takes the hidden columns of a batch of `count` rows read; settles once they were the last. */
+    const took = (rows: unknown[], count: number) => {
+      hidden ??= takeHiddenFields(cursor._result?.fields ?? [], statement!)
+      const values = takeHiddenValues(rows, hidden, Array.isArray(rows[0]))
+      // Past the limit they aren't kept: a cursor reads rows a batch at a time to keep memory low.
+      if (hiddenRows.length <= PRECISION_BUDGET) hiddenRows.push(...values)
+      rowsRead = rows.length < count || rows.length === 0 ? 'all' : 'some'
+      if (rowsRead === 'all') settle()
+    }
     cursor.read = (count, callback) => {
       if (!callback)
         return new Promise((resolve, reject) => cursor.read(count, (err, rows) => (err ? reject(err) : resolve(rows))))
@@ -401,12 +410,7 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
           settle(err)
           return callback(err, rows, result)
         }
-        hidden ??= takeHiddenFields(cursor._result?.fields ?? [], statement!)
-        const values = takeHiddenValues(rows, hidden, Array.isArray(rows[0]))
-        // Past the limit they aren't kept: a cursor reads rows a batch at a time to keep memory low.
-        if (hiddenRows.length <= PRECISION_BUDGET) hiddenRows.push(...values)
-        rowsRead = rows.length < count || rows.length === 0 ? 'all' : 'some'
-        if (rowsRead === 'all') settle()
+        took(rows, count)
         callback(err, statement!.returnsRows ? rows : [], result)
       })
     }
