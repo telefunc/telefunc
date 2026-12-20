@@ -73,9 +73,13 @@ type InFlight = {
 /**
  * The live reads running now on one database, by what makes two of them return the same rows: the statement sent,
  * its parameters, and the form the driver returns rows in. Sessions are part of it too: two connections of one
- * wrapped database start alike, and every statement on them is seen, so a database stops sharing reads for good once
- * any statement may have changed a session (`SET`, `set_config()`, `DISCARD`, a `DO` block, a procedure, a function of
- * the app's, `ALTER ROLE … SET`). A read in a transaction never shares: it sees the transaction's writes and snapshot.
+ * wrapped database start alike, and every statement on them is seen, so a read shares only on a connection no statement
+ * may have changed the session of (`SET`, `set_config()`, a `DO` block, a procedure, a function of the app's) since
+ * it started or since `RESET ALL` / `DISCARD ALL`; a change set `LOCAL` ends with its transaction. A read in a
+ * transaction never shares: it sees the transaction's writes and snapshot. A read that waits for a pool's connection
+ * shares only while no connection of the pool changed its session, and none of the pool shares once a statement may
+ * have changed how its sessions start (`ALTER ROLE … SET`), or on postgres.js, which doesn't tell which connection ran a
+ * statement, once any statement may have changed one.
  *
  * The first read runs; one arriving while it runs gets a copy of its result and watches it, so N clients refetching
  * one query send it once. Each telefunction still runs, with its own checks, for each client. A read that something

@@ -59,8 +59,9 @@ function derived<R>(compute: () => R): Live<R> {
  *  registers on the same frames. */
 const tracking = processWide('tracking', (): Set<LiveCell<unknown>>[] => [])
 
-/** The server side of a `Live<T>`. Nothing is watched until the response sends it, and the watching stops when the
- *  client lets go of it (`release()`). Called on the server (SSR), it is the snapshot alone: it never changes. */
+/** The server side of a `Live<T>`. Its live reads are filed in the router before their SQL runs, so that a write
+ *  committing meanwhile is seen; the `Live` listens to them once the response sends it, and stops when the client lets
+ *  go of it (`release()`). Called on the server (SSR), it is the snapshot alone: it never changes. */
 class LiveCell<T> implements Live<T> {
   readonly [LIVE] = true
   /** Until the response sends it: then only whether it went stale is watched, for as long as the client holds it. */

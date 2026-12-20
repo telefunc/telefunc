@@ -91,8 +91,8 @@ begin
   return null;
 end $$;
 create trigger resets_emptied after insert on resets for each statement execute function empty_event_log();
--- No catalog can name what \`TRUNCATE\` writes: a write to \`resets\` reads its transaction's locks, once its deferred
--- trigger wrote \`settled\`.
+-- No catalog can name what \`TRUNCATE\` inside a trigger writes: a write to \`resets\` reads its transaction's
+-- locks, once its deferred trigger wrote \`settled\`.
 create function settle_reset() returns trigger language plpgsql as $$
 begin
   perform settle_event();

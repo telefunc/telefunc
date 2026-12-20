@@ -4,8 +4,8 @@ import type { AppStatement } from '../engine/liveDatabase.js'
 
 /** The calls on each connection, in order: a call starts once the one before it on its connection ended, so that its
  *  statement is planned as the database runs it, after those before it changed the session (a `SET ROLE`). After a
- *  read that changes nothing of its session (`AppStatement.effect`), it starts once that read was planned: an
- *  identical read then joins it. */
+ *  read that changes nothing of its session (`AppStatement.effect`), the next call may start once that read was
+ *  planned, without waiting for its rows. */
 class Turns {
   private readonly last = new WeakMap<object, Promise<void>>()
 
