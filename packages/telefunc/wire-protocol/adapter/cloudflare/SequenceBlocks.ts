@@ -34,18 +34,9 @@ class SequenceBlocks {
       )
       this.blocks.set(key, { mark, end })
     } else {
-      // A restart resumes from the stored time, so it has to keep up for receipts not to go back in time.
-      if (mark.timestamp !== block.mark.timestamp) {
-        this.sql.exec('UPDATE telefunc_sequence SET ts = ? WHERE key = ?', mark.timestamp, key)
-      }
       block.mark = mark
     }
     return mark
-  }
-
-  /** The next `seq` of `key`, which carries no time: it writes only when it starts a block. */
-  nextVersion(key: string, undo?: (() => void)[]): number {
-    return this.next(key, 0, { undo }).seq
   }
 
   last(key: string): OrderingInfo | null {

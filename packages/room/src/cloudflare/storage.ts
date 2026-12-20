@@ -526,7 +526,7 @@ function compareExchangeCells(
   // The exchange's writes share one version, taken by the first of them.
   let version: number | undefined
   const write = (mutation: CellMutation) => {
-    version ??= sequences.nextVersion(sequenceKey(inc, 'ver'), undo)
+    version ??= sequences.next(sequenceKey(inc, 'ver'), now, { undo }).seq
     writeCell(sql, { inc, mutation, version, now })
   }
   for (const mutation of exchange.mutations) {

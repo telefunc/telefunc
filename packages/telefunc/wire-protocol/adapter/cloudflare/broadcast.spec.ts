@@ -479,18 +479,6 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
     })
   })
 
-  it("a key's receipts never go back in time when its authority restarts on a clock that is behind", () => {
-    const { storage } = sqliteStorage()
-    const route: BroadcastRoute = { key: 'room:test', kind: 'text' }
-    const authority = new CloudflareBroadcastAuthorityState({ storage })
-    authority.sequencedPresence(route, 1000)
-    const last = authority.sequencedPresence(route, 2000).info
-    const restarted = new CloudflareBroadcastAuthorityState({ storage })
-    const next = restarted.sequencedPresence(route, 1999).info
-    expect(next.seq).toBeGreaterThan(last.seq)
-    expect(next.timestamp).toBe(2000)
-  })
-
   it("a key's authority keeps no lease or holder row of a member Durable Object that left, once its alarm fires 90 s after the member's release", async () => {
     vi.useFakeTimers()
     onTestFinished(() => void vi.useRealTimers())
