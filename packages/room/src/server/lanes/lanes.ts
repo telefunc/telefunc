@@ -26,7 +26,7 @@ export {
   publishedBytes,
   withinRoomHorizon,
 }
-export type { CommitFitsBeforeWriting, CommitsOf, LaneAccepted, LaneCommit, SizedCommit }
+export type { CommitFitsBeforeWriting, CommitsOf, LaneCommit, SizedCommit }
 
 import { parse } from '@brillout/json-serializer/parse'
 import { stringify } from '@brillout/json-serializer/stringify'
