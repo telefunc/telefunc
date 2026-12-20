@@ -578,7 +578,7 @@ function Publish() {
 
           // Valid publish: matches `{ text: string }` — server validates, fans out, resolves with receipt.
           const validAck = await room.publish({ text: 'hi' })
-          // A store like Redis delivers to the server's subscriber after publish() resolves.
+          // A store like Redis may deliver to the server's subscriber after publish() resolves.
           let validReceived = await getReceived()
           for (let poll = 0; poll < 50 && validReceived.length === 0; poll++) {
             await new Promise((r) => setTimeout(r, 200))

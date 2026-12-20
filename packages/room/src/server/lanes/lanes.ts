@@ -29,12 +29,11 @@ export {
   publishedBytes,
   withinRoomHorizon,
 }
-export type { CommitFitsBeforeWriting, CommitsOf, LaneAccepted, LaneCommit, SizedCommit }
+export type { CommitFitsBeforeWriting, CommitsOf, LaneCommit, SizedCommit }
 
 import { parse } from '@brillout/json-serializer/parse'
 import { stringify } from '@brillout/json-serializer/stringify'
-import { utf8ByteLength } from 'telefunc/__internal'
-import { raceTimeout } from '../../utils/raceTimeout.js'
+import { raceTimeout, utf8ByteLength } from 'telefunc/__internal'
 import type { RoomStore } from '../../backend/RoomStore.js'
 import type {
   CommitAccepted,
@@ -71,11 +70,11 @@ import type {
   RoomDmAckEnvelope,
   RoomIncarnation,
   RoomMemberRecord,
-} from '../protocol.js'
-import { RoomError, participantGoneError, publishDroppedError, roomClosedError } from '../../shared/errors.js'
+} from '../common/protocol.js'
+import { RoomError, participantGoneError, roomClosedError } from '../../shared/errors.js'
 import { assert } from '../../utils/assert.js'
-import { ROOM_HORIZON_MS } from '../constants.js'
-import { reportDeliveryLost } from '../config.js'
+import { ROOM_HORIZON_MS } from '../common/constants.js'
+import { reportDeliveryLost } from '../common/config.js'
 import { memberIdOfCellKey } from '../store/cells.js'
 
 const roomTextEncoder = new TextEncoder()
@@ -332,7 +331,9 @@ function commitFitsBeforeWriting(store: RoomStore, call: CommitsOf): CommitFitsB
 function acceptedOrThrow(roomId: string, commit: LaneCommit): LaneAccepted {
   if (commit.kind === 'gone') throw participantGoneError(commit.member)
   if (commit.kind === 'stale-incarnation') throw roomClosedError(roomId)
-  if (commit.kind === 'dropped') throw publishDroppedError()
+  if (commit.kind === 'dropped') {
+    throw new RoomError('PUBLISH_DROPPED', 'Lossy publish was dropped before the room could commit it')
+  }
   return commit
 }
 

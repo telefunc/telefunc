@@ -199,7 +199,7 @@ class LoneRoom implements RoomStateOwner {
       const entry = room.state.model.entry(member)
       if (!entry) continue
       const copy = () => void this.mirror.model.setPresence(member, entry.presence)
-      const stopPresence = room.state.onMemberPresence(entry, copy, undefined, 'app')
+      const stopPresence = room.state.onMemberPresence(copy, { entry, adder: 'app', options: undefined })
       const stopClose = room.state.onClose(
         () => {
           if (this.followed.get(member) !== stop) return

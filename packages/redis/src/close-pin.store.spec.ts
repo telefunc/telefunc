@@ -23,7 +23,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-/** The close lease of a room, from packages/room/src/server/constants.ts, and a second past it: the store's own clock
+/** The close lease of a room, from packages/room/src/server/common/constants.ts, and a second past it: the store's own clock
  *  decides when it lapsed. */
 const LEASE_LAPSED_MS = 15_000 + 1_000
 

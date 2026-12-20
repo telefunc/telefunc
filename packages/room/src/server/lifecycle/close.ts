@@ -3,9 +3,9 @@ export { closeIncarnation, takeOverClose, cleanupFinalizedIncarnation }
 import { assert } from '../../utils/assert.js'
 import type { RoomHead } from '../../backend/contract.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
-import { ROOM_CLOSE_LEASE_MS, ROOM_TOMBSTONE_TTL_MS } from '../constants.js'
+import { ROOM_CLOSE_LEASE_MS, ROOM_TOMBSTONE_TTL_MS } from '../common/constants.js'
 import { commitLane, configFromHead, controlLane, encodeRoomRecord } from '../lanes/lanes.js'
-import { reportRoomError } from '../reportRoomError.js'
+import { reportRoomError } from '../common/reportRoomError.js'
 
 /** Closes the incarnation `inc`, or when not given the one its first read finds; returns the incarnation that ended
  *  closed, if any. Once that incarnation is gone, closed, lapsed or replaced, it writes nothing to the room under `id`. */

@@ -16,13 +16,13 @@ import {
   type DemandChange,
   type RoomResult,
 } from '../shared/protocol.js'
-import type { RoomDataEnvelope, RoomIncarnation } from './protocol.js'
+import type { RoomDataEnvelope, RoomIncarnation } from './common/protocol.js'
 import { departureCause, type RoomModel } from '../shared/RoomModel.js'
 import { RoomState, type RoomStateOwner, type WantChange } from '../shared/RoomState.js'
 import { RoomRemotes } from '../shared/RoomView.js'
 import { type MemberLink } from '../shared/ParticipantBase.js'
 import { RoomStub, type RoomStubOptions } from './RoomStub.js'
-import { MemberMessageBodies } from './publishBodies.js'
+import { MemberMessageBodies } from './common/publishBodies.js'
 import type { RoomRequest } from './requests.js'
 import { LocalHolder, type LaneHolder, type TextWantsChange } from './lifecycle/replay.js'
 import { TailHold, type TailHoldOwner } from './lifecycle/TailHold.js'
@@ -35,9 +35,9 @@ import type { RoomHosting } from './lifecycle/RoomHosting.js'
 import { RoomWrites, type RoomWritesOwner } from './RoomWrites.js'
 import { withinRoomHorizon } from './lanes/lanes.js'
 import { closeAfterReconnectWindow } from './pageRequests.js'
-import { reportRoomError } from './reportRoomError.js'
+import { reportRoomError } from './common/reportRoomError.js'
 import { Admission } from './Admission.js'
-import { Admissions, type AdmissionsOwner } from './lifecycle/admit.js'
+import { Admissions, type AdmissionsOwner } from './Admissions.js'
 import { evictMember } from './store/members.js'
 import { getRoomPlane } from '../backend/plane.js'
 import type { RoomStore } from '../backend/RoomStore.js'
@@ -71,12 +71,7 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
   readonly incarnation: RoomIncarnation
   /** What this process shares of the incarnation. */
   readonly replica: RoomReplica
-  // What the handle is to the room: its tail, its stubs, its listeners and the members it owns (`localParticipants`,
-  // `stubOf`). The replica derives the lanes' roles from them (`RoomReplica.reconsider()`), so each change is one
-  // transition: the handle changes the collection, then tells the replica in the same turn, through `own()`,
-  // `release()`, `attachStub()`, `detachStub()`, `tailChanged()` or `listenersChanged()`. A leave or a close the
-  // replica applies runs the other way: the replica disowns the member, the handle forgets it (`memberLeft()`,
-  // `teardown()`), and the replica reconsiders the handle.
+  // Update handle ownership and reconsider lanes in the same turn: the replica derives the lanes from it.
   /** `Room.get({ tail: true })`'s hold until a stub attaches and takes it. */
   private tail: TailHold | null = null
   private declaredGuards: RoomGuards | null = null
@@ -106,14 +101,7 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
     this.remotes = new RoomRemotes({ state: this.state, adder: 'app' })
     this.local = new LocalHolder({ state: this.state, participants: this.localParticipants })
     this.admissions = new Admissions({ owner: this, replica, lanePlan, hosting })
-    this.writes = new RoomWrites({
-      owner: this,
-      incarnation: this.incarnation,
-      model: replica.model,
-      replica,
-      acks,
-      localParticipants: this.localParticipants,
-    })
+    this.writes = new RoomWrites({ owner: this, replica, acks, localParticipants: this.localParticipants })
   }
 
   messageMemory(): MemoryAccount {
@@ -203,7 +191,11 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
   publishFrame(framed: Uint8Array): Promise<ChannelPublishAck> {
     const frame = decodeBinaryFrame(framed)
     assert(frame !== null)
-    return this.writes.publishBinaryFrame(frame, framed, frame.text ? decodeFrameMessage(frame) : frame.payload)
+    return this.writes.publishBinaryFrame({
+      frame,
+      framed,
+      message: frame.text ? decodeFrameMessage(frame) : frame.payload,
+    })
   }
 
   async removeMember(id: string, cause: LeaveCause): Promise<void> {
@@ -442,7 +434,7 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
     return this.stubs.size > 0 || this.localParticipants.size > 0 || this.state.ownListenerCount > 0
   }
 
-  /** Runs the package fields on the handle's view while it is observed, and stops them when it no longer is. */
+  /** Runs the package fields on the handle's view while it is observed, and stops them once it isn't. */
   syncFields(): void {
     if (this.isObserved()) this.state.attachFields()
     else this.state.detachFields()

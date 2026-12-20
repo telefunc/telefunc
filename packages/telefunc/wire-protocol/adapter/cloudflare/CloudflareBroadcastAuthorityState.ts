@@ -3,7 +3,7 @@ export { CloudflareBroadcastAuthorityState }
 
 import type { DurableStorage } from './sqlStorage.js'
 import { SequenceBlocks } from './SequenceBlocks.js'
-import { broadcastRouteKey } from '../../backend/broadcast/routeKey.js'
+import { broadcastRouteKey } from '../../backend/routeKey.js'
 import type { BroadcastRoute } from '../../backend/driver.js'
 import type { OrderingInfo } from '../../backend/driverOrdering.js'
 import { leaseRegistered, Leases, type LeaseRegistered, type LeaseRemoved, type LeaseRenewed } from './leases.js'
@@ -31,38 +31,33 @@ class CloudflareBroadcastAuthorityState {
 
   /** A grant for a member DO's writes of presence here; a member DO that holds no presence lapses with its grant. */
   async grant(member: string): Promise<number> {
-    const grant = this.storage.transactionSync(() => this.leases.grant(member, Date.now()))
-    await this.scheduleSweep()
-    return grant
+    return this.scheduledTransaction(() => this.leases.grant(member, Date.now()))
   }
 
   /** The RPC reply waits for the write. A hold that came before is answered as it was. */
   async hold({ key, kind, member, lease, bucket, order }: BroadcastHoldRequest): Promise<LeaseRegistered> {
     const scope = broadcastRouteKey({ key, kind })
-    const held = this.storage.transactionSync(() =>
-      this.leases.register({ scope, holder: member, lease, bucket }, order, Date.now()),
+    const held = await this.scheduledTransaction(() =>
+      this.leases.register({ lease: { scope, holder: member, lease, bucket }, order, now: Date.now() }),
     )
-    await this.scheduleSweep()
     return leaseRegistered(held)
   }
 
   renew({ key, kind, member, lease }: BroadcastLeaseRequest): LeaseRenewed {
     const scope = broadcastRouteKey({ key, kind })
-    return this.leases.renew(scope, member, lease, Date.now())
+    return this.leases.renew({ lease: { scope, holder: member, lease }, now: Date.now() })
   }
 
   async release({ key, kind, member, lease, order }: BroadcastReleaseRequest): Promise<LeaseRemoved> {
     const scope = broadcastRouteKey({ key, kind })
-    const removed = this.storage.transactionSync(() => this.leases.remove(scope, member, lease, order, Date.now()))
-    await this.scheduleSweep()
-    return removed
+    const held = { scope, holder: member, lease }
+    return this.scheduledTransaction(() => this.leases.remove({ lease: held, order, now: Date.now() }))
   }
 
   /** Reclaims expired holders and reschedules for the next deadline. */
   async alarm(): Promise<void> {
     this.alarmAt = null
-    this.storage.transactionSync(() => this.leases.sweep(Date.now()))
-    await this.scheduleSweep()
+    await this.scheduledTransaction(() => this.leases.sweep(Date.now()))
   }
 
   /** The next `seq` of a publish of `route`'s key, and the route's live presence then. */
@@ -74,6 +69,13 @@ class CloudflareBroadcastAuthorityState {
   /** The route's member DOs whose presence is unexpired, each with its bucket. */
   livePresence(routeKey: string, now: number): MemberPlacement[] {
     return this.leases.live([routeKey], now, (member, bucket) => ({ member, bucket }))
+  }
+
+  /** Runs `fn` in a transaction, then sets the alarm to what it stored. */
+  private async scheduledTransaction<T>(fn: () => T): Promise<T> {
+    const result = this.storage.transactionSync(fn)
+    await this.scheduleSweep()
+    return result
   }
 
   /** Sets the alarm to when a holder may next go idle in the turn of the write that changed it, with no `await`

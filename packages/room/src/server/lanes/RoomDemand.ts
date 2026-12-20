@@ -2,8 +2,8 @@ export { RoomDemand }
 
 import { EVERY_MEMBER, DEFAULT_TRACK, type EveryMember } from '../../shared/binary.js'
 import { getOrCreate } from 'telefunc/__internal'
-import { ROOM_DEMAND_TTL_MS } from '../constants.js'
-import type { DemandEntry, RoomDemandPage, WhoEntry } from '../protocol.js'
+import { ROOM_DEMAND_TTL_MS } from '../common/constants.js'
+import type { DemandEntry, RoomDemandPage, WhoEntry } from '../common/protocol.js'
 import { runAll, setChange, toggle } from '../../utils/sets.js'
 import { Slice } from '../../shared/Slice.js'
 import type { PublishedTracks } from './PublishedTracks.js'
@@ -144,15 +144,13 @@ class RoomDemand {
 
   /** A member this process owns from now on is received on each track reported of every member, unless excepted. */
   owned(member: string): void {
-    for (const track of this.tracks.keys()) this.queue(track, member)
-    this.settle()
+    for (const track of this.tracks.keys()) this.queueAndSettle(track, member)
   }
 
   /** The member publishes on a named track it didn't before, which a report of its every track covers from now on. */
   published(member: string, track: string): void {
     if (!this.members.has(member)) return
-    this.queue(track, member)
-    this.settle()
+    this.queueAndSettle(track, member)
   }
 
   /** Drops the reporters whose lease lapsed, and all they told: a step per entry once one did. */
@@ -294,7 +292,7 @@ class RoomDemand {
       if (leases.size === 0) this.tracks.delete(track)
       return this.queueLease(track, { instance, was: held, now: undefined })
     }
-    if (held !== undefined && held.byMember === byMember && sameMembers(held.except, except)) {
+    if (held?.byMember === byMember && sameMembers(held.except, except)) {
       held.generation = generation
       return
     }
@@ -332,6 +330,11 @@ class RoomDemand {
     if (member === EVERY_MEMBER) this.due.set(track, EVERY_MEMBER)
     else if (due) due.add(member)
     else this.due.set(track, new Set([member]))
+  }
+
+  private queueAndSettle(track: string, member: string): void {
+    this.queue(track, member)
+    this.settle()
   }
 
   /** Tells what is due a slice at a time, from the next microtask on, so the entries told in one turn are told as one
@@ -436,7 +439,9 @@ function changeOf(was: TrackWatch | undefined, now: TrackWatch): DemandChange | 
 }
 
 /** Takes, renews or drops a reporter's lease on a who-entry, and whether the entry came or went. */
-function leaseWho(scope: WhoScope, { page, by }: WhoEntry, { instance, on, generation }: Report): boolean {
+function leaseWho(scope: WhoScope, entry: WhoEntry, report: Report): boolean {
+  const { page, by } = entry
+  const { instance, on, generation } = report
   const key = `${page} ${by ?? ''}`
   const held = scope.get(key)
   if (on) {

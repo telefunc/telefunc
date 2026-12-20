@@ -48,7 +48,7 @@ export type {
   RoomSubscriptionSource,
 }
 
-import type { reportLaneLost } from '../server/config.js'
+import type { reportLaneLost } from '../server/common/config.js'
 import type { BackendReceiver, DriverAttempt, OrderingInfo, PlaneKey, SubscriptionDriver } from 'telefunc/__internal'
 import type { beforeOperation, recordOperation } from './operation.js'
 import type { OperationArgs, OperationName, OperationOf, OperationValue } from '../server/store/roomOperations.js'

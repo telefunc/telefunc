@@ -11,7 +11,7 @@ import { RedisRoomDriver } from './RedisRoomDriver.js'
 afterAll(() => endReached())
 afterEach(() => vi.restoreAllMocks())
 
-/** What a lease lives for once written, from packages/room/src/server/constants.ts. */
+/** What a lease lives for once written, from packages/room/src/server/common/constants.ts. */
 const ROOM_LEASE_TTL_MS = 120_000
 
 /** The incarnation whose cells are `values`. */

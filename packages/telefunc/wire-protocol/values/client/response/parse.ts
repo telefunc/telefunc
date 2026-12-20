@@ -122,15 +122,7 @@ async function reviveResponse(
 
   const allCloseHandlers = [...callContext.requestCloseHandlers]
 
-  const extensionResponseTypes = [...callContext.extensionResponseTypes]
-  for (const lazy of callContext.extensionLazyResponseTypes) {
-    if (!body.includes(lazy.stem)) continue
-    extensionResponseTypes.push(...(await lazy.load()))
-    // Aborted during the load, before any revived value listens for it.
-    if (callContext.abort.signal.aborted) {
-      throwAbortError(callContext.telefunctionName, callContext.telefuncFilePath, undefined)
-    }
-  }
+  const extensionResponseTypes = await loadResponseTypes(body, callContext)
   const reviver = createStreamingReviver(
     context,
     function handOut(revived) {
@@ -185,6 +177,23 @@ async function reviveResponse(
   }
 
   return { ret }
+}
+
+/** The extensions' response types, with those of each lazy extension whose stem the body names, loaded in order. */
+async function loadResponseTypes(
+  body: string,
+  callContext: CallContext,
+): Promise<ReviverType<TypeContract, ClientReviverContext>[]> {
+  const types = [...callContext.extensionResponseTypes]
+  for (const lazy of callContext.extensionLazyResponseTypes) {
+    if (!body.includes(lazy.stem)) continue
+    types.push(...(await lazy.load()))
+    // Aborted during the load, before any revived value listens for it.
+    if (callContext.abort.signal.aborted) {
+      throwAbortError(callContext.telefunctionName, callContext.telefuncFilePath, undefined)
+    }
+  }
+  return types
 }
 
 // ===== Frame demultiplexer =====

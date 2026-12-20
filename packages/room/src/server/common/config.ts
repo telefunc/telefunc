@@ -2,10 +2,10 @@ export { assertRoomTimeout, roomConfig, getRoomConfig, reportDeliveryLost, repor
 export type { RoomConfig }
 
 import { ROOM_DEPARTURE_TIMEOUT_MS, ROOM_EMPTY_TIMEOUT_MS } from './constants.js'
-import { TIMER_DELAY_MAX_MS } from '../shared/constants.js'
-import type { RoomSubscriptionSource } from '../backend/contract.js'
-import { getGlobalObject } from '../utils/getGlobalObject.js'
-import { assertUsage } from '../utils/assert.js'
+import { TIMER_DELAY_MAX_MS } from '../../shared/constants.js'
+import type { RoomSubscriptionSource } from '../../backend/contract.js'
+import { getGlobalObject } from '../../utils/getGlobalObject.js'
+import { assertUsage } from '../../utils/assert.js'
 
 type RoomConfig = {
   /**
@@ -24,12 +24,12 @@ type RoomConfig = {
   departureTimeout?: number
 }
 
-declare module '../utils/getGlobalObject.js' {
+declare module '../../utils/getGlobalObject.js' {
   interface GlobalObjects {
-    'server/config.ts': { config: RoomConfig }
+    'server/common/config.ts': { config: RoomConfig }
   }
 }
-const globalObject = getGlobalObject('server/config.ts', () => ({ config: {} }))
+const globalObject = getGlobalObject('server/common/config.ts', () => ({ config: {} }))
 
 /** `Room` defaults. */
 const target: RoomConfig = {}

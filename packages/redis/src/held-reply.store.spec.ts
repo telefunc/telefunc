@@ -1,39 +1,20 @@
 // What a call and a subscription are told when the store holds its reply, on Redis and Valkey, through an app client
 // whose `commandTimeout` is 400 ms. The store holds every write and script (`CLIENT PAUSE ... WRITE`), or every command
 // (`... ALL`), for 2 s. - A publish fails at the deadline and may have run; a read fails at it and changed nothing. - A
-// subscription whose start read the store holds reads it again, and is ready once the store answers.
-import { Redis } from 'ioredis'
+// subscription whose start read the store holds reads it again, and is ready once the store answers. - A binary
+// publish made with the key's first binary subscription, while a publish of the key waits for its reply, reaches it.
+import type { Redis } from 'ioredis'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { Broadcast } from 'telefunc'
 import { Room } from '@telefunc/room'
-import { reaches } from '../test/acl.js'
-import { forwarder, removeStores, runs, startStore, STORES, type Forwarder, type Store } from '../test/stores.js'
-import { installRedis } from './index.js'
+import { standaloneRows } from '../test/endpoints.js'
+import { runs, STORES } from '../test/stores.js'
 
 const PAUSE_MS = 2_000
 const HELD = "didn't answer a command of Telefunc's Redis backend within 400 ms"
 
-let reach: { proxy: Forwarder; app: Redis } | undefined
-afterAll(() => {
-  reach?.app.disconnect()
-  reach?.proxy.close()
-})
-
-/** A new store of the row's, which the backend reaches through the forwarder, on an app client of a 400 ms deadline. */
-async function reached(store: Store): Promise<Redis> {
-  if (reach === undefined) {
-    const proxy = await forwarder()
-    const app = new Redis({ port: proxy.port, lazyConnect: true, commandTimeout: 400 })
-    app.on('error', () => {})
-    installRedis(app)
-    reach = { proxy, app }
-  }
-  removeStores()
-  const { host, admin } = await startStore(store)
-  reach.proxy.to(host)
-  await reaches(store.name)
-  return admin
-}
+const rows = standaloneRows({ commandTimeout: 400 })
+afterAll(() => rows.end())
 
 function told(error: unknown) {
   if (!(error instanceof Error)) return { value: typeof error }
@@ -58,7 +39,7 @@ async function whilePaused(admin: Redis, mode: 'WRITE' | 'ALL', call: () => Prom
 describe.runIf(runs)('a call or a subscription whose reply the store holds', () => {
   for (const [i, store] of STORES.entries()) {
     it(`${store.name}: a publish fails at the client's commandTimeout, and may have run`, async () => {
-      const admin = await reached(store)
+      const { admin } = await rows.reached(store)
       const publish = await whilePaused(admin, 'WRITE', async () => Broadcast.publish(`held-publish-${i}`, 'hello'))
       admin.disconnect()
 
@@ -69,7 +50,7 @@ describe.runIf(runs)('a call or a subscription whose reply the store holds', () 
     }, 60_000)
 
     it(`${store.name}: a read fails at the client's commandTimeout, and changed nothing`, async () => {
-      const admin = await reached(store)
+      const { admin } = await rows.reached(store)
       const read = await whilePaused(admin, 'ALL', () => Room.get(`held-read-${i}`))
       admin.disconnect()
 
@@ -80,9 +61,9 @@ describe.runIf(runs)('a call or a subscription whose reply the store holds', () 
     }, 60_000)
 
     it(`${store.name}: a subscription whose start read is held reads it again, and is ready once the store answers`, async () => {
-      const admin = await reached(store)
+      const { admin } = await rows.reached(store)
       const reports: unknown[] = []
-      vi.spyOn(console, 'error').mockImplementation((error) => void reports.push(error))
+      const logged = vi.spyOn(console, 'error').mockImplementation((error) => void reports.push(error))
       const key = `held-start-${i}`
       const received: unknown[] = []
       await admin.call('CLIENT', 'PAUSE', String(PAUSE_MS), 'WRITE')
@@ -93,7 +74,7 @@ describe.runIf(runs)('a call or a subscription whose reply the store holds', () 
         await vi.waitFor(() => expect(received).toEqual(['after']), { timeout: 10_000 })
       } finally {
         subscription()
-        vi.restoreAllMocks()
+        logged.mockRestore()
         admin.disconnect()
       }
 
@@ -102,5 +83,42 @@ describe.runIf(runs)('a call or a subscription whose reply the store holds', () 
         { name: 'BackendError', code: 'unreachable', outcome: 'may-have-run', held: true },
       ])
     }, 60_000)
+
+    for (const between of [[], ['B']]) {
+      const behind = between.length === 0 ? 'right after' : 'after a second publish of the key, behind'
+      it(`${store.name}: a binary publish made with the key's first binary subscription, ${behind} a publish of the key that awaits its reply, reaches it`, async () => {
+        const { command, subscriber, admin } = await rows.reached(store)
+        admin.disconnect()
+        const key = `held-new-${i}-${between.length}`
+        const heard = new Map(['A', 'B', 'control'].map((message) => [message, Promise.withResolvers<void>()]))
+        const binary: string[] = []
+        const text = Broadcast.subscribe(key, (message) => heard.get(String(message))?.resolve())
+        const publishes: unknown[] = [Broadcast.publish(key, 'A')]
+        // A waits for the new text subscription and goes in the turn it is ready, so its reply is held.
+        await text.opened
+        command.hold('toClient')
+        await heard.get('A')?.promise
+        // The binary subscription's SUBSCRIBE waits at the forwarder: a publish that reaches the store first is lost.
+        subscriber.hold('toStore')
+        for (const message of between) publishes.push(Broadcast.publish(key, message))
+        const binarySubscription = Broadcast.subscribeBinary(key, (bytes) => {
+          const message = new TextDecoder().decode(bytes)
+          binary.push(message)
+          heard.get(message)?.resolve()
+        })
+        publishes.push(Broadcast.publishBinary(key, new TextEncoder().encode('C')))
+        await subscriber.until(() => subscriber.waiting('toStore'))
+        for (const message of between) await heard.get(message)?.promise
+        subscriber.flow('toStore')
+        command.flow('toClient')
+        await Promise.all([...publishes, binarySubscription.opened])
+        await Broadcast.publishBinary(key, new TextEncoder().encode('control'))
+        await heard.get('control')?.promise
+        text()
+        binarySubscription()
+
+        expect(binary).toEqual(['C', 'control'])
+      }, 60_000)
+    }
   }
 })

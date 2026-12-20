@@ -12,7 +12,7 @@ import { Links, viewedInvoke, type CallOptions, type Invoke, type LossyOutcome }
 import { extensionStub } from './extensions.js'
 import type { BroadcastPayload, BroadcastRoute, PublishResult } from '../../backend/driver.js'
 import { isLossy, ownBinaryPayload } from '../../channel/broadcastPayload.js'
-import { broadcastRouteKey } from '../../backend/broadcast/routeKey.js'
+import { broadcastRouteKey } from '../../backend/routeKey.js'
 import { assert } from '../../../utils/assert.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { currentCloudflareSession } from './session.js'
@@ -39,6 +39,24 @@ const LEASE_METHODS = [
   'telefuncBroadcastRenew',
   'telefuncBroadcastRelease',
 ] as const satisfies readonly (keyof BroadcastLeaseMethods)[]
+
+/** A call through `links` to the authority of `key`, opened in `locationHint`'s bucket. */
+type AuthorityCall<T> = {
+  links: Links
+  key: string
+  locationHint: LocationBucket | null
+  invoke: Invoke<BroadcastLeaseMethods, T> | Promise<Invoke<BroadcastLeaseMethods, T>>
+  options?: CallOptions
+}
+
+/** A delivery to copy to `members`. With `settled`, a relay answers once its members took it, with `intake` once it
+ *  took it itself; `lossy-publish` is `intake`, and a direct delivery's loss isn't reported, as it logged that itself. */
+type Forwarding = {
+  key: string
+  delivery: BroadcastDelivery
+  members: Iterable<MemberPlacement>
+  mode: 'settled' | 'intake' | 'lossy-publish'
+}
 
 type CloudflareBroadcastOptions = {
   baseInstanceName: string
@@ -95,13 +113,7 @@ class CloudflareBroadcast {
     }
   }
 
-  callAuthority<T>(
-    links: Links,
-    key: string,
-    locationHint: LocationBucket | null,
-    invoke: Invoke<BroadcastLeaseMethods, T> | Promise<Invoke<BroadcastLeaseMethods, T>>,
-    options?: CallOptions,
-  ): Promise<T> {
+  callAuthority<T>({ links, key, locationHint, invoke, options }: AuthorityCall<T>): Promise<T> {
     const view = (peer: TelefuncExtensionStub) =>
       extensionStub<BroadcastLeaseMethods>(peer, BROADCAST_LEASE_EXTENSION, LEASE_METHODS)
     return links.call(
@@ -122,13 +134,12 @@ class CloudflareBroadcast {
     const route = { key, kind }
     const { info, presence } = authorityState.sequencedPresence(route, Date.now())
     const lossy = isLossy(payload)
-    const forwarding = this.forward(
-      links,
+    const forwarding = this.forward(links, {
       key,
-      { routes: [route], payload, info, lossy: lossy ? true : undefined },
-      presence,
-      lossy ? 'lossy-publish' : 'settled',
-    )
+      delivery: { routes: [route], payload, info, lossy: lossy ? true : undefined },
+      members: presence,
+      mode: lossy ? 'lossy-publish' : 'settled',
+    })
     if (lossy) {
       links.track(reportLostPublish(key, forwarding))
       return { kind: 'published', info }
@@ -138,59 +149,55 @@ class CloudflareBroadcast {
   }
 
   /** Copies a delivery once across each bucket, directly or through its relay. */
-  private async forward(
-    links: Links,
-    key: string,
-    delivery: BroadcastDelivery,
-    members: Iterable<MemberPlacement>,
-    mode: 'settled' | 'intake' | 'lossy-publish',
-  ): Promise<DeliveryLoss | null> {
+  private async forward(links: Links, forwarding: Forwarding): Promise<DeliveryLoss | null> {
     const membersByBucket = new Map<string, string[]>()
     let total = 0
-    for (const { member, bucket } of members) {
+    for (const { member, bucket } of forwarding.members) {
       getOrCreate(membersByBucket, bucket, () => []).push(member)
       total++
     }
     let lost = 0
     let reason: CarriedError | undefined
-    const forwardThrough = async ([name, members]: [string, string[]]) => {
-      const bucket = readLocationBucket(name)
-      const count = relayCount(this.scale, bucket)
-      try {
-        let loss: ForwardLoss | null
-        if (count === 0) {
-          loss = await deliverToMembers(links, members, delivery)
-          // The delivery already logged direct lossy member failures.
-          if (mode === 'lossy-publish') return
-        } else {
-          const relay = { name: this.relayName(key, bucket, count), hint: bucket }
-          const settled = mode === 'settled'
-          const frame = {
-            kind: 'forward',
-            request: { ...delivery, members, settled: settled ? true : undefined },
-          } as const
-          const { slot, barrier } = deliveryOrder(delivery)
-          loss =
-            delivery.lossy !== true
-              ? await links.send(relay, frame, { settled: settled ? true : undefined, payloadKey: delivery, barrier })
-              : sentAnswer(await links.send(relay, frame, { slot, barrier, payloadKey: delivery }))
-        }
-        if (loss === null) return
-        lost += loss.lost
-        reason ??= loss.reason
-      } catch (error) {
-        lost += members.length
-        reason ??= carriedError(error)
-      }
+    // Counted as each bucket answers, so `reason` is the first loss heard of.
+    const count = async ([name, members]: [string, string[]]) => {
+      const loss = await this.forwardInBucket(links, { forwarding, name, members })
+      if (loss === null) return
+      lost += loss.lost
+      reason ??= loss.reason
     }
-    await Promise.all(Array.from(membersByBucket, forwardThrough))
+    await Promise.all(Array.from(membersByBucket, count))
     return reason === undefined ? null : { lost, total, reason }
+  }
+
+  /** Copies a delivery to `members`, of the bucket `name`, directly or through its relay: what of it they lost. */
+  private async forwardInBucket(
+    links: Links,
+    { forwarding, name, members }: { forwarding: Forwarding; name: string; members: string[] },
+  ): Promise<ForwardLoss | null> {
+    const { key, delivery, mode } = forwarding
+    const bucket = readLocationBucket(name)
+    const count = relayCount(this.scale, bucket)
+    try {
+      if (count === 0) {
+        const loss = await deliverToMembers(links, members, delivery)
+        return mode === 'lossy-publish' ? null : loss
+      }
+      const relay = { name: this.relayName(key, bucket, count), hint: bucket }
+      const settled = mode === 'settled' ? true : undefined
+      const frame = { kind: 'forward', request: { ...delivery, members, settled } } as const
+      const { slot, barrier } = deliveryOrder(delivery)
+      if (delivery.lossy !== true) return await links.send(relay, frame, { settled, payloadKey: delivery, barrier })
+      return sentAnswer(await links.send(relay, frame, { slot, barrier, payloadKey: delivery }))
+    } catch (error) {
+      return { lost: members.length, reason: carriedError(error) }
+    }
   }
 
   regions(links: Links): CloudflareRegions {
     return {
       forward: async (key, delivery, members) => {
-        const loss = await this.forward(links, key, delivery, members, delivery.owed === true ? 'settled' : 'intake')
+        const mode = delivery.owed === true ? 'settled' : 'intake'
+        const loss = await this.forward(links, { key, delivery, members, mode })
         if (loss !== null) throw lostDeliveryError(key, loss)
       },
     }

@@ -583,7 +583,9 @@ function testRefusedDelivery() {
 function testKilledSession(setKilling: (active: boolean) => void) {
   test('Broadcast: a publish whose session Durable Object dies taking it rejects, and once that session subscribes again the next publish reaches both', async () => {
     const key = `killed-session:${Math.random()}`
-    const regions = await sessionsInTwoRegions('/refused-delivery', key)
+    // Both of its pages in wnam are routed by one session token, so the second reaches the Durable Object that died.
+    const wnamSession = crypto.randomUUID()
+    const regions = await sessionsInTwoRegions('/refused-delivery', key, { wnamSession })
     const received = async () => (await regions.received()).map(textListOf)
     // Its page leaves first, so that the Durable Object dies with no request of the page open.
     await regions.sessions[0]!.context().close()
@@ -591,7 +593,7 @@ function testKilledSession(setKilling: (active: boolean) => void) {
     try {
       expect((await publishFromWorker(key, 'kill')).rejected).toContain('lost to 1/2 Durable Objects')
       // The subscriber died with the Durable Object: a new page in wnam subscribes again, as the app would.
-      regions.sessions[0] = await regions.open('p1', 'LAX')
+      regions.sessions[0] = await regions.open('p1', 'LAX', wnamSession)
       expect(await publishFromWorker(key, 'after')).deep.equal({ rejected: null, cause: null, causeRemote: null })
       await autoRetry(async () => {
         for (const got of await received()) expect(got).toContain('after')
@@ -656,13 +658,15 @@ function isIncreasing(indexes: number[]): boolean {
 
 /** A session in wnam (LAX) and one in weur (FRA), so that each takes its deliveries in a Durable Object of its own, each
  *  subscribed on `key` by the page at `pathname`; `received()` reads what each one's subscriber got, wnam's first, and
- *  `open()` opens another page. */
-async function sessionsInTwoRegions(pathname: string, key: string) {
+ *  `open()` opens another page. `wnamSession` is the session token wnam's page is routed by. */
+async function sessionsInTwoRegions(pathname: string, key: string, { wnamSession }: { wnamSession?: string } = {}) {
   const browser = present(page.context().browser(), 'the browser')
   const state = `#${pathname.slice(1)}-state`
-  const open = async (name: string, colo: string) => {
+  const open = async (name: string, colo: string, token?: string) => {
     const context = await browser.newContext()
-    await context.addCookies([{ name: 'test-colo', value: colo, url: getServerUrl() }])
+    const cookies = [{ name: 'test-colo', value: colo, url: getServerUrl() }]
+    if (token !== undefined) cookies.push({ name: 'test-session', value: token, url: getServerUrl() })
+    await context.addCookies(cookies)
     const session = await context.newPage()
     await session.goto(`${getServerUrl()}${pathname}?key=${key}&page=${name}`)
     await autoRetry(async () => {
@@ -675,7 +679,7 @@ async function sessionsInTwoRegions(pathname: string, key: string) {
     return session
   }
   // One after the other: in `vite dev`, a second first request to a page can get its half-evaluated entry and fail.
-  const sessions = [await open('p1', 'LAX'), await open('p2', 'FRA')]
+  const sessions = [await open('p1', 'LAX', wnamSession), await open('p2', 'FRA')]
   return {
     sessions,
     open,

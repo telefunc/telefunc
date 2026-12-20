@@ -524,7 +524,7 @@ Properties: `id`, `meta`, `count`, `isEmpty`, `isClosed`.
 | `listen(cb)` | Receive private messages: `cb(message, { from })`; return a value to reply. |
 | `setMeta(meta)` / `updateMeta(meta)` | Replace / update your `meta`. |
 | `setPresence(state)` / `updatePresence(state)` | Replace / update your presence, sent up to about 30 times per second; `setPresence(null)` clears it. |
-| `onChange(cb)` | Your `meta`, `isConnected` or `demand` changed; once for the changes of one task. |
+| `onChange(cb)` | Your `meta`, `isConnected` or `demand` changed. Synchronous changes are reported together. |
 | `leave()` | Leave the room. |
 | `onLeave(cb)` | Call `cb(cause)` when you leave. The type is `'left'`, `'removed'`, `'closed'`, `'disconnected'`, or `'unknown'` (reason unavailable). |
 | `onDisconnect(cb)` / `onReconnect(cb)` | Your connection to the room dropped / is back. |

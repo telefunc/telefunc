@@ -63,15 +63,9 @@ class RoomPlane {
     return BackendCall.run((account) => work(new RoomStore(this.driver, this.reads, account)))
   }
 
-  subscribeLane(
-    roomId: string,
-    inc: string,
-    lane: RoomSubscriptionSource['lane'],
-    listener: BackendListener<Uint8Array>,
-    registeredBy?: RoomSubscriptionSource['registeredBy'],
-  ): BackendSubscription {
+  subscribeLane(source: RoomSubscriptionSource, listener: BackendListener<Uint8Array>): BackendSubscription {
     // A lane carries bytes.
-    return this.subscriptions.subscribe({ roomId, inc, lane, registeredBy }, 'binary', listener)
+    return this.subscriptions.subscribe({ source, delivers: 'binary', listener })
   }
 
   /** `RoomDriver.relay()`: presence, which no store or call account sees. */

@@ -18,9 +18,10 @@ const WORD_RANGE = 0x1_0000_0000
  */
 function decodeLaneFrame(
   message: Buffer,
-  { fanIn, placed }: { fanIn: boolean; placed: boolean },
+  frames: { fanIn: boolean; placed: boolean },
   via: LaneRoute,
 ): LaneFrame | null {
+  const { fanIn, placed } = frames
   const fenced = message[0] === REDIS_DELIVERY_FENCE_BYTE
   let at = fenced ? 1 + REDIS_DELIVERY_FENCE_TOKEN_LENGTH : 0
   const token = fenced ? message.toString('latin1', 1, at) : null

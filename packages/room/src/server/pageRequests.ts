@@ -1,10 +1,10 @@
 export { PendingDmReplies, roomResult, receiveFromPage, assertPublishShield, admitsPresence, closeAfterReconnectWindow }
 
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
-import { ROOM_DM_ACK_TIMEOUT_MS } from './constants.js'
+import { ROOM_DM_ACK_TIMEOUT_MS } from './common/constants.js'
 import { ProtocolViolationError, parsePeerText, reconnectWindow, type ServerBroadcastEnd } from 'telefunc/__internal'
 import { ShieldValidationError, type ShieldValidator } from 'telefunc'
-import { reportRoomError } from './reportRoomError.js'
+import { reportRoomError } from './common/reportRoomError.js'
 import { isRecord } from '../shared/arguments.js'
 import { DM_FAILURE, ROOM_BUG_MESSAGE, toRoomFailure } from '../shared/errors.js'
 import type { RoomFailure, RoomResult } from '../shared/protocol.js'

@@ -98,6 +98,7 @@ import {
   onKick,
   onKickByIdentity,
   onCloseRoom,
+  onCloseAfterSeries,
   onWatchRoomBinary,
   onGetWatchedBinary,
   onPublishBufferAsServer,
@@ -335,6 +336,62 @@ function Room() {
     return participant
   }
 
+  /** What `Pub`, a participant on the server, reads of its `cam`'s watchers as each page or server watches it. */
+  const serverPublisherReads = async () => {
+    const releases: Array<() => void> = []
+    const kept = <T extends object>(handle: T) => {
+      releases.push(keepReachable(handle))
+      return handle
+    }
+    /** A room with `Pub` on the server and its `cam` watched as `watch` sets up: each `demand` Pub read, until it reads
+     *  `expected`. */
+    const readsOf = async (
+      label: string,
+      expected: NamedDemand[],
+      watch: (roomId: string, pubId: string) => Promise<unknown>,
+    ) => {
+      const roomId = await createRoomId(`watchers-${label}`)
+      await watch(roomId, await onPublishOnServer(roomId))
+      let reads: NamedDemand[][] = []
+      await pollUntil(async () => {
+        reads = await onServerPublisherReads(roomId)
+        return { done: readsAt(reads, expected) }
+      })
+      return reads
+    }
+    try {
+      // The docs' page: `me` joined through one view, the publisher watched through another.
+      const docsPage = await readsOf('docs-page', [cam(['Me'], 1)], async (roomId, pubId) => {
+        const joining = kept(await onGetRoom(roomId))
+        kept(await joining.join({ meta: { name: 'Me' } }))
+        const viewing = kept(await onGetRoom(roomId))
+        const pub = await getParticipantWhenJoined(viewing, pubId)
+        pub.subscribeBinary(() => {}, { track: 'cam' })
+      })
+      const twoOnOnePage = await readsOf('two', [cam(['Ann', 'Bob'], 2)], async (roomId) => {
+        const view = kept(await onGetRoom(roomId))
+        kept(await view.join({ meta: { name: 'Ann' } }))
+        kept(await view.join({ meta: { name: 'Bob' } }))
+        view.subscribeBinary(() => {}, { track: 'cam' })
+      })
+      const nameless = await readsOf('nameless', [cam([], 1)], async (roomId) => {
+        kept(await onGetRoom(roomId)).subscribeBinary(() => {}, { track: 'cam' })
+      })
+      const hidden = await readsOf('hidden', [cam([], 1)], async (roomId) => {
+        kept(await onJoinHiddenHeld(roomId))
+        kept(await onGetRoom(roomId)).subscribeBinary(() => {}, { track: 'cam' })
+      })
+      const oneTask = await readsOf(
+        'one-task',
+        [cam([], 1), { track: 'mic', watchers: [], watcherCount: 1 }],
+        (roomId) => onWatchAsServer(roomId, [], ['cam', 'mic']),
+      )
+      return { docsPage, twoOnOnePage, nameless, hidden, oneTask }
+    } finally {
+      for (const release of releases) release()
+    }
+  }
+
   /** What reaches a page offline while its room's speaker sends 16 rounds on two tracks and its messages. */
   const tracksBehind = (heavy: 'cursor' | 'drawing') => async () => {
     const roomId = await createRoomId(`tracks-${heavy}`)
@@ -483,7 +540,7 @@ function Room() {
       })}
 
       {scenario('chat', 'Presence & Chat', 'Join, publish, setMeta, leave', async () => {
-        const [roomId, lobby] = await createRoom('chat')
+        const [, lobby] = await createRoom('chat')
 
         const events: string[] = []
         lobby.onJoin((m) => events.push(`join:${m.meta.name}`))
@@ -583,7 +640,7 @@ function Room() {
       })}
 
       {scenario('binary', 'Binary', 'Publish 3 binary frames', async () => {
-        const [roomId, videoRoom] = await createRoom('binary')
+        const [, videoRoom] = await createRoom('binary')
         const me = await videoRoom.join({ meta: { name: 'Cam' } })
 
         const frames: Array<{
@@ -1466,6 +1523,8 @@ function Room() {
           const unsubscribe = closed.subscribe(() => {})
           let unsubscribeInOnClose: string | null = null
           let closeCause: unknown = null
+          const snapshots: boolean[] = []
+          closed.onChange(() => snapshots.push(closed.snapshot().isClosed))
           closed.onClose((cause) => {
             closeCause = cause
             try {
@@ -1479,6 +1538,25 @@ function Room() {
           await pollUntil(() => ({ done: closed.isClosed }))
           let lateOnClose: unknown = null
           closed.onClose((cause) => (lateOnClose = cause))
+          // An onChange and a subscribe added after the close hold no abort listener on their signal.
+          const { signal } = new AbortController()
+          let lateAbortListeners = 0
+          const addListener = signal.addEventListener.bind(signal)
+          const removeListener = signal.removeEventListener.bind(signal)
+          Object.assign(signal, {
+            addEventListener: (...args: Parameters<typeof addListener>) => {
+              lateAbortListeners++
+              addListener(...args)
+            },
+            removeEventListener: (...args: Parameters<typeof removeListener>) => {
+              lateAbortListeners--
+              removeListener(...args)
+            },
+          })
+          closed.onChange(() => {}, { signal })
+          closed.subscribe(() => {}, { signal })
+          // A server view reads what was published to a new room just before it closed.
+          const closedAfterSeries = await onCloseAfterSeries()
 
           await pollUntil(() => ({
             result: {
@@ -1488,7 +1566,10 @@ function Room() {
               atLeave,
               unsubscribeInOnClose,
               closeCause,
+              snapshots,
               lateOnClose,
+              lateAbortListeners,
+              closedAfterSeries,
               isClosed: [left.isClosed, kicked.isClosed],
             },
             done:
@@ -1727,10 +1808,16 @@ function Room() {
           ),
         )
         // The third's arrival drops the oldest, whose acknowledged send rejects.
-        const first = await Promise.race([
-          present(sends[0], 'the first send'),
-          new Promise((resolve) => setTimeout(() => resolve('held'), 5000)),
-        ])
+        let timer: ReturnType<typeof setTimeout> | undefined
+        let first: unknown
+        try {
+          first = await Promise.race([
+            present(sends[0], 'the first send'),
+            new Promise((resolve) => (timer = setTimeout(() => resolve('held'), 5000))),
+          ])
+        } finally {
+          clearTimeout(timer)
+        }
         const got: string[] = []
         late.listen((data) => {
           got.push(present(textOf(data)[0], 'its first character'))
@@ -1907,7 +1994,7 @@ function Room() {
       })}
 
       {scenario('attributes', 'updateMeta (partial merge)', 'Merge & delete attributes', async () => {
-        const [roomId, lobby] = await createRoom('attr')
+        const [, lobby] = await createRoom('attr')
         const me = await lobby.join({ meta: { name: 'Zoe', score: 1 } })
         const remote = await getParticipantWhenJoined(lobby, me.id)
 
@@ -1948,55 +2035,9 @@ function Room() {
         releasePubRoom()
       })}
 
-      {scenario('watchers', null, "Watch a server participant's track", async () => {
-        const releases: Array<() => void> = []
-        const kept = <T extends object>(handle: T) => {
-          releases.push(keepReachable(handle))
-          return handle
-        }
-        /** A room with `Pub` on the server and its `cam` watched as `watch` sets up: each `demand` Pub read, until it
-         *  reads `expected`. */
-        const readsOf = async (
-          label: string,
-          expected: NamedDemand[],
-          watch: (roomId: string, pubId: string) => Promise<unknown>,
-        ) => {
-          const roomId = await createRoomId(`watchers-${label}`)
-          await watch(roomId, await onPublishOnServer(roomId))
-          let reads: NamedDemand[][] = []
-          await pollUntil(async () => {
-            reads = await onServerPublisherReads(roomId)
-            return { done: readsAt(reads, expected) }
-          })
-          return reads
-        }
-        // The docs' page: `me` joined through one view, the publisher watched through another.
-        const docsPage = await readsOf('docs-page', [cam(['Me'], 1)], async (roomId, pubId) => {
-          kept(await kept(await onGetRoom(roomId)).join({ meta: { name: 'Me' } }))
-          const view = kept(await onGetRoom(roomId))
-          ;(await getParticipantWhenJoined(view, pubId)).subscribeBinary(() => {}, { track: 'cam' })
-        })
-        const twoOnOnePage = await readsOf('two', [cam(['Ann', 'Bob'], 2)], async (roomId) => {
-          const view = kept(await onGetRoom(roomId))
-          kept(await view.join({ meta: { name: 'Ann' } }))
-          kept(await view.join({ meta: { name: 'Bob' } }))
-          view.subscribeBinary(() => {}, { track: 'cam' })
-        })
-        const nameless = await readsOf('nameless', [cam([], 1)], async (roomId) => {
-          kept(await onGetRoom(roomId)).subscribeBinary(() => {}, { track: 'cam' })
-        })
-        const hidden = await readsOf('hidden', [cam([], 1)], async (roomId) => {
-          kept(await onJoinHiddenHeld(roomId))
-          kept(await onGetRoom(roomId)).subscribeBinary(() => {}, { track: 'cam' })
-        })
-        const oneTask = await readsOf(
-          'one-task',
-          [cam([], 1), { track: 'mic', watchers: [], watcherCount: 1 }],
-          (roomId) => onWatchAsServer(roomId, [], ['cam', 'mic']),
-        )
-        setResult(JSON.stringify({ docsPage, twoOnOnePage, nameless, hidden, oneTask }))
-        releases.forEach((release) => release())
-      })}
+      {scenario('watchers', null, "Watch a server participant's track", async () =>
+        setResult(JSON.stringify(await serverPublisherReads())),
+      )}
 
       {scenario('watchers-on-page', null, 'Watch a track of this page', async () => {
         const [roomId, view] = await createRoom('watchers-on-page')

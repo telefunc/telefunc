@@ -2,7 +2,6 @@ export {
   invokeChannelListener,
   invokeChannelListeners,
   stringifyValue,
-  serializeAbortReason,
   serializeBoundedAbortReason,
   unsubscribeOf,
   neverOpened,

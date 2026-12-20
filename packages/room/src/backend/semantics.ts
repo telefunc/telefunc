@@ -44,7 +44,7 @@ function publicHead(head: StoredHead, config: Uint8Array): RoomHead {
 }
 
 function isOpenIncarnation<H extends Omit<RoomHead, 'expiresAt'>>(head: H | null, inc: string): head is H {
-  return head !== null && head.currentInc === inc && head.state === 'open'
+  return head?.currentInc === inc && head.state === 'open'
 }
 
 function headExpectationHolds(
@@ -67,10 +67,12 @@ function headExpectationHolds(
 /** A lane commit needs its incarnation open; only the close's own control commit lands while it is closing. */
 function commitPreconditionHolds(
   head: Omit<RoomHead, 'expiresAt'> | null,
-  inc: string,
-  laneKind: LaneId['kind'],
-  closingLease: string | undefined,
-  now: number,
+  {
+    inc,
+    laneKind,
+    closingLease,
+    now,
+  }: { inc: string; laneKind: LaneId['kind']; closingLease: string | undefined; now: number },
 ): boolean {
   if (head === null || head.currentInc !== inc) return false
   if (closingLease === undefined) return head.state === 'open'
@@ -116,9 +118,10 @@ function nextOrdering(previous: OrderingInfo | undefined, now: number): Ordering
  *  null when absent and not created. */
 function countCell(
   current: Uint8Array | undefined,
-  { delta, create }: CellCount,
+  count: CellCount,
   now: number,
 ): { counter: CellCounter; written: boolean } | null {
+  const { delta, create } = count
   if (current === undefined) return create ? { counter: { value: delta, changedAt: now }, written: true } : null
   const counter = decodeCellCounter(current)
   return delta === 0

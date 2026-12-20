@@ -29,8 +29,8 @@ import {
   ownParticipantRef,
   removedCause,
 } from '../shared/arguments.js'
-import { assertRoomTimeout, getRoomConfig } from './config.js'
-import { ROOM_GUARD_USAGE } from './constants.js'
+import { assertRoomTimeout, getRoomConfig } from './common/config.js'
+import { ROOM_GUARD_USAGE } from './common/constants.js'
 
 type Room<
   M extends RoomMeta = RoomMeta,

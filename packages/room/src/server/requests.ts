@@ -96,6 +96,10 @@ function isRoomRequest(value: unknown): boolean {
 
 function decodeRoomRequest(value: unknown): RoomRequest {
   const req = record(value, 'request')
+  if (isMemberMutation(req.__r)) {
+    const id = memberId(req.id, MEMBER_MUTATIONS[req.__r])
+    return { ...decodeMemberMutation(req.__r, req), id }
+  }
   switch (req.__r) {
     case 'req-join':
       return {
@@ -106,22 +110,21 @@ function decodeRoomRequest(value: unknown): RoomRequest {
       }
     case 'req-leave':
       return { __r: 'req-leave', id: memberId(req.id, 'leave') }
-    case 'req-set-meta':
-    case 'req-update-meta':
-    case 'req-dm':
-    case 'req-private': {
-      const id = memberId(req.id, MEMBER_MUTATIONS[req.__r])
-      return { ...decodeMemberMutation(req.__r, req), id }
-    }
   }
   return malformed('request')
 }
 
+/** Whether `tag` is a member's meta, attributes, DM or package message request. */
+function isMemberMutation(tag: unknown): tag is MemberMutationRequest['__r'] {
+  return typeof tag === 'string' && Object.hasOwn(MEMBER_MUTATIONS, tag)
+}
+
+/** A declaration on a room or participant stub: an ack DM's reply, or the presence of the page's members. */
 function decodeRoomDeclaration(value: unknown): RoomDeclaration {
   const decl = record(value, 'declaration')
   switch (decl.__r) {
     case 'dm-reply':
-      return decodeDmReplyDeclaration(decl)
+      return { __r: 'dm-reply', ackId: text(decl.ackId, 'DM reply'), reply: decodeDmReply(decl.reply) }
     case 'presence': {
       const declaration: PresenceDeclaration = { __r: 'presence', entries: presenceEntries(decl.entries) }
       if (decl.seq !== undefined) {
@@ -178,10 +181,6 @@ function decodePresenceWants(value: unknown): MemberWants | null {
   return { all: false, members: new Set(value.map((id: unknown) => memberId(id, 'want parts'))) }
 }
 
-function decodeDmReplyDeclaration(decl: Record<string, unknown>): Extract<RoomDeclaration, { __r: 'dm-reply' }> {
-  return { __r: 'dm-reply', ackId: text(decl.ackId, 'DM reply'), reply: decodeDmReply(decl.reply) }
-}
-
 /** A client-supplied reply, rebuilt field by field so no other key rides into the `dm-ack` envelope. */
 function decodeDmReply(value: unknown): RoomResult {
   const reply = record(value, 'DM reply')
@@ -227,17 +226,13 @@ function decodeParticipantFrame(framed: Uint8Array, participantId: string): Bina
 
 function decodeParticipantRequest(value: unknown): ParticipantStubRequest {
   const req = record(value, 'participant request')
+  if (isMemberMutation(req.__r)) return decodeMemberMutation(req.__r, req)
   switch (req.__r) {
     case 'req-publish': {
       const publish: Extract<ParticipantStubRequest, { __r: 'req-publish' }> = { __r: 'req-publish', data: req.data }
       if (optionalTrue(req.retain, 'publish retain')) publish.retain = true
       return publish
     }
-    case 'req-set-meta':
-    case 'req-update-meta':
-    case 'req-dm':
-    case 'req-private':
-      return decodeMemberMutation(req.__r, req)
     case 'req-leave':
       return { __r: 'req-leave' }
   }

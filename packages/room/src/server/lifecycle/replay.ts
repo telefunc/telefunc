@@ -7,9 +7,9 @@ import type { ChannelPublishInfo, OrderingInfo } from 'telefunc/__internal'
 import { EVERY_MEMBER, EVERY_TRACK, type BinaryFrame, type BinaryWantChange } from '../../shared/binary.js'
 import { applyBinaryWantChange, binaryWantsCovers, emptyBinaryWants, type BinaryWants } from '../lanes/binaryWants.js'
 import type { MemberWants } from '../../shared/protocol.js'
-import type { RoomDataEnvelope } from '../protocol.js'
+import type { RoomDataEnvelope } from '../common/protocol.js'
 import type { RoomState } from '../../shared/RoomState.js'
-import { ROOM_REPLAY_HOLD_BYTES_MAX, ROOM_REPLAY_HOLD_ENTRY_BYTES } from '../constants.js'
+import { ROOM_REPLAY_HOLD_BYTES_MAX, ROOM_REPLAY_HOLD_ENTRY_BYTES } from '../common/constants.js'
 assertIsNotBrowser()
 
 type HeldFrame = { from: string; bytes: number; relay: () => void }
@@ -167,10 +167,15 @@ class ReplayGate {
       hold.held.push({ from: member, bytes, relay })
       hold.bytes += bytes
       this.heldBytes += bytes
-      if (this.heldBytes > ROOM_REPLAY_HOLD_BYTES_MAX) for (const replay of this.replays) replay.flush()
+      if (this.heldBytes > ROOM_REPLAY_HOLD_BYTES_MAX) this.flushAll()
       return true
     }
     return false
+  }
+
+  /** Lets what every replay holds go before its read settled: past the cap, or as the room closes. */
+  flushAll(): void {
+    for (const replay of this.replays) replay.flush()
   }
 
   /** The holder is gone: what its replays hold is dropped. */
@@ -249,7 +254,7 @@ class LocalHolder implements LaneHolder {
   /** The members whose own messages its page doesn't get back (`PageIndex`). */
   private suppressed: ReadonlySet<string> = new Set()
   private readonly participants: LocalHolderOptions['participants']
-  private readonly replay = new ReplayGate()
+  readonly replay = new ReplayGate()
   readonly binaryWants: BinaryWants = emptyBinaryWants()
 
   constructor({ state, participants }: LocalHolderOptions) {

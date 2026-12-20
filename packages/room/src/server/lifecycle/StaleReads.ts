@@ -3,7 +3,7 @@ export { StaleReads }
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import { assertWarning } from '../../utils/assert.js'
 import type { RoomModel } from '../../shared/RoomModel.js'
-import { ROOM_HEARTBEAT_INTERVAL_MS } from '../constants.js'
+import { ROOM_HEARTBEAT_INTERVAL_MS } from '../common/constants.js'
 import type { LanePlan } from '../lanes/LanePlan.js'
 assertIsNotBrowser()
 

@@ -31,6 +31,16 @@ type MemoryHolder = {
   readonly newestUnhanded?: PublishBody | undefined
 }
 
+/** A publish's frame to build: `payload` with its `info`, on `stream` (null: one no page owns), and `to`, the one page
+ *  it is made for, if any. */
+type PublishBodyInput = {
+  payload: string | Uint8Array
+  info: WirePublishInfo
+  stream: string | null
+  lossy: boolean
+  to?: MemoryHolder
+}
+
 /** A publish's frame, which every subscriber on this server holds and sends behind a head of its own. */
 class PublishBody {
   readonly frame: Uint8Array<ArrayBuffer>
@@ -47,13 +57,7 @@ class PublishBody {
 
   /** One made for `to` alone, as a retained frame a late page reads, replaces only what `to` holds and ends no other page:
    *  no other page gets it, so where it can't fit, `to` ends (`fits`). */
-  static from(
-    payload: string | Uint8Array,
-    info: WirePublishInfo,
-    stream: string | null,
-    lossy: boolean,
-    to?: MemoryHolder,
-  ): PublishBody {
+  static from({ payload, info, stream, lossy, to }: PublishBodyInput): PublishBody {
     const frame = typeof payload === 'string' ? encode.publish(payload, info) : encode.publishBinary(payload, info)
     const body = new PublishBody(frame, stream, lossy)
     body.admit(to)
@@ -80,23 +84,11 @@ class PublishBody {
     const target = shedTarget(maxMemory)
     const most = heldAtMost(maxMemory, memory.reserved)
     if (nearBudget(bytes)) {
-      const { stream } = this
-      if (this.lossy && stream !== null) {
-        if (to) to.replaceSuperseded?.(stream)
-        else for (const account of [...memory.accounts]) account.holder.replaceSuperseded?.(stream)
-      }
+      if (this.lossy && this.stream !== null) replaceSuperseded(this.stream, to)
       if (to) return letGoKept()
       if (memory.total + bytes > target) reclaim(bytes, target)
     }
-    if (memory.total + bytes <= most) return
-    for (const [newest, accounts] of newestsThatEndingFrees()) {
-      if (memory.total + bytes <= most) return
-      if (accounts.length !== newest.refs) continue
-      for (const account of accounts) {
-        assert(account.holder.shed)
-        account.holder.shed(0)
-      }
-    }
+    endPagesUntilFits(bytes, most)
   }
 
   /** Whether one more page may hold it within `maxMemory`, once `admit` made what room it could. */
@@ -449,6 +441,29 @@ function wakeSoon(): void {
   if (memory.waiting.length === 0 || memory.wakeQueued) return
   memory.wakeQueued = true
   queueMicrotask(wake)
+}
+
+/** Lets go of `stream`'s lossy publishes a newer one made stale: `to`'s alone, or every account's. */
+function replaceSuperseded(stream: string, to: MemoryHolder | undefined): void {
+  if (to) {
+    to.replaceSuperseded?.(stream)
+    return
+  }
+  for (const account of [...memory.accounts]) account.holder.replaceSuperseded?.(stream)
+}
+
+/** Ends pages until `bytes` more fit under `most`: those whose newest publish no wire has, where all its holders are
+ *  among them. */
+function endPagesUntilFits(bytes: number, most: number): void {
+  if (memory.total + bytes <= most) return
+  for (const [newest, accounts] of newestsThatEndingFrees()) {
+    if (memory.total + bytes <= most) return
+    if (accounts.length !== newest.refs) continue
+    for (const account of accounts) {
+      assert(account.holder.shed)
+      account.holder.shed(0)
+    }
+  }
 }
 
 /** Fewest sharers first. A body another page has on the wire counts more references than accounts here, so it's left. */

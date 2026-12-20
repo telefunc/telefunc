@@ -6,9 +6,9 @@ import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import { PresenceTick } from '../../shared/PresenceTick.js'
 import type { RoomModel } from '../../shared/RoomModel.js'
 import type { MemberWants, PresenceEntry, RoomCtrlEnvelope } from '../../shared/protocol.js'
-import type { PresenceRelay, RoomIncarnation } from '../protocol.js'
-import { presenceBody } from '../publishBodies.js'
-import { reportRoomError } from '../reportRoomError.js'
+import type { PresenceRelay, RoomIncarnation } from '../common/protocol.js'
+import { presenceBody } from '../common/publishBodies.js'
+import { reportRoomError } from '../common/reportRoomError.js'
 import { commitLane, controlLane, decodePresenceRelay, encodePresenceRelay, encodeRoomRecord } from './lanes.js'
 assertIsNotBrowser()
 

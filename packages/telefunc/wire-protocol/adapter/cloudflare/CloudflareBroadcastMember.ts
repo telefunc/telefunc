@@ -6,8 +6,8 @@ import type { CallOptions, Invoke, Links } from './Links.js'
 import { CallNotSent, TransientRetry } from './transientRetry.js'
 import { assert } from '../../../utils/assert.js'
 import { DriverAttempt, type BackendReceiver, type BroadcastRoute } from '../../backend/driver.js'
-import { broadcastRouteKey } from '../../backend/broadcast/routeKey.js'
-import { reportBroadcastDeliveryLost } from '../../backend/broadcast/reportBroadcastDeliveryLost.js'
+import { broadcastRouteKey } from '../../backend/routeKey.js'
+import { reportBroadcastDeliveryLost } from '../../backend/reportBroadcastDeliveryLost.js'
 import type { BroadcastDelivery } from './linkProtocol.js'
 import {
   HolderGrants,
@@ -324,14 +324,15 @@ class CloudflareBroadcastMember {
   private async renew(memberRoute: MemberRoute): Promise<LeaseRenewed> {
     const request = this.leaseRequest(memberRoute)
     const sentAt = Date.now()
-    const renewed = await this.broadcast.callAuthority(
-      this.links,
-      memberRoute.route.key,
-      this.locatedBucket,
-      (authority) => authority.telefuncBroadcastRenew(request),
-      { deadline: sentAt + LEASE_RENEW_EVERY_MS, paused: true },
-    )
-    if (renewed === 'renewed') this.grants.counted(this.broadcast.authorityName(memberRoute.route.key), sentAt)
+    const { key } = memberRoute.route
+    const renewed = await this.broadcast.callAuthority({
+      links: this.links,
+      key,
+      locationHint: this.locatedBucket,
+      invoke: (authority) => authority.telefuncBroadcastRenew(request),
+      options: { deadline: sentAt + LEASE_RENEW_EVERY_MS, paused: true },
+    })
+    if (renewed === 'renewed') this.grants.counted(this.broadcast.authorityName(key), sentAt)
     return renewed
   }
 
@@ -341,10 +342,17 @@ class CloudflareBroadcastMember {
     write: (authority: BroadcastLeaseMethods, order: LeaseOrder) => Promise<T | 'regrant'>,
     options: CallOptions,
   ): Promise<T> {
+    const name = this.broadcast.authorityName(route.key)
     const call = <R>(invoke: Invoke<BroadcastLeaseMethods, R> | Promise<Invoke<BroadcastLeaseMethods, R>>) =>
-      this.broadcast.callAuthority(this.links, route.key, this.locatedBucket, invoke, options)
+      this.broadcast.callAuthority({
+        links: this.links,
+        key: route.key,
+        locationHint: this.locatedBucket,
+        invoke,
+        options,
+      })
     return this.grants.send(
-      this.broadcast.authorityName(route.key),
+      name,
       () => call((authority) => authority.telefuncBroadcastGrant(this.id)),
       (order) => call(afterGrant(order)),
     )

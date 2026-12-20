@@ -1,8 +1,8 @@
-export { laneRoute, laneSlot, routeLease, routeScope, incarnationScopes, encodeRelays, decodeRelays }
+export { isLossyCommit, laneRoute, laneSlot, routeLease, routeScope, incarnationScopes, encodeRelays, decodeRelays }
 export type { RouteInstallation }
 
 import type { BroadcastRoute } from 'telefunc/__internal'
-import { ROOM_CLOUDFLARE_PREFIX } from '../server/constants.js'
+import { ROOM_CLOUDFLARE_PREFIX } from '../server/common/constants.js'
 import { encodeLaneKey } from '../backend/laneKey.js'
 import type { CommitOptions, LaneId } from '../backend/contract.js'
 
@@ -45,7 +45,12 @@ type LaneSlot = { slot?: string; barrier?: string }
 function laneSlot(inc: string, lane: LaneId, opts?: CommitOptions): LaneSlot {
   if (lane.kind !== 'binary') return {}
   const key = laneRoute(inc, encodeLaneKey(lane)).key
-  return opts?.lossy === true && opts.retain !== true ? { slot: key } : { barrier: key }
+  return isLossyCommit(lane, opts) ? { slot: key } : { barrier: key }
+}
+
+/** Whether a commit to `lane` may replace an older one: a binary lane's lossy commit that isn't retained. */
+function isLossyCommit(lane: LaneId, opts?: CommitOptions): boolean {
+  return lane.kind === 'binary' && opts?.lossy === true && opts.retain !== true
 }
 
 /** A presence route's frame: the relays of one tick, each led by its byte length (u32, big-endian). */

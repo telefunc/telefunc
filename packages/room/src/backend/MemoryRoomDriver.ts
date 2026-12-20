@@ -235,25 +235,17 @@ function cellsRead(incarnation: Incarnation, keys: Iterable<string>, now: number
     : { kind: 'read', cells, versions, now, lapsed, beside: besides }
 }
 
-function setCell(
-  incarnation: Incarnation,
-  key: string,
-  bytes: Uint8Array | null,
-  version: string,
-  lapsesAt?: number,
-): void {
-  if (bytes === null) {
-    if (!incarnation.cells.delete(key)) return
-    for (const prefix of separatorPrefixes(key)) unindex(incarnation.cellsByPrefix, prefix, key)
-    return
-  }
+function setCell(incarnation: Incarnation, key: string, cell: StoredCell): void {
   if (!incarnation.cells.has(key)) {
     for (const prefix of separatorPrefixes(key))
       getOrCreate(incarnation.cellsByPrefix, prefix, () => new Set()).add(key)
   }
-  const cell: StoredCell = { bytes: copyBytes(bytes), version }
-  if (lapsesAt !== undefined) cell.lapsesAt = lapsesAt
   incarnation.cells.set(key, cell)
+}
+
+function deleteCell(incarnation: Incarnation, key: string): void {
+  if (!incarnation.cells.delete(key)) return
+  for (const prefix of separatorPrefixes(key)) unindex(incarnation.cellsByPrefix, prefix, key)
 }
 
 /** Writes an expiring cell, replacing one at its key, and the timer that deletes it, which may run late. */
@@ -278,13 +270,22 @@ function applyCells(
   const written = () => (version ??= String(++incarnation.version))
   const now = Date.now()
   for (const { key, bytes, lapsesInMs } of mutations) {
-    setCell(incarnation, key, bytes, written(), lapsesInMs === undefined ? undefined : now + lapsesInMs)
+    // A delete writes the revision too.
+    const version = written()
+    if (bytes === null) {
+      deleteCell(incarnation, key)
+      continue
+    }
+    const cell: StoredCell = { bytes: copyBytes(bytes), version }
+    if (lapsesInMs !== undefined) cell.lapsesAt = now + lapsesInMs
+    setCell(incarnation, key, cell)
   }
   const counters = new Map<string, CellCounter>()
   for (const count of counts) {
     const counted = countCell(incarnation.cells.get(count.key)?.bytes, count, now)
     if (counted === null) continue
-    if (counted.written) setCell(incarnation, count.key, encodeCellCounter(counted.counter), written())
+    if (counted.written)
+      setCell(incarnation, count.key, { bytes: encodeCellCounter(counted.counter), version: written() })
     counters.set(count.key, counted.counter)
   }
   return counters
@@ -352,7 +353,7 @@ class MemoryRoomDriver implements RoomDriver {
     return { kind: 'committed', head: publicHead(head, copyBytes(head.config)) }
   }
 
-  /** The head's turn: an incarnation it no longer names ends in it, whatever call about it comes later. */
+  /** The head's turn: an incarnation the head stops naming ends in it, whatever call about it comes later. */
   private storeHead(roomId: string, room: RoomRecord, next: HeadNext): StoredHead {
     const materialized = materializeHead(next, Date.now())
     const stored = { ...materialized, config: copyBytes(materialized.config) }
@@ -468,7 +469,7 @@ class MemoryRoomDriver implements RoomDriver {
       },
     })
     for (const prefix of writes.prefixes) {
-      for (const key of [...cellKeysWithPrefix(incarnation, prefix)]) setCell(incarnation, key, null, '')
+      for (const key of [...cellKeysWithPrefix(incarnation, prefix)]) deleteCell(incarnation, key)
     }
     const counters = applyCells(incarnation, writes.mutations, writes.counts)
     for (const cell of writes.expiring) setExpiring(incarnation, cell)
@@ -490,7 +491,8 @@ class MemoryRoomDriver implements RoomDriver {
     const room = this.rooms.get(roomId)
     const head = this.liveHead(roomId, room)
     const now = Date.now()
-    if (room === undefined || !commitPreconditionHolds(head, inc, lane.kind, opts?.closingLease, now)) {
+    const commit = { inc, laneKind: lane.kind, closingLease: opts?.closingLease, now }
+    if (room === undefined || !commitPreconditionHolds(head, commit)) {
       return { kind: 'stale-incarnation' }
     }
     const incarnation = this.incarnation(room, inc)
