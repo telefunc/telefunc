@@ -137,8 +137,6 @@ type WireState = {
   /** When the last PONG went out. */
   pongedAt: number
   recvChain: Promise<unknown> | null
-  /** The PING, RECEIPT and RECEIPT_REQ turns under way, which skip the recv chain: tracked where uploads await them. */
-  immediateTurns: Set<Promise<unknown>>
   /** A message can complete at most one RECONCILE. */
   messageReconcile: Promise<ReconcileOutcome | null> | null
   /** Whether a PING of this message acknowledged the session's channels: the message's other PINGs don't again. */
@@ -323,7 +321,6 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
         fragments: new Fragments(),
         pongedAt: performance.now(),
         recvChain: null,
-        immediateTurns: new Set(),
         messageReconcile: null,
         messagePinged: false,
         recvBacklog,
@@ -358,7 +355,7 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
       const uploads = new UploadChain({
         owner: {
           onUploadMessage: (message) => void this.dispatchAndReconcile(entry, message).catch(handleTelefunctionBug),
-          pendingTurns: () => this.pendingTurns(entry),
+          pendingTurns: () => entry.state.recvChain,
           canReply: () => entry.sender.isOpen,
           onWireBytes: () => this.onWireBytes(wire),
           onUploadLost: () => {
@@ -598,7 +595,7 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
     state.recvBacklog.add(channelOf(rawFrame), byteLength, 1)
     state.lastReceivedAt = now
     const exec = (): Promise<ReconcileOutcome | null> => this.runInboundTurn(entry, rawFrame, byteLength, arrival)
-    if (tag === TAG.PING || tag === TAG.RECEIPT || tag === TAG.RECEIPT_REQ) return this.immediateTurn(entry, exec)
+    if (tag === TAG.PING || tag === TAG.RECEIPT || tag === TAG.RECEIPT_REQ) return exec()
     this.answerArrival(entry, now)
     if (tag !== TAG.RECONCILE) return this.chainRecv(entry, exec)
     // Each one owes a RECONCILED, and a page has one out at a time.
@@ -1279,21 +1276,6 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
     })
     entry.state.recvChain = next
     return next
-  }
-
-  /** Where uploads carry the wire's messages, an upload's answer waits for its immediate turns too. */
-  private immediateTurn<T>(entry: WireEntry, fn: () => Promise<T>): Promise<T> {
-    if (entry.uploads === null) return fn()
-    const { immediateTurns } = entry.state
-    const turn = fn().finally(() => immediateTurns.delete(turn))
-    immediateTurns.add(turn)
-    return turn
-  }
-
-  /** The wire's inbound turns under way: its recv chain's tail and its immediate turns, or null where none is. */
-  private pendingTurns({ state: { recvChain, immediateTurns } }: WireEntry): Promise<unknown> | null {
-    if (immediateTurns.size === 0) return recvChain
-    return Promise.allSettled([recvChain, ...immediateTurns])
   }
 
   private pingDeadlineOf(entry: WireEntry): number {
