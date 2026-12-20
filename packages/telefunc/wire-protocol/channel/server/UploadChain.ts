@@ -68,7 +68,6 @@ class UploadChain {
   private readonly preFinTimeoutMs: number
   private readonly maxFrameBytes: number
   private readonly preFinTimer = new DeadlineTimer({ unref: true })
-  private readonly trailingWork = new Set<Promise<unknown>>()
   private state: ChainState = { tag: 'pre-fin', parked: null }
 
   constructor({ owner, preFinTimeoutMs, maxFrameBytes, home }: UploadChainOptions) {
@@ -129,13 +128,7 @@ class UploadChain {
     const finalIndex = parsePageLeftUploadIndex(closeReason)
     const next = state.nextAdmissible
     const maxIndex = finalIndex === undefined ? next - 1 : Math.min(finalIndex, next)
-    if (
-      state.turn > maxIndex &&
-      state.active === null &&
-      state.parked.size === 0 &&
-      this.trailingWork.size === 0 &&
-      this.owner.pendingTurns() === null
-    )
+    if (state.turn > maxIndex && state.active === null && state.parked.size === 0 && this.owner.pendingTurns() === null)
       return null
     return this.drain({ ...state, tag: 'draining', maxIndex, done: createDeferred() }, deadlineAt)
   }
@@ -280,24 +273,19 @@ class UploadChain {
     if (state.tag !== 'active' && state.tag !== 'draining') return 'no-wire'
     assert(index === state.turn)
     const work = Promise.allSettled([this.owner.pendingTurns()])
-    this.trailingWork.add(work)
     state.active = null
     state.turn++
     this.wakeTurn(state)
     if (state.tag === 'draining' && state.turn > state.maxIndex) state.done.resolve()
-    try {
-      await work
-      const current = this.state as ChainState
-      if (current.tag === 'draining' || (current.tag === 'active' && this.owner.canReply())) return 'ok'
-      return 'no-wire'
-    } finally {
-      this.trailingWork.delete(work)
-    }
+    await work
+    const current = this.state as ChainState
+    if (current.tag === 'draining' || (current.tag === 'active' && this.owner.canReply())) return 'ok'
+    return 'no-wire'
   }
 
   private async waitForDrain(state: Draining): Promise<void> {
     await state.done.promise
-    await Promise.allSettled([this.owner.pendingTurns(), ...this.trailingWork])
+    await Promise.allSettled([this.owner.pendingTurns()])
   }
 }
 
