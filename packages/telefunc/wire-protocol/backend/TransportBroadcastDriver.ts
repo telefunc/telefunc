@@ -104,18 +104,15 @@ class ListenAttempt extends DriverAttempt {
     return Promise.resolve()
   }
 
-  private refused(err: unknown): void {
+  releaseAfterClose(): void {
+    if (this.confirming.attempt === null) return
     this.confirming.attempt = null
-    let stopped = false
-    const stop = () => {
-      if (stopped) return
-      stopped = true
-      this.stop()
-    }
-    // Terminate first so a synchronous abort in `stop()` still sees the refusal; stop before reporting so a retry from
-    // `onBug` sees the old listener released.
-    this.transition('closed', refusal(err), stop)
-    stop()
+    this.stop()
+  }
+
+  private refused(err: unknown): void {
+    this.transition('closed', refusal(err))
+    this.releaseAfterClose()
   }
 
   /** As the method it is, where `listen()` returned an object. */
