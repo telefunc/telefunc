@@ -390,3 +390,96 @@ it.each([
   await server.stop()
   await pglite.close()
 })
+
+/** The socket `client` reads its results from: paused, they arrive once it resumes. */
+function streamOf(client: pg.PoolClient): NodeJS.ReadableStream {
+  return (client as unknown as { connection: { stream: NodeJS.ReadableStream } }).connection.stream
+}
+
+/** A wrapped pool of two connections on `p`, and a live read of row 3 made when asked. */
+async function poolOfTwo(): Promise<{
+  pool: pg.Pool
+  watchRow3: () => Promise<() => number>
+  end: () => Promise<void>
+}> {
+  const pglite = await emptyPGlite()
+  await pglite.exec('create table p (id int primary key, v int); insert into p values (1, 0), (2, 0), (3, 0)')
+  const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 2 })
+  await server.start()
+  const pool = new pg.Pool({ connectionString: `postgres://postgres@${server.getServerConn()}/postgres`, max: 2 })
+  liveDatabaseOf(pool, {})
+  const watchRow3 = async () => {
+    const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+      readLive(() => pool.query('select v from p where id = $1', [3]), 'the spec'),
+    )
+    let stale = 0
+    cell.onStale(() => stale++)
+    cell.send()
+    return () => stale
+  }
+  const end = async () => {
+    await pool.end()
+    await server.stop()
+    await pglite.close()
+  }
+  return { pool, watchRow3, end }
+}
+
+it.each([
+  ['not loaded yet', false],
+  ['loaded again by a read made since', true],
+] as const)(
+  'announces a write through a cursor closed before its last rows once another client changed the schema, %s',
+  async (_, reload) => {
+    const { pool, watchRow3, end } = await poolOfTwo()
+    await watchRow3()
+    const [writing, other] = [await pool.connect(), await pool.connect()]
+    const cursor = writing.query(new Cursor('update p set v = v + 1 returning id'))
+    expect(await cursor.read(1)).toHaveLength(1)
+    // The write commits as the cursor closes; its client hears so once the schema changed.
+    streamOf(writing).pause()
+    const closing = cursor.close()
+    await other.query('create table q (id int)')
+    other.release()
+    const madeSince = reload ? await watchRow3() : undefined
+    streamOf(writing).resume()
+    await closing
+    writing.release()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(madeSince?.()).toBe(reload ? 1 : undefined)
+    const after = await watchRow3()
+    await pool.query('update p set v = 9 where id = 3')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(after()).toBe(1)
+    expect((await pool.query('select v from p where id = 3')).rows).toEqual([{ v: 9 }])
+    await end()
+  },
+)
+
+it.each(['commit', 'rollback'] as const)(
+  'records a write through a cursor closed before its last rows in its transaction once another client changed the schema, then a %s',
+  async (end) => {
+    const { pool, watchRow3, end: endPool } = await poolOfTwo()
+    await watchRow3()
+    const [writing, other] = [await pool.connect(), await pool.connect()]
+    // The schema changes first; the client changing it hears so once the write was planned.
+    streamOf(other).pause()
+    const changing = other.query('create table q (id int)')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    await writing.query('begin')
+    const cursor = writing.query(new Cursor('update p set v = v + 1 returning id'))
+    expect(await cursor.read(1)).toHaveLength(1)
+    streamOf(other).resume()
+    await changing
+    other.release()
+    await cursor.close()
+    await writing.query(end)
+    writing.release()
+    expect((await pool.query('select v from p where id = 3')).rows).toEqual([{ v: end === 'commit' ? 1 : 0 }])
+    const after = await watchRow3()
+    await pool.query('update p set v = 9 where id = 3')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(after()).toBe(1)
+    await endPool()
+  },
+)

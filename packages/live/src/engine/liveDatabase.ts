@@ -410,7 +410,7 @@ class LiveDatabase {
       text: log.read,
       values: [after],
       done: (rows) => {
-        this.record(session, (rows && log.changesOf(rows, after, catalog)) ?? unloggedChanges(plan))
+        this.record(session, (rows && log.changesOf(rows, after, catalog)) ?? unloggedChanges(plan), catalog)
         // Unless the write changed the schema: the log is set up again, from the count then.
         if (rows?.length && session.changeLog?.generation === this.generation)
           session.changeLog.upTo = Number(rows.at(-1)![5])
@@ -485,7 +485,7 @@ class LiveDatabase {
     const done = () => {
       for (const event of eventsOf(plan)) apply(event, session, this.owner)
       const changes = changesOf(plan, catalog)
-      this.record(session, locked ? named(changes, locked) : changes)
+      this.record(session, locked ? named(changes, locked) : changes, catalog)
     }
     return {
       ...this.sent(session, text, { done, kept: [] }),
@@ -704,17 +704,14 @@ class LiveDatabase {
   private applied(session: ConnectionSession, plan: Plan, catalog: Catalog): void {
     for (const each of plansOf(plan)) {
       for (const event of eventsOf(each)) apply(event, session, this.owner)
-      this.record(session, changesOf(each, catalog))
+      this.record(session, changesOf(each, catalog), catalog)
     }
   }
 
   /** Records `changes` on `session`, each also as a change to the tables its table's rows are rows of too
-   *  (`Table.ancestors`), or may be (`Table.descendants`), by the columns of the same names. Past `PRECISION_BUDGET`
-   *  of those, as changes to any row of their tables. */
-  private record(session: ConnectionSession, changes: Change[]): void {
-    const catalog = this.catalog
-    // Without a catalog, a schema change just forgot it: it changed any table.
-    if (!catalog) return session.record(changes)
+   *  (`Table.ancestors`), or may be (`Table.descendants`), by the columns of the same names, in `catalog`, the one
+   *  the statement was planned with. Past `PRECISION_BUDGET` of those, as changes to any row of their tables. */
+  private record(session: ConnectionSession, changes: Change[], catalog: Catalog): void {
     session.record(withRelatives(changes, catalog, PRECISION_BUDGET) ?? withRelatives(coarsen(changes), catalog)!)
   }
 
@@ -727,15 +724,26 @@ class LiveDatabase {
   /** `plan`, sent with images of the rows it writes, and the rows it will write as they are before it when the driver
    *  sends `readsFirst`; a delete with the rows of the cascades a live read here reads (`WritePlan.cascades`). */
   private widenedWrite(session: ConnectionSession, plan: WritePlan, values: readonly unknown[]): AppStatement {
+    const catalog = this.catalog!
+    const { generation } = this
     const cascades = plan.cascades ? this.cascadesRead(plan.cascades.of, session) : []
     const inReturning = plan.cascades?.at === undefined ? [] : cascades
     let before: Rows | undefined
     let cascaded: unknown[][][] | undefined
     const done = (rows: Rows | undefined) => {
+      // The schema changed while it ran: its tables may be others now, which the reads made since watch.
+      if (generation !== this.generation) {
+        session.record([{ table: '*', kind: 'unknown' }])
+        return
+      }
       // An array of images for each row deleted, in the columns past the write's own images.
       if (rows && inReturning.length > 0)
         cascaded = inReturning.map((_, i) => rows.flatMap((row) => JSON.parse(row[plan.images.length + i] ?? '[]')))
-      this.record(session, this.changesOfWrite(plan, rows, before, cascaded && { of: cascades, rows: cascaded }))
+      const changes = this.changesOfWrite(plan, catalog, rows, {
+        before,
+        cascaded: cascaded && { of: cascades, rows: cascaded },
+      })
+      this.record(session, changes, catalog)
     }
     const sent = {
       ...this.sent(session, withColumns(plan, inReturning), { done, kept: keptPlans(plan) }),
@@ -773,11 +781,11 @@ class LiveDatabase {
    *  read, when they were. */
   private changesOfWrite(
     plan: WritePlan,
+    catalog: Catalog,
     rows: Rows | undefined,
-    before: Rows | undefined,
-    cascaded?: { of: Cascade[]; rows: unknown[][][] },
+    { before, cascaded }: { before: Rows | undefined; cascaded: { of: Cascade[]; rows: unknown[][][] } | undefined },
   ): Change[] {
-    const whole = () => unknownChanges(ofRows(tablesChangedBy([[plan.table.id, undefined]], this.catalog!)))
+    const whole = () => unknownChanges(ofRows(tablesChangedBy([[plan.table.id, undefined]], catalog)))
     if (!rows || rows.length > PRECISION_BUDGET || (before?.length ?? 0) > PRECISION_BUDGET) return whole()
     // An upsert's `RETURNING` doesn't tell an inserted row from an updated one: the rows it conflicted with do.
     if (plan.readsFirst && plan.statement === 'insert' && !before) return whole()
