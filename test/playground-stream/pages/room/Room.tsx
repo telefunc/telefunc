@@ -146,6 +146,7 @@ import {
   onJoinHiddenHeld,
   onWatchAsServer,
   onRenameWatcher,
+  onSetWatcherPresence,
   onWatcherLeaves,
 } from './Room.telefunc'
 import {
@@ -2070,10 +2071,18 @@ function Room() {
         await me.publishBinary(new Uint8Array([1]), { track: 'cam' })
         await onWatchAsServer(roomId, ['Sam'], ['cam'])
         await pollUntil(() => ({ result: { reads }, done: readsAt(reads, [cam(['Sam'], 1)]) }))
+        // Its watcher's presence, each value apart, with no room of it on the page to read it from.
+        const presence: unknown[] = []
+        present(me.demand[0]?.watchers[0], 'Sam').onPresence((state) => presence.push(state))
+        for (const x of [23, 24, 25]) {
+          await onSetWatcherPresence(roomId, 'Sam', { x })
+          await pollUntil(() => ({ done: JSON.stringify(presence.at(-1)) === JSON.stringify({ x }) }))
+        }
+        const watcherPresence = [...presence]
         await onRenameWatcher(roomId, 'Sam', 'Samuel')
-        await pollUntil(() => ({ result: { reads }, done: readsAt(reads, [cam(['Samuel'], 1)]) }))
+        await pollUntil(() => ({ result: { reads, watcherPresence }, done: readsAt(reads, [cam(['Samuel'], 1)]) }))
         await onWatcherLeaves(roomId, 'Sam')
-        await pollUntil(() => ({ result: { reads }, done: readsAt(reads, [cam([], 1)]) }))
+        await pollUntil(() => ({ result: { reads, watcherPresence }, done: readsAt(reads, [cam([], 1)]) }))
         releaseMe()
       })}
 

@@ -3,6 +3,7 @@ export {
   decodeRoomRequest,
   decodeRoomDeclaration,
   decodeRoomWantParts,
+  decodeParticipantWantParts,
   decodeRoomPublish,
   decodeStubBinaryFrame,
   pageFrameMessage,
@@ -171,6 +172,13 @@ function decodeRoomWantParts(value: unknown): {
     return { member: member ?? EVERY_MEMBER, track: track ?? EVERY_TRACK, on: true }
   })
   return { members, tracks, presence: decodePresenceWants(parts.presence) }
+}
+
+/** A participant stub page's `ParticipantStubWantParts`, none before its first presence want: whose presence it wants,
+ *  `null` for none. */
+function decodeParticipantWantParts(value: unknown): MemberWants | null {
+  if (value === undefined) return null
+  return decodePresenceWants(record(value, 'want parts').presence)
 }
 
 /** The client library names presence members only while it wants some. */

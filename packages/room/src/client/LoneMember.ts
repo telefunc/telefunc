@@ -8,6 +8,7 @@ import {
   type ParticipantStubMetadata,
   type ParticipantStubNotice,
   type ParticipantStubRequest,
+  type ParticipantStubWantParts,
   type PresenceDeclaration,
 } from '../shared/protocol.js'
 import { HIDDEN_PRESENCE_MESSAGE, publishAck, roomResultValue } from '../shared/errors.js'
@@ -16,6 +17,7 @@ import { RoomRemotes } from '../shared/RoomView.js'
 import { ClientParticipant, reportClientCallbackError, type PageLink } from './ClientParticipant.js'
 import { deliverDm, request } from './stubChannel.js'
 import { RoomMirror } from './RoomMirror.js'
+import { PresenceWant } from './PresenceWant.js'
 import { heldPresenceChanged, ownMember, roomsOf } from './page.js'
 import { PresenceTick } from '../shared/PresenceTick.js'
 import { assertUsage } from '../utils/assert.js'
@@ -40,7 +42,7 @@ class LoneMember implements PageLink {
   constructor({ end, metadata }: LoneMemberOptions) {
     this.end = end
     this.hidden = metadata.hidden === true
-    this.room = new LoneRoom(metadata)
+    this.room = new LoneRoom({ metadata, end })
     const rewinds = this.room.mirror.model.metaRewinds
     this.participant = new ClientParticipant({ link: this, participant: metadata, rewinds })
     const { participant } = this
@@ -51,7 +53,7 @@ class LoneMember implements PageLink {
 
     end._subscribeLocal('text', (notice) => this.onNotice(notice))
     end.onClose(() => {
-      this.stop()
+      this.presenceTick.stop()
       participant._onLeft({ type: 'disconnected' })
     })
     // Held from its channel's open: before it, the channel reads disconnected.
@@ -85,7 +87,7 @@ class LoneMember implements PageLink {
     }
     const value = await request(this.end, req)
     if (req.__r === 'req-leave') {
-      this.stop()
+      this.presenceTick.stop()
       this.participant._onLeft({ type: 'left' })
       void this.end.close()
     }
@@ -141,40 +143,42 @@ class LoneMember implements PageLink {
         return participant._applyDemand(msg.track, msg)
       case 'demand-state':
         return participant._applyDemandState(msg.tracks)
-      case 'presence':
+      case 'p-presence':
         if (msg.after < this.presenceSeq) return
         participant._acceptPresence(msg.presence)
         heldPresenceChanged(this.room.id, participant.id, msg.presence)
         return
+      case 'presence':
+        return this.room.presence.apply(msg)
       case 'dm':
         return deliverDm(this.end, participant, inboxMessageFromWire(msg))
       case 'left':
-        this.stop()
+        this.presenceTick.stop()
         return participant._onLeft(leaveCauseFromWire(msg))
     }
   }
-
-  private stop(): void {
-    this.presenceTick.stop()
-    this.room.stopFollowing()
-  }
 }
 
+type LoneRoomOptions = { metadata: ParticipantStubMetadata; end: LoneMemberChannel }
+
 /** The room a `me` returned alone lists its watchers by: the roster and its events its stub sends once someone
- *  receives one of its tracks; it knows nobody before. The stub's channel carries no message of the room: a watcher's
- *  presence comes from the page's open room of the same id. */
+ *  receives one of its tracks, and the presence of those of them it listens to; it knows nobody before. */
 class LoneRoom implements RoomStateOwner {
   readonly mirror: RoomMirror
   readonly remotes: RoomRemotes
-  /** What stops following each watcher's presence on the page's open room. */
-  private readonly followed = new Map<string, () => void>()
+  /** Whose presence it wants: its channel's want. */
+  readonly presence: PresenceWant
+  private readonly end: LoneMemberChannel
 
-  constructor({ roomId }: ParticipantStubMetadata) {
+  constructor({ metadata: { roomId, id }, end }: LoneRoomOptions) {
+    this.end = end
     this.mirror = new RoomMirror({
       snapshot: { roomId, meta: [], metaSeq: 0, closed: false, members: [] },
       onMemberLeft: () => {},
       onMemberMeta: () => {},
     })
+    // Its stub's notices carry its own participant's presence.
+    this.presence = new PresenceWant({ model: this.mirror.model, holdsOnPage: (member) => member === id })
     const state = new RoomState({ model: this.mirror.model, owner: this })
     this.remotes = new RoomRemotes({ state, adder: 'app' })
   }
@@ -184,43 +188,12 @@ class LoneRoom implements RoomStateOwner {
   }
 
   onWantChanged(change: WantChange): void {
-    if (change.kind !== 'presence' || change.member === null) return
-    const { member, on } = change
-    if (on) return this.follow(member)
-    this.followed.get(member)?.()
-    this.followed.delete(member)
-    this.mirror.model.setPresence(member, null)
-  }
-
-  /** Copies `member`'s presence from a live room view of this id, switching if that view closes. */
-  private follow(member: string, exclude?: unknown): void {
-    for (const room of roomsOf(this.id)) {
-      if (room === exclude || room.state.model.closedCause !== null) continue
-      const entry = room.state.model.entry(member)
-      if (!entry) continue
-      const copy = () => void this.mirror.model.setPresence(member, entry.presence)
-      const stopPresence = room.state.onMemberPresence(copy, { entry, adder: 'app', options: undefined })
-      const stopClose = room.state.onClose(
-        () => {
-          if (this.followed.get(member) !== stop) return
-          this.followed.delete(member)
-          this.follow(member, room)
-        },
-        undefined,
-        'app',
-      )
-      const stop = () => {
-        stopPresence()
-        stopClose()
-      }
-      this.followed.set(member, stop)
-      return
-    }
-  }
-
-  stopFollowing(): void {
-    for (const stop of this.followed.values()) stop()
-    this.followed.clear()
+    if (change.kind !== 'presence') return
+    this.presence.change(change.member, change.on)
+    this.end._setWantParts((): ParticipantStubWantParts => {
+      const presence = this.presence.declare()
+      return presence === undefined ? {} : { presence }
+    })
   }
 
   reportCallbackError(error: unknown): void {

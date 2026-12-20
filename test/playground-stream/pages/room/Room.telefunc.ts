@@ -129,6 +129,7 @@ export {
   onJoinHiddenHeld,
   onWatchAsServer,
   onRenameWatcher,
+  onSetWatcherPresence,
   onWatcherLeaves,
 }
 
@@ -1813,6 +1814,10 @@ async function onWatchAsServer(roomId: string, names: string[], tracks: string[]
 /** The participant `onWatchAsServer()` joined as `name` takes the name `newName`. */
 async function onRenameWatcher(roomId: string, name: string, newName: string) {
   await entryOf(serverWatchers, `${roomId} ${name}`).setMeta({ name: newName })
+}
+
+async function onSetWatcherPresence(roomId: string, name: string, state: Record<string, unknown>) {
+  entryOf(serverWatchers, `${roomId} ${name}`).setPresence(state)
 }
 
 async function onWatcherLeaves(roomId: string, name: string) {

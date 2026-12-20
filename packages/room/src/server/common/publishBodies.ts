@@ -24,7 +24,7 @@ function unorderedEventBody(
     | RoomRosterEvent
     | RoomJoinedEvent
     | RoomDemandEvent
-    | Exclude<ParticipantStubNotice, { __r: 'presence' }>,
+    | Exclude<ParticipantStubNotice, { __r: 'presence' | 'p-presence' }>,
 ): PublishBody {
   return PublishBody.from({
     payload: stringify(event),
@@ -35,14 +35,16 @@ function unorderedEventBody(
 }
 
 /** The stream of a page's presence bodies, of which it holds at most one. */
-const PRESENCE_STREAM = 'presence'
+const PRESENCE_STREAM: RoomPresenceEvent['__r'] = 'presence'
 
-/** Presence, which a newer body replaces while no wire has taken it (the exchange sends none while one waits). */
-function presenceBody(event: RoomPresenceEvent | Extract<ParticipantStubNotice, { __r: 'presence' }>): PublishBody {
+/** Presence, which a newer body replaces while no wire has taken it (the exchange sends none while one waits). A
+ *  participant stub's notice of its own participant's presence goes on a stream of its own, named by its tag, so it
+ *  never takes the place of the presence of the people it lists. */
+function presenceBody(event: RoomPresenceEvent | Extract<ParticipantStubNotice, { __r: 'p-presence' }>): PublishBody {
   return PublishBody.from({
     payload: stringify(event),
     info: { seq: 0, timestamp: Date.now() },
-    stream: PRESENCE_STREAM,
+    stream: event.__r,
     lossy: true,
   })
 }

@@ -25,6 +25,7 @@ export type {
   RoomResult,
   RoomStubRequest,
   RoomWantParts,
+  ParticipantStubWantParts,
   PresenceEntry,
   RoomPresenceEvent,
   PresenceDeclaration,
@@ -203,6 +204,9 @@ type RoomWantParts = {
   presence?: true | string[]
 }
 
+/** What a participant stub's page wants besides its notices: whose presence it wants, of the people its notices name. */
+type ParticipantStubWantParts = { presence?: true | string[] }
+
 /** A member's presence, serialized, or `null` for none. */
 type PresenceEntry = [id: string, presence: string | null]
 
@@ -218,7 +222,8 @@ type PresenceDeclaration = { __r: 'presence'; entries: PresenceEntry[]; seq?: nu
 type ParticipantStubRequest = { __r: 'req-publish'; data: unknown; retain?: boolean } | MemberRequest
 
 /** Server→client notices on a participant stub. Its participant's own meta is a `p-meta` with its id, as on a room's
- *  channel. Once someone receives one of its tracks, the room's roster and its events follow, which name them. */
+ *  channel, and its own presence, as server code set it, a `p-presence`. Once someone receives one of its tracks, the
+ *  room's roster and its events follow, which name them, and the presence of those its page wants. */
 type ParticipantStubNotice =
   | ({ __r: 'left' } & WireLeaveCause)
   | RoomRosterEvent
@@ -234,7 +239,8 @@ type ParticipantStubNotice =
     }
   | ({ __r: 'demand'; track: TrackKey } & DemandChange)
   | { __r: 'demand-state'; tracks: TrackWatchState[] }
-  | { __r: 'presence'; presence: string | null; after: number }
+  | { __r: 'p-presence'; presence: string | null; after: number }
+  | RoomPresenceEvent
 
 /** Which members' streams a holder wants on the text lane: `all` for room-level listeners, or a specific member set for
  *  participant-scoped ones. */

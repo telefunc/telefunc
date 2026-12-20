@@ -305,7 +305,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   }
 
   /** Whose presence the stub's page wants, `null` for none, which the presence lane follows. */
-  presenceWanted(stub: RoomStub, wants: MemberWants | null): void {
+  presenceWanted(stub: RoomStub | RoomParticipantStub, wants: MemberWants | null): void {
     if (this.presenceExchange.want(stub, wants)) this.lanePlan.syncLanes()
   }
 
@@ -326,6 +326,11 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
 
   unfollowRoster(stub: RoomParticipantStub): void {
     this.rosterClients.delete(stub)
+  }
+
+  /** Whether the participant stub's client follows the roster and was sent every member, as the view holds them. */
+  rosterSentTo(stub: RoomParticipantStub): boolean {
+    return this.rosterClients.has(stub) && this.roster.sentTo(stub) && this.roster.settled
   }
 
   /** The end is at the page `key` names, or at its own (`PageIndex.place`); its page's people and wants are told in the
