@@ -449,6 +449,22 @@ describe('SQLite capture', () => {
     expect(await after()).toBe(1)
   })
 
+  it('reads the rows of a SELECT DISTINCT of a NOCASE column as an ordinary read does', async () => {
+    const { db } = open(
+      "create table t (id integer primary key, v text collate nocase); insert into t (v) values ('bb'), ('BB')",
+    )
+    const text = 'select distinct v from t'
+    const cell = await calls.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+      readLive(async () => db.prepare(text).all(), 'liveDatabaseOfFile()'),
+    )
+    let stale = 0
+    cell.onStale(() => stale++)
+    expect(cell.send()).toEqual(db.prepare(text).all())
+    db.prepare("insert into t (v) values ('cc')").run()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(stale).toBe(1)
+  })
+
   it('announces no change twice once a transaction rolled back', async () => {
     const { db } = open(TWO_ROWS)
     db.prepare("update t set x = 'c' where id = 1").run()

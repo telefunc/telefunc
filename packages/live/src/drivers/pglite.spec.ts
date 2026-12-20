@@ -1028,3 +1028,35 @@ describe('a live read of a table and a child table of it', () => {
     await pglite.close()
   })
 })
+
+describe('a live read of SELECT DISTINCT', () => {
+  it.each([
+    // `1.0` and `1.00` are one value, of two texts.
+    [
+      'a numeric column',
+      'select distinct x from n order by x',
+      'update n set v = 9 where id = 1',
+      'insert into n values (5, 3)',
+    ],
+    [
+      'an integer column, by the values it returned',
+      'select distinct v from n order by v',
+      'insert into n values (4, 1, 7)',
+      'insert into n values (5, 0, 9)',
+    ],
+  ])('of %s reads the rows an ordinary read does, and goes stale on a new value', async (_, text, quiet, write) => {
+    const pglite = await emptyPGlite()
+    await pglite.exec(`create table n (id int primary key, x numeric, v int);
+      insert into n values (1, 1.0, 7), (2, 1.00, 7), (3, 2.0, 8);`)
+    liveDatabaseOf(pglite, {})
+    const read = await watched(pglite, text)
+    const before = (await pglite.query(text)).rows
+    expect(read.rows).toEqual(before)
+    await written(pglite, quiet)
+    expect(read.stale()).toBe(0)
+    await written(pglite, write)
+    expect((await pglite.query(text)).rows).not.toEqual(before)
+    expect(read.stale()).toBe(1)
+    await pglite.close()
+  })
+})

@@ -4,6 +4,7 @@ export type { HiddenColumn, ScopedRead, Scoped, ScopedJoin, ScopedCorrelation, S
 
 import type { Catalog, Column, Table } from '../core/catalog.js'
 import { isAggregateCall, names, walk, type Node } from '../core/tree.js'
+import { hasCanonicalText } from '../core/types.js'
 import type { TableSet } from '../core/vocabulary.js'
 import type { Condition, ValueSource } from './condition.js'
 import { resolveColumn } from './filters.js'
@@ -234,7 +235,9 @@ function onlyTableOf(select: Node, scope: Scope | undefined): Scoped | undefined
   return [...scope.aliases.values()][0]
 }
 
-/** The columns of a plain `SELECT DISTINCT` listing only columns of its one table. */
+/** The columns of a plain `SELECT DISTINCT` listing only columns of its one table, each with one text per value: the
+ *  hidden columns are part of each output row, and rows the database calls equal must stay equal (`1.0` and `1.00`,
+ *  'bb' and 'BB' under `NOCASE`). */
 function distinctColumns(select: Node, top: Scope, analysis: Analysis): Column[] | undefined {
   const [alias] = analysis.aliases
   if (analysis.aliases.length !== 1 || top.aliases.get(alias!.name) !== alias || top.opaque.size > 0) return
@@ -251,7 +254,7 @@ function distinctColumns(select: Node, top: Scope, analysis: Analysis): Column[]
     if (found?.alias !== alias) return undefined
     columns.push(found!.column)
   }
-  return columns
+  return columns.every(hasCanonicalText) ? columns : undefined
 }
 
 // ── Result keys ──
