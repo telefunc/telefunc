@@ -181,7 +181,8 @@ class LiveRead {
 
   private mayEnter(result: Result, alias: TopAlias, row: Row, inserted: boolean): boolean {
     if (alias.nullable) {
-      // A row of the null-extended side only joins outer rows; every outer row is in a result the limit didn't cut.
+      // A row of the null-extended side only joins outer rows, which only the limit may leave out of the result: a side
+      // tested past its join's `ON` isn't `top` (`unpairFilteredSides()`).
       if (alias.partners.length === 0 || result.cut) return true
       return alias.partners.every(({ column, hidden }) => inResult(result, row[column.name], column, hidden))
     }

@@ -62,6 +62,7 @@ function analyzeSelect(stmt: Node, parent: Scope | undefined, analysis: Analysis
   for (const clause of [stmt.groupClause, stmt.havingClause, stmt.distinctClause, stmt.windowClause, stmt.valuesLists])
     analyzeExpression(clause, scope, analysis, { outputOnly: flags.outputOnly })
   analyzeOrdering(stmt, scope, analysis)
+  if (flags.top) unpairFilteredSides(stmt, from)
   tieAliases(edges, flags)
   return scope
 }
@@ -102,6 +103,28 @@ function analyzeFilter(filter: Filter, scope: Scope, analysis: Analysis, flags: 
     analyzeExists(negated, scope, analysis, { ...subFlags, negated: true })
   else if (outer && isInSubquery(sublink)) analyzeIn(sublink, scope, analysis, subFlags)
   else analyzeSublinks(conjunct, scope, analysis, subFlags)
+}
+
+/** A null-extended side tested past its join's `ON` (in the `WHERE`, an inner join's `ON`, or the order of a page) may
+ *  take the outer rows it attaches to out of the result, or bring them in: its rows are judged by its condition alone,
+ *  not by those rows. */
+function unpairFilteredSides(stmt: Node, { scope, filters }: FromItems): void {
+  const tests = filters.filter((filter) => !filter.nullableOnly).map((filter) => filter.conjunct)
+  if (stmt.limitCount || stmt.limitOffset) tests.push(stmt.sortClause)
+  for (const [name, alias] of scope.aliases)
+    if (alias.nullable && alias.role === 'top' && mayUse(tests, name, alias.table)) alias.role = 'other'
+}
+
+/** Whether `node` may use a column of the alias `name` of `table`, in its subqueries too. */
+function mayUse(node: unknown, name: string, table: Table): boolean {
+  let uses = false
+  walk(node, (key, value) => {
+    if (key !== 'ColumnRef') return
+    const fields = names(value.fields)
+    const column = fields.at(-1)!
+    if (fields.length >= 2 ? fields.at(-2) === name : column === name || table.column.has(column)) uses = true
+  })
+  return uses
 }
 
 /** Ties each alias to the one an equality names: an output-only subquery's table to the outer row it fills, an outer

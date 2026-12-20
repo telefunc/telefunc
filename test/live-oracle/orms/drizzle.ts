@@ -11,6 +11,7 @@ import {
   exists,
   gt,
   inArray,
+  isNull,
   like,
   lt,
   max,
@@ -231,6 +232,21 @@ function createDrizzle(
           .from(todos)
           .leftJoin(tags, eq(tags.todoId, todos.id))
           .where(eq(todos.userId, user))
+          .orderBy(todos.id, tags.id),
+      // The left join's side decides which todos are in the result: its rows aren't judged by the todos they join.
+      untaggedTodos: ({ user }) =>
+        db
+          .select({ id: todos.id })
+          .from(todos)
+          .leftJoin(tags, eq(tags.todoId, todos.id))
+          .where(and(eq(todos.userId, user), isNull(tags.id)))
+          .orderBy(todos.id),
+      todosTagged: ({ low }) =>
+        db
+          .select({ id: todos.id, tag: tags.id })
+          .from(todos)
+          .leftJoin(tags, eq(tags.todoId, todos.id))
+          .where(eq(tags.name, `tag ${low}`))
           .orderBy(todos.id, tags.id),
       tagLog: ({ low, high }) =>
         db

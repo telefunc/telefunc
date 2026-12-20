@@ -1,7 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { PGlite } from '@electric-sql/pglite'
 import { citext } from '@electric-sql/pglite/contrib/citext'
-import { sql } from 'drizzle-orm'
+import { eq, isNull, sql } from 'drizzle-orm'
+import { integer, pgTable } from 'drizzle-orm/pg-core'
 import { drizzle } from 'drizzle-orm/pglite'
 import { REQUEST_CONTEXT } from 'telefunc'
 import { describe, expect, it } from 'vitest'
@@ -959,6 +960,42 @@ describe('a live read of a table and a child table of it', () => {
       'update c set w = 1',
       'update c set pid = 4',
     ],
+    [
+      'the side of a left join its WHERE tests, whose row leaves',
+      'select p.id from p left join c on p.id = c.pid where c.id is null order by p.id',
+      'update c set w = 1',
+      'delete from c where id = 10',
+    ],
+    [
+      'the side of a left join its WHERE tests, whose row enters',
+      'select p.id from p left join c on p.id = c.pid where c.v = 1 order by p.id',
+      'update c set w = 1',
+      'insert into c values (12, 3, 1, 0)',
+    ],
+    [
+      'the side of a left join its WHERE tests, whose row changes',
+      'select p.id from p left join c on p.id = c.pid where c.v = 1 order by p.id',
+      'update c set w = 1',
+      'update c set v = 1 where id = 11',
+    ],
+    [
+      'the side of a right join its WHERE tests',
+      'select p.id from c right join p on p.id = c.pid where c.id is null order by p.id',
+      'update c set w = 1',
+      'delete from c where id = 10',
+    ],
+    [
+      'the side of a left join a page is ordered by',
+      'select p.id from p left join c on p.id = c.pid order by c.v nulls first, p.id limit 1',
+      'update c set w = 1',
+      'delete from c where id = 10',
+    ],
+    [
+      'the side of a left join, by the rows it attaches to',
+      'select p.id, c.v from p left join c on p.id = c.pid order by p.id, c.id',
+      'insert into c values (12, 99, 1, 0)',
+      'insert into c values (13, 3, 1, 0)',
+    ],
   ])('reads the rows an ordinary read does, and watches %s', async (_, text, quiet, write) => {
     const pglite = await emptyPGlite()
     await pglite.exec(SCHEMA)
@@ -971,6 +1008,23 @@ describe('a live read of a table and a child table of it', () => {
     await written(pglite, write)
     expect((await pglite.query(text)).rows).not.toEqual(before)
     expect(read.stale()).toBe(1)
+    await pglite.close()
+  })
+
+  it('watches the side of a Drizzle left join its where() tests', async () => {
+    const pglite = await emptyPGlite()
+    await pglite.exec(SCHEMA)
+    const p = pgTable('p', { id: integer('id').primaryKey(), v: integer('v') })
+    const c = pgTable('c', { id: integer('id').primaryKey(), pid: integer('pid'), v: integer('v') })
+    const db = liveDrizzle(drizzle(pglite))
+    const read = () => db.select({ id: p.id }).from(p).leftJoin(c, eq(p.id, c.pid)).where(isNull(c.id)).orderBy(p.id)
+    const live = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => read().live())
+    let stale = 0
+    live.onStale(() => stale++)
+    expect(live.send()).toEqual(await read())
+    await written(pglite, 'delete from c where id = 10')
+    expect(await read()).toEqual([{ id: 1 }, { id: 3 }, { id: 4 }])
+    expect(stale).toBe(1)
     await pglite.close()
   })
 })
