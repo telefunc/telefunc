@@ -425,18 +425,12 @@ class LiveDatabase {
     return {
       text: this.engine.session!.role,
       values: [known],
-      done: (rows: Rows | undefined) => this.roleAnswered(session, rows, generation),
+      done: (rows: Rows | undefined) => {
+        // Unanswered, the role stays unknown, and the next write asks again.
+        const role = this.learnAccess(rows, generation)
+        if (role !== undefined) session.roleAnswered(role)
+      },
     }
-  }
-
-  /** Files `ROLE_QUERY`'s answer; nothing when it failed (the role stays unknown, and the next write asks again), or
-   *  the schema changed since it was asked (`generation`). */
-  private roleAnswered(session: ConnectionSession, rows: Rows | undefined, generation: number): void {
-    const answer = rows?.[0]?.[0]
-    if (!answer || generation !== this.generation) return
-    const { role, access } = accessAnswered(answer)
-    session.roleAnswered(role)
-    if (access) this.access.set(role, access)
   }
 
   /** A query of ours learning what the connection's role sees of the tables, when that isn't known yet (Postgres). */
@@ -448,13 +442,14 @@ class LiveDatabase {
     return [{ text: asked.access, values: [], done: (rows) => this.learnAccess(rows, generation) }]
   }
 
-  /** Files `ACCESS_QUERY`'s answer under the role it ran as; nothing when it failed (the next statement asks again), or
-   *  the schema changed since it was asked (`generation`). */
-  private learnAccess(rows: Rows | undefined, generation: number): void {
+  /** Files the answer of `ACCESS_QUERY` or `ROLE_QUERY` under the role it ran as, which it returns; nothing when it
+   *  failed (the next statement asks again), or the schema changed since it was asked (`generation`). */
+  private learnAccess(rows: Rows | undefined, generation: number): string | undefined {
     const answer = rows?.[0]?.[0]
-    if (!answer || generation !== this.generation) return
+    if (!answer || generation !== this.generation) return undefined
     const { role, access } = accessAnswered(answer)
     if (access) this.access.set(role, access)
+    return role
   }
 
   /** A `COMMIT`: when its transaction changed tables the catalog can't name, queries of ours name them first. `chain`:
