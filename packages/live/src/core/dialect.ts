@@ -73,9 +73,13 @@ function* topLevel<T extends Token>(tokens: readonly T[]): Generator<[index: num
 /** `Dialect.topLevelFrom()` over the statement's tokens. */
 function topLevelFromIn(tokens: readonly Token[]): number | undefined {
   let seenSelect = false
+  const words: (string | undefined)[] = []
   for (const [, token] of topLevel(tokens)) {
+    // `a IS [NOT] DISTINCT FROM b` compares two values.
+    const comparing = words.at(-1) === 'distinct' && (words.at(-2) === 'is' || words.at(-2) === 'not')
+    words.push(token.word)
     if (token.word === 'select') seenSelect = true
-    else if (seenSelect && token.word === 'from') return token.start
+    else if (seenSelect && token.word === 'from' && !comparing) return token.start
   }
   return undefined
 }

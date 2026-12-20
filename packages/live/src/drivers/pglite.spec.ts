@@ -1014,6 +1014,12 @@ describe('a live read of a table and a child table of it', () => {
       'insert into p values (6, 9)',
       'insert into p values (5, 0)',
     ],
+    [
+      'its rows, listing a column compared with IS DISTINCT FROM',
+      'select id, id is distinct from 1 as other from p order by id',
+      'update c set w = 1',
+      'insert into p values (5, 0)',
+    ],
   ])('reads the rows an ordinary read does, and watches %s', async (_, text, quiet, write) => {
     const pglite = await emptyPGlite()
     await pglite.exec(SCHEMA)
