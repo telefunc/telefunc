@@ -59,6 +59,15 @@ describe('SSE reconcile watchdog', () => {
   })
 })
 
+/** The frames a batch POST's `body` carries, past its metadata, each a view of the body. */
+function batchFrames(body: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer>[] {
+  const view = new DataView(body.buffer, body.byteOffset, body.byteLength)
+  const frames: Uint8Array<ArrayBuffer>[] = []
+  for (let at = 4 + view.getUint32(0); at < body.length; at += 4 + view.getUint32(at))
+    frames.push(body.subarray(at + 4, at + 4 + view.getUint32(at)))
+  return frames
+}
+
 /** A batch SSE transport behind a proxy that answers a POST body past `limit` with a 413, learned from `learned` on. */
 function cappedTransport(
   limit: number,
@@ -77,16 +86,8 @@ function cappedTransport(
     // The proxy refuses a streaming upload: the page sends in batch POSTs.
     if (!(init?.body instanceof Blob)) return new Response(null, { status: 400 })
     const body = new Uint8Array(await init.body.arrayBuffer())
-    const view = new DataView(body.buffer)
-    const frames: Uint8Array[] = []
-    const tags: number[] = []
-    for (let at = 4 + view.getUint32(0); at < body.length; at += 4 + view.getUint32(at)) {
-      const frame = body.subarray(at + 4, at + 4 + view.getUint32(at))
-      const tag = frame[0]
-      assert(tag !== undefined)
-      frames.push(frame)
-      tags.push(tag)
-    }
+    const frames = batchFrames(body)
+    const tags = frames.map((frame) => defined(frame[0]))
     const answerInit = refusal ?? { status: body.length <= limit ? 200 : 413 }
     refusal = null
     const status = answerInit.status ?? 200
@@ -290,10 +291,7 @@ describe('SSE batch POSTs behind a size cap, on the server', () => {
       // The proxy refuses a streaming upload: the page sends in batch POSTs.
       if (!(init.body instanceof Blob)) return new Response(null, { status: 400 })
       const body = new Uint8Array(await init.body.arrayBuffer())
-      const view = new DataView(body.buffer)
-      const frames: DecodedFrame[] = []
-      for (let at = 4 + view.getUint32(0); at < body.length; at += 4 + view.getUint32(at))
-        frames.push(decode(body.slice(at + 4, at + 4 + view.getUint32(at))))
+      const frames = batchFrames(body).map(decode)
       const toServer = async () => {
         const answer = await handleSseChannelRequest(new Request(url, { ...init, body }), undefined)
         return new Response(answer.body as BodyInit, {
@@ -365,10 +363,11 @@ describe('SSE batch POSTs behind a size cap, on the server', () => {
         const taken = () => posts.filter(({ status }) => status === 200)
         await vi.waitFor(() => expect(taken().some(({ frames }) => asks(frames, ix))).toBe(true), { timeout: 3_000 })
         expect(posts.filter(({ status }) => status === 413).map(({ frames }) => asks(frames, ix))).toEqual([true])
-        const lastData = taken().findIndex(({ frames }) => seqs(frames, ix).includes(32))
-        const demand = taken().findIndex(({ frames }) => asks(frames, ix, BYTES_AXIS))
+        const accepted = taken().flatMap(({ frames }) => frames)
+        const lastData = accepted.findIndex((f) => f.tag === TAG.BINARY && f.index === ix && f.seq === 32)
+        const demand = accepted.findIndex((f) => asks([f], ix, BYTES_AXIS))
         expect(lastData).not.toBe(-1)
-        expect(demand).toBeGreaterThanOrEqual(lastData)
+        expect(demand).toBeGreaterThan(lastData)
         reads.resolve()
         await vi.waitFor(() => expect(read).toBe(32))
       } finally {
@@ -412,7 +411,7 @@ describe('SSE batch POSTs behind a size cap, on the server', () => {
         await vi.advanceTimersByTimeAsync(1_000 * (retryAfterS ?? 0) + SSE_FLUSH_THROTTLE_MS + 100)
         expect(await answered).toBe('got:ok')
         const after = posts.slice(refusedAt).map(({ frames }) => frames)
-        expect(after.filter((frames) => seqs(frames, ix).length > 0 || asks(frames, ix))).toEqual([])
+        expect(after.some((frames) => seqs(frames, ix).length > 0 || asks(frames, ix))).toBe(false)
       } finally {
         vi.useRealTimers()
         other.abort()
