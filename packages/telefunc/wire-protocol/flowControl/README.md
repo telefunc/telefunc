@@ -1,6 +1,6 @@
 # Flow control
 
-Internal wire scheduling, path estimation, and per-channel credit (`WIRE_VERSION = 8`).
+Internal wire scheduling, path estimation, and per-channel credit (`WIRE_VERSION = 9`).
 
 ## Components
 
@@ -19,7 +19,7 @@ Internal wire scheduling, path estimation, and per-channel credit (`WIRE_VERSION
 
 ```
                 client                                    server
-  WS up         SocketSender ── messages ──────────────▶  Fragments, Ingress
+  WS up         SocketSender ── messages / CF upload POSTs ▶  Fragments, Ingress
   WS down       Fragments, Ingress ◀──────── messages ──  SocketSender
   SSE down      Fragments, Ingress ◀────────── events ──  StreamSender
   SSE up stream StreamSender ── upload records ────────▶  Fragments, Ingress
