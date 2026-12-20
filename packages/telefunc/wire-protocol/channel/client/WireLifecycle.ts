@@ -773,6 +773,8 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     if (this.closed) return
     this.upgrade.stop()
     this.transport.detachHeartbeat()
+    // The wire is lost, not left: its socket closes without ending the session on the server.
+    this.transport.abandonActiveTransport()
     this.transport.dispose()
     this.transport = TRANSPORT_REGISTRY[CHANNEL_TRANSPORT.SSE](this.connectionOptions, this)
     this.handleTransportLoss(null)
