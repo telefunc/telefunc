@@ -24,6 +24,21 @@ const RAW_READS: Record<string, RawRead> = {
   openTodos: (sql, { user }) => sql`select id, priority from open_todos where user_id = ${user} order by id`,
   heavyUsers: (sql, { high }) =>
     sql`select user_id from todos group by user_id having sum(priority) > ${high * 3} order by user_id`,
+  // The value an `IN` tests is a query of its own, and so is a value of a `VALUES` list.
+  topPriorityDone: (sql) =>
+    sql`select id from users where (select max(priority) from todos where todos.user_id = users.id)
+      in (select priority from todos where done) order by id`,
+  lastDoneUser: (sql) => sql`select id from users where id in (values ((select max(user_id) from todos where done)))`,
+  // A user with no todo: a row of the outer join's nullable side the filter needs absent.
+  usersWithoutTodos: (sql) =>
+    sql`select users.id from users left join todos on todos.user_id = users.id where todos.id is null order by users.id`,
+  // Equal values of a `DISTINCT` column may be told apart by their text (`1.10` and `1.1`).
+  distinctPriorities: (sql) => sql`select distinct priority from todos order by priority`,
+  distinctAmounts: (sql) => sql`select distinct amount from todos order by amount`,
+  // `3` is the star's third column, `team`.
+  firstByTeam: (sql) => sql`select *, id as k from users order by 3, id limit 2`,
+  priorityOther: (sql, { user, low }) =>
+    sql`select id, priority is distinct from ${low} as other from todos where user_id = ${user} order by id`,
 }
 
 /** Reads in Postgres's SQL only. */
