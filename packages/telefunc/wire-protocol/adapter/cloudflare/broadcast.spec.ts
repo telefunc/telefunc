@@ -37,6 +37,8 @@ import { Broadcast, ServerBroadcast } from '../../channel/server/ServerBroadcast
 import { getChannelMux } from '../../channel/server/ChannelMux.js'
 import { onBug } from '../../../node/server/runTelefunc/onBug.js'
 import { raceTimeout } from '../../../utils/raceTimeout.js'
+import { getOrCreate } from '../../../utils/getOrCreate.js'
+import type { Links } from './Links.js'
 
 vi.mock('cloudflare:workers', () => ({ RpcTarget: class {} }))
 
@@ -572,6 +574,9 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
     const presences: Exclude<PresenceCall, { op: 'grant' }>[] = []
     /** How many grants the members asked the authority for. */
     const grants = { asked: 0 }
+    const outgoing = new Map<string, Links>()
+    /** The Durable Object's one pool of outgoing links. */
+    const linksOf = ({ name }: { name: string }) => getOrCreate(outgoing, name, () => broadcast.links())
     const binding = createBasicBinding({
       onPresence(_id, call, apply) {
         if (call.op === 'grant') {
@@ -591,8 +596,8 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
           return answer
         })()
       },
-      onPublish: (_id, request) => broadcast.publishToSubscribers(authority, broadcast.links(), request),
-      onForward: (_id, request) => broadcast.forwardToBucket(broadcast.links(), request),
+      onPublish: (id, request) => broadcast.publishToSubscribers(authority, linksOf(id), request),
+      onForward: (id, request) => broadcast.forwardToBucket(linksOf(id), request),
       // Each member Durable Object takes deliveries in its own session.
       async onDeliver(id, request) {
         if (state.waitForDelivery) await state.waitForDelivery()
