@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { Ingress } from './Ingress.js'
 import { PathEstimate } from './PathEstimate.js'
+import { LossyStream } from '../channel/LossyStream.js'
 import { TaskEnd } from './TaskEnd.js'
 import { decode, type Receipt } from '../wire/frame.js'
 import { TAG } from '../wire/tags.js'
@@ -363,6 +364,58 @@ describe('the lossy pace', () => {
     const now = performance.now()
     expect(path.fallsBehind(2 * (path.baseRtt + LOSSY_CONFIRM_SLACK_MS) * path.rate, now, now)).toBe(false)
     expect(path.fallsBehind(1, now - (path.baseRtt + LOSSY_CONFIRM_SLACK_MS + 1), now)).toBe(true)
+  })
+
+  // A path that held data at 512 B/ms stands idle: its rate stays the prior its lossy pace starts from, though the path
+  // may be faster now.
+  test('values fall behind by their wait alone after the path stood idle, its rate kept', () => {
+    const { path, send, deliver } = link({ rate: 512, oneWay: 2 })
+    path.rests(true)
+    send(65_536)
+    deliver()
+    path.rests(false)
+    const before = performance.now()
+    expect(path.fallsBehind(524_288, before, before)).toBe(true)
+    const rate = path.rate
+    vi.advanceTimersByTime(18_500)
+    path.handed(65_536)
+    const now = performance.now()
+    expect(path.rate).toBe(rate)
+    expect(path.fallsBehind(524_288, now, now)).toBe(false)
+    expect(path.fallsBehind(524_288, now - (path.baseRtt + LOSSY_CONFIRM_SLACK_MS + 1), now)).toBe(true)
+  })
+
+  // Twenty values wait for room: a burst that waited less than a round trip and the slack goes whole as room returns, one
+  // that waited longer goes as its newest.
+  test('values that waited past a round trip and the slack give way to the newest as room returns', () => {
+    const path = new PathEstimate()
+    let room = false
+    const wakes: (() => boolean)[] = []
+    const handed: number[] = []
+    const stream = new LossyStream<number>({
+      path: () => ({
+        takes: () => room,
+        fallsBehind: (bytes, oldestAt, now) => path.fallsBehind(bytes, oldestAt, now),
+        wakeOnRoom: (wake) => wakes.push(wake),
+      }),
+      hand: (value) => handed.push(value),
+      hold() {},
+      letGo() {},
+      dropReplaceable() {},
+      outOfCredit: () => false,
+      bytes: () => 65_536,
+    })
+    const burst = (waitMs: number) => {
+      room = false
+      handed.length = 0
+      for (let value = 1; value <= 20; value++) stream.send(value)
+      vi.advanceTimersByTime(waitMs)
+      room = true
+      for (let wake = wakes.shift(); wake !== undefined; wake = wakes.shift()) wake()
+      return handed
+    }
+    expect(burst(1)).toEqual(Array.from({ length: 20 }, (_, i) => i + 1))
+    expect(burst(LOSSY_CONFIRM_SLACK_MS + 1)).toEqual([20])
   })
 })
 

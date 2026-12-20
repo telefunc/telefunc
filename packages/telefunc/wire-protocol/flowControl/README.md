@@ -22,7 +22,7 @@ any  ──queue, or lossy value held once measured──▶ contested ──4 q
 
 A **queue** is a forward leg past its least by more than `max(QUEUE_SLACK_MS, baseRtt / 4)` where arrivals spread out past their sends. A **quiet round** is a timed receipt with no queue, a cadence after the last. A `calm` path takes a lossy value where it is empty or has room. A `measuring` path with a rate and a `contested` one pace lossy values (`takesLossy()`) through a gain cycle, a cadence a round, `[1.25, 0.75, 1, 1, 1, 1, 1, 1]` as in BBR's ProbeBW, its drain round at 1× where no queue stands: its probe round repeats while no queue stands and it raised the capacity or held a value back. A path that comes back from idle paces them at 1.25× its prior capacity till a receipt confirms or replaces it. A value that finds no room waits in its `LossyStream`, where a newer one takes the place of those waiting once they fall behind the path (`fallsBehind()`).
 
-The capacity is the fastest of the last ten delivery rates sampled (`sampled()`): what was read since the mark went, over the longer of the span its sends took and the span its receipts took. A rate of only what the sender had may raise it, never lower it. An ask's busy run raises it too where it ran faster (`time()`), till the next sample.
+The capacity is the fastest of the last ten delivery rates sampled since the path last stood idle (`sampled()`): what was read since the mark went, over the longer of the span its sends took and the span its receipts took. A rate of only what the sender had may raise it, never lower it. An ask's busy run raises it too where it ran faster (`time()`), till the next sample.
 
 ## Components
 

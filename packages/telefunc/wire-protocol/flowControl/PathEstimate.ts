@@ -83,9 +83,9 @@ class PathEstimate {
   private lossyWent = false
   /** In bytes per ms, the fastest of the last `BUSY_ROUNDS` delivery rates sampled, or an ask's busy run's where faster,
    *  till the next sample (`time`); 0 until one measures it. A quiet path keeps it, as a prior once it stood idle
-   *  (`onPrior`). */
+   *  (`onPrior`), which the next sample replaces. */
   private capacity = 0
-  /** The last `BUSY_ROUNDS` delivery rates sampled, each with whether the path bound it. */
+  /** The last `BUSY_ROUNDS` delivery rates sampled since the path last stood idle, each with whether the path bound it. */
   private readonly rounds: { rate: number; pathBound: boolean }[] = []
   /** When a receipt last said more was read, and when the mark it timed went: a delivery rate spans from them. */
   private deliveredAt = 0
@@ -374,8 +374,10 @@ class PathEstimate {
   }
 
   /** The path stood idle past `LOSSY_RTT_WINDOW_MS` and data comes again at `now`: its capacity is a prior, at whose pace
-   *  lossy values go, its probe's first round under way. */
+   *  lossy values go, its probe's first round under way. Its rounds say nothing of the path now, which may have changed:
+   *  no lossy value falls behind by its time on the path till a new round the path bound measures it. */
   private resume(now: number): void {
+    this.rounds.length = 0
     this.onPrior = true
     this.cycleAt = now
     this.lossyAt = now
@@ -528,8 +530,8 @@ class PathEstimate {
 
   /** Whether lossy values of `bytes`, the oldest waiting since `oldestAt`, fall behind the path, so a newer one takes
    *  their place: the path carries the last of them no sooner than a round trip, its feedback's gap and the slack after
-   *  the oldest began to wait. Their time on the path counts once a round the path bound measured it: one only the
-   *  sender bound says just that the path carries at least as much. */
+   *  the oldest began to wait. Their time on the path counts once a round the path bound measured it since the path last
+   *  stood idle: one only the sender bound says just that the path carries at least as much. */
   fallsBehind(bytes: number, oldestAt: number, now: number): boolean {
     const carried = this.rounds.some((round) => round.pathBound) ? bytes / this.capacity : 0
     return now - oldestAt + carried > this.round + this.feedbackGap + LOSSY_CONFIRM_SLACK_MS
