@@ -560,6 +560,23 @@ describe('SQLite capture', () => {
     expect([await text(), await number()]).toEqual([1, 1])
   })
 
+  it('announces the writes of a row whose primary key has a NULL, and nothing to a read of another row', async () => {
+    const { db } = open(`create table t (a integer not null, b integer, x text, primary key (a, b));
+      insert into t values (1, 3, 'one'), (2, null, 'two'), (3, null, 'three')`)
+    const [deleted, updated, other] = [
+      await watch(db, 'select * from t where a = 2'),
+      await watch(db, 'select * from t where a = 3'),
+      await watch(db, 'select * from t where a = 1'),
+    ]
+    db.prepare('delete from t where a = 2').run()
+    db.prepare('update t set b = 3 where a = 3').run()
+    expect(db.prepare('select a, b from t').all()).toEqual([
+      { a: 1, b: 3 },
+      { a: 3, b: 3 },
+    ])
+    expect([await deleted(), await updated(), await other()]).toEqual([1, 1, 0])
+  })
+
   it("announces a change of a BLOB's bytes, which may not be text, and nothing when they stay", async () => {
     const { db } = open("create table t (id integer primary key, data blob); insert into t values (1, x'ff0001')")
     const stale = await watch(db, 'select * from t where id = 1')

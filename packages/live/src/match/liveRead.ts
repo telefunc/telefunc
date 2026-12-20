@@ -27,9 +27,9 @@ type Result = {
   cut: boolean
   /** The offset may have skipped rows: its value isn't known to be 0. */
   skipped: boolean
-  /** A hidden column's canonical keys of its values; `undefined` entries can't be keyed. Keyed when a change first
-   *  asks: most results are replaced by a refetch before any change does. */
-  values(hidden: number): Set<string | undefined>
+  /** A hidden column's canonical keys of its values, `null` for a `NULL`; `undefined` entries can't be keyed. Keyed
+   *  when a change first asks: most results are replaced by a refetch before any change does. */
+  values(hidden: number): Set<string | null | undefined>
   first: HiddenValue[] | undefined
   last: HiddenValue[] | undefined
   /** Per join seed: the keys of its values, plus those of matching rows written since; `undefined`: unknown. */
@@ -277,7 +277,7 @@ class LiveRead {
   /** `seedRow`: the seeds, when no row carries them. */
   private resultOf(rows: HiddenValue[][], seedRow: (string | null)[] | undefined): Result {
     const { sort, aliases, hiddenColumns, distinct } = this.shape
-    const keyed = new Map<number, Set<string | undefined>>()
+    const keyed = new Map<number, Set<string | null | undefined>>()
     const values = (hidden: number) => {
       let keys = keyed.get(hidden)
       if (!keys) keyed.set(hidden, (keys = keysOf(rows, hidden, hiddenColumns[hidden]?.column)))
@@ -376,11 +376,11 @@ function rowKey(columns: { column: Column }[], row: Row): string | undefined {
 }
 
 /** The keys of one hidden column's values in `rows`. */
-function keysOf(rows: HiddenValue[][], hidden: number, column: Column | undefined): Set<string | undefined> {
-  const keys = new Set<string | undefined>()
+function keysOf(rows: HiddenValue[][], hidden: number, column: Column | undefined): Set<string | null | undefined> {
+  const keys = new Set<string | null | undefined>()
   for (const row of rows) {
     const text = row[hidden]
-    if (text !== null && text !== undefined) keys.add(column ? valueKey(text, column) : undefined)
+    keys.add(text === null ? null : text !== undefined && column ? valueKey(text, column) : undefined)
   }
   return keys
 }
@@ -413,7 +413,7 @@ function wasInResult(result: Result, alias: TopAlias, row: Row): boolean {
   for (const { column, hidden } of [...alias.partners, ...alias.joins]) {
     if (hidden !== undefined && !inResult(result, row[column.name], column, hidden)) return false
   }
-  return alias.primaryKey.every(({ column, hidden }) => inResult(result, row[column.name], column, hidden))
+  return alias.primaryKey.every(({ column, hidden }) => keyInResult(result, row[column.name], column, hidden))
 }
 
 function mayHavePartner(result: Result, join: Join, row: Row, inserted: boolean): boolean {
@@ -434,6 +434,13 @@ function growSeeds(seeds: Result['seeds'], alias: TopAlias, row: Row): void {
     // Past the limit, as for a result listing too many: unknown.
     if ((seeds.get(seed)?.size ?? 0) > SEED_LIMIT) seeds.set(seed, undefined)
   }
+}
+
+/** A primary key's `NULL`, which SQLite allows, was in the result when a row of it had one. */
+function keyInResult(result: Result, text: string | null | undefined, column: Column, hidden: number): boolean {
+  if (text !== null) return inResult(result, text, column, hidden)
+  const values = result.values(hidden)
+  return values.has(null) || values.has(undefined)
 }
 
 function inResult(result: Result, text: string | null | undefined, column: Column, hidden: number): boolean {
