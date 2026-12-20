@@ -1255,12 +1255,14 @@ class SseTransport implements UpgradeSource {
     return new Promise((resolve) => this.drainCallbacks.push(resolve))
   }
 
-  /** Nothing waits to go on the wire, or no wire is left for it to go on. */
+  /** Nothing waits to go on the wire but a PING, which tells the server only that the wire lives, or no wire is left
+   *  for it to go on. */
   private isDrained(): boolean {
     if (!this.hasWire()) return true
     const { streamRequest } = this
     const uploading = streamRequest.tag === 'active' && streamRequest.upload.sender.waiting.size > 0
-    return !this.flushing && this.outbox.length === 0 && this.held.length === 0 && !uploading && !this.demandReady
+    const queued = this.outbox.some(({ frame }) => readTag(frame) !== TAG.PING)
+    return !this.flushing && !queued && this.held.length === 0 && !uploading && !this.demandReady
   }
 
   private settleDrained(): void {

@@ -159,7 +159,7 @@ type ClientChannelTransport = {
   /** Liveness builds the Heartbeat and hands it over; the transport then reports to it each read that delivered. */
   attachHeartbeat(heartbeat: Heartbeat): void
   detachHeartbeat(): void
-  /** Settles once the frames it was handed have left it, or its wire is gone. */
+  /** Settles once the frames it was handed have left it, a PING aside, or its wire is gone. */
   drained(): Promise<void>
   /** `pageLeft`: the page left for good, which a WebSocket says in its close code. */
   dispose(reason?: 'pageLeft'): void
