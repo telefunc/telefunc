@@ -59,14 +59,14 @@ function testRedisRoomCrossInstance() {
         expect(observed).to.deep.equal({ ok: true, instance: 'B', received: [message] })
       })
 
-      await request('a', '/api/room-cross-instance/presence', roomId, 'POST', { x: 42 })
+      await request('a', { path: '/api/room-cross-instance/presence', roomId, method: 'POST', body: { x: 42 } })
       await retry(10_000, async () => {
-        const observed = await request('b', '/api/room-cross-instance/presence', roomId)
+        const observed = await request('b', { path: '/api/room-cross-instance/presence', roomId })
         expect(observed).to.deep.equal({ ok: true, instance: 'B', presence: { A: { x: 42 } } })
       })
-      await request('a', '/api/room-cross-instance/presence', roomId, 'POST', null)
+      await request('a', { path: '/api/room-cross-instance/presence', roomId, method: 'POST', body: null })
       await retry(10_000, async () => {
-        const observed = await request('b', '/api/room-cross-instance/presence', roomId)
+        const observed = await request('b', { path: '/api/room-cross-instance/presence', roomId })
         expect(observed).to.deep.equal({ ok: true, instance: 'B', presence: {} })
       })
     } finally {
