@@ -145,13 +145,7 @@ function catalogOf(answer: string, changeLog: boolean): Catalog {
     functions: new Set(),
     writingFunctions: new Set(),
     functionsSettingSession: new Set(),
-    calls: (node) => {
-      const called: string[] = []
-      walk(node, (key, call) => {
-        if (key === 'FuncCall') called.push(names(call.funcname).at(-1)!)
-      })
-      return called
-    },
+    calls: calledFunctions,
     volatileFunctions: new Set(VOLATILE_FUNCTIONS),
     // By the names the lowering calls them, too.
     aggregates: new Set((row.aggregates ?? BUILT_IN_AGGREGATES).flatMap((name) => [name, AGGREGATES[name] ?? name])),
@@ -185,22 +179,41 @@ function catalogOf(answer: string, changeLog: boolean): Catalog {
     }
     // Foreign keys act only while `PRAGMA foreign_keys` is on. A connection without a change log may turn them on after
     // the catalog loaded: their actions count, but no row is taken to have a parent before they're on.
-    for (const key of row.foreignKeys || !changeLog ? keysOf(t.keys) : []) {
-      const parent = tables.get(`main.${lowerCase(key.parent)}`)
-      if (!parent) continue
-      const parentColumn = key.column && (key.parentColumn ?? parent.primaryKey[0])
-      const columns = key.column && parentColumn ? { column: key.column, parentColumn } : {}
-      parent.referencedBy.push({ table: table.id, ...columns, onDelete: key.onDelete, onUpdate: key.onUpdate })
-      // A deferred key is checked when its transaction commits: until then a row may reference one not inserted yet.
-      if (row.foreignKeys && columns.column && !deferring.has(table.id))
-        table.references.push({ column: columns.column, parent: parent.id, parentColumn: columns.parentColumn })
-    }
+    const keys = row.foreignKeys || !changeLog ? keysOf(t.keys) : []
+    // A deferred key is checked when its transaction commits: until then a row may reference one not inserted yet.
+    addForeignKeys(table, keys, { tables, checked: Boolean(row.foreignKeys) && !deferring.has(table.id) })
   }
   for (const [tableName, sql] of row.triggers) {
     const table = tables.get(`main.${lowerCase(tableName)}`)
     if (table) addTrigger(table, sql, catalog)
   }
   return catalog
+}
+
+/** The functions `node` calls, by their names without a schema. */
+function calledFunctions(node: unknown): string[] {
+  const called: string[] = []
+  walk(node, (key, call) => {
+    if (key === 'FuncCall') called.push(names(call.funcname).at(-1)!)
+  })
+  return called
+}
+
+/** Ties `table` to the parent tables its foreign `keys` name. `checked`: a row of it always has its parent row. */
+function addForeignKeys(
+  table: Table,
+  keys: Key[],
+  { tables, checked }: { tables: Map<string, Table>; checked: boolean },
+): void {
+  for (const key of keys) {
+    const parent = tables.get(`main.${lowerCase(key.parent)}`)
+    if (!parent) continue
+    const parentColumn = key.column && (key.parentColumn ?? parent.primaryKey[0])
+    const columns = key.column && parentColumn ? { column: key.column, parentColumn } : {}
+    parent.referencedBy.push({ table: table.id, ...columns, onDelete: key.onDelete, onUpdate: key.onUpdate })
+    if (checked && columns.column)
+      table.references.push({ column: columns.column, parent: parent.id, parentColumn: columns.parentColumn })
+  }
 }
 
 /** A table or view as `pragma_table_xinfo` and its `CREATE TABLE` (`definition`, when read) tell. */
