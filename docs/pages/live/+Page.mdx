@@ -208,13 +208,13 @@ const { data: todos } = useQuery({
 
 `todos` is the rows. The query's data updates when a write changes the rows `onGetTodos()` read.
 
-> `watch()` needs no framework adapter of its own. We tested it with React.
+> A `queryFn` of your own wrapping the one `watch()` returns must return its data unchanged: an update puts the telefunction's new data in the cache. To show it in another shape, use TanStack Query's `select` option.
 
-> A query rendered on the server shows its rows in the HTML, then fetches once more in the browser to go live, whatever its `staleTime` in milliseconds. `watch()` throws on a query with `staleTime: 'static'`: TanStack Query never refetches it.
+> `watch()` needs no framework adapter of its own.
+
+> A query rendered on the server shows its rows in the HTML, then fetches once more in the browser to go live. `watch()` throws on a query with `staleTime: 'static'`, which TanStack Query never refetches.
 
 > When the telefunction fails on a refetch, for example with an `Abort()`, the query gets its error.
-
-> A `queryFn` of your own wrapping the one `watch()` returns must return its data unchanged: an update puts the telefunction's new data in the cache. To show it in another shape, use TanStack Query's `select` option.
 
 ### Without a library
 
@@ -242,7 +242,7 @@ import { useSyncExternalStore } from 'react'
 const rows = useSyncExternalStore(todos.onChange, () => todos.data)
 ```
 
-A refetch that fails closes the `Live`, with the error the call gives the client: the `Abort()` your telefunction threw, or `Internal Server Error` for any other error (see <Link href="/error-handling" />):
+While the server is unreachable, the `Live` retries. A terminal failure closes it with the error the client received: an `Abort()` reaches the client, and ordinary server exceptions appear as `Internal Server Error` (see <Link href="/error-handling" />):
 
 ```ts
 todos.onClose((err) => {
@@ -250,7 +250,7 @@ todos.onClose((err) => {
 })
 ```
 
-> At most one call runs at a time: changes the client is told of while it runs lead to one more call after it, unless the `Live` closed. While the server can't be reached, the `Live` keeps trying.
+> At most one call runs at a time: changes the client is told of while it runs lead to one more call after it, unless the `Live` closed.
 
 > `onChange()` and `onClose()` take a `signal`: aborting it removes the callback. `await todos.closed` resolves once it closed: to `null` after `close()`, else to the error.
 
