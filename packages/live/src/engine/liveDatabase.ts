@@ -640,22 +640,18 @@ class LiveDatabase {
   /** What makes two reads' operands the same values; `undefined` when they may not be: the connection's settings may
    *  differ from how sessions start (`session`, once known), or a `LIKE` pattern's value may differ on another
    *  connection. */
-  private operandsKey(
-    shape: ReadShape,
-    { text, values }: Sql,
-    session: ConnectionSession | undefined,
-  ): string | undefined {
+  private operandsKey(shape: ReadShape, sql: Sql, session: ConnectionSession | undefined): string | undefined {
     if ((session && !session.answersAsOthers()) || shape.operandQuery?.perConnection) return undefined
-    const valuesKey = keyOfValues(values)
-    return valuesKey === undefined ? undefined : `${valuesKey}\0${text}`
+    const valuesKey = keyOfValues(sql.values)
+    return valuesKey === undefined ? undefined : `${valuesKey}\0${sql.text}`
   }
 
   /** What makes two live reads return the same rows (`SharedReads`); `undefined` when they may not: in a transaction,
    *  or on a connection whose settings may differ from how sessions start (`session`, once known). */
-  private shareKey({ text, values }: Sql, session: ConnectionSession | undefined, rowForm: string): string | undefined {
+  private shareKey(sql: Sql, session: ConnectionSession | undefined, rowForm: string): string | undefined {
     if (session && (session.isOpen() || !session.answersAsOthers())) return undefined
-    const valuesKey = keyOfValues(values)
-    return valuesKey === undefined ? undefined : `${this.generation}\0${rowForm}\0${valuesKey}\0${text}`
+    const valuesKey = keyOfValues(sql.values)
+    return valuesKey === undefined ? undefined : `${this.generation}\0${rowForm}\0${valuesKey}\0${sql.text}`
   }
 
   /** A statement sent as `text`, giving the caller its rows: once it succeeded, `done` records what it did; failed on
