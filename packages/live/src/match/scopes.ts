@@ -91,7 +91,8 @@ function addCalledReads(stmt: Node, analysis: Analysis): void {
 
 /** Analyzes a filter's subqueries: an `EXISTS`, a `NOT EXISTS` or an `IN` of the outer `WHERE` filters the read's
  *  rows by a table of its own. */
-function analyzeFilter({ conjunct, nullableOnly }: Filter, scope: Scope, analysis: Analysis, flags: Flags): void {
+function analyzeFilter(filter: Filter, scope: Scope, analysis: Analysis, flags: Flags): void {
+  const { conjunct, nullableOnly } = filter
   const subFlags = { top: false, outputOnly: flags.outputOnly }
   const outer = flags.top && !nullableOnly
   const sublink = conjunct.SubLink
