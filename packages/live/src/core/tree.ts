@@ -5,7 +5,7 @@ export type { Node, RangeVar }
 
 /** A node of the Postgres parse tree: `{ SelectStmt: { ... } }`, `{ ColumnRef: { ... } }`, ... */
 type Node = Record<string, any>
-type RangeVar = { schemaname?: string; relname: string; alias?: { aliasname: string } }
+type RangeVar = { schemaname?: string; relname: string; alias?: { aliasname: string; colnames?: Node[] } }
 
 /** `[{ String: { sval: 'public' } }, { String: { sval: 'todos' } }]` → `['public', 'todos']`; `*` for `A_Star`. */
 function names(list: Node[] | undefined): string[] {

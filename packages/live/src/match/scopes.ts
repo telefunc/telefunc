@@ -200,6 +200,12 @@ function addTable(rv: RangeVar, nullable: boolean, { scope, analysis, flags }: F
     scope.opaque.add(name)
     return []
   }
+  // `t AS a (x, y)` names its columns anew: its rows are read whole.
+  if (rv.alias?.colnames) {
+    readsAny([table], analysis)
+    scope.opaque.add(name)
+    return []
+  }
   const view = viewLineage(table, analysis, flags)
   if (view) return addLineage(name, view, nullable, scope)
   addAlsoReads(table, analysis)

@@ -1033,6 +1033,12 @@ describe('a live read of a table and a child table of it', () => {
       'update c set w = 1',
       'insert into p values (5, 0)',
     ],
+    [
+      'a table whose columns its FROM names anew',
+      'select * from p as t (a, b) where a < 3 order by a',
+      'update c set w = 1',
+      'update p set v = 9 where id = 1',
+    ],
   ])('reads the rows an ordinary read does, and watches %s', async (_, text, quiet, write) => {
     const pglite = await emptyPGlite()
     await pglite.exec(SCHEMA)
