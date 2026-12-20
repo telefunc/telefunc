@@ -453,12 +453,12 @@ class WsTransport implements UpgradeTarget {
     return this.pageSocketNow.link
   }
 
-  /** What its socket or its uploads hold unsent, and what its sender hasn't handed them. */
+  /** What its socket holds unsent, and what its sender hasn't handed it. */
   bufferedAmount(): number {
     const socket = this.socket
     if (socket.tag === 'idle') return 0
     const buffered = socket.tag === 'open' ? socket.ws.bufferedAmount : 0
-    return buffered + (socket.socket.uploads?.liveQueuedBytes ?? 0) + socket.socket.sender.unhandedBytes
+    return buffered + socket.socket.sender.unhandedBytes
   }
 
   /** What waits behind the rest of a frame, which goes whole. */

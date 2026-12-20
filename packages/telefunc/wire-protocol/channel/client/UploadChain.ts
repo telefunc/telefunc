@@ -65,17 +65,6 @@ class UploadChain {
     return state.tag === 'carrying' || (state.tag === 'closed' && state.switched)
   }
 
-  /** Bytes waiting in the current body and handoff queue. */
-  get liveQueuedBytes(): number {
-    const state = this.state
-    if (state.tag !== 'carrying') return 0
-    const { body } = state.current
-    const buffered = body.bufferedAmount
-    // Fetch can cancel the current body before its request settles, clearing its queue.
-    assert(!body.isClosed || buffered === 0)
-    return buffered + state.pendingBytes
-  }
-
   acknowledged(index: number): void {
     const state = this.state
     if (state.tag === 'closed' || state.next?.upload.index !== index) return
