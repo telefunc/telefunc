@@ -4,7 +4,7 @@ export type { RowsKind, TransactionFunction }
 import { assertUsage } from '../util/assert.js'
 import type { FollowUp, LiveDatabase, AppStatement } from '../engine/liveDatabase.js'
 import { paramValues } from '../dialects/sqlite/dialect.js'
-import { hiddenNames, takeHiddenValues } from './hiddenColumns.js'
+import { hiddenNames, keepHiddenValues, takeHiddenValues } from './hiddenColumns.js'
 
 /** A SQLite driver that answers at once on its one connection (better-sqlite3, bun:sqlite), as its capture sees it. */
 type SyncSqlite = {
@@ -86,6 +86,9 @@ function captureSyncSqlite(driver: SyncSqlite, live: LiveDatabase) {
       sendOurs: (name: string) => statement.prepare(planned.text)[name]!(...(planned.values ?? values!)),
       /** Takes the hidden columns off `list`'s rows. */
       takeHidden: (list: unknown[]) => takeHiddenValues(list, hidden, rows === 'arrays'),
+      /** The same, for rows read one at a time (`keepHiddenValues()`). */
+      keepHidden: (list: unknown[], kept: (string | null)[][] | undefined) =>
+        keepHiddenValues(list, hidden, rows === 'arrays', kept),
     }
   }
   /** Text of the app's that may hold several statements, run as written with its `params` through `send`. One that holds
@@ -126,14 +129,16 @@ function captureSyncSqlite(driver: SyncSqlite, live: LiveDatabase) {
      *  loses no laziness, and its implicit transaction commits before the app's next statement on the connection. */
     iterate(statement: SyncStatement, native: (...params: unknown[]) => Iterator<unknown>, rowsKind: () => RowsKind) {
       return (...params: unknown[]) => {
-        const { planned, sendOurs, takeHidden } = plan(statement, params, rowsKind())
+        const { planned, sendOurs, keepHidden } = plan(statement, params, rowsKind())
         if (planned.effect?.kind === 'read' && planned.effect.unwatched) return run(planned, () => native(...params))
         const rows = sent(planned, () =>
           planned.text === statement.text ? native(...params) : (sendOurs('iterate') as Iterator<unknown>),
         )
-        const hiddenRows: (string | null)[][] = []
+        let hiddenRows: (string | null)[][] | undefined = []
         const iterator = whenDone(rows, {
-          row: (row) => hiddenRows.push(...takeHidden([row])),
+          row: (row) => {
+            hiddenRows = keepHidden([row], hiddenRows)
+          },
           succeeded: () => settle(planned.succeeded(hiddenRows), 'commit'),
           failed: () => settle(planned.failed(), 'rollback'),
         })

@@ -2,13 +2,13 @@ export { capturePg, pgConnectionTarget }
 export type { PgPool, PgClient }
 
 import { AsyncResource } from 'node:async_hooks'
-import { HIDDEN_PREFIX, PRECISION_BUDGET } from '../core/vocabulary.js'
+import { HIDDEN_PREFIX } from '../core/vocabulary.js'
 import { runFollowUps, settleUnavailable } from '../engine/followUps.js'
 import type { FollowUp, LiveDatabase, Reservation, AppStatement } from '../engine/liveDatabase.js'
 import { assertUsage } from '../util/assert.js'
 import { processWide } from '../util/processWide.js'
 import { inOneTransaction, sendWithBeforeCommit } from './beforeCommit.js'
-import { takeHiddenFields, takeHiddenValues } from './hiddenColumns.js'
+import { keepHiddenValues, takeHiddenFields, takeHiddenValues } from './hiddenColumns.js'
 import { answered, plannedToSend } from './pgAsync.js'
 import { Turns } from './turns.js'
 
@@ -379,7 +379,7 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
     const read = cursor.read.bind(cursor)
     const close = cursor.close.bind(cursor)
     let statement: AppStatement | undefined
-    const hiddenRows: (string | null)[][] = []
+    let hiddenRows: (string | null)[][] | undefined = []
     let hidden: string[] | undefined
     /** Postgres runs the statement on the first read, a write to its end: closed before its last rows, they're
      *  unknown. */
@@ -396,9 +396,8 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
     /** Takes the hidden columns of a batch of `count` rows read; settles once they were the last. */
     const took = (rows: unknown[], count: number) => {
       hidden ??= takeHiddenFields(cursor._result?.fields ?? [], statement!)
-      const values = takeHiddenValues(rows, hidden, Array.isArray(rows[0]))
       // Past the limit they aren't kept: a cursor reads rows a batch at a time to keep memory low.
-      if (hiddenRows.length <= PRECISION_BUDGET) hiddenRows.push(...values)
+      hiddenRows = keepHiddenValues(rows, hidden, Array.isArray(rows[0]), hiddenRows)
       rowsRead = rows.length < count || rows.length === 0 ? 'all' : 'some'
       if (rowsRead === 'all') settle()
     }

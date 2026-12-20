@@ -60,8 +60,9 @@ type AppStatement = {
   values?: unknown[]
   hiddenColumns: number
   returnsRows: boolean
-  /** `hiddenRows`: `undefined` when the driver didn't read them all (a cursor closed before its last rows): a write
-   *  then changed what it may have changed. `command`: the command tag Postgres answered, when the driver tells (a
+  /** `hiddenRows`: `undefined` when the driver didn't read them all (a cursor closed before its last rows), or read
+   *  them a batch at a time past `PRECISION_BUDGET` (`keepHiddenValues()`): a write then changed what it may have
+   *  changed. `command`: the command tag Postgres answered, when the driver tells (a
    *  `COMMIT` that rolled back answers `ROLLBACK`). */
   succeeded(hiddenRows: (string | null)[][] | undefined, command?: string): FollowUp[]
   failed(): FollowUp[]
