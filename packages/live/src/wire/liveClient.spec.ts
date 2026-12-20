@@ -6,7 +6,8 @@ import { config as serverConfig } from 'telefunc'
 import type { ReplacerType, ServerReplacerContext } from 'telefunc'
 import { Abort, ConnectionError, config as clientConfig } from 'telefunc/client'
 import type { ClientReviverContext, ReviverType } from 'telefunc/client'
-import { type Live, LiveCell, type LiveSource } from '../live/live.js'
+import { derived, type Live, LiveCell, type LiveSource } from '../live/live.js'
+import { readLive } from '../engine/liveQuery.js'
 import { EXTENSION_NAME } from './shared.js'
 
 // The page's config: in Node, `telefunc/client` has none.
@@ -407,5 +408,16 @@ describe('the server', () => {
       ({ createChannel: () => new MemoryChannel(), isRoot }) as unknown as ServerReplacerContext
     expect(liveReplacer.replace(new LiveCell(1) as never, context(true)).metadata).toMatchObject({ data: 1 })
     expect(() => liveReplacer.replace(new LiveCell(1) as never, context(false))).toThrow(/Wrong Usage.*derived\(\)/)
+    expect(liveReplacer.replace(derived(() => 2) as never, context(true)).metadata).toMatchObject({ data: 2 })
+  })
+
+  it('refuses a Live read outside a telefunction call, and one derived from it, before opening a channel', async () => {
+    const createChannel = vi.fn(() => new MemoryChannel())
+    const context = { createChannel, isRoot: true } as unknown as ServerReplacerContext
+    const rows = await readLive(async () => [1, 2], 'a test')
+    expect(() => liveReplacer.replace(rows as never, context)).toThrow(/Wrong Usage.*outside a telefunction call/)
+    const count = derived(() => rows.data.length)
+    expect(() => liveReplacer.replace(count as never, context)).toThrow(/Wrong Usage.*outside a telefunction call/)
+    expect(createChannel).not.toHaveBeenCalled()
   })
 })

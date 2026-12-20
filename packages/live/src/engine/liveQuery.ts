@@ -21,8 +21,13 @@ const running = processWide('running', () => new AsyncLocalStorage<LiveQuery>())
  *  when a committed write changes that. `wrapper` names the function that makes a database's reads recordable. */
 async function readLive<T>(query: () => Promise<T>, wrapper: string): Promise<Live<T>> {
   const request = getRawContext()?.[REQUEST_CONTEXT] as RequestContext | undefined
-  // Outside a telefunction call made by a client (SSR, a script), nobody can watch the result.
-  if (!request) return new LiveCell(await query())
+  // Outside a telefunction call made by a client (SSR, a script), nobody can watch the result: sending it fails.
+  if (!request) return new LiveCell(await query(), [], true)
+  return await readLiveWith(request, query, wrapper)
+}
+
+/** Takes `request` from its caller: on Deno, telefunc's context is gone after an `await`. */
+async function readLiveWith<T>(request: RequestContext, query: () => Promise<T>, wrapper: string): Promise<Live<T>> {
   const live = new LiveQuery(request)
   try {
     // Awaited inside the scope: an ORM's query (a Drizzle builder, a Prisma `all()`) runs when awaited.
@@ -32,7 +37,7 @@ async function readLive<T>(query: () => Promise<T>, wrapper: string): Promise<Li
     // A read may have missed another server's change: the query runs again once none can be missed.
     live.release()
     await Promise.all(live.unconfirmed)
-    return await readLive(query, wrapper)
+    return await readLiveWith(request, query, wrapper)
   } finally {
     // Its tables were listened to until another run's reads listen to them, or no read can.
     live.stopListening()

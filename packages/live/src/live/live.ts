@@ -68,14 +68,17 @@ class LiveCell<T> implements Live<T> {
   private value: T | undefined
   /** What says the value went stale: the live reads it was computed from. They hold no rows. */
   private readonly sources: LiveSource[]
+  /** Read by `.live()` outside a telefunction call: nothing tells a client it went stale, so it can't be sent. */
+  readonly isUntracked: boolean
   private isSent = false
   private stops: (() => void)[] = []
   private readonly listeners = new Set<() => void>()
   private readonly closing = new Closing()
 
-  constructor(value: T, sources: LiveSource[] = []) {
+  constructor(value: T, sources: LiveSource[] = [], isUntracked = false) {
     this.value = value
     this.sources = sources
+    this.isUntracked = isUntracked
   }
 
   get isClosed(): boolean {
@@ -106,7 +109,13 @@ class LiveCell<T> implements Live<T> {
       tracking.pop()
     }
     // The sources, not the values read: a derived value watched by a client keeps no rows.
-    return new LiveCell(value, [...new Set([...frame].flatMap((cell) => cell.sources))])
+    const sources = new Set<LiveSource>()
+    let isUntracked = false
+    for (const cell of frame) {
+      if (cell.isUntracked) isUntracked = true
+      for (const source of cell.sources) sources.add(source)
+    }
+    return new LiveCell(value, [...sources], isUntracked)
   }
 
   get data(): T {
