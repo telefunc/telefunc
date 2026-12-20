@@ -355,6 +355,8 @@ class LiveDatabase {
       access: this.access,
     }
     const decision = decide(plan, session, facts)
+    // Planned on its connection, it reads no more as the read reserved before it had one.
+    if (decision.kind !== 'read') sharing?.reservation?.failed()
     switch (decision.kind) {
       case 'read':
         return this.read(decision.plan, text, values, connection, live, sharing)
@@ -522,13 +524,9 @@ class LiveDatabase {
     const joined = key ? shared.join(key, live) : undefined
     if (joined)
       return { ...this.sent(session, text, { done: () => {}, kept: [] }), sharing: { kind: 'joined', joined }, effect }
-    const reservation = sharing?.reservation
+    const reservation = sharing?.reservation && this.kept(sharing.reservation, session)
     const watched = reservation?.read ?? this.watched(plan.shape, text, values, live, session)
-    const lead = reservation
-      ? this.reservedLead(reservation, session)
-      : key === undefined
-        ? undefined
-        : shared.lead(key, watched, connection)
+    const lead = reservation ? reservation.lead : key === undefined ? undefined : shared.lead(key, watched, connection)
     return {
       text: plan.liveText ?? text,
       ...(plan.liveText && plan.liveValues ? { values: plan.liveValues.map((i) => values[i]) } : {}),
@@ -577,11 +575,12 @@ class LiveDatabase {
     }
   }
 
-  /** The lead of a read reserved before it had a connection, once it runs on `session`: none on a connection answering
-   *  otherwise, or once the schema changed, and the reads that joined it run their own. */
-  private reservedLead(reservation: Reservation, session: ConnectionSession): Reservation['lead'] | undefined {
-    if (session.answersAsOthers() && reservation.generation === this.generation) return reservation.lead
-    reservation.lead.failed()
+  /** A read reserved before it had a connection, planned for a session as sessions start, once it runs on `session`:
+   *  failed, and the reads that joined it run their own, on a connection answering otherwise, or once the schema
+   *  changed. */
+  private kept(reservation: Reservation, session: ConnectionSession): Reservation | undefined {
+    if (session.answersAsOthers() && reservation.generation === this.generation) return reservation
+    reservation.failed()
     return undefined
   }
 

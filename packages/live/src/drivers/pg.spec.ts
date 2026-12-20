@@ -86,3 +86,38 @@ it('announces every row of a write through a cursor closed before its last rows'
   await server.stop()
   await pglite.close()
 })
+
+it('watches the table a read waiting for a connection, and one joining it, read by the search_path of the connection it gets', async () => {
+  const pglite = await emptyPGlite()
+  await pglite.exec(`create schema tenant;
+    create table p (id int primary key, v int);
+    create table tenant.p (id int primary key, v int);
+    insert into p values (1, 1);
+    insert into tenant.p values (1, 5);`)
+  const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 1 })
+  await server.start()
+  const pool = new pg.Pool({ connectionString: `postgres://postgres@${server.getServerConn()}/postgres`, max: 1 })
+  liveDatabaseOf(pool, {})
+  await pool.query('select 1')
+  const held = await pool.connect()
+  const read = () =>
+    store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+      readLive(() => pool.query('select * from p where id = $1', [1]), 'the spec'),
+    )
+  const reading = [read(), read()]
+  while (pool.waitingCount === 0) await new Promise((resolve) => setTimeout(resolve, 1))
+  await held.query('set search_path to tenant, public')
+  held.release()
+  const cells = await Promise.all(reading)
+  const stale = cells.map(() => 0)
+  cells.forEach((cell, i) => {
+    cell.onStale(() => stale[i]!++)
+    expect((cell.send() as pg.QueryResult).rows).toEqual([{ id: 1, v: 5 }])
+  })
+  await pool.query('update tenant.p set v = 7 where id = 1')
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(stale).toEqual([1, 1])
+  await pool.end()
+  await server.stop()
+  await pglite.close()
+})
