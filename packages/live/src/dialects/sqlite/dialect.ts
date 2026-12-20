@@ -44,9 +44,11 @@ const SQLITE: Dialect = {
   // A value SQLite stores as another class than its column's affinity gives (a BLOB in a `TEXT` column, text that isn't
   // a number in an `INTEGER` one) compares with the column's other values by its class first: it comes as `0`.
   text: (expression, column) => {
+    if (column?.sqlType === 'blob') return blobText(expression)
     const classes = column && STORAGE_CLASSES[column.sqlType]
-    const text = classes && NUMBER_TYPES.has(column.sqlType) ? numberText(expression) : `CAST(${expression} AS TEXT)`
-    return classes ? `CASE WHEN typeof(${expression}) IN ('null', ${classes}) THEN ${text} ELSE 0 END` : text
+    if (!classes) return castText(expression)
+    const text = NUMBER_TYPES.has(column.sqlType) ? numberText(expression) : `CAST(${expression} AS TEXT)`
+    return `CASE WHEN typeof(${expression}) IN ('null', ${classes}) THEN ${text} ELSE 0 END`
   },
   jsonArray: (expressions) => `json_array(${expressions.join(', ')})`,
   jsonAgg: (expression) => `coalesce(json_group_array(${expression}), '[]')`,
@@ -57,7 +59,7 @@ const SQLITE: Dialect = {
     if (form === 'nullness') return `CASE WHEN (${expression}) IS NULL THEN NULL ELSE '' END`
     // `LIKE` ignores ASCII case, unless the connection turned `PRAGMA case_sensitive_like` on, which can't be read:
     // there, the pattern comes as `0`, which the matcher takes as unknown.
-    if (form === 'pattern') return `CASE WHEN 'a' LIKE 'A' THEN CAST((${expression}) AS TEXT) ELSE 0 END`
+    if (form === 'pattern') return `CASE WHEN 'a' LIKE 'A' THEN ${castText(`(${expression})`)} ELSE 0 END`
     // An aggregate's value has no affinity: SQLite compares it with an operand of another class by class (every number
     // sorts before every text), not by value. A number compares as one: another operand comes as `0`, which the
     // matcher takes as unknown.
@@ -65,7 +67,8 @@ const SQLITE: Dialect = {
       if (as?.category !== 'N') return undefined
       return `CASE WHEN typeof(${expression}) IN ('null', 'integer', 'real') THEN ${numberText(`(${expression})`)} ELSE 0 END`
     }
-    if (!as || !NUMBER_TYPES.has(as.sqlType)) return `CAST((${expression}) AS TEXT)`
+    if (as?.sqlType === 'blob') return blobText(`(${expression})`)
+    if (!as || !NUMBER_TYPES.has(as.sqlType)) return castText(`(${expression})`)
     // A number column converts only text that is a number (not `''`, nor `'0x1'`): `CAST(… AS NUMERIC)` compares with
     // the operand as the column does. Text it leaves as text equals no number: it comes as `0`, which the matcher takes
     // as unknown.
@@ -85,6 +88,18 @@ const NUMBER_TYPES = new Set(['integer', 'real', 'numeric'])
 function numberText(expression: string): string {
   const digits = `printf('%!.17g', ${expression})`
   return `CASE typeof(${expression}) WHEN 'real' THEN CASE WHEN CAST(${digits} AS REAL) = ${expression} THEN ${digits} ELSE 0 END ELSE CAST(${expression} AS TEXT) END`
+}
+
+/** The text of a value of a column without affinity: a BLOB's bytes in hex, since its bytes may not be text, and
+ *  equal bytes are equal BLOBs. A value of another class comes as `0`, which the matcher takes as unknown. */
+function blobText(expression: string): string {
+  return `CASE typeof(${expression}) WHEN 'null' THEN NULL WHEN 'blob' THEN hex(${expression}) ELSE 0 END`
+}
+
+/** `CAST(… AS TEXT)`, which decodes a BLOB's bytes as text: two BLOBs can come as the same text, or as text that isn't
+ *  UTF-8, which libSQL can't read. A BLOB comes as `0`, which the matcher takes as unknown. */
+function castText(expression: string): string {
+  return `CASE WHEN typeof(${expression}) = 'blob' THEN 0 ELSE CAST(${expression} AS TEXT) END`
 }
 
 /** The storage classes of the values a column's affinity gives; `blob` gives any. */

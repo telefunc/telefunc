@@ -81,7 +81,7 @@ function resultKeys(read: ScopedRead, rows: NonNullable<ScopedRead['rows']>): Re
     alias,
     correlations: alias.correlations.map(correlation),
     partners: alias.partners.map(correlation),
-    countHidden: alias.countQuery === undefined ? undefined : add(dialect.text(alias.countQuery)),
+    countHidden: alias.countQuery === undefined ? undefined : add(alias.countQuery),
     joins: alias.joins.map(join),
   }))
   const joins = instrumented.flatMap((i) => i.joins)

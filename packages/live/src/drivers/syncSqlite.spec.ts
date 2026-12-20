@@ -560,6 +560,15 @@ describe('SQLite capture', () => {
     expect([await text(), await number()]).toEqual([1, 1])
   })
 
+  it("announces a change of a BLOB's bytes, which may not be text, and nothing when they stay", async () => {
+    const { db } = open("create table t (id integer primary key, data blob); insert into t values (1, x'ff0001')")
+    const stale = await watch(db, 'select * from t where id = 1')
+    db.prepare("update t set data = x'ff0001' where id = 1").run()
+    expect(await stale()).toBe(0)
+    db.prepare("update t set data = x'fe0001' where id = 1").run()
+    expect(await stale()).toBe(1)
+  })
+
   it("announces a row sorting before a page's last row, stored as another type than its column's", async () => {
     const { db } = open("create table t (id integer primary key, n integer); insert into t values (1, '')")
     const stale = await watch(db, 'select id, n from t order by n limit 1')

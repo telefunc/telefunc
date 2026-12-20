@@ -124,6 +124,30 @@ describe('numbers libSQL writes with 15 digits', () => {
   )
 })
 
+describe('libSQL bytes that are no UTF-8 text', () => {
+  it('are written, and stale the reads of their row when they change, only then', async () => {
+    const client = fileClient()
+    await client.execute('create table t (id integer primary key, data blob)')
+    liveDatabaseOf(client, {})
+    const bytes = (first: number) => new Uint8Array([first, 0, 1])
+    await client.execute({ sql: 'insert into t values (1, ?)', args: [bytes(0xff)] })
+    const read = (sql: string, args: Uint8Array[]) =>
+      staleSignals(async () => (await client.execute({ sql, args })).rows)
+    const stale = [
+      await read('select * from t where id = 1', []),
+      await read('select id from t where data = ?', [bytes(0xfe)]),
+    ]
+    await client.execute({ sql: 'update t set data = ? where id = 1', args: [bytes(0xff)] })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(stale.map((signals) => signals())).toEqual([0, 0])
+    await client.execute({ sql: 'update t set data = ? where id = 1', args: [bytes(0xfe)] })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect((await client.execute('select hex(data) as data from t')).rows[0]!.data).toBe('FE0001')
+    expect(stale.map((signals) => signals())).toEqual([1, 1])
+    client.close()
+  })
+})
+
 describe('two writes at once through one libSQL client', () => {
   it('both succeed, as without live', async () => {
     const run = async (live: boolean) => {

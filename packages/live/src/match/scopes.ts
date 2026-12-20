@@ -427,7 +427,7 @@ function analyzeExists(sublink: Node, scope: Scope, analysis: Analysis, flags: F
     return
   }
   const text = analysis.text && analysis.catalog.dialect.parenthesizedAt(analysis.text, sublink.location)
-  if (text) counted(outer[0]!, `(SELECT count(*) FROM ${text} AS "__live_e")`, scope)
+  if (text) counted(outer[0]!, `(SELECT CAST(count(*) AS TEXT) FROM ${text} AS "__live_e")`, scope)
 }
 
 /** `outer.y IN (SELECT child.x FROM child WHERE …)`, or `= ANY (…)`, in the outer `WHERE`: as `EXISTS (… AND child.x =
@@ -449,8 +449,8 @@ function analyzeIn(sublink: Node, scope: Scope, analysis: Analysis, flags: Flags
   const name = quote(target!.ResTarget.name ?? listed.column.name)
   const value = `${quote(outer.alias.name)}.${quote(outer.column.name)}`
   const edge = { alias: child.alias, column: listed.column, other: outer.alias, otherColumn: outer.column }
-  if (counted(edge, `(SELECT count(*) FROM ${text} AS "__live_e" WHERE ${value} = "__live_e".${name})`, scope))
-    deriveRoutes([edge])
+  const countQuery = `(SELECT CAST(count(*) AS TEXT) FROM ${text} AS "__live_e" WHERE ${value} = "__live_e".${name})`
+  if (counted(edge, countQuery, scope)) deriveRoutes([edge])
 }
 
 /** The one table of a subquery of `sub`'s scope, from a plain `FROM` of it: each of its rows is one row of the

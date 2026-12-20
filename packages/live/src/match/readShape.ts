@@ -144,7 +144,7 @@ type Scoped = Omit<AliasOf, 'referenced'> & {
   /** For `top`: as `TopAlias`. */
   partners: ScopedCorrelation[]
   joins: ScopedJoin[]
-  /** For `exists`: the query counting the rows it finds for an outer row. */
+  /** For `exists`: the query counting the rows it finds for an outer row, as text. */
   countQuery?: string
 }
 
