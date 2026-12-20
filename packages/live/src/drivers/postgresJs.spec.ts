@@ -130,6 +130,10 @@ it('gives identical live reads of one postgres.js client by bytes each its own b
     store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => sql`select bytes from t where id = ${id}`, 'the spec'),
     )
+  // A read asking what its value means holds the connection until answered: identical reads then come after it.
+  await watched(Buffer.from([1]))
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  sent.length = 0
   const buffers = (await Promise.all([watched(Buffer.from([1])), watched(new Uint8Array([1]))])).map(
     (cell) => (cell.send() as { bytes: Buffer }[])[0]!.bytes,
   )
@@ -336,3 +340,33 @@ it('runs a live read asking its role before the statement the app sends after it
   await server.stop()
   await pglite.close()
 })
+
+it.each(['a reserved connection', 'a one-connection pool'])(
+  "asks what a live read's literal means before a SET the app sends after it on %s changes it",
+  async (on) => {
+    const pglite = await emptyPGlite()
+    await pglite.exec(`set time zone 'UTC'; create table tz (id int primary key, at timestamptz, v int);
+      insert into tz values (1, '2026-01-01 12:00Z', 1)`)
+    const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 1 })
+    await server.start()
+    const sql = postgres(`postgres://postgres@${server.getServerConn()}/postgres`, { max: 1, onnotice: () => {} })
+    liveDatabaseOf(sql, {})
+    const connection = on === 'a reserved connection' ? await sql.reserve() : sql
+    const read = () => connection`select id, v from tz where at = '2026-01-01 12:00'`
+    const reading = store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => readLive(read, 'the spec'))
+    const setting = connection`set time zone 'America/New_York'`
+    const [cell] = await Promise.all([reading, setting])
+    let stale = 0
+    cell.onStale(() => stale++)
+    expect([...(cell.send() as unknown[])]).toEqual([{ id: 1, v: 1 }])
+    await connection`set time zone 'UTC'`
+    await connection`update tz set v = 2 where id = 1`
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect([...(await read())]).toEqual([{ id: 1, v: 2 }])
+    expect(stale).toBe(1)
+    if (connection !== sql) connection.release()
+    await sql.end()
+    await server.stop()
+    await pglite.close()
+  },
+)

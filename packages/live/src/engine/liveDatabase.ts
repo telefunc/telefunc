@@ -83,8 +83,8 @@ type AppStatement = {
     | { kind: 'joined'; joined: Joined }
     | { kind: 'leads'; answered<R>(result: R, copy: (result: R) => R | undefined): void }
   /** What the statement does that a driver runs it by.
-   *  - `read`: `keepsSession`, outside a transaction, setting no role: what is planned after it on its connection may
-   *    be planned before it ran; `unwatched`, outside `.live()`: sent as written, and `succeeded()` may come before its
+   *  - `read`: `keepsSession`, outside a transaction, setting no role, and no query of ours after it: what is planned
+   *    after it on its connection may be planned before it ran; `unwatched`, outside `.live()`: sent as written, and `succeeded()` may come before its
    *    rows (as an iterator gives them).
    *  - `loggedWrite`: it may change rows, on a connection with a change log (SQLite). */
   effect?: { kind: 'read'; keepsSession: boolean; unwatched: boolean } | { kind: 'loggedWrite' }
@@ -519,15 +519,17 @@ class LiveDatabase {
         effect: { kind: 'read', keepsSession, unwatched: true },
       }
     }
-    const effect = { kind: 'read', keepsSession, unwatched: false } as const
     const key =
       sharing && !sharing.reservation && plan.shareable ? this.shareKey(sql, session, sharing.rowForm) : undefined
     const { shared } = this.host()
     const joined = key ? shared.join(key, live) : undefined
-    if (joined)
+    if (joined) {
+      const effect = { kind: 'read', keepsSession, unwatched: false } as const
       return { ...this.sent(session, text, { done: () => {}, kept: [] }), sharing: { kind: 'joined', joined }, effect }
+    }
     const reservation = sharing?.reservation && this.kept(sharing.reservation, session)
     const watched = reservation?.read ?? this.watched(plan.shape, sql, live, session)
+    const effect = { kind: 'read', keepsSession: keepsSession && !followsUp(watched), unwatched: false } as const
     const lead = reservation ? reservation.lead : key === undefined ? undefined : shared.lead(key, watched, connection)
     const asked = asksRole ? this.roleQuery(session) : undefined
     return {
@@ -910,6 +912,13 @@ class LiveDatabase {
     const feed = this.feedOf(this.host())
     return () => feed.watch(['*', ...tables])
   }
+}
+
+/** Whether queries of ours run on a read's connection after it (`LiveDatabase.resolve()`), as of its session: a
+ *  `SET TIME ZONE` sent before them would change what they mean. */
+function followsUp({ read }: WatchedRead): boolean {
+  const { state, operandQuery } = read.shape
+  return state !== undefined || (operandQuery !== undefined && read.operands === undefined)
 }
 
 /** `changes`, each also as a change to the tables its table's rows are rows of too, or may be; `undefined` past

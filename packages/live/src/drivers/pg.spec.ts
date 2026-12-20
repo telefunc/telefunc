@@ -501,6 +501,35 @@ it('runs a live read asking its role before the statement the app sends after it
   await end()
 })
 
+it("asks what a live read's literal means before a SET the app sends after it on its client changes it", async () => {
+  const pglite = await emptyPGlite()
+  await pglite.exec(`set time zone 'UTC'; create table tz (id int primary key, at timestamptz, v int);
+    insert into tz values (1, '2026-01-01 12:00Z', 1)`)
+  const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 1 })
+  await server.start()
+  const pool = new pg.Pool({ connectionString: `postgres://postgres@${server.getServerConn()}/postgres`, max: 1 })
+  liveDatabaseOf(pool, {})
+  const client = await pool.connect()
+  const read = "select id, v from tz where at = '2026-01-01 12:00'"
+  const reading = store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    readLive(() => client.query(read), 'the spec'),
+  )
+  const setting = client.query("set time zone 'America/New_York'")
+  const [cell] = await Promise.all([reading, setting])
+  let stale = 0
+  cell.onStale(() => stale++)
+  expect((cell.send() as pg.QueryResult).rows).toEqual([{ id: 1, v: 1 }])
+  await client.query("set time zone 'UTC'")
+  await client.query('update tz set v = 2 where id = 1')
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect((await client.query(read)).rows).toEqual([{ id: 1, v: 2 }])
+  expect(stale).toBe(1)
+  client.release()
+  await pool.end()
+  await server.stop()
+  await pglite.close()
+})
+
 /** A write returning no rows through a cursor of `pool`, a read of `count` rows: what it gives, what another connection
  *  then sees, and the client's next query, sent without closing the cursor unless it `closesAtOnce`, right after the
  *  read. */
