@@ -190,9 +190,8 @@ type SubscriberSocket = {
   on(event: 'close', listener: () => void): unknown
 }
 
-/** Read from the client, as a client made by another loaded copy of ioredis fails `instanceof Cluster`. */
 function isCluster(redis: RedisClient): redis is Cluster {
-  return redis.isCluster
+  return redis instanceof Cluster
 }
 
 /** What a client connects to: a Cluster's startup nodes, or a server's address, database and Sentinel name. */
@@ -337,7 +336,6 @@ function checkClientOptions(redis: RedisClient): void {
  *  it can't write yet (`nextReady()` waits for it to be ready instead), fails one whose reply doesn't come in time, and
  *  reads masters only (Room reads are strongly consistent). */
 function createCommandClient(redis: RedisClient): RedisClient {
-  checkClientOptions(redis)
   const commandTimeout = commandTimeoutOf(redis) ?? COMMAND_TIMEOUT_MS
   const commands = isCluster(redis)
     ? redis.duplicate([], {

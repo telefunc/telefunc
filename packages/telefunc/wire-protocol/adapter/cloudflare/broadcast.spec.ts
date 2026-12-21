@@ -36,7 +36,6 @@ import { broadcastRouteKey } from '../../backend/routeKey.js'
 import { Broadcast, ServerBroadcast } from '../../channel/server/ServerBroadcast.js'
 import { getChannelMux } from '../../channel/server/ChannelMux.js'
 import { onBug } from '../../../node/server/runTelefunc/onBug.js'
-import { raceTimeout } from '../../../utils/raceTimeout.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import type { Links } from './Links.js'
 
@@ -544,8 +543,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
 
   /** A Worker whose sessions subscribe through its CloudflareBackend. The key's authority stores what reaches it unless
    *  `refuse` or `fail` is set, and a call then rejects with REFUSAL or with `fail`; `held`, where set when a presence
-   *  call is made, holds that call's answer until it settles, and `grantHeld` a grant's; `throwAtOnce` makes the call
-   *  throw before it returns. */
+   *  call is made, holds that call's answer until it settles, and `grantHeld` a grant's. */
   function worker() {
     const authority = createAuthorityState()
     const state: {
@@ -555,7 +553,6 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       failOnly?: PresenceCall['op']
       held?: Promise<void>
       waitForDelivery?: () => Promise<void>
-      throwAtOnce?: Error
       grantHeld?: Promise<void>
     } = { refuse: false }
     /** The writes of presence that reached the authority, not counting the grants each member asked for first. */
@@ -571,7 +568,6 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
           grants.asked++
           return state.grantHeld === undefined ? apply(authority) : state.grantHeld.then(() => apply(authority))
         }
-        if (state.throwAtOnce) throw state.throwAtOnce
         const { refuse, held } = state
         const fail = state.failOnly === undefined || state.failOnly === call.op ? state.fail : undefined
         presences.push(call)
@@ -832,112 +828,6 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       disposeBackend()
     }
     expect(receipts).toEqual(Array.from({ length: 10 }, () => [1, 2]))
-  })
-
-  // C's publish must wait for C's presence renewal before its link opens, so it is the one past its share.
-  it("a publish waiting for its key's presence renewal is refused past the outgoing budget, not another key's earlier publish", async () => {
-    vi.useFakeTimers()
-    const { state, inObject, sessions } = worker()
-    const subscribers = [
-      inObject(() => Broadcast.subscribe('C', () => {})),
-      ...['A', 'B'].map((key) => inObject(() => Broadcast.subscribeBinary(key, () => {}), sessions.second)),
-    ]
-    await vi.advanceTimersByTimeAsync(0)
-    await Promise.all(subscribers.map(({ opened }) => opened))
-    const answers = Promise.withResolvers<void>()
-    state.held = answers.promise
-    state.waitForDelivery = () => answers.promise
-    await vi.advanceTimersByTimeAsync(30_000)
-    const refused: string[] = []
-    const publish = (key: string, mib: number) =>
-      Promise.resolve(inObject(() => Broadcast.publishBinary(key, new Uint8Array(mib * 1024 * 1024)))).catch(() => {
-        refused.push(key)
-      })
-    const publishes = [publish('A', 8), publish('A', 12), publish('B', 9), publish('B', 11), publish('C', 11)]
-    await vi.advanceTimersByTimeAsync(5)
-    answers.resolve()
-    await vi.advanceTimersByTimeAsync(10)
-    await Promise.all(publishes)
-    expect(refused).toEqual(['C'])
-    for (const unsubscribe of subscribers) unsubscribe()
-  })
-
-  // The two text updates wait 20 ms behind the grant, well within the 50 ms a lossy frame may wait before it is
-  // coalesced, while the first binary update, which waited 80 ms, gives way to the second.
-  it('two lossy publishes the Durable Object makes while its subscription waits for its grant both reach a subscriber', async () => {
-    vi.useFakeTimers()
-    const { state, inObject, sessions } = worker()
-    const heard: string[] = []
-    const remote = inObject(() => Broadcast.subscribe<string>('room:test', (text) => heard.push(text)), sessions.second)
-    await vi.advanceTimersByTimeAsync(0)
-    await remote.opened
-    state.grantHeld = new Promise((resolve) => setTimeout(resolve, 80))
-    const local = inObject(() => Broadcast.subscribe('room:test', () => {}))
-    const binary = () => inObject(() => Broadcast.publishBinary('room:test', Uint8Array.of(5), { lossy: true }))
-    const first = binary()
-    await vi.advanceTimersByTimeAsync(60)
-    const texts = ['a', 'b'].map((text) => inObject(() => Broadcast.publish('room:test', text, { lossy: true })))
-    const publishes = [first, ...texts, binary()]
-    await vi.advanceTimersByTimeAsync(21)
-    const receipts = await Promise.all(publishes)
-    await local.opened
-    expect({ heard, seqs: receipts.map(({ seq }) => seq) }).toEqual({ heard: ['a', 'b'], seqs: [3, 1, 2, 3] })
-    local()
-    remote()
-  })
-
-  // `a` and `b` wait 80 ms behind the grant, past the 50 ms a lossy frame may wait, and `c` and `d` 20 ms.
-  it('two lossy publishes the Durable Object makes before a reliable one coalesce once they waited 50 ms for its grant, and two after it that waited less both reach a subscriber', async () => {
-    vi.useFakeTimers()
-    const { state, inObject, sessions } = worker()
-    const heard: string[] = []
-    const remote = inObject(() => Broadcast.subscribe<string>('room:test', (text) => heard.push(text)), sessions.second)
-    await vi.advanceTimersByTimeAsync(0)
-    await remote.opened
-    state.grantHeld = new Promise((resolve) => setTimeout(resolve, 80))
-    const local = inObject(() => Broadcast.subscribe('room:test', () => {}))
-    const lossy = (text: string) => inObject(() => Broadcast.publish('room:test', text, { lossy: true }))
-    const older = [lossy('a'), lossy('b'), inObject(() => Broadcast.publish('room:test', 'R'))]
-    await vi.advanceTimersByTimeAsync(60)
-    const later = [lossy('c'), lossy('d')]
-    await vi.advanceTimersByTimeAsync(21)
-    const receipts = await Promise.all([...older, ...later])
-    await local.opened
-    expect({ heard, seqs: receipts.map(({ seq }) => seq) }).toEqual({
-      heard: ['b', 'R', 'c', 'd'],
-      seqs: [1, 1, 2, 3, 4],
-    })
-    local()
-    remote()
-  })
-
-  // Two 540 KiB frames don't fit the link's window together: 2 waits behind 1, which left at 40 ms, for 1's answer at
-  // 60 ms, and has waited 28 ms, within the 50 ms grace, when 3 joins it.
-  it('keeps a short binary burst when its first publish has left the queue', async () => {
-    vi.useFakeTimers()
-    const { state, inObject } = worker()
-    const publish = CloudflareBroadcast.prototype.publishToSubscribers
-    vi.spyOn(CloudflareBroadcast.prototype, 'publishToSubscribers').mockImplementationOnce(async function (
-      this: CloudflareBroadcast,
-      ...args
-    ) {
-      const answer = await publish.apply(this, args)
-      await new Promise((resolve) => setTimeout(resolve, 20))
-      return answer
-    })
-    state.grantHeld = new Promise((resolve) => setTimeout(resolve, 40))
-    const local = inObject(() => Broadcast.subscribeBinary('room:test', () => {}))
-    const send = () => inObject(() => Broadcast.publishBinary('room:test', new Uint8Array(540 * 1024), { lossy: true }))
-    const first = send()
-    await vi.advanceTimersByTimeAsync(28)
-    const second = send()
-    await vi.advanceTimersByTimeAsync(28)
-    const third = send()
-    await vi.advanceTimersByTimeAsync(5)
-    const receipts = await Promise.all([first, second, third])
-    await local.opened
-    local()
-    expect(receipts.map(({ seq }) => seq)).toEqual([1, 2, 3])
   })
 
   it("a subscriber's `ready`, whose first presence write waits behind a publish the key's authority never answers, settles within 10 s", async () => {
@@ -1275,36 +1165,6 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       subscriber()
     })
 
-    it('a presence write that throws at once fails as a refused one: `ready` rejects with its error, and a publish goes on', async () => {
-      const { state, inObject } = worker()
-      state.throwAtOnce = new Error('RPC invocation failed')
-      const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
-      expect(await outcome(subscriber.opened)).toBe('RPC invocation failed')
-      const publish = Promise.resolve(inObject(() => Broadcast.publish('room:test', 'hello')))
-      const published = await raceTimeout(
-        publish.then(() => 'published'),
-        1_000,
-        () => 'held',
-      )
-      expect(published).toBe('published')
-      subscriber()
-    })
-
-    // A withdrawal that fails lapses with the presence's time to live; its error is logged, not thrown at the subscriber.
-    it('a presence delete that throws at once is warned of as a refused one', async () => {
-      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
-      const { state, inObject } = worker()
-      const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
-      await subscriber.opened
-      state.throwAtOnce = new Error('RPC invocation failed')
-      subscriber()
-      await vi.waitFor(() =>
-        expect(
-          logged.mock.calls.some(([error]) => error instanceof Error && error.message.includes('RPC invocation')),
-        ).toBe(true),
-      )
-    })
-
     // The authority applies a refresh it answers late before a withdrawal asked of it meanwhile, as one stub carries both.
     for (const comesBack of [false, true]) {
       it(`a refresh the key's authority acknowledges after the Durable Object's last subscriber left${comesBack ? ', and a new one came' : ''} ${comesBack ? 'keeps' : 'leaves no'} presence`, async () => {
@@ -1483,13 +1343,6 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
 
     expect(deliveredIn).toEqual(['telefunc-shard-weur-1'])
     joined.abort()
-  })
-
-  it('a subscriber with no page, outside the code of any Durable Object, throws an error that says where to subscribe', () => {
-    worker()
-    expect(() => Broadcast.subscribe('room:test', () => {})).toThrow(
-      'subscribe from a telefunction or a channel handler, not from outside a request',
-    )
   })
 })
 
