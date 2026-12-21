@@ -144,9 +144,6 @@ abstract class DriverAttempt {
    *  what it throws or rejects with is logged. */
   abstract unsubscribe(): Promise<void>
 
-  /** Releases a closed attempt after consumers see the refusal and before reporting. */
-  releaseAfterClose?(): void
-
   /** `lost` on a drop, `ready` again after it, `closed` with the reason. */
   protected transition(state: Exclude<AttemptState, 'establishing'>, reason?: unknown): void {
     if (this.current === state || this.current === 'closed') return
