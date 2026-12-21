@@ -158,7 +158,7 @@ class LiveQuery implements LiveSource {
     if (this.isChanged) return
     this.isChanged = true
     // The client fetches again, and that query's reads replace these.
-    this.release()
+    this.watch.unwatchReads()
     staleSignals.send(() => {
       for (const listener of this.listeners) listener()
     })
@@ -178,10 +178,11 @@ class LiveQuery implements LiveSource {
     else this.listeners.add(onStale)
     return () => {
       this.listeners.delete(onStale)
-      if (this.listeners.size === 0) this.release()
+      if (this.listeners.size === 0) this.watch.unwatchReads()
     }
   }
 
+  /** Nobody can watch its `Live` any more: its reads' tables aren't listened to for it either. */
   release(): void {
     queryFinalizer.unregister(this)
     this.watch.release()
@@ -236,15 +237,20 @@ class QueryWatch {
     this.reads.delete(read)
   }
 
-  release(): void {
+  /** Its reads no longer tell it what changed: it went stale, or nobody watches it. */
+  unwatchReads(): void {
     for (const read of this.reads) read.unwatch(this)
     this.reads.clear()
+  }
+
+  release(): void {
+    this.unwatchReads()
     this.stopConfirming()
     for (const watching of this.handoff.splice(0)) watching.release()
   }
 
   /** On Deno, its reads' tables may not be listened to yet: a client that gets its `Live` fetches again once they are.
-   *  Holds `watchings` until released. */
+   *  `watchings` keep them listened to until released, so that this fetch finds them confirmed. */
   confirmLater(watchings: Watching[]): void {
     this.handoff = watchings
     // Its snapshot may lack a change made meanwhile.

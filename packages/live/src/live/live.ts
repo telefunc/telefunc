@@ -38,8 +38,8 @@ type Live<T> = {
 type LiveCloseCallback = (err: Error | null) => void | Promise<void>
 
 /** What tells a `LiveCell` its value went stale, once someone watches it: the live reads of one `.live()` query.
- *  `subscribe` returns `stop`. */
-type LiveSource = { subscribe(onStale: () => void): () => void }
+ *  `subscribe` returns `stop`; `release` lets go of all the source holds, once the client let go of the value. */
+type LiveSource = { subscribe(onStale: () => void): () => void; release(): void }
 
 /**
  * Derives a live value from others: `.data` read inside `compute` makes that value a dependency, and the derived
@@ -144,17 +144,24 @@ class LiveCell<T> implements Live<T> {
     return () => this.listeners.delete(listener)
   }
 
-  /** The client let go of it: the watching stops. */
+  /** The client let go of it, after taking over the value it fetched again, if any: the watching stops, and its
+   *  sources stop listening. */
   release(): void {
-    for (const stop of this.stops) stop()
-    this.stops = []
+    this.stopWatching()
+    for (const source of this.sources) source.release()
   }
 
-  /** Its first source going stale stops the watching: the client fetches a new value, which watches anew. */
+  /** Its first source going stale stops the watching: the client fetches a new value, which watches anew. The sources
+   *  are released only once the client let go of this one (`release()`). */
   private stale(): void {
     if (this.stops.length === 0) return
-    this.release()
+    this.stopWatching()
     for (const listener of [...this.listeners]) listener()
+  }
+
+  private stopWatching(): void {
+    for (const stop of this.stops) stop()
+    this.stops = []
   }
 }
 

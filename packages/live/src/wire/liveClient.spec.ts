@@ -1,13 +1,21 @@
 // Both halves of the wire as telefunc runs them: the server's replacer sends a `LiveCell`, and the page's reviver
 // revives it, over a channel in memory. Each `recall()` is a new call of the telefunction.
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import Database from 'better-sqlite3'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
+import { integer, sqliteTable } from 'drizzle-orm/sqlite-core'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { config as serverConfig } from 'telefunc'
-import type { ReplacerType, ServerReplacerContext } from 'telefunc'
+import type { BroadcastTransport, ReplacerType, ServerReplacerContext } from 'telefunc'
 import { Abort, ConnectionError, config as clientConfig } from 'telefunc/client'
 import type { ClientReviverContext, ReviverType } from 'telefunc/client'
 import { derived, type Live, LiveCell, type LiveSource } from '../live/live.js'
 import { readLive } from '../engine/liveQuery.js'
+import { liveDrizzle } from '../orm/drizzleSqlite.js'
 import { EXTENSION_NAME } from './shared.js'
 
 // The page's config: in Node, `telefunc/client` has none.
@@ -75,6 +83,7 @@ function app() {
       watchers.add(onStale)
       return () => watchers.delete(onStale)
     },
+    release() {},
   }
   const serverContext = {
     createChannel() {
@@ -399,6 +408,110 @@ describe('a Live in the browser', () => {
     const abort = Abort('gone')
     ;[...state.channels.values()].at(-1)!.end(abort)
     expect(await live.closed).toBe(abort)
+  })
+})
+
+describe('a Live read on Deno after an `await`, whose broker opens each listener later', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'live-deno-'))
+  afterAll(() => rmSync(folder, { recursive: true, force: true }))
+  const t = sqliteTable('t', { id: integer('id').primaryKey(), v: integer('v') })
+
+  /** A telefunction reading row 1 of `t` live after an `await`, as on Deno, where telefunc's context is gone then,
+   *  sending its `Live` `sendAfter` ms after reading it; the page calling it; and the broker's listeners. */
+  function app(name: string, { sendAfter = 0 } = {}) {
+    const path = join(folder, `${name}.sqlite`)
+    const sqlite = new Database(path)
+    sqlite.exec('create table t (id integer primary key, v integer); insert into t values (1, 1), (2, 2)')
+    const broker = { listens: 0, unsubscribes: 0 }
+    const transport = {
+      listen: () => {
+        broker.listens++
+        return {
+          opened: new Promise<void>((resolve) => setTimeout(resolve, 12)),
+          unsubscribe: () => void broker.unsubscribes++,
+        }
+      },
+      listenBinary: () => () => {},
+      send: () => ({ seq: 0, timestamp: 0 }),
+      sendBinary: () => ({ seq: 0, timestamp: 0 }),
+    } as unknown as BroadcastTransport
+    const db = liveDrizzle(drizzle({ client: sqlite }), { transport })
+    const channels = new Map<string, MemoryChannel>()
+    const serverContext = {
+      createChannel() {
+        const channel = new MemoryChannel()
+        channels.set(channel.id, channel)
+        return channel
+      },
+      isRoot: true,
+    } as unknown as ServerReplacerContext
+    const pageContext = {
+      createChannel: ({ channelId }: { channelId: string }) => channels.get(channelId),
+      recall: () => call(),
+    } as unknown as ClientReviverContext
+    const state = { calls: 0 }
+    async function call(): Promise<Live<unknown[]>> {
+      state.calls++
+      const global = globalThis as { Deno?: unknown }
+      global.Deno = {}
+      let rows: unknown
+      try {
+        await Promise.resolve()
+        rows = await db.select().from(t).where(eq(t.id, 1)).live()
+      } finally {
+        delete global.Deno
+      }
+      if (sendAfter > 0) await new Promise((resolve) => setTimeout(resolve, sendAfter))
+      const { metadata } = liveReplacer.replace(rows as never, serverContext)
+      return liveReviver.revive(metadata, pageContext).value as Live<unknown[]>
+    }
+    return { state, broker, db, path, call }
+  }
+
+  /** The rows of each `onChange()` of `live`. */
+  function changesOf(live: Live<unknown[]>): unknown[] {
+    const changes: unknown[] = []
+    live.onChange(() => changes.push(live.data))
+    return changes
+  }
+
+  for (const [when, sendAfter] of [
+    ['after', 0],
+    ['before', 30],
+  ] as const) {
+    it(`fetches once more once its listener opened ${when} it was sent, then listens until the client lets go`, async () => {
+      const { state, broker, call } = app(`opened-${when}-sent`, { sendAfter })
+      const calling = call()
+      await vi.advanceTimersByTimeAsync(sendAfter)
+      const live = await calling
+      const changes = changesOf(live)
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect([state.calls, broker.listens, broker.unsubscribes]).toEqual([2, 2, 0])
+      expect(changes).toEqual([[{ id: 1, v: 1 }]])
+      await live.close()
+      expect([state.calls, broker.listens, broker.unsubscribes]).toEqual([2, 2, 1])
+    })
+  }
+
+  it('fetches the change another server made before its listener opened, then one made later, and nothing more', async () => {
+    const { state, broker, db, path, call } = app('changed-meanwhile')
+    const live = await call()
+    const changes = changesOf(live)
+    // Another server's write, after the read and before this server's listener to `t` opened.
+    expect(broker.listens).toBe(2)
+    const other = new Database(path)
+    other.prepare('update t set v = 5 where id = 1').run()
+    other.close()
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(changes).toEqual([[{ id: 1, v: 5 }]])
+    db.update(t).set({ v: 7 }).where(eq(t.id, 1)).run()
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(changes.at(-1)).toEqual([{ id: 1, v: 7 }])
+    const calls = state.calls
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(state.calls).toBe(calls)
+    await live.close()
+    expect(broker.listens - broker.unsubscribes).toBe(1)
   })
 })
 
