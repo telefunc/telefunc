@@ -50,7 +50,7 @@ const PRAGMA_ARGUMENT = /^(?:=([^;]+)|\(([^;]+)\))?$/
 /** A single `PRAGMA` statement, read from its tokens: the parser takes some of SQLite's spellings only (not
  *  `foreign_keys = ON`, nor `table_info(t)`). `undefined` for other text. */
 function planPragma(text: string): Plan | undefined {
-  const tokens = tokensOf(text).map((t) => t.word ?? t.text)
+  const tokens = tokensOf(text).map((t) => t.word ?? nameOf(t.text))
   if (tokens[0] !== 'pragma') return undefined
   if (tokens.at(-1) === ';') tokens.pop()
   const [name, ...rest] = tokens[2] === '.' ? tokens.slice(3) : tokens.slice(1)
@@ -63,6 +63,15 @@ function planPragma(text: string): Plan | undefined {
   if (name === 'temp_store') return value === undefined ? { kind: 'none' } : { kind: 'tempDropped' }
   if (name === 'foreign_keys' && (value === undefined || ON.has(value))) return { kind: 'none' }
   return { kind: 'unknownWrite', tables: 'all', schemaChange: true }
+}
+
+/** A quoted name (`"name"`, `` `name` ``, `[name]`) as SQLite reads it, in lower case: it ignores a name's case. Other
+ *  text as it is. */
+function nameOf(text: string): string {
+  const close = { '"': '"', '`': '`', '[': ']' }[text[0]!]
+  if (!close || text.length < 2 || !text.endsWith(close)) return text
+  const name = text.slice(1, -1)
+  return (close === ']' ? name : name.replaceAll(close + close, close)).toLowerCase()
 }
 
 /** `text`: the statement's whole text, its parameters numbered, when it can be sent rewritten. */
