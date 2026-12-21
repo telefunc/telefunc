@@ -474,14 +474,20 @@ function subscribeRoute<Kind extends BroadcastKind, Data>(
       remove()
     },
   })
+  let removed = false
   const remove = () => {
+    if (removed) return
+    removed = true
     signal?.removeEventListener('abort', remove)
     outcome.settle(true)
     subscription.close()
   }
-  subscription.open()
-  signal?.addEventListener('abort', remove, { once: true })
-  if (signal?.aborted) remove()
+  if (signal?.aborted) {
+    remove()
+  } else {
+    signal?.addEventListener('abort', remove, { once: true })
+    subscription.open()
+  }
   return unsubscribeOf(remove, outcome)
 }
 
