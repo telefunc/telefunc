@@ -130,7 +130,7 @@ function createBasicBinding(
                     }
                   )
                 case 'forward':
-                  return overrides?.onForward?.(id, frame.request) ?? null
+                  return overrides?.onForward?.(id, frame) ?? null
                 case 'deliver':
                   return overrides?.onDeliver?.(id, frame.delivery) ?? 0
                 case 'call':
@@ -287,9 +287,12 @@ describe('cloudflare broadcast routing', () => {
     )
 
     await broadcast.forwardToBucket(broadcast.links(), {
-      routes: [{ key: 'room:test', kind: 'text' }],
-      payload: '{"text":"hello"}',
-      info: { seq: 1, timestamp: Date.now() },
+      kind: 'forward',
+      delivery: {
+        routes: [{ key: 'room:test', kind: 'text' }],
+        payload: '{"text":"hello"}',
+        info: { seq: 1, timestamp: Date.now() },
+      },
       members: ['telefunc-shard-weur-0', 'telefunc-shard-weur-1'],
     })
 
@@ -387,7 +390,7 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
     const firstRemotePublish = Promise.withResolvers<ForwardLoss | null>()
     const broadcast = createBroadcast(
       createBasicBinding({
-        onForward(id, { payload: text }) {
+        onForward(id, { delivery: { payload: text } }) {
           relayPublishes.push(`${id.name}:${text}`)
           if (id.name.includes(':broadcast:apac:') && text === '{"text":"first"}') return firstRemotePublish.promise
           return Promise.resolve(null)
@@ -432,7 +435,7 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
       const taken: string[] = []
       const broadcast = createBroadcast(
         createBasicBinding({
-          onForward(_id, { payload, info }) {
+          onForward(_id, { delivery: { payload, info } }) {
             taken.push(`${info.seq}:${typeof payload === 'string' ? 'text' : 'binary'}`)
             return info.seq === 2 ? held.promise : Promise.resolve(null)
           },

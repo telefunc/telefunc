@@ -31,12 +31,12 @@ type RoomMirrorOptions = {
 class RoomMirror implements RoomModelOwner {
   readonly model: RoomModel
   private readonly rosters: RosterIntake
-  private readonly memberLeft: (id: string, cause: LeaveCause) => void
-  private readonly memberMeta: (id: string, update: MemberMetaUpdate) => void
+  readonly onMemberLeft: RoomMirrorOptions['onMemberLeft']
+  readonly onMemberMeta: RoomMirrorOptions['onMemberMeta']
 
   constructor({ snapshot, onMemberLeft, onMemberMeta }: RoomMirrorOptions) {
-    this.memberLeft = onMemberLeft
-    this.memberMeta = onMemberMeta
+    this.onMemberLeft = onMemberLeft
+    this.onMemberMeta = onMemberMeta
     this.model = new RoomModel({
       roomId: snapshot.roomId,
       meta: snapshot.meta,
@@ -75,14 +75,6 @@ class RoomMirror implements RoomModelOwner {
     const resolved = this.model.resolveSender(stamp)
     if (resolved.kind === 'snapshot') return resolved.sender
     return { meta: resolved.entry.meta.object, identity: resolved.entry.identity }
-  }
-
-  onMemberLeft(id: string, cause: LeaveCause): void {
-    this.memberLeft(id, cause)
-  }
-
-  onMemberMeta(id: string, update: MemberMetaUpdate): void {
-    this.memberMeta(id, update)
   }
 
   pendingMember(id: string): MemberSnapshot | undefined {

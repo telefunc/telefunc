@@ -119,9 +119,7 @@ class CloudflareRoomDriver implements RoomDriver {
         ? session.commitLane([target, new Uint8Array(payload), opts])
         : this.stub(target.roomId).commitLane(target, payload, opts),
     )
-    if (wire.kind !== 'replaced') return wire.kind === 'accepted' ? acceptedCommit(lane, wire) : wire
-    const { by } = wire
-    return { kind: 'replaced', by: by.kind === 'accepted' ? acceptedCommit(lane, by) : by }
+    return wire.kind === 'accepted' ? acceptedCommit(lane, wire) : wire
   }
 
   /** Through the session's link as a commit goes, so a member's presence follows its join. */

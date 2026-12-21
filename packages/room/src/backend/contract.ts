@@ -25,6 +25,7 @@ export type {
   CommitAccepted,
   CommitResult,
   DroppedCommit,
+  ReplacedCommit,
   StaleCommit,
   StaleIncarnation,
   HeadExpectation,
@@ -252,8 +253,9 @@ type StaleCommit = StaleIncarnation | { kind: 'stale-cell'; key: string }
 
 // A lossy commit did not reach the authority, so it took no sequence number.
 type DroppedCommit = { kind: 'dropped' }
-/** A lossy commit that a newer one of its lane replaced before it reached the authority: it answers as the newer one. */
-type ReplacedCommit = { kind: 'replaced'; by: CommitAccepted | StaleCommit }
+/** A lossy commit that a newer one of its lane replaced before it reached the authority: it has the newer one's receipt,
+ *  and a refusal of the newer one refuses it too. */
+type ReplacedCommit = { kind: 'replaced'; seq: number; timestamp: number }
 type CommitResult = CommitAccepted | StaleCommit | DroppedCommit | ReplacedCommit
 
 /** What an operation's plan reads, the room's state as the operation found it, and the writes it records. */

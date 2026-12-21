@@ -7,7 +7,7 @@ import type { DemandChange, TrackWatch, TrackWatchState } from '../shared/protoc
 import { ParticipantBase, type MemberLink } from '../shared/ParticipantBase.js'
 import type { RoomRemotes } from '../shared/RoomView.js'
 import { heldConnectionChanged, holdMember, holdRoomOpen, letGoOfMember, releaseRoom } from './page.js'
-import { withChange } from '../utils/sets.js'
+import { applyChange } from '../utils/sets.js'
 import type { LeaveCause, LocalParticipant, Sender } from '../types.js'
 
 /** Where a page's participant acts, and the room it lists the other participants by: the room it joined through
@@ -25,7 +25,7 @@ interface PageLink extends MemberLink {
 
 /** A page's `LocalParticipant`: joined through a room the page holds, or returned alone by a telefunction. */
 class ClientParticipant extends ParticipantBase<PageLink> {
-  private readonly watches = new Map<TrackKey, TrackWatch>()
+  private readonly watches = new Map<TrackKey, { watchers: Set<string>; pages: Set<string> }>()
   /** Weak: the room reaches this member, so a strong one would hold the room open for good. */
   private handle: WeakRef<LocalParticipant> | null = null
 
@@ -78,10 +78,10 @@ class ClientParticipant extends ParticipantBase<PageLink> {
 
   /** @internal Who receives one of its tracks changed. */
   _applyDemand(track: TrackKey, change: DemandChange): void {
-    const was = this.watches.get(track)
-    const watch = { watchers: withChange(was?.watchers, change), pages: withChange(was?.pages, change.pages) }
+    const watch = getOrCreate(this.watches, track, () => ({ watchers: new Set<string>(), pages: new Set<string>() }))
+    applyChange(watch.watchers, change)
+    applyChange(watch.pages, change.pages)
     if (watch.watchers.size === 0 && watch.pages.size === 0) this.watches.delete(track)
-    else this.watches.set(track, watch)
     this._demandStale(track)
     this._changed()
   }
