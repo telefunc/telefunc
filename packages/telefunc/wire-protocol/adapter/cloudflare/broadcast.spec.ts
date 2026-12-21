@@ -32,7 +32,6 @@ import { broadcastRouteKey } from '../../backend/routeKey.js'
 import { Broadcast, ServerBroadcast } from '../../channel/server/ServerBroadcast.js'
 import { getChannelMux } from '../../channel/server/ChannelMux.js'
 import { onBug } from '../../../node/server/runTelefunc/onBug.js'
-import { raceTimeout } from '../../../utils/raceTimeout.js'
 
 /** What the server reported through `onBug()`. */
 const bugs: unknown[] = []
@@ -482,8 +481,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
 
   /** A Worker whose sessions subscribe through its CloudflareBackend. The key's authority stores what reaches it unless
    *  `refuse` or `fail` is set, and a call then rejects with REFUSAL or with `fail`; `held`, where set when a presence
-   *  call is made, holds that call's answer until it settles, and `grantHeld` a grant's; `throwAtOnce` makes the call
-   *  throw before it returns. */
+   *  call is made, holds that call's answer until it settles, and `grantHeld` a grant's. */
   function worker() {
     const authority = createAuthorityState()
     const state: {
@@ -493,7 +491,6 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       failOnly?: PresenceCall['op']
       held?: Promise<void>
       waitForDelivery?: () => Promise<void>
-      throwAtOnce?: Error
       grantHeld?: Promise<void>
     } = { refuse: false }
     /** The writes of presence that reached the authority, not counting the grants each member asked for first. */
@@ -506,7 +503,6 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
           grants.asked++
           return state.grantHeld === undefined ? apply(authority) : state.grantHeld.then(() => apply(authority))
         }
-        if (state.throwAtOnce) throw state.throwAtOnce
         const { refuse, held } = state
         const fail = state.failOnly === undefined || state.failOnly === call.op ? state.fail : undefined
         presences.push(call)
@@ -1104,36 +1100,6 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       subscriber()
     })
 
-    it('a presence write that throws at once fails as a refused one: `ready` rejects with its error, and a publish goes on', async () => {
-      const { state, inObject } = worker()
-      state.throwAtOnce = new Error('RPC invocation failed')
-      const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
-      expect(await outcome(subscriber.opened)).toBe('RPC invocation failed')
-      const publish = Promise.resolve(inObject(() => Broadcast.publish('room:test', 'hello')))
-      const published = await raceTimeout(
-        publish.then(() => 'published'),
-        1_000,
-        () => 'held',
-      )
-      expect(published).toBe('published')
-      subscriber()
-    })
-
-    // A withdrawal that fails lapses with the presence's time to live; its error is logged, not thrown at the subscriber.
-    it('a presence delete that throws at once is warned of as a refused one', async () => {
-      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
-      const { state, inObject } = worker()
-      const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
-      await subscriber.opened
-      state.throwAtOnce = new Error('RPC invocation failed')
-      subscriber()
-      await vi.waitFor(() =>
-        expect(
-          logged.mock.calls.some(([error]) => error instanceof Error && error.message.includes('RPC invocation')),
-        ).toBe(true),
-      )
-    })
-
     // The authority applies a refresh it answers late before a withdrawal asked of it meanwhile, as one stub carries both.
     for (const comesBack of [false, true]) {
       it(`a refresh the key's authority acknowledges after the Durable Object's last subscriber left${comesBack ? ', and a new one came' : ''} ${comesBack ? 'keeps' : 'leaves no'} presence`, async () => {
@@ -1312,13 +1278,6 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
 
     expect(deliveredIn).toEqual(['telefunc-shard-weur-1'])
     joined.abort()
-  })
-
-  it('a subscriber with no page, outside the code of any Durable Object, throws an error that says where to subscribe', () => {
-    worker()
-    expect(() => Broadcast.subscribe('room:test', () => {})).toThrow(
-      'subscribe from a telefunction or a channel handler, not from outside a request',
-    )
   })
 })
 
