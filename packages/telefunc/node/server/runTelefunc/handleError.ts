@@ -48,7 +48,12 @@ function describeError(err: unknown): string {
   const texts: string[] = []
   let error = err
   while (error !== undefined) {
-    texts.push((hasProp(error, 'stack') && String(error.stack)) || String(error))
+    const value = hasProp(error, 'stack') && error.stack ? error.stack : error
+    try {
+      texts.push(String(value))
+    } catch {
+      texts.push(Object.prototype.toString.call(value))
+    }
     error = hasProp(error, 'cause') ? error.cause : undefined
   }
   return texts.join('\n[cause]: ')
