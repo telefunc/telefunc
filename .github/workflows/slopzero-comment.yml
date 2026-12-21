@@ -12,4 +12,4 @@ permissions:
 jobs:
   review:
     if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name != null && github.event.workflow_run.head_repository.full_name != github.repository && github.event.workflow_run.conclusion == 'success'
-    uses: nitedani/slopzero/.github/workflows/review.yml@d759e30e07a88c4d815e9da724fe09ca371a969b
+    uses: nitedani/slopzero/.github/workflows/review.yml@e70b4db178dc80818ed26a3244cfe5efecef9877
