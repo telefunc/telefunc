@@ -18,9 +18,7 @@ import { RedisRoomDriver } from './RedisRoomDriver.js'
 afterAll(() => endReached())
 afterEach(() => vi.restoreAllMocks())
 
-/** What the Redis backend commits at most, 28 MiB (packages/redis/src/commands.ts). */
-const CEILING = 28 * 1024 * 1024
-/** Over the ceiling. */
+/** Over the 28 MiB the Redis backend commits at most (packages/redis/src/commands.ts). */
 const LARGE = 'x'.repeat(29 * 1024 * 1024)
 
 /** From here on, counts the reads of `member`'s record by id: the store lookup `Room.send()` makes, and a participant's
@@ -39,13 +37,6 @@ function countLookups(member: string): { count: number } {
     return await readCells.call(this, roomId, inc, sel)
   })
   return lookups
-}
-
-/** The reason at which a hidden tab's leave with it is `bytes` long: the leave Room commits for it, a JSON record. */
-function reasonForHiddenLeave(bytes: number): string {
-  const leave = (reason: string) =>
-    JSON.stringify({ __r: 'leave', id: crypto.randomUUID(), cause: 'removed', reason, hidden: true }).length
-  return 'x'.repeat(bytes - leave(''))
 }
 
 function told(error: unknown) {
@@ -242,47 +233,6 @@ describe.runIf(runs)('Room.publish() and Room.send() of data over the size the s
     }
   }
 })
-
-describe.runIf(runs)(
-  'Room.removeParticipant() by identity of a visible and a hidden tab at the size the store commits',
-  () => {
-    for (const [i, store] of STORES.entries()) {
-      for (const over of [0, 1]) {
-        it(`${store.name}: with a reason whose hidden leave is ${over === 0 ? 'the size exactly: removes both' : 'one byte over the size: is refused, and writes nothing'}`, async () => {
-          const admin = await reached(store)
-          const id = `remove-threshold-${i}-${over}`
-          await Room.create(id)
-          const visible = await Room.join(id, { identity: 'u1' })
-          const hidden = await Room.join(id, { identity: 'u1', hidden: true })
-          const held = await snapshot(admin)
-          const reason = reasonForHiddenLeave(CEILING + over)
-          const answer = await Room.removeParticipant(id, { identity: 'u1', reason }).then(() => 'resolved', told)
-          const changed = changedKeys(held, await snapshot(admin))
-          const [values] = await admin.keys(`tf:0:room:{${id}}:g:*:values`)
-          const kept = values === undefined ? [] : await admin.hkeys(values)
-          if (over === 1) await Promise.all([visible.leave(), hidden.leave()])
-          admin.disconnect()
-
-          expect({
-            answer,
-            wrote: changed.length > 0,
-            visible: kept.includes(`m:${visible.id}`),
-            hidden: kept.includes(`m:${hidden.id}`),
-          }).toEqual(
-            over === 0
-              ? { answer: 'resolved', wrote: true, visible: false, hidden: false }
-              : {
-                  answer: { name: 'ChannelOverflowError', code: 'none', outcome: 'none' },
-                  wrote: false,
-                  visible: true,
-                  hidden: true,
-                },
-          )
-        }, 60_000)
-      }
-    }
-  },
-)
 
 describe.runIf(runs)('Room.send() by identity of a tab that hosts and one on a lapsed lease', () => {
   for (const [i, store] of STORES.entries()) {

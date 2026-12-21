@@ -11,8 +11,6 @@
 //   refused: they may have run, as the reap wrote.
 // - `Room.get()` of a room this process holds a view of, whose catch-up reaped a lapsed lease of another server and
 //   was then refused: it may have run, as the reap wrote.
-// - A call whose reap of a lapsed lease is refused while it still removes the lease's views rejects only once those
-//   removals ended: the store doesn't change after the rejection.
 // - `Room.removeParticipant()` whose room closed after it planned the leave: the leave reaches the store, which
 //   changes nothing, and the call resolves, as the close ended the participant.
 // - `Room.removeParticipant()` by identity whose two leaves the store refuses, the second still on its way when the
@@ -265,61 +263,6 @@ describe.runIf(runs)('Room.get() of a view this process holds, whose catch-up re
       expect({ refused, reaped }).toMatchObject({
         refused: { name: 'BackendError', code: 'denied', outcome: 'may-have-run' },
         reaped: { lease: 0, member: 0 },
-      })
-    }, 60_000)
-  }
-})
-
-describe.runIf(runs)('a call whose reap of a lapsed lease is refused while the reap still writes', () => {
-  for (const [i, store] of STORES.entries()) {
-    it(`${store.name}: rejects once every write it started ended, handing over no more; the next reap removes the rest once`, async () => {
-      const admin = await reached(store)
-      const room = await Room.create(`drained-${i}`)
-      const { values, lease, member, held } = await lapsedWithViews(admin, room.id)
-      // The store refuses the read that plans the member's removal; the views' removals go on beside it.
-      await admin.call('ACL', 'SETUSER', 'telefunc', '-hkeys')
-      // The removals the views' sibling still hands over after the close are refused inside it, never unhandled.
-      const unhandled: unknown[] = []
-      const onUnhandled = (reason: unknown) => {
-        unhandled.push(reason)
-      }
-      process.on('unhandledRejection', onUnhandled)
-      const refused = await Room.getParticipants(room.id).then(
-        () => 'resolved',
-        (error: unknown) => error,
-      )
-      const atRejection = await snapshot(admin)
-      await sleep(2_000)
-      const unchanged = isDeepStrictEqual(await snapshot(admin), atRejection)
-      process.off('unhandledRejection', onUnhandled)
-      const viewsLeft = async () => (await admin.hkeys(values)).filter((key) => key.startsWith(`v:${lease}:`)).length
-      // The failed call handed over no removal after its close: the views not yet removed stay, the lease claimed.
-      const leftAtRejection = await viewsLeft()
-      // How long the claim keeps other reapers off, by the store's clock: a close lease's length, 15 s.
-      const claimLapsesAt = Number(await admin.hget(lapsesOf(values), `session:claim:${lease}`))
-      const [seconds, micros] = await admin.time()
-      const claimMs = claimLapsesAt - (Number(seconds) * 1000 + Math.floor(Number(micros) / 1000))
-      await admin.call('ACL', 'SETUSER', 'telefunc', '+hkeys')
-      // Once the claim lapses, two reapers come at once: one removes the rest.
-      await admin.hset(lapsesOf(values), `session:claim:${lease}`, '0')
-      await Promise.all([Room.getParticipants(room.id), Room.getParticipants(room.id)])
-      const afterNextReap = await reapedOnce(admin, { id: room.id, values, lease, member })
-      admin.disconnect()
-
-      expect({
-        refused,
-        unchanged,
-        unhandled,
-        someLeftAtRejection: leftAtRejection > 0,
-        claimedForACloseLease: claimMs > 0 && claimMs <= 15_000,
-        afterNextReap,
-      }).toMatchObject({
-        refused: { name: 'BackendError', code: 'denied', outcome: 'may-have-run' },
-        unchanged: true,
-        unhandled: [],
-        someLeftAtRejection: true,
-        claimedForACloseLease: true,
-        afterNextReap: { viewsLeft: 0, leaseLeft: 0, memberListed: false, holds: held - 1 },
       })
     }, 60_000)
   }

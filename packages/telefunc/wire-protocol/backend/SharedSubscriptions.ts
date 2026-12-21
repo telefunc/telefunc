@@ -1,5 +1,5 @@
 export { SharedSubscriptions }
-export type { BackendSubscription, SourceRules, SubscriptionBinding }
+export type { BackendSubscription, SourceRules }
 
 import { assert } from '../../utils/assert.js'
 import { createDeferred, type Deferred } from '../../utils/createDeferred.js'
@@ -51,16 +51,11 @@ const CARRIES: { readonly [Kind in BroadcastKind]: (payload: BackendPayload) => 
   binary: (payload) => typeof payload !== 'string',
 }
 
-/** Where a consumer's subscription goes before its source starts, which may deliver to it or close it before
- *  `subscribe()` returns. */
-type SubscriptionBinding = { subscription: BackendSubscription | null }
-
 type SubscribeOptions<Source, Kind extends BroadcastKind> = {
   source: Source
   delivers: Kind
   /** Gets what `source` delivers: a string for `'text'`, bytes for `'binary'`. */
   listener: BackendListener<BroadcastPayload<Kind>>
-  binding?: SubscriptionBinding
 }
 
 type SharedSubscriptionsOptions<Source> = {
@@ -87,7 +82,6 @@ class SharedSubscriptions<Source> {
     source,
     delivers,
     listener,
-    binding,
   }: SubscribeOptions<Source, Kind>): BackendSubscription {
     const key = this.sources.key(source)
     const slotKey = JSON.stringify([this.driver.hostKey?.() ?? '', key])
@@ -96,7 +90,7 @@ class SharedSubscriptions<Source> {
       slotKey,
       () => new SubscriptionSlot({ owner: this, source, key, slotKey, delivers, holder: this.sources.holder(source) }),
     )
-    return slot.attach(listener, binding)
+    return slot.attach(listener)
   }
 
   /** Stops what is live and waits on none of it. */
@@ -150,8 +144,6 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
   private unobserve: (() => void) | null = null
   /** Allocated on the first early message. Null once startup ends, including the drain of messages listeners add. */
   private early: { messages: Fifo<EarlyMessage<Kind>>; memory: MemoryAccount } | null | undefined
-  /** Set when startup overflowed inside `subscribe()`, to report once the returned attempt stops. */
-  private unreported: Error | null = null
   /** It stopped or closed: what the attempt says from here on is ignored. */
   private finished = false
 
@@ -174,11 +166,10 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
     return this.latestReadiness.promise
   }
 
-  attach(listener: BackendListener<BroadcastPayload<Kind>>, binding?: SubscriptionBinding): BackendSubscription {
+  attach(listener: BackendListener<BroadcastPayload<Kind>>): BackendSubscription {
     const consumer = new Consumer({ slot: this, listener })
     this.attached.add(consumer)
     this.snapshot = null
-    if (binding) binding.subscription = consumer
     if (this.attached.size === 1) this.start()
     return consumer
   }
@@ -251,13 +242,11 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
       attempt = this.owner.driver.subscribe(this.source, this, this.holder)
     } catch (error) {
       if (!this.finished) this.close(error)
-      else this.reportUnreported()
       return
     }
     // A driver can deliver synchronously inside subscribe(), before there is an attempt to stop.
     if (this.finished) {
       if (attempt.state() !== 'closed') stopLogged(() => attempt.unsubscribe())
-      this.reportUnreported()
       return
     }
     this.attempt = attempt
@@ -290,23 +279,11 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
     this.clearEarly()
   }
 
-  /** Terminated first so a consumer removed by stopping the attempt still gets the failure; reported only once the
-   *  attempt has stopped, so `onBug` can subscribe again without overlapping it. */
+  /** Closed first: stopping its attempt may remove a consumer, which then still gets the failure. */
   private failStartup(error: unknown): void {
     const attempt = this.attempt
-    const report = this.terminate(error)
-    if (attempt === null) {
-      this.unreported = report
-      return
-    }
-    stopLogged(() => attempt.unsubscribe())
-    handleCallbackBug(report)
-  }
-
-  private reportUnreported(): void {
-    const report = this.unreported
-    this.unreported = null
-    if (report !== null) handleCallbackBug(report)
+    this.close(error)
+    if (attempt !== null) stopLogged(() => attempt.unsubscribe())
   }
 
   private clearEarly(): void {
@@ -319,16 +296,10 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
     this.enter('lost')
   }
 
-  private close(reason: unknown): void {
-    const attempt = this.attempt
-    const error = this.terminate(reason)
-    attempt?.releaseAfterClose?.()
-    if (reason !== undefined) handleCallbackBug(error)
-  }
-
   /** Its consumers' `ready` rejects: with the store's `BackendError` itself where the store refused it, else with this
-   *  error, the driver's `reason` as its cause. */
-  private terminate(reason: unknown): Error {
+   *  error, the driver's `reason` as its cause. Closed with a `reason`, it failed, which is reported once as this error,
+   *  however many consumers share it; without one, the backend ended it on purpose. */
+  private close(reason: unknown): void {
     this.finish()
     const error = new Error(`Backend subscription closed: ${this.key}`, reason === undefined ? {} : { cause: reason })
     // Known before any consumer hears of the close.
@@ -337,7 +308,7 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
     if (this.current === 'ready') this.latestReadiness = createReadiness()
     this.enter('closed')
     this.latestReadiness.reject(this.failure)
-    return error
+    if (reason !== undefined) handleCallbackBug(error)
   }
 
   /** Checked once for all consumers; one that fails is reported and dropped. */

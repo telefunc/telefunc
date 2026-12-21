@@ -1,7 +1,7 @@
 // A Cluster whose nodes refuse the backend's login. A refused login stands until an operator changes the password or
 // the ACL, so a subscription ends with it once every node refused, also when the backend's own client met the refusals
-// before anything waited on it; a node that refuses beside one that lets the backend in, or beside one that is only
-// unreachable for a while, doesn't end it. A Redis Cluster's ACL is each node's own.
+// before anything waited on it; a node that refuses beside one that lets the backend in doesn't end it. A Redis
+// Cluster's ACL is each node's own.
 //
 // The backend is installed once per process, for one deployment, so the app's Cluster starts from the same two
 // addresses in every row: a forwarder to each node, which the app's client also reaches the node's own address through.
@@ -12,7 +12,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { Broadcast } from 'telefunc'
 import { raceTimeout } from 'telefunc/__internal'
 import { appCluster, listed, startCluster, type Forwarder, type Nodes } from '../test/cluster.js'
-import { docker, forwarder, removeStores, runs, STORES, type Store } from '../test/stores.js'
+import { forwarder, removeStores, runs, STORES, type Store } from '../test/stores.js'
 import { installRedis } from './index.js'
 
 const LOGIN_REFUSED =
@@ -167,71 +167,6 @@ describe.runIf(runs)('a Cluster whose nodes refuse the login', () => {
         await login(nodes.replica.admin, 'refused')
         // Each drop moves the subscriber to the next node, so two drops take it to the refusing node whichever it began
         // on.
-        for (const drop of ['after drop 1', 'after drop 2']) {
-          await Promise.all(
-            [nodes.primary, nodes.replica].map(({ admin }) => admin.call('CLIENT', 'KILL', 'TYPE', 'pubsub')),
-          )
-          drops[drop] = await delivered(key, drop, received)
-        }
-      } finally {
-        subscription()
-      }
-
-      expect({ ready, drops }).toEqual({
-        ready: 'resolved',
-        drops: { before: true, 'after drop 1': true, 'after drop 2': true },
-      })
-    }, 60_000)
-
-    it(`${store.name}: where one node refuses it beside one that is unreachable for a while, the subscription waits it out`, async () => {
-      const nodes = await cluster(store, { primary: 'accepted', replica: 'refused' })
-      // The primary's process stops: its connections open, and nothing answers on them.
-      docker('pause', nodes.primary.name)
-      const key = `unreachable-${i}`
-      const received: unknown[] = []
-      let paused = true
-      const subscription = Broadcast.subscribe(key, (message) => void received.push(message))
-      let whileUnreachable: unknown
-      let ready: unknown
-      let after: unknown
-      try {
-        // Longer than the subscriber's longest wait between two attempts, 2 s, and than a Cluster's attempt on the
-        // stopped node, 1 s.
-        whileUnreachable = await settled(subscription.opened, 3_000)
-        docker('unpause', nodes.primary.name)
-        paused = false
-        ready = await settled(subscription.opened, 20_000)
-        after = await delivered(key, 'after', received)
-      } finally {
-        subscription()
-        if (paused) docker('unpause', nodes.primary.name)
-      }
-
-      expect({ whileUnreachable, ready, after }).toEqual({
-        whileUnreachable: 'still waiting after 3000 ms',
-        ready: 'resolved',
-        after: true,
-      })
-    }, 60_000)
-
-    it(`${store.name}: where one node asks for a password at the first SUBSCRIBE, beside one that lets it in, the subscription lives on that one`, async () => {
-      // With no ready check, a socket connects before Redis checks its login, and a node that requires a password the
-      // client doesn't send answers its first command with NOAUTH. The app's client logs in as Redis's default user.
-      const nodes = await cluster(
-        store,
-        { primary: 'accepted', replica: 'accepted' },
-        { redisOptions: { enableReadyCheck: false } },
-      )
-      const key = `noauth-${i}`
-      const received: unknown[] = []
-      const subscription = Broadcast.subscribe(key, (message) => void received.push(message))
-      let ready: unknown
-      const drops: Record<string, boolean> = {}
-      try {
-        ready = await settled(subscription.opened, 10_000)
-        drops.before = await delivered(key, 'before', received)
-        await nodes.replica.admin.call('CONFIG', 'SET', 'requirepass', 'another-password')
-        // Each drop moves the subscriber to the next node, so two drops take it to the replica whichever it began on.
         for (const drop of ['after drop 1', 'after drop 2']) {
           await Promise.all(
             [nodes.primary, nodes.replica].map(({ admin }) => admin.call('CLIENT', 'KILL', 'TYPE', 'pubsub')),

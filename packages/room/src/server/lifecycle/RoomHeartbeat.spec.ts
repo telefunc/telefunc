@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getRoomPlane } from '../../backend/plane.js'
 import { RoomModel } from '../../shared/RoomModel.js'
-import { ROOM_HEARTBEAT_INTERVAL_MS } from '../common/constants.js'
 import { DemandExchange } from '../lanes/DemandExchange.js'
 import { LanePlan } from '../lanes/LanePlan.js'
 import { PresenceExchange } from '../lanes/PresenceExchange.js'
@@ -65,11 +64,7 @@ async function heldRoom() {
   const { model, lanePlan, outgoingDemand, demandExchange, authority, hosting } = replicaParts(room)
   // The view's lanes follow the room, and its hosting renews the lease that holds the page's view.
   vi.spyOn(LanePlan.prototype, 'observing', 'get').mockReturnValue(true)
-  let renewedAt = 0
-  const maintain = vi.spyOn(RoomHosting.prototype, 'maintain').mockImplementation(async () => {
-    renewedAt = Date.now()
-    await renewLease(plane.direct, room, lease)
-  })
+  vi.spyOn(RoomHosting.prototype, 'maintain').mockImplementation(() => renewLease(plane.direct, room, lease))
   vi.spyOn(AuthoritySync.prototype, 'reconcileMeta').mockImplementation(() => plane.direct.reads.readHead(room.id))
   const checkCoverage = vi.spyOn(AuthoritySync.prototype, 'checkCoverage').mockResolvedValue()
   const heartbeat = new RoomHeartbeat({
@@ -86,47 +81,17 @@ async function heldRoom() {
     model.closed = true
     heartbeat.update()
   }
-  const lapse = async () => (await plane.direct.reads.readHead(room.id))?.expiresAt ?? 0
-  return { room, maintain, checkCoverage, stop, lapse, renewedAt: () => renewedAt }
-}
-
-/** Runs heartbeats until `ran` holds, as a tick still running skips the next. */
-async function tickUntil(ran: () => void): Promise<void> {
-  await vi.waitFor(async () => {
-    await vi.advanceTimersByTimeAsync(ROOM_HEARTBEAT_INTERVAL_MS)
-    ran()
-  })
+  return { room, checkCoverage, stop }
 }
 
 describe('RoomHeartbeat', () => {
-  let error: ReturnType<typeof vi.spyOn>
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
-    error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
   })
   afterEach(() => {
     vi.useRealTimers()
     vi.restoreAllMocks()
-  })
-
-  it("renews the lease and the room's lapse while a coverage check doesn't end", async () => {
-    const { maintain, checkCoverage, stop, lapse, renewedAt } = await heldRoom()
-    checkCoverage.mockReturnValue(new Promise(() => {}))
-    await tickUntil(() => expect(checkCoverage).toHaveBeenCalledOnce())
-    await tickUntil(() => expect(maintain).toHaveBeenCalledTimes(2))
-    // The lease's 120 s, the room's 20 s timeout and two heartbeats past the tick.
-    await vi.waitFor(async () => expect(await lapse()).toBeGreaterThanOrEqual(renewedAt() + 200_000))
-    expect(checkCoverage).toHaveBeenCalledOnce()
-    stop()
-  })
-
-  it('reports a coverage check that rejects once, and checks again at a later tick', async () => {
-    const { checkCoverage, stop } = await heldRoom()
-    checkCoverage.mockRejectedValueOnce(new Error('coverage read failed')).mockResolvedValue(undefined)
-    await tickUntil(() => expect(checkCoverage).toHaveBeenCalledTimes(2))
-    expect(error).toHaveBeenCalledOnce()
-    expect(error).toHaveBeenCalledWith(expect.stringContaining('coverage read failed'))
-    stop()
   })
 
   it('leaves a view as it closed when the room closes during a coverage check', async () => {

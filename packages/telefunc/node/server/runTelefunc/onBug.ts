@@ -19,18 +19,9 @@ function callBugListeners(err: unknown) {
   for (const listener of [...globalObject.bugListeners]) {
     try {
       const listening = listener(err)
-      if (isPromise(listening)) void listening.then(undefined, logListenerError)
+      if (isPromise(listening)) void listening.then(undefined, logError)
     } catch (listenerErr) {
-      logListenerError(listenerErr)
+      logError(listenerErr)
     }
-  }
-}
-
-/** A monitor's failure may itself throw while being formatted. Reporting still reaches the other monitors. */
-function logListenerError(error: unknown): void {
-  try {
-    logError(error)
-  } catch {
-    console.error('A Telefunc onBug listener failed, and its error could not be logged')
   }
 }
