@@ -16,7 +16,6 @@ import { testChannel } from './pages/channel/e2e-test'
 import { testFunction } from './pages/function/e2e-test'
 import { testStreamToServer } from './pages/stream-to-server/e2e-test'
 import { testLiveQuery } from './pages/live-query/e2e-test'
-import { testLiveOrm } from './pages/live-orm/e2e-test'
 import { testRxjs } from './pages/rxjs/e2e-test'
 import { testPublish, testPublishFailingBackend } from './pages/publish/e2e-test'
 import { testRedisReconnect } from './pages/publish/redis-e2e-test'
@@ -252,10 +251,6 @@ function fullSuite(lane: LaneView) {
   testStreamToServer(lane)
 
   testLiveQuery()
-
-  // Its databases (PGlite, better-sqlite3) run in the Node, Bun and Deno servers outside Docker.
-  // TODO: remove once https://github.com/denoland/deno/pull/37204 is released (`LiveOrm.telefunc.ts` awaits `getDatabase()` before `.live()`).
-  if (!inDocker && lane.runtime !== 'cloudflare' && lane.runtime !== 'deno') testLiveOrm()
 
   testRxjs(lane)
 

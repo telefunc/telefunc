@@ -2,7 +2,6 @@ export { testLiveOrm }
 
 import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
 import type { Page } from 'playwright-chromium'
-import { navigate } from '../../e2e-utils'
 
 const ORMS = ['drizzle', 'prisma', 'kysely', 'drizzle-sqlite'] as const
 const LISTS = ['todos', 'first-todos', 'todos-with-notes', 'notes-of-1', 'notes-of-2', 'watched-notes-of-1'] as const
@@ -86,7 +85,7 @@ function testLiveOrm() {
 /** Opens the page and waits until it is live: each server-rendered list fetched once more in the browser. Then collects
  *  the browser's garbage: the lists must stay live without the values the page rendered. */
 async function open(p: Page, url: string) {
-  await navigate(url, undefined, p)
+  await p.goto(url)
   await waitForFetches(p, {
     todos: 2,
     'first-todos': 2,

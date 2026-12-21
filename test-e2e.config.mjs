@@ -122,6 +122,10 @@ function getCiJobs() {
       },
     },
     {
+      name: 'Live ORM',
+      setups: setupModern,
+    },
+    {
       name: 'React Native',
       setups,
     },

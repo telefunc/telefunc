@@ -22,14 +22,12 @@ function LiveOrm({ orm }: { orm: Orm }) {
   useEffect(() => setHydrated(true), [])
 
   return (
-    <div className="max-w-4xl mx-auto px-8 py-10">
+    <div>
       <h1>Live ORM: {orm}</h1>
-      <p className="mb-4 text-sm text-zinc-500">
-        Each list refetches when another tab or a server job writes rows it shows, and only then.
-      </p>
+      <p>Each list refetches when another tab or a server job writes rows it shows, and only then.</p>
       {hydrated && <span id="hydrated" />}
       <Writes orm={orm} />
-      <div className="grid grid-cols-3 gap-8">
+      <div>
         <LiveList id="todos" queryKey={['live-orm-todos', orm]} queryFn={watch(onGetTodos, orm)} />
         <LiveList id="first-todos" queryKey={['live-orm-first-todos', orm]} queryFn={watch(onGetFirstTodos, orm)} />
         <LiveList
@@ -85,10 +83,10 @@ function List({
   return (
     <section data-updated-at={updatedAt}>
       <h2>{id}</h2>
-      <p className="text-xs text-zinc-400">
+      <p>
         Fetches: <span id={`${id}-fetches`}>{fetches}</span>
       </p>
-      <ul id={`${id}-list`} className="space-y-1">
+      <ul id={`${id}-list`}>
         {items.map((text, i) => (
           <li key={i}>{text}</li>
         ))}
@@ -108,14 +106,8 @@ function Writes({ orm }: { orm: Orm }) {
     'prepare-write-outside-request': useMutation({ mutationFn: () => onPrepareWriteOutsideRequest(orm, text) }),
   }
   return (
-    <div className="flex flex-wrap gap-2 mb-6">
-      <input
-        id="text"
-        type="text"
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        className="border border-zinc-300 rounded px-3 py-1.5 text-sm"
-      />
+    <div>
+      <input id="text" type="text" value={text} onChange={(e) => setText(e.target.value)} />
       {Object.entries(writes).map(([id, write]) => (
         <button key={id} id={id} onClick={() => write.mutate()}>
           {id} {write.isSuccess && <span id={`${id}-done`}>✓</span>}
