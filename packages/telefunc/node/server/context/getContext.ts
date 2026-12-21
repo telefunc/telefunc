@@ -84,7 +84,8 @@ function withoutContext<Args extends unknown[], R>(fn: (...args: Args) => R, ...
   if (!raw || raw[WITHHELD_CONTEXT]) return fn(...args)
   // An adapter's scope stays: on Cloudflare, the session a publish or subscribe from `fn` goes through.
   const { [PROVIDED_CONTEXT]: _provided, [REQUEST_CONTEXT]: _request, ...adapterScope } = raw
-  return restoreContext({ ...adapterScope, [WITHHELD_CONTEXT]: true }, () => fn(...args))
+  adapterScope[WITHHELD_CONTEXT] = true
+  return restoreContext(adapterScope, () => fn(...args))
 }
 
 // Keeps getters, which `getContext()` reads on each call.

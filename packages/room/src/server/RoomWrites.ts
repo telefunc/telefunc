@@ -296,14 +296,13 @@ class RoomWrites {
     const target = await this.resolveMember(to, store, commitFitsBeforeWriting(store, dm))
     if (!target) throw participantGoneError(to)
     // Its size is checked before the guard, whether the view or the store listed the recipient.
-    dm.checked(store)
+    let payload = dm.checked(store)
     const sender = this.memberSender(from)
     const onBeforeSend = this.owner.guards?.onBeforeSend
     if (onBeforeSend) {
       await onBeforeSend(sender, target, data)
-      dm.guarded()
+      payload = dm.encode()
     }
-    const payload = dm.bytes()
     const committed = await commitLane(store, inbox, payload, { required: hostedMembers(from, to) })
     const receipt = acceptedOrThrow(this.incarnation.id, committed)
     if (receipt.lost !== undefined) throw messageLostError()
@@ -341,8 +340,8 @@ class RoomWrites {
  *  store's size rule to it; else the bytes checked are the bytes committed. */
 class ParticipantDm implements CommitsOf {
   private message: RoomDmEnvelope | null = null
+  /** The bytes the lookup checked, where it found the member. */
   private encoded: Uint8Array | null = null
-  private sized = false
 
   /** `envelope` is made once, with the sender as it is before the guard waits. */
   constructor(
@@ -352,25 +351,22 @@ class ParticipantDm implements CommitsOf {
 
   commits(members: readonly MemberSnapshot[]): SizedCommit[] {
     if (members.length === 0) return []
-    this.sized = true
-    return [{ lane: this.lane, payload: this.bytes(), kept: 'delivered' }]
+    this.encoded ??= this.encode()
+    return [{ lane: this.lane, payload: this.encoded, kept: 'delivered' }]
   }
 
-  /** Checks the envelope against `store`'s size rule unless the lookup did. */
-  checked(store: RoomStore): void {
-    if (!this.sized) store.assertCommittable(this.lane, this.bytes(), 'delivered')
-    this.sized = true
+  /** The envelope's bytes, checked against `store`'s size rule unless the lookup did. */
+  checked(store: RoomStore): Uint8Array {
+    if (this.encoded !== null) return this.encoded
+    const payload = this.encode()
+    store.assertCommittable(this.lane, payload, 'delivered')
+    return payload
   }
 
-  /** The send guard ran on the message the envelope holds: it is encoded again. */
-  guarded(): void {
-    this.encoded = null
-  }
-
-  bytes(): Uint8Array {
+  /** The message the envelope holds, encoded as it is now. */
+  encode(): Uint8Array {
     this.message ??= this.envelope()
-    this.encoded ??= encodeRoomRecord(this.message)
-    return this.encoded
+    return encodeRoomRecord(this.message)
   }
 }
 
