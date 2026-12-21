@@ -210,10 +210,12 @@ class ReceiveCredit {
     )
       return false
     const senderRound = Number.isFinite(this.senderRound) ? this.senderRound : 0
+    const batchHold = this.owner.batchHoldMs?.() ?? 0
     // A byte window that covered a ride would hold seconds of a fast sender's data.
-    const byteRound = senderRound + (this.owner.batchHoldMs?.() ?? 0)
-    // A sender that runs out of bytes before a ride gets its grants sooner, and the message limit with them.
-    const round = (this.shortBeforeRide() & BYTES_AXIS) === 0 ? senderRound + this.owner.rideMs() : byteRound
+    const byteRound = senderRound + batchHold
+    // Without a batch hold, a byte-short sender gets its grants at once, and the message limit with them.
+    const round =
+      batchHold === 0 && (this.shortBeforeRide() & BYTES_AXIS) !== 0 ? senderRound : senderRound + this.owner.rideMs()
     const now = performance.now()
     const elapsed = Math.max(1, now - this.sample.at)
     const messages = this.sampledMessages - this.sample.messages
