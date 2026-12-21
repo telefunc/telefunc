@@ -163,9 +163,7 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   wakeOnRoom(wake: () => void): void {
     if (this.state === 'closed' || this.roomWakes.add(wake, this.path.lossyWaitMs(performance.now()))) return
     if (this.owed) return
-    const { mode } = this
-    if (mode.kind === 'socket') mode.sender.waitsForRoom()
-    else mode.queue.waitsForRoom()
+    this.queue.waitsForRoom()
   }
 
   /** Channel `ix`'s credit ran out on the axes `starved` reads. */

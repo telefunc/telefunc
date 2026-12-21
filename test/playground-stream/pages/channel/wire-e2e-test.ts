@@ -748,8 +748,6 @@ declare global {
     sendUnreadableOnUpload?: () => boolean
     /** The kind of each request the page made, in order. */
     requestKinds?: RequestKind[]
-    /** The index in `requestKinds` of the page's first streaming upload. */
-    firstUploadAt?: number
     /** The index in `requestKinds` of each SSE open whose event stream acknowledged a streaming upload. */
     uploadAcks?: number[]
     /** Resolves once the browser may send the upload the page is about to make. */
@@ -772,7 +770,6 @@ function watchRequestKinds(ack: string) {
     const upload = init?.body instanceof ReadableStream
     const kind = upload ? 'upload' : new Headers(init?.headers).get('accept') === 'text/event-stream' ? 'open' : 'post'
     const n = kinds.push(kind) - 1
-    if (upload) window.firstUploadAt ??= n
     if (upload && window.beforeUpload) await window.beforeUpload()
     const response = await fetchPage(input, init)
     if (kind !== 'open' || response.body === null) return response
@@ -934,11 +931,12 @@ function testUploadAfterNetworkLoss() {
       })
       // After the upload the network failed, an open acknowledges an upload, and the page uploads again.
       await autoRetry(async () => {
-        const { failed, kinds, acks } = await own.evaluate(() => ({
-          failed: window.firstUploadAt ?? Infinity,
+        const { kinds, acks } = await own.evaluate(() => ({
           kinds: window.requestKinds ?? [],
           acks: window.uploadAcks ?? [],
         }))
+        const failed = kinds.indexOf('upload')
+        expect(failed).greaterThanOrEqual(0)
         expect([acks.some((n) => n > failed), kinds.includes('upload', failed + 1)]).deep.equal([true, true])
       })
       const before = (await own.evaluate(() => window.requestKinds?.length)) ?? 0

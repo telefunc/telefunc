@@ -181,8 +181,7 @@ export const TIMER_DELAY_MAX_MS = 2 ** 31 - 1
  *  goes alone. On a page's upload, the bytes at which a pass stops writing records into its chunk, the record that
  *  reaches them the last. */
 export const WIRE_GATHER_BYTES = 16 * 1024
-/** Upper cap on a PIECE (`PathEstimate.sizes` scales it down for shorter ping intervals or slower paths so a message
- *  crosses inside a ping interval on the slowest link a wire is kept on). */
+/** Maximum payload bytes per PIECE across all carriers. */
 export const WIRE_PIECE_MAX_BYTES = 256 * 1024
 /** The least a PIECE carries but for a frame's last: a smaller one costs more in headers and turns than its wait. */
 export const WIRE_PIECE_MIN_BYTES = 1024

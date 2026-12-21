@@ -416,10 +416,7 @@ class PathEstimate {
     this.probeHeld = false
   }
 
-  /** Moves the gain cycle on by the cadences that passed since its round began. The probe goes on while no queue stands
-   *  where its round raised the capacity or held lossy values back: a path that got faster is climbed round by round,
-   *  till the probe queues. Nothing the first round that ended decides on changes in the rounds after it, which only
-   *  move the cycle on. */
+  /** Only the first elapsed round has feedback that can extend the probe. */
   private moveCycle(now: number): void {
     const { cadence } = this
     const rounds = Math.floor((now - this.cycleAt) / cadence)
@@ -471,10 +468,7 @@ class PathEstimate {
     return Math.max(WIRE_SEND_AHEAD_MIN_BYTES, this.rate * ahead) - flight
   }
 
-  /** How a sender on a wire that pings every `pingMs` cuts what it hands: the largest piece, one that crosses within
-   *  three quarters of a ping interval on the slowest link a wire is kept on (capped at `WIRE_PIECE_MAX_BYTES`); what
-   *  a turn hands one lane at most, a turn's time at the rate, a piece before there is one; and the largest frame that
-   *  goes whole, one that crosses within half a ping interval at the measured rate (or a piece before one is measured). */
+  /** WebSocket controls use piece. Data uses turn for competing lanes and whole for the path's frame limit. */
   sizes(pingMs: number): Sizes {
     const floor = Math.min(WIRE_PIECE_MAX_BYTES, Math.floor((RECONCILE_FLOOR_BYTES_PER_MS * pingMs * 3) / 4))
     const piece = Math.max(WIRE_PIECE_MIN_BYTES, floor)

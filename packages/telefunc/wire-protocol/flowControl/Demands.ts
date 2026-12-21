@@ -18,11 +18,7 @@ type Row = { starved: () => number; queued: () => boolean }
 
 const never = () => false
 
-/** A wire's credit demands. A channel queues a frame, then charges it: the frame its credit runs out on raises a debt,
- *  a row that reads the axes it ran out on, and whether its side still queues frames of it (`queued`). An ask names the
- *  rows that go now in one RECEIPT_REQ, as the task ends or as a batch POST packs (`take`): a debt for bytes alone waits
- *  while its channel's frames do, queued or on the carrier (`waits`). An upgrade hands the debts to the new wire
- *  (`handOver`). */
+/** Recheck credit at flush because a grant can arrive after the channel queues its send. */
 class Demands {
   private readonly path: PathEstimate
   private readonly send: (frame: Uint8Array<ArrayBuffer>) => void
