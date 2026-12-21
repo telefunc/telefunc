@@ -29,6 +29,11 @@ class DeadlineTimer {
     this.timer = this.unref ? unrefTimer(timer) : timer
   }
 
+  /** Whether it waits to call what it was armed with. */
+  get armed(): boolean {
+    return this.timer !== null
+  }
+
   disarm(): void {
     if (this.timer !== null) clearTimeout(this.timer)
     this.timer = null

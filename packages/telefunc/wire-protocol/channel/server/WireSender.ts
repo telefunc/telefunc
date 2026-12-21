@@ -77,7 +77,6 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   private uploadAt = Number.NEGATIVE_INFINITY
   /** Waits for the receipt `uploadArrived` owes to fall due, whether or not more bytes arrive by then. */
   private readonly progressTimer = new DeadlineTimer({ unref: true })
-  private progressArmed = false
   /** A RECONCILED is owed: what is sent meanwhile is held behind it. */
   private owed = false
   /** What was sent while a RECONCILED was owed, each channel's in order: channels' frames, which their replay also
@@ -95,7 +94,7 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
         send: (message: Uint8Array<ArrayBuffer>) => this.transport.sendNow(this.wire, message),
         copiesOnSend: transport.copiesOnSend === true,
       }
-      const sender = new SocketSender({ socket, owner: this, pingInterval, touchTaskEnd: this.touchTaskEnd })
+      const sender = new SocketSender({ socket, owner: this, pingInterval })
       this.mode = { kind: 'socket', sender }
     } else {
       const queue = transport.queueOf(wire)
@@ -184,12 +183,11 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   uploadArrived(): void {
     assert(this.mode.kind === 'buffered')
     this.uploadAt = performance.now()
-    if (!this.progressArmed) this.sendProgress()
+    if (!this.progressTimer.armed) this.sendProgress()
   }
 
   /** Sends the receipt for the upload bytes that arrived since the event stream last sent, once it is due. */
   private readonly sendProgress = (): void => {
-    this.progressArmed = false
     const { mode } = this
     assert(mode.kind === 'buffered')
     // A wire that ended, or whose session moved to another wire, tells the page nothing.
@@ -200,10 +198,7 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     // A quarter interval past the page's PING, whose PONG goes first where nothing holds it back.
     const dueAt = answeredAt + 1.25 * this.pingInterval
     const now = performance.now()
-    if (now < dueAt) {
-      this.progressArmed = true
-      return this.progressTimer.arm(dueAt, this.sendProgress)
-    }
+    if (now < dueAt) return this.progressTimer.arm(dueAt, this.sendProgress)
     this.progressAt = now
     this.send(this.ingress.take())
   }

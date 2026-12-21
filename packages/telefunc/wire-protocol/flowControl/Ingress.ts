@@ -21,8 +21,8 @@ interface IngressOwner {
 
 const URGENCY_RANK: Record<Urgency, number> = { acknowledgement: 0, 'flow-control': 1, 'urgent-flow-control': 2 }
 
-/** A read at its arrival: which one, and when. */
-type Read = { n: number; at: number }
+/** A read at its arrival. Each read is its own object, which tells apart reads at the same time. */
+type Read = { readonly at: number }
 
 /** One direction of a wire as its receiver reads it: the bytes read, when its marks arrived, and the grants its
  *  channels owe the sender. Its RECEIPTs carry them, and the channels its side let go. */
@@ -31,7 +31,7 @@ class Ingress {
   /** The bytes read that count (`countsFrontier`), and those the last receipt said. */
   private frontier = 0
   private reported = 0
-  private read: Read = { n: 0, at: 0 }
+  private read: Read = { at: 0 }
   /** The newest mark that arrived since the last receipt, and an earlier one read apart from it. */
   private latest: { mark: number; read: Read } | null = null
   private prior: { mark: number; read: Read } | null = null
@@ -52,7 +52,7 @@ class Ingress {
   /** A read at `at`, whose records share its time: a WebSocket message, a chunk of the event stream the page reads, or
    *  each record of an upload or a batch POST as the server dispatches it. */
   arrived(at: number): void {
-    this.read = { n: this.read.n + 1, at }
+    this.read = { at }
   }
 
   /** A record of `units` that counts was read. */
@@ -62,7 +62,7 @@ class Ingress {
 
   /** Report a growing delay after two spreads above the threshold or one above triple it. */
   marked({ mark, demand, sentMs }: ReceiptReq): void {
-    if (this.latest !== null && this.latest.read.n !== this.read.n) this.prior = this.latest
+    if (this.latest !== null && this.latest.read !== this.read) this.prior = this.latest
     this.latest = { mark, read: this.read }
     if (sentMs === null) return this.owe(demand === null ? 'flow-control' : 'urgent-flow-control')
     const last = this.riding
@@ -192,7 +192,7 @@ function hasSpan(
   prior: { mark: number; read: Read } | null,
   latest: { read: Read },
 ): prior is { mark: number; read: Read } {
-  return prior !== null && prior.read.n !== latest.read.n
+  return prior !== null && prior.read !== latest.read
 }
 
 /** The µs between two marks' reads, as a receipt's span says it. */

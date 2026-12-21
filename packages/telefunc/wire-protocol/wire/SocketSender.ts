@@ -29,14 +29,14 @@ interface SocketSenderOwner {
   onRoom(): void
   /** The receipt this side owes, built as a message forms so that it rides it; null where none is owed. */
   rider(): Uint8Array<ArrayBuffer> | null
+  /** Has `endTask` run as this task ends: the wire's `TaskEnd`. */
+  touchTaskEnd(): void
 }
 
 type SocketSenderOptions = {
   socket: MessageSocket
   owner: SocketSenderOwner
   pingInterval: number
-  /** Has `endTask` run as this task ends: the wire's `TaskEnd`. */
-  touchTaskEnd: () => void
 }
 
 /** A probe's ceiling till the commit: what it may still send of the frames the server holds for the commit, and the
@@ -62,7 +62,6 @@ class SocketSender implements WireQueue {
   private gatheredAtOnce = false
   /** Frames that ride in the next message handed to the socket (see `carry`). */
   private readonly carried: Uint8Array<ArrayBuffer>[] = []
-  private readonly touchTaskEnd: () => void
   /** This task gathered frames, which go as it ends. */
   private gatheredInTask = false
   /** Looks again while data waits for copy room another wire frees. */
@@ -73,10 +72,9 @@ class SocketSender implements WireQueue {
   /** Null but on a page's probe from its seal to the server's COMMITTED (`limitEarly`). */
   private early: Early | null = null
 
-  constructor({ socket, owner, pingInterval, touchTaskEnd }: SocketSenderOptions) {
+  constructor({ socket, owner, pingInterval }: SocketSenderOptions) {
     this.socket = socket
     this.owner = owner
-    this.touchTaskEnd = touchTaskEnd
     this.copiesOnSend = socket.copiesOnSend === true
     this.pingInterval = pingInterval
   }
@@ -110,7 +108,7 @@ class SocketSender implements WireQueue {
     this.early = null
     for (const { message, allocated, counted } of early.held) this.give(message, allocated, counted)
     // A demand held for the commit may go now (`dataWaits`).
-    this.touchTaskEnd()
+    this.owner.touchTaskEnd()
   }
 
   /** Whether channel `ix`'s next data frame goes now, `ahead` bytes of data going before it: into its lane where that
@@ -185,7 +183,7 @@ class SocketSender implements WireQueue {
       return turn
     })
     // A demand held behind the data that went may go now (`Demands`).
-    if (went) this.touchTaskEnd()
+    if (went) this.owner.touchTaskEnd()
     const mark = this.path.takeDueMark(performance.now(), blocked === null ? null : 'data')
     if (mark !== null) this.gather(mark, false)
     // What waits for room keeps its busy run going, however empty the path gets meanwhile.
@@ -295,7 +293,7 @@ class SocketSender implements WireQueue {
     if (!data) this.gatheredAtOnce = true
     this.counted(frame)
     this.gatheredInTask = true
-    this.touchTaskEnd()
+    this.owner.touchTaskEnd()
   }
 
   /** As the task ends, what it gathered goes, with a mark where enough went unmarked: control frames as well as data,
