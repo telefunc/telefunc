@@ -30,9 +30,9 @@ type Captured = { connection: Pglite; live: LiveDatabase; transaction: Transacti
 
 const CAPTURED = Symbol.for('@telefunc/live/captured')
 
-/** Told apart from the SQLite clients first, which have both too (`DRIVERS`). */
+/** `waitReady` tells it apart from the SQLite clients, which have `transaction` and `exec` too. */
 function isPglite(client: object): client is Pglite {
-  return 'transaction' in client && 'exec' in client
+  return 'waitReady' in client && 'transaction' in client && 'exec' in client
 }
 
 /** Captures every statement of a PGlite database. It has one session, so it is the connection. */

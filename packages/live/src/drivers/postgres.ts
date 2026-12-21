@@ -43,7 +43,7 @@ function isPostgresClient(value: unknown): value is PostgresClient {
   return isClientOf(value, DRIVERS)
 }
 
-/** A `pg.Pool` or `pg.Client`: what is left that sends SQL through `query()`. */
+/** A `pg.Pool` or `pg.Client`: what is left that sends SQL through `query()`, bar a bun:sqlite database. */
 function isPg(client: object): client is PgPool | PgClient {
-  return typeof (client as PgClient).query === 'function'
+  return typeof (client as PgClient).query === 'function' && !('prepare' in client && 'exec' in client)
 }

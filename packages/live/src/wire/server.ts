@@ -19,10 +19,11 @@ const liveReplacer: ReplacerType<LiveContract, ServerReplacerContext> = {
       'A telefunction returns a `Live` itself, not inside another value: to return more, combine the values with `derived()`, e.g. `return derived(() => ({ todos: todos.data, user }))`.',
     )
     assertUsage(!live.isUntracked, 'Cannot return a `Live` created outside a telefunction call.')
+    // Before the channel: a `Live` whose tables can't be listened to throws, and the call fails.
+    const data = live.send()
     // The message carries nothing: its arrival is the signal.
     const stale = context.createChannel<never, undefined>()
     const stop = live.onStale(() => void stale.send(undefined))
-    const data = live.send()
     stale.onClose(() => {
       stop()
       live.release()

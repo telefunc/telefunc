@@ -27,8 +27,8 @@ const queryFinalizer = processWide(
  *  when a committed write changes that. `wrapper` names the function that makes a database's reads recordable. */
 async function readLive<T>(query: () => Promise<T>, wrapper: string): Promise<Live<T>> {
   const request = getRawContext()?.[REQUEST_CONTEXT] as RequestContext | undefined
-  // Outside a telefunction call made by a client (SSR, a script), nobody can watch the result: sending it fails. On
-  // Deno, telefunc's context is gone after the telefunction's first `await`: its reads are recorded all the same.
+  // Outside a telefunction call made by a client (SSR, a script), nobody can watch the result: sending it fails. But
+  // Deno loses telefunc's context after a telefunction's first `await`: there, such a call records its reads too.
   if (!request && typeof (globalThis as { Deno?: unknown }).Deno !== 'object')
     return new LiveCell(await query(), [], true)
   return await readLiveWith(request, query, wrapper)
@@ -48,7 +48,14 @@ async function readLiveWith<T>(
     if (live.unconfirmed.size === 0) return new LiveCell(value, [live])
     // A read may have missed another server's change: the query runs again once none can be missed.
     live.release()
-    await Promise.all(live.unconfirmed)
+    try {
+      await Promise.all(live.unconfirmed)
+    } catch (err) {
+      // On Deno, maybe SSR or a script, which watches nothing: only sending the `Live` fails.
+      if (request) throw err
+      live.fail(err)
+      return new LiveCell(value, [live])
+    }
     return await readLiveWith(request, query, wrapper)
   } finally {
     // Its tables were listened to until another run's reads listen to them, or no read can.
@@ -71,15 +78,15 @@ class LiveQuery implements LiveSource {
   private readonly listeners = new Set<() => void>()
   private recorded = false
   private isChanged = false
-  private isWatched = false
+  /** Why its tables can't be listened to, which only sending its `Live` needs. */
+  private subscriptionError: { err: unknown } | undefined
 
   constructor(request: RequestContext | undefined) {
     queryFinalizer.register(this, this.watch, this)
-    // The response didn't send the `Live`: nobody will ever watch these reads.
-    if (request)
-      request.onClose(() => {
-        if (!this.isWatched) this.release()
-      })
+    // The response didn't send the `Live`: nobody will ever watch these reads. Holds the watch, not the query: another
+    // channel of the call may keep `request` open long after nobody holds the query.
+    const { watch } = this
+    if (request) request.onClose(() => watch.releaseIfUnsent())
   }
 
   /** Called by `read.watch()`. */
@@ -110,8 +117,13 @@ class LiveQuery implements LiveSource {
     })
   }
 
+  /** Its tables can't be listened to: sending its `Live` throws `err`. */
+  fail(err: unknown): void {
+    this.subscriptionError = { err }
+  }
+
   subscribe(onStale: () => void): () => void {
-    this.isWatched = true
+    if (this.subscriptionError) throw this.subscriptionError.err
     // Sent: its reads hold it until the client lets go of its `Live`.
     queryFinalizer.unregister(this)
     this.watch.hold(this)
@@ -124,6 +136,7 @@ class LiveQuery implements LiveSource {
   }
 
   release(): void {
+    queryFinalizer.unregister(this)
     this.watch.release()
   }
 
@@ -164,5 +177,10 @@ class QueryWatch {
   release(): void {
     for (const read of this.reads) read.unwatch(this)
     this.reads.clear()
+  }
+
+  /** The response ended without sending its `Live`. */
+  releaseIfUnsent(): void {
+    if (this.query instanceof WeakRef) this.release()
   }
 }

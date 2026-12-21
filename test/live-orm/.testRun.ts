@@ -13,7 +13,7 @@ function testRun(
     serverIsReadyMessage: (log) => log.includes('Listening on') || log.includes('Local:'),
     // The SSE channel tries a streaming upload, which Chromium can't make over http: and reports as a
     // `net::ERR_ALPN_NEGOTIATION_FAILED` browser error; the channel falls back to batch POSTs.
-    tolerateError: (log) => log.logText.includes('ERR_ALPN_NEGOTIATION_FAILED'),
+    tolerateError: (log) => transport === 'sse' && log.logText.includes('ERR_ALPN_NEGOTIATION_FAILED'),
   })
   testLiveOrm()
 }

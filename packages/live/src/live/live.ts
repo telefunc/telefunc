@@ -126,10 +126,15 @@ class LiveCell<T> implements Live<T> {
   /** The response sends this value: returns it, lets go of it, and starts watching its sources. */
   send(): T {
     assertUsage(!this.isSent, 'A `Live` is sent once: return a new one from each telefunction call.')
+    try {
+      for (const source of this.sources) this.stops.push(source.subscribe(() => this.stale()))
+    } catch (err) {
+      this.release()
+      throw err
+    }
     const value = this.value as T
     this.isSent = true
     this.value = undefined
-    this.stops = this.sources.map((source) => source.subscribe(() => this.stale()))
     return value
   }
 
