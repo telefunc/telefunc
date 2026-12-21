@@ -41,7 +41,7 @@ type ReadFrames = ReceivedFrame[]
 class PageSocket {
   readonly sender: SocketSender
   readonly link: WireLink
-  private readonly ws: WebSocket
+  readonly ws: WebSocket
   /** Set once: a socket whose uploads failed to open keeps its uplink. */
   private uploadChain: UploadChain | null = null
   private readonly fragments = new Fragments()
@@ -199,8 +199,8 @@ class PageSocket {
   }
 }
 
-type Connecting = { tag: 'connecting'; ws: WebSocket; socket: PageSocket; startedAt: number }
-type SocketState = { tag: 'idle' } | Connecting | { tag: 'open'; ws: WebSocket; socket: PageSocket }
+type Connecting = { tag: 'connecting'; socket: PageSocket; startedAt: number }
+type SocketState = { tag: 'idle' } | Connecting | { tag: 'open'; socket: PageSocket }
 
 const IDLE_SOCKET: SocketState = { tag: 'idle' }
 
@@ -220,13 +220,11 @@ class WsTransport implements UpgradeTarget {
   private probed: PendingProbe | null = null
   private socket: SocketState = IDLE_SOCKET
   /** The wire the page left, still read until the next takes over; its sender's timers may still send. */
-  private abandoned: { ws: WebSocket; socket: PageSocket } | null = null
+  private abandoned: PageSocket | null = null
   private drainCallbacks: Array<() => void> = []
   private firstPing: 'waiting' | { frame: Uint8Array<ArrayBuffer>; timer: ReturnType<typeof setTimeout> } | null = null
   /** The server's, once a RECONCILED said it, on this wire or on the one an upgrade moves the session from. */
   private pingInterval = CHANNEL_PING_INTERVAL_MIN_MS
-  /** The uploads an adopted probe's READY offered, which its uplink moves to once the upgrade commits. */
-  private uploadsAtCommit: UploadChainOffer | null = null
 
   private readonly session: Session
   private readonly uploadRequests: WireFetch | null
@@ -259,7 +257,7 @@ class WsTransport implements UpgradeTarget {
       return null
     }
     ws.binaryType = 'arraybuffer'
-    const probe = new PendingProbe(ws, this.pageSocket(ws), owner, (ended) => {
+    const probe = new PendingProbe(this.pageSocket(ws), owner, (ended) => {
       if (this.probed === ended) this.probed = null
     })
     this.probed = probe
@@ -280,10 +278,9 @@ class WsTransport implements UpgradeTarget {
     const probed = this.probed
     assert(probed !== null)
     this.probed = null
-    const { ws, socket } = probed.handOver()
+    const socket = probed.handOver()
     socket.sender.limitEarly(earlyBytes)
-    this.uploadsAtCommit = uploadChain ?? null
-    this.setupHandlers(ws, socket)
+    this.setupHandlers(socket, uploadChain)
   }
 
   start(): void {
@@ -296,7 +293,7 @@ class WsTransport implements UpgradeTarget {
       return
     }
     ws.binaryType = 'arraybuffer'
-    const socket: Connecting = { tag: 'connecting', ws, socket: this.pageSocket(ws), startedAt: performance.now() }
+    const socket: Connecting = { tag: 'connecting', socket: this.pageSocket(ws), startedAt: performance.now() }
     this.socket = socket
     ws.onopen = () => this.adopt(socket)
     onUnopenedEnd(ws, () => this.connectFailed(socket))
@@ -304,7 +301,7 @@ class WsTransport implements UpgradeTarget {
 
   private adopt(socket: Connecting): void {
     if (this.socket !== socket) return
-    this.setupHandlers(socket.ws, socket.socket)
+    this.setupHandlers(socket.socket)
     this.owner.onTransportAnswered(this)
     this.owner.onTransportOpen(this, socket.startedAt)
   }
@@ -313,7 +310,7 @@ class WsTransport implements UpgradeTarget {
   private connectFailed(socket: Connecting): void {
     if (this.socket !== socket) return
     this.socket = IDLE_SOCKET
-    this.letGo(socket)
+    this.letGo(socket.socket)
     this.owner.onTransportClosed(this, { kind: 'lost', unopened: true })
   }
 
@@ -321,7 +318,7 @@ class WsTransport implements UpgradeTarget {
     const socket = this.socket
     if (socket.tag === 'idle') return
     this.socket = IDLE_SOCKET
-    this.letGo(socket)
+    this.letGo(socket.socket)
     this.settleDrained()
   }
 
@@ -329,11 +326,12 @@ class WsTransport implements UpgradeTarget {
     const socket = this.socket
     if (socket.tag !== 'connecting') return
     this.socket = IDLE_SOCKET
-    this.letGo(socket)
+    this.letGo(socket.socket)
   }
 
   /** Close a cancelled socket before it can send any frames, even if its open event is already queued. */
-  private letGo({ ws, socket }: { ws: WebSocket; socket: PageSocket }): void {
+  private letGo(socket: PageSocket): void {
+    const { ws } = socket
     ws.onopen = () => ws.close()
     ws.onmessage = ws.onclose = ws.onerror = null
     socket.close()
@@ -367,32 +365,36 @@ class WsTransport implements UpgradeTarget {
     return socket
   }
 
-  private setupHandlers(ws: WebSocket, socket: PageSocket): void {
-    this.socket = { tag: 'open', ws, socket }
+  private setupHandlers(socket: PageSocket, offer?: UploadChainOffer): void {
+    const { ws } = socket
+    this.socket = { tag: 'open', socket }
     const take = (frame: ReceivedFrame): void => {
       if (frame.tag === TAG.PONG) {
-        this.heartbeatOf(ws)?.resetPong()
+        this.heartbeatOf(socket)?.resetPong()
         this.owner.onTransportPong(frame.ended)
       } else if (frame.tag === TAG.STREAM_REQUEST_OPEN_ACK) {
         socket.uploads?.acknowledged(frame.uploadIndex)
       } else {
         // A bare READY: the upgrade committed, so this socket holds the session from here.
-        if (frame.tag === TAG.READY) this.startOfferedUploads()
-        this.owner.onTransportFrame(frame, this, ws === this.abandoned?.ws)
+        if (frame.tag === TAG.READY && offer !== undefined) {
+          if (this.socket.tag === 'open' && this.socket.socket === socket) this.startUploads(offer)
+          offer = undefined
+        }
+        this.owner.onTransportFrame(frame, this, socket === this.abandoned)
       }
     }
     ws.onmessage = ({ data }: MessageEvent) => {
       const now = performance.now()
       const took = socket.sender.path.took
-      this.heartbeatOf(ws)?.noteReceived(now)
+      this.heartbeatOf(socket)?.noteReceived(now)
       if (!socket.read(new Uint8Array(data as ArrayBuffer), now, take)) ws.close()
-      else if (socket.heldTag === TAG.RECONCILED && ws !== this.abandoned?.ws)
+      else if (socket.heldTag === TAG.RECONCILED && socket !== this.abandoned)
         this.owner.onTransportReconciledPiece(this)
-      if (socket.sender.path.took > took) this.heartbeatOf(ws)?.noteConfirmed(now)
+      if (socket.sender.path.took > took) this.heartbeatOf(socket)?.noteConfirmed(now)
     }
     ws.onclose = ({ code, reason }: CloseEvent) => {
       socket.close()
-      if (this.socket.tag !== 'open' || this.socket.ws !== ws) return
+      if (this.socket.tag !== 'open' || this.socket.socket !== socket) return
       this.socket = IDLE_SOCKET
       this.settleDrained()
       // The server encodes a refusal in the close reason.
@@ -403,9 +405,9 @@ class WsTransport implements UpgradeTarget {
     ws.onerror = () => {}
   }
 
-  /** The heartbeat of `ws`'s wire; none once the page left that socket, which then says nothing of the wire in use. */
-  private heartbeatOf(ws: WebSocket): Heartbeat | null {
-    return this.socket.tag === 'open' && this.socket.ws === ws ? this.heartbeat : null
+  /** The heartbeat of `socket`'s wire; none once the page left that socket, which says nothing of the wire in use. */
+  private heartbeatOf(socket: PageSocket): Heartbeat | null {
+    return this.socket.tag === 'open' && this.socket.socket === socket ? this.heartbeat : null
   }
 
   /** Room freed on the live wire, for what its channels queued. */
@@ -459,7 +461,7 @@ class WsTransport implements UpgradeTarget {
   bufferedAmount(): number {
     const socket = this.socket
     if (socket.tag === 'idle') return 0
-    const buffered = socket.tag === 'open' ? socket.ws.bufferedAmount : 0
+    const buffered = socket.tag === 'open' ? socket.socket.ws.bufferedAmount : 0
     return buffered + socket.socket.sender.unhandedBytes
   }
 
@@ -471,23 +473,24 @@ class WsTransport implements UpgradeTarget {
   abandonActiveTransport(): void {
     const socket = this.socket
     if (socket.tag !== 'open') return
-    const { ws, socket: pageSocket } = socket
+    const { socket: pageSocket } = socket
+    const { ws } = pageSocket
     this.socket = IDLE_SOCKET
     this.closeAbandonedTransport()
     pageSocket.uploads?.abort()
-    this.abandoned = { ws, socket: pageSocket }
+    this.abandoned = pageSocket
     ws.onopen = ws.onerror = null
     ws.onclose = () => pageSocket.close()
     this.settleDrained()
   }
 
   closeAbandonedTransport(): void {
-    if (!this.abandoned) return
-    const { ws, socket } = this.abandoned
+    const socket = this.abandoned
+    if (!socket) return
     this.abandoned = null
-    ws.onmessage = ws.onclose = null
+    socket.ws.onmessage = socket.ws.onclose = null
     socket.close()
-    closeSocket(ws)
+    closeSocket(socket.ws)
   }
 
   applyReconciledSettings(ctrl: ReconciledPayload): void {
@@ -498,18 +501,12 @@ class WsTransport implements UpgradeTarget {
     if (ctrl.uploadChain !== undefined) this.startUploads(ctrl.uploadChain)
   }
 
-  private startOfferedUploads(): void {
-    const offer = this.uploadsAtCommit
-    this.uploadsAtCommit = null
-    if (offer !== null) this.startUploads(offer)
-  }
-
   private startUploads({ id, home }: UploadChainOffer): void {
     const state = this.socket
     const requests = this.uploadRequests
     if (state.tag !== 'open' || requests === null || this.uploadsRefused) return
     const { socket } = state
-    const url = pinnedUploadUrl(state.ws.url, home)
+    const url = pinnedUploadUrl(socket.ws.url, home)
     socket.startUploads({
       id,
       requests: { ...requests, url: () => url },
@@ -532,10 +529,10 @@ class WsTransport implements UpgradeTarget {
    *  server hasn't acknowledged. */
   private abandonedPageLeft(): boolean {
     const abandoned = this.abandoned
-    if (!abandoned?.socket.uploads?.switched) return false
+    if (!abandoned?.uploads?.switched) return false
     this.abandoned = null
     abandoned.ws.onmessage = abandoned.ws.onclose = null
-    return abandoned.socket.closeForPageHide(() => this.owner.unacknowledged())
+    return abandoned.closeForPageHide(() => this.owner.unacknowledged())
   }
 
   sendPing(frame: Uint8Array<ArrayBuffer>, now = false): void {
@@ -555,7 +552,7 @@ class WsTransport implements UpgradeTarget {
 
   private sendPingFrame(frame: Uint8Array<ArrayBuffer>): void {
     const socket = this.socket
-    if (socket.tag !== 'open' || socket.ws.readyState !== WebSocket.OPEN) return
+    if (socket.tag !== 'open' || socket.socket.ws.readyState !== WebSocket.OPEN) return
     socket.socket.sender.send(frame)
   }
 
@@ -567,7 +564,8 @@ class WsTransport implements UpgradeTarget {
     this.socket = IDLE_SOCKET
     let told = false
     if (socket.tag === 'open') {
-      const { ws, socket: pageSocket } = socket
+      const { socket: pageSocket } = socket
+      const { ws } = pageSocket
       ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null
       if (reason === 'pageLeft') told = pageSocket.closeForPageHide(() => this.owner.unacknowledged())
       else pageSocket.closeForLeave(pingDeadline(this.pingInterval, CHANNEL_TRANSPORT.WS))
@@ -592,13 +590,12 @@ async function closeAfterUploads(ws: WebSocket, uploads: UploadChain, timeoutMs:
 class PendingProbe implements ProbeWire {
   private phase: 'opening' | 'reporting' | 'adopted' | 'ended' = 'opening'
   private readonly openResult: Deferred<boolean>
-  private readonly ws: WebSocket
   private readonly socket: PageSocket
   private readonly owner: ProbeOwner
   private readonly onEnded: (probe: PendingProbe) => void
 
-  constructor(ws: WebSocket, socket: PageSocket, owner: ProbeOwner, onEnded: (probe: PendingProbe) => void) {
-    this.ws = ws
+  constructor(socket: PageSocket, owner: ProbeOwner, onEnded: (probe: PendingProbe) => void) {
+    const { ws } = socket
     this.socket = socket
     this.owner = owner
     this.onEnded = onEnded
@@ -631,10 +628,10 @@ class PendingProbe implements ProbeWire {
   }
 
   /** The transport takes its socket: the probe owns nothing from here on. */
-  handOver(): { ws: WebSocket; socket: PageSocket } {
+  handOver(): PageSocket {
     assert(this.phase === 'reporting')
     this.phase = 'adopted'
-    return { ws: this.ws, socket: this.socket }
+    return this.socket
   }
 
   ping(): void {
@@ -669,11 +666,12 @@ class PendingProbe implements ProbeWire {
   private end(): void {
     if (this.phase === 'ended') return
     this.phase = 'ended'
-    this.ws.onopen = this.ws.onmessage = this.ws.onerror = this.ws.onclose = null
+    const { ws } = this.socket
+    ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null
     this.openResult.resolve(false)
     this.socket.close()
     this.onEnded(this)
-    closeSocket(this.ws)
+    closeSocket(ws)
   }
 }
 

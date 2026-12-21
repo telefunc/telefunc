@@ -29,6 +29,10 @@ import { Fifo } from '../../../utils/Fifo.js'
 interface WireSenderOwner {
   /** Ends the wire for good, as a frame that breaks the protocol does. */
   terminateWire(wire: Wire): void
+  /** Drops the wire, once the ledger refused it what it holds for its page beyond its channels. */
+  endFault(wire: Wire, fault: { scope: 'loss' }): void
+  /** Ends the wire, once the transport threw as it was handed a message of a WebSocket wire. */
+  sendFailed(wire: Wire, err: unknown): void
 }
 
 type WireSenderOptions = {
@@ -41,11 +45,6 @@ type WireSenderOptions = {
   heldChannels: () => ReadonlyMap<number, ChannelHandle> | undefined
   /** The channels attaching to the wire in this turn, which its backlog counts too. */
   attaching: ReadonlySet<ServerChannel>
-  /** The ledger refused the wire what it holds for its page beyond its channels, in a frame the sender was handed: the
-   *  owner drops the wire. */
-  onPastBacklog: () => void
-  /** The transport threw as it was handed a message of a WebSocket wire: the owner ends the wire. */
-  onSendError: (err: unknown) => void
 }
 
 /** Sends a wire's frames in call order, but for a RECONCILED, which goes ahead of what waits for it; has its owner end
@@ -65,8 +64,6 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   private readonly demands: Demands
   private readonly heldChannels: () => ReadonlyMap<number, ChannelHandle> | undefined
   private readonly attaching: ReadonlySet<ServerChannel>
-  private readonly onPastBacklog: () => void
-  private readonly onSendError: (err: unknown) => void
   /** `'pastBacklog'`: the ledger refused the wire its backlog, and its owner ends the wire: it hands nothing more.
    *  `'sendFailed'`: the same, where the transport threw on a message. `'sealed'`: its last frame went behind what it
    *  held (`seal`): it hands nothing more. `'closed'`: the wire closed: it takes no new sends and holds nothing but the
@@ -86,20 +83,10 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   /** The channels' ends a close the server decides keeps for the transport, in their order (see `close`). */
   private readonly lastEnds: Uint8Array<ArrayBuffer>[] = []
 
-  constructor({
-    owner,
-    wire,
-    transport,
-    pingInterval,
-    heldChannels,
-    attaching,
-    onPastBacklog,
-    onSendError,
-  }: WireSenderOptions) {
+  constructor({ owner, wire, transport, pingInterval, heldChannels, attaching }: WireSenderOptions) {
     this.owner = owner
     this.wire = wire
     this.transport = transport
-    this.onSendError = onSendError
     if (transport.wholeMessages) {
       const socket = {
         send: (message: Uint8Array<ArrayBuffer>) => this.sendNow(message),
@@ -114,7 +101,6 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     this.demands = new Demands(this.path, (frame) => this.send(frame))
     this.heldChannels = heldChannels
     this.attaching = attaching
-    this.onPastBacklog = onPastBacklog
   }
 
   /** Whether the page's messages arrive whole, as on a WebSocket, where several frames share one. */
@@ -275,7 +261,7 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
       this.transport.sendNow(this.wire, message)
     } catch (err) {
       this.state = 'sendFailed'
-      queueMicrotask(() => this.onSendError(err))
+      queueMicrotask(() => this.owner.sendFailed(this.wire, err))
     }
   }
 
@@ -288,7 +274,7 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
       this.backlogRoom = this.measureBacklogRoom()
       if (this.backlogRoom < 0) {
         this.state = 'pastBacklog'
-        queueMicrotask(this.onPastBacklog)
+        queueMicrotask(() => this.owner.endFault(this.wire, { scope: 'loss' }))
         return false
       }
     }

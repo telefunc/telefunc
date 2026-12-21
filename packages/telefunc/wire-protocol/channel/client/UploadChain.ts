@@ -108,21 +108,20 @@ class UploadChain {
   }
 
   async finish(timeoutMs: number): Promise<{ finalIndex: number; verified: boolean }> {
-    const { finalIndex, uploads } = this.finishBodies()
-    const pending = new Set(uploads)
+    const { finalIndex, pending } = this.finishBodies()
     const done = createDeferred<boolean>()
     const timer = setTimeout(() => done.resolve(false), timeoutMs)
-    for (const upload of uploads) void readFinish(upload)
+    for (const upload of pending.values()) void readFinish(upload)
     try {
       return { finalIndex, verified: await done.promise }
     } finally {
       clearTimeout(timer)
-      for (const upload of pending) abortUpload(upload)
+      for (const upload of pending.values()) abortUpload(upload)
     }
 
     async function readFinish(upload: ChainUpload): Promise<void> {
       const answer = await upload.ended
-      pending.delete(upload)
+      pending.delete(upload.index)
       if (answer?.tag !== 'expected') done.resolve(false)
       else if (pending.size === 0) done.resolve(true)
     }
@@ -209,11 +208,13 @@ class UploadChain {
     state.pendingBytes = 0
   }
 
-  private finishBodies(): { finalIndex: number; uploads: ChainUpload[] } {
+  /** Closes the chain and its bodies; returns the uploads it saw no answer for, which a closed chain doesn't read. */
+  private finishBodies(): { finalIndex: number; pending: Map<number, ChainUpload> } {
     const state = this.state
     assert(state.tag === 'carrying')
     this.state = { tag: 'closed', switched: true }
-    const uploads = [...state.retiring.values(), state.current]
+    const pending = state.retiring
+    pending.set(state.current.index, state.current)
     state.current.body.close()
     if (state.next !== null) clearTimeout(state.next.timer)
     let tail = state.next?.upload
@@ -221,9 +222,9 @@ class UploadChain {
     if (tail !== undefined) {
       this.flushPending(state, tail)
       tail.body.close()
-      uploads.push(tail)
+      pending.set(tail.index, tail)
     }
-    return { finalIndex: tail?.index ?? state.current.index, uploads }
+    return { finalIndex: tail?.index ?? state.current.index, pending }
   }
 }
 

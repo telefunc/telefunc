@@ -329,11 +329,6 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
         pingInterval: this.options.pingInterval,
         heldChannels: () => entry.holds?.channels,
         attaching,
-        onPastBacklog: () => this.endFault(wire, { scope: 'loss' }),
-        onSendError: (err) => {
-          handleTelefunctionBug(err)
-          this.endFault(wire, { scope: 'loss' })
-        },
       }),
       holds: null,
       closed: null,
@@ -705,6 +700,11 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
 
   terminateWire(wire: Wire): void {
     this.endFault(wire, { scope: 'session', cause: 'unreadable' })
+  }
+
+  sendFailed(wire: Wire, err: unknown): void {
+    handleTelefunctionBug(err)
+    this.endFault(wire, { scope: 'loss' })
   }
 
   /** Ends the affected channel or session and closes the wire when the fault requires it. */
