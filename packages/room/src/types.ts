@@ -369,7 +369,7 @@ type LocalParticipant<
    *  second, keeps it in memory only, and removes it when you leave. Pass `null` to clear it. */
   setPresence(presence: ReadonlyMeta<Pres> | null): void
   /** Merge presence per key; `undefined` deletes an optional key. */
-  updatePresence(presence: ReadonlyMeta<Pres> | PresenceUpdate<Pres>): void
+  updatePresence(presence: PresenceUpdate<Pres>): void
 
   leave(): Promise<void>
   /** You left. `cause.type` says how: `'left'` (you), `'removed'` (kicked, with the kick's `reason`), `'closed'` (the

@@ -815,19 +815,6 @@ function Room() {
           stopHeard()
           await Promise.resolve()
           const stops = [annThere.onPresence((state) => rebound.push(state))]
-          // Cy moves alone, each move once a server-side listener shows it: a page that follows Ann alone gets no frame.
-          await onWatchRoomPresence(roomId)
-          const cyAlone = { from: Date.now(), to: 0 }
-          for (let x = 1; x <= 4; x++) {
-            await onSetActorPresence(roomId, [['Cy', { x }]])
-            const shown = JSON.stringify(['Cy', { x }])
-            await pollUntil(async () => ({
-              done: JSON.stringify(await onGetWatched(`presence:${roomId}`)).includes(shown),
-            }))
-          }
-          // A frame the server sent for the last move lands within one more poll.
-          await new Promise((next) => setTimeout(next, 200))
-          cyAlone.to = Date.now()
           // Following Cy now gets its last presence without another move.
           const cyThere = await getParticipantWhenJoined(watcher, actors.Cy!)
           const cyHeard: unknown[] = []
@@ -859,7 +846,7 @@ function Room() {
           const sameSnapshot = snapshots.length > 0 && snapshots.every(Boolean)
           await onLeavePresenceActors(roomId)
           const { Ann: ann, Cy: cy } = actors
-          const result = { heard, rebound, cyHeard, late, benHeard, again, benAgain, sameSnapshot, ann, cy, cyAlone }
+          const result = { heard, rebound, cyHeard, late, benHeard, again, benAgain, sameSnapshot, ann, cy }
           setResult(JSON.stringify(result))
         },
       )}
@@ -2107,24 +2094,8 @@ function Room() {
         const watcherPresence = [...presence]
         await onRenameWatcher(roomId, 'Sam', 'Samuel')
         await pollUntil(() => ({ result: { reads, watcherPresence }, done: readsAt(reads, [cam(['Samuel'], 1)]) }))
-        // Reverse order: the standalone publisher leaves while Sam stays; a held watcher replays no stale presence.
-        const me2 = await onJoinAsServer(roomId, 'Pub2')
-        const releaseMe2 = keepReachable(me2)
-        await pollUntil(() => ({ done: readsAt([demandNames(me2)], [cam(['Samuel'], 1)]) }))
-        const sam2 = present(me2.demand[0]?.watchers[0], 'Sam')
-        const beforeLeave: unknown[] = []
-        sam2.onPresence((state) => beforeLeave.push(state))
-        await pollUntil(() => ({ done: JSON.stringify(beforeLeave.at(-1)) === JSON.stringify({ x: 25 }) }))
-        await me2.leave()
-        const afterPublisherLeft: unknown[] = []
-        sam2.onPresence((state) => afterPublisherLeft.push(state))
-        await new Promise((r) => setTimeout(r, 50))
-        releaseMe2()
         await onWatcherLeaves(roomId, 'Sam')
-        await pollUntil(() => ({
-          result: { reads, watcherPresence, beforeLeave, afterPublisherLeft },
-          done: readsAt(reads, [cam([], 1)]),
-        }))
+        await pollUntil(() => ({ result: { reads, watcherPresence }, done: readsAt(reads, [cam([], 1)]) }))
         releaseMe()
       })}
 

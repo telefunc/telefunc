@@ -120,7 +120,7 @@ function ChatView({ chat, me, watching }: { chat: ChatRoom; me: Me; watching?: t
               const text = event.target.value
               setDraft(text)
               // A presence is at most 4 KiB: the others see the start of a long draft, the message carries all of it.
-              me.setPresence(text ? { draft: [...text].slice(0, 100).join('') } : null)
+              me.setPresence(text ? { draft: text.slice(0, 100) } : null)
             }}
           />
         </form>

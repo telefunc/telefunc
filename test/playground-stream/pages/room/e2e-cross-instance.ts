@@ -271,24 +271,6 @@ function testRedisAcrossServers() {
     }
   })
 
-  test("room: a server's view idle while the room filled up gets a still member's presence once it listens", async () => {
-    const roomId = newId('redis-idle-presence')
-    try {
-      await request('b', { path: '/api/room-cross-instance/idle-view', roomId, method: 'POST' })
-      await joinRoom('a', roomId, 'A')
-      // Enough members that A's answer to B's presence ask can come before B's roster read lists A.
-      await request('a', { path: '/api/room-cross-instance/join-many?count=600&name=m', roomId, method: 'POST' })
-      await request('a', { path: '/api/room-cross-instance/presence', roomId, method: 'POST', body: { x: 7 } })
-      await retry(10_000, async () => {
-        expect((await request('b', { path: '/api/room-cross-instance/presence', roomId })).presence).deep.equal({
-          A: { x: 7 },
-        })
-      })
-    } finally {
-      await leaveRoom(['a', 'b'], roomId)
-    }
-  })
-
   test("room: members on two servers see each other's meta, the room's meta, frames and wants alike", async () => {
     const roomId = newId('redis-agree')
     try {

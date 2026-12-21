@@ -272,6 +272,9 @@ class RoomParticipantStub implements BroadcastEndOwner {
     return visible
   }
 
+  /** `RosterClient`: a standalone holder asks only about watchers it already knows, so it waits for no roster. */
+  rosterSettled(): void {}
+
   /** `BroadcastEndOwner`: no presence body waits for its client any more. */
   _onLossyDrained(stream: string): void {
     if (stream === PRESENCE_STREAM) this.room.replica.presenceExchange.caughtUp(this)

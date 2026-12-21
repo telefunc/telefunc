@@ -10,13 +10,8 @@ import { Room, type LocalParticipant } from '@telefunc/room'
 import { addBackendFault } from './failing-backend'
 import { fieldOf, listOf, numberAt, optionalFieldOf, present, textAt, textListOf } from '../checked'
 
-/** A view of the room on this instance, with the latest presence observed via `room.onPresence()`, by member name. */
-type PresenceView = {
+type CrossInstanceRoomFixture = {
   room: Room
-  presence: Record<string, Record<string, unknown>>
-  stopPresence: (() => void) | null
-}
-type CrossInstanceRoomFixture = PresenceView & {
   participant: LocalParticipant
   /** Members joined with `join-many`. */
   others: LocalParticipant[]
@@ -26,6 +21,9 @@ type CrossInstanceRoomFixture = PresenceView & {
   /** `join:<name>`, `leave:<name>:<cause>` and `close` as this instance's view saw them, `demand:<track>:<wanted>` as
    *  a track of its member starts or stops being received. */
   events: string[]
+  /** Latest presence observed via `room.onPresence()`, by member name. */
+  presence: Record<string, Record<string, unknown>>
+  stopPresence: (() => void) | null
   unsubscribe(): void
   /** Removes this instance's room listeners, or adds its event listeners again: its view stops or starts watching. */
   listen(on: boolean): void
@@ -46,8 +44,6 @@ function mountBackendControl(
   { instance: INST, redisNodes }: { instance: string; redisNodes: () => Redis[] },
 ) {
   const crossInstanceRooms = new Map<string, CrossInstanceRoomFixture>()
-  /** Views that nothing on this instance follows until their presence is read. */
-  const idleViews = new Map<string, PresenceView>()
   const crossInstanceBroadcasts = new Map<string, CrossInstanceBroadcastFixture>()
 
   // Test-only: drops every connection to the shared Redis, as a failover or a network cut does, and reads what it holds.
@@ -330,21 +326,14 @@ function mountBackendControl(
     return c.json({ ok: true, instance: INST })
   })
 
-  // A view of the room, created if missing, that this instance neither joins nor follows until its presence is read.
-  app.post('/api/room-cross-instance/idle-view', async (c) => {
-    const roomId = present(c.req.query('roomId'), 'the roomId query parameter')
-    idleViews.set(roomId, { room: await Room.getOrCreate(roomId), presence: {}, stopPresence: null })
-    return c.json({ ok: true, instance: INST })
-  })
-
   app.get('/api/room-cross-instance/presence', (c) => {
     const roomId = c.req.query('roomId')
-    const view = roomId ? (crossInstanceRooms.get(roomId) ?? idleViews.get(roomId)) : undefined
-    if (!view) return c.json({ ok: false, reason: 'room fixture not joined on this instance' }, 404)
-    view.stopPresence ??= view.room.onPresence((list) => {
-      view.presence = Object.fromEntries(list.map(({ participant, state }) => [nameOf(participant), state]))
+    const fixture = roomId ? crossInstanceRooms.get(roomId) : undefined
+    if (!fixture) return c.json({ ok: false, reason: 'room fixture not joined on this instance' }, 404)
+    fixture.stopPresence ??= fixture.room.onPresence((list) => {
+      fixture.presence = Object.fromEntries(list.map(({ participant, state }) => [nameOf(participant), state]))
     })
-    return c.json({ ok: true, instance: INST, presence: view.presence })
+    return c.json({ ok: true, instance: INST, presence: fixture.presence })
   })
 
   app.get('/api/room-cross-instance/received', (c) => {
@@ -378,10 +367,6 @@ function mountBackendControl(
 
   app.delete('/api/room-cross-instance/leave', async (c) => {
     const roomId = c.req.query('roomId')
-    if (roomId) {
-      idleViews.get(roomId)?.stopPresence?.()
-      idleViews.delete(roomId)
-    }
     const fixture = roomId ? crossInstanceRooms.get(roomId) : undefined
     if (!roomId || !fixture) return c.json({ ok: true, instance: INST })
     crossInstanceRooms.delete(roomId)
