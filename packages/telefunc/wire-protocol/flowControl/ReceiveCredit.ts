@@ -199,8 +199,8 @@ class ReceiveCredit {
     this.sample = { at, bytes: this.sampledBytes, messages: this.sampledMessages }
   }
 
-  /** Target three rounds of consumption. Include batch delay for bytes and the next ride for messages.
-   *  Without a round estimate, double a starved byte window after two thirds is consumed. */
+  /** Target three rounds of consumption. Include batch delay for bytes, and the next ride for messages where grants
+   *  ride. Without a round estimate, double a starved byte window after two thirds is consumed. */
   private grow(): boolean {
     if (
       this.sample === null ||
@@ -212,7 +212,8 @@ class ReceiveCredit {
     const senderRound = Number.isFinite(this.senderRound) ? this.senderRound : 0
     // A byte window that covered a ride would hold seconds of a fast sender's data.
     const byteRound = senderRound + (this.owner.batchHoldMs?.() ?? 0)
-    const round = senderRound + this.owner.rideMs()
+    // A sender that runs out of bytes before a ride gets its grants sooner, and the message limit with them.
+    const round = (this.shortBeforeRide() & BYTES_AXIS) === 0 ? senderRound + this.owner.rideMs() : byteRound
     const now = performance.now()
     const elapsed = Math.max(1, now - this.sample.at)
     const messages = this.sampledMessages - this.sample.messages
@@ -264,16 +265,14 @@ class ReceiveCredit {
     if (refreshes) this.refresh()
   }
 
-  /** A grant for what was consumed. One the sender demanded goes at once and grows the windows, as does one it would
-   *  run out of messages before it rides. One it would run out of bytes before goes as flow control, or rides a batch
-   *  POST, whose hold the byte window covers. Any other rides. */
+  /** A grant for what was consumed. One the sender demanded goes at once and grows the windows. Else one it would run
+   *  out of bytes before goes as flow control, or rides a batch POST, whose hold the byte window covers; one it would
+   *  run out of messages before goes as if demanded. Any other rides. */
   private refresh(): void {
     if (this.demanded === 0) {
       const short = this.shortBeforeRide()
-      if ((short & MESSAGES_AXIS) === 0) {
-        if ((short & BYTES_AXIS) !== 0 && (this.owner.batchHoldMs?.() ?? 0) === 0) return this.advertise('flow-control')
-        return this.advertise('acknowledgement')
-      }
+      if ((short & BYTES_AXIS) !== 0 && (this.owner.batchHoldMs?.() ?? 0) === 0) return this.advertise('flow-control')
+      if ((short & MESSAGES_AXIS) === 0) return this.advertise('acknowledgement')
       // As if the sender demanded messages: what was consumed goes at once, whether the windows grow or not.
       this.demanded = MESSAGES_AXIS
       this.asked = { bytes: this.grantedBytes, messages: this.grantedMessages }

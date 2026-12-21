@@ -190,8 +190,9 @@ describe('ReceiveCredit — demand', () => {
     expect(emit.urgencies.at(-1)).toBe('urgent-flow-control')
   })
 
-  // Two 1 MiB messages in 5 ms would run through the 100 granted before a 5 s ride: messages grow, bytes don't.
-  it('grows only the message window where the sender would run out of messages, all its bytes consumed', () => {
+  // Two 1 MiB messages in 5 ms run out of bytes long before a 5 s ride, so its grants don't ride: three 10 ms rounds
+  // are 12 MiB, and 12 messages, within the 100 granted.
+  it('keeps the message window to the round where the sender runs out of bytes before a ride', () => {
     const { flow, emit } = makeFlow({ rideMs: 5_000 })
     flow.receive.attach()
     flow.receive.onReceived(1024 * 1024)
@@ -199,9 +200,10 @@ describe('ReceiveCredit — demand', () => {
     vi.advanceTimersByTime(5)
     flow.receive.onConsumed(1024 * 1024)
     flow.receive.onConsumed(1024 * 1024)
-    expect(emit.urgencies.at(-1)).toBe('urgent-flow-control')
-    expect(flow.receive.msgWindow).toBeGreaterThan(100)
-    expect(flow.receive.byteWindow).toBe(CREDIT_WINDOW_INITIAL_BYTES)
+    expect(emit.urgencies.at(-1)).toBe('flow-control')
+    flow.receive.onDemand(BYTES_AXIS, 10)
+    expect(flow.receive.byteWindow).toBe(12 * 1024 * 1024)
+    expect(flow.receive.msgWindow).toBe(100)
   })
 
   // 30 messages a second run through the initial 100 in 3.3 s, before a grant that rides in 5 s reaches the sender.
