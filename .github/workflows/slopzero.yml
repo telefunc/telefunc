@@ -10,4 +10,5 @@ permissions:
 
 jobs:
   review:
-    uses: nitedani/slopzero/.github/workflows/review.yml@559d300785362800a11158aecd8776bc2623f000
+    if: github.event.action != 'edited' || github.event.changes.base != null
+    uses: nitedani/slopzero/.github/workflows/review.yml@d759e30e07a88c4d815e9da724fe09ca371a969b
