@@ -586,6 +586,14 @@ describe('prepare()', () => {
                   "job": "Live ORM",
                 },
               },
+              "testFilePath": "test/live-orm/.test-preview.deno.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Live ORM",
+                },
+              },
               "testFilePath": "test/live-orm/.test-preview.sse.test.ts",
             },
             {

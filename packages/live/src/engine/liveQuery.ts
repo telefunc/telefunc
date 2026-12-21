@@ -1,5 +1,5 @@
 export { readLive, currentQuery }
-export type { LiveQuery }
+export type { LiveQuery, QueryWatch }
 
 // The `Live` it resolves to can be sent.
 import '../wire/server.js'
@@ -17,17 +17,29 @@ type RequestContext = { onClose(callback: () => void): void }
  *  captures them. */
 const running = processWide('running', () => new AsyncLocalStorage<LiveQuery>())
 
+/** The reads of each `.live()` query whose `Live` nobody sent, released once the query is collected. */
+const queryFinalizer = processWide(
+  'queryFinalizer',
+  () => new FinalizationRegistry<QueryWatch>((watch) => watch.release()),
+)
+
 /** Runs `query` (the ORM's own execution of a read) and records what it reads: the `Live` it resolves to goes stale
  *  when a committed write changes that. `wrapper` names the function that makes a database's reads recordable. */
 async function readLive<T>(query: () => Promise<T>, wrapper: string): Promise<Live<T>> {
   const request = getRawContext()?.[REQUEST_CONTEXT] as RequestContext | undefined
-  // Outside a telefunction call made by a client (SSR, a script), nobody can watch the result: sending it fails.
-  if (!request) return new LiveCell(await query(), [], true)
+  // Outside a telefunction call made by a client (SSR, a script), nobody can watch the result: sending it fails. On
+  // Deno, telefunc's context is gone after the telefunction's first `await`: its reads are recorded all the same.
+  if (!request && typeof (globalThis as { Deno?: unknown }).Deno !== 'object')
+    return new LiveCell(await query(), [], true)
   return await readLiveWith(request, query, wrapper)
 }
 
 /** Takes `request` from its caller: on Deno, telefunc's context is gone after an `await`. */
-async function readLiveWith<T>(request: RequestContext, query: () => Promise<T>, wrapper: string): Promise<Live<T>> {
+async function readLiveWith<T>(
+  request: RequestContext | undefined,
+  query: () => Promise<T>,
+  wrapper: string,
+): Promise<Live<T>> {
   const live = new LiveQuery(request)
   try {
     // Awaited inside the scope: an ORM's query (a Drizzle builder, a Prisma `all()`) runs when awaited.
@@ -50,7 +62,8 @@ function currentQuery(): LiveQuery | undefined {
 
 /** The live reads of one `.live()` query: until its `Live` is sent, then while a client holds it. */
 class LiveQuery implements LiveSource {
-  private readonly reads = new Set<WatchedRead>()
+  /** What its reads hold of it. */
+  readonly watch = new QueryWatch(new WeakRef(this))
   /** Its reads' `WatchedRead.unconfirmed`. */
   readonly unconfirmed = new Set<Promise<void>>()
   /** While `readLive()` runs it: what stops listening to its reads' tables, watched or not. */
@@ -60,11 +73,13 @@ class LiveQuery implements LiveSource {
   private isChanged = false
   private isWatched = false
 
-  constructor(request: RequestContext) {
+  constructor(request: RequestContext | undefined) {
+    queryFinalizer.register(this, this.watch, this)
     // The response didn't send the `Live`: nobody will ever watch these reads.
-    request.onClose(() => {
-      if (!this.isWatched) this.release()
-    })
+    if (request)
+      request.onClose(() => {
+        if (!this.isWatched) this.release()
+      })
   }
 
   /** Called by `read.watch()`. */
@@ -72,13 +87,12 @@ class LiveQuery implements LiveSource {
     this.recorded = true
     this.listening?.push(read.keepListening())
     if (read.unconfirmed) this.unconfirmed.add(read.unconfirmed)
-    if (this.isChanged) read.unwatch(this)
-    else this.reads.add(read)
+    if (this.isChanged) read.unwatch(this.watch)
+    else this.watch.reads.add(read)
   }
 
   remove(read: WatchedRead): void {
-    read.unwatch(this)
-    this.reads.delete(read)
+    this.watch.remove(read)
   }
 
   hasReads(): boolean {
@@ -98,6 +112,9 @@ class LiveQuery implements LiveSource {
 
   subscribe(onStale: () => void): () => void {
     this.isWatched = true
+    // Sent: its reads hold it until the client lets go of its `Live`.
+    queryFinalizer.unregister(this)
+    this.watch.hold(this)
     if (this.isChanged) queueMicrotask(onStale)
     else this.listeners.add(onStale)
     return () => {
@@ -107,12 +124,45 @@ class LiveQuery implements LiveSource {
   }
 
   release(): void {
-    for (const read of this.reads) read.unwatch(this)
-    this.reads.clear()
+    this.watch.release()
   }
 
   stopListening(): void {
     for (const stop of this.listening ?? []) stop()
     this.listening = undefined
+  }
+}
+
+/** A `.live()` query as the reads it watches hold it: weakly until its `Live` is sent, so that a query whose `Live`
+ *  nobody sends is collected. */
+class QueryWatch {
+  readonly reads = new Set<WatchedRead>()
+  private query: WeakRef<LiveQuery> | LiveQuery
+
+  constructor(query: WeakRef<LiveQuery>) {
+    this.query = query
+  }
+
+  /** A committed write changed what the query read. */
+  changed(): void {
+    const query = this.query instanceof WeakRef ? this.query.deref() : this.query
+    if (query) query.changed()
+    else this.release()
+  }
+
+  /** Its `Live` was sent: the reads hold the query until it releases them. */
+  hold(query: LiveQuery): void {
+    this.query = query
+  }
+
+  /** The query no longer watches `read`. */
+  remove(read: WatchedRead): void {
+    read.unwatch(this)
+    this.reads.delete(read)
+  }
+
+  release(): void {
+    for (const read of this.reads) read.unwatch(this)
+    this.reads.clear()
   }
 }

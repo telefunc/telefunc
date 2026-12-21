@@ -3,7 +3,10 @@ export { testRun }
 import { run } from '@brillout/test-e2e'
 import { testLiveOrm } from './pages/live-orm/e2e-test'
 
-function testRun(cmd: 'pnpm run dev' | 'pnpm run preview' | 'pnpm run preview:bun', transport: 'sse' | 'ws') {
+function testRun(
+  cmd: 'pnpm run dev' | 'pnpm run preview' | 'pnpm run preview:bun' | 'pnpm run preview:deno',
+  transport: 'sse' | 'ws',
+) {
   process.env.PUBLIC_ENV__CHANNEL_TRANSPORTS = JSON.stringify([transport])
   run(cmd, {
     // `vike dev` prints `Local: http://localhost:3000/`, the built server `Listening on:`.

@@ -3,7 +3,8 @@
     "dev": "vike dev",
     "build": "vike build",
     "preview": "vike build && node dist/server/index.mjs",
-    "preview:bun": "vike build && bun dist/server/index.mjs"
+    "preview:bun": "vike build && bun dist/server/index.mjs",
+    "preview:deno": "vike build && deno run -A --config deno.json dist/server/index.mjs"
   },
   "dependencies": {
     "@electric-sql/pglite": "0.5.16",

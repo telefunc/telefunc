@@ -1,7 +1,7 @@
 export { WatchedRead, SharedReads, keyOfValues, copyRows }
 export type { Joined }
 
-import type { LiveQuery } from './liveQuery.js'
+import type { LiveQuery, QueryWatch } from './liveQuery.js'
 import type { Watching } from '../feed/changeFeed.js'
 import { LiveRead } from '../match/liveRead.js'
 import type { OperandValue } from '../match/operands.js'
@@ -22,7 +22,7 @@ class WatchedRead {
   private readonly listen: () => Watching
   /** Its own listening, until nobody watches it. */
   private readonly watching: Watching
-  private readonly watchers = new Set<LiveQuery>()
+  private readonly watchers = new Set<QueryWatch>()
 
   /** `operands`: the shape's operands' values, when already known (`undefined`: filed by no value until they are). */
   constructor(
@@ -32,7 +32,7 @@ class WatchedRead {
     { router, listen }: { router: Router; listen: () => Watching },
   ) {
     this.read = new LiveRead(shape, params, operands, () => {
-      for (const query of [...this.watchers]) query.changed()
+      for (const watch of [...this.watchers]) watch.changed()
     })
     this.router = router
     this.listen = listen
@@ -54,13 +54,13 @@ class WatchedRead {
 
   /** `query` watches it too: from now on, and for what changed since it started (its result is this read's). */
   watch(query: LiveQuery): void {
-    this.watchers.add(query)
+    this.watchers.add(query.watch)
     query.add(this)
     if (this.read.isAffected) query.changed()
   }
 
-  unwatch(query: LiveQuery): void {
-    this.watchers.delete(query)
+  unwatch(watch: QueryWatch): void {
+    this.watchers.delete(watch)
     if (this.watchers.size > 0) return
     this.router.remove(this.read)
     this.watching.release()
@@ -74,7 +74,7 @@ class WatchedRead {
 
   /** The statement failed: nobody watches what it read. */
   drop(): void {
-    for (const query of [...this.watchers]) query.remove(this)
+    for (const watch of [...this.watchers]) watch.remove(this)
   }
 }
 

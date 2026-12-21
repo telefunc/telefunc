@@ -18,12 +18,7 @@ const liveReplacer: ReplacerType<LiveContract, ServerReplacerContext> = {
       context.isRoot,
       'A telefunction returns a `Live` itself, not inside another value: to return more, combine the values with `derived()`, e.g. `return derived(() => ({ todos: todos.data, user }))`.',
     )
-    assertUsage(
-      !live.isUntracked,
-      typeof (globalThis as { Deno?: unknown }).Deno === 'object'
-        ? 'Cannot return a `Live` whose `.live()` ran after an `await` on Deno: Telefunc does not use `AsyncLocalStorage` on Deno until https://github.com/denoland/deno/pull/37204 ships, so call `.live()` before any `await`.'
-        : 'Cannot return a `Live` created outside a telefunction call.',
-    )
+    assertUsage(!live.isUntracked, 'Cannot return a `Live` created outside a telefunction call.')
     // The message carries nothing: its arrival is the signal.
     const stale = context.createChannel<never, undefined>()
     const stop = live.onStale(() => void stale.send(undefined))
