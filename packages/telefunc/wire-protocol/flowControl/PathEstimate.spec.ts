@@ -116,6 +116,17 @@ describe('with no rate measured', () => {
     expect(path.room()).toBe(WIRE_SEND_AHEAD_MIN_BYTES + 200)
   })
 
+  test('a measuring path prompts a cadence apart only once a rate is measured: a few bytes before it measure none', () => {
+    const path = new PathEstimate()
+    path.handed(WIRE_SEND_AHEAD_MIN_BYTES / 2)
+    const mark = reqOf(path.takeDueMark(0, null)).mark
+    path.handed(100)
+    expect(path.takeDueMark(1_000, null)).toBe(null)
+    path.receipt(receiptOf(WIRE_SEND_AHEAD_MIN_BYTES / 2, mark, 1_001), 1_002)
+    expect(path.measured).toBe(true)
+    expect(reqOf(path.takeDueMark(2_100, null)).demand).toBe(null)
+  })
+
   test('a busy run that begins on an empty path is timed from its own start, not across the idle before it', () => {
     const path = new PathEstimate()
     path.handed(WIRE_MARK_MIN_BYTES)

@@ -239,7 +239,8 @@ class PathEstimate {
 
   /** Whether `unmarked` bytes, `since` ms after the last mark, call for a prompt mark (`takeDueMark`). */
   private prompts(unmarked: number, since: number): boolean {
-    if (this.state !== 'calm' && since >= this.cadence) return true
+    // Until a rate is measured, prompts wait for a mark's worth: fewer bytes measure no rate where no queue stands.
+    if (this.measured && this.state !== 'calm' && since >= this.cadence) return true
     if (unmarked < WIRE_MARK_MIN_BYTES) return false
     // A mark's worth behind the run's first, its receipt times the train between them, which no round trip sits in.
     const secondOfRun = !this.measured && this.nextMark === this.busy + 1
