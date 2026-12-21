@@ -109,6 +109,7 @@ describe('a better-sqlite3 database', () => {
       ['temp_store = MEMORY', 2],
       ['"temp_store" = FILE', 1],
       ['main."TEMP_STORE"(MEMORY)', 2],
+      ["'temp_store' = FILE", 1],
     ] as const) {
       const stale = await watched()
       expect(sqlite.pragma(setting)).toEqual([])
