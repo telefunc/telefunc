@@ -11,7 +11,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { Abort, BackendError } from 'telefunc'
 import { Room } from '@telefunc/room'
 import { cellSelection } from '@telefunc/room/backend'
-import { atAnotherServer, hostingLease, joinedByAnotherServer } from '../test/servers.js'
+import { atAnotherServer, hostingLease, joinedByAnotherServer, lapsedLease } from '../test/servers.js'
 import { changedKeys, endReached, reached, runs, snapshot, STORES } from '../test/stores.js'
 import { RedisRoomDriver } from './RedisRoomDriver.js'
 
@@ -43,19 +43,6 @@ function told(error: unknown) {
   if (!(error instanceof Error)) return { value: typeof error }
   if (error instanceof BackendError) return { name: error.name, code: error.code, outcome: error.outcome }
   return { name: error.name, code: 'none', outcome: 'none' }
-}
-
-/** A lease of another server in room `id` that lapsed, hosting nothing, written as the backend writes a cell: a call
- *  that finds a participant there reaps it. */
-async function lapsedLease(admin: Redis, id: string): Promise<void> {
-  const [values] = await admin.keys(`tf:0:room:{${id}}:g:*:values`)
-  if (values === undefined) throw new Error(`room ${id} has no cells`)
-  const incarnation = values.slice(0, -':values'.length)
-  const key = 'session:lapsed'
-  await admin.zadd(`${incarnation}:cells`, 0, key)
-  await admin.hset(values, key, '')
-  await admin.hset(`${incarnation}:versions`, key, '1')
-  await admin.hset(`${incarnation}:lapses`, key, '0')
 }
 
 // The ACL rules that refuse one call of the commit past its first write (its lane's order), and the rules that allow it

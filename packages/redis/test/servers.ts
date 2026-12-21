@@ -1,5 +1,6 @@
-// Another server on the same store, as the store specs run one: a process of its own, on the built packages.
-export { atAnotherServer, joinedByAnotherServer, hostingLease }
+// Another server on the same store, as the store specs run one: a process of its own, on the built packages. And the
+// store's records the specs read or write.
+export { atAnotherServer, joinedByAnotherServer, hostingLease, lapsedLease, leaveRecordBytes }
 
 import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -46,4 +47,25 @@ async function hostingLease(admin: Redis, id: string, member: string): Promise<{
   const lease = mark?.split(':')[1]
   if (lease === undefined) throw new Error(`no lease hosts ${member}`)
   return { values, lease }
+}
+
+/** A lease of another server in room `id` that lapsed, hosting nothing, written as the backend writes a cell: a call
+ *  that finds a participant there reaps it. Whether it is still there. */
+async function lapsedLease(admin: Redis, id: string): Promise<() => Promise<boolean>> {
+  const [values] = await admin.keys(`tf:0:room:{${id}}:g:*:values`)
+  if (values === undefined) throw new Error(`room ${id} has no cells`)
+  const incarnation = values.slice(0, -':values'.length)
+  const key = 'session:lapsed'
+  await admin.zadd(`${incarnation}:cells`, 0, key)
+  await admin.hset(values, key, '')
+  await admin.hset(`${incarnation}:versions`, key, '1')
+  await admin.hset(`${incarnation}:lapses`, key, '0')
+  return async () => (await admin.hexists(values, key)) === 1
+}
+
+/** The bytes of the leave record that removing participant `id` with `reason` publishes. */
+function leaveRecordBytes(id: string, reason: string, hidden: boolean): number {
+  const leave: Record<string, unknown> = { __r: 'leave', id, cause: 'removed', reason }
+  if (hidden) leave.hidden = true
+  return Buffer.byteLength(JSON.stringify(leave))
 }

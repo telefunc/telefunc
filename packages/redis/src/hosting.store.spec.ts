@@ -15,7 +15,7 @@ import type {
   OperationResult,
   OperationValue,
 } from '@telefunc/room/backend'
-import { hostingLease, joinedByAnotherServer } from '../test/servers.js'
+import { hostingLease, joinedByAnotherServer, leaveRecordBytes } from '../test/servers.js'
 import { endReached, reached, runs, STORES } from '../test/stores.js'
 import { RedisRoomDriver } from './RedisRoomDriver.js'
 
@@ -291,9 +291,3 @@ describe.runIf(runs)('a call over the size whose participant is on a lapsed leas
     }, 60_000)
   }
 })
-
-function leaveRecordBytes(id: string, reason: string, hidden: boolean): number {
-  const leave: Record<string, unknown> = { __r: 'leave', id, cause: 'removed', reason }
-  if (hidden) leave.hidden = true
-  return Buffer.byteLength(JSON.stringify(leave))
-}
