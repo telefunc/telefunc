@@ -430,7 +430,6 @@ const Broadcast = {
   },
   /** Receive `(data, info)` for each publish to `key`, in effect once it gets what any server publishes to `key`. */
   subscribe<U = unknown>(key: string, callback: BroadcastListener<U>, options?: { signal?: AbortSignal }): Unsubscribe {
-    if (options?.signal?.aborted) return unsubscribeOf(() => {})
     return subscribeRoute({ key, kind: 'text' }, decodePublish<U>, callback, options?.signal)
   },
   publishBinary(
@@ -445,13 +444,12 @@ const Broadcast = {
   },
   /** As `subscribe()`, for binary publishes. */
   subscribeBinary(key: string, callback: BroadcastBinaryListener, options?: { signal?: AbortSignal }): Unsubscribe {
-    if (options?.signal?.aborted) return unsubscribeOf(() => {})
     return subscribeRoute({ key, kind: 'binary' }, ownBytes, callback, options?.signal)
   },
 }
 
-/** A static subscriber, removed once its backend ends its subscription for good, once `signal` aborts (at once if it
- *  aborted while subscribing), or when the returned function runs. Its `opened` resolves once the subscription is in
+/** A static subscriber, removed once its backend ends its subscription for good, once `signal` aborts (never added
+ *  if it already aborted), or when the returned function runs. Its `opened` resolves once the subscription is in
  *  effect or removed, and rejects where its backend failed it first. */
 function subscribeRoute<Kind extends BroadcastKind, Data>(
   route: BroadcastRoute<Kind>,
@@ -459,6 +457,7 @@ function subscribeRoute<Kind extends BroadcastKind, Data>(
   callback: (data: Data, info: ChannelPublishInfo) => unknown,
   signal: AbortSignal | undefined,
 ): Unsubscribe {
+  if (signal?.aborted) return unsubscribeOf(() => {})
   assertBroadcastKey(route.key)
   const outcome = new Outcome()
   const subscription = new RouteSubscription({
@@ -482,12 +481,8 @@ function subscribeRoute<Kind extends BroadcastKind, Data>(
     outcome.settle(true)
     subscription.close()
   }
-  if (signal?.aborted) {
-    remove()
-  } else {
-    signal?.addEventListener('abort', remove, { once: true })
-    subscription.open()
-  }
+  signal?.addEventListener('abort', remove, { once: true })
+  subscription.open()
   return unsubscribeOf(remove, outcome)
 }
 
