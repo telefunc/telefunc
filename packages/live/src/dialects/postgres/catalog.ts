@@ -1,6 +1,7 @@
 export { loadCatalog }
 
 import { parsePlPgSQLSync } from 'libpg-query'
+import { getOrCreate } from 'telefunc/__internal'
 import {
   accessOf,
   callsVolatile,
@@ -271,7 +272,7 @@ async function loadCatalog(query: (text: string) => Promise<string>): Promise<Ca
   }
   const domains = new Map<string, { schema: string; base: readonly [string, string] }[]>()
   for (const [schema, name, baseSchema, baseName] of row.domains)
-    domains.set(name, [...(domains.get(name) ?? []), { schema, base: [baseSchema, baseName] }])
+    getOrCreate(domains, name, () => []).push({ schema, base: [baseSchema, baseName] })
   const catalog: Catalog = {
     dialect: POSTGRES,
     database: row.database,
@@ -313,7 +314,7 @@ async function loadCatalog(query: (text: string) => Promise<string>): Promise<Ca
   for (const t of row.tables) {
     const table = tableOf(t, row.cOrdering)
     tables.set(table.id, table)
-    byName.set(t.name, [...(byName.get(t.name) ?? []), table])
+    getOrCreate(byName, t.name, () => []).push(table)
   }
   // Second pass: these name other tables, which must all be known first. A function's body resolves names by the
   // `search_path` of the session that calls it: any schema's table may be meant.
@@ -364,7 +365,7 @@ function overloadsOf(functions: CatalogRow['functions']): {
     const inputs = argumentNames
       ? argumentNames.filter((_, i) => !argumentModes || INPUT_MODES.has(argumentModes[i]!))
       : Array<string>(inputCount).fill('')
-    overloads.set(name, [...(overloads.get(name) ?? []), { inputs, defaults, variadic }])
+    getOrCreate(overloads, name, () => []).push({ inputs, defaults, variadic })
   }
   return { overloads, unreadDefaults }
 }
@@ -580,8 +581,10 @@ function functionsSettingSession(
       : writing && body && !unreadDefaults.has(name) && !setsSettings(body.statements)
         ? catalog.calls(body.statements)
         : undefined
-    if (called) calls.set(name, [...(calls.get(name) ?? []), ...called])
-    else if (writing) settingSession.add(name)
+    if (called) {
+      const bucket = getOrCreate(calls, name, () => [])
+      for (const each of called) bucket.push(each)
+    } else if (writing) settingSession.add(name)
   }
   for (let grew = true; grew; ) {
     grew = false

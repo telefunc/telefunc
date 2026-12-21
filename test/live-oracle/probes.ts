@@ -1,6 +1,6 @@
 // Mutation probes: each breaks one rule of @telefunc/live, and the oracle must then report misses.
 //
-//   PROBE=old-image ORM=drizzle DB=pg PG_PORT=<port> CHURN=1 node --import ./probes.ts oracle.ts
+//   PROBE=old-image ORM=drizzle DB=pg PG_PORT=<port> CHURN=1 node --expose-gc --import ./probes.ts oracle.ts
 //
 // Probes patch the package's built classes; their methods are private to TypeScript only.
 

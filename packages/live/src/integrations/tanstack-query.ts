@@ -95,20 +95,7 @@ function watcherOf(client: QueryClient): Watcher {
       slot = { owner: undefined, candidate: undefined, fetch: undefined }
       slots.set(query, slot)
     }
-    // TanStack Query reuses one `AbortSignal` across a fetch's retries: keep one listener until the fetch ends.
-    if (slot.fetch?.signal !== signal) {
-      stopFetch(slot)
-      const onAbort = () => {
-        slot.fetch = undefined
-        releaseCandidate(slot)
-        // No `Live` keeps the data up to date: the next mount fetches it again.
-        if (!slot.owner || slot.owner.value.isClosed) query.invalidate()
-        else publish(query, slot)
-        if (!slot.owner) slots.delete(query)
-      }
-      signal.addEventListener('abort', onAbort, { once: true })
-      slot.fetch = { signal, stop: () => signal.removeEventListener('abort', onAbort) }
-    }
+    watchFetch(query, slot, signal)
     /** Keeps `value` as the candidate of `query`'s running fetch, until that fetch is stored, fails or is cancelled. */
     return (value) => {
       const candidate: Candidate = {
@@ -121,6 +108,23 @@ function watcherOf(client: QueryClient): Watcher {
       listen(query, slot, candidate)
       slot.candidate = candidate
     }
+  }
+
+  /** Listens to `signal`, of `query`'s running fetch, until that fetch ends: TanStack Query reuses one `AbortSignal`
+   *  across a fetch's retries. */
+  function watchFetch(query: Query, slot: Slot, signal: AbortSignal): void {
+    if (slot.fetch?.signal === signal) return
+    stopFetch(slot)
+    const onAbort = () => {
+      slot.fetch = undefined
+      releaseCandidate(slot)
+      // No `Live` keeps the data up to date: the next mount fetches it again.
+      if (!slot.owner || slot.owner.value.isClosed) query.invalidate()
+      else publish(query, slot)
+      if (!slot.owner) slots.delete(query)
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    slot.fetch = { signal, stop: () => signal.removeEventListener('abort', onAbort) }
   }
 
   function onCacheEvent(event: QueryCacheNotifyEvent, slot: Slot): void {

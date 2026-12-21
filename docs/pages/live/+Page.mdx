@@ -203,7 +203,7 @@ The query's data updates when a write changes the rows `onGetTodos()` read. When
 
 > Forgetting `.live()` is a type error: `watch()` takes a telefunction returning a `Live`.
 
-A query rendered on the server shows its rows in the HTML, then fetches once more in the browser to go live. On a query with `staleTime: 'static'`, which TanStack Query never refetches, `watch()` throws.
+A query rendered on the server shows its rows in the HTML, then fetches once more in the browser to go live. If the query runs with `staleTime: 'static'`, the query function returned by `watch()` throws.
 
 > A `queryFn` of your own wrapping the one `watch()` returns must return its data unchanged: an update puts the telefunction's new data in the cache. To show it in another shape, use TanStack Query's `select` option.
 
@@ -278,8 +278,10 @@ import { db } from './database'
 import { todos, users } from './schema'
 
 export async function onGetTodoList(userId: number) {
-  const todoRows = await db.select().from(todos).where(eq(todos.userId, userId)).live()
-  const userRows = await db.select().from(users).where(eq(users.id, userId)).live()
+  const [todoRows, userRows] = await Promise.all([
+    db.select().from(todos).where(eq(todos.userId, userId)).live(),
+    db.select().from(users).where(eq(users.id, userId)).live(),
+  ])
   return derived(() => ({ todos: todoRows.data, user: userRows.data[0] }))
 }
 ```
@@ -322,7 +324,7 @@ Bun and Deno don't report how busy the server is: there, clients are told right 
 
 On several servers, a write refetches the queries on every server through the backend <Link href="/channel#broadcast">Broadcast</Link> uses: on Node, <Link href="/redis">install Redis</Link> and configure <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>; on Cloudflare Workers it's built in. With neither a backend nor another transport (below), a write is seen by the server that made it only. When a subscription loses readiness or a later sequence number reveals a gap, every query of that table refetches.
 
-> To carry the changes over another transport, pass a <Link href="/broadcast-config">`BroadcastTransport`</Link> as `transport`: `liveDrizzle(db, { transport })`, `liveKysely(db, pool, { transport })`, `livePrisma(prisma, pool, { transport })`. It carries the rows a write changed, every column of them, so keep it between your servers: a browser only receives a signal to refetch.
+> To carry the changes over another transport, pass a <Link href="/broadcast-config">`BroadcastTransport`</Link> as `transport`: `liveDrizzle(db, { transport })`, `liveKysely(db, pool, { transport })`, `livePrisma(prisma, pool, { transport })`. It can carry every column of a changed row, so keep it between your servers: a browser only receives a signal to refetch.
 
 
 ## See also

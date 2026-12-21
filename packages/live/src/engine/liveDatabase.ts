@@ -2,7 +2,7 @@ export { LiveDatabase }
 export type { AppStatement, FollowUp, Positional, LiveOptions, Sharing, Reservation, Engine }
 
 import type { BroadcastTransport } from 'telefunc'
-import { hostLocal } from 'telefunc/__internal'
+import { getOrCreate, hostLocal } from 'telefunc/__internal'
 import { accessAnswered, type Catalog, type RoleAccess, type Table } from '../core/catalog.js'
 import { tablesChangedBy, type Cascade } from '../core/effects.js'
 import { coarsen, HIDDEN_PREFIX, PRECISION_BUDGET, rowOf, type Change, type Row } from '../core/vocabulary.js'
@@ -1073,14 +1073,15 @@ function pairedChanges(plan: WritePlan, rows: Rows, before: Rows): Change[] {
   const olds = new Map<string, Row[]>()
   for (const [image] of before) {
     const old = imageOf(image, table)!
-    olds.set(keyOf(old), [...(olds.get(keyOf(old)) ?? []), old])
+    getOrCreate(olds, keyOf(old), () => []).push(old)
   }
   const changes: Change[] = rows.map((row): Change => {
     const now = imageOf(row[plan.images.indexOf('new')], table)!
     const old = key.length > 0 ? olds.get(keyOf(now))?.pop() : undefined
     return old ? { table: table.id, kind: 'update', old, new: now } : { table: table.id, kind: 'insert', new: now }
   })
-  for (const old of [...olds.values()].flat()) changes.push({ table: table.id, kind: 'delete', old })
+  for (const remaining of olds.values())
+    for (const old of remaining) changes.push({ table: table.id, kind: 'delete', old })
   return changes
 }
 

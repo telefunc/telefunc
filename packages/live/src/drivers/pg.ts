@@ -461,6 +461,15 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
      *  they read a write to its end: one close is sent once their rows came. */
     let reading = 0
     let closesAfterReads: ((err?: Error) => void)[] = []
+    const finishRead = () => {
+      reading--
+      if (reading > 0 || closesAfterReads.length === 0) return
+      const closes = closesAfterReads
+      closesAfterReads = []
+      close((err) => {
+        for (const closed of closes) closed(err)
+      })
+    }
     const read = cursor.read.bind(cursor)
     cursor.read = (count, callback) => {
       if (!callback)
@@ -469,14 +478,7 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
       const delivered = (err: Error | null, rows: unknown[], result: unknown) => {
         // Its rows are all ours: read on to the write's end, else the app's empty batch would look like the end.
         if (!err && rows.length > 0 && rowsRead !== 'all' && oursOnly) return read(HIDDEN_BATCH, delivered)
-        reading--
-        if (reading === 0 && closesAfterReads.length > 0) {
-          const closes = closesAfterReads
-          closesAfterReads = []
-          close((closeErr) => {
-            for (const closed of closes) closed(closeErr)
-          })
-        }
+        finishRead()
         callback(err, err || statement!.returnsRows ? rows : [], err ? result : resultOf(result))
       }
       // Rows all ours come a batch of ours at a time, however many the app asked for (`0`: all of them).

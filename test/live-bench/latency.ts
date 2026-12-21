@@ -6,7 +6,7 @@
 // DB_CPU_STAT=<the database container's cgroup cpu.stat>: also reports the cores Postgres used during the load.
 //
 // Each client watches its own user's latest todos, or with FEED=1 the latest todos of everyone (a public feed). A
-// client refetches when its read is invalidated, as `watch()` does: through `Refetcher`, with `WINDOW` ms between
+// client refetches when its read is invalidated, as a client `Live` does: through `Refetcher`, with `WINDOW` ms between
 // refetch starts under load (default: the package's; 0: one refetch in flight and one more queued). Latency is
 // measured from when a statement was due, so a saturated pool shows as queueing. After the load, isolated writes, one
 // every 300 ms, measure how long a client takes to learn of a write and to have its new rows.

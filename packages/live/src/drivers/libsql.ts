@@ -57,7 +57,7 @@ type Planned = { app: { sql: string; args: Args }; statement: AppStatement }
  *
  * The client runs each call at once, on one connection: two never overlap. A write of ours holds its transaction across
  * the queries around it, in which another call's write would find the database locked (`SQLITE_BUSY`): the client's
- * calls take turns, a read letting the next start once it's planned (an identical read then joins it).
+ * calls take turns, a read letting the next start once it's planned.
  */
 function captureLibsql(client: Libsql, live: LiveDatabase): void {
   if (CAPTURED in client) return

@@ -43,6 +43,7 @@ class ClientLive<T> implements Live<T> {
   /** Aborting it removes this `Live`'s listeners from `channel`. */
   private listening: AbortController
   private readonly recall: Recall
+  /** Its first refetch window starts as the client creates this `Live`. */
   private readonly refetcher = new Refetcher(() => this.refetch())
   /** Aborts the running call. */
   private refetching: AbortController | undefined

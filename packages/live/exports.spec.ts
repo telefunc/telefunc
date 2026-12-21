@@ -3,7 +3,7 @@
 // imports, dynamically too: an entry of one SQL dialect carries none of the other's parser.
 
 import { readFileSync } from 'node:fs'
-import { dirname, relative, resolve } from 'node:path'
+import { dirname, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
@@ -62,7 +62,7 @@ function reachedFrom(entry: string): string[] {
   const reached = new Set<string>()
   const files = [resolve(root, entry)]
   for (const file of files) {
-    const name = relative(root, file)
+    const name = relative(root, file).split(sep).join('/')
     if (reached.has(name)) continue
     reached.add(name)
     for (const match of readFileSync(file, 'utf8').matchAll(IMPORT)) {
@@ -72,7 +72,12 @@ function reachedFrom(entry: string): string[] {
           if (condition !== 'types') files.push(resolve(root, target))
       } else if (!specifier.startsWith('.')) reached.add(specifier)
       else if (specifier.endsWith('.js')) files.push(resolve(dirname(file), specifier))
-      else reached.add(relative(root, resolve(dirname(file), specifier)))
+      else
+        reached.add(
+          relative(root, resolve(dirname(file), specifier))
+            .split(sep)
+            .join('/'),
+        )
     }
   }
   return [...reached]

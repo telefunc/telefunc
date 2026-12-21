@@ -39,7 +39,12 @@ DatabaseSync.prototype.exec = function (this: DatabaseSync, text: string) {
 }
 
 const folder = mkdtempSync(join(tmpdir(), 'live-sqlite-'))
-afterAll(() => rmSync(folder, { recursive: true, force: true }))
+/** The connections the tests opened: closed before their files are removed. */
+const connections: DatabaseSync[] = []
+afterAll(() => {
+  for (const db of connections) db.close()
+  rmSync(folder, { recursive: true, force: true })
+})
 const telefunc = (globalThis as any)._telefunc
 const calls: AsyncLocalStorage<object> = (telefunc['context/context.ts'].asyncStore ??= new AsyncLocalStorage())
 
@@ -48,9 +53,15 @@ let files = 0
 function open(setup: string, wrap: 'now' | 'later' = 'now'): { db: DatabaseSync; path: string } {
   const path = join(folder, `${++files}.sqlite`)
   if (wrap === 'now') liveDatabaseOfFile(path, {})
-  const db = new DatabaseSync(path)
+  const db = connect(path)
   db.exec(setup)
   return { db, path }
+}
+
+function connect(path: string): DatabaseSync {
+  const db = new DatabaseSync(path)
+  connections.push(db)
+  return db
 }
 
 /** Reads `text` live, as a telefunction does, and counts the stale signals its result gets. */
@@ -176,7 +187,7 @@ describe('SQLite capture', () => {
   ] as const)("matches LIKE on one file by each connection's case_sensitive_like: $order", async ({ wrap, told }) => {
     const a = open('create table t (x text)', 'later')
     if (wrap === 'before') liveDatabaseOfFile(a.path, {})
-    const b = new DatabaseSync(a.path)
+    const b = connect(a.path)
     b.exec('pragma case_sensitive_like = on')
     if (wrap === 'after') liveDatabaseOfFile(a.path, {})
     const text = "select * from t where x not like 'A%'"
@@ -191,7 +202,7 @@ describe('SQLite capture', () => {
 
   it('asks for the value of an operand once for the connections of one file', async () => {
     const a = open('create table t (id integer primary key)')
-    const b = new DatabaseSync(a.path)
+    const b = connect(a.path)
     const text = 'select * from t where id = ?'
     prepared.length = 0
     const stale = [await watch(a.db, text, '1'), await watch(b, text, '1')]
@@ -374,7 +385,7 @@ describe('SQLite capture', () => {
     'announces a write whose iterator was %s, and the write run while it was open, once the other connection sees them',
     async (end) => {
       const { db, path } = open(TWO_ROWS)
-      const other = new DatabaseSync(path)
+      const other = connect(path)
       const seen = () => other.prepare('select x from t order by id').all()
       const first = await watch(other, 'select * from t where id = 1')
       const second = await watch(other, 'select * from t where id = 2')
@@ -395,7 +406,7 @@ describe('SQLite capture', () => {
 
   it('fails a COMMIT while a write read through an iterator is open, as SQLite does, and announces nothing rolled back', async () => {
     const { db, path } = open('create table p (id integer primary key, v int); insert into p values (1, 2), (2, 3)')
-    const other = new DatabaseSync(path)
+    const other = connect(path)
     const sum = () => other.prepare('select sum(v) as v from p').get()
     const stale = await watch(other, 'select sum(v) as v from p')
     db.exec('begin')
@@ -410,7 +421,7 @@ describe('SQLite capture', () => {
 
   it('runs nothing of a write whose iterator was closed before its first row, and the write once it was read', async () => {
     const { db, path } = open('create table p (id integer primary key, v int); insert into p values (1, 2), (2, 3)')
-    const other = new DatabaseSync(path)
+    const other = connect(path)
     const sum = () => other.prepare('select sum(v) as v from p').get()
     const stale = await watch(other, 'select sum(v) as v from p')
     const write = 'update p set v = v + 10 returning id'
@@ -798,7 +809,7 @@ describe('SQLite capture', () => {
   it("logs a connection's writes once its change log was set up, after a setup that failed", async () => {
     const { db, path } = open(TWO_ROWS)
     const stale = await watch(db, 'select x from t where id = 1')
-    const other = new DatabaseSync(path)
+    const other = connect(path)
     refusedOnce = 'CREATE TEMP TRIGGER'
     try {
       expect(() => other.exec("update t set x = 'c' where id = 1")).toThrow('refused')

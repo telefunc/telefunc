@@ -2,6 +2,7 @@ export { resolveColumn, sortExpressions, markReferenced, referencesAll, ownAlias
 export { applyFilters, deriveRoutes }
 export type { Filter }
 
+import { getOrCreate } from 'telefunc/__internal'
 import type { Column, Table } from '../core/catalog.js'
 import { names, walk, type Node } from '../core/tree.js'
 import { compareAlike } from '../core/types.js'
@@ -217,7 +218,7 @@ function applyFilters(filters: Filter[], scope: Scope, operands: Operands): Edge
     // some values of the other tables' columns: `(a.x = 1 AND b.y = 2) OR a.x = 3` holds only for `a.x` 1 or 3.
     if (equalities.length > 0) continue
     for (const alias of aliasesOf(conjunct, scope))
-      if (own(alias)) ownFilters.set(alias, [...(ownFilters.get(alias) ?? []), conjunct])
+      if (own(alias)) getOrCreate(ownFilters, alias, () => []).push(conjunct)
   }
   for (const alias of ownAliases(scope)) {
     const conjuncts = ownFilters.get(alias) ?? []

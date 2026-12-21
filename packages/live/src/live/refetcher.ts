@@ -9,9 +9,10 @@ const RETRY_MAX_MS = 10_000
 
 /**
  * When a client fetches a value again after the server said it went stale: not while a refetch runs, nor less than
- * `window` ms after the last fetch started (the first fetch included), nor before the wait after a refetch that couldn't
- * reach the server. Stale signals meanwhile merge into one refetch, which starts once all are over: a value changing a
- * thousand times a second is fetched about ten times a second, and the last change is always fetched.
+ * `window` ms after the last refetch started, or for the first, after the client created the value, nor before the wait
+ * after a refetch that couldn't reach the server. Stale signals meanwhile merge into one refetch, which starts once all
+ * are over: a value changing a thousand times a second is fetched about ten times a second, and the last change is
+ * always fetched.
  */
 class Refetcher {
   private readonly refetch: () => Promise<unknown>
@@ -19,7 +20,7 @@ class Refetcher {
   private running = false
   private waiting: ReturnType<typeof setTimeout> | undefined
   private pending = false
-  /** The first fetch started as the value was created. */
+  /** When the last refetch started; before the first, when the client created the value. */
   private lastStart = performance.now()
   /** While refetches can't reach the server: when the next one may start, and how long it waited. */
   private retry: { at: number; delay: number } | undefined

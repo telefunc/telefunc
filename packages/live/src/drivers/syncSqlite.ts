@@ -148,19 +148,17 @@ function captureSyncSqlite(driver: SyncSqlite, live: LiveDatabase) {
             failed: () => settle(planned.failed(), 'rollback'),
           })
         const close = rows.return?.bind(rows)
-        const watched = whenDone(rows, {
-          row,
-          succeeded: () => {
-            openWrites--
-            // Its changes join the transaction, which ends with the connection's last statement.
-            for (const followUp of planned.succeeded(hiddenRows)) runFollowUp(followUp)
-            settle([], 'commit')
-          },
-          failed: () => {
-            openWrites--
-            settle(planned.failed(), 'rollback')
-          },
-        })
+        const writeSucceeded = () => {
+          openWrites--
+          // Its changes join the transaction, which ends with the connection's last statement.
+          for (const followUp of planned.succeeded(hiddenRows)) runFollowUp(followUp)
+          settle([], 'commit')
+        }
+        const writeFailed = () => {
+          openWrites--
+          settle(planned.failed(), 'rollback')
+        }
+        const watched = whenDone(rows, { row, succeeded: writeSucceeded, failed: writeFailed })
         return onFirstStep(watched, close, () => openWrites++)
       }
     },

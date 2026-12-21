@@ -40,9 +40,13 @@ const SCHEMA_CHANGE: Change = { table: '*', kind: 'schema' }
 /** `changes`, as changes to any row of their tables; `UNNAMED` stays itself, for the locks to name, and so does a
  *  schema change, for the other hosts to load the schema again. */
 function coarsen(changes: Change[]): Change[] {
-  const kept = changes.filter((c) => c === UNNAMED || c.kind === 'schema')
-  const tables = new Set(changes.filter((c) => !kept.includes(c)).map((c) => c.table))
-  return [...[...tables].map((table): Change => ({ table, kind: 'unknown' })), ...new Set(kept)]
+  const tables = new Set<string>()
+  const kept = new Set<Change>()
+  for (const change of changes) {
+    if (change === UNNAMED || change.kind === 'schema') kept.add(change)
+    else tables.add(change.table)
+  }
+  return [...[...tables].map((table): Change => ({ table, kind: 'unknown' })), ...kept]
 }
 
 /** A row image from its `[column, value]` pairs: a value other than text or `null` is unknown, left out. */

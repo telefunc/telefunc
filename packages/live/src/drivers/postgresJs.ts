@@ -227,7 +227,7 @@ async function run(query: Query, target: Target, planned: (statement: AppStateme
           if (statement) planned(statement)
           return ownAnswer
         },
-        (text) => sendOurs(on, text),
+        oursOn(on),
       )
     } catch (err) {
       settleUnavailable(sent().failed())
@@ -342,12 +342,8 @@ function copyResult(result: Result): Result | undefined {
 }
 
 /** Sends a query of ours on `sql`: its rows, as arrays of text. */
-function oursOn(sql: PostgresJs): (text: string, values: unknown[]) => Promise<(string | null)[][]> {
+function oursOn(sql: PostgresJs): (text: string, values?: unknown[]) => Promise<(string | null)[][]> {
   return async (text, values) => (await ours(sql, text, values)) as unknown[] as (string | null)[][]
-}
-
-async function sendOurs(sql: PostgresJs, text: string): Promise<(string | null)[][]> {
-  return (await ours(sql, text)) as unknown[] as (string | null)[][]
 }
 
 function ours(sql: PostgresJs, text: string, values: unknown[] = []): Query {
