@@ -20,6 +20,7 @@ import {
   type OperationOf,
   type OperationValue,
 } from '@telefunc/room/backend'
+import { leaveRecordBytes } from '../test/servers.js'
 import { changedKeys, endReached, reached, runs, snapshot, STORES, until } from '../test/stores.js'
 import { RedisRoomDriver } from './RedisRoomDriver.js'
 
@@ -380,12 +381,6 @@ describe.runIf(runs)("a DM's acknowledged reply from a server recipient, over th
     }
   }
 })
-
-function leaveRecordBytes(id: string, reason: string, hidden: boolean): number {
-  const leave: Record<string, unknown> = { __r: 'leave', id, cause: 'removed', reason }
-  if (hidden) leave.hidden = true
-  return Buffer.byteLength(JSON.stringify(leave))
-}
 
 /** A removal by identity of a visible and a hidden tab in a new room, whose reason puts only the hidden tab's leave over
  *  the size; `meanwhile` runs once the removal's lookup read both tabs and their meta, before its last read returns. What the removal was told,

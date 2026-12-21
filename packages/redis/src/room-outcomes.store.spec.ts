@@ -21,7 +21,7 @@ import { Redis } from 'ioredis'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { BackendError } from 'telefunc'
 import { Room } from '@telefunc/room'
-import { atAnotherServer, hostingLease, joinedByAnotherServer } from '../test/servers.js'
+import { atAnotherServer, hostingLease, joinedByAnotherServer, lapsedLease } from '../test/servers.js'
 import { endReached, reached, runs, snapshot, STORES } from '../test/stores.js'
 import { REDIS_COMMANDS, type RedisCommand } from './commands.js'
 import { RedisConnection } from './RedisConnection.js'
@@ -166,20 +166,6 @@ function lapsesOf(values: string): string {
   return `${values.slice(0, -':values'.length)}:lapses`
 }
 
-/** A lease of another server in room `id` that lapsed, hosting nothing, written as the backend writes a cell: a call
- *  that finds a participant there reaps it. Whether it is still there. */
-async function lapsedLease(admin: Redis, id: string): Promise<() => Promise<boolean>> {
-  const [values] = await admin.keys(`tf:0:room:{${id}}:g:*:values`)
-  if (values === undefined) throw new Error(`room ${id} has no cells`)
-  const incarnation = values.slice(0, -':values'.length)
-  const key = 'session:lapsed'
-  await admin.zadd(`${incarnation}:cells`, 0, key)
-  await admin.hset(values, key, '')
-  await admin.hset(`${incarnation}:versions`, key, '1')
-  await admin.hset(`${incarnation}:lapses`, key, '0')
-  return async () => (await admin.hexists(values, key)) === 1
-}
-
 describe.runIf(runs)('a Room call refused after it reaped a lapsed lease', () => {
   for (const [i, store] of STORES.entries()) {
     for (const call of ['Room.removeParticipant()', 'Room.send()'] as const) {
@@ -233,12 +219,8 @@ describe.runIf(runs)('Room.get() of a view this process holds, whose catch-up re
       const member = await joinedByAnotherServer(String(admin.options.host), room.id)
       expect((await Room.getParticipants(room.id)).map((participant) => participant.id)).toEqual([member])
       await Room.get(room.id)
-      const [values] = await admin.keys(`tf:0:room:{${id}}:g:*:values`)
-      if (values === undefined) throw new Error(`room ${id} has no cells`)
+      const { values, lease } = await hostingLease(admin, id, member)
       const incarnation = values.slice(0, -':values'.length)
-      const marks = (await admin.hkeys(values)).filter((key) => key.endsWith(`:${member}`) && key.startsWith('sm:'))
-      const lease = marks[0]?.split(':')[1]
-      if (lease === undefined) throw new Error(`no lease hosts ${member}`)
       // The other server's lease lapses.
       await admin.hset(`${incarnation}:lapses`, `session:${lease}`, '0')
       // GET is refused on the departing records alone: the refresh reads the member's after its reap removed it.
