@@ -1,4 +1,4 @@
-export { planSqlite }
+export { planSqlite, planPragma }
 
 import type { Catalog, Table, Written } from '../../core/catalog.js'
 import { alsoWrites, cascadesOf, tablesChangedBy } from '../../core/effects.js'

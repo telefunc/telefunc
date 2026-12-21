@@ -4,7 +4,7 @@ import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 import pg from 'pg'
-import { REQUEST_CONTEXT } from 'telefunc'
+import { REQUEST_CONTEXT, type BroadcastTransport } from 'telefunc'
 import { describe, expect, it } from 'vitest'
 import * as drizzlePostgres from '@telefunc/live/drizzle/postgres'
 import * as drizzleSqlite from '@telefunc/live/drizzle/sqlite'
@@ -74,10 +74,17 @@ describe('a SQLite database passed as a Postgres client', () => {
 })
 
 describe('a better-sqlite3 database', () => {
-  it('announces a write row by row after pragma() set temp_store, which deleted the change log', async () => {
+  it('announces nothing when pragma() reads a setting, and a write row by row after it set temp_store, which deleted the change log', async () => {
     const sqlite = new Database(':memory:')
     sqlite.exec("create table t (id integer primary key, x text); insert into t values (1, 'a'), (2, 'b')")
-    const db = drizzleSqlite.liveDrizzle(drizzle({ client: sqlite }))
+    let published = 0
+    const transport = {
+      listen: () => () => {},
+      listenBinary: () => () => {},
+      send: () => ({ seq: ++published, timestamp: 0 }),
+      sendBinary: () => ({ seq: 0, timestamp: 0 }),
+    } as unknown as BroadcastTransport
+    const db = drizzleSqlite.liveDrizzle(drizzle({ client: sqlite }), { transport })
     const t = sqliteTable('t', { id: integer('id').primaryKey(), x: text('x') })
     const stale = [0, 0]
     for (const id of [1, 2]) {
@@ -87,6 +94,10 @@ describe('a better-sqlite3 database', () => {
       rows.onStale(() => stale[id - 1]!++)
       rows.send()
     }
+    expect(sqlite.pragma('user_version', { simple: true })).toBe(0)
+    expect(sqlite.pragma('data_version', { simple: true })).toBe(1)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect([published, ...stale]).toEqual([0, 0, 0])
     expect(sqlite.pragma('temp_store = MEMORY')).toEqual([])
     expect(sqlite.pragma('temp_store', { simple: true })).toBe(2)
     db.update(t).set({ x: 'c' }).where(eq(t.id, 1)).run()

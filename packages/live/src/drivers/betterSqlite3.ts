@@ -1,6 +1,7 @@
 export { captureBetterSqlite3, isBetterSqlite3 }
 export type { BetterSqlite3 }
 
+import { planPragma } from '../dialects/sqlite/plan.js'
 import type { LiveDatabase } from '../engine/liveDatabase.js'
 import { captureSyncSqlite, type RowsKind, type TransactionFunction } from './syncSqlite.js'
 
@@ -93,8 +94,11 @@ function captureBetterSqlite3(db: BetterSqlite3, live: LiveDatabase): void {
     return db
   }
 
-  // `pragma()` runs its statement past `prepare()`.
-  db.pragma = (source: string, options?: object) => capture.exec(`PRAGMA ${source}`, [], () => pragma(source, options))
+  // `pragma()` runs its statement past `prepare()`: seen only when it sets `temp_store`, which deletes the change log.
+  db.pragma = (source: string, options?: object) =>
+    planPragma(`PRAGMA ${source}`)?.kind === 'tempDropped'
+      ? capture.exec(`PRAGMA ${source}`, [], () => pragma(source, options))
+      : pragma(source, options)
 
   // `db.transaction(fn)` runs `BEGIN` (or a savepoint, inside another) and its end past `prepare()`.
   db.transaction = capture.transactions(transaction, BEHAVIORS)
