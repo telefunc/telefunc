@@ -8,7 +8,7 @@ import pg from 'pg'
 import postgres from 'postgres'
 import { REQUEST_CONTEXT } from 'telefunc'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { liveDatabaseOf } from './database.js'
+import { livePostgresOf } from './postgres.js'
 import { readLive } from '../engine/liveQuery.js'
 import { emptyPGlite } from '../test/pglite.js'
 
@@ -22,11 +22,11 @@ type Driver = {
   close(): Promise<void>
 }
 
-/** A PGlite holding `t`, through `driver`; `live`: wrapped by `liveDatabaseOf()`. */
+/** A PGlite holding `t`, through `driver`; `live`: wrapped by `livePostgresOf()`. */
 async function database(driver: string, live: boolean): Promise<Driver> {
   const pglite = await emptyPGlite()
   await pglite.exec('create table t (id int primary key, x text)')
-  const wrapped = <T extends object>(client: T) => (live && liveDatabaseOf(client as never, {}), client)
+  const wrapped = <T extends object>(client: T) => (live && livePostgresOf(client as never, {}), client)
   if (driver === 'PGlite') {
     const db = wrapped(pglite)
     const read = async (id: number) => (await db.query('select * from t where id = $1', [id])).rows

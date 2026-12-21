@@ -1,8 +1,10 @@
-export { captureNodeSqliteFiles, locationOf }
+export { liveDatabaseOfFile }
 
+import { LOGGED_SQLITE_ENGINE } from '../dialects/sqlite/engine.js'
 import { builtin } from '../util/builtin.js'
-import type { LiveDatabase } from '../engine/liveDatabase.js'
+import { LiveDatabase, type LiveOptions } from '../engine/liveDatabase.js'
 import { processWide } from '../util/processWide.js'
+import { sameDatabase, targets } from './database.js'
 import { captureSyncSqlite, type RowsKind } from './syncSqlite.js'
 
 // The parts of node:sqlite used here.
@@ -22,6 +24,23 @@ type DatabaseSync = {
   readonly isTransaction: boolean
 }
 type Capture = ReturnType<typeof captureConnection>
+
+/** Makes a live database of the SQLite file at `path` capture the statements of every node:sqlite connection on it
+ *  from now on, whoever opens it. */
+function liveDatabaseOfFile(path: string, options: LiveOptions): void {
+  const target = fileTarget(locationOf(path))
+  const known = targets.get(target)
+  if (known) {
+    sameDatabase(known, options)
+    return
+  }
+  targets.set(target, { live: new LiveDatabase(options, LOGGED_SQLITE_ENGINE), options })
+  captureNodeSqliteFiles((location) => targets.get(fileTarget(location))?.live)
+}
+
+function fileTarget(location: string): string {
+  return `node:sqlite ${location}`
+}
 
 /** The connections on no file a live database follows, since one was last wrapped. */
 const unwrapped = processWide('nodeSqliteUnwrapped', () => ({ connections: new WeakSet<object>() }))

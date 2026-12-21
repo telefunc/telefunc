@@ -2,7 +2,7 @@ export { createDrizzleDatabase }
 
 import type { PGlite } from '@electric-sql/pglite'
 import { derived, type Live } from '@telefunc/live'
-import { liveDrizzle } from '@telefunc/live/drizzle'
+import { liveDrizzle } from '@telefunc/live/drizzle/postgres'
 import { eq, TransactionRollbackError } from 'drizzle-orm'
 import { integer, pgTable, serial, text } from 'drizzle-orm/pg-core'
 import { drizzle } from 'drizzle-orm/pglite'

@@ -3,7 +3,7 @@ export { createKyselySqlite }
 import type BetterSqlite3 from 'better-sqlite3'
 import { Kysely, SqliteDialect, sql } from 'kysely'
 import { jsonArrayFrom } from 'kysely/helpers/sqlite'
-import { liveKysely } from '@telefunc/live/kysely'
+import { liveKysely } from '@telefunc/live/kysely/sqlite'
 import { ROLL_BACK, rolledBack } from './rollBack.ts'
 import type { OrmDriver } from './types.ts'
 

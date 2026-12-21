@@ -1,11 +1,8 @@
-export { liveKysely }
+export { withLiveSelects }
 export type { LiveTables }
 
 import type { Kysely, Simplify } from 'kysely'
-import { assertUsage } from '../util/assert.js'
-import { isDatabaseClient, liveDatabaseOf, type DatabaseClient } from '../drivers/database.js'
 import type { Live } from '../live/live.js'
-import type { LiveOptions } from '../engine/liveDatabase.js'
 import { readLive } from '../engine/liveQuery.js'
 
 // Kysely's chain methods return `SelectQueryBuilder<…>` by name, with no type parameter to carry an extra method:
@@ -26,22 +23,8 @@ declare module 'kysely' {
   }
 }
 
-/**
- * Lets a read of `db` end with `.live()`: the client fetches it again when a committed write changes what it read.
- * Writes, and reads without `.live()`, run as before. Kysely doesn't expose its pool: pass the one its dialect uses.
- *
- * ```ts
- * export const db = liveKysely(new Kysely<DB>({ dialect: new PostgresDialect({ pool }) }), pool)
- * // in a telefunction
- * return db.selectFrom('todos').selectAll().where('userId', '=', userId).live() // Promise<Live<Todo[]>>
- * ```
- */
-function liveKysely<DB>(db: Kysely<DB>, pool: DatabaseClient, options: LiveOptions = {}): Kysely<DB & LiveTables> {
-  assertUsage(
-    isDatabaseClient(pool),
-    'liveKysely(db, pool) takes the pool its dialect uses: a pg.Pool, a postgres.js `sql`, a PGlite instance, or a better-sqlite3, bun:sqlite or D1 database, or a local libSQL client.',
-  )
-  liveDatabaseOf(pool, options)
+/** Adds `.live()` to the select chains of `db`: on Postgres or SQLite, its entry wrapped its pool. */
+function withLiveSelects<DB>(db: Kysely<DB>): Kysely<DB & LiveTables> {
   // The class isn't exported: a builder that is never run gives its prototype.
   const builder = Object.getPrototypeOf(db.selectFrom('_' as never))
   if (!('live' in builder))

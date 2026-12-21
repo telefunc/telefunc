@@ -13,7 +13,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { readFileSync } from 'node:fs'
-import { liveDrizzle } from '@telefunc/live/drizzle'
+import { liveDrizzle } from '@telefunc/live/drizzle/postgres'
 import { desc, eq, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { boolean, integer, pgTable, serial, text, timestamp } from 'drizzle-orm/pg-core'

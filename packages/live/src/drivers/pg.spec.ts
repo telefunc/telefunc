@@ -7,7 +7,7 @@ import pg from 'pg'
 import Cursor from 'pg-cursor'
 import { REQUEST_CONTEXT } from 'telefunc'
 import { expect, it } from 'vitest'
-import { liveDatabaseOf } from './database.js'
+import { livePostgresOf } from './postgres.js'
 import { readLive } from '../engine/liveQuery.js'
 import { emptyPGlite } from '../test/pglite.js'
 
@@ -20,7 +20,7 @@ async function amountsOf(pools: (connectionString: string) => pg.Pool[]): Promis
   const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 2 })
   await server.start()
   const made = pools(`postgres://postgres@${server.getServerConn()}/postgres`)
-  for (const pool of made) liveDatabaseOf(pool, {})
+  for (const pool of made) livePostgresOf(pool, {})
   const watched = (pool: pg.Pool) =>
     store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => pool.query('select amount from t where id = $1', [1]), 'the spec'),
@@ -62,7 +62,7 @@ it('announces every row of a write through a cursor closed before its last rows'
   const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 1 })
   await server.start()
   const pool = new pg.Pool({ connectionString: `postgres://postgres@${server.getServerConn()}/postgres`, max: 1 })
-  liveDatabaseOf(pool, {})
+  livePostgresOf(pool, {})
   const cells = await Promise.all(
     [1, 2].map((id) =>
       store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
@@ -133,7 +133,7 @@ it.each([
     // The same rows, in the same order.
     await pglite.exec(`truncate t; ${rows}`)
     const pool = new pg.Pool({ connectionString, max: 1 })
-    liveDatabaseOf(pool, {})
+    livePostgresOf(pool, {})
     const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => pool.query('select x from t where id = $1', [3]), 'the spec'),
     )
@@ -160,7 +160,7 @@ it('watches the table a read waiting for a connection, and one joining it, read 
   const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 1 })
   await server.start()
   const pool = new pg.Pool({ connectionString: `postgres://postgres@${server.getServerConn()}/postgres`, max: 1 })
-  liveDatabaseOf(pool, {})
+  livePostgresOf(pool, {})
   await pool.query('select 1')
   const held = await pool.connect()
   const read = () =>
@@ -203,7 +203,7 @@ it.each(['a connect listener', 'onConnect'] as const)(
     const connectionString = `postgres://postgres@${server.getServerConn()}/postgres`
     const pool = new pg.Pool({ connectionString, max: 1, ...(setup === 'onConnect' && { onConnect: toTenant }) })
     if (setup === 'a connect listener') pool.on('connect', (client) => void toTenant(client))
-    liveDatabaseOf(pool, {})
+    livePostgresOf(pool, {})
     // The catalog loads on a connection as sessions start; the next one is the tenant's.
     await pool.query('select 1')
     const first = await pool.connect()
@@ -238,7 +238,7 @@ it.each([
     const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 2 })
     await server.start()
     const pool = new pg.Pool({ connectionString: `postgres://postgres@${server.getServerConn()}/postgres`, max: 2 })
-    liveDatabaseOf(pool, {})
+    livePostgresOf(pool, {})
     await pool.query('select 1')
     const [asking, other] = [await pool.connect(), await pool.connect()]
     // Its role unknown, the client asks it first; its answer arrives once the schema changed.
@@ -278,7 +278,7 @@ async function poolWatchingRow3(): Promise<{ pool: pg.Pool; stale: () => number;
   const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 1 })
   await server.start()
   const pool = new pg.Pool({ connectionString: `postgres://postgres@${server.getServerConn()}/postgres`, max: 1 })
-  liveDatabaseOf(pool, {})
+  livePostgresOf(pool, {})
   const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
     readLive(() => pool.query('select v from p where id = $1', [3]), 'the spec'),
   )
@@ -380,7 +380,7 @@ it.each([
   const unwrapped = new pg.Pool({ connectionString, max: 1 })
   const expected = await cursorResults(unwrapped, text)
   const pool = new pg.Pool({ connectionString, max: 1 })
-  liveDatabaseOf(pool, {})
+  livePostgresOf(pool, {})
   const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
     readLive(() => pool.query('select v from p where id = $1', [3]), 'the spec'),
   )
@@ -407,7 +407,7 @@ async function poolOfTwo(): Promise<{
   const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 2 })
   await server.start()
   const pool = new pg.Pool({ connectionString: `postgres://postgres@${server.getServerConn()}/postgres`, max: 2 })
-  liveDatabaseOf(pool, {})
+  livePostgresOf(pool, {})
   const watchRow3 = async () => {
     const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => pool.query('select v from p where id = $1', [3]), 'the spec'),
@@ -508,7 +508,7 @@ it("asks what a live read's literal means before a SET the app sends after it on
   const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 1 })
   await server.start()
   const pool = new pg.Pool({ connectionString: `postgres://postgres@${server.getServerConn()}/postgres`, max: 1 })
-  liveDatabaseOf(pool, {})
+  livePostgresOf(pool, {})
   const client = await pool.connect()
   const read = "select id, v from tz where at = '2026-01-01 12:00'"
   const reading = store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
@@ -584,7 +584,7 @@ it.each([
     ])
     await pglite.exec(`truncate p; ${rows}`)
     const pool = new pg.Pool({ connectionString, max: 2 })
-    liveDatabaseOf(pool, {})
+    livePostgresOf(pool, {})
     const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => pool.query('select v from p where id = $1', [3]), 'the spec'),
     )
@@ -610,7 +610,7 @@ it.each([0, 20_000])(
     const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 2 })
     await server.start()
     const pool = new pg.Pool({ connectionString: `postgres://postgres@${server.getServerConn()}/postgres`, max: 2 })
-    liveDatabaseOf(pool, {})
+    livePostgresOf(pool, {})
     const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => pool.query('select v from p where id = $1', [3]), 'the spec'),
     )

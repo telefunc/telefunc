@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers'
 import { getContext } from 'telefunc'
 import { drizzle } from 'drizzle-orm/d1'
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
-import { liveDrizzle } from '@telefunc/live/drizzle'
+import { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
 
 const todos = sqliteTable('todos', { id: integer('id').primaryKey(), text: text('text').notNull() })
 const notes = sqliteTable('notes', { id: integer('id').primaryKey(), text: text('text').notNull() })

@@ -7,7 +7,7 @@
 // sent back, the heap the update left allocated before a collection, and the time spent matching its changes.
 
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { liveDrizzle } from '@telefunc/live/drizzle'
+import { liveDrizzle } from '@telefunc/live/drizzle/postgres'
 import { desc, eq, lte, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { boolean, integer, pgTable, serial, text, timestamp } from 'drizzle-orm/pg-core'

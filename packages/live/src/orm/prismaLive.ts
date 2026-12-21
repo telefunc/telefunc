@@ -5,7 +5,7 @@ import { assertUsage } from '../util/assert.js'
 import type { Live } from '../live/live.js'
 import { readLive } from '../engine/liveQuery.js'
 
-/** Prisma's types, by target: the entry of each target (`prisma.ts`, `prismaSqlite.ts`) adds its own, from the Prisma
+/** Prisma's types, by target: the entry of each target (`prismaPostgres.ts`, `prismaSqlite.ts`) adds its own, from the Prisma
  *  package of that target, the only one its app installs. Each installed copy of Prisma has symbols of its own. For a
  *  collection `C`: `hasRow`, what every collection is; `row`, the rows of `C`; `picked`, what `C.select(Field)`
  *  returns. */

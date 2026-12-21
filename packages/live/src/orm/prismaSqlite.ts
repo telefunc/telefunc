@@ -3,7 +3,7 @@ export type { LivePrisma }
 
 import type * as Prisma from '@prisma/orm-sqlite/orm-client'
 import { assertUsage } from '../util/assert.js'
-import { liveDatabaseOfFile } from '../drivers/database.js'
+import { liveDatabaseOfFile } from '../drivers/nodeSqlite.js'
 import type { LiveOptions } from '../engine/liveDatabase.js'
 import { withLiveCollections, type PrismaClient, type Selected, type WithLiveModels } from './prismaLive.js'
 
@@ -47,7 +47,7 @@ type LivePrisma<TDb extends PrismaClient> = WithLiveModels<TDb, 'sqlite'>
 function livePrisma<TDb extends PrismaClient>(db: TDb, path: string, options: LiveOptions = {}): LivePrisma<TDb> {
   assertUsage(
     typeof path === 'string',
-    "livePrisma(db, path) takes the path given to sqlite({ contract, path }). On Postgres, import livePrisma from '@telefunc/live/prisma'.",
+    "livePrisma(db, path) takes the path given to sqlite({ contract, path }). On Postgres, import livePrisma from '@telefunc/live/prisma/postgres'.",
   )
   liveDatabaseOfFile(path, options)
   withLiveCollections(db)

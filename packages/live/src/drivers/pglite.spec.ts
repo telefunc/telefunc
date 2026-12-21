@@ -6,8 +6,8 @@ import { integer, pgTable } from 'drizzle-orm/pg-core'
 import { drizzle } from 'drizzle-orm/pglite'
 import { REQUEST_CONTEXT, type BroadcastTransport } from 'telefunc'
 import { describe, expect, it, vi } from 'vitest'
-import { liveDrizzle } from '@telefunc/live/drizzle'
-import { liveDatabaseOf } from './database.js'
+import { liveDrizzle } from '@telefunc/live/drizzle/postgres'
+import { livePostgresOf } from './postgres.js'
 import { readLive } from '../engine/liveQuery.js'
 import type { LiveCell } from '../live/live.js'
 import { emptyPGlite } from '../test/pglite.js'
@@ -63,7 +63,7 @@ describe('PGlite capture', () => {
     await pglite.exec(
       'create table t (id int primary key, x int); insert into t select i, 0 from generate_series(1, 10002) i',
     )
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => pglite.query('select * from t where id = 1'), 'the spec'),
     )
@@ -92,7 +92,7 @@ describe('a transaction updating a table of 16 partitions', () => {
       await pglite.exec(`create table weekly (id int primary key, v int) partition by range (id); ${partitions.join(' ')}
         insert into weekly select i, 0 from generate_series(1, 10001) i;
         create table other (id int primary key); insert into other values (1);`)
-      liveDatabaseOf(pglite, {})
+      livePostgresOf(pglite, {})
       const weekly = await watched(pglite, 'select * from weekly where id = 1')
       const other = await watched(pglite, 'select * from other where id = 1')
       const update = `update weekly set v = v + 1 where id <= ${count}`
@@ -127,7 +127,7 @@ describe('a live read on a transport confirming its listeners later', () => {
       send: () => ({ seq: 0, timestamp: 0 }),
       sendBinary: () => ({ seq: 0, timestamp: 0 }),
     } as unknown as BroadcastTransport
-    liveDatabaseOf(pglite, { transport })
+    livePostgresOf(pglite, { transport })
     const reading = store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => pglite.query('select * from p where id = 1'), 'the spec'),
     )
@@ -149,7 +149,7 @@ describe('two in-memory PGlite databases', () => {
     const [one, other] = await Promise.all([emptyPGlite(), emptyPGlite()])
     for (const pglite of [one, other]) {
       await pglite.exec("create table t (id int primary key, x text); insert into t values (1, 'a')")
-      liveDatabaseOf(pglite, {})
+      livePostgresOf(pglite, {})
     }
     const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => one.query('select * from t where id = 1'), 'the spec'),
@@ -174,7 +174,7 @@ describe('two hosts of one database', () => {
     const lives = []
     for (const pglite of [one, other]) {
       await pglite.exec('create table t (id int primary key)')
-      lives.push(liveDatabaseOf(pglite, { name: 'one database' }))
+      lives.push(livePostgresOf(pglite, { name: 'one database' }))
     }
     // A live read listens to the other host's changes.
     ;(await watched(other, 'select * from t where id = 1')).rows
@@ -198,7 +198,7 @@ describe('a transaction setting its search_path LOCAL, as an app with a schema p
       insert into tenant_a.items values (1, 'a'), (2, 'a');
       insert into tenant_b.items values (1, 'b'), (2, 'b');
       insert into public.items values (1, 'p'), (2, 'p');`)
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     const inTenant = (tenant: string, text: string, values: unknown[] = []) =>
       pglite.transaction(async (tx) => {
         await tx.query(`set local search_path to ${tenant}`)
@@ -251,7 +251,7 @@ describe('a table of one name in two schemas, which a role or a search_path tell
   ])('watches the table a name means after %s', async (_, texts) => {
     const pglite = await emptyPGlite()
     await pglite.exec(SCHEMA)
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     const read = await watched(pglite, 'select * from tenant.p where id = 1')
     for (const text of texts) await pglite.query(text)
     await written(pglite, 'select 1')
@@ -274,7 +274,7 @@ describe('a table of one name in two schemas, which a role or a search_path tell
       insert into tenant.p values (1, 1);
       grant select, update on p, tenant.p to tenant;
       ${usage}`)
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     for (const text of ['set search_path to tenant, public', 'set role tenant']) await pglite.query(text)
     await written(pglite, 'select 1')
     const read = await watched(pglite, 'select * from p where id = 1')
@@ -290,7 +290,7 @@ describe('a table of one name in two schemas, which a role or a search_path tell
   it('watches the table a name means once the catalog loaded on a session with a search_path of its own', async () => {
     const pglite = await emptyPGlite()
     await pglite.exec(SCHEMA)
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     // The schema change makes the next statement load the catalog again, with the session's `search_path`.
     for (const text of [
       'set search_path to tenant',
@@ -328,7 +328,7 @@ describe('identical live reads on one PGlite', () => {
       await until
       return result
     }) as typeof query
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     // A telefunction call, as telefunc's server runs one: the response sends the `Live`.
     const live = (text = READ) =>
       store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => readLive(() => pglite.query(text), 'the spec'))
@@ -390,7 +390,7 @@ describe('a delete cascading two levels on PGlite', () => {
       sent.push(text)
       return query(text, ...rest)
     }) as typeof query
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     const watches = await Promise.all(reads.map((read) => watched(pglite, read)))
     return { pglite, sent, stale: () => watches.map((watch) => watch.stale()) }
   }
@@ -424,7 +424,7 @@ describe('a live read calling a SQL function of the app', () => {
     const define = (table: string) => `create or replace function n() returns int language sql stable ${body(table)}`
     const pglite = await emptyPGlite()
     await pglite.exec(`create table a (id int); create table b (id int); create table c (id int); ${define('a')}`)
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     const before = await watched(pglite, 'select n()')
     await written(pglite, 'insert into c values (1)')
     expect(before.stale()).toBe(0)
@@ -449,7 +449,7 @@ describe("a live read of a view or a table whose policy calls the app's SQL func
       insert into source values (1);
       create function n() returns int language sql stable as 'select count(*)::int from source';
       create view v as select n() as n;`)
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     const read = await watched(pglite, 'select * from v')
     expect(read.rows).toEqual([{ n: 1 }])
     await written(pglite, 'insert into c values (1)')
@@ -473,7 +473,7 @@ describe("a live read of a view or a table whose policy calls the app's SQL func
       create policy tenant_reads on items for select using (allowed());
       create role tenant;
       grant select on items to tenant;`)
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     await pglite.query('set role tenant')
     const read = await watched(pglite, 'select * from items')
     expect(read.rows).toEqual([{ id: 1 }])
@@ -495,7 +495,7 @@ describe('a live read by a role that may read only some columns of its table', (
       insert into n values (1, 1, 'a');
       create role tenant;
       grant select (x) on n to tenant;`)
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     await pglite.query('set role tenant')
     const read = await watched(pglite, 'select x from n')
     expect(read.rows).toEqual([{ x: 1 }])
@@ -546,7 +546,7 @@ describe('identical live reads reaching a volatile function', () => {
     ],
   ])('run each, %s', async (_, schema, text, role) => {
     const pglite = await database(`create sequence seq; ${schema}`, role)
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     await Promise.all([watched(pglite, text), watched(pglite, text)])
     expect((await pglite.query('select last_value::int as n from seq')).rows).toEqual([{ n: 2 }])
     await pglite.close()
@@ -571,7 +571,7 @@ describe('a read calling a SQL function of the app that writes', () => {
       create aggregate total(int) (sfunc = step, stype = int, initcond = '0');
       create table one (id int);
       insert into one values (1);`)
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     const read = await watched(pglite, 'select * from counters')
     await written(pglite, text)
     expect((await pglite.query('select n from counters')).rows).toEqual([{ n: 1 }])
@@ -589,7 +589,7 @@ describe('a read calling a STABLE function of the app', () => {
       create table c (id int);
       create function settle() returns void language sql as $f$ update settled set n = n + 1 $f$;
       create function settle_stably() returns void language sql stable as $f$ select settle() $f$;`)
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     const reads = await Promise.all([watched(pglite, 'select n from settled'), watched(pglite, 'select * from c')])
     await written(pglite, 'select settle_stably()')
     expect((await pglite.query('select n from settled')).rows).toEqual([{ n: 1 }])
@@ -602,7 +602,7 @@ describe('a read calling a STABLE function of the app', () => {
     await pglite.exec(`
       create function shout(t text) returns text language sql stable as $f$ select upper(t) $f$;
       create function greet(t text) returns text language sql stable as $f$ select shout(t) || '!' $f$;`)
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     const read = await watched(pglite, "select greet('hi') as g")
     expect(read.rows).toEqual([{ g: 'HI!' }])
     await pglite.close()
@@ -622,7 +622,7 @@ describe('a read calling a STABLE function of the app', () => {
           if depth > 0 then perform ping(depth - 1); end if;
           return depth;
         end $f$;`)
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     const reads = await Promise.all([watched(pglite, 'select n from counters'), watched(pglite, 'select * from c')])
     await written(pglite, 'select ping(3)')
     expect((await pglite.query('select n from counters')).rows).toEqual([{ n: 2 }])
@@ -646,7 +646,7 @@ describe('a read calling a STABLE function of the app', () => {
       create view written as select writer() as n;
       ${shout};
       create function greet(t text) returns text language sql stable as $f$ select shout(t) || '!' $f$;`)
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     expect((await watched(pglite, "select greet('hi') as g")).rows).toEqual([{ g: 'HI!' }])
     await pglite.close()
   })
@@ -678,7 +678,7 @@ describe('a read calling a function of the app that writes a table with side eff
         create function bump() returns int language sql ${body};
         create function bump_stably() returns int language sql stable as $f$ select bump() $f$;
         create view bumped as select bump();`)
-      liveDatabaseOf(pglite, {})
+      livePostgresOf(pglite, {})
       const reads = await Promise.all(['a', 'b', 'c'].map((table) => watched(pglite, `select * from ${table}`)))
       await written(pglite, text)
       expect((await pglite.query('select n from b')).rows).toEqual([{ n: 1 }])
@@ -696,7 +696,7 @@ describe('a read calling a function of the app that writes a table with side eff
       insert into b values (1);
       create table c (id int);
       create function empty_a() returns void language sql begin atomic delete from a; end;`)
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     const reads = await Promise.all(['a', 'b', 'c'].map((table) => watched(pglite, `select * from ${table}`)))
     await written(pglite, 'select empty_a()')
     expect((await pglite.query('select * from b')).rows).toEqual([])
@@ -720,7 +720,7 @@ describe('a SQL function of the app with a SQL-standard body', () => {
       transactions++
       return transaction(...args)
     }) as typeof transaction
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     const reads = await Promise.all([watched(pglite, 'select n from a'), watched(pglite, 'select * from c')])
     await written(pglite, 'select bump()')
     expect(reads.map((read) => read.stale())).toEqual([1, 0])
@@ -734,7 +734,7 @@ describe('a SQL function of the app with a SQL-standard body', () => {
       create table a (id int);
       insert into a values (1);
       create function n() returns int language sql stable return (select count(*)::int from a);`)
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     expect((await watched(pglite, 'select n()')).rows).toEqual([{ n: 1 }])
     await pglite.close()
   })
@@ -752,7 +752,7 @@ describe('a live read reaching a PL/pgSQL function of the app that only reads', 
       create function read_n() returns int language plpgsql as
         'begin return (select n from counters where id = 1); end';
       create view readable as select read_n() as n;`)
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     const read = await watched(pglite, text)
     expect(read.rows).toEqual([{ n: 0 }])
     await written(pglite, 'update counters set n = 5')
@@ -773,7 +773,7 @@ describe('a live read reaching a PL/pgSQL function of the app that only reads', 
       create policy members_only on items for select using (is_member(owner));
       create role tenant;
       grant select on items to tenant;`)
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     await pglite.query('set role tenant')
     const read = await watched(pglite, 'select id from items')
     await pglite.query('reset role')
@@ -791,7 +791,7 @@ describe('a live read reaching a PL/pgSQL function of the app that only reads', 
       create function read_cursor(c refcursor) returns int language plpgsql stable as $f$
         declare n int;
         begin fetch next from c into n; return n; end $f$;`)
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     await pglite.exec('declare data cursor with hold for select n from a')
     const read = await watched(pglite, "select read_cursor('data') as n")
     await pglite.exec('close data')
@@ -833,7 +833,7 @@ describe('a live read reaching a PL/pgSQL function of the app returning rows or 
       insert into items values (1, true), (2, false);
       create function active_items${parameters} ${result} language plpgsql as $f$ ${body} $f$;
       create view active as select * from active_items();`)
-      liveDatabaseOf(pglite, {})
+      livePostgresOf(pglite, {})
       const reads = await Promise.all([
         watched(pglite, 'select * from active'),
         watched(pglite, 'select * from active_items()'),
@@ -857,7 +857,7 @@ describe('a live read calling an aggregate of the app', () => {
       create table c (id int);
       create function times(numeric, numeric) returns numeric language sql immutable as 'select $1 * $2';
       create aggregate product(numeric) (sfunc = ${transition}, stype = numeric, initcond = '1');`)
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     const read = await watched(pglite, 'select product(n) from a')
     await written(pglite, 'insert into c values (1)')
     expect(read.stale()).toBe(0)
@@ -884,7 +884,7 @@ describe('a transaction writing through a rule, a default and a trigger of the a
       create function settle() returns void language sql as 'update settled set n = n + 1';
       create function settled_event() returns trigger language plpgsql as 'begin perform settle(); return null; end';
       create trigger settles after insert on events for each row execute function settled_event();`)
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     const live = async (text: string) => {
       const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
         readLive(() => pglite.query(text), 'the spec'),
@@ -917,7 +917,7 @@ describe('a live read filtering a column of an extension string type', () => {
   it('goes stale on a write of a value citext calls equal', async () => {
     const pglite = await emptyPGlite({ extensions: { citext } })
     await pglite.exec('create extension citext; create table users (id int primary key, email citext)')
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     const read = await watched(pglite, "select id from users where email = 'a@x'")
     await written(pglite, "insert into users values (1, 'A@x')")
     expect(read.stale()).toBe(1)
@@ -929,7 +929,7 @@ describe('a live read of a table without columns', () => {
   it('goes stale on each row written to it', async () => {
     const pglite = await emptyPGlite()
     await pglite.exec('create table empty ()')
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     const read = await watched(pglite, 'select count(*)::int as n from empty')
     expect(read.rows).toEqual([{ n: 0 }])
     await written(pglite, 'insert into empty default values')
@@ -945,7 +945,7 @@ describe('a live read filtering with an operator the matcher reads and one it do
   it('stays quiet on writes to rows the operator it reads rules out', async () => {
     const pglite = await emptyPGlite()
     await pglite.exec('create table t (id int primary key, user_id int, data jsonb)')
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => pglite.query('select id from t where user_id = $1 and data ? $2', [1, 'key']), 'the spec'),
     )
@@ -970,7 +970,7 @@ describe("a transaction writing a table the catalog can't name and changing more
       create table audit (id serial primary key, what text);
       create function audit() returns void language plpgsql as $$
         begin execute 'insert into audit (what) values (''signup'')'; end $$;`)
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     const texts = ['select what from audit', 'select id from other', 'select x from t where id = 1']
     const reads = await Promise.all(texts.map((text) => watched(pglite, text)))
     await pglite.transaction(async (tx) => {
@@ -999,7 +999,7 @@ describe('an update on Postgres 17 of a table whose BEFORE UPDATE trigger change
       if (row?.catalog) row.catalog = row.catalog.replace(/"serverVersion" : \d+/, '"serverVersion" : 170000')
       return result
     }) as typeof query
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     const read = await watched(pglite, 'select x from t where id = 1')
     await written(pglite, 'update t set x = 1 where id = 1')
     expect((await pglite.query('select id from t')).rows).toEqual([{ id: 11 }])
@@ -1015,7 +1015,7 @@ describe('a live read of a UNION', () => {
   ])('%s goes stale on a write to the table that reads', async (_, text) => {
     const pglite = await emptyPGlite()
     await pglite.exec('create table a (id int primary key); create table b (id int primary key)')
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     const read = await watched(pglite, text)
     await written(pglite, 'insert into a values (1)')
     expect(read.stale()).toBe(1)
@@ -1040,7 +1040,7 @@ describe('a live read of a function in its FROM', () => {
     await pglite.exec(`create table todos (id int primary key, user_id int, tags jsonb);
       insert into todos values (1, 1, '["a"]');
       create table b (id int primary key); insert into b values (1)`)
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     const read = await watched(pglite, text)
     await written(pglite, write)
     expect(read.stale()).toBe(1)
@@ -1082,7 +1082,7 @@ describe('a live read of a partitioned table or one of its partitions', () => {
       create table audit (n int); insert into audit values (0);
       create function audited() returns trigger language plpgsql as 'begin update audit set n = n + 1; return null; end';
       create trigger audits after insert on p1 for each row execute function audited();`)
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     const read = await watched(pglite, text)
     await written(pglite, write)
     expect(read.stale()).toBe(stale)
@@ -1333,7 +1333,7 @@ describe('a live read of a table and a child table of it', () => {
     await pglite.exec(SCHEMA)
     if (constraint) await pglite.exec(constraint)
     const unwrapped = (await pglite.query(text)).rows
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     const read = await watched(pglite, text)
     const before = (await pglite.query(text)).rows
     expect(before).toEqual(unwrapped)
@@ -1349,7 +1349,7 @@ describe('a live read of a table and a child table of it', () => {
   it('returns the column a write returns named as a hidden one', async () => {
     const pglite = await emptyPGlite()
     await pglite.exec(SCHEMA)
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     const read = await watched(pglite, 'select * from p where id = 1')
     const { rows } = await pglite.query('update p set v = 7 where id = 1 returning v as "__live_0"')
     expect(rows).toEqual([{ __live_0: 7 }])
@@ -1361,7 +1361,7 @@ describe('a live read of a table and a child table of it', () => {
   it('reads and writes a table as it is again once ROLLBACK TO undid a change of its columns', async () => {
     const pglite = await emptyPGlite()
     await pglite.exec(SCHEMA)
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     const undone = ['begin', 'savepoint s', 'alter table p add column x int', 'select * from p']
     for (const text of [...undone, 'rollback to s', 'release s', 'commit']) await pglite.query(text)
     const read = await watched(pglite, 'select * from p where id = 1')
@@ -1408,7 +1408,7 @@ describe('a live read of SELECT DISTINCT', () => {
     const pglite = await emptyPGlite()
     await pglite.exec(`create table n (id int primary key, x numeric, v int);
       insert into n values (1, 1.0, 7), (2, 1.00, 7), (3, 2.0, 8);`)
-    liveDatabaseOf(pglite, {})
+    livePostgresOf(pglite, {})
     const read = await watched(pglite, text)
     const before = (await pglite.query(text)).rows
     expect(read.rows).toEqual(before)

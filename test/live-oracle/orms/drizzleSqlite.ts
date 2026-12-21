@@ -21,7 +21,7 @@ import {
   TransactionRollbackError,
 } from 'drizzle-orm'
 import { except, integer, real, sqliteTable, text, union } from 'drizzle-orm/sqlite-core'
-import { liveDrizzle } from '@telefunc/live/drizzle'
+import { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
 import { RAW_READS, rawReads, SQLITE_RAW_READS } from '../rawReads.ts'
 import { failsNotNull, ranAnyway, refusedNotNull, rolledBack, SKIPPED } from './rollBack.ts'
 import type { OrmDriver } from './types.ts'

@@ -38,7 +38,7 @@ import {
 } from 'drizzle-orm/pg-core'
 import { drizzle as drizzlePglite } from 'drizzle-orm/pglite'
 import { drizzle as drizzlePostgresJs } from 'drizzle-orm/postgres-js'
-import { liveDrizzle } from '@telefunc/live/drizzle'
+import { liveDrizzle } from '@telefunc/live/drizzle/postgres'
 import type { BroadcastTransport } from 'telefunc'
 import { POSTGRES_RAW_READS, RAW_READS, rawReads } from '../rawReads.ts'
 import { arrayOf, CODES, COLUMN_TYPES, METRICS, REFS, type Spelling } from '../spellings.ts'

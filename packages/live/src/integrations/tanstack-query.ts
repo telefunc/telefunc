@@ -1,5 +1,8 @@
 export { watch }
 
+// The `Live`s `watch()` takes arrive through the client half of the wire, which an app without Telefunc's bundler
+// plugin (`createClient()`) doesn't register otherwise.
+import '../wire/client.js'
 import type { Query, QueryClient, QueryCacheNotifyEvent, QueryFunctionContext, QueryKey } from '@tanstack/query-core'
 import { isObject } from 'telefunc/__internal'
 import { withContext } from 'telefunc/client'

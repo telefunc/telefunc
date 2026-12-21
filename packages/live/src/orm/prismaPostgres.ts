@@ -3,7 +3,7 @@ export type { LivePrisma }
 
 import type * as Prisma from '@prisma/orm-postgres/orm-client'
 import { assertUsage } from '../util/assert.js'
-import { isDatabaseClient, liveDatabaseOf, type DatabaseClient } from '../drivers/database.js'
+import { isPostgresClient, livePostgresOf, type PostgresClient } from '../drivers/postgres.js'
 import type { LiveOptions } from '../engine/liveDatabase.js'
 import { withLiveCollections, type PrismaClient, type Selected, type WithLiveModels } from './prismaLive.js'
 
@@ -36,7 +36,7 @@ type LivePrisma<TDb extends PrismaClient> = WithLiveModels<TDb, 'postgres'>
 /**
  * Lets a collection read of `db` end with `.live()`: the client fetches it again when a committed write changes what
  * it read. Writes, and reads without `.live()`, run as before. Prisma doesn't expose its connections: pass the pool it
- * connects through. On SQLite, import `livePrisma` from `@telefunc/live/prisma-sqlite`.
+ * connects through. On SQLite, import `livePrisma` from `@telefunc/live/prisma/sqlite`.
  *
  * ```ts
  * export const db = livePrisma(postgres({ contract, pg: pool }), pool)
@@ -46,14 +46,14 @@ type LivePrisma<TDb extends PrismaClient> = WithLiveModels<TDb, 'postgres'>
  */
 function livePrisma<TDb extends PrismaClient>(
   db: TDb,
-  pool: DatabaseClient,
+  pool: PostgresClient,
   options: LiveOptions = {},
 ): LivePrisma<TDb> {
   assertUsage(
-    isDatabaseClient(pool),
-    "livePrisma(db, pool) takes the pg.Pool given to postgres({ contract, pg: pool }). On SQLite, import livePrisma from '@telefunc/live/prisma-sqlite'.",
+    isPostgresClient(pool),
+    "livePrisma(db, pool) takes the pg.Pool given to postgres({ contract, pg: pool }). On SQLite, import livePrisma from '@telefunc/live/prisma/sqlite'.",
   )
-  liveDatabaseOf(pool, options)
+  livePostgresOf(pool, options)
   withLiveCollections(db)
   return db as LivePrisma<TDb>
 }

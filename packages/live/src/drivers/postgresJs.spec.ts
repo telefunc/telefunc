@@ -6,7 +6,7 @@ import { PGLiteSocketServer } from '@electric-sql/pglite-socket'
 import postgres from 'postgres'
 import { REQUEST_CONTEXT } from 'telefunc'
 import { expect, it } from 'vitest'
-import { liveDatabaseOf } from './database.js'
+import { livePostgresOf } from './postgres.js'
 import { readLive } from '../engine/liveQuery.js'
 import { emptyPGlite } from '../test/pglite.js'
 
@@ -31,7 +31,7 @@ it('gives identical live reads of two postgres.js clients each its own rows, and
   expect(expected).toEqual([[{ full_name: 'Alice' }], [{ fullName: 'Alice' }]])
 
   const [plain, camel] = clients()
-  for (const sql of [plain, camel]) liveDatabaseOf(sql, {})
+  for (const sql of [plain, camel]) livePostgresOf(sql, {})
   const watched = (sql: postgres.Sql) =>
     store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => readLive(() => read(sql), 'the spec'))
   const rowsOf = async (sqls: postgres.Sql[]) => {
@@ -62,7 +62,7 @@ it("gives identical live reads of one postgres.js client the values of its custo
     onnotice: () => {},
     types: { amount },
   })
-  liveDatabaseOf(sql, {})
+  livePostgresOf(sql, {})
   const watched = () =>
     store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => sql`select amount from t where id = ${1}`, 'the spec'),
@@ -97,7 +97,7 @@ it('gives identical live reads of one postgres.js client the bytes of its custom
     onnotice: () => {},
     types: { document },
   })
-  liveDatabaseOf(sql, {})
+  livePostgresOf(sql, {})
   const watched = () =>
     store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => sql`select body from t where id = ${1}`, 'the spec'),
@@ -125,7 +125,7 @@ it('gives identical live reads of one postgres.js client by bytes each its own b
     onnotice: () => {},
     debug: (_: unknown, text: string) => void sent.push(text),
   })
-  liveDatabaseOf(sql, {})
+  livePostgresOf(sql, {})
   const watched = (id: Uint8Array) =>
     store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => sql`select bytes from t where id = ${id}`, 'the spec'),
@@ -157,7 +157,7 @@ it.each([
   const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 1 })
   await server.start()
   const sql = postgres(`postgres://postgres@${server.getServerConn()}/postgres`, { max: 1, onnotice: () => {} })
-  liveDatabaseOf(sql, {})
+  livePostgresOf(sql, {})
   await sql`select 1`
   await server.stop()
   // The pool sees its connection close: a reserve then connects anew, and fails.
@@ -196,7 +196,7 @@ it.each([
   const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 1 })
   await server.start()
   const sql = postgres(`postgres://postgres@${server.getServerConn()}/postgres`, { max: 1, onnotice: () => {} })
-  liveDatabaseOf(sql, {})
+  livePostgresOf(sql, {})
   const first = await sql.reserve()
   await first.unsafe(set)
   first.release()
@@ -223,7 +223,7 @@ it('asks the role of a transaction of a pool one of whose connections set its se
   const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 2 })
   await server.start()
   const sql = postgres(`postgres://postgres@${server.getServerConn()}/postgres`, { max: 2, onnotice: () => {} })
-  liveDatabaseOf(sql, {})
+  livePostgresOf(sql, {})
   await sql`set search_path to public`
   const transaction = () => sql.begin((tx) => [tx`select v from public.p`, tx`select 1 as one`])
   const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => readLive(transaction, 'the spec'))
@@ -244,7 +244,7 @@ it('ends the queries of ours after a live read on a reserved connection before t
   const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 1 })
   await server.start()
   const sql = postgres(`postgres://postgres@${server.getServerConn()}/postgres`, { max: 1, onnotice: () => {} })
-  liveDatabaseOf(sql, {})
+  livePostgresOf(sql, {})
   const reserved = await sql.reserve()
   const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
     readLive(() => reserved`select v from p where id = ${1}`, 'the spec'),
@@ -269,7 +269,7 @@ it("asks the role of a one-connection pool's diverged connection on it, and give
   const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 1 })
   await server.start()
   const sql = postgres(`postgres://postgres@${server.getServerConn()}/postgres`, { max: 1, onnotice: () => {} })
-  liveDatabaseOf(sql, {})
+  livePostgresOf(sql, {})
   // Its settings its own and its role unknown, a live read asks the role first, on the connection it then runs on.
   await sql`set search_path to public`
   await sql`reset role`
@@ -295,7 +295,7 @@ it("loads the schema another client changed on the connection a one-connection p
   await server.start()
   const url = `postgres://postgres@${server.getServerConn()}/postgres`
   const [sql, other] = [postgres(url, { max: 1, onnotice: () => {} }), postgres(url, { max: 1, onnotice: () => {} })]
-  for (const client of [sql, other]) liveDatabaseOf(client, {})
+  for (const client of [sql, other]) livePostgresOf(client, {})
   await other`select 1`
   // The app holds the pool's one connection, whose settings it made its own: a read waits for it to ask its role.
   const held = await sql.reserve()
@@ -328,7 +328,7 @@ it('runs a live read asking its role before the statement the app sends after it
   const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 1 })
   await server.start()
   const sql = postgres(`postgres://postgres@${server.getServerConn()}/postgres`, { max: 1, onnotice: () => {} })
-  liveDatabaseOf(sql, {})
+  livePostgresOf(sql, {})
   await sql`reset all`
   const reading = store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
     readLive(() => sql`select current_setting('application_name') as setting, v from p where id = ${1}`, 'the spec'),
@@ -350,7 +350,7 @@ it.each(['a reserved connection', 'a one-connection pool'])(
     const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 1 })
     await server.start()
     const sql = postgres(`postgres://postgres@${server.getServerConn()}/postgres`, { max: 1, onnotice: () => {} })
-    liveDatabaseOf(sql, {})
+    livePostgresOf(sql, {})
     const connection = on === 'a reserved connection' ? await sql.reserve() : sql
     const read = () => connection`select id, v from tz where at = '2026-01-01 12:00'`
     const reading = store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => readLive(read, 'the spec'))

@@ -4,7 +4,7 @@ import { drizzle } from 'drizzle-orm/pglite'
 import { integer, pgTable, text } from 'drizzle-orm/pg-core'
 import { REQUEST_CONTEXT } from 'telefunc'
 import { describe, expect, it } from 'vitest'
-import { liveDrizzle } from '@telefunc/live/drizzle'
+import { liveDrizzle } from '@telefunc/live/drizzle/postgres'
 import { emptyPGlite } from '../test/pglite.js'
 
 // Only the SQL names these: each test creates `v` with the types it compares.

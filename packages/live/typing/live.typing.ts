@@ -16,9 +16,10 @@ import * as sqliteCore from 'drizzle-orm/sqlite-core'
 import { Kysely, PostgresDialect } from 'kysely'
 import pg from 'pg'
 import { derived, type Live } from '../src/index.js'
-import { liveDrizzle } from '../src/orm/drizzle.js'
-import { liveKysely } from '../src/orm/kysely.js'
-import { livePrisma } from '../src/orm/prisma.js'
+import { liveDrizzle } from '../src/orm/drizzlePostgres.js'
+import * as drizzleOnSqlite from '../src/orm/drizzleSqlite.js'
+import { liveKysely } from '../src/orm/kyselyPostgres.js'
+import { livePrisma } from '../src/orm/prismaPostgres.js'
 import * as onSqlite from '../src/orm/prismaSqlite.js'
 import { watch } from '../src/integrations/tanstack-query.js'
 
@@ -81,9 +82,13 @@ const sqliteUsers = sqliteCore.sqliteTable('users', {
 type SqliteTodo = { id: number; userId: number; text: string }
 // better-sqlite3 runs each call at once, libSQL returns a promise.
 declare const rawSyncSqlite: BetterSQLite3Database & { $client: unknown }
-const syncSqlite = liveDrizzle(rawSyncSqlite)
+const syncSqlite = drizzleOnSqlite.liveDrizzle(rawSyncSqlite)
 const rawAsyncSqlite = libsql.drizzle('file:app.db')
-const asyncSqlite = liveDrizzle(rawAsyncSqlite)
+const asyncSqlite = drizzleOnSqlite.liveDrizzle(rawAsyncSqlite)
+// @ts-expect-error On SQLite, `liveDrizzle()` comes from `@telefunc/live/drizzle/sqlite`.
+liveDrizzle(rawSyncSqlite)
+// @ts-expect-error On Postgres, `liveDrizzle()` comes from `@telefunc/live/drizzle/postgres`.
+drizzleOnSqlite.liveDrizzle(drizzle({ client: pool }))
 async function drizzleSqliteReads() {
   const all = await syncSqlite.select().from(sqliteTodos).live()
   same<typeof all, Live<SqliteTodo[]>>(true)
@@ -231,7 +236,7 @@ const sqliteNotes = defineSqliteContract({}, ({ field, model, type, rel }) => ({
 }))
 const rawSqlite = sqlite({ contract: sqliteNotes, path: 'app.db' })
 const liveSqlite = onSqlite.livePrisma(rawSqlite, 'app.db')
-// @ts-expect-error On SQLite, `livePrisma()` comes from `@telefunc/live/prisma-sqlite`.
+// @ts-expect-error On SQLite, `livePrisma()` comes from `@telefunc/live/prisma/sqlite`.
 livePrisma(rawSqlite, 'app.db')
 async function prismaOnSqlite() {
   const filtered = await liveSqlite.orm.Todo.where((t) => t.id.eq(1)).live()

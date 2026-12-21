@@ -17,7 +17,6 @@
   "sideEffects": [
     "./dist/index.js",
     "./dist/engine/liveQuery.js",
-    "./dist/postgres.js",
     "./dist/wire/server.js",
     "./dist/wire/client.js"
   ],
@@ -30,40 +29,47 @@
       "browser": "./dist/browser.js",
       "default": "./dist/index.js"
     },
-    "./drizzle": {
-      "types": "./dist/orm/drizzle.d.ts",
-      "workerd": "./dist/orm/drizzle.js",
-      "worker": "./dist/orm/drizzle.js",
+    "./drizzle/postgres": {
+      "types": "./dist/orm/drizzlePostgres.d.ts",
+      "workerd": "./dist/orm/drizzlePostgres.js",
+      "worker": "./dist/orm/drizzlePostgres.js",
       "browser": "./dist/browser.js",
-      "default": "./dist/orm/drizzle.js"
+      "default": "./dist/orm/drizzlePostgres.js"
     },
-    "./kysely": {
-      "types": "./dist/orm/kysely.d.ts",
-      "workerd": "./dist/orm/kysely.js",
-      "worker": "./dist/orm/kysely.js",
+    "./drizzle/sqlite": {
+      "types": "./dist/orm/drizzleSqlite.d.ts",
+      "workerd": "./dist/orm/drizzleSqlite.js",
+      "worker": "./dist/orm/drizzleSqlite.js",
       "browser": "./dist/browser.js",
-      "default": "./dist/orm/kysely.js"
+      "default": "./dist/orm/drizzleSqlite.js"
     },
-    "./prisma": {
-      "types": "./dist/orm/prisma.d.ts",
-      "workerd": "./dist/orm/prisma.js",
-      "worker": "./dist/orm/prisma.js",
+    "./kysely/postgres": {
+      "types": "./dist/orm/kyselyPostgres.d.ts",
+      "workerd": "./dist/orm/kyselyPostgres.js",
+      "worker": "./dist/orm/kyselyPostgres.js",
       "browser": "./dist/browser.js",
-      "default": "./dist/orm/prisma.js"
+      "default": "./dist/orm/kyselyPostgres.js"
     },
-    "./prisma-sqlite": {
+    "./kysely/sqlite": {
+      "types": "./dist/orm/kyselySqlite.d.ts",
+      "workerd": "./dist/orm/kyselySqlite.js",
+      "worker": "./dist/orm/kyselySqlite.js",
+      "browser": "./dist/browser.js",
+      "default": "./dist/orm/kyselySqlite.js"
+    },
+    "./prisma/postgres": {
+      "types": "./dist/orm/prismaPostgres.d.ts",
+      "workerd": "./dist/orm/prismaPostgres.js",
+      "worker": "./dist/orm/prismaPostgres.js",
+      "browser": "./dist/browser.js",
+      "default": "./dist/orm/prismaPostgres.js"
+    },
+    "./prisma/sqlite": {
       "types": "./dist/orm/prismaSqlite.d.ts",
       "workerd": "./dist/orm/prismaSqlite.js",
       "worker": "./dist/orm/prismaSqlite.js",
       "browser": "./dist/browser.js",
       "default": "./dist/orm/prismaSqlite.js"
-    },
-    "./postgres": {
-      "types": "./dist/postgres.d.ts",
-      "workerd": "./dist/postgres.js",
-      "worker": "./dist/postgres.js",
-      "browser": "./dist/browser.js",
-      "default": "./dist/postgres.js"
     },
     "./tanstack-query": {
       "types": "./dist/integrations/tanstack-query.d.ts",
@@ -74,11 +80,6 @@
     }
   },
   "imports": {
-    "#postgres": {
-      "types": "./src/dialects/postgres/import.ts",
-      "workerd": "./dist/dialects/postgres/import.workerd.js",
-      "default": "./dist/dialects/postgres/import.js"
-    },
     "#sqlparser": {
       "types": "./src/dialects/sqlite/sqlparser.ts",
       "workerd": "./dist/dialects/sqlite/sqlparser.workerd.js",

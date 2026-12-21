@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { createClient } from '@libsql/client'
 import { REQUEST_CONTEXT } from 'telefunc'
 import { afterEach, describe, expect, it } from 'vitest'
-import { liveDatabaseOf } from './database.js'
+import { liveSqliteOf } from './sqlite.js'
 import { readLive } from '../engine/liveQuery.js'
 
 const folders: string[] = []
@@ -61,7 +61,7 @@ describe('a libSQL delete cascading two levels', () => {
       }
       return tx
     }
-    liveDatabaseOf(client, {})
+    liveSqliteOf(client, {})
     const read = (text: string, id: number) =>
       staleSignals(async () => (await client.execute({ sql: text, args: [id] })).rows)
     return { client, sent, read }
@@ -111,7 +111,7 @@ describe('numbers libSQL writes with 15 digits', () => {
     async ({ where, arg, insert, signals }) => {
       const client = fileClient({ intMode: 'bigint' })
       await client.execute('create table m (id integer primary key, amount real)')
-      liveDatabaseOf(client, {})
+      liveSqliteOf(client, {})
       const text = `select * from m where ${where}`
       const stale = await staleSignals(async () => (await client.execute({ sql: text, args: [arg] })).rows)
       const column = where.split(' ')[0]
@@ -128,7 +128,7 @@ describe('libSQL bytes that are no UTF-8 text', () => {
   it('are written, and stale the reads of their row when they change, only then', async () => {
     const client = fileClient()
     await client.execute('create table t (id integer primary key, data blob)')
-    liveDatabaseOf(client, {})
+    liveSqliteOf(client, {})
     const bytes = (first: number) => new Uint8Array([first, 0, 1])
     await client.execute({ sql: 'insert into t values (1, ?)', args: [bytes(0xff)] })
     const read = (sql: string, args: Uint8Array[]) =>
@@ -153,7 +153,7 @@ describe('two writes at once through one libSQL client', () => {
     const run = async (live: boolean) => {
       const client = fileClient()
       await client.execute('create table t (id integer primary key, n integer)')
-      if (live) liveDatabaseOf(client, {})
+      if (live) liveSqliteOf(client, {})
       // The catalog loaded first: the writes meet each other, not its loading.
       await client.execute('select * from t')
       const results = await Promise.allSettled([
@@ -178,7 +178,7 @@ describe('a libSQL upsert updating the row it conflicts with', () => {
     const client = fileClient()
     const withId = schema.includes('id integer')
     await client.executeMultiple(`${schema}; insert into t (email, status) values ('e', 'open')`)
-    liveDatabaseOf(client, {})
+    liveSqliteOf(client, {})
     const stale = await staleSignals(
       async () => (await client.execute("select email from t where status = 'open'")).rows,
     )
@@ -202,7 +202,7 @@ describe('a libSQL update of a table with a generated column', () => {
     const client = fileClient()
     await client.executeMultiple(`create table t (id integer primary key, x int, g as (x + 1));
       insert into t (id, x) values (1, 1), (2, 2)`)
-    liveDatabaseOf(client, {})
+    liveSqliteOf(client, {})
     const stale = await staleSignals(async () => (await client.execute(text)).rows)
     // Its rows can't be read first: the old row is told by what the update doesn't assign.
     await client.execute('update t set x = 5 from (select 1 as k) s where t.id = s.k')
@@ -217,7 +217,7 @@ describe('a libSQL write after a WITH clause', () => {
   it('stales a read of the rows it writes', async () => {
     const client = fileClient()
     await client.executeMultiple("create table t (id integer primary key, x text); insert into t values (1, 'a')")
-    liveDatabaseOf(client, {})
+    liveSqliteOf(client, {})
     const stale = await staleSignals(async () => (await client.execute('select x from t where id = 2')).rows)
     await client.execute("with c (id, x) as (select 2, 'b') insert into t select * from c")
     await new Promise((resolve) => setTimeout(resolve, 50))
@@ -233,7 +233,7 @@ describe('a libSQL delete cascading once foreign keys were turned off and on aga
     await client.executeMultiple(`create table users (id integer primary key);
       create table todos (id integer primary key, user_id integer references users on delete cascade);
       insert into users values (1); insert into todos values (10, 1)`)
-    liveDatabaseOf(client, {})
+    liveSqliteOf(client, {})
     // As a migration does.
     await client.execute('pragma foreign_keys = off')
     await client.execute('pragma foreign_keys = on')

@@ -3,7 +3,7 @@ export { createPrisma }
 import postgres from '@prisma/orm-postgres/runtime'
 import { contractFromJson } from '@prisma/orm-postgres/static'
 import contractJson from './prisma-contract.json' with { type: 'json' }
-import { livePrisma } from '@telefunc/live/prisma'
+import { livePrisma } from '@telefunc/live/prisma/postgres'
 import type { BroadcastTransport } from 'telefunc'
 import { ROLL_BACK, rolledBack } from './rollBack.ts'
 import type { OrmDriver } from './types.ts'

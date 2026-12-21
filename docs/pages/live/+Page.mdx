@@ -22,7 +22,7 @@ Wrap your database once, where your app creates it, before its first query. The 
 // Environment: server
 
 import { drizzle } from 'drizzle-orm/node-postgres'
-import { liveDrizzle } from '@telefunc/live/drizzle'
+import { liveDrizzle } from '@telefunc/live/drizzle/postgres'
 import pg from 'pg'
 
 export const db = liveDrizzle(drizzle({ client: new pg.Pool({ connectionString }) }))
@@ -33,7 +33,7 @@ export const db = liveDrizzle(drizzle({ client: new pg.Pool({ connectionString }
 // Environment: server
 
 import { Kysely, PostgresDialect } from 'kysely'
-import { liveKysely } from '@telefunc/live/kysely'
+import { liveKysely } from '@telefunc/live/kysely/postgres'
 import pg from 'pg'
 
 const pool = new pg.Pool({ connectionString })
@@ -45,7 +45,7 @@ export const db = liveKysely(new Kysely<Database>({ dialect: new PostgresDialect
 // Environment: server
 
 import postgres from '@prisma/orm-postgres/runtime'
-import { livePrisma } from '@telefunc/live/prisma'
+import { livePrisma } from '@telefunc/live/prisma/postgres'
 import pg from 'pg'
 
 const pool = new pg.Pool({ connectionString })
@@ -56,14 +56,14 @@ export const db = livePrisma(postgres({ contract, pg: pool }), pool)
 
 ### SQLite
 
-On SQLite, wrap a better-sqlite3 or `bun:sqlite` database, or a libSQL client (`@libsql/client`) on a local file (a `file:` URL), the same way. Prisma opens its own connections to the database file: pass the file's path as the second argument.
+On SQLite, import from the `sqlite` entries, and wrap a better-sqlite3 or `bun:sqlite` database, or a libSQL client (`@libsql/client`) on a local file (a `file:` URL), the same way. Prisma opens its own connections to the database file: pass the file's path as the second argument.
 
 ```ts
 // database.ts
 // Environment: server
 
 import { drizzle } from 'drizzle-orm/better-sqlite3'
-import { liveDrizzle } from '@telefunc/live/drizzle'
+import { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
 import SQLite from 'better-sqlite3'
 
 export const db = liveDrizzle(drizzle({ client: new SQLite('app.db') }))
@@ -74,7 +74,7 @@ export const db = liveDrizzle(drizzle({ client: new SQLite('app.db') }))
 // Environment: server
 
 import { Kysely, SqliteDialect } from 'kysely'
-import { liveKysely } from '@telefunc/live/kysely'
+import { liveKysely } from '@telefunc/live/kysely/sqlite'
 import SQLite from 'better-sqlite3'
 
 const database = new SQLite('app.db')
@@ -86,7 +86,7 @@ export const db = liveKysely(new Kysely<Database>({ dialect: new SqliteDialect({
 // Environment: server
 
 import sqlite from '@prisma/orm-sqlite/runtime'
-import { livePrisma } from '@telefunc/live/prisma-sqlite'
+import { livePrisma } from '@telefunc/live/prisma/sqlite'
 
 export const db = livePrisma(sqlite({ contract, path: 'app.db' }), 'app.db')
 ```
@@ -103,7 +103,7 @@ On <Link href="/stream/cloudflare">Cloudflare Workers</Link>, wrap your D1 datab
 
 import { env } from 'cloudflare:workers'
 import { drizzle } from 'drizzle-orm/d1'
-import { liveDrizzle } from '@telefunc/live/drizzle'
+import { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
 
 export const db = liveDrizzle(drizzle(env.DB))
 ```
@@ -129,16 +129,15 @@ With Kysely, pass the D1 binding its dialect uses as the second argument: `liveK
 
 > Several D1 databases with the same tables, a database per tenant for example, each need a name of their own: `liveDrizzle(drizzle(env.TENANT_A), { name: 'tenant-a' })`. Without one, a write to one refetches the other's matching reads.
 
-On Postgres through [Hyperdrive](https://developers.cloudflare.com/hyperdrive/), also import `@telefunc/live/postgres` and add `nodejs_compat` to your `compatibility_flags`: [Postgres drivers need it](https://developers.cloudflare.com/hyperdrive/examples/connect-to-postgres/). The import adds Postgres's parser to your Worker, so a Worker on D1 goes without it; a Worker on Postgres still carries SQLite's parser: about 1 MB gzipped. Create a pool in each telefunction call that uses it: a Worker can't use a connection of another request.
+On Postgres through [Hyperdrive](https://developers.cloudflare.com/hyperdrive/), add `nodejs_compat` to your `compatibility_flags`: [Postgres drivers need it](https://developers.cloudflare.com/hyperdrive/examples/connect-to-postgres/). Create a pool in each telefunction call that uses it: a Worker can't use a connection of another request.
 
 ```ts
 // database.ts
 // Environment: server
 
-import '@telefunc/live/postgres'
 import { env } from 'cloudflare:workers'
 import { drizzle } from 'drizzle-orm/node-postgres'
-import { liveDrizzle } from '@telefunc/live/drizzle'
+import { liveDrizzle } from '@telefunc/live/drizzle/postgres'
 import pg from 'pg'
 
 // In a telefunction: `await getDb().select().from(todos).live()`
@@ -222,6 +221,8 @@ todos.onChange(() => render(todos.data))
 ```
 
 In the browser, the `Live` calls your telefunction again each time a write changes its rows, then calls your `onChange()` callbacks. At most one call runs at a time: changes the client is told of while it runs lead to one more call after it, unless the `Live` closed. Call `todos.close()` when you no longer show them. Called on the server (SSR), `onGetTodos()` gives the rows it read, which don't change.
+
+> Where no Telefunc bundler plugin compiles your client (<Link href="/createClient" />), add `import '@telefunc/live/wire'` to your client entry. `watch()` imports it already.
 
 With React:
 

@@ -2,7 +2,7 @@ export { createKyselyDatabase }
 
 import type { PGlite } from '@electric-sql/pglite'
 import { derived, type Live } from '@telefunc/live'
-import { liveKysely } from '@telefunc/live/kysely'
+import { liveKysely } from '@telefunc/live/kysely/postgres'
 import { Kysely, type Generated } from 'kysely'
 import { PGliteDialect } from 'kysely-pglite-dialect'
 import type { Database } from '.'

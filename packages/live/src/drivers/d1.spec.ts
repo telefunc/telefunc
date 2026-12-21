@@ -8,7 +8,7 @@ import { drizzle } from 'drizzle-orm/d1'
 import { integer, sqliteTable } from 'drizzle-orm/sqlite-core'
 import { REQUEST_CONTEXT } from 'telefunc'
 import { describe, expect, it } from 'vitest'
-import { liveDatabaseOf } from './database.js'
+import { liveSqliteOf } from './sqlite.js'
 import { readLive } from '../engine/liveQuery.js'
 
 const telefunc = (globalThis as any)._telefunc
@@ -74,8 +74,8 @@ describe('two D1 databases with the same tables', () => {
     { label: 'named apart', one: 'tenant-a', other: 'tenant-b', signals: 0 },
   ])("$label: a write to one gives the other's read $signals stale signal(s)", async ({ one, other, signals }) => {
     const [a, b] = [d1Database(), d1Database()]
-    liveDatabaseOf(a, { name: one })
-    liveDatabaseOf(b, { name: other })
+    liveSqliteOf(a, { name: one })
+    liveSqliteOf(b, { name: other })
     const stale = await staleSignals(
       async () => (await b.prepare('select * from t where id = ?').bind(1).all()).results,
     )
@@ -127,7 +127,7 @@ describe('a write the database refused', () => {
     const d1 = d1Database(
       `create table t (id integer primary key, x text unique${clause}); insert into t values (1, 'a'); ${trigger}`,
     )
-    liveDatabaseOf(d1, { name: label })
+    liveSqliteOf(d1, { name: label })
     const read = async () => (await d1.prepare('select id from t order by id').all()).results
     const stale = await staleSignals(read)
     await expect(write.includes(';') ? d1.exec(write) : d1.prepare(write).run()).rejects.toThrow()
@@ -153,7 +153,7 @@ describe('a write that changed no row', () => {
     'deleting $label stales the reads of what its cascades and triggers write: $signals',
     async ({ label, user, signals }) => {
       const d1 = d1Database(schema)
-      liveDatabaseOf(d1, { name: label })
+      liveSqliteOf(d1, { name: label })
       const reads = ['select id from todos', 'select id from tags', 'select todo_id from deleted_todos']
       const stale = await Promise.all(
         reads.map((text) => staleSignals(async () => (await d1.prepare(text).all()).results)),
@@ -191,7 +191,7 @@ describe("a write's own RETURNING, which Drizzle reads through raw()", () => {
     { form: 'sql through values()', rows: [[1, 10]] },
   ])("$form: moving a todo refetches its old user's read, not an unrelated user's", async ({ form, rows }) => {
     const d1 = d1Database(schema)
-    liveDatabaseOf(d1, { name: `moves, ${form}` })
+    liveSqliteOf(d1, { name: `moves, ${form}` })
     // A count: unlike a list of rows, its result can't tell whether the moved todo was the user's.
     const countOf = (user: number) => async () =>
       (await d1.prepare('select count(*) as n from todos where user_id = ?').bind(user).all()).results
@@ -203,7 +203,7 @@ describe("a write's own RETURNING, which Drizzle reads through raw()", () => {
 
   it('gives the column names asked for, though no row came back', async () => {
     const d1 = d1Database(schema)
-    liveDatabaseOf(d1, { name: 'names of nothing' })
+    liveSqliteOf(d1, { name: 'names of nothing' })
     const update = d1.prepare('update todos set user_id = ? where id = ? returning id, user_id as owner')
     expect(await update.bind(2, 9).raw({ columnNames: true })).toEqual([['id', 'owner']])
   })
@@ -227,7 +227,7 @@ describe('a D1 delete cascading two levels', () => {
       sent.push(text)
       return prepare(text)
     }
-    liveDatabaseOf(d1, {})
+    liveSqliteOf(d1, {})
     const read = (text: string, id: number) => staleSignals(async () => (await d1.prepare(text).bind(id).all()).results)
     return { d1, sent, read }
   }
@@ -260,7 +260,7 @@ describe('a D1 delete cascading two levels', () => {
       insert into users values (1), (2);
       insert into todos values (10, 1), (20, 2);
       insert into notes values (1000, 10), (2000, 20);`)
-    liveDatabaseOf(d1, {})
+    liveSqliteOf(d1, {})
     const read = (text: string, id: number) => staleSignals(async () => (await d1.prepare(text).bind(id).all()).results)
     const [changed, kept] = [
       await read('select * from notes where todo_id = ?', 10),

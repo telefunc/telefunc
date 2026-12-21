@@ -3,7 +3,7 @@ export { createPrismaSqlite }
 import sqlite from '@prisma/orm-sqlite/runtime'
 import { contractFromJson } from '@prisma/orm-sqlite/static'
 import contractJson from './prisma-sqlite-contract.json' with { type: 'json' }
-import { livePrisma } from '@telefunc/live/prisma-sqlite'
+import { livePrisma } from '@telefunc/live/prisma/sqlite'
 import { ROLL_BACK, rolledBack } from './rollBack.ts'
 import type { OrmDriver } from './types.ts'
 

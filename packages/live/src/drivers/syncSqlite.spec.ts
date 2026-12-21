@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { REQUEST_CONTEXT } from 'telefunc'
 import { afterAll, describe, expect, it } from 'vitest'
-import { liveDatabaseOfFile } from './database.js'
+import { liveDatabaseOfFile } from './nodeSqlite.js'
 import { readLive } from '../engine/liveQuery.js'
 
 /** The texts node:sqlite prepared, and those it refused, ours among them: the capture prepares through

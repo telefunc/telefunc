@@ -2,7 +2,7 @@ export { createKysely }
 
 import { Kysely, PostgresDialect, sql } from 'kysely'
 import { jsonArrayFrom } from 'kysely/helpers/postgres'
-import { liveKysely } from '@telefunc/live/kysely'
+import { liveKysely } from '@telefunc/live/kysely/postgres'
 import type { BroadcastTransport } from 'telefunc'
 import { POSTGRES_RAW_READS, RAW_READS, rawReads } from '../rawReads.ts'
 import { arrayOf, CODES, COLUMN_TYPES, METRICS, REFS, type Spelling } from '../spellings.ts'

@@ -1,4 +1,4 @@
-export type { LiveDrizzle, DrizzleDatabase }
+export type { PostgresDrizzle, SqliteDrizzle, WithLiveSelects, WithLiveSqliteSelects }
 
 import type { Assume, ColumnsSelection, DrizzleTypeError, SQL, SQLWrapper, Subquery } from 'drizzle-orm'
 import type {
@@ -33,18 +33,17 @@ import type { Live } from '../live/live.js'
 // builder's `_.hkt` to the step's generics. A chain started from a select of `liveDrizzle(db)` carries an HKT whose
 // result is Drizzle's own `PgSelectBase` plus `live()`, so every step keeps `live()` and Drizzle still infers the rows.
 
-/** A Drizzle database: Postgres (node-postgres, postgres.js, PGlite) or SQLite (better-sqlite3, bun:sqlite, libSQL, D1). */
-type DrizzleDatabase = {
-  select: (...args: any[]) => PgSelectBuilder<any> | SQLiteSelectBuilder<any, any, any>
+/** A Drizzle database on Postgres: node-postgres, postgres.js or PGlite. */
+type PostgresDrizzle = {
+  select: (...args: any[]) => PgSelectBuilder<any>
   $client: unknown
 }
 
-/** The database `liveDrizzle()` returns: the same, with `.live()` at the end of its select chains. */
-type LiveDrizzle<TDb extends DrizzleDatabase> = TDb extends {
-  select: (...args: any[]) => SQLiteSelectBuilder<any, infer Kind, infer RunResult>
+/** A Drizzle database on SQLite: better-sqlite3 or bun:sqlite (`Kind` `'sync'`), libSQL or D1 (`'async'`). */
+type SqliteDrizzle<Kind extends 'sync' | 'async' = any, RunResult = any> = {
+  select: (...args: any[]) => SQLiteSelectBuilder<any, Kind, RunResult>
+  $client: unknown
 }
-  ? WithLiveSqliteSelects<TDb, Kind, RunResult>
-  : WithLiveSelects<TDb>
 
 /** A database, a transaction or a `with(…)`: with `.live()` at the end of every select chain it starts, its
  *  transactions' and its `with(…)`'s included. */
