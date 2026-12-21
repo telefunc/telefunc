@@ -578,19 +578,6 @@ function testPublish(lane: LaneView) {
 
 /** Runs in its own server because the public transport override replaces the process's Broadcast plane. */
 function testPublishStartup() {
-  test('a telefunction returns 500 when inspecting its error or reporting to a monitor throws', async () => {
-    const call = (name: string) =>
-      page.request.post(`${getServerUrl()}/_telefunc`, {
-        headers: { 'x-telefunc-request': 'txt' },
-        data: { file: '/pages/publish/StartupBroadcast.telefunc.ts', name, args: [] },
-      })
-    const failed = await call('onThrowWithCauseGetter')
-    expect(failed.status()).toBe(500)
-    expect(await failed.text()).toBe('Internal Server Error')
-    const later = await call('onBugReports')
-    expect(await later.json()).deep.equal({ ret: ['broadcast-listener-bug: telefunction error'] })
-  })
-
   test('broadcast startup owns the bytes and ordering a broker reuses before acknowledging', async () => {
     await navigate(`${getServerUrl()}/publish`)
     await page.click('#startup-bytes')

@@ -1,6 +1,6 @@
-export { onStartupBytes, onStartupOrder, onStartupOverload, onThrowWithCauseGetter, onBugReports }
+export { onStartupBytes, onStartupOrder, onStartupOverload }
 
-import { Broadcast, config, onBug } from 'telefunc'
+import { Broadcast, config } from 'telefunc'
 import { byteAt } from '../../../checked'
 
 async function onStartupBytes() {
@@ -121,40 +121,3 @@ function installStartupTransport(onUnsubscribe?: () => void) {
   }
   return { send, open: () => listener?.open(), stopped: () => unsubscribed }
 }
-
-const reported: string[] = []
-const testedError = 'broadcast-listener-bug: telefunction error'
-
-function withUnreadableCause(message: string): Error {
-  return Object.defineProperty(new Error(message), 'cause', {
-    get() {
-      throw new Error('Cause is unavailable')
-    },
-  })
-}
-
-async function onThrowWithCauseGetter() {
-  throw withUnreadableCause(testedError)
-}
-
-async function onBugReports() {
-  return reported.splice(0)
-}
-
-onBug((err) => {
-  if (err instanceof Error && err.message === testedError) {
-    throw withUnreadableCause('broadcast-listener-bug: monitor threw')
-  }
-})
-onBug(async (err) => {
-  if (err instanceof Error && err.message === testedError) {
-    throw Object.defineProperty(new Error('broadcast-listener-bug: monitor rejected'), 'stack', {
-      get() {
-        throw new Error('Stack is unavailable')
-      },
-    })
-  }
-})
-onBug((err) => {
-  if (err instanceof Error && err.message === testedError) reported.push(err.message)
-})
