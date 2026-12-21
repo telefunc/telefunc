@@ -1,5 +1,6 @@
 export { LiveOrm }
 
+import '../../channelTransport'
 import React, { useEffect, useState } from 'react'
 import { useMutation, useQueryClient, useSuspenseQuery, type QueryFunction } from '@tanstack/react-query'
 import { watch } from '@telefunc/live/tanstack-query'
