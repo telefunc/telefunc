@@ -68,19 +68,42 @@ function open(name: string, options: LiveOptions = {}): DatabaseSync {
   return db
 }
 
-function readT(db: DatabaseSync, table = 't'): Promise<LiveCell<unknown[]>> {
-  return readLive(async () => db.prepare(`select * from ${table}`).all(), 'liveDatabaseOfFile()') as Promise<
-    LiveCell<unknown[]>
-  >
+function readT(db: DatabaseSync, table = 't', onSelect = () => {}): Promise<LiveCell<unknown[]>> {
+  return readLive(async () => {
+    onSelect()
+    return db.prepare(`select * from ${table}`).all()
+  }, 'liveDatabaseOfFile()') as Promise<LiveCell<unknown[]>>
 }
+
+/** A broker that confirms its listeners once `open()` is called, or refuses them once `refuse()` is. */
+function gatedTransport() {
+  let open = () => {}
+  let refuse = (_err: unknown) => {}
+  const opened = new Promise<void>((resolve, reject) => {
+    open = resolve
+    refuse = reject
+  })
+  opened.catch(() => {})
+  let seq = 0
+  const gate = { open, refuse, unsubscribed: 0 }
+  const transport = {
+    listen: () => ({ opened, unsubscribe: () => gate.unsubscribed++ }),
+    listenBinary: () => () => {},
+    send: () => ({ seq: ++seq, timestamp: 0 }),
+    sendBinary: () => ({ seq: 0, timestamp: 0 }),
+  } as unknown as BroadcastTransport
+  return { transport, gate }
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 50))
 
 describe('a `.live()` query on Deno, after an `await`', () => {
   /** Reads `t` live with no telefunc context, as a telefunction on Deno does after its first `await`, or as SSR does. */
-  async function readOnDeno(db: DatabaseSync): Promise<LiveCell<unknown[]>> {
+  async function readOnDeno(db: DatabaseSync, onSelect?: () => void): Promise<LiveCell<unknown[]>> {
     const global = globalThis as { Deno?: unknown }
     global.Deno = {}
     try {
-      return await readT(db)
+      return await readT(db, 't', onSelect)
     } finally {
       delete global.Deno
     }
@@ -117,17 +140,46 @@ describe('a `.live()` query on Deno, after an `await`', () => {
     expect(stale()).toBe(1)
   })
 
+  it("returns its snapshot at once while its tables' listener isn't confirmed, and is collected if that never happens", async () => {
+    const { transport, gate } = gatedTransport()
+    let selects = 0
+    const db = open('unconfirmed', { transport })
+    expect((await readOnDeno(db, () => selects++)).data).toEqual([{ id: 1, x: 'a' }])
+    expect(selects).toBe(1)
+    await collectGarbage()
+    expect([routed.size, gate.unsubscribed]).toEqual([0, 1])
+  })
+
+  it('goes stale once sent and its listener is confirmed: the client fetches what it may have missed', async () => {
+    const { transport, gate } = gatedTransport()
+    let selects = 0
+    const rows = await readOnDeno(open('confirmed', { transport }), () => selects++)
+    let stale = 0
+    rows.onStale(() => stale++)
+    rows.send()
+    gate.open()
+    await settle()
+    expect([stale, selects]).toEqual([1, 1])
+  })
+
+  it('goes stale once sent and its listener is refused: the client fetches again', async () => {
+    const { transport, gate } = gatedTransport()
+    const rows = await readOnDeno(open('refused', { transport }))
+    let stale = 0
+    rows.onStale(() => stale++)
+    rows.send()
+    gate.refuse(new Error('broker offline'))
+    await settle()
+    expect(stale).toBe(1)
+  })
+
   it("returns its snapshot when its tables can't be listened to, but sending it fails before a channel opens", async () => {
-    let seq = 0
-    const transport = {
-      listen: () => ({ opened: Promise.reject(new Error('broker offline')), unsubscribe() {} }),
-      listenBinary: () => () => {},
-      send: () => ({ seq: ++seq, timestamp: 0 }),
-      sendBinary: () => ({ seq: 0, timestamp: 0 }),
-    } as unknown as BroadcastTransport
+    const { transport, gate } = gatedTransport()
+    gate.refuse(new Error('broker offline'))
     const rows = await readOnDeno(open('offline', { transport }))
     const count = derived(() => rows.data.length) as LiveCell<number>
     expect([rows.data, count.data]).toEqual([[{ id: 1, x: 'a' }], 1])
+    await settle()
     expect(routed.size).toBe(0)
     const [replacer] = config.extensions.find((extension) => extension.name === EXTENSION_NAME)!.responseTypes!
     for (const live of [rows, count]) {
@@ -164,6 +216,45 @@ describe('a `.live()` query whose `Live` a call drops', () => {
     expect(stale).toBe(1)
     // The response ends once the client lets go of the `Live` it sent.
     for (const close of closing) close()
+  })
+})
+
+describe('a `.live()` query waiting for its listener to be confirmed', () => {
+  /** Reads `t` live in a call whose client can leave, counting the query's runs. */
+  function readInCall(db: DatabaseSync) {
+    const client = new AbortController()
+    const request = { onClose() {}, abortSignal: client.signal }
+    const call = { selects: 0, settled: false, abort: () => client.abort() }
+    const reading = store.run({ [REQUEST_CONTEXT]: request }, () => readT(db, 't', () => call.selects++))
+    void reading.then(() => (call.settled = true))
+    return Object.assign(call, { reading })
+  }
+
+  it("stops once its client leaves, and doesn't run again once the listener is confirmed", async () => {
+    const { transport, gate } = gatedTransport()
+    const call = readInCall(open('left', { transport }))
+    await settle()
+    expect([call.selects, call.settled]).toEqual([1, false])
+    call.abort()
+    await settle()
+    expect([call.settled, routed.size, gate.unsubscribed]).toEqual([true, 0, 1])
+    gate.open()
+    await settle()
+    expect(call.selects).toBe(1)
+  })
+
+  it('still runs again for another call waiting on the same listener', async () => {
+    const { transport, gate } = gatedTransport()
+    const db = open('stayed', { transport })
+    const left = readInCall(db)
+    const stayed = readInCall(db)
+    await settle()
+    left.abort()
+    await settle()
+    expect([left.settled, stayed.settled, gate.unsubscribed]).toEqual([true, false, 0])
+    gate.open()
+    const rows = await stayed.reading
+    expect([rows.data, left.selects, stayed.selects]).toEqual([[{ id: 1, x: 'a' }], 1, 2])
   })
 })
 

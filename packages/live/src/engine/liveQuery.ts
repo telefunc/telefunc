@@ -11,7 +11,7 @@ import { processWide } from '../util/processWide.js'
 import type { WatchedRead } from './sharedReads.js'
 import { staleSignals } from '../live/staleSignals.js'
 
-type RequestContext = { onClose(callback: () => void): void }
+type RequestContext = { onClose(callback: () => void): void; readonly abortSignal?: AbortSignal }
 
 /** The `.live()` query running now: the statements it sends record their reads on it, whichever copy of this package
  *  captures them. */
@@ -46,21 +46,52 @@ async function readLiveWith<T>(
     const value = await running.run(live, async () => await query())
     assertUsage(live.hasReads(), `.live() sent no query through a database wrapped by ${wrapper}`)
     if (live.unconfirmed.size === 0) return new LiveCell(value, [live])
-    // A read may have missed another server's change: the query runs again once none can be missed.
-    live.release()
-    try {
-      await Promise.all(live.unconfirmed)
-    } catch (err) {
-      // On Deno, maybe SSR or a script, which watches nothing: only sending the `Live` fails.
-      if (request) throw err
-      live.fail(err)
+    if (!request) {
+      // On Deno, maybe SSR or a script, which must not wait for other servers' changes: a client that got the `Live`
+      // fetches again once none can be missed.
+      void confirmLater(live.watch, [...live.unconfirmed])
       return new LiveCell(value, [live])
     }
+    // A read may have missed another server's change: the query runs again once none can be missed.
+    live.release()
+    // A client that left gets no answer.
+    if (!(await confirmedUnlessAborted(live.unconfirmed, request.abortSignal))) return new LiveCell(value, [live])
     return await readLiveWith(request, query, wrapper)
   } finally {
     // Its tables were listened to until another run's reads listen to them, or no read can.
     live.stopListening()
   }
+}
+
+/** Whether `unconfirmed` settled before `signal` aborted. */
+async function confirmedUnlessAborted(
+  unconfirmed: Iterable<Promise<void>>,
+  signal: AbortSignal | undefined,
+): Promise<boolean> {
+  if (signal?.aborted) return false
+  let onAbort = () => {}
+  const aborted = new Promise<void>((resolve) => {
+    onAbort = resolve
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+  try {
+    await Promise.race([Promise.all(unconfirmed), aborted])
+  } finally {
+    signal?.removeEventListener('abort', onAbort)
+  }
+  return !signal?.aborted
+}
+
+/** Holds the watch, not the query: a `Live` nobody sends is collected even if `unconfirmed` never settles. */
+async function confirmLater(watch: QueryWatch, unconfirmed: Promise<void>[]): Promise<void> {
+  try {
+    await Promise.all(unconfirmed)
+  } catch (err) {
+    watch.fail(err)
+    return
+  }
+  // Its snapshot may lack a change made meanwhile.
+  watch.changed()
 }
 
 function currentQuery(): LiveQuery | undefined {
@@ -183,6 +214,14 @@ class QueryWatch {
   release(): void {
     for (const read of this.reads) read.unwatch(this)
     this.reads.clear()
+  }
+
+  /** Its tables can't be listened to: sending its `Live` throws `err`, and a client that got it fetches again. */
+  fail(err: unknown): void {
+    if (this.query instanceof WeakRef) {
+      this.query.deref()?.fail(err)
+      this.release()
+    } else this.query.changed()
   }
 
   /** The response ended without sending its `Live`. */
