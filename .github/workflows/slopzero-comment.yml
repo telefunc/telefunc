@@ -1,0 +1,15 @@
+name: slopzero comment
+
+on:
+  workflow_run:
+    workflows: ["slopzero"]
+    types: [completed]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  review:
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name != null && github.event.workflow_run.head_repository.full_name != github.repository && github.event.workflow_run.conclusion != 'skipped'
+    uses: nitedani/slopzero/.github/workflows/review.yml@174d82dd27c1848689659a5da7a32af8d590b168
