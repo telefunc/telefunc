@@ -46,6 +46,11 @@ async function readLiveWith<T>(
     // Awaited inside the scope: an ORM's query (a Drizzle builder, a Prisma `all()`) runs when awaited.
     const value = await running.run(live, async () => await query())
     assertUsage(live.hasReads(), `.live() sent no query through a database wrapped by ${wrapper}`)
+    // A client that left gets no answer: its call ended already, and nothing would let go of the tables.
+    if (request?.abortSignal?.aborted) {
+      live.release()
+      return new LiveCell(value, [live])
+    }
     if (!live.needsConfirmation()) {
       live.watch.holdListening(live.takeListening())
       return new LiveCell(value, [live])

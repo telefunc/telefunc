@@ -301,6 +301,50 @@ describe('a `.live()` query whose client leaves while the broker opens its liste
   })
 })
 
+describe('a `.live()` query whose client leaves while the ORM still returns its result', () => {
+  it("lets go of its tables once the call ends, not once it's collected", async () => {
+    let unsubscribes = 0
+    const transport = {
+      listen: () => () => void unsubscribes++,
+      listenBinary: () => () => {},
+      send: () => ({ seq: 1, timestamp: 0 }),
+      sendBinary: () => ({ seq: 1, timestamp: 0 }),
+    } as unknown as BroadcastTransport
+    const db = open('left-while-returning', { transport })
+    // Held, as an app's cache would hold it: only the call ending can let go of its tables.
+    const kept: unknown[] = []
+    const ended = Promise.withResolvers<void>()
+    const telefunctions = {
+      rows: async () => {
+        try {
+          const rows = await readLive(async () => {
+            const result = db.prepare('select * from t').all()
+            await new Promise((resolve) => setTimeout(resolve, 30))
+            return result
+          }, 'liveDatabaseOfFile()')
+          kept.push(rows)
+          return rows.data
+        } finally {
+          ended.resolve()
+        }
+      },
+    }
+    const client = new AbortController()
+    const request = new Request('http://localhost/_telefunc', {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
+      body: JSON.stringify({ name: 'rows', args: [] }),
+      signal: client.signal,
+    })
+    const answered = serve({ request, telefunctions })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    client.abort()
+    await answered
+    await ended.promise
+    expect([kept.length, unsubscribes]).toEqual([1, 1])
+  })
+})
+
 /** Runs the garbage collector until the finalizers of what it collected ran (vitest runs with `--expose-gc`). */
 async function collectGarbage(): Promise<void> {
   for (let i = 0; i < 8; i++) {
