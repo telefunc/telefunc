@@ -5,7 +5,7 @@ import { type ChannelPublishAck, handleCallbackBug, MemoryAccount, type Ordering
 import { assert, assertUsage } from '../utils/assert.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { decodeBinaryFrame, decodeFrameMessage, type BinaryWantChange } from '../shared/binary.js'
-import { HIDDEN_PRESENCE_MESSAGE, RoomError, roomClosedError } from '../shared/errors.js'
+import { RoomError, roomClosedError } from '../shared/errors.js'
 import { normalizeJoinOptions, ownMetadata, type NormalizedJoinOptions } from '../shared/arguments.js'
 import {
   inboxMessageFromWire,
@@ -179,12 +179,6 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
 
   publishText(from: string, data: unknown, retain: boolean | undefined): Promise<ChannelPublishAck> {
     return this.writes.publishText(from, data, retain)
-  }
-
-  /** A participant's presence here, which the exchange sends at its tick. */
-  presenceChanged(from: string, serialized: string | null): void {
-    assertUsage(this.model.memberHidden(from) !== true, HIDDEN_PRESENCE_MESSAGE)
-    this.replica.presenceExchange.set(from, serialized)
   }
 
   /** A frame of a participant here, decoded as a holder elsewhere decodes it. */

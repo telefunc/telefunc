@@ -79,8 +79,6 @@ interface MemberLink {
   /** Resolves once the room performed it and this side applied what it changed for the member: its accepted meta, or
    *  its leave, which ends the participant. */
   request(from: string, req: MemberRequest): Promise<unknown>
-  /** `from`'s presence changed to `serialized` (`null`: none), which the link sends at its tick. */
-  presenceChanged(from: string, serialized: string | null): void
 }
 
 type ParticipantBaseOptions<Link extends MemberLink = MemberLink> = {
@@ -281,21 +279,20 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
       serialized === null || utf8ByteLength(serialized) <= ROOM_PRESENCE_MAX_BYTES,
       `Presence exceeds ${ROOM_PRESENCE_MAX_BYTES / 1024} KiB serialized: send larger values in messages`,
     )
-    this.link.presenceChanged(this.id, serialized)
+    this._sendPresence(serialized)
     this._presence = next
-    this._onPresenceWritten()
   }
 
+  /** Sends its own presence write, `serialized` (`null`: none), which may throw before the write takes effect. */
+  protected abstract _sendPresence(serialized: string | null): void
+
   /** @internal Presence applied from the other end (initial handoff, server write, or client declaration): updates local
-   *  state without feeding back into `link.presenceChanged()`. */
+   *  state without feeding back into `_sendPresence()`. */
   _acceptPresence(serialized: string | null): void {
     if (serialized === this._presenceSerialized) return
     this._presence =
       serialized === null ? null : { state: freezeMeta(metaOf(parse(serialized), 'A presence')), serialized }
   }
-
-  /** Subclass hook after a local `setPresence()`/`updatePresence()` took effect. */
-  protected _onPresenceWritten(): void {}
 
   /** @internal Its presence as its link sends it. */
   get _presenceSerialized(): string | null {

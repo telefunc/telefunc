@@ -1,6 +1,6 @@
 export { PresenceWant }
 
-import type { RoomPresenceEvent, RoomWantParts } from '../shared/protocol.js'
+import type { PresenceEntry, RoomPresenceEvent, RoomWantParts } from '../shared/protocol.js'
 import type { RoomModel } from '../shared/RoomModel.js'
 import { toggle } from '../utils/sets.js'
 
@@ -43,9 +43,13 @@ class PresenceWant {
   /** The presence of the members it wants, as the server tells it: one it stopped wanting since the server sent it is
    *  dropped. With `all`, a member it doesn't list has none. */
   apply({ entries, all }: RoomPresenceEvent): void {
-    const told = new Map(entries)
-    if (all) for (const id of this.model.memberIds()) if (!told.has(id)) told.set(id, null)
-    for (const [id, presence] of told) if (this.takes(id)) this.model.setPresence(id, presence)
+    let updates: Iterable<PresenceEntry> = entries
+    if (all) {
+      const snapshot = new Map(entries)
+      for (const id of this.model.memberIds()) if (!snapshot.has(id)) snapshot.set(id, null)
+      updates = snapshot
+    }
+    for (const [id, presence] of updates) if (this.takes(id)) this.model.setPresence(id, presence)
   }
 
   /** The server stops sending these members' presence: what the page has of it would go stale. The page's own members

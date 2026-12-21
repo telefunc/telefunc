@@ -212,28 +212,22 @@ class PresenceExchange {
     let all: PublishBody | null = null
     let allEntries: PresenceEntry[] | null = null
     for (const [page, wants] of this.pages) {
-      const entries = forPage(changed, wants, page)
       if (!page.takesPresence()) {
-        if (entries.length > 0) this.catchingUp.add(page)
+        if (!this.catchingUp.has(page) && forPage(changed, wants, page).length > 0) this.catchingUp.add(page)
         continue
       }
-      if (this.catchingUp.delete(page)) {
-        allEntries ??= this.allEntries()
-        const kept = forPage(allEntries, wants, page)
-        if (kept.length === allEntries.length) {
-          all ??= presenceBody({ __r: 'presence', entries: allEntries, all: true })
-          page.relayEventBody(all)
-        } else {
-          page.relayEventBody(presenceBody({ __r: 'presence', entries: kept, all: true }))
-        }
-        continue
-      }
-      if (entries.length === 0) continue
-      if (entries.length === changed.length) {
-        delta ??= presenceBody({ __r: 'presence', entries: changed })
-        page.relayEventBody(delta)
+      const full = this.catchingUp.delete(page)
+      const source = full ? (allEntries ??= this.allEntries()) : changed
+      const entries = forPage(source, wants, page)
+      if (!full && entries.length === 0) continue
+      if (entries.length !== source.length) {
+        page.relayEventBody(presenceBody(full ? { __r: 'presence', entries, all: true } : { __r: 'presence', entries }))
+      } else if (full) {
+        all ??= presenceBody({ __r: 'presence', entries: source, all: true })
+        page.relayEventBody(all)
       } else {
-        page.relayEventBody(presenceBody({ __r: 'presence', entries }))
+        delta ??= presenceBody({ __r: 'presence', entries: source })
+        page.relayEventBody(delta)
       }
     }
   }

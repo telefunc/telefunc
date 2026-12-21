@@ -132,8 +132,8 @@ class RoomState {
   private readonly presenceListeners: Listeners<() => void> = new Listeners()
   /** How many members have an `onPresence()` listener. */
   private presenceMembers = 0
-  /** Whose presence listeners fire at the end of the task: a member's, or the room's for `null`. */
-  private readonly presenceDue = new Set<MemberEntry | null>()
+  /** The presence listener lists that fire at the end of the task: the room's, or a member's. */
+  private readonly presenceDue = new Set<Listeners<() => void>>()
   private readonly owner: RoomStateOwner
   /** The owner's `reportCallbackError`, bound once for every listener call. */
   private readonly reportError: (error: unknown) => void
@@ -272,7 +272,7 @@ class RoomState {
   /** `cb` is fired at the end of the task too, so it can deliver the presence as it is then. */
   onPresence(cb: () => void, opts: ListenerOptions | undefined, adder: Adder): () => void {
     const stop = this.register(this.presenceListeners, cb, { adder, options: opts })
-    this.presenceSoon(null)
+    this.presenceSoon(this.presenceListeners)
     return stop
   }
 
@@ -306,7 +306,7 @@ class RoomState {
   ): () => void {
     if (registration.entry.left) return makeDisposer()
     const stop = this.registerMember(event, cb, registration)
-    if (event === 'presence') this.presenceSoon(registration.entry)
+    if (event === 'presence') this.presenceSoon(this.memberListeners.get(registration.entry)?.presence)
     return stop
   }
 
@@ -321,7 +321,7 @@ class RoomState {
   // Each of these tells one change of the model, while this state has a listener.
   /** What `snapshot()` shows changed, which may change the presence `onPresence()` lists. */
   changed(): void {
-    this.presenceSoon(null)
+    this.presenceSoon(this.presenceListeners)
     if (this.changeDue) return
     this.changeDue = true
     queueMicrotask(() => {
@@ -331,8 +331,8 @@ class RoomState {
   }
 
   presenceChanged(entry: MemberEntry): void {
-    this.presenceSoon(null)
-    this.presenceSoon(entry)
+    this.presenceSoon(this.presenceListeners)
+    this.presenceSoon(this.memberListeners.get(entry)?.presence)
   }
 
   /** A visible member joined. */
@@ -440,26 +440,18 @@ class RoomState {
     return listeners
   }
 
-  /** A member's presence listeners, or the room's for `null`. */
-  private presenceListenersOf(entry: MemberEntry | null): Listeners<() => void> | null {
-    return entry === null ? this.presenceListeners : (this.memberListeners.get(entry)?.presence ?? null)
-  }
-
-  /** Fires `entry`'s presence listeners at the end of the task, with the others due by then. */
-  private presenceSoon(entry: MemberEntry | null): void {
-    if (!this.presenceListenersOf(entry)?.size) return
+  /** Fires the listeners of `list` at the end of the task, with the others due by then. */
+  private presenceSoon(list: Listeners<() => void> | undefined): void {
+    if (!list?.size) return
     if (this.presenceDue.size === 0) queueMicrotask(() => this.firePresence())
-    this.presenceDue.add(entry)
+    this.presenceDue.add(list)
   }
 
   private firePresence(): void {
     // A listener may add another, which is due at the end of the next task.
     const due = [...this.presenceDue]
     this.presenceDue.clear()
-    for (const entry of due) {
-      const listeners = this.presenceListenersOf(entry)
-      if (listeners) this.fireAll(listeners)
-    }
+    for (const list of due) this.fireAll(list)
   }
 
   private registerRoomTrack(listener: TrackListener, opts: ListenerOptions | undefined, adder: Adder): () => void {

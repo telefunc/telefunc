@@ -5,6 +5,7 @@ import { assertUsage } from '../utils/assert.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { type TrackKey } from '../shared/binary.js'
 import { ownMessage } from '../shared/arguments.js'
+import { HIDDEN_PRESENCE_MESSAGE } from '../shared/errors.js'
 import {
   type MemberMetaUpdate,
   type ParticipantStubMetadata,
@@ -72,7 +73,10 @@ class ServerLocalParticipant extends ParticipantBase<RoomHandle> {
     this.holder?.demandChanged(track, change)
   }
 
-  protected override _onPresenceWritten(): void {
+  /** The exchange sends it at its tick, and the client holding it hears it too. */
+  protected _sendPresence(serialized: string | null): void {
+    assertUsage(this.link.model.memberHidden(this.id) !== true, HIDDEN_PRESENCE_MESSAGE)
+    this.link.replica.presenceExchange.set(this.id, serialized)
     this.holder?.presenceChanged()
   }
 
