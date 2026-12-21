@@ -1,4 +1,4 @@
-export { readLive, currentQuery }
+export { readLive, currentQuery, withoutCurrentQuery }
 export type { LiveQuery, QueryWatch }
 
 // The `Live` it resolves to can be sent.
@@ -15,7 +15,7 @@ type RequestContext = { onClose(callback: () => void): void }
 
 /** The `.live()` query running now: the statements it sends record their reads on it, whichever copy of this package
  *  captures them. */
-const running = processWide('running', () => new AsyncLocalStorage<LiveQuery>())
+const running = processWide('running', () => new AsyncLocalStorage<LiveQuery | undefined>())
 
 /** The reads of each `.live()` query whose `Live` nobody sent, released once the query is collected. */
 const queryFinalizer = processWide(
@@ -65,6 +65,12 @@ async function readLiveWith<T>(
 
 function currentQuery(): LiveQuery | undefined {
   return running.getStore()
+}
+
+/** Runs `fn` as if no `.live()` query were running: on Node 22, what it starts to outlive the query (a subscription, a
+ *  load others wait on) would keep the query from being collected. */
+function withoutCurrentQuery<T>(fn: () => T): T {
+  return running.run(undefined, fn)
 }
 
 /** The live reads of one `.live()` query: until its `Live` is sent, then while a client holds it. */

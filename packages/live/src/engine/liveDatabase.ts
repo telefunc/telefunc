@@ -10,7 +10,7 @@ import { ChangeFeed, type Watching } from '../feed/changeFeed.js'
 import { operandValues, type OperandValue } from '../match/operands.js'
 import type { ReadShape } from '../match/readShape.js'
 import { Router } from '../match/router.js'
-import { currentQuery, type LiveQuery } from './liveQuery.js'
+import { currentQuery, withoutCurrentQuery, type LiveQuery } from './liveQuery.js'
 import { ConnectionSession, named, type Pool, type SessionOwner } from './connection.js'
 import {
   apply,
@@ -218,7 +218,8 @@ class LiveDatabase {
       const { generation } = this
       if (host.loadingCatalog?.generation !== generation) {
         const asSessionsStart = this.session(connection).answersAsOthers()
-        host.loadingCatalog = { generation, catalog: this.engine.loadCatalog(query), asSessionsStart }
+        const catalog = withoutCurrentQuery(() => this.engine.loadCatalog(query))
+        host.loadingCatalog = { generation, catalog, asSessionsStart }
       }
       const loading = host.loadingCatalog
       try {
@@ -910,7 +911,7 @@ class LiveDatabase {
     const tables =
       alsoReads === 'all' ? [...this.catalog!.tables.keys()] : [...aliases.map((alias) => alias.table.id), ...alsoReads]
     const feed = this.feedOf(this.host())
-    return () => feed.watch(['*', ...tables])
+    return () => withoutCurrentQuery(() => feed.watch(['*', ...tables]))
   }
 }
 
