@@ -26,7 +26,6 @@ import {
 } from '../../wire/envelope.js'
 import { createPushReadableStream, type PushReadableStream } from '../../../utils/pushReadableStream.js'
 import { PathEstimate } from '../../flowControl/PathEstimate.js'
-import type { Ask } from '../../flowControl/Demands.js'
 import { countsFrontier, eventBytes, recordBytes } from '../../wire/carrierBytes.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../../wire/requestKind.js'
 import type { Session } from './Session.js'
@@ -34,7 +33,7 @@ import { decode, encode, isOneFrame, messageFrames, type DecodedFrame } from '..
 import { Fragments } from '../../wire/fragments.js'
 import { StreamSender } from '../../wire/StreamSender.js'
 import { TAG, isPublishBody, isSequencedTag } from '../../wire/tags.js'
-import { readTag, readU16 } from '../../wire/header.js'
+import { SEQ_OFFSET, readTag, readU16, readU32 } from '../../wire/header.js'
 import { pairPublishes } from './pairPublishes.js'
 import { WireLink } from './WireLink.js'
 import type { ReconciledPayload } from '../../wire/payloads.js'
@@ -80,15 +79,12 @@ type OpenState =
 
 const IDLE: OpenState = { tag: 'idle' }
 
-/** The demands a batch POST carries: its entry, and what the link gives back where the server never read it. */
-type BatchAsk = { entry: OutboxEntry; ask: Ask }
-
 /** A batch POST: the entries it carried, those of them that rode, the demands among them, its body's size, when it
  *  started, and whether it carried a RECONCILE. */
 type BatchPost = {
   queued: OutboxEntry[]
   rode: OutboxEntry[]
-  ask: BatchAsk | null
+  ask: OutboxEntry | null
   bytes: number
   startedAt: number
   reconcile: boolean
@@ -725,7 +721,7 @@ class SseTransport implements UpgradeSource {
   /** Isolate stalled data. Count metadata and record lengths against the POST limit (only a single oversized first entry
    *  may pass it). Budget data, then demands, then riders, but write riders ahead of demands; BARRIER goes last, once
    *  nothing else waits. */
-  private takeOutboxHead(): { queued: OutboxEntry[]; rode: OutboxEntry[]; ask: BatchAsk | null } {
+  private takeOutboxHead(): { queued: OutboxEntry[]; rode: OutboxEntry[]; ask: OutboxEntry | null } {
     const post: PostFill = { body: encodeSseRequestMetadata({ connId: this.connId }).byteLength, frames: 0 }
     const { uplinkEnd } = this
     const sealing = uplinkEnd.tag === 'sealing' ? uplinkEnd.last : null
@@ -734,7 +730,7 @@ class SseTransport implements UpgradeSource {
     const ask = this.takeDemands(post, waits)
     const rode = this.takeRiders(post)
     const queued = taken.concat(rode)
-    if (ask !== null) queued.push(ask.entry)
+    if (ask !== null) queued.push(ask)
     const leftBehind = this.carried.length > 0 || this.held.length > 0 || this.link.ingress.owes
     const last = left.length === 1 && !leftBehind ? left[0] : undefined
     if (uplinkEnd.tag === 'sealing' && last === sealing && this.fitsPost(post, U32_SIZE + last.frame.byteLength)) {
@@ -781,13 +777,13 @@ class SseTransport implements UpgradeSource {
 
   /** The RECEIPT_REQ that goes behind the data `post` takes, where it fits: it names each channel whose credit ran out
    *  once, but a channel out of bytes alone only once none of its data `waits` for a later POST (`Demands.take`). */
-  private takeDemands(post: PostFill, waits: (ix: number) => boolean): BatchAsk | null {
+  private takeDemands(post: PostFill, waits: (ix: number) => boolean): OutboxEntry | null {
     const room = post.frames === 0 ? Number.POSITIVE_INFINITY : this.owner.ssePostLimit - post.body - U32_SIZE
     const ask = this.link.demands.take(waits, room)
     if (ask === null) return null
-    post.body += U32_SIZE + ask.frame.byteLength
+    post.body += U32_SIZE + ask.byteLength
     post.frames++
-    return { entry: { frame: ask.frame, deadline: performance.now() }, ask }
+    return { frame: ask, deadline: performance.now() }
   }
 
   /** Whether channel `ix`'s data waits for a later batch POST: among `entries`, or held. */
@@ -922,7 +918,7 @@ class SseTransport implements UpgradeSource {
       // Refused whole, for its size: the server has none of it, and its frames go again in smaller POSTs, the data it still
       // lacks once the wait the answer asked for is out; the ones that rode ride again.
       if (queued.length > 1) {
-        const rest = this.giveBack(post)
+        const rest = this.parkRiders(post)
         if (answer.retryAfterMs > 0) this.hold(rest, answer.retryAfterMs)
         else this.requeue(rest.filter((entry) => !isSequenced(entry) || this.owner.stillOwed(entry.frame)))
         return
@@ -939,12 +935,12 @@ class SseTransport implements UpgradeSource {
     const frames = queued.map(({ frame }) => frame)
     // Every channel whose data it refused ended: the wire goes on without that data.
     if (counted !== null && !this.owner.onTransportRefused(frames, counted)) {
-      return this.requeue(this.giveBack(post).filter((entry) => !isSequenced(entry)))
+      return this.requeue(this.parkRiders(post).filter((entry) => !isSequenced(entry)))
     }
     const cause = stalledPostCause(answer)
     if (cause !== null && this.carriesStalledOnly(queued)) {
       return this.hold(
-        this.giveBack(post),
+        this.parkRiders(post),
         Math.max(this.owner.onStalledPostLost(cause), answer?.tag === 'refused' ? answer.retryAfterMs : 0),
       )
     }
@@ -952,16 +948,17 @@ class SseTransport implements UpgradeSource {
     this.owner.onTransportClosed(this, endOf(answer))
   }
 
-  /** Puts the frames that rode `post` back to ride the next one and its demands back to its link (`Demands.putBack`),
-   *  and returns the rest of what it carried. */
-  private giveBack({ queued, rode, ask }: BatchPost): OutboxEntry[] {
-    if (ask !== null) this.link.demands.putBack(ask.ask)
-    const first = rode[0] ?? ask?.entry
-    if (first === undefined) return queued
+  /** Puts the frames that rode `post` back to ride the next one, and returns the rest of what it carried but its
+   *  demands: no receipt answers their mark, and the server grants as it reads the data again. */
+  private parkRiders({ queued, rode, ask }: BatchPost): OutboxEntry[] {
+    if (ask !== null) this.link.path.forget(readU32(ask.frame, SEQ_OFFSET))
+    const rest = ask === null ? queued : queued.filter((entry) => entry !== ask)
+    const [first] = rode
+    if (first === undefined) return rest
     this.carried = rode.concat(this.carried)
-    const start = queued.indexOf(first)
+    const start = rest.indexOf(first)
     assert(start !== -1)
-    return queued.slice(0, start).concat(queued.slice(start + rode.length + (ask === null ? 0 : 1)))
+    return rest.slice(0, start).concat(rest.slice(start + rode.length))
   }
 
   /** Whether `queued` carries sequenced data, all of channels whose data the server hasn't confirmed since a loss. */
