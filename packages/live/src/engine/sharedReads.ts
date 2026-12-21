@@ -15,8 +15,6 @@ type Joined = Promise<{ result: unknown } | undefined>
 /** A live read in the router and the `.live()` queries watching it: identical reads share one. */
 class WatchedRead {
   readonly read: LiveRead
-  /** Settles once the other servers' changes to its tables reach this one: until then its result may lack one. */
-  readonly unconfirmed: Promise<void> | undefined
   private readonly router: Router
   /** Listens to the other servers' changes to its tables (`ChangeFeed.watch()`), once more on each call. */
   private readonly listen: () => Watching
@@ -37,7 +35,6 @@ class WatchedRead {
     this.router = router
     this.listen = listen
     this.watching = listen()
-    this.unconfirmed = this.watching.unconfirmed
     router.add(this.read)
   }
 
@@ -66,10 +63,9 @@ class WatchedRead {
     this.watching.release()
   }
 
-  /** Listens to its tables until the returned function is called, watched or not. */
-  keepListening(): () => void {
-    const watching = this.listen()
-    return () => watching.release()
+  /** Listens to its tables until the returned `Watching` is released, watched or not. */
+  keepListening(): Watching {
+    return this.listen()
   }
 
   /** The statement failed: nobody watches what it read. */

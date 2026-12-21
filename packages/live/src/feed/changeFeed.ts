@@ -1,10 +1,8 @@
-export { ChangeFeed }
-export type { Watching }
+export { ChangeFeed, Watching }
 
 import type { BroadcastTransport } from 'telefunc'
 import {
   getBroadcastPlane,
-  markHandled,
   transportBroadcastPlane,
   unrefTimer,
   type BackendSubscription,
@@ -13,9 +11,6 @@ import {
 import { coarsen, PRECISION_BUDGET, SCHEMA_CHANGE, type Change } from '../core/vocabulary.js'
 
 type Message = { origin: string; changes: Change[] }
-
-/** Tables listened to until `release()`; `unconfirmed`, while a change to one may not arrive yet, settles once it can. */
-type Watching = { unconfirmed: Promise<void> | undefined; release(): void }
 
 /** A table's subscription, how many `Watching` hold it, and what stops following its state. */
 type Listening = { subscription: BackendSubscription; holders: number; stopFollowing: () => void }
@@ -58,7 +53,7 @@ class ChangeFeed {
   /** Listens to `tables`' changes, a table until no `Watching` holds it. The schema's (`*`) stay listened to: the
    *  catalog kept here needs another host's schema change. */
   watch(tables: Iterable<string>): Watching {
-    const establishing: Promise<void>[] = []
+    const subscriptions = new Set<BackendSubscription>()
     const held: [string, Listening][] = []
     for (const table of tables) {
       const listening = this.listening.get(table) ?? this.subscribe(table)
@@ -66,17 +61,11 @@ class ChangeFeed {
         listening.holders++
         held.push([table, listening])
       }
-      if (listening.subscription.state() !== 'ready') establishing.push(listening.subscription.ready)
+      subscriptions.add(listening.subscription)
     }
-    let released = false
-    const release = () => {
-      if (released) return
-      released = true
+    return new Watching(subscriptions, () => {
       for (const [table, listening] of held) if (--listening.holders === 0) this.stop(table, listening)
-    }
-    // A read that failed doesn't wait for it.
-    const unconfirmed = establishing.length === 0 ? undefined : markHandled(Promise.all(establishing).then(() => {}))
-    return { unconfirmed, release }
+    })
   }
 
   publish(changes: Change[]): void {
@@ -181,6 +170,71 @@ class ChangeFeed {
 
   private route(table: string) {
     return { key: `@telefunc/live:${this.database}:${table}`, kind: 'text' } as const
+  }
+}
+
+/** Tables listened to until `release()`. */
+class Watching {
+  private readonly subscriptions: Set<BackendSubscription>
+  private readonly letGo: () => void
+  private isReleased = false
+  /** What stops each `confirm()` still waiting. */
+  private readonly confirming = new Set<() => void>()
+
+  constructor(subscriptions: Set<BackendSubscription>, letGo: () => void) {
+    this.subscriptions = subscriptions
+    this.letGo = letGo
+  }
+
+  /** Whether another host's change to its tables reaches this one now. */
+  get isConfirmed(): boolean {
+    for (const subscription of this.subscriptions) if (subscription.state() !== 'ready') return false
+    return true
+  }
+
+  /** Calls `onReady` once another host's change to its tables reaches this one, or `onError` once one never can.
+   *  Returns what stops waiting: it holds no promise, so a caller that stops is let go of. */
+  confirm(onReady: () => void, onError: (err: unknown) => void): () => void {
+    const stops: (() => void)[] = []
+    const stop = () => {
+      this.confirming.delete(stop)
+      for (const stopFollowing of stops) stopFollowing()
+    }
+    let remaining = 0
+    for (const subscription of this.subscriptions) {
+      const state = subscription.state()
+      if (state === 'ready') continue
+      if (state === 'closed') {
+        if (!subscription.failure) continue
+        stop()
+        onError(subscription.failure)
+        return stop
+      }
+      remaining++
+      const stopFollowing = subscription.onStateChange((state) => {
+        if (state !== 'ready' && state !== 'closed') return
+        // Once: a subscription lost and ready again isn't counted twice.
+        stopFollowing()
+        if (state === 'closed' && subscription.failure) {
+          stop()
+          onError(subscription.failure)
+        } else if (--remaining === 0) {
+          stop()
+          onReady()
+        }
+      })
+      stops.push(stopFollowing)
+    }
+    if (remaining === 0) onReady()
+    else this.confirming.add(stop)
+    return stop
+  }
+
+  release(): void {
+    if (this.isReleased) return
+    this.isReleased = true
+    for (const stop of this.confirming) stop()
+    this.letGo()
   }
 }
 

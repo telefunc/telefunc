@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { config, type BroadcastTransport } from 'telefunc'
 import type { Change } from '../core/vocabulary.js'
-import { ChangeFeed } from './changeFeed.js'
+import { ChangeFeed, type Watching } from './changeFeed.js'
 
 type Listener = (payload: string, info: { seq: number; timestamp: number }) => void
 
@@ -125,18 +125,21 @@ describe('ChangeFeed', () => {
       },
     } as unknown as BroadcastTransport
     const feed = new ChangeFeed(transport, 'app', () => {})
-    let confirmed = false
-    void feed.watch(['public.todos']).unconfirmed!.then(() => (confirmed = true))
+    const confirmed = (watching: Watching) =>
+      new Promise<void>((resolve, reject) => void watching.confirm(resolve, reject))
+    let isConfirmed = false
+    const todos = feed.watch(['public.todos'])
+    void confirmed(todos).then(() => (isConfirmed = true))
     await Promise.resolve()
-    expect(confirmed).toBe(false)
+    expect([isConfirmed, todos.isConfirmed]).toEqual([false, false])
     confirmations[0]!.resolve()
-    await vi.waitFor(() => expect(confirmed).toBe(true))
-    expect(feed.watch(['public.todos']).unconfirmed).toBeUndefined()
+    await vi.waitFor(() => expect(isConfirmed).toBe(true))
+    expect(feed.watch(['public.todos']).isConfirmed).toBe(true)
 
-    const refused = feed.watch(['public.notes']).unconfirmed!
+    const refused = confirmed(feed.watch(['public.notes']))
     confirmations[1]!.reject(new Error('refused'))
     await expect(refused).rejects.toHaveProperty('cause.message', 'refused')
-    const again = feed.watch(['public.notes']).unconfirmed!
+    const again = confirmed(feed.watch(['public.notes']))
     confirmations[2]!.resolve()
     await expect(again).resolves.toBeUndefined()
     // The refusal, reported as any Broadcast subscription's, and the failed release.

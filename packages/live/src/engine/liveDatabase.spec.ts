@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 // Installs telefunc's async context, which a host's calls run in.
-import { config, REQUEST_CONTEXT, type BroadcastTransport, type ServerReplacerContext } from 'telefunc'
+import { config, REQUEST_CONTEXT, serve, type BroadcastTransport, type ServerReplacerContext } from 'telefunc'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import type { Catalog } from '../core/catalog.js'
 import { liveDatabaseOfFile } from '../drivers/nodeSqlite.js'
@@ -255,6 +255,49 @@ describe('a `.live()` query waiting for its listener to be confirmed', () => {
     gate.open()
     const rows = await stayed.reading
     expect([rows.data, left.selects, stayed.selects]).toEqual([[{ id: 1, x: 'a' }], 1, 2])
+  })
+})
+
+describe('a `.live()` query whose client leaves while the broker opens its listeners', () => {
+  it("lets go of the client's request, while the schema's listener never opens and another call still waits", async () => {
+    const transport = {
+      listen: () => ({ opened: new Promise<void>(() => {}), unsubscribe() {} }),
+      listenBinary: () => () => {},
+      send: () => ({ seq: 0, timestamp: 0 }),
+      sendBinary: () => ({ seq: 0, timestamp: 0 }),
+    } as unknown as BroadcastTransport
+    const db = open('left-requests', { transport })
+    const telefunctions = {
+      rows: async () => {
+        await Promise.resolve()
+        return await readT(db)
+      },
+    }
+    const requests: WeakRef<Request>[] = []
+    // In a function of its own: the test's frame doesn't hold the request.
+    const call = (client: AbortController) => {
+      const request = new Request('http://localhost/_telefunc', {
+        method: 'POST',
+        headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
+        body: JSON.stringify({ name: 'rows', args: [] }),
+        signal: client.signal,
+      })
+      requests.push(new WeakRef(request))
+      return serve({ request, telefunctions })
+    }
+    const stayed = new AbortController()
+    const waiting = call(stayed)
+    for (let i = 0; i < 32; i++) {
+      const client = new AbortController()
+      const answered = call(client)
+      await new Promise((resolve) => setTimeout(resolve, 12))
+      client.abort()
+      await answered
+    }
+    await collectGarbage()
+    expect(requests.slice(1).filter((request) => request.deref()).length).toBeLessThanOrEqual(1)
+    stayed.abort()
+    await waiting
   })
 })
 

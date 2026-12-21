@@ -8,6 +8,7 @@ import { getRawContext, REQUEST_CONTEXT } from 'telefunc'
 import { assertUsage } from '../util/assert.js'
 import { LiveCell, type Live, type LiveSource } from '../live/live.js'
 import { processWide } from '../util/processWide.js'
+import type { Watching } from '../feed/changeFeed.js'
 import type { WatchedRead } from './sharedReads.js'
 import { staleSignals } from '../live/staleSignals.js'
 
@@ -45,17 +46,18 @@ async function readLiveWith<T>(
     // Awaited inside the scope: an ORM's query (a Drizzle builder, a Prisma `all()`) runs when awaited.
     const value = await running.run(live, async () => await query())
     assertUsage(live.hasReads(), `.live() sent no query through a database wrapped by ${wrapper}`)
-    if (live.unconfirmed.size === 0) return new LiveCell(value, [live])
+    const unconfirmed = live.unconfirmed()
+    if (unconfirmed.length === 0) return new LiveCell(value, [live])
     if (!request) {
       // On Deno, maybe SSR or a script, which must not wait for other servers' changes: a client that got the `Live`
       // fetches again once none can be missed.
-      void confirmLater(live.watch, [...live.unconfirmed])
+      live.watch.confirmLater(live.takeListening())
       return new LiveCell(value, [live])
     }
     // A read may have missed another server's change: the query runs again once none can be missed.
     live.release()
     // A client that left gets no answer.
-    if (!(await confirmedUnlessAborted(live.unconfirmed, request.abortSignal))) return new LiveCell(value, [live])
+    if (!(await confirmedUnlessAborted(unconfirmed, request.abortSignal))) return new LiveCell(value, [live])
     return await readLiveWith(request, query, wrapper)
   } finally {
     // Its tables were listened to until another run's reads listen to them, or no read can.
@@ -63,35 +65,46 @@ async function readLiveWith<T>(
   }
 }
 
-/** Whether `unconfirmed` settled before `signal` aborted. */
-async function confirmedUnlessAborted(
-  unconfirmed: Iterable<Promise<void>>,
-  signal: AbortSignal | undefined,
-): Promise<boolean> {
+/** Whether `watchings` were confirmed before `signal` aborted; throws once one of them can't be. */
+async function confirmedUnlessAborted(watchings: Watching[], signal: AbortSignal | undefined): Promise<boolean> {
   if (signal?.aborted) return false
-  let onAbort = () => {}
-  const aborted = new Promise<void>((resolve) => {
-    onAbort = resolve
-    signal?.addEventListener('abort', onAbort, { once: true })
-  })
+  const { promise, resolve, reject } = Promise.withResolvers<boolean>()
+  const onAbort = () => resolve(false)
+  signal?.addEventListener('abort', onAbort, { once: true })
+  const stop = confirmAll(watchings, () => resolve(true), reject)
   try {
-    await Promise.race([Promise.all(unconfirmed), aborted])
+    return await promise
   } finally {
+    stop()
     signal?.removeEventListener('abort', onAbort)
   }
-  return !signal?.aborted
 }
 
-/** Holds the watch, not the query: a `Live` nobody sends is collected even if `unconfirmed` never settles. */
-async function confirmLater(watch: QueryWatch, unconfirmed: Promise<void>[]): Promise<void> {
-  try {
-    await Promise.all(unconfirmed)
-  } catch (err) {
-    watch.fail(err)
-    return
+/** Calls `onReady` once all of `watchings` are confirmed, or `onError` once one of them can't be. Returns what stops
+ *  waiting. */
+function confirmAll(watchings: Watching[], onReady: () => void, onError: (err: unknown) => void): () => void {
+  const stops: (() => void)[] = []
+  let isWaiting = true
+  const stop = () => {
+    isWaiting = false
+    for (const stopConfirming of stops) stopConfirming()
   }
-  // Its snapshot may lack a change made meanwhile.
-  watch.changed()
+  let remaining = watchings.length
+  const confirmed = () => {
+    if (--remaining > 0 || !isWaiting) return
+    stop()
+    onReady()
+  }
+  const failed = (err: unknown) => {
+    if (!isWaiting) return
+    stop()
+    onError(err)
+  }
+  for (const watching of watchings) {
+    if (!isWaiting) break
+    stops.push(watching.confirm(confirmed, failed))
+  }
+  return stop
 }
 
 function currentQuery(): LiveQuery | undefined {
@@ -108,10 +121,8 @@ function withoutCurrentQuery<T>(fn: () => T): T {
 class LiveQuery implements LiveSource {
   /** What its reads hold of it. */
   readonly watch = new QueryWatch(new WeakRef(this))
-  /** Its reads' `WatchedRead.unconfirmed`. */
-  readonly unconfirmed = new Set<Promise<void>>()
-  /** While `readLive()` runs it: what stops listening to its reads' tables, watched or not. */
-  private listening: (() => void)[] | undefined = []
+  /** While `readLive()` runs it: what listens to its reads' tables, watched or not. */
+  private listening: Watching[] | undefined = []
   private readonly listeners = new Set<() => void>()
   private recorded = false
   private isChanged = false
@@ -130,7 +141,6 @@ class LiveQuery implements LiveSource {
   add(read: WatchedRead): void {
     this.recorded = true
     this.listening?.push(read.keepListening())
-    if (read.unconfirmed) this.unconfirmed.add(read.unconfirmed)
     if (this.isChanged) read.unwatch(this.watch)
     else this.watch.reads.add(read)
   }
@@ -177,8 +187,20 @@ class LiveQuery implements LiveSource {
     this.watch.release()
   }
 
+  /** What listens to tables of its reads that another host's change may not reach yet. */
+  unconfirmed(): Watching[] {
+    return this.listening?.filter((watching) => !watching.isConfirmed) ?? []
+  }
+
+  /** Hands over what listens to its reads' tables: `stopListening()` no longer releases it. */
+  takeListening(): Watching[] {
+    const listening = this.listening ?? []
+    this.listening = []
+    return listening
+  }
+
   stopListening(): void {
-    for (const stop of this.listening ?? []) stop()
+    for (const watching of this.listening ?? []) watching.release()
     this.listening = undefined
   }
 }
@@ -188,6 +210,9 @@ class LiveQuery implements LiveSource {
 class QueryWatch {
   readonly reads = new Set<WatchedRead>()
   private query: WeakRef<LiveQuery> | LiveQuery
+  /** On Deno: what listens to its reads' tables until it's released (`confirmLater()`). */
+  private handoff: Watching[] = []
+  private stopConfirming = () => {}
 
   constructor(query: WeakRef<LiveQuery>) {
     this.query = query
@@ -214,14 +239,27 @@ class QueryWatch {
   release(): void {
     for (const read of this.reads) read.unwatch(this)
     this.reads.clear()
+    this.stopConfirming()
+    for (const watching of this.handoff.splice(0)) watching.release()
+  }
+
+  /** On Deno, its reads' tables may not be listened to yet: a client that gets its `Live` fetches again once they are.
+   *  Holds `watchings` until released. */
+  confirmLater(watchings: Watching[]): void {
+    this.handoff = watchings
+    // Its snapshot may lack a change made meanwhile.
+    this.stopConfirming = confirmAll(
+      watchings,
+      () => this.changed(),
+      (err) => this.fail(err),
+    )
   }
 
   /** Its tables can't be listened to: sending its `Live` throws `err`, and a client that got it fetches again. */
   fail(err: unknown): void {
-    if (this.query instanceof WeakRef) {
-      this.query.deref()?.fail(err)
-      this.release()
-    } else this.query.changed()
+    this.release()
+    if (this.query instanceof WeakRef) this.query.deref()?.fail(err)
+    else this.query.changed()
   }
 
   /** The response ended without sending its `Live`. */
