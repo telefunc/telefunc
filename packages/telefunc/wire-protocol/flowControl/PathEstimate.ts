@@ -519,8 +519,9 @@ class PathEstimate {
     // Its last ms holds no value: a timer may wake that early, and the wait the value then asks for is 0.
     const ahead = now < this.lossyAt - CLOCK_MS
     const paced = ahead && (gain < 1 || flight >= this.capacity * this.baseRtt)
-    // A round trip's worth, and what goes while the receipts of a cadence gather.
-    const allowance = this.capacity * (this.baseRtt + cadence + this.feedbackGap)
+    // A round trip's worth at the round's pace, the capacity's at least, and what goes while the receipts of a cadence
+    // gather: a probe held to the capacity's would be read back at the capacity, and never raise it.
+    const allowance = Math.max(rate, this.capacity) * (this.baseRtt + cadence + this.feedbackGap)
     if (flight > 0 && (paced || allowance <= flight)) return this.holdsLossy(now)
     // One that goes ahead of the pace, on an empty path or one not yet full, owes it nothing: the pace runs on from now.
     this.lossyAt = (ahead ? now : Math.max(this.lossyAt, now)) + bytes / rate
