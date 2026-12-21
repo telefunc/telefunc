@@ -287,12 +287,12 @@ class CloudflareBroadcastMember {
   /** Releases the route's presence as many times as it takes, whoever waits for it. */
   private removeUntilDone(memberRoute: MemberRoute): Promise<void> {
     const request = this.leaseRequest(memberRoute)
+    const name = this.broadcast.authorityName(memberRoute.route.key)
     const release = (deadline: number) =>
-      this.write(memberRoute.route, (authority, order) => authority.telefuncBroadcastRelease({ ...request, order }), {
+      this.write(name, (authority, order) => authority.telefuncBroadcastRelease({ ...request, order }), {
         deadline,
         paused: true,
       })
-    const name = this.broadcast.authorityName(memberRoute.route.key)
     return this.grants.removeUntilDone(release, () => this.links.pausedFor(name))
   }
 
@@ -310,7 +310,7 @@ class CloudflareBroadcastMember {
       paused: true,
     }
     return this.write(
-      memberRoute.route,
+      this.broadcast.authorityName(memberRoute.route.key),
       (authority, order) => {
         memberRoute.holding()
         return retry === undefined
@@ -324,29 +324,28 @@ class CloudflareBroadcastMember {
   private async renew(memberRoute: MemberRoute): Promise<LeaseRenewed> {
     const request = this.leaseRequest(memberRoute)
     const sentAt = Date.now()
-    const { key } = memberRoute.route
+    const name = this.broadcast.authorityName(memberRoute.route.key)
     const renewed = await this.broadcast.callAuthority({
       links: this.links,
-      key,
+      name,
       locationHint: this.locatedBucket,
       invoke: (authority) => authority.telefuncBroadcastRenew(request),
       options: { deadline: sentAt + LEASE_RENEW_EVERY_MS, paused: true },
     })
-    if (renewed === 'renewed') this.grants.counted(this.broadcast.authorityName(key), sentAt)
+    if (renewed === 'renewed') this.grants.counted(name, sentAt)
     return renewed
   }
 
-  /** Through the DO's links, with its grant at the key's authority and its next order there. */
+  /** Through the DO's links, with its grant at the key's authority `name` and its next order there. */
   private write<T>(
-    route: BroadcastRoute,
+    name: string,
     write: (authority: BroadcastLeaseMethods, order: LeaseOrder) => Promise<T | 'regrant'>,
     options: CallOptions,
   ): Promise<T> {
-    const name = this.broadcast.authorityName(route.key)
     const call = <R>(invoke: Invoke<BroadcastLeaseMethods, R> | Promise<Invoke<BroadcastLeaseMethods, R>>) =>
       this.broadcast.callAuthority({
         links: this.links,
-        key: route.key,
+        name,
         locationHint: this.locatedBucket,
         invoke,
         options,

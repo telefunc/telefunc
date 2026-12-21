@@ -18,7 +18,7 @@ import {
   type LeaseOrder,
   type TelefuncExtensionStub,
 } from 'telefunc/__internal'
-import type { DroppedCommit, LaneId, RoomSubscriptionSource } from '../backend/contract.js'
+import type { DroppedCommit, LaneId, ReplacedCommit, RoomSubscriptionSource } from '../backend/contract.js'
 import { encodeLaneKey } from '../backend/laneKey.js'
 import { assert } from '../utils/assert.js'
 import { laneRoute, laneSlot, routeScope, type RouteInstallation } from './routes.js'
@@ -166,7 +166,7 @@ class RoomSessionSubscriptions {
 
   async commitLane(
     args: Parameters<CloudflareRoomAuthorityStub['commitLane']>,
-  ): Promise<CommitWire | DroppedCommit | { kind: 'replaced'; by: CommitWire }> {
+  ): Promise<CommitWire | DroppedCommit | ReplacedCommit> {
     const [commit, payload, opts] = args
     const { lane } = commit
     const target = this.authorityTarget(commit.roomId)
@@ -179,7 +179,9 @@ class RoomSessionSubscriptions {
     if (slot === undefined) return this.member.links.call(target, invoke, { ...options, barrier })
     const outcome = await this.member.links.call(target, invoke, { ...options, slot })
     if (outcome.kind === 'dropped') return outcome
-    return outcome.kind === 'sent' ? outcome.answer : { kind: 'replaced', by: outcome.answer }
+    const { answer } = outcome
+    if (outcome.kind === 'sent' || answer.kind !== 'accepted') return answer
+    return { kind: 'replaced', seq: answer.seq, timestamp: answer.timestamp }
   }
 
   private authorityTarget(roomId: string) {

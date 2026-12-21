@@ -36,7 +36,7 @@ type LinkStub = {
 
 type Frame =
   | { kind: 'publish'; request: BroadcastPublishRequest }
-  | { kind: 'forward'; request: BroadcastForwardRequest }
+  | BroadcastForwardRequest
   | { kind: 'deliver'; delivery: BroadcastDelivery }
   | { kind: 'call'; extension: string; method: string; args: unknown[] }
 
@@ -68,7 +68,7 @@ type BroadcastDelivery = {
 }
 
 /** A delivery to a bucket's member DOs by id. With `settled`, the relay answers once the member calls settle. */
-type BroadcastForwardRequest = BroadcastDelivery & { members: string[]; settled?: true }
+type BroadcastForwardRequest = { kind: 'forward'; delivery: BroadcastDelivery; members: string[]; settled?: true }
 /** What a bucket relay lost of a forward: how many member DOs failed to take it, with the routes an owed one had
  *  no receiver for, and why: the first failure's error, else what had no receiver. */
 type ForwardLoss = { lost: number; reason: CarriedError }

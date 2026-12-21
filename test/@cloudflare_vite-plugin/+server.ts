@@ -66,8 +66,8 @@ export class TelefuncDurableObject extends withTestRpcs(tf.TelefuncDurableObject
 
   /** Test-only: records the forwards and deliveries of the message `/__region-trace` names. */
   private trace(frame: Frame): void {
-    if (frame.kind === 'forward' && isTraced(frame.request)) {
-      regionTrace.forwards.push({ members: frame.request.members })
+    if (frame.kind === 'forward' && isTraced(frame.delivery)) {
+      regionTrace.forwards.push({ members: frame.members })
     }
     if (frame.kind === 'deliver' && isTraced(frame.delivery)) {
       regionTrace.deliveries.push({ member: this.ctx.id.toString(), region: this.region })
@@ -150,7 +150,7 @@ export { TodoListDurableObject } from './database/todoItems'
 type PresenceRequest = { key: string; lease: string }
 type DeliveryRequest = { routes: { key: string }[]; payload: string | Uint8Array }
 type Frame =
-  | { kind: 'forward'; request: DeliveryRequest & { members: string[] } }
+  | { kind: 'forward'; delivery: DeliveryRequest; members: string[] }
   | { kind: 'deliver'; delivery: DeliveryRequest }
   | { kind: 'call' | 'publish' }
 type TakeAnswer = { ok: true; value: unknown } | { ok: false; error: { error: unknown } }

@@ -1,4 +1,4 @@
-export { toggle, hasEntry, toggleEntry, runAll, setChange, withChange }
+export { toggle, hasEntry, toggleEntry, runAll, setChange, applyChange }
 export type { SetChange }
 import { getOrCreate } from 'telefunc/__internal'
 
@@ -38,10 +38,8 @@ function setChange<T>(was: ReadonlySet<T> | undefined, now: ReadonlySet<T>): Set
   return change
 }
 
-/** `was` with `change` applied, as a new set. */
-function withChange<T>(was: ReadonlySet<T> | undefined, { add, remove }: SetChange<T> = {}): Set<T> {
-  const now = new Set(was)
-  for (const value of add ?? []) now.add(value)
-  for (const value of remove ?? []) now.delete(value)
-  return now
+/** Applies `change` to `set`. */
+function applyChange<T>(set: Set<T>, { add, remove }: SetChange<T> = {}): void {
+  for (const value of add ?? []) set.add(value)
+  for (const value of remove ?? []) set.delete(value)
 }
