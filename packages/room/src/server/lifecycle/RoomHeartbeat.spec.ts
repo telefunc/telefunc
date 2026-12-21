@@ -53,7 +53,9 @@ async function heldRoom() {
   const { model, lanePlan, outgoingDemand, demandExchange, authority, hosting } = replicaParts(room)
   // The view's lanes follow the room, and its hosting renews the lease that holds the page's view.
   vi.spyOn(LanePlan.prototype, 'observing', 'get').mockReturnValue(true)
-  vi.spyOn(RoomHosting.prototype, 'maintain').mockImplementation(() => renewLease(plane.direct, room, lease))
+  vi.spyOn(RoomHosting.prototype, 'maintain').mockImplementation(async () => {
+    await renewLease(plane.direct, room, lease)
+  })
   vi.spyOn(AuthoritySync.prototype, 'reconcileMeta').mockImplementation(() => plane.direct.reads.readHead(room.id))
   const checkCoverage = vi.spyOn(AuthoritySync.prototype, 'checkCoverage').mockResolvedValue()
   const heartbeat = new RoomHeartbeat({
