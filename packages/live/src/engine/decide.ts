@@ -69,6 +69,7 @@ type SessionEvent =
   | { kind: 'role'; change: RoleChange }
   | { kind: 'settings'; change: SettingsChange }
   | { kind: 'schema' }
+  | { kind: 'tempDropped' }
 
 /** How to send a statement planned as `plan` on a connection whose session is `session`. */
 function decide(plan: Plan, session: ConnectionSession, facts: Facts): Decision {
@@ -89,6 +90,7 @@ function decide(plan: Plan, session: ConnectionSession, facts: Facts): Decision 
       return asWritten(plan, session, facts)
     case 'session':
     case 'none':
+    case 'tempDropped':
     case 'several':
     case 'logged':
       return asWritten(plan, session, facts)
@@ -137,6 +139,7 @@ function eventsOf(plan: Plan): SessionEvent[] {
   if (settings) events.push({ kind: 'settings', change: settings })
   if (plan.kind === 'transaction') events.push({ kind: 'transaction', plan })
   if (plan.kind === 'unknownWrite' && plan.schemaChange) events.push({ kind: 'schema' })
+  if (plan.kind === 'tempDropped') events.push({ kind: 'tempDropped' })
   return events
 }
 
@@ -151,6 +154,10 @@ function apply(event: SessionEvent, session: ConnectionSession, owner: SessionOw
     case 'schema':
       owner.forgetSchema()
       return session.schemaChanged()
+    case 'tempDropped':
+      // Set up again before the connection's next statement.
+      session.changeLog = undefined
+      return
   }
 }
 
@@ -184,6 +191,7 @@ function changesOf(plan: Plan, catalog: Catalog): Change[] {
     case 'transaction':
     case 'session':
     case 'none':
+    case 'tempDropped':
     case 'several':
       return []
   }
@@ -229,6 +237,7 @@ function sessionChangeOf(plan: Plan): { role?: RoleChange; settings?: SettingsCh
     case 'write':
     case 'transaction':
     case 'none':
+    case 'tempDropped':
     case 'several':
     case 'logged':
       return {}

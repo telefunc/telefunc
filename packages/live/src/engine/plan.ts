@@ -125,6 +125,8 @@ type Plan =
    *  security policy reads). `role`: how its role changes. */
   | { kind: 'session'; settings: SettingsChange; role?: RoleChange }
   | { kind: 'none' }
+  /** `PRAGMA temp_store = …` (SQLite): the connection's TEMP objects, its change log among them, are deleted. */
+  | { kind: 'tempDropped' }
   | { kind: 'several'; plans: Plan[] }
   /** A write whose rows its connection's change log holds (SQLite): those of `tables`; `also`: the tables it may
    *  change besides. */

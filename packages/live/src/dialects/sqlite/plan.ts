@@ -24,14 +24,7 @@ const READING_PRAGMAS = new Set(['table_info', 'table_xinfo', 'table_list', 'ind
   .add('database_list')
 /** Pragmas that set how a connection runs, changing no row and no statement's meaning; `foreign_keys` too, turned on:
  *  every row a key's action changes is in the change log, and without one the catalog knows every key's actions. */
-const SETTING_PRAGMAS = new Set([
-  'busy_timeout',
-  'cache_size',
-  'journal_mode',
-  'synchronous',
-  'temp_store',
-  'mmap_size',
-])
+const SETTING_PRAGMAS = new Set(['busy_timeout', 'cache_size', 'journal_mode', 'synchronous', 'mmap_size'])
 const ON = new Set(['on', 'true', 'yes', '1'])
 
 /** What a statement the parser can't read may have changed: anything, a table or the schema. */
@@ -51,11 +44,11 @@ function planSqlite(text: string, catalog: Catalog): Plan {
   return planOne(statements[0]!, numbered, lowering, catalog)
 }
 
-/** A single `PRAGMA` statement, read from its tokens: the parser takes some of SQLite's spellings only (not
- *  `foreign_keys = ON`, nor `table_info(t)`). `undefined` for other text. */
 /** A pragma's argument: none, `= value` or `(value)`. */
 const PRAGMA_ARGUMENT = /^(?:=([^;]+)|\(([^;]+)\))?$/
 
+/** A single `PRAGMA` statement, read from its tokens: the parser takes some of SQLite's spellings only (not
+ *  `foreign_keys = ON`, nor `table_info(t)`). `undefined` for other text. */
 function planPragma(text: string): Plan | undefined {
   const tokens = tokensOf(text).map((t) => t.word ?? t.text)
   if (tokens[0] !== 'pragma') return undefined
@@ -67,6 +60,7 @@ function planPragma(text: string): Plan | undefined {
   if (assigned === undefined && READING_PRAGMAS.has(name)) return { kind: 'none' }
   if (SETTING_PRAGMAS.has(name)) return { kind: 'none' }
   const value = assigned ?? called
+  if (name === 'temp_store') return value === undefined ? { kind: 'none' } : { kind: 'tempDropped' }
   if (name === 'foreign_keys' && (value === undefined || ON.has(value))) return { kind: 'none' }
   return { kind: 'unknownWrite', tables: 'all', schemaChange: true }
 }

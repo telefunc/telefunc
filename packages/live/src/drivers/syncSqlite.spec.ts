@@ -117,6 +117,17 @@ describe('SQLite capture', () => {
     expect([await replaced(), await missed()]).toEqual([1, 0])
   })
 
+  it('announces a write row by row after a temp_store setting deleted the change log, and after reading it', async () => {
+    for (const pragma of ['PRAGMA temp_store = MEMORY', 'PRAGMA main.temp_store(FILE)', 'PRAGMA temp_store']) {
+      const { db } = open(TWO_ROWS)
+      const one = await watch(db, 'select * from t where id = 1')
+      const two = await watch(db, 'select * from t where id = 2')
+      db.exec(pragma)
+      db.prepare("update t set x = 'c' where id = 1").run()
+      expect([await one(), await two()]).toEqual([1, 0])
+    }
+  })
+
   it('compares a number column with text as SQLite converts it, and text that is no number as unknown', async () => {
     const { db } = open('create table m (amount real); create table t (id integer primary key)')
     const third = await watch(db, 'select * from m where amount = ?', '0.3333333333333333')

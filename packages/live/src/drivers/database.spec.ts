@@ -72,3 +72,26 @@ describe('a SQLite database passed as a Postgres client', () => {
     sqlite.close()
   })
 })
+
+describe('a better-sqlite3 database', () => {
+  it('announces a write row by row after pragma() set temp_store, which deleted the change log', async () => {
+    const sqlite = new Database(':memory:')
+    sqlite.exec("create table t (id integer primary key, x text); insert into t values (1, 'a'), (2, 'b')")
+    const db = drizzleSqlite.liveDrizzle(drizzle({ client: sqlite }))
+    const t = sqliteTable('t', { id: integer('id').primaryKey(), x: text('x') })
+    const stale = [0, 0]
+    for (const id of [1, 2]) {
+      const rows = (await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+        db.select().from(t).where(eq(t.id, id)).live(),
+      )) as LiveCell<unknown[]>
+      rows.onStale(() => stale[id - 1]!++)
+      rows.send()
+    }
+    expect(sqlite.pragma('temp_store = MEMORY')).toEqual([])
+    expect(sqlite.pragma('temp_store', { simple: true })).toBe(2)
+    db.update(t).set({ x: 'c' }).where(eq(t.id, 1)).run()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(stale).toEqual([1, 0])
+    sqlite.close()
+  })
+})

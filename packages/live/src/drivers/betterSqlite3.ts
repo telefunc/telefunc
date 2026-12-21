@@ -19,6 +19,7 @@ type Behavior = 'default' | 'deferred' | 'immediate' | 'exclusive'
 type BetterSqlite3 = {
   prepare(text: string): Prepared
   exec(text: string): unknown
+  pragma(source: string, options?: object): unknown
   transaction(fn: (...args: unknown[]) => unknown): TransactionFunction<Behavior>
   defaultSafeIntegers(toggle?: boolean): BetterSqlite3
   readonly inTransaction: boolean
@@ -38,6 +39,7 @@ function captureBetterSqlite3(db: BetterSqlite3, live: LiveDatabase): void {
   if (CAPTURED in db) return
   const prepare = db.prepare.bind(db)
   const exec = db.exec.bind(db)
+  const pragma = db.pragma.bind(db)
   const transaction = db.transaction.bind(db)
   const defaultSafeIntegers = db.defaultSafeIntegers.bind(db)
   // The mode a statement gets as it's prepared: `new Database()` or `defaultSafeIntegers()` set it.
@@ -90,6 +92,9 @@ function captureBetterSqlite3(db: BetterSqlite3, live: LiveDatabase): void {
     capture.exec(text, [], exec)
     return db
   }
+
+  // `pragma()` runs its statement past `prepare()`.
+  db.pragma = (source: string, options?: object) => capture.exec(`PRAGMA ${source}`, [], () => pragma(source, options))
 
   // `db.transaction(fn)` runs `BEGIN` (or a savepoint, inside another) and its end past `prepare()`.
   db.transaction = capture.transactions(transaction, BEHAVIORS)
