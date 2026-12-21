@@ -48,7 +48,14 @@ function describeError(err: unknown): string {
   const texts: string[] = []
   let error = err
   while (error !== undefined) {
-    texts.push((hasProp(error, 'stack') && String(error.stack)) || String(error))
+    if (hasProp(error, 'stack') && error.stack) {
+      texts.push(String(error.stack))
+    } else if (typeof error === 'object' && error !== null && typeof error.toString !== 'function') {
+      // An object without a prototype, such as one `Object.groupBy()` returns, has no `toString()` for `String()` to call.
+      texts.push(Object.prototype.toString.call(error))
+    } else {
+      texts.push(String(error))
+    }
     error = hasProp(error, 'cause') ? error.cause : undefined
   }
   return texts.join('\n[cause]: ')
