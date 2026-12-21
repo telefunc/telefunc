@@ -104,15 +104,10 @@ class ListenAttempt extends DriverAttempt {
     return Promise.resolve()
   }
 
-  releaseAfterClose(): void {
-    if (this.confirming.attempt === null) return
-    this.confirming.attempt = null
-    this.stop()
-  }
-
   private refused(err: unknown): void {
+    this.confirming.attempt = null
     this.transition('closed', refusal(err))
-    this.releaseAfterClose()
+    this.stop()
   }
 
   /** As the method it is, where `listen()` returned an object. */

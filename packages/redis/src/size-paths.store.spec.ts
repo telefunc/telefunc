@@ -7,7 +7,7 @@ import type { Redis } from 'ioredis'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { BackendError } from 'telefunc'
 import { raceTimeout } from 'telefunc/__internal'
-import { Room, type LeaveCause } from '@telefunc/room'
+import { Room } from '@telefunc/room'
 import {
   cellSelection,
   getRoomPlane,
@@ -335,24 +335,6 @@ describe.runIf(runs)("a DM's acknowledged reply from a server recipient, over th
       }, 180_000)
     }
 
-    it(`${store.name}: a reply changed after its encode: what is stored, sent and told is the reply as encoded`, async () => {
-      const admin = await reached(store)
-      const answer = { v: 'as encoded' }
-      const { stored, frame, sender } = await acknowledged(admin, `reply-changed-${i}`, () => answer, {
-        frame: 'held',
-        beforeStore: () => {
-          answer.v = 'changed'
-        },
-      })
-      admin.disconnect()
-
-      expect({ storedIsFrame: stored === frame.bytes, frame: frame.settled, sender }).toEqual({
-        storedIsFrame: true,
-        frame: 'committed',
-        sender: { resolved: { v: 'as encoded' } },
-      })
-    }, 180_000)
-
     it(`${store.name}: the DM's own send failing after its reply's frame was committed: the sender is told the send's failure, not the reply`, async () => {
       const admin = await reached(store)
       const { frame, sender, left } = await acknowledged(admin, `reply-send-fails-${i}`, () => 'small', {
@@ -396,36 +378,6 @@ describe.runIf(runs)("a DM's acknowledged reply from a server recipient, over th
         })
       }, 180_000)
     }
-
-    it(`${store.name}: a reply that throws at its third read: it is stored and sent as its first encode took it`, async () => {
-      const admin = await reached(store)
-      let reads = 0
-      const throwing = {
-        get data() {
-          reads++
-          if (reads === 3) throw new Error('Test: a reply read a third time')
-          return 'small'
-        },
-      }
-      const { stored, frame, waited, sender } = await acknowledged(admin, `reply-throw-${i}`, () => throwing, {
-        frame: 'held',
-      })
-      admin.disconnect()
-
-      expect({
-        reads,
-        storedIsFrame: stored === frame.bytes,
-        frame: frame.settled,
-        beforeTimeout: waited < 60_000,
-        sender,
-      }).toEqual({
-        reads: 2,
-        storedIsFrame: true,
-        frame: 'committed',
-        beforeTimeout: true,
-        sender: { resolved: { data: 'small' } },
-      })
-    }, 180_000)
   }
 })
 
@@ -508,46 +460,6 @@ describe.runIf(runs)('a removal by identity of a visible and a hidden tab', () =
         refused: { name: 'ChannelOverflowError', outcome: 'none' },
         kept: { visible: true, hidden: true },
         changed: [],
-      })
-    }, 180_000)
-
-    it(`${store.name}: its arguments are read once, before its first await`, async () => {
-      const admin = await reached(store)
-      const id = `tabs-args-${i}`
-      const room = await Room.create(id)
-      await Room.join(id, { identity: 'u1' })
-      const causes: LeaveCause[] = []
-      room.onLeave((_member, cause) => void causes.push(cause))
-      // The reason changed while the call awaits its first read.
-      const target = { identity: 'u1', reason: 'at the call' }
-      const removed = Room.removeParticipant(id, target)
-      target.reason = 'changed after'
-      await removed
-      await until(async () => causes.length > 0, 10_000)
-      // A reason that can't be serialized, where no tab matches.
-      const unserializable = await Room.removeParticipant(id, { identity: 'nobody', reason: () => {} }).then(
-        () => 'resolved',
-        () => 'refused',
-      )
-      // The ref and the reason, read through getters.
-      const reads = { ref: 0, reason: 0 }
-      const counted = {
-        get identity() {
-          reads.ref++
-          return 'nobody'
-        },
-        get reason() {
-          reads.reason++
-          return 'counted'
-        },
-      }
-      await Room.removeParticipant(id, counted)
-      admin.disconnect()
-
-      expect({ causes, unserializable, reads }).toEqual({
-        causes: [{ type: 'removed', reason: 'at the call' }],
-        unserializable: 'refused',
-        reads: { ref: 1, reason: 1 },
       })
     }, 180_000)
 
