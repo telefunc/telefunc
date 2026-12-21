@@ -175,7 +175,7 @@ class RoomWrites {
     const receipt: Omit<ChannelPublishAck, 'key'> = { seq: commit.seq, timestamp: commit.timestamp }
     const onAfterPublish = this.owner.guards?.onAfterPublish
     // A replaced publish never committed: the receipt is the newer one's, whose own hook runs.
-    if (onAfterPublish && commit.replaced !== true) {
+    if (onAfterPublish && commit.kind === 'accepted') {
       await runAfterHook(() => onAfterPublish(sender, message, { ...receipt, track }))
     }
     return { key: this.incarnation.id, ...receipt }

@@ -40,10 +40,10 @@ const LEASE_METHODS = [
   'telefuncBroadcastRelease',
 ] as const satisfies readonly (keyof BroadcastLeaseMethods)[]
 
-/** A call through `links` to the authority of `key`, opened in `locationHint`'s bucket. */
+/** A call through `links` to the key's authority `name`, opened in `locationHint`'s bucket. */
 type AuthorityCall<T> = {
   links: Links
-  key: string
+  name: string
   locationHint: LocationBucket | null
   invoke: Invoke<BroadcastLeaseMethods, T> | Promise<Invoke<BroadcastLeaseMethods, T>>
   options?: CallOptions
@@ -105,7 +105,7 @@ class CloudflareBroadcast {
         assert(outcome.answer.kind === 'published')
         return outcome.answer.info
       }
-      const answer = await links.send(authority, frame, { settled: true, barrier })
+      const answer = await links.send(authority, frame, { barrier })
       if (answer.kind === 'lost') throw lostDeliveryError(route.key, answer)
       return answer.info
     } finally {
@@ -113,14 +113,10 @@ class CloudflareBroadcast {
     }
   }
 
-  callAuthority<T>({ links, key, locationHint, invoke, options }: AuthorityCall<T>): Promise<T> {
+  callAuthority<T>({ links, name, locationHint, invoke, options }: AuthorityCall<T>): Promise<T> {
     const view = (peer: TelefuncExtensionStub) =>
       extensionStub<BroadcastLeaseMethods>(peer, BROADCAST_LEASE_EXTENSION, LEASE_METHODS)
-    return links.call(
-      { name: this.authorityName(key), hint: locationHint ?? undefined },
-      viewedInvoke(view, invoke),
-      options,
-    )
+    return links.call({ name, hint: locationHint ?? undefined }, viewedInvoke(view, invoke), options)
   }
 
   /** At the key's authority: sequences the publish, reads its presence and forwards it, all in one synchronous turn,
@@ -184,10 +180,10 @@ class CloudflareBroadcast {
       }
       const relay = { name: this.relayName(key, bucket, count), hint: bucket }
       const settled = mode === 'settled' ? true : undefined
-      const frame = { kind: 'forward', request: { ...delivery, members, settled } } as const
+      const frame = { kind: 'forward', delivery, members, settled } as const
       const { slot, barrier } = deliveryOrder(delivery)
-      if (delivery.lossy !== true) return await links.send(relay, frame, { settled, payloadKey: delivery, barrier })
-      return sentAnswer(await links.send(relay, frame, { slot, barrier, payloadKey: delivery }))
+      if (delivery.lossy !== true) return await links.send(relay, frame, { barrier })
+      return sentAnswer(await links.send(relay, frame, { slot, barrier }))
     } catch (error) {
       return { lost: members.length, reason: carriedError(error) }
     }
@@ -206,7 +202,7 @@ class CloudflareBroadcast {
   /** Delivers in arrival order to the session DOs in this bucket. */
   async forwardToBucket(
     links: Links,
-    { members, settled, ...delivery }: BroadcastForwardRequest,
+    { delivery, members, settled }: BroadcastForwardRequest,
   ): Promise<ForwardLoss | null> {
     const delivering = deliverToMembers(links, members, delivery)
     if (settled === true) return delivering

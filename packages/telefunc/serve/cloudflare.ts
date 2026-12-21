@@ -226,7 +226,7 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
           case 'publish':
             return broadcast.publishToSubscribers(this.authority(), this.links, frame.request)
           case 'forward':
-            return broadcast.forwardToBucket(this.links, frame.request)
+            return broadcast.forwardToBucket(this.links, frame)
           case 'deliver': {
             const session = this.getSession()
             return withCloudflareSession(session, () => session.broadcast.deliver(frame.delivery))

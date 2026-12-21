@@ -106,8 +106,6 @@ type Pass = {
    *  do their barriers' later frames. */
   passed?: Set<string>
 }
-// Each upstream hop gives the next hop room to report a loss.
-const SETTLED_BYTES: { [Kind in DataFrame['kind']]?: number } = { forward: FORWARD_BYTES, publish: PUBLISH_BYTES }
 const IDLE_MS = 1000
 const IDLE_HISTORY = 4096
 
@@ -143,28 +141,32 @@ class Links {
   send<F extends DataFrame>(
     target: LinkTarget,
     frame: F,
-    options?: { settled?: true; payloadKey?: object; barrier?: string; slot?: never },
+    options?: { barrier?: string; slot?: never },
   ): Promise<Answers[F['kind']]>
   /** A newer frame of `slot` can replace this one while both wait. Its receiver answers without waiting on later hops. */
   send<F extends DataFrame>(
     target: LinkTarget,
     frame: F,
-    options: { slot: string; payloadKey?: object; barrier?: string },
+    options: { slot: string; barrier?: string },
   ): Promise<LossyOutcome<Answers[F['kind']]>>
   send<F extends DataFrame>(
     target: LinkTarget,
     frame: F,
-    options?: { slot?: string; settled?: true; payloadKey?: object; barrier?: string },
+    options?: { slot?: string; barrier?: string },
   ): Promise<unknown> {
     this.sweepPauses()
-    const source = frame.kind === 'deliver' ? frame.delivery : frame.request
+    const source = frame.kind === 'publish' ? frame.request : frame.delivery
     const { payload } = source
     const payloadBytes = typeof payload === 'string' ? utf8ByteLength(payload) : payload.byteLength
-    const settledCap = options?.settled === true ? SETTLED_BYTES[frame.kind] : undefined
-    assert(options?.settled !== true || settledCap !== undefined)
+    // Each upstream hop gives the next hop room to report a loss.
+    let settledCap: number | undefined
+    if (options?.slot === undefined) {
+      if (frame.kind === 'publish') settledCap = PUBLISH_BYTES
+      if (frame.kind === 'forward' && frame.settled === true) settledCap = FORWARD_BYTES
+    }
     const entry: Entry = {
       bytes: ENTRY_BYTES + payloadBytes,
-      payload: typeof payload === 'string' ? (options?.payloadKey ?? source) : payload,
+      payload: typeof payload === 'string' ? source : payload,
       payloadBytes,
       settledCap,
       ...orderOf(options),
