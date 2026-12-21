@@ -435,6 +435,7 @@ describe('a Live read while the broker opens each listener later', () => {
     const sqlite = new Database(path)
     sqlite.exec('create table t (id integer primary key, v integer); insert into t values (1, 1), (2, 2)')
     const broker = { listens: 0, unsubscribes: 0 }
+    let seq = 0
     const transport = {
       listen: () => {
         broker.listens++
@@ -444,8 +445,8 @@ describe('a Live read while the broker opens each listener later', () => {
         }
       },
       listenBinary: () => () => {},
-      send: () => ({ seq: 0, timestamp: 0 }),
-      sendBinary: () => ({ seq: 0, timestamp: 0 }),
+      send: () => ({ seq: ++seq, timestamp: 0 }),
+      sendBinary: () => ({ seq: ++seq, timestamp: 0 }),
     } as unknown as BroadcastTransport
     const db = liveDrizzle(drizzle({ client: sqlite }), { transport })
     const channels = new Map<string, MemoryChannel>()

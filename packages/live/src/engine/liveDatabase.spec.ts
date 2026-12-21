@@ -260,11 +260,12 @@ describe('a `.live()` query waiting for its listener to be confirmed', () => {
 
 describe('a `.live()` query whose client leaves while the broker opens its listeners', () => {
   it("lets go of the client's request, while the schema's listener never opens and another call still waits", async () => {
+    let seq = 0
     const transport = {
       listen: () => ({ opened: new Promise<void>(() => {}), unsubscribe() {} }),
       listenBinary: () => () => {},
-      send: () => ({ seq: 0, timestamp: 0 }),
-      sendBinary: () => ({ seq: 0, timestamp: 0 }),
+      send: () => ({ seq: ++seq, timestamp: 0 }),
+      sendBinary: () => ({ seq: ++seq, timestamp: 0 }),
     } as unknown as BroadcastTransport
     const db = open('left-requests', { transport })
     const telefunctions = {
@@ -304,11 +305,12 @@ describe('a `.live()` query whose client leaves while the broker opens its liste
 describe('a `.live()` query whose client leaves while the ORM still returns its result', () => {
   it("lets go of its tables once the call ends, not once it's collected", async () => {
     let unsubscribes = 0
+    let seq = 0
     const transport = {
       listen: () => () => void unsubscribes++,
       listenBinary: () => () => {},
-      send: () => ({ seq: 1, timestamp: 0 }),
-      sendBinary: () => ({ seq: 1, timestamp: 0 }),
+      send: () => ({ seq: ++seq, timestamp: 0 }),
+      sendBinary: () => ({ seq: ++seq, timestamp: 0 }),
     } as unknown as BroadcastTransport
     const db = open('left-while-returning', { transport })
     // Held, as an app's cache would hold it: only the call ending can let go of its tables.

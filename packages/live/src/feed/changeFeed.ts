@@ -178,8 +178,6 @@ class Watching {
   private readonly subscriptions: Set<BackendSubscription>
   private readonly letGo: () => void
   private isReleased = false
-  /** What stops each `confirmAll()` of it still waiting. */
-  private readonly confirming = new Set<() => void>()
 
   constructor(subscriptions: Set<BackendSubscription>, letGo: () => void) {
     this.subscriptions = subscriptions
@@ -192,21 +190,14 @@ class Watching {
     return true
   }
 
-  /** Calls `onReady` once another host's change to its tables reaches this one, or `onError` once one never can.
-   *  Returns what stops waiting. */
-  confirm(onReady: () => void, onError: (err: unknown) => void): () => void {
-    return Watching.confirmAll([this], onReady, onError)
-  }
-
-  /** `confirm()` of all of `watchings` at once: `onReady` once all are confirmed, `onError` once one never can be. It
-   *  holds no promise, so a caller that stops is let go of. */
+  /** Calls `onReady` once each subscription of `watchings`' tables finished the start it's making now (a change to its
+   *  table reached this host from then on), or `onError` once one of them failed. Returns what stops waiting: it holds
+   *  no promise, so a caller that stops is let go of. */
   static confirmAll(watchings: Iterable<Watching>, onReady: () => void, onError: (err: unknown) => void): () => void {
-    const waiting = [...watchings]
     const subscriptions = new Set<BackendSubscription>()
-    for (const watching of waiting) for (const subscription of watching.subscriptions) subscriptions.add(subscription)
+    for (const watching of watchings) for (const subscription of watching.subscriptions) subscriptions.add(subscription)
     const stops: (() => void)[] = []
     const stop = () => {
-      for (const watching of waiting) watching.confirming.delete(stop)
       for (const stopFollowing of stops) stopFollowing()
     }
     let remaining = 0
@@ -235,14 +226,12 @@ class Watching {
       stops.push(stopFollowing)
     }
     if (remaining === 0) onReady()
-    else for (const watching of waiting) watching.confirming.add(stop)
     return stop
   }
 
   release(): void {
     if (this.isReleased) return
     this.isReleased = true
-    for (const stop of this.confirming) stop()
     this.letGo()
   }
 }

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { config, type BroadcastTransport } from 'telefunc'
 import type { Change } from '../core/vocabulary.js'
-import { ChangeFeed, type Watching } from './changeFeed.js'
+import { ChangeFeed, Watching } from './changeFeed.js'
 
 type Listener = (payload: string, info: { seq: number; timestamp: number }) => void
 
@@ -126,7 +126,7 @@ describe('ChangeFeed', () => {
     } as unknown as BroadcastTransport
     const feed = new ChangeFeed(transport, 'app', () => {})
     const confirmed = (watching: Watching) =>
-      new Promise<void>((resolve, reject) => void watching.confirm(resolve, reject))
+      new Promise<void>((resolve, reject) => void Watching.confirmAll([watching], resolve, reject))
     let isConfirmed = false
     const todos = feed.watch(['public.todos'])
     void confirmed(todos).then(() => (isConfirmed = true))
