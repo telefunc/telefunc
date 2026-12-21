@@ -46,10 +46,10 @@ type LinksOptions = {
 }
 
 /** How a lossy frame's call ended: it went and was answered, a newer one of its slot went in its place and was
- *  answered, or it was dropped with nothing newer to send. */
+ *  answered, or it was dropped without a receipt (including when the waiter budget is full while a newer frame goes). */
 type LossyOutcome<T> = { kind: 'sent' | 'replaced'; answer: T } | { kind: 'dropped' }
 
-/** A lossy frame's `slot`, which a newer frame of it replaces while both wait, and the `barrier` it keeps its order
+/** A lossy frame's `slot`, which a newer frame of it can replace while both wait, and the `barrier` it keeps its order
  *  with, its slot unless given: no frame passes a waiting frame of its barrier, and a reliable one ends the replacement
  *  of those. */
 type Order = { slot: string; barrier: string } | { slot?: undefined; barrier?: string }
@@ -145,7 +145,7 @@ class Links {
     frame: F,
     options?: { settled?: true; payloadKey?: object; barrier?: string; slot?: never },
   ): Promise<Answers[F['kind']]>
-  /** A newer frame of `slot` replaces this one while both wait. Its receiver answers without waiting on later hops. */
+  /** A newer frame of `slot` can replace this one while both wait. Its receiver answers without waiting on later hops. */
   send<F extends DataFrame>(
     target: LinkTarget,
     frame: F,
@@ -188,7 +188,7 @@ class Links {
     invoke: Invoke<TelefuncExtensionStub, T> | Promise<Invoke<TelefuncExtensionStub, T>>,
     options?: CallOptions & { barrier?: string; slot?: never },
   ): Promise<T>
-  /** A newer call of `slot` replaces this one while both wait. Its receiver answers without waiting on later hops. */
+  /** A newer call of `slot` can replace this one while both wait. Its receiver answers without waiting on later hops. */
   call<T>(
     target: LinkTarget,
     invoke: Invoke<TelefuncExtensionStub, T> | Promise<Invoke<TelefuncExtensionStub, T>>,
@@ -331,7 +331,7 @@ class Links {
   }
 
   /** Whether `entry` waits on `line`: a reliable frame ends the replacement of its barrier's waiting frames, and a lossy
-   *  one replaces the waiting frame of its slot, unless the pressure refuses that. */
+   *  one can replace the waiting frame of its slot once coalescing applies, unless pressure refuses it. */
   private takesSlot(line: Line, entry: Entry): boolean {
     const { slot, barrier } = entry
     if (slot === undefined) {
