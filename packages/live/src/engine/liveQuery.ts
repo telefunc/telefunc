@@ -46,8 +46,7 @@ async function readLiveWith<T>(
     // Awaited inside the scope: an ORM's query (a Drizzle builder, a Prisma `all()`) runs when awaited.
     const value = await running.run(live, async () => await query())
     assertUsage(live.hasReads(), `.live() sent no query through a database wrapped by ${wrapper}`)
-    const unconfirmed = live.unconfirmed()
-    if (unconfirmed.length === 0) {
+    if (!live.needsConfirmation()) {
       live.watch.holdListening(live.takeListening())
       return new LiveCell(value, [live])
     }
@@ -60,7 +59,7 @@ async function readLiveWith<T>(
     // A read may have missed another server's change: the query runs again once none can be missed.
     live.release()
     // A client that left gets no answer.
-    if (!(await confirmedUnlessAborted(unconfirmed, request.abortSignal))) return new LiveCell(value, [live])
+    if (!(await confirmedUnlessAborted(live.unconfirmed(), request.abortSignal))) return new LiveCell(value, [live])
     return await readLiveWith(request, query, wrapper)
   } finally {
     // Its tables were listened to until another run's reads listen to them, or no read can.
@@ -101,6 +100,8 @@ class LiveQuery implements LiveSource {
   private listening: Watching[] | undefined = []
   private readonly listeners = new Set<() => void>()
   private recorded = false
+  /** Whether a read of it started before another host's change to its tables could reach this one. */
+  private startedUnconfirmed = false
   private isChanged = false
   /** Why its tables can't be listened to, which only sending its `Live` needs. */
   private subscriptionError: { err: unknown } | undefined
@@ -117,6 +118,7 @@ class LiveQuery implements LiveSource {
   add(read: WatchedRead): void {
     this.recorded = true
     this.listening?.push(read.keepListening())
+    if (read.startedUnconfirmed) this.startedUnconfirmed = true
     if (this.isChanged) read.unwatch(this.watch)
     else this.watch.reads.add(read)
   }
@@ -162,6 +164,12 @@ class LiveQuery implements LiveSource {
   release(): void {
     queryFinalizer.unregister(this)
     this.watch.release()
+  }
+
+  /** Whether its result may lack another host's change: one of its reads started before such a change could reach
+   *  this one, or still can't. */
+  needsConfirmation(): boolean {
+    return this.startedUnconfirmed || this.unconfirmed().length > 0
   }
 
   /** What listens to tables of its reads that another host's change may not reach yet. */

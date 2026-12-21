@@ -1,6 +1,7 @@
 // Both halves of the wire as telefunc runs them: the server's replacer sends a `LiveCell`, and the page's reviver
 // revives it, over a channel in memory. Each `recall()` is a new call of the telefunction.
 
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,7 +10,7 @@ import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { integer, sqliteTable } from 'drizzle-orm/sqlite-core'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { config as serverConfig } from 'telefunc'
+import { config as serverConfig, REQUEST_CONTEXT } from 'telefunc'
 import type { BroadcastTransport, ReplacerType, ServerReplacerContext } from 'telefunc'
 import { Abort, ConnectionError, config as clientConfig } from 'telefunc/client'
 import type { ClientReviverContext, ReviverType } from 'telefunc/client'
@@ -32,6 +33,9 @@ const liveReplacer = extensionOf(serverConfig.extensions).responseTypes![0] as R
 const liveReviver = extensionOf(
   (clientConfig as unknown as { extensions: { name: string; responseTypes?: unknown[] }[] }).extensions,
 ).responseTypes![0] as ReviverType<never, ClientReviverContext>
+
+/** Telefunc's context, which a call's telefunction runs in. */
+const requestStore = ((globalThis as any)._telefunc['context/context.ts'].asyncStore ??= new AsyncLocalStorage())
 
 function extensionOf<E extends { name: string; responseTypes?: unknown[] }>(extensions: E[]): E {
   return extensions.find((extension) => extension.name === EXTENSION_NAME)!
@@ -411,14 +415,22 @@ describe('a Live in the browser', () => {
   })
 })
 
-describe('a Live read on Deno after an `await`, whose broker opens each listener later', () => {
+describe('a Live read while the broker opens each listener later', () => {
   const folder = mkdtempSync(join(tmpdir(), 'live-deno-'))
   afterAll(() => rmSync(folder, { recursive: true, force: true }))
   const t = sqliteTable('t', { id: integer('id').primaryKey(), v: integer('v') })
 
-  /** A telefunction reading row 1 of `t` live after an `await`, as on Deno, where telefunc's context is gone then,
-   *  sending its `Live` `sendAfter` ms after reading it; the page calling it; and the broker's listeners. */
-  function app(name: string, { sendAfter = 0 } = {}) {
+  /** A telefunction reading row 1 of `t` live after an `await`, as on Deno, where telefunc's context is gone then, or
+   *  on Node, in a call's context; `returning` runs once the read's SQL ran, as an ORM still making its result; the
+   *  `Live` is sent `sendAfter` ms after the read. Also the page calling it, and the broker's listeners. */
+  function app(
+    name: string,
+    {
+      sendAfter = 0,
+      runtime = 'deno',
+      returning = async () => {},
+    }: { sendAfter?: number; runtime?: 'deno' | 'node'; returning?: (path: string) => Promise<void> } = {},
+  ) {
     const path = join(folder, `${name}.sqlite`)
     const sqlite = new Database(path)
     sqlite.exec('create table t (id integer primary key, v integer); insert into t values (1, 1), (2, 2)')
@@ -450,16 +462,25 @@ describe('a Live read on Deno after an `await`, whose broker opens each listener
       recall: () => call(),
     } as unknown as ClientReviverContext
     const state = { calls: 0 }
+    const read = () =>
+      readLive(async () => {
+        const rows = await db.select().from(t).where(eq(t.id, 1))
+        await returning(path)
+        return rows
+      }, 'liveDrizzle()')
     async function call(): Promise<Live<unknown[]>> {
       state.calls++
-      const global = globalThis as { Deno?: unknown }
-      global.Deno = {}
       let rows: unknown
-      try {
-        await Promise.resolve()
-        rows = await db.select().from(t).where(eq(t.id, 1)).live()
-      } finally {
-        delete global.Deno
+      if (runtime === 'node') rows = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, read)
+      else {
+        const global = globalThis as { Deno?: unknown }
+        global.Deno = {}
+        try {
+          await Promise.resolve()
+          rows = await read()
+        } finally {
+          delete global.Deno
+        }
       }
       if (sendAfter > 0) await new Promise((resolve) => setTimeout(resolve, sendAfter))
       const { metadata } = liveReplacer.replace(rows as never, serverContext)
@@ -513,6 +534,40 @@ describe('a Live read on Deno after an `await`, whose broker opens each listener
     expect([state.calls, broker.listens, broker.unsubscribes]).toEqual([3, 2, 0])
     await live.close()
     expect([state.calls, broker.listens, broker.unsubscribes]).toEqual([3, 2, 1])
+  })
+
+  /** After the read's SQL: another server writes row 1, then this one's listener opens, then the result returns. */
+  async function missedMeanwhile(path: string): Promise<void> {
+    const other = new Database(path)
+    other.prepare('update t set v = 5 where id = 1').run()
+    other.close()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+
+  it('fetches once more, on Deno, the change another server made while its listener opened, before the result returned', async () => {
+    const { state, broker, call } = app('opened-while-returning-deno', { returning: missedMeanwhile })
+    const calling = call()
+    await vi.advanceTimersByTimeAsync(20)
+    const live = await calling
+    const changes = changesOf(live)
+    expect(live.data).toEqual([{ id: 1, v: 1 }])
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(changes).toEqual([[{ id: 1, v: 5 }]])
+    expect([state.calls, broker.listens, broker.unsubscribes]).toEqual([2, 2, 0])
+    await live.close()
+    expect([state.calls, broker.listens, broker.unsubscribes]).toEqual([2, 2, 1])
+  })
+
+  it('runs the query again, on Node, once another server made a change while its listener opened', async () => {
+    const { state, broker, call } = app('opened-while-returning-node', { runtime: 'node', returning: missedMeanwhile })
+    const calling = call()
+    await vi.advanceTimersByTimeAsync(100)
+    const live = await calling
+    expect(live.data).toEqual([{ id: 1, v: 5 }])
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect([state.calls, broker.listens, broker.unsubscribes]).toEqual([1, 2, 0])
+    await live.close()
+    expect(broker.unsubscribes).toBe(1)
   })
 })
 

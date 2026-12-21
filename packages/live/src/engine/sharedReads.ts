@@ -15,6 +15,9 @@ type Joined = Promise<{ result: unknown } | undefined>
 /** A live read in the router and the `.live()` queries watching it: identical reads share one. */
 class WatchedRead {
   readonly read: LiveRead
+  /** Whether it started before another host's change to its tables could reach this one: its result may lack one,
+   *  whatever its tables' listeners say by the time the result comes back. */
+  readonly startedUnconfirmed: boolean
   private readonly router: Router
   /** Listens to the other servers' changes to its tables (`ChangeFeed.watch()`), once more on each call. */
   private readonly listen: () => Watching
@@ -35,6 +38,7 @@ class WatchedRead {
     this.router = router
     this.listen = listen
     this.watching = listen()
+    this.startedUnconfirmed = !this.watching.isConfirmed
     router.add(this.read)
   }
 
