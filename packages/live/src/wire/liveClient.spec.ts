@@ -506,12 +506,13 @@ describe('a Live read on Deno after an `await`, whose broker opens each listener
     expect(changes).toEqual([[{ id: 1, v: 5 }]])
     db.update(t).set({ v: 7 }).where(eq(t.id, 1)).run()
     await vi.advanceTimersByTimeAsync(2_000)
-    expect(changes.at(-1)).toEqual([{ id: 1, v: 7 }])
-    const calls = state.calls
+    expect(changes).toEqual([[{ id: 1, v: 5 }], [{ id: 1, v: 7 }]])
+    expect([state.calls, broker.listens, broker.unsubscribes]).toEqual([3, 2, 0])
     await vi.advanceTimersByTimeAsync(2_000)
-    expect(state.calls).toBe(calls)
+    expect(changes).toHaveLength(2)
+    expect([state.calls, broker.listens, broker.unsubscribes]).toEqual([3, 2, 0])
     await live.close()
-    expect(broker.listens - broker.unsubscribes).toBe(1)
+    expect([state.calls, broker.listens, broker.unsubscribes]).toEqual([3, 2, 1])
   })
 })
 

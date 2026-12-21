@@ -8,7 +8,7 @@ import { getRawContext, REQUEST_CONTEXT } from 'telefunc'
 import { assertUsage } from '../util/assert.js'
 import { LiveCell, type Live, type LiveSource } from '../live/live.js'
 import { processWide } from '../util/processWide.js'
-import type { Watching } from '../feed/changeFeed.js'
+import { Watching } from '../feed/changeFeed.js'
 import type { WatchedRead } from './sharedReads.js'
 import { staleSignals } from '../live/staleSignals.js'
 
@@ -47,7 +47,10 @@ async function readLiveWith<T>(
     const value = await running.run(live, async () => await query())
     assertUsage(live.hasReads(), `.live() sent no query through a database wrapped by ${wrapper}`)
     const unconfirmed = live.unconfirmed()
-    if (unconfirmed.length === 0) return new LiveCell(value, [live])
+    if (unconfirmed.length === 0) {
+      live.watch.holdListening(live.takeListening())
+      return new LiveCell(value, [live])
+    }
     if (!request) {
       // On Deno, maybe SSR or a script, which must not wait for other servers' changes: a client that got the `Live`
       // fetches again once none can be missed.
@@ -71,40 +74,13 @@ async function confirmedUnlessAborted(watchings: Watching[], signal: AbortSignal
   const { promise, resolve, reject } = Promise.withResolvers<boolean>()
   const onAbort = () => resolve(false)
   signal?.addEventListener('abort', onAbort, { once: true })
-  const stop = confirmAll(watchings, () => resolve(true), reject)
+  const stop = Watching.confirmAll(watchings, () => resolve(true), reject)
   try {
     return await promise
   } finally {
     stop()
     signal?.removeEventListener('abort', onAbort)
   }
-}
-
-/** Calls `onReady` once all of `watchings` are confirmed, or `onError` once one of them can't be. Returns what stops
- *  waiting. */
-function confirmAll(watchings: Watching[], onReady: () => void, onError: (err: unknown) => void): () => void {
-  const stops: (() => void)[] = []
-  let isWaiting = true
-  const stop = () => {
-    isWaiting = false
-    for (const stopConfirming of stops) stopConfirming()
-  }
-  let remaining = watchings.length
-  const confirmed = () => {
-    if (--remaining > 0 || !isWaiting) return
-    stop()
-    onReady()
-  }
-  const failed = (err: unknown) => {
-    if (!isWaiting) return
-    stop()
-    onError(err)
-  }
-  for (const watching of watchings) {
-    if (!isWaiting) break
-    stops.push(watching.confirm(confirmed, failed))
-  }
-  return stop
 }
 
 function currentQuery(): LiveQuery | undefined {
@@ -211,7 +187,7 @@ class LiveQuery implements LiveSource {
 class QueryWatch {
   readonly reads = new Set<WatchedRead>()
   private query: WeakRef<LiveQuery> | LiveQuery
-  /** On Deno: what listens to its reads' tables until it's released (`confirmLater()`). */
+  /** What listens to its reads' tables until it's released (`holdListening()`). */
   private handoff: Watching[] = []
   private stopConfirming = () => {}
 
@@ -249,12 +225,18 @@ class QueryWatch {
     for (const watching of this.handoff.splice(0)) watching.release()
   }
 
-  /** On Deno, its reads' tables may not be listened to yet: a client that gets its `Live` fetches again once they are.
-   *  `watchings` keep them listened to until released, so that this fetch finds them confirmed. */
-  confirmLater(watchings: Watching[]): void {
+  /** `watchings` keep its reads' tables listened to until it's released: the client's next fetch, once it went stale,
+   *  finds them listened to, with no change to them missed meanwhile. */
+  holdListening(watchings: Watching[]): void {
     this.handoff = watchings
+  }
+
+  /** On Deno, its reads' tables may not be listened to yet: a client that gets its `Live` fetches again once they are.
+   *  `watchings` keep them listened to until released (`holdListening()`). */
+  confirmLater(watchings: Watching[]): void {
     // Its snapshot may lack a change made meanwhile.
-    this.stopConfirming = confirmAll(
+    this.holdListening(watchings)
+    this.stopConfirming = Watching.confirmAll(
       watchings,
       () => this.changed(),
       (err) => this.fail(err),

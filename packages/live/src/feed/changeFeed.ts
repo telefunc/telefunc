@@ -178,7 +178,7 @@ class Watching {
   private readonly subscriptions: Set<BackendSubscription>
   private readonly letGo: () => void
   private isReleased = false
-  /** What stops each `confirm()` still waiting. */
+  /** What stops each `confirmAll()` of it still waiting. */
   private readonly confirming = new Set<() => void>()
 
   constructor(subscriptions: Set<BackendSubscription>, letGo: () => void) {
@@ -193,15 +193,24 @@ class Watching {
   }
 
   /** Calls `onReady` once another host's change to its tables reaches this one, or `onError` once one never can.
-   *  Returns what stops waiting: it holds no promise, so a caller that stops is let go of. */
+   *  Returns what stops waiting. */
   confirm(onReady: () => void, onError: (err: unknown) => void): () => void {
+    return Watching.confirmAll([this], onReady, onError)
+  }
+
+  /** `confirm()` of all of `watchings` at once: `onReady` once all are confirmed, `onError` once one never can be. It
+   *  holds no promise, so a caller that stops is let go of. */
+  static confirmAll(watchings: Iterable<Watching>, onReady: () => void, onError: (err: unknown) => void): () => void {
+    const waiting = [...watchings]
+    const subscriptions = new Set<BackendSubscription>()
+    for (const watching of waiting) for (const subscription of watching.subscriptions) subscriptions.add(subscription)
     const stops: (() => void)[] = []
     const stop = () => {
-      this.confirming.delete(stop)
+      for (const watching of waiting) watching.confirming.delete(stop)
       for (const stopFollowing of stops) stopFollowing()
     }
     let remaining = 0
-    for (const subscription of this.subscriptions) {
+    for (const subscription of subscriptions) {
       const state = subscription.state()
       if (state === 'ready') continue
       if (state === 'closed') {
@@ -226,7 +235,7 @@ class Watching {
       stops.push(stopFollowing)
     }
     if (remaining === 0) onReady()
-    else this.confirming.add(stop)
+    else for (const watching of waiting) watching.confirming.add(stop)
     return stop
   }
 
