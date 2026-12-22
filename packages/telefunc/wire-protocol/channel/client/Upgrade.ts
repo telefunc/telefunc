@@ -177,11 +177,12 @@ class Upgrade implements ProbeOwner {
       intervalMs: pingInterval,
       // The probe is a WebSocket.
       pongTimeoutMs: pingDeadline(pingInterval, CHANNEL_TRANSPORT.WS),
+      beat: () => {},
       send: () => probe.ping(),
       onDead: () => abort.abort(),
     })
     this.state.heartbeat = heartbeat
-    heartbeat.start(false)
+    heartbeat.start()
     const readyDeadline = setTimeout(() => abort.abort(), this.patience(1))
     const preparedAt = performance.now()
     probe.send(encode.prepare({ sessionId, attempt }))
@@ -198,10 +199,13 @@ class Upgrade implements ProbeOwner {
     return this.state.tag === 'probing' && this.state.abort === abort
   }
 
-  /** In one step: the old wire's uplink ends with the BARRIER, and the probe is the transport. */
+  /** In one step: the old wire's uplink ends with the BARRIER, and the probe is the transport.
+   *  The channels out of credit ask on the probe, which holds a demand for bytes till the
+   *  commit: the BARRIER's POST carries none. */
   private seal(from: UpgradeSource, to: UpgradeTarget, attempt: number, earlyBytes: number): void {
-    from.seal(encode.barrier(attempt))
     to.adoptProbe(earlyBytes)
+    from.link.demands.handOver(to.link.demands)
+    from.seal(encode.barrier(attempt))
     const patienceMs = this.patience(1)
     this.state = {
       tag: 'switching',
@@ -284,7 +288,7 @@ class Upgrade implements ProbeOwner {
 
   onProbePong(): void {
     const u = this.state
-    if (u.tag === 'probing') u.heartbeat?.resetPong()
+    if (u.tag === 'probing') u.heartbeat?.noteReceived()
   }
 
   onProbeFrame(frame: ReceivedFrame): void {

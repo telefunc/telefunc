@@ -46,6 +46,11 @@ class ReplayBuffer {
     this.budgets = { text: maxBytes, binary: maxBytes, closing: Infinity }
   }
 
+  /** Whether a seq handed out isn't pushed yet: its frame waits above the wire. */
+  get hasUnhanded(): boolean {
+    return this.issuedSeq > this.pushedSeq
+  }
+
   /** Hands out the next seq. */
   nextSeq(): number {
     return ++this.issuedSeq

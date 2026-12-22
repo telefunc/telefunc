@@ -1,5 +1,5 @@
 export { WireMux, CONTROL_LANE, lossyOf }
-export type { BufferedWireQueue, Handing, Turn, WireQueue }
+export type { BufferedWireQueue, Handing, Turn, WireQueue, WireQueueOwner }
 
 import { Fifo } from '../../utils/Fifo.js'
 import { assert } from '../../utils/assert.js'
@@ -31,16 +31,32 @@ interface BufferedWireQueue extends WireQueue {
   /** What its sender knows of the path its events take. */
   readonly path: PathEstimate
   /** Takes the page's RECEIPT, which arrived at `at`: what it read frees room. */
-  receipt(receipt: Receipt, at: number, feedbackFloor: number): void
+  receipt(receipt: Receipt, at: number): void
+  /** Whether channel `ix`'s frames wait here. */
+  dataWaits(ix: number): boolean
   readonly copiedBytes: number
-  /** `onTaken` runs each time the transport took all that waited for it and asks for more. */
-  whenTaken(onTaken: () => void): void
+  /** When the transport last took what it sends, or opened. */
+  readonly lastSentAt: number
+  /** Binds the wire's sender, once, before the transport can take anything. */
+  bind(owner: WireQueueOwner): void
+  /** What this task handed goes as it ends. */
+  endTask(): void
   whenLetGo(onLetGo: () => void): void
   /** A value waits outside it for the path's room: a mark goes now unless one is in flight, as only a receipt frees
    *  room. */
   waitsForRoom(): void
   /** Sends `last` behind all that waits, as the transport takes it but without the path's room: nothing goes after it. */
   seal(last: Uint8Array<ArrayBuffer>): void
+}
+
+/** What a buffered wire queue calls back on the wire's sender. */
+type WireQueueOwner = {
+  /** Runs each time the transport took all that waited for it and asks for more. */
+  onTaken: () => void
+  /** What each message it forms carries then: the RECEIPT this side owes. */
+  rider: () => Uint8Array<ArrayBuffer> | null
+  /** Has its `endTask` run as the task ends: the wire's `TaskEnd`. */
+  touchTaskEnd: () => void
 }
 
 /** What a lane did with its turn: handed a unit, had none it may hand now, or keeps the turn till it may. */
@@ -177,6 +193,11 @@ class WireMux<Unit = Uint8Array<ArrayBuffer>> {
   /** Lane `lane`'s units, oldest first; undefined while none wait. */
   lane(lane: number): Fifo<Unit> | undefined {
     return this.lanes.get(lane)
+  }
+
+  /** Whether units wait in lane `lane`. */
+  hasWaiting(lane: number): boolean {
+    return (this.lane(lane)?.length ?? 0) > 0
   }
 
   /** Takes the oldest unit off `lane`, which keeps its place in turn order till `turns` or `settle` looks at it. */

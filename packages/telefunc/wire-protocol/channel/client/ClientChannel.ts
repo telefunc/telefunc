@@ -130,8 +130,9 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
       grant: (urgency) => {
         if (!this.isClosed) this.connection.grant(this, () => this.receiveCredit.limits(), urgency)
       },
-      demand: (axes) => this.connection.demand(this, axes),
+      demand: (starved) => this.connection.demand(this, starved),
       rideMs: () => this.connection.rideMs(),
+      batchHoldMs: () => this.connection.batchHoldMs(),
     }
     this.sendCredit = new SendCredit({ owner, selfTime: this.selfTime, yieldBytes: FC_PAGE_YIELD_BYTES })
     this.receiveCredit = new ReceiveCredit({ owner, selfTime: this.selfTime })

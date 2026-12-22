@@ -8,28 +8,29 @@ import type { LaneView } from '../../lane'
 
 declare global {
   interface Window {
-    batchPosts?: number
     batchPostTags?: Promise<number[]>[]
+    closeDonePosted?: Promise<void>
   }
 }
 
-/** For `addInitScript`: `window.batchPosts` counts the page's SSE batch POSTs, neither an open of its event stream nor
- *  a streaming upload; `window.batchPostTags` reads each one's frame tags, from its body's `u32` metadata length, then
- *  each frame's `u32` length and its tag. */
-function countBatchPosts() {
-  window.batchPosts = 0
+/** For `addInitScript`: `window.batchPostTags` reads the frame tags of each of the page's SSE batch POSTs, neither an
+ *  open of its event stream nor a streaming upload, from its body's `u32` metadata length, then each frame's `u32`
+ *  length and its tag; `window.closeDonePosted` resolves once one carries `closeDone`. */
+function countBatchPosts(closeDone: number) {
   window.batchPostTags = []
+  let posted = () => {}
+  window.closeDonePosted = new Promise((resolve) => (posted = resolve))
   const fetchPage = window.fetch
   window.fetch = (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), location.href)
     const open = new Headers(init?.headers).get('accept') === 'text/event-stream'
     if (url.searchParams.get('_telefunc') === 'sse' && !open && init?.body instanceof Blob) {
-      window.batchPosts = (window.batchPosts ?? 0) + 1
       const tags = init.body.arrayBuffer().then((body) => {
         const view = new DataView(body)
         const tags: number[] = []
         for (let at = 4 + view.getUint32(0); at < body.byteLength; at += 4 + view.getUint32(at))
           tags.push(view.getUint8(at + 4))
+        if (tags.includes(closeDone)) posted()
         return tags
       })
       window.batchPostTags?.push(tags)
@@ -89,13 +90,17 @@ function testPostCount(lane: LaneView) {
       const context = await browser.newContext()
       try {
         const own = await context.newPage()
-        await own.addInitScript(countBatchPosts)
+        await own.addInitScript(countBatchPosts, TAG.CLOSE_DONE)
         await navigate(`${getServerUrl()}/channel`, undefined, own)
         const arrived = await own.evaluate(([run, idle]) => window.wirePosts?.(run, idle) ?? null, [run, idle] as const)
         expect(arrived).deep.equal({ text: 0, binary: run.count, inOrder: true, bytes: run.count * run.bytes })
+        // The close's verdict, the page's CLOSE_DONE, is queued as `close()` resolves: its POST ends the count.
+        const tags = await own.evaluate(async () => {
+          await window.closeDonePosted
+          return Promise.all(window.batchPostTags ?? [])
+        })
         // At least the close's two.
-        expect(await own.evaluate(() => window.batchPosts)).within(2, posts)
-        const tags = await own.evaluate(() => Promise.all(window.batchPostTags ?? []))
+        expect(tags.length).within(2, posts, `the POSTs' frame tags: ${JSON.stringify(tags)}`)
         // A RECEIPT rides what the page sends: it takes no POST of its own. On a download it has nothing to ride.
         if (run.from === 'page') {
           expect(
