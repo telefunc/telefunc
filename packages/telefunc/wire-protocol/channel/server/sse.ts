@@ -324,8 +324,7 @@ class SseServerTransport {
         this.dispatchAndReport(wire, raw)
         continue
       }
-      // A batch POST's frames, which the page may send again, count toward no receipt.
-      const outcome = await this.mux.dispatchWireMessage(wire, raw, false)
+      const outcome = await this.mux.dispatchWireMessage(wire, raw)
       if (outcome !== null) await onReconciled(outcome)
     }
   }

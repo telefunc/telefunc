@@ -381,7 +381,7 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
   }
 
   private async dispatchAndReconcile(entry: WireEntry, rawFrame: Uint8Array<ArrayBuffer>): Promise<void> {
-    const outcome = await this.dispatchMessage(entry, rawFrame, true)
+    const outcome = await this.dispatchMessage(entry, rawFrame, 'read')
     if (outcome) this.sendReconciled(entry.wire, outcome)
   }
 
@@ -533,23 +533,22 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
   // ── Inbound dispatch ────────────────────────────────────────────────
 
   /** As `onWireMessage`, but a RECONCILE's outcome is returned for the caller to send: SSE sends the
-   *  RECONCILED once the stream it answers is open. `counted`: whether its frames count toward what the RECEIPTs say
-   *  was read; a batch POST's don't, as the page may send one again. */
-  dispatchWireMessage(wire: Wire, rawFrame: Uint8Array<ArrayBuffer>, counted = true): Promise<ReconcileOutcome | null> {
+   *  RECONCILED once the stream it answers is open. Its frames don't count toward what the RECEIPTs say was read, as
+   *  the page may send a batch POST again. */
+  dispatchWireMessage(wire: Wire, rawFrame: Uint8Array<ArrayBuffer>): Promise<ReconcileOutcome | null> {
     const entry = this.wires.get(wire)
     if (entry === undefined) return Promise.resolve(null)
-    return this.dispatchMessage(entry, rawFrame, counted)
+    return this.dispatchMessage(entry, rawFrame, 'uncounted')
   }
 
   private dispatchMessage(
     entry: WireEntry,
     rawFrame: Uint8Array<ArrayBuffer>,
-    counted: boolean,
+    arrival: 'read' | 'uncounted',
   ): Promise<ReconcileOutcome | null> {
     entry.state.messageReconcile = null
     // One read: every frame of the message arrived with it.
     entry.sender.ingress.arrived(performance.now())
-    const arrival = counted ? 'read' : 'uncounted'
     try {
       if (isOneFrame(rawFrame)) return this.dispatchFrame(entry, rawFrame, arrival)
       assertProtocol(entry.sender.wholeMessages, 'frames in one message on a wire whose messages are its frames')
