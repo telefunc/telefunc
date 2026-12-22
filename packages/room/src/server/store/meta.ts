@@ -483,11 +483,11 @@ async function readMembersMetaCells(
   let prefix = MEMBER_META_CELL_PREFIX
   if (id !== undefined) prefix = memberMetaCellPrefix(id)
   const { byMember, cut } = await readMetaCellPages(store, room, prefix)
-  // A member is cut once, so only its own settle writes its entry.
   await eachInFlight(cut, async (id) => {
     const seq = metaSeqOf(records.get(memberCellKey(id)))
     const cells = byMember.get(id)
     assert(cells !== undefined)
+    // slopzero-ignore stale-async-state-overwrite: a member is cut once, so only its settle writes it
     byMember.set(id, await settleMemberMetaCells(store, room, { id, seq, cells }))
   })
   return byMember

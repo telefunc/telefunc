@@ -51,5 +51,5 @@ config.extensions.push(extension)
 // --- Publishing ---
 
 function invalidate(queryKey: readonly unknown[]) {
-  Broadcast.publish(topLevelKey(queryKey), queryKey)
+  void Broadcast.publish(topLevelKey(queryKey), queryKey)
 }
