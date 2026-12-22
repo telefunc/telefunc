@@ -42,6 +42,7 @@ import {
   laneWhere,
   type LaneStart,
   type StartRead,
+  type Starts,
 } from './orderRecord.js'
 import {
   broadcastPublishKeys,
@@ -1233,7 +1234,7 @@ return {commit, unpack(counters)}
 // atomic record, so a delete given the listing it read erases nothing a put wrote since:
 // each put writes a listing no put wrote before.
 //   KEYS: [1]=index [2]=tags [3]=checks ARGV: [1]=room id [2]=the listing, its tag and
-//   version (`directoryListing()` in RedisRoomDriver.ts) [3]=when it is
+//   version (`directoryPut()` in RedisRoomDriver.ts) [3]=when it is
 //         due, '' for never [4]=the least delay from authority time (put only)
 const DIRECTORY_HOLDS = ['zset', 'hash', 'zset'] as const
 const DIRECTORY_PUT_LUA = `${ALLOWED_LUA}${NOW_LUA}
@@ -1567,13 +1568,13 @@ const REDIS_COMMANDS = {
         argv: [inc, ''],
       }
     },
-    parse: (reply, { roomId, laneKey }): StartRead<Map<string, LaneStart>> | 'ended' | null => {
+    parse: (reply, { roomId, laneKey }): Starts | 'ended' | null => {
       if (reply === null) return null
       if (isEnded(reply)) return 'ended'
       const [authority, record] = twoOf(bytesList(reply))
-      const read = new Map<string, LaneStart>()
-      if (record.byteLength > 0) read.set('', decodeLaneOrder(record, laneWhere(roomId, laneKey)))
-      return { authority: authority.toString(), read }
+      const starts = new Map<string, LaneStart>()
+      if (record.byteLength > 0) starts.set('', decodeLaneOrder(record, laneWhere(roomId, laneKey)))
+      return { authority: authority.toString(), starts }
     },
   }),
   memberLaneStarts: command({
@@ -1671,13 +1672,13 @@ const REDIS_COMMANDS = {
       argv: [],
     }),
     // The lane of a route counts its kind's publishes, in which a hole is a lost message.
-    parse: (reply, { key, kind }): StartRead<Map<string, LaneStart>> => {
+    parse: (reply, { key, kind }): Starts => {
       const [authority, record] = twoOf(bytesList(reply))
-      const read = new Map<string, LaneStart>()
+      const starts = new Map<string, LaneStart>()
       if (record.byteLength > 0) {
-        read.set('', decodeBroadcastOrder(record, kind, `the Broadcast key '${key}'`))
+        starts.set('', decodeBroadcastOrder(record, kind, `the Broadcast key '${key}'`))
       }
-      return { authority: authority.toString(), read }
+      return { authority: authority.toString(), starts }
     },
   }),
   dropPage: command({
