@@ -1,7 +1,9 @@
 // Both halves of the wire as telefunc runs them: the server's replacer sends a `LiveCell`, and the page's reviver
 // revives it, over a channel in memory. Each `recall()` is a new call of the telefunction.
 
+import assert from 'node:assert'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { getEventListeners } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -16,6 +18,7 @@ import type { BroadcastTransport, ReplacerType, ServerReplacerContext } from 'te
 import { Abort, ConnectionError, config as clientConfig } from 'telefunc/client'
 import type { ClientReviverContext, ReviverType } from 'telefunc/client'
 import { derived, type Live, LiveCell, type LiveSource } from '../live/live.js'
+import { REFETCH_WINDOW } from '../live/refetcher.js'
 import { readLive } from '../engine/liveQuery.js'
 import { liveDrizzle } from '../orm/drizzleSqlite.js'
 import { EXTENSION_NAME } from './shared.js'
@@ -120,15 +123,31 @@ function app() {
       return state.recall(opts)
     },
   } as unknown as ClientReviverContext
+  /** Sends `live` as the response of a call does. */
+  function send(live: Live<unknown>) {
+    return liveReplacer.replace(live as never, serverContext)
+  }
   /** One call of the telefunction, its `Live` sent and revived. */
   function call(): Live<number> {
     state.calls++
-    const { metadata } = liveReplacer.replace(new LiveCell(state.version, [source]) as never, serverContext)
+    const { metadata } = send(new LiveCell(state.version, [source]))
     const revived = liveReviver.revive(metadata, pageContext)
     revived.onEnd?.(() => state.forgotten++)
     return revived.value as Live<number>
   }
-  return { ...state, state, call }
+  return { ...state, state, call, send }
+}
+
+/** The first channel the server opened. */
+function firstChannel(channels: Map<string, MemoryChannel>): MemoryChannel {
+  const [channel] = channels.values()
+  assert(channel)
+  return channel
+}
+
+/** Lets a refetch waiting for `REFETCH_WINDOW` start, if one waits. */
+function afterRefetchWindow() {
+  return new Promise((resolve) => setTimeout(resolve, 2 * REFETCH_WINDOW))
 }
 
 beforeEach(() => {
@@ -426,18 +445,43 @@ describe('a Live in the browser', () => {
     ;[...state.channels.values()].at(-1)!.end(abort)
     expect(await live.closed).toBe(abort)
   })
+})
+
+describe('a Live in the browser, given onChange() or onStale()', () => {
+  beforeEach(() => {
+    vi.useRealTimers()
+  })
 
   it('calls its telefunction again only once it has an onChange() callback, for a write made before too', async () => {
     const { state, call } = app()
     const live = call()
     state.write()
-    await vi.advanceTimersByTimeAsync(1_000)
+    await afterRefetchWindow()
     expect(state.calls).toBe(1)
     const changes: number[] = []
     live.onChange(() => changes.push(live.data))
-    await vi.advanceTimersByTimeAsync(0)
+    await vi.waitFor(() => expect(changes).toEqual([1]))
     expect(state.calls).toBe(2)
-    expect(changes).toEqual([1])
+  })
+
+  it('neither calls its telefunction again nor takes a callback kind for a callback whose signal aborted already', async () => {
+    const { state, call } = app()
+    const changing = call()
+    changing.onChange(() => {}, { signal: AbortSignal.abort() })
+    state.write()
+    await afterRefetchWindow()
+    expect(state.calls).toBe(1)
+    let stale = 0
+    changing.onStale(() => stale++)
+    await vi.waitFor(() => expect(stale).toBe(1))
+    expect(() => changing.onChange(() => {})).toThrow('[Wrong Usage]')
+    const staling = call()
+    staling.onStale(() => {}, { signal: AbortSignal.abort() })
+    const changes: number[] = []
+    staling.onChange(() => changes.push(staling.data))
+    expect(() => staling.onStale(() => {})).toThrow('[Wrong Usage]')
+    state.write()
+    await vi.waitFor(() => expect(changes).toEqual([2]))
   })
 
   it('calls an onStale() callback once it went stale or lost its channel, and calls its telefunction no more', async () => {
@@ -453,11 +497,11 @@ describe('a Live in the browser', () => {
       onStale(() => stale.aborted++, { signal: controller.signal })
       remove()
       controller.abort()
-      const channel = state.channels.values().next().value!
+      const channel = firstChannel(state.channels)
       await goStale(channel)
       await channel.send()
       channel.end()
-      await vi.advanceTimersByTimeAsync(1_000)
+      await afterRefetchWindow()
       expect(stale).toEqual({ kept: 1, removed: 0, aborted: 0 })
       expect(state.signals).toHaveLength(0)
       expect(live.isClosed).toBe(false)
@@ -476,22 +520,40 @@ describe('a Live in the browser', () => {
     remove()
     controller.abort()
     expect(stale).toBe(0)
-    await vi.advanceTimersByTimeAsync(0)
-    expect(stale).toBe(1)
-    await state.channels.values().next().value!.send()
-    await vi.advanceTimersByTimeAsync(1_000)
+    await vi.waitFor(() => expect(stale).toBe(1))
+    await firstChannel(state.channels).send()
+    await afterRefetchWindow()
     expect(stale).toBe(1)
     expect(state.signals).toHaveLength(0)
   })
 
-  it('refuses onChange() and onStale() on one Live', () => {
-    const { call } = app()
-    const changing = call()
-    changing.onChange(() => {})
-    expect(() => changing.onStale(() => {})).toThrow('[Wrong Usage]')
-    const staling = call()
-    staling.onStale(() => {})
-    expect(() => staling.onChange(() => {})).toThrow('[Wrong Usage]')
+  it('reports each onStale() and onChange() callback that throws or rejects, and calls the others', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { state, call } = app()
+    const thrown = new Error('render failed')
+    const rejected = new Error('save failed')
+    const called: string[] = []
+    /** Registers a callback that throws, one that rejects, and one that records `name`. */
+    const register = (on: (callback: () => unknown) => unknown, name: string) => {
+      on(() => {
+        throw thrown
+      })
+      on(async () => {
+        throw rejected
+      })
+      on(() => called.push(name))
+    }
+    const [early, changing, late] = [call(), call(), call()]
+    register(early.onStale, 'stale before')
+    register(changing.onChange, 'change')
+    state.write()
+    register(late.onStale, 'stale after')
+    await vi.waitFor(() => expect(called.sort()).toEqual(['change', 'stale after', 'stale before']))
+    await vi.waitFor(() => expect(consoleError).toHaveBeenCalledTimes(6))
+    const reported = consoleError.mock.calls.map(([err]) => err)
+    expect(reported.filter((err) => err === thrown)).toHaveLength(3)
+    expect(reported.filter((err) => err === rejected)).toHaveLength(3)
+    consoleError.mockRestore()
   })
 
   it('closes with the Abort of the server aborting its channel, without calling onStale()', async () => {
@@ -502,7 +564,7 @@ describe('a Live in the browser', () => {
     const closes: (Error | null)[] = []
     live.onClose((err) => void closes.push(err))
     const abort = Abort('gone')
-    state.channels.values().next().value!.end(abort)
+    firstChannel(state.channels).end(abort)
     expect(await live.closed).toBe(abort)
     expect(closes).toEqual([abort])
     expect(stale).toBe(0)
@@ -706,5 +768,72 @@ describe('the server', () => {
     const count = derived(() => rows.data.length)
     expect(() => liveReplacer.replace(count as never, context)).toThrow(/Wrong Usage.*outside a telefunction call/)
     expect(createChannel).not.toHaveBeenCalled()
+  })
+})
+
+describe('the onStale() callbacks of a Live on the server', () => {
+  beforeEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('commits a write and tells the client when one throws or rejects', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const folder = mkdtempSync(join(tmpdir(), 'live-on-stale-'))
+    const sqlite = new Database(join(folder, 'app.sqlite'))
+    try {
+      sqlite.exec('create table t (id integer primary key, v integer); insert into t values (1, 1)')
+      const t = sqliteTable('t', { id: integer('id').primaryKey(), v: integer('v') })
+      const db = liveDrizzle(drizzle({ client: sqlite }))
+      const thrown = new Error('render failed')
+      const rejected = new Error('save failed')
+      const live = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, async () => {
+        const rows = await db.select().from(t).where(eq(t.id, 1)).live()
+        rows.onStale(() => {
+          throw thrown
+        })
+        rows.onStale(async () => {
+          throw rejected
+        })
+        return rows
+      })
+      const { state, send } = app()
+      send(live)
+      let signals = 0
+      firstChannel(state.channels).listen(() => signals++)
+      db.update(t).set({ v: 2 }).where(eq(t.id, 1)).run()
+      expect(sqlite.prepare('select v from t where id = 1').get()).toEqual({ v: 2 })
+      expect(signals).toBe(1)
+      await vi.waitFor(() => expect(consoleError.mock.calls).toEqual([[thrown], [rejected]]))
+    } finally {
+      sqlite.close()
+      rmSync(folder, { recursive: true, force: true })
+      consoleError.mockRestore()
+    }
+  })
+
+  it('keeps none once called, once the client let go, or when it never can be called', async () => {
+    const { signal } = new AbortController()
+    // Server rendering: outside a telefunction call made by a client.
+    for (let i = 0; i < 100; i++) (await readLive(async () => [i], 'a test')).onStale(() => {}, { signal })
+    expect(getEventListeners(signal, 'abort')).toHaveLength(0)
+    const watchers = new Set<() => void>()
+    const source: LiveSource = {
+      subscribe(onStale) {
+        watchers.add(onStale)
+        return () => watchers.delete(onStale)
+      },
+      release() {},
+    }
+    const { state, send } = app()
+    for (const version of [1, 2]) {
+      const live = new LiveCell(version, [source])
+      live.onStale(() => {}, { signal })
+      send(live)
+    }
+    expect(getEventListeners(signal, 'abort')).toHaveLength(2)
+    // The client lets go of the first, and the second goes stale.
+    firstChannel(state.channels).end()
+    for (const onStale of [...watchers]) onStale()
+    expect(getEventListeners(signal, 'abort')).toHaveLength(0)
   })
 })

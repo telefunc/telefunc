@@ -1,4 +1,4 @@
-export { derived, LiveCell, LIVE, Closing }
+export { derived, LiveCell, LIVE, Closing, runCallback }
 export type { Live, LiveCloseCallback, LiveSource }
 
 import { Listeners } from 'telefunc/__internal'
@@ -101,7 +101,10 @@ class LiveCell<T> implements Live<T> {
   onClose = (callback: LiveCloseCallback, opts?: { signal?: AbortSignal }): (() => void) =>
     this.closing.onClose(callback, opts)
 
-  close = (): Promise<Error | null> => this.closing.close(null)
+  close = (): Promise<Error | null> => {
+    this.staleCallbacks.clear()
+    return this.closing.close(null)
+  }
 
   static derived<R>(compute: () => R): LiveCell<R> {
     const frame = new Set<LiveCell<unknown>>()
@@ -143,13 +146,17 @@ class LiveCell<T> implements Live<T> {
   }
 
   /** Calls `callback` once, when the value goes stale after the response sent it: on the server (SSR), never. */
-  onStale = (callback: () => void, opts?: { signal?: AbortSignal }): (() => void) =>
-    this.staleCallbacks.add(callback, opts)
+  onStale = (callback: () => void, opts?: { signal?: AbortSignal }): (() => void) => {
+    // A closed value, or one read outside a telefunction call, never goes stale.
+    if (this.isClosed || this.isUntracked) return () => {}
+    return this.staleCallbacks.add(callback, opts)
+  }
 
   /** The client let go of it, after taking over the value it fetched again, if any: the watching stops, and its
    *  sources stop listening. */
   release(): void {
     this.stopWatching()
+    this.staleCallbacks.clear()
     for (const source of this.sources) source.release()
   }
 
@@ -158,7 +165,8 @@ class LiveCell<T> implements Live<T> {
   private stale(): void {
     if (this.stops.length === 0) return
     this.stopWatching()
-    for (const { listener } of this.staleCallbacks.list()) listener?.()
+    for (const { listener } of this.staleCallbacks.list()) if (listener) void runCallback(listener)
+    this.staleCallbacks.clear()
   }
 
   private stopWatching(): void {
@@ -185,7 +193,8 @@ class Closing {
 
   onClose(callback: LiveCloseCallback, opts?: { signal?: AbortSignal }): () => void {
     if (!this.ended) return this.callbacks.add(callback, opts)
-    if (!opts?.signal?.aborted) void runCloseCallback(callback, this.ended.err)
+    const { err } = this.ended
+    if (!opts?.signal?.aborted) void runCallback(() => callback(err))
     return () => {}
   }
 
@@ -200,17 +209,18 @@ class Closing {
 
   private async runCallbacks(err: Error | null): Promise<void> {
     const running: Promise<void>[] = []
-    for (const { listener } of this.callbacks.list()) if (listener) running.push(runCloseCallback(listener, err))
+    for (const { listener } of this.callbacks.list()) if (listener) running.push(runCallback(() => listener(err)))
     this.callbacks.clear()
     await Promise.all(running)
     this.resolveClosed(err)
   }
 }
 
-/** A callback that throws is reported, and the others still run. */
-async function runCloseCallback(callback: LiveCloseCallback, err: Error | null): Promise<void> {
+/** Calls `callback` at once. A callback that throws, or returns a promise that rejects, is reported, and the others still
+ *  run. */
+async function runCallback(callback: () => unknown): Promise<void> {
   try {
-    await callback(err)
+    await callback()
   } catch (callbackErr) {
     console.error(callbackErr)
   }

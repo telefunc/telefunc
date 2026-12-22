@@ -1,12 +1,13 @@
-// The client half of the wire: a `Live` arrives as its snapshot plus the channel saying when it went stale, and calls
-// its telefunction again each time it does. Registered by importing `@telefunc/live/wire`, which telefunc does in the
-// browser for every `.telefunc` file: a response carrying a `Live` can't arrive before it.
+// The client half of the wire: a `Live` arrives as its snapshot plus the channel saying when it went stale. Given an
+// `onChange()` callback, it calls its telefunction again each time it does; given an `onStale()` callback, it calls that.
+// Registered by importing `@telefunc/live/wire`, which telefunc does in the browser for every `.telefunc` file: a
+// response carrying a `Live` can't arrive before it.
 
 import { Abort, NetworkError, config } from 'telefunc/client'
 import type { ClientReviverContext, ReviverType, TypeContract } from 'telefunc/client'
 import { isObject, Listeners } from 'telefunc/__internal'
 import { assertUsage, usageError } from '../util/assert.js'
-import { Closing, type Live, type LiveCloseCallback } from '../live/live.js'
+import { Closing, runCallback, type Live, type LiveCloseCallback } from '../live/live.js'
 import { Refetcher } from '../live/refetcher.js'
 import { EXTENSION_NAME, LIVE_PREFIX } from './shared.js'
 
@@ -80,7 +81,8 @@ class ClientLive<T> implements Live<T> {
 
   onChange = (callback: () => void, opts?: { signal?: AbortSignal }): (() => void) => {
     assertUsage(this.mode !== 'stale', 'Use either `onChange()` or `onStale()` on a `Live`, not both.')
-    if (this.isClosed) return () => {}
+    // Before choosing the mode: a callback that is never added doesn't make it fetch again.
+    if (this.isClosed || opts?.signal?.aborted) return () => {}
     if (this.mode === undefined) {
       this.mode = 'change'
       // It went stale before anyone asked for its changes.
@@ -91,14 +93,14 @@ class ClientLive<T> implements Live<T> {
 
   onStale = (callback: () => void, opts?: { signal?: AbortSignal }): (() => void) => {
     assertUsage(this.mode !== 'change', 'Use either `onChange()` or `onStale()` on a `Live`, not both.')
-    if (this.isClosed) return () => {}
+    if (this.isClosed || opts?.signal?.aborted) return () => {}
     this.mode = 'stale'
     if (!this.hadStale) return this.staleCallbacks.add(callback, opts)
     // It went stale already: the callback is called once, after the caller got what removes it.
     let isRemoved = false
     queueMicrotask(() => {
       if (isRemoved || opts?.signal?.aborted || this.isClosed) return
-      callback()
+      void runCallback(callback)
     })
     return () => {
       isRemoved = true
@@ -151,14 +153,7 @@ class ClientLive<T> implements Live<T> {
     this.hadStale = true
     if (this.mode === 'change') return this.refetcher.stale()
     // Each is called once: `onStale()` calls the ones given from now on itself.
-    // A callback that throws is reported, and the others still run.
-    for (const { listener } of this.staleCallbacks.list()) {
-      try {
-        listener?.()
-      } catch (err) {
-        console.error(err)
-      }
-    }
+    for (const { listener } of this.staleCallbacks.list()) if (listener) void runCallback(listener)
     this.staleCallbacks.clear()
   }
 
@@ -200,14 +195,7 @@ class ClientLive<T> implements Live<T> {
     this.value = data as T
     // It went stale again before this `Live` took it over.
     if (hadStale) this.refetcher.stale()
-    // A callback that throws is reported, and the others still run.
-    for (const { listener } of this.changeCallbacks.list()) {
-      try {
-        listener?.()
-      } catch (err) {
-        console.error(err)
-      }
-    }
+    for (const { listener } of this.changeCallbacks.list()) if (listener) void runCallback(listener)
   }
 }
 
