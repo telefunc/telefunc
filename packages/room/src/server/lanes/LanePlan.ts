@@ -352,6 +352,11 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     this.syncLanes()
   }
 
+  /** Tells `steps`' demand a slice at a time. */
+  private async tellEach(slice: Slice, steps: Iterable<void>): Promise<void> {
+    for (const _ of steps) if (slice.over) await slice.next()
+  }
+
   /** Plans what is queued once the current turn's changes are in, then who is at the
    *  pages that changed, then tells the changed demand. Each round runs in
    *  `ROOM_PLAN_SLICE_MS` slices, so timers and I/O run between slices; what is queued
@@ -370,9 +375,9 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
         } else if (!isEmpty(plan)) {
           await this.planRound(slice, plan)
         } else if (this.pages.changed) {
-          for (const _ of this.pages.report(this.outgoingDemand)) if (slice.over) await slice.next()
+          await this.tellEach(slice, this.pages.report(this.outgoingDemand))
         } else if (this.outgoingDemand.changed) {
-          for (const _ of this.outgoingDemand.tellChanges()) if (slice.over) await slice.next()
+          await this.tellEach(slice, this.outgoingDemand.tellChanges())
         } else {
           return
         }

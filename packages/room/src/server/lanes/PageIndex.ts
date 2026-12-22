@@ -207,17 +207,7 @@ class PageIndex {
   /** Tells the page's who-entries that name `members` as they are now, or
    *  with `'all'`, every entry again. */
   private reportPage(page: Page, members: Set<string> | 'all', report: DemandReport): void {
-    if (members === 'all') {
-      tellWho(page, report, false)
-      page.scopes = []
-      for (const end of page.ends) {
-        for (const scope of scopesOf(end.binaryWants)) page.scopes.push(scope)
-      }
-      page.named = new Set()
-      for (const member of page.held) if (this.names(page, member)) page.named.add(member)
-      tellWho(page, report, true)
-      return
-    }
+    if (members === 'all') return this.reportWhole(page, report)
     const wasNobody = page.named.size === 0
     for (const member of members) {
       const named = this.names(page, member)
@@ -232,6 +222,17 @@ class PageIndex {
     for (const scope of page.scopes) {
       report.setWho({ kind: 'who', page: page.token, ...scope }, nobody)
     }
+  }
+
+  private reportWhole(page: Page, report: DemandReport): void {
+    tellWho(page, report, false)
+    page.scopes = []
+    for (const end of page.ends) {
+      for (const scope of scopesOf(end.binaryWants)) page.scopes.push(scope)
+    }
+    page.named = new Set()
+    for (const member of page.held) if (this.names(page, member)) page.named.add(member)
+    tellWho(page, report, true)
   }
 
   /** A hidden participant, and one whose join hasn't applied here yet, is never named. */
