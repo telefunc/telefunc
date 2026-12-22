@@ -10,9 +10,10 @@ import {
   leaveCauseFromWire,
   type MemberRequest,
   type RoomDemandEvent,
+  type RoomCtrlEnvelope,
+  type RoomDataEvent,
   type RoomDataPublish,
   type RoomDmEnvelope,
-  type RoomEnvelope,
   type RoomJoinedEvent,
   type RoomRosterEvent,
   type RoomSnapshotMetadata,
@@ -25,19 +26,24 @@ import { ROOM_TRACK_WANTS_MAX } from '../shared/constants.js'
 import { publishAck, roomResultValue } from '../shared/errors.js'
 import { RoomMirror } from './RoomMirror.js'
 import { ClientParticipant, reportClientCallbackError, type PageLink } from './ClientParticipant.js'
-import { deliverDm, request } from './stubChannel.js'
-import { addRoom } from './page.js'
+import { deliverDm, request, sendFrame } from './stubChannel.js'
+import { addRoom, holdMember } from './page.js'
 import { toggle } from '../utils/sets.js'
 import type { JoinOptions, LeaveCause, Sender } from '../types.js'
 
 /** What a room's stub relays to its client on the text lane: none of the room's own
  *  demand asks, which pass only between its server instances. */
 type ClientRoomEvent =
-  | Exclude<RoomEnvelope, { __r: 'demand-ask' }>
+  | Exclude<RoomCtrlEnvelope, { __r: 'demand-ask' }>
+  | RoomDataEvent
   | RoomDmEnvelope
   | RoomRosterEvent
   | RoomJoinedEvent
   | RoomDemandEvent
+
+/** A change of a want declared to the server. */
+type NamedWant = Exclude<WantChange, { kind: 'listeners' }>
+type TrackPair = [member: string | null, track: string | null]
 
 type ClientRoomHandleOptions = {
   end: ClientBroadcast<ClientRoomEvent, RoomDataPublish>
@@ -57,17 +63,24 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
   private readonly localParticipants = new Map<string, ClientParticipant>()
   private readonly joins = new PendingJoins()
   /** The wants turned off in this task, by `wantKey`. */
-  private readonly offsDue = new Map<string, WantChange>()
+  private readonly offsDue = new Map<string, NamedWant>()
   /** The members whose messages it wants, and the member and track pairs whose bytes it
    *  wants, by `wantKey`: its want's parts. */
   private readonly memberTexts = new Set<string>()
-  private readonly tracks = new Map<string, [member: string | null, track: string | null]>()
+  private readonly tracks = new Map<string, TrackPair>()
 
   constructor({ end, snapshot }: ClientRoomHandleOptions) {
     this.end = end
     this.mirror = new RoomMirror({
       snapshot,
-      onMemberLeft: (id, cause) => this.memberLeft(id, cause),
+      // Every leave the model applies ends the member's local participant: kicked (with the
+      // kick's reason), left through another handle, or missing from a roster.
+      onMemberLeft: (id, cause) => {
+        const local = this.localParticipants.get(id)
+        if (!local) return
+        this.localParticipants.delete(id)
+        local._onLeft(cause)
+      },
       onMemberMeta: (id, update) => this.localParticipants.get(id)?._acceptMeta(update),
     })
     this.state = new RoomState({
@@ -133,7 +146,7 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
       }
       this.localParticipants.set(id, participant)
       this.mirror.model.applyJoin({ id, meta, joinedAt, metaSeq: 0, identity: null })
-      participant._holdOnPage()
+      holdMember(participant)
       return participant
     } finally {
       for (const { envelope, rawInfo } of this.joins.settle(reqId)) {
@@ -164,16 +177,12 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
     return publishAck(await roomResultValue(this.end._publishUnreported(publish)))
   }
 
-  async publishFrame(framed: Uint8Array, stream: string, lossy: boolean): Promise<ChannelPublishAck> {
-    return publishAck(await roomResultValue(this.end._publishBinaryUnreported(framed, stream, lossy)))
+  publishFrame(framed: Uint8Array, stream: string, lossy: boolean): Promise<ChannelPublishAck> {
+    return sendFrame(this.end, framed, stream, lossy)
   }
 
   get isConnected(): boolean {
     return this.end.isConnected
-  }
-
-  heldConnectionChanged(id: string, wasConnected: boolean | null): void {
-    this.mirror.model.heldConnectionChanged(id, wasConnected)
   }
 
   resolveSender(id: string): Sender | null {
@@ -188,61 +197,51 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
     reportClientCallbackError(error)
   }
 
-  /** Every leave the model applies ends the member's local participant: kicked (with the
-   *  kick's reason), left through another handle, or missing from a roster. */
-  private memberLeft(id: string, cause: LeaveCause): void {
-    const local = this.localParticipants.get(id)
-    if (!local) return
-    this.localParticipants.delete(id)
-    local._onLeft(cause)
-  }
-
   /** A want turned on is declared at once, so it reaches the server before anything sent
    *  after it. One turned off is declared as the task ends, unless it is turned on again
    *  before, as a React effect that runs again does: then nothing is declared, and the
    *  server replays no retained message. */
   onWantChanged(change: WantChange): void {
-    if (change.kind === 'listeners') return this.declare(change)
-    const want = wantKey(change)
+    if (change.kind === 'listeners') {
+      if (this.mirror.model.closed) this.end._setSubscribed('text', false)
+      return
+    }
+    const key = wantKey(change)
     let on: boolean
     if (change.kind === 'text') on = change.on
     else on = change.change.on
     if (on) {
-      if (!this.offsDue.delete(want)) this.declare(change)
+      if (!this.offsDue.delete(key)) this.declare(key, change)
       return
     }
-    if (this.offsDue.size === 0) queueMicrotask(() => this.declareOffsDue())
-    this.offsDue.set(want, change)
-  }
-
-  private declareOffsDue(): void {
-    for (const change of this.offsDue.values()) this.declare(change)
-    this.offsDue.clear()
+    if (this.offsDue.size === 0) {
+      queueMicrotask(() => {
+        for (const [due, off] of this.offsDue) this.declare(due, off)
+        this.offsDue.clear()
+      })
+    }
+    this.offsDue.set(key, change)
   }
 
   /** Every want rides the broadcast's: the room-wide text as its text, the
    *  members' and the pairs' as its parts. The page declares it at each attach,
    *  and each call it makes before the server confirmed it carries it, so the
    *  server applies it before that call runs. */
-  private declare(change: WantChange): void {
+  private declare(key: string, change: NamedWant): void {
     if (this.mirror.model.closed) {
       // A closed room keeps no want: the page drops its room-wide text and declares nothing else.
       this.end._setSubscribed('text', false)
       return
     }
     switch (change.kind) {
-      case 'listeners':
-        return
       case 'text':
         if (change.member === null) return this.end._setSubscribed('text', change.on)
         toggle(this.memberTexts, change.member, change.on)
         return this.declareParts()
-      case 'track': {
-        const { member, track, on } = trackWantOnWire(change.change)
-        if (on) this.tracks.set(wantKey(change), [member, track])
-        else this.tracks.delete(wantKey(change))
+      case 'track':
+        if (change.change.on) this.tracks.set(key, trackPairOnWire(change.change))
+        else this.tracks.delete(key)
         return this.declareParts()
-      }
     }
   }
 
@@ -373,19 +372,18 @@ class PendingJoins {
 }
 
 /** The one want a change turns on or off: the room's text, a member's text, or a track. */
-function wantKey(change: Exclude<WantChange, { kind: 'listeners' }>): string {
+function wantKey(change: NamedWant): string {
   if (change.kind === 'text') return JSON.stringify(['text', change.member])
-  const { member, track } = trackWantOnWire(change.change)
-  return JSON.stringify(['track', member, track])
+  return JSON.stringify(['track', ...trackPairOnWire(change.change)])
 }
 
 /** The wire names every member and every track `null`. */
-function trackWantOnWire({ member, track, on }: BinaryWantChange) {
+function trackPairOnWire({ member, track }: BinaryWantChange): TrackPair {
   let wireMember: string | null = null
   if (member !== EVERY_MEMBER) wireMember = member
   let wireTrack: string | null = null
   if (track !== EVERY_TRACK) wireTrack = track
-  return { member: wireMember, track: wireTrack, on }
+  return [wireMember, wireTrack]
 }
 
 /** The member an event concerns while that member's join may still be settling. */

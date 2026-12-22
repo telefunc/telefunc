@@ -19,7 +19,6 @@ import type { RoomDemand } from './lanes/RoomDemand.js'
 import { reportRoomError } from './common/reportRoomError.js'
 import type { Sender } from '../types.js'
 import type { RoomHandle } from './RoomHandle.js'
-import type { RoomRemotes } from '../shared/RoomView.js'
 assertIsNotBrowser()
 
 const SERVER_PARTICIPANT_BRAND: unique symbol = Symbol.for('telefunc.ServerRoomParticipant')
@@ -57,10 +56,6 @@ class ServerLocalParticipant extends ParticipantBase<RoomHandle> {
   /** @internal Read from the room's demand, which holds it once. */
   get _watches(): ReadonlyMap<TrackKey, TrackWatch> {
     return this.incomingDemand.watchesOf(this.id)
-  }
-
-  protected get _remotes(): RoomRemotes {
-    return this.link.remotes
   }
 
   protected _deliverPrivate(field: string, from: string, data: unknown): void {
@@ -150,7 +145,7 @@ class ServerLocalParticipant extends ParticipantBase<RoomHandle> {
 
   /** As the room accepted it: always true for one no page holds. */
   get isConnected(): boolean {
-    return this._acceptedConnected
+    return this.memberMeta.connected
   }
 
   override _acceptMeta(update: MemberMetaUpdate): boolean {

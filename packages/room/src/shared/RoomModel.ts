@@ -5,7 +5,7 @@ export type { RoomSeed }
 import { assert } from '../utils/assert.js'
 import { Slice } from './Slice.js'
 import { RoomMetaState } from './RoomMetaState.js'
-import { MemberMeta, sameValue, type MetaRewinds } from './MemberMeta.js'
+import { MemberMeta, sameValue, wholeUpdate, type MetaRewinds } from './MemberMeta.js'
 import { ownLeaveCause, senderSnapshot, unknownLeaveCause } from './arguments.js'
 import { fieldValue, ownFieldValue } from './participantFields.js'
 import type {
@@ -597,11 +597,4 @@ function replayMembershipEvent(
     if (!meta.connected) next.disconnected = true
     members.set(id, next)
   }
-}
-
-/** A member's whole meta and connection at `seq`, as a roster or a stamp carries them. */
-function wholeUpdate(seq: number, meta: ParticipantMeta, disconnected: boolean): WholeMemberUpdate {
-  const update: WholeMemberUpdate = { seq, meta }
-  if (disconnected) update.disconnected = true
-  return update
 }

@@ -1,9 +1,9 @@
-export { MemberMeta, assignAttributes, sameValue }
+export { MemberMeta, mergeAttributes, sameValue, wholeUpdate }
 export type { MetaRewinds, MetaWrite }
 
 import { stringify } from '@brillout/json-serializer/stringify'
 import { freezeMeta } from './freezeMeta.js'
-import type { MemberMetaUpdate, MemberRequest } from './protocol.js'
+import type { MemberMetaUpdate, MemberRequest, WholeMemberUpdate } from './protocol.js'
 import type { ParticipantMeta } from '../types.js'
 
 /** How many times a failover rewound a room's meta seqs. Each member's
@@ -12,7 +12,7 @@ import type { ParticipantMeta } from '../types.js'
 type MetaRewinds = { count: number }
 const NEVER_REWOUND: MetaRewinds = Object.freeze({ count: 0 })
 
-/** A whole meta, or a merge of `attrs` (see `assignAttributes`). */
+/** A whole meta, or a merge of `attrs` (see `mergeAttributes`). */
 type MetaWrite = Extract<MemberRequest, { __r: 'req-set-meta' | 'req-update-meta' }>
 
 type MemberMetaOptions = {
@@ -94,11 +94,6 @@ class MemberMeta {
     return current >= 0 && seq > current
   }
 
-  /** A failover rewound the seq: any whole meta applies next, and a merge waits for one. */
-  forget(): void {
-    this._seq = -1
-  }
-
   /** `gap` for a change past the next seq: an update before it never
    *  arrived. `unchanged` for one that leaves the meta and the connection as
    *  they were, whose seq still applies. */
@@ -145,13 +140,22 @@ function sameValue(a: unknown, b: unknown): boolean {
   return stringify(a) === stringify(b)
 }
 
-/** Assign `attrs` onto `target` per key. A value of `undefined` deletes its key (the
- *  serializer preserves `undefined` on the wire). */
-function assignAttributes(target: ParticipantMeta, attrs: ParticipantMeta): void {
+/** `meta` with `attrs` merged in per key, as a new object (the `updateMeta()` semantics). A
+ *  value of `undefined` deletes its key (the serializer preserves `undefined` on the wire). */
+function mergeAttributes(meta: ParticipantMeta, attrs: ParticipantMeta): ParticipantMeta {
+  const next: ParticipantMeta = { ...meta }
   for (const [key, value] of Object.entries(attrs)) {
-    if (value === undefined) delete target[key]
-    else setKey(target, key, value)
+    if (value === undefined) delete next[key]
+    else setKey(next, key, value)
   }
+  return freezeMeta(next)
+}
+
+/** A member's whole meta and connection at `seq`, as a roster or a stamp carries them. */
+function wholeUpdate(seq: number, meta: ParticipantMeta, disconnected: boolean): WholeMemberUpdate {
+  const update: WholeMemberUpdate = { seq, meta }
+  if (disconnected) update.disconnected = true
+  return update
 }
 
 /** A key already there keeps its place; `__proto__` is a key like any other. */
