@@ -12,7 +12,8 @@ import { Abort, BackendError } from 'telefunc'
 import { Room } from '@telefunc/room'
 import { cellSelection } from '@telefunc/room/backend'
 import { atAnotherServer, hostingLease, joinedByAnotherServer, lapsedLease } from '../test/servers.js'
-import { changedKeys, endReached, reached, runs, snapshot, STORES } from '../test/stores.js'
+import { changedKeys, endReached, reached, runs, snapshot, STORES, until } from '../test/stores.js'
+import { headKey } from './keys.js'
 import { RedisRoomDriver } from './RedisRoomDriver.js'
 
 afterAll(() => endReached())
@@ -37,6 +38,15 @@ function countLookups(member: string): { count: number } {
     return await readCells.call(this, roomId, inc, sel)
   })
   return lookups
+}
+
+/** The room's first participant, once the room's head is extended for it: a join doesn't wait for that write. */
+async function firstJoin<T>(admin: Redis, id: string, join: () => Promise<T>): Promise<T> {
+  const head = headKey('tf:0:', id)
+  const initial = await admin.get(head)
+  const participant = await join()
+  expect(await until(async () => (await admin.get(head)) !== initial, 5_000)).toBe(true)
+  return participant
 }
 
 function told(error: unknown) {
@@ -131,7 +141,7 @@ describe.runIf(runs)('Room.publish() and Room.send() of data over the size the s
         const admin = await reached(store)
         const id = `meta-large-${i}-${c}`
         await Room.create(id)
-        const participant = await Room.join(id)
+        const participant = await firstJoin(admin, id, () => Room.join(id))
         await lapsedLease(admin, id)
         const held = await snapshot(admin)
         const refused = await call(id).then(() => 'resolved', told)
@@ -151,7 +161,7 @@ describe.runIf(runs)('Room.publish() and Room.send() of data over the size the s
         const admin = await reached(store)
         const id = `send-large-${i}-${by}`
         await Room.create(id)
-        const participant = await Room.join(id, { identity: 'u1' })
+        const participant = await firstJoin(admin, id, () => Room.join(id, { identity: 'u1' }))
         await lapsedLease(admin, id)
         const held = await snapshot(admin)
         const lookups = countLookups(participant.id)
@@ -203,7 +213,7 @@ describe.runIf(runs)('Room.publish() and Room.send() of data over the size the s
         const admin = await reached(store)
         const id = `remove-large-${i}-${by}`
         await Room.create(id)
-        const participant = await Room.join(id, { identity: 'u1' })
+        const participant = await firstJoin(admin, id, () => Room.join(id, { identity: 'u1' }))
         await lapsedLease(admin, id)
         const held = await snapshot(admin)
         const target = by === 'id' ? { id: participant.id } : { identity: 'u1' }
