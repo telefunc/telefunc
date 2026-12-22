@@ -1,6 +1,6 @@
 import { autoRetry, expect, expectLog, getServerUrl, page, run, test } from '@brillout/test-e2e'
 import type { Page } from 'playwright-chromium'
-import { fieldOf, listOf, numberAt, textListOf } from '../checked'
+import { fieldOf, listOf, numberAt, present, textListOf } from '../checked'
 import { holdTelefuncFin } from '../utils'
 import { clickRoomCard } from './testRun'
 
@@ -43,12 +43,9 @@ test('Channels opened before and after the upload handoff get every publish in o
   expect(wsMessagesAfter - wsMessagesBefore).toBe(0)
 })
 
-test('A channel whose old event stream stalls after the upload handoff reconnects and keeps working', async () => {
-  const browser = page.context().browser()
-  if (browser === null) throw new Error('no browser')
-  const context = await browser.newContext({ ignoreHTTPSErrors: true })
-  try {
-    const own = await context.newPage()
+testChannelPage(
+  'A channel whose old event stream stalls after the upload handoff reconnects and keeps working',
+  async (own) => {
     // The event stream's FIN never comes, so the switch to the WebSocket is lost after
     // its uploads took the uplink.
     await own.addInitScript(holdTelefuncFin)
@@ -66,58 +63,41 @@ test('A channel whose old event stream stalls after the upload handoff reconnect
     // Sent, then echoed back on the same channel.
     await autoRetry(async () => expect(await timesLogged(own, echo)).toBe(2))
     expect(await own.locator('#log').textContent()).not.toContain('Closed:')
-  } finally {
-    await context.close()
-  }
+  },
+)
+
+testChannelPage('A message a page sends as it leaves reaches the server once after the upload handoff', async (own) => {
+  // The app's own beacon, then a send, heard before Telefunc's listener, as Chromium
+  // ends the page's uploads.
+  await own.addInitScript(() =>
+    addEventListener('pagehide', () => {
+      const queued = navigator.sendBeacon('/about', new Blob([new Uint8Array(30_000)]))
+      localStorage.setItem('beacon', String(queued))
+      document.querySelector<HTMLButtonElement>('#send-echo-btn')?.click()
+    }),
+  )
+  await connectAndWaitForHandoff(own)
+  // Maybe not acknowledged yet as the page leaves: with the beacon, more than a page's
+  // `keepalive` requests share.
+  const uploaded = 'uploaded'.padEnd(50_000, 'w')
+  await own.fill('#echo-input', uploaded)
+  await own.click('#send-echo-btn')
+  const echo = JSON.stringify({ type: 'echo', text: uploaded })
+  // Sent, then echoed back on the same channel.
+  await autoRetry(async () => expect(await timesLogged(own, echo)).toBe(2))
+  const text = `departing-${crypto.randomUUID().slice(0, 8)}`
+  await own.fill('#echo-input', text)
+  await own.goto('about:blank')
+  expect(await receivedAtClose(text)).toBe(1)
+  await own.goto(`${getServerUrl()}/about`)
+  expect(await own.evaluate(() => localStorage.getItem('beacon'))).toBe('true')
+  // Vite's HTTP/2 preview drops a `Connection` header from its answer to the beacon, and warns.
+  expectLog('The provided connection header is not valid')
 })
 
-test('A message a page sends as it leaves reaches the server once after the upload handoff', async () => {
-  const browser = page.context().browser()
-  if (browser === null) throw new Error('no browser')
-  const context = await browser.newContext({ ignoreHTTPSErrors: true })
-  try {
-    const own = await context.newPage()
-    // The app's own beacon, then a send, heard before Telefunc's listener, as Chromium
-    // ends the page's uploads.
-    await own.addInitScript(() =>
-      addEventListener('pagehide', () => {
-        const queued = navigator.sendBeacon('/about', new Blob([new Uint8Array(30_000)]))
-        localStorage.setItem('beacon', String(queued))
-        document.querySelector<HTMLButtonElement>('#send-echo-btn')?.click()
-      }),
-    )
-    const uploadFins = countUploadFins(own)
-    await own.goto(`${getServerUrl()}/channel`)
-    await own.locator('#hydrated').waitFor()
-    await own.click('#connect-btn')
-    await autoRetry(async () => expect(uploadFins()).greaterThan(0))
-    // Maybe not acknowledged yet as the page leaves: with the beacon, more than a page's
-    // `keepalive` requests share.
-    const uploaded = 'uploaded'.padEnd(50_000, 'w')
-    await own.fill('#echo-input', uploaded)
-    await own.click('#send-echo-btn')
-    const echo = JSON.stringify({ type: 'echo', text: uploaded })
-    // Sent, then echoed back on the same channel.
-    await autoRetry(async () => expect(await timesLogged(own, echo)).toBe(2))
-    const text = `departing-${crypto.randomUUID().slice(0, 8)}`
-    await own.fill('#echo-input', text)
-    await own.goto('about:blank')
-    expect(await receivedAtClose(text)).toBe(1)
-    await own.goto(`${getServerUrl()}/about`)
-    expect(await own.evaluate(() => localStorage.getItem('beacon'))).toBe('true')
-    // Vite's HTTP/2 preview drops a `Connection` header from its answer to the beacon, and warns.
-    expectLog('The provided connection header is not valid')
-  } finally {
-    await context.close()
-  }
-})
-
-test('A message sent while reconnecting after a lost upload reaches the server once as the page leaves', async () => {
-  const browser = page.context().browser()
-  if (browser === null) throw new Error('no browser')
-  const context = await browser.newContext({ ignoreHTTPSErrors: true })
-  try {
-    const own = await context.newPage()
+testChannelPage(
+  'A message sent while reconnecting after a lost upload reaches the server once as the page leaves',
+  async (own) => {
     // The page's uploads fail together on demand, as on a dropped connection, while its
     // WebSocket stays open.
     await own.addInitScript(() => {
@@ -137,11 +117,7 @@ test('A message sent while reconnecting after a lost upload reaches the server o
         return upload
       }
     })
-    const uploadFins = countUploadFins(own)
-    await own.goto(`${getServerUrl()}/channel`)
-    await own.locator('#hydrated').waitFor()
-    await own.click('#connect-btn')
-    await autoRetry(async () => expect(uploadFins()).greaterThan(0))
+    await connectAndWaitForHandoff(own)
     // No new wire opens, so what the page sends from here waits in its queue.
     await own.route(/\/_telefunc/, (route) => route.abort())
     await own.routeWebSocket(/\/_telefunc/, (socket) => socket.close())
@@ -151,10 +127,30 @@ test('A message sent while reconnecting after a lost upload reaches the server o
     await own.click('#send-echo-btn')
     await own.goto('about:blank')
     expect(await receivedAtClose(text)).toBe(1)
-  } finally {
-    await context.close()
-  }
-})
+  },
+)
+
+/** Runs `runCase` on a page of its own, in a context that closes with the test. */
+function testChannelPage(title: string, runCase: (own: Page) => Promise<void>): void {
+  test(title, async () => {
+    const browser = present(page.context().browser(), 'the browser')
+    const context = await browser.newContext({ ignoreHTTPSErrors: true })
+    try {
+      await runCase(await context.newPage())
+    } finally {
+      await context.close()
+    }
+  })
+}
+
+/** Connects the channel page and waits until its uploads took a WebSocket's uplink. */
+async function connectAndWaitForHandoff(own: Page): Promise<void> {
+  const uploadFins = countUploadFins(own)
+  await own.goto(`${getServerUrl()}/channel`)
+  await own.locator('#hydrated').waitFor()
+  await own.click('#connect-btn')
+  await autoRetry(async () => expect(uploadFins()).greaterThan(0))
+}
 
 /** Counts the FINs that the WebSockets `own` opens from here send as its uploads take
  *  their uplink. */
