@@ -241,7 +241,7 @@ class Links {
     if (typeof invoke === 'function') entry.send = this.invokeOn(entry, invoke)
     const line = this.enqueue(target, entry)
     if (line === undefined) {
-      if (typeof invoke !== 'function') markHandled(invoke)
+      if (typeof invoke !== 'function') void markHandled(invoke)
       return entry.answer.promise
     }
     if (typeof invoke !== 'function') void this.prepareInvoke(line, entry, invoke)
