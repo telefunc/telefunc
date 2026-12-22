@@ -36,6 +36,7 @@ import { stringify } from '@brillout/json-serializer/stringify'
 import { isObject } from '../../utils/isObject.js'
 import { toError } from '../../utils/toError.js'
 import { assertUsage } from '../../utils/assert.js'
+import { isPromise } from '../../utils/isPromise.js'
 import type { Listeners, Registration } from '../../utils/Listeners.js'
 import { ChannelOverflowError } from './channelErrors.js'
 import { createDeferred, type Deferred } from '../../utils/createDeferred.js'
@@ -80,7 +81,8 @@ function invokeChannelListener<Args extends unknown[]>(
 ): boolean | void {
   try {
     const result = listener(...args)
-    if (result instanceof Promise) void result.catch(handleError)
+    // Any thenable: an ORM's query runs only once `then()` or `catch()` is called on it.
+    if (isPromise(result)) void result.catch(handleError)
   } catch (error) {
     return handleError(error)
   }
@@ -99,7 +101,7 @@ function invokeChannelListeners<L, A>(
     if (listener === null) continue
     try {
       const result = call(listener, arg)
-      if (result instanceof Promise) void result.catch(handleError)
+      if (isPromise(result)) void result.catch(handleError)
     } catch (error) {
       if (handleError(error)) return true
     }
