@@ -26,12 +26,7 @@ type StreamUploadOptions = {
   onRead?: () => void
 }
 
-function postWire(
-  requests: WireRequests,
-  body: BodyInit,
-  signal?: AbortSignal,
-  extra?: PostOptions,
-): Promise<Response> {
+function postWire(requests: WireRequests, body: BodyInit, signal: AbortSignal, extra?: PostOptions): Promise<Response> {
   const headers: Record<string, string> = {
     ...requests.userHeaders,
     'Content-Type': 'application/octet-stream',
@@ -74,7 +69,7 @@ async function answerOf(request: Promise<Response>, expects: ExpectedAnswer = 'o
 function openStreamUpload(
   requests: WireRequests,
   metadata: WireSseRequestMetadata,
-  { expects = 'ok', abort = new AbortController(), onRead }: StreamUploadOptions,
+  { expects, abort = new AbortController(), onRead }: StreamUploadOptions,
 ) {
   const body = createPushReadableStream<Uint8Array<ArrayBuffer>>(undefined, onRead)
   const header = encodeSseRequestMetadata(metadata)
