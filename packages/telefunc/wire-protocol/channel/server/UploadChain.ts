@@ -378,7 +378,7 @@ class UploadChain {
     this.wakeTurn(state)
     if (state.tag === 'draining' && state.turn > state.maxIndex) state.done.resolve()
     await work
-    const current = this.state as ChainState
+    const current = this.state
     if (current.tag === 'draining') return 'ok'
     const answers = current.tag === 'active' || current.tag === 'tail'
     if (answers && this.owner.canReply()) return 'ok'
