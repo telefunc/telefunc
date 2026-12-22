@@ -118,7 +118,10 @@ async function forwarder(): Promise<Forwarder> {
     open.set(passage, {
       drop,
       pump: () => pumps.forEach((pump) => pump()),
-      waiting: (direction) => (direction === 'toStore' ? client : store).readableLength > 0,
+      waiting: (direction) => {
+        if (direction === 'toStore') return client.readableLength > 0
+        return store.readableLength > 0
+      },
     })
     for (const socket of [client, store]) {
       socket.on('error', end)

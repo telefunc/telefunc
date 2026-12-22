@@ -105,8 +105,9 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     reconnectWindowMs: () => this.connection.reconnectWindow(),
     reportError: reportChannelError,
   })
-  /** The ack requests sent and not yet answered, by seq. Each takes `any`: text, binary and publish sends resolve with
-   *  different types, each with `parse(text)` of the answer. */
+  /** The ack requests sent and not yet answered, by seq. Each takes `any`:
+   *  text, binary and publish sends resolve with different types, each
+   *  with `parse(text)` of the answer. */
   protected pendingAcks = new Map<number, Deferred<any>>()
   protected selfTime = new SelfTime()
   /** Paces fire-and-forget TEXT and BINARY sends to what the server grants; see `constants.ts`. */
@@ -550,11 +551,23 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     return seq === undefined ? null : this.connection.replaceWaiting(this, seq, encodeFrame, data)
   }
 
-  /** Sends a lossy value, a frame of `bytes`, once its path takes it (`LossyStream`): `go` sends it, unless a newer one
-   *  takes its place first, which `skipped` is told. `keep` runs where it still waits as this returns: its caller may
-   *  write into its bytes from then on. It waits in `mailbox`: the channel's own, or one of a stream of its own. */
+  /** Sends a lossy value, a frame of `bytes`, once its path takes it
+   *  (`LossyStream`): `go` sends it, unless a newer one takes its place first, which
+   *  `skipped` is told. `keep` runs where it still waits as this returns: its caller
+   *  may write into its bytes from then on. It waits in `mailbox`: the channel's
+   *  own, or one of a stream of its own. */
   protected sendLossy(
-    { bytes, go, keep, skipped = () => {} }: { bytes: number; go: () => void; keep?: () => void; skipped?: () => void },
+    {
+      bytes,
+      go,
+      keep,
+      skipped = () => {},
+    }: {
+      bytes: number
+      go: () => void
+      keep?: () => void
+      skipped?: () => void
+    },
     mailbox: LossyStream<LossySend> = this.lossySends,
   ): void {
     // A value too large throws before it takes the place of those waiting.
@@ -564,7 +577,8 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     if (!send.went) keep?.()
   }
 
-  /** A mailbox for a stream of lossy sends of its own, which takes turns with the channel's others on its path. */
+  /** A mailbox for a stream of lossy sends of its own, which takes turns
+   *  with the channel's others on its path. */
   protected lossyMailbox(): LossyStream<LossySend> {
     return new LossyStream(this.lossyHost())
   }

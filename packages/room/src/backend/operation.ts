@@ -12,8 +12,9 @@ import type {
 } from './contract.js'
 import { assert } from '../utils/assert.js'
 
-// An executor may run an operation's plan more than once, each run pure over the cells it read, and applies the writes
-// of the one run it validates, at once (`RoomDriver.runOperation()`).
+// An executor may run an operation's plan more than once, each run pure
+// over the cells it read, and applies the writes of the one run it
+// validates, at once (`RoomDriver.runOperation()`).
 
 /** The lane an operation's commit lands on. */
 const OPERATION_COMMIT_LANE: LaneId = { kind: 'control' }
@@ -21,8 +22,8 @@ const OPERATION_COMMIT_LANE: LaneId = { kind: 'control' }
 /** What an executor reads a plan from. */
 type OperationReads = Pick<OperationTx, 'now' | 'cell' | 'lapsed'>
 
-/** What a plan recorded, which its executor applies in this order: the drops, so a plan may write under a prefix it
- *  dropped, the mutations and counts, then the commit. */
+/** What a plan recorded, which its executor applies in this order: the drops, so a plan
+ *  may write under a prefix it dropped, the mutations and counts, then the commit. */
 type OperationWrites = {
   prefixes: string[]
   members: string[]
@@ -32,11 +33,14 @@ type OperationWrites = {
   commit: Uint8Array | null
 }
 
-/** Waits for what `options` names, a join's inbox, then throws if the operation is no longer wanted: an executor that
- *  sends an operation as soon as it is called runs this first. */
+/** Waits for what `options` names, a join's inbox, then throws if the
+ *  operation is no longer wanted: an executor that sends an operation as
+ *  soon as it is called runs this first. */
 async function beforeOperation(options?: Partial<JoinOperationOptions>): Promise<void> {
   if (options?.inbox !== undefined) await options.inbox.ready
-  if (options?.wanted?.() === false) throw new Error('A Room operation was not sent: it was no longer wanted')
+  if (options?.wanted?.() === false) {
+    throw new Error('A Room operation was not sent: it was no longer wanted')
+  }
 }
 
 function recordOperation<Args, Value>(
@@ -44,7 +48,14 @@ function recordOperation<Args, Value>(
   args: Args,
   reads: OperationReads,
 ): { value: Value; writes: OperationWrites } {
-  const writes: OperationWrites = { prefixes: [], members: [], mutations: [], counts: [], expiring: [], commit: null }
+  const writes: OperationWrites = {
+    prefixes: [],
+    members: [],
+    mutations: [],
+    counts: [],
+    expiring: [],
+    commit: null,
+  }
   const tx: OperationTx = {
     now: reads.now,
     cell: (key) => reads.cell(key),

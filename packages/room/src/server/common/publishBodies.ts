@@ -28,15 +28,16 @@ function unorderedEventBody(
   })
 }
 
-/** A message or an event as its lane carried it, which a page never misses: its room's `info.seq` stays
- *  whole. A retained one read for `to` alone ends no other page. */
+/** A message or an event as its lane carried it, which a page never misses: its room's
+ *  `info.seq` stays whole. A retained one read for `to` alone ends no other page. */
 function orderedBody(serialized: string, info: OrderingInfo, to?: ServerBroadcastEnd): PublishBody {
   return PublishBody.from({ payload: serialized, info, stream: null, lossy: false, to })
 }
 
-/** A track's frame as its lane carried it, in its track's stream. One published with `lossy: true` gives way to a newer
- *  lossy one of its track that no wire has taken; a plain one goes after the lossy one waiting before it. A retained one
- *  read for `to` alone replaces nothing another page holds. */
+/** A track's frame as its lane carried it, in its track's stream. One published with
+ *  `lossy: true` gives way to a newer lossy one of its track that no wire has taken; a
+ *  plain one goes after the lossy one waiting before it. A retained one read for `to`
+ *  alone replaces nothing another page holds. */
 function trackFrameBody(
   frame: BinaryFrame,
   framed: Uint8Array,
@@ -47,7 +48,8 @@ function trackFrameBody(
   return PublishBody.from({ payload: framed, info, stream, lossy: frame.lossy, to })
 }
 
-/** A member's message as its lane carried it, stamped, and without the stamp, each made once for every client. */
+/** A member's message as its lane carried it, stamped, and without the
+ *  stamp, each made once for every client. */
 class MemberMessageBodies {
   private readonly serialized: string
   private readonly info: OrderingInfo

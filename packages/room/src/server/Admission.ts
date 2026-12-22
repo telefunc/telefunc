@@ -5,9 +5,10 @@ import type { ParticipantMeta } from '../types.js'
 
 type AdmissionOptions = { meta: ParticipantMeta; identity: string | null; hidden: boolean }
 
-/** A join through one handle. Once its holder took the member: its inbox opening (`owned`), its record durable
- *  (`committed`), or given up because the member left, its holder detached or the room closed (`abandoned`). Before
- *  that it is a guard running; once its join applies, a member like any other. */
+/** A join through one handle. Once its holder took the member: its inbox opening
+ *  (`owned`), its record durable (`committed`), or given up because the member left, its
+ *  holder detached or the room closed (`abandoned`). Before that it is a guard running;
+ *  once its join applies, a member like any other. */
 class Admission {
   readonly id = crypto.randomUUID()
   readonly joinedAt = Date.now()
@@ -41,6 +42,8 @@ class Admission {
 
   /** Throws once abandoned: the room closed, or the member left. */
   assertLive(room: { roomId: string; closed: boolean }): void {
-    if (this.state === 'abandoned') throw room.closed ? roomClosedError(room.roomId) : participantLeftError()
+    if (this.state !== 'abandoned') return
+    if (room.closed) throw roomClosedError(room.roomId)
+    throw participantLeftError()
   }
 }

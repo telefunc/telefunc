@@ -153,7 +153,8 @@ type WireEntry = {
   drainedBy: WireEntry | null
 }
 
-/** The context key of a server that hosts its own channels: a Cloudflare session DO's end with it. */
+/** The context key of a server that hosts its own channels: a Cloudflare
+ *  session DO's end with it. */
 const CHANNEL_MUX = Symbol.for('telefunc.channelMux')
 
 function getChannelMux(): ChannelMux {
@@ -161,7 +162,8 @@ function getChannelMux(): ChannelMux {
   return (getRawContext()?.[CHANNEL_MUX] as ChannelMux | undefined) ?? getGlobals().mux
 }
 
-/** One value per host: one per process on Node/Bun/Deno, one per session Durable Object on Cloudflare. */
+/** One value per host: one per process on Node/Bun/Deno, one per session
+ *  Durable Object on Cloudflare. */
 function hostLocal<T>(key: symbol, init: (host: { id: string | null }) => T): T {
   const mux = getChannelMux()
   // `hostLocals` holds each value under its own key, a type a `Map` can't tie to its key.
@@ -170,9 +172,9 @@ function hostLocal<T>(key: symbol, init: (host: { id: string | null }) => T): T 
 
 type ChannelMuxOptions = { hostId?: string }
 
-/** The server's channel kernel: it owns the channels, the sessions and each wire's state. Transports report a wire
- *  through `onWireOpen` and name it by identity from then on; a deployment with several instances relies on sticky
- *  sessions at its load balancer. */
+/** The server's channel kernel: it owns the channels, the sessions and each wire's state.
+ *  Transports report a wire through `onWireOpen` and name it by identity from then on; a
+ *  deployment with several instances relies on sticky sessions at its load balancer. */
 class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
   /** Its session Durable Object's id on Cloudflare, else null. */
   readonly hostId: string | null

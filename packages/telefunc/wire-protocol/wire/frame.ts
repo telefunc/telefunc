@@ -123,10 +123,12 @@ type Demand = { roundUs: number; rows: { ix: number; axes: number }[] }
  *  - `OK`: `text` is the serialized ack value.
  *  - `ERROR`: a generic listener/channel error; `text` is the user-facing message.
  *  - `ABORT`: `text` is the serialized abort value.
- *  - `SHIELD_ERROR`: a shield validator rejected the data/ack; `text` is the validator message.
- *    Kept distinct from `ERROR` so the receiving side can throw `ShieldValidationError`.
- *  - `OVERFLOW`: the server couldn't hold the page's ack request or its answer, with no `text`; or a full buffer refused
- *    a publish, and `text` says why. The publisher throws `ChannelOverflowError`. */
+ *  - `SHIELD_ERROR`: a shield validator rejected the data/ack; `text` is
+ *    the validator message. Kept distinct from `ERROR` so the receiving
+ *    side can throw `ShieldValidationError`.
+ *  - `OVERFLOW`: the server couldn't hold the page's ack request or its answer, with
+ *    no `text`; or a full buffer refused a publish, and `text` says why. The
+ *    publisher throws `ChannelOverflowError`. */
 const ACK_STATUS = {
   OK: 0x00 as const,
   ERROR: 0x01 as const,
@@ -401,7 +403,8 @@ const encode = {
   },
   /** `parts`, where it has some, follows as JSON. */
   want(index: number, { version, text, binary, parts }: Want): Uint8Array<ArrayBuffer> {
-    const json = parts === undefined ? null : textEncoder.encode(JSON.stringify(parts))
+    let json: Uint8Array | null = null
+    if (parts !== undefined) json = textEncoder.encode(JSON.stringify(parts))
     const frame = new Uint8Array(HEADER + 5 + (json?.byteLength ?? 0))
     writeHeader(frame, TAG.WANT, index, 0)
     writeU32(frame, HEADER, version)
@@ -525,7 +528,9 @@ function decodePongEntries(payload: Uint8Array): PongEntry[] {
   for (let offset = 0; offset < payload.length; offset += PONG_ENTRY_BYTES) {
     const ix = readU16(payload, offset)
     const held = payload[offset + 2] === 1
-    ended.push({ ix, lastSeq: held ? readU32(payload, offset + 3) : null })
+    let lastSeq: number | null = null
+    if (held) lastSeq = readU32(payload, offset + 3)
+    ended.push({ ix, lastSeq })
   }
   return ended
 }
@@ -642,7 +647,8 @@ function decode(frame: Uint8Array): DecodedFrame {
     case TAG.RECEIPT_REQ: {
       const mark = readU32(frame, SEQ_OFFSET)
       assertProtocol(mark !== 0, 'RECEIPT_REQ of mark 0')
-      return { tag: TAG.RECEIPT_REQ, mark, demand: payload.length === 0 ? null : decodeDemand(payload) }
+      if (payload.length === 0) return { tag: TAG.RECEIPT_REQ, mark, demand: null }
+      return { tag: TAG.RECEIPT_REQ, mark, demand: decodeDemand(payload) }
     }
 
     case TAG.CLOSE:
@@ -662,7 +668,11 @@ function decode(frame: Uint8Array): DecodedFrame {
     case TAG.WANT: {
       assertProtocol(payload.length >= 5, 'WANT payload too short')
       const kinds = payload[4] as number
-      const want: Want = { version: readU32(payload, 0), text: (kinds & 1) !== 0, binary: (kinds & 2) !== 0 }
+      const want: Want = {
+        version: readU32(payload, 0),
+        text: (kinds & 1) !== 0,
+        binary: (kinds & 2) !== 0,
+      }
       if (payload.length > 5) want.parts = parseJsonPayload(payload.subarray(5))
       return { tag: TAG.WANT, index, want }
     }
@@ -735,8 +745,9 @@ const CLIENT_TAGS: ReadonlySet<number> = new Set([
   TAG.WANT,
 ])
 
-/** Server ingress: `decode` owns the frame's shape, this owns its direction, checked on the raw tag so a server-only
- *  frame is refused unparsed. Its size is checked before, on the raw bytes (`ChannelMux`'s `overBudget`). */
+/** Server ingress: `decode` owns the frame's shape, this owns its direction, checked on
+ *  the raw tag so a server-only frame is refused unparsed. Its size is checked before, on
+ *  the raw bytes (`ChannelMux`'s `overBudget`). */
 function decodeClientFrame(raw: Uint8Array<ArrayBuffer>): DecodedFrame {
   const tag = readTag(raw)
   assertProtocol(CLIENT_TAGS.has(tag), `client sent a server-only frame ${tag}`)

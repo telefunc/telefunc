@@ -33,23 +33,26 @@ import type { BinaryFrameInfo, LeaveCause } from '../types.js'
 type TrackListenerOptions = ListenerOptions & { track?: string }
 type TrackInfo = ChannelPublishInfo & BinaryFrameInfo & { kind: 'track' }
 type DeliveryInfo = (ChannelPublishInfo & { kind?: never }) | TrackInfo
-/** A `subscribe()` listener as the state calls it: a listener on a track gets the frame's fields in `info` too. */
+/** A `subscribe()` listener as the state calls it: a listener on a track
+ *  gets the frame's fields in `info` too. */
 type MessageListener<From extends ResolvedSender | null> = (data: unknown, info: DeliveryInfo, from: From) => unknown
 /** A track listener's filter: one track, or `EVERY_TRACK`. */
 type TrackFilter = TrackKey | EveryTrack
-/** A track listener list's filters as counts: every-track listeners, and listeners per lane track. */
+/** A track listener list's filters as counts: every-track listeners, and
+ *  listeners per lane track. */
 type TrackCounts = { all: number; named: Map<TrackKey, number> }
 type CountedTrack = { counts: TrackCounts; track: TrackFilter }
 /** A track listener's call with what a frame carries, its info and its sender. */
 type TrackCallback<Data> = (data: Data, info: TrackInfo, from: ResolvedSender) => unknown
-/** A listener on tracks: `subscribeBinary()`'s gets their binary frames, `subscribe({ track })`'s their messages. */
+/** A listener on tracks: `subscribeBinary()`'s gets their binary frames,
+ *  `subscribe({ track })`'s their messages. */
 type TrackListener = { track: TrackFilter } & (
   | { text: false; cb: TrackCallback<Uint8Array> }
   | { text: true; cb: TrackCallback<unknown> }
 )
 
-/** Who adds a listener: the app, or a package's field, through the view `attachFields()` hands it. Only the app's
- *  listeners make a server's view observed. */
+/** Who adds a listener: the app, or a package's field, through the view `attachFields()`
+ *  hands it. Only the app's listeners make a server's view observed. */
 type Adder = 'app' | 'field'
 
 /** The listener of each of a member's events. */
@@ -63,14 +66,16 @@ type MemberEventListener = {
 type MemberEvent = keyof MemberEventListener
 type MemberEventLists = { [E in MemberEvent]: Listeners<MemberEventListener[E]> }
 
-/** The listeners on one member, made when its first listener is added: most members never get one. */
+/** The listeners on one member, made when its first listener is added:
+ *  most members never get one. */
 type MemberListeners = MemberEventLists & {
   tracks: { listeners: Listeners<TrackListener>; counts: TrackCounts } | null
   /** What removes each of them, run when the member leaves. */
   disposers: Set<() => void>
 }
 
-/** A listener that came or went, of `list` (of `entry`, if it is a member's), and the track want it turned on or off. */
+/** A listener that came or went, of `list` (of `entry`, if it is a member's), and
+ *  the track want it turned on or off. */
 type ListenerCountChange = {
   list: { readonly size: number }
   entry: MemberEntry | undefined
@@ -79,8 +84,8 @@ type ListenerCountChange = {
   track: BinaryWantChange | null
 }
 
-/** One listener's registration: who adds it, its options, the member whose list it joins (none: the room's), and a
- *  track listener's filter, counted in its list's counts. */
+/** One listener's registration: who adds it, its options, the member whose list it joins
+ *  (none: the room's), and a track listener's filter, counted in its list's counts. */
 type Registration = {
   adder: Adder
   options: ListenerOptions | undefined
@@ -93,13 +98,14 @@ type MemberRegistration = Registration & { entry: MemberEntry }
 type RoomStateOptions = {
   model: RoomModel
   owner: RoomStateOwner
-  /** How many tracks its track listeners may name, each `(member or room, track)` pair once; unbounded if omitted. */
+  /** How many tracks its track listeners may name, each
+   *  `(member or room, track)` pair once; unbounded if omitted. */
   trackWantsMax?: number
 }
 
-/** What its listeners want crossed: the first listener of a kind came, or the last one went. `listeners`: its
- *  listeners, or those besides the package fields'; `text`: the room-wide messages (`member` null) or one member's;
- *  `track`: a track. */
+/** What its listeners want crossed: the first listener of a kind came, or the last one
+ *  went. `listeners`: its listeners, or those besides the package fields'; `text`: the
+ *  room-wide messages (`member` null) or one member's; `track`: a track. */
 type WantChange =
   | { kind: 'listeners' }
   | { kind: 'text'; member: string | null; on: boolean }
@@ -108,24 +114,27 @@ type WantChange =
 /** What a room's state tells the side that holds it. */
 interface RoomStateOwner {
   messageMemory?(): QueueMemory
-  /** What its listeners want crossed: the side (de)activates its event source (adapter subscription, wire
-   *  subscription). */
+  /** What its listeners want crossed: the side (de)activates its event source
+   *  (adapter subscription, wire subscription). */
   onWantChanged(change: WantChange): void
   /** A user callback threw: the side reports it. */
   reportCallbackError(error: unknown): void
 }
 
-/** One side's listeners on a room model, the app's and the package fields', and the wants they amount to. Each
- *  listener hears the model's entries; a view hands its own participants of them. A room-level `onLeave` or `onEmpty`
- *  never fires for a hidden member. */
+/** One side's listeners on a room model, the app's and the package fields',
+ *  and the wants they amount to. Each listener hears the model's entries; a
+ *  view hands its own participants of them. A room-level `onLeave` or
+ *  `onEmpty` never fires for a hidden member. */
 class RoomState {
   readonly model: RoomModel
   /** What removes each listener on the room, run when it closes. */
   private readonly roomDisposers = new Set<() => void>()
-  /** By the model's entry, so a remote still held keeps its own, and a member's leave forgets it. */
+  /** By the model's entry, so a remote still held keeps its own, and a
+   *  member's leave forgets it. */
   private readonly memberListeners = new WeakMap<MemberEntry, MemberListeners>()
   private readonly changeListeners: Listeners<() => void> = new Listeners()
-  /** A change waits until the queued notification runs, so the changes made until then call `onChange` once. */
+  /** A change waits until the queued notification runs, so the changes
+   *  made until then call `onChange` once. */
   private changeDue = false
   private readonly owner: RoomStateOwner
   /** The owner's `reportCallbackError`, bound once for every listener call. */
@@ -203,12 +212,14 @@ class RoomState {
     stop?.()
   }
 
-  /** `all` while room-level `subscribe()`rs exist, and the members with participant-scoped listeners either way. */
+  /** `all` while room-level `subscribe()`rs exist, and the members with
+   *  participant-scoped listeners either way. */
   textWants(): MemberWants {
     return { all: this.roomDataListeners.size > 0, members: this.textWanted }
   }
 
-  /** Whether a listener takes `member`'s messages: a room-level `subscribe()`r, or one of `member`'s own. */
+  /** Whether a listener takes `member`'s messages: a room-level
+   *  `subscribe()`r, or one of `member`'s own. */
   wantsTextFrom(member: string): boolean {
     return this.roomDataListeners.size > 0 || this.textWanted.has(member)
   }
@@ -223,7 +234,9 @@ class RoomState {
     opts: TrackListenerOptions | undefined,
     adder: Adder,
   ): () => void {
-    if (opts?.track === undefined) return this.register(this.roomDataListeners, cb, { adder, options: opts })
+    if (opts?.track === undefined) {
+      return this.register(this.roomDataListeners, cb, { adder, options: opts })
+    }
     return this.registerRoomTrack(textListener(cb, opts.track), opts, adder)
   }
 
@@ -257,7 +270,8 @@ class RoomState {
     return this.register(this.changeListeners, cb, { adder, options: opts })
   }
 
-  // A member's own listeners: one added after the member left is never held, as its listeners went at its leave.
+  // A member's own listeners: one added after the member left is never
+  // held, as its listeners went at its leave.
   subscribeMember(
     entry: MemberEntry,
     cb: MessageListener<ResolvedSender>,
@@ -265,7 +279,9 @@ class RoomState {
     adder: Adder,
   ): () => void {
     if (entry.left) return makeDisposer()
-    if (opts?.track === undefined) return this.registerMember('data', cb, { entry, adder, options: opts })
+    if (opts?.track === undefined) {
+      return this.registerMember('data', cb, { entry, adder, options: opts })
+    }
     return this.registerMemberTrack(entry, textListener(cb, opts.track), opts, adder)
   }
 
@@ -318,8 +334,11 @@ class RoomState {
 
   connectionChanged(entry: MemberEntry): void {
     const listeners = this.memberListeners.get(entry)
-    const connectionListeners = this.model.isConnected(entry) ? listeners?.reconnect : listeners?.disconnect
-    if (connectionListeners) this.fireAll(connectionListeners)
+    if (this.model.isConnected(entry)) {
+      if (listeners?.reconnect) this.fireAll(listeners.reconnect)
+    } else {
+      if (listeners?.disconnect) this.fireAll(listeners.disconnect)
+    }
   }
 
   /** What a member shows changed: its meta, its connection, or a package's field. */
@@ -328,37 +347,42 @@ class RoomState {
     if (changeListeners) this.fireAll(changeListeners)
   }
 
-  /** The room closed with `cause`, taking the `departed` members, which leave with `departure`. Every listener goes,
-   *  the package fields' too: the departed members' with them, then the room's. */
+  /** The room closed with `cause`, taking the `departed` members, which leave with
+   *  `departure`. Every listener goes, the package fields' too: the departed
+   *  members' with them, then the room's. */
   closed(departed: MemberEntry[], cause: LeaveCause, departure: LeaveCause): void {
     for (const entry of departed) {
       const leaveListeners = this.memberListeners.get(entry)?.leave
       if (leaveListeners) this.fireAll(leaveListeners, departure)
       this.releaseMemberListeners(entry)
     }
-    // Its `onChange()` listeners see the closed room before they go: a notification already due finds none.
+    // Its `onChange()` listeners see the closed room before they go: a
+    // notification already due finds none.
     this.fireAll(this.changeListeners)
     this.fireAll(this.closeListeners, cause)
     for (const dispose of this.roomDisposers) dispose()
   }
 
-  /** A package's message to a member this state's side holds, for its field's `onPrivate()` callbacks only. */
+  /** A package's message to a member this state's side holds, for its
+   *  field's `onPrivate()` callbacks only. */
   applyPrivate(field: string, from: string, data: unknown): void {
     const listeners = this.privateListeners.get(field)
     if (listeners) this.fireAll(listeners, from, data)
   }
 
-  /** Never waits on the roster: an unknown sender (its join may be behind on the control lane) is the snapshot its
-   *  instance stamped (see `RoomModel.resolveSender`). */
+  /** Never waits on the roster: an unknown sender (its join may be behind on the control
+   *  lane) is the snapshot its instance stamped (see `RoomModel.resolveSender`). */
   applyData(event: RoomDataEvent, info: ChannelPublishInfo): void {
-    const from = event.from === '' ? null : this.model.resolveSender(event)
+    let from: ResolvedSender | null = null
+    if (event.from !== '') from = this.model.resolveSender(event)
     this.fireAll(this.roomDataListeners, event.data, info, from)
     if (from?.kind !== 'member') return
     const dataListeners = this.memberListeners.get(from.entry)?.data
     if (dataListeners) this.fireAll(dataListeners, event.data, info, from)
   }
 
-  /** A frame names only its sender's id: one from a member not yet known surfaces as `{ id, meta: {} }`. */
+  /** A frame names only its sender's id: one from a member not yet known
+   *  surfaces as `{ id, meta: {} }`. */
   applyBinary(frame: BinaryFrame, info: ChannelPublishInfo): void {
     const { track, meta } = frame
     const frameInfo: TrackInfo = {
@@ -370,9 +394,9 @@ class RoomState {
       meta,
     }
     const entry = this.model.entry(frame.from)
-    const from: ResolvedSender = entry
-      ? { kind: 'member', entry }
-      : { kind: 'snapshot', sender: senderSnapshot(frame.from, {}, null) }
+    let from: ResolvedSender
+    if (entry) from = { kind: 'member', entry }
+    else from = { kind: 'snapshot', sender: senderSnapshot(frame.from, {}, null) }
     for (const { listener } of this.roomTrackListeners.list()) {
       if (listener && hearsFrame(listener, frame)) this.fireTrack(listener, frame, frameInfo, from)
     }
@@ -383,8 +407,8 @@ class RoomState {
     }
   }
 
-  /** `frame` to a listener that hears it: its message, or bytes of the listener's own, which it may write into or
-   *  transfer. */
+  /** `frame` to a listener that hears it: its message, or bytes of the listener's own,
+   *  which it may write into or transfer. */
   private fireTrack(listener: TrackListener, frame: BinaryFrame, info: TrackInfo, from: ResolvedSender): void {
     if (listener.text) invokeChannelListener(listener.cb, [decodeFrameMessage(frame), info, from], this.reportError)
     else invokeChannelListener(listener.cb, [new Uint8Array(frame.payload), info, from], this.reportError)
@@ -426,7 +450,10 @@ class RoomState {
     opts: ListenerOptions | undefined,
     adder: Adder,
   ): () => void {
-    const tracks = (this.listenersOf(entry).tracks ??= { listeners: new Listeners(), counts: newTrackCounts() })
+    const tracks = (this.listenersOf(entry).tracks ??= {
+      listeners: new Listeners(),
+      counts: newTrackCounts(),
+    })
     const filter: CountedTrack = { counts: tracks.counts, track: listener.track }
     return this.register(tracks.listeners, listener, { adder, options: opts, entry, filter })
   }
@@ -444,37 +471,39 @@ class RoomState {
         `to receive every track`,
     )
     const remove = list.add(cb)
-    // Counted for its adder by every way it goes: its stop, its signal, its member's leave or the close.
+    // Counted for its adder by every way it goes: its stop, its signal,
+    // its member's leave or the close.
     const asField = adder === 'field'
     if (asField) this.fieldListenerCount++
-    const trackOn = filter && countTrack(filter, 1) ? { ...wantedTrack(entry, filter), on: true } : null
+    let trackOn: BinaryWantChange | null = null
+    if (filter && countTrack(filter, 1)) trackOn = { ...wantedTrack(entry, filter), on: true }
     this.bumpListenerCount({ list, entry, asField, delta: 1, track: trackOn })
-    return makeDisposer(
-      () => {
-        if (!remove()) return
-        if (asField) this.fieldListenerCount--
-        const trackOff = filter && countTrack(filter, -1) ? { ...wantedTrack(entry, filter), on: false } : null
-        this.bumpListenerCount({ list, entry, asField, delta: -1, track: trackOff })
-      },
-      entry ? this.listenersOf(entry).disposers : this.roomDisposers,
-      signal,
-    )
+    const dispose = () => {
+      if (!remove()) return
+      if (asField) this.fieldListenerCount--
+      let trackOff: BinaryWantChange | null = null
+      if (filter && countTrack(filter, -1)) trackOff = { ...wantedTrack(entry, filter), on: false }
+      this.bumpListenerCount({ list, entry, asField, delta: -1, track: trackOff })
+    }
+    if (entry) return makeDisposer(dispose, this.listenersOf(entry).disposers, signal)
+    return makeDisposer(dispose, this.roomDisposers, signal)
   }
 
-  /** A departed member's listeners die with it, so the counters let owners drop what it held open. */
+  /** A departed member's listeners die with it, so the counters let owners
+   *  drop what it held open. */
   private releaseMemberListeners(entry: MemberEntry): void {
     const disposers = this.memberListeners.get(entry)?.disposers
     if (disposers) for (const dispose of disposers) dispose()
   }
 
-  /** A listener of `list` came (`delta` 1) or went (-1); `track` is the track want it turned on or off, if any. The
-   *  owner hears each want that crossed. */
+  /** A listener of `list` came (`delta` 1) or went (-1); `track` is the track want it
+   *  turned on or off, if any. The owner hears each want that crossed. */
   private bumpListenerCount({ list, entry, asField, delta, track }: ListenerCountChange): void {
     const on = delta > 0
-    const crossed = (count: number) => count === (on ? 1 : 0)
+    const crossed = (count: number) => crossedZero(count, delta)
     this._listenerCount += delta
     if (crossed(this._listenerCount)) this.model.listen(this, on)
-    if (track !== null && track.track !== EVERY_TRACK) this.trackWants += on ? 1 : -1
+    if (track !== null && track.track !== EVERY_TRACK) this.trackWants += delta
     if (crossed(this._listenerCount) || (!asField && crossed(this.ownListenerCount))) {
       this.owner.onWantChanged({ kind: 'listeners' })
     }
@@ -489,12 +518,14 @@ class RoomState {
   }
 
   private fireAll<Args extends unknown[]>(listeners: Listeners<(...args: Args) => unknown>, ...args: Args): void {
-    for (const { listener } of listeners.list()) if (listener) invokeChannelListener(listener, args, this.reportError)
+    for (const { listener } of listeners.list()) {
+      if (listener) invokeChannelListener(listener, args, this.reportError)
+    }
   }
 }
 
-/** Validate a `subscribeBinary` track option: `undefined` = every track, a non-empty name = that track, `'main'` the
- *  default one. */
+/** Validate a `subscribeBinary` track option: `undefined` = every track, a non-empty name
+ *  = that track, `'main'` the default one. */
 function normalizeTrackFilter(opts: TrackListenerOptions | undefined): TrackFilter {
   assertUsage(
     opts === undefined || (typeof opts === 'object' && opts !== null && !Array.isArray(opts)),
@@ -528,12 +559,18 @@ function newTrackCounts(): TrackCounts {
 function countTrack({ counts, track }: CountedTrack, delta: 1 | -1): boolean {
   if (track === EVERY_TRACK) {
     counts.all += delta
-    return counts.all === (delta === 1 ? 1 : 0)
+    return crossedZero(counts.all, delta)
   }
   const count = (counts.named.get(track) ?? 0) + delta
   if (count === 0) counts.named.delete(track)
   else counts.named.set(track, count)
-  return count === (delta === 1 ? 1 : 0)
+  return crossedZero(count, delta)
+}
+
+/** Whether a count that moved by `delta` just left zero, or just came back to it. */
+function crossedZero(count: number, delta: number): boolean {
+  if (delta > 0) return count === 1
+  return count === 0
 }
 
 /** The member and track a listener's filter names. */

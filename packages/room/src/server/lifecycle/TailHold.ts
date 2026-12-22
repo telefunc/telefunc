@@ -23,8 +23,9 @@ type TailHoldOptions = {
   seed?: TailEntry[]
 }
 
-/** A bounded suffix of the recent text, held drop-oldest under both caps until its holder subscribes, or until its
- *  lease expires; what it drops is reported, once per hold, as a delivery Room lost. */
+/** A bounded suffix of the recent text, held drop-oldest under both caps until its
+ *  holder subscribes, or until its lease expires; what it drops is reported, once
+ *  per hold, as a delivery Room lost. */
 class TailHold {
   private readonly owner: TailHoldOwner
   private readonly entries: TailEntry[]
@@ -40,8 +41,11 @@ class TailHold {
       setTimeout(() => {
         const held = this.entries.length
         if (held > 0) {
+          let dropped: string
+          if (held === 1) dropped = 'the message'
+          else dropped = `the ${held} messages`
           this.reportDrop(
-            `its tail dropped ${held === 1 ? 'the message' : `the ${held} messages`} it held, as no page subscribed ` +
+            `its tail dropped ${dropped} it held, as no page subscribed ` +
               `within ${ROOM_TAIL_ATTACH_TIMEOUT_MS / 1000} s`,
           )
         }

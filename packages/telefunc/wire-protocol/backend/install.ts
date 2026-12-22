@@ -49,20 +49,26 @@ type BroadcastPlaneFollower = { planeReplaced(): void }
 
 const state = getGlobalObject<{
   installed: Installed | null
-  /** The public broadcast-only override: Broadcast goes through it instead of the installed backend. */
+  /** The public broadcast-only override: Broadcast goes through it instead
+   *  of the installed backend. */
   transport?: BroadcastTransport
-  /** Built on first Broadcast use, from the transport or else the installed backend; `null` again once either
-   *  changes. */
+  /** Built on first Broadcast use, from the transport or else the installed
+   *  backend; `null` again once either changes. */
   broadcast: BroadcastPlane | null
   planeFollowers: Set<BroadcastPlaneFollower>
-}>('wire-protocol/backend/install.ts', () => ({ installed: null, broadcast: null, planeFollowers: new Set() }))
+}>('wire-protocol/backend/install.ts', () => ({
+  installed: null,
+  broadcast: null,
+  planeFollowers: new Set(),
+}))
 
 const FALLBACK_KEY = [Symbol.for('telefunc.memoryBackend')]
 
 onBroadcastTransportChange(configureBroadcastTransport)
 
-/** Installs the process's one backend and returns it. Re-evaluating an entry with the same `key` returns the installed
- *  one; the key names the factory's configuration, so that backend is the one the factory would build. */
+/** Installs the process's one backend and returns it. Re-evaluating an entry with the
+ *  same `key` returns the installed one; the key names the factory's configuration, so
+ *  that backend is the one the factory would build. */
 function installBackend<B extends BroadcastDriver>(factory: () => B, key: readonly unknown[]): B {
   const installed = state.installed
   if (installed === null) {
@@ -70,7 +76,8 @@ function installBackend<B extends BroadcastDriver>(factory: () => B, key: readon
     install(backend, key, false)
     return backend
   }
-  // The same key names the same factory configuration, so the installed backend is the `B` it built.
+  // The same key names the same factory configuration, so the installed
+  // backend is the `B` it built.
   if (sameKey(installed.key, key)) return installed.backend as B
   assertUsage(
     !installed.fallback,
@@ -80,7 +87,8 @@ function installBackend<B extends BroadcastDriver>(factory: () => B, key: readon
   assertUsage(false, 'Install one backend per process: a different backend is already installed')
 }
 
-/** Installs the public broadcast-only override without displacing the full backend's other planes. */
+/** Installs the public broadcast-only override without displacing the full
+ *  backend's other planes. */
 function configureBroadcastTransport(transport: BroadcastTransport): void {
   if (state.transport === transport) return
   state.transport = transport
@@ -91,7 +99,8 @@ function configureBroadcastTransport(transport: BroadcastTransport): void {
   retired?.dispose()
 }
 
-/** Has `follower.planeReplaced()` called, once the new plane is in effect, each time a transport replaces the plane. */
+/** Has `follower.planeReplaced()` called, once the new plane is in effect, each
+ *  time a transport replaces the plane. */
 function followBroadcastPlane(follower: BroadcastPlaneFollower): void {
   state.planeFollowers.add(follower)
 }
@@ -103,7 +112,9 @@ function unfollowBroadcastPlane(follower: BroadcastPlaneFollower): void {
 function getBroadcastPlane(): BroadcastPlane {
   if (state.broadcast) return state.broadcast
   const { transport } = state
-  const driver = transport ? new TransportBroadcastDriver({ transport }) : currentBackend().backend
+  let driver: BroadcastDriver
+  if (transport) driver = new TransportBroadcastDriver({ transport })
+  else driver = currentBackend().backend
   return (state.broadcast = new BroadcastPlane({ driver }))
 }
 
@@ -133,7 +144,8 @@ function backendPlane<Kit, Driver extends PlaneDriver, Plane extends BackendPlan
   }) as Plane
 }
 
-/** For tests: forgets the backend, the transport override and the plane's followers, and stops their subscriptions. */
+/** For tests: forgets the backend, the transport override and the plane's
+ *  followers, and stops their subscriptions. */
 function disposeBackend(): void {
   const installed = state.installed
   const broadcast = state.broadcast

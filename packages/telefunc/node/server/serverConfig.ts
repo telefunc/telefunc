@@ -71,10 +71,11 @@ type BroadcastConfigUser = {
   /** Transport for cross-node `Broadcast` delivery. */
   transport?: BroadcastTransport
   /**
-   * Called when messages published to a key never reached a server subscribed to it, though `publish()` resolved. They
-   * aren't sent again.
+   * Called when messages published to a key never reached a server subscribed to it,
+   * though `publish()` resolved. They aren't sent again.
    *
-   * @default ({ key, reason }) => console.error(`Broadcast delivery of '${key}' lost: ${reason}`)
+   * @default ({ key, reason }) =>
+   *   console.error(`Broadcast delivery of '${key}' lost: ${reason}`)
    */
   onDeliveryLost?: (lost: { key: string; reason: string }) => void
 }
@@ -614,7 +615,8 @@ function parseMemorySize(value: unknown): number | null {
 function applyBroadcastConfig(val: unknown): void {
   assertUsage(isObject(val), 'config.broadcast should be an object')
   const next: BroadcastConfigUser = {}
-  // A transport in effect stays without `transport`: the running Broadcast can't return to the installed backend.
+  // A transport in effect stays without `transport`: the running Broadcast
+  // can't return to the installed backend.
   if (configState.broadcast.transport) next.transport = configState.broadcast.transport
   for (const [key, value] of Object.entries(val)) {
     if (key === 'transport') {

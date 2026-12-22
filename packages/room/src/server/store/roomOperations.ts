@@ -29,7 +29,8 @@ type OperationValue = { [N in OperationName]: ReturnType<(typeof OPERATIONS)[N][
 /** Room's operation named `N`. */
 type OperationOf<N extends OperationName> = RoomOperation<N, OperationArgs[N], OperationValue[N]>
 
-/** Room's operations by name, each under its own: a Cloudflare room authority runs the one a call names. */
+/** Room's operations by name, each under its own: a Cloudflare room
+ *  authority runs the one a call names. */
 const ROOM_OPERATIONS: { readonly [N in OperationName]: OperationOf<N> } = OPERATIONS
 
 /** An operation as a call to a room authority carries it. */

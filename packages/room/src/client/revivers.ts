@@ -35,14 +35,16 @@ const roomParticipantReviver = channelReviver<RoomParticipantReviverContract, Pa
   (end, metadata) => new LoneMember({ end, metadata }).participant,
 )
 
-/** Bound to the live `ClientRoom` the parser revived first, so `room.getParticipant(m.id) === m` while the member is
- *  in it, and sharing its lifecycle. */
+/** Bound to the live `ClientRoom` the parser revived first, so
+ *  `room.getParticipant(m.id) === m` while the member is in it, and
+ *  sharing its lifecycle. */
 const roomRemoteReviver: ReviverType<RoomRemoteReviverContract, ClientReviverContext> = {
   prefix: SERIALIZER_PREFIX_ROOM_REMOTE,
   revive(metadata, context) {
     assert(metadata.room instanceof ClientRoom)
     const room = metadata.room
-    // `room` is core's tether proxy over the room (`wrapProxy`): a read goes through to it, an identity doesn't.
+    // `room` is core's tether proxy over the room (`wrapProxy`): a read
+    // goes through to it, an identity doesn't.
     const remote = room._remotes.fromSnapshot(metadata)
     context.shareLifecycle(remote, room)
     return {
@@ -55,7 +57,8 @@ const roomRemoteReviver: ReviverType<RoomRemoteReviverContract, ClientReviverCon
 
 const roomTypes = [roomReviver, roomParticipantReviver, roomRemoteReviver]
 
-/** The reviver of a value that holds its own Broadcast channel to the server, which its close and abort end. */
+/** The reviver of a value that holds its own Broadcast channel to the
+ *  server, which its close and abort end. */
 function channelReviver<Contract extends TypeContract<never, unknown, ChannelMetadata>, Receive, Publish>(
   prefix: string,
   create: (end: ClientBroadcast<Receive, Publish>, metadata: Contract['metadata']) => Contract['result'],

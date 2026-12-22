@@ -22,8 +22,8 @@ type RoomRemoteReplacerContract = TypeContract<RemoteParticipant, never, RemoteP
 
 const RESPONSE_HIDDEN = Symbol.for('telefunc.RoomResponseHidden')
 
-/** The hidden members a response hands its client, by room id: `Room.join(id)` and `Room.get(id)` build separate
- *  instances of one room. */
+/** The hidden members a response hands its client, by room id: `Room.join(id)` and
+ *  `Room.get(id)` build separate instances of one room. */
 function responseHidden(context: ServerReplacerContext, roomId: string): Set<string> {
   const byRoom = context.responseState(RESPONSE_HIDDEN, () => new Map<string, Set<string>>())
   return getOrCreate(byRoom, roomId, () => new Set())
@@ -55,8 +55,8 @@ const roomReplacer: ReplacerType<RoomReplacerContract, ServerReplacerContext> = 
   },
 }
 
-/** Rides its room's stub, so it has no lifecycle of its own; the recursive serializer replaces or dedupes the room it
- *  names. */
+/** Rides its room's stub, so it has no lifecycle of its own; the recursive serializer
+ *  replaces or dedupes the room it names. */
 const roomRemoteReplacer: ReplacerType<RoomRemoteReplacerContract, ServerReplacerContext> = {
   prefix: SERIALIZER_PREFIX_ROOM_REMOTE,
   detect(value): value is RoomRemoteReplacerContract['value'] {
@@ -70,8 +70,9 @@ const roomRemoteReplacer: ReplacerType<RoomRemoteReplacerContract, ServerReplace
     const { state, entry } = backing
     const room = roomOf(state)
     assert(room !== null)
-    // Returning a hidden member hands it to this client: its room stub relays that member's events. One that left is
-    // not handed: as any member its room's roster doesn't list, it revives on the page as one that left.
+    // Returning a hidden member hands it to this client: its room stub relays that
+    // member's events. One that left is not handed: as any member its room's roster
+    // doesn't list, it revives on the page as one that left.
     const handedHidden = entry.hidden && !entry.left
     if (handedHidden) responseHidden(context, state.model.roomId).add(entry.id)
     const metadata: RemoteParticipantMetadata = {

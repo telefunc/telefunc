@@ -29,7 +29,8 @@ class CloudflareBroadcastAuthorityState {
     this.leases = new Leases(this.storage.sql)
   }
 
-  /** A grant for a member DO's writes of presence here; a member DO that holds no presence lapses with its grant. */
+  /** A grant for a member DO's writes of presence here; a member DO that holds
+   *  no presence lapses with its grant. */
   async grant(member: string): Promise<number> {
     return this.scheduledTransaction(() => this.leases.grant(member, Date.now()))
   }
@@ -78,8 +79,9 @@ class CloudflareBroadcastAuthorityState {
     return result
   }
 
-  /** Sets the alarm to when a holder may next go idle in the turn of the write that changed it, with no `await`
-   *  between them, so both are stored or neither. An earlier alarm sets the next one when it fires. */
+  /** Sets the alarm to when a holder may next go idle in the turn of the write that
+   *  changed it, with no `await` between them, so both are stored or neither. An earlier
+   *  alarm sets the next one when it fires. */
   private scheduleSweep(): Promise<void> {
     const next = this.leases.nextSweep(Date.now())
     const current = this.alarmAt

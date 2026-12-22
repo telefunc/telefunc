@@ -24,12 +24,16 @@ function documentedRule(): string[] {
     .slice(command.length)
     .split(' ')
     .map(shellWord)
-    .map((word) => (word === '>your-password' ? '>pw' : word))
+    .map((word) => {
+      if (word === '>your-password') return '>pw'
+      return word
+    })
 }
 
 /** A word of the page's command as the shell reads it: single-quoted, or with its `\` escapes. No word holds a space. */
 function shellWord(word: string): string {
-  return /^'.*'$/.test(word) ? word.slice(1, -1) : word.replace(/\\(.)/g, '$1')
+  if (/^'.*'$/.test(word)) return word.slice(1, -1)
+  return word.replace(/\\(.)/g, '$1')
 }
 
 /** What `run` resolves with, or what it throws or rejects with. */
@@ -45,7 +49,8 @@ async function settled<T>(run: () => Promise<T>): Promise<{ ok: true; value: T }
 async function setUser(admin: Redis, rule: string[]): Promise<string> {
   const answer = await settled(() => admin.call('ACL', 'SETUSER', 'telefunc', ...rule))
   if (answer.ok) return String(answer.value)
-  return answer.error instanceof Error ? answer.error.message : String(answer.error)
+  if (answer.error instanceof Error) return answer.error.message
+  return String(answer.error)
 }
 
 /** What the stores' ACL LOGs say they refused, each entry once. */
@@ -53,8 +58,10 @@ async function refused(admins: Redis[]): Promise<string[]> {
   const seen = new Set<string>()
   for (const admin of admins) {
     const entries = await admin.call('ACL', 'LOG', '128')
-    for (const entry of Array.isArray(entries) ? entries : []) {
-      const fields: unknown[] = Array.isArray(entry) ? entry : []
+    if (!Array.isArray(entries)) continue
+    for (const entry of entries) {
+      let fields: unknown[] = []
+      if (Array.isArray(entry)) fields = entry
       const field = (name: string) => String(fields[fields.indexOf(name) + 1])
       seen.add(`${field('reason')} ${field('object')}`)
     }
@@ -78,7 +85,8 @@ async function reaches(name: string): Promise<void> {
 async function outcomeOf(run: () => Promise<unknown>): Promise<string> {
   const done = await settled(run)
   if (done.ok) return 'ok'
-  return done.error instanceof Error ? `${done.error.name}: ${done.error.message}` : String(done.error)
+  if (done.error instanceof Error) return `${done.error.name}: ${done.error.message}`
+  return String(done.error)
 }
 
 /** Every call Telefunc makes of the store, each one's outcome: `ok`, or its error's name and message. `tag` names the

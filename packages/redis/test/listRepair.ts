@@ -12,7 +12,10 @@ import { RedisRoomDriver } from '../src/RedisRoomDriver.js'
 const answer = (call: Promise<unknown>) =>
   call.then(
     () => 'resolved',
-    (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    (error: unknown) => {
+      if (error instanceof Error) return error.message
+      return String(error)
+    },
   )
 
 /** What room `id` is, once the interleaving ran: what its create answered, whether the list that repaired it and a list
@@ -54,7 +57,10 @@ async function listRepair(admin: Redis, id: string) {
   const created = await creating
   const { reads } = getRoomPlane().direct
   const inc = (await reads.readHead(id))?.currentInc ?? null
-  const keys = async () => (inc === null ? 0 : (await admin.keys(`*${inc}*`)).length)
+  const keys = async () => {
+    if (inc === null) return 0
+    return (await admin.keys(`*${inc}*`)).length
+  }
   const keysCreated = await keys()
   listGoesOn.resolve()
   const firstList = await listed

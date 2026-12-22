@@ -301,18 +301,18 @@ function reportLostDeliveries(delivery: string, outcomes: PromiseSettledResult<n
       failed++
     }
   }
-  if (failed > 0) console.error(`${delivery} lost to ${failed}/${outcomes.length} Durable Objects: ${reason}`)
+  if (failed > 0) {
+    console.error(`${delivery} lost to ${failed}/${outcomes.length} Durable Objects: ${reason}`)
+  }
   const lost = failed + missing
   if (lost === 0) return null
-  return {
-    lost,
-    reason: carriedError(
-      failed > 0 ? reason : new Error(`${delivery} had no receiver for ${missing} of its owed routes`),
-    ),
-  }
+  if (failed > 0) return { lost, reason: carriedError(reason) }
+  const noReceiver = new Error(`${delivery} had no receiver for ${missing} of its owed routes`)
+  return { lost, reason: carriedError(noReceiver) }
 }
 
-/** The rejection of a delivery of `key` that lost `loss`, with why as its cause, as the error was caught. */
+/** The rejection of a delivery of `key` that lost `loss`, with why as its
+ *  cause, as the error was caught. */
 function lostDeliveryError(key: string, { lost, total, reason }: DeliveryLoss): Error {
   return new Error(`Cloudflare Broadcast delivery of '${key}' lost to ${lost}/${total} Durable Objects`, {
     cause: restoredError(reason),

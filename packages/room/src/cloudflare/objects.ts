@@ -13,8 +13,9 @@ export {
 }
 export type { CloudflareRoomAuthorityStub, OperationCall }
 
-// Room's Durable Objects share the Telefunc namespace with sessions and Broadcast: a room's authority, and each
-// region's directory, which lists the rooms whose authority it was first written from.
+// Room's Durable Objects share the Telefunc namespace with sessions and
+// Broadcast: a room's authority, and each region's directory, which lists the
+// rooms whose authority it was first written from.
 
 import {
   LEASE_CALL_DEADLINE_MS,
@@ -34,8 +35,9 @@ import type { RoomAuthority } from './RoomAuthority.js'
 import { decodeRoomRecord, encodeRoomRecord } from '../server/lanes/lanes.js'
 import type { OperationName, RoomOperationRequest } from '../server/store/roomOperations.js'
 
-/** How long a session waits for a room's authority to answer a member's join, which carries the member's inbox: the
- *  authority's wait for the join's owed hand-on, the horizon, then a call's own. */
+/** How long a session waits for a room's authority to answer a member's join,
+ *  which carries the member's inbox: the authority's wait for the join's owed
+ *  hand-on, the horizon, then a call's own. */
 const ROOM_JOIN_DEADLINE_MS = ROOM_HORIZON_MS + LEASE_CALL_DEADLINE_MS
 
 /** The methods a room authority's Durable Object serves, all a call reaches of it. */

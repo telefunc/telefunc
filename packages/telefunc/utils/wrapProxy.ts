@@ -35,12 +35,19 @@ function wrapProxy<T extends object>(target: T): T {
     return wrapper as unknown as T
   }
 
-  const forwarders = new Map<PropertyKey, { property: Function; forward: (...args: unknown[]) => unknown }>()
+  const forwarders = new Map<
+    PropertyKey,
+    {
+      property: Function
+      forward: (...args: unknown[]) => unknown
+    }
+  >()
   const wrapper: T = new Proxy({} as T, {
     get(_proxy, prop) {
       const property = Reflect.get(target, prop, target)
       if (typeof property !== 'function') return property
-      // One forwarder per method, so identity holds like on the target; it tethers any returned object to the wrapper.
+      // One forwarder per method, so identity holds like on the target; it
+      // tethers any returned object to the wrapper.
       const cached = forwarders.get(prop)
       if (cached?.property === property) return cached.forward
       const forward = (...args: unknown[]) => {
@@ -82,7 +89,8 @@ function tether(derived: unknown, wrapper: unknown): void {
   if (Array.isArray(derived)) for (const value of derived) tether(value, wrapper)
 }
 
-/** Pin the wrapper over `target`, if it has one, to live as long as `derived` does, as a value a method of it returns. */
+/** Pin the wrapper over `target`, if it has one, to live as long as `derived` does,
+ *  as a value a method of it returns. */
 function tetherTo(derived: object, target: object): void {
   const wrapper = wrappers.get(target)?.deref()
   if (wrapper) tether(derived, wrapper)

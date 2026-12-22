@@ -17,7 +17,8 @@ type Shard = { primary: Node; replica: Node }
 
 /** The nodes in the order of their forwarders. */
 function listed({ primary, replica, spare }: Nodes): Node[] {
-  return spare === undefined ? [primary, replica] : [primary, replica, spare]
+  if (spare === undefined) return [primary, replica]
+  return [primary, replica, spare]
 }
 
 /** A new Cluster, each node behind its forwarder in `via`'s order: `primary` serves every slot, `replica` replicates it,
@@ -30,7 +31,8 @@ async function startCluster(store: Store, via: readonly Forwarder[]): Promise<No
     spare,
   } = await formCluster(store, [{ primary: toPrimary, replica: toReplica }], toSpare)
   if (shard === undefined) throw new Error(`${store.name}: the Cluster has no shard`)
-  return spare === undefined ? shard : { ...shard, spare }
+  if (spare === undefined) return shard
+  return { ...shard, spare }
 }
 
 /** A new Cluster of three primaries, each serving a third of the slots and replicated by a replica of its own: each
@@ -81,7 +83,8 @@ async function formCluster(
   const primaries: Node[] = []
   for (const [i, { primary }] of shards.entries()) primaries.push(await join(primary, slotsOf(i, shards.length)))
   // The spare starts before the replicas, so that its 2 s pass while they start and sync.
-  const spare = toSpare === undefined ? undefined : await join(toSpare)
+  let spare: Node | undefined
+  if (toSpare !== undefined) spare = await join(toSpare)
   const replicas: Node[] = []
   for (const { replica } of shards) replicas.push(await join(replica))
   const idOf = async ({ admin }: Node) => {
@@ -145,8 +148,8 @@ function followsPrimary(nodes: string, replicaId: string, primaryId: string): bo
 /** Whether CLUSTER SLOTS lists one range of slots for each of the `shards`, each with two nodes, its primary and its
  *  replica: a range is its start, its end, then each node. */
 function everyRangeReplicated(slots: unknown, shards: number): boolean {
-  const ranges: unknown[] = Array.isArray(slots) ? slots : []
-  return ranges.length === shards && ranges.every((range) => Array.isArray(range) && range.length - 2 === 2)
+  if (!Array.isArray(slots)) return shards === 0
+  return slots.length === shards && slots.every((range) => Array.isArray(range) && range.length - 2 === 2)
 }
 
 /** A new app Cluster of the forwarders, logging in as `telefunc`, which connects once used unless `options` say

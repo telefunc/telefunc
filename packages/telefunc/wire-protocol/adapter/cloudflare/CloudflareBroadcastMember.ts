@@ -24,8 +24,8 @@ import type { CloudflareBroadcast } from './CloudflareBroadcast.js'
 
 type MemberRouteOptions = { route: BroadcastRoute }
 
-/** One route's presence at its key's authority, for one member DO, and the attempt it serves, which holds whether the
- *  presence is recorded. */
+/** One route's presence at its key's authority, for one member DO, and the attempt it
+ *  serves, which holds whether the presence is recorded. */
 class MemberRoute {
   /** Null once it unsubscribed: an establishing route is released once its presence is recorded. */
   attempt: MemberAttempt | null = null
@@ -33,12 +33,13 @@ class MemberRoute {
   readonly lease = crypto.randomUUID()
   /** Its presence lapsed and was reported, and is recorded again before it is renewed. */
   lapsed = false
-  /** When the write its key's authority last confirmed its presence by went out, by this DO's clock: the authority's
-   *  lease runs from no earlier. */
+  /** When the write its key's authority last confirmed its presence by went out, by this
+   *  DO's clock: the authority's lease runs from no earlier. */
   private confirmedAt = 0
   /** When its last hold went out, by this DO's clock. */
   private heldAt = 0
-  /** Its presence's next refresh, which the member sets after each one, while the route is wanted. */
+  /** Its presence's next refresh, which the member sets after each one,
+   *  while the route is wanted. */
   refreshTimer: ReturnType<typeof setTimeout> | undefined
 
   constructor({ route }: MemberRouteOptions) {
@@ -62,8 +63,8 @@ class MemberRoute {
     this.attempt?.recorded()
   }
 
-  /** Whether a renewal `error` kept from being sent is sent again once its authority's overload pause ends: while the
-   *  presence it renews is still live there. */
+  /** Whether a renewal `error` kept from being sent is sent again once its authority's
+   *  overload pause ends: while the presence it renews is still live there. */
   renewsAfterPause(error: unknown): boolean {
     return !this.lapsed && renewsAfterPause(error, this.confirmedAt)
   }
@@ -93,7 +94,8 @@ class MemberAttempt extends DriverAttempt {
     this.transition('ready')
   }
 
-  /** Its route's presence may have lapsed: a refresh failed with `error`, which is reported where it was ready. */
+  /** Its route's presence may have lapsed: a refresh failed with `error`,
+   *  which is reported where it was ready. */
   lost(error: unknown): void {
     if (this.state() !== 'ready') return
     console.error(new Error(`Cloudflare Broadcast presence for '${this.memberRoute.route.key}' lost`, { cause: error }))
@@ -149,8 +151,8 @@ class CloudflareBroadcastMember {
 
   openSubscription(route: BroadcastRoute, receiver: BackendReceiver): DriverAttempt {
     const routeKey = broadcastRouteKey(route)
-    // One that is still here was unsubscribed while establishing: it is subscribed again before its presence was
-    // recorded, and that presence serves this attempt.
+    // One that is still here was unsubscribed while establishing: it is subscribed again
+    // before its presence was recorded, and that presence serves this attempt.
     const existing = this.routes.get(routeKey)
     const memberRoute = existing ?? new MemberRoute({ route })
     const attempt = new MemberAttempt({ member: this, memberRoute, receiver })
@@ -209,15 +211,17 @@ class CloudflareBroadcastMember {
     return missing
   }
 
-  /** `recorded`: whether the route's presence was recorded; an establishing route is released once it is. */
+  /** `recorded`: whether the route's presence was recorded; an
+   *  establishing route is released once it is. */
   async unsubscribe(memberRoute: MemberRoute, recorded: boolean): Promise<void> {
     memberRoute.attempt = null
     if (recorded) await this.release(broadcastRouteKey(memberRoute.route), memberRoute)
   }
 
-  /** Written again after a failure Cloudflare calls transient, a few times (`TransientRetry`), unless nobody wants the
-   *  route by then; after any other failure, or the last, its attempt closes with the error, or with the overload that
-   *  kept it from being sent. A write that may have been stored is then released. */
+  /** Written again after a failure Cloudflare calls transient, a few times
+   *  (`TransientRetry`), unless nobody wants the route by then; after any other failure,
+   *  or the last, its attempt closes with the error, or with the overload that kept it
+   *  from being sent. A write that may have been stored is then released. */
   private async recordFirstPresence(routeKey: string, memberRoute: MemberRoute): Promise<void> {
     const retry = new TransientRetry()
     let sent = false
@@ -232,7 +236,8 @@ class CloudflareBroadcastMember {
       } catch (error) {
         if (!(error instanceof CallNotSent)) sent = true
         const reason = retry.reasonFor(error)
-        const delay = memberRoute.attempt === null ? null : retry.delayAfter(error)
+        let delay: number | null = null
+        if (memberRoute.attempt !== null) delay = retry.delayAfter(error)
         if (delay === null) {
           this.routes.delete(routeKey)
           if (sent) void this.removeUntilDone(memberRoute)
@@ -253,9 +258,10 @@ class CloudflareBroadcastMember {
     memberRoute.refreshTimer = setTimeout(() => void this.refreshPresence(memberRoute), delay)
   }
 
-  /** Renewed, or recorded again once it lapsed, then refreshed again: 30 s after this one went out, or once its key's
-   *  authority's overload pause ends where that pause kept the renewal from being sent. A lapse its key's authority
-   *  answers is reported once, however many renewals it answers it to, until the presence is recorded again. */
+  /** Renewed, or recorded again once it lapsed, then refreshed again: 30 s after this one
+   *  went out, or once its key's authority's overload pause ends where that pause kept
+   *  the renewal from being sent. A lapse its key's authority answers is reported once,
+   *  however many renewals it answers it to, until the presence is recorded again. */
   private async refreshPresence(memberRoute: MemberRoute): Promise<void> {
     const sentAt = Date.now()
     try {
@@ -268,7 +274,8 @@ class CloudflareBroadcastMember {
         const reason = 'the subscription expired, so messages may have been missed'
         reportBroadcastDeliveryLost(memberRoute.route.key, reason)
       }
-      // A hold that isn't registered was overtaken by a later write of this DO's on the route: its release.
+      // A hold that isn't registered was overtaken by a later write of
+      // this DO's on the route: its release.
       if ((await this.hold(memberRoute)) === 'registered') memberRoute.presenceRecorded()
     } catch (error) {
       if (memberRoute.renewsAfterPause(error))
@@ -296,29 +303,28 @@ class CloudflareBroadcastMember {
     return this.grants.removeUntilDone(release, () => this.links.pausedFor(name))
   }
 
-  /** While the route is wanted, in its time, and its key's authority isn't paused: a first one's attempt is made
-   *  through `retry`, within its window, with the grant it may ask for first. */
+  /** While the route is wanted, in its time, and its key's authority isn't
+   *  paused: a first one's attempt is made through `retry`, within its window,
+   *  with the grant it may ask for first. */
   private hold(memberRoute: MemberRoute, retry?: TransientRetry): Promise<LeaseRegistered> {
     assert(this.locatedBucket, 'A Broadcast member registers from a session that knows its bucket')
     const request = { ...this.leaseRequest(memberRoute), bucket: this.locatedBucket }
-    const options = {
-      wanted: () =>
-        retry === undefined
-          ? this.routes.get(broadcastRouteKey(memberRoute.route)) === memberRoute
-          : memberRoute.attempt !== null,
-      deadline: retry === undefined ? Date.now() + LEASE_CALL_DEADLINE_MS : retry.deadline,
-      paused: true,
+    let wanted: () => boolean
+    let deadline: number
+    if (retry === undefined) {
+      wanted = () => this.routes.get(broadcastRouteKey(memberRoute.route)) === memberRoute
+      deadline = Date.now() + LEASE_CALL_DEADLINE_MS
+    } else {
+      wanted = () => memberRoute.attempt !== null
+      deadline = retry.deadline
     }
-    return this.write(
-      this.broadcast.authorityName(memberRoute.route.key),
-      (authority, order) => {
-        memberRoute.holding()
-        return retry === undefined
-          ? authority.telefuncBroadcastHold({ ...request, order })
-          : retry.attempt(() => authority.telefuncBroadcastHold({ ...request, order }))
-      },
-      options,
-    )
+    const holdAt = (authority: BroadcastLeaseMethods, order: LeaseOrder) => {
+      memberRoute.holding()
+      if (retry === undefined) return authority.telefuncBroadcastHold({ ...request, order })
+      return retry.attempt(() => authority.telefuncBroadcastHold({ ...request, order }))
+    }
+    const name = this.broadcast.authorityName(memberRoute.route.key)
+    return this.write(name, holdAt, { wanted, deadline, paused: true })
   }
 
   private async renew(memberRoute: MemberRoute): Promise<LeaseRenewed> {
