@@ -314,8 +314,7 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
   /** A roster read reconciled into the model, which now lists the members a
    *  presence answer may have named first. */
   rosterReconciled(): void {
-    const lane = this.presenceLane
-    this.presenceExchange.rosterReconciled(lane.wanted && lane.established)
+    if (this.presenceLane.established) this.presenceExchange.rosterReconciled()
   }
 
   /** Indexes the wants of each holder that left, a step at a time; one

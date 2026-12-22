@@ -51,7 +51,7 @@ function ownMember(member: ClientParticipant): void {
 /** The page holds `member` from now on, until it leaves, and its rooms
  *  show the page's own connection to it. */
 function holdMember(member: ClientParticipant): void {
-  heldMembers.set(member.id, member)
+  ownMember(member)
   connectedMembers.add(member.id)
   heldConnectionChanged(member.id, null)
 }

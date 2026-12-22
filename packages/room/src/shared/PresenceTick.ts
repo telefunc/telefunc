@@ -7,14 +7,11 @@ import { ROOM_PRESENCE_INTERVAL_MS } from './constants.js'
  *  turn where it last ran an interval ago or more, else once the interval since then is
  *  over. Nothing is armed while nothing is due. */
 class PresenceTick {
-  private readonly flush: () => void
   private flushedAt = Number.NEGATIVE_INFINITY
   private armed = false
   private timer: ReturnType<typeof setTimeout> | null = null
 
-  constructor(flush: () => void) {
-    this.flush = flush
-  }
+  constructor(private readonly flush: () => void) {}
 
   due(): void {
     if (this.armed) return

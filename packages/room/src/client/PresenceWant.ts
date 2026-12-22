@@ -14,17 +14,12 @@ type PresenceWantOptions = {
 /** Whose presence a page's channel to its room wants, and that presence on
  *  its model, as the server sends it. */
 class PresenceWant {
-  private readonly model: RoomModel
-  private readonly holdsOnPage: (member: string) => boolean
   private all = false
   private readonly members = new Set<string>()
   /** Whether a want turned off since the last `declare()`. */
   private narrowed = false
 
-  constructor({ model, holdsOnPage }: PresenceWantOptions) {
-    this.model = model
-    this.holdsOnPage = holdsOnPage
-  }
+  constructor(private readonly options: PresenceWantOptions) {}
 
   /** `member`'s presence, or every member's for `null`, is wanted or not from now on. */
   change(member: string | null, on: boolean): void {
@@ -47,16 +42,17 @@ class PresenceWant {
    *  stopped wanting since the server sent it is dropped. With `all`, a
    *  member it doesn't list has none. */
   apply({ entries, all }: RoomPresenceEvent): void {
+    const { model } = this.options
     let updates: Iterable<PresenceEntry> = entries
     if (all) {
       const snapshot = new Map(entries)
-      for (const id of this.model.memberIds()) {
+      for (const id of model.memberIds()) {
         if (!snapshot.has(id)) snapshot.set(id, null)
       }
       updates = snapshot
     }
     for (const [id, presence] of updates) {
-      if (this.takes(id)) this.model.setPresence(id, presence)
+      if (this.takes(id)) model.setPresence(id, presence)
     }
   }
 
@@ -65,9 +61,10 @@ class PresenceWant {
   private forgetUnwanted(): void {
     this.narrowed = false
     if (this.all) return
-    for (const { id, presence } of this.model.entries()) {
-      if (presence === null || this.holdsOnPage(id) || this.members.has(id)) continue
-      this.model.setPresence(id, null)
+    const { model, holdsOnPage } = this.options
+    for (const { id, presence } of model.entries()) {
+      if (presence === null || holdsOnPage(id) || this.members.has(id)) continue
+      model.setPresence(id, null)
     }
   }
 
@@ -75,6 +72,6 @@ class PresenceWant {
    *  wants, and not one of its own. */
   private takes(member: string): boolean {
     const wanted = this.all || this.members.has(member)
-    return wanted && !this.holdsOnPage(member)
+    return wanted && !this.options.holdsOnPage(member)
   }
 }
