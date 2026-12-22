@@ -1,9 +1,14 @@
-export { textPayload, binaryPayload, isLossy, binaryData, publishedData }
+export { EVERY_STREAM, textPayload, binaryPayload, isLossy, binaryData, publishedData }
 
 import { assertUsage } from '../../utils/assert.js'
 
 // A broadcast publish as its transport carries it, from the publish to each subscriber's
 // server and page: it says whether a page that is behind may skip it.
+
+/** The stream of a frame that must arrive after the lossy ones of every
+ *  stream of its channel: a broadcast's plain publish, as its key orders
+ *  both kinds. No lossy frame is of it. */
+const EVERY_STREAM = '*'
 
 // A binary payload's marks: no UTF-8 text and few binary formats start with either byte,
 // so nearly every plain one is the caller's own bytes.

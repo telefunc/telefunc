@@ -41,7 +41,7 @@ import type { BufferedWireQueue } from '../../flowControl/WireMux.js'
 import { countsEarly, countsFrontier } from '../../wire/carrierBytes.js'
 import { Fragments } from '../../wire/fragments.js'
 import { creditWindowOf } from '../../flowControl/credit.js'
-import { WireSender, type WireSenderOwner } from './WireSender.js'
+import { WireSender } from './WireSender.js'
 import { EndedChannels } from './EndedChannels.js'
 import { UpgradeStages, type UpgradeStagesOwner } from './UpgradeStages.js'
 import { SessionRegistry, type ChannelHandle, type Session } from './SessionRegistry.js'
@@ -174,7 +174,7 @@ type ChannelMuxOptions = { hostId?: string }
 /** The server's channel kernel: it owns the channels, the sessions and each wire's state.
  *  Transports report a wire through `onWireOpen` and name it by identity from then on; a
  *  deployment with several instances relies on sticky sessions at its load balancer. */
-class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
+class ChannelMux implements UpgradeStagesOwner {
   /** Its session Durable Object's id on Cloudflare, else null. */
   readonly hostId: string | null
   readonly hostLocals = new Map<symbol, unknown>()
@@ -315,7 +315,7 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
       },
       transport,
       sender: new WireSender({
-        owner: this,
+        terminate: () => this.endFault(wire, { scope: 'session', cause: 'unreadable' }),
         wire,
         transport,
         pingInterval: this.options.pingInterval,
@@ -608,10 +608,6 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
     } finally {
       entry.state.recvBacklog.add(channelOf(rawFrame), -byteLength, -1)
     }
-  }
-
-  terminateWire(wire: Wire): void {
-    this.endFault(wire, { scope: 'session', cause: 'unreadable' })
   }
 
   /** Ends the affected channel or session and closes the wire when the fault requires it. */

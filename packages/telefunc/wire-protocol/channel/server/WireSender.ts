@@ -1,5 +1,4 @@
 export { WireSender }
-export type { WireSenderOwner }
 
 import { WIRE_SEND_AHEAD_MIN_BYTES } from '../../constants.js'
 import { encode, type Receipt } from '../../wire/frame.js'
@@ -23,14 +22,9 @@ import { RoomWakes } from '../LossyStream.js'
 import { Fifo } from '../../../utils/Fifo.js'
 import { DeadlineTimer } from '../DeadlineTimer.js'
 
-/** The mux, which ends a wire. */
-interface WireSenderOwner {
-  /** Ends the wire for good, as a frame that breaks the protocol does. */
-  terminateWire(wire: Wire): void
-}
-
 type WireSenderOptions = {
-  owner: WireSenderOwner
+  /** Ends the wire for good, as a frame that breaks the protocol does. */
+  terminate: () => void
   wire: Wire
   transport: ServerTransport<unknown>
   /** The wire's ping interval, which sizes the frames it sends whole. */
@@ -49,7 +43,7 @@ type WireSenderOptions = {
  *  and once the wire closed it drops what they send. Its `ingress` reads what the page sends on the wire, and its
  *  RECEIPTs go through it. */
 class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
-  private readonly owner: WireSenderOwner
+  readonly terminate: () => void
   private readonly wire: Wire
   private readonly transport: ServerTransport<unknown>
   private readonly pingInterval: number
@@ -96,8 +90,8 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   /** The channels' ends a close the server decides keeps for the transport, in their order (see `close`). */
   private readonly lastEnds: Uint8Array<ArrayBuffer>[] = []
 
-  constructor({ owner, wire, transport, pingInterval, heldChannels, attaching, onPastBacklog }: WireSenderOptions) {
-    this.owner = owner
+  constructor({ terminate, wire, transport, pingInterval, heldChannels, attaching, onPastBacklog }: WireSenderOptions) {
+    this.terminate = terminate
     this.wire = wire
     this.transport = transport
     this.pingInterval = pingInterval
@@ -409,10 +403,6 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     if (this.mode.kind === 'socket') this.mode.sender.dropUngivenWhere(take)
     for (const frame of this.held) take(frame)
     return ends
-  }
-
-  terminate(): void {
-    this.owner.terminateWire(this.wire)
   }
 
   /** What its socket holds unsent, and what its sender hasn't handed it. */

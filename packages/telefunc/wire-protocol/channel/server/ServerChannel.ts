@@ -1,4 +1,5 @@
 export { Channel, ServerChannel, assertFitsPage, passesPage }
+export type { PublishAckReqFrame }
 
 const SERVER_CHANNEL_BRAND = Symbol.for('telefunc.ServerChannel')
 
@@ -151,6 +152,11 @@ type Attachment =
   | { tag: 'released' }
 
 type ChannelOptions = { ack?: boolean; id?: string }
+
+type PublishAckReqFrame = Extract<
+  ChannelDataFrame,
+  { tag: typeof TAG.PUBLISH_ACK_REQ | typeof TAG.PUBLISH_BINARY_ACK_REQ }
+>
 
 class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   implements Channel<ClientToServer, ServerToClient>, ChannelLifecycleOwner, BufferedSender
@@ -585,17 +591,18 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
 
   /** In effect at once: the page sends whether the server listens or not. One added once the channel ended never is. */
   listen(callback: ChannelListener<ClientToServer>, options?: { signal?: AbortSignal }): Unsubscribe {
-    if (this._phase === 'ended') return neverOpened(this.endError())
+    if (this._phase === 'ended') return neverOpened(this._endError())
     return unsubscribeOf(this.listeners.add(callback, options))
   }
 
   listenBinary(callback: ChannelBinaryListener, options?: { signal?: AbortSignal }): Unsubscribe {
-    if (this._phase === 'ended') return neverOpened(this.endError())
+    if (this._phase === 'ended') return neverOpened(this._endError())
     return unsubscribeOf(this.binaryListeners.add(callback, options))
   }
 
-  /** What it ended with, or `ChannelClosedError` for a graceful close (used to reject `opened` and waiting sends). */
-  protected endError(): Error {
+  /** @internal What it ended with, or `ChannelClosedError` for a graceful close (used to reject `opened` and waiting
+   *  sends). */
+  _endError(): Error {
     return this.lifecycle.closeError ?? new ChannelClosedError()
   }
 
@@ -800,10 +807,8 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
         this.onPeerAckRes(frame.ackedSeq, frame.text, frame.status)
         return
       case TAG.PUBLISH_ACK_REQ:
-        void this._onPeerPublishAckReqMessage(frame.text, frame.seq)
-        return
       case TAG.PUBLISH_BINARY_ACK_REQ:
-        void this._onPeerPublishBinaryAckReqMessage(frame.data, frame.seq)
+        void this.onPeerPublishAckReq(frame)
         return
       case TAG.PUBLISH:
       case TAG.PUBLISH_BINARY:
@@ -846,11 +851,8 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   }
 
   // Only a page's ClientBroadcast publishes, and its server end is a ServerBroadcastEnd.
-  _onPeerPublishAckReqMessage(_text: string, _seq: number): Promise<void> {
-    throw new ProtocolViolationError('PUBLISH_ACK_REQ on a channel that is no broadcast')
-  }
-  _onPeerPublishBinaryAckReqMessage(_data: Uint8Array, _seq: number): Promise<void> {
-    throw new ProtocolViolationError('PUBLISH_BINARY_ACK_REQ on a channel that is no broadcast')
+  protected onPeerPublishAckReq(_frame: PublishAckReqFrame): Promise<void> {
+    throw new ProtocolViolationError('A publish on a channel that is no broadcast')
   }
 
   /** `ServerBroadcastEnd` overrides it; a plain channel ignores wants. */
@@ -1315,11 +1317,6 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     return registered === null || registered.mux === getChannelMux()
   }
 
-  /** @internal */
-  _end(err?: Error): void {
-    this.shutdown(err)
-  }
-
   /** @internal A callback threw `Abort`: aborts the response carrying the channel if there is one, else the channel.
    *  A reason JSON can't hold is reported, and the abort goes without it, to the response's other values too. */
   _abortFromCallback(err: AbortError): void {
@@ -1374,7 +1371,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     if (waiting.tag !== 'waiting-for-memory') return
     this.sendAdmission = SEND_AVAILABLE
     waiting.wait.cancel()
-    waiting.reject(err ?? this.endError())
+    waiting.reject(err ?? this._endError())
   }
 
   /** @internal For its `MemoryAccount`: ended with its page in the close, which confirmed reading what the server sent of it up to
