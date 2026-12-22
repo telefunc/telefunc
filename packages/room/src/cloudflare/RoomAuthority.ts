@@ -121,15 +121,14 @@ type AcceptedCommitWire = {
   lost?: string
 }
 /** A session DO subscribed to a lane, and the bucket it is in. */
-type RouteHolder = { holder: string; bucket: string }
-const routeHolder = (holder: string, bucket: string): RouteHolder => ({ holder, bucket })
+type RoutePlacement = ReturnType<Leases['live']>[number]
 /** A commit the transaction accepted: its order, the lanes it reaches, and the
  *  session DOs subscribed to them then. */
 type AcceptedCommit = {
   kind: 'accepted'
   mark: OrderingInfo
   laneKeys: string[]
-  routes: RouteHolder[]
+  routes: RoutePlacement[]
 }
 type CommitWire = AcceptedCommitWire | StaleCommit
 /** An operation that ran, with its commit's receipt, or its incarnation stale, or the
@@ -228,7 +227,7 @@ class RoomAuthority {
   /** Whether this run handed on what an earlier one stored and didn't. */
   private resumed = false
   private snapshot: CommitSnapshot | undefined
-  private readonly leases: Leases<RouteHolder>
+  private readonly leases: Leases
   private readonly sequences: SequenceBlocks
 
   constructor(ctx: RoomAuthority['ctx'], { regions, links }: CloudflareExtensionKit) {
@@ -313,11 +312,8 @@ class RoomAuthority {
     } else {
       laneKeys = [key]
     }
-    const routes = this.leases.live(
-      laneKeys.map((laneKey) => routeScope(inc, laneKey)),
-      now,
-      routeHolder,
-    )
+    const scopes = laneKeys.map((laneKey) => routeScope(inc, laneKey))
+    const routes = this.leases.live(scopes, now)
     const orderKey = sequenceKey(inc, key)
     let blockSize: number | undefined
     if (lane.kind === 'control') blockSize = 1
@@ -494,7 +490,7 @@ class RoomAuthority {
     const handing = this.handingOn.get(key)
     if (handing !== undefined) return handing
     const { inc, laneKey, seq, timestamp, payload } = handoff
-    const routes = this.leases.live([routeScope(inc, laneKey)], Date.now(), routeHolder)
+    const routes = this.leases.live([routeScope(inc, laneKey)], Date.now())
     const info = { seq, timestamp }
     const laneKeys = [laneKey]
     const delivery = this.forward({ inc, laneKeys, routes, payload, info, owed: true, lossy: false })
@@ -546,8 +542,8 @@ class RoomAuthority {
    *  logs subsequent session RPC losses. Direct and owed deliveries await the session
    *  DOs. A missing receiver counts as a loss for owed deliveries. */
   private forward({ inc, laneKeys, routes, payload, info, owed, lossy }: Forward): Promise<void> {
-    const members = new Map<string, { member: string; bucket: string }>()
-    for (const { holder, bucket } of routes) members.set(holder, { member: holder, bucket })
+    const members = new Map<string, RoutePlacement>()
+    for (const route of routes) members.set(route.member, route)
     const routed = laneKeys.map((laneKey) => laneRoute(inc, laneKey))
     const delivery: BroadcastDelivery = { routes: routed, payload, info }
     if (owed) delivery.owed = true
@@ -824,7 +820,7 @@ type Delivered = {
 type Forward = {
   inc: string
   laneKeys: readonly string[]
-  routes: RouteHolder[]
+  routes: RoutePlacement[]
   payload: Uint8Array
   info: OrderingInfo
   owed: boolean

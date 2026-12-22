@@ -11,6 +11,7 @@ export type { LeaseOrder, LeaseRegistered, LeaseRemoved, LeaseRenewed }
 
 import { createDeferred } from '../../../utils/createDeferred.js'
 import { hasProp } from '../../../utils/hasProp.js'
+import type { MemberPlacement } from './extensions.js'
 import { integerColumn, nullableIntegerColumn, textColumn, type SqlStore } from './sqlStorage.js'
 import { CallNotSent, CallTimedOut, CLOUDFLARE_RETRY_WINDOW_MS, isOverloaded, isRetryable } from './transientRetry.js'
 
@@ -75,9 +76,9 @@ type LeaseRemoved = 'removed' | 'regrant'
 type Fence = LeaseOrder & { lease: string }
 
 /** Durable membership and fences, with liveness and recipient sets held in memory for this run. */
-class Leases<Recipient> {
+class Leases {
   private readonly heardAt = new Map<string, number>()
-  private readonly recipients = new Map<string, { until: number; values: Recipient[] }>()
+  private readonly recipients = new Map<string, { until: number; values: MemberPlacement[] }>()
 
   private readonly initialBound: number
 
@@ -189,7 +190,8 @@ class Leases<Recipient> {
     return 'removed'
   }
 
-  live(scopes: readonly string[], now: number, build: (holder: string, bucket: string) => Recipient): Recipient[] {
+  /** The holder of each unexpired lease on `scopes`, with its bucket. */
+  live(scopes: readonly string[], now: number): MemberPlacement[] {
     const key = JSON.stringify(scopes)
     const cached = this.recipients.get(key)
     if (cached !== undefined && now < cached.until) return cached.values
@@ -202,7 +204,7 @@ class Leases<Recipient> {
         now,
       )
       .toArray()
-    const values: Recipient[] = []
+    const values: MemberPlacement[] = []
     let until = Infinity
     for (const row of rows) {
       const lease = textColumn(row, 'lease')
@@ -213,7 +215,7 @@ class Leases<Recipient> {
         continue
       }
       until = Math.min(until, expiresAt)
-      values.push(build(holder, textColumn(row, 'bucket')))
+      values.push({ member: holder, bucket: textColumn(row, 'bucket') })
     }
     this.recipients.set(key, { until, values })
     return values

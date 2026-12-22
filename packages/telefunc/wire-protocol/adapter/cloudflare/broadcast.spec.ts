@@ -635,7 +635,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       presences,
       grants,
       /** The members the authority holds a live presence of for the key's text route. */
-      present: (key: string) => authority.livePresence(broadcastRouteKey({ key, kind: 'text' }), Date.now()),
+      present: (key: string) => authority['leases'].live([broadcastRouteKey({ key, kind: 'text' })], Date.now()),
       inObject: <T>(run: () => T, session = sessions.first) => session.mux.runInHost(run),
       sessions,
       session,

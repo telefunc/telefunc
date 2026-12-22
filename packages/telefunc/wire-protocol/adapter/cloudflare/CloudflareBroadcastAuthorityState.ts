@@ -14,7 +14,7 @@ import type { BroadcastLeaseRequest, BroadcastHoldRequest, BroadcastReleaseReque
  *  role never has them. */
 class CloudflareBroadcastAuthorityState {
   private readonly storage: DurableStorage
-  private readonly leases: Leases<MemberPlacement>
+  private readonly leases: Leases
   private readonly sequences: SequenceBlocks
   /** The alarm this run of the object set, null for none; undefined until it first sets
    *  or clears it. */
@@ -61,12 +61,7 @@ class CloudflareBroadcastAuthorityState {
   /** The next `seq` of a publish of `route`'s key, and the route's live presence then. */
   sequencedPresence(route: BroadcastRoute, now: number): { info: OrderingInfo; presence: MemberPlacement[] } {
     const info = this.sequences.next(route.key, now)
-    return { info, presence: this.livePresence(broadcastRouteKey(route), info.timestamp) }
-  }
-
-  /** The route's member DOs whose presence is unexpired, each with its bucket. */
-  livePresence(routeKey: string, now: number): MemberPlacement[] {
-    return this.leases.live([routeKey], now, (member, bucket) => ({ member, bucket }))
+    return { info, presence: this.leases.live([broadcastRouteKey(route)], info.timestamp) }
   }
 
   /** Runs `fn` in a transaction, then sets the alarm to what it stored. */
