@@ -1048,8 +1048,8 @@ async function onListRooms(prefix: string) {
   return (await Room.list({ prefix })).map((r) => r.id).sort()
 }
 
-async function onKick(roomId: string, participantId: string) {
-  await Room.removeParticipant(roomId, { id: participantId, reason: 'be nice' })
+async function onKick(roomId: string, participantId: string, reason: unknown = 'be nice') {
+  await Room.removeParticipant(roomId, { id: participantId, reason })
 }
 
 async function onKickByIdentity(roomId: string, identity: string) {

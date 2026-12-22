@@ -12,6 +12,7 @@ import {
 import type { BroadcastKind } from '../wire/payloads.js'
 import type { ChannelPublishAck } from '../channel/channel.js'
 import { assertDriverOrdering } from './driverOrdering.js'
+import { isPromise } from '../../utils/isPromise.js'
 
 type PlaneSubscribeOptions<Kind extends BroadcastKind> = {
   route: BroadcastRoute<Kind>
@@ -41,7 +42,7 @@ class BroadcastPlane {
     payload: BroadcastPayload<Kind>,
   ): ChannelPublishAck | Promise<ChannelPublishAck> {
     const result = this.driver.publish(route, payload)
-    if (!(result instanceof Promise)) return toAck(route.key, result)
+    if (!isPromise(result)) return toAck(route.key, result)
     return result.then((receipt) => toAck(route.key, receipt))
   }
 

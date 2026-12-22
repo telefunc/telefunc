@@ -65,5 +65,10 @@ const macrotaskYield = getGlobalObject<{ instance: MacrotaskYield }>('flowContro
 /** A later macrotask; setImmediate keeps the process alive for it, where the runtime has one. */
 function nextTurn(callback: () => void): void {
   if (typeof setImmediate === 'function') setImmediate(callback)
-  else void macrotaskYield.yield().then(callback)
+  else void afterYield(callback)
+}
+
+async function afterYield(callback: () => void): Promise<void> {
+  await macrotaskYield.yield()
+  callback()
 }

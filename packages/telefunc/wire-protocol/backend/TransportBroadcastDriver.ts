@@ -11,6 +11,7 @@ import {
   type PublishResult,
 } from './driver.js'
 import { assertUsage } from '../../utils/assert.js'
+import { isPromise } from '../../utils/isPromise.js'
 import { stopLogged } from './stopLogged.js'
 
 /** `seq`: positive safe integer, one order per key across both kinds;
@@ -50,7 +51,7 @@ class TransportBroadcastDriver implements BroadcastDriver {
     let result: PublishResult | Promise<PublishResult>
     if (typeof payload === 'string') result = this.transport.send(route.key, payload)
     else result = this.transport.sendBinary(route.key, payload)
-    if (!(result instanceof Promise)) return checkOrdering(result)
+    if (!isPromise(result)) return checkOrdering(result)
     return result.then(checkOrdering)
   }
 
@@ -73,9 +74,8 @@ class TransportBroadcastDriver implements BroadcastDriver {
  *  that rejects, and the listener stopped. */
 class ListenAttempt extends DriverAttempt {
   private readonly listening: BroadcastUnsubscribe
-  /** What the reactions on the broker's `opened` settle, until it is
-   *  unsubscribed: a broker may keep `opened` pending for good, and the
-   *  reactions then hold none of the attempt. */
+  /** What `confirm()` settles, until it is unsubscribed: a broker may keep
+   *  `opened` pending for good, and the wait then holds none of the attempt. */
   private readonly confirming: Confirming = { attempt: null }
 
   constructor(listening: BroadcastUnsubscribe) {
@@ -85,12 +85,19 @@ class ListenAttempt extends DriverAttempt {
       this.transition('ready')
       return
     }
-    const confirming = this.confirming
-    confirming.attempt = this
-    void listening.opened.then(
-      () => confirming.attempt?.transition('ready'),
-      (err: unknown) => confirming.attempt?.refused(err),
-    )
+    this.confirming.attempt = this
+    void ListenAttempt.confirm(listening.opened, this.confirming)
+  }
+
+  /** Static, as a method's wait would hold its attempt. */
+  private static async confirm(opened: Promise<void>, confirming: Confirming): Promise<void> {
+    try {
+      await opened
+    } catch (err) {
+      confirming.attempt?.refused(err)
+      return
+    }
+    confirming.attempt?.transition('ready')
   }
 
   unsubscribe(): Promise<void> {

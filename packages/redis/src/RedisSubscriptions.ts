@@ -189,9 +189,7 @@ class RedisSubscriptions {
     const holder = getOrCreate(this.holders, options.holder, () => new Holder(options.holder))
     holder.attempts++
     const attempt = new RedisAttempt({ ...options, owner: this, holder })
-    this.establishingCount++
-    const settled = () => this.establishingCount--
-    void attempt.firstReady.then(settled, settled)
+    void this.countUntilReady(attempt.firstReady)
     for (const channel of attempt.channels) {
       const attempts = this.byChannel.get(channel)
       if (attempts !== undefined) {
@@ -205,6 +203,17 @@ class RedisSubscriptions {
     if (this.socket.phase === 'connected') this.syncChannels()
     else if (this.socket.phase === 'idle') void this.connect()
     return attempt
+  }
+
+  /** Counts an attempt as establishing until its `firstReady` settles. */
+  private async countUntilReady(firstReady: Promise<void>): Promise<void> {
+    this.establishingCount++
+    try {
+      await firstReady
+    } catch {
+      // The attempt reports its own failure.
+    }
+    this.establishingCount--
   }
 
   /** Whether one of ours was never ready yet. */

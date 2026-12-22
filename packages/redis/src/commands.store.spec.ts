@@ -156,7 +156,8 @@ type Fault = { name: string; key?: string; plant: (admin: Redis) => Promise<void
 /** Each key of the call in turn holding a list, a type Telefunc keeps nowhere; but a page of an incarnation's drop,
  *  which UNLINK deletes whatever it holds (`dropPage`'s KEYS past the head). */
 function anotherType(call: Recorded): Fault[] {
-  const typed = call.name === 'dropPage' ? call.keys.slice(0, 1) : call.keys
+  let typed = call.keys
+  if (call.name === 'dropPage') typed = call.keys.slice(0, 1)
   return [...new Set(typed)].map((key) => ({
     name: `${key} holds a list`,
     key,
