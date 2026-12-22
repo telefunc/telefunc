@@ -51,7 +51,7 @@ import {
   encodeRoomRecord,
   type LaneCommit,
 } from './lanes/lanes.js'
-import { ServerRoom, handleOf } from './room.js'
+import { ServerRoom } from './room.js'
 import { RoomReplica } from './RoomReplica.js'
 import {
   dropReplacedMetaGenerations,
@@ -127,7 +127,7 @@ async function getRoom(id: string, tail: boolean): Promise<Room> {
   // One account of the call's writes: the reap of a lapsed lease that opening the room may do.
   return await getRoomPlane().call(async (store) => {
     const room = await openRoom(store, await requireRoom(store, id))
-    if (tail) await handleOf(room).startTail()
+    if (tail) await ServerRoom.handleOf(room).startTail()
     return room
   })
 }
@@ -166,7 +166,7 @@ async function getOrCreateRoom(id: string, options: NormalizedRoomOptions, tail:
     let room: ServerRoom
     if (result.kind === 'created') room = result.room
     else room = await openRoom(store, { id, ...configFromHead(result.head) })
-    if (tail) await handleOf(room).startTail()
+    if (tail) await ServerRoom.handleOf(room).startTail()
     return room
   })
 }
@@ -215,7 +215,7 @@ function guardRoom(room: Room, guards: RoomGuards): void {
       `Room.guard() ${key} should be a function`,
     )
   }
-  handleOf(room).setGuards({ ...hooks, anyoneCanJoin: anyoneCanJoin === true })
+  ServerRoom.handleOf(room).setGuards({ ...hooks, anyoneCanJoin: anyoneCanJoin === true })
 }
 
 async function joinRoom(id: string, options: NormalizedJoinOptions): Promise<LocalParticipant> {
@@ -225,7 +225,7 @@ async function joinRoom(id: string, options: NormalizedJoinOptions): Promise<Loc
     // A view made for a join alone counts no member until a handle reads its roster.
     const replica =
       RoomReplica.of(config.inc) ?? RoomReplica.seeded(id, config, await requireRoomMeta(store, id, config), null)
-    const handle = handleOf(replica.handle())
+    const handle = ServerRoom.handleOf(replica.handle())
     return { handle, joining: await handle.admitParticipant(store, options) }
   })
   return await handle.finishJoin(joining)

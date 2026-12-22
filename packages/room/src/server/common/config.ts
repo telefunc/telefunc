@@ -34,20 +34,22 @@ declare module '../../utils/getGlobalObject.js' {
 const globalObject = getGlobalObject('server/common/config.ts', () => ({ config: {} }))
 
 /** `Room` defaults. */
-const target: RoomConfig = {}
-const roomConfig: RoomConfig = new Proxy(target, {
-  get(_target, prop) {
-    if (prop === 'emptyTimeout' || prop === 'departureTimeout') return globalObject.config[prop]
-    return undefined
+const roomConfig = new Proxy<RoomConfig>(
+  {},
+  {
+    get(_target, prop) {
+      if (prop === 'emptyTimeout' || prop === 'departureTimeout') return globalObject.config[prop]
+      return undefined
+    },
+    set(_target, prop, value) {
+      const configPath = `roomConfig.${String(prop)}`
+      assertUsage(prop === 'emptyTimeout' || prop === 'departureTimeout', `Unknown ${configPath}`)
+      assertRoomTimeout(value, configPath)
+      globalObject.config[prop] = value
+      return true
+    },
   },
-  set(_target, prop, value) {
-    const configPath = `roomConfig.${String(prop)}`
-    assertUsage(prop === 'emptyTimeout' || prop === 'departureTimeout', `Unknown ${configPath}`)
-    assertRoomTimeout(value, configPath)
-    globalObject.config[prop] = value
-    return true
-  },
-})
+)
 
 function getRoomConfig(): Required<RoomConfig> {
   return {

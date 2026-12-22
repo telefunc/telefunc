@@ -32,14 +32,10 @@ async function tryCreateRoom(
     // The head a create may replace: a closing one taken over, a closed one cleaned up.
     let current = await store.reads.readHead(id)
     if (current?.state === 'closing') {
-      const closing = current
-      if (!(await takeOverClose(store, id, closing))) return { kind: 'closing' }
+      if (!(await takeOverClose(store, id, current))) return { kind: 'closing' }
       current = await store.reads.readHead(id)
     }
-    if (current?.state === 'closed') {
-      const closed = current
-      await cleanupFinalizedIncarnation(store, id, closed)
-    }
+    if (current?.state === 'closed') await cleanupFinalizedIncarnation(store, id, current)
     if (current !== null && current.state !== 'closed') return refusalOrRetry(current)
     const incarnation: RoomIncarnation = {
       id,
