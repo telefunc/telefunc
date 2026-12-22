@@ -3,6 +3,7 @@ export {
   assertPublishOptions,
   isRecord,
   ownDelivered,
+  ownDeliveredCause,
   ownMessage,
   ownMetadata,
   ownLeaveCause,
@@ -80,6 +81,11 @@ function unknownLeaveCause(): LeaveCause {
 function removedCause(reason: unknown): LeaveCause {
   if (reason === undefined) return ownLeaveCause({ type: 'removed' })
   return ownLeaveCause({ type: 'removed', reason })
+}
+/** A leave's or close's cause of the listener's own, as `ownDelivered` gives it a value. */
+function ownDeliveredCause(cause: LeaveCause): LeaveCause {
+  if (cause.type !== 'removed' || cause.reason === undefined) return cause
+  return removedCause(ownDelivered(cause.reason))
 }
 /** Validate and own a `setMeta()`/`updateMeta()` argument. */
 function ownMetaArgument(value: ParticipantMeta, what: string): ParticipantMeta {

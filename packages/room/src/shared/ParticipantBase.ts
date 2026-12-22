@@ -23,6 +23,7 @@ import {
   assertPublishOptions,
   ownLeaveCause,
   ownDelivered,
+  ownDeliveredCause,
   ownMetaArgument,
   ownMetadata,
   recipientId,
@@ -569,9 +570,9 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
   }
 
   onLeave(callback: (cause: LeaveCause) => void, options?: ListenerOptions): () => void {
-    if (this.leftCause)
-      return replayToLateListener(callback, [this.leftCause], options, (err) => this._reportError(err))
-    return this.register((this.leaveListeners ??= new Listeners()), callback, options)
+    const taking = (cause: LeaveCause) => callback(ownDeliveredCause(cause))
+    if (this.leftCause) return replayToLateListener(taking, [this.leftCause], options, (err) => this._reportError(err))
+    return this.register((this.leaveListeners ??= new Listeners()), taking, options)
   }
 
   /** @internal */
