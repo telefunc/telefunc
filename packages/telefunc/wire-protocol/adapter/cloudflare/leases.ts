@@ -14,22 +14,26 @@ import { hasProp } from '../../../utils/hasProp.js'
 import { integerColumn, nullableIntegerColumn, textColumn, type SqlStore } from './sqlStorage.js'
 import { CallNotSent, CallTimedOut, CLOUDFLARE_RETRY_WINDOW_MS, isOverloaded, isRetryable } from './transientRetry.js'
 
-// A Durable Object's leases at an authority (a Room route, a Broadcast presence): one row per scope and holder DO. A
-// call can reach the authority any time after it was sent, so the authority tells a late write from a current one by
-// a grant it issued to the holder, never by a time. Each register and removal carries the holder's grant and its own
-// sequence number. Writes under an expired grant or before the row's latest order leave the lease alone. A register
-// with the exact order of its row repeats the original answer. Delivery lapses after 90 seconds without activity in
-// this run, and a lapse is stored once seen, so a later run keeps it. The holder and its rows can be reclaimed when its
-// grant and every durable checkpoint have expired.
+// A Durable Object's leases at an authority (a Room route, a Broadcast presence): one row
+// per scope and holder DO. A call can reach the authority any time after it was sent, so
+// the authority tells a late write from a current one by a grant it issued to the holder,
+// never by a time. Each register and removal carries the holder's grant and its own
+// sequence number. Writes under an expired grant or before the row's latest order leave
+// the lease alone. A register with the exact order of its row repeats the original
+// answer. Delivery lapses after 90 seconds without activity in this run, and a lapse is
+// stored once seen, so a later run keeps it. The holder and its rows can be reclaimed
+// when its grant and every durable checkpoint have expired.
 
 const LEASE_TTL_MS = 90_000
 const LEASE_RENEW_EVERY_MS = LEASE_TTL_MS / 3
-/** How long a registration's or removal's call is waited for, as long as Cloudflare's runtime retries one itself. */
+/** How long a registration's or removal's call is waited for, as long as
+ *  Cloudflare's runtime retries one itself. */
 const LEASE_CALL_DEADLINE_MS = CLOUDFLARE_RETRY_WINDOW_MS
 
-/** Whether a renewal that failed with `error` was only kept from being sent by its target's overload pause, while its
- *  lease, last confirmed at `confirmedAt` by this side's clock, still lasts: it is made again once the pause ends, and
- *  nothing is lost. */
+/** Whether a renewal that failed with `error` was only kept from being sent
+ *  by its target's overload pause, while its lease, last confirmed at
+ *  `confirmedAt` by this side's clock, still lasts: it is made again once
+ *  the pause ends, and nothing is lost. */
 function renewsAfterPause(error: unknown, confirmedAt: number): boolean {
   return error instanceof CallNotSent && error.reason === 'paused' && Date.now() - confirmedAt < LEASE_TTL_MS
 }
@@ -46,21 +50,23 @@ const LEASE_SCHEMA = `
 
 const CHECKPOINT_MS = 3_600_000
 
-/** Where a write stands among its holder's writes: the grant its authority issued to the holder, then the holder's
- *  sequence number. */
+/** Where a write stands among its holder's writes: the grant its authority issued to the
+ *  holder, then the holder's sequence number. */
 type LeaseOrder = { grant: number; seq: number }
 /** A holder DO's lease on a scope. */
 type HeldLease = { scope: string; holder: string; lease: string }
 /** A held lease whose deliveries go to the holder in `bucket`. */
 type Lease = HeldLease & { bucket: string }
-/** `stale`: a later write of the holder on the scope came first. `regrant`: the holder's grant is not that one. */
+/** `stale`: a later write of the holder on the scope came first. `regrant`:
+ *  the holder's grant is not that one. */
 type LeaseRegistered = 'registered' | 'stale' | 'regrant'
 /** `repeated`: this register reached the authority before, and is the row's latest write. */
 type LeaseWritten = LeaseRegistered | 'repeated'
 
 /** What a register's caller is answered: one that came before, as it was. */
 function leaseRegistered(written: LeaseWritten): LeaseRegistered {
-  return written === 'repeated' ? 'registered' : written
+  if (written === 'repeated') return 'registered'
+  return written
 }
 type LeaseRenewed = 'renewed' | 'lapsed'
 /** `regrant`: the holder's grant is not that one, so nothing was removed. */
@@ -159,7 +165,8 @@ class Leases<Recipient> {
     const fence = this.readFence(scope, holder)
     if (fence === null) {
       this.sql.exec(
-        'INSERT INTO telefunc_lease (scope, holder, lease, grant_id, seq, bucket, expires_at) VALUES (?, ?, ?, ?, ?, ?, 0)',
+        'INSERT INTO telefunc_lease (scope, holder, lease, grant_id, seq, bucket, expires_at) ' +
+          'VALUES (?, ?, ?, ?, ?, ?, 0)',
         scope,
         holder,
         lease,
@@ -186,9 +193,11 @@ class Leases<Recipient> {
     const key = JSON.stringify(scopes)
     const cached = this.recipients.get(key)
     if (cached !== undefined && now < cached.until) return cached.values
+    const placeholders = scopes.map(() => '?').join(', ')
     const rows = this.sql
       .exec(
-        `SELECT scope, holder, bucket, lease, expires_at FROM telefunc_lease WHERE scope IN (${scopes.map(() => '?').join(', ')}) AND expires_at > ?`,
+        'SELECT scope, holder, bucket, lease, expires_at FROM telefunc_lease ' +
+          `WHERE scope IN (${placeholders}) AND expires_at > ?`,
         ...scopes,
         now,
       )
@@ -242,7 +251,8 @@ class Leases<Recipient> {
         .one(),
       'deadline',
     )
-    return next === null ? null : Math.max(now, next)
+    if (next === null) return null
+    return Math.max(now, next)
   }
 
   drop(prefix: string): void {
@@ -250,7 +260,8 @@ class Leases<Recipient> {
     this.recipients.clear()
   }
 
-  /** A lapse this run saw, and maybe skipped a delivery for, outlasts it: the next run reads the exact deadline. */
+  /** A lapse this run saw, and maybe skipped a delivery for, outlasts it: the next run
+   *  reads the exact deadline. */
   private storeLapse(scope: string, holder: string, lease: string, expiresAt: number): void {
     this.sql.exec(
       'UPDATE telefunc_lease SET expires_at = ? WHERE scope = ? AND holder = ? AND lease = ?',
@@ -262,18 +273,21 @@ class Leases<Recipient> {
   }
 
   private expiresAt(lease: string, checkpoint: number): number {
-    // Clamped deadlines are exact. Higher checkpoints also record the time of a transactional register.
+    // Clamped deadlines are exact. Higher checkpoints also record the time of a
+    // transactional register.
     if (checkpoint <= this.initialBound) return checkpoint
     const heard = Math.max(this.heardAt.get(lease) ?? -Infinity, checkpoint - CHECKPOINT_MS)
     return Math.min(checkpoint, heard + LEASE_TTL_MS)
   }
 
-  /** A fenced write can count as activity while its holder or any of its checkpoints still holds. */
+  /** A fenced write can count as activity while its holder or any of its checkpoints
+   *  still holds. */
   private isCurrentGrant(holder: string, grant: number, now: number): boolean {
     return (
       this.sql.exec(
-        'UPDATE telefunc_lease_holder SET active_at = ? WHERE holder = ? AND grant_id = ? AND (active_at > ? OR EXISTS ' +
-          '(SELECT 1 FROM telefunc_lease l WHERE l.holder = telefunc_lease_holder.holder AND l.expires_at > ?))',
+        'UPDATE telefunc_lease_holder SET active_at = ? WHERE holder = ? AND grant_id = ? ' +
+          'AND (active_at > ? OR EXISTS (SELECT 1 FROM telefunc_lease l ' +
+          'WHERE l.holder = telefunc_lease_holder.holder AND l.expires_at > ?))',
         now,
         holder,
         grant,
@@ -287,9 +301,12 @@ class Leases<Recipient> {
     const row = this.sql
       .exec('SELECT lease, grant_id, seq FROM telefunc_lease WHERE scope = ? AND holder = ?', scope, holder)
       .toArray()[0]
-    return row === undefined
-      ? null
-      : { lease: textColumn(row, 'lease'), grant: integerColumn(row, 'grant_id'), seq: integerColumn(row, 'seq') }
+    if (row === undefined) return null
+    return {
+      lease: textColumn(row, 'lease'),
+      grant: integerColumn(row, 'grant_id'),
+      seq: integerColumn(row, 'seq'),
+    }
   }
 }
 
@@ -305,20 +322,24 @@ const REGRANTS = 2
 const REMOVE_RETRY_MIN_MS = 100
 const REMOVE_RETRY_MAX_MS = 5_000
 
-/** How long after a call the authority counted, from before it was sent, its holder's grant there surely still holds:
- *  the authority drops a holder only once it counted nothing of it for `LEASE_TTL_MS`, by its own clock. */
+/** How long after a call the authority counted, from before it was sent, its holder's
+ *  grant there surely still holds: the authority drops a holder only once it counted
+ *  nothing of it for `LEASE_TTL_MS`, by its own clock. */
 const GRANT_HOLDS_MS = LEASE_TTL_MS - LEASE_RENEW_EVERY_MS
-/** The answers of a write its authority counted as its holder's activity, under the holder's grant. */
+/** The answers of a write its authority counted as its holder's activity,
+ *  under the holder's grant. */
 const COUNTED_ANSWERS: ReadonlySet<unknown> = new Set<LeaseRegistered | LeaseRemoved>([
   'registered',
   'stale',
   'removed',
 ])
 
-/** A grant asked for at a target: `pending` until the target answers, then `held`, or `failed` where the call failed. */
+/** A grant asked for at a target: `pending` until the target answers, then `held`,
+ *  or `failed` where the call failed. */
 type Grant = { readonly granted: Promise<number>; state: 'pending' | 'held' | 'failed' }
 
-/** A Durable Object's grants at the authorities it holds leases at, and the order of its writes there. */
+/** A Durable Object's grants at the authorities it holds leases at, and
+ *  the order of its writes there. */
 class HolderGrants {
   private readonly grants = new Map<string, Grant>()
   /** By target: when the latest call the target counted as this DO's activity was sent. */
@@ -326,10 +347,12 @@ class HolderGrants {
   private seq = 0
   private sweepAt = 0
 
-  /** Sends `write` with this DO's next order at `target`, getting a grant from `grant` first where it has none, or
-   *  where the target may have dropped it since, and again where the target answers that the grant is no longer this
-   *  DO's, or where a grant another write asked for failed. `write` is called at once, with the order still to come, so
-   *  it takes its place among this DO's calls to `target` before the grant is answered. */
+  /** Sends `write` with this DO's next order at `target`, getting a grant from
+   *  `grant` first where it has none, or where the target may have dropped it since,
+   *  and again where the target answers that the grant is no longer this DO's, or
+   *  where a grant another write asked for failed. `write` is called at once, with
+   *  the order still to come, so it takes its place among this DO's calls to
+   *  `target` before the grant is answered. */
   async send<T>(
     target: string,
     grant: () => Promise<number>,
@@ -340,13 +363,16 @@ class HolderGrants {
       const sentAt = Date.now()
       const known = this.grants.get(target)
       const shared = known !== undefined && (known.state === 'pending' || !this.mayBeDropped(target, sentAt))
-      const current = shared ? known : this.ask(target, grant, sentAt)
+      let current: Grant
+      if (shared) current = known
+      else current = this.ask(target, grant, sentAt)
       const seq = ++this.seq
       let answer: T | 'regrant'
       try {
         answer = await write(current.granted.then((grant) => ({ grant, seq })))
       } catch (error) {
-        // The grant another write asked for, in that write's time and while it wanted it, failed: this one asks again.
+        // The grant another write asked for, in that write's time and while it
+        // wanted it, failed: this one asks again.
         if (!shared || current.state !== 'failed' || regrants === REGRANTS) throw error
         continue
       }
@@ -355,7 +381,9 @@ class HolderGrants {
         return answer
       }
       if (this.grants.get(target) === current) this.grants.delete(target)
-      if (regrants === REGRANTS) throw new Error(`The Durable Object at '${target}' refused each grant it issued`)
+      if (regrants === REGRANTS) {
+        throw new Error(`The Durable Object at '${target}' refused each grant it issued`)
+      }
     }
   }
 
@@ -403,7 +431,8 @@ class HolderGrants {
   private ask(target: string, grant: () => Promise<number>, sentAt: number): Grant {
     const asked: Grant = { granted: grant(), state: 'pending' }
     this.grants.set(target, asked)
-    // A grant counts as activity where it is issued; one that failed is asked for again by the next write.
+    // A grant counts as activity where it is issued; one that failed is
+    // asked for again by the next write.
     asked.granted.then(
       () => {
         asked.state = 'held'
@@ -417,12 +446,14 @@ class HolderGrants {
     return asked
   }
 
-  /** Whether `target` may have dropped this DO's grant by `sentAt`: it counted none of its calls for that long. */
+  /** Whether `target` may have dropped this DO's grant by `sentAt`: it
+   *  counted none of its calls for that long. */
   private mayBeDropped(target: string, sentAt: number): boolean {
     return sentAt - (this.countedAt.get(target) ?? -Infinity) >= GRANT_HOLDS_MS
   }
 
-  /** `target` counted a call of this DO's that was sent at `sentAt`, as it does a renewal it answered renewed. */
+  /** `target` counted a call of this DO's that was sent at `sentAt`, as it
+   *  does a renewal it answered renewed. */
   counted(target: string, sentAt: number): void {
     if (sentAt > (this.countedAt.get(target) ?? -Infinity)) this.countedAt.set(target, sentAt)
   }

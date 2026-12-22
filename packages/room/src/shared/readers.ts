@@ -1,5 +1,6 @@
-// Room's own encodings read back where they arrive as bytes or parsed text, which no type carries: each reader builds
-// its value field by field as it reads, a variant by its tag. A value of another shape asserts, as Room wrote it.
+// Room's own encodings read back where they arrive as bytes or parsed text, which no type
+// carries: each reader builds its value field by field as it reads, a variant by its tag.
+// A value of another shape asserts, as Room wrote it.
 export {
   fieldsOf,
   textOf,
@@ -61,7 +62,8 @@ function metaOf(value: unknown, what: string): ParticipantMeta {
 }
 
 function optionalText(value: unknown, what: string): string | undefined {
-  return value === undefined ? undefined : textOf(value, what)
+  if (value === undefined) return undefined
+  return textOf(value, what)
 }
 
 /** A leave's cause as `leaveCauseToWire()` writes it: none where the member left on its own. */
@@ -82,13 +84,15 @@ function metaEntryOf(value: unknown): RoomMetaEntry {
   return [textOf(key, 'A meta key'), entry, numberOf(placeSeq, 'A meta place'), numberOf(placeIndex, 'A meta place')]
 }
 
-/** A member's meta at `seq`, whole or as a write merged it, or its connection (`RoomWrites.writeMetaInOrder()`). */
+/** A member's meta at `seq`, whole or as a write merged it, or its connection
+ *  (`RoomWrites.writeMetaInOrder()`). */
 function memberMetaUpdateOf(fields: Record<string | symbol, unknown>): MemberMetaUpdate {
   const { seq, meta, attrs, connected } = fields
   const at = numberOf(seq, "A meta update's seq")
   if (meta !== undefined) {
     const whole = metaOf(meta, "A meta update's meta")
-    return fields.disconnected === true ? { seq: at, meta: whole, disconnected: true } : { seq: at, meta: whole }
+    if (fields.disconnected === true) return { seq: at, meta: whole, disconnected: true }
+    return { seq: at, meta: whole }
   }
   if (attrs !== undefined) return { seq: at, attrs: metaOf(attrs, "A meta update's attributes") }
   assert(typeof connected === 'boolean', 'A meta update carries neither meta nor a connection')
@@ -129,17 +133,16 @@ function ctrlEnvelopeOf(value: unknown): RoomCtrlEnvelope {
     }
     case 'leave': {
       const id = textOf(fields.id, "A leave's member")
-      return fields.hidden === true
-        ? { __r: tag, id, hidden: true, ...leaveCauseOf(fields) }
-        : { __r: tag, id, ...leaveCauseOf(fields) }
+      if (fields.hidden === true) return { __r: tag, id, hidden: true, ...leaveCauseOf(fields) }
+      return { __r: tag, id, ...leaveCauseOf(fields) }
     }
     case 'p-meta': {
       const id = textOf(fields.id, "A meta event's member")
-      // A new object each read (`memberMetaUpdateOf()`), which the event is, with its tag and member.
+      // A new object each read (`memberMetaUpdateOf()`), which the event
+      // is, with its tag and member.
       const update = memberMetaUpdateOf(fields)
-      return fields.hidden === true
-        ? Object.assign(update, { __r: tag, id, hidden: true })
-        : Object.assign(update, { __r: tag, id })
+      if (fields.hidden === true) return Object.assign(update, { __r: tag, id, hidden: true })
+      return Object.assign(update, { __r: tag, id })
     }
     case 'update': {
       const seq = numberOf(fields.seq, "A room meta update's seq")
@@ -153,7 +156,9 @@ function ctrlEnvelopeOf(value: unknown): RoomCtrlEnvelope {
         __r: tag,
         seq,
         changes: changes.map((change: unknown): RoomMetaEntry | [key: string] => {
-          if (Array.isArray(change) && change.length === 1) return [textOf(change[0], 'A removed meta key')]
+          if (Array.isArray(change) && change.length === 1) {
+            return [textOf(change[0], 'A removed meta key')]
+          }
           return metaEntryOf(change)
         }),
       }
@@ -161,7 +166,8 @@ function ctrlEnvelopeOf(value: unknown): RoomCtrlEnvelope {
     case 'demand-ask': {
       const instance = textOf(fields.instance, "A demand ask's instance")
       const of = optionalText(fields.of, "A demand ask's instance asked")
-      return of === undefined ? { __r: tag, instance } : { __r: tag, instance, of }
+      if (of === undefined) return { __r: tag, instance }
+      return { __r: tag, instance, of }
     }
     case 'presence-ask':
       return { __r: tag, instance: textOf(fields.instance, "A presence ask's instance") }
@@ -179,7 +185,8 @@ function dmEnvelopeOf(fields: Record<string | symbol, unknown>): RoomDmEnvelope 
   let dm: RoomDmEnvelope
   if (fromMetaSeq === undefined) {
     assert(fromMeta === undefined || fromMeta === null, 'An unstamped DM carries a sender meta')
-    dm = fromMeta === null ? { __r: 'dm', to, from, data, fromMeta } : { __r: 'dm', to, from, data }
+    if (fromMeta === null) dm = { __r: 'dm', to, from, data, fromMeta }
+    else dm = { __r: 'dm', to, from, data }
   } else {
     const stamped: RoomDmEnvelope & SenderStamp = {
       __r: 'dm',

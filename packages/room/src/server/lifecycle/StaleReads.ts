@@ -13,8 +13,9 @@ type StaleReadsOptions = {
   lanePlan: LanePlan
 }
 
-/** A view nothing follows answers as of when it was last current: its `Room.get()`, or the end of the follow that kept
- *  it current. A read more than a heartbeat after that warns, once per view: other servers' changes since never reach it. */
+/** A view nothing follows answers as of when it was last current: its `Room.get()`, or
+ *  the end of the follow that kept it current. A read more than a heartbeat after that
+ *  warns, once per view: other servers' changes since never reach it. */
 class StaleReads {
   private currentAt = Date.now()
   /** Whether the lanes followed the room at their last change, so a follow's end dates the view. */

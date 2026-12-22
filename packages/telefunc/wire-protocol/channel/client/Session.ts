@@ -60,7 +60,8 @@ class Session {
     return wants.length === 0 ? undefined : wants
   }
 
-  /** `channel` declares its want as this task ends, or before the session sends a channel's frame or calls the server. */
+  /** `channel` declares its want as this task ends, or before the session sends a
+   *  channel's frame or calls the server. */
   wantDue(channel: DueWant): void {
     if (this.wantsDue.size === 0) queueMicrotask(() => this.declareWantsDue())
     this.wantsDue.add(channel)

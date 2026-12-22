@@ -513,8 +513,8 @@ function testLapsedPresence() {
     await autoRetry(async () => {
       expect((await state()).received).deep.equal(['before'])
     })
-    // The presence's first hold, which starts the refresh timer once answered, went to the authority ahead of the publish
-    // of 'before', through the same link.
+    // The presence's first hold, which starts the refresh timer once answered, went to
+    // the authority ahead of the publish of 'before', through the same link.
     const recordedAgainBy = Date.now() + LAPSED_PRESENCE_RECORDED_AGAIN_WITHIN_MS
     // A presence lasts 90 s unless refreshed (`LEASE_TTL_MS`), and the authority refuses refreshes until 100 s in.
     await page.waitForTimeout(95_000)
@@ -572,7 +572,8 @@ function testRefusedDelivery() {
     await autoRetry(async () => {
       expect((await received()).map((got) => got.includes('refused')).sort()).deep.equal([false, true])
     })
-    expect(await publishFromWorker(key, 'after')).deep.equal({ rejected: null, cause: null, causeRemote: null })
+    const delivered = { rejected: null, cause: null, causeRemote: null }
+    expect(await publishFromWorker(key, 'after')).deep.equal(delivered)
     await autoRetry(async () => {
       for (const got of await received()) expect(got).toContain('after')
     })
@@ -583,18 +584,22 @@ function testRefusedDelivery() {
 function testKilledSession(setKilling: (active: boolean) => void) {
   test('Broadcast: a publish whose session Durable Object dies taking it rejects, and once that session subscribes again the next publish reaches both', async () => {
     const key = `killed-session:${Math.random()}`
-    // Both of its pages in wnam are routed by one session token, so the second reaches the Durable Object that died.
+    // Both of its pages in wnam are routed by one session token, so the second reaches
+    // the Durable Object that died.
     const wnamSession = crypto.randomUUID()
     const regions = await sessionsInTwoRegions('/refused-delivery', key, { wnamSession })
     const received = async () => (await regions.received()).map(textListOf)
     // Its page leaves first, so that the Durable Object dies with no request of the page open.
-    await regions.sessions[0]!.context().close()
+    await present(regions.sessions[0], "wnam's page").context().close()
     setKilling(true)
     try {
-      expect((await publishFromWorker(key, 'kill')).rejected).toContain('lost to 1/2 Durable Objects')
-      // The subscriber died with the Durable Object: a new page in wnam subscribes again, as the app would.
+      const killed = await publishFromWorker(key, 'kill')
+      expect(killed.rejected).toContain('lost to 1/2 Durable Objects')
+      // The subscriber died with the Durable Object: a new page in wnam subscribes again,
+      // as the app would.
       regions.sessions[0] = await regions.open('p1', 'LAX', wnamSession)
-      expect(await publishFromWorker(key, 'after')).deep.equal({ rejected: null, cause: null, causeRemote: null })
+      const delivered = { rejected: null, cause: null, causeRemote: null }
+      expect(await publishFromWorker(key, 'after')).deep.equal(delivered)
       await autoRetry(async () => {
         for (const got of await received()) expect(got).toContain('after')
       })
@@ -609,7 +614,8 @@ function testLossyBurst() {
   test('Broadcast: of a lossy burst, a session that keeps up gets the newest while another takes none, which then skips to the newest', async () => {
     const key = `lossy-burst:${Math.random()}`
     const regions = await sessionsInTwoRegions('/refused-delivery', key)
-    const indexesOf = (got: unknown) => listOf(got).map((message) => numberOf(fieldOf(message, 'index')))
+    const indexOf = (message: unknown) => numberOf(fieldOf(message, 'index'))
+    const indexesOf = (got: unknown) => listOf(got).map(indexOf)
     const received = async () => (await regions.received()).map(indexesOf)
     const burst = async (from: number, to: number) => {
       const query = new URLSearchParams({ key, from: String(from), to: String(to) })
@@ -620,9 +626,11 @@ function testLossyBurst() {
     await autoRetry(async () => {
       for (const got of await received()) expect(got).deep.equal([0, 1, 2])
     })
-    const slowPage = regions.sessions[0]!
+    const slowPage = present(regions.sessions[0], "wnam's page")
     const holds = async (held: boolean) => {
-      await slowPage.click(held ? '#hold' : '#release')
+      let button = '#release'
+      if (held) button = '#hold'
+      await slowPage.click(button)
       await autoRetry(async () => {
         expect(fieldOf(await shownJson(slowPage, '#refused-delivery-state'), 'held')).toBe(held)
       })
@@ -635,16 +643,18 @@ function testLossyBurst() {
       await autoRetry(async () => {
         const [slow, healthy] = (await received()).map(ofBurst)
         expect(slow).deep.equal([])
-        expect(healthy!.at(-1)).toBe(count - 1)
-        expect(isIncreasing(healthy!)).toBe(true)
+        const healthyIndexes = present(healthy, "weur's indexes")
+        expect(healthyIndexes.at(-1)).toBe(count - 1)
+        expect(isIncreasing(healthyIndexes)).toBe(true)
       })
     } finally {
       await holds(false)
     }
     const slow = await autoRetry(async () => {
       const [slow] = (await received()).map(ofBurst)
-      expect(slow!.at(-1)).toBe(count - 1)
-      return slow!
+      const slowIndexes = present(slow, "wnam's indexes")
+      expect(slowIndexes.at(-1)).toBe(count - 1)
+      return slowIndexes
     })
     expect(isIncreasing(slow)).toBe(true)
     expect(slow.length).lessThan(count - 3)
@@ -653,19 +663,27 @@ function testLossyBurst() {
 }
 
 function isIncreasing(indexes: number[]): boolean {
-  return indexes.every((index, i) => i === 0 || index > indexes[i - 1]!)
+  let previous = -Infinity
+  for (const index of indexes) {
+    if (index <= previous) return false
+    previous = index
+  }
+  return true
 }
 
-/** A session in wnam (LAX) and one in weur (FRA), so that each takes its deliveries in a Durable Object of its own, each
- *  subscribed on `key` by the page at `pathname`; `received()` reads what each one's subscriber got, wnam's first, and
- *  `open()` opens another page. `wnamSession` is the session token wnam's page is routed by. */
+/** A session in wnam (LAX) and one in weur (FRA), so that each takes its deliveries in a
+ *  Durable Object of its own, each subscribed on `key` by the page at `pathname`;
+ *  `received()` reads what each one's subscriber got, wnam's first, and `open()` opens
+ *  another page. `wnamSession` is the session token wnam's page is routed by. */
 async function sessionsInTwoRegions(pathname: string, key: string, { wnamSession }: { wnamSession?: string } = {}) {
   const browser = present(page.context().browser(), 'the browser')
   const state = `#${pathname.slice(1)}-state`
   const open = async (name: string, colo: string, token?: string) => {
     const context = await browser.newContext()
     const cookies = [{ name: 'test-colo', value: colo, url: getServerUrl() }]
-    if (token !== undefined) cookies.push({ name: 'test-session', value: token, url: getServerUrl() })
+    if (token !== undefined) {
+      cookies.push({ name: 'test-session', value: token, url: getServerUrl() })
+    }
     await context.addCookies(cookies)
     const session = await context.newPage()
     await session.goto(`${getServerUrl()}${pathname}?key=${key}&page=${name}`)
@@ -678,7 +696,8 @@ async function sessionsInTwoRegions(pathname: string, key: string, { wnamSession
     })
     return session
   }
-  // One after the other: in `vite dev`, a second first request to a page can get its half-evaluated entry and fail.
+  // One after the other: in `vite dev`, a second first request to a page can get its
+  // half-evaluated entry and fail.
   const sessions = [await open('p1', 'LAX', wnamSession), await open('p2', 'FRA')]
   return {
     sessions,

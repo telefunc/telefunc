@@ -23,18 +23,23 @@ import {
 } from './cells.js'
 import { reapLeases } from './lease.js'
 
-// The room's members as read from its cells, each read after reaping the lapsed leases it found. A member counts only
-// while it hosts: the lease it joined under, read beside its record in the same turn, is live, unclaimed and not
-// lapsed, as the store gives it beside the record.
+// The room's members as read from its cells, each read after reaping the lapsed
+// leases it found. A member counts only while it hosts: the lease it joined under,
+// read beside its record in the same turn, is live, unclaimed and not lapsed, as
+// the store gives it beside the record.
 
-/** The members that host, and the ids of those a read left out as their lease can't: their removal is under way. */
+/** The members that host, and the ids of those a read left out as their lease
+ *  can't: their removal is under way. */
 type Roster = { members: MemberSnapshot[]; leaving: ReadonlySet<string> }
 
-/** Whether the member whose record is `key` in `read` hosts: the read gives its lease beside it, as it does only for
- *  a live lease. A member is written and removed with its lease's reference, so a record read without one is a bug. */
+/** Whether the member whose record is `key` in `read` hosts: the read gives its lease
+ *  beside it, as it does only for a live lease. A member is written and removed with its
+ *  lease's reference, so a record read without one is a bug. */
 function hosts(read: Extract<CellsRead, { kind: 'read' }>, key: string): boolean {
   const lease = read.beside?.get(key)
-  if (lease === undefined) assert(false, `the member record ${key} was read without its lease reference`)
+  if (lease === undefined) {
+    assert(false, `the member record ${key} was read without its lease reference`)
+  }
   return lease !== null
 }
 
@@ -43,19 +48,23 @@ const HOSTED_MEMBERS: Kept = { beside: MEMBER_LEASE_BESIDE, keeps: hosts }
 /** Live members, read again after a lapsed lease's were removed. */
 async function reapAndReadRoster(store: RoomStore, room: RoomIncarnation): Promise<Roster> {
   const [leases, roster] = await Promise.all([readPrefixAt(store, room, LEASE_CELL_PREFIX), readRoster(store, room)])
-  return (await reapLeases(store, room, leases)) ? await readRoster(store, room) : roster
+  if (await reapLeases(store, room, leases)) return await readRoster(store, room)
+  return roster
 }
 
 async function readRoster(store: RoomStore, room: RoomIncarnation): Promise<Roster> {
   const { cells, left } = await readPrefixAt(store, room, MEMBER_CELL_PREFIX, HOSTED_MEMBERS)
-  // After the member read: each member's cells are as new as its record or newer, so the updates after the record's
-  // seq bring a view to them.
+  // After the member read: each member's cells are as new as its record or newer, so the
+  // updates after the record's seq bring a view to them.
   const metaCells = await readMembersMetaCells(store, room, cells)
-  return { members: await liveMembers(memberRecords(cells), metaCells), leaving: new Set(left.map(memberIdOfCellKey)) }
+  return {
+    members: await liveMembers(memberRecords(cells), metaCells),
+    leaving: new Set(left.map(memberIdOfCellKey)),
+  }
 }
 
-/** Why each of `ids` left, for those whose departing record the backend hasn't expired yet. Read after the members, a
- *  leave committing in between has its record. */
+/** Why each of `ids` left, for those whose departing record the backend hasn't expired
+ *  yet. Read after the members, a leave committing in between has its record. */
 async function readLeaveCauses(
   store: RoomStore,
   room: RoomIncarnation,
@@ -76,9 +85,10 @@ function* memberRecords(cells: ReadonlyMap<string, Uint8Array>): Generator<reado
   for (const [key, raw] of cells) yield [memberIdOfCellKey(key), raw]
 }
 
-/** Read again after a lapsed lease's members were removed. `checkBeforeWriting` runs on each read's members before
- *  what follows it: on the first read's before the reap, the lookup's first write, so a call its own commit would
- *  refuse writes nothing; on the reread's before the call's own commits to them. */
+/** Read again after a lapsed lease's members were removed. `checkBeforeWriting` runs on
+ *  each read's members before what follows it: on the first read's before the reap, the
+ *  lookup's first write, so a call its own commit would refuse writes nothing; on the
+ *  reread's before the call's own commits to them. */
 async function reapAndReadMembersById(
   store: RoomStore,
   room: RoomIncarnation,
@@ -103,7 +113,8 @@ async function readMembersById(store: RoomStore, room: RoomIncarnation, ids: str
   const entries = ids.flatMap((id) => {
     const key = memberCellKey(id)
     const raw = cells.get(key)
-    return raw === undefined || !hosts(read, key) ? [] : [[id, raw] as const]
+    if (raw === undefined || !hosts(read, key)) return []
+    return [[id, raw] as const]
   })
   await eachInFlight(entries, async ([id]) => {
     metaCells.set(id, (await readMembersMetaCells(store, room, cells, id)).get(id) ?? [])
@@ -120,7 +131,9 @@ async function liveMembers(
   await eachInFlight(numbered(entries), async ([i, [id, raw]]) => {
     const record = memberRecordOf(raw)
     const cells = metaCells.get(id)
-    const meta = cells !== undefined ? await memberMetaOf(id, record.metaGen, cells) : {}
+    let meta: ParticipantMeta
+    if (cells !== undefined) meta = await memberMetaOf(id, record.metaGen, cells)
+    else meta = {}
     members[i] = memberSnapshot(id, record, meta)
   })
   return members
@@ -147,7 +160,8 @@ function memberSnapshot(id: string, record: RoomMemberRecord, meta: ParticipantM
 /** Read again after a lapsed lease's members were removed. */
 async function reapAndCountRoster(store: RoomStore, room: RoomIncarnation): Promise<number> {
   const [leases, count] = await Promise.all([readPrefixAt(store, room, LEASE_CELL_PREFIX), countRoster(store, room)])
-  return (await reapLeases(store, room, leases)) ? await countRoster(store, room) : count
+  if (await reapLeases(store, room, leases)) return await countRoster(store, room)
+  return count
 }
 
 /** The members that host and aren't hidden, from their records alone: a count reads no meta. */
@@ -160,7 +174,8 @@ async function countRoster(store: RoomStore, room: RoomIncarnation): Promise<num
   return count
 }
 
-/** Its tabs, as `reapAndReadMembersById` reads them, with `checkBeforeWriting` run as it runs it. */
+/** Its tabs, as `reapAndReadMembersById` reads them, with
+ *  `checkBeforeWriting` run as it runs it. */
 async function reapAndResolveIdentity(
   store: RoomStore,
   room: RoomIncarnation,

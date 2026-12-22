@@ -207,8 +207,8 @@ export const LOSSY_CONFIRM_SLACK_MS = 300
 /** How long a path's least round trip stands: one that slowed, or a queue that formed before it was timed, shows within
  *  it. */
 export const LOSSY_RTT_WINDOW_MS = 10_000
-/** The most a broadcast's or a Room's `messages()` loop holds behind, and a participant holds before its first
- *  `listen()`: publishes don't wait for their listeners. */
+/** The most a broadcast's or a Room's `messages()` loop holds behind, and a participant
+ *  holds before its first `listen()`: publishes don't wait for their listeners. */
 export const PUBLISH_HOLD_BYTES = 2 * 1024 * 1024
 /** The most one server channel holds for its page, however large `config.channel.maxMemory`: a sender that awaits each
  *  send holds one, so only sends nobody awaits reach it. */

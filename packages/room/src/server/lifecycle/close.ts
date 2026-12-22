@@ -7,8 +7,9 @@ import { ROOM_CLOSE_LEASE_MS, ROOM_TOMBSTONE_TTL_MS } from '../common/constants.
 import { commitLane, configFromHead, controlLane, encodeRoomRecord } from '../lanes/lanes.js'
 import { reportRoomError } from '../common/reportRoomError.js'
 
-/** Closes the incarnation `inc`, or when not given the one its first read finds; returns the incarnation that ended
- *  closed, if any. Once that incarnation is gone, closed, lapsed or replaced, it writes nothing to the room under `id`. */
+/** Closes the incarnation `inc`, or when not given the one its first read finds; returns
+ *  the incarnation that ended closed, if any. Once that incarnation is gone, closed,
+ *  lapsed or replaced, it writes nothing to the room under `id`. */
 async function closeIncarnation(store: RoomStore, id: string, inc?: string): Promise<string | null> {
   let closing = inc
   for (;;) {
@@ -34,15 +35,18 @@ async function takeOverClose(store: RoomStore, roomId: string, current: RoomHead
   return closing !== null && (await finishClose(store, roomId, closing))
 }
 
-/** The closing head, under a new close lease, or null when the head changed. The room is first due at the lease's end,
- *  so a sweep takes the close over should this closer stop (`sweepDueRoom()`), whatever the room's hold timeouts. */
+/** The closing head, under a new close lease, or null when the head changed. The room is
+ *  first due at the lease's end, so a sweep takes the close over should this closer stop
+ *  (`sweepDueRoom()`), whatever the room's hold timeouts. */
 async function acquireClosingLease(store: RoomStore, roomId: string, current: RoomHead): Promise<RoomHead | null> {
   assert(current.currentInc !== null) // only open and closing heads reach here; both name an incarnation
   const closeLease = { id: crypto.randomUUID(), durationMs: ROOM_CLOSE_LEASE_MS }
   await store.directoryPut(roomId, current.currentInc, 0, ROOM_CLOSE_LEASE_MS)
+  let form: 'rev' | 'takeover' = 'takeover'
+  if (current.state === 'open') form = 'rev'
   const result = await store.compareExchangeHead(
     roomId,
-    { form: current.state === 'open' ? 'rev' : 'takeover', rev: current.rev },
+    { form, rev: current.rev },
     {
       head: {
         rev: crypto.randomUUID(),
@@ -77,10 +81,11 @@ async function finishClose(store: RoomStore, roomId: string, closing: RoomHead):
   return true
 }
 
-/** Drops what a closed room's incarnation left, then its listing, while it lists that incarnation. The close is done
- *  once its head is finalized: a drop that fails is reported, and the listing stays, so a sweep drops it again, as its
- *  close made the room due by its close lease's end (`acquireClosingLease()`), or `Room.list()` or a later create of
- *  the room does. */
+/** Drops what a closed room's incarnation left, then its listing, while it lists
+ *  that incarnation. The close is done once its head is finalized: a drop that fails
+ *  is reported, and the listing stays, so a sweep drops it again, as its close made
+ *  the room due by its close lease's end (`acquireClosingLease()`), or `Room.list()`
+ *  or a later create of the room does. */
 async function cleanupFinalizedIncarnation(store: RoomStore, roomId: string, closed: RoomHead): Promise<void> {
   // A closed tombstone's incarnation, which a random `inc` never makes current again.
   assert(closed.state === 'closed' && closed.currentInc === null, 'Dropping the current incarnation')

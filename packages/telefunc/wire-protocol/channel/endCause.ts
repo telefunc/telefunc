@@ -47,8 +47,8 @@ const END_CAUSE = {
         'Broadcast closed: its subscription did not take effect on the server. Get the broadcast from a telefunction again to subscribe again.',
       ),
   },
-  /** A broadcast's subscription that was in effect ended: its backend ended it for good. What the backend said stays on
-   *  the server. */
+  /** A broadcast's subscription that was in effect ended: its backend ended it for good.
+   *  What the backend said stays on the server. */
   ended: {
     code: WIRE_ERROR_CODE.ENDED,
     error: () =>

@@ -3,7 +3,8 @@ export { SortedIds, compareCodePoints }
 /** The pieces one `concat()` joins, well under the arguments a call takes in any engine. */
 const CONCAT_BATCH = 8192
 
-/** Ids in code point order. An add or a delete is recorded, and the next read merges the recorded ids in at once. */
+/** Ids in code point order. An add or a delete is recorded, and the next read
+ *  merges the recorded ids in at once. */
 class SortedIds {
   private ids: string[]
   private readonly added = new Set<string>()
@@ -30,7 +31,8 @@ class SortedIds {
     for (let at = positionOf(ids, start), id = ids[at]; id !== undefined; id = ids[++at]) yield id
   }
 
-  /** The held ids with the recorded changes merged in: the runs between changes are sliced and joined natively. */
+  /** The held ids with the recorded changes merged in: the runs between
+   *  changes are sliced and joined natively. */
   private merged(): string[] {
     if (this.added.size === 0 && this.deleted.size === 0) return this.ids
     const pieces: string[][] = []
@@ -46,7 +48,9 @@ class SortedIds {
     pieces.push(this.ids.slice(at))
     let ids: string[] = []
     // A batch at a time, so no call passes more arguments than an engine takes.
-    for (let i = 0; i < pieces.length; i += CONCAT_BATCH) ids = ids.concat(...pieces.slice(i, i + CONCAT_BATCH))
+    for (let i = 0; i < pieces.length; i += CONCAT_BATCH) {
+      ids = ids.concat(...pieces.slice(i, i + CONCAT_BATCH))
+    }
     this.added.clear()
     this.deleted.clear()
     this.ids = ids
@@ -54,7 +58,8 @@ class SortedIds {
   }
 }
 
-/** Code point order: UTF-16 code unit order, but for a surrogate, which sorts after every unit from 0xE000 on. */
+/** Code point order: UTF-16 code unit order, but for a surrogate, which
+ *  sorts after every unit from 0xE000 on. */
 function compareCodePoints(left: string, right: string): number {
   const length = Math.min(left.length, right.length)
   for (let i = 0; i < length; i++) {
@@ -65,12 +70,16 @@ function compareCodePoints(left: string, right: string): number {
   return left.length - right.length
 }
 
-/** A code unit's place in code point order: the surrogates, 0xD800 to 0xDFFF, move past 0xE000 to 0xFFFF. */
+/** A code unit's place in code point order: the surrogates, 0xD800 to
+ *  0xDFFF, move past 0xE000 to 0xFFFF. */
 function codePointRank(unit: number): number {
-  return unit < 0xd800 ? unit : unit < 0xe000 ? unit + 0x2000 : unit - 0x800
+  if (unit < 0xd800) return unit
+  if (unit < 0xe000) return unit + 0x2000
+  return unit - 0x800
 }
 
-/** Where `id` is in `ids`, which are in code point order, or where it would go, searching from `low` on. */
+/** Where `id` is in `ids`, which are in code point order, or where it
+ *  would go, searching from `low` on. */
 function positionOf(ids: readonly string[], id: string, low = 0): number {
   let high = ids.length
   while (low < high) {

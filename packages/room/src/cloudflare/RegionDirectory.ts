@@ -10,19 +10,24 @@ import {
 } from 'telefunc/__internal'
 import { keyRange } from './storage.js'
 
-/** How long an unlisted room's version stays, refusing a call its authority made before and that arrives later. */
+/** How long an unlisted room's version stays, refusing a call its authority
+ *  made before and that arrives later. */
 const ROOM_DIRECTORY_TOMBSTONE_MS = 24 * 60 * 60 * 1000
-/** How often at most the directory wakes to delete the tombstones past their time, while it has any. */
+/** How often at most the directory wakes to delete the tombstones past
+ *  their time, while it has any. */
 const TOMBSTONE_SWEEP_EVERY_MS = 60 * 60 * 1000
-/** The most tombstones one wake deletes; one that leaves more past their time wakes again at once. */
+/** The most tombstones one wake deletes; one that leaves more past their
+ *  time wakes again at once. */
 const TOMBSTONES_PER_SWEEP = 1_000
 
-/** The rooms whose first listing was written from one region, which `Room.list()` reads a page of per region. Each row
- *  is its room's listing at the version its authority last sent: an incarnation, or none (a tombstone). */
+/** The rooms whose first listing was written from one region, which `Room.list()` reads a
+ *  page of per region. Each row is its room's listing at the version its authority last
+ *  sent: an incarnation, or none (a tombstone). */
 class RegionDirectory {
   private readonly storage: DurableStorage
   private readonly sql: SqlStore
-  /** Whether this run of the object set the alarm that is stored: an unlisting sets it where it didn't. */
+  /** Whether this run of the object set the alarm that is stored: an
+   *  unlisting sets it where it didn't. */
   private alarmSet = false
 
   constructor(ctx: { storage: DurableStorage }) {
@@ -52,13 +57,17 @@ class RegionDirectory {
     }))
     const last = entries[entries.length - 1]
     const more = last !== undefined && matching.length > DIRECTORY_PAGE_SIZE
-    return more ? { entries, cursor: last.roomId } : { entries }
+    if (more) return { entries, cursor: last.roomId }
+    return { entries }
   }
 
-  /** Lists `roomId` with `incTag`, or unlists it (null), unless it has a newer `version` of the room's listing. An
-   *  unlisting keeps its version as a tombstone, which the alarm deletes once its time passed. */
+  /** Lists `roomId` with `incTag`, or unlists it (null), unless it has a newer `version`
+   *  of the room's listing. An unlisting keeps its version as a tombstone, which the
+   *  alarm deletes once its time passed. */
   async show(roomId: string, incTag: string | null, version: number): Promise<void> {
     const now = Date.now()
+    let unlistedAt: number | null = null
+    if (incTag === null) unlistedAt = now
     this.sql.exec(
       'INSERT INTO room (room_id, inc_tag, version, unlisted_at) VALUES (?, ?, ?, ?) ON CONFLICT (room_id) DO UPDATE ' +
         'SET inc_tag = excluded.inc_tag, version = excluded.version, unlisted_at = excluded.unlisted_at ' +
@@ -66,7 +75,7 @@ class RegionDirectory {
       roomId,
       incTag,
       version,
-      incTag === null ? now : null,
+      unlistedAt,
     )
     // Tombstones age in order, so an alarm this run set comes for an older one first.
     if (incTag !== null || this.alarmSet) return
@@ -88,7 +97,8 @@ class RegionDirectory {
     )
     const due = this.nextTombstoneDue()
     if (due === null) return
-    await this.setAlarm(due <= now ? now : Math.max(due, now + TOMBSTONE_SWEEP_EVERY_MS))
+    if (due <= now) await this.setAlarm(now)
+    else await this.setAlarm(Math.max(due, now + TOMBSTONE_SWEEP_EVERY_MS))
   }
 
   /** When the oldest tombstone's time passes, null where there is none. */
@@ -97,7 +107,8 @@ class RegionDirectory {
       this.sql.exec('SELECT MIN(unlisted_at) AS oldest FROM room WHERE inc_tag IS NULL').one(),
       'oldest',
     )
-    return oldest === null ? null : oldest + ROOM_DIRECTORY_TOMBSTONE_MS
+    if (oldest === null) return null
+    return oldest + ROOM_DIRECTORY_TOMBSTONE_MS
   }
 
   private setAlarm(at: number): Promise<void> {

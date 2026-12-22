@@ -172,7 +172,8 @@ class ChannelLifecycle {
     if (!this.closeFired) this.reconnectListeners.add(callback, options)
   }
 
-  /** Its peer attached: the onOpen callbacks run the first time, the onReconnect ones after a disconnect. */
+  /** Its peer attached: the onOpen callbacks run the first time, the
+   *  onReconnect ones after a disconnect. */
   fireOpen(): void {
     if (this.didFireOpen) {
       this.fireReconnect()
@@ -185,7 +186,8 @@ class ChannelLifecycle {
     this.openListeners.clear()
   }
 
-  /** Its peer attached again, also while closing: the onReconnect callbacks run if it was disconnected. */
+  /** Its peer attached again, also while closing: the onReconnect
+   *  callbacks run if it was disconnected. */
   fireReconnect(): void {
     if (!this.didFireOpen || this.isConnected || this.closeFired) return
     this.isConnected = true

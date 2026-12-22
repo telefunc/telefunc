@@ -3,9 +3,11 @@ export { RefusedDelivery }
 import React, { useEffect, useState } from 'react'
 import { onHold, onReceived, onRelease, onSubscribe } from './RefusedDelivery.telefunc'
 
+type RefusedDeliveryState = { subscribed: boolean; held: boolean; received: unknown[] | null }
+
 /** Its server subscribes on the broadcast key `?key=` names, as the page `?page=` names; the Worker publishes to it. */
 function RefusedDelivery() {
-  const [state, setState] = useState<{ subscribed: boolean; held: boolean; received: unknown[] | null }>({
+  const [state, setState] = useState<RefusedDeliveryState>({
     subscribed: false,
     held: false,
     received: null,

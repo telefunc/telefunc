@@ -21,13 +21,17 @@ import type { ClientRoomHandle } from './ClientRoomHandle.js'
 /** What the page as a whole holds of Room, once across its module graphs. */
 function createGlobalObject() {
   return {
-    /** The members the page holds, joined through any of its rooms or held through their own channel, by id. */
+    /** The members the page holds, joined through any of its rooms or held
+     *  through their own channel, by id. */
     heldMembers: new Map<string, ClientParticipant>(),
-    /** The subset of `heldMembers` whose channel has opened, so `heldConnection` reads its `isConnected`. */
+    /** The subset of `heldMembers` whose channel has opened, so
+     *  `heldConnection` reads its `isConnected`. */
     connectedMembers: new Set<string>(),
-    /** The page's rooms, each showing a member the page holds as the page's own connection and presence. */
+    /** The page's rooms, each showing a member the page holds as the
+     *  page's own connection and presence. */
     rooms: new Set<WeakRef<ClientRoomHandle>>(),
-    /** Each member handle's `join()` promise, which keeps a room a telefunction returned open while reachable. */
+    /** Each member handle's `join()` promise, which keeps a room a
+     *  telefunction returned open while reachable. */
     roomHolds: new WeakMap<LocalParticipant, Promise<LocalParticipant>>(),
   }
 }
@@ -44,7 +48,8 @@ function ownMember(member: ClientParticipant): void {
   heldMembers.set(member.id, member)
 }
 
-/** The page holds `member` from now on, until it leaves, and its rooms show the page's own connection to it. */
+/** The page holds `member` from now on, until it leaves, and its rooms
+ *  show the page's own connection to it. */
 function holdMember(member: ClientParticipant): void {
   heldMembers.set(member.id, member)
   connectedMembers.add(member.id)

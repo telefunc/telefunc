@@ -37,9 +37,10 @@ function unorderedEventBody(
 /** The stream of a page's presence bodies, of which it holds at most one. */
 const PRESENCE_STREAM: RoomPresenceEvent['__r'] = 'presence'
 
-/** Presence, which a newer body replaces while no wire has taken it (the exchange sends none while one waits). A
- *  participant stub's notice of its own participant's presence goes on a stream of its own, named by its tag, so it
- *  never takes the place of the presence of the people it lists. */
+/** Presence, which a newer body replaces while no wire has taken it (the exchange sends
+ *  none while one waits). A participant stub's notice of its own participant's presence
+ *  goes on a stream of its own, named by its tag, so it never takes the place of the
+ *  presence of the people it lists. */
 function presenceBody(event: RoomPresenceEvent | Extract<ParticipantStubNotice, { __r: 'p-presence' }>): PublishBody {
   return PublishBody.from({
     payload: stringify(event),
@@ -49,15 +50,16 @@ function presenceBody(event: RoomPresenceEvent | Extract<ParticipantStubNotice, 
   })
 }
 
-/** A message or an event as its lane carried it, which a page never misses: its room's `info.seq` stays
- *  whole. A retained one read for `to` alone ends no other page. */
+/** A message or an event as its lane carried it, which a page never misses: its room's
+ *  `info.seq` stays whole. A retained one read for `to` alone ends no other page. */
 function orderedBody(serialized: string, info: OrderingInfo, to?: ServerBroadcastEnd): PublishBody {
   return PublishBody.from({ payload: serialized, info, stream: null, lossy: false, to })
 }
 
-/** A track's frame as its lane carried it, in its track's stream. One published with `lossy: true` gives way to a newer
- *  lossy one of its track that no wire has taken; a plain one goes after the lossy one waiting before it. A retained one
- *  read for `to` alone replaces nothing another page holds. */
+/** A track's frame as its lane carried it, in its track's stream. One published with
+ *  `lossy: true` gives way to a newer lossy one of its track that no wire has taken; a
+ *  plain one goes after the lossy one waiting before it. A retained one read for `to`
+ *  alone replaces nothing another page holds. */
 function trackFrameBody(
   frame: BinaryFrame,
   framed: Uint8Array,
@@ -68,7 +70,8 @@ function trackFrameBody(
   return PublishBody.from({ payload: framed, info, stream, lossy: frame.lossy, to })
 }
 
-/** A member's message as its lane carried it, stamped, and without the stamp, each made once for every client. */
+/** A member's message as its lane carried it, stamped, and without the
+ *  stamp, each made once for every client. */
 class MemberMessageBodies {
   private readonly serialized: string
   private readonly info: OrderingInfo

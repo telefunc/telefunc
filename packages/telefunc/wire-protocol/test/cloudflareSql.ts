@@ -78,12 +78,14 @@ function cursor(rows: SqlRow[], rowsWritten: number): SqlCursor {
 
 function binding(value: SqlBinding): SQLInputValue {
   if (value instanceof ArrayBuffer) return blob(new Uint8Array(value))
-  return value instanceof Uint8Array ? blob(value) : value
+  if (value instanceof Uint8Array) return blob(value)
+  return value
 }
 
 /** `bytes` as node:sqlite binds them as a blob: Node 22's binds an empty view of an empty ArrayBuffer as NULL. */
 function blob(bytes: Uint8Array): Uint8Array {
-  return bytes.byteLength === 0 ? new Uint8Array(0) : bytes
+  if (bytes.byteLength === 0) return new Uint8Array(0)
+  return bytes
 }
 
 /** A node:sqlite row as Cloudflare's storage gives it: a blob as an ArrayBuffer of its own. */

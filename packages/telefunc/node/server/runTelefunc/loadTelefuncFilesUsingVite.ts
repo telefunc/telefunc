@@ -109,8 +109,9 @@ async function importBundledEntry() {
   if (globalThis.__TELEFUNC__IS_BUNDLED) await __TELEFUNC__DYNAMIC_IMPORT('virtual:vite:telefunc:bundled-entry')
 }
 
-/** For an adapter that runs the bundled entry at start, in dev too as the extensions' server entries
- *  (pluginBundledEntry.ts). A failed load is logged here once and doesn't reject; a telefunction call still answers 500. */
+/** For an adapter that runs the bundled entry at start, in dev too as the extensions'
+ *  server entries (pluginBundledEntry.ts). A failed load is logged here once and doesn't
+ *  reject; a telefunction call still answers 500. */
 async function preloadBundledEntry(): Promise<void> {
   try {
     await importBundledEntry()

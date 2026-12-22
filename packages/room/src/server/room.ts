@@ -12,8 +12,8 @@ assertIsNotBrowser()
 
 const SERVER_ROOM_BRAND: unique symbol = Symbol.for('telefunc.ServerRoom')
 
-/** The user's `Room` for one `Room.get()`: the public methods, over the handle that does the work, which Room's own
- *  code is given instead. */
+/** The user's `Room` for one `Room.get()`: the public methods, over the handle that does
+ *  the work, which Room's own code is given instead. */
 class ServerRoom extends RoomView implements Room {
   readonly [SERVER_ROOM_BRAND] = true
   private readonly handle: RoomHandle
@@ -42,7 +42,8 @@ class ServerRoom extends RoomView implements Room {
   getParticipants(options?: { hidden?: boolean }): RemoteParticipant[] {
     assertKnownOptions(options, ['hidden'], 'getParticipants()')
     const remotes = this._read
-    return options?.hidden ? remotes.hidden() : remotes.visible()
+    if (options?.hidden) return remotes.hidden()
+    return remotes.visible()
   }
 }
 

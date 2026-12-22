@@ -18,14 +18,19 @@ type RoomPlaneOptions = { driver: RoomDriver }
 const laneSources: SourceRules<RoomSubscriptionSource> = {
   key: roomSubscriptionSourceKey,
   // A room's lanes on a host reach its replica there, its demand lane the replica's exchange.
-  holder: ({ roomId, inc, lane }) => JSON.stringify(lane.kind === 'demand' ? [roomId, inc, 'demand'] : [roomId, inc]),
+  holder: ({ roomId, inc, lane }) => {
+    if (lane.kind === 'demand') return JSON.stringify([roomId, inc, 'demand'])
+    return JSON.stringify([roomId, inc])
+  },
 }
 
-/** What Room's server code reaches the store by: `call(work)` for a public call, whose writes are counted in its
- *  account, and `direct` for work that tells no answer; and the lane subscriptions, shared by source and host. */
+/** What Room's server code reaches the store by: `call(work)` for a public call, whose
+ *  writes are counted in its account, and `direct` for work that tells no answer; and the
+ *  lane subscriptions, shared by source and host. */
 class RoomPlane {
   private readonly driver: RoomDriver
-  /** The store with no account: background work and its reads, and a call whose only write is its last step. */
+  /** The store with no account: background work and its reads, and a call
+   *  whose only write is its last step. */
   readonly direct: RoomStore
   private readonly reads: RoomReads
   private readonly subscriptions: SharedSubscriptions<RoomSubscriptionSource>
@@ -57,8 +62,8 @@ class RoomPlane {
     this.subscriptions = new SharedSubscriptions({ driver, sources: laneSources })
   }
 
-  /** The value of `work`, a public call whose steps go through `store`; its answer is read at its close
-   *  (`BackendCall.run`). */
+  /** The value of `work`, a public call whose steps go through `store`; its answer is
+   *  read at its close (`BackendCall.run`). */
   call<T>(work: (store: RoomStore) => Promise<T>): Promise<T> {
     return BackendCall.run((account) => work(new RoomStore(this.driver, this.reads, account)))
   }

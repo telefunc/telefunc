@@ -39,6 +39,7 @@ import {
   emptyBinaryWants,
   forgetMemberWants,
   type BinaryWants,
+  type TrackWants,
 } from './lanes/binaryWants.js'
 import { RoomError } from '../shared/errors.js'
 import {
@@ -80,12 +81,13 @@ type RoomStubOptions = {
   end: ServerBroadcastEnd
   publishShield?: ShieldValidator
   presenceShield?: ShieldValidator
-  /** The hidden members its response handed the client, which a streamed response may add to after the stub
-   *  attached. */
+  /** The hidden members its response handed the client, which a streamed response
+   *  may add to after the stub attached. */
   grantedHidden: ReadonlySet<string>
 }
 
-/** One client's view of a server room: it relays what the client wants and acts for the members the client joined. */
+/** One client's view of a server room: it relays what the client wants and acts
+ *  for the members the client joined. */
 class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   /** Its channel to its client. */
   readonly end: ServerBroadcastEnd
@@ -124,7 +126,8 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
     end.listen((message) => receiveFromPage(end, () => this.receive(message)))
     end.onClose(() => {
       this.dmReplies.drop()
-      // Its members leave once the replies are out, so each sender learns that its recipient went away, not that it left.
+      // Its members leave once the replies are out, so each sender learns that its
+      // recipient went away, not that it left.
       if (this.replying.size === 0) return room.detachStub(this)
       void this.detachAfterReplies()
     })
@@ -145,19 +148,22 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
     })
   }
 
-  /** Control always flows; text follows the room-wide want and the members' (`_onPageWantParts`), binary the pairs'. */
+  /** Control always flows; text follows the room-wide want and the members'
+   *  (`_onPageWantParts`), binary the pairs'. */
   _onPageSubscription(kind: BroadcastKind, on: boolean): void {
     if (kind === 'binary' || on === this.wantsText) return
-    const before = on ? { all: this.wantsText, members: new Map<string, boolean>() } : null
+    let before: { all: boolean; members: Map<string, boolean> } | null = null
+    if (on) before = { all: this.wantsText, members: new Map() }
     this.wantsText = on
     if (!on) this.replay.forgetUnwantedText((member) => this.wantsTextFrom(member))
-    // The tail flush precedes the retained back-fill, so the replay dedupes against what the flush relayed.
+    // The tail flush precedes the retained back-fill, so the replay
+    // dedupes against what the flush relayed.
     if (on) this.flushTail()
     this.room.onHolderTextChanged(this, before)
   }
 
-  /** The members, pairs and presence the page wants, as its want declares them whole, with the room-wide text before
-   *  them: applied where they differ from what it holds. */
+  /** The members, pairs and presence the page wants, as its want declares them whole,
+   *  with the room-wide text before them: applied where they differ from what it holds. */
   _onPageWantParts(parts: unknown): void {
     const { members, tracks, presence } = decodeRoomWantParts(parts)
     this.room.replica.presenceWanted(this, presence)
@@ -176,7 +182,8 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
 
   // Client requests
 
-  /** A request, sent with an ack, answers with its result; a declaration, sent without one, applies at once. */
+  /** A request, sent with an ack, answers with its result; a declaration,
+   *  sent without one, applies at once. */
   private receive(message: unknown): Promise<RoomResult> | undefined {
     if (isRoomRequest(message)) return roomResult(this.handleRequest(decodeRoomRequest(message)))
     const declaration = decodeRoomDeclaration(message)
@@ -199,10 +206,13 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
     return await this.room.request(this.requireMember(req.id), req)
   }
 
-  /** The client library names at most `ROOM_TRACK_WANTS_MAX` tracks, so only a peer bypassing it names more. */
+  /** The client library names at most `ROOM_TRACK_WANTS_MAX` tracks, so
+   *  only a peer bypassing it names more. */
   private assertTrackWantFits({ member, track, on }: BinaryWantChange): void {
     if (!on || track === EVERY_TRACK || this.binary.named < ROOM_TRACK_WANTS_MAX) return
-    const scope = member === EVERY_MEMBER ? this.binary.everyMember : this.binary.members.get(member)
+    let scope: TrackWants | undefined
+    if (member === EVERY_MEMBER) scope = this.binary.everyMember
+    else scope = this.binary.members.get(member)
     assertProtocol(scope?.tracks.has(track), 'Room binary wants over ROOM_TRACK_WANTS_MAX')
   }
 
@@ -220,7 +230,9 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   private declareTextWants(changes: Map<string, boolean>): void {
     const members = new Map<string, boolean>()
     for (const [id, wanted] of changes) {
-      if (wanted === this.textMemberWants.has(id) || (wanted && !this.room.model.hasMember(id))) continue
+      if (wanted === this.textMemberWants.has(id) || (wanted && !this.room.model.hasMember(id))) {
+        continue
+      }
       members.set(id, !wanted)
       toggle(this.textMemberWants, id, wanted)
     }
@@ -281,8 +293,9 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
     return id
   }
 
-  /** Takes the member its client's `req-join` (`reqId`) admitted, and tells the client before any event naming it; past
-   *  `ROOM_VIEW_MEMBERS_MAX`, throws instead, before the join commits. */
+  /** Takes the member its client's `req-join` (`reqId`) admitted, and tells
+   *  the client before any event naming it; past `ROOM_VIEW_MEMBERS_MAX`,
+   *  throws instead, before the join commits. */
   addMember(reqId: number, id: string, selfDelivery: boolean): void {
     if (this.members.size === ROOM_VIEW_MEMBERS_MAX) {
       throw new RoomError('LIMIT_REACHED', `A room view joins at most ${ROOM_VIEW_MEMBERS_MAX} participants`)
@@ -309,7 +322,8 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
     return this.binary
   }
 
-  /** A tail-pending stub ingests all text so its hold captures the whole recent tail; its selector applies at flush. */
+  /** A tail-pending stub ingests all text so its hold captures the whole recent
+   *  tail; its selector applies at flush. */
   textDemand(): MemberWants {
     return { all: this.wantsText || this.tail !== null, members: this.textMemberWants }
   }
@@ -338,12 +352,13 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
     this.end.deliver(body)
   }
 
-  /** A roster part's members this client gets: `visible` itself unless the part holds a hidden member this client was
-   *  handed, whose meta it heals too. */
+  /** A roster part's members this client gets: `visible` itself unless the part holds a
+   *  hidden member this client was handed, whose meta it heals too. */
   rosterMembers(part: MemberSnapshot[], visible: MemberSnapshot[]): MemberSnapshot[] {
     if (visible.length === part.length || this.grantedHidden.size === 0) return visible
     const members = part.filter(({ id, hidden }) => !hidden || this.grantedHidden.has(id))
-    return members.length === visible.length ? visible : members
+    if (members.length === visible.length) return visible
+    return members
   }
 
   /** A hidden member's events reach only the clients that were handed it. */
@@ -360,7 +375,8 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
         const relay = () => this.relayText(serialized, bodies, from, ord)
         if (replay.held(from, null, heldTextWeight(serialized), relay)) return
       }
-      this.relayTextLive(from, this.namesSender(from) ? bodies.unstamped() : bodies.stamped(), ord)
+      if (this.namesSender(from)) this.relayTextLive(from, bodies.unstamped(), ord)
+      else this.relayTextLive(from, bodies.stamped(), ord)
     }
   }
 
@@ -382,7 +398,8 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
 
   relayDm(bodies: MemberMessageBodies, { from, ackId }: RoomDmEnvelope): void {
     if (ackId) this.awaitDmReply(ackId, from)
-    this.end.deliver(this.namesSender(from) ? bodies.unstamped() : bodies.stamped())
+    if (this.namesSender(from)) this.end.deliver(bodies.unstamped())
+    else this.end.deliver(bodies.stamped())
   }
 
   /** `BroadcastEndOwner`: no presence body waits for its page any more. */
@@ -395,16 +412,16 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
     this.room.replica.presenceExchange.caughtUp(this)
   }
 
-  /** Whether its page takes a presence body now: it is attached, took the last one, and names every member a body
-   *  names. */
+  /** Whether its page takes a presence body now: it is attached, took the last one, and
+   *  names every member a body names. */
   takesPresence(): boolean {
-    return (
-      this.end.isAttached && !this.end.holdsLossy(PRESENCE_STREAM) && this.roster.sentTo(this) && this.roster.settled
-    )
+    if (!this.end.isAttached || this.end.holdsLossy(PRESENCE_STREAM)) return false
+    return this.roster.sentTo(this) && this.roster.settled
   }
 
-  /** Whether this client names `member` as this view does: it got the whole roster since it attached, and every event
-   *  after it, none dropped while it was away. A hidden member's grant may reach the client after a message does. */
+  /** Whether this client names `member` as this view does: it got the whole roster since
+   *  it attached, and every event after it, none dropped while it was away. A hidden
+   *  member's grant may reach the client after a message does. */
   private namesSender(member: string): boolean {
     return (
       this.end.isAttached &&
@@ -468,7 +485,8 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
     this.room.onHolderTextChanged(this, null)
   }
 
-  /** The first real text want flushes the tail in order through the replay gate, once its client attached. */
+  /** The first real text want flushes the tail in order through the replay
+   *  gate, once its client attached. */
   private flushTail(): void {
     if (this.tail === null || !this.attached) return
     if (!this.wantsText && this.textMemberWants.size === 0) return // keep holding until a real want

@@ -20,7 +20,16 @@ class Listeners<T> {
   }
 
   /** Returns the registration's removal, which reports whether it was still registered. */
-  add(listener: T, { signal, onRemove }: { signal?: AbortSignal; onRemove?: () => void } = {}): () => boolean {
+  add(
+    listener: T,
+    {
+      signal,
+      onRemove,
+    }: {
+      signal?: AbortSignal
+      onRemove?: () => void
+    } = {},
+  ): () => boolean {
     if (signal?.aborted) return () => false
     const registrations = (this.registrations ??= new Set())
     const registration: Entry<T> = { listener }

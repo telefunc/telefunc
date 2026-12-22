@@ -35,7 +35,8 @@ function everyMemberLaneKey(track: string): string {
   return `binary-track:${encodeURIComponent(track)}`
 }
 
-/** A committed lane's key back to its lane; an every-track or every-member lane holds no commits of its own. */
+/** A committed lane's key back to its lane; an every-track or every-member
+ *  lane holds no commits of its own. */
 function decodeLaneKey(key: string): LaneId {
   if (key === 'semantic' || key === 'control' || key === 'demand') return { kind: key }
   const [kind, member = '', track = ''] = key.split(':')

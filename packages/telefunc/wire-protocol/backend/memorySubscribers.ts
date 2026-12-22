@@ -4,7 +4,8 @@ export type { Subscribers }
 import type { BackendPayload, BackendReceiver } from './driver.js'
 import type { OrderingInfo } from './driverOrdering.js'
 
-/** Receivers by key; a change replaces a key's array, so an array read at a publish or commit is its targets. */
+/** Receivers by key; a change replaces a key's array, so an array read at
+ *  a publish or commit is its targets. */
 type Subscribers = Map<string, readonly BackendReceiver[]>
 
 function addSubscriber(subscribers: Subscribers, key: string, receiver: BackendReceiver): void {
@@ -21,7 +22,8 @@ function removeSubscriber(subscribers: Subscribers, key: string, receiver: Backe
   return true
 }
 
-/** Hands a message to each of `targets`: one that throws is reported, and the others still get it. */
+/** Hands a message to each of `targets`: one that throws is reported, and
+ *  the others still get it. */
 function deliverTo(targets: readonly BackendReceiver[], payload: BackendPayload, ordering: OrderingInfo): void {
   for (const target of targets) {
     try {

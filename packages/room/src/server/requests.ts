@@ -54,8 +54,8 @@ const MEMBER_MUTATIONS = {
   'req-private': 'sendPrivate',
 } as const
 
-/** A stub's client library sends only these shapes, so anything else comes from a broken or hostile peer
- *  and ends its connection. */
+/** A stub's client library sends only these shapes, so anything else comes from a broken
+ *  or hostile peer and ends its connection. */
 function malformed(what: string): never {
   throw new ProtocolViolationError(`malformed Room ${what}`)
 }
@@ -142,18 +142,22 @@ function decodeRoomDeclaration(value: unknown): RoomDeclaration {
 /** The client library sends no presence over `ROOM_PRESENCE_MAX_BYTES`. */
 function presenceEntries(value: unknown): PresenceEntry[] {
   if (!Array.isArray(value)) malformed('presence')
-  return value.map((entry: unknown): PresenceEntry => {
-    if (!Array.isArray(entry) || entry.length !== 2) malformed('presence')
-    const [id, presence] = entry
-    if (presence !== null && (typeof presence !== 'string' || utf8ByteLength(presence) > ROOM_PRESENCE_MAX_BYTES)) {
-      malformed('presence')
-    }
-    return [memberId(id, 'presence'), presence]
-  })
+  return value.map(presenceEntry)
 }
 
-/** A page's `RoomWantParts`, none before its first member, track or presence want: the members, the pairs as wants to
- *  turn on, and whose presence it wants, `null` for none. */
+function presenceEntry(entry: unknown): PresenceEntry {
+  if (!Array.isArray(entry) || entry.length !== 2) malformed('presence')
+  const [id, presence] = entry
+  if (presence !== null) {
+    if (typeof presence !== 'string') malformed('presence')
+    if (utf8ByteLength(presence) > ROOM_PRESENCE_MAX_BYTES) malformed('presence')
+  }
+  return [memberId(id, 'presence'), presence]
+}
+
+/** A page's `RoomWantParts`, none before its first member, track or presence want: the
+ *  members, the pairs as wants to turn on, and whose presence it wants, `null` for
+ *  none. */
 function decodeRoomWantParts(value: unknown): {
   members: Set<string>
   tracks: BinaryWantChange[]
@@ -189,7 +193,8 @@ function decodePresenceWants(value: unknown): MemberWants | null {
   return { all: false, members: new Set(value.map((id: unknown) => memberId(id, 'want parts'))) }
 }
 
-/** A client-supplied reply, rebuilt field by field so no other key rides into the `dm-ack` envelope. */
+/** A client-supplied reply, rebuilt field by field so no other key rides
+ *  into the `dm-ack` envelope. */
 function decodeDmReply(value: unknown): RoomResult {
   const reply = record(value, 'DM reply')
   if (reply.ok === true) return { ok: true, value: reply.value }
@@ -207,7 +212,11 @@ function decodeDmReply(value: unknown): RoomResult {
 function decodeRoomPublish(value: unknown): RoomDataPublish {
   const publish = record(value, 'publish')
   if (publish.__r !== 'data') malformed('publish')
-  const decoded: RoomDataPublish = { __r: 'data', from: memberId(publish.from, 'publish'), data: publish.data }
+  const decoded: RoomDataPublish = {
+    __r: 'data',
+    from: memberId(publish.from, 'publish'),
+    data: publish.data,
+  }
   if (optionalTrue(publish.retain, 'publish retain')) decoded.retain = true
   return decoded
 }
@@ -247,7 +256,8 @@ function decodeParticipantRequest(value: unknown): ParticipantStubRequest {
   return malformed('participant request')
 }
 
-/** A member's meta, attributes, DM or package message request, as both stubs decode it; a Room stub's also names the acting member. */
+/** A member's meta, attributes, DM or package message request, as both stubs decode it; a
+ *  Room stub's also names the acting member. */
 function decodeMemberMutation(kind: MemberMutationRequest['__r'], req: Record<string, unknown>): MemberMutationRequest {
   switch (kind) {
     case 'req-set-meta':

@@ -12,9 +12,10 @@ import { assert } from '../../../utils/assert.js'
 
 /** What a held publish takes beyond its share of the body: its head and its entries. */
 const HELD_PUBLISH_OVERHEAD_BYTES = 200
-/** What a held send takes beyond its payload, its callbacks and promise, rounded up: one buffered, waiting as a lossy
- *  channel's newest, awaiting its answer or credit, kept to replay, or waiting in a broadcast backend's queue before
- *  its subscribers take it. A lossy send kept to replay is a publish, and holds what one does. */
+/** What a held send takes beyond its payload, its callbacks and promise, rounded up: one
+ *  buffered, waiting as a lossy channel's newest, awaiting its answer or credit, kept to
+ *  replay, or waiting in a broadcast backend's queue before its subscribers take it. A
+ *  lossy send kept to replay is a publish, and holds what one does. */
 const HELD_SEND_OVERHEAD_BYTES = 512
 
 /** What an account's holder does for the ledger. `shed` frees what no wire has, down to `toBytes`, and its own object
@@ -24,15 +25,16 @@ const HELD_SEND_OVERHEAD_BYTES = 512
 type MemoryHolder = {
   shed?(toBytes: number): void
   replaceSuperseded?(stream: string): void
-  /** Lets go of what its page can do without, ending nothing: all it holds where that is only the outcome of a close its
-   *  page is in, having confirmed the server's CLOSE, or the lossy publishes a newer one of their stream made stale.
+  /** Lets go of what its page can do without, ending nothing: all it holds where
+   *  that is only the outcome of a close its page is in, having confirmed the
+   *  server's CLOSE, or the lossy publishes a newer one of their stream made stale.
    *  Reclaiming asks it before anything sheds. */
   letGoKept?(): void
   readonly newestUnhanded?: PublishBody | undefined
 }
 
-/** A publish's frame to build: `payload` with its `info`, on `stream` (null: one no page owns), and `to`, the one page
- *  it is made for, if any. */
+/** A publish's frame to build: `payload` with its `info`, on `stream` (null: one no page
+ *  owns), and `to`, the one page it is made for, if any. */
 type PublishBodyInput = {
   payload: string | Uint8Array
   info: WirePublishInfo
@@ -55,17 +57,21 @@ class PublishBody {
     this.frame = frame
   }
 
-  /** One made for `to` alone, as a retained frame a late page reads, replaces only what `to` holds and ends no other page:
-   *  no other page gets it, so where it can't fit, `to` ends (`fits`). */
+  /** One made for `to` alone, as a retained frame a late page reads, replaces
+   *  only what `to` holds and ends no other page: no other page gets it, so
+   *  where it can't fit, `to` ends (`fits`). */
   static from({ payload, info, stream, lossy, to }: PublishBodyInput): PublishBody {
-    const frame = typeof payload === 'string' ? encode.publish(payload, info) : encode.publishBinary(payload, info)
+    let frame: Uint8Array<ArrayBuffer>
+    if (typeof payload === 'string') frame = encode.publish(payload, info)
+    else frame = encode.publishBinary(payload, info)
     const body = new PublishBody(frame, stream, lossy)
     body.admit(to)
     return body
   }
 
   get holdCost(): number {
-    return HELD_PUBLISH_OVERHEAD_BYTES + (this.refs === 0 ? this.frame.byteLength : 0)
+    if (this.refs > 0) return HELD_PUBLISH_OVERHEAD_BYTES
+    return HELD_PUBLISH_OVERHEAD_BYTES + this.frame.byteLength
   }
 
   /** What it holds for one page. */
@@ -73,9 +79,9 @@ class PublishBody {
     return this.frame.byteLength + HELD_PUBLISH_OVERHEAD_BYTES
   }
 
-  /** Releases superseded lossy publishes near the budget, then what pages can do without. One for every page reclaims
-   *  from the largest accounts, and if it still cannot fit, ends pages whose newest publish has no wire, starting with
-   *  the fewest sharers. */
+  /** Releases superseded lossy publishes near the budget, then what pages can do without.
+   *  One for every page reclaims from the largest accounts, and if it still cannot fit,
+   *  ends pages whose newest publish has no wire, starting with the fewest sharers. */
   private admit(to: MemoryHolder | undefined): void {
     const maxMemory = maxMemoryOf()
     const bytes = this.heldBytes
@@ -443,7 +449,8 @@ function wakeSoon(): void {
   queueMicrotask(wake)
 }
 
-/** Lets go of `stream`'s lossy publishes a newer one made stale: `to`'s alone, or every account's. */
+/** Lets go of `stream`'s lossy publishes a newer one made stale: `to`'s
+ *  alone, or every account's. */
 function replaceSuperseded(stream: string, to: MemoryHolder | undefined): void {
   if (to) {
     to.replaceSuperseded?.(stream)
@@ -452,8 +459,8 @@ function replaceSuperseded(stream: string, to: MemoryHolder | undefined): void {
   for (const account of [...memory.accounts]) account.holder.replaceSuperseded?.(stream)
 }
 
-/** Ends pages until `bytes` more fit under `most`: those whose newest publish no wire has, where all its holders are
- *  among them. */
+/** Ends pages until `bytes` more fit under `most`: those whose newest publish no wire
+ *  has, where all its holders are among them. */
 function endPagesUntilFits(bytes: number, most: number): void {
   if (memory.total + bytes <= most) return
   for (const [newest, accounts] of newestsThatEndingFrees()) {
@@ -518,9 +525,10 @@ function letGoKept(): void {
   for (const account of memory.accounts) account.holder.letGoKept?.()
 }
 
-/** What its page can do without goes first (`letGoKept`). Then everyone above the level comes down to it. A body shared
- *  goes only with its last account, so the level drops until the total does. An account that can't reach it, its bytes on
- *  the wire, leaves this pass; 1, not 0, as its newest stays. */
+/** What its page can do without goes first (`letGoKept`). Then everyone above the level
+ *  comes down to it. A body shared goes only with its last account, so the level drops
+ *  until the total does. An account that can't reach it, its bytes on the wire, leaves
+ *  this pass; 1, not 0, as its newest stays. */
 function reclaim(need: number, target: number): void {
   // Each caller asks only once over the target.
   assert(memory.total + need > target)

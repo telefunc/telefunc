@@ -7,10 +7,11 @@ import { RoomView, type RoomRemotes } from '../shared/RoomView.js'
 import { ClientRoomHandle, type ClientRoomHandleOptions } from './ClientRoomHandle.js'
 import type { JoinOptions, LocalParticipant, RemoteParticipant, Room } from '../types.js'
 
-/** The user's `Room` for one room a telefunction returned: the public methods, over the handle that does the work,
- *  which Room's own code is given instead. */
+/** The user's `Room` for one room a telefunction returned: the public methods, over the
+ *  handle that does the work, which Room's own code is given instead. */
 class ClientRoom extends RoomView implements Room {
-  /** @internal Read through the page's tether proxy over the room, which `handleOf()` doesn't know. */
+  /** @internal Read through the page's tether proxy over the room, which
+   *    `handleOf()` doesn't know. */
   declare readonly _remotes: RoomRemotes
 
   constructor(options: ClientRoomHandleOptions) {

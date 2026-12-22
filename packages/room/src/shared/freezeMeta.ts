@@ -8,11 +8,12 @@ const MAP_WRITES = ['set', 'delete', 'clear']
 const SET_WRITES = ['add', 'delete', 'clear']
 const DATE_WRITES = Object.getOwnPropertyNames(Date.prototype).filter((name) => name.startsWith('set'))
 
-/** Makes a meta read-only all the way down, so a change is a new meta: its objects and arrays are frozen, the methods
- *  that change a `Map`, `Set` or `Date` in it throw, and each read of a typed array in it gets a copy of its own, as
- *  bytes can't be frozen. Only this function freezes a meta, or a package field's value, each Room's own copy
- *  (`ownMetadata()`, `ownFieldValue()`), so it stops at an object frozen already, and each object is walked once
- *  however many metas share it. */
+/** Makes a meta read-only all the way down, so a change is a new meta: its objects and
+ *  arrays are frozen, the methods that change a `Map`, `Set` or `Date` in it throw, and
+ *  each read of a typed array in it gets a copy of its own, as bytes can't be frozen.
+ *  Only this function freezes a meta, or a package field's value, each Room's own copy
+ *  (`ownMetadata()`, `ownFieldValue()`), so it stops at an object frozen already, and
+ *  each object is walked once however many metas share it. */
 function freezeMeta<Meta extends object>(meta: Meta): Meta {
   if (Object.isFrozen(meta) || ArrayBuffer.isView(meta)) return meta
   if (meta instanceof Map) {

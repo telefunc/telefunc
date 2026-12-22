@@ -12,13 +12,15 @@ assertIsNotBrowser()
 
 /** One part of a roster stream: its index, its members' ids, and whether a part follows. */
 type RosterPart = { index: number; ids: string[]; more: boolean }
-/** A part's body for the clients that see no hidden member, and whether the part holds a hidden member. */
+/** A part's body for the clients that see no hidden member, and whether
+ *  the part holds a hidden member. */
 type PartBody = { body: PublishBody; hidden: boolean }
 
 /** A client the view's roster and its events reach. */
 interface RosterClient {
   relayEventBody(body: PublishBody): void
-  /** A roster part's members this client gets: `visible`, or with the hidden members of `part` it was handed. */
+  /** A roster part's members this client gets: `visible`, or with the
+   *  hidden members of `part` it was handed. */
   rosterMembers(part: MemberSnapshot[], visible: MemberSnapshot[]): MemberSnapshot[]
   /** It was sent every member, as the view holds them. */
   rosterSettled(): void
@@ -31,11 +33,13 @@ type RosterStreamOptions = {
   clients: ReadonlySet<RosterClient>
 }
 
-/** A view's roster to its clients: to each once a roster read corrected a drift, and to a client that starts following
- *  the room without one (`sendTo()`). A client of a room's view got the members with its room. */
+/** A view's roster to its clients: to each once a roster read corrected a drift, and to a
+ *  client that starts following the room without one (`sendTo()`). A client of a room's
+ *  view got the members with its room. */
 class RosterStream {
-  /** Each roster part's body for the clients that see no hidden member, at one roster version: one roster's bodies at
-   *  most, until the first stream after a change or the room's teardown. */
+  /** Each roster part's body for the clients that see no hidden member, at
+   *  one roster version: one roster's bodies at most, until the first stream
+   *  after a change or the room's teardown. */
   private bodies: { version: number; parts: PartBody[] } | null = null
   /** A roster reconciling into the view, whose drift reaches its clients once it ends. */
   private reconciling = false
@@ -66,14 +70,17 @@ class RosterStream {
     void this.stream([client]).catch(reportRoomError)
   }
 
-  /** Reconciles with a roster read in `ROOM_PLAN_SLICE_MS` slices, replaying `events`, which grow until it ends; false
-   *  if the room closed first. Every client gets a roster that corrected a drift. */
+  /** Reconciles with a roster read in `ROOM_PLAN_SLICE_MS` slices, replaying
+   *  `events`, which grow until it ends; false if the room closed first. Every client
+   *  gets a roster that corrected a drift. */
   async reconcile(roster: RosterRead, events: readonly MembershipEvent[]): Promise<boolean> {
     this.reconciling = this.model.rosterKnown
     try {
       const drifted = await this.model.reconcileRoster(roster, events)
       if (drifted === null) return false
-      if (drifted && this.clients.size > 0) void this.stream([...this.clients]).catch(reportRoomError)
+      if (drifted && this.clients.size > 0) {
+        void this.stream([...this.clients]).catch(reportRoomError)
+      }
       return true
     } finally {
       this.reconciling = false
@@ -86,9 +93,11 @@ class RosterStream {
     this.bodies = null
   }
 
-  /** The roster to `clients`, `ROOM_ROSTER_PART_MEMBERS` live members per part and a `ROOM_PLAN_SLICE_MS` slice per
-   *  turn, so each event relayed between two parts is one the parts after it reflect. A client sent a newer roster drops
-   *  out. While the roster is unchanged since the stream began, each part's body is the one another stream built for it. */
+  /** The roster to `clients`, `ROOM_ROSTER_PART_MEMBERS` live members per part and
+   *  a `ROOM_PLAN_SLICE_MS` slice per turn, so each event relayed between two
+   *  parts is one the parts after it reflect. A client sent a newer roster drops
+   *  out. While the roster is unchanged since the stream began, each part's body
+   *  is the one another stream built for it. */
   private async stream(clients: RosterClient[]): Promise<void> {
     const stream = this.claim(clients)
     const model = this.model
@@ -103,7 +112,9 @@ class RosterStream {
       if (receiving.length === 0 || model.closed) return
       // The first roster read adds its members without a change.
       const unchanged = model.rosterKnown && model.version === version
-      const built = this.sendPart(receiving, part, unchanged ? bodies[index] : undefined)
+      let cached: PartBody | undefined
+      if (unchanged) cached = bodies[index]
+      const built = this.sendPart(receiving, part, cached)
       if (unchanged && built !== undefined) bodies[index] = built
       if (!part.more) return
       if (slice.over) await slice.next()
@@ -117,8 +128,9 @@ class RosterStream {
     return stream
   }
 
-  /** The part to `clients`: each client's own listing when it differs from the visible one, else the visible one's
-   *  body, `built` by another stream or built here once; returns the body built here. */
+  /** The part to `clients`: each client's own listing when it differs from the
+   *  visible one, else the visible one's body, `built` by another stream or built
+   *  here once; returns the body built here. */
   private sendPart(clients: RosterClient[], part: RosterPart, built: PartBody | undefined): PartBody | undefined {
     // Any client's listing is the visible one in a part with no hidden member.
     if (built?.hidden === false) {
@@ -130,11 +142,12 @@ class RosterStream {
     let visibleBody = built?.body
     for (const client of clients) {
       const listed = client.rosterMembers(members, visible)
-      this.relay(
-        client,
-        part,
-        listed !== visible ? rosterBody(listed, part) : (visibleBody ??= rosterBody(visible, part)),
-      )
+      if (listed !== visible) {
+        this.relay(client, part, rosterBody(listed, part))
+        continue
+      }
+      visibleBody ??= rosterBody(visible, part)
+      this.relay(client, part, visibleBody)
     }
     if (built !== undefined || visibleBody === undefined) return undefined
     return { body: visibleBody, hidden: visible.length < part.ids.length }

@@ -9,7 +9,8 @@ type TelefuncErrorClassification =
   | { kind: 'expected'; error: Error }
   | { kind: 'bug'; error: unknown }
 
-/** Shared error precedence. Callers supply their operational predicate; Abort and shield failures are universal. */
+/** Shared error precedence. Callers supply their operational predicate; Abort
+ *  and shield failures are universal. */
 function classifyTelefuncError(
   error: unknown,
   isExpected: (error: unknown) => error is Error,

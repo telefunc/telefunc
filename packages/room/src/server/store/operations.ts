@@ -13,7 +13,8 @@ import { roomClosedError } from '../../shared/errors.js'
 import { handoffLost } from '../lanes/lanes.js'
 import type { RoomIncarnation, RoomIncarnationId } from '../common/protocol.js'
 
-/** Runs `operation` where the room's state lives, in one atomic step, as `settledOperation()` settles it. */
+/** Runs `operation` where the room's state lives, in one atomic step, as
+ *  `settledOperation()` settles it. */
 async function runOperation<N extends OperationName>(
   store: RoomStore,
   room: RoomIncarnationId,
@@ -23,8 +24,8 @@ async function runOperation<N extends OperationName>(
   return settledOperation(room, await store.runOperation(room.id, room.inc, operation, args))
 }
 
-/** An operation's value and counters: a closed incarnation throws, and the commit's handoff is awaited as a control
- *  commit's is. */
+/** An operation's value and counters: a closed incarnation throws, and the commit's
+ *  handoff is awaited as a control commit's is. */
 async function settledOperation<Value>(
   room: Pick<RoomIncarnation, 'id'>,
   result: OperationResult<Value>,

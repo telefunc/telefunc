@@ -26,9 +26,10 @@ import type {
   Sender,
 } from '../types.js'
 
-/** A listener the app gives `subscribe()` or `subscribeBinary()`. `info` is `any` because the public `subscribe()`
- *  overloads type it by `options.track`, which no implementation signature ties to the listener: with `unknown`, a
- *  room's class doesn't implement `Room` (TS2420), and as overloads over `info: DeliveryInfo & { from: Sender | null }`,
+/** A listener the app gives `subscribe()` or `subscribeBinary()`. `info` is `any` because
+ *  the public `subscribe()` overloads type it by `options.track`, which no implementation
+ *  signature ties to the listener: with `unknown`, a room's class doesn't implement
+ *  `Room` (TS2420), and as overloads over `info: DeliveryInfo & { from: Sender | null }`,
  *  the track overload isn't compatible with its implementation (TS2394). */
 type ViewListener<Data> = (data: Data, info: any) => unknown
 
@@ -40,8 +41,8 @@ type ShownParticipant = {
   participant: RemoteParticipant
 }
 
-/** Exact-keyed backing lets the serializer recover (room, member) without exposing a public brand. A remote and the
- *  participants `snapshot()` lists of it share one. */
+/** Exact-keyed backing lets the serializer recover (room, member) without exposing a
+ *  public brand. A remote and the participants `snapshot()` lists of it share one. */
 type RemoteBacking = { state: RoomState; entry: MemberEntry }
 
 function createGlobalObject() {
@@ -58,18 +59,20 @@ const { remoteBackings } = getGlobalObject('shared/RoomView.ts', createGlobalObj
 
 /** The state and entry behind a minted `RemoteParticipant` (`null` for anything else). */
 function remoteBacking(value: unknown): RemoteBacking | null {
-  return typeof value === 'object' && value !== null ? (remoteBackings.get(value) ?? null) : null
+  if (typeof value !== 'object' || value === null) return null
+  return remoteBackings.get(value) ?? null
 }
 
 type RoomRemotesOptions = { state: RoomState; adder: Adder }
 
-/** One adder's participants of a room: a remote per member, the participants its snapshots list, and the snapshots.
- *  What is added through them is the adder's. A side's handle makes the app's, which its participants share with the
- *  user's `Room`. */
+/** One adder's participants of a room: a remote per member, the participants its
+ *  snapshots list, and the snapshots. What is added through them is the adder's. A side's
+ *  handle makes the app's, which its participants share with the user's `Room`. */
 class RoomRemotes {
   readonly state: RoomState
   readonly adder: Adder
-  /** The room read through these, which a listener added on one of them holds open, as one added on the room does. */
+  /** The room read through these, which a listener added on one of them holds
+   *  open, as one added on the room does. */
   room: RoomView | null = null
   private readonly remotes = new WeakMap<MemberEntry, RemoteParticipant>()
   private readonly shown = new WeakMap<MemberEntry, ShownParticipant>()
@@ -86,24 +89,35 @@ class RoomRemotes {
 
   get(id: string): RemoteParticipant | null {
     const entry = this.state.model.entry(id)
-    return entry ? this.of(entry) : null
+    if (!entry) return null
+    return this.of(entry)
   }
 
-  /** Who a listener hears from: the member's remote, or the snapshot of a sender this room doesn't know. */
+  /** Who a listener hears from: the member's remote, or the snapshot of a
+   *  sender this room doesn't know. */
   sender(from: ResolvedSender): Sender {
-    return from.kind === 'member' ? this.of(from.entry) : from.sender
+    if (from.kind === 'member') return this.of(from.entry)
+    return from.sender
   }
 
-  /** A listener as the state calls it, with the sender it resolved, which the listener gets as `info.from`: `null` for
-   *  the server. */
+  /** A listener as the state calls it, with the sender it resolved, which the listener
+   *  gets as `info.from`: `null` for the server. */
   taking<Data>(callback: ViewListener<Data>): (data: Data, info: DeliveryInfo, from: ResolvedSender | null) => unknown {
     return (data, info, sender) => {
       const from = sender && this.sender(sender)
       const { key, seq, timestamp } = info
-      // A listener owns its info and delivered value. A spread costs about 200 more instructions per message (the Room bench).
+      // A listener owns its info and delivered value. A spread costs about 200 more
+      // instructions per message (the Room bench).
       if (info.kind === 'track') {
         // `fireTrack` already gave this listener bytes or a message of its own.
-        return callback(data, { key, seq, timestamp, track: info.track, meta: ownDelivered(info.meta), from })
+        return callback(data, {
+          key,
+          seq,
+          timestamp,
+          track: info.track,
+          meta: ownDelivered(info.meta),
+          from,
+        })
       }
       return callback(ownDelivered(data), { key, seq, timestamp, from })
     }
@@ -118,12 +132,14 @@ class RoomRemotes {
     return [...this.state.model.entries()].filter((entry) => entry.hidden).map((entry) => this.of(entry))
   }
 
-  /** Immutable view of the whole room, cached by the model's state version, so the reference is stable until something
-   *  actually changes (the `useSyncExternalStore` contract). */
+  /** Immutable view of the whole room, cached by the model's state
+   *  version, so the reference is stable until something actually changes
+   *  (the `useSyncExternalStore` contract). */
   snapshot(): RoomSnapshotView {
     const { model } = this.state
     const latest = this.latestSnapshot
-    const cached = latest?.version === model.version ? latest.value.deref() : undefined
+    let cached: RoomSnapshotView | undefined
+    if (latest?.version === model.version) cached = latest.value.deref()
     if (cached) return cached
     const participants = Object.freeze(model.visibleEntries().map((entry) => this.shownParticipant(entry)))
     const value = Object.freeze({
@@ -138,7 +154,8 @@ class RoomRemotes {
     return value
   }
 
-  /** The presence of each member `snapshot()` lists that has one, the same array while its entries are the same. */
+  /** The presence of each member `snapshot()` lists that has one, the same array while
+   *  its entries are the same. */
   presence(): readonly ParticipantPresence[] {
     const entries: ParticipantPresence[] = []
     for (const entry of this.state.model.visibleEntries()) {
@@ -146,25 +163,32 @@ class RoomRemotes {
       if (presence !== null) entries.push(this.presenceOf(entry, presence))
     }
     const last = this.lastPresence?.deref()
-    if (last?.length === entries.length && entries.every((each, i) => each === last[i])) return last
+    const same = last?.length === entries.length && entries.every((each, i) => each === last[i])
+    if (same) return last
     const value = Object.freeze(entries)
     this.lastPresence = new WeakRef(value)
     return value
   }
 
-  /** The member's entry of `presence()`, the same object until its participant or its presence changes. */
+  /** The member's entry of `presence()`, the same object until its participant or its
+   *  presence changes. */
   private presenceOf(entry: MemberEntry, serialized: string): ParticipantPresence {
     const participant = this.shownParticipant(entry)
     const shown = this.presences.get(entry)
-    const same = shown?.serialized === serialized
-    if (same && shown.value.participant === participant) return shown.value
-    const state = same ? shown.value.state : freezeMeta(metaOf(parse(serialized), 'A presence'))
+    let state: ParticipantPresence['state']
+    if (shown?.serialized === serialized) {
+      if (shown.value.participant === participant) return shown.value
+      state = shown.value.state
+    } else {
+      state = freezeMeta(metaOf(parse(serialized), 'A presence'))
+    }
     const value: ParticipantPresence = Object.freeze({ participant, state })
     this.presences.set(entry, { serialized, value })
     return value
   }
 
-  /** The members of `ids` as `snapshot()` lists them now, in its order: a hidden member is never listed. */
+  /** The members of `ids` as `snapshot()` lists them now, in its order: a
+   *  hidden member is never listed. */
   shownOf(ids: ReadonlySet<string>): RemoteParticipant[] {
     const shown: RemoteParticipant[] = []
     for (const entry of this.state.model.entries()) {
@@ -174,7 +198,8 @@ class RoomRemotes {
     return shown
   }
 
-  /** A revived `RemoteParticipant`: the member's remote, or one that left where this room doesn't have it. */
+  /** A revived `RemoteParticipant`: the member's remote, or one that left
+   *  where this room doesn't have it. */
   fromSnapshot(snap: MemberSnapshot): RemoteParticipant {
     return this.of(this.state.model.entryFromSnapshot(snap))
   }
@@ -216,16 +241,21 @@ class RoomRemotes {
         this.holding(state.onMemberLeave(cb, { entry, adder, options: opts })),
     }
     for (const name of participantFields().keys()) {
-      Object.defineProperty(remote, name, { get: () => fieldValue(entry.fields, name), enumerable: true })
+      Object.defineProperty(remote, name, {
+        get: () => fieldValue(entry.fields, name),
+        enumerable: true,
+      })
     }
     this.remotes.set(entry, remote)
     remoteBackings.set(remote, { state, entry })
-    // Holding a remote doesn't hold its room open: a listener added on it does, until it is removed.
+    // Holding a remote doesn't hold its room open: a listener added on it
+    // does, until it is removed.
     untether(remote)
     return remote
   }
 
-  /** `stop` removes a listener: it holds the room open until it runs, as the stop of a listener added on the room does. */
+  /** `stop` removes a listener: it holds the room open until it runs, as the stop of
+   *  a listener added on the room does. */
   private holding(stop: () => void): () => void {
     if (this.room) tetherTo(stop, this.room)
     return stop
@@ -237,7 +267,9 @@ class RoomRemotes {
     const isConnected = this.state.model.isConnected(entry)
     const { fields } = entry
     const shown = this.shown.get(entry)
-    if (shown?.meta === meta && shown.isConnected === isConnected && shown.fields === fields) return shown.participant
+    if (shown?.meta === meta && shown.isConnected === isConnected && shown.fields === fields) {
+      return shown.participant
+    }
     const remote = this.of(entry)
     const values: PropertyDescriptorMap = {
       id: ownValue(entry.id),
@@ -256,9 +288,9 @@ class RoomRemotes {
   }
 }
 
-/** The side-neutral public `Room` over one adder's remotes: the user's (`ServerRoom`, `ClientRoom`), or the room a
- *  package's field sees, where what the field adds is the field's. Client and server keep their own I/O and
- *  lifecycle. */
+/** The side-neutral public `Room` over one adder's remotes: the user's (`ServerRoom`,
+ *  `ClientRoom`), or the room a package's field sees, where what the field adds is the
+ *  field's. Client and server keep their own I/O and lifecycle. */
 class RoomView {
   /** Phantom: the publish shield rides the type only (see `RoomShield`), never a runtime field. */
   declare readonly [TELEFUNC_SHIELDS]: { data: unknown; presence: PresenceState }

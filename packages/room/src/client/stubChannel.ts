@@ -1,6 +1,7 @@
-// The page's side of a Room stub's channel: the channel a room's page and a lone participant share, each acked
-// request with the reader of its answer, and the route of a DM. Every answer arrives as `unknown` and meets one reader
-// here, which builds its value as it reads; a malformed one rejects its own request.
+// The page's side of a Room stub's channel: the channel a room's page and a lone
+// participant share, each acked request with the reader of its answer, and the route of a
+// DM. Every answer arrives as `unknown` and meets one reader here, which builds its value
+// as it reads; a malformed one rejects its own request.
 export { request, deliverDm }
 
 import type { ChannelPublishAck, ClientBroadcast } from 'telefunc/__internal'
@@ -15,23 +16,30 @@ import { CLIENT_ROOM_BUG_MESSAGE, publishAck, roomResultValue } from '../shared/
 import { fieldsOf, memberMetaUpdateOf, numberOf, textOf } from '../shared/readers.js'
 import type { ClientParticipant } from './ClientParticipant.js'
 
-/** A DM to `participant`, delivered; one whose sender awaits its answer is answered on `end`. A reply that can't be
- *  sent is reported, and the sender gets an error instead. */
+/** A DM to `participant`, delivered; one whose sender awaits its answer is
+ *  answered on `end`. A reply that can't be sent is reported, and the
+ *  sender gets an error instead. */
 function deliverDm(end: ClientBroadcast, participant: ClientParticipant, msg: InboxMessage): void {
   const { ackId } = msg
   if (ackId === undefined) return participant._deliverMessage(msg)
-  const declare = (answer: RoomResult): RoomStubRequest => ({ __r: 'dm-reply', ackId, reply: answer })
+  const declare = (answer: RoomResult): RoomStubRequest => ({
+    __r: 'dm-reply',
+    ackId,
+    reply: answer,
+  })
   end._sendReply(
     participant._deliverMessageAck(msg).then(declare),
     declare({ ok: false, kind: 'error', code: 'INTERNAL', message: CLIENT_ROOM_BUG_MESSAGE }),
   )
 }
 
-/** A request a page sends on a room's or a participant's channel and awaits the answer of. A DM's reply is sent by
- *  `deliverDm()`, and presence at the page's tick: nothing answers either. */
+/** A request a page sends on a room's or a participant's channel and awaits the answer
+ *  of. A DM's reply is sent by `deliverDm()`, and presence at the page's tick: nothing
+ *  answers either. */
 type PageRequest = Exclude<RoomStubRequest | ParticipantStubRequest, { __r: 'dm-reply' | 'presence' }>
 
-/** What the server answers each kind of request with: a join's member, a meta write's update, a publish's place. */
+/** What the server answers each kind of request with: a join's member, a meta
+ *  write's update, a publish's place. */
 type RequestAnswers = {
   'req-join': { id: string; joinedAt: number }
   'req-set-meta': MemberMetaUpdate

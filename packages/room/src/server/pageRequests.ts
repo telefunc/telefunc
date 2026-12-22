@@ -10,20 +10,34 @@ import { DM_FAILURE, ROOM_BUG_MESSAGE, toRoomFailure } from '../shared/errors.js
 import type { RoomFailure, RoomResult } from '../shared/protocol.js'
 assertIsNotBrowser()
 
-/** A stub's ack DMs awaiting their `dm-reply`: null at the next `await()` once its sender timed out; on `drop()`, as its
- *  page went away, that the recipient went away after it got the message. */
+/** A stub's ack DMs awaiting their `dm-reply`: null at the next `await()` once
+ *  its sender timed out; on `drop()`, as its page went away, that the recipient
+ *  went away after it got the message. */
 class PendingDmReplies {
-  private readonly pending = new Map<string, { expiresAt: number; resolve: (reply: RoomResult | null) => void }>()
+  private readonly pending = new Map<
+    string,
+    {
+      expiresAt: number
+      resolve: (reply: RoomResult | null) => void
+    }
+  >()
 
   /** Drops the replies whose sender already timed out. */
   await(ackId: string): Promise<RoomResult | null> {
     const now = performance.now()
     for (const [id, entry] of this.pending) {
-      if (entry.expiresAt > now) break // constant offset ⇒ insertion order is deadline order; the rest are younger
+      if (entry.expiresAt > now) {
+        break
+      } // constant offset ⇒ insertion order is deadline order; the rest are younger
       this.pending.delete(id)
       entry.resolve(null)
     }
-    return new Promise((resolve) => this.pending.set(ackId, { expiresAt: now + ROOM_DM_ACK_TIMEOUT_MS, resolve }))
+    return new Promise((resolve) =>
+      this.pending.set(ackId, {
+        expiresAt: now + ROOM_DM_ACK_TIMEOUT_MS,
+        resolve,
+      }),
+    )
   }
 
   settle(ackId: string, reply: RoomResult): void {
@@ -48,7 +62,8 @@ async function roomResult(work: Promise<unknown>): Promise<RoomResult> {
   }
 }
 
-/** Runs a stub's handling of what its page sent: a malformed message ends the page's wire and fails its request. */
+/** Runs a stub's handling of what its page sent: a malformed message ends the
+ *  page's wire and fails its request. */
 function receiveFromPage<T>(end: ServerBroadcastEnd, handle: () => T): T | Promise<RoomFailure> {
   try {
     return handle()
@@ -59,8 +74,8 @@ function receiveFromPage<T>(end: ServerBroadcastEnd, handle: () => T): T | Promi
   }
 }
 
-/** Closes a page's channel once the page could no longer come back to it: a page back meanwhile still gets what was
- *  sent last. */
+/** Closes a page's channel once the page could no longer come back to it: a page back
+ *  meanwhile still gets what was sent last. */
 function closeAfterReconnectWindow(end: ServerBroadcastEnd): void {
   void end.close({ timeout: reconnectWindow() }).catch(() => {})
 }

@@ -35,11 +35,13 @@ type ServerLocalParticipantOptions = {
   incomingDemand: RoomDemand
 }
 
-/** Server-side `LocalParticipant`, returned by `ServerRoom.join()`. Its acts go to its room's writes. */
+/** Server-side `LocalParticipant`, returned by `ServerRoom.join()`. Its
+ *  acts go to its room's writes. */
 class ServerLocalParticipant extends ParticipantBase<RoomHandle> {
   readonly [SERVER_PARTICIPANT_BRAND] = true
   private metaMirror: MetaMirror | null = null
-  /** The client holding this participant, which its inbox forwards to instead of local listeners. */
+  /** The client holding this participant, which its inbox forwards to
+   *  instead of local listeners. */
   private holder: RoomParticipantStub | null = null
 
   private readonly incomingDemand: RoomDemand
@@ -91,7 +93,8 @@ class ServerLocalParticipant extends ParticipantBase<RoomHandle> {
     super._deliverMessage(msg)
   }
 
-  /** @internal An `{ ack: true }` DM: to the client holding it, else its listeners; never rejects. */
+  /** @internal An `{ ack: true }` DM: to the client holding it, else its
+   *    listeners; never rejects. */
   override _deliverMessageAck(msg: InboxMessage): Promise<RoomResult> {
     if (this.holder) return this.holder.deliverAck(msg)
     return super._deliverMessageAck(msg)
@@ -107,7 +110,8 @@ class ServerLocalParticipant extends ParticipantBase<RoomHandle> {
     return this.holder !== null
   }
 
-  /** @internal A client's hold on this participant, which its inbox forwards to, at the page `page` names
+  /** @internal A client's hold on this participant, which its inbox
+   *    forwards to, at the page `page` names
    *  (`PageIndex.place`). */
   _openStub({
     end,
@@ -115,9 +119,16 @@ class ServerLocalParticipant extends ParticipantBase<RoomHandle> {
     presenceShield,
     page,
   }: Omit<RoomParticipantStubOptions, 'room' | 'participant'> & { page: string }): ParticipantStubMetadata {
-    // A LocalParticipant has one holder; rebinding would overwrite its inbox forwarder and let either close drop it.
+    // A LocalParticipant has one holder; rebinding would overwrite its inbox
+    // forwarder and let either close drop it.
     assertUsage(this.holder === null, 'This participant already belongs to a client: call join() for each client')
-    this.holder = new RoomParticipantStub({ room: this.link, participant: this, end, publishShield, presenceShield })
+    this.holder = new RoomParticipantStub({
+      room: this.link,
+      participant: this,
+      end,
+      publishShield,
+      presenceShield,
+    })
     // It is at the holder's page from now on, not at its server-side room's.
     this.link.replica.placeAtPage(this.holder, page)
     this.link.replica.pageEndChanged(this.link.local, this.id)
@@ -135,7 +146,8 @@ class ServerLocalParticipant extends ParticipantBase<RoomHandle> {
     return metadata
   }
 
-  /** @internal Each meta update this participant applies, and each failover rewind of its seq, which a client holding
+  /** @internal Each meta update this participant applies, and each failover
+   *    rewind of its seq, which a client holding
    *  it mirrors. */
   _onMeta(mirror: MetaMirror): () => void {
     this.metaMirror = mirror

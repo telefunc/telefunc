@@ -35,8 +35,8 @@ import { addRoom, heldPresenceChanged, holdsMember } from './page.js'
 import { toggle } from '../utils/sets.js'
 import type { JoinOptions, LeaveCause, Sender } from '../types.js'
 
-/** What a room's stub relays to its client on the text lane: none of the room's own demand and presence asks, which
- *  pass only between its server instances. */
+/** What a room's stub relays to its client on the text lane: none of the room's own
+ *  demand and presence asks, which pass only between its server instances. */
 type ClientRoomEvent =
   | Exclude<RoomEnvelope, { __r: 'demand-ask' | 'presence-ask' }>
   | RoomDmEnvelope
@@ -50,11 +50,13 @@ type ClientRoomHandleOptions = {
   snapshot: RoomSnapshotMetadata
 }
 
-/** What one room a telefunction returned is to its server stub, through the room's own Broadcast channel: its frames
- *  carry events and data, its acked messages requests. The user's `Room` over it carries none of this. */
+/** What one room a telefunction returned is to its server stub, through the room's own
+ *  Broadcast channel: its frames carry events and data, its acked messages requests. The
+ *  user's `Room` over it carries none of this. */
 class ClientRoomHandle implements RoomStateOwner, PageLink {
   readonly state: RoomState
-  /** The app's participants of the room, which the user's `Room` and the handle's participants hand out. */
+  /** The app's participants of the room, which the user's `Room` and the
+   *  handle's participants hand out. */
   readonly remotes: RoomRemotes
   private readonly end: ClientBroadcast<ClientRoomEvent, RoomDataPublish>
   private readonly mirror: RoomMirror
@@ -62,8 +64,8 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
   private readonly joins = new PendingJoins()
   /** The wants turned off in this task, by `wantKey`. */
   private readonly offsDue = new Map<string, WantChange>()
-  /** The members whose messages it wants, and the member and track pairs whose bytes it wants, by `wantKey`: its
-   *  want's parts. */
+  /** The members whose messages it wants, and the member and track pairs whose bytes it
+   *  wants, by `wantKey`: its want's parts. */
   private readonly memberTexts = new Set<string>()
   private readonly tracks = new Map<string, [member: string | null, track: string | null]>()
   /** Whose presence it wants: the last part of its want. */
@@ -78,12 +80,20 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
       onMemberLeft: (id, cause) => this.memberLeft(id, cause),
       onMemberMeta: (id, update) => this.localParticipants.get(id)?._acceptMeta(update),
     })
-    this.presence = new PresenceWant({ model: this.mirror.model, holdsOnPage: holdsMember })
-    this.state = new RoomState({ model: this.mirror.model, owner: this, trackWantsMax: ROOM_TRACK_WANTS_MAX })
+    this.presence = new PresenceWant({
+      model: this.mirror.model,
+      holdsOnPage: holdsMember,
+    })
+    this.state = new RoomState({
+      model: this.mirror.model,
+      owner: this,
+      trackWantsMax: ROOM_TRACK_WANTS_MAX,
+    })
     this.remotes = new RoomRemotes({ state: this.state, adder: 'app' })
 
-    // Delivery handlers are local-only. What the server relays is driven by the declared wants: control always arrives,
-    // text while subscribed room-wide or to its member, binary per its pairs.
+    // Delivery handlers are local-only. What the server relays is driven by the
+    // declared wants: control always arrives, text while subscribed room-wide
+    // or to its member, binary per its pairs.
     end._subscribeLocal('text', (envelope, info) => this.onEnvelope(envelope, info))
     end._subscribeLocal('binary', (framed, info) => this.onBinaryFrame(framed, info))
     // Wire death; a server `Room.close()` arrives before it, as the `closed` event.
@@ -118,7 +128,12 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
     const { meta, selfDelivery } = normalizeJoinOptions(options)
     const reqId = this.joins.start()
     try {
-      const { id, joinedAt } = await request(this.end, { __r: 'req-join', reqId, meta, selfDelivery })
+      const { id, joinedAt } = await request(this.end, {
+        __r: 'req-join',
+        reqId,
+        meta,
+        selfDelivery,
+      })
       const participant = new ClientParticipant({
         link: this,
         // A page's join carries no identity: it's server-assigned (see JoinOptions.identity).
@@ -135,13 +150,15 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
       participant._holdOnPage()
       return participant
     } finally {
-      for (const { envelope, rawInfo } of this.joins.settle(reqId)) this.onEnvelope(envelope, rawInfo)
+      for (const { envelope, rawInfo } of this.joins.settle(reqId)) {
+        this.onEnvelope(envelope, rawInfo)
+      }
     }
   }
 
-  /** Applied to the mirror once the server performed it, as the server applies it to its model: the model hands the
-   *  participant its accepted meta, as each member meta it applies, and its leave ends the participant (the relayed one
-   *  is absorbed). */
+  /** Applied to the mirror once the server performed it, as the server applies it to its
+   *  model: the model hands the participant its accepted meta, as each member meta it
+   *  applies, and its leave ends the participant (the relayed one is absorbed). */
   async request(from: string, req: MemberRequest): Promise<unknown> {
     if (req.__r === 'req-set-meta' || req.__r === 'req-update-meta') {
       const accepted = await request(this.end, { ...req, id: from })
@@ -153,7 +170,8 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
     return value
   }
 
-  /** `from` is a claim: the server checks it against this stub's members and stamps `fromMeta` itself. */
+  /** `from` is a claim: the server checks it against this stub's members
+   *  and stamps `fromMeta` itself. */
   async publishText(from: string, data: unknown, retain?: boolean): Promise<ChannelPublishAck> {
     const publish: RoomDataPublish = { __r: 'data', from, data }
     if (retain) publish.retain = true
@@ -204,8 +222,8 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
     reportClientCallbackError(error)
   }
 
-  /** Every leave the model applies ends the member's local participant: kicked (with the kick's reason), left through
-   *  another handle, or missing from a roster. */
+  /** Every leave the model applies ends the member's local participant: kicked (with the
+   *  kick's reason), left through another handle, or missing from a roster. */
   private memberLeft(id: string, cause: LeaveCause): void {
     const local = this.localParticipants.get(id)
     if (!local) return
@@ -213,13 +231,17 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
     local._onLeft(cause)
   }
 
-  /** A want turned on is declared at once, so it reaches the server before anything sent after it. One turned off is
-   *  declared as the task ends, unless it is turned on again before, as a React effect that runs again does: then
-   *  nothing is declared, and the server replays no retained message. */
+  /** A want turned on is declared at once, so it reaches the server before anything sent
+   *  after it. One turned off is declared as the task ends, unless it is turned on again
+   *  before, as a React effect that runs again does: then nothing is declared, and the
+   *  server replays no retained message. */
   onWantChanged(change: WantChange): void {
     if (change.kind === 'listeners') return this.declare(change)
     const want = wantKey(change)
-    if (change.kind === 'track' ? change.change.on : change.on) {
+    let on: boolean
+    if (change.kind === 'track') on = change.change.on
+    else on = change.on
+    if (on) {
       if (!this.offsDue.delete(want)) this.declare(change)
       return
     }
@@ -232,9 +254,10 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
     this.offsDue.clear()
   }
 
-  /** Every want rides the broadcast's: the room-wide text as its text, the members' and the pairs' as its parts. The
-   *  page declares it at each attach, and each call it makes before the server confirmed it carries it, so the server
-   *  applies it before that call runs. */
+  /** Every want rides the broadcast's: the room-wide text as its text, the
+   *  members' and the pairs' as its parts. The page declares it at each attach,
+   *  and each call it makes before the server confirmed it carries it, so the
+   *  server applies it before that call runs. */
   private declare(change: WantChange): void {
     if (this.mirror.model.closed) {
       // A closed room keeps no want: the page drops its room-wide text and declares nothing else.
@@ -262,14 +285,18 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
 
   private declareParts(): void {
     this.end._setWantParts((): RoomWantParts => {
-      const parts: RoomWantParts = { members: [...this.memberTexts], tracks: [...this.tracks.values()] }
+      const parts: RoomWantParts = {
+        members: [...this.memberTexts],
+        tracks: [...this.tracks.values()],
+      }
       const presence = this.presence.declare()
       if (presence !== undefined) parts.presence = presence
       return parts
     })
   }
 
-  /** Plain DM fires local listeners; ack DM returns their reply through the symmetric `dm-reply`/`dm-ack` path. */
+  /** Plain DM fires local listeners; ack DM returns their reply through the
+   *  symmetric `dm-reply`/`dm-ack` path. */
   private onEnvelope(event: ClientRoomEvent, rawInfo: ChannelPublishInfo): void {
     if (this.joins.hold(event, rawInfo)) return
     switch (event.__r) {
@@ -285,10 +312,15 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
         this.mirror.apply(event)
         return
       case 'data':
-        this.state.applyData(event, { key: this.id, seq: rawInfo.seq, timestamp: rawInfo.timestamp })
+        this.state.applyData(event, {
+          key: this.id,
+          seq: rawInfo.seq,
+          timestamp: rawInfo.timestamp,
+        })
         return
       case 'closed':
-        this.applyClosed(event.cause === 'removed' ? leaveCauseFromWire(event) : { type: 'closed' })
+        if (event.cause === 'removed') this.applyClosed(leaveCauseFromWire(event))
+        else this.applyClosed({ type: 'closed' })
         return
       case 'demand':
         // Who receives one of our own members' tracks changed.
@@ -331,12 +363,16 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
   }
 }
 
-/** A join awaiting its ack: the member the server admitted, once `joined` names it, and the events naming that
- *  member. */
-type PendingJoin = { id: string | null; held: Array<{ envelope: ClientRoomEvent; rawInfo: ChannelPublishInfo }> }
+/** A join awaiting its ack: the member the server admitted, once `joined` names it,
+ *  and the events naming that member. */
+type PendingJoin = {
+  id: string | null
+  held: Array<{ envelope: ClientRoomEvent; rawInfo: ChannelPublishInfo }>
+}
 
-/** The joins awaiting their ack, by request, and by the member `joined` named. The server relays to a member from its
- *  admission, before the ack registers it on the page, so the events naming it wait for its ack. */
+/** The joins awaiting their ack, by request, and by the member `joined` named. The server
+ *  relays to a member from its admission, before the ack registers it on the page, so the
+ *  events naming it wait for its ack. */
 class PendingJoins {
   private readonly byRequest = new Map<number, PendingJoin>()
   private readonly byMember = new Map<string, PendingJoin>()
@@ -349,8 +385,8 @@ class PendingJoins {
     return reqId
   }
 
-  /** `joined` named the member the request `reqId` admitted: the server sends it before the join's answer, which settles
-   *  the request (`server/joinOrder.spec.ts`). */
+  /** `joined` named the member the request `reqId` admitted: the server sends it before
+   *  the join's answer, which settles the request (`server/joinOrder.spec.ts`). */
   named(reqId: number, id: string): void {
     const join = this.byRequest.get(reqId)
     assert(join, { reqId })
@@ -361,7 +397,8 @@ class PendingJoins {
   /** Whether the event names a member whose join awaits its ack, which then holds it. */
   hold(event: ClientRoomEvent, rawInfo: ChannelPublishInfo): boolean {
     const member = heldMemberOf(event)
-    const join = member === null ? undefined : this.byMember.get(member)
+    if (member === null) return false
+    const join = this.byMember.get(member)
     if (join === undefined) return false
     join.held.push({ envelope: event, rawInfo })
     return true
@@ -386,7 +423,11 @@ function wantKey(change: Exclude<WantChange, { kind: 'listeners' }>): string {
 
 /** The wire names every member and every track `null`. */
 function trackWantOnWire({ member, track, on }: BinaryWantChange) {
-  return { member: member === EVERY_MEMBER ? null : member, track: track === EVERY_TRACK ? null : track, on }
+  let wireMember: string | null = null
+  if (member !== EVERY_MEMBER) wireMember = member
+  let wireTrack: string | null = null
+  if (track !== EVERY_TRACK) wireTrack = track
+  return { member: wireMember, track: wireTrack, on }
 }
 
 /** The member an event concerns while that member's join may still be settling. */

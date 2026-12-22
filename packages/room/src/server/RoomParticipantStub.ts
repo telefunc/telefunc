@@ -59,8 +59,9 @@ type RoomParticipantStubOptions = {
   presenceShield?: ShieldValidator
 }
 
-/** One client's hold on a server participant: its requests act as that participant, whose inbox, demand, meta and leave
- *  flow back to the client, with the presence of the people receiving its tracks that the client wants. */
+/** One client's hold on a server participant: its requests act as that participant, whose
+ *  inbox, demand, meta and leave flow back to the client, with the presence of the people
+ *  receiving its tracks that the client wants. */
 class RoomParticipantStub implements BroadcastEndOwner {
   /** Its channel to its client. */
   private readonly end: ServerBroadcastEnd
@@ -122,12 +123,18 @@ class RoomParticipantStub implements BroadcastEndOwner {
     this.room.replica.presenceExchange.attached(this)
   }
 
-  /** A request, sent with an ack, answers with its result; a declaration, sent without one, applies at once. */
+  /** A request, sent with an ack, answers with its result; a declaration, sent
+   *  without one, applies at once. */
   private receive(message: unknown): Promise<RoomResult> | undefined {
-    if (isRoomRequest(message)) return roomResult(this.handleRequest(decodeParticipantRequest(message)))
+    if (isRoomRequest(message)) {
+      return roomResult(this.handleRequest(decodeParticipantRequest(message)))
+    }
     const declaration = decodeRoomDeclaration(message)
-    if (declaration.__r === 'presence') this.takePresence(declaration.entries, declaration.seq)
-    else this.dmReplies.settle(declaration.ackId, declaration.reply)
+    if (declaration.__r === 'presence') {
+      this.takePresence(declaration.entries, declaration.seq)
+    } else {
+      this.dmReplies.settle(declaration.ackId, declaration.reply)
+    }
     return undefined
   }
 
@@ -227,11 +234,13 @@ class RoomParticipantStub implements BroadcastEndOwner {
 
   /** Its participant, who is at its page until it leaves. */
   heldMembers(): string[] {
-    return this.left ? [] : [this.participant.id]
+    if (this.left) return []
+    return [this.participant.id]
   }
 
   selfSuppressed(): string[] {
-    return this.left || this.participant.selfDelivery ? [] : [this.participant.id]
+    if (this.left || this.participant.selfDelivery) return []
+    return [this.participant.id]
   }
 
   holds(member: string): boolean {
@@ -247,8 +256,8 @@ class RoomParticipantStub implements BroadcastEndOwner {
     this.notify(dmNotice(msg))
   }
 
-  /** A closed stub's client left with the participant; a closing stub's close waits for the replies to DMs it
-   *  forwarded. */
+  /** A closed stub's client left with the participant; a closing stub's close waits
+   *  for the replies to DMs it forwarded. */
   async deliverAck(msg: InboxMessage): Promise<RoomResult> {
     if (this.end.isClosed) return DM_FAILURE.left
     assert(msg.ackId !== undefined)
@@ -262,7 +271,8 @@ class RoomParticipantStub implements BroadcastEndOwner {
     if (!this.end.isClosed) markHandled(this.end.trackAck(replied))
   }
 
-  /** A closed stub's client gets nothing: a body sent after an overflow ended it would arrive after a gap. */
+  /** A closed stub's client gets nothing: a body sent after an overflow
+   *  ended it would arrive after a gap. */
   relayEventBody(body: PublishBody): void {
     if (!this.end.isClosed) this.end.deliver(body)
   }

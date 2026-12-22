@@ -40,17 +40,19 @@ type RoomShield<Pub, Pres> = {
   }
 }
 
-/** Room metadata (e.g. topic). Must be serializable. Read-only as Room hands it to you: build a new value to change
- *  any of it. */
+/** Room metadata (e.g. topic). Must be serializable. Read-only as Room hands it to you:
+ *  build a new value to change any of it. */
 type RoomMeta = Record<string, unknown>
-/** Participant metadata (e.g. name, score). Must be serializable. Read-only as Room hands it to you: build a new value
- *  to change any of it. */
+/** Participant metadata (e.g. name, score). Must be serializable. Read-only as Room hands
+ *  it to you: build a new value to change any of it. */
 type ParticipantMeta = Record<string, unknown>
-/** A participant's presence (e.g. its cursor, selection or typing status): fast-changing state everyone in the room
- *  sees, which Room keeps in memory only. Must be serializable. */
+/** A participant's presence (e.g. its cursor, selection or typing status): fast-changing
+ *  state everyone in the room sees, which Room keeps in memory only. Must be
+ *  serializable. */
 type PresenceState = Record<string, unknown>
-/** A meta as Room hands it to you: read-only all the way down. Its objects and arrays are frozen, the methods that
- *  change a `Map`, `Set` or `Date` in it throw, and each read of a typed array in it gets a copy of its own. */
+/** A meta as Room hands it to you: read-only all the way down. Its objects and arrays are
+ *  frozen, the methods that change a `Map`, `Set` or `Date` in it throw, and each read of
+ *  a typed array in it gets a copy of its own. */
 type ReadonlyMeta<T> = T extends Map<infer K, infer V>
   ? ReadonlyMap<ReadonlyMeta<K>, ReadonlyMeta<V>>
   : T extends Set<infer V>
@@ -61,12 +63,14 @@ type ReadonlyMeta<T> = T extends Map<infer K, infer V>
         ? { readonly [K in keyof T]: ReadonlyMeta<T[K]> }
         : T
 
-/** A presence update: the presence's keys, where an optional one also takes `undefined`, which deletes it. */
+/** A presence update: the presence's keys, where an optional one also takes `undefined`,
+ *  which deletes it. */
 type PresenceUpdate<T> = {
-  readonly [K in keyof T]: undefined extends T[K] ? ReadonlyMeta<T[K]> | undefined : ReadonlyMeta<T[K]>
+  readonly [K in keyof T]: ReadonlyMeta<T[K]> | Extract<undefined, T[K]>
 }
 
-/** A verified sender: a plain `{ id, meta, identity }`, or a live `RemoteParticipant`, which has the same fields. */
+/** A verified sender: a plain `{ id, meta, identity }`, or a live
+ *  `RemoteParticipant`, which has the same fields. */
 type Sender<P extends ParticipantMeta = ParticipantMeta> = {
   readonly id: string
   readonly meta: ReadonlyMeta<P>
@@ -80,8 +84,8 @@ type SendGuard<P extends ParticipantMeta = ParticipantMeta> = (
   data: unknown,
 ) => void | Promise<void>
 
-/** Runs before a room-wide text or binary publish; throw to reject it. `track` is `null` for a message on the room's
- *  message stream. */
+/** Runs before a room-wide text or binary publish; throw to reject it. `track` is `null`
+ *  for a message on the room's message stream. */
 type PublishGuard<P extends ParticipantMeta = ParticipantMeta> = (
   from: Sender<P>,
   data: unknown,
@@ -91,12 +95,12 @@ type PublishGuard<P extends ParticipantMeta = ParticipantMeta> = (
 /** Runs before admission; throw to reject before membership is written. */
 type JoinGuard<P extends ParticipantMeta = ParticipantMeta> = (member: Sender<P>) => void | Promise<void>
 
-/** A sent message's `seq` and `timestamp`: what `me.send()` without `ack`, `Room.publish()` and `Room.send()` resolve
- *  to, and what `onAfterSend` gets. */
+/** A sent message's `seq` and `timestamp`: what `me.send()` without `ack`,
+ *  `Room.publish()` and `Room.send()` resolve to, and what `onAfterSend` gets. */
 type RoomSendReceipt = { seq: number; timestamp: number }
 
-/** Runs after a room-wide text or binary publish commits (`data` is a binary frame's bytes); throwing cannot undo
- *  delivery. */
+/** Runs after a room-wide text or binary publish commits (`data` is a binary frame's
+ *  bytes); throwing cannot undo delivery. */
 type AfterPublishHook<P extends ParticipantMeta = ParticipantMeta> = (
   from: Sender<P>,
   data: unknown,
@@ -117,8 +121,8 @@ type AfterJoinHook<P extends ParticipantMeta = ParticipantMeta> = (
   info: { joinedAt: number },
 ) => void | Promise<void>
 
-/** Why a participant left. One a roster no longer lists left with the cause its departing record keeps, or `unknown`
- *  once that record expired. */
+/** Why a participant left. One a roster no longer lists left with the cause its departing
+ *  record keeps, or `unknown` once that record expired. */
 type LeaveCause =
   | { readonly type: 'left' }
   | { readonly type: 'removed'; readonly reason?: unknown }
@@ -136,8 +140,8 @@ type RoomOptions<M extends RoomMeta = RoomMeta> = {
   /** Milliseconds an unheld room nobody joined stays before it closes; `Infinity` never. Default:
    *  `roomConfig.emptyTimeout` from `@telefunc/room`. */
   emptyTimeout?: number
-  /** Milliseconds an unheld room a member had joined stays before it closes; `Infinity` never. Default:
-   *  `roomConfig.departureTimeout` from `@telefunc/room`. */
+  /** Milliseconds an unheld room a member had joined stays before it closes; `Infinity`
+   *  never. Default: `roomConfig.departureTimeout` from `@telefunc/room`. */
   departureTimeout?: number
 }
 
@@ -150,8 +154,9 @@ type RoomGetOptions = {
 type JoinOptions<P extends ParticipantMeta = ParticipantMeta> = {
   /** Your participant metadata (e.g. name, score), visible to all observers. Default: `{}`. */
   meta?: P
-  /** Whether the messages you publish are delivered back to the room object on your side (default: `true`). Turn off
-   *  e.g. for video, where you don't want your own frames back. */
+  /** Whether the messages you publish are delivered back to the room
+   *  object on your side (default: `true`). Turn off e.g. for video, where
+   *  you don't want your own frames back. */
   selfDelivery?: boolean
   /** Trusted app identity, immutable for this membership. Server-only. */
   identity?: string
@@ -170,8 +175,9 @@ type RoomSnapshotView<
   readonly meta: ReadonlyMeta<M>
   readonly count: number
   readonly isClosed: boolean
-  /** Each participant as of the snapshot: its methods, and its fields as they were. A participant that changed since
-   *  the last snapshot is a new object, every other one the same. */
+  /** Each participant as of the snapshot: its methods, and its fields as
+   *  they were. A participant that changed since the last snapshot is a
+   *  new object, every other one the same. */
   readonly participants: readonly RemoteParticipant<P, Pub, Pres>[]
 }
 
@@ -204,8 +210,9 @@ type BinaryFrameInfo = {
 
 /** Publish-side options for text messages. */
 type PublishOptions = {
-  /** Your named track (≤ 255 UTF-8 bytes) to publish on, which viewers `subscribe()` to with `{ track }`. Without it,
-   *  the message goes on the room's message stream, where everyone gets every message in one order. */
+  /** Your named track (≤ 255 UTF-8 bytes) to publish on, which viewers `subscribe()` to
+   *  with `{ track }`. Without it, the message goes on the room's message stream, where
+   *  everyone gets every message in one order. */
   track?: string
   /** Keep this as the room's last-write-wins retained message, or the track's retained message. */
   retain?: boolean
@@ -213,9 +220,10 @@ type PublishOptions = {
   | { lossy?: false }
   | {
       track: string
-      /** On a `track`: a newer message replaces one no connection has taken yet, so a page that can't keep up skips to
-       *  the newest and the track's `info.seq` jumps over what it skipped. Without it, the message arrives, after the
-       *  lossy ones published on its track before it. Needs `track`. */
+      /** On a `track`: a newer message replaces one no connection has taken yet, so a
+       *  page that can't keep up skips to the newest and the track's `info.seq` jumps
+       *  over what it skipped. Without it, the message arrives, after the lossy ones
+       *  published on its track before it. Needs `track`. */
       lossy: true
     }
 )
@@ -228,17 +236,20 @@ type BinaryPublishOptions = {
   meta?: Record<string, unknown>
   /** Keep this as the track's last-write-wins retained frame. */
   retain?: boolean
-  /** A newer frame replaces one no connection has taken yet, so a page that can't keep up skips to the newest and the
-   *  track's `info.seq` jumps over what it skipped. Without it, a page gets the frame, after the lossy ones published on
-   *  its track before it, or leaves the room (`'disconnected'`) where the server can't hold them. Default: `false`. */
+  /** A newer frame replaces one no connection has taken yet, so a page that can't
+   *  keep up skips to the newest and the track's `info.seq` jumps over what it
+   *  skipped. Without it, a page gets the frame, after the lossy ones published on
+   *  its track before it, or leaves the room (`'disconnected'`) where the server
+   *  can't hold them. Default: `false`. */
   lossy?: boolean
 }
 
-/** What a room hands a listener with a message: its order, and `from`, who sent it, as it was when the message
- *  arrived. */
+/** What a room hands a listener with a message: its order, and `from`, who sent it,
+ *  as it was when the message arrived. */
 type MessageInfo<From> = ChannelPublishInfo & { from: From }
 
-/** One message `messages()` yields: what a `subscribe()` or `subscribeBinary()` listener receives. */
+/** One message `messages()` yields: what a `subscribe()` or
+ *  `subscribeBinary()` listener receives. */
 type RoomMessage<Pub = unknown, P extends ParticipantMeta = ParticipantMeta> =
   | { type: 'text'; data: Pub; info: MessageInfo<Sender<P> | null> }
   | { type: 'binary'; data: Uint8Array; info: MessageInfo<Sender<P>> & BinaryFrameInfo }
@@ -248,9 +259,10 @@ type BinaryListener<P extends ParticipantMeta = ParticipantMeta> = (
   info: MessageInfo<Sender<P>> & BinaryFrameInfo,
 ) => unknown
 
-/** A returnable multi-party room with membership, meta, and events. Its reads answer at once: a page's room is
- *  current while the page is connected; a server's room is as of its `Room.get()`, and current from then on while you
- *  listen to it or have joined it. */
+/** A returnable multi-party room with membership, meta, and events. Its
+ *  reads answer at once: a page's room is current while the page is connected;
+ *  a server's room is as of its `Room.get()`, and current from then on while
+ *  you listen to it or have joined it. */
 type Room<
   M extends RoomMeta = RoomMeta,
   P extends ParticipantMeta = ParticipantMeta,
@@ -264,7 +276,8 @@ type Room<
   readonly isEmpty: boolean
   readonly isClosed: boolean
 
-  /** Join the room, optionally with your participant `meta`. Returns your own participant handle. */
+  /** Join the room, optionally with your participant `meta`. Returns your
+   *  own participant handle. */
   join(options?: JoinOptions<P>): Promise<LocalParticipant<P, Pub, Pres>>
 
   /** Visible participants, or hidden participants when requested server-side. */
@@ -277,15 +290,22 @@ type Room<
     callback: (data: Pub, info: MessageInfo<Sender<P>> & BinaryFrameInfo) => unknown,
     options: { track: string; signal?: AbortSignal },
   ): () => void
-  /** Receive the room's messages: its participants', and your server's (`Room.publish()`), whose `info.from` is
-   *  `null`. Returns an unsubscribe function. */
+  /** Receive the room's messages: its participants', and your server's
+   *  (`Room.publish()`), whose `info.from` is `null`. Returns an unsubscribe function. */
   subscribe(
     callback: (data: Pub, info: MessageInfo<Sender<P> | null>) => unknown,
     options?: { signal?: AbortSignal },
   ): () => void
   /** Receive all members' binary frames, optionally filtered to one track at the source. */
-  subscribeBinary(callback: BinaryListener<P>, options?: { track?: string; signal?: AbortSignal }): () => void
-  /** Iterate default-track messages and all binary frames until aborted, closed, or the loop ends. */
+  subscribeBinary(
+    callback: BinaryListener<P>,
+    options?: {
+      track?: string
+      signal?: AbortSignal
+    },
+  ): () => void
+  /** Iterate default-track messages and all binary frames until aborted,
+   *  closed, or the loop ends. */
   messages(options?: { signal?: AbortSignal }): AsyncIterableIterator<RoomMessage<Pub, P>>
 
   /** A participant joined. */
@@ -297,14 +317,16 @@ type Room<
   ): () => void
   /** The last participant left. */
   onEmpty(callback: () => void, options?: { signal?: AbortSignal }): () => void
-  /** The room closed. `cause.type` says how: `'closed'` (`Room.close()`, or the room ended by itself), or on the client
-   *  `'removed'` (the page's last participant of the room was removed, with the removal's `reason`; the others it held
-   *  leave as `'closed'`) or `'disconnected'` (the connection is gone, or the room sent it more that it can't miss than
-   *  the server holds for it). */
+  /** The room closed. `cause.type` says how: `'closed'` (`Room.close()`, or the room
+   *  ended by itself), or on the client `'removed'` (the page's last participant of the
+   *  room was removed, with the removal's `reason`; the others it held leave as
+   *  `'closed'`) or `'disconnected'` (the connection is gone, or the room sent it more
+   *  that it can't miss than the server holds for it). */
   onClose(callback: (cause: LeaveCause) => void, options?: { signal?: AbortSignal }): () => void
 
-  /** Anything `snapshot()` shows changed: someone joined or left, a participant's `meta`, connection or a field a
-   *  package adds, the room's `meta`, or the room closed. Gets the new `snapshot()`. */
+  /** Anything `snapshot()` shows changed: someone joined or left, a
+   *  participant's `meta`, connection or a field a package adds, the room's
+   *  `meta`, or the room closed. Gets the new `snapshot()`. */
   onChange(
     callback: (snapshot: RoomSnapshotView<M, P, Pub, Pres>) => void,
     options?: { signal?: AbortSignal },
@@ -330,7 +352,8 @@ type LocalParticipant<
   readonly meta: ReadonlyMeta<P>
   /** The app identity this membership was joined with (`null` when none was set). */
   readonly identity: string | null
-  /** Whether the messages you publish are delivered back to the room object on your side. Set at `join()`. */
+  /** Whether the messages you publish are delivered back to the room
+   *  object on your side. Set at `join()`. */
   readonly selfDelivery: boolean
   /** False while the page holding you can't reach the room. */
   readonly isConnected: boolean
@@ -340,25 +363,26 @@ type LocalParticipant<
   /** Publish binary, optionally on a named track with per-frame metadata. */
   publishBinary(data: Uint8Array, options?: BinaryPublishOptions): Promise<ChannelPublishAck>
 
-  /** Send privately; `{ ack: true }` waits for the reply the recipient's `listen()` callback returns, and resolves to
-   *  it. */
+  /** Send privately; `{ ack: true }` waits for the reply the recipient's `listen()`
+   *  callback returns, and resolves to it. */
   send(to: string | Sender<P>, data: unknown): Promise<RoomSendReceipt>
   send(to: string | Sender<P>, data: unknown, options: { ack?: false }): Promise<RoomSendReceipt>
   send(to: string | Sender<P>, data: unknown, options: { ack: true }): Promise<unknown>
-  /** Receive private messages, `info.from` being who sent it, or `null` for your server (`Room.send()`); returning a
-   *  value answers an acknowledged send. */
+  /** Receive private messages, `info.from` being who sent it, or `null` for your server
+   *  (`Room.send()`); returning a value answers an acknowledged send. */
   listen(
     callback: (data: unknown, info: { from: Sender<P> | null }) => unknown,
     options?: { signal?: AbortSignal },
   ): () => void
 
-  /** Your tracks that someone receives now, by track name in code-unit order (as `sort()` orders strings). */
+  /** Your tracks that someone receives now, by track name in code-unit
+   *  order (as `sort()` orders strings). */
   readonly demand: readonly TrackDemand<P, Pub, Pres>[]
-  /** What you show changed: your `meta`, whether you are connected, or `demand`. Synchronous changes are reported
-   *  together. */
+  /** What you show changed: your `meta`, whether you are connected, or `demand`.
+   *  Synchronous changes are reported together. */
   onChange(callback: () => void, options?: { signal?: AbortSignal }): () => void
-  /** Replace your metadata wholesale. Propagates to all observers in real time. Takes a new object, or one built from
-   *  the read-only meta Room handed you. */
+  /** Replace your metadata wholesale. Propagates to all observers in real time. Takes a
+   *  new object, or one built from the read-only meta Room handed you. */
   setMeta(meta: ReadonlyMeta<P>): Promise<void>
   /** Merge metadata per key; `undefined` deletes a key. */
   updateMeta(meta: Partial<ReadonlyMeta<P>>): Promise<void>
@@ -372,8 +396,9 @@ type LocalParticipant<
   updatePresence(presence: PresenceUpdate<Pres>): void
 
   leave(): Promise<void>
-  /** You left. `cause.type` says how: `'left'` (you), `'removed'` (kicked, with the kick's `reason`), `'closed'` (the
-   *  room), `'disconnected'` (the connection died, or the server couldn't hold what it had to send you). */
+  /** You left. `cause.type` says how: `'left'` (you), `'removed'` (kicked, with the
+   *  kick's `reason`), `'closed'` (the room), `'disconnected'` (the connection died, or
+   *  the server couldn't hold what it had to send you). */
   onLeave(callback: (cause: LeaveCause) => void, options?: { signal?: AbortSignal }): () => void
   /** The page holding you can't reach the room; the room keeps you meanwhile. */
   onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
@@ -381,7 +406,8 @@ type LocalParticipant<
   onReconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
 } & RoomShield<Pub, Pres>
 
-/** Who receives some of your tracks: each person, and each page or server-side room with nobody to name, once. */
+/** Who receives some of your tracks: each person, and each page or
+ *  server-side room with nobody to name, once. */
 type TracksWatchers<
   P extends ParticipantMeta = ParticipantMeta,
   Pub = unknown,
@@ -397,18 +423,20 @@ type TrackDemand<
   Pub = unknown,
   Pres extends PresenceState = PresenceState,
 > = {
-  /** The track; `'main'` for what you publish without one. The entry goes when the last one stops receiving it. */
+  /** The track; `'main'` for what you publish without one. The entry goes
+   *  when the last one stops receiving it. */
   readonly track: string
-  /** The people at the pages and server-side rooms receiving it, in the order your room lists its participants: never
-   *  you, never a hidden participant. */
+  /** The people at the pages and server-side rooms receiving it, in the order your room
+   *  lists its participants: never you, never a hidden participant. */
   readonly watchers: readonly RemoteParticipant<P, Pub, Pres>[]
-  /** Everyone receiving it: the people in `watchers`, plus one for each page or server-side room that receives it and
-   *  has nobody to list. At least 1, at least `watchers.length`. */
+  /** Everyone receiving it: the people in `watchers`, plus one for each
+   *  page or server-side room that receives it and has nobody to list. At
+   *  least 1, at least `watchers.length`. */
   readonly watcherCount: number
 }
 
-/** A returnable view of another room member, bound to its room's live state. An interface, so a package can add the
- *  fields it defines. */
+/** A returnable view of another room member, bound to its room's live state. An
+ *  interface, so a package can add the fields it defines. */
 interface RemoteParticipant<
   P extends ParticipantMeta = ParticipantMeta,
   Pub = unknown,
@@ -434,15 +462,23 @@ interface RemoteParticipant<
     options?: { signal?: AbortSignal },
   ): () => void
   /** Receive only this member's binary frames, optionally filtered to one track. */
-  subscribeBinary(callback: BinaryListener<P>, options?: { track?: string; signal?: AbortSignal }): () => void
+  subscribeBinary(
+    callback: BinaryListener<P>,
+    options?: {
+      track?: string
+      signal?: AbortSignal
+    },
+  ): () => void
 
-  /** What this member shows changed: its `meta`, whether it is connected, or a field a package adds. */
+  /** What this member shows changed: its `meta`, whether it is connected,
+   *  or a field a package adds. */
   onChange(callback: () => void, options?: { signal?: AbortSignal }): () => void
   /** Receive this member's state or `null`, then updates until they leave (`onLeave()` tells when). */
   onPresence(callback: (state: ReadonlyMeta<Pres> | null) => void, options?: { signal?: AbortSignal }): () => void
   /** This member left the room. `cause` as on `Room`'s `onLeave`. */
   onLeave(callback: (cause: LeaveCause) => void, options?: { signal?: AbortSignal }): () => void
-  /** This member's page can't be reached. The room keeps it until it's back, or it leaves with `'disconnected'`. */
+  /** This member's page can't be reached. The room keeps it until it's back,
+   *  or it leaves with `'disconnected'`. */
   onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
   /** This member's page is back. */
   onReconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void

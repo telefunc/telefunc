@@ -14,13 +14,13 @@ import type { RoomCtrlEnvelope } from '../../shared/protocol.js'
 import { reportRoomError } from '../common/reportRoomError.js'
 import { CONTROL_LANE, openConfig } from '../lanes/lanes.js'
 import { readLeaveCauses, reapAndReadRoster } from '../store/roster.js'
-import { dropReplacedMetaGenerations, readRoomMeta, readRoomMetaSeq } from '../store/meta.js'
+import { dropReplacedMetaGenerations, readRoomMeta, readRoomMetaSeq, type StoredRoomMeta } from '../store/meta.js'
 import type { LanePlan } from '../lanes/LanePlan.js'
 import type { RosterStream } from './RosterStream.js'
 assertIsNotBrowser()
 
-/** What the sync's reads found, as the control lane would carry it: newer room meta, the room closed, or a failover
- *  rewound the lane, so the view forgets its meta seqs. */
+/** What the sync's reads found, as the control lane would carry it: newer room meta, the
+ *  room closed, or a failover rewound the lane, so the view forgets its meta seqs. */
 type AuthorityChange = Extract<RoomCtrlEnvelope, { __r: 'update' | 'closed' }> | { __r: 'rewound' }
 
 /** The replica whose view the sync keeps, which applies what the sync reads. */
@@ -41,24 +41,27 @@ type AuthoritySyncOptions = {
 /** The repairs a gap asks for, each due `ROOM_META_REPAIR_MS` after it. */
 type Repair = 'control' | 'meta' | 'memberMeta'
 
-/** A roster refresh under way, with its account of writes: the calls that wait on it take its writes into theirs. */
+/** A roster refresh under way, with its account of writes: the calls that wait
+ *  on it take its writes into theirs. */
 type Refresh = { store: RoomStore; done: Promise<void> }
 
-/** Keeps a replica's view in step with the authority: its roster and meta reads, the repairs a gap asks for, and what
- *  the control lane covers, which the heartbeat checks. */
+/** Keeps a replica's view in step with the authority: its roster and meta
+ *  reads, the repairs a gap asks for, and what the control lane covers,
+ *  which the heartbeat checks. */
 class AuthoritySync {
   private pendingRefresh: Refresh | null = null
   /** The repairs due `ROOM_META_REPAIR_MS` after the first gap that asked for each. */
   private readonly repairsDue = new Set<Repair>()
-  /** Every control seq at or below it reached this view, as a frame or through a roster read started after it. */
+  /** Every control seq at or below it reached this view, as a frame or
+   *  through a roster read started after it. */
   private covered = 0
   /** The highest control seq delivered, and the first of the delivered run that ends at it. */
   private received = 0
   private runStart = 0
   /** The waits for delivery to reach a seq, each settled once it does or past Room's horizon. */
   private readonly waiters = new Set<{ seq: number; reached: () => void }>()
-  /** The control lane's mark once its current subscription was ready: what it committed up to then never arrives on
-   *  it, so a roster read settles it. Null until read. */
+  /** The control lane's mark once its current subscription was ready: what it committed
+   *  up to then never arrives on it, so a roster read settles it. Null until read. */
   private baseline: Promise<number> | null = null
 
   private readonly owner: AuthoritySyncOwner
@@ -81,9 +84,9 @@ class AuthoritySync {
     return this.refreshMembers()
   }
 
-  /** What a new handle reads of a view it shares: nothing while the view is current, else the meta and the roster. The
-   *  roster's refresh, which another caller may have started, is work of the call `store` is of: its writes count as
-   *  that call's. */
+  /** What a new handle reads of a view it shares: nothing while the view is current, else
+   *  the meta and the roster. The roster's refresh, which another caller may have
+   *  started, is work of the call `store` is of: its writes count as that call's. */
   async catchUp(store: RoomStore): Promise<void> {
     if (this.model.closed || this.current()) return
     if (!(await this.reconcileMeta(store))) return
@@ -99,8 +102,9 @@ class AuthoritySync {
     ])
   }
 
-  /** The heartbeat's check, after the meta and the lapsed leases: the roster read again only once the control lane
-   *  committed past what this view covers, or doesn't deliver to it. */
+  /** The heartbeat's check, after the meta and the lapsed leases: the
+   *  roster read again only once the control lane committed past what this
+   *  view covers, or doesn't deliver to it. */
   async checkCoverage(): Promise<void> {
     const before = this.covered
     const mark = await this.controlMark(getRoomPlane().direct)
@@ -117,10 +121,12 @@ class AuthoritySync {
     if (!covered()) await this.refreshMembers()
   }
 
-  /** A control frame reached this view. One past a seq that didn't opens a hole, which a whole read repairs
-   *  `ROOM_META_REPAIR_MS` later unless the missing frame arrives meanwhile. */
+  /** A control frame reached this view. One past a seq that didn't opens a
+   *  hole, which a whole read repairs `ROOM_META_REPAIR_MS` later unless
+   *  the missing frame arrives meanwhile. */
   controlDelivered({ seq, rewound }: OrderingInfo): void {
-    // A driver delivers a lane in order, so a seq at or below the highest one is a failover's rewind.
+    // A driver delivers a lane in order, so a seq at or below the highest
+    // one is a failover's rewind.
     if (rewound || seq <= this.received) this.onControlLaneRewound()
     if (seq !== this.received + 1) this.runStart = seq
     this.received = seq
@@ -136,14 +142,16 @@ class AuthoritySync {
     }
   }
 
-  /** The control lane's subscription is ready, new or again after a loss. It delivers only what commits from here on,
-   *  so the mark it starts at is read now, before a roster read compares delivery with a later one. */
+  /** The control lane's subscription is ready, new or again after a loss. It delivers
+   *  only what commits from here on, so the mark it starts at is read now, before a
+   *  roster read compares delivery with a later one. */
   controlSubscribed(): void {
     this.baseline = null
     void this.subscriptionBaseline().catch(reportRoomError)
   }
 
-  /** The meta and roster cells share the control lane's slot, so a failover rewound them with it. */
+  /** The meta and roster cells share the control lane's slot, so a
+   *  failover rewound them with it. */
   private onControlLaneRewound(): void {
     this.baseline = null
     this.covered = 0
@@ -182,19 +190,23 @@ class AuthoritySync {
   metaWaiting(): void {
     this.repairSoon('meta', () => {
       const model = this.model
-      if (model.metaWaiting && !model.closed) void this.reconcileMeta(getRoomPlane().direct).catch(reportRoomError)
+      if (model.metaWaiting && !model.closed) {
+        void this.reconcileMeta(getRoomPlane().direct).catch(reportRoomError)
+      }
     })
   }
 
-  /** A member's meta change arrived past a gap and was dropped: a roster read `ROOM_META_REPAIR_MS` after it repairs
-   *  the member rather than the next heartbeat's. */
+  /** A member's meta change arrived past a gap and was dropped: a roster
+   *  read `ROOM_META_REPAIR_MS` after it repairs the member rather than
+   *  the next heartbeat's. */
   memberMetaGap(): void {
     this.repairSoon('memberMeta', () => {
       if (!this.model.closed) void this.refreshMembers().catch(reportRoomError)
     })
   }
 
-  /** One roster refresh at a time; concurrent callers join it. A wait that tells no outcome awaits it alone. */
+  /** One roster refresh at a time; concurrent callers join it. A wait that
+   *  tells no outcome awaits it alone. */
   refreshMembers(): Promise<void> {
     return this.refresh().done
   }
@@ -220,14 +232,18 @@ class AuthoritySync {
     }
   }
 
-  /** Whether frames the current control subscription will deliver are still in flight past Room's horizon, behind
-   *  what a roster read just covered. A leave the read no longer lists may then be on its way, and only its event or
-   *  its departing record ends that member. Until delivery reaches the lane's order after the read, the read waits for
-   *  it, and for the leave events it brings. What the lane committed before the subscription is history, which never
-   *  arrives: the read settles it at once. A view the lane doesn't deliver to, or a first roster, which narrates
-   *  nothing, waits for nothing. */
+  /** Whether frames the current control subscription will deliver are still in
+   *  flight past Room's horizon, behind what a roster read just covered. A leave the
+   *  read no longer lists may then be on its way, and only its event or its
+   *  departing record ends that member. Until delivery reaches the lane's order
+   *  after the read, the read waits for it, and for the leave events it brings. What
+   *  the lane committed before the subscription is history, which never arrives: the
+   *  read settles it at once. A view the lane doesn't deliver to, or a first roster,
+   *  which narrates nothing, waits for nothing. */
   private async deliveryBehind(): Promise<boolean> {
-    if (!this.model.rosterKnown || !this.lanePlan.observing || !this.lanePlan.controlEstablished) return false
+    if (!this.model.rosterKnown || !this.lanePlan.observing || !this.lanePlan.controlEstablished) {
+      return false
+    }
     const [mark, baseline] = await Promise.all([this.controlMark(getRoomPlane().direct), this.subscriptionBaseline()])
     if (mark <= Math.max(baseline, this.received)) return false
     const reached = createDeferred<boolean>()
@@ -260,17 +276,18 @@ class AuthoritySync {
     return this.model.rosterKnown && this.lanePlan.observing && this.lanePlan.controlEstablished
   }
 
-  /** The stored meta, applied if newer, and read whole only when it holds a write the view lacks or one waits. Returns
-   *  the head it read, null once the room is gone. */
+  /** The stored meta, applied if newer, and read whole only when it holds a write the
+   *  view lacks or one waits. Returns the head it read, null once the room is gone. */
   async reconcileMeta(store: RoomStore): Promise<RoomHead | null> {
     const { id, inc } = this.incarnation
-    const [head, seq] = await Promise.all([
-      store.reads.readHead(id),
-      this.model.metaWaiting ? null : readRoomMetaSeq(store, id, inc),
-    ])
+    const readingHead = store.reads.readHead(id)
+    let readingSeq: Promise<number | null> | null = null
+    if (!this.model.metaWaiting) readingSeq = readRoomMetaSeq(store, id, inc)
+    const [head, seq] = await Promise.all([readingHead, readingSeq])
     const config = openConfig(head, inc)
     if (config !== null && seq !== null && seq <= this.model.metaSeq) return head
-    const stored = config === null ? null : await readRoomMeta(store, id, config)
+    let stored: StoredRoomMeta | null = null
+    if (config !== null) stored = await readRoomMeta(store, id, config)
     if (stored === null) {
       this.owner.applyControl({ __r: 'closed' })
       return null
@@ -279,8 +296,9 @@ class AuthoritySync {
     return head
   }
 
-  /** One roster read, with the membership events this view got meanwhile replayed onto it, so it undoes none. It covers
-   *  the control lane up to the order read before it, as a frame commits after the cells it changed. */
+  /** One roster read, with the membership events this view got meanwhile replayed onto
+   *  it, so it undoes none. It covers the control lane up to the order read before it, as
+   *  a frame commits after the cells it changed. */
   private async runMemberRefresh(store: RoomStore): Promise<void> {
     if (this.model.closed) return
     const mark = await this.controlMark(store)
@@ -294,9 +312,12 @@ class AuthoritySync {
         readLeaveCauses(store, this.incarnation, unlisted),
         this.deliveryBehind(),
       ])
-      if (this.model.closed || !(await this.roster.reconcile({ ...roster, departing, behind }, events))) return
+      if (this.model.closed || !(await this.roster.reconcile({ ...roster, departing, behind }, events))) {
+        return
+      }
       this.lanePlan.rosterReconciled()
-      // A view still behind is covered by the frames in flight, or else by the next heartbeat's read.
+      // A view still behind is covered by the frames in flight, or else by
+      // the next heartbeat's read.
       if (behind) return
     } finally {
       this.model.stopRecordingMembership()

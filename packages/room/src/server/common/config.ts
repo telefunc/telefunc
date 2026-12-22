@@ -9,15 +9,17 @@ import { assertUsage } from '../../utils/assert.js'
 
 type RoomConfig = {
   /**
-   * How long, in milliseconds, a room nobody joined stays once nothing holds it, before it closes. `Infinity` keeps it
-   * until `Room.close()`. A room's own `emptyTimeout` overrides it.
+   * How long, in milliseconds, a room nobody joined stays once nothing
+   * holds it, before it closes. `Infinity` keeps it until `Room.close()`. A
+   * room's own `emptyTimeout` overrides it.
    *
    * @default 300000
    */
   emptyTimeout?: number
   /**
-   * How long, in milliseconds, a room a member had joined stays once nothing holds it, before it closes. `Infinity`
-   * keeps it until `Room.close()`. A room's own `departureTimeout` overrides it.
+   * How long, in milliseconds, a room a member had joined stays once nothing
+   * holds it, before it closes. `Infinity` keeps it until `Room.close()`. A
+   * room's own `departureTimeout` overrides it.
    *
    * @default 20000
    */
@@ -35,7 +37,8 @@ const globalObject = getGlobalObject('server/common/config.ts', () => ({ config:
 const target: RoomConfig = {}
 const roomConfig: RoomConfig = new Proxy(target, {
   get(_target, prop) {
-    return prop === 'emptyTimeout' || prop === 'departureTimeout' ? globalObject.config[prop] : undefined
+    if (prop === 'emptyTimeout' || prop === 'departureTimeout') return globalObject.config[prop]
+    return undefined
   },
   set(_target, prop, value) {
     const configPath = `roomConfig.${String(prop)}`
@@ -53,14 +56,15 @@ function getRoomConfig(): Required<RoomConfig> {
   }
 }
 
-/** Logs a message, a join or a leave Room couldn't hand on to a server holding the room: delivery is at-most-once, so
- *  nothing else hears of it. A join or a leave still took effect, as the servers read it back. */
+/** Logs a message, a join or a leave Room couldn't hand on to a server holding the room:
+ *  delivery is at-most-once, so nothing else hears of it. A join or a leave still took
+ *  effect, as the servers read it back. */
 function reportDeliveryLost(roomId: string, reason: string): void {
   console.error(`Room delivery handoff of '${roomId}' lost: ${reason}`)
 }
 
-/** Tells the app of what a lane lost. Demand and presence are what the servers tell each other, and their gaps are
- *  asked for again. */
+/** Tells the app of what a lane lost. Demand and presence are what the servers tell each
+ *  other, and their gaps are asked for again. */
 function reportLaneLost(roomId: string, lane: RoomSubscriptionSource['lane'], reason: string): void {
   if (lane.kind !== 'demand' && lane.kind !== 'presence') reportDeliveryLost(roomId, reason)
 }
