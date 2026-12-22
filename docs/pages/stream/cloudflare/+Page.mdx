@@ -28,8 +28,6 @@ export default {
 }
 ```
 
-{/* spellcheck-ignore:on */}
-
 ```jsonc
 // wrangler.jsonc
 {
@@ -49,8 +47,6 @@ export default {
   ]
 }
 ```
-
-{/* spellcheck-ignore:off */}
 
 > Fundamentally, channels are stateful: the server holds live state for each open channel. Cloudflare Workers, however, are stateless and ephemeral — any request can be served by any worker, and nothing is remembered between requests. The state therefore needs to live somewhere else — Durable Objects and KV are Cloudflare's primitives for exactly that:
 >
