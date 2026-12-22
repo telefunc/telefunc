@@ -11,7 +11,8 @@ import {
   UPLOAD_ROTATE_BYTES,
   UPLOAD_ROTATE_MESSAGES,
 } from '../../constants.js'
-import { U32_SIZE, encodeU32 } from '../../wire/envelope.js'
+import { recordBytes } from '../../wire/carrierBytes.js'
+import { encodeU32 } from '../../wire/envelope.js'
 import { openStreamUpload, type StreamUpload, type WireRequests } from './postWire.js'
 import { asksLater, type HttpAnswer } from './readAnswer.js'
 
@@ -95,7 +96,7 @@ class UploadChain {
   send(message: Uint8Array<ArrayBuffer>): void {
     const state = this.state
     if (state.tag !== 'carrying') return
-    const bytes = U32_SIZE + message.byteLength
+    const bytes = recordBytes(message.byteLength)
     const { current, pending } = state
     const pastBytes = current.bodyBytes + bytes > UPLOAD_MAX_BODY_BYTES
     const pastMessages = current.messages >= UPLOAD_MAX_MESSAGES
@@ -208,7 +209,7 @@ class UploadChain {
   }
 
   private append(upload: ChainUpload, message: Uint8Array<ArrayBuffer>): void {
-    upload.bodyBytes += U32_SIZE + message.byteLength
+    upload.bodyBytes += recordBytes(message.byteLength)
     upload.messages++
     upload.body.push(encodeU32(message.byteLength))
     // Copy so a streaming fetch that transfers chunks cannot detach a frame kept in ReplayBuffer.
