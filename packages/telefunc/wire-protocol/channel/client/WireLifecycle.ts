@@ -1007,7 +1007,9 @@ class WireLifecycle
   }
 
   unacknowledged(): Uint8Array<ArrayBuffer>[] {
-    return [...this.channels.unacknowledged(), ...this.sendQueue.unhanded()]
+    const frames = this.channels.unacknowledged()
+    this.sendQueue.appendUnhanded(frames)
+    return frames
   }
 
   /** `pageLeft`: true where its socket told the server, with what the server hasn't
