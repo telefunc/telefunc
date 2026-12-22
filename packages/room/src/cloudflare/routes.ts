@@ -4,8 +4,9 @@ export type { RouteInstallation }
 import type { BroadcastRoute } from 'telefunc/__internal'
 import { ROOM_CLOUDFLARE_PREFIX } from '../server/common/constants.js'
 
-// A session's subscription to a lane is its lease on the lane's scope at the room's authority (core's `leases.ts`),
-// held by its session DO. Scopes are an incarnation's, so a recreated room fences off surviving old subscriptions.
+// A session's subscription to a lane is its lease on the lane's scope at the room's
+// authority (core's `leases.ts`), held by its session DO. Scopes are an incarnation's, so
+// a recreated room fences off surviving old subscriptions.
 
 type RouteInstallation = {
   roomId: string
@@ -13,7 +14,8 @@ type RouteInstallation = {
   laneKey: string
   sessionDoId: string
   leaseId: string
-  /** The bucket its session DO was placed in, where Broadcast's coordinators hand it the lane's frames. */
+  /** The bucket its session DO was placed in, where Broadcast's
+   *  coordinators hand it the lane's frames. */
   bucket: string
 }
 
@@ -30,8 +32,8 @@ function routeLease({ inc, laneKey, sessionDoId, leaseId, bucket }: RouteInstall
   return { scope: routeScope(inc, laneKey), holder: sessionDoId, lease: leaseId, bucket }
 }
 
-/** The Broadcast route a session's subscription to a lane takes the lane's frames on; an incarnation id is unique, so
- *  it names the lane across rooms. */
+/** The Broadcast route a session's subscription to a lane takes the lane's frames on; an
+ *  incarnation id is unique, so it names the lane across rooms. */
 function laneRoute(inc: string, laneKey: string): BroadcastRoute<'binary'> {
   return { key: ROOM_CLOUDFLARE_PREFIX + JSON.stringify([inc, laneKey]), kind: 'binary' }
 }

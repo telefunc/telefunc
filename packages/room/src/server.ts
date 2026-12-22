@@ -1,4 +1,5 @@
-// Room's server entry: Telefunc imports it in every .telefunc file and when a Cloudflare Worker starts.
+// Room's server entry: Telefunc imports it in every .telefunc file and
+// when a Cloudflare Worker starts.
 import { config, type ReplacerType, type ServerReplacerContext, type TypeContract } from 'telefunc'
 import { loadedRoomServer, type RoomServer } from './server/load.js'
 import {

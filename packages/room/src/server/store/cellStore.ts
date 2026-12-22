@@ -7,19 +7,23 @@ import { Slice } from '../../shared/Slice.js'
 import { roomClosedError } from '../../shared/errors.js'
 import type { RoomIncarnationId } from '../common/protocol.js'
 
-// A room's cells, read and deleted by the incarnation's server code: a read that throws once the incarnation closed.
+// A room's cells, read and deleted by the incarnation's server code: a read
+// that throws once the incarnation closed.
 
 /** The cells under `prefix`, a page and a `ROOM_PLAN_SLICE_MS` slice at a time. */
 async function readPrefix(store: RoomStore, room: RoomIncarnationId, prefix: string): Promise<Map<string, Uint8Array>> {
   return (await readPrefixAt(store, room, prefix)).cells
 }
 
-/** Cells read, the authority time of the last page's read, the keys of those that lapsed by their page's read, and the
- *  keys of the cells a `Kept` left out. */
+/** Cells read, the authority time of the last page's read, the keys of those that lapsed
+ *  by their page's read, and the keys of the cells a `Kept` left out. */
 type CellsAt = { cells: Map<string, Uint8Array>; now: number; lapsed: Set<string>; left: string[] }
 
 /** A read's `beside`, and which of a read's cells to keep, judged by the read they came in. */
-type Kept = { beside: CellsBeside; keeps(read: Extract<CellsRead, { kind: 'read' }>, key: string): boolean }
+type Kept = {
+  beside: CellsBeside
+  keeps(read: Extract<CellsRead, { kind: 'read' }>, key: string): boolean
+}
 
 async function readPrefixAt(store: RoomStore, room: RoomIncarnationId, prefix: string, kept?: Kept): Promise<CellsAt> {
   const cells = new Map<string, Uint8Array>()
@@ -48,7 +52,9 @@ async function readOpenCells(
   keys: string[],
   beside?: CellsBeside,
 ): Promise<Extract<CellsRead, { kind: 'read' }>> {
-  const read = await store.reads.readCells(room.id, room.inc, beside === undefined ? { keys } : { keys, beside })
+  let read: CellsRead
+  if (beside === undefined) read = await store.reads.readCells(room.id, room.inc, { keys })
+  else read = await store.reads.readCells(room.id, room.inc, { keys, beside })
   if (read.kind === 'stale-incarnation') throw roomClosedError(room.id)
   return read
 }

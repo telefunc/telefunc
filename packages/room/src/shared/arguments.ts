@@ -52,7 +52,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function ownMessage(value: unknown): unknown {
   return parse(stringify(value))
 }
-/** A delivered value of the listener's own, which it may write into or transfer without touching another's. */
+/** A delivered value of the listener's own, which it may write into or
+ *  transfer without touching another's. */
 function ownDelivered<T>(value: T): T {
   if (typeof value !== 'object' || value === null) return value
   if (value instanceof Uint8Array) return new Uint8Array(value) as T
@@ -77,7 +78,8 @@ function unknownLeaveCause(): LeaveCause {
   return ownLeaveCause({ type: 'unknown' })
 }
 function removedCause(reason: unknown): LeaveCause {
-  return ownLeaveCause(reason === undefined ? { type: 'removed' } : { type: 'removed', reason })
+  if (reason === undefined) return ownLeaveCause({ type: 'removed' })
+  return ownLeaveCause({ type: 'removed', reason })
 }
 /** Validate and own a `setMeta()`/`updateMeta()` argument. */
 function ownMetaArgument(value: ParticipantMeta, what: string): ParticipantMeta {
@@ -85,7 +87,8 @@ function ownMetaArgument(value: ParticipantMeta, what: string): ParticipantMeta 
   return ownMetadata(value)
 }
 function recipientId(to: string | Sender): string {
-  const id: unknown = typeof to === 'object' && to !== null ? to.id : to
+  let id: unknown = to
+  if (typeof to === 'object' && to !== null) id = to.id
   assertUsage(typeof id === 'string', 'send() recipient should be a participant or its id')
   return id
 }
@@ -102,11 +105,19 @@ function assertParticipantIdentity(identity: unknown, where: string): asserts id
     `${where} should be a non-empty well-formed string`,
   )
 }
-/** An option the call doesn't have, a misspelled one included, would otherwise be ignored silently. */
+/** An option the call doesn't have, a misspelled one included, would
+ *  otherwise be ignored silently. */
 function assertKnownOptions(options: object | null | undefined, known: readonly string[], what: string): void {
-  for (const key of Object.keys(options ?? {})) assertUsage(known.includes(key), `Unknown ${what} option: ${key}`)
+  for (const key of Object.keys(options ?? {})) {
+    assertUsage(known.includes(key), `Unknown ${what} option: ${key}`)
+  }
 }
-type NormalizedJoinOptions = { meta: ParticipantMeta; selfDelivery: boolean; identity: string | null; hidden: boolean }
+type NormalizedJoinOptions = {
+  meta: ParticipantMeta
+  selfDelivery: boolean
+  identity: string | null
+  hidden: boolean
+}
 /** Validates `join(options)` and resolves each option's default. */
 function normalizeJoinOptions(options: JoinOptions | undefined): NormalizedJoinOptions {
   assertUsage(options === undefined || isRecord(options), 'join() options should be an object')
@@ -117,7 +128,9 @@ function normalizeJoinOptions(options: JoinOptions | undefined): NormalizedJoinO
     options?.selfDelivery === undefined || typeof options.selfDelivery === 'boolean',
     'join() options.selfDelivery should be a boolean',
   )
-  if (options?.identity !== undefined) assertParticipantIdentity(options.identity, 'join() options.identity')
+  if (options?.identity !== undefined) {
+    assertParticipantIdentity(options.identity, 'join() options.identity')
+  }
   assertUsage(
     options?.hidden === undefined || typeof options.hidden === 'boolean',
     'join() options.hidden should be a boolean',

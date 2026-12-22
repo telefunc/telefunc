@@ -49,8 +49,8 @@ const MEMBER_MUTATIONS = {
   'req-private': 'sendPrivate',
 } as const
 
-/** A stub's client library sends only these shapes, so anything else comes from a broken or hostile peer
- *  and ends its connection. */
+/** A stub's client library sends only these shapes, so anything else comes from a broken
+ *  or hostile peer and ends its connection. */
 function malformed(what: string): never {
   throw new ProtocolViolationError(`malformed Room ${what}`)
 }
@@ -122,8 +122,8 @@ function decodeRoomDeclaration(value: unknown): RoomDeclaration {
   return { __r: 'dm-reply', ackId: text(decl.ackId, 'DM reply'), reply: decodeDmReply(decl.reply) }
 }
 
-/** A page's `RoomWantParts`, none before its first member or track want: the members, and the pairs as wants to turn
- *  on. */
+/** A page's `RoomWantParts`, none before its first member or track want: the members,
+ *  and the pairs as wants to turn on. */
 function decodeRoomWantParts(value: unknown): { members: Set<string>; tracks: BinaryWantChange[] } {
   if (value === undefined) return { members: new Set(), tracks: [] }
   const parts = record(value, 'want parts')
@@ -140,7 +140,8 @@ function decodeRoomWantParts(value: unknown): { members: Set<string>; tracks: Bi
   return { members, tracks }
 }
 
-/** A client-supplied reply, rebuilt field by field so no other key rides into the `dm-ack` envelope. */
+/** A client-supplied reply, rebuilt field by field so no other key rides
+ *  into the `dm-ack` envelope. */
 function decodeDmReply(value: unknown): RoomResult {
   const reply = record(value, 'DM reply')
   if (reply.ok === true) return { ok: true, value: reply.value }
@@ -158,7 +159,11 @@ function decodeDmReply(value: unknown): RoomResult {
 function decodeRoomPublish(value: unknown): RoomDataPublish {
   const publish = record(value, 'publish')
   if (publish.__r !== 'data') malformed('publish')
-  const decoded: RoomDataPublish = { __r: 'data', from: memberId(publish.from, 'publish'), data: publish.data }
+  const decoded: RoomDataPublish = {
+    __r: 'data',
+    from: memberId(publish.from, 'publish'),
+    data: publish.data,
+  }
   if (optionalTrue(publish.retain, 'publish retain')) decoded.retain = true
   return decoded
 }
@@ -198,7 +203,8 @@ function decodeParticipantRequest(value: unknown): ParticipantStubRequest {
   return malformed('participant request')
 }
 
-/** A member's meta, attributes, DM or package message request, as both stubs decode it; a Room stub's also names the acting member. */
+/** A member's meta, attributes, DM or package message request, as both stubs decode it; a
+ *  Room stub's also names the acting member. */
 function decodeMemberMutation(kind: MemberMutationRequest['__r'], req: Record<string, unknown>): MemberMutationRequest {
   switch (kind) {
     case 'req-set-meta':

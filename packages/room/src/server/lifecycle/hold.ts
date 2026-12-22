@@ -1,7 +1,8 @@
 export { newHoldConfig, newRoomHold, holdDelta, afterHoldChange, scheduleNewRoomClose, maintainHold, cancelClose }
 
-// An unheld room closes on its own: the server whose write leaves it unheld closes it on a timer, and the head's lapse,
-// which every heartbeat on the room keeps ahead, removes it if no server is left to.
+// An unheld room closes on its own: the server whose write leaves it unheld closes
+// it on a timer, and the head's lapse, which every heartbeat on the room keeps
+// ahead, removes it if no server is left to.
 
 import { unrefTimer } from 'telefunc/__internal'
 import { assert } from '../../utils/assert.js'
@@ -22,24 +23,30 @@ assertIsNotBrowser()
 /** What holds a room (its non-hidden members and pages' views), and how many joins it had. */
 type HoldCounts = { holds: number; joins: number }
 
-/** `closesIn` is set while nothing holds the room: how long after `readAt` it closes, its unheld timeout counted from
- *  the last hold change. `readAt` is on the authority's clock, which an app server's may differ from. */
+/** `closesIn` is set while nothing holds the room: how long after `readAt` it closes, its
+ *  unheld timeout counted from the last hold change. `readAt` is on the authority's
+ *  clock, which an app server's may differ from. */
 type HoldRecord = HoldConfig & HoldCounts & { closesIn?: number; readAt: number }
 
 type HoldChange = { before: HoldCounts; after: HoldRecord }
 
-/** A write's change to the hold counts: the counts it commits, and the change they made once committed. */
-type HoldDelta = { counts: CellCount[]; after(counters: ReadonlyMap<string, CellCounter>): HoldChange | null }
+/** A write's change to the hold counts: the counts it commits, and the
+ *  change they made once committed. */
+type HoldDelta = {
+  counts: CellCount[]
+  after(counters: ReadonlyMap<string, CellCounter>): HoldChange | null
+}
 
 function newHoldConfig(emptyTimeout: number, departureTimeout: number): HoldConfig | null {
   if (emptyTimeout === Infinity && departureTimeout === Infinity) return null
   return { emptyTimeout, departureTimeout }
 }
 
-/** Adds `delta` holds, and one join when `joining`; each count creates a counter it lacks, and the commit returns
- *  them. A room without hold timeouts counts nothing. */
+/** Adds `delta` holds, and one join when `joining`; each count creates a counter it
+ *  lacks, and the commit returns them. A room without hold timeouts counts nothing. */
 function holdDelta(config: HoldConfig | null, delta: number, opts?: { joining?: boolean }): HoldDelta {
-  const joins = opts?.joining ? 1 : 0
+  let joins = 0
+  if (opts?.joining) joins = 1
   if (config === null) return { counts: [], after: () => null }
   return {
     counts: [
@@ -53,21 +60,28 @@ function holdDelta(config: HoldConfig | null, delta: number, opts?: { joining?: 
   }
 }
 
-/** The record from both counters, which every count creates. Without `readAt` (after an exchange), the record is as of
- *  the counters' last change. */
+/** The record from both counters, which every count creates. Without `readAt` (after an
+ *  exchange), the record is as of the counters' last change. */
 function holdRecord(config: HoldConfig, counters: ReadonlyMap<string, CellCounter>, readAt?: number): HoldRecord {
   const holds = counters.get(HOLDS_CELL_KEY)
   const joins = counters.get(JOINS_CELL_KEY)
   assert(holds !== undefined && joins !== undefined)
   const at = readAt ?? Math.max(holds.changedAt, joins.changedAt)
   const { emptyTimeout, departureTimeout } = config
-  const record: HoldRecord = { emptyTimeout, departureTimeout, holds: holds.value, joins: joins.value, readAt: at }
+  const record: HoldRecord = {
+    emptyTimeout,
+    departureTimeout,
+    holds: holds.value,
+    joins: joins.value,
+    readAt: at,
+  }
   const timeout = unheldTimeout(record)
   if (record.holds <= 0 && timeout !== Infinity) record.closesIn = holds.changedAt + timeout - at
   return record
 }
 
-/** Null once the incarnation is gone, and for a room without hold timeouts, which counts nothing. */
+/** Null once the incarnation is gone, and for a room without hold
+ *  timeouts, which counts nothing. */
 async function readHoldRecord({ id, inc, hold }: RoomIncarnation): Promise<HoldRecord | null> {
   if (hold === null) return null
   const read = await getRoomPlane().direct.reads.readCells(id, inc, { keys: [HOLDS_CELL_KEY, JOINS_CELL_KEY] })
@@ -78,10 +92,12 @@ async function readHoldRecord({ id, inc, hold }: RoomIncarnation): Promise<HoldR
 }
 
 function unheldTimeout({ joins, emptyTimeout, departureTimeout }: HoldConfig & HoldCounts): number {
-  return joins > 0 ? departureTimeout : emptyTimeout
+  if (joins > 0) return departureTimeout
+  return emptyTimeout
 }
 
-/** After a committed hold change: an unheld room gets its close timer, a newly held one its lapse pushed out. */
+/** After a committed hold change: an unheld room gets its close timer, a
+ *  newly held one its lapse pushed out. */
 function afterHoldChange(room: RoomIncarnation, change: HoldChange | null): void {
   if (change === null) return
   const { before, after } = change
@@ -91,21 +107,25 @@ function afterHoldChange(room: RoomIncarnation, change: HoldChange | null): void
   }
 }
 
-/** A new room's hold, which the exchange creating its head writes with it: both counters, and the head's lapse just
- *  after the room would close, as nothing holds it yet. */
+/** A new room's hold, which the exchange creating its head writes with it: both counters,
+ *  and the head's lapse just after the room would close, as nothing holds it yet. */
 function newRoomHold(hold: HoldConfig | null): Pick<HeadNext, 'counts' | 'ttlMs'> {
   if (hold === null) return {}
   const { counts } = holdDelta(hold, 0)
-  return hold.emptyTimeout === Infinity ? { counts } : { counts, ttlMs: hold.emptyTimeout + ROOM_LAPSE_AFTER_CLOSE_MS }
+  if (hold.emptyTimeout === Infinity) return { counts }
+  return { counts, ttlMs: hold.emptyTimeout + ROOM_LAPSE_AFTER_CLOSE_MS }
 }
 
 /** A new room nothing holds yet closes `emptyTimeout` after its creation. */
 function scheduleNewRoomClose(room: RoomIncarnation): void {
-  if (room.hold !== null && room.hold.emptyTimeout !== Infinity) scheduleClose(room, room.hold.emptyTimeout)
+  if (room.hold !== null && room.hold.emptyTimeout !== Infinity) {
+    scheduleClose(room, room.hold.emptyTimeout)
+  }
 }
 
-/** Each heartbeat, after it reaped lapsed leases: keeps a held room's lapse ahead, or arms the close of
- *  an unheld one, whose timer's server may be gone. `head` is the head the heartbeat read. */
+/** Each heartbeat, after it reaped lapsed leases: keeps a held room's lapse
+ *  ahead, or arms the close of an unheld one, whose timer's server may be gone.
+ *  `head` is the head the heartbeat read. */
 async function maintainHold(room: RoomIncarnation, head: RoomHead): Promise<void> {
   const record = await readHoldRecord(room)
   if (record === null) return
@@ -113,9 +133,10 @@ async function maintainHold(room: RoomIncarnation, head: RoomHead): Promise<void
   else await extendLapse(room, record, { head })
 }
 
-/** A held room's head lapses once its holders' leases would have lapsed and its timeout passed, plus a heartbeat. Each
- *  heartbeat pushes it out when less than that is left. A first hold always writes: the head lapses as a new
- *  room's until then. A `head` already read saves the first read; if it changed since, the exchange reads it again. */
+/** A held room's head lapses once its holders' leases would have lapsed and its timeout
+ *  passed, plus a heartbeat. Each heartbeat pushes it out when less than that is left. A
+ *  first hold always writes: the head lapses as a new room's until then. A `head` already
+ *  read saves the first read; if it changed since, the exchange reads it again. */
 async function extendLapse(
   { id, inc }: RoomIncarnation,
   record: HoldRecord,
@@ -124,7 +145,7 @@ async function extendLapse(
   const firstHold = opts?.firstHold === true
   let known = opts?.head
   const timeout = unheldTimeout(record)
-  const ttlMs = timeout === Infinity ? undefined : ROOM_LEASE_TTL_MS + timeout + 2 * ROOM_HEARTBEAT_INTERVAL_MS
+  const ttlMs = heldHeadTtl(timeout)
   const { direct } = getRoomPlane()
   await retryCompareExchange(async () => {
     const head = known ?? (await direct.reads.readHead(id))
@@ -133,18 +154,30 @@ async function extendLapse(
     const { expiresAt } = head
     if (!firstHold && ttlMs === undefined && expiresAt === undefined) return
     const bothLapse = ttlMs !== undefined && expiresAt !== undefined
-    if (!firstHold && bothLapse && expiresAt >= record.readAt + ttlMs - ROOM_HEARTBEAT_INTERVAL_MS) return
+    if (!firstHold && bothLapse && expiresAt >= record.readAt + ttlMs - ROOM_HEARTBEAT_INTERVAL_MS) {
+      return
+    }
     const result = await direct.compareExchangeHead(
       id,
       { form: 'rev', rev: head.rev },
-      { head: { rev: crypto.randomUUID(), currentInc: inc, state: 'open', config: head.config }, ttlMs },
+      {
+        head: { rev: crypto.randomUUID(), currentInc: inc, state: 'open', config: head.config },
+        ttlMs,
+      },
     )
-    return result.kind === 'conflict' ? EXCHANGE_CONFLICT : undefined
+    if (result.kind === 'conflict') return EXCHANGE_CONFLICT
+    return undefined
   })
 }
 
-/** One close timer per room in this process, with the incarnation it closes; it checks the record again when it
- *  fires. */
+/** The `ttlMs` of a held room's head: none where its timeout never ends. */
+function heldHeadTtl(timeout: number): number | undefined {
+  if (timeout === Infinity) return undefined
+  return ROOM_LEASE_TTL_MS + timeout + 2 * ROOM_HEARTBEAT_INTERVAL_MS
+}
+
+/** One close timer per room in this process, with the incarnation it closes; it
+ *  checks the record again when it fires. */
 function createGlobalObject() {
   return {
     closeTimers: new Map<string, { inc: string; timer: ReturnType<typeof setTimeout> }>(),

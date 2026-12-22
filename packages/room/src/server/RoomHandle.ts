@@ -46,7 +46,8 @@ import type { RoomGuards } from './roomStatics.js'
 import { ServerLocalParticipant } from './ServerLocalParticipant.js'
 assertIsNotBrowser()
 
-/** A server participant admitted in a call, whose after-join hook is still to run (`RoomHandle.finishJoin()`). */
+/** A server participant admitted in a call, whose after-join hook is still
+ *  to run (`RoomHandle.finishJoin()`). */
 type ServerJoin = { admission: Admission; participant: ServerLocalParticipant }
 
 type RoomHandleOptions = {
@@ -63,21 +64,24 @@ type RoomHandleOptions = {
   hosting: RoomHosting
 }
 
-/** One `Room.get()`'s handle on a room: its guards, its tail, the stubs it opened, its participants and its listeners,
- *  over this process's one view of the room, which every handle to it shares. Each serialization opens a fresh stub. */
+/** One `Room.get()`'s handle on a room: its guards, its tail, the stubs it opened, its
+ *  participants and its listeners, over this process's one view of the room, which every
+ *  handle to it shares. Each serialization opens a fresh stub. */
 class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStateOwner, AdmissionsOwner {
   /** Every authority check and member write carries this incarnation,
    *  rejecting stale handles after recreate. */
   readonly incarnation: RoomIncarnation
   /** What this process shares of the incarnation. */
   readonly replica: RoomReplica
-  // Update handle ownership and reconsider lanes in the same turn: the replica derives the lanes from it.
+  // Update handle ownership and reconsider lanes in the same turn: the
+  // replica derives the lanes from it.
   /** `Room.get({ tail: true })`'s hold until a stub attaches and takes it. */
   private tail: TailHold | null = null
   private declaredGuards: RoomGuards | null = null
   /** This handle's listeners over the replica's model. */
   readonly state: RoomState
-  /** The app's participants of the room, which the user's `Room` and the handle's participants hand out. */
+  /** The app's participants of the room, which the user's `Room` and the
+   *  handle's participants hand out. */
   readonly remotes: RoomRemotes
   readonly local: LocalHolder
   private readonly stubs = new Set<RoomStub>()
@@ -101,7 +105,12 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
     this.remotes = new RoomRemotes({ state: this.state, adder: 'app' })
     this.local = new LocalHolder({ state: this.state, participants: this.localParticipants })
     this.admissions = new Admissions({ owner: this, replica, lanePlan, hosting })
-    this.writes = new RoomWrites({ owner: this, replica, acks, localParticipants: this.localParticipants })
+    this.writes = new RoomWrites({
+      owner: this,
+      replica,
+      acks,
+      localParticipants: this.localParticipants,
+    })
   }
 
   messageMemory(): MemoryAccount {
@@ -135,7 +144,8 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
     return await this.finishJoin(joining)
   }
 
-  /** A server participant's join, as steps of the call `store` is of; `finishJoin()` finishes it once that call answered. */
+  /** A server participant's join, as steps of the call `store` is of; `finishJoin()`
+   *  finishes it once that call answered. */
   async admitParticipant(
     store: RoomStore,
     { meta, selfDelivery, identity, hidden }: NormalizedJoinOptions,
@@ -154,14 +164,15 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
     return { admission, participant }
   }
 
-  /** The participant `admitParticipant()` admitted, after its after-join hook: app code after the join's call answered. */
+  /** The participant `admitParticipant()` admitted, after its after-join hook: app
+   *  code after the join's call answered. */
   async finishJoin({ admission, participant }: ServerJoin): Promise<LocalParticipant> {
     await this.admissions.afterJoin(admission)
     return participant
   }
 
-  /** A member's request: from its participant here, from a page that joined through a stub, or from a page holding
-   *  its participant. */
+  /** A member's request: from its participant here, from a page that joined through a
+   *  stub, or from a page holding its participant. */
   async request(id: string, req: MemberRequest): Promise<unknown> {
     switch (req.__r) {
       case 'req-leave':
@@ -185,11 +196,10 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
   publishFrame(framed: Uint8Array): Promise<ChannelPublishAck> {
     const frame = decodeBinaryFrame(framed)
     assert(frame !== null)
-    return this.writes.publishBinaryFrame({
-      frame,
-      framed,
-      message: frame.text ? decodeFrameMessage(frame) : frame.payload,
-    })
+    let message: unknown
+    if (frame.text) message = decodeFrameMessage(frame)
+    else message = frame.payload
+    return this.writes.publishBinaryFrame({ frame, framed, message })
   }
 
   async removeMember(id: string, cause: LeaveCause): Promise<void> {
@@ -198,7 +208,8 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
     this.model.applyLeave(id, cause)
   }
 
-  /** The member's holder is gone: ownership ends even if eviction fails, which the heartbeat then retries. */
+  /** The member's holder is gone: ownership ends even if eviction fails,
+   *  which the heartbeat then retries. */
   async removeDepartedMember(id: string): Promise<void> {
     if (this.model.closed) return // close() already removed everyone
     const cause = { type: 'disconnected' } as const
@@ -206,12 +217,14 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
     this.model.applyLeave(id, cause)
   }
 
-  /** A room whose close hasn't reached this process fails at its join operation, with the same error. */
+  /** A room whose close hasn't reached this process fails at its join
+   *  operation, with the same error. */
   private assertNotKnownClosed(): void {
     if (this.model.closed) throw roomClosedError(this.id)
   }
 
-  /** What the lane carried for this handle's own listeners, or for its tail while no stub took it. */
+  /** What the lane carried for this handle's own listeners, or for its
+   *  tail while no stub took it. */
   relayData(serialized: string, event: RoomDataEnvelope, info: OrderingInfo): void {
     this.local.relayText(event, info, serialized)
     if (this.stubs.size === 0) this.tail?.push({ serialized, ord: info, from: event.from })
@@ -227,7 +240,8 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
     this.localParticipants.get(id)?._metaRewound()
   }
 
-  /** A member this handle owns left: its participant ends, and its admission, if under way, is abandoned. */
+  /** A member this handle owns left: its participant ends, and its
+   *  admission, if under way, is abandoned. */
   memberLeft(id: string, cause: LeaveCause): void {
     const local = this.localParticipants.get(id)
     if (local) {
@@ -238,7 +252,8 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
     this.admissions.abandon(id)
   }
 
-  /** The room closed: the replica already applied and relayed `closed`. Its members leave as the page's do. */
+  /** The room closed: the replica already applied and relayed `closed`.
+   *  Its members leave as the page's do. */
   teardown(): void {
     const cause = this.model.closedCause
     assert(cause)
@@ -249,10 +264,12 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
     for (const stub of this.stubs) closeAfterReconnectWindow(stub.end)
   }
 
-  /** A DM for a member this handle owns, routed to its holder: a server participant or its client stub. */
+  /** A DM for a member this handle owns, routed to its holder: a server
+   *  participant or its client stub. */
   onDm(envelope: RoomDmEnvelope, serialized: string, info: OrderingInfo): void {
     const holder = this.holderOf(envelope.to)
-    // A client that joined through a stub gets the DM relayed (its `ackId` rides along) and answers with `dm-reply`.
+    // A client that joined through a stub gets the DM relayed (its `ackId`
+    // rides along) and answers with `dm-reply`.
     if (holder instanceof RoomStub) {
       if (envelope.fromMetaSeq !== undefined) {
         this.replica.applyStamp(envelope.from, envelope)
@@ -264,8 +281,9 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
     const msg = inboxMessageFromWire(envelope)
     const { ackId } = envelope
     if (ackId === undefined) return holder._deliverMessage(msg)
-    // A server participant, or one a client holds (its forwarder answers): the reply goes to the sender's inbox, and a
-    // client holding the participant closes once the reply is out, so its leave comes after it.
+    // A server participant, or one a client holds (its forwarder answers): the reply
+    // goes to the sender's inbox, and a client holding the participant closes once the
+    // reply is out, so its leave comes after it.
     const replied = this.publishDmReply(holder._deliverMessageAck(msg), envelope.from, ackId)
     holder._trackReply(replied)
     void replied.catch(reportRoomError)
@@ -299,15 +317,25 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
     void this.replica.tailChanged(this)
   }
 
-  /** A client's view of this room, with its members, at the page `page` names (`PageIndex.place`). It attaches before
-   *  the snapshot, so every later event relays and every earlier one is in the snapshot. */
+  /** A client's view of this room, with its members, at the page `page` names
+   *  (`PageIndex.place`). It attaches before the snapshot, so every later event relays
+   *  and every earlier one is in the snapshot. */
   openStub({
     end,
     publishShield,
     grantedHidden,
     page,
   }: Omit<RoomStubOptions, 'room' | 'roster'> & { page: string }): RoomSnapshotMetadata {
-    this.attachStub(new RoomStub({ room: this, roster: this.roster, end, publishShield, grantedHidden }), page)
+    this.attachStub(
+      new RoomStub({
+        room: this,
+        roster: this.roster,
+        end,
+        publishShield,
+        grantedHidden,
+      }),
+      page,
+    )
     const model = this.model
     const members = model.visibleEntries().map((entry) => model.memberSnapshot(entry.id))
     return {
@@ -330,15 +358,19 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
   }
 
   setHeldConnected(stub: RoomStub, connected: boolean): void {
-    // A member whose join is under way is skipped: its record takes the wire's state when the join applies.
-    for (const id of stub.heldMembers()) if (!this.admissions.has(id)) this.setMemberConnected(id, connected)
+    // A member whose join is under way is skipped: its record takes the
+    // wire's state when the join applies.
+    for (const id of stub.heldMembers()) {
+      if (!this.admissions.has(id)) this.setMemberConnected(id, connected)
+    }
   }
 
   private setMemberConnected(id: string, connected: boolean): void {
     void this.writes.setMemberConnected(id, connected).catch(reportRoomError)
   }
 
-  /** The stub's view ended, or its page's last participant of the room was removed: it relays nothing more. */
+  /** The stub's view ended, or its page's last participant of the room was
+   *  removed: it relays nothing more. */
   detachStub(stub: RoomStub): void {
     if (!this.stubs.delete(stub)) return
     stub.endTail()
@@ -390,7 +422,9 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
       case 'text':
         return this.onHolderTextChanged(this.local, this.local.textChanged(change.member, change.on))
       case 'track':
-        if (this.local.applyBinary(change.change)) this.onHolderBinaryChanged(this.local, change.change)
+        if (this.local.applyBinary(change.change)) {
+          this.onHolderBinaryChanged(this.local, change.change)
+        }
     }
   }
 
@@ -398,14 +432,15 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
     handleCallbackBug(error)
   }
 
-  /** A holder's text wants changed (`before` is `null` when none did): replan, then replay the retained
-   *  frame it now wants. */
+  /** A holder's text wants changed (`before` is `null` when none did): replan, then
+   *  replay the retained frame it now wants. */
   onHolderTextChanged(holder: LaneHolder, before: TextWantsChange | null): void {
     if (this.holdsLanes(holder)) this.lanePlan.textChanged(holder, before?.members.keys() ?? [])
     if (before) void this.replica.replayText(holder, before).catch(reportRoomError)
   }
 
-  /** One of a holder's binary wants changed: replan the pairs it covers, then replay what it now wants. */
+  /** One of a holder's binary wants changed: replan the pairs it covers,
+   *  then replay what it now wants. */
   onHolderBinaryChanged(holder: LaneHolder, change: BinaryWantChange): void {
     if (this.holdsLanes(holder)) this.lanePlan.binaryChanged(holder, change)
     if (change.on) void this.replica.replayBinary(holder, change).catch(reportRoomError)
@@ -416,12 +451,14 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
     return holder === this.local || (holder instanceof RoomStub && this.stubs.has(holder))
   }
 
-  /** Whether this handle observes the room: a client stub, a participant, or a listener besides the package fields'. */
+  /** Whether this handle observes the room: a client stub, a participant, or a
+   *  listener besides the package fields'. */
   isObserved(): boolean {
     return this.stubs.size > 0 || this.localParticipants.size > 0 || this.state.ownListenerCount > 0
   }
 
-  /** Runs the package fields on the handle's view while it is observed, and stops them once it isn't. */
+  /** Runs the package fields on the handle's view while it is observed,
+   *  and stops them once it isn't. */
   syncFields(): void {
     if (this.isObserved()) this.state.attachFields()
     else this.state.detachFields()

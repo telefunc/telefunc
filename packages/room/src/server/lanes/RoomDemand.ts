@@ -10,23 +10,30 @@ import type { PublishedTracks } from './PublishedTracks.js'
 import { WhoScopes } from './WhoScopes.js'
 import type { DemandChange, TrackWatch } from '../../shared/protocol.js'
 
-/** The reporters of an entry, each with the generation (`Reporter.generation`) it last told the entry in. */
+/** The reporters of an entry, each with the generation
+ *  (`Reporter.generation`) it last told the entry in. */
 type Leases = Map<string, number>
-/** A reporter's entry of one track of every member: the members it doesn't receive that track from, and whether it
- *  receives it only of the members it fetches by member. */
+/** A reporter's entry of one track of every member: the members it doesn't receive that
+ *  track from, and whether it receives it only of the members it fetches by member. */
 type TrackLease = { instance: string; generation: number; except: Set<string>; byMember: boolean }
 type TrackLeases = Map<string, TrackLease>
 /** `undefined` where `instance` holds no lease. */
-type TrackLeaseChange = { instance: string; was: TrackLease | undefined; now: TrackLease | undefined }
-/** Another process that tells demand. `expiresAt`: its lease on all it told, which each of its pages renews, so a
- *  crashed process lapses. `page`: the number of its last page, so a page this process missed shows as a gap.
- *  `generation`: how many times it told everything again. `asked`: whether this process asked it to since. */
+type TrackLeaseChange = {
+  instance: string
+  was: TrackLease | undefined
+  now: TrackLease | undefined
+}
+/** Another process that tells demand. `expiresAt`: its lease on all it told, which each
+ *  of its pages renews, so a crashed process lapses. `page`: the number of its last page,
+ *  so a page this process missed shows as a gap. `generation`: how many times it told
+ *  everything again. `asked`: whether this process asked it to since. */
 type Reporter = { expiresAt: number; page: number; generation: number; asked: boolean }
 /** A reporter's entry as it told it: started or stopped (`on`), in its `generation`. */
 type Report = { instance: string; on: boolean; generation: number }
 /** Whether a reporter's lease, last told in `generation`, is dropped. */
 type LeaseDropped = (instance: string, generation: number) => boolean
-/** A who-entry of one scope (see `WhoEntry`): its page, the participant it names if any, and its reporters. */
+/** A who-entry of one scope (see `WhoEntry`): its page, the participant it
+ *  names if any, and its reporters. */
 type Who = { page: string; by: string | undefined; leases: Leases }
 /** A scope's who-entries, by page and participant. */
 type WhoScope = Map<string, Who>
@@ -41,9 +48,10 @@ type RoomDemandOptions = {
   publishedTracks: PublishedTracks
 }
 
-/** The demand for the members a process owns: every process's reports, each process's leased, and who receives each
- *  owned member's track, told as it changes. Who-entries say who at a page receives what; a reporter's entry counts for
- *  a pair while that reporter's delivery entries say it receives the pair. */
+/** The demand for the members a process owns: every process's reports, each process's
+ *  leased, and who receives each owned member's track, told as it changes. Who-entries
+ *  say who at a page receives what; a reporter's entry counts for a pair while that
+ *  reporter's delivery entries say it receives the pair. */
 class RoomDemand {
   /** The other processes telling demand; this process's entries are never leased. */
   private readonly reporters = new Map<string, Reporter>()
@@ -58,7 +66,8 @@ class RoomDemand {
   private readonly who = new WhoScopes<Who>()
   /** Per owned member, who receives each of its tracks as last told. */
   private readonly told = new Map<string, Map<string, TrackWatch>>()
-  /** Per track, the owned members whose `wanted` may have changed, or `EVERY_MEMBER`: all of them. */
+  /** Per track, the owned members whose `wanted` may have changed, or
+   *  `EVERY_MEMBER`: all of them. */
   private readonly due = new Map<string, Set<string> | EveryMember>()
   private settling = false
 
@@ -70,9 +79,9 @@ class RoomDemand {
     this.publishedTracks = publishedTracks
   }
 
-  /** Another process's page, which renews its lease, and whether to ask that process to tell everything again: once a
-   *  page count skips one, until it does or its next page is only a renewal; what it tells again replaces what it told
-   *  before. */
+  /** Another process's page, which renews its lease, and whether to ask that process to
+   *  tell everything again: once a page count skips one, until it does or its next page
+   *  is only a renewal; what it tells again replaces what it told before. */
   applyPage(page: RoomDemandPage): boolean {
     const { instance } = page
     const reporter = getOrCreate(this.reporters, instance, () => ({
@@ -99,27 +108,36 @@ class RoomDemand {
       }
     }
     // A renewal while asked means the ask or its answer was lost.
-    const asksAgain = reporter.asked ? page.wants.length === 0 : !continues
+    let asksAgain: boolean
+    if (reporter.asked) asksAgain = page.wants.length === 0
+    else asksAgain = !continues
     if (tellsAgain || !asksAgain) return false
     reporter.asked = true
     return true
   }
 
-  /** Drops what the other processes told, read from a demand lane this one no longer subscribes. It owns no member
-   *  then, so only track leases are held. */
+  /** Drops what the other processes told, read from a demand lane this one no longer
+   *  subscribes. It owns no member then, so only track leases are held. */
   forgetLeased(): void {
     for (const [track, leases] of this.tracks) {
-      for (const instance of leases.keys()) if (this.reporters.has(instance)) leases.delete(instance)
+      for (const instance of leases.keys()) {
+        if (this.reporters.has(instance)) leases.delete(instance)
+      }
       if (leases.size === 0) this.tracks.delete(track)
     }
     runAll(this.dropWho((instance) => this.reporters.has(instance)))
     this.reporters.clear()
   }
 
-  /** A reporter's entry starts or stops; one from another process lasts while it renews its lease. Only a member's
-   *  owner keeps its pairs; ownership is fixed from before the member exists anywhere. */
+  /** A reporter's entry starts or stops; one from another process lasts while it
+   *  renews its lease. Only a member's owner keeps its pairs; ownership is fixed from
+   *  before the member exists anywhere. */
   take(instance: string, entry: DemandEntry, on: boolean): void {
-    const report: Report = { instance, on, generation: this.reporters.get(instance)?.generation ?? 0 }
+    const report: Report = {
+      instance,
+      on,
+      generation: this.reporters.get(instance)?.generation ?? 0,
+    }
     if (entry.kind === 'who') {
       this.takeWho(entry, report)
     } else if (entry.kind === 'track' || entry.kind === 'except') {
@@ -142,12 +160,14 @@ class RoomDemand {
     this.settle()
   }
 
-  /** A member this process owns from now on is received on each track reported of every member, unless excepted. */
+  /** A member this process owns from now on is received on each track
+   *  reported of every member, unless excepted. */
   owned(member: string): void {
     for (const track of this.tracks.keys()) this.queueAndSettle(track, member)
   }
 
-  /** The member publishes on a named track it didn't before, which a report of its every track covers from now on. */
+  /** The member publishes on a named track it didn't before, which a report of
+   *  its every track covers from now on. */
   published(member: string, track: string): void {
     if (!this.members.has(member)) return
     this.queueAndSettle(track, member)
@@ -157,7 +177,9 @@ class RoomDemand {
   *expire(): Generator<void> {
     const now = performance.now()
     const lapsed = new Set<string>()
-    for (const [instance, { expiresAt }] of this.reporters) if (expiresAt <= now) lapsed.add(instance)
+    for (const [instance, { expiresAt }] of this.reporters) {
+      if (expiresAt <= now) lapsed.add(instance)
+    }
     if (lapsed.size === 0) return
     for (const instance of lapsed) this.reporters.delete(instance)
     yield* this.drop((instance) => lapsed.has(instance))
@@ -244,7 +266,8 @@ class RoomDemand {
     this.told.delete(member)
   }
 
-  /** The room closed: it holds no demand from now on, so its members' leaves forget nothing one at a time. */
+  /** The room closed: it holds no demand from now on, so its members'
+   *  leaves forget nothing one at a time. */
   close(): void {
     this.reporters.clear()
     this.pairs.clear()
@@ -267,7 +290,10 @@ class RoomDemand {
   /** Queues each owned member's track the scope covers: `undefined` for every one. */
   private queueCovered(member: string | undefined, track: string | undefined): void {
     if (track !== undefined) return this.queue(track, member ?? EVERY_MEMBER)
-    for (const owned of member === undefined ? this.ownedMembers.keys() : [member]) {
+    let owners: Iterable<string>
+    if (member === undefined) owners = this.ownedMembers.keys()
+    else owners = [member]
+    for (const owned of owners) {
       for (const ownedTrack of this.everyTrackOf(owned)) this.queue(ownedTrack, owned)
     }
   }
@@ -278,7 +304,8 @@ class RoomDemand {
   ): void {
     const leases = this.tracks.get(entry.track)
     const held = leases?.get(instance)
-    // A member's change follows its track's entry; a lease this process lost comes whole with the generation it asks.
+    // A member's change follows its track's entry; a lease this process lost
+    // comes whole with the generation it asks.
     if (entry.kind === 'except') {
       if (held === undefined) return
       toggle(held.except, entry.member, on)
@@ -301,9 +328,10 @@ class RoomDemand {
     this.queueLease(track, { instance, was: held, now })
   }
 
-  /** Queues the members whose `track` a change of `instance`'s lease of it from `was` to `now` may have turned: those
-   *  another reporter's lease of it of every member leaves out, else those one lease excepts and the other not when
-   *  both are fetched alike, else every member. */
+  /** Queues the members whose `track` a change of `instance`'s lease of it from
+   *  `was` to `now` may have turned: those another reporter's lease of it of every
+   *  member leaves out, else those one lease excepts and the other not when both
+   *  are fetched alike, else every member. */
   private queueLease(track: string, { instance, was, now }: TrackLeaseChange): void {
     for (const [other, lease] of this.tracks.get(track) ?? []) {
       if (other !== instance && !lease.byMember) {
@@ -321,7 +349,9 @@ class RoomDemand {
 
   /** The member, on each track `instance` fetches by member. */
   private queueFetched(instance: string, member: string): void {
-    for (const [track, leases] of this.tracks) if (leases.get(instance)?.byMember) this.queue(track, member)
+    for (const [track, leases] of this.tracks) {
+      if (leases.get(instance)?.byMember) this.queue(track, member)
+    }
   }
 
   private queue(track: string, member: string | EveryMember): void {
@@ -337,8 +367,9 @@ class RoomDemand {
     this.settle()
   }
 
-  /** Tells what is due a slice at a time, from the next microtask on, so the entries told in one turn are told as one
-   *  change; what falls due meanwhile is told in the same run. */
+  /** Tells what is due a slice at a time, from the next microtask on, so the
+   *  entries told in one turn are told as one change; what falls due
+   *  meanwhile is told in the same run. */
   private settle(): void {
     if (this.settling) return
     this.settling = true
@@ -361,7 +392,10 @@ class RoomDemand {
   private *evaluations(): Generator<void> {
     for (const [track, members] of this.due) {
       this.due.delete(track)
-      for (const member of members === EVERY_MEMBER ? this.ownedMembers.keys() : members) {
+      let due: Iterable<string>
+      if (members === EVERY_MEMBER) due = this.ownedMembers.keys()
+      else due = members
+      for (const member of due) {
         this.evaluate(member, track)
         yield
       }
@@ -381,8 +415,9 @@ class RoomDemand {
     if (change !== null) owner.deliverDemand(member, track, change)
   }
 
-  /** Who receives the owned member's track: the participants each page that receives it names but the member, and the
-   *  pages that name none of them. A reporter's who-entry counts where its delivery entries say it receives the pair. */
+  /** Who receives the owned member's track: the participants each page that receives it
+   *  names but the member, and the pages that name none of them. A reporter's who-entry
+   *  counts where its delivery entries say it receives the pair. */
   private watchOf(member: string, track: string): TrackWatch {
     const people = new Map<string, Set<string>>()
     for (const scope of this.who.covering(member, track, this.publishedTracks.has(member, track))) {
@@ -404,7 +439,9 @@ class RoomDemand {
   /** Whether the reporter's delivery entries say it receives the owned member's track. */
   private receives(instance: string, member: string, track: string): boolean {
     if (this.pairs.get(member)?.get(track)?.has(instance)) return true
-    if (this.publishedTracks.has(member, track) && this.members.get(member)?.has(instance)) return true
+    if (this.publishedTracks.has(member, track) && this.members.get(member)?.has(instance)) {
+      return true
+    }
     const lease = this.tracks.get(track)?.get(instance)
     if (lease === undefined || lease.except.has(member)) return false
     return !lease.byMember || this.fetched.get(member)?.has(instance) === true
@@ -415,7 +452,8 @@ class RoomDemand {
   }
 }
 
-/** Takes, renews or drops `instance`'s lease on `key`, and whether `key` went from held to not or back. */
+/** Takes, renews or drops `instance`'s lease on `key`, and whether `key`
+ *  went from held to not or back. */
 function lease<K>(leases: Map<K, Leases>, key: K, { instance, on, generation }: Report): boolean {
   const held = leases.get(key)
   if (on) {
@@ -435,7 +473,8 @@ function changeOf(was: TrackWatch | undefined, now: TrackWatch): DemandChange | 
   const change: DemandChange = setChange(was?.watchers, now.watchers)
   const pages = setChange(was?.pages, now.pages)
   if (pages.add || pages.remove) change.pages = pages
-  return change.add || change.remove || change.pages ? change : null
+  if (!change.add && !change.remove && !change.pages) return null
+  return change
 }
 
 /** Takes, renews or drops a reporter's lease on a who-entry, and whether the entry came or went. */
@@ -472,7 +511,9 @@ function someKey<K>(map: Map<K, unknown>, test: (key: K) => boolean): boolean {
 
 /** Drops the leases `dropped` names, and whether none is left. */
 function lapse(leases: Leases, dropped: LeaseDropped): boolean {
-  for (const [instance, generation] of leases) if (dropped(instance, generation)) leases.delete(instance)
+  for (const [instance, generation] of leases) {
+    if (dropped(instance, generation)) leases.delete(instance)
+  }
   return leases.size === 0
 }
 
