@@ -173,6 +173,7 @@ function Board({
           joined={joined}
           onSave={(input) => (editingTask ? board.editTask(editingTask, input) : board.createTask(input as TaskInput))}
           onDelete={editingTask && (() => board.deleteTask(editingTask))}
+          onDismissedError={setNotice}
           // A write that ends after its dialog was dismissed leaves the dialog opened since alone.
           onClose={() => setEditing((current) => (current === editing ? undefined : current))}
         />

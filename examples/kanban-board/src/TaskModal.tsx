@@ -32,6 +32,7 @@ function TaskModal({
   joined,
   onSave,
   onDelete,
+  onDismissedError,
   onClose,
 }: {
   task: Task | undefined
@@ -39,6 +40,7 @@ function TaskModal({
   joined: Joined | undefined
   onSave: (input: TaskEditInput | TaskInput) => Promise<void>
   onDelete: (() => Promise<void>) | undefined
+  onDismissedError: (message: string) => void
   onClose: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -68,7 +70,9 @@ function TaskModal({
   ]
 
   useEffect(() => {
-    dialog.current!.showModal()
+    const el = dialog.current
+    if (!el) throw new Error('Missing dialog element.')
+    if (!el.open) el.showModal()
   }, [])
 
   async function run(action: () => Promise<void>) {
@@ -78,7 +82,12 @@ function TaskModal({
       await action()
       onClose()
     } catch (err) {
-      setError(errorMessage(err))
+      const message = errorMessage(err)
+      if (!dialog.current) {
+        onDismissedError(message)
+        return
+      }
+      setError(message)
       setIsBusy(false)
     }
   }

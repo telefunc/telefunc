@@ -98,6 +98,7 @@ button {
 /* Controls: one height, one radius */
 
 .button {
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -168,6 +169,7 @@ button {
 }
 
 .icon-button {
+  flex: none;
   display: inline-grid;
   place-items: center;
   width: var(--control-h);
@@ -216,20 +218,26 @@ button {
   position: relative;
   z-index: 20;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  height: 52px;
-  padding: 0 20px;
+  gap: 8px 12px;
+  min-height: 52px;
+  padding: 8px 20px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
 
 .header__group {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  min-width: 0;
+  max-width: 100%;
+}
+
+.header__group--end {
+  margin-left: auto;
 }
 
 .brand-logo {
@@ -260,10 +268,12 @@ button {
 
 .presence {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  height: var(--control-h);
-  padding: 0 8px 0 10px;
+  gap: 4px 8px;
+  min-height: var(--control-h);
+  max-width: 100%;
+  padding: 1px 8px 1px 10px;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--canvas);
@@ -434,7 +444,7 @@ button {
 /* As wide as its columns when they overflow: remote cursors are placed across the board's box. */
 .board--all {
   grid-template-columns: repeat(4, minmax(200px, 1fr));
-  min-width: calc(4 * 200px + 3 * 12px);
+  min-width: calc(4 * 200px + 3 * 14px);
 }
 
 .board--single {
@@ -1379,7 +1389,7 @@ dialog::backdrop {
 @media (max-width: 768px) {
   .board--all {
     grid-template-columns: repeat(4, min(80vw, 300px));
-    min-width: calc(4 * min(80vw, 300px) + 3 * 12px);
+    min-width: calc(4 * min(80vw, 300px) + 3 * 14px);
   }
   .board-scroll {
     scroll-snap-type: x mandatory;
@@ -1397,14 +1407,11 @@ dialog::backdrop {
 
 @media (max-width: 640px) {
   .header {
-    flex-wrap: wrap;
-    align-content: center;
-    row-gap: 4px;
-    height: auto;
     padding: 8px 12px;
   }
   .header__group--end {
     width: 100%;
+    margin-left: 0;
   }
   .presence {
     margin-right: auto;
