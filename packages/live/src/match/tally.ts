@@ -3,7 +3,8 @@ export { Tally }
 import type { Column } from '../core/catalog.js'
 import { compareValues, tupleKey, valueKey, type HiddenValue } from '../core/types.js'
 import { PRECISION_BUDGET, type Row } from '../core/vocabulary.js'
-import { and, COMPARISONS, FALSE, isTrue, mayBeTrue, not, NULL, or, TRUE, type Truth } from './condition.js'
+import { assert } from '../util/assert.js'
+import { and, FALSE, isTrue, mayBeTrue, not, NULL, or, satisfies, TRUE, type Truth } from './condition.js'
 import type { OperandValue } from './operands.js'
 import type { Alias } from './readShape.js'
 import type { ColumnAggregate, Comparison, SetTree, TallyShape } from './tallyShape.js'
@@ -51,7 +52,8 @@ class Tally {
     if (countRows.length > PRECISION_BUDGET) return undefined
     const tally = new Tally(shape, operands)
     for (const [json, count] of countRows) {
-      const [source, ...values] = JSON.parse(json!) as [string, ...(string | number | null)[]]
+      assert(typeof json === 'string')
+      const [source, ...values] = JSON.parse(json) as [string, ...(string | number | null)[]]
       // A number is a value of another class than its column's (`Dialect.text()`): unknown.
       const place = tally.placeOf(
         Number(source),
@@ -63,7 +65,7 @@ class Tally {
       counted.hi += Number(count)
     }
     tally.maxCounts = Math.max(MIN_MAX_COUNTS, Math.min(2 * tally.counts, PRECISION_BUDGET))
-    const { columns, groupColumns } = shape.sources[0]!
+    const { columns, groupColumns } = tally.sourceAt(0)
     const shownHidden = shape.rule.kind === 'set' ? columns.map((_, i) => i) : shape.rule.groupHidden
     for (const row of hiddenRows) {
       const texts = shownHidden.map((i) => row[i])
@@ -91,7 +93,9 @@ class Tally {
     for (const [source, { alias: sourceAlias, columns }] of this.shape.sources.entries()) {
       if (sourceAlias !== alias) continue
       if (several) {
-        touched.push(...this.dropAll(source, old!))
+        // A change to several rows tells what they had in common.
+        assert(old)
+        touched.push(...this.dropAll(source, old))
         continue
       }
       const before =
@@ -120,12 +124,16 @@ class Tally {
       }
     }
     if (this.counts > this.maxCounts) return true
-    return touched.some((group) => this.mayDiffer(this.groups.get(group)!))
+    return touched.some((key) => {
+      const group = this.groups.get(key)
+      assert(group)
+      return this.mayDiffer(group)
+    })
   }
 
   /** Every count of `source` whose values `row` may have can be down to 0; returns the groups `row` may be in. */
   private dropAll(source: number, row: Row): string[] {
-    const { columns, groupColumns } = this.shape.sources[source]!
+    const { columns, groupColumns } = this.sourceAt(source)
     const touched: string[] = []
     for (const [key, group] of this.groups) {
       if (!mayHave(row, columns.slice(0, groupColumns), group.texts)) continue
@@ -148,7 +156,11 @@ class Tally {
     if (differs(present)) return true
     if (!shown) return false
     if (rule.otherOutputs) return true
-    return rule.outputs.some(({ aggregate, hidden }) => !this.surelyEquals(aggregate, counts, shown[hidden]!))
+    return rule.outputs.some(({ aggregate, hidden }) => {
+      const value = shown[hidden]
+      assert(value !== undefined)
+      return !this.surelyEquals(aggregate, counts, value)
+    })
   }
 
   private holds(test: Comparison, counts: Count[]): Truth {
@@ -156,7 +168,7 @@ class Tally {
     const text = this.operands[operand]
     if (text === null) return NULL
     if (typeof text !== 'string') return UNKNOWN
-    const holds = (order: number) => (COMPARISONS[operator]!(order as -1 | 0 | 1) ? TRUE : FALSE)
+    const holds = (order: number) => (satisfies(operator, order as -1 | 0 | 1) ? TRUE : FALSE)
     if (aggregate.kind === 'count' || aggregate.kind === 'countDistinct') {
       const range = aggregate.kind === 'count' ? total(counts) : this.distinct(aggregate.column, counts)
       return countHolds(range, text, holds)
@@ -219,11 +231,12 @@ class Tally {
   /** The non-`NULL` values of `column` in a group, by key, with their counts. */
   private values(column: number, counts: Count[]): Map<string, { text: string; lo: number; hi: number }> {
     const values = new Map<string, { text: string; lo: number; hi: number }>()
-    const type = this.shape.sources[0]!.columns[column]!
+    const type = this.columnAt(column)
     for (const { texts, lo, hi } of counts) {
       const text = texts[column]
       if (text === null || text === undefined) continue
-      const key = valueKey(text, type)!
+      const key = valueKey(text, type)
+      assert(key !== undefined)
       const value = values.get(key) ?? { text, lo: 0, hi: 0 }
       value.lo += lo
       value.hi += hi
@@ -233,12 +246,26 @@ class Tally {
   }
 
   private columnOf(aggregate: ColumnAggregate): Column {
-    return this.shape.sources[0]!.columns[aggregate.column]!
+    return this.columnAt(aggregate.column)
+  }
+
+  /** The column `column` of the first source. */
+  private columnAt(column: number): Column {
+    const type = this.sourceAt(0).columns[column]
+    assert(type)
+    return type
+  }
+
+  /** The source `index` of the shape, as a count names it. */
+  private sourceAt(index: number): TallyShape['sources'][number] {
+    const source = this.shape.sources[index]
+    assert(source)
+    return source
   }
 
   private placeOf(source: number, texts: HiddenValue[]): Place | undefined {
     if (texts.some((t) => t === undefined)) return undefined
-    const { columns, groupColumns } = this.shape.sources[source]!
+    const { columns, groupColumns } = this.sourceAt(source)
     const group = tupleKey(columns.slice(0, groupColumns), texts.slice(0, groupColumns))
     const rest = tupleKey(columns.slice(groupColumns), texts.slice(groupColumns))
     if (group === undefined || rest === undefined) return undefined
@@ -255,7 +282,7 @@ class Tally {
   }
 
   private countAt({ group, entry, source, texts }: Place): Count {
-    const { counts } = this.groupAt(group, texts.slice(0, this.shape.sources[source]!.groupColumns))
+    const { counts } = this.groupAt(group, texts.slice(0, this.sourceAt(source).groupColumns))
     let count = counts.get(entry)
     if (!count) {
       count = { source, texts, lo: 0, hi: 0 }
@@ -284,7 +311,9 @@ function sumHolds(sum: ReturnType<typeof sumOf>, text: string, holds: (order: nu
   const whole = WHOLE.exec(text)
   if (!sum || !whole) return UNKNOWN
   if (sum.rows.hi === 0) return NULL
-  const n = BigInt(whole[1]!)
+  const [, digits] = whole
+  assert(digits !== undefined)
+  const n = BigInt(digits)
   const sign = (x: bigint) => (x < ZERO ? -1 : x > ZERO ? 1 : 0)
   const orders = [sign(sum.lo - n), sign(sum.hi - n), ...(sum.lo < n && n < sum.hi ? [0] : [])]
   // Without a value counted, the sum is `NULL`.
@@ -333,7 +362,8 @@ function total(counts: Count[]): { lo: number; hi: number } {
 /** Whether `row`, of which some columns may be unknown, may have the values `texts` of `columns`. */
 function mayHave(row: Row, columns: Column[], texts: (string | null)[]): boolean {
   return texts.every((b, i) => {
-    const column = columns[i]!
+    const column = columns[i]
+    assert(column)
     const a = row[column.name]
     if (a === undefined) return true
     return a === null || b === null ? a === b : valueKey(a, column) === valueKey(b, column)

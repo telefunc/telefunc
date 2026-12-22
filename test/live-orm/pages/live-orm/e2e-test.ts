@@ -29,7 +29,9 @@ function testLiveOrm() {
       await expectList(page, 'todos-with-notes', `First todo: ${orm} note of 1`)
 
       // A todo from another tab: it sorts after the first two todos, so their list stays.
-      const context2 = await page.context().browser()!.newContext()
+      const browser = page.context().browser()
+      if (!browser) throw new Error('The page has no browser: it was opened as a persistent context')
+      const context2 = await browser.newContext()
       try {
         const page2 = await context2.newPage()
         await open(page2, url())

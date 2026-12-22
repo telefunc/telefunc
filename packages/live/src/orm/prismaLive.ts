@@ -1,7 +1,7 @@
 export { withLiveCollections }
 export type { PrismaClient, PrismaTypes, Selected, WithLiveModels }
 
-import { assertUsage } from '../util/assert.js'
+import { assert, assertUsage } from '../util/assert.js'
 import type { Live } from '../live/live.js'
 import { readLive } from '../engine/liveQuery.js'
 
@@ -85,7 +85,9 @@ function withLiveCollections(db: PrismaClient): void {
   const orm = db.orm as Record<string, Record<string, object>>
   // On SQLite, `db.orm` holds the models themselves.
   const models = orm[root.namespace] ?? orm
-  const collection = Object.getPrototypeOf(models[root.model]!)
+  const model = models[root.model]
+  assert(model)
+  const collection = Object.getPrototypeOf(model)
   if (!('live' in collection))
     Object.defineProperty(collection, 'live', {
       value: function live(this: { all(): PromiseLike<unknown[]> }) {

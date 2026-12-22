@@ -300,8 +300,11 @@ async function loadCatalog(query: (text: string) => Promise<string>): Promise<Ca
     aggregates: new Set(row.aggregates),
     defaultSearchPath: row.searchPath,
     domainBases(typeNames) {
-      const [schema, name] = typeNames.length === 2 ? typeNames : [undefined, typeNames[0]!]
-      return (domains.get(name!) ?? []).filter((d) => schema === undefined || d.schema === schema).map((d) => d.base)
+      const [first, second] = typeNames
+      const schema = second === undefined ? undefined : first
+      const name = second ?? first
+      assert(name !== undefined)
+      return (domains.get(name) ?? []).filter((d) => schema === undefined || d.schema === schema).map((d) => d.base)
     },
     find(table, searchPath) {
       const named = this.named(table, searchPath)
@@ -328,7 +331,9 @@ async function loadCatalog(query: (text: string) => Promise<string>): Promise<Ca
   catalog.functionWrites = functionWrites
   catalog.functionsSettingSession = settingSession
   for (const t of row.tables) {
-    const { alsoWrites } = tables.get(`${t.schema}.${t.name}`)!
+    const table = tables.get(`${t.schema}.${t.name}`)
+    assert(table)
+    const { alsoWrites } = table
     for (const [write, written] of triggerAndRuleWrites(t, anySchema, catalog, functionWrites))
       alsoWrites[write] = union([alsoWrites[write], written])
     const defaultsWrite = withDefaultCalls(t.defaultCalls ?? [])
@@ -347,8 +352,19 @@ async function loadCatalog(query: (text: string) => Promise<string>): Promise<Ca
     const changes: Written[] = [...written].map((id) => [id, undefined])
     functionWrites.set(name, tablesChangedBy(changes, catalog))
   }
-  for (const t of row.tables) addViewAndPolicyReads(tables.get(`${t.schema}.${t.name}`)!, t, catalog, tables)
+  for (const t of row.tables) {
+    const table = tables.get(`${t.schema}.${t.name}`)
+    assert(table)
+    addViewAndPolicyReads(table, t, catalog, tables)
+  }
   return catalog
+}
+
+/** The mode of argument `i`: `proargmodes` has one for each name. */
+function modeAt(modes: string[], i: number): string {
+  const mode = modes[i]
+  assert(mode !== undefined)
+  return mode
 }
 
 /** Each function's overloads, by name, and the functions whose defaults don't parse: a call of one may run
@@ -364,7 +380,7 @@ function overloadsOf(functions: CatalogRow['functions']): {
     if (!parsed) unreadDefaults.add(name)
     const defaults = ((parsed?.[0]?.SelectStmt.targetList ?? []) as Node[]).map((target) => target.ResTarget.val)
     const inputs = argumentNames
-      ? argumentNames.filter((_, i) => !argumentModes || INPUT_MODES.has(argumentModes[i]!))
+      ? argumentNames.filter((_, i) => !argumentModes || INPUT_MODES.has(modeAt(argumentModes, i)))
       : Array<string>(inputCount).fill('')
     getOrCreate(overloads, name, () => []).push({ inputs, defaults, variadic })
   }
@@ -428,7 +444,10 @@ function triggerAndRuleWrites(
   }
   for (const [event, definition] of t.rules ?? []) {
     // Printed for the loading session: its `search_path` resolves them.
-    writes.push([RULE_EVENTS[event]!, tablesWrittenByRule(definition, catalog, functionWrites)])
+    // The query leaves out `SELECT` rules, a view's.
+    const write = RULE_EVENTS[event]
+    assert(write)
+    writes.push([write, tablesWrittenByRule(definition, catalog, functionWrites)])
   }
   return writes
 }
@@ -449,7 +468,8 @@ function addViewAndPolicyReads(
   table.volatile = parsed.some((statements) => !statements || callsVolatile(statements, catalog))
   const writes = union(parsed.map((statements) => (statements ? writesOfCalls(statements, catalog) : 'all')))
   if (writes === 'all' || writes.size > 0) table.writes = writes
-  if (t.view && !t.barrier) table.definition = qualified(parsed[0]!, catalog.defaultSearchPath, tables)
+  const [view] = parsed
+  if (t.view && !t.barrier && view !== undefined) table.definition = qualified(view, catalog.defaultSearchPath, tables)
 }
 
 /** A view's statements as one `SELECT` whose tables are all qualified by the schema the loading session's `search_path`
@@ -459,7 +479,8 @@ function qualified(
   searchPath: readonly string[],
   tables: Map<string, Table>,
 ): Node | undefined {
-  const select = statements?.length === 1 ? statements[0]!.SelectStmt : undefined
+  const [statement, ...more] = statements ?? []
+  const select = more.length === 0 ? statement?.SelectStmt : undefined
   if (!select) return undefined
   // Printed for the loading session: its `search_path` finds the tables it doesn't qualify.
   for (const table of tablesIn(select)) {
@@ -489,7 +510,9 @@ function inherit(rows: CatalogRow['tables'], tables: Map<string, Table>): void {
   for (const table of tables.values()) {
     // A partitioned table's foreign keys are copied to its partitions: each counts once.
     const keys = new Map(table.referencedBy.map((key) => [JSON.stringify(key), key]))
-    for (const descendant of table.descendants.map((id) => tables.get(id)!)) {
+    for (const id of table.descendants) {
+      const descendant = tables.get(id)
+      assert(descendant)
       for (const write of WRITES_OF_ANY_KIND)
         table.alsoWrites[write] = union([table.alsoWrites[write], descendant.alsoWrites[write]])
       for (const key of descendant.referencedBy) keys.set(JSON.stringify(key), key)
@@ -614,7 +637,8 @@ function setsSettings(statements: Node[]): boolean {
 
 /** Adds `tables` to the tables `sets` holds for `name`: whether they grew. */
 function grown(sets: Map<string, TableSet>, name: string, tables: TableSet): boolean {
-  const before = sets.get(name)!
+  const before = sets.get(name)
+  assert(before)
   const after = union([before, tables])
   if (after === before || (after !== 'all' && before !== 'all' && after.size === before.size)) return false
   sets.set(name, after)
@@ -671,7 +695,8 @@ function callsIn(node: unknown, overloads: Map<string, Overload[]>, walked = new
   const called: string[] = []
   walk(node, (key, call) => {
     if (key !== 'FuncCall') return
-    const name = names(call.funcname).at(-1)!
+    const name = names(call.funcname).at(-1)
+    assert(name !== undefined)
     called.push(name)
     for (const fallback of defaultsEvaluated(call, overloads.get(name) ?? [])) {
       if (walked.has(fallback)) continue
@@ -691,9 +716,15 @@ function defaultsEvaluated(call: Node, overloads: Overload[]): Node[] {
   const taking = overloads.filter((overload) => takes(overload, positional, named))
   if (call.func_variadic || overloads.some((overload) => overload.variadic) || taking.length !== 1)
     return overloads.flatMap((overload) => overload.defaults)
-  const { inputs, defaults } = taking[0]!
+  const [overload] = taking
+  assert(overload)
+  const { inputs, defaults } = overload
   const firstDefault = inputs.length - defaults.length
-  return defaults.filter((_, i) => firstDefault + i >= positional && !named.includes(inputs[firstDefault + i]!))
+  return defaults.filter((_, i) => {
+    const input = inputs[firstDefault + i]
+    assert(input !== undefined)
+    return firstDefault + i >= positional && !named.includes(input)
+  })
 }
 
 /** Whether `overload` takes `positional` arguments followed by `named` ones: each named one is an argument after the
@@ -770,6 +801,11 @@ function statementsOf(definition: string): { sql: string[]; readsNamed: boolean 
   return dynamic ? null : { sql: statements, readsNamed }
 }
 
+/** Whether `tablesWrittenBy()` knows what a statement of this kind writes. */
+function isKnownStatement(statement: Node): boolean {
+  return Object.keys(statement).some((kind) => KNOWN_STATEMENTS.has(kind))
+}
+
 /**
  * The tables `statements` write, with what the writing functions they call write (`functionWrites`). Every table when
  * that can't be told: they don't parse, one is other than a query, a write or `NOTIFY`, writes a table the catalog doesn't
@@ -781,7 +817,7 @@ function tablesWrittenBy(
   catalog: Catalog,
   functionWrites: Map<string, TableSet>,
 ): TableSet {
-  if (!statements || statements.some((s) => !KNOWN_STATEMENTS.has(Object.keys(s)[0]!))) return 'all'
+  if (!statements || !statements.every(isKnownStatement)) return 'all'
   const written: Table[][] = []
   walk(statements, (key, value) => {
     if (WRITES.has(key)) written.push(named(value.relation))

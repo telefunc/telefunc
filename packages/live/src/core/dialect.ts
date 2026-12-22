@@ -94,8 +94,9 @@ function fromClauseIn(
   after: ReadonlySet<string>,
 ): { start: number; end: number | undefined } | undefined {
   const from = tokens.findLastIndex((t) => t.start < location && t.word === 'from')
-  if (from === -1) return undefined
-  const start = tokens[from]!.start
+  const fromToken = tokens[from]
+  if (!fromToken) return undefined
+  const { start } = fromToken
   let depth = 0
   for (const token of tokens.slice(from + 1)) {
     if (token.text === '(') depth++
@@ -109,12 +110,13 @@ function fromClauseIn(
 /** `Dialect.parenthesizedAt()` over the statement's tokens: where the parenthesis opens, and where it closes. */
 function parenthesizedIn(tokens: readonly Token[], location: number): { start: number; end: number } | undefined {
   const open = tokens.findIndex((t) => t.start >= location && t.text === '(')
-  if (open === -1) return undefined
+  const opening = tokens[open]
+  if (!opening) return undefined
   let depth = 0
   for (const token of tokens.slice(open)) {
     if (token.text === '(') depth++
     else if (token.text === ')') depth--
-    if (depth === 0) return { start: tokens[open]!.start, end: token.end }
+    if (depth === 0) return { start: opening.start, end: token.end }
   }
   return undefined
 }

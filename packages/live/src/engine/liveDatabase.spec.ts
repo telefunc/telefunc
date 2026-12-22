@@ -2,31 +2,35 @@
 // of its own in context, as the Cloudflare adapter's session scope does. A `.live()` query on Deno, where telefunc's
 // context is gone after the telefunction's first `await`. And a `.live()` query whose `Live` a call drops.
 
-import { AsyncLocalStorage } from 'node:async_hooks'
+import assert from 'node:assert'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 // Installs telefunc's async context, which a host's calls run in.
-import { config, REQUEST_CONTEXT, serve, type BroadcastTransport, type ServerReplacerContext } from 'telefunc'
+import { config, REQUEST_CONTEXT, serve, type BroadcastTransport } from 'telefunc'
 import { afterAll, describe, expect, it, vi } from 'vitest'
-import type { Catalog } from '../core/catalog.js'
+import { catalogOf, catalogQuery } from '../dialects/sqlite/catalog.js'
 import { liveDatabaseOfFile } from '../drivers/nodeSqlite.js'
 import { derived, type LiveCell } from '../live/live.js'
 import { Router } from '../match/router.js'
 import { EXTENSION_NAME } from '../wire/shared.js'
 import { type Engine, LiveDatabase, type LiveOptions } from './liveDatabase.js'
 import { readLive } from './liveQuery.js'
-
-const store = ((globalThis as any)._telefunc['context/context.ts'].asyncStore ??= new AsyncLocalStorage())
+import { refusingContext } from '../test/replacerContext.js'
+import { requestStore } from '../test/requestStore.js'
 
 function onHost<T>(id: string, call: () => T): T {
-  return store.run({ [Symbol.for('telefunc.channelMux')]: { hostId: id, hostLocals: new Map() } }, call)
+  return requestStore.run({ [Symbol.for('telefunc.channelMux')]: { hostId: id, hostLocals: new Map() } }, call)
 }
 
 describe('a catalog load', () => {
   it("isn't waited for by another host: one reset during it never settles it", async () => {
-    const catalog = { role: 'app', access: new Map(), database: 'shop' } as unknown as Catalog
+    // An empty database's: only waiting for it matters.
+    const empty = new DatabaseSync(':memory:')
+    const [answer] = Object.values(empty.prepare(catalogQuery(false)).get() ?? {})
+    const catalog = catalogOf(String(answer), false)
+    empty.close()
     const engine = {
       async loadCatalog(query: (text: string) => Promise<string>) {
         await query('the catalog query')
@@ -86,12 +90,12 @@ function gatedTransport() {
   opened.catch(() => {})
   let seq = 0
   const gate = { open, refuse, unsubscribed: 0 }
-  const transport = {
+  const transport: BroadcastTransport = {
     listen: () => ({ opened, unsubscribe: () => gate.unsubscribed++ }),
     listenBinary: () => () => {},
     send: () => ({ seq: ++seq, timestamp: 0 }),
     sendBinary: () => ({ seq: 0, timestamp: 0 }),
-  } as unknown as BroadcastTransport
+  }
   return { transport, gate }
 }
 
@@ -181,11 +185,12 @@ describe('a `.live()` query on Deno, after an `await`', () => {
     expect([rows.data, count.data]).toEqual([[{ id: 1, x: 'a' }], 1])
     await settle()
     expect(routed.size).toBe(0)
-    const [replacer] = config.extensions.find((extension) => extension.name === EXTENSION_NAME)!.responseTypes!
+    const extension = config.extensions.find((extension) => extension.name === EXTENSION_NAME)
+    const [replacer] = extension?.responseTypes ?? []
+    assert(replacer)
     for (const live of [rows, count]) {
-      const createChannel = vi.fn()
-      const context = { isRoot: true, createChannel } as unknown as ServerReplacerContext
-      expect(() => replacer!.replace(live, context)).toThrow(
+      const { context, createChannel } = refusingContext(true)
+      expect(() => replacer.replace(live, context)).toThrow(
         expect.objectContaining({
           message: expect.stringMatching(/^Backend subscription closed/),
           cause: new Error('broker offline'),
@@ -202,7 +207,7 @@ describe('a `.live()` query whose `Live` a call drops', () => {
     db.exec('create table n (id integer primary key)')
     const closing: (() => void)[] = []
     const request = { onClose: (callback: () => void) => closing.push(callback) }
-    const kept = await store.run({ [REQUEST_CONTEXT]: request }, async () => {
+    const kept = await requestStore.run({ [REQUEST_CONTEXT]: request }, async () => {
       await readT(db, 'n')
       return await readT(db)
     })
@@ -225,7 +230,7 @@ describe('a `.live()` query waiting for its listener to be confirmed', () => {
     const client = new AbortController()
     const request = { onClose() {}, abortSignal: client.signal }
     const call = { selects: 0, settled: false, abort: () => client.abort() }
-    const reading = store.run({ [REQUEST_CONTEXT]: request }, () => readT(db, 't', () => call.selects++))
+    const reading = requestStore.run({ [REQUEST_CONTEXT]: request }, () => readT(db, 't', () => call.selects++))
     void reading.then(() => (call.settled = true))
     return Object.assign(call, { reading })
   }
@@ -261,12 +266,12 @@ describe('a `.live()` query waiting for its listener to be confirmed', () => {
 describe('a `.live()` query whose client leaves while the broker opens its listeners', () => {
   it("lets go of the client's request, while the schema's listener never opens and another call still waits", async () => {
     let seq = 0
-    const transport = {
+    const transport: BroadcastTransport = {
       listen: () => ({ opened: new Promise<void>(() => {}), unsubscribe() {} }),
       listenBinary: () => () => {},
       send: () => ({ seq: ++seq, timestamp: 0 }),
       sendBinary: () => ({ seq: ++seq, timestamp: 0 }),
-    } as unknown as BroadcastTransport
+    }
     const db = open('left-requests', { transport })
     const telefunctions = {
       rows: async () => {
@@ -306,12 +311,12 @@ describe('a `.live()` query whose client leaves while the ORM still returns its 
   it("lets go of its tables once the call ends, not once it's collected", async () => {
     let unsubscribes = 0
     let seq = 0
-    const transport = {
+    const transport: BroadcastTransport = {
       listen: () => () => void unsubscribes++,
       listenBinary: () => () => {},
       send: () => ({ seq: ++seq, timestamp: 0 }),
       sendBinary: () => ({ seq: ++seq, timestamp: 0 }),
-    } as unknown as BroadcastTransport
+    }
     const db = open('left-while-returning', { transport })
     // Held, as an app's cache would hold it: only the call ending can let go of its tables.
     const kept: unknown[] = []
@@ -350,7 +355,8 @@ describe('a `.live()` query whose client leaves while the ORM still returns its 
 /** Runs the garbage collector until the finalizers of what it collected ran (vitest runs with `--expose-gc`). */
 async function collectGarbage(): Promise<void> {
   for (let i = 0; i < 8; i++) {
-    ;(globalThis as unknown as { gc(): void }).gc()
+    assert(globalThis.gc)
+    globalThis.gc()
     await new Promise((resolve) => setTimeout(resolve, 25))
   }
 }

@@ -4,6 +4,7 @@
 //
 // Probes patch the package's built classes; their methods are private to TypeScript only.
 
+import assert from 'node:assert'
 import { AsyncResource } from 'node:async_hooks'
 import { PGlite } from '@electric-sql/pglite'
 import '../../packages/live/dist/live/live.js'
@@ -331,12 +332,7 @@ const probes: Record<string, () => void> = {
   immediate() {
     queriesBeforeCommit((queries) => queries.filter((query) => !query.text.startsWith('SET CONSTRAINTS')))
   },
-  /** The transaction's locks are read as none: what a rule or a function of the app's wrote goes unannounced. */
-  locks() {
-    queriesBeforeCommit((queries) =>
-      queries.map((query) => (query.text.includes('pg_locks') ? { ...query, done: () => query.done([]) } : query)),
-    )
-  },
+  locks: locksReadAsNone,
   /** No write marks its transaction as changing tables the catalog can't name: its locks go unread, and what a rule or
    *  a function of the app's wrote goes unannounced. */
   'unnamed-flag'() {
@@ -349,7 +345,7 @@ const probes: Record<string, () => void> = {
       )
     }
     // A statement outside a transaction runs in one of ours, which reads no locks either.
-    probes.locks!()
+    locksReadAsNone()
   },
   /** PGlite's own statements while it starts are captured like the app's: they wait for the catalog, which waits for
    *  PGlite to have started. The run hangs. */
@@ -367,7 +363,8 @@ const probes: Record<string, () => void> = {
   /** Whether PGlite started is read as false when it's wrapped: an already started database's first query is then taken
    *  for one of its own, and isn't captured. */
   'pglite-ready'() {
-    const ready = Object.getOwnPropertyDescriptor(PGlite.prototype, 'ready')!.get!
+    const ready = Object.getOwnPropertyDescriptor(PGlite.prototype, 'ready')?.get
+    assert(ready)
     const askedOnce = new WeakSet<object>()
     Object.defineProperty(PGlite.prototype, 'ready', {
       get(this: PGlite) {
@@ -445,6 +442,13 @@ function queriesBeforeCommit(change: (queries: QueryBeforeCommit[]) => QueryBefo
       }
     }
   }
+}
+
+/** The transaction's locks are read as none: what a rule or a function of the app's wrote goes unannounced. */
+function locksReadAsNone(): void {
+  queriesBeforeCommit((queries) =>
+    queries.map((query) => (query.text.includes('pg_locks') ? { ...query, done: () => query.done([]) } : query)),
+  )
 }
 
 /** Each operand as the app sent it: a parameter's value or a constant's text, under any casts. */

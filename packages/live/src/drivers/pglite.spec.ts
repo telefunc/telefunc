@@ -1,5 +1,5 @@
-import { AsyncLocalStorage } from 'node:async_hooks'
-import { PGlite } from '@electric-sql/pglite'
+import assert from 'node:assert'
+import { PGlite, type Results } from '@electric-sql/pglite'
 import { citext } from '@electric-sql/pglite/contrib/citext'
 import { eq, isNull, sql } from 'drizzle-orm'
 import { integer, pgTable } from 'drizzle-orm/pg-core'
@@ -11,12 +11,11 @@ import { livePostgresOf } from './postgres.js'
 import { readLive } from '../engine/liveQuery.js'
 import type { LiveCell } from '../live/live.js'
 import { emptyPGlite } from '../test/pglite.js'
-
-const store = ((globalThis as any)._telefunc['context/context.ts'].asyncStore ??= new AsyncLocalStorage())
+import { requestStore } from '../test/requestStore.js'
 
 /** A live read of `text`, as a telefunction runs one: its rows, and how many stale signals it got since. */
 async function watched(pglite: PGlite, text: string) {
-  const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+  const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
     readLive(() => pglite.query(text), 'the spec'),
   )
   let stale = 0
@@ -64,7 +63,7 @@ describe('PGlite capture', () => {
       'create table t (id int primary key, x int); insert into t select i, 0 from generate_series(1, 10002) i',
     )
     livePostgresOf(pglite, {})
-    const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => pglite.query('select * from t where id = 1'), 'the spec'),
     )
     let stale = 0
@@ -115,7 +114,7 @@ describe('a live read on a transport confirming its listeners later', () => {
     const listens: string[] = []
     const listening = new Set<string>()
     const confirmations: (() => void)[] = []
-    const transport = {
+    const transport: BroadcastTransport = {
       listen(key: string) {
         listens.push(key)
         listening.add(key)
@@ -126,14 +125,14 @@ describe('a live read on a transport confirming its listeners later', () => {
       listenBinary: () => () => {},
       send: () => ({ seq: 0, timestamp: 0 }),
       sendBinary: () => ({ seq: 0, timestamp: 0 }),
-    } as unknown as BroadcastTransport
+    }
     livePostgresOf(pglite, { transport })
-    const reading = store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    const reading = requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => pglite.query('select * from p where id = 1'), 'the spec'),
     )
     await vi.waitFor(() => expect(confirmations).toHaveLength(2))
     for (const confirm of confirmations) confirm()
-    const cell = (await reading) as LiveCell<{ rows: unknown[] }>
+    const cell = (await reading) as LiveCell<Results<unknown>>
     expect(cell.send().rows).toEqual([{ id: 1, v: 2 }])
     // The run once confirmed listens on the subscriptions the first run started.
     expect(listens.map((key) => key.split(':').at(-1))).toEqual(['*', 'public.p'])
@@ -151,7 +150,7 @@ describe('two in-memory PGlite databases', () => {
       await pglite.exec("create table t (id int primary key, x text); insert into t values (1, 'a')")
       livePostgresOf(pglite, {})
     }
-    const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => one.query('select * from t where id = 1'), 'the spec'),
     )
     let stale = 0
@@ -176,12 +175,14 @@ describe('two hosts of one database', () => {
       await pglite.exec('create table t (id int primary key)')
       lives.push(livePostgresOf(pglite, { name: 'one database' }))
     }
+    const [, othersLive] = lives
+    assert(othersLive)
     // A live read listens to the other host's changes.
     ;(await watched(other, 'select * from t where id = 1')).rows
     await one.query('select * from t')
-    expect(lives[1]!.isReady()).toBe(true)
+    expect(othersLive.isReady()).toBe(true)
     await written(one, 'alter table t add column x text')
-    expect(lives[1]!.isReady()).toBe(false)
+    expect(othersLive.isReady()).toBe(false)
     await Promise.all([one.close(), other.close()])
   })
 })
@@ -204,7 +205,7 @@ describe('a transaction setting its search_path LOCAL, as an app with a schema p
         await tx.query(`set local search_path to ${tenant}`)
         return await tx.query(text, values)
       })
-    const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => inTenant('tenant_a', 'select * from items where id = $1', [1]), 'the spec'),
     )
     let inTransaction = 0
@@ -216,8 +217,11 @@ describe('a transaction setting its search_path LOCAL, as an app with a schema p
     const settled = () => new Promise((resolve) => setTimeout(resolve, 50))
     // A first read of a table goes stale once the other servers' changes to it can reach this one.
     await settled()
-    const before = [inTransaction, qualified.stale(), unqualified.stale()]
-    const since = () => [inTransaction, qualified.stale(), unqualified.stale()].map((count, i) => count - before[i]!)
+    const sinceNow = [() => inTransaction, qualified.stale, unqualified.stale].map((count) => {
+      const before = count()
+      return () => count() - before
+    })
+    const since = () => sinceNow.map((counted) => counted())
     await inTenant('tenant_b', "update items set x = 'z' where id = 1")
     await written(pglite, "update items set x = 'z' where id = 2")
     expect(since()).toEqual([0, 0, 0])
@@ -331,7 +335,7 @@ describe('identical live reads on one PGlite', () => {
     livePostgresOf(pglite, {})
     // A telefunction call, as telefunc's server runs one: the response sends the `Live`.
     const live = (text = READ) =>
-      store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => readLive(() => pglite.query(text), 'the spec'))
+      requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => readLive(() => pglite.query(text), 'the spec'))
     return { pglite, live, reads: () => reads, hold: (until: Promise<void> | undefined) => (held = until) }
   }
 
@@ -356,15 +360,15 @@ describe('identical live reads on one PGlite', () => {
 
   it("don't share across a write between them", async () => {
     const { pglite, live, reads, hold } = await counting()
-    let release!: () => void
-    hold(new Promise((resolve) => (release = resolve)))
+    const released = Promise.withResolvers<void>()
+    hold(released.promise)
     const first = live()
     while (reads() === 0) await new Promise((resolve) => setTimeout(resolve, 1))
     hold(undefined)
     await pglite.query('update todos set done = true where id = 1')
     const next = live()
     // Joined, it would wait for the first one's result.
-    setTimeout(release, 50)
+    setTimeout(released.resolve, 50)
     expect((await next).send().rows).toEqual([{ id: 1, done: true }])
     expect(reads()).toBe(2)
     expect((await first).send().rows).toEqual([{ id: 1, done: false }])
@@ -886,7 +890,7 @@ describe('a transaction writing through a rule, a default and a trigger of the a
       create trigger settles after insert on events for each row execute function settled_event();`)
     livePostgresOf(pglite, {})
     const live = async (text: string) => {
-      const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+      const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
         readLive(() => pglite.query(text), 'the spec'),
       )
       let stale = 0
@@ -946,7 +950,7 @@ describe('a live read filtering with an operator the matcher reads and one it do
     const pglite = await emptyPGlite()
     await pglite.exec('create table t (id int primary key, user_id int, data jsonb)')
     livePostgresOf(pglite, {})
-    const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => pglite.query('select id from t where user_id = $1 and data ? $2', [1, 'key']), 'the spec'),
     )
     let stale = 0
@@ -1378,7 +1382,7 @@ describe('a live read of a table and a child table of it', () => {
     const c = pgTable('c', { id: integer('id').primaryKey(), pid: integer('pid'), v: integer('v') })
     const db = liveDrizzle(drizzle(pglite))
     const read = () => db.select({ id: p.id }).from(p).leftJoin(c, eq(p.id, c.pid)).where(isNull(c.id)).orderBy(p.id)
-    const live = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => read().live())
+    const live = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => read().live())
     let stale = 0
     live.onStale(() => stale++)
     expect(live.send()).toEqual(await read())

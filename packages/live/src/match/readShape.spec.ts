@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from 'node:async_hooks'
 import { sql, type SQL } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/pglite'
 import { integer, pgTable, text } from 'drizzle-orm/pg-core'
@@ -6,6 +5,7 @@ import { REQUEST_CONTEXT } from 'telefunc'
 import { describe, expect, it } from 'vitest'
 import { liveDrizzle } from '@telefunc/live/drizzle/postgres'
 import { emptyPGlite } from '../test/pglite.js'
+import { requestStore } from '../test/requestStore.js'
 
 // Only the SQL names these: each test creates `v` with the types it compares.
 const a = pgTable('a', { id: integer('id').primaryKey(), v: text('v') })
@@ -97,8 +97,7 @@ async function liveAfter(schema: string, read: (db: ReturnType<typeof liveDb>) =
   await pglite.exec(schema)
   const db = liveDb(pglite)
   // A telefunction call, as telefunc's server runs one: the response sends the `Live`.
-  const store = ((globalThis as any)._telefunc['context/context.ts'].asyncStore ??= new AsyncLocalStorage())
-  const live = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => read(db).live())
+  const live = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => read(db).live())
   const [sent, before] = [live.send(), await read(db)]
   let stale = false
   live.onStale(() => (stale = true))

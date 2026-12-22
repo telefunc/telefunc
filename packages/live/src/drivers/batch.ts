@@ -4,6 +4,7 @@ export type { Batch }
 import type { ConnectionSession } from '../engine/connection.js'
 import { readsFirst, runFollowUps, settleUnavailable } from '../engine/followUps.js'
 import type { FollowUp, AppStatement } from '../engine/liveDatabase.js'
+import { assert } from '../util/assert.js'
 
 type Rows = (string | null)[][]
 
@@ -65,9 +66,18 @@ async function batchCommitted<R, A>(
   session.begin()
   for (const [index, { statement }] of planned.entries()) {
     const own: R[] = []
-    while (batch.appIndex[at] === index) own.push(results[at++]!)
+    while (batch.appIndex[at] === index) {
+      const result = results[at++]
+      assert(result !== undefined)
+      own.push(result)
+    }
     const first = readsFirst(statement)
-    const firstRows = first && rowsOf(own.shift()!)
+    let firstRows: Rows | undefined
+    if (first) {
+      const result = own.shift()
+      assert(result !== undefined)
+      firstRows = rowsOf(result)
+    }
     const { answer, hiddenRows } = decode(statement, own)
     first?.done(firstRows)
     answers.push(answer)

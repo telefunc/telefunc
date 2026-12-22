@@ -1,7 +1,8 @@
 export { analyzeSelect }
 
 import { isRowsRead, readsOfCalls, type Catalog, type Column, type Table } from '../core/catalog.js'
-import { names, quote, splitAnd, walk, type Node, type RangeVar } from '../core/tree.js'
+import { names, quote, splitAnd, unqualifiedName, walk, type Node, type RangeVar } from '../core/tree.js'
+import { assert } from '../util/assert.js'
 import { compareAlike } from '../core/types.js'
 import { ALWAYS } from './condition.js'
 import {
@@ -99,7 +100,9 @@ function addCalledReads(stmt: Node, analysis: Analysis): void {
   else
     for (const id of called) {
       if (analysis.alsoReads !== 'all') analysis.alsoReads.add(id)
-      addAlsoReads(analysis.catalog.tables.get(id)!, analysis)
+      const table = analysis.catalog.tables.get(id)
+      assert(table)
+      addAlsoReads(table, analysis)
     }
 }
 
@@ -147,8 +150,8 @@ function mayUse(nodes: (Node | undefined)[], name: string | undefined, has: (col
   let uses = false
   walk(nodes, (key, value) => {
     if (key !== 'ColumnRef') return
-    const fields = names(value.fields)
-    if (fields.length >= 2 ? fields.at(-2) === name : has(fields.at(-1)!)) uses = true
+    const qualifier = names(value.fields).at(-2)
+    if (qualifier === undefined ? has(unqualifiedName(value.fields)) : qualifier === name) uses = true
   })
   return uses
 }
@@ -388,7 +391,8 @@ function filtersOneTable(select: Node): boolean {
 /** A subquery of `filtersOneTable()`, analyzed in `parent`: its rows are rows of its table, so a condition on its
  *  columns is one on the table's. `undefined` when it names no one table, or two columns alike. */
 function pullUp(select: Node, parent: Scope | undefined, analysis: Analysis, flags: Flags): Lineage | undefined {
-  const scope = analyzeSelect(select, parent, analysis, flags)!
+  const scope = analyzeSelect(select, parent, analysis, flags)
+  assert(scope)
   // Its table, or a view or subquery it reads in turn.
   const [alias, ...more] = ownAliases(scope)
   if (!alias || more.length > 0 || scope.opaque.size > 0) return undefined
@@ -397,7 +401,7 @@ function pullUp(select: Node, parent: Scope | undefined, analysis: Analysis, fla
   const columns = new Map<string, Column>()
   for (const target of select.targetList as Node[]) {
     const { name, val } = target.ResTarget
-    const listed = names(val.ColumnRef.fields).at(-1)!
+    const listed = unqualifiedName(val.ColumnRef.fields)
     const found = listed === '*' ? undefined : resolveColumn(val, scope)
     if (listed !== '*' && found?.alias !== alias) return undefined
     for (const [as, column] of found ? [[(name as string | undefined) ?? listed, found.column] as const] : all) {
@@ -422,15 +426,15 @@ function analyzeExists(sublink: Node, scope: Scope, analysis: Analysis, flags: F
   const subquery = sublink.subselect.SelectStmt
   const child = oneTableOf(subquery, analyzeSelect(subquery, scope, analysis, flags), analysis.catalog)
   if (!child) return
-  const outer = child.sub.edges.filter((e) => e.alias === child.alias && e.other !== child.alias)
-  if (outer.length !== 1 || outerReferences(subquery.whereClause, child.sub) !== 1) return
+  const [outer, ...others] = child.sub.edges.filter((e) => e.alias === child.alias && e.other !== child.alias)
+  if (!outer || others.length > 0 || outerReferences(subquery.whereClause, child.sub) !== 1) return
   // A row found takes its outer row out: nothing to count.
   if (flags.negated) {
-    filters(outer[0]!, 'anti', scope)
+    filters(outer, 'anti', scope)
     return
   }
   const text = analysis.text && analysis.catalog.dialect.parenthesizedAt(analysis.text, sublink.location)
-  if (text) counted(outer[0]!, `(SELECT CAST(count(*) AS TEXT) FROM ${text} AS "__live_e")`, scope)
+  if (text) counted(outer, `(SELECT CAST(count(*) AS TEXT) FROM ${text} AS "__live_e")`, scope)
 }
 
 /** `outer.y IN (SELECT child.x FROM child WHERE …)`, or `= ANY (…)`, in the outer `WHERE`: as `EXISTS (… AND child.x =
@@ -442,14 +446,15 @@ function analyzeIn(sublink: Node, scope: Scope, analysis: Analysis, flags: Flags
   // Each listed value is one row of the table: no `DISTINCT` or `LIMIT` picks among them.
   if (!child || subquery.distinctClause || subquery.limitCount || subquery.limitOffset) return
   const [target, ...more] = subquery.targetList as Node[]
-  const listed = target!.ResTarget.val.ColumnRef ? resolveColumn(target!.ResTarget.val, child.sub) : undefined
+  assert(target)
+  const listed = target.ResTarget.val.ColumnRef ? resolveColumn(target.ResTarget.val, child.sub) : undefined
   const outer = sublink.testexpr.ColumnRef ? resolveColumn(sublink.testexpr, scope) : undefined
   if (more.length > 0 || listed?.alias !== child.alias || !outer || outerReferences(subquery, child.sub) !== 0) return
   if (!compareAlike(outer.column, listed.column)) return
   const text = analysis.text && analysis.catalog.dialect.parenthesizedAt(analysis.text, sublink.location)
   if (!text) return
   // The subquery's column is named as Postgres and SQLite name a column reference's.
-  const name = quote(target!.ResTarget.name ?? listed.column.name)
+  const name = quote(target.ResTarget.name ?? listed.column.name)
   const value = `${quote(outer.alias.name)}.${quote(outer.column.name)}`
   const edge = { alias: child.alias, column: listed.column, other: outer.alias, otherColumn: outer.column }
   const countQuery = `(SELECT CAST(count(*) AS TEXT) FROM ${text} AS "__live_e" WHERE ${value} = "__live_e".${name})`
@@ -467,7 +472,9 @@ function oneTableOf(
   if (!isRowsRead(subquery, catalog)) return
   // A sample (`TABLESAMPLE`) may keep other rows when the count runs it again.
   if (!subquery.fromClause[0].RangeVar) return
-  return { alias: [...sub.aliases.values()][0]!, sub }
+  const [alias] = sub.aliases.values()
+  assert(alias)
+  return { alias, sub }
 }
 
 /** The subquery's table `edge.alias` filters the outer rows of `edge.other` by how many of its rows `countQuery` finds

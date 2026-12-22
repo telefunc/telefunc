@@ -19,15 +19,14 @@ import { watch } from './tanstack-query.js'
 
 class StandInLive implements Live<number> {
   readonly data: number
-  readonly closed: Promise<Error | null>
+  private readonly closing = Promise.withResolvers<Error | null>()
+  readonly closed = this.closing.promise
   readonly staleCallbacks = new Set<() => void>()
   readonly closeCallbacks = new Set<LiveCloseCallback>()
   private ended: { err: Error | null } | undefined
   private isStale = false
-  private resolveClosed!: (err: Error | null) => void
   constructor(data: number) {
     this.data = data
-    this.closed = new Promise((resolve) => (this.resolveClosed = resolve))
   }
   get isClosed() {
     return this.ended !== undefined
@@ -61,7 +60,7 @@ class StandInLive implements Live<number> {
     if (!this.ended) {
       this.ended = { err }
       for (const callback of [...this.closeCallbacks]) void callback(err)
-      this.resolveClosed(err)
+      this.closing.resolve(err)
     }
     return this.closed
   }
@@ -776,7 +775,7 @@ describe('watch()', () => {
       removeGate.resolve()
       await removed
       await nextTask()
-      expect((client.getQueryCache() as unknown as { listeners: Set<unknown> }).listeners.size).toBe(0)
+      expect(client.getQueryCache().hasListeners()).toBe(false)
     } finally {
       vi.stubGlobal('window', globalThis)
     }

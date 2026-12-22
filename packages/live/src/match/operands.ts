@@ -44,12 +44,13 @@ class Operands {
   of(node: Node, comparison: Comparison): number | undefined {
     const { dialect } = this.catalog
     const expression = sqlOf(node, dialect.param)
-    const evaluated = expression === undefined ? undefined : dialect.operand(expression, node, comparison, this.catalog)
+    if (expression === undefined) return undefined
+    const evaluated = dialect.operand(expression, node, comparison, this.catalog)
     if (evaluated === undefined) return undefined
     if (comparison.form === 'pattern' && dialect.likeVariesByConnection) this.perConnection = true
     const known = this.list.findIndex((operand) => operand.evaluated === evaluated)
     if (known !== -1) return known
-    return this.list.push({ expression: expression!, evaluated, list: comparison.form === 'list' }) - 1
+    return this.list.push({ expression, evaluated, list: comparison.form === 'list' }) - 1
   }
 
   /** The query giving every operand's value, with the read's parameters at `params`. */
@@ -64,9 +65,10 @@ class Operands {
 function operandValues(operands: Operand[], row: readonly (string | null)[]): OperandValue[] | undefined {
   if (row.length !== operands.length) return undefined
   try {
-    return operands.map((operand, i) =>
-      operand.list && row[i] !== null ? (JSON.parse(row[i]!) as (string | null)[]) : row[i],
-    )
+    return operands.map((operand, i) => {
+      const value = row[i]
+      return operand.list && typeof value === 'string' ? (JSON.parse(value) as (string | null)[]) : value
+    })
   } catch {
     return undefined
   }

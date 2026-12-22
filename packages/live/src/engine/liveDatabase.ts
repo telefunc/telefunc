@@ -35,6 +35,7 @@ import {
   type WritePlan,
 } from './plan.js'
 import { keyOfValues, SharedReads, WatchedRead, type Joined } from './sharedReads.js'
+import { assert } from '../util/assert.js'
 
 type LiveOptions = {
   /** Carries changes to the other servers.
@@ -239,12 +240,16 @@ class LiveDatabase {
     connection: object,
     { query, exec }: { query: (text: string) => string; exec: (text: string) => void },
   ): void {
-    if (!this.catalog) this.loaded(this.engine.loadCatalogSync!(query), true)
+    if (!this.catalog) {
+      // An engine answering at once loads its catalog at once.
+      assert(this.engine.loadCatalogSync)
+      this.loaded(this.engine.loadCatalogSync(query), true)
+    }
     const log = this.engine.changeLog
     const session = this.session(connection)
     if (!log || session.changeLog?.generation === this.generation) return
     const count = Number(query(log.count))
-    for (const statement of log.setup(this.catalog!, JSON.parse(query(log.triggers)))) exec(statement)
+    for (const statement of log.setup(this.loadedCatalog(), JSON.parse(query(log.triggers)))) exec(statement)
     session.changeLog = { generation: this.generation, upTo: count }
   }
 
@@ -386,7 +391,7 @@ class LiveDatabase {
     text: string,
     { plan, readsLog, asksRole }: Decision & { kind: 'asWritten' },
   ): AppStatement {
-    const catalog = this.catalog!
+    const catalog = this.loadedCatalog()
     const logRead = (): FollowUp[] => (readsLog ? [this.logRead(session, plan, catalog)] : [])
     return {
       ...this.sent(session, text, { done: () => {}, kept: [] }),
@@ -405,7 +410,8 @@ class LiveDatabase {
 
   /** A query of ours reading the rows the connection's change log holds since the last ones read (SQLite). */
   private logRead(session: ConnectionSession, plan: Plan, catalog: Catalog): FollowUp {
-    const log = this.engine.changeLog!
+    const log = this.engine.changeLog
+    assert(log)
     const after = session.changeLog?.upTo ?? 0
     return {
       text: log.read,
@@ -413,8 +419,8 @@ class LiveDatabase {
       done: (rows) => {
         this.record(session, (rows && log.changesOf(rows, after, catalog)) ?? unloggedChanges(plan), catalog)
         // Unless the write changed the schema: the log is set up again, from the count then.
-        if (rows?.length && session.changeLog?.generation === this.generation)
-          session.changeLog.upTo = Number(rows.at(-1)![5])
+        const last = rows?.at(-1)
+        if (last && session.changeLog?.generation === this.generation) session.changeLog.upTo = Number(last[5])
       },
     }
   }
@@ -424,7 +430,7 @@ class LiveDatabase {
     const known = JSON.stringify([...this.access.keys()])
     const { generation } = this
     return {
-      text: this.engine.session!.role,
+      text: this.sessionQueries().role,
       values: [known],
       done: (rows: Rows | undefined) => {
         // Unanswered, the role stays unknown, and the next write asks again.
@@ -482,7 +488,7 @@ class LiveDatabase {
    *  ours, whose locks name them. */
   private inOwnTransaction(session: ConnectionSession, text: string, plan: UnknownWritePlan): AppStatement {
     let locked: string[] | undefined
-    const catalog = this.catalog!
+    const catalog = this.loadedCatalog()
     const done = () => {
       for (const event of eventsOf(plan)) apply(event, session, this.owner)
       const changes = changesOf(plan, catalog)
@@ -491,7 +497,7 @@ class LiveDatabase {
     return {
       ...this.sent(session, text, { done, kept: [] }),
       beforeCommit: {
-        queries: namingQueries(this.engine.session!, (tables) => (locked = tables)),
+        queries: namingQueries(this.sessionQueries(), (tables) => (locked = tables)),
         ownTransaction: true,
       },
     }
@@ -513,7 +519,7 @@ class LiveDatabase {
     const keepsSession = !plan.role && !session.isOpen()
     // A read outside `.live()` is sent as written.
     if (!live) {
-      const catalog = this.catalog!
+      const catalog = this.loadedCatalog()
       const done = () => this.applied(session, plan, catalog)
       return {
         ...this.sent(session, text, { done, kept: [] }),
@@ -719,19 +725,24 @@ class LiveDatabase {
    *  (`Table.ancestors`), or may be (`Table.descendants`), by the columns of the same names, in `catalog`, the one
    *  the statement was planned with. Past `PRECISION_BUDGET` of those, as changes to any row of their tables. */
   private record(session: ConnectionSession, changes: Change[], catalog: Catalog): void {
-    session.record(withRelatives(changes, catalog, PRECISION_BUDGET) ?? withRelatives(coarsen(changes), catalog)!)
+    session.record(withRelatives(changes, catalog, PRECISION_BUDGET) ?? withRelatives(coarsen(changes), catalog))
   }
 
   /** A statement failed: on Postgres, its transaction rolls back; on SQLite, it did what the statements `kept` do. */
   private statementFailed(session: ConnectionSession, kept: Plan[], catalog: Catalog | undefined): void {
     if (this.engine.failureAbortsTransaction) session.failed()
-    else for (const plan of kept) this.applied(session, plan, catalog!)
+    else
+      for (const plan of kept) {
+        // A statement whose plans are kept was planned with a catalog.
+        assert(catalog)
+        this.applied(session, plan, catalog)
+      }
   }
 
   /** `plan`, sent with images of the rows it writes, and the rows it will write as they are before it when the driver
    *  sends `readsFirst`; a delete with the rows of the cascades a live read here reads (`WritePlan.cascades`). */
   private widenedWrite(session: ConnectionSession, plan: WritePlan, values: readonly unknown[]): AppStatement {
-    const catalog = this.catalog!
+    const catalog = this.loadedCatalog()
     const { generation } = this
     const cascades = plan.cascades ? this.cascadesRead(plan.cascades.of, session) : []
     const inReturning = plan.cascades?.at === undefined ? [] : cascades
@@ -801,7 +812,9 @@ class LiveDatabase {
     if (plan.alsoWritesPerRow && rows.length === 0) return changes
     const read = cascaded && cascaded.rows.flat().length <= PRECISION_BUDGET ? cascaded : undefined
     if (!read) return [...changes, ...cascadedDeletes(plan, changes), ...unknownChanges(plan.alsoWrites)]
-    return [...changes, ...cascadeChanges(plan.cascades!, read), ...cascadedDeletes(plan, changes, read.of)]
+    // Only a plan with cascades reads them.
+    assert(plan.cascades)
+    return [...changes, ...cascadeChanges(plan.cascades, read), ...cascadedDeletes(plan, changes, read.of)]
   }
 
   /** The changes of a write whose `RETURNING` gives all it knows of its rows. */
@@ -812,13 +825,18 @@ class LiveDatabase {
       const now = imageOf(image('new'), plan.table)
       const old = imageOf(image('old'), plan.table)
       // An upsert's `old` is all `NULL` when it inserted.
-      const inserted =
-        image('inserted') === 'true' ||
-        (old !== undefined && plan.table.primaryKey.length > 0 && old[plan.table.primaryKey[0]!] === null)
-      if (plan.statement === 'delete') changes.push({ table: plan.table.id, kind: 'delete', old: old! })
-      else if ((plan.statement === 'insert' && plan.assigned.length === 0) || inserted)
-        changes.push({ table: plan.table.id, kind: 'insert', new: now! })
-      else changes.push({ table: plan.table.id, kind: 'update', old: old ?? assumedOld(now!, plan), new: now! })
+      const [key] = plan.table.primaryKey
+      const inserted = image('inserted') === 'true' || (old !== undefined && key !== undefined && old[key] === null)
+      // A delete returns its rows' old images, an insert or an update their new ones.
+      if (plan.statement === 'delete') {
+        assert(old)
+        changes.push({ table: plan.table.id, kind: 'delete', old })
+        continue
+      }
+      assert(now)
+      if ((plan.statement === 'insert' && plan.assigned.length === 0) || inserted)
+        changes.push({ table: plan.table.id, kind: 'insert', new: now })
+      else changes.push({ table: plan.table.id, kind: 'update', old: old ?? assumedOld(now, plan), new: now })
     }
     return changes
   }
@@ -832,6 +850,18 @@ class LiveDatabase {
   /** This host's part: its live reads, the reads running that others join, its feed and its catalog load. What a host
    *  does on I/O, it does itself: workerd lets no Durable Object use the I/O of another (the WebSocket a stale signal
    *  goes out on), and a load another one started never settles once that one is reset. */
+  /** The queries of the engine's sessions, which a statement is planned to ask only on an engine that has them. */
+  private sessionQueries(): NonNullable<Engine['session']> {
+    assert(this.engine.session)
+    return this.engine.session
+  }
+
+  /** The catalog, which `ready()` loads before any statement is planned. */
+  private loadedCatalog(): Catalog {
+    assert(this.catalog)
+    return this.catalog
+  }
+
   private host(): Host {
     return hostLocal(this.hosts, () => ({
       router: new Router(),
@@ -843,7 +873,9 @@ class LiveDatabase {
 
   /** `host`'s feed, once the catalog named the database. */
   private feedOf(host: Host): ChangeFeed {
-    host.feed ??= new ChangeFeed(this.transport, this.database!, (changes) => this.changedRemotely(host, changes))
+    const { database } = this
+    assert(database !== undefined)
+    host.feed ??= new ChangeFeed(this.transport, database, (changes) => this.changedRemotely(host, changes))
     return host.feed
   }
 
@@ -872,7 +904,7 @@ class LiveDatabase {
     let plan = this.plans.get(key)
     if (!plan) {
       if (this.plans.size >= MAX_PLANS) this.plans.clear()
-      plan = this.engine.plan(text, this.catalog!, searchPath)
+      plan = this.engine.plan(text, this.loadedCatalog(), searchPath)
       this.plans.set(key, plan)
     }
     return plan
@@ -913,7 +945,9 @@ class LiveDatabase {
   private listenerOf(shape: ReadShape): () => Watching {
     const { aliases, alsoReads } = shape
     const tables =
-      alsoReads === 'all' ? [...this.catalog!.tables.keys()] : [...aliases.map((alias) => alias.table.id), ...alsoReads]
+      alsoReads === 'all'
+        ? [...this.loadedCatalog().tables.keys()]
+        : [...aliases.map((alias) => alias.table.id), ...alsoReads]
     const feed = this.feedOf(this.host())
     return () => withoutCurrentQuery(() => feed.watch(['*', ...tables]))
   }
@@ -928,6 +962,8 @@ function followsUp({ read }: WatchedRead): boolean {
 
 /** `changes`, each also as a change to the tables its table's rows are rows of too, or may be; `undefined` past
  *  `budget` of them. */
+function withRelatives(changes: Change[], catalog: Catalog): Change[]
+function withRelatives(changes: Change[], catalog: Catalog, budget: number): Change[] | undefined
 function withRelatives(changes: Change[], catalog: Catalog, budget = Number.POSITIVE_INFINITY): Change[] | undefined {
   const recorded: Change[] = []
   for (const change of changes) {
@@ -953,11 +989,14 @@ function cascadedDeletes(plan: WritePlan, changes: Change[], read: Cascade[] = [
       ? plan.table.referencedBy.filter((k) => k.onDelete === 'c' && k.column && !read.some((c) => c.key === k))
       : []
   const deletes: Change[] = []
-  for (const key of keys) {
+  for (const { table, column, parentColumn } of keys) {
+    // A key of one column names both.
+    assert(column !== undefined)
+    assert(parentColumn !== undefined)
     for (const change of changes) {
       if (change.kind !== 'delete') continue
-      const old = { [key.column!]: change.old[key.parentColumn!] ?? null }
-      deletes.push({ table: key.table, kind: 'delete', old, several: true })
+      const old = { [column]: change.old[parentColumn] ?? null }
+      deletes.push({ table, kind: 'delete', old, several: true })
     }
   }
   return deletes
@@ -983,16 +1022,21 @@ function cascadeChanges(
       add(cascade.alsoWrites)
       walk(cascade.next)
       const { table, key, write } = cascade
-      for (const image of read.rows[at]!) {
+      const images = read.rows[at]
+      assert(images)
+      // A cascade read is found by its key's one column.
+      const { column } = key
+      assert(column !== undefined)
+      for (const image of images) {
         const old = rowOf(table.columns.map((c, i) => [c.name, (image as unknown[])[i] ?? null]))
         if (write === 'delete') changes.push({ table: table.id, kind: 'delete', old })
         else {
-          const { [key.column!]: _, ...kept } = old
+          const { [column]: _, ...kept } = old
           changes.push({
             table: table.id,
             kind: 'update',
             old,
-            new: key.onDelete === 'n' ? { ...kept, [key.column!]: null } : kept,
+            new: key.onDelete === 'n' ? { ...kept, [column]: null } : kept,
           })
         }
       }
@@ -1005,7 +1049,8 @@ function cascadeChanges(
 /** `plan`'s text with a column of each of `cascades` after its images (Postgres: `WritePlan.cascades`). */
 function withColumns(plan: WritePlan, cascades: Cascade[]): string {
   if (cascades.length === 0) return plan.text
-  const at = plan.cascades!.at!
+  const at = plan.cascades?.at
+  assert(at !== undefined)
   const columns = cascades.map((c, i) => `, ${c.read.text} AS "${HIDDEN_PREFIX}${plan.images.length + i}"`)
   return plan.text.slice(0, at) + columns.join('') + plan.text.slice(at)
 }
@@ -1021,7 +1066,7 @@ function cascadesFirst(
     text: cascades.map((c, i) => `SELECT ${i} AS "${HIDDEN_PREFIX}c", ${c.read.text}`).join(' UNION ALL '),
     values: cascades.flatMap((c) => c.read.params.map((i) => values[i])),
     done: (rows) =>
-      done(rows && cascades.map((_, i) => rows.filter((r) => Number(r[0]) === i).map((r) => JSON.parse(r[1]!)))),
+      done(rows && cascades.map((_, i) => rows.filter((r) => Number(r[0]) === i).map((r) => JSON.parse(String(r[1]))))),
   }
 }
 
@@ -1052,12 +1097,18 @@ function splits(plan: Plan, as: 'transaction' | 'oneTransaction'): boolean {
   }
 }
 
+/** The table a row of `locked` names. */
+function lockedTable([table]: (string | null)[]): string {
+  assert(typeof table === 'string')
+  return table
+}
+
 /** Queries naming the tables a transaction changed, for `AppStatement.beforeCommit`: `named` gets them. */
 function namingQueries(session: NonNullable<Engine['session']>, named: (tables: string[]) => void): FollowUp[] {
   return [
     // Its deferred triggers fire now: the tables they write are locked before the locks are read.
     { text: session.immediate, values: [], done: () => {} },
-    { text: session.locked, values: [], done: (rows) => rows && named(rows.map((row) => row[0]!)) },
+    { text: session.locked, values: [], done: (rows) => rows && named(rows.map(lockedTable)) },
   ]
 }
 
@@ -1076,11 +1127,13 @@ function pairedChanges(plan: WritePlan, rows: Rows, before: Rows): Change[] {
   const keyOf = (row: Row) => JSON.stringify(key.map((c) => row[c]))
   const olds = new Map<string, Row[]>()
   for (const [image] of before) {
-    const old = imageOf(image, table)!
+    const old = imageOf(image, table)
+    assert(old)
     getOrCreate(olds, keyOf(old), () => []).push(old)
   }
   const changes: Change[] = rows.map((row): Change => {
-    const now = imageOf(row[plan.images.indexOf('new')], table)!
+    const now = imageOf(row[plan.images.indexOf('new')], table)
+    assert(now)
     const old = key.length > 0 ? olds.get(keyOf(now))?.pop() : undefined
     return old ? { table: table.id, kind: 'update', old, new: now } : { table: table.id, kind: 'insert', new: now }
   })
@@ -1094,5 +1147,5 @@ function pairedChanges(plan: WritePlan, rows: Rows, before: Rows): Change[] {
 function assumedOld(now: Row, { table, assigned }: WritePlan): Row {
   if (table.updateChangesOtherColumns) return {}
   const kept = table.columns.filter((c) => !c.generated && !assigned.includes(c.name))
-  return Object.fromEntries(kept.map((c) => [c.name, now[c.name]!]))
+  return rowOf(kept.map((c) => [c.name, now[c.name]]))
 }

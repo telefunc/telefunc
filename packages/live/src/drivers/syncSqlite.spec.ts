@@ -1,7 +1,7 @@
 // node:sqlite through the capture every synchronous SQLite driver shares (better-sqlite3 and bun:sqlite too): a live
 // read goes stale when a committed write changes what it read, and only then.
 
-import { AsyncLocalStorage } from 'node:async_hooks'
+import assert from 'node:assert'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,6 +10,7 @@ import { REQUEST_CONTEXT } from 'telefunc'
 import { afterAll, describe, expect, it } from 'vitest'
 import { liveDatabaseOfFile } from './nodeSqlite.js'
 import { readLive } from '../engine/liveQuery.js'
+import { requestStore } from '../test/requestStore.js'
 
 /** The texts node:sqlite prepared, and those it refused, ours among them: the capture prepares through
  *  `DatabaseSync.prototype`, as it was before the first file was wrapped. */
@@ -46,8 +47,6 @@ afterAll(() => {
   for (const db of connections) db.close()
   rmSync(folder, { recursive: true, force: true })
 })
-const telefunc = (globalThis as any)._telefunc
-const calls: AsyncLocalStorage<object> = (telefunc['context/context.ts'].asyncStore ??= new AsyncLocalStorage())
 
 let files = 0
 /** A connection on a new file, which `setup` creates; wrapped before it, unless `wrap` is `'later'`. */
@@ -67,7 +66,7 @@ function connect(path: string): DatabaseSync {
 
 /** Reads `text` live, as a telefunction does, and counts the stale signals its result gets. */
 async function watch(db: DatabaseSync, text: string, ...params: string[]): Promise<() => Promise<number>> {
-  const cell = await calls.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+  const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
     readLive(async () => db.prepare(text).all(...params), 'liveDatabaseOfFile()'),
   )
   let stale = 0
@@ -77,6 +76,12 @@ async function watch(db: DatabaseSync, text: string, ...params: string[]): Promi
     await new Promise((resolve) => setTimeout(resolve, 50))
     return stale
   }
+}
+
+/** Ends `rows` early, as a `break` out of a `for … of` does. */
+function ended(rows: Iterator<unknown>): IteratorResult<unknown> {
+  assert(rows.return)
+  return rows.return()
 }
 
 const TWO_ROWS = "create table t (id integer primary key, x text unique); insert into t values (1, 'a'), (2, 'b')"
@@ -192,12 +197,12 @@ describe('SQLite capture', () => {
     b.exec('pragma case_sensitive_like = on')
     if (wrap === 'after') liveDatabaseOfFile(a.path, {})
     const text = "select * from t where x not like 'A%'"
-    const stale: Record<string, () => Promise<number>> = {}
-    for (const read of Object.keys(told)) stale[read] = await watch(read === 'a' ? a.db : b, text)
+    const stale = new Map<string, () => Promise<number>>()
+    for (const read of Object.keys(told)) stale.set(read, await watch(read === 'a' ? a.db : b, text))
     a.db.prepare("insert into t values ('apple')").run()
     expect([a.db.prepare(text).all(), b.prepare(text).all()]).toEqual([[], [{ x: 'apple' }]])
     const counted: Record<string, number> = {}
-    for (const read of Object.keys(told)) counted[read] = await stale[read]!()
+    for (const [read, signals] of stale) counted[read] = await signals()
     expect(counted).toEqual(told)
   })
 
@@ -206,10 +211,10 @@ describe('SQLite capture', () => {
     const b = connect(a.path)
     const text = 'select * from t where id = ?'
     prepared.length = 0
-    const stale = [await watch(a.db, text, '1'), await watch(b, text, '1')]
+    const [first, second] = [await watch(a.db, text, '1'), await watch(b, text, '1')]
     expect(prepared.filter((query) => query.startsWith('SELECT CASE WHEN'))).toHaveLength(1)
     a.db.prepare('insert into t values (1)').run()
-    expect([await stale[0]!(), await stale[1]!()]).toEqual([1, 1])
+    expect([await first(), await second()]).toEqual([1, 1])
   })
 
   it('announces a savepoint outside a transaction once released, and nothing it rolled back', async () => {
@@ -361,14 +366,14 @@ describe('SQLite capture', () => {
     expect(evaluated).toBe(0)
     expect(rows.next()).toEqual({ done: false, value: { id: 1 } })
     expect(evaluated).toBe(1)
-    expect(rows.return!().done).toBe(true)
+    expect(ended(rows).done).toBe(true)
     expect(evaluated).toBe(1)
   })
 
   // The page's last row, a hidden column, tells that row 2 sorts after it.
   it('reads a live query through an iterator row by row, without its hidden columns', async () => {
     const { db } = open(TWO_ROWS)
-    const cell = await calls.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(async () => [...db.prepare('select * from t order by id limit 1').iterate()], 'liveDatabaseOfFile()'),
     )
     let stale = 0
@@ -398,7 +403,7 @@ describe('SQLite capture', () => {
       expect([await first(), await second()]).toEqual([0, 0])
       // A client reading row 1 from the other connection meanwhile.
       const during = await watch(other, 'select x from t where id = 1')
-      if (end === 'closed') rows.return!()
+      if (end === 'closed') ended(rows)
       else expect(rows.next().done).toBe(true)
       expect(seen()).toEqual([{ x: 'c' }, { x: 'd' }])
       expect([await first(), await second(), await during()]).toEqual([1, 1, 1])
@@ -415,7 +420,7 @@ describe('SQLite capture', () => {
     expect(rows.next()).toEqual({ done: false, value: { id: 1 } })
     // SQLITE_BUSY
     expect(() => db.exec('commit')).toThrow(expect.objectContaining({ code: 'ERR_SQLITE_ERROR', errcode: 5 }))
-    rows.return!()
+    ended(rows)
     db.exec('rollback')
     expect(sum()).toEqual({ v: 5 })
     expect(await stale()).toBe(0)
@@ -429,12 +434,12 @@ describe('SQLite capture', () => {
     const write = 'update p set v = v + 10 returning id'
     const closed = db.prepare(write).iterate()
     expect(sum()).toEqual({ v: 5 })
-    expect(closed.return!().done).toBe(true)
+    expect(ended(closed).done).toBe(true)
     expect(sum()).toEqual({ v: 5 })
     expect(await stale()).toBe(0)
     const read = db.prepare(write).iterate()
     expect(read.next()).toEqual({ done: false, value: { id: 1 } })
-    expect(read.return!().done).toBe(true)
+    expect(ended(read).done).toBe(true)
     expect(sum()).toEqual({ v: 25 })
     expect(await stale()).toBe(1)
   })
@@ -515,7 +520,7 @@ describe('SQLite capture', () => {
       "create table t (id integer primary key, v text collate nocase); insert into t (v) values ('bb'), ('BB')",
     )
     const text = 'select distinct v from t'
-    const cell = await calls.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(async () => db.prepare(text).all(), 'liveDatabaseOfFile()'),
     )
     let stale = 0
@@ -529,7 +534,7 @@ describe('SQLite capture', () => {
   it('reads a column named as a hidden one as an ordinary read does', async () => {
     const { db } = open(TWO_ROWS)
     const text = 'select x as "__live_0" from t where id = 1'
-    const cell = await calls.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(async () => db.prepare(text).all(), 'liveDatabaseOfFile()'),
     )
     expect(cell.send()).toEqual(db.prepare(text).all())
@@ -620,7 +625,7 @@ describe('SQLite capture', () => {
 
   it('reads a live row through get() returning it as an array, without its hidden columns', async () => {
     const { db } = open(TWO_ROWS)
-    const cell = await calls.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(async () => {
         const statement = db.prepare('select x from t order by x limit 1')
         statement.setReturnArrays(true)
@@ -793,7 +798,7 @@ describe('SQLite capture', () => {
     )
     const unwrapped = db.prepare(text).all()
     liveDatabaseOfFile(path, {})
-    const cell = await calls.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(async () => db.prepare(text).all(), 'liveDatabaseOfFile()'),
     )
     let stale = 0

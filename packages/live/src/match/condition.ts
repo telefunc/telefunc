@@ -13,7 +13,7 @@ export {
   or,
   not,
 }
-export { COMPARISONS }
+export { COMPARISONS, satisfies }
 export type { Condition, Truth, ValueSource }
 
 import type { Column } from '../core/catalog.js'
@@ -22,6 +22,7 @@ import type { Node } from '../core/tree.js'
 import { names } from '../core/tree.js'
 import { compareValues, hasCanonicalText, isJson, likeable, memberText, MEMBER_TEXT } from '../core/types.js'
 import type { Row } from '../core/vocabulary.js'
+import { assert } from '../util/assert.js'
 import { isOperand, type OperandValue, type Operands } from './operands.js'
 
 /** The SQL truth values a condition may take on a row, as bits: `TRUE`, `FALSE`, `NULL`. Several bits are set when
@@ -51,7 +52,11 @@ function compileCondition(node: Node, resolve: (columnRef: Node) => Column | und
   if (n(node, 'BoolExpr')) {
     const { boolop, args } = node.BoolExpr
     const parts = (args as Node[]).map((a) => compileCondition(a, resolve, registry))
-    if (boolop === 'NOT_EXPR') return (row, operands) => not(parts[0]!(row, operands))
+    if (boolop === 'NOT_EXPR') {
+      const [part] = parts
+      assert(part)
+      return (row, operands) => not(part(row, operands))
+    }
     const combine = boolop === 'AND_EXPR' ? and : or
     return (row, operands) =>
       parts.reduce((acc, part) => combine(acc, part(row, operands)), boolop === 'AND_EXPR' ? TRUE : FALSE)
@@ -94,7 +99,8 @@ function compileExpression(
   scalar: (n: Node, comparison?: Comparison) => ValueSource,
   likeEscape: string | undefined,
 ): Condition {
-  const operator = names(expr.name)[0]!
+  const [operator] = names(expr.name)
+  assert(operator !== undefined)
   const left = scalar(expr.lexpr)
   // An operand compared with a column is read as the column's type.
   const as = typeOf(left)
@@ -162,8 +168,10 @@ function compileExpression(
         return (row, operands) => and(atLeast(row, operands), atMost(row, operands))
       }
       const symmetric = expr.kind.endsWith('_SYM')
-      const forward = within(low!, high!)
-      const backward = within(high!, low!)
+      assert(low)
+      assert(high)
+      const forward = within(low, high)
+      const backward = within(high, low)
       const between: Condition = (row, operands) =>
         symmetric ? or(forward(row, operands), backward(row, operands)) : forward(row, operands)
       return expr.kind.startsWith('AEXPR_BETWEEN') ? between : (row, operands) => not(between(row, operands))
@@ -194,7 +202,9 @@ function arrayItems(node: Node): Node[] | undefined {
 function operandKind(node: Node): string {
   if (node.TypeCast) return JSON.stringify([names(node.TypeCast.typeName.names), node.TypeCast.typeName.arrayBounds])
   if (node.ParamRef || node.A_Const.sval) return 'untyped'
-  return Object.keys(node.A_Const).find((key) => key !== 'location')!
+  const kind = Object.keys(node.A_Const).find((key) => key !== 'location')
+  assert(kind !== undefined)
+  return kind
 }
 
 /** `column IN (values)` built from values the matcher derived itself. */
@@ -205,8 +215,9 @@ function inListCondition(column: Column, values: ValueSource[]): Condition {
 }
 
 function allOf(conditions: Condition[]): Condition {
-  if (conditions.length === 0) return ALWAYS
-  if (conditions.length === 1) return conditions[0]!
+  const [first, ...rest] = conditions
+  if (!first) return ALWAYS
+  if (rest.length === 0) return first
   return (row, operands) => conditions.reduce((acc, condition) => and(acc, condition(row, operands)), TRUE)
 }
 
@@ -266,6 +277,13 @@ function read(source: ValueSource, row: Row, operands: readonly OperandValue[]):
 
 // ── Comparisons ──
 
+/** Whether `order`, of a value compared with another, satisfies `operator`, one of `COMPARISONS`. */
+function satisfies(operator: string, order: -1 | 0 | 1): boolean {
+  const comparison = COMPARISONS[operator]
+  assert(comparison)
+  return comparison(order)
+}
+
 const COMPARISONS: Record<string, (c: -1 | 0 | 1) => boolean> = {
   '=': (c) => c === 0,
   '<>': (c) => c !== 0,
@@ -297,7 +315,7 @@ function truthOf(
   if (a === null || b === null) return NULL
   if (!column) return TRUE | FALSE
   const order = compareValues(a, b, column)
-  if (order !== undefined) return COMPARISONS[operator]!(order) ? TRUE : FALSE
+  if (order !== undefined) return satisfies(operator, order) ? TRUE : FALSE
   // Values of a type whose text is canonical differ when their texts do, in whatever order they sort.
   if (a !== b && hasCanonicalText(column) && EQUALITIES.has(operator)) return operator === '=' ? FALSE : TRUE
   return TRUE | FALSE
@@ -334,8 +352,8 @@ function padTo(value: string, length: number): string {
 function likeToRegExp(pattern: string, caseInsensitive: boolean, escape: string | undefined): RegExp {
   let source = ''
   for (let i = 0; i < pattern.length; i++) {
-    const c = pattern[i]!
-    if (c === escape && i + 1 < pattern.length) source += escapeRegExp(pattern[++i]!)
+    const c = pattern.charAt(i)
+    if (c === escape && i + 1 < pattern.length) source += escapeRegExp(pattern.charAt(++i))
     else if (c === '%') source += '[\\s\\S]*'
     else if (c === '_') source += '[\\s\\S]'
     else source += escapeRegExp(c)

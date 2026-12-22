@@ -5,7 +5,7 @@ import { AsyncResource } from 'node:async_hooks'
 import { HIDDEN_PREFIX } from '../core/vocabulary.js'
 import { runFollowUps, settleUnavailable } from '../engine/followUps.js'
 import type { FollowUp, LiveDatabase, Reservation, AppStatement } from '../engine/liveDatabase.js'
-import { assertUsage } from '../util/assert.js'
+import { assert, assertUsage } from '../util/assert.js'
 import { processWide } from '../util/processWide.js'
 import { inOneTransaction, sendWithBeforeCommit } from './beforeCommit.js'
 import { hiddenNames, keepHiddenValues, takeHiddenFields, takeHiddenValues } from './hiddenColumns.js'
@@ -446,8 +446,10 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
       // Failed before it was planned: `pg` fails the reads asked.
       readUnplanned()
       if (!sent) return
-      if (err) return settleUnavailable(statement!.failed())
-      queueFollowUps(statement!.succeeded(rowsRead === 'some' ? undefined : hiddenRows))
+      // Sent once planned.
+      assert(statement)
+      if (err) return settleUnavailable(statement.failed())
+      queueFollowUps(statement.succeeded(rowsRead === 'some' ? undefined : hiddenRows))
     }
     const resultOf = (result: unknown) => (result === cursor._result ? visible(result as PgResult) : result)
     // Each row comes as an event first, before any read gives it: the hidden values are taken there.
@@ -458,7 +460,8 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
         // Past the limit they aren't kept: a cursor reads rows a batch at a time to keep memory low.
         hiddenRows = keepHiddenValues([args[0]], hidden, Array.isArray(args[0]), hiddenRows)
         // The app's statement returns no rows: only ours do.
-        return statement!.returnsRows && emit('row', args[0], resultOf(args[1]))
+        assert(statement)
+        return statement.returnsRows && emit('row', args[0], resultOf(args[1]))
       }
       if (event === 'end') return emit('end', resultOf(args[0]))
       return emit(event, ...args)
@@ -489,7 +492,10 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
         // Its rows are all ours: read on to the write's end, else the app's empty batch would look like the end.
         if (!err && rows.length > 0 && rowsRead !== 'all' && oursOnly) return read(HIDDEN_BATCH, delivered)
         finishRead()
-        callback(err, err || statement!.returnsRows ? rows : [], err ? result : resultOf(result))
+        if (err) return callback(err, rows, result)
+        // A read asked before the statement was planned gets its rows only once it was.
+        assert(statement)
+        callback(null, statement.returnsRows ? rows : [], resultOf(result))
       }
       // Rows all ours come a batch of ours at a time, however many the app asked for (`0`: all of them).
       const readBatch = () => read(oursOnly ? HIDDEN_BATCH : count, delivered)

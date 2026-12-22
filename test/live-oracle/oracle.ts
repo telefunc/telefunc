@@ -23,6 +23,7 @@
 // A telefunction call is simulated by running the read with a call context, as telefunc's server does, and the
 // `Live` it returns is watched as the response sending it does.
 
+import assert from 'node:assert'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { PGlite } from '@electric-sql/pglite'
 import pg from 'pg'
@@ -39,6 +40,7 @@ import { SKIPPED, Unexpected } from './orms/rollBack.ts'
 import { sqliteSeed } from './sqliteSchema.ts'
 import { arrayOf, SPELLED_COLUMNS, spell } from './spellings.ts'
 import { derived, type LiveCell } from '../../packages/live/dist/live/live.js'
+import { getGlobalObject } from '../../packages/telefunc/dist/utils/getGlobalObject.js'
 import { isPromise } from '../../packages/telefunc/dist/utils/isPromise.js'
 // The same file under another URL: a module of its own, as a second copy of the package is.
 const SECOND_COPY = '../../packages/live/dist/live/live.js?second-copy'
@@ -73,7 +75,11 @@ if (!gc) throw new Error('Run the oracle with node --expose-gc: it checks that d
 const REQUEST_CONTEXT = Symbol.for('telefunc.requestContext')
 
 const random = mulberry32(SEED)
-const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!
+const pick = <T>(items: readonly T[]): T => {
+  const item = items[Math.floor(random() * items.length)]
+  assert(item !== undefined)
+  return item
+}
 /** The transport's own: how it delivers changes nothing the run picks. */
 const deliveryRandom = mulberry32((SEED ^ 0x9e3779b9) >>> 0)
 
@@ -88,9 +94,9 @@ class UnreliableTransport {
   >()
   private readonly seqs = new Map<string, number>()
   listen(key: string, onMessage: (serialized: string, info: { seq: number; timestamp: number }) => void) {
-    if (!this.listeners.has(key)) this.listeners.set(key, new Set())
-    this.listeners.get(key)!.add(onMessage)
-    return () => this.listeners.get(key)!.delete(onMessage)
+    const keyed = this.listeners.get(key) ?? new Set()
+    this.listeners.set(key, keyed.add(onMessage))
+    return () => keyed.delete(onMessage)
   }
   send(key: string, serialized: string) {
     const info = { seq: (this.seqs.get(key) ?? 0) + 1, timestamp: Date.now() }
@@ -109,8 +115,9 @@ class UnreliableTransport {
   }
 }
 
-const telefuncGlobals = (globalThis as any)._telefunc
-const store: AsyncLocalStorage<object> = (telefuncGlobals['context/context.ts'].asyncStore ??= new AsyncLocalStorage())
+const store = getGlobalObject<{ asyncStore: AsyncLocalStorage<object> }>('context/context.ts', () => ({
+  asyncStore: new AsyncLocalStorage(),
+})).asyncStore
 
 // A racing read's rows reach the app 10 ms late, so that the write racing it can commit after the read's snapshot
 // and be announced before the read's result is known.
@@ -118,8 +125,10 @@ const LATE = Symbol('late')
 // Queries not answered yet. A live read whose shape has a `state` query settles after it, so its invalidation can
 // come that much later than the write's commit: the check waits for it.
 let inFlight = 0
-const pgQuery = pg.Client.prototype.query as (...args: unknown[]) => unknown
-pg.Client.prototype.query = function (this: pg.Client, ...args: unknown[]) {
+// Its overloads as one: the patch passes each call on as it came.
+const client: { query(...args: unknown[]): unknown } = pg.Client.prototype
+const pgQuery = client.query
+client.query = function (this: pg.Client, ...args: unknown[]) {
   const result = pgQuery.apply(this, args)
   if (!isPromise(result)) return result
   const late = (store.getStore() as Record<symbol, unknown> | undefined)?.[LATE]
@@ -130,7 +139,7 @@ pg.Client.prototype.query = function (this: pg.Client, ...args: unknown[]) {
       return rows
     })
     .finally(() => inFlight--)
-} as never
+}
 
 /** The same for postgres.js, on its query class: after `liveDrizzle()` patched it, so that a late read reaches
  *  `@telefunc/live` late too. */
@@ -166,6 +175,13 @@ async function queriesAnswered(): Promise<void> {
 }
 
 const { driver, writer, query, close, transactions } = await connect()
+
+/** The driver's read of `shape`. */
+function readOf(shape: string): (args: ReadArgs) => Promise<unknown> {
+  const read = driver.reads[shape]
+  assert(read)
+  return read
+}
 
 /** A file in a directory of its own, removed when the process exits: a failed run's too. */
 async function temporaryFile(name: string): Promise<string> {
@@ -358,7 +374,8 @@ async function wrappedPglite(): Promise<{ pglite: PGlite; driver: OrmDriver }> {
     await pglite.exec(seed(random))
     const driver = wrap(pglite)
     // As an app's first telefunction call does, with nothing in between.
-    const first = (await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, driver.liveRead!)) as LiveCell<unknown>
+    assert(driver.liveRead)
+    const first = (await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, driver.liveRead)) as LiveCell<unknown>
     first.send()
     first.release()
     return { pglite, driver }
@@ -373,7 +390,9 @@ async function wrappedPglite(): Promise<{ pglite: PGlite; driver: OrmDriver }> {
   }
   await pglite.waitReady
   await pglite.exec(seed(random))
-  return { pglite, driver: driver! }
+  // The seed's `exec()` wrapped it, if its startup didn't.
+  assert(driver)
+  return { pglite, driver }
 }
 
 // ── Telefunction calls ──
@@ -401,7 +420,7 @@ async function subscribe(sub: Subscriber, late = false): Promise<void> {
   }
   // A telefunction is an async function: the query runs (and is awaited) inside its call.
   const rows = (await store.run(context, () =>
-    readLive(() => driver.reads[sub.shape]!(sub.args), 'the oracle'),
+    readLive(() => readOf(sub.shape)(sub.args), 'the oracle'),
   )) as LiveCell<unknown>
   const live = sub.derive ? derivedView(sub.derive, sub.shape, rows) : rows
   sub.rows = sub.derive ? new WeakRef(rows) : undefined
@@ -462,7 +481,8 @@ for (const shape of Object.keys(driver.reads).filter((s) => !SHAPES || SHAPES.in
     subscribers.push({ shape, args, result: '', invalidated: false, stop: () => {}, derive })
   }
   // The first one's twin: when both refetch at once, one joins the other's read.
-  const first = subscribers.at(-3)!
+  const first = subscribers.at(-3)
+  assert(first)
   subscribers.push({ ...first, result: '', invalidated: false, stop: () => {}, derive: secondCopy.derived })
 }
 // All at once, as clients do: more calls than the pool has connections, so some wait for one.
@@ -477,15 +497,16 @@ for (const sub of volatile) {
   subscribers.splice(subscribers.indexOf(sub), 1)
 }
 // No write ran yet: each read holds what it returns alone, unless it shared another read's run (other parameters).
-const alone = await Promise.all(subscribers.map((sub) => driver.reads[sub.shape]!(sub.args)))
+const alone = await Promise.all(subscribers.map((sub) => readOf(sub.shape)(sub.args)))
 const misshared = subscribers.filter((sub, i) => sub.result !== canonical(sub.shape, alone[i]))
 
 type Counts = { invalidations: number; changes: number; extra: number; missed: number }
 const byShape = new Map<string, Counts>()
 const byWrite = new Map<string, Counts>()
 const count = (map: Map<string, Counts>, key: string) => {
-  if (!map.has(key)) map.set(key, { invalidations: 0, changes: 0, extra: 0, missed: 0 })
-  return map.get(key)!
+  const counts = map.get(key) ?? { invalidations: 0, changes: 0, extra: 0, missed: 0 }
+  map.set(key, counts)
+  return counts
 }
 const misses: string[] = []
 /** Writes in Postgres 18's syntax (`RETURNING WITH (OLD AS …)`): left out on older servers and PGlite. */
@@ -520,6 +541,13 @@ const writesBeforeHalf = writeNames.filter((name) => !SESSION_WRITES.includes(na
 /** How often each write ran, and how often the database refused it for its data. */
 const writeRuns = new Map<string, { runs: number; refused: number; skipped: number }>()
 
+/** The counts of `write`, which ran. */
+function runsOf(write: string): { runs: number; refused: number; skipped: number } {
+  const runs = writeRuns.get(write)
+  assert(runs)
+  return runs
+}
+
 function ran(write: string): void {
   const runs = writeRuns.get(write) ?? { runs: 0, refused: 0, skipped: 0 }
   runs.runs++
@@ -534,8 +562,10 @@ const failedWrites: string[] = []
 async function runWrite(write: string, args: WriteArgs): Promise<boolean> {
   try {
     // A synchronous driver throws at once.
-    if ((await writer.writes[write]!(args)) !== SKIPPED) return true
-    writeRuns.get(write)!.skipped++
+    const run = writer.writes[write]
+    assert(run)
+    if ((await run(args)) !== SKIPPED) return true
+    runsOf(write).skipped++
   } catch (err) {
     writeFailed(write, err)
   }
@@ -548,7 +578,7 @@ async function runWrite(write: string, args: WriteArgs): Promise<boolean> {
 function writeFailed(write: string, err: unknown): void {
   const sqlState = sqlStateOf(err)
   if (!(err instanceof Unexpected) && sqlState !== undefined && refusedForData(sqlState, err)) {
-    writeRuns.get(write)!.refused++
+    runsOf(write).refused++
     if (VERBOSE) console.log(`write ${write} refused: ${String(err).slice(0, 120)}`)
   } else failedWrites.push(`${write} (SEED=${SEED}, ${sqlState ?? 'no code'}): ${String(err).slice(0, 200)}`)
 }
@@ -621,7 +651,7 @@ for (let step = 0; step < STEPS; step++) {
   await queriesAnswered()
   const stale: Subscriber[] = []
   for (const sub of subscribers) {
-    const now = canonical(sub.shape, await driver.reads[sub.shape]!(sub.args))
+    const now = canonical(sub.shape, await readOf(sub.shape)(sub.args))
     const changed = now !== sub.result
     for (const counts of [count(byShape, sub.shape), count(byWrite, write)]) {
       if (changed) counts.changes++
@@ -681,7 +711,7 @@ for (let burst = 0; burst < BURSTS; burst++) {
   }
   await settled()
   for (const sub of subscribers) {
-    const now = canonical(sub.shape, await driver.reads[sub.shape]!(sub.args))
+    const now = canonical(sub.shape, await readOf(sub.shape)(sub.args))
     if (now === sub.result) continue
     burstMisses++
     misses.push(`burst ${burst} → ${sub.shape}(${JSON.stringify(sub.args)})\n  shown  ${sub.result}\n  now    ${now}`)

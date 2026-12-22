@@ -6,14 +6,16 @@
 // Reports the medians of RUNS updates per pool: the time until the statement's promise resolved, the bytes Postgres
 // sent back, the heap the update left allocated before a collection, and the time spent matching its changes.
 
+import assert from 'node:assert'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { liveDrizzle } from '@telefunc/live/drizzle/postgres'
 import { desc, eq, lte, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { boolean, integer, pgTable, serial, text, timestamp } from 'drizzle-orm/pg-core'
 import pg from 'pg'
-import type { LiveCell } from '../../packages/live/dist/live/live.js'
+import { LiveCell } from '../../packages/live/dist/live/live.js'
 import { Router } from '../../packages/live/dist/match/router.js'
+import { getGlobalObject } from '../../packages/telefunc/dist/utils/getGlobalObject.js'
 import { staleSignalsDelivered } from './staleSignalsDelivered.ts'
 
 const ROWS = Number(process.env.ROWS ?? 10_000)
@@ -58,8 +60,9 @@ const liveDb = liveDrizzle(drizzle({ client: live.pool }))
 
 // ── Clients watching their own user's todos ──
 
-const store: AsyncLocalStorage<object> = ((globalThis as any)._telefunc['context/context.ts'].asyncStore ??=
-  new AsyncLocalStorage())
+const store = getGlobalObject<{ asyncStore: AsyncLocalStorage<object> }>('context/context.ts', () => ({
+  asyncStore: new AsyncLocalStorage(),
+})).asyncStore
 const REQUEST_CONTEXT = Symbol.for('telefunc.requestContext')
 
 let invalidations = 0
@@ -67,9 +70,10 @@ let invalidations = 0
 const stale: number[] = []
 async function watch(user: number): Promise<void> {
   const context: Record<symbol, unknown> = { [REQUEST_CONTEXT]: { onClose: () => {} } }
-  const live = (await store.run(context, () =>
+  const live = await store.run(context, () =>
     liveDb.select().from(todos).where(eq(todos.userId, user)).orderBy(desc(todos.updatedAt)).limit(20).live(),
-  )) as unknown as LiveCell<unknown>
+  )
+  assert(live instanceof LiveCell)
   // As the response sending it does.
   live.send()
   live.onStale(() => {
@@ -84,9 +88,9 @@ await watchAll(Array.from({ length: N }, (_, i) => 1 + i))
 
 let engineNs = 0n
 const route = Router.prototype.route
-Router.prototype.route = function (this: Router, change: unknown) {
+Router.prototype.route = function (this: Router, ...args: Parameters<Router['route']>) {
   const start = process.hrtime.bigint()
-  route.call(this, change as never)
+  route.apply(this, args)
   engineNs += process.hrtime.bigint() - start
 }
 
@@ -123,7 +127,11 @@ for (let run = 0; run <= RUNS; run++) {
   samples.live.push(liveSample)
 }
 
-const median = (values: number[]) => values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)]!
+const median = (values: number[]) => {
+  const middle = values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)]
+  assert(middle !== undefined)
+  return middle
+}
 const summary = (list: Sample[]) => ({
   ms: Number(median(list.map((s) => s.ms)).toFixed(1)),
   kB: Math.round(median(list.map((s) => s.bytes)) / 1024),

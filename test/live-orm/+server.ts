@@ -13,7 +13,8 @@ const tf = tfBun || tfDeno ? undefined : new Telefunc()
 const app = new Hono()
 vike(app)
 
-app.all('/_telefunc', async (c) => (await tf!.serve({ request: c.req.raw })) ?? c.text('Not found', 404))
+// On Bun and Deno, their adapter answered the request before it reached the app.
+app.all('/_telefunc', async (c) => (tf && (await tf.serve({ request: c.req.raw }))) ?? c.text('Not found', 404))
 
 app.post('/api/server-action', (c) => {
   const key = c.req.query('key') ?? ''

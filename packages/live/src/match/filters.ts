@@ -4,7 +4,7 @@ export type { Filter }
 
 import { getOrCreate } from 'telefunc/__internal'
 import type { Column, Table } from '../core/catalog.js'
-import { names, walk, type Node } from '../core/tree.js'
+import { names, unqualifiedName, walk, type Node } from '../core/tree.js'
 import { compareAlike } from '../core/types.js'
 import { allOf, arrayItems, compileCondition, inListCondition } from './condition.js'
 import { isOperand, type Operands } from './operands.js'
@@ -22,10 +22,10 @@ const SYSTEM_COLUMNS = new Set(['tableoid', 'xmin', 'cmin', 'xmax', 'cmax', 'cti
 /** The alias and column `ref` names, in `scope` or the nearest scope around it; `undefined` for `*`, or when which
  *  column it names can't be told (of a subquery or function in `FROM`, of either of two tables). */
 function resolveColumn(ref: Node, scope: Scope): { alias: Scoped; column: Column } | undefined {
-  const fields = names(ref.ColumnRef.fields)
-  const name = fields.at(-1)!
+  const name = unqualifiedName(ref.ColumnRef.fields)
   if (name === '*') return undefined
-  return fields.length >= 2 ? qualifiedColumn(fields.at(-2)!, name, scope) : unqualifiedColumn(name, scope)
+  const qualifier = names(ref.ColumnRef.fields).at(-2)
+  return qualifier === undefined ? unqualifiedColumn(name, scope) : qualifiedColumn(qualifier, name, scope)
 }
 
 /** `qualifier.name`: the column of the nearest alias, or pulled up subquery, named `qualifier`. */
@@ -75,9 +75,9 @@ function sortExpressions(select: Node, scope: Scope): (Node | undefined)[] {
       if (listed.some((t) => t.ResTarget.val.ColumnRef?.fields.at(-1).A_Star)) return undefined
       return listed.at(-1)?.ResTarget.val
     }
-    const fields = node.ColumnRef && names(node.ColumnRef.fields)
+    const [name, ...more] = node.ColumnRef ? names(node.ColumnRef.fields) : []
     // A qualified name is a column of the input; an unqualified one names an item of the select list first.
-    return fields?.length === 1 ? sortedByName(targets, fields[0]!, node, scope) : node
+    return name !== undefined && more.length === 0 ? sortedByName(targets, name, node, scope) : node
   })
 }
 
@@ -90,8 +90,8 @@ function sortedByName(targets: Node[], name: string, node: Node, scope: Scope): 
   const labeledAt = targets.findIndex((t) => t.ResTarget.name === name)
   if (wildcard !== -1 && (labeledAt === -1 || wildcard < labeledAt)) return node
   // Two items of one name fail the query, unless they're the same expression.
-  const labeled = targets.filter((t) => t.ResTarget.name === name)
-  if (labeled.length > 0) return labeled.length === 1 ? labeled[0]!.ResTarget.val : undefined
+  const [labeled, ...alsoLabeled] = targets.filter((t) => t.ResTarget.name === name)
+  if (labeled) return alsoLabeled.length === 0 ? labeled.ResTarget.val : undefined
   const unlabeled = targets.filter((t) => !t.ResTarget.name).map((t) => t.ResTarget.val as Node)
   if (unlabeled.some((val) => !implicitName(val))) return undefined
   const named = unlabeled.filter((val) => implicitName(val) === name)
@@ -136,7 +136,7 @@ function markColumnRef(columnRef: Node, scope: Scope): void {
     return
   }
   const fields = names(columnRef.fields)
-  const name = fields.at(-1)!
+  const name = unqualifiedName(columnRef.fields)
   for (let s: Scope | undefined = scope; s; s = s.parent) {
     for (const alias of s.aliases.values()) {
       const qualifierMatches = fields.length >= 2 ? fields.at(-2) === alias.name : true
@@ -265,14 +265,9 @@ function routeOf(conjunct: Node, resolve: (ref: Node) => Column | undefined, ope
   const items =
     expr.kind === 'AEXPR_IN' ? expr.rexpr.List?.items : expr.kind === 'AEXPR_OP_ANY' && arrayItems(expr.rexpr)
   if (items) {
-    const indexes = (items as Node[]).map((item) => operand(item))
-    if (indexes.some((index) => index === undefined)) return undefined
-    return {
-      kind: 'values',
-      column,
-      values: indexes.map((index) => ({ kind: 'operand', index: index! })),
-      derived: false,
-    }
+    const indexes = (items as Node[]).map((item) => operand(item)).filter((index) => index !== undefined)
+    if (indexes.length < items.length) return undefined
+    return { kind: 'values', column, values: indexes.map((index) => ({ kind: 'operand', index })), derived: false }
   }
   if (expr.kind === 'AEXPR_OP_ANY') {
     const index = operand(expr.rexpr, 'list')

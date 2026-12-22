@@ -1,7 +1,7 @@
 export { captureLibsql, isLibsql }
 export type { Libsql }
 
-import { assertUsage } from '../util/assert.js'
+import { assert, assertUsage } from '../util/assert.js'
 import { readsFirst, runFollowUps, settleUnavailable } from '../engine/followUps.js'
 import type { FollowUp, LiveDatabase, AppStatement } from '../engine/liveDatabase.js'
 import { paramValues } from '../dialects/sqlite/dialect.js'
@@ -132,7 +132,10 @@ function captureLibsql(client: Libsql, live: LiveDatabase): void {
       batch: sending,
       results,
       rowsOf,
-      decode: (statement, [result, info]) => answerOf(result!, statement, info),
+      decode: (statement, [result, info]) => {
+        assert(result)
+        return answerOf(result, statement, info)
+      },
       rows: arraysThrough(execute),
     })
   }
@@ -209,7 +212,9 @@ function captureTransaction(tx: Transaction, live: LiveDatabase): void {
     for (const [index, statement] of statements.entries()) {
       const sendOne = async (one: InStatement) => {
         try {
-          return (await batch([one]))[0]!
+          const [result] = await batch([one])
+          assert(result)
+          return result
         } catch (err) {
           throw withAppIndex(err, [index])
         }
@@ -253,7 +258,11 @@ type Rows = (string | null)[][]
 function readyThrough(live: LiveDatabase, connection: object, execute: (statement: InStatement) => Promise<ResultSet>) {
   return async () => {
     if (live.isReady()) return
-    await live.ready(connection, async (text) => (await execute(text)).rows[0]![0] as string)
+    await live.ready(connection, async (text) => {
+      const [row] = (await execute(text)).rows
+      assert(row)
+      return row[0] as string
+    })
   }
 }
 
@@ -339,15 +348,18 @@ function answerOf(result: ResultSet, planned: AppStatement, info?: ResultSet): A
   const kept = result.columns.length - hidden
   const hiddenRows = result.rows.map((row) => Array.prototype.slice.call(row, kept) as (string | null)[])
   const ResultSetOf = result.constructor as new (...fields: unknown[]) => ResultSet
-  const answer = info
-    ? new ResultSetOf([], [], [], Number(info.rows[0]![0]), BigInt(info.rows[0]![1] as string))
-    : new ResultSetOf(
-        result.columns.slice(0, kept),
-        result.columnTypes.slice(0, kept),
-        result.rows.map((row) => rowOf(row, result.columns, kept)),
-        result.rowsAffected,
-        result.lastInsertRowid,
-      )
+  if (info) {
+    const [counts] = info.rows
+    assert(counts)
+    return { answer: new ResultSetOf([], [], [], Number(counts[0]), BigInt(counts[1] as string)), hiddenRows }
+  }
+  const answer = new ResultSetOf(
+    result.columns.slice(0, kept),
+    result.columnTypes.slice(0, kept),
+    result.rows.map((row) => rowOf(row, result.columns, kept)),
+    result.rowsAffected,
+    result.lastInsertRowid,
+  )
   return { answer, hiddenRows }
 }
 
@@ -357,8 +369,10 @@ function rowOf(row: Row, columns: string[], length: number): Row {
   Object.defineProperty(kept, 'length', { value: length })
   for (let i = 0; i < length; i++) {
     Object.defineProperty(kept, i, { value: row[i] })
-    if (!Object.hasOwn(kept, columns[i]!))
-      Object.defineProperty(kept, columns[i]!, { value: row[i], enumerable: true, configurable: true, writable: true })
+    const column = columns[i]
+    assert(column !== undefined)
+    if (!Object.hasOwn(kept, column))
+      Object.defineProperty(kept, column, { value: row[i], enumerable: true, configurable: true, writable: true })
   }
   return kept
 }

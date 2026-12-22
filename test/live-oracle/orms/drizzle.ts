@@ -38,10 +38,11 @@ import {
 } from 'drizzle-orm/pg-core'
 import { drizzle as drizzlePglite } from 'drizzle-orm/pglite'
 import { drizzle as drizzlePostgresJs } from 'drizzle-orm/postgres-js'
+import pg from 'pg'
 import { liveDrizzle } from '@telefunc/live/drizzle/postgres'
 import type { BroadcastTransport } from 'telefunc'
 import { POSTGRES_RAW_READS, RAW_READS, rawReads } from '../rawReads.ts'
-import { arrayOf, CODES, COLUMN_TYPES, METRICS, REFS, type Spelling } from '../spellings.ts'
+import { arrayOf, CODES, COLUMN_TYPES, METRICS, REFS, spelledPair, type Spelling } from '../spellings.ts'
 import { cursorRead } from './cursorRead.ts'
 import { EVENT_TAG, eventQuery } from './eventQuery.ts'
 import { exclaim } from './exclaim.ts'
@@ -273,9 +274,9 @@ function createDrizzle(
         db.execute(sql`select id from metrics where metric is not distinct from ${METRICS[low]}::float8`).then(rowsOf),
       products: () => db.execute(sql`select id, brand from products order by id`).then(rowsOf),
       ticket: () => db.execute(sql`select nextval('tickets') as n`).then(rowsOf),
-      ...(kind === 'pg' && {
+      ...(client instanceof pg.Pool && {
         cursorTexts: ({ user }) =>
-          cursorRead(client as never, 'select id, text from todos where user_id = $1 order by id', [user]),
+          cursorRead(client, 'select id, text from todos where user_id = $1 order by id', [user]),
       }),
       labelled: () =>
         db.select({ id: todos.id }).from(todos).where(sql`label_of(${todos.text}) like 'A%'`).orderBy(todos.id),
@@ -294,43 +295,55 @@ function createDrizzle(
       gaugesOffFloat: () =>
         db.execute(sql`select id from gauges where value <> ${String(2 ** 53)}::float8 order by id`).then(rowsOf),
       settled: () => db.execute(sql`select n from settled`).then(rowsOf),
-      spelled: ({ spellings: [a] }) =>
-        db
+      spelled: ({ spellings }) => {
+        const [a] = spelledPair(spellings)
+        return db
           .select({ id: todos.id })
           .from(todos)
-          .where(sql`${column(a!)} = ${operand(a!)}`)
-          .orderBy(todos.id),
-      spelledIn: ({ spellings: [a, b] }) =>
-        db
+          .where(sql`${column(a)} = ${operand(a)}`)
+          .orderBy(todos.id)
+      },
+      spelledIn: ({ spellings }) => {
+        const [a, b] = spelledPair(spellings)
+        return db
           .select({ id: todos.id })
           .from(todos)
-          .where(sql`${column(a!)} in (${operand(a!)}, ${operand(b!)})`)
-          .orderBy(todos.id),
-      spelledAny: ({ spellings }) =>
-        db
+          .where(sql`${column(a)} in (${operand(a)}, ${operand(b)})`)
+          .orderBy(todos.id)
+      },
+      spelledAny: ({ spellings }) => {
+        const [a] = spelledPair(spellings)
+        return db
           .select({ id: todos.id })
           .from(todos)
-          .where(sql`${column(spellings[0]!)} = any(${arrayOf(spellings)})`)
-          .orderBy(todos.id),
+          .where(sql`${column(a)} = any(${arrayOf(spellings)})`)
+          .orderBy(todos.id)
+      },
       // Lists cast to an array of the column's type, `NULL` lists, and Boolean tests that tell `NULL` from `FALSE`.
-      listCast: ({ spellings, list }) =>
-        db
+      listCast: ({ spellings, list }) => {
+        const [a] = spelledPair(spellings)
+        return db
           .select({ id: todos.id })
           .from(todos)
-          .where(sql`${column(spellings[0]!)} = any(${list}${sql.raw(arrayType(spellings[0]!))})`)
-          .orderBy(todos.id),
-      listIsNotFalse: ({ spellings, list }) =>
-        db
+          .where(sql`${column(a)} = any(${list}${sql.raw(arrayType(a))})`)
+          .orderBy(todos.id)
+      },
+      listIsNotFalse: ({ spellings, list }) => {
+        const [a] = spelledPair(spellings)
+        return db
           .select({ id: todos.id })
           .from(todos)
-          .where(sql`(${column(spellings[0]!)} = any(${list})) is not false`)
-          .orderBy(todos.id),
-      listAllIsNotTrue: ({ spellings, list }) =>
-        db
+          .where(sql`(${column(a)} = any(${list})) is not false`)
+          .orderBy(todos.id)
+      },
+      listAllIsNotTrue: ({ spellings, list }) => {
+        const [a] = spelledPair(spellings)
+        return db
           .select({ id: todos.id })
           .from(todos)
-          .where(sql`(${column(spellings[0]!)} = all(${list}${sql.raw(arrayType(spellings[0]!))})) is not true`)
-          .orderBy(todos.id),
+          .where(sql`(${column(a)} = all(${list}${sql.raw(arrayType(a))})) is not true`)
+          .orderBy(todos.id)
+      },
     },
     writes: {
       insertTodo: ({ user, value, text, date }) =>
@@ -499,13 +512,13 @@ function createDrizzle(
         several(
           `set search_path to ${schemaOf(value)}, public; update notes set n = n + 1 where id = ${1 + (value % 5)}`,
         ),
-      ...(kind === 'pg' && {
-        eventTag: ({ todo, text }) => eventQuery(client as never, EVENT_TAG, [todo, text]),
+      ...(client instanceof pg.Pool && {
+        eventTag: ({ todo, text }) => eventQuery(client, EVENT_TAG, [todo, text]),
       }),
       recode: ({ todo, value }) =>
         db
           .update(todos)
-          .set({ code: CODES[value % CODES.length]!, ref: REFS[(value >> 2) % REFS.length]! })
+          .set({ code: CODES[value % CODES.length], ref: REFS[(value >> 2) % REFS.length] })
           .where(eq(todos.id, todo)),
     },
     liveRead: () => db.select().from(todos).where(eq(todos.userId, 1)).live(),

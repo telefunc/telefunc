@@ -5,6 +5,7 @@ import { alsoWrites, cascadesOf, tablesChangedBy } from '../../core/effects.js'
 import { topLevel } from '../../core/dialect.js'
 import { quote } from '../../core/tree.js'
 import { HIDDEN_PREFIX, type TableSet } from '../../core/vocabulary.js'
+import { assert } from '../../util/assert.js'
 import {
   namesHiddenColumns,
   planRead,
@@ -15,7 +16,7 @@ import {
   type WritePlan,
 } from '../../engine/plan.js'
 import { SQLITE, numberParams, tokensOf } from './dialect.js'
-import { CannotLower, identifier, Lowering, objectName, variant, writeTarget } from './lower.js'
+import { CannotLower, identifier, lastName, Lowering, objectName, variant, writeTarget } from './lower.js'
 import { parseSqlite, type Ast } from './parser.js'
 
 /** Pragmas that only read the schema. */
@@ -41,7 +42,9 @@ function planSqlite(text: string, catalog: Catalog): Plan {
   const lowering = new Lowering(numbered)
   if (statements.length !== 1)
     return { kind: 'several', plans: statements.map((s) => planOne(s, undefined, lowering, catalog)) }
-  return planOne(statements[0]!, numbered, lowering, catalog)
+  const [statement] = statements
+  assert(statement)
+  return planOne(statement, numbered, lowering, catalog)
 }
 
 /** A pragma's argument: none, `= value` or `(value)`. */
@@ -69,7 +72,7 @@ function planPragma(text: string): Plan | undefined {
 /** A quoted name (`"name"`, `'name'`, `` `name` ``, `[name]`) as SQLite reads it, in lower case: it ignores a name's
  *  case. Other text as it is. */
 function nameOf(text: string): string {
-  const close = { '"': '"', "'": "'", '`': '`', '[': ']' }[text[0]!]
+  const close = { '"': '"', "'": "'", '`': '`', '[': ']' }[text.charAt(0)]
   if (!close || text.length < 2 || !text.endsWith(close)) return text
   const name = text.slice(1, -1)
   return (close === ']' ? name : name.replaceAll(close + close, close)).toLowerCase()
@@ -219,7 +222,7 @@ function assignedBy(write: Ast): string[] | undefined {
   for (const { target } of write.assignments ?? ([] as Ast[])) {
     const columns = target.ColumnName ? [target.ColumnName] : (target.Tuple as Ast[][] | undefined)
     if (!columns) return undefined
-    for (const name of columns) assigned.push(objectName(name).at(-1)!)
+    for (const name of columns) assigned.push(lastName(name))
   }
   return assigned
 }
@@ -256,11 +259,14 @@ function positionally(write: Ast, text: string, table: Table, image: string): Po
   }
   if (from !== undefined) pieces.push(text.slice(from, end).trim())
   if (pieces.length !== items.length) return undefined
-  const columns = items.flatMap((item, i) =>
-    item.Wildcard || item.QualifiedWildcard
-      ? table.columns.map((c) => quote(c.name))
-      : [item.ExprWithAlias ? withoutAlias(pieces[i]!) : pieces[i]!],
-  )
+  const columns: string[] = []
+  for (const [i, item] of items.entries()) {
+    const piece = pieces[i]
+    assert(piece !== undefined)
+    if (item.Wildcard || item.QualifiedWildcard) columns.push(...table.columns.map((c) => quote(c.name)))
+    else if (item.ExprWithAlias) columns.push(withoutAlias(piece))
+    else columns.push(piece)
+  }
   const keys = columns.map((_, i) => `${HIDDEN_PREFIX}r${i}`)
   const list = [...columns.map((column, i) => `${column} AS "${keys[i]}"`), image].join(', ')
   const before = clause === undefined ? `${text.slice(0, end)} ` : text.slice(0, clause)
@@ -272,8 +278,10 @@ function positionally(write: Ast, text: string, table: Table, image: string): Po
 /** An aliased item's expression: its text without its alias, nor the `AS` before it. */
 function withoutAlias(item: string): string {
   const tokens = tokensOf(item)
-  const alias = tokens.length - 1
-  return item.slice(0, tokens[tokens[alias - 1]?.word === 'as' ? alias - 1 : alias]!.start).trim()
+  const last = tokens.length - 1
+  const alias = tokens[tokens[last - 1]?.word === 'as' ? last - 1 : last]
+  assert(alias)
+  return item.slice(0, alias.start).trim()
 }
 
 /** The rows an `UPDATE` or a `DELETE` of `table` writes, named in its own words (`AS a WHERE …`), unless it has more
@@ -298,7 +306,10 @@ function writtenRows(statement: Ast, text: string, table: Table, catalog: Catalo
   const { alias } = (kind === 'Update' ? write.table : (write.from.WithFromKeyword ?? write.from.WithoutKeyword)[0])
     .relation.Table
   const named = table.sqlName + (alias ? ` AS ${quote(identifier(alias.name))}` : '')
-  return where === undefined ? named : `${named} ${text.slice(condition[0]!.start, condition.at(-1)!.end)}`
+  const [first] = condition
+  const last = condition.at(-1)
+  if (!first || !last) return named
+  return `${named} ${text.slice(first.start, last.end)}`
 }
 
 /** The columns of an upsert's conflict target, `undefined` when it names none. */
@@ -312,10 +323,16 @@ function conflictingRows(write: Ast, table: Table): string | undefined {
   const target = conflictTargetOf(write)
   const rows = write.source?.body?.Values?.rows as Ast[] | undefined
   if (!target || !rows || write.source.order_by || write.source.limit_clause) return undefined
-  const columns = (write.columns as Ast[][]).map((name) => objectName(name).at(-1)!)
+  const columns = (write.columns as Ast[][]).map(lastName)
   const at = target.map((column) => columns.indexOf(column))
   if (at.includes(-1)) return undefined
-  const values = rows.map((row) => at.map((i) => literalOf((row.content as Ast[])[i]!)))
+  const values = rows.map((row) =>
+    at.map((i) => {
+      const expression = (row.content as Ast[])[i]
+      assert(expression)
+      return literalOf(expression)
+    }),
+  )
   if (values.flat().includes(undefined)) return undefined
   const keys = target.map(quote).join(', ')
   const tuples = values.map((row) => `(${row.join(', ')})`).join(', ')

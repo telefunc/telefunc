@@ -42,7 +42,8 @@ function createDrizzleDatabase(client: PGlite): Database {
     async addTodoAndNote(text) {
       await db.transaction(async (tx) => {
         const [todo] = await tx.insert(todos).values({ text }).returning()
-        await tx.insert(notes).values({ text, todoId: todo!.id })
+        if (!todo) throw new Error('The insert returned no todo')
+        await tx.insert(notes).values({ text, todoId: todo.id })
       })
     },
     async addTodoThenRollBack(text) {

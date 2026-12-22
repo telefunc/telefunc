@@ -1,5 +1,7 @@
-export { names, walk, tablesIn, isAggregateCall, splitAnd, quote }
+export { names, unqualifiedName, walk, tablesIn, isAggregateCall, splitAnd, quote }
 export type { Node, RangeVar }
+
+import { assert } from '../util/assert.js'
 
 // The parse tree the matcher reads, Postgres's (SQLite's statements are lowered into it), and what reads it: no parser.
 
@@ -10,6 +12,13 @@ type RangeVar = { schemaname?: string; relname: string; alias?: { aliasname: str
 /** `[{ String: { sval: 'public' } }, { String: { sval: 'todos' } }]` → `['public', 'todos']`; `*` for `A_Star`. */
 function names(list: Node[] | undefined): string[] {
   return (list ?? []).map((n) => (n.String ? (n.String.sval as string) : '*'))
+}
+
+/** The last of `names(list)`, of a list that has one: `todos` of `public.todos`, `*` of `t.*`. */
+function unqualifiedName(list: Node[] | undefined): string {
+  const name = names(list).at(-1)
+  assert(name !== undefined)
+  return name
 }
 
 /** Calls `visit` on every node object below `node`, depth first; `visit` returning `false` skips the node's children. */
@@ -37,7 +46,9 @@ function tablesIn(node: unknown): RangeVar[] {
 
 /** Whether a `FuncCall` node calls an aggregate: one of `aggregates` (`Catalog.aggregates`). */
 function isAggregateCall(call: Node, aggregates: ReadonlySet<string>): boolean {
-  return Boolean(call.agg_star) || aggregates.has(names(call.funcname).at(-1)!)
+  if (call.agg_star) return true
+  const name = names(call.funcname).at(-1)
+  return name !== undefined && aggregates.has(name)
 }
 
 /** The conjuncts of `a AND b AND …`. */

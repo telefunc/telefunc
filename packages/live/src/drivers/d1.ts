@@ -1,7 +1,7 @@
 export { captureD1, isD1 }
 export type { D1 }
 
-import { assertUsage } from '../util/assert.js'
+import { assert, assertUsage } from '../util/assert.js'
 import { readsFirst, runFollowUps, settleUnavailable } from '../engine/followUps.js'
 import type { FollowUp, LiveDatabase, AppStatement, Positional } from '../engine/liveDatabase.js'
 import { batchCommitted, batched, batchFailed } from './batch.js'
@@ -72,7 +72,11 @@ function captureSession(session: D1Session, db: D1, live: LiveDatabase): () => P
   const database = live.session(db)
   const ready = async () => {
     if (live.isReady()) return
-    await live.ready(db, async (text) => (await prepare(text).raw())[0]![0] as string)
+    await live.ready(db, async (text) => {
+      const [row] = await prepare(text).raw()
+      assert(row)
+      return row[0] as string
+    })
   }
   /** Sends a query of ours: its rows, as arrays. */
   const arrays = async (text: string, values: unknown[]) =>
@@ -96,9 +100,11 @@ function captureSession(session: D1Session, db: D1, live: LiveDatabase): () => P
       return { rows: await sent(planned, values).raw({ columnNames: true }) }
     const statement = positional ? prepare(positional.text).bind(...positional.values) : sent(planned, values)
     const [first, result] = await batch([ours(before.query), statement])
-    before.query.done(rowsOf(first!))
+    assert(first)
+    assert(result)
+    before.query.done(rowsOf(first))
     const keys = [...(positional?.keys ?? []), ...hiddenNames(planned)]
-    const rows = result!.results.map((row) => keys.map((key) => (row as Record<string, unknown>)[key]))
+    const rows = result.results.map((row) => keys.map((key) => (row as Record<string, unknown>)[key]))
     return { rows: [hiddenNames(planned), ...rows], ...(positional?.names && { names: positional.names }) }
   }
   const send = async <T>(planned: AppStatement, request: () => Promise<T>): Promise<T> => {
@@ -118,8 +124,10 @@ function captureSession(session: D1Session, db: D1, live: LiveDatabase): () => P
       const query = readsFirst(planned)
       if (!query) return await sent(planned, values).all()
       const [first, result] = await batch([ours(query), sent(planned, values)])
-      query.done(rowsOf(first!))
-      return result!
+      assert(first)
+      assert(result)
+      query.done(rowsOf(first))
+      return result
     })
     const hidden = hiddenNames(planned)
     const hiddenRows = takeHiddenValues(result.results, hidden, false)
@@ -182,8 +190,9 @@ function captureSession(session: D1Session, db: D1, live: LiveDatabase): () => P
       results,
       rowsOf,
       decode: (statement, [result]) => {
-        const hiddenRows = takeHiddenValues(result!.results, hiddenNames(statement), false)
-        return { answer: statement.returnsRows ? result! : { ...result!, results: [] }, hiddenRows }
+        assert(result)
+        const hiddenRows = takeHiddenValues(result.results, hiddenNames(statement), false)
+        return { answer: statement.returnsRows ? result : { ...result, results: [] }, hiddenRows }
       },
       rows: arrays,
     })

@@ -22,12 +22,13 @@ type LiveDrizzle<TDb extends SqliteDrizzle> = TDb extends SqliteDrizzle<infer Ki
  * return db.select().from(todos).where(eq(todos.userId, userId)).live() // Promise<Live<Todo[]>>
  * ```
  */
-function liveDrizzle<TDb extends SqliteDrizzle>(db: TDb, options: LiveOptions = {}): LiveDrizzle<TDb> {
+function liveDrizzle<TDb extends SqliteDrizzle>(db: TDb, options?: LiveOptions): LiveDrizzle<TDb>
+function liveDrizzle(db: SqliteDrizzle, options: LiveOptions = {}): object {
   assertUsage(
     isSqliteClient(db.$client),
     "liveDrizzle() takes a Drizzle database on better-sqlite3, bun:sqlite, local libSQL or D1, e.g. liveDrizzle(drizzle({ client: new Database('app.db') })). On Postgres, import liveDrizzle from '@telefunc/live/drizzle/postgres'.",
   )
   liveSqliteOf(db.$client, options)
   withLiveSelects(db)
-  return db as unknown as LiveDrizzle<TDb>
+  return db
 }

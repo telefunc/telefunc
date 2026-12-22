@@ -1,3 +1,4 @@
+import assert from 'node:assert'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { config, type BroadcastTransport } from 'telefunc'
 import type { Change } from '../core/vocabulary.js'
@@ -12,9 +13,9 @@ function failingOnce(failure: 'throws' | 'never settles') {
   let failed = false
   const transport: BroadcastTransport = {
     listen(key, listener) {
-      if (!listeners.has(key)) listeners.set(key, new Set())
-      listeners.get(key)!.add(listener)
-      return () => listeners.get(key)!.delete(listener)
+      const keyed = listeners.get(key) ?? new Set()
+      listeners.set(key, keyed.add(listener))
+      return () => keyed.delete(listener)
     },
     send(key, payload) {
       if (!failed) {
@@ -23,12 +24,12 @@ function failingOnce(failure: 'throws' | 'never settles') {
         return new Promise(() => {})
       }
       const info = { seq: ++seq, timestamp: Date.now() }
-      for (const listener of listeners.get(key) ?? []) listener(payload as string, info)
+      for (const listener of listeners.get(key) ?? []) listener(payload, info)
       return info
     },
     listenBinary: () => () => {},
     sendBinary: () => ({ seq: 0, timestamp: 0 }),
-  } as unknown as BroadcastTransport
+  }
   return transport
 }
 
@@ -36,15 +37,15 @@ function failingOnce(failure: 'throws' | 'never settles') {
  *  `listened`: the keys listened to now. */
 function deliveredByTest() {
   const listeners = new Map<Listener, string>()
-  const transport = {
-    listen(key: string, listener: Listener) {
+  const transport: BroadcastTransport = {
+    listen(key, listener) {
       listeners.set(listener, key)
       return () => listeners.delete(listener)
     },
     listenBinary: () => () => {},
     send: () => ({ seq: 0, timestamp: 0 }),
     sendBinary: () => ({ seq: 0, timestamp: 0 }),
-  } as unknown as BroadcastTransport
+  }
   const deliver = (seq: number, change: Change) => {
     const payload = JSON.stringify({ origin: 'another server', changes: [change] })
     for (const listener of listeners.keys()) listener(payload, { seq, timestamp: 0 })
@@ -110,11 +111,17 @@ describe('ChangeFeed', () => {
 
   it("waits for an app transport's listener that the broker confirms later, and listens again once it refuses one", async () => {
     const confirmations: { resolve: () => void; reject: (error: Error) => void }[] = []
+    /** The broker's answer to the oldest listener it hasn't answered. */
+    const nextConfirmation = () => {
+      const confirmation = confirmations.shift()
+      assert(confirmation)
+      return confirmation
+    }
     // Like a broker client that holds a key from `listen()` until `unsubscribe()` let it go, a tick later, and then failed.
     const held = new Set<string>()
     const releaseErrors = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const transport = {
-      listen: (key: string) => {
+    const transport: BroadcastTransport = {
+      listen: (key) => {
         if (held.has(key)) return { unsubscribe: () => {}, opened: Promise.reject(new Error(`${key} is held`)) }
         held.add(key)
         const { promise, resolve, reject } = Promise.withResolvers<void>()
@@ -126,7 +133,10 @@ describe('ChangeFeed', () => {
         }
         return { unsubscribe, opened: promise }
       },
-    } as unknown as BroadcastTransport
+      listenBinary: () => () => {},
+      send: () => ({ seq: 0, timestamp: 0 }),
+      sendBinary: () => ({ seq: 0, timestamp: 0 }),
+    }
     const feed = new ChangeFeed(transport, 'app', () => {})
     const confirmed = (watching: Watching) =>
       new Promise<void>((resolve, reject) => void Watching.confirmAll([watching], resolve, reject))
@@ -135,15 +145,15 @@ describe('ChangeFeed', () => {
     void confirmed(todos).then(() => (isConfirmed = true))
     await Promise.resolve()
     expect([isConfirmed, todos.isConfirmed]).toEqual([false, false])
-    confirmations[0]!.resolve()
+    nextConfirmation().resolve()
     await vi.waitFor(() => expect(isConfirmed).toBe(true))
     expect(feed.watch(['public.todos']).isConfirmed).toBe(true)
 
     const refused = confirmed(feed.watch(['public.notes']))
-    confirmations[1]!.reject(new Error('refused'))
+    nextConfirmation().reject(new Error('refused'))
     await expect(refused).rejects.toHaveProperty('cause.message', 'refused')
     const again = confirmed(feed.watch(['public.notes']))
-    confirmations[2]!.resolve()
+    nextConfirmation().resolve()
     await expect(again).resolves.toBeUndefined()
     // The refusal, reported as any Broadcast subscription's, and the failed release.
     expect(releaseErrors.mock.calls.map(([error]) => String(error))).toEqual([

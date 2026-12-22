@@ -136,7 +136,7 @@ declare const prisma: PrismaModels & {
 }
 const pdb = livePrisma(prisma, pool)
 async function prismaReads() {
-  const filtered = await pdb.orm.public.Todo.where({ userId: 1 } as never).live()
+  const filtered = await pdb.orm.public.Todo.where({ userId: 1 }).live()
   same<typeof filtered, Live<Todo[]>>(true)
   const whole = await pdb.orm.public.Todo.limit(5).live()
   same<typeof whole, Live<Todo[]>>(true)
@@ -159,7 +159,7 @@ async function prismaSteps() {
   const distinct = await Todo.distinct('text').live()
   same<typeof distinct, Live<Todo[]>>(true)
   const after = await Todo.orderBy((t: any) => t.id.asc())
-    .cursor({ id: 1 } as never)
+    .cursor({ id: 1 })
     .live()
   same<typeof after, Live<Todo[]>>(true)
   // The stand-in contract has no relations, so `include()` adds none here.
@@ -167,12 +167,9 @@ async function prismaSteps() {
   same<typeof included, Live<Todo[]>>(true)
   const selected = await Todo.select('id').live()
   same<typeof selected, Live<{ id: unknown }[]>>(true)
-  const picked = await Todo.where({ userId: 1 } as never)
-    .select('id', 'text')
-    .limit(5)
-    .live()
+  const picked = await Todo.where({ userId: 1 }).select('id', 'text').limit(5).live()
   same<typeof picked, Live<{ id: unknown; text: unknown }[]>>(true)
-  const inTransaction = await pdb.transaction((tx) => tx.orm.public.Todo.where({ userId: 1 } as never).live())
+  const inTransaction = await pdb.transaction((tx) => tx.orm.public.Todo.where({ userId: 1 }).live())
   same<typeof inTransaction, Live<Todo[]>>(true)
 }
 // A real contract: `select()` keeps what the steps before it typed, an included relation and an order.
@@ -213,9 +210,12 @@ async function prismaSelectKeepsSteps() {
 const unwrappedPrisma = postgres({ contract: contractFromJson({}), pg: pool })
 const wrappedPrisma = livePrisma(unwrappedPrisma, pool)
 async function prismaScope() {
-  await wrappedPrisma.orm.public!.Todo!.where({}).live()
+  // A contract read from JSON may lack any namespace or model.
+  const todos = wrappedPrisma.orm.public?.Todo
+  if (todos) await todos.where({}).live()
+  const unwrappedTodos = unwrappedPrisma.orm.public?.Todo
   // @ts-expect-error `.live()` on a client that `livePrisma()` didn't wrap.
-  await unwrappedPrisma.orm.public!.Todo!.where({}).live()
+  if (unwrappedTodos) await unwrappedTodos.where({}).live()
 }
 // On SQLite, `db.orm` holds the models, typed by `@prisma/orm-sqlite`'s own types.
 const sqliteNotes = defineSqliteContract({}, ({ field, model, type, rel }) => ({

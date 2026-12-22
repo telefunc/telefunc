@@ -1,18 +1,16 @@
 // D1 through a stand-in for its binding: what a write tells the live reads of its database, and of another one with
 // the same tables.
 
-import { AsyncLocalStorage } from 'node:async_hooks'
+import assert from 'node:assert'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import { eq, sql } from 'drizzle-orm'
-import { drizzle } from 'drizzle-orm/d1'
+import { drizzle, type DrizzleD1Database } from 'drizzle-orm/d1'
 import { integer, sqliteTable } from 'drizzle-orm/sqlite-core'
 import { REQUEST_CONTEXT } from 'telefunc'
 import { describe, expect, it } from 'vitest'
 import { liveSqliteOf } from './sqlite.js'
 import { readLive } from '../engine/liveQuery.js'
-
-const telefunc = (globalThis as any)._telefunc
-const calls: AsyncLocalStorage<object> = (telefunc['context/context.ts'].asyncStore ??= new AsyncLocalStorage())
+import { requestStore } from '../test/requestStore.js'
 
 /** A stand-in for a Worker's D1 binding (`env.DB`), on a node:sqlite database in memory: the parts `@telefunc/live`
  *  calls. */
@@ -44,7 +42,11 @@ function d1Database(schema = "create table t (id integer primary key, x text); i
     batch: async (batched: object[]) => {
       db.exec('BEGIN')
       try {
-        const results = batched.map((statement) => ({ results: statements.get(statement)!(false).rows }))
+        const results = batched.map((statement) => {
+          const rowsOf = statements.get(statement)
+          assert(rowsOf)
+          return { results: rowsOf(false).rows }
+        })
         db.exec('COMMIT')
         return results
       } catch (err) {
@@ -58,7 +60,7 @@ function d1Database(schema = "create table t (id integer primary key, x text); i
 
 /** How many stale signals `read`, run in `.live()`, gets from now on. */
 async function staleSignals(read: () => Promise<unknown>): Promise<() => number> {
-  const cell = await calls.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => readLive(read, 'the spec'))
+  const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => readLive(read, 'the spec'))
   let stale = 0
   cell.onStale(() => stale++)
   cell.send()
@@ -170,7 +172,7 @@ describe("a write's own RETURNING, which Drizzle reads through raw()", () => {
   const schema =
     'create table todos (id integer primary key, user_id int not null); insert into todos values (1, 1), (2, 3)'
   const moved = eq(todos.id, 1)
-  const forms: Record<string, (db: any) => Promise<unknown>> = {
+  const forms: Record<string, (db: DrizzleD1Database) => Promise<unknown>> = {
     'its columns': (db) => db.update(todos).set({ userId: 2 }).where(moved).returning().all(),
     'a field of sql': (db) =>
       db
@@ -196,7 +198,9 @@ describe("a write's own RETURNING, which Drizzle reads through raw()", () => {
     const countOf = (user: number) => async () =>
       (await d1.prepare('select count(*) as n from todos where user_id = ?').bind(user).all()).results
     const [oldUser, unrelated] = [await staleSignals(countOf(1)), await staleSignals(countOf(3))]
-    expect(await forms[form]!(drizzle(d1 as never))).toEqual(rows)
+    const write = forms[form]
+    assert(write)
+    expect(await write(drizzle(d1 as never))).toEqual(rows)
     await settled()
     expect([oldUser(), unrelated()]).toEqual([1, 0])
   })

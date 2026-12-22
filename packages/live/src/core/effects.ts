@@ -4,6 +4,7 @@ export type { Cascade }
 // What a write changes besides its own rows: what its table's triggers, rules and foreign key actions change, in turn.
 
 import type { ForeignKey, Table, Write, Written, Catalog } from './catalog.js'
+import { assert } from '../util/assert.js'
 import { quote } from './tree.js'
 import { HIDDEN_PREFIX, type TableSet } from './vocabulary.js'
 
@@ -101,7 +102,8 @@ function alsoWrites(
 function keyActions(table: Table, write: Write, assigned: string[] | undefined, catalog: Catalog): Written[] | 'all' {
   const written: Written[] = []
   for (const key of table.referencedBy) {
-    const child = catalog.tables.get(key.table)!
+    const child = catalog.tables.get(key.table)
+    assert(child)
     if (write === 'delete' && key.onDelete === 'c' && key.column) {
       // Its deleted rows are found by key; what deleting them changes counts as a whole.
       const effects = sideEffects(child, 'delete')

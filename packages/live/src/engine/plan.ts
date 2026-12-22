@@ -182,12 +182,16 @@ function planRead(
     // `SELECT FROM t` has no list to append to.
     { from: select.targetList && dialect.topLevelFrom(text), columns: shape.hiddenColumns.map((c) => c.expression) },
   ]
-  if (splices.some((s) => s.from === undefined)) return { kind: 'read', shape, liveText: undefined, shareable }
+  const placed: { from: number; columns: string[] }[] = []
+  for (const { from, columns } of splices) {
+    if (from === undefined) return { kind: 'read', shape, liveText: undefined, shareable }
+    placed.push({ from, columns })
+  }
   let liveText = text
   // From the last: a splice leaves the byte offsets before it as they were.
-  for (const { from, columns } of splices.toSorted((a, b) => b.from! - a.from!)) {
+  for (const { from, columns } of placed.toSorted((a, b) => b.from - a.from)) {
     const hidden = columns.map((expression, i) => `${expression} AS "${HIDDEN_PREFIX}${i}"`)
-    liveText = dialect.insertAt(liveText, from!, `, ${hidden.join(', ')} `)
+    liveText = dialect.insertAt(liveText, from, `, ${hidden.join(', ')} `)
   }
   return { kind: 'read', shape, liveText, shareable }
 }

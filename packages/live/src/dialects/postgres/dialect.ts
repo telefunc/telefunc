@@ -3,6 +3,7 @@ export { POSTGRES }
 import type { Catalog, Column } from '../../core/catalog.js'
 import type { Comparison, Dialect } from '../../core/dialect.js'
 import { names, type Node } from '../../core/tree.js'
+import { assert } from '../../util/assert.js'
 import { fromClauseAt, parenthesizedAt, renumberParams, spliceBytes, statementEnd, topLevelFrom } from './sql.js'
 
 /** Postgres's SQL, read with libpg-query's scanner: offsets are UTF-8 byte offsets. */
@@ -35,8 +36,10 @@ function postgresOperand(
   const type = typeOf(node)
   if (type && as && !isTypeOf(type, as, form === 'list' ? 1 : 0, catalog)) return undefined
   if (form === 'list') {
-    if (!type && !as) return undefined
-    const array = type ? `(${expression})` : `(${expression})::${as!.sqlType}[]`
+    let array: string
+    if (type) array = `(${expression})`
+    else if (as) array = `(${expression})::${as.sqlType}[]`
+    else return undefined
     // Each element's text form, cast or not; a `NULL` array gives no row: `NULL`.
     return `(SELECT to_json(array(SELECT "v"::text FROM unnest("a") AS "v"))::text FROM (SELECT ${array} AS "a") AS "l" WHERE "a" IS NOT NULL)`
   }
@@ -75,8 +78,9 @@ function isTypeOf(
   const bases = catalog.domainBases(type.names)
   if (bases.length > 0) return bases.every((base) => base[0] === schema && base[1] === name)
   if (type.names.length > 2 || (type.names.length === 2 && type.names[0] !== schema)) return false
-  const own = type.names.at(-1)!
-  return own === name || (schema === 'pg_catalog' && widens(own, name!))
+  const own = type.names.at(-1)
+  assert(own !== undefined)
+  return own === name || (schema === 'pg_catalog' && widens(own, name))
 }
 
 /** Postgres's integer types, narrowest first: each holds every value of the ones before it. */

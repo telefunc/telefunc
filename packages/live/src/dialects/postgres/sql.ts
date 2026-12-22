@@ -14,6 +14,7 @@ import { wasm } from '#libpg-query-wasm'
 import { loadModule, parseSync, scanSync } from 'libpg-query'
 import { fromClauseIn, parenthesizedIn, topLevelFromIn, type Token } from '../../core/dialect.js'
 import type { Node } from '../../core/tree.js'
+import { assert } from '../../util/assert.js'
 import { processWide } from '../../util/processWide.js'
 
 const ENCODER = new TextEncoder()
@@ -75,7 +76,9 @@ function parenthesizedAt(text: string, location: number): string | undefined {
 /** Byte offset just after the statement's last token (before a trailing `;` or comment). */
 function statementEnd(text: string): number {
   const tokens = scanSync(text).tokens.filter((t) => t.text !== ';' && !t.tokenName.includes('COMMENT'))
-  return tokens.at(-1)!.end
+  const last = tokens.at(-1)
+  assert(last)
+  return last.end
 }
 
 /** The statements of `text`, each its own text; `undefined` when Postgres's parser rejects it. */

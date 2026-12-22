@@ -1,4 +1,4 @@
-export { arrayOf, CODES, COLUMN_TYPES, METRICS, REFS, SPELLED_COLUMNS, spell }
+export { arrayOf, CODES, COLUMN_TYPES, METRICS, REFS, SPELLED_COLUMNS, spell, spelledPair }
 export type { Spelling, SpelledColumn }
 
 /** The values the writes give `todos.code` (a `char(4)`) and `todos.ref` (a `uuid`). */
@@ -32,9 +32,18 @@ type Spelling = { column: SpelledColumn; text: string; value: string; cast: stri
 
 /** A spelling of `text`, a value of `column` in Postgres's text form. */
 function spell(column: SpelledColumn, text: string, random: () => number): Spelling {
-  const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!
-  const [value, cast] = pick(spellingsOf(column, text))
+  const spellings = spellingsOf(column, text)
+  const spelling = spellings[Math.floor(random() * spellings.length)]
+  if (!spelling) throw new Error(`No spelling of ${column}`)
+  const [value, cast] = spelling
   return { column, text, value, cast, inline: random() < 0.3 }
+}
+
+/** The two spellings a read compares with (`ReadArgs.spellings`): a run that seeded no rows has none to give. */
+function spelledPair(spellings: Spelling[]): [Spelling, Spelling] {
+  const [a, b] = spellings
+  if (!a || !b) throw new Error('A spelled read needs two spellings: the run seeded no rows')
+  return [a, b]
 }
 
 /** The spellings as a Postgres array, in its text form: one parameter for `= any($1)` in every driver. An element

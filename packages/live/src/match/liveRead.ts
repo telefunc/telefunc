@@ -3,6 +3,7 @@ export { LiveRead }
 import type { Column } from '../core/catalog.js'
 import { compareValues, paramText, tupleKey, valueKey, type HiddenValue } from '../core/types.js'
 import { PRECISION_BUDGET, type Change, type Row } from '../core/vocabulary.js'
+import { assert } from '../util/assert.js'
 import { isTrue, mayBeTrue } from './condition.js'
 import { SEED_LIMIT } from './instrument.js'
 import type { OperandValue } from './operands.js'
@@ -87,7 +88,8 @@ class LiveRead {
     const rows = hiddenRows?.map((row) => row.map(textOf))
     if (rows && tally) this.tally = state && Tally.of(tally, this.operands ?? [], rows, state)
     else if (rows) this.result = this.resultOf(rows, state?.[0])
-    const pending = this.pending!
+    const { pending } = this
+    assert(pending)
     this.pending = undefined
     for (const change of pending) this.consider(change)
   }
@@ -225,9 +227,10 @@ class LiveRead {
     if (before === undefined) return true
     if (newSurely && before === after) return false
     // Values before the page, whose last row may have left.
-    if (!tuples.has(before)) return this.shape.offset !== undefined && this.sortsBefore(alias, old, first)
+    const count = tuples.get(before)
+    if (count === undefined) return this.shape.offset !== undefined && this.sortsBefore(alias, old, first)
     if (several) return true
-    const left = tuples.get(before)! - 1
+    const left = count - 1
     tuples.set(before, left)
     return left <= 0
   }
@@ -243,7 +246,8 @@ class LiveRead {
     // An outer row before the page that loses its last row moves the page.
     if (!inResult(result, before, column, hidden)) return this.shape.offset !== undefined
     if (several) return true
-    const counts = result.counts.get(alias.countHidden)!
+    const counts = result.counts.get(alias.countHidden)
+    assert(counts)
     const key = valueKey(before, column)
     const left = (counts.get(key) ?? 1) - 1
     counts.set(key, left)
@@ -283,7 +287,7 @@ class LiveRead {
       if (!keys) keyed.set(hidden, (keys = keysOf(rows, hidden, hiddenColumns[hidden]?.column)))
       return keys
     }
-    const sortTexts = (row: HiddenValue[] | undefined) => (row && sort ? sort.map((k) => row[k.hidden]!) : undefined)
+    const sortTexts = (row: HiddenValue[] | undefined) => (row && sort ? sort.map((k) => row[k.hidden]) : undefined)
     return {
       ...this.pageOf(rows.length),
       values,
@@ -361,7 +365,10 @@ function distinctCounts(
 ): Map<string, number> {
   const tuples = new Map<string, number>()
   for (const row of rows) {
-    const key = rowKey(columns, Object.fromEntries(columns.map((c) => [c.column.name, row[c.hidden]!])))
+    const key = tupleKey(
+      columns.map((c) => c.column),
+      columns.map((c) => row[c.hidden]),
+    )
     if (key !== undefined) tuples.set(key, Number(row[countHidden]))
   }
   return tuples

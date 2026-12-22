@@ -5,6 +5,7 @@ import { HIDDEN_PREFIX } from '../core/vocabulary.js'
 import { runFollowUps, settleUnavailable } from '../engine/followUps.js'
 import type { LiveDatabase, AppStatement } from '../engine/liveDatabase.js'
 import { copyRows } from '../engine/sharedReads.js'
+import { assert } from '../util/assert.js'
 import { processWide } from '../util/processWide.js'
 import { inOneTransaction, sendWithBeforeCommit } from './beforeCommit.js'
 import { takeHiddenFields, takeHiddenValues } from './hiddenColumns.js'
@@ -209,7 +210,11 @@ async function run(query: Query, target: Target, planned: (statement: AppStateme
   /** Sends the statement, with our queries before and after it; a template with helpers (no `statement`) once built. */
   async function send(statement: AppStatement | undefined): Promise<void> {
     const opaque = known ? undefined : live.statementWithTextLater(connection)
-    const sent = () => statement || opaque!.sent(query.string ?? '', query.parameters ?? [])
+    const sent = () => {
+      if (statement) return statement
+      assert(opaque)
+      return opaque.sent(query.string ?? '', query.parameters ?? [])
+    }
     const { resolve, reject } = query
     const ownAnswer = new Promise<Result>((resolveAnswered, rejectAnswered) => {
       query.resolve = resolveAnswered
@@ -248,7 +253,14 @@ async function run(query: Query, target: Target, planned: (statement: AppStateme
 
 /** Loads what capturing needs, through a query of ours on `sql`, the client of `connection`, unless loaded. */
 async function whenReady(live: LiveDatabase, sql: PostgresJs, connection: object): Promise<void> {
-  if (!live.isReady()) await live.ready(connection, async (text) => ((await ours(sql, text))[0] as string[])[0]!)
+  if (live.isReady()) return
+  await live.ready(connection, async (text) => {
+    const [row] = await oursOn(sql)(text)
+    assert(row)
+    const [catalog] = row
+    assert(typeof catalog === 'string')
+    return catalog
+  })
 }
 
 function rewritten(
@@ -271,7 +283,11 @@ function rewritten(
 
 /** The text of a query and its parameters, unless a template's helpers build part of it. */
 function textOf(query: Query): { text: string; args: unknown[] } | undefined {
-  if (!query.tagged) return { text: query.strings[0]!, args: query.args }
+  if (!query.tagged) {
+    const [text] = query.strings
+    assert(text !== undefined)
+    return { text, args: query.args }
+  }
   if (query.args.some(isFragment)) return undefined
   return { text: query.strings.reduce((text, part, i) => `${text}$${i}${part}`), args: query.args }
 }
@@ -289,7 +305,9 @@ async function runSteps(query: Query, steps: string[], { live, sql, connection, 
   try {
     if (shared) reserved = await sql.reserve()
     const on = reserved ?? sql
-    const results = await inOneTransaction(live, shared ? on : connection!, steps, (text) => {
+    const target = shared ? on : connection
+    assert(target)
+    const results = await inOneTransaction(live, target, steps, (text) => {
       const step = on.unsafe(text)
       Object.defineProperty(step, STEP, { value: true })
       return step
@@ -306,10 +324,15 @@ async function runSteps(query: Query, steps: string[], { live, sql, connection, 
  *  another; one without rows sets its command and count on the result before it. A captured write's result keeps an
  *  empty list of columns once its hidden ones are taken. */
 function asOneText(results: Result[]): Result {
-  const merged = [results[0]!]
-  for (const result of results.slice(1)) {
-    if (result.columns?.length) merged.push(result)
-    else Object.assign(merged.at(-1)!, { command: result.command, count: result.count })
+  const [first, ...rest] = results
+  assert(first)
+  const merged = [first]
+  let last = first
+  for (const result of rest) {
+    if (result.columns?.length) {
+      merged.push(result)
+      last = result
+    } else Object.assign(last, { command: result.command, count: result.count })
   }
   return (merged.length === 1 ? merged[0] : merged) as Result
 }

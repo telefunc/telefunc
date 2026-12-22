@@ -172,7 +172,7 @@ function createKyselySqlite(client: BetterSqlite3.Database): OrmDriver {
           .orderBy('todos.id')
           .orderBy('tags.id')
           .execute(),
-      nickIs: ({ low }) => db.selectFrom('users').select('id').where('nick', '=', NICKS[low]!).orderBy('id').execute(),
+      nickIs: ({ low }) => db.selectFrom('users').select('id').where('nick', '=', NICKS[low]).orderBy('id').execute(),
       nickFirst: () => db.selectFrom('users').select(['id', 'nick']).orderBy('nick').orderBy('id').limit(2).execute(),
       dueFirst: () => db.selectFrom('todos').select(['id', 'due']).orderBy('due').orderBy('id').limit(3).execute(),
       dueLast: () =>

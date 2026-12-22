@@ -2,6 +2,7 @@ export { ConnectionSession, named }
 export type { SessionOwner, Pool }
 
 import { coarsen, PRECISION_BUDGET, UNNAMED, type Change } from '../core/vocabulary.js'
+import { assert } from '../util/assert.js'
 import type { RoleChange, SearchPath, SettingsChange } from './plan.js'
 
 /** What a session tells the database it belongs to. */
@@ -141,7 +142,8 @@ class ConnectionSession {
       return
     }
     const parts = partsOf(transaction)
-    const latest = parts.at(-1)!
+    const latest = parts.at(-1)
+    assert(latest)
     if (parts.reduce((count, part) => count + part.changes.length, changes.length) > PRECISION_BUDGET)
       latest.changes = coarsen(latest.changes.concat(changes))
     else for (const change of changes) latest.changes.push(change)
@@ -219,7 +221,8 @@ class ConnectionSession {
     const index = transaction?.savepoints.findLastIndex((s) => s.name === name) ?? -1
     if (!transaction || index === -1) return
     for (const part of transaction.savepoints.splice(index + 1)) undo(part)
-    const savepoint = transaction.savepoints[index]!
+    const savepoint = transaction.savepoints[index]
+    assert(savepoint)
     undo(savepoint)
     savepoint.changes = []
     transaction.settings = savepoint.settings

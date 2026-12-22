@@ -71,6 +71,9 @@ function bareConflictTargets(text: string): string | null {
 function offsetOf(text: string, { line, column }: Span['start']): number {
   let at = 0
   for (let l = 1; l < line; l++) at = text.indexOf('\n', at) + 1
-  for (let c = 1; c < column; c++) at += text.codePointAt(at)! > 0xffff ? 2 : 1
+  for (let c = 1; c < column; c++) {
+    const code = text.codePointAt(at)
+    at += code !== undefined && code > 0xffff ? 2 : 1
+  }
   return at
 }

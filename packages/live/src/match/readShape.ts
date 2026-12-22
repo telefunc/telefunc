@@ -221,9 +221,11 @@ function analyzeRead(
     },
     tableOf,
     columnOf: (select, ref) => {
-      const alias = tableOf(select)
-      const found = alias && resolveColumn(ref, analysis.scopes.get(select)!)
-      return alias && found?.alias === alias ? found.column : undefined
+      const scope = analysis.scopes.get(select)
+      const alias = onlyTableOf(select, scope)
+      if (!alias || !scope) return undefined
+      const found = resolveColumn(ref, scope)
+      return found?.alias === alias ? found.column : undefined
     },
   }
 }
@@ -240,24 +242,24 @@ function onlyTableOf(select: Node, scope: Scope | undefined): Scoped | undefined
  *  hidden columns are part of each output row, and rows the database calls equal must stay equal (`1.0` and `1.00`,
  *  'bb' and 'BB' under `NOCASE`). */
 function distinctColumns(select: Node, top: Scope, analysis: Analysis): Column[] | undefined {
-  const [alias] = analysis.aliases
-  if (analysis.aliases.length !== 1 || top.aliases.get(alias!.name) !== alias || top.opaque.size > 0) return
+  const [alias, ...others] = analysis.aliases
+  if (!alias || others.length > 0 || top.aliases.get(alias.name) !== alias || top.opaque.size > 0) return
   if (Object.keys(select.distinctClause[0]).length > 0) return
   const columns: Column[] = []
   for (const target of select.targetList as Node[]) {
     const ref = target.ResTarget.val
     if (!ref.ColumnRef) return undefined
     if (ref.ColumnRef.fields.at(-1).A_Star) {
-      columns.push(...alias!.table.columns)
+      columns.push(...alias.table.columns)
       continue
     }
     const found = resolveColumn(ref, top)
     if (found?.alias !== alias) return undefined
-    columns.push(found!.column)
+    columns.push(found.column)
   }
   // An order by another column would be a hidden column too: part of each output row, telling apart equal rows.
   const sorted = sortExpressions(select, top).map((expression) => sortColumn(expression, top))
-  if (sorted.some((found) => found?.alias !== alias || !columns.includes(found!.column))) return undefined
+  if (sorted.some((found) => found?.alias !== alias || !columns.includes(found.column))) return undefined
   return columns.every(hasCanonicalText) ? columns : undefined
 }
 

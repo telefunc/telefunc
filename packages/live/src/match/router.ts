@@ -15,9 +15,13 @@ type TableIndex = {
   unrouted: Set<LiveRead>
 }
 
-/** Where a read is filed: in `set`, of `table`'s index when it has one, and when `set` is a value's, under `key` in
- *  `owner`. */
-type Filing = { set: Set<LiveRead>; table?: string; owner?: Map<string, Set<LiveRead>>; key?: string }
+/** Where a read is filed: in `set`, of `table`'s index when it has one, and when `set` is a value's, under `owner.key`
+ *  in `owner.byValue`. */
+type Filing = {
+  set: Set<LiveRead>
+  table?: string
+  owner?: { byValue: Map<string, Set<LiveRead>>; key: string }
+}
 
 /** Finds the live reads a change can reach without visiting the others: a read filtering `user_id = 7` is only
  *  looked at for changes to rows whose `user_id` was or is 7. */
@@ -47,7 +51,7 @@ class Router {
       if (route.keys.size === 0) continue
       const byValue = getOrCreate(this.index(table).byColumn, route.column, () => new Map())
       for (const key of route.keys)
-        file({ set: getOrCreate(byValue, key, () => new Set()), table, owner: byValue, key })
+        file({ set: getOrCreate(byValue, key, () => new Set()), table, owner: { byValue, key } })
     }
     this.filings.set(read, filings)
   }
@@ -62,9 +66,9 @@ class Router {
   remove(read: LiveRead): void {
     const filings = this.filings.get(read) ?? []
     const touched = new Set<string>()
-    for (const { set, table, owner, key } of filings) {
+    for (const { set, table, owner } of filings) {
       set.delete(read)
-      if (owner && set.size === 0) owner.delete(key!)
+      if (owner && set.size === 0) owner.byValue.delete(owner.key)
       if (table !== undefined) touched.add(table)
     }
     for (const table of touched) this.prune(table)
@@ -91,9 +95,9 @@ class Router {
       add(index.unrouted)
       for (const [column, byValue] of index.byColumn) {
         const keys = rowsOf(change).map((row) => keyOf(row[column.name], column))
-        // An unknown value may be any of them.
+        // An unknown value may be any of them; a `NULL` is none of them.
         if (keys.length === 0 || keys.includes(undefined)) byValue.forEach(add)
-        else for (const key of keys) add(byValue.get(key!))
+        else for (const key of keys) if (typeof key === 'string') add(byValue.get(key))
       }
     }
     return reached

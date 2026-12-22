@@ -1,7 +1,6 @@
 // A text of several statements on each Postgres driver: Postgres runs it in one transaction, so it runs a statement at
 // a time in one, each captured as on its own, and gives the driver's own result.
 
-import { AsyncLocalStorage } from 'node:async_hooks'
 import { PGlite } from '@electric-sql/pglite'
 import { PGLiteSocketServer } from '@electric-sql/pglite-socket'
 import pg from 'pg'
@@ -11,6 +10,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { livePostgresOf } from './postgres.js'
 import { readLive } from '../engine/liveQuery.js'
 import { emptyPGlite } from '../test/pglite.js'
+import { requestStore } from '../test/requestStore.js'
 
 type Driver = {
   /** Runs a text of several statements: the driver's result. */
@@ -63,11 +63,11 @@ function shapeOf(result: unknown): unknown {
   }
 }
 
-const store = ((globalThis as any)._telefunc['context/context.ts'].asyncStore ??= new AsyncLocalStorage())
-
 /** How many stale signals a live read of `t`'s row `id` gets from now on. */
 async function signals(db: Driver, id: number): Promise<() => number> {
-  const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => readLive(() => db.read(id), 'the spec'))
+  const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    readLive(() => db.read(id), 'the spec'),
+  )
   let stale = 0
   cell.onStale(() => stale++)
   cell.send()

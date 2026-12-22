@@ -72,7 +72,7 @@ function captureBetterSqlite3(db: BetterSqlite3, live: LiveDatabase): void {
     }
     const statement = {
       text,
-      prepare: (ours: string) => prepare(ours).raw(modes.raw).safeIntegers(modes.safeIntegers) as never,
+      prepare: (ours: string) => prepare(ours).raw(modes.raw).safeIntegers(modes.safeIntegers),
     }
     // Rows come back one column (`pluck`) or nested (`expand`): no hidden columns.
     const rows = (): RowsKind => (modes.pluck || modes.expand ? 'other' : modes.raw ? 'arrays' : 'objects')

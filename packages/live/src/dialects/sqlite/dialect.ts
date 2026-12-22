@@ -1,6 +1,7 @@
 export { SQLITE, numberParams, paramValues, tokensOf }
 
 import { fromClauseIn, parenthesizedIn, topLevelFromIn, type Dialect } from '../../core/dialect.js'
+import { assert } from '../../util/assert.js'
 
 /**
  * SQLite's SQL. Offsets are JavaScript string offsets into the text with its parameters numbered (`numberParams()`),
@@ -18,9 +19,11 @@ const SQLITE: Dialect = {
     return span && text.slice(span.start, span.end)
   },
   statementEnd(text) {
-    return tokensOf(text)
+    const last = tokensOf(text)
       .filter((t) => t.text !== ';')
-      .at(-1)!.end
+      .at(-1)
+    assert(last)
+    return last.end
   },
   insertAt(text, at, insert) {
     return text.slice(0, at) + insert + text.slice(at)
@@ -199,7 +202,7 @@ function tokensOf(text: string): Token[] {
   for (let match = TOKEN.exec(text); match; match = TOKEN.exec(text)) {
     const [token] = match
     const start = match.index
-    const first = token[0]!
+    const first = token.charAt(0)
     if (WHITESPACE.test(first) || token.startsWith('--') || token.startsWith('/*')) continue
     const end = start + token.length
     if (first === '?' || (PARAM_PREFIX.test(first) && token.length > 1))

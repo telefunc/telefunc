@@ -1,6 +1,7 @@
-export { Lowering, identifier, objectName, variant, writeTarget, CannotLower, AGGREGATES }
+export { Lowering, identifier, objectName, lastName, variant, writeTarget, CannotLower, AGGREGATES }
 
 import type { Node } from '../../core/tree.js'
+import { assert } from '../../util/assert.js'
 import { offsetOf, type Ast, type Span } from './parser.js'
 
 const NUMBERED_PARAM = /^\?\d+$/
@@ -66,13 +67,17 @@ class Lowering {
       flatten(node.SetOperation.right)
     }
     flatten(body)
-    let tree = this.branch(branches[0]!)
+    const [first, ...rest] = branches
+    assert(first)
+    let tree = this.branch(first)
     operators.forEach((operation, i) => {
       const op = SET_OPERATIONS[operation.op]
       const quantifier = operation.set_quantifier
       if (!op || (quantifier !== 'None' && quantifier !== 'All')) throw new CannotLower(operation.op)
+      const right = rest[i]
+      assert(right)
       // spellcheck-ignore: `larg` and `rarg` are the parse tree's names
-      tree = { op, all: quantifier === 'All', larg: tree, rarg: this.branch(branches[i + 1]!) }
+      tree = { op, all: quantifier === 'All', larg: tree, rarg: this.branch(right) }
     })
     return tree
   }
@@ -126,7 +131,7 @@ class Lowering {
       const node: Node = { jointype, larg: tree, rarg: this.fromItem(join.relation) }
       if (constraint?.On) node.quals = this.expression(constraint.On)
       else if (constraint?.Using)
-        node.usingClause = (constraint.Using as Ast[][]).map((name) => ({ String: { sval: objectName(name).at(-1)! } }))
+        node.usingClause = (constraint.Using as Ast[][]).map((name) => ({ String: { sval: lastName(name) } }))
       else if (constraint === 'Natural') node.isNatural = true
       else if (constraint !== 'None' && constraint !== undefined) throw new CannotLower('join constraint')
       tree = { JoinExpr: node }
@@ -335,18 +340,18 @@ class Lowering {
 
   /** A call of the function `name` with `args`, as a `FuncCall`. */
   private call(name: Ast[], args: Ast[]): Node {
-    const names = objectName(name)
-    if (names.length !== 1) throw new CannotLower('function name')
-    const star = args.length === 1 && args[0]!.Unnamed === 'Wildcard'
+    const [fn, ...more] = objectName(name)
+    if (fn === undefined || more.length > 0) throw new CannotLower('function name')
+    const star = args.length === 1 && args.every((arg) => arg.Unnamed === 'Wildcard')
     const values = star
       ? []
       : args.map((arg) => {
           if (!arg.Unnamed?.Expr) throw new CannotLower('function argument')
           return arg.Unnamed.Expr as Ast
         })
-    const scalar = (names[0] === 'max' || names[0] === 'min') && values.length > 1
+    const scalar = (fn === 'max' || fn === 'min') && values.length > 1
     const call: Node = {
-      funcname: [{ String: { sval: scalar ? `sqlite:${names[0]}` : (AGGREGATES[names[0]!] ?? names[0]) } }],
+      funcname: [{ String: { sval: scalar ? `sqlite:${fn}` : (AGGREGATES[fn] ?? fn) } }],
       args: values.map((v) => this.expression(v)),
     }
     if (star) call.agg_star = true
@@ -365,7 +370,9 @@ class Lowering {
 
   private sublink(subLinkType: string, query: Ast, testexpr?: Node): Node {
     // At its opening parenthesis, which the parser doesn't place: the last one before its first keyword.
-    const location = this.text.lastIndexOf('(', offsetOf(this.text, firstSpan(query)!.start))
+    const span = firstSpan(query)
+    assert(span)
+    const location = this.text.lastIndexOf('(', offsetOf(this.text, span.start))
     const link: Node = { subLinkType, subselect: { SelectStmt: this.query(query) }, location }
     if (testexpr) Object.assign(link, { testexpr, operName: [{ String: { sval: '=' } }] })
     return { SubLink: link }
@@ -454,7 +461,10 @@ function writeTarget(statement: Ast): { schemaname?: string; relname: string } |
     name = single(write.from?.WithFromKeyword ?? write.from?.WithoutKeyword)
   const parts = name && objectName(name)
   if (!parts || parts.length > 2) return undefined
-  return parts.length === 2 ? { schemaname: parts[0], relname: parts[1]! } : { relname: parts[0]! }
+  const [first, second] = parts
+  if (second !== undefined) return { schemaname: first, relname: second }
+  assert(first !== undefined)
+  return { relname: first }
 }
 
 /** A name as SQLite matches it: ASCII letters in any case are the same. */
@@ -468,8 +478,17 @@ function objectName(parts: Ast[]): string[] {
   return parts.map((part) => identifier(part.Identifier))
 }
 
+/** The last part of a dotted name: `todos` of `main.todos`. */
+function lastName(parts: Ast[]): string {
+  const name = objectName(parts).at(-1)
+  assert(name !== undefined)
+  return name
+}
+
 function firstIdentifier(parts: Ast[]): Ast {
-  return parts[0]!.Identifier
+  const [first] = parts
+  assert(first)
+  return first.Identifier
 }
 
 /** The span of a node's first token: serde writes a node's fields in source order, so it is the first span found. */

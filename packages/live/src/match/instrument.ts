@@ -3,8 +3,9 @@ export { instrument, SEED_LIMIT }
 // How a read is bounded by its result: the hidden columns appended to its select list, and the queries run right after
 // it. Each hidden column is made with what reads it, so the matcher reads each by its index.
 
-import type { Column } from '../core/catalog.js'
+import type { Column, Table } from '../core/catalog.js'
 import { quote, type Node } from '../core/tree.js'
+import { assert } from '../util/assert.js'
 import type { ValueSource } from './condition.js'
 import type {
   Alias,
@@ -61,7 +62,8 @@ function resultKeys(read: ScopedRead, rows: NonNullable<ScopedRead['rows']>): Re
   let distinct: ReadShape['distinct']
   if (rows.distinct) {
     // A function of the distinct columns: it leaves which rows are distinct as it was.
-    const alias = read.aliases[0]!
+    const [alias] = read.aliases
+    assert(alias)
     const partition = rows.distinct.map((c) => `${quote(alias.name)}.${quote(c.name)}`).join(', ')
     distinct = {
       columns: rows.distinct.map((column) => ({ column, hidden: hidden(alias, column) })),
@@ -71,7 +73,7 @@ function resultKeys(read: ScopedRead, rows: NonNullable<ScopedRead['rows']>): Re
   const primaryKeys = new Map<Scoped, { column: Column; hidden: number }[]>()
   for (const alias of read.aliases) {
     if (alias.role !== 'top') continue
-    const columns = distinct ? [] : alias.table.primaryKey.map((name) => alias.table.column.get(name)!)
+    const columns = distinct ? [] : alias.table.primaryKey.map((name) => columnNamed(alias.table, name))
     primaryKeys.set(
       alias,
       columns.map((column) => ({ column, hidden: hidden(alias, column) })),
@@ -93,22 +95,27 @@ function resultKeys(read: ScopedRead, rows: NonNullable<ScopedRead['rows']>): Re
       const seeded = joins.flatMap(({ partner, join }) =>
         partner === alias && join.seed !== undefined ? [{ column: join.partnerColumn, seed: join.seed }] : [],
       )
-      const primaryKey = primaryKeys.get(alias)!
+      const primaryKey = primaryKeys.get(alias)
+      assert(primaryKey)
       aliases.set(alias, { ...of, role: 'top', primaryKey, partners, joins: own.map((j) => j.join), seeds: seeded })
     } else if (alias.role === 'child') aliases.set(alias, { ...of, role: 'child', correlations })
     // An `EXISTS` table has its one correlation, and its subquery (`analyzeExists()`).
-    else if (alias.role === 'exists')
-      aliases.set(alias, { ...of, role: 'exists', correlation: correlations[0]!, countHidden: countHidden! })
-    else if (alias.role === 'anti') aliases.set(alias, { ...of, role: 'anti', correlation: correlations[0]! })
-    else aliases.set(alias, { ...of, role: 'other' })
+    else if (alias.role === 'exists') {
+      const [correlation] = correlations
+      assert(correlation)
+      assert(countHidden !== undefined)
+      aliases.set(alias, { ...of, role: 'exists', correlation, countHidden })
+    } else if (alias.role === 'anti') {
+      const [correlation] = correlations
+      assert(correlation)
+      aliases.set(alias, { ...of, role: 'anti', correlation })
+    } else aliases.set(alias, { ...of, role: 'other' })
   }
-  const sort = rows.sort?.map(({ alias, column, descending, nullsFirst }) => ({
-    alias: aliases.get(alias)!,
-    column,
-    descending,
-    nullsFirst,
-    hidden: hidden(alias, column),
-  }))
+  const sort = rows.sort?.map(({ alias, column, descending, nullsFirst }) => {
+    const sorted = aliases.get(alias)
+    assert(sorted)
+    return { alias: sorted, column, descending, nullsFirst, hidden: hidden(alias, column) }
+  })
   const shape: ReadShape = {
     aliases: [...aliases.values()],
     alsoReads: read.alsoReads,
@@ -165,12 +172,24 @@ function seedOf(alias: Scoped, column: Column, routes: Route[], read: ScopedRead
   const { dialect } = read.catalog
   const operands = read.operands.list
   const name = quote(alias.name)
-  const value = (source: ValueSource) => (source.kind === 'operand' ? operands[source.index]!.expression : 'NULL')
+  const expressionOf = (index: number) => {
+    const operand = operands[index]
+    assert(operand)
+    return operand.expression
+  }
+  const value = (source: ValueSource) => (source.kind === 'operand' ? expressionOf(source.index) : 'NULL')
   const where = routes.map((route) =>
     route.kind === 'anyOf'
-      ? `${name}.${quote(route.column.name)} = ANY(${operands[route.anyOf]!.expression})`
+      ? `${name}.${quote(route.column.name)} = ANY(${expressionOf(route.anyOf)})`
       : `${name}.${quote(route.column.name)} IN (${route.values.map(value).join(', ')})`,
   )
   const values = `SELECT DISTINCT ${dialect.text(`${name}.${quote(column.name)}`, column)} AS "v" FROM ${alias.table.sqlName} AS ${name} WHERE ${where.join(' AND ')} LIMIT ${SEED_LIMIT + 1}`
   return `(SELECT ${dialect.jsonAgg('"v"')} FROM (${values}) AS "__live_seed")`
+}
+
+/** The column `name` of `table`, one its catalog lists. */
+function columnNamed(table: Table, name: string): Column {
+  const column = table.column.get(name)
+  assert(column)
+  return column
 }

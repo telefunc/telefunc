@@ -1,7 +1,6 @@
 // libSQL on a local file: what a delete cascading through foreign keys tells the live reads, and writes at once through
 // one client.
 
-import { AsyncLocalStorage } from 'node:async_hooks'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,13 +9,12 @@ import { REQUEST_CONTEXT } from 'telefunc'
 import { afterEach, describe, expect, it } from 'vitest'
 import { liveSqliteOf } from './sqlite.js'
 import { readLive } from '../engine/liveQuery.js'
+import { requestStore } from '../test/requestStore.js'
 
 const folders: string[] = []
 afterEach(() => {
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
 })
-const store = ((globalThis as any)._telefunc['context/context.ts'].asyncStore ??= new AsyncLocalStorage())
-
 /** A libSQL client on a new file. */
 function fileClient(options: { intMode?: 'bigint' } = {}) {
   const folder = mkdtempSync(join(tmpdir(), 'live-libsql-'))
@@ -26,7 +24,7 @@ function fileClient(options: { intMode?: 'bigint' } = {}) {
 
 /** How many stale signals `read`, run in `.live()`, gets from now on. */
 async function staleSignals(read: () => Promise<unknown>): Promise<() => number> {
-  const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => readLive(read, 'the spec'))
+  const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => readLive(read, 'the spec'))
   let stale = 0
   cell.onStale(() => stale++)
   cell.send()
@@ -142,7 +140,7 @@ describe('libSQL bytes that are no UTF-8 text', () => {
     expect(stale.map((signals) => signals())).toEqual([0, 0])
     await client.execute({ sql: 'update t set data = ? where id = 1', args: [bytes(0xfe)] })
     await new Promise((resolve) => setTimeout(resolve, 50))
-    expect((await client.execute('select hex(data) as data from t')).rows[0]!.data).toBe('FE0001')
+    expect((await client.execute('select hex(data) as data from t')).rows).toMatchObject([{ data: 'FE0001' }])
     expect(stale.map((signals) => signals())).toEqual([1, 1])
     client.close()
   })
@@ -221,7 +219,7 @@ describe('a libSQL write after a WITH clause', () => {
     const stale = await staleSignals(async () => (await client.execute('select x from t where id = 2')).rows)
     await client.execute("with c (id, x) as (select 2, 'b') insert into t select * from c")
     await new Promise((resolve) => setTimeout(resolve, 50))
-    expect((await client.execute('select x from t where id = 2')).rows[0]!.x).toBe('b')
+    expect((await client.execute('select x from t where id = 2')).rows).toMatchObject([{ x: 'b' }])
     expect(stale()).toBe(1)
     client.close()
   })
@@ -240,7 +238,7 @@ describe('a libSQL delete cascading once foreign keys were turned off and on aga
     const stale = await staleSignals(async () => (await client.execute('select id from todos where id = 10')).rows)
     await client.execute('delete from users where id = 1')
     await new Promise((resolve) => setTimeout(resolve, 50))
-    expect((await client.execute('select count(*) as n from todos')).rows[0]!.n).toBe(0)
+    expect((await client.execute('select count(*) as n from todos')).rows).toMatchObject([{ n: 0 }])
     expect(stale()).toBe(1)
     client.close()
   })

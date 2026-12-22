@@ -2,7 +2,6 @@
 // revives it, over a channel in memory. Each `recall()` is a new call of the telefunction.
 
 import assert from 'node:assert'
-import { AsyncLocalStorage } from 'node:async_hooks'
 import { getEventListeners } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -14,14 +13,16 @@ import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { integer, sqliteTable } from 'drizzle-orm/sqlite-core'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { config as serverConfig, REQUEST_CONTEXT } from 'telefunc'
-import type { BroadcastTransport, ReplacerType, ServerReplacerContext } from 'telefunc'
+import type { BroadcastTransport, ServerReplacerContext } from 'telefunc'
 import { Abort, ConnectionError, config as clientConfig } from 'telefunc/client'
-import type { ClientReviverContext, ReviverType } from 'telefunc/client'
+import type { ClientReviverContext } from 'telefunc/client'
 import { derived, type Live, LiveCell, type LiveSource } from '../live/live.js'
 import { REFETCH_WINDOW } from '../live/refetcher.js'
 import { readLive } from '../engine/liveQuery.js'
 import { liveDrizzle } from '../orm/drizzleSqlite.js'
 import { EXTENSION_NAME } from './shared.js'
+import { refusingContext } from '../test/replacerContext.js'
+import { requestStore } from '../test/requestStore.js'
 
 // The page's config: in Node, `telefunc/client` has none.
 vi.mock('telefunc/client', async (importOriginal) => ({
@@ -31,19 +32,21 @@ vi.mock('telefunc/client', async (importOriginal) => ({
 await import('./server.js')
 await import('./client.js')
 const { watch } = await import('../integrations/tanstack-query.js')
-const liveReplacer = extensionOf(serverConfig.extensions).responseTypes![0] as ReplacerType<
-  never,
-  ServerReplacerContext
->
-const liveReviver = extensionOf(
-  (clientConfig as unknown as { extensions: { name: string; responseTypes?: unknown[] }[] }).extensions,
-).responseTypes![0] as ReviverType<never, ClientReviverContext>
+const liveReplacer = onlyResponseType(extensionOf(serverConfig.extensions))
+const liveReviver = onlyResponseType(extensionOf(clientConfig.extensions))
 
-/** Telefunc's context, which a call's telefunction runs in. */
-const requestStore = ((globalThis as any)._telefunc['context/context.ts'].asyncStore ??= new AsyncLocalStorage())
+function extensionOf<E extends { name: string }>(extensions: E[]): E {
+  const extension = extensions.find((extension) => extension.name === EXTENSION_NAME)
+  assert(extension)
+  return extension
+}
 
-function extensionOf<E extends { name: string; responseTypes?: unknown[] }>(extensions: E[]): E {
-  return extensions.find((extension) => extension.name === EXTENSION_NAME)!
+/** The one response type an extension registers. */
+function onlyResponseType<T>({ responseTypes }: { responseTypes?: T[] }): T {
+  const [only, ...others] = responseTypes ?? []
+  assert(only)
+  assert(others.length === 0)
+  return only
 }
 
 /** A channel in memory: what the server sends reaches the page's listeners, and both ends see it close. */
@@ -106,7 +109,7 @@ function app() {
     version: 0,
     calls: 0,
     /** The page's `recall()`: by default, a new call. */
-    recall: (_opts: { signal?: AbortSignal }): Promise<unknown> => Promise.resolve(call()),
+    recall: (_opts: { signal: AbortSignal }): Promise<unknown> => Promise.resolve(call()),
     signals: [] as AbortSignal[],
     forgotten: 0,
     channels,
@@ -118,14 +121,16 @@ function app() {
   }
   const pageContext = {
     createChannel: ({ channelId }: { channelId: string }) => channels.get(channelId),
-    recall: (opts: { signal?: AbortSignal } = {}) => {
-      state.signals.push(opts.signal!)
-      return state.recall(opts)
+    // The client passes the signal aborting its refetch.
+    recall: ({ signal }: { signal?: AbortSignal } = {}) => {
+      assert(signal)
+      state.signals.push(signal)
+      return state.recall({ signal })
     },
   } as unknown as ClientReviverContext
   /** Sends `live` as the response of a call does. */
   function send(live: Live<unknown>) {
-    return liveReplacer.replace(live as never, serverContext)
+    return liveReplacer.replace(live, serverContext)
   }
   /** One call of the telefunction, its `Live` sent and revived. */
   function call(): Live<number> {
@@ -431,14 +436,14 @@ describe('a Live in the browser', () => {
       expect(err).toBe(null)
       closes++
     })
-    state.recall = ({ signal }) => new Promise((_, reject) => signal!.addEventListener('abort', () => reject(Abort())))
+    state.recall = ({ signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(Abort())))
     state.write()
     await vi.waitFor(() => expect(state.signals).toHaveLength(1))
     const closed = live.close()
     expect(live.isClosed).toBe(true)
     expect(live.close()).toBe(closed)
     expect(await closed).toBe(null)
-    expect(state.signals[0]!.aborted).toBe(true)
+    expect(state.signals.map((signal) => signal.aborted)).toEqual([true])
     expect(closes).toBe(1)
     expect(state.watchers.size).toBe(0)
   })
@@ -447,11 +452,13 @@ describe('a Live in the browser', () => {
     const { state, call } = app()
     const live = call()
     live.onChange(() => {})
-    state.channels.values().next().value!.end()
+    firstChannel(state.channels).end()
     await vi.waitFor(() => expect(state.calls).toBe(2))
     expect(live.isClosed).toBe(false)
     const abort = Abort('gone')
-    ;[...state.channels.values()].at(-1)!.end(abort)
+    const last = [...state.channels.values()].at(-1)
+    assert(last)
+    last.end(abort)
     expect(await live.closed).toBe(abort)
   })
 })
@@ -624,7 +631,7 @@ describe('a Live read while the broker opens each listener later', () => {
     sqlite.exec('create table t (id integer primary key, v integer); insert into t values (1, 1), (2, 2)')
     const broker = { listens: 0, unsubscribes: 0 }
     let seq = 0
-    const transport = {
+    const transport: BroadcastTransport = {
       listen: () => {
         broker.listens++
         return {
@@ -635,7 +642,7 @@ describe('a Live read while the broker opens each listener later', () => {
       listenBinary: () => () => {},
       send: () => ({ seq: ++seq, timestamp: 0 }),
       sendBinary: () => ({ seq: ++seq, timestamp: 0 }),
-    } as unknown as BroadcastTransport
+    }
     const db = liveDrizzle(drizzle({ client: sqlite }), { transport })
     const channels = new Map<string, MemoryChannel>()
     const serverContext = {
@@ -672,7 +679,7 @@ describe('a Live read while the broker opens each listener later', () => {
         }
       }
       if (sendAfter > 0) await new Promise((resolve) => setTimeout(resolve, sendAfter))
-      const { metadata } = liveReplacer.replace(rows as never, serverContext)
+      const { metadata } = liveReplacer.replace(rows, serverContext)
       return liveReviver.revive(metadata, pageContext).value as Live<unknown[]>
     }
     return { state, broker, db, path, call }
@@ -756,21 +763,20 @@ describe('a Live read while the broker opens each listener later', () => {
 
 describe('the server', () => {
   it('sends a Live the telefunction returned, and refuses one inside another value before opening a channel', () => {
-    const createChannel = vi.fn(() => new MemoryChannel())
-    const context = (isRoot: boolean) => ({ createChannel, isRoot }) as unknown as ServerReplacerContext
-    expect(() => liveReplacer.replace(new LiveCell(1) as never, context(false))).toThrow()
+    const { context, createChannel } = refusingContext(false)
+    expect(() => liveReplacer.replace(new LiveCell(1), context)).toThrow()
     expect(createChannel).not.toHaveBeenCalled()
-    expect(liveReplacer.replace(new LiveCell(1) as never, context(true)).metadata).toMatchObject({ data: 1 })
-    expect(liveReplacer.replace(derived(() => 2) as never, context(true)).metadata).toMatchObject({ data: 2 })
+    const { send } = app()
+    expect(send(new LiveCell(1)).metadata).toMatchObject({ data: 1 })
+    expect(send(derived(() => 2)).metadata).toMatchObject({ data: 2 })
   })
 
   it('refuses a Live read outside a telefunction call, and one derived from it, before opening a channel', async () => {
-    const createChannel = vi.fn(() => new MemoryChannel())
-    const context = { createChannel, isRoot: true } as unknown as ServerReplacerContext
+    const { context, createChannel } = refusingContext(true)
     const rows = await readLive(async () => [1, 2], 'a test')
-    expect(() => liveReplacer.replace(rows as never, context)).toThrow()
+    expect(() => liveReplacer.replace(rows, context)).toThrow()
     const count = derived(() => rows.data.length)
-    expect(() => liveReplacer.replace(count as never, context)).toThrow()
+    expect(() => liveReplacer.replace(count, context)).toThrow()
     expect(createChannel).not.toHaveBeenCalled()
   })
 })

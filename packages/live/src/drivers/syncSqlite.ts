@@ -1,7 +1,7 @@
 export { captureSyncSqlite }
 export type { RowsKind, TransactionFunction }
 
-import { assertUsage } from '../util/assert.js'
+import { assert, assertUsage } from '../util/assert.js'
 import type { FollowUp, LiveDatabase, AppStatement } from '../engine/liveDatabase.js'
 import { paramValues } from '../dialects/sqlite/dialect.js'
 import { hiddenNames, keepHiddenValues, takeHiddenValues } from './hiddenColumns.js'
@@ -19,7 +19,7 @@ type SyncSqlite = {
 type SyncStatement = {
   readonly text: string
   /** Prepares `text` (ours) in the modes the app's statement is in. */
-  readonly prepare: (text: string) => Record<string, (...params: unknown[]) => unknown>
+  readonly prepare: (text: string) => object
 }
 
 /** The savepoint the driver's transaction function sets inside another, as told to the session. */
@@ -38,7 +38,16 @@ type TransactionFunction<Behavior extends string> = ((...args: unknown[]) => unk
 function captureSyncSqlite(driver: SyncSqlite, live: LiveDatabase) {
   assertUsage(!driver.inTransaction(), 'Wrap the SQLite database outside of a transaction.')
   const { db } = driver
-  const ready = () => live.readySync(db, { query: (text) => driver.rows(text, [])[0]![0]!, exec: driver.exec })
+  /** The one value our query `text` returns (a count, or JSON), as text. */
+  const valueOf = (text: string) => {
+    const [row] = driver.rows(text, [])
+    assert(row)
+    const [value] = row
+    assert(value !== undefined)
+    assert(value !== null)
+    return String(value)
+  }
+  const ready = () => live.readySync(db, { query: valueOf, exec: driver.exec })
   const runFollowUp = ({ text, values, done }: FollowUp) => {
     let rows: (string | null)[][] | undefined
     try {
@@ -86,7 +95,11 @@ function captureSyncSqlite(driver: SyncSqlite, live: LiveDatabase) {
     return {
       planned,
       /** Sends what was planned, unless it's the app's statement, through our statement's method `name`. */
-      sendOurs: (name: string) => statement.prepare(planned.text)[name]!(...(planned.values ?? values!)),
+      sendOurs: (name: string) => {
+        const args = planned.values ?? values
+        assert(args)
+        return callMethod(statement.prepare(planned.text), name, args)
+      },
       /** Takes the hidden columns off `list`'s rows. */
       takeHidden: (list: unknown[]) => takeHiddenValues(list, hidden, rows === 'arrays'),
       /** The same, for rows read one at a time (`keepHiddenValues()`). */
@@ -202,6 +215,13 @@ function captureSyncSqlite(driver: SyncSqlite, live: LiveDatabase) {
   }
 }
 
+/** Calls the method `name` of `prepared`, a statement of the driver's. */
+function callMethod(prepared: object, name: string, args: unknown[]): unknown {
+  const method: unknown = Reflect.get(prepared, name)
+  assert(typeof method === 'function')
+  return Reflect.apply(method, prepared, args)
+}
+
 /** `iterator`, telling `stepped` before its first step, which runs its statement: closed before, it closes through
  *  `close` and tells nothing more. */
 function onFirstStep<T>(
@@ -219,7 +239,12 @@ function onFirstStep<T>(
     }
     return next(...args)
   }
-  if (watchedClose) iterator.return = (value?: unknown) => (started ? watchedClose(value) : close!(value))
+  if (watchedClose)
+    iterator.return = (value?: unknown) => {
+      if (started) return watchedClose(value)
+      assert(close)
+      return close(value)
+    }
   return iterator
 }
 

@@ -2,7 +2,8 @@ export { planStatement }
 
 import { union, writesOfCalls, type Catalog, type Table, type Write, type Written } from '../../core/catalog.js'
 import { tablesChangedBy, alsoWrites, cascadesOf } from '../../core/effects.js'
-import { names, quote, walk, type Node } from '../../core/tree.js'
+import { names, quote, walk, type Node, type RangeVar } from '../../core/tree.js'
+import { assert } from '../../util/assert.js'
 import { HIDDEN_PREFIX, type TableSet } from '../../core/vocabulary.js'
 import {
   namesHiddenColumns,
@@ -57,7 +58,9 @@ function planStatement(text: string, catalog: Catalog, searchPath: readonly stri
   // have changed anything, a table, the schema or its session.
   if (!statements) return ANYTHING
   if (statements.length !== 1) return { kind: 'several', plans: statements.map((s) => planOne(s, undefined, names)) }
-  return planOne(statements[0]!, text, names)
+  const [statement] = statements
+  assert(statement)
+  return planOne(statement, text, names)
 }
 
 /** `text` is set when the statement is the whole text, so that it can be rewritten. */
@@ -323,19 +326,21 @@ function writtenTables(statement: Node, { catalog, searchPath }: Names): TableSe
   const written: Written[] = []
   const read: Table[] = []
   const queries = new Set<string>()
-  const named: { name: Node; writes?: (Write | undefined)[] }[] = []
+  const named: { name: RangeVar; writes?: (Write | undefined)[] }[] = []
   let cascade = false
   walk(statement, (key, value) => {
     if (key === 'CommonTableExpr') queries.add(value.ctename)
-    else if (key === 'RangeVar' && value.relname) named.push({ name: value })
+    else if (key === 'RangeVar' && value.relname) named.push({ name: value as RangeVar })
     else if (key === 'TruncateStmt') {
       cascade = value.behavior === 'DROP_CASCADE'
       for (const name of value.relations as Node[]) named.push({ name: name.RangeVar, writes: ['truncate'] })
-    } else if (value.relation && key in TARGET_WRITES)
-      named.push({ name: value.relation, writes: TARGET_WRITES[key]!(value) })
+    } else if (value.relation) {
+      const writesOf = TARGET_WRITES[key]
+      if (writesOf) named.push({ name: value.relation, writes: writesOf(value) })
+    }
   })
   for (const { name, writes } of named) {
-    const tables = catalog.named(name as never, searchPath)
+    const tables = catalog.named(name, searchPath)
     // A name the catalog doesn't know may be a `WITH` query's, which writes nothing.
     if (tables.length === 0 && !writes && !name.schemaname && queries.has(name.relname)) continue
     if (tables.length === 0) return 'all'
@@ -343,12 +348,14 @@ function writtenTables(statement: Node, { catalog, searchPath }: Names): TableSe
     for (const table of tables) for (const write of writes ?? []) written.push([table.id, write])
   }
   // `TRUNCATE … CASCADE` empties the tables referencing those it empties, whatever their foreign keys' actions.
-  for (let i = 0; cascade && i < written.length; i++) {
-    const table = catalog.tables.get(written[i]![0])
-    if (!table) return 'all'
-    for (const { table: id } of table.referencedBy)
-      if (!written.some(([other]) => other === id)) written.push([id, 'truncate'])
-  }
+  // A table this adds to `written` is reached by the loop too.
+  if (cascade)
+    for (const [emptied] of written) {
+      const table = catalog.tables.get(emptied)
+      if (!table) return 'all'
+      for (const { table: id } of table.referencedBy)
+        if (!written.some(([other]) => other === id)) written.push([id, 'truncate'])
+    }
   const reached = reachedBy(read, catalog)
   return union([tablesChangedBy(written, catalog), ...reached.flatMap((table) => table.writes ?? [])])
 }

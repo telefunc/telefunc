@@ -1,11 +1,12 @@
 export { createKysely }
 
+import assert from 'node:assert'
 import { Kysely, PostgresDialect, sql } from 'kysely'
 import { jsonArrayFrom } from 'kysely/helpers/postgres'
 import { liveKysely } from '@telefunc/live/kysely/postgres'
 import type { BroadcastTransport } from 'telefunc'
 import { POSTGRES_RAW_READS, RAW_READS, rawReads } from '../rawReads.ts'
-import { arrayOf, CODES, COLUMN_TYPES, METRICS, REFS, type Spelling } from '../spellings.ts'
+import { arrayOf, CODES, COLUMN_TYPES, METRICS, REFS, spelledPair, type Spelling } from '../spellings.ts'
 import { EVENT_TAG, eventQuery } from './eventQuery.ts'
 import { exclaim } from './exclaim.ts'
 import { ROLL_BACK, rolledBack } from './rollBack.ts'
@@ -20,7 +21,9 @@ function createKysely(client: any, kind: 'pg' | 'pglite', transport?: BroadcastT
           connect: async () => ({
             query: async (text: string, params: unknown[]) => {
               const result = await client.query(text, params)
-              return { ...result, rowCount: result.affectedRows, command: text.trim().split(/\s/)[0]!.toUpperCase() }
+              const [command] = text.trim().split(/\s/)
+              assert(command !== undefined)
+              return { ...result, rowCount: result.affectedRows, command: command.toUpperCase() }
             },
             release() {},
           }),
@@ -243,51 +246,61 @@ function createKysely(client: any, kind: 'pg' | 'pglite', transport?: BroadcastT
       gaugesOffFloat: async () =>
         (await sql`select id from gauges where value <> ${String(2 ** 53)}::float8 order by id`.execute(db)).rows,
       settled: async () => (await sql`select n from settled`.execute(db)).rows,
-      spelled: ({ spellings: [a] }) =>
-        db
+      spelled: ({ spellings }) => {
+        const [a] = spelledPair(spellings)
+        return db
           .selectFrom('todos')
           .select('id')
-          .where(sql<boolean>`${column(a!)} = ${operand(a!)}`)
+          .where(sql<boolean>`${column(a)} = ${operand(a)}`)
           .orderBy('id')
-          .execute(),
-      spelledIn: ({ spellings: [a, b] }) =>
-        db
+          .execute()
+      },
+      spelledIn: ({ spellings }) => {
+        const [a, b] = spelledPair(spellings)
+        return db
           .selectFrom('todos')
           .select('id')
-          .where(sql<boolean>`${column(a!)} in (${operand(a!)}, ${operand(b!)})`)
+          .where(sql<boolean>`${column(a)} in (${operand(a)}, ${operand(b)})`)
           .orderBy('id')
-          .execute(),
-      spelledAny: ({ spellings }) =>
-        db
+          .execute()
+      },
+      spelledAny: ({ spellings }) => {
+        const [a] = spelledPair(spellings)
+        return db
           .selectFrom('todos')
           .select('id')
-          .where(sql<boolean>`${column(spellings[0]!)} = any(${arrayOf(spellings)})`)
+          .where(sql<boolean>`${column(a)} = any(${arrayOf(spellings)})`)
           .orderBy('id')
-          .execute(),
+          .execute()
+      },
       // Lists cast to an array of the column's type, `NULL` lists, and Boolean tests that tell `NULL` from `FALSE`.
-      listCast: ({ spellings, list }) =>
-        db
+      listCast: ({ spellings, list }) => {
+        const [a] = spelledPair(spellings)
+        return db
           .selectFrom('todos')
           .select('id')
-          .where(sql<boolean>`${column(spellings[0]!)} = any(${list}${sql.raw(arrayType(spellings[0]!))})`)
+          .where(sql<boolean>`${column(a)} = any(${list}${sql.raw(arrayType(a))})`)
           .orderBy('id')
-          .execute(),
-      listIsNotFalse: ({ spellings, list }) =>
-        db
+          .execute()
+      },
+      listIsNotFalse: ({ spellings, list }) => {
+        const [a] = spelledPair(spellings)
+        return db
           .selectFrom('todos')
           .select('id')
-          .where(sql<boolean>`(${column(spellings[0]!)} = any(${list})) is not false`)
+          .where(sql<boolean>`(${column(a)} = any(${list})) is not false`)
           .orderBy('id')
-          .execute(),
-      listAllIsNotTrue: ({ spellings, list }) =>
-        db
+          .execute()
+      },
+      listAllIsNotTrue: ({ spellings, list }) => {
+        const [a] = spelledPair(spellings)
+        return db
           .selectFrom('todos')
           .select('id')
-          .where(
-            sql<boolean>`(${column(spellings[0]!)} = all(${list}${sql.raw(arrayType(spellings[0]!))})) is not true`,
-          )
+          .where(sql<boolean>`(${column(a)} = all(${list}${sql.raw(arrayType(a))})) is not true`)
           .orderBy('id')
-          .execute(),
+          .execute()
+      },
     },
     writes: {
       insertTodo: ({ user, value, text, date }) =>
@@ -403,8 +416,10 @@ function createKysely(client: any, kind: 'pg' | 'pglite', transport?: BroadcastT
           const { rows } = await sql<{ n: number }>`select count(*)::int as n from todos`.execute(tx)
           await sql`select set_config('role', ${'live_tenant'}, true)`.execute(tx)
           const { numAffectedRows } = await sql`update todos set priority = ${value % 5}`.execute(tx)
-          if (Number(numAffectedRows) !== rows[0]!.n)
-            throw new Error(`tenant update changed ${numAffectedRows} of ${rows[0]!.n} todos`)
+          const [counted] = rows
+          assert(counted)
+          if (Number(numAffectedRows) !== counted.n)
+            throw new Error(`tenant update changed ${numAffectedRows} of ${counted.n} todos`)
         }),
       // Its own `RETURNING` shows it only the todos it may see, widened or not.
       tenantUpdateReturning: ({ todo }) =>

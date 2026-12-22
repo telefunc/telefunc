@@ -135,7 +135,7 @@ function captureConnection(
           const sent = ours(text)
           sent.setReturnArrays(modes.arrays)
           sent.setReadBigInts(modes.bigInts)
-          return sent as never
+          return sent
         },
       }
       const rows = (): RowsKind => (modes.arrays ? 'arrays' : 'objects')

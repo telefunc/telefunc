@@ -11,7 +11,9 @@
 // measured from when a statement was due, so a saturated pool shows as queueing. After the load, isolated writes, one
 // every 300 ms, measure how long a client takes to learn of a write and to have its new rows.
 
+import assert from 'node:assert'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { loadavg } from 'node:os'
 import { readFileSync } from 'node:fs'
 import { liveDrizzle } from '@telefunc/live/drizzle/postgres'
 import { desc, eq, sql } from 'drizzle-orm'
@@ -21,6 +23,7 @@ import pg from 'pg'
 import type { LiveCell } from '../../packages/live/dist/live/live.js'
 import { Router } from '../../packages/live/dist/match/router.js'
 import { REFETCH_WINDOW, Refetcher } from '../../packages/live/dist/live/refetcher.js'
+import { getGlobalObject } from '../../packages/telefunc/dist/utils/getGlobalObject.js'
 
 const MODE = process.env.MODE ?? 'live'
 const RATE = Number(process.env.RATE ?? 1000)
@@ -65,8 +68,9 @@ const latest = (user: number) =>
 
 // ── Telefunction calls ──
 
-const store: AsyncLocalStorage<object> = ((globalThis as any)._telefunc['context/context.ts'].asyncStore ??=
-  new AsyncLocalStorage())
+const store = getGlobalObject<{ asyncStore: AsyncLocalStorage<object> }>('context/context.ts', () => ({
+  asyncStore: new AsyncLocalStorage(),
+})).asyncStore
 const REQUEST_CONTEXT = Symbol.for('telefunc.requestContext')
 
 /** Runs a read as a telefunction call would (ending with `.live()` in live mode); returns how to watch its `Live` as
@@ -139,9 +143,9 @@ for (const client of clients) client.refetches = 0
 
 let engineNs = 0n
 const route = Router.prototype.route
-Router.prototype.route = function (this: Router, change: unknown) {
+Router.prototype.route = function (this: Router, ...args: Parameters<Router['route']>) {
   const start = process.hrtime.bigint()
-  route.call(this, change as never)
+  route.apply(this, args)
   engineNs += process.hrtime.bigint() - start
 }
 
@@ -255,7 +259,8 @@ async function isolatedWrites(): Promise<{ invalidation: number[]; refetch: numb
   const refetch: number[] = []
   for (let i = 0; i < ISOLATED_WRITES; i++) {
     await new Promise((resolve) => setTimeout(resolve, 300))
-    const client = clients[i % clients.length]!
+    const client = clients[i % clients.length]
+    assert(client)
     const start = performance.now()
     const told = new Promise<void>((resolve) => (client.onInvalidated = resolve))
     const fetched = fetchedAfter(told, client)
@@ -276,8 +281,12 @@ async function isolatedWrites(): Promise<{ invalidation: number[]; refetch: numb
 
 const percentile = (values: number[], p: number) => {
   const sorted = [...values].sort((a, b) => a - b)
-  return Number(sorted[Math.min(sorted.length - 1, Math.floor((sorted.length * p) / 100))]!.toFixed(2))
+  const value = sorted[Math.min(sorted.length - 1, Math.floor((sorted.length * p) / 100))]
+  assert(value !== undefined)
+  return Number(value.toFixed(2))
 }
+const [load] = loadavg()
+assert(load !== undefined)
 console.log(
   JSON.stringify({
     mode: MODE,
@@ -302,7 +311,7 @@ console.log(
     dbCores: Number(((loadAfter.cpu - loadBefore.cpu) / 1e6 / settledSeconds).toFixed(2)),
     dbCommitsPerSecond: Math.round((loadAfter.commits - loadBefore.commits) / settledSeconds),
     dbRowsPerSecond: Math.round((loadAfter.rows - loadBefore.rows) / settledSeconds),
-    load: (await import('node:os')).loadavg()[0]!.toFixed(2),
+    load: load.toFixed(2),
   }),
 )
 for (const client of clients) client.stop()

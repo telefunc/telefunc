@@ -26,7 +26,7 @@ declare module 'kysely' {
 /** Adds `.live()` to the select chains of `db`: on Postgres or SQLite, its entry wrapped its pool. */
 function withLiveSelects<DB>(db: Kysely<DB>): Kysely<DB & LiveTables> {
   // The class isn't exported: a builder that is never run gives its prototype.
-  const builder = Object.getPrototypeOf(db.selectFrom('_' as never))
+  const builder = Object.getPrototypeOf((db as { selectFrom(table: string): object }).selectFrom('_'))
   if (!('live' in builder))
     Object.defineProperty(builder, 'live', {
       value: function live(this: { execute(): Promise<unknown> }) {

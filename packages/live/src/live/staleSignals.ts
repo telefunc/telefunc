@@ -55,9 +55,11 @@ class StaleSignals {
     if (busy > BUSY) this.rate = Math.max(SLOWEST, this.rate / 2)
     else if (this.waiting.length > 0) this.rate *= 1.5
     this.refill()
-    while (this.waiting.length > 0 && this.allowance >= 1) {
+    while (this.allowance >= 1) {
+      const next = this.waiting.shift()
+      if (!next) break
       this.allowance--
-      this.waiting.shift()!()
+      next()
     }
     if (this.waiting.length === 0 && busy <= BUSY) {
       clearInterval(this.ticking)

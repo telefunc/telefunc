@@ -1,7 +1,7 @@
 // Identical live reads of postgres.js clients share a result only when each caller gets the same rows from it as from its
 // own read.
 
-import { AsyncLocalStorage } from 'node:async_hooks'
+import assert from 'node:assert'
 import { PGLiteSocketServer } from '@electric-sql/pglite-socket'
 import postgres from 'postgres'
 import { REQUEST_CONTEXT } from 'telefunc'
@@ -9,8 +9,7 @@ import { expect, it } from 'vitest'
 import { livePostgresOf } from './postgres.js'
 import { readLive } from '../engine/liveQuery.js'
 import { emptyPGlite } from '../test/pglite.js'
-
-const store = ((globalThis as any)._telefunc['context/context.ts'].asyncStore ??= new AsyncLocalStorage())
+import { requestStore } from '../test/requestStore.js'
 
 it('gives identical live reads of two postgres.js clients each its own rows, and shares those of one client', async () => {
   const pglite = await emptyPGlite()
@@ -33,7 +32,7 @@ it('gives identical live reads of two postgres.js clients each its own rows, and
   const [plain, camel] = clients()
   for (const sql of [plain, camel]) livePostgresOf(sql, {})
   const watched = (sql: postgres.Sql) =>
-    store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => readLive(() => read(sql), 'the spec'))
+    requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => readLive(() => read(sql), 'the spec'))
   const rowsOf = async (sqls: postgres.Sql[]) => {
     sent.length = 0
     const cells = await Promise.all(sqls.map(watched))
@@ -64,11 +63,11 @@ it("gives identical live reads of one postgres.js client the values of its custo
   })
   livePostgresOf(sql, {})
   const watched = () =>
-    store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => sql`select amount from t where id = ${1}`, 'the spec'),
     )
-  const amounts = (await Promise.all([watched(), watched()])).map(
-    (cell) => (cell.send() as { amount: unknown }[])[0]!.amount,
+  const amounts = (await Promise.all([watched(), watched()])).flatMap((cell) =>
+    (cell.send() as { amount: unknown }[]).map((row) => row.amount),
   )
   expect(amounts).toStrictEqual([new Amount('12.5'), new Amount('12.5')])
   expect(amounts[0]).not.toBe(amounts[1])
@@ -99,11 +98,11 @@ it('gives identical live reads of one postgres.js client the bytes of its custom
   })
   livePostgresOf(sql, {})
   const watched = () =>
-    store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => sql`select body from t where id = ${1}`, 'the spec'),
     )
-  const bodies = (await Promise.all([watched(), watched()])).map(
-    (cell) => (cell.send() as { body: Document }[])[0]!.body,
+  const bodies = (await Promise.all([watched(), watched()])).flatMap((cell) =>
+    (cell.send() as { body: Document }[]).map((row) => row.body),
   )
   expect(bodies.map((body) => [body.constructor, body.mimeType, [...body]])).toEqual([
     [Document, 'text/plain', [49, 50, 46, 53]],
@@ -127,20 +126,23 @@ it('gives identical live reads of one postgres.js client by bytes each its own b
   })
   livePostgresOf(sql, {})
   const watched = (id: Uint8Array) =>
-    store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => sql`select bytes from t where id = ${id}`, 'the spec'),
     )
   // A read asking what its value means holds the connection until answered: identical reads then come after it.
   await watched(Buffer.from([1]))
   await new Promise((resolve) => setTimeout(resolve, 50))
   sent.length = 0
-  const buffers = (await Promise.all([watched(Buffer.from([1])), watched(new Uint8Array([1]))])).map(
-    (cell) => (cell.send() as { bytes: Buffer }[])[0]!.bytes,
+  const buffers = (await Promise.all([watched(Buffer.from([1])), watched(new Uint8Array([1]))])).flatMap((cell) =>
+    (cell.send() as { bytes: Buffer }[]).map((row) => row.bytes),
   )
   expect(sent.filter((text) => text.includes('from t'))).toHaveLength(1)
   expect(buffers.map((buffer) => Buffer.isBuffer(buffer))).toEqual([true, true])
-  buffers[0]![0] = 0
-  expect([...buffers[1]!]).toEqual([10, 11])
+  const [first, second] = buffers
+  assert(first)
+  assert(second)
+  first[0] = 0
+  expect([...second]).toEqual([10, 11])
   await sql.end()
   await server.stop()
   await pglite.close()
@@ -202,7 +204,7 @@ it.each([
   first.release()
   // The pool's one connection, with what the first reservation set.
   const second = await sql.reserve()
-  const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+  const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
     readLive(() => second`select v from p where id = ${1}`, 'the spec'),
   )
   let stale = 0
@@ -226,7 +228,7 @@ it('asks the role of a transaction of a pool one of whose connections set its se
   livePostgresOf(sql, {})
   await sql`set search_path to public`
   const transaction = () => sql.begin((tx) => [tx`select v from public.p`, tx`select 1 as one`])
-  const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => readLive(transaction, 'the spec'))
+  const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => readLive(transaction, 'the spec'))
   let stale = 0
   cell.onStale(() => stale++)
   expect((cell.send() as unknown[][]).map((rows) => [...rows])).toEqual([[{ v: 2 }], [{ one: 1 }]])
@@ -246,7 +248,7 @@ it('ends the queries of ours after a live read on a reserved connection before t
   const sql = postgres(`postgres://postgres@${server.getServerConn()}/postgres`, { max: 1, onnotice: () => {} })
   livePostgresOf(sql, {})
   const reserved = await sql.reserve()
-  const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+  const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
     readLive(() => reserved`select v from p where id = ${1}`, 'the spec'),
   )
   let stale = 0
@@ -273,7 +275,7 @@ it("asks the role of a one-connection pool's diverged connection on it, and give
   // Its settings its own and its role unknown, a live read asks the role first, on the connection it then runs on.
   await sql`set search_path to public`
   await sql`reset role`
-  const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+  const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
     readLive(() => sql`select v from p where id = ${1}`, 'the spec'),
   )
   let stale = 0
@@ -308,7 +310,7 @@ it("loads the schema another client changed on the connection a one-connection p
       return reserve()
     }
   })
-  const reading = store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+  const reading = requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
     readLive(() => sql`select v from public.p where id = ${1}`, 'the spec'),
   )
   await reserving
@@ -330,7 +332,7 @@ it('runs a live read asking its role before the statement the app sends after it
   const sql = postgres(`postgres://postgres@${server.getServerConn()}/postgres`, { max: 1, onnotice: () => {} })
   livePostgresOf(sql, {})
   await sql`reset all`
-  const reading = store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+  const reading = requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
     readLive(() => sql`select current_setting('application_name') as setting, v from p where id = ${1}`, 'the spec'),
   )
   const setting = sql`set application_name to 'later'`
@@ -353,7 +355,7 @@ it.each(['a reserved connection', 'a one-connection pool'])(
     livePostgresOf(sql, {})
     const connection = on === 'a reserved connection' ? await sql.reserve() : sql
     const read = () => connection`select id, v from tz where at = '2026-01-01 12:00'`
-    const reading = store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => readLive(read, 'the spec'))
+    const reading = requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => readLive(read, 'the spec'))
     const setting = connection`set time zone 'America/New_York'`
     const [cell] = await Promise.all([reading, setting])
     let stale = 0

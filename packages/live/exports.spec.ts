@@ -2,6 +2,7 @@
 // `browser` conditions, and an entry's `browser` file is the client stub. A bundler takes in every module an entry
 // imports, dynamically too: an entry of one SQL dialect carries none of the other's parser.
 
+import assert from 'node:assert'
 import { readFileSync } from 'node:fs'
 import { dirname, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -40,14 +41,16 @@ describe('@telefunc/live exports', () => {
   }
   for (const [path, entry] of serverEntries.filter(([path]) => path.endsWith('/postgres'))) {
     it(`keeps SQLite out of ${path}`, () => {
-      const reached = reachedFrom(entry.default!)
+      assert(entry.default)
+      const reached = reachedFrom(entry.default)
       expect(reached.filter((file) => /sqlite|sqlparser|libsql|d1\.js/i.test(file))).toEqual([])
       expect(reached).toContain('libpg-query')
     })
   }
   for (const [path, entry] of serverEntries.filter(([path]) => path.endsWith('/sqlite'))) {
     it(`keeps Postgres out of ${path}`, () => {
-      const reached = reachedFrom(entry.default!)
+      assert(entry.default)
+      const reached = reachedFrom(entry.default)
       expect(reached.filter((file) => /postgres|pglite|\/pg|libpg-query/i.test(file))).toEqual([])
       expect(reached).toContain('dist/dialects/sqlite/engine.js')
     })
@@ -66,9 +69,12 @@ function reachedFrom(entry: string): string[] {
     if (reached.has(name)) continue
     reached.add(name)
     for (const match of readFileSync(file, 'utf8').matchAll(IMPORT)) {
-      const specifier = (match[1] ?? match[2] ?? match[3])!
+      const specifier = match.slice(1).find((group) => group !== undefined)
+      assert(specifier)
       if (specifier.startsWith('#')) {
-        for (const [condition, target] of Object.entries(imports[specifier]!))
+        const targets = imports[specifier]
+        assert(targets)
+        for (const [condition, target] of Object.entries(targets))
           if (condition !== 'types') files.push(resolve(root, target))
       } else if (!specifier.startsWith('.')) reached.add(specifier)
       else if (specifier.endsWith('.js')) files.push(resolve(dirname(file), specifier))

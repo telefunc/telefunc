@@ -2,6 +2,7 @@ export { captureBunSqlite, isBunSqlite }
 export type { BunSqlite }
 
 import type { LiveDatabase } from '../engine/liveDatabase.js'
+import { assert } from '../util/assert.js'
 import { captureSyncSqlite, type RowsKind, type TransactionFunction } from './syncSqlite.js'
 
 // The parts of bun:sqlite used here.
@@ -50,7 +51,9 @@ function captureBunSqlite(db: BunSqlite, live: LiveDatabase): void {
   )
   Object.defineProperty(db, CAPTURED, { value: true, configurable: true })
   // The mode a statement gets as it's prepared: `new Database(path, { safeIntegers })` set it.
-  const safeByDefault = typeof prepare('SELECT 1').values()[0]![0] === 'bigint'
+  const [one] = prepare('SELECT 1').values()
+  assert(one)
+  const safeByDefault = typeof one[0] === 'bigint'
 
   const captured = (prepared: Prepared, text: string) => {
     // `query()` returns the statement it cached for the same text.
@@ -71,7 +74,8 @@ function captureBunSqlite(db: BunSqlite, live: LiveDatabase): void {
       text,
       prepare: (ours: string) => {
         const sent = prepare(ours).safeIntegers(modes.safeIntegers)
-        return (modes.as ? sent.as(modes.as) : sent) as never
+        if (modes.as) return sent.as(modes.as)
+        return sent
       },
     }
     // Rows come back as bytes (`raw`): no hidden columns.

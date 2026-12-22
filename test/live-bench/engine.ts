@@ -6,7 +6,9 @@
 // Workload from the scale study of #455: 60 todos per user; 80% updates (half text + updated_at, half `done`),
 // 15% inserts, 5% deletes, users picked uniformly; plain Drizzle writes without `.returning()`.
 
+import assert from 'node:assert'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { loadavg } from 'node:os'
 import { PGlite } from '@electric-sql/pglite'
 import { liveDrizzle } from '@telefunc/live/drizzle/postgres'
 import { count, desc, eq, sql } from 'drizzle-orm'
@@ -14,7 +16,8 @@ import { boolean, integer, pgTable, serial, text, timestamp } from 'drizzle-orm/
 import { drizzle } from 'drizzle-orm/pglite'
 import { Router } from '../../packages/live/dist/match/router.js'
 import { LiveRead } from '../../packages/live/dist/match/liveRead.js'
-import type { LiveCell } from '../../packages/live/dist/live/live.js'
+import { LiveCell } from '../../packages/live/dist/live/live.js'
+import { getGlobalObject } from '../../packages/telefunc/dist/utils/getGlobalObject.js'
 import { staleSignalsDelivered } from './staleSignalsDelivered.ts'
 
 const N = Number(process.env.N ?? 1000)
@@ -60,15 +63,17 @@ const query = queries[VARIANT as keyof typeof queries]
 
 // ── Live reads, one per user ──
 
-const store: AsyncLocalStorage<object> = ((globalThis as any)._telefunc['context/context.ts'].asyncStore ??=
-  new AsyncLocalStorage())
+const store = getGlobalObject<{ asyncStore: AsyncLocalStorage<object> }>('context/context.ts', () => ({
+  asyncStore: new AsyncLocalStorage(),
+})).asyncStore
 const REQUEST_CONTEXT = Symbol.for('telefunc.requestContext')
 let invalidations = 0
 const stale = new Set<number>()
 
 async function subscribe(user: number) {
   const context: Record<symbol, unknown> = { [REQUEST_CONTEXT]: { onClose() {} } }
-  const live = (await store.run(context, () => query(user).live())) as unknown as LiveCell<unknown>
+  const live = await store.run(context, () => query(user).live())
+  assert(live instanceof LiveCell)
   // As the response sending it does.
   live.send()
   live.onStale(() => {
@@ -90,15 +95,15 @@ const setupSeconds = (performance.now() - setupStart) / 1000
 let engineNs = 0n
 let reached = 0
 const route = Router.prototype.route
-Router.prototype.route = function (this: Router, change: unknown) {
+Router.prototype.route = function (this: Router, ...args: Parameters<Router['route']>) {
   const start = process.hrtime.bigint()
-  route.call(this, change as never)
+  route.apply(this, args)
   engineNs += process.hrtime.bigint() - start
 }
 const consider = LiveRead.prototype.consider
-LiveRead.prototype.consider = function (this: LiveRead, change: unknown) {
+LiveRead.prototype.consider = function (this: LiveRead, ...args: Parameters<LiveRead['consider']>) {
   reached++
-  return consider.call(this, change as never)
+  return consider.apply(this, args)
 }
 
 let seed = 1
@@ -112,7 +117,8 @@ const ids = Array.from({ length: N * 60 }, (_, i) => i + 1)
 async function write(i: number) {
   const r = random()
   const user = 1 + Math.floor(random() * N)
-  const todo = ids[Math.floor(random() * ids.length)]!
+  const todo = ids[Math.floor(random() * ids.length)]
+  assert(todo !== undefined)
   const at = new Date(Date.UTC(2026, 10, 11, 0, 0, i))
   if (r < 0.4)
     await db
@@ -153,6 +159,8 @@ for (let i = 0; i < WRITES; i++) {
   stale.clear()
 }
 const engineUs = Number(engineNs / 1000n) / WRITES
+const [load] = loadavg()
+assert(load !== undefined)
 console.log(
   JSON.stringify({
     variant: VARIANT,
@@ -165,7 +173,7 @@ console.log(
     writeMsWithPglite: Number((totalMs / WRITES).toFixed(3)),
     heapPerLiveReadKB: Number((heapPerRead / 1024).toFixed(1)),
     setupSeconds: Number(setupSeconds.toFixed(1)),
-    load: (await import('node:os')).loadavg()[0]!.toFixed(2),
+    load: load.toFixed(2),
   }),
 )
 await pglite.close()

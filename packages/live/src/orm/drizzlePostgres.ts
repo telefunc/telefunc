@@ -20,12 +20,13 @@ type LiveDrizzle<TDb extends PostgresDrizzle> = WithLiveSelects<TDb>
  * return db.select().from(todos).where(eq(todos.userId, userId)).live() // Promise<Live<Todo[]>>
  * ```
  */
-function liveDrizzle<TDb extends PostgresDrizzle>(db: TDb, options: LiveOptions = {}): LiveDrizzle<TDb> {
+function liveDrizzle<TDb extends PostgresDrizzle>(db: TDb, options?: LiveOptions): LiveDrizzle<TDb>
+function liveDrizzle(db: PostgresDrizzle, options: LiveOptions = {}): object {
   assertUsage(
     isPostgresClient(db.$client),
     "liveDrizzle() takes a Drizzle database on node-postgres, postgres.js or PGlite, e.g. liveDrizzle(drizzle({ client: pool })). On SQLite, import liveDrizzle from '@telefunc/live/drizzle/sqlite'.",
   )
   livePostgresOf(db.$client, options)
   withLiveSelects(db)
-  return db as unknown as LiveDrizzle<TDb>
+  return db
 }

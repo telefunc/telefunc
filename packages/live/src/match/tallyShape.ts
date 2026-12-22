@@ -6,6 +6,7 @@ import type { Dialect } from '../core/dialect.js'
 import { isAggregateCall, names, quote, splitAnd, walk, type Node } from '../core/tree.js'
 import { compareAlike, hasCanonicalText } from '../core/types.js'
 import { PRECISION_BUDGET } from '../core/vocabulary.js'
+import { assert } from '../util/assert.js'
 import { COMPARISONS } from './condition.js'
 import { isOperand, type Operands } from './operands.js'
 import type { Alias } from './readShape.js'
@@ -118,7 +119,7 @@ function analyzeGroups(select: Node, context: TallyContext): TallyAnalysis | und
     const value = target.ResTarget.val
     const aggregate = aggregateOf(value, counted)
     if (aggregate && aggregate.kind !== 'count') {
-      const c = qualified(columns[aggregate.column]!)
+      const c = qualified(columnAt(columns, aggregate.column))
       const call = aggregate.kind === 'countDistinct' ? `count(DISTINCT ${c})` : `${aggregate.kind}(${c})`
       outputs.push({ aggregate, hidden: hiddenColumns.push(dialect.text(call)) - 1 })
       continue
@@ -206,9 +207,9 @@ function havingOf(select: Node, counted: Counted, operands: Operands): Compariso
   const having: Comparison[] = []
   for (const conjunct of splitAnd(select.havingClause)) {
     const expr = conjunct.A_Expr
-    const operator = expr?.kind === 'AEXPR_OP' ? names(expr.name)[0]! : ''
+    const operator = expr?.kind === 'AEXPR_OP' ? names(expr.name)[0] : undefined
     const aggregate = expr && (aggregateOf(expr.lexpr, counted) ?? sumOf(expr.lexpr, counted))
-    if (!aggregate || !(operator in COMPARISONS) || !isOperand(expr.rexpr)) return undefined
+    if (!aggregate || operator === undefined || !(operator in COMPARISONS) || !isOperand(expr.rexpr)) return undefined
     const as = typeOf(aggregate, counted.columns)
     const operand = operands.of(expr.rexpr, { as, form: 'computed' })
     if (operand === undefined) return undefined
@@ -221,7 +222,7 @@ function havingOf(select: Node, counted: Counted, operands: Operands): Compariso
  *  `max` the column's, and `sum` a `bigint`, or a `numeric` of `bigint`s. */
 function typeOf(aggregate: Aggregate, columns: Column[]): Pick<Column, 'sqlType' | 'base' | 'category'> {
   if (aggregate.kind === 'count' || aggregate.kind === 'countDistinct') return COUNT
-  const column = columns[aggregate.column]!
+  const column = columnAt(columns, aggregate.column)
   if (aggregate.kind !== 'sum') return column
   return column.base[1] === 'int8' ? NUMERIC : COUNT
 }
@@ -245,13 +246,14 @@ function analyzeSetOperation(select: Node, context: TallyContext): TallyAnalysis
   const tree = setTreeOf(select, context, branches)
   const sources = branches.map((branch) => branch.source)
   // A subquery in a branch reads tables the counts don't follow.
-  if (tree === undefined || context.aliases.length !== sources.length) return undefined
+  const [first] = branches
+  if (tree === undefined || !first || context.aliases.length !== sources.length) return undefined
   // A `date` and a `timestamp` of one instant are one row, but their texts differ.
-  const first = sources[0]!.columns
-  if (sources.some((s) => s.columns.some((c, i) => !compareAlike(c, first[i]!)))) return undefined
+  const { columns } = first.source
+  if (sources.some((s) => s.columns.some((c, i) => !compareAlike(c, columnAt(columns, i))))) return undefined
   return {
     shape: { sources, rule: { kind: 'set', tree } },
-    hiddenColumns: branches[0]!.hidden,
+    hiddenColumns: first.hidden,
     hiddenAt: branches.map(({ from, hidden }) => ({ from: from.start, columns: hidden })),
     query: countsQuery(
       sources,
@@ -300,4 +302,11 @@ function countsQuery(sources: TallySource[], fromClauses: string[], dialect: Dia
     return `SELECT ${dialect.jsonArray([`'${i}'`, ...texts])}, ${dialect.text('count(*)')} ${fromClauses[i]} GROUP BY 1`
   })
   return `${counts.join(' UNION ALL ')} LIMIT ${PRECISION_BUDGET + 1}`
+}
+
+/** The column at `index` of `columns`, one they have. */
+function columnAt(columns: Column[], index: number): Column {
+  const column = columns[index]
+  assert(column)
+  return column
 }

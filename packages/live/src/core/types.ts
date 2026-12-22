@@ -2,6 +2,7 @@ export { compareValues, valueKey, tupleKey, hasCanonicalText, likeable, compareA
 export { isJson, memberText, MEMBER_TEXT }
 export type { HiddenValue }
 
+import { assert } from '../util/assert.js'
 import type { Column } from './catalog.js'
 
 /** A value of a read's hidden column: its text, `null`, or `undefined` when unknown. */
@@ -207,11 +208,20 @@ function compareCodePoints(a: string, b: string): -1 | 1 {
   // `C` sorts by bytes of UTF-8, which is code point order (JavaScript's `<` compares UTF-16 code units).
   const x = [...a]
   const y = [...b]
-  for (let i = 0; i < Math.min(x.length, y.length); i++) {
-    const d = x[i]!.codePointAt(0)! - y[i]!.codePointAt(0)!
+  for (const [i, char] of x.entries()) {
+    const other = y[i]
+    if (other === undefined) break
+    const d = codePoint(char) - codePoint(other)
     if (d !== 0) return d < 0 ? -1 : 1
   }
   return x.length < y.length ? -1 : 1
+}
+
+/** The code point of one character, as spreading a string gives them. */
+function codePoint(char: string): number {
+  const point = char.codePointAt(0)
+  assert(point !== undefined)
+  return point
 }
 
 function parseBoolean(text: string): number | undefined {
@@ -242,7 +252,12 @@ function compareNumbers(a: string, b: string): -1 | 0 | 1 | undefined {
   const signY = isZero(y) ? 0 : y[1] === '-' ? -1 : 1
   if (signX !== signY) return signX < signY ? -1 : 1
   if (signX === 0) return 0
-  const magnitude = compareMagnitudes(x[2]!, x[3] ?? '', y[2]!, y[3] ?? '')
+  // Every `DECIMAL` match has an integer part.
+  const [, , integerX, fractionX = ''] = x
+  const [, , integerY, fractionY = ''] = y
+  assert(integerX !== undefined)
+  assert(integerY !== undefined)
+  const magnitude = compareMagnitudes(integerX, fractionX, integerY, fractionY)
   return (magnitude * signX) as -1 | 0 | 1
 }
 
@@ -295,16 +310,17 @@ const UTC_ZONE = /^(Z|[+-]00(:00)*)$/i
 function microseconds(text: string, withZone: boolean, dateOnly: boolean): bigint | undefined {
   const m = DATE_TIME.exec(text.trim())
   if (!m) return undefined
-  const [, year, month, day, hour = '0', minute = '0', second = '0', fraction = '', zone] = m
-  const utc = utcMilliseconds({ year: year!, month: month!, day: day!, hour, minute, second })
+  // The year, month and day always match.
+  const [, year = '', month = '', day = '', hour = '0', minute = '0', second = '0', fraction = '', zone] = m
+  const utc = utcMilliseconds({ year, month, day, hour, minute, second })
   if (utc === undefined) return undefined
   if (dateOnly) return BigInt(utc)
   // A value without a zone is read in the session's time zone, which isn't known here.
   if (withZone && zone === undefined) return undefined
   if (!withZone && zone !== undefined && !UTC_ZONE.test(zone)) return undefined
   const micros = BigInt(utc) * BigInt(1000) + BigInt(fraction.padEnd(6, '0'))
-  if (!withZone || zone!.toUpperCase() === 'Z') return micros
-  const [h = '0', mm = '0', ss = '0'] = zone!.slice(1).split(':')
+  if (!withZone || zone === undefined || zone.toUpperCase() === 'Z') return micros
+  const [h = '0', mm = '0', ss = '0'] = zone.slice(1).split(':')
   const offset = BigInt((Number(h) * 3600 + Number(mm) * 60 + Number(ss)) * 1_000_000)
-  return zone!.startsWith('-') ? micros + offset : micros - offset
+  return zone.startsWith('-') ? micros + offset : micros - offset
 }

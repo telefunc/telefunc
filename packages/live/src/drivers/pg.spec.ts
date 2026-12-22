@@ -1,7 +1,6 @@
 // pg pools and cursors on PGlite: identical live reads of pools parsing values their own ways share no result, and a
 // write through a cursor is announced however much of it was read.
 
-import { AsyncLocalStorage } from 'node:async_hooks'
 import { PGLiteSocketServer } from '@electric-sql/pglite-socket'
 import pg from 'pg'
 import Cursor from 'pg-cursor'
@@ -10,8 +9,7 @@ import { expect, it } from 'vitest'
 import { livePostgresOf } from './postgres.js'
 import { readLive } from '../engine/liveQuery.js'
 import { emptyPGlite } from '../test/pglite.js'
-
-const store = ((globalThis as any)._telefunc['context/context.ts'].asyncStore ??= new AsyncLocalStorage())
+import { requestStore } from '../test/requestStore.js'
 
 /** The `amount` that the live read of each of `pools`, made for one database, gets when they run at once. */
 async function amountsOf(pools: (connectionString: string) => pg.Pool[]): Promise<unknown[]> {
@@ -22,7 +20,7 @@ async function amountsOf(pools: (connectionString: string) => pg.Pool[]): Promis
   const made = pools(`postgres://postgres@${server.getServerConn()}/postgres`)
   for (const pool of made) livePostgresOf(pool, {})
   const watched = (pool: pg.Pool) =>
-    store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => pool.query('select amount from t where id = $1', [1]), 'the spec'),
     )
   const cells = await Promise.all(made.map(watched))
@@ -65,14 +63,14 @@ it('announces every row of a write through a cursor closed before its last rows'
   livePostgresOf(pool, {})
   const cells = await Promise.all(
     [1, 2].map((id) =>
-      store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+      requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
         readLive(() => pool.query('select x from t where id = $1', [id]), 'the spec'),
       ),
     ),
   )
-  const stale = cells.map(() => 0)
+  const stale: number[] = []
   cells.forEach((cell, i) => {
-    cell.onStale(() => stale[i]!++)
+    cell.onStale(() => stale.push(i))
     cell.send()
   })
   const client = await pool.connect()
@@ -81,7 +79,7 @@ it('announces every row of a write through a cursor closed before its last rows'
   await cursor.close()
   client.release()
   await new Promise((resolve) => setTimeout(resolve, 50))
-  expect(stale).toEqual([1, 1])
+  expect(stale.toSorted()).toEqual([0, 1])
   await pool.end()
   await server.stop()
   await pglite.close()
@@ -134,7 +132,7 @@ it.each([
     await pglite.exec(`truncate t; ${rows}`)
     const pool = new pg.Pool({ connectionString, max: 1 })
     livePostgresOf(pool, {})
-    const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => pool.query('select x from t where id = $1', [3]), 'the spec'),
     )
     let stale = 0
@@ -164,7 +162,7 @@ it('watches the table a read waiting for a connection, and one joining it, read 
   await pool.query('select 1')
   const held = await pool.connect()
   const read = () =>
-    store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => pool.query('select * from p where id = $1', [1]), 'the spec'),
     )
   const reading = [read(), read()]
@@ -172,14 +170,14 @@ it('watches the table a read waiting for a connection, and one joining it, read 
   await held.query('set search_path to tenant, public')
   held.release()
   const cells = await Promise.all(reading)
-  const stale = cells.map(() => 0)
+  const stale: number[] = []
   cells.forEach((cell, i) => {
-    cell.onStale(() => stale[i]!++)
+    cell.onStale(() => stale.push(i))
     expect((cell.send() as pg.QueryResult).rows).toEqual([{ id: 1, v: 5 }])
   })
   await pool.query('update tenant.p set v = 7 where id = 1')
   await new Promise((resolve) => setTimeout(resolve, 50))
-  expect(stale).toEqual([1, 1])
+  expect(stale.toSorted()).toEqual([0, 1])
   await pool.end()
   await server.stop()
   await pglite.close()
@@ -212,7 +210,7 @@ it.each(['a connect listener', 'onConnect'] as const)(
       first.release(true)
     })
     tenant = true
-    const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => pool.query('select * from p where id = $1', [1]), 'the spec'),
     )
     let stale = 0
@@ -243,11 +241,11 @@ it.each([
     const [asking, other] = [await pool.connect(), await pool.connect()]
     // Its role unknown, the client asks it first; its answer arrives once the schema changed.
     await asking.query('reset all')
-    const stream = (asking as unknown as { connection: { stream: NodeJS.ReadableStream } }).connection.stream
+    const { stream } = asking.connection
     stream.pause()
     asking.release()
     const read = () =>
-      store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+      requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
         readLive(() => pool.query('select v from p where id = $1', [1]), 'the spec'),
       )
     const reading = Promise.all([read(), read()])
@@ -257,14 +255,14 @@ it.each([
     stream.resume()
     other.release()
     const cells = await reading
-    const stale = cells.map(() => 0)
+    const stale: number[] = []
     cells.forEach((cell, i) => {
-      cell.onStale(() => stale[i]!++)
+      cell.onStale(() => stale.push(i))
       expect((cell.send() as pg.QueryResult).rows).toEqual([{ v: 2 }])
     })
     await pool.query('update p set v = 3 where id = 1')
     await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(stale).toEqual([1, 1])
+    expect(stale.toSorted()).toEqual([0, 1])
     await pool.end()
     await server.stop()
     await pglite.close()
@@ -279,7 +277,7 @@ async function poolWatchingRow3(): Promise<{ pool: pg.Pool; stale: () => number;
   await server.start()
   const pool = new pg.Pool({ connectionString: `postgres://postgres@${server.getServerConn()}/postgres`, max: 1 })
   livePostgresOf(pool, {})
-  const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+  const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
     readLive(() => pool.query('select v from p where id = $1', [3]), 'the spec'),
   )
   let stale = 0
@@ -351,7 +349,7 @@ async function cursorResults(pool: pg.Pool, text: string): Promise<unknown[]> {
   cursor.on('end', (result: { fields: unknown[] }) => results.push(result))
   const read = () =>
     new Promise<{ rows: unknown[]; result: { fields: unknown[]; rows: unknown[] } }>((resolve, reject) =>
-      cursor.read(2, (err, rows, result) => (err ? reject(err) : resolve({ rows, result: result as never }))),
+      cursor.read(2, (err, rows, result) => (err ? reject(err) : resolve({ rows, result }))),
     )
   const shapes: unknown[] = []
   // Batches of two rows of three, the last one short.
@@ -364,7 +362,7 @@ async function cursorResults(pool: pg.Pool, text: string): Promise<unknown[]> {
   }
   await cursor.close()
   client.release()
-  return [...shapes, results.every((result) => result.fields === results[0]!.fields), results.length]
+  return [...shapes, new Set(results.map((result) => result.fields)).size === 1, results.length]
 }
 
 it.each([
@@ -381,7 +379,7 @@ it.each([
   const expected = await cursorResults(unwrapped, text)
   const pool = new pg.Pool({ connectionString, max: 1 })
   livePostgresOf(pool, {})
-  const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+  const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
     readLive(() => pool.query('select v from p where id = $1', [3]), 'the spec'),
   )
   cell.send()
@@ -393,7 +391,7 @@ it.each([
 
 /** The socket `client` reads its results from: paused, they arrive once it resumes. */
 function streamOf(client: pg.PoolClient): NodeJS.ReadableStream {
-  return (client as unknown as { connection: { stream: NodeJS.ReadableStream } }).connection.stream
+  return client.connection.stream
 }
 
 /** A wrapped pool of two connections on `p`, and a live read of row 3 made when asked. */
@@ -409,7 +407,7 @@ async function poolOfTwo(): Promise<{
   const pool = new pg.Pool({ connectionString: `postgres://postgres@${server.getServerConn()}/postgres`, max: 2 })
   livePostgresOf(pool, {})
   const watchRow3 = async () => {
-    const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => pool.query('select v from p where id = $1', [3]), 'the spec'),
     )
     let stale = 0
@@ -490,7 +488,7 @@ it('runs a live read asking its role before the statement the app sends after it
   // Its settings its own, the client's role is asked before the read.
   await client.query('reset all')
   const read = "select current_setting('application_name') as setting, v from p where id = 3"
-  const reading = store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+  const reading = requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
     readLive(() => client.query(read), 'the spec'),
   )
   const setting = client.query("set application_name to 'later'")
@@ -511,7 +509,7 @@ it("asks what a live read's literal means before a SET the app sends after it on
   livePostgresOf(pool, {})
   const client = await pool.connect()
   const read = "select id, v from tz where at = '2026-01-01 12:00'"
-  const reading = store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+  const reading = requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
     readLive(() => client.query(read), 'the spec'),
   )
   const setting = client.query("set time zone 'America/New_York'")
@@ -546,7 +544,7 @@ async function writeThroughCursor(
     cursor.read(count, (err, rows, result) => {
       if (err) return reject(err)
       const { rowCount, command, fields } = result as pg.QueryResult
-      resolve({ rows, rowCount, command, fields, state: (cursor as unknown as { state: string }).state })
+      resolve({ rows, rowCount, command, fields, state: cursor.state })
     }),
   )
   const closing = closesAtOnce ? cursor.close() : undefined
@@ -585,7 +583,7 @@ it.each([
     await pglite.exec(`truncate p; ${rows}`)
     const pool = new pg.Pool({ connectionString, max: 2 })
     livePostgresOf(pool, {})
-    const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => pool.query('select v from p where id = $1', [3]), 'the spec'),
     )
     let stale = 0
@@ -611,13 +609,13 @@ it.each([0, 20_000])(
     await server.start()
     const pool = new pg.Pool({ connectionString: `postgres://postgres@${server.getServerConn()}/postgres`, max: 2 })
     livePostgresOf(pool, {})
-    const cell = await store.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+    const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
       readLive(() => pool.query('select v from p where id = $1', [3]), 'the spec'),
     )
     cell.send()
     // The batches the cursors ask Postgres for.
     const batches: number[] = []
-    const prototype = Cursor.prototype as unknown as { _getRows(rows: number, callback: unknown): void }
+    const prototype: { _getRows(rows: number, callback: unknown): void } = Cursor.prototype
     const getRows = prototype._getRows
     prototype._getRows = function (rows, callback) {
       batches.push(rows)

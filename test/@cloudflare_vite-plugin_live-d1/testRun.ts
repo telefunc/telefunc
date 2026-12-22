@@ -14,7 +14,9 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
     await page.goto(getServerUrl() + '/')
     await page.locator('#todos[data-fetches="1"]').waitFor({ state: 'attached' })
     await page.locator('#notes[data-fetches="1"]').waitFor({ state: 'attached' })
-    const writer = await openOnAnotherShard((await page.textContent('#shard'))!)
+    const shard = await page.textContent('#shard')
+    if (shard === null) throw new Error('The page shows no #shard')
+    const writer = await openOnAnotherShard(shard)
     try {
       const text = `todo ${Date.now()}`
       await writer.fill('#text', text)
@@ -35,7 +37,9 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
 async function openOnAnotherShard(shard: string): Promise<Page> {
   // Each try lands on one of the four Durable Objects at random.
   for (let tries = 0; tries < 20; tries++) {
-    const context = await page.context().browser()!.newContext()
+    const browser = page.context().browser()
+    if (!browser) throw new Error('The page has no browser: it was opened as a persistent context')
+    const context = await browser.newContext()
     let kept = false
     try {
       const other = await context.newPage()

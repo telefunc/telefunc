@@ -1,5 +1,6 @@
 export { createDrizzleSqlite }
 
+import assert from 'node:assert'
 import {
   and,
   asc,
@@ -245,7 +246,11 @@ function createDrizzleSqlite(
           .where(eq(todos.userId, user))
           .orderBy(todos.id, tags.id),
       // `NOCASE`: 'ann' is 'ANN'.
-      nickIs: ({ low }) => db.select({ id: users.id }).from(users).where(eq(users.nick, NICKS[low]!)).orderBy(users.id),
+      nickIs: ({ low }) => {
+        const nick = NICKS[low]
+        assert(nick !== undefined)
+        return db.select({ id: users.id }).from(users).where(eq(users.nick, nick)).orderBy(users.id)
+      },
       nickFirst: () => db.select({ id: users.id, nick: users.nick }).from(users).orderBy(users.nick, users.id).limit(2),
       // SQLite sorts `NULL` first.
       dueFirst: () =>

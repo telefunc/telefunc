@@ -1,3 +1,4 @@
+import assert from 'node:assert'
 import { describe, expect, it } from 'vitest'
 import type { Column } from '../core/catalog.js'
 import type { Alias } from './readShape.js'
@@ -30,7 +31,9 @@ function tallyOf(count: number, operator: string): Tally {
       having: [{ aggregate: { kind: 'count' }, operator, operand: 0 }],
     },
   }
-  return Tally.of(shape, ['3'], [], [[JSON.stringify(['0', '1']), String(count)]])!
+  const tally = Tally.of(shape, ['3'], [], [[JSON.stringify(['0', '1']), String(count)]])
+  assert(tally)
+  return tally
 }
 
 /** A tally of `SELECT user_id FROM todos GROUP BY user_id HAVING sum(priority) <operator> <bound>`, user 1's todos
@@ -52,7 +55,9 @@ function sumTallyOf(values: (number | null)[], operator: string, bound: number, 
     JSON.stringify(['0', '1', same[0] === null ? null : String(same[0])]),
     String(same.length),
   ])
-  return Tally.of(shape, [String(bound)], shown ? [['1']] : [], state)!
+  const tally = Tally.of(shape, [String(bound)], shown ? [['1']] : [], state)
+  assert(tally)
+  return tally
 }
 
 const todo = (priority: number | null) => ({ user_id: '1', priority: priority === null ? null : String(priority) })
@@ -87,7 +92,8 @@ describe('Tally', () => {
         having: [{ aggregate: { kind: 'count' }, operator: '>', operand: 0 }],
       },
     }
-    const tally = Tally.of(shape, ['1'], [['1']], [[JSON.stringify(['0', '1']), '6']])!
+    const tally = Tally.of(shape, ['1'], [['1']], [[JSON.stringify(['0', '1']), '6']])
+    assert(tally)
     const row = { user_id: '1' }
     const invalidated = [tally.changed(todos, { now: row, surely: true, several: false })]
     for (let i = 0; i < 5; i++) invalidated.push(tally.changed(todos, { old: row, surely: true, several: false }))

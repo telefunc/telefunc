@@ -5,6 +5,7 @@ import { callsVolatile, union } from '../../core/catalog.js'
 import { tablesChangedBy } from '../../core/effects.js'
 import { names, quote, tablesIn, walk, type Node } from '../../core/tree.js'
 import { rowOf, type Change, type TableSet } from '../../core/vocabulary.js'
+import { assert } from '../../util/assert.js'
 import { SQLITE, tokensOf } from './dialect.js'
 import { AGGREGATES, CannotLower, identifier, Lowering, objectName, variant, writeTarget } from './lower.js'
 import { parseSqlite, type Ast } from './parser.js'
@@ -175,7 +176,8 @@ function catalogOf(answer: string, changeLog: boolean): Catalog {
   }
   // Second pass: these name other tables, which must all be known first.
   for (const t of row.tables) {
-    const table = tables.get(`main.${lowerCase(t.name)}`)!
+    const table = tables.get(`main.${lowerCase(t.name)}`)
+    assert(table)
     if (t.type === 'view') {
       Object.assign(table, readOfView(t.sql, catalog))
       for (const write of ['insert', 'update', 'delete'] as const) table.alsoWrites[write] = 'all'
@@ -197,7 +199,10 @@ function catalogOf(answer: string, changeLog: boolean): Catalog {
 function calledFunctions(node: unknown): string[] {
   const called: string[] = []
   walk(node, (key, call) => {
-    if (key === 'FuncCall') called.push(names(call.funcname).at(-1)!)
+    if (key !== 'FuncCall') return
+    const name = names(call.funcname).at(-1)
+    assert(name !== undefined)
+    called.push(name)
   })
   return called
 }
@@ -306,7 +311,12 @@ function wordsOf(sql: string): string[] {
 
 /** The word right after each `word` (`ON CONFLICT FAIL`, `RAISE(FAIL, …)`). */
 function wordsAfter(words: string[], word: string): string[] {
-  return words.flatMap((w, i) => (w === word && words[i + 1] ? [words[i + 1]!] : []))
+  const after: string[] = []
+  for (const [i, w] of words.entries()) {
+    const next = words[i + 1]
+    if (w === word && next) after.push(next)
+  }
+  return after
 }
 
 /** `column` and `parentColumn` only for a key of one column. */
@@ -340,12 +350,13 @@ function readOfView(
   catalog: Catalog,
 ): { alsoReads: TableSet; volatile: boolean; definition?: Node } {
   const view = sql ? parseSqlite(sql)?.[0]?.CreateView : undefined
-  if (!view) return { alsoReads: 'all', volatile: true }
+  if (!sql || !view) return { alsoReads: 'all', volatile: true }
   try {
-    const query = new Lowering(sql!).query(view.query)
-    const tables = tablesIn(query).map((t) => catalog.find(t, catalog.defaultSearchPath))
-    const known = tables.every(Boolean)
-    const alsoReads = known ? new Set(tables.map((t) => t!.id)) : 'all'
+    const query = new Lowering(sql).query(view.query)
+    const found = tablesIn(query).map((t) => catalog.find(t, catalog.defaultSearchPath))
+    const tables = found.filter((t) => t !== undefined)
+    const known = tables.length === found.length
+    const alsoReads = known ? new Set(tables.map((t) => t.id)) : 'all'
     return { alsoReads, volatile: callsVolatile(query, catalog), ...(known && { definition: query }) }
   } catch (error) {
     if (error instanceof CannotLower) return { alsoReads: 'all', volatile: true }
@@ -417,11 +428,16 @@ function changesOfLog(rows: (string | null)[][], after: number, catalog: Catalog
   const last = rows.at(-1)
   if (rows.length > LOGGED_ROWS || (last && Number(last[0]) - after > LOGGED_CHANGES)) return undefined
   return rows.map(([, table, kind, old, now]): Change => {
-    const image = (text: string | null | undefined) => rowOf(Object.entries(JSON.parse(text!)))
-    if (!catalog.tables.has(table!)) return { table: table!, kind: 'unknown' }
-    if (kind === 'insert') return { table: table!, kind: 'insert', new: image(now) }
-    if (kind === 'delete') return { table: table!, kind: 'delete', old: image(old) }
-    return { table: table!, kind: 'update', old: image(old), new: image(now) }
+    // The triggers above log every change with its table, and the images its kind has.
+    assert(typeof table === 'string')
+    const image = (text: string | null | undefined) => {
+      assert(typeof text === 'string')
+      return rowOf(Object.entries(JSON.parse(text)))
+    }
+    if (!catalog.tables.has(table)) return { table, kind: 'unknown' }
+    if (kind === 'insert') return { table, kind: 'insert', new: image(now) }
+    if (kind === 'delete') return { table, kind: 'delete', old: image(old) }
+    return { table, kind: 'update', old: image(old), new: image(now) }
   })
 }
 
