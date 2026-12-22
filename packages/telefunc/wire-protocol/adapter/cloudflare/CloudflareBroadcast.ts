@@ -9,16 +9,16 @@ import {
   type LocationBucket,
 } from './routing.js'
 import type { CallOptions, Invoke } from './OrderedStubs.js'
-import type {
-  BackendReceiver,
-  BroadcastDriver,
-  BroadcastPayload,
-  BroadcastRoute,
-  DriverAttempt,
-  PlaneServer,
-  PublishResult,
+import {
+  broadcastRouteKey,
+  type BackendReceiver,
+  type BroadcastDriver,
+  type BroadcastPayload,
+  type BroadcastRoute,
+  type DriverAttempt,
+  type PlaneServer,
+  type PublishResult,
 } from '../../backend/driver.js'
-import { broadcastRouteKey } from '../../backend/routeKey.js'
 import { assert } from '../../../utils/assert.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'

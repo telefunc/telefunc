@@ -5,8 +5,7 @@ import type { LocationBucket } from './routing.js'
 import { CallNotSent, type CallOptions, type Invoke } from './OrderedStubs.js'
 import { TransientRetry } from './transientRetry.js'
 import { assert } from '../../../utils/assert.js'
-import { DriverAttempt, type BackendReceiver, type BroadcastRoute } from '../../backend/driver.js'
-import { broadcastRouteKey } from '../../backend/routeKey.js'
+import { DriverAttempt, broadcastRouteKey, type BackendReceiver, type BroadcastRoute } from '../../backend/driver.js'
 import { reportBroadcastDeliveryLost } from '../../backend/reportBroadcastDeliveryLost.js'
 import type { BroadcastDelivery } from './extensions.js'
 import {
@@ -21,8 +20,6 @@ import {
 } from './leases.js'
 import type { BroadcastLeaseRequest, TelefuncBroadcastStub, BroadcastCalls } from './broadcastRpc.js'
 import type { CloudflareBroadcast } from './CloudflareBroadcast.js'
-
-type MemberRouteOptions = { route: BroadcastRoute }
 
 /** One route's presence at its key's authority, for one member DO, and the attempt it
  *  serves, which holds whether the presence is recorded. */
@@ -42,7 +39,7 @@ class MemberRoute {
    *  while the route is wanted. */
   refreshTimer: ReturnType<typeof setTimeout> | undefined
 
-  constructor({ route }: MemberRouteOptions) {
+  constructor(route: BroadcastRoute) {
     this.route = route
   }
 
@@ -151,7 +148,7 @@ class CloudflareBroadcastMember {
     // One that is still here was unsubscribed while establishing: it is subscribed again
     // before its presence was recorded, and that presence serves this attempt.
     const existing = this.routes.get(routeKey)
-    const memberRoute = existing ?? new MemberRoute({ route })
+    const memberRoute = existing ?? new MemberRoute(route)
     const attempt = new MemberAttempt({ member: this, memberRoute, receiver })
     memberRoute.attempt = attempt
     if (existing === undefined) {

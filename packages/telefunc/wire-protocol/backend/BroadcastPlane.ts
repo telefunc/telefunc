@@ -1,13 +1,17 @@
 export { BroadcastPlane }
 
 import { SharedSubscriptions, type BackendSubscription, type SourceRules } from './SharedSubscriptions.js'
-import type { BackendListener, BroadcastDriver, BroadcastPayload, BroadcastRoute, PublishResult } from './driver.js'
+import {
+  broadcastRouteKey,
+  type BackendListener,
+  type BroadcastDriver,
+  type BroadcastPayload,
+  type BroadcastRoute,
+  type PublishResult,
+} from './driver.js'
 import type { BroadcastKind } from '../wire/payloads.js'
 import type { ChannelPublishAck } from '../channel/channel.js'
-import { broadcastRouteKey } from './routeKey.js'
 import { assertDriverOrdering } from './driverOrdering.js'
-
-type BroadcastPlaneOptions = { driver: BroadcastDriver }
 
 type PlaneSubscribeOptions<Kind extends BroadcastKind> = {
   route: BroadcastRoute<Kind>
@@ -26,7 +30,7 @@ class BroadcastPlane {
   private readonly driver: BroadcastDriver
   private readonly subscriptions: SharedSubscriptions<BroadcastRoute>
 
-  constructor({ driver }: BroadcastPlaneOptions) {
+  constructor(driver: BroadcastDriver) {
     this.driver = driver
     this.subscriptions = new SharedSubscriptions({ driver, sources: broadcastSources })
   }
