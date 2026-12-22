@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Links } from './Links.js'
 import type { HttpResponse } from '../../../node/server/runTelefunc.js'
 
