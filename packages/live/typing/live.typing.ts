@@ -270,6 +270,8 @@ async function client() {
   same<typeof todos.data, Todo[]>(true)
   // `useSyncExternalStore(todos.onChange, () => todos.data)` takes it unbound.
   const subscribe: (onStoreChange: () => void) => () => void = todos.onChange
+  // A library fetching it again itself takes `onStale()` unbound too.
+  const onStale: (callback: () => void, opts?: { signal?: AbortSignal }) => () => void = todos.onStale
   const stop: () => void = todos.onClose((err) => same<typeof err, Error | null>(true), { signal: AbortSignal.abort() })
   const closed: Error | null = await todos.close()
   const isClosed: boolean = todos.isClosed

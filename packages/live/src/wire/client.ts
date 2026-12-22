@@ -35,8 +35,9 @@ const liveReviver: ReviverType<LiveContract, ClientReviverContext> = {
   },
 }
 
-/** A `Live` in the browser. Each time the server says its value went stale, it calls its telefunction again (one call
- *  at a time, see `Refetcher`), takes over the `Live` that call returned, and calls its `onChange()` callbacks. */
+/** A `Live` in the browser. Once it has an `onChange()` callback, each time the server says its value went stale, it
+ *  calls its telefunction again (one call at a time, see `Refetcher`), takes over the `Live` that call returned, and
+ *  calls its `onChange()` callbacks. With an `onStale()` callback instead, it calls that callback, and fetches nothing. */
 class ClientLive<T> implements Live<T> {
   private value: T
   private channel: StaleChannel
@@ -47,9 +48,13 @@ class ClientLive<T> implements Live<T> {
   private readonly refetcher = new Refetcher(() => this.refetch())
   /** Aborts the running call. */
   private refetching: AbortController | undefined
-  /** Whether the server said the value went stale: the `Live` taking this one over fetches it again then. */
+  /** Whether the server said the value went stale: the `Live` taking this one over, or its first `onChange()`
+   *  callback, fetches it again then. */
   private hadStale = false
+  /** Which of `onChange()` and `onStale()` it was given callbacks with: `undefined` before either. */
+  private mode: 'change' | 'stale' | undefined
   private readonly changeCallbacks = new Listeners<() => void>()
+  private readonly staleCallbacks = new Listeners<() => void>()
   private readonly closing = new Closing()
   /** Makes telefunc forget this value, which no longer needs closing once it closed or was taken over. */
   forget = () => {}
@@ -74,8 +79,30 @@ class ClientLive<T> implements Live<T> {
   }
 
   onChange = (callback: () => void, opts?: { signal?: AbortSignal }): (() => void) => {
+    assertUsage(this.mode !== 'stale', 'Use either `onChange()` or `onStale()` on a `Live`, not both.')
     if (this.isClosed) return () => {}
+    if (this.mode === undefined) {
+      this.mode = 'change'
+      // It went stale before anyone asked for its changes.
+      if (this.hadStale) this.refetcher.stale()
+    }
     return this.changeCallbacks.add(callback, opts)
+  }
+
+  onStale = (callback: () => void, opts?: { signal?: AbortSignal }): (() => void) => {
+    assertUsage(this.mode !== 'change', 'Use either `onChange()` or `onStale()` on a `Live`, not both.')
+    if (this.isClosed) return () => {}
+    this.mode = 'stale'
+    if (!this.hadStale) return this.staleCallbacks.add(callback, opts)
+    // It went stale already: the callback is called once, after the caller got what removes it.
+    let isRemoved = false
+    queueMicrotask(() => {
+      if (isRemoved || opts?.signal?.aborted || this.isClosed) return
+      callback()
+    })
+    return () => {
+      isRemoved = true
+    }
   }
 
   onClose = (callback: LiveCloseCallback, opts?: { signal?: AbortSignal }): (() => void) =>
@@ -99,6 +126,7 @@ class ClientLive<T> implements Live<T> {
     this.stop()
     void endChannel(this.channel)
     this.changeCallbacks.clear()
+    this.staleCallbacks.clear()
     return this.closing.close(err)
   }
 
@@ -121,13 +149,23 @@ class ClientLive<T> implements Live<T> {
 
   private stale(): void {
     this.hadStale = true
-    this.refetcher.stale()
+    if (this.mode === 'change') return this.refetcher.stale()
+    // Each is called once: `onStale()` calls the ones given from now on itself.
+    // A callback that throws is reported, and the others still run.
+    for (const { listener } of this.staleCallbacks.list()) {
+      try {
+        listener?.()
+      } catch (err) {
+        console.error(err)
+      }
+    }
+    this.staleCallbacks.clear()
   }
 
   /** The server closed the channel, or the page lost it: calling the telefunction again opens a new one. */
   private onChannelClose(err: Error | null): void {
     if (err instanceof Abort) void this.end(err, (channel) => channel.close())
-    else this.refetcher.stale()
+    else this.stale()
   }
 
   private async refetch(): Promise<void> {

@@ -197,6 +197,7 @@ describe('a Live in the browser', () => {
   it('makes one call at a time, and the last write is fetched', async () => {
     const { state, call } = app()
     const live = call()
+    live.onChange(() => {})
     let running = 0
     let mostRunning = 0
     state.recall = async () => {
@@ -219,6 +220,7 @@ describe('a Live in the browser', () => {
   it('calls once more for a Live that went stale before the Live making the call took it over, and only then', async () => {
     const { state, call } = app()
     const live = call()
+    live.onChange(() => {})
     state.recall = async () => {
       const returned = call()
       // A write that changes the rows of the new read only, as one to a row the first read didn't return.
@@ -239,6 +241,7 @@ describe('a Live in the browser', () => {
   it('closes with the error of a call that fails, and calls no more', async () => {
     const { state, call } = app()
     const live = call()
+    live.onChange(() => {})
     const closes: (Error | null)[] = []
     live.onClose((err) => void closes.push(err))
     const abort = Abort('no longer allowed')
@@ -263,6 +266,7 @@ describe('a Live in the browser', () => {
   it('closes with a usage error when a call returns no Live', async () => {
     const { state, call } = app()
     const live = call()
+    live.onChange(() => {})
     state.recall = async () => 42
     state.write()
     await vi.advanceTimersByTimeAsync(100)
@@ -272,6 +276,7 @@ describe('a Live in the browser', () => {
   it("calls again, waiting longer each time, while the server can't be reached, and again at once on reconnect", async () => {
     const { state, call } = app()
     const live = call()
+    live.onChange(() => {})
     const failing = async () => {
       throw new ConnectionError()
     }
@@ -304,6 +309,7 @@ describe('a Live in the browser', () => {
   it('waits 500 ms again after a failure that follows a call made again that succeeded, without a reconnect', async () => {
     const { state, call } = app()
     const live = call()
+    live.onChange(() => {})
     const failing = async () => {
       throw new ConnectionError()
     }
@@ -330,6 +336,7 @@ describe('a Live in the browser', () => {
   it("makes the call waiting to be made again, and no other, when writes come while the server can't be reached", async () => {
     const { state, call } = app()
     const live = call()
+    live.onChange(() => {})
     const start = Date.now()
     const calledAt: number[] = []
     // The server can't be reached for 300 ms, and a call takes 150 ms.
@@ -358,6 +365,7 @@ describe('a Live in the browser', () => {
     const { NetworkError } = await import('../../../telefunc/shared/NetworkError.js')
     const { state, call } = app()
     const live = call()
+    live.onChange(() => {})
     state.recall = async () => {
       throw new NetworkError('No connection', false)
     }
@@ -370,6 +378,7 @@ describe('a Live in the browser', () => {
   it('stops calling again once closed, while it waits to', async () => {
     const { state, call } = app()
     const live = call()
+    live.onChange(() => {})
     state.recall = async () => {
       throw new ConnectionError()
     }
@@ -385,6 +394,7 @@ describe('a Live in the browser', () => {
   it('aborts the running call when closed, and closes once', async () => {
     const { state, call } = app()
     const live = call()
+    live.onChange(() => {})
     let closes = 0
     live.onClose(async (err) => {
       expect(err).toBe(null)
@@ -405,6 +415,7 @@ describe('a Live in the browser', () => {
   it('calls again when the server closes its channel, and closes when it aborts it', async () => {
     const { state, call } = app()
     const live = call()
+    live.onChange(() => {})
     state.channels.values().next().value!.end()
     await vi.advanceTimersByTimeAsync(100)
     expect(state.calls).toBe(2)
@@ -412,6 +423,87 @@ describe('a Live in the browser', () => {
     const abort = Abort('gone')
     ;[...state.channels.values()].at(-1)!.end(abort)
     expect(await live.closed).toBe(abort)
+  })
+
+  it('calls its telefunction again only once it has an onChange() callback, for a write made before too', async () => {
+    const { state, call } = app()
+    const live = call()
+    state.write()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(state.calls).toBe(1)
+    const changes: number[] = []
+    live.onChange(() => changes.push(live.data))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(state.calls).toBe(2)
+    expect(changes).toEqual([1])
+  })
+
+  it('calls an onStale() callback once it went stale or lost its channel, and calls its telefunction no more', async () => {
+    for (const goStale of [(channel: MemoryChannel) => channel.send(), (channel: MemoryChannel) => channel.end()]) {
+      const { state, call } = app()
+      const live = call()
+      // Unbound, as a library takes it.
+      const { onStale } = live
+      const stale = { kept: 0, removed: 0, aborted: 0 }
+      onStale(() => stale.kept++)
+      const remove = onStale(() => stale.removed++)
+      const controller = new AbortController()
+      onStale(() => stale.aborted++, { signal: controller.signal })
+      remove()
+      controller.abort()
+      const channel = state.channels.values().next().value!
+      await goStale(channel)
+      await channel.send()
+      channel.end()
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(stale).toEqual({ kept: 1, removed: 0, aborted: 0 })
+      expect(state.signals).toHaveLength(0)
+      expect(live.isClosed).toBe(false)
+    }
+  })
+
+  it('calls an onStale() callback given after it went stale, once, unless removed before', async () => {
+    const { state, call } = app()
+    const live = call()
+    state.write()
+    let stale = 0
+    live.onStale(() => stale++)
+    const remove = live.onStale(() => stale++)
+    const controller = new AbortController()
+    live.onStale(() => stale++, { signal: controller.signal })
+    remove()
+    controller.abort()
+    expect(stale).toBe(0)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(stale).toBe(1)
+    await state.channels.values().next().value!.send()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(stale).toBe(1)
+    expect(state.signals).toHaveLength(0)
+  })
+
+  it('refuses onChange() and onStale() on one Live', () => {
+    const { call } = app()
+    const changing = call()
+    changing.onChange(() => {})
+    expect(() => changing.onStale(() => {})).toThrow('[Wrong Usage]')
+    const staling = call()
+    staling.onStale(() => {})
+    expect(() => staling.onChange(() => {})).toThrow('[Wrong Usage]')
+  })
+
+  it('closes with the Abort of the server aborting its channel, without calling onStale()', async () => {
+    const { state, call } = app()
+    const live = call()
+    let stale = 0
+    live.onStale(() => stale++)
+    const closes: (Error | null)[] = []
+    live.onClose((err) => void closes.push(err))
+    const abort = Abort('gone')
+    state.channels.values().next().value!.end(abort)
+    expect(await live.closed).toBe(abort)
+    expect(closes).toEqual([abort])
+    expect(stale).toBe(0)
   })
 })
 

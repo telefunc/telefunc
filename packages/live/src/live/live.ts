@@ -9,8 +9,9 @@ import { processWide } from '../util/processWide.js'
 const LIVE = Symbol.for('@telefunc/live/LiveCell')
 
 /**
- * A live value: `.data` is the snapshot the telefunction read. Returned from a telefunction, it fetches itself again in
- * the browser each time a write changes what it read, and then calls its `onChange()` callbacks.
+ * A live value: `.data` is the snapshot the telefunction read. Returned from a telefunction and given an `onChange()`
+ * callback, it fetches itself again in the browser each time a write changes what it read, and then calls its
+ * `onChange()` callbacks.
  *
  * ```ts
  * export async function onGetTodos(userId: number) {
@@ -28,6 +29,9 @@ type Live<T> = {
   readonly closed: Promise<Error | null>
   /** Calls `callback` after `data` changed. Returns what removes it, as aborting `signal` does. */
   onChange(callback: () => void, opts?: { signal?: AbortSignal }): () => void
+  /** Calls `callback` once when stale without refetching, so a caller can fetch it again itself. Cannot be combined with
+   *  `onChange()`. */
+  onStale(callback: () => void, opts?: { signal?: AbortSignal }): () => void
   /** Calls `callback` once it closed, at once if it is closed already. Returns what removes it. */
   onClose(callback: LiveCloseCallback, opts?: { signal?: AbortSignal }): () => void
   /** Stops fetching it again. */
@@ -72,7 +76,7 @@ class LiveCell<T> implements Live<T> {
   readonly isUntracked: boolean
   private isSent = false
   private stops: (() => void)[] = []
-  private readonly listeners = new Set<() => void>()
+  private readonly staleCallbacks = new Listeners<() => void>()
   private readonly closing = new Closing()
 
   constructor(value: T, sources: LiveSource[] = [], isUntracked = false) {
@@ -138,11 +142,9 @@ class LiveCell<T> implements Live<T> {
     return value
   }
 
-  /** Calls `listener` once, when the value goes stale. Returns `stop`. */
-  onStale(listener: () => void): () => void {
-    this.listeners.add(listener)
-    return () => this.listeners.delete(listener)
-  }
+  /** Calls `callback` once, when the value goes stale after the response sent it: on the server (SSR), never. */
+  onStale = (callback: () => void, opts?: { signal?: AbortSignal }): (() => void) =>
+    this.staleCallbacks.add(callback, opts)
 
   /** The client let go of it, after taking over the value it fetched again, if any: the watching stops, and its
    *  sources stop listening. */
@@ -156,7 +158,7 @@ class LiveCell<T> implements Live<T> {
   private stale(): void {
     if (this.stops.length === 0) return
     this.stopWatching()
-    for (const listener of [...this.listeners]) listener()
+    for (const { listener } of this.staleCallbacks.list()) listener?.()
   }
 
   private stopWatching(): void {
