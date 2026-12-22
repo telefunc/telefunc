@@ -27,6 +27,7 @@ type ChainUpload = StreamUpload & {
 }
 
 type OpeningUpload = { upload: ChainUpload; timer: ReturnType<typeof setTimeout> }
+type Opening = { tag: 'opening'; next: OpeningUpload }
 type Carrying = {
   tag: 'carrying'
   current: ChainUpload
@@ -35,7 +36,8 @@ type Carrying = {
   pending: Uint8Array<ArrayBuffer>[]
   pendingBytes: number
 }
-type ChainState = { tag: 'opening'; next: OpeningUpload } | Carrying | { tag: 'closed'; switched: boolean }
+type Closed = { tag: 'closed'; switched: boolean }
+type ChainState = Opening | Carrying | Closed
 
 type UploadChainOptions = {
   requests: WireRequests
@@ -72,7 +74,14 @@ class UploadChain {
     if (state.tag === 'opening') {
       if (!this.options.leaveSocket()) return this.fail({ kind: 'probe-failed', sticky: false })
       clearTimeout(timer)
-      this.state = { tag: 'carrying', current: upload, next: null, retiring: new Map(), pending: [], pendingBytes: 0 }
+      this.state = {
+        tag: 'carrying',
+        current: upload,
+        next: null,
+        retiring: new Map(),
+        pending: [],
+        pendingBytes: 0,
+      }
       return
     }
     assert(state.retiring.size < MAX_RETIRING_UPLOADS)
@@ -90,20 +99,20 @@ class UploadChain {
     const state = this.state
     if (state.tag !== 'carrying') return
     const bytes = U32_SIZE + message.byteLength
-    const { current } = state
-    if (
-      state.pending.length > 0 ||
-      current.bodyBytes + bytes > UPLOAD_MAX_BODY_BYTES ||
-      current.messages >= UPLOAD_MAX_MESSAGES
-    ) {
-      if (state.pendingBytes + bytes > UPLOAD_HANDOFF_MAX_BYTES || state.pending.length >= UPLOAD_MAX_MESSAGES)
-        return this.fail({ kind: 'wire-lost', sticky: false })
-      state.pending.push(message)
-      state.pendingBytes += bytes
+    const { current, pending } = state
+    const pastBytes = current.bodyBytes + bytes > UPLOAD_MAX_BODY_BYTES
+    const pastMessages = current.messages >= UPLOAD_MAX_MESSAGES
+    if (pending.length === 0 && !pastBytes && !pastMessages) {
+      this.append(current, message)
       this.maybeOpenNext(state)
       return
     }
-    this.append(current, message)
+    const pastHandoffBytes = state.pendingBytes + bytes > UPLOAD_HANDOFF_MAX_BYTES
+    if (pastHandoffBytes || pending.length >= UPLOAD_MAX_MESSAGES) {
+      return this.fail({ kind: 'wire-lost', sticky: false })
+    }
+    pending.push(message)
+    state.pendingBytes += bytes
     this.maybeOpenNext(state)
   }
 
@@ -122,8 +131,11 @@ class UploadChain {
     async function readFinish(upload: ChainUpload): Promise<void> {
       const answer = await upload.ended
       pending.delete(upload.index)
-      if (answer?.tag !== 'expected') done.resolve(false)
-      else if (pending.size === 0) done.resolve(true)
+      if (answer?.tag !== 'expected') {
+        done.resolve(false)
+      } else if (pending.size === 0) {
+        done.resolve(true)
+      }
     }
   }
 
@@ -147,17 +159,18 @@ class UploadChain {
 
   private open(index: number): OpeningUpload {
     const upload = this.openUpload(index)
-    const timer = setTimeout(
-      () => this.fail({ kind: index === 0 ? 'probe-failed' : 'wire-lost', sticky: false }),
-      this.options.openTimeoutMs,
-    )
+    let kind: 'probe-failed' | 'wire-lost' = 'wire-lost'
+    if (index === 0) kind = 'probe-failed'
+    const giveUp = () => this.fail({ kind, sticky: false })
+    const timer = setTimeout(giveUp, this.options.openTimeoutMs)
     void this.readEnd(upload)
     return { upload, timer }
   }
 
   private openUpload(index: number): ChainUpload {
     const { requests, id } = this.options
-    const { upload, headerBytes } = openStreamUpload(requests, { connId: id, uplink: index }, { expects: '200' })
+    const metadata = { connId: id, uplink: index }
+    const { upload, headerBytes } = openStreamUpload(requests, metadata, { expects: '200' })
     return { ...upload, index, bodyBytes: headerBytes, messages: 0 }
   }
 
@@ -173,8 +186,10 @@ class UploadChain {
       return
     }
     assert(retiring || state.next?.upload === upload || (!opening && state.current === upload))
-    if (answer?.tag === 'otherWireVersion') this.fail({ kind: 'wrong-wire-version' })
-    else this.fail({ kind: opening ? 'probe-failed' : 'wire-lost', sticky: isStickyRefusal(answer, opening) })
+    if (answer?.tag === 'otherWireVersion') return this.fail({ kind: 'wrong-wire-version' })
+    const sticky = isStickyRefusal(answer, opening)
+    if (opening) return this.fail({ kind: 'probe-failed', sticky })
+    this.fail({ kind: 'wire-lost', sticky })
   }
 
   private fail(end: UploadChainEnd): void {
@@ -185,13 +200,10 @@ class UploadChain {
   /** Normal rotation waits for a receipt when MAX_RETIRING_UPLOADS are retiring. */
   private maybeOpenNext(state: Carrying): void {
     if (state.next !== null || state.retiring.size >= MAX_RETIRING_UPLOADS) return
-    const { current } = state
-    if (
-      state.pending.length > 0 ||
-      current.bodyBytes >= UPLOAD_ROTATE_BYTES ||
-      current.messages >= UPLOAD_ROTATE_MESSAGES
-    )
-      state.next = this.open(current.index + 1)
+    const { current, pending } = state
+    const filled = current.bodyBytes >= UPLOAD_ROTATE_BYTES || current.messages >= UPLOAD_ROTATE_MESSAGES
+    if (pending.length === 0 && !filled) return
+    state.next = this.open(current.index + 1)
   }
 
   private append(upload: ChainUpload, message: Uint8Array<ArrayBuffer>): void {
@@ -208,23 +220,25 @@ class UploadChain {
     state.pendingBytes = 0
   }
 
-  /** Closes the chain and its bodies; returns the uploads it saw no answer for, which a closed chain doesn't read. */
+  /** Closes the chain and its bodies; returns the uploads it saw no answer for, which a
+   *  closed chain doesn't read. */
   private finishBodies(): { finalIndex: number; pending: Map<number, ChainUpload> } {
     const state = this.state
     assert(state.tag === 'carrying')
     this.state = { tag: 'closed', switched: true }
-    const pending = state.retiring
-    pending.set(state.current.index, state.current)
-    state.current.body.close()
-    if (state.next !== null) clearTimeout(state.next.timer)
-    let tail = state.next?.upload
-    if (tail === undefined && state.pending.length > 0) tail = this.openUpload(state.current.index + 1)
-    if (tail !== undefined) {
-      this.flushPending(state, tail)
-      tail.body.close()
-      pending.set(tail.index, tail)
+    const { current, next, retiring } = state
+    retiring.set(current.index, current)
+    current.body.close()
+    if (next !== null) clearTimeout(next.timer)
+    let tail = next?.upload
+    if (tail === undefined && state.pending.length > 0) {
+      tail = this.openUpload(current.index + 1)
     }
-    return { finalIndex: tail?.index ?? state.current.index, pending }
+    if (tail === undefined) return { finalIndex: current.index, pending: retiring }
+    this.flushPending(state, tail)
+    tail.body.close()
+    retiring.set(tail.index, tail)
+    return { finalIndex: tail.index, pending: retiring }
   }
 }
 
@@ -233,7 +247,8 @@ function abortUpload(upload: ChainUpload): void {
   upload.body.abort()
 }
 
-/** An HTTP 200 before the probe was acknowledged means streaming uploads are unavailable on this route. */
+/** An HTTP 200 before the probe was acknowledged means streaming uploads are unavailable
+ *  on this route. */
 function isStickyRefusal(answer: HttpAnswer | null, probeOnly: boolean): boolean {
   if (answer?.tag === 'expected') return probeOnly
   if (answer?.tag === 'refused') return !asksLater(answer.status)

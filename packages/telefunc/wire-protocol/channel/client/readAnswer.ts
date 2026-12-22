@@ -1,5 +1,5 @@
 export { readAnswer, asksLater, endOfWire, telefuncEndOf }
-export type { HttpAnswer, TransportEnd }
+export type { ExpectedAnswer, HttpAnswer, TransportEnd }
 
 import { REFUSAL_MEDIA_TYPE, parseRefusal, parseWireEnd } from '../../refusal.js'
 
@@ -30,36 +30,44 @@ type HttpAnswer =
 
 /** Why a transport's wire closed. */
 type TransportEnd =
-  /** The wire was lost; `reason` is Telefunc's own (`retry`). `unopened`: a WebSocket that ended before it opened. */
+  /** The wire was lost; `reason` is Telefunc's own (`retry`). `unopened`: a WebSocket
+   *  that ended before it opened. */
   | { kind: 'lost'; reason?: string; unopened?: boolean }
   /** The server answered the wire's opening with something that isn't a wire. */
   | { kind: 'open-refused'; reason: string; retryAfterMs: number }
   /** A request carrying what the page sent was refused with `answer` (see `onTransportRefused`). */
   | { kind: 'payload-refused'; answer: string; retryAfterMs: number }
-  /** Telefunc ended `channel` for `cause`: that channel ends with the cause's error, and the wire is lost. */
+  /** Telefunc ended `channel` for `cause`: that channel ends with the cause's error, and
+   *  the wire is lost. */
   | { kind: 'frame-refused'; channel: number; cause: number }
   /** Telefunc ended the page's session for `cause`: every channel ends with the cause's error. */
   | { kind: 'session-ended'; cause: number }
   /** The server runs another `WIRE_VERSION`. */
   | { kind: 'wrong-wire-version' }
-  /** Telefunc doesn't serve the page's SSE requests (`route`): the page leaves SSE for this connection. */
+  /** Telefunc doesn't serve the page's SSE requests (`route`): the page leaves SSE for
+   *  this connection. */
   | { kind: 'sse-routed-away'; reason: string }
 
-/** The upload expects HTTP 200 (`'200'`). SSE accepts any 2xx (`'ok'`) for POSTs and requires a 200 event stream (`'event-stream'`) for the downlink. */
-function readAnswer(response: Response, expects: 'event-stream' | 'ok' | '200'): HttpAnswer {
+/** What a request expects: a WebSocket's upload an HTTP 200 (`'200'`), an SSE POST any 2xx
+ *  (`'ok'`), and the SSE downlink a 200 event stream (`'event-stream'`). */
+type ExpectedAnswer = 'event-stream' | 'ok' | '200'
+
+function readAnswer(response: Response, expects: ExpectedAnswer): HttpAnswer {
   const type = mimeTypeOf(response)
-  const expected =
-    expects === 'ok'
-      ? response.ok
-      : response.status === 200 &&
-        (expects === '200' || (type?.essence === 'text/event-stream' && response.body !== null))
-  if (expected) return { tag: 'expected' }
+  if (isExpected(response, expects, type?.essence)) return { tag: 'expected' }
   if (type?.essence === REFUSAL_MEDIA_TYPE) return readRefusal(response.status, type.value)
   const { status } = response
   const answer = describeAnswer(response, status)
   const retryAfterMs = retryAfterMsOf(response)
   if (status === 413) return { tag: 'tooLarge', answer, retryAfterMs }
   return { tag: 'refused', status, answer, retryAfterMs }
+}
+
+function isExpected(response: Response, expects: ExpectedAnswer, essence: string | undefined): boolean {
+  if (expects === 'ok') return response.ok
+  if (response.status !== 200) return false
+  if (expects === '200') return true
+  return essence === 'text/event-stream' && response.body !== null
 }
 
 /** Why a wire ends whose request Telefunc refused with `answer`, one of its own refusals (`refusal.ts`); undefined for

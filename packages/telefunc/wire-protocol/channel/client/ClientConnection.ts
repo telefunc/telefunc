@@ -164,8 +164,9 @@ type ClientChannelTransport = {
   detachHeartbeat(): void
   /** Settles once the frames it was handed have left it, or its wire is gone. */
   drained(): Promise<void>
-  /** `pageLeft`: the page left for good, which a WebSocket says in its close code. True where a socket whose uploads
-   *  carried its uplink also sent, before its close, what the server hasn't acknowledged. */
+  /** `pageLeft`: the page left for good, which a WebSocket says in its close code. True
+   *  where a socket whose uploads carried its uplink also sent, before its close, what
+   *  the server hasn't acknowledged. */
   dispose(reason?: 'pageLeft'): boolean
 }
 

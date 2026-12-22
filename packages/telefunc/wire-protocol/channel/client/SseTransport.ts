@@ -57,8 +57,8 @@ type SseInitialBatchStage = {
   movedBufferedFrames: OutboundFrame[]
 }
 
-/** A wire's streaming upload POST, and what sends the wire's frames on it, as the request reads them and the path's
- *  room allows. */
+/** A wire's streaming upload POST, and what sends the wire's frames on it, as the request
+ *  reads them and the path's room allows. */
 type SseStreamUpload = StreamUpload & { sender: StreamSender }
 
 type SseEventStreamReader = ReturnType<typeof createSseEventStreamReader>
@@ -341,7 +341,8 @@ class SseTransport implements UpgradeSource {
 
     // The event stream and the upload's probe go together; frames go in batch POSTs until the server acknowledges it.
     const openBody = encodeSseRequest({ connId: this.connId, streamResponse: true }, stage.initialFrames.map(frameOf))
-    const ssePromise = postWire(this.requests, openBody, abortController.signal, { accept: 'text/event-stream' })
+    const { signal } = abortController
+    const ssePromise = postWire(this.requests, openBody, signal, { accept: 'text/event-stream' })
     const upload = this.streamRequest.tag === 'failed' ? null : this.openUpload(abortController)
     this.owner.onTransportReconcileSent(this, openBody.size)
 
@@ -420,17 +421,13 @@ class SseTransport implements UpgradeSource {
   private openUpload(abortController: AbortController): SseStreamUpload {
     const abort = new AbortController()
     abortController.signal.addEventListener('abort', () => abort.abort(), { once: true })
-    // `streamRequest: true` makes the server emit `reconciled` inline: the body never ends, so it can't wait for its end.
-    const { upload: posted, asking } = openStreamUpload(
-      this.requests,
-      { connId: this.connId, streamRequest: true },
-      {
-        abort,
-        // As the request reads what it was handed, what waits for it goes; out of the stream's own call, as it may be in
-        // the middle of a send.
-        onRead: () => queueMicrotask(() => this.onUploadRead(upload)),
-      },
-    )
+    // `streamRequest: true` makes the server emit `reconciled` inline: the body never
+    // ends, so it can't wait for its end.
+    const metadata = { connId: this.connId, streamRequest: true } as const
+    // As the request reads what it was handed, what waits for it goes; out of the stream's own call, as it may be in
+    // the middle of a send.
+    const onRead = () => queueMicrotask(() => this.onUploadRead(upload))
+    const { upload: posted, asking } = openStreamUpload(this.requests, metadata, { abort, onRead })
     // The POST ends with its body or when cut on the way; `ended` handles its rejection if openStream exits. Its records
     // count toward what the server's receipts say it read, a batch POST's don't, as a POST tried again would count twice.
     const upload: SseStreamUpload = {

@@ -241,13 +241,15 @@ class FrameReader {
   }
 }
 
-function letGoAfter(bodies: Iterable<{ discardRest(by: 'server'): Promise<void>; letGo(): void }>, ms: number): void {
+type UnreadBody = { discardRest(by: 'server'): Promise<void>; letGo(): void }
+
+/** Reads the rest of `bodies` off, for `ms` at most. */
+function letGoAfter(bodies: Iterable<UnreadBody>, ms: number): void {
   for (const body of bodies) body.discardRest('server').catch(() => {})
-  unrefTimer(
-    setTimeout(() => {
-      for (const body of bodies) body.letGo()
-    }, ms),
-  )
+  const letGo = () => {
+    for (const body of bodies) body.letGo()
+  }
+  unrefTimer(setTimeout(letGo, ms))
 }
 
 const DONE: IteratorReturnResult<undefined> = { done: true, value: undefined }

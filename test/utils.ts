@@ -43,7 +43,8 @@ declare global {
     sendUnreadable?: () => boolean
     /** Each of the page's WebSockets that closed, in order: the code and reason the browser handed the page. */
     socketCloses?: { code: number; reason: string }[]
-    /** `holdTelefuncFin()`'s: the page's old wire's FIN reached it and is held, and what releases it. */
+    /** `holdTelefuncFin()`'s: the page's old wire's FIN reached it and is held, and what
+     *  releases it. */
     holdsTelefuncFin?: boolean
     telefuncFinHeld?: () => void
     releaseTelefuncFin?: () => void
@@ -284,8 +285,10 @@ function testRunClassic(
   }
 }
 
-/** Run in the page: its event streams are read through a stream that stops at the first FIN event, `data: ` and the FIN
- *  frame's base64url, until `window.releaseTelefuncFin()`. Self-contained, as Playwright sends it to the page as source. */
+/** Run in the page: its event streams are read through a stream that stops at the first
+ *  FIN event, `data: ` and the FIN frame's base64url, until
+ *  `window.releaseTelefuncFin()`. Self-contained, as Playwright sends it to the page as
+ *  source. */
 function holdTelefuncFin() {
   const finEvent = 'data: AwAAAAAAAA\n'
   let release = () => {}

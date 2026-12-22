@@ -88,11 +88,15 @@ function getSession(url: string, client: { sessions: Map<string, Session> } | nu
   return session
 }
 
-/** The URL of the streaming POSTs that carry a WebSocket's uploads: the socket's own, as an SSE request, at the home
- *  the server named for them. */
+/** The URL of the streaming POSTs that carry a WebSocket's uploads: the socket's own, as
+ *  an SSE request, at the home the server named for them. */
 function pinnedUploadUrl(wsUrl: string, serverHome: string | undefined): string {
   const url = new URL(wsUrl)
-  url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:'
+  if (url.protocol === 'wss:') {
+    url.protocol = 'https:'
+  } else {
+    url.protocol = 'http:'
+  }
   const params: Record<string, string> = { [REQUEST_KIND_PARAM]: REQUEST_KIND.SSE }
   if (serverHome !== undefined) params.home = serverHome
   return withParams(url.href, params)

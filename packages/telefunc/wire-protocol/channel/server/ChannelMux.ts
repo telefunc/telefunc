@@ -338,33 +338,37 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
       drains: null,
       drainedBy: null,
     }
-    if (
-      transport.uploadHome !== undefined &&
-      transport.type === CHANNEL_TRANSPORT.WS &&
-      this.options.transports.includes(CHANNEL_TRANSPORT.SSE)
-    ) {
-      const uploads = new UploadChain({
-        owner: {
-          onUploadMessage: (message) => void this.dispatchAndReconcile(entry, message).catch(handleTelefunctionBug),
-          pendingTurns: () => entry.state.recvChain,
-          canReply: () => entry.sender.isOpen,
-          onWireBytes: () => this.onWireBytes(wire),
-          endFault: (fault) => this.endFault(wire, fault),
-          acknowledgeUpload: (index) => entry.sender.send(encode.streamRequestOpenAck(index)),
-        },
-        socketTimeoutMs: 3 * this.pingInterval,
-        maxFrameBytes: this.maxFrameBytes,
-        // The tail holds frames for the session's channels, which hold `maxMemory` together.
-        maxTailBytes: this.options.maxMemory,
-        home: transport.uploadHome(wire),
-      })
-      entry.uploads = uploads
-      this.uploadChains.set(uploads.id, uploads)
-    }
+    entry.uploads = this.openUploads(entry)
     this.wires.set(wire, entry)
     const connId = transport.getConnId(wire)
     if (connId !== null) this.wiresByConnId.set(connId, wire)
     this.resetPingTimer(entry)
+  }
+
+  /** The uploads `entry`'s uplink can move to: none unless its transport offers them. */
+  private openUploads(entry: WireEntry): UploadChain | null {
+    const { wire, transport } = entry
+    if (transport.uploadHome === undefined || transport.type !== CHANNEL_TRANSPORT.WS) return null
+    if (!this.options.transports.includes(CHANNEL_TRANSPORT.SSE)) return null
+    const uploads = new UploadChain({
+      owner: {
+        onUploadMessage: (message) => {
+          void this.dispatchAndReconcile(entry, message).catch(handleTelefunctionBug)
+        },
+        pendingTurns: () => entry.state.recvChain,
+        canReply: () => entry.sender.isOpen,
+        onWireBytes: () => this.onWireBytes(wire),
+        endFault: (fault) => this.endFault(wire, fault),
+        acknowledgeUpload: (index) => entry.sender.send(encode.streamRequestOpenAck(index)),
+      },
+      socketTimeoutMs: 3 * this.pingInterval,
+      maxFrameBytes: this.maxFrameBytes,
+      // The tail holds frames for the session's channels, which hold `maxMemory` together.
+      maxTailBytes: this.options.maxMemory,
+      home: transport.uploadHome(wire),
+    })
+    this.uploadChains.set(uploads.id, uploads)
+    return uploads
   }
 
   async onWireMessage(wire: Wire, rawFrame: Uint8Array<ArrayBuffer>): Promise<void> {
@@ -414,19 +418,17 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
     this.dispose(entry, reason)
   }
 
-  /** The WebSocket's page left for good: what its uploads still carry is read first, up to the upload its close names,
-   *  then what its socket sent after them. */
+  /** The WebSocket's page left for good: what its uploads still carry is read first, up
+   *  to the upload its close names, then what its socket sent after them. */
   onWirePageLeft(wire: Wire, closeReason: string | undefined): void {
     const entry = this.wires.get(wire)
-    if (entry?.uploads && !entry.uploads.isDraining) {
-      const drain = entry.uploads.startPageLeftDrain(closeReason, performance.now() + this.pingDeadlineOf(entry))
-      if (drain === null) return this.endPageLeftDrain(entry)
-      entry.state.pingTimer.disarm()
-      entry.sender.close('dropped')
-      void this.finishPageLeftDrain(entry, drain).catch(handleTelefunctionBug)
-      return
-    }
-    this.onWireClosed(wire, 'pageLeft')
+    if (!entry?.uploads || entry.uploads.isDraining) return this.onWireClosed(wire, 'pageLeft')
+    const deadlineAt = performance.now() + this.pingDeadlineOf(entry)
+    const drain = entry.uploads.startPageLeftDrain(closeReason, deadlineAt)
+    if (drain === null) return this.endPageLeftDrain(entry)
+    entry.state.pingTimer.disarm()
+    entry.sender.close('dropped')
+    void this.finishPageLeftDrain(entry, drain).catch(handleTelefunctionBug)
   }
 
   private async finishPageLeftDrain(entry: WireEntry, drain: Promise<void>): Promise<void> {
@@ -441,8 +443,10 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
     if (entry.closed !== null) return
     const session = entry.holds
     try {
-      // A channel takes each seq once, whether an upload brought it too or not.
-      if (session !== null) for (const frame of entry.uploads?.tail ?? []) this.dispatchChannelFrame(session, frame)
+      if (session !== null) {
+        // A channel takes each seq once, whether an upload brought it too or not.
+        for (const frame of entry.uploads?.tail ?? []) this.dispatchChannelFrame(session, frame)
+      }
     } catch (err) {
       // A frame its page wouldn't send: the session ends without the rest.
       if (!(err instanceof ProtocolViolationError)) throw err
@@ -530,7 +534,8 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
    *  was read; a batch POST's don't, as the page may send one again. */
   dispatchWireMessage(wire: Wire, rawFrame: Uint8Array<ArrayBuffer>, counted = true): Promise<ReconcileOutcome | null> {
     const entry = this.wires.get(wire)
-    return entry === undefined ? Promise.resolve(null) : this.dispatchMessage(entry, rawFrame, counted)
+    if (entry === undefined) return Promise.resolve(null)
+    return this.dispatchMessage(entry, rawFrame, counted)
   }
 
   private dispatchMessage(
@@ -775,8 +780,11 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
     }
     if (frame.tag === TAG.RECEIPT) {
       // A draining page's sender closed with its socket; its channels still take their grants.
-      if (!entry.uploads?.isDraining)
-        entry.sender.receipt(frame, performance.now(), arrival === 'uncounted' ? this.batchedFeedbackFloor : 0)
+      if (!entry.uploads?.isDraining) {
+        let feedbackFloor = 0
+        if (arrival === 'uncounted') feedbackFloor = this.batchedFeedbackFloor
+        entry.sender.receipt(frame, performance.now(), feedbackFloor)
+      }
       this.applyGrants(entry, frame.rows)
       return null
     }
@@ -1307,7 +1315,8 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
 
 /** The uploads a WebSocket wire offers its page, in its RECONCILEDs and, on a probe, its READY. */
 function uploadOffer({ uploads }: WireEntry): { uploadChain?: UploadChainOffer } {
-  return uploads === null ? {} : { uploadChain: { id: uploads.id, home: uploads.home } }
+  if (uploads === null) return {}
+  return { uploadChain: { id: uploads.id, home: uploads.home } }
 }
 
 function resolveMuxServerOptions(): MuxServerOptions {

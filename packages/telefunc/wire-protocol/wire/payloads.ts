@@ -126,12 +126,13 @@ const LEAVE_MAX_BYTES = JSON.stringify({ sessionId: WIDEST_ISSUED_ID, attempt: M
 type ReadyPayload = {
   /** What the probe may send before its upgrade commits: the bytes its receiver counts (`countsFrontier`). */
   earlyBytes: number
-  /** The uploads the probe's uplink moves to once the upgrade commits, as a RECONCILED's `uploadChain`. */
+  /** The uploads the probe's uplink moves to once the upgrade commits, as a RECONCILED's
+   *  `uploadChain`. */
   uploadChain?: UploadChainOffer
 }
 
-/** The streaming POSTs a WebSocket's uplink can move to, where the server offers them: the chain's ID and the home they
- *  go to. */
+/** The streaming POSTs a WebSocket's uplink can move to, where the server offers them:
+ *  the chain's ID and the home they go to. */
 type UploadChainOffer = { id: string; home?: string }
 
 /** Per-channel acknowledgment: the server confirms each `ix` it attached and tells the

@@ -48,8 +48,8 @@ type UpgradeSource = ClientChannelTransport & {
 type UpgradeTarget = ClientChannelTransport & {
   /** Opens a probe that sends by the session's `pingInterval`, or none once `signal` aborts: one still opening closes. */
   probe(owner: ProbeOwner, signal: AbortSignal, pingInterval: number): Promise<ProbeWire | null>
-  /** The probe becomes the transport. Till the server's COMMITTED, it sends the READY's `earlyBytes` of what the server
-   *  holds for the commit, and holds the rest. */
+  /** The probe becomes the transport. Till the server's COMMITTED, it sends the READY's
+   *  `earlyBytes` of what the server holds for the commit, and holds the rest. */
   adoptProbe(ready: ReadyPayload): void
 }
 
@@ -158,8 +158,8 @@ class Upgrade implements ProbeOwner {
     return Math.min(UPGRADE_PATIENCE_MAX_MS, Math.max(UPGRADE_PATIENCE_MIN_MS, n * 3 * round))
   }
 
-  /** Opens `to`'s probe, keeps it alive with bare PINGs, and exchanges PREPARE/READY on it: its READY, or null where
-   *  the attempt ended first. */
+  /** Opens `to`'s probe, keeps it alive with bare PINGs, and exchanges PREPARE/READY on
+   *  it: its READY, or null where the attempt ended first. */
   private async prepare(
     to: UpgradeTarget,
     abort: AbortController,
@@ -290,7 +290,8 @@ class Upgrade implements ProbeOwner {
 
   onProbeFrame(frame: ReceivedFrame): void {
     const u = this.state
-    if (u.tag === 'probing' && frame.tag === TAG.READY && frame.payload !== null) u.settleReady(frame.payload)
+    if (u.tag !== 'probing' || frame.tag !== TAG.READY || frame.payload === null) return
+    u.settleReady(frame.payload)
   }
 
   onProbeClosed(): void {

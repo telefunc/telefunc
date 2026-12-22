@@ -15,6 +15,8 @@ import { randomUuid } from '../../../utils/randomUuid.js'
 const PAGE_LEFT_UPLOAD_REASON = /^uplink=(0|[1-9]\d{0,9})$/
 
 type UploadReadOutcome = 'ok' | 'no-wire' | 'truncated'
+/** What a parked upload wakes to: its turn, or its end before that. */
+type ParkOutcome = 'active' | 'truncated' | 'no-wire'
 
 /** The faults of `ChannelMux` a chain reports, which its owner ends the wire with. */
 type UploadFault =
@@ -42,7 +44,7 @@ type UploadFrameReader = {
 }
 
 type Upload = { index: number; reader: UploadFrameReader }
-type ParkedUpload = Upload & { wake: (outcome: 'active' | 'truncated' | 'no-wire') => void }
+type ParkedUpload = Upload & { wake: (outcome: ParkOutcome) => void }
 
 type Reading = {
   turn: number
@@ -51,24 +53,28 @@ type Reading = {
   /** The uploads admitted ahead of their turn, by index. */
   parked: Map<number, ParkedUpload>
 }
-/** What the socket sent after its second FIN, as its page left: what the page hadn't seen acknowledged. */
+type Active = Reading & { tag: 'active' }
+/** What the socket sent after its second FIN, as its page left: what the page hadn't seen
+ *  acknowledged. */
 type Tail = { frames: SequencedFrame[]; bytes: number }
-/** A chain whose page is leaving: it reads no upload after `maxIndex`. `lost`: an upload was cut, and the socket may
- *  still send its second FIN and close; `tail`: it sent its second FIN. */
+/** A chain whose page is leaving: it reads no upload after `maxIndex`. */
 type Leaving = Reading & { maxIndex: number; tail: Tail }
+/** `lost`: an upload was cut, and the socket may still send its second FIN and close;
+ *  `tail`: it sent its second FIN. */
+type Closing = Leaving & { tag: 'lost' | 'tail' }
 type Draining = Leaving & { tag: 'draining'; done: Deferred<void> }
 type ChainState =
   | { tag: 'pre-fin'; parked: ParkedUpload | null }
-  | (Reading & { tag: 'active' })
-  | (Leaving & { tag: 'lost' | 'tail' })
+  | Active
+  | Closing
   | Draining
   | { tag: 'retired-pre-fin' }
   | { tag: 'closed' }
 
 type UploadChainOptions = {
   owner: UploadChainOwner
-  /** How long the chain waits on its socket: for its first FIN once an upload is parked, for its close after its
-   *  second. */
+  /** How long the chain waits on its socket: for its first FIN once an upload is parked,
+   *  for its close after its second. */
   socketTimeoutMs: number
   maxFrameBytes: number
   /** The most the socket sends after its second FIN. */
@@ -100,7 +106,8 @@ class UploadChain {
     return tag === 'active' || tag === 'lost' || tag === 'tail' || tag === 'draining'
   }
 
-  /** Whether its page left for good while its uploads still carried messages: the chain reads them before the wire ends. */
+  /** Whether its page left for good while its uploads still carried messages: the chain
+   *  reads them before the wire ends. */
   get isDraining(): boolean {
     return this.state.tag === 'draining'
   }
@@ -108,39 +115,56 @@ class UploadChain {
   /** What the socket sent after its second FIN. */
   get tail(): SequencedFrame[] {
     const state = this.state
-    return state.tag === 'tail' || state.tag === 'draining' ? state.tail.frames : []
+    if (state.tag === 'tail' || state.tag === 'draining') return state.tail.frames
+    return []
   }
 
-  /** The WebSocket carries messages until its FIN. After that, only the uploads may carry messages, until a second FIN
-   *  as its page leaves: the socket then sends what the uploads may have lost, and closes. */
+  /** The WebSocket carries messages until its FIN. After that, only the uploads may carry
+   *  messages, until a second FIN as its page leaves: the socket then sends what the
+   *  uploads may have lost, and closes. */
   onSocketMessage(rawFrame: Uint8Array<ArrayBuffer>): boolean {
     const state = this.state
     if (state.tag === 'tail') {
-      if (!this.takeTail(state, rawFrame)) this.owner.endFault({ scope: 'session', cause: 'unreadable' })
+      if (!this.takeTail(state, rawFrame)) this.endUnreadable()
       return true
     }
     if (!this.socketEnded && readTag(rawFrame) !== TAG.FIN) return false
-    const validFin = rawFrame.byteLength === HEADER && readU16(rawFrame, 1) === 0 && readU32(rawFrame, SEQ_OFFSET) === 0
-    if (validFin && state.tag === 'retired-pre-fin') {
-      this.owner.endFault({ scope: 'loss' })
-    } else if (validFin && (state.tag === 'active' || state.tag === 'lost')) {
-      const maxIndex = state.tag === 'lost' ? state.maxIndex : Number.POSITIVE_INFINITY
-      this.state = { ...state, tag: 'tail', maxIndex, tail: { frames: [], bytes: 0 } }
-      // Its close comes right after what it sends.
-      this.socketTimer.arm(performance.now() + this.socketTimeoutMs, () =>
-        this.owner.endFault({ scope: 'session', cause: 'unreadable' }),
-      )
-    } else if (!validFin || state.tag !== 'pre-fin' || state.parked === null) {
-      this.owner.endFault({ scope: 'session', cause: 'unreadable' })
-    } else {
-      this.socketTimer.disarm()
-      this.state = { tag: 'active', turn: 0, nextAdmissible: 1, active: null, parked: new Map([[0, state.parked]]) }
-      this.wakeTurn(this.state)
-    }
+    this.takeFin(state, rawFrame)
     return true
   }
 
-  /** False where the socket sent what its page never would: a frame that isn't one sequenced frame, or past the most. */
+  /** The socket's first FIN hands its uplink to the uploads; a second one starts its tail. */
+  private takeFin(state: ChainState, rawFrame: Uint8Array<ArrayBuffer>): void {
+    if (!isBareFrame(rawFrame)) return this.endUnreadable()
+    if (state.tag === 'retired-pre-fin') return this.owner.endFault({ scope: 'loss' })
+    if (state.tag === 'active') return this.startTail(state, Number.POSITIVE_INFINITY)
+    if (state.tag === 'lost') return this.startTail(state, state.maxIndex)
+    if (state.tag !== 'pre-fin' || state.parked === null) return this.endUnreadable()
+    this.socketTimer.disarm()
+    const active: Active = {
+      tag: 'active',
+      turn: 0,
+      nextAdmissible: 1,
+      active: null,
+      parked: new Map([[0, state.parked]]),
+    }
+    this.state = active
+    this.wakeTurn(active)
+  }
+
+  private startTail(state: Reading, maxIndex: number): void {
+    this.state = { ...state, tag: 'tail', maxIndex, tail: { frames: [], bytes: 0 } }
+    // Its close comes right after what it sends.
+    const closesBy = performance.now() + this.socketTimeoutMs
+    this.socketTimer.arm(closesBy, () => this.endUnreadable())
+  }
+
+  private endUnreadable(): void {
+    this.owner.endFault({ scope: 'session', cause: 'unreadable' })
+  }
+
+  /** False where the socket sent what its page never would: a frame that isn't one
+   *  sequenced frame, or past the most. */
   private takeTail(state: Leaving, rawFrame: Uint8Array<ArrayBuffer>): boolean {
     const { tail } = state
     tail.bytes += rawFrame.byteLength
@@ -160,10 +184,14 @@ class UploadChain {
   async read(index: number, reader: UploadFrameReader, signal: AbortSignal): Promise<UploadReadOutcome> {
     const upload = { index, reader }
     const state = this.state
-    if (state.tag === 'pre-fin' && index === 0 && state.parked === null) return this.park(state, upload, signal)
-    if (state.tag === 'pre-fin' || state.tag === 'retired-pre-fin' || state.tag === 'closed') return 'no-wire'
+    if (state.tag === 'retired-pre-fin' || state.tag === 'closed') return 'no-wire'
+    if (state.tag === 'pre-fin') {
+      if (index !== 0 || state.parked !== null) return 'no-wire'
+      return this.park(state, upload, signal)
+    }
     // Up to MAX_RETIRING_UPLOADS retiring predecessors plus one final tail upload on close.
-    if (index !== state.nextAdmissible || index > state.turn + MAX_RETIRING_UPLOADS + 1) return 'no-wire'
+    const lastAdmissible = state.turn + MAX_RETIRING_UPLOADS + 1
+    if (index !== state.nextAdmissible || index > lastAdmissible) return 'no-wire'
     if (state.tag !== 'active' && index > state.maxIndex) return 'no-wire'
     state.nextAdmissible++
     if (index !== state.turn) return this.park(state, upload, signal)
@@ -177,13 +205,18 @@ class UploadChain {
     if (state.tag !== 'active' && state.tag !== 'lost' && state.tag !== 'tail') return null
     this.socketTimer.disarm()
     const finalIndex = parsePageLeftUploadIndex(closeReason)
-    const next = state.nextAdmissible
-    let maxIndex = finalIndex === undefined ? next - 1 : Math.min(finalIndex, next)
-    if (state.tag !== 'active') maxIndex = Math.min(maxIndex, state.maxIndex)
-    if (state.turn > maxIndex && state.active === null && state.parked.size === 0 && this.owner.pendingTurns() === null)
-      return null
-    const tail = state.tag === 'active' ? { frames: [], bytes: 0 } : state.tail
-    return this.drain({ ...state, tag: 'draining', maxIndex, tail, done: createDeferred() }, deadlineAt)
+    const { nextAdmissible } = state
+    let maxIndex = nextAdmissible - 1
+    if (finalIndex !== undefined) maxIndex = Math.min(finalIndex, nextAdmissible)
+    let tail: Tail = { frames: [], bytes: 0 }
+    if (state.tag !== 'active') {
+      maxIndex = Math.min(maxIndex, state.maxIndex)
+      tail = state.tail
+    }
+    const uploadsRead = state.turn > maxIndex && state.active === null && state.parked.size === 0
+    if (uploadsRead && this.owner.pendingTurns() === null) return null
+    const done = createDeferred()
+    return this.drain({ ...state, tag: 'draining', maxIndex, tail, done }, deadlineAt)
   }
 
   private async drain(draining: Draining, deadlineAt: number): Promise<void> {
@@ -204,12 +237,14 @@ class UploadChain {
     const state = this.state
     this.state = { tag: 'closed' }
     this.socketTimer.disarm()
-    if (state.tag === 'pre-fin') state.parked?.wake('no-wire')
-    if (state.tag !== 'pre-fin' && state.tag !== 'retired-pre-fin' && state.tag !== 'closed') {
-      for (const parked of state.parked.values()) parked.wake('no-wire')
-      if (state.active !== null) letGoAfter([state.active.reader], readOffMs)
-      if (state.tag === 'draining') state.done.resolve()
+    if (state.tag === 'retired-pre-fin' || state.tag === 'closed') return
+    if (state.tag === 'pre-fin') {
+      state.parked?.wake('no-wire')
+      return
     }
+    for (const parked of state.parked.values()) parked.wake('no-wire')
+    if (state.active !== null) letGoAfter([state.active.reader], readOffMs)
+    if (state.tag === 'draining') state.done.resolve()
   }
 
   private async park(
@@ -217,7 +252,7 @@ class UploadChain {
     upload: Upload,
     signal: AbortSignal,
   ): Promise<UploadReadOutcome> {
-    const ready = createDeferred<'active' | 'truncated' | 'no-wire'>()
+    const ready = createDeferred<ParkOutcome>()
     const parked: ParkedUpload = {
       ...upload,
       wake: (outcome) => {
@@ -229,15 +264,21 @@ class UploadChain {
     if (state.tag === 'pre-fin') {
       assert(state.parked === null)
       state.parked = parked
-    } else state.parked.set(upload.index, parked)
-    if (signal.aborted) cancel()
-    else {
+    } else {
+      state.parked.set(upload.index, parked)
+    }
+    if (signal.aborted) {
+      cancel()
+    } else {
       signal.addEventListener('abort', cancel, { once: true })
-      if (state.tag === 'pre-fin') this.socketTimer.arm(performance.now() + this.socketTimeoutMs, cancel)
+      if (state.tag === 'pre-fin') {
+        this.socketTimer.arm(performance.now() + this.socketTimeoutMs, cancel)
+      }
       if (state.tag !== 'draining') this.owner.acknowledgeUpload(upload.index)
     }
     const outcome = await ready.promise
-    return outcome === 'active' ? await this.pump(parked) : outcome
+    if (outcome !== 'active') return outcome
+    return await this.pump(parked)
   }
 
   private cancelParked(parked: ParkedUpload): void {
@@ -251,14 +292,18 @@ class UploadChain {
     assert(state.tag !== 'retired-pre-fin')
     assert(state.tag !== 'closed')
     state.parked.delete(parked.index)
-    // The uploads after it wait on its bytes: a leaving chain stops before it, a live one ends and its close wakes them.
+    // The uploads after it wait on its bytes: a leaving chain stops before it, a live one
+    // ends and its close wakes them.
     parked.wake('truncated')
-    if (state.tag === 'active') this.uploadLost()
-    else this.capAt(state, parked.index - 1)
+    if (state.tag === 'active') {
+      this.uploadLost()
+    } else {
+      this.capAt(state, parked.index - 1)
+    }
   }
 
   /** The leaving chain reads no upload after `maxIndex`: the ones parked after it get no wire. */
-  private capAt(state: Extract<ChainState, { tag: 'lost' | 'tail' | 'draining' }>, maxIndex: number): void {
+  private capAt(state: Closing | Draining, maxIndex: number): void {
     state.maxIndex = Math.min(state.maxIndex, maxIndex)
     for (const [index, parked] of state.parked) {
       if (index <= state.maxIndex) continue
@@ -315,16 +360,19 @@ class UploadChain {
     }
   }
 
-  /** A leaving page's uploads end before its socket's close, which says it left and may bring what they lost: the
-   *  socket gets the time that close takes before the loss ends the wire. */
+  /** A leaving page's uploads end before its socket's close, which says it left and may
+   *  bring what they lost: the socket gets the time that close takes before the loss ends
+   *  the wire. */
   private uploadLost(): void {
     const state = this.state
-    if (state.tag === 'active') {
-      this.state = { ...state, tag: 'lost', maxIndex: state.turn - 1, tail: { frames: [], bytes: 0 } }
-      this.capAt(this.state, state.turn - 1)
-      this.socketTimer.arm(performance.now() + UPLOAD_LOSS_CLOSE_GRACE_MS, () => this.owner.endFault({ scope: 'loss' }))
-    } else if (state.tag === 'lost' || state.tag === 'tail' || state.tag === 'draining')
-      this.capAt(state, state.turn - 1)
+    if (state.tag === 'pre-fin' || state.tag === 'retired-pre-fin' || state.tag === 'closed') return
+    const maxIndex = state.turn - 1
+    if (state.tag !== 'active') return this.capAt(state, maxIndex)
+    const lost: Closing = { ...state, tag: 'lost', maxIndex, tail: { frames: [], bytes: 0 } }
+    this.state = lost
+    this.capAt(lost, maxIndex)
+    const closesBy = performance.now() + UPLOAD_LOSS_CLOSE_GRACE_MS
+    this.socketTimer.arm(closesBy, () => this.owner.endFault({ scope: 'loss' }))
   }
 
   private async completed(index: number): Promise<UploadReadOutcome> {
@@ -338,8 +386,9 @@ class UploadChain {
     if (state.tag === 'draining' && state.turn > state.maxIndex) state.done.resolve()
     await work
     const current = this.state as ChainState
-    if (current.tag === 'draining' || ((current.tag === 'active' || current.tag === 'tail') && this.owner.canReply()))
-      return 'ok'
+    if (current.tag === 'draining') return 'ok'
+    const answers = current.tag === 'active' || current.tag === 'tail'
+    if (answers && this.owner.canReply()) return 'ok'
     return 'no-wire'
   }
 
@@ -351,5 +400,11 @@ class UploadChain {
 
 function parsePageLeftUploadIndex(reason: string | undefined): number | undefined {
   const index = Number(reason?.match(PAGE_LEFT_UPLOAD_REASON)?.[1])
-  return index <= 0xffffffff ? index : undefined
+  if (index <= 0xffffffff) return index
+  return undefined
+}
+
+/** Whether `rawFrame` is its header alone, naming no channel and no seq, as a FIN is. */
+function isBareFrame(rawFrame: Uint8Array<ArrayBuffer>): boolean {
+  return rawFrame.byteLength === HEADER && readU16(rawFrame, 1) === 0 && readU32(rawFrame, SEQ_OFFSET) === 0
 }

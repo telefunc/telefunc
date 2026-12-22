@@ -41,6 +41,7 @@ import { REQUEST_KIND } from '../../wire/requestKind.js'
 import { postLeave } from './leave.js'
 
 import type { ClientChannelTransport, ClientConnectionOptions, MuxChannel } from './ClientConnection.js'
+import type { WireFetch } from './postWire.js'
 import type { TransportEnd } from './readAnswer.js'
 
 /** An attempt not open within 3 × the last open R is cut: TCP's first timeout from R (RFC 6298 §2.2)… */
@@ -91,8 +92,8 @@ interface SseTransportOwner extends TransportOwner {
 
 /** What the WebSocket transport also asks of its connection, for a page that leaves. */
 interface WsTransportOwner extends TransportOwner {
-  /** What the page sent that the server hasn't acknowledged: handed frames in handoff order, then queued frames in each
-   *  channel's order. */
+  /** What the page sent that the server hasn't acknowledged: handed frames in handoff
+   *  order, then queued frames in each channel's order. */
   unacknowledged(): Uint8Array<ArrayBuffer>[]
 }
 
@@ -942,7 +943,10 @@ class WireLifecycle
   /** Starts the idle timer on a live wire with no channel open and nothing queued; the transport drains first. */
   private startTtlIfIdle(): void {
     // The expired timer whose PING asked for the closed channels' frames holds till the server has them all.
-    if (this.idle?.confirming && this.channels.delivered) return void this.dispose()
+    if (this.idle?.confirming && this.channels.delivered) {
+      this.dispose()
+      return
+    }
     if (!this.connected || this.idle) return
     if (!this.sendQueue.idle || !this.channels.idle) return
     const idle: IdleTimer = {
@@ -956,7 +960,10 @@ class WireLifecycle
   private async disposeOnceDrained(idle: IdleTimer): Promise<void> {
     await this.transport.drained()
     if (this.idle !== idle || !this.channels.idle) return
-    if (this.channels.delivered) return void this.dispose()
+    if (this.channels.delivered) {
+      this.dispose()
+      return
+    }
     idle.confirming = true
     this.liveness.pingNow(this.transport)
   }
@@ -970,18 +977,21 @@ class WireLifecycle
   /** The page left for good: the server ends its session at once, whatever wire it holds or lost. */
   private leave(): void {
     const { lastAttempt } = this.exchange
-    // A socket that sent what its uploads may have lost says it in its close: a leave request could end the session
-    // before that arrives.
-    if (this.dispose('pageLeft') || lastAttempt === null) return
+    // A socket that sent what its uploads may have lost says it in its close: a leave
+    // request could end the session before that arrives.
+    const told = this.dispose('pageLeft')
+    if (told || lastAttempt === null) return
     const { session, fetchImpl, headers } = this.connectionOptions
-    postLeave({ url: session.requestUrl(REQUEST_KIND.LEAVE), fetchImpl, headers, leave: lastAttempt })
+    const url = session.requestUrl(REQUEST_KIND.LEAVE)
+    postLeave({ url, fetchImpl, headers, leave: lastAttempt })
   }
 
   unacknowledged(): Uint8Array<ArrayBuffer>[] {
     return [...this.channels.unacknowledged(), ...this.sendQueue.unhanded()]
   }
 
-  /** `pageLeft`: true where its socket told the server, with what the server hasn't acknowledged. */
+  /** `pageLeft`: true where its socket told the server, with what the server hasn't
+   *  acknowledged. */
   private dispose(reason?: 'pageLeft'): boolean {
     if (this.closed) return false
     globalThis.removeEventListener?.('pagehide', this.onPageHide)
@@ -1070,17 +1080,18 @@ function attemptAllowance(answeredMs: number): number {
 
 // ── Transport registry ──
 
+type CreateTransport = (options: ClientConnectionOptions, owner: WireLifecycle) => ClientChannelTransport
+
 const TRANSPORT_REGISTRY = {
-  [CHANNEL_TRANSPORT.WS]: ({ session, transports, fetchImpl, headers }, owner) =>
-    new WsTransport({
-      session,
-      // A WebSocket's uploads are SSE requests.
-      uploadRequests: transports.includes(CHANNEL_TRANSPORT.SSE) ? { fetchImpl, userHeaders: headers } : null,
-      owner,
-    }),
+  [CHANNEL_TRANSPORT.WS]: ({ session, transports, fetchImpl, headers }, owner) => {
+    // A WebSocket's uploads are SSE requests.
+    let uploadRequests: WireFetch | null = null
+    if (transports.includes(CHANNEL_TRANSPORT.SSE)) uploadRequests = { fetchImpl, userHeaders: headers }
+    return new WsTransport({ session, uploadRequests, owner })
+  },
   [CHANNEL_TRANSPORT.SSE]: ({ session, fetchImpl, headers }, owner) =>
     new SseTransport({ session, fetchImpl, userHeaders: headers, owner }),
-} satisfies Record<ChannelTransport, (options: ClientConnectionOptions, owner: WireLifecycle) => ClientChannelTransport>
+} satisfies Record<ChannelTransport, CreateTransport>
 
 /** The page reports `err` as uncaught, on its own, and goes on. */
 function reportUncaught(err: unknown): void {

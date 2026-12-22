@@ -64,10 +64,12 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   private readonly demands: Demands
   private readonly heldChannels: () => ReadonlyMap<number, ChannelHandle> | undefined
   private readonly attaching: ReadonlySet<ServerChannel>
-  /** `'pastBacklog'`: the ledger refused the wire its backlog, and its owner ends the wire: it hands nothing more.
-   *  `'sendFailed'`: the same, where the transport threw on a message. `'sealed'`: its last frame went behind what it
-   *  held (`seal`): it hands nothing more. `'closed'`: the wire closed: it takes no new sends and holds nothing but the
-   *  channels' ends kept in `lastEnds`, which go to the socket ahead of its close. */
+  /** `'pastBacklog'`: the ledger refused the wire its backlog, and its owner ends the
+   *  wire: it hands nothing more. `'sendFailed'`: the same, where the transport threw on
+   *  a message. `'sealed'`: its last frame went behind what it held (`seal`): it hands
+   *  nothing more. `'closed'`: the wire closed: it takes no new sends and holds nothing
+   *  but the channels' ends kept in `lastEnds`, which go to the socket ahead of its
+   *  close. */
   private state: 'open' | 'pastBacklog' | 'sendFailed' | 'sealed' | 'closed' = 'open'
   /** What may be written before the backlog is measured again (`measureBacklogRoom`). */
   private backlogRoom = 0
@@ -254,8 +256,9 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     return this.queue.dropUngiven(ix) + lossy.count()
   }
 
-  /** Hands the transport a message of the socket's. The owner is told of one it throws on after the turn, as a close
-   *  within it would leave the copies the socket's sender goes on counting. */
+  /** Hands the transport a message of the socket's. The owner is told of one it throws on
+   *  after the turn, as a close within it would leave the copies the socket's sender goes
+   *  on counting. */
   private sendNow(message: Uint8Array<ArrayBuffer>): void {
     if (this.state === 'sendFailed') return
     try {

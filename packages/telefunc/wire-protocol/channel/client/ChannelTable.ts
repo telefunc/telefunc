@@ -134,12 +134,13 @@ class ChannelTable {
     this.records.get(ix)?.replay.acknowledge(lastSeq)
   }
 
-  /** What the page sent that the server hasn't acknowledged, in the order the page handed it. A channel the server
-   *  ended, or whose replay let some go, adds none. */
+  /** What the page sent that the server hasn't acknowledged, in the order the page handed
+   *  it. A channel the server ended, or whose replay let some go, adds none. */
   unacknowledged(): Uint8Array<ArrayBuffer>[] {
     const entries: ReplayEntry[] = []
     for (const { replay } of this.records.values()) {
-      for (const entry of replay.getAfter(replay.acknowledged, replay.seq) ?? []) entries.push(entry)
+      const unacknowledged = replay.getAfter(replay.acknowledged, replay.seq) ?? []
+      for (const entry of unacknowledged) entries.push(entry)
     }
     return entries.sort((a, b) => a.handed - b.handed).map(({ frame }) => frame)
   }

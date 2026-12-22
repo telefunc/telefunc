@@ -132,7 +132,8 @@ function encodeRequestEnvelope(metadataSerialized: string, parts: RequestEnvelop
  *  - `streamResponse`: opens the server→client `text/event-stream` downstream wire.
  *  - `streamRequest`: the long-lived client→server upload POST. Its body never ends, so the
  *    server emits `reconciled` inline instead of deferring.
- *  - `uplink`: an indexed streaming upload for a Cloudflare WebSocket, with the upload chain ID in `connId`. */
+ *  - `uplink`: an indexed streaming upload for a Cloudflare WebSocket, with the upload
+ *    chain ID in `connId`. */
 type SseRequestMetadata =
   | { connId: string; kind: 'batch' | 'streamResponse' | 'streamRequest' }
   | { connId: string; kind: 'uplink'; index: number }
@@ -142,7 +143,8 @@ const CONN_ID_MAX_LENGTH = 128
 
 const SSE_REQUEST_FLAGS = ['streamResponse', 'streamRequest'] as const satisfies SseRequestMetadata['kind'][]
 
-/** The metadata as sent: `{ connId }` for `batch`, `{ connId, uplink }` for an indexed upload, or a kind flag. */
+/** The metadata as sent: `{ connId }` for `batch`, `{ connId, uplink }` for an indexed
+ *  upload, or a kind flag. */
 type WireSseRequestMetadata =
   | { connId: string }
   | { connId: string; uplink: number }
@@ -150,7 +152,8 @@ type WireSseRequestMetadata =
       [Kind in (typeof SSE_REQUEST_FLAGS)[number]]: { connId: string } & Record<Kind, true>
     }[(typeof SSE_REQUEST_FLAGS)[number]]
 
-/** `[u32 length][metadata UTF-8]`: streamed directly on uploads or prefixed to a Blob by `encodeSseRequest`. */
+/** `[u32 length][metadata UTF-8]`: streamed directly on uploads or prefixed to a Blob by
+ *  `encodeSseRequest`. */
 function encodeSseRequestMetadata(metadata: WireSseRequestMetadata): Uint8Array<ArrayBuffer> {
   const bytes = textEncoder.encode(JSON.stringify(metadata))
   const out = new Uint8Array(U32_SIZE + bytes.byteLength)
