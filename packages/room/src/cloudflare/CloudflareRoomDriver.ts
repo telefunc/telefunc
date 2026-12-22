@@ -34,7 +34,7 @@ import type {
   RoomSubscriptionSource,
   ExpiringCellsRead,
 } from '../backend/contract.js'
-import type { BackendReceiver, CloudflarePlaneKit, DriverAttempt, OrderingInfo } from 'telefunc/__internal'
+import type { BackendReceiver, CloudflarePlaneKit, DriverAttempt, Invoke, OrderingInfo } from 'telefunc/__internal'
 import {
   CLOUDFLARE_BUCKETS,
   ChannelOverflowError,
@@ -218,11 +218,7 @@ class CloudflareRoomDriver implements RoomDriver {
     return []
   }
 
-  private call<T>(
-    roomId: string,
-    invoke: (authority: CloudflareRoomAuthorityStub) => Promise<T>,
-    bytes?: number,
-  ): Promise<T> {
+  private call<T>(roomId: string, invoke: Invoke<CloudflareRoomAuthorityStub, T>, bytes?: number): Promise<T> {
     const session = currentRoomSessionSubscriptions()
     if (session === null) return rowLimited(invoke(this.stub(roomId)))
     return rowLimited(session.callAuthority(roomId, invoke, { bytes }))

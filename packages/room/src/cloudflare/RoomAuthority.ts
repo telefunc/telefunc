@@ -29,7 +29,6 @@ import { cellSelection, retainedSelection } from '../backend/contract.js'
 import {
   LEASE_CALL_DEADLINE_MS,
   type BroadcastDelivery,
-  type CloudflareLinks,
   getOrCreate,
   leaseRegistered,
   Leases,
@@ -52,7 +51,7 @@ import {
   type OperationValue,
   type RoomOperationRequest,
 } from '../server/store/roomOperations.js'
-import { decodeRoomRecord, encodeRoomRecord, lostReason } from '../server/lanes/lanes.js'
+import { SEMANTIC_LANE, decodeRoomRecord, encodeRoomRecord, lostReason } from '../server/lanes/lanes.js'
 import { ROOM_CLOUDFLARE_PREFIX, ROOM_TOMBSTONE_TTL_MS } from '../server/common/constants.js'
 import { fieldsOf, numberOf, textOf } from '../shared/readers.js'
 import { reportLaneLost } from '../server/common/config.js'
@@ -198,7 +197,6 @@ type RenewWire = 'renewed' | 'lapsed' | 'dropped'
 const ROOM_MAINTENANCE_RETRY_MS = 30_000
 /** When the alarm hands on a stored commit whose hand-on this run of the object hasn't settled. */
 const ROOM_HANDOFF_RESUME_MS = 10_000
-const SEMANTIC_LANE: LaneId = { kind: 'semantic' }
 const CONTROL_LANE_KEY = encodeLaneKey(OPERATION_COMMIT_LANE)
 
 type CommitSnapshot = {
@@ -214,7 +212,7 @@ class RoomAuthority {
   private readonly regions: CloudflareRegions
   /** Its calls to its listing's region directory, which reach it in the order the listing
    *  changed. */
-  private readonly links: CloudflareLinks
+  private readonly links: CloudflareExtensionKit['links']
   /** The listing's versions this run is sending, one call at a time, until none is unsent. */
   private showing: Promise<void> | null = null
   private directoryUnavailable = false

@@ -102,14 +102,10 @@ function isOverloaded(error: unknown): boolean {
 
 function carriedError(error: unknown): CarriedError {
   const marks: ErrorMarks = {}
-  if (typeof error === 'object' && error !== null) {
-    if (hasProp(error, 'remote', 'boolean')) marks.remote = error.remote
-    if (hasProp(error, 'retryable', 'boolean')) marks.retryable = error.retryable
-    if (hasProp(error, 'overloaded', 'boolean')) marks.overloaded = error.overloaded
-    if (hasProp(error, 'durableObjectId', 'string')) {
-      marks.durableObjectId = error.durableObjectId
-    }
-  }
+  if (hasProp(error, 'remote', 'boolean')) marks.remote = error.remote
+  if (hasProp(error, 'retryable', 'boolean')) marks.retryable = error.retryable
+  if (hasProp(error, 'overloaded', 'boolean')) marks.overloaded = error.overloaded
+  if (hasProp(error, 'durableObjectId', 'string')) marks.durableObjectId = error.durableObjectId
   return { error, marks }
 }
 

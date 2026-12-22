@@ -11,7 +11,6 @@ export {
 export type {
   CloudflareExtensionDurableObject,
   CloudflareExtensionKit,
-  CloudflareLinks,
   CloudflareMember,
   CloudflarePlaneKit,
   CloudflareRegions,
@@ -55,7 +54,7 @@ type CloudflareRegions = {
 
 type CloudflareLinks = {
   call: Links['call']
-  pausedFor(target: string): number
+  pausedFor: Links['pausedFor']
 }
 
 /** What an extension's Durable Object gets from Telefunc. */

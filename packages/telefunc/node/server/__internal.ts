@@ -83,7 +83,6 @@ export {
 } from '../../wire-protocol/adapter/cloudflare/extensions.js'
 export type {
   CloudflareExtensionKit,
-  CloudflareLinks,
   CloudflareMember,
   CloudflarePlaneKit,
   CloudflareRegions,
