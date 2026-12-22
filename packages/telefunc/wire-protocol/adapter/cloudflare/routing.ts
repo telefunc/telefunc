@@ -66,6 +66,15 @@ function readLocationBucket(bucket: string): LocationBucket {
   return known
 }
 
+/** Builds the concrete session Durable Object name for one bucket-local shard ordinal. */
+function getSessionShardName(baseInstanceName: string, locationBucket: LocationBucket, shardOrdinal: number): string {
+  assert(
+    Number.isInteger(shardOrdinal) && shardOrdinal >= 0,
+    `Cloudflare session shard ordinal must be a non-negative integer. Received ${String(shardOrdinal)}.`,
+  )
+  return `${baseInstanceName}-shard-${locationBucket}-${shardOrdinal}`
+}
+
 /**
  * Derives a session shard target from the session's home, else the request's Cloudflare location metadata, and the
  * current scale.
@@ -88,7 +97,7 @@ function resolveSessionRoutingTarget(
   }
   // By the session's token, so its calls and channels reach one shard of its region.
   const shardOrdinal = getDeterministicKeyBucketIndex(token, getBucketScale(scale, locationBucket))
-  const sessionInstanceName = `${baseInstanceName}-shard-${locationBucket}-${shardOrdinal}`
+  const sessionInstanceName = getSessionShardName(baseInstanceName, locationBucket, shardOrdinal)
 
   return { sessionInstanceName, locationBucket }
 }
@@ -171,8 +180,10 @@ function getScaleCountForBucket(scale: CloudflareScale | undefined, locationBuck
     return count
   }
 
-  const { [locationBucket]: count = 0 } = scale
-  return count
+  const exactCount = scale[locationBucket]
+  if (exactCount !== undefined) return exactCount
+
+  return 0
 }
 
 /**
