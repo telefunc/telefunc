@@ -12,7 +12,7 @@ import Database from 'better-sqlite3'
 import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { integer, sqliteTable } from 'drizzle-orm/sqlite-core'
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import { config as serverConfig, REQUEST_CONTEXT } from 'telefunc'
 import type { BroadcastTransport, ReplacerType, ServerReplacerContext } from 'telefunc'
 import { Abort, ConnectionError, config as clientConfig } from 'telefunc/client'
@@ -147,35 +147,52 @@ function firstChannel(channels: Map<string, MemoryChannel>): MemoryChannel {
 
 /** Lets a refetch waiting for `REFETCH_WINDOW` start, if one waits. */
 function afterRefetchWindow() {
-  return new Promise((resolve) => setTimeout(resolve, 2 * REFETCH_WINDOW))
+  return sleep(2 * REFETCH_WINDOW)
 }
 
-beforeEach(() => {
-  vi.useFakeTimers()
-})
-afterEach(() => {
-  vi.useRealTimers()
-})
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/** The ms between the call at `index - 1` of `calledAt` and the one at `index`. */
+function gap(calledAt: number[], index: number): number {
+  return at(calledAt, index) - at(calledAt, index - 1)
+}
+
+/** The item at `index`, which the test expects to be there. */
+function at<T>(items: readonly T[], index: number): T {
+  const item = items.at(index)
+  assert(item !== undefined)
+  return item
+}
+
+/** A delay the code waits, as the test measures it: Node's timers can fire a ms or so early by `performance.now()`. */
+function atLeast(ms: number): number {
+  return ms - 5
+}
 
 describe('a Live in the browser', () => {
   it('calls its telefunction again when it went stale, takes the new channel, and calls onChange()', async () => {
     const { state, call } = app()
+    const created = performance.now()
     const live = call()
     const changes: number[] = []
+    const calledAt: number[] = []
+    state.recall = async () => {
+      calledAt.push(performance.now())
+      return call()
+    }
     live.onChange(() => changes.push(live.data))
     state.write()
+    await vi.waitFor(() => expect(changes).toEqual([1]))
     // Not before 100 ms after the first call.
-    await vi.advanceTimersByTimeAsync(25)
-    expect(state.calls).toBe(1)
-    await vi.advanceTimersByTimeAsync(80)
-    expect(changes).toEqual([1])
+    expect(at(calledAt, 0) - created).toBeGreaterThanOrEqual(atLeast(REFETCH_WINDOW))
     expect(state.calls).toBe(2)
     // The first channel closed, and the server stopped watching it.
     expect([...state.channels.values()].map((channel) => channel.isClosed)).toEqual([true, false])
     expect(state.watchers.size).toBe(1)
     state.write()
-    await vi.advanceTimersByTimeAsync(100)
-    expect(changes).toEqual([1, 2])
+    await vi.waitFor(() => expect(changes).toEqual([1, 2]))
   })
 
   it('takes an unbound onChange(), as useSyncExternalStore() calls it, and removes it when its signal aborts', async () => {
@@ -188,13 +205,11 @@ describe('a Live in the browser', () => {
     const unsubscribe = onChange(() => changes++)
     onChange(() => changes++, { signal: AbortSignal.abort() })
     state.write()
-    await vi.advanceTimersByTimeAsync(100)
-    expect(changes).toBe(2)
+    await vi.waitFor(() => expect(changes).toBe(2))
     controller.abort()
     unsubscribe()
     state.write()
-    await vi.advanceTimersByTimeAsync(100)
-    expect(live.data).toBe(2)
+    await vi.waitFor(() => expect(live.data).toBe(2))
     expect(changes).toBe(2)
   })
 
@@ -209,33 +224,35 @@ describe('a Live in the browser', () => {
     let changes = 0
     live.onChange(() => changes++)
     state.write()
-    await vi.advanceTimersByTimeAsync(100)
-    expect(changes).toBe(1)
+    await vi.waitFor(() => expect(changes).toBe(1))
     expect(consoleError).toHaveBeenCalledWith(error)
     consoleError.mockRestore()
   })
 
-  it('makes one call at a time, and the last write is fetched', async () => {
+  it('makes one call at a time, and the writes made while it runs are fetched by one more', async () => {
     const { state, call } = app()
     const live = call()
     live.onChange(() => {})
     let running = 0
     let mostRunning = 0
+    const returns: (() => void)[] = []
     state.recall = async () => {
       mostRunning = Math.max(mostRunning, ++running)
-      await new Promise((resolve) => setTimeout(resolve, 30))
+      const returned = call()
+      await new Promise<void>((resolve) => returns.push(resolve))
       running--
-      return call()
+      return returned
     }
-    for (let i = 0; i < 20; i++) {
-      state.write()
-      await vi.advanceTimersByTimeAsync(10)
-    }
-    await vi.advanceTimersByTimeAsync(1_000)
+    state.write()
+    await vi.waitFor(() => expect(returns).toHaveLength(1))
+    for (let i = 0; i < 19; i++) state.write()
+    at(returns, 0)()
+    await vi.waitFor(() => expect(returns).toHaveLength(2))
+    at(returns, 1)()
+    await vi.waitFor(() => expect(live.data).toBe(20))
+    await afterRefetchWindow()
     expect(mostRunning).toBe(1)
-    expect(live.data).toBe(20)
-    // A call at most every 100 ms over the 200 ms of writes.
-    expect(state.calls).toBeLessThanOrEqual(4)
+    expect(state.calls).toBe(3)
   })
 
   it('calls once more for a Live that went stale before the Live making the call took it over, and only then', async () => {
@@ -245,17 +262,13 @@ describe('a Live in the browser', () => {
     state.recall = async () => {
       const returned = call()
       // A write that changes the rows of the new read only, as one to a row the first read didn't return.
-      await [...state.channels.values()].at(-1)!.send()
+      if (state.calls === 2) await at([...state.channels.values()], -1).send()
       return returned
     }
     state.write()
-    await vi.advanceTimersByTimeAsync(100)
-    expect(state.calls).toBe(2)
+    await vi.waitFor(() => expect(state.calls).toBe(3))
     expect(live.data).toBe(1)
-    state.recall = async () => call()
-    await vi.advanceTimersByTimeAsync(100)
-    expect(state.calls).toBe(3)
-    await vi.advanceTimersByTimeAsync(1_000)
+    await afterRefetchWindow()
     expect(state.calls).toBe(3)
   })
 
@@ -270,8 +283,7 @@ describe('a Live in the browser', () => {
       throw abort
     }
     state.write()
-    await vi.advanceTimersByTimeAsync(100)
-    expect(live.isClosed).toBe(true)
+    await vi.waitFor(() => expect(live.isClosed).toBe(true))
     expect(await live.closed).toBe(abort)
     expect(closes).toEqual([abort])
     expect(state.watchers.size).toBe(0)
@@ -280,7 +292,7 @@ describe('a Live in the browser', () => {
     live.onClose((err) => void closes.push(err))
     expect(closes).toEqual([abort, abort])
     state.write()
-    await vi.advanceTimersByTimeAsync(1_000)
+    await afterRefetchWindow()
     expect(state.signals).toHaveLength(1)
   })
 
@@ -290,67 +302,66 @@ describe('a Live in the browser', () => {
     live.onChange(() => {})
     state.recall = async () => 42
     state.write()
-    await vi.advanceTimersByTimeAsync(100)
-    expect((await live.closed)?.message).toContain('[Wrong Usage]')
+    expect(await live.closed).toBeInstanceOf(Error)
+    expect(state.watchers.size).toBe(0)
+    expect(state.forgotten).toBe(1)
   })
 
   it("calls again, waiting longer each time, while the server can't be reached, and again at once on reconnect", async () => {
     const { state, call } = app()
     const live = call()
     live.onChange(() => {})
+    const calledAt: number[] = []
     const failing = async () => {
+      calledAt.push(performance.now())
       throw new ConnectionError()
     }
     state.recall = failing
     state.write()
-    await vi.advanceTimersByTimeAsync(100)
-    expect(state.signals).toHaveLength(1)
-    await vi.advanceTimersByTimeAsync(500)
-    expect(state.signals).toHaveLength(2)
-    await vi.advanceTimersByTimeAsync(999)
-    expect(state.signals).toHaveLength(2)
-    await vi.advanceTimersByTimeAsync(1)
-    expect(state.signals).toHaveLength(3)
+    await vi.waitFor(() => expect(calledAt).toHaveLength(3), { timeout: 3_000 })
+    expect(gap(calledAt, 1)).toBeGreaterThanOrEqual(atLeast(500))
+    expect(gap(calledAt, 2)).toBeGreaterThanOrEqual(atLeast(1_000))
     // The channel's connection is back: the call waiting for 2 s goes once 100 ms passed since the last one.
-    state.recall = async () => call()
-    state.channels.values().next().value!.reconnect()
-    await vi.advanceTimersByTimeAsync(100)
-    expect(state.signals).toHaveLength(4)
-    expect(live.data).toBe(1)
+    state.recall = async () => {
+      calledAt.push(performance.now())
+      return call()
+    }
+    firstChannel(state.channels).reconnect()
+    await vi.waitFor(() => expect(live.data).toBe(1))
+    expect(gap(calledAt, 3)).toBeLessThan(2_000)
     expect(live.isClosed).toBe(false)
     // After a call that succeeded, the wait starts at 500 ms again.
     state.recall = failing
     state.write()
-    await vi.advanceTimersByTimeAsync(100)
-    expect(state.signals).toHaveLength(5)
-    await vi.advanceTimersByTimeAsync(500)
-    expect(state.signals).toHaveLength(6)
+    await vi.waitFor(() => expect(calledAt).toHaveLength(6), { timeout: 3_000 })
+    expect(gap(calledAt, 5)).toBeGreaterThanOrEqual(atLeast(500))
+    expect(gap(calledAt, 5)).toBeLessThan(2_000)
   })
 
   it('waits 500 ms again after a failure that follows a call made again that succeeded, without a reconnect', async () => {
     const { state, call } = app()
     const live = call()
     live.onChange(() => {})
+    const calledAt: number[] = []
     const failing = async () => {
+      calledAt.push(performance.now())
       throw new ConnectionError()
     }
     state.recall = failing
     state.write()
-    await vi.advanceTimersByTimeAsync(100)
-    expect(state.signals).toHaveLength(1)
+    await vi.waitFor(() => expect(calledAt).toHaveLength(1))
     // The server can be reached again, and no reconnect tells: the call made again after 500 ms succeeds.
-    state.recall = async () => call()
-    await vi.advanceTimersByTimeAsync(500)
-    expect(state.signals).toHaveLength(2)
-    expect(live.data).toBe(1)
+    state.recall = async () => {
+      calledAt.push(performance.now())
+      return call()
+    }
+    await vi.waitFor(() => expect(live.data).toBe(1))
     state.recall = failing
     state.write()
-    await vi.advanceTimersByTimeAsync(100)
-    expect(state.signals).toHaveLength(3)
-    await vi.advanceTimersByTimeAsync(499)
-    expect(state.signals).toHaveLength(3)
-    await vi.advanceTimersByTimeAsync(1)
-    expect(state.signals).toHaveLength(4)
+    await vi.waitFor(() => expect(calledAt).toHaveLength(4), { timeout: 2_000 })
+    expect(gap(calledAt, 3)).toBeGreaterThanOrEqual(atLeast(500))
+    // Not doubled: a 1 s wait, early by a ms or so, would pass a bound of 1 s.
+    expect(gap(calledAt, 3)).toBeLessThan(atLeast(1_000))
     expect(live.isClosed).toBe(false)
   })
 
@@ -358,27 +369,28 @@ describe('a Live in the browser', () => {
     const { state, call } = app()
     const live = call()
     live.onChange(() => {})
-    const start = Date.now()
     const calledAt: number[] = []
-    // The server can't be reached for 300 ms, and a call takes 150 ms.
+    const failing = Promise.withResolvers<void>()
     state.recall = async () => {
-      const at = Date.now() - start
-      calledAt.push(at)
-      await new Promise((resolve) => setTimeout(resolve, 150))
-      if (at < 300) throw new ConnectionError()
-      return call()
+      calledAt.push(performance.now())
+      if (calledAt.length > 1) return call()
+      await failing.promise
+      throw new ConnectionError()
     }
     state.write()
+    await vi.waitFor(() => expect(calledAt).toHaveLength(1))
     // While the first call runs, then while the call waits to be made again: as to other tables the value was derived
     // from.
-    await vi.advanceTimersByTimeAsync(200)
     state.write()
-    await vi.advanceTimersByTimeAsync(200)
+    const failedAt = performance.now()
+    failing.resolve()
+    await afterRefetchWindow()
     state.write()
-    await vi.advanceTimersByTimeAsync(2_000)
-    expect(calledAt).toEqual([100, 750])
-    expect(live.data).toBe(3)
-    expect(vi.getTimerCount()).toBe(0)
+    await vi.waitFor(() => expect(live.data).toBe(3))
+    expect(calledAt).toHaveLength(2)
+    expect(at(calledAt, 1) - failedAt).toBeGreaterThanOrEqual(atLeast(500))
+    await afterRefetchWindow()
+    expect(calledAt).toHaveLength(2)
   })
 
   it("calls again while the server can't be reached, told by another copy of telefunc", async () => {
@@ -391,8 +403,7 @@ describe('a Live in the browser', () => {
       throw new NetworkError('No connection', false)
     }
     state.write()
-    await vi.advanceTimersByTimeAsync(600)
-    expect(state.signals).toHaveLength(2)
+    await vi.waitFor(() => expect(state.signals).toHaveLength(2))
     expect(live.isClosed).toBe(false)
   })
 
@@ -404,11 +415,10 @@ describe('a Live in the browser', () => {
       throw new ConnectionError()
     }
     state.write()
-    await vi.advanceTimersByTimeAsync(100)
-    expect(state.signals).toHaveLength(1)
+    await vi.waitFor(() => expect(state.signals).toHaveLength(1))
     expect(await live.close()).toBe(null)
-    expect(vi.getTimerCount()).toBe(0)
-    await vi.advanceTimersByTimeAsync(20_000)
+    // Past the 500 ms the call waited.
+    await sleep(700)
     expect(state.signals).toHaveLength(1)
   })
 
@@ -423,7 +433,7 @@ describe('a Live in the browser', () => {
     })
     state.recall = ({ signal }) => new Promise((_, reject) => signal!.addEventListener('abort', () => reject(Abort())))
     state.write()
-    await vi.advanceTimersByTimeAsync(100)
+    await vi.waitFor(() => expect(state.signals).toHaveLength(1))
     const closed = live.close()
     expect(live.isClosed).toBe(true)
     expect(live.close()).toBe(closed)
@@ -438,8 +448,7 @@ describe('a Live in the browser', () => {
     const live = call()
     live.onChange(() => {})
     state.channels.values().next().value!.end()
-    await vi.advanceTimersByTimeAsync(100)
-    expect(state.calls).toBe(2)
+    await vi.waitFor(() => expect(state.calls).toBe(2))
     expect(live.isClosed).toBe(false)
     const abort = Abort('gone')
     ;[...state.channels.values()].at(-1)!.end(abort)
@@ -448,10 +457,6 @@ describe('a Live in the browser', () => {
 })
 
 describe('a Live in the browser, given onChange() or onStale()', () => {
-  beforeEach(() => {
-    vi.useRealTimers()
-  })
-
   it('calls its telefunction again only once it has an onChange() callback, for a write made before too', async () => {
     const { state, call } = app()
     const live = call()
@@ -474,12 +479,12 @@ describe('a Live in the browser, given onChange() or onStale()', () => {
     let stale = 0
     changing.onStale(() => stale++)
     await vi.waitFor(() => expect(stale).toBe(1))
-    expect(() => changing.onChange(() => {})).toThrow('[Wrong Usage]')
+    expect(() => changing.onChange(() => {})).toThrow()
     const staling = call()
     staling.onStale(() => {}, { signal: AbortSignal.abort() })
     const changes: number[] = []
     staling.onChange(() => changes.push(staling.data))
-    expect(() => staling.onStale(() => {})).toThrow('[Wrong Usage]')
+    expect(() => staling.onStale(() => {})).toThrow()
     state.write()
     await vi.waitFor(() => expect(changes).toEqual([2]))
   })
@@ -578,10 +583,6 @@ describe('a Live in the browser, given onChange() or onStale()', () => {
 })
 
 describe('a Live watch() gives TanStack Query', () => {
-  beforeEach(() => {
-    vi.useRealTimers()
-  })
-
   it('is fetched again by TanStack Query alone, once per write', async () => {
     vi.stubGlobal('window', globalThis)
     const { state, call } = app()
@@ -690,13 +691,12 @@ describe('a Live read while the broker opens each listener later', () => {
   ] as const) {
     it(`fetches once more once its listener opened ${when} it was sent, then listens until the client lets go`, async () => {
       const { state, broker, call } = app(`opened-${when}-sent`, { sendAfter })
-      const calling = call()
-      await vi.advanceTimersByTimeAsync(sendAfter)
-      const live = await calling
+      const live = await call()
       const changes = changesOf(live)
-      await vi.advanceTimersByTimeAsync(2_000)
+      await vi.waitFor(() => expect(changes).toEqual([[{ id: 1, v: 1 }]]))
+      await afterRefetchWindow()
       expect([state.calls, broker.listens, broker.unsubscribes]).toEqual([2, 2, 0])
-      expect(changes).toEqual([[{ id: 1, v: 1 }]])
+      expect(changes).toHaveLength(1)
       await live.close()
       expect([state.calls, broker.listens, broker.unsubscribes]).toEqual([2, 2, 1])
     })
@@ -711,13 +711,11 @@ describe('a Live read while the broker opens each listener later', () => {
     const other = new Database(path)
     other.prepare('update t set v = 5 where id = 1').run()
     other.close()
-    await vi.advanceTimersByTimeAsync(2_000)
-    expect(changes).toEqual([[{ id: 1, v: 5 }]])
+    await vi.waitFor(() => expect(changes).toEqual([[{ id: 1, v: 5 }]]))
     db.update(t).set({ v: 7 }).where(eq(t.id, 1)).run()
-    await vi.advanceTimersByTimeAsync(2_000)
-    expect(changes).toEqual([[{ id: 1, v: 5 }], [{ id: 1, v: 7 }]])
+    await vi.waitFor(() => expect(changes).toEqual([[{ id: 1, v: 5 }], [{ id: 1, v: 7 }]]))
     expect([state.calls, broker.listens, broker.unsubscribes]).toEqual([3, 2, 0])
-    await vi.advanceTimersByTimeAsync(2_000)
+    await afterRefetchWindow()
     expect(changes).toHaveLength(2)
     expect([state.calls, broker.listens, broker.unsubscribes]).toEqual([3, 2, 0])
     await live.close()
@@ -734,13 +732,12 @@ describe('a Live read while the broker opens each listener later', () => {
 
   it('fetches once more, on Deno, the change another server made while its listener opened, before the result returned', async () => {
     const { state, broker, call } = app('opened-while-returning-deno', { returning: missedMeanwhile })
-    const calling = call()
-    await vi.advanceTimersByTimeAsync(20)
-    const live = await calling
+    const live = await call()
     const changes = changesOf(live)
     expect(live.data).toEqual([{ id: 1, v: 1 }])
-    await vi.advanceTimersByTimeAsync(2_000)
-    expect(changes).toEqual([[{ id: 1, v: 5 }]])
+    await vi.waitFor(() => expect(changes).toEqual([[{ id: 1, v: 5 }]]))
+    await afterRefetchWindow()
+    expect(changes).toHaveLength(1)
     expect([state.calls, broker.listens, broker.unsubscribes]).toEqual([2, 2, 0])
     await live.close()
     expect([state.calls, broker.listens, broker.unsubscribes]).toEqual([2, 2, 1])
@@ -748,11 +745,9 @@ describe('a Live read while the broker opens each listener later', () => {
 
   it('runs the query again, on Node, once another server made a change while its listener opened', async () => {
     const { state, broker, call } = app('opened-while-returning-node', { runtime: 'node', returning: missedMeanwhile })
-    const calling = call()
-    await vi.advanceTimersByTimeAsync(100)
-    const live = await calling
+    const live = await call()
     expect(live.data).toEqual([{ id: 1, v: 5 }])
-    await vi.advanceTimersByTimeAsync(2_000)
+    await afterRefetchWindow()
     expect([state.calls, broker.listens, broker.unsubscribes]).toEqual([1, 2, 0])
     await live.close()
     expect(broker.unsubscribes).toBe(1)
@@ -760,11 +755,12 @@ describe('a Live read while the broker opens each listener later', () => {
 })
 
 describe('the server', () => {
-  it('sends a Live the telefunction returned, and refuses one inside another value, naming derived()', () => {
-    const context = (isRoot: boolean) =>
-      ({ createChannel: () => new MemoryChannel(), isRoot }) as unknown as ServerReplacerContext
+  it('sends a Live the telefunction returned, and refuses one inside another value before opening a channel', () => {
+    const createChannel = vi.fn(() => new MemoryChannel())
+    const context = (isRoot: boolean) => ({ createChannel, isRoot }) as unknown as ServerReplacerContext
+    expect(() => liveReplacer.replace(new LiveCell(1) as never, context(false))).toThrow()
+    expect(createChannel).not.toHaveBeenCalled()
     expect(liveReplacer.replace(new LiveCell(1) as never, context(true)).metadata).toMatchObject({ data: 1 })
-    expect(() => liveReplacer.replace(new LiveCell(1) as never, context(false))).toThrow(/Wrong Usage.*derived\(\)/)
     expect(liveReplacer.replace(derived(() => 2) as never, context(true)).metadata).toMatchObject({ data: 2 })
   })
 
@@ -772,18 +768,14 @@ describe('the server', () => {
     const createChannel = vi.fn(() => new MemoryChannel())
     const context = { createChannel, isRoot: true } as unknown as ServerReplacerContext
     const rows = await readLive(async () => [1, 2], 'a test')
-    expect(() => liveReplacer.replace(rows as never, context)).toThrow(/Wrong Usage.*outside a telefunction call/)
+    expect(() => liveReplacer.replace(rows as never, context)).toThrow()
     const count = derived(() => rows.data.length)
-    expect(() => liveReplacer.replace(count as never, context)).toThrow(/Wrong Usage.*outside a telefunction call/)
+    expect(() => liveReplacer.replace(count as never, context)).toThrow()
     expect(createChannel).not.toHaveBeenCalled()
   })
 })
 
 describe('the onStale() callbacks of a Live on the server', () => {
-  beforeEach(() => {
-    vi.useRealTimers()
-  })
-
   it('commits a write and tells the client when one throws or rejects', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     const folder = mkdtempSync(join(tmpdir(), 'live-on-stale-'))

@@ -65,13 +65,16 @@ const todo2: Change = {
   new: { id: '2', done: 't' },
 }
 
+/** Lets the listeners a feed stopped or replaced go. */
+function nextTask() {
+  return new Promise((resolve) => setTimeout(resolve, 0))
+}
+
 describe('ChangeFeed', () => {
   beforeEach(() => {
-    vi.useFakeTimers()
     vi.spyOn(console, 'error').mockImplementation(() => {})
   })
   afterEach(() => {
-    vi.useRealTimers()
     vi.restoreAllMocks()
   })
 
@@ -159,7 +162,7 @@ describe('ChangeFeed', () => {
     first.deliver(1, todo1)
     first.deliver(2, todo2)
     config.broadcast.transport = second.transport
-    await vi.advanceTimersByTimeAsync(0)
+    await nextTask()
     feed.watch(['public.todos'])
     second.deliver(1, todo1)
     second.deliver(2, todo2)
@@ -173,28 +176,30 @@ describe('ChangeFeed', () => {
     const [first, second] = [feed.watch(['*', 'public.todos']), feed.watch(['*', 'public.todos'])]
     first.release()
     first.release()
-    await vi.advanceTimersByTimeAsync(0)
+    await nextTask()
     expect(listened()).toEqual(['@telefunc/live:app:*', '@telefunc/live:app:public.todos'])
     second.release()
-    await vi.advanceTimersByTimeAsync(0)
+    await nextTask()
     expect(listened()).toEqual(['@telefunc/live:app:*'])
     feed.watch(['public.todos'])
-    await vi.advanceTimersByTimeAsync(0)
+    await nextTask()
     expect(listened()).toEqual(['@telefunc/live:app:*', '@telefunc/live:app:public.todos'])
     expect(received).toEqual([])
   })
 
   for (const failure of ['throws', 'never settles'] as const) {
-    it(`sends a change again once its publish ${failure}`, async () => {
+    it(`sends a change again once its publish ${failure}`, { timeout: 20_000 }, async () => {
       const transport = failingOnce(failure)
       const received: Change[] = []
       const writer = new ChangeFeed(transport, 'app', () => {})
       const reader = new ChangeFeed(transport, 'app', (changes) => received.push(...changes))
       reader.watch(['public.todos'])
+      const start = performance.now()
       writer.publish([todo1])
       writer.publish([todo2])
-      await vi.advanceTimersByTimeAsync(20_000)
-      expect(received).toEqual([todo1, todo2])
+      await vi.waitFor(() => expect(received).toEqual([todo1, todo2]), { timeout: 15_000 })
+      // A publish that never settles is given up on after 10 s.
+      if (failure === 'never settles') expect(performance.now() - start).toBeGreaterThanOrEqual(10_000 - 5)
     })
   }
 })

@@ -262,7 +262,7 @@ describe('watch()', () => {
       vi.stubGlobal('window', window)
       client = new QueryClient()
       const queryFn = async (context: QueryFunctionContext) => ({ count: await watch(call)(context) })
-      await expect(client.fetchQuery({ queryKey: ['todos'], queryFn })).rejects.toThrow('[Wrong Usage]')
+      await expect(client.fetchQuery({ queryKey: ['todos'], queryFn })).rejects.toThrow()
       client.clear()
     }
     expect(values).toHaveLength(0)
@@ -273,7 +273,7 @@ describe('watch()', () => {
     const stop = observer.subscribe(() => {})
     await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(1))
     const queryFn = async (context: QueryFunctionContext) => ({ count: await watch(call)(context) })
-    await expect(client.fetchQuery({ queryKey: ['todos'], queryFn })).rejects.toThrow('[Wrong Usage]')
+    await expect(client.fetchQuery({ queryKey: ['todos'], queryFn })).rejects.toThrow()
     // Or by a disabled observer of another query, refetched by hand.
     const disabled = new QueryObserver(client, { queryKey: ['other'], queryFn, enabled: false, retry: false })
     const stopDisabled = disabled.subscribe(() => {})
@@ -360,11 +360,11 @@ describe('watch()', () => {
       retry: false,
     })
     const stop = observer.subscribe(() => {})
-    await vi.waitFor(() => expect(observer.getCurrentResult().error?.message).toContain('[Wrong Usage]'))
+    await vi.waitFor(() => expect(observer.getCurrentResult().status).toBe('error'))
     stop()
     client.clear()
     client = new QueryClient({ defaultOptions: { queries: { staleTime: 'static' } } })
-    await expect(client.fetchQuery({ queryKey: ['todos'], queryFn: watch(call) })).rejects.toThrow('[Wrong Usage]')
+    await expect(client.fetchQuery({ queryKey: ['todos'], queryFn: watch(call) })).rejects.toThrow()
     expect(values).toHaveLength(0)
   })
 

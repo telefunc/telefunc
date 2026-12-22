@@ -29,11 +29,12 @@ DatabaseSync.prototype.prepare = function (this: DatabaseSync, text: string, ...
 /** The start of a text node:sqlite refuses to run once, as an older SQLite refuses some: the capture runs its own
  *  through `DatabaseSync.prototype.exec` too. */
 let refusedOnce: string | undefined
+const REFUSAL = new Error('refused')
 const { exec } = DatabaseSync.prototype
 DatabaseSync.prototype.exec = function (this: DatabaseSync, text: string) {
   if (refusedOnce && text.startsWith(refusedOnce)) {
     refusedOnce = undefined
-    throw new Error(`refused: ${text}`)
+    throw REFUSAL
   }
   return exec.call(this, text)
 }
@@ -412,7 +413,8 @@ describe('SQLite capture', () => {
     db.exec('begin')
     const rows = db.prepare('update p set v = v + 10 returning id').iterate()
     expect(rows.next()).toEqual({ done: false, value: { id: 1 } })
-    expect(() => db.exec('commit')).toThrow('cannot commit transaction - SQL statements in progress')
+    // SQLITE_BUSY
+    expect(() => db.exec('commit')).toThrow(expect.objectContaining({ code: 'ERR_SQLITE_ERROR', errcode: 5 }))
     rows.return!()
     db.exec('rollback')
     expect(sum()).toEqual({ v: 5 })
@@ -812,7 +814,7 @@ describe('SQLite capture', () => {
     const other = connect(path)
     refusedOnce = 'CREATE TEMP TRIGGER'
     try {
-      expect(() => other.exec("update t set x = 'c' where id = 1")).toThrow('refused')
+      expect(() => other.exec("update t set x = 'c' where id = 1")).toThrow(REFUSAL)
     } finally {
       refusedOnce = undefined
     }
