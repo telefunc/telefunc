@@ -161,9 +161,8 @@ class PageSocket {
     return this.uploadChain
   }
 
-  /** Moves its uplink to streaming POSTs, unless the server offered them before. */
+  /** Moves its uplink to streaming POSTs. */
   startUploads(options: Omit<UploadChainOptions, 'leaveSocket'>): void {
-    if (this.uploadChain !== null) return
     const { ws } = this
     this.uploadChain = new UploadChain({
       ...options,
@@ -549,6 +548,8 @@ class WsTransport implements UpgradeTarget {
     const requests = this.uploadRequests
     if (state.tag !== 'open' || requests === null || this.uploadsRefused) return
     const { socket } = state
+    // The server repeats its offer in each RECONCILED.
+    if (socket.uploads !== null) return
     const url = pinnedUploadUrl(socket.ws.url, home)
     socket.startUploads({
       id,
