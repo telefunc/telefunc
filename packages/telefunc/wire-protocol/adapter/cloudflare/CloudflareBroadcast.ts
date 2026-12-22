@@ -102,8 +102,8 @@ class CloudflareBroadcast implements BroadcastDriver {
   }
 
   /** From a session DO, through its ordered stubs; from elsewhere, as a cron trigger,
-   *  through a fresh stub. Async, so the caller gets a native promise: a stub's
-   *  RpcPromise is callable, which `isPromise` doesn't take for a promise. */
+   *  through a fresh stub. Async, so the caller gets a native promise, never a
+   *  stub's RpcPromise. */
   async publish(route: BroadcastRoute, payload: BroadcastPayload): Promise<PublishResult> {
     const name = this.authorityName(route.key)
     const member = currentBroadcastMember()

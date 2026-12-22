@@ -17,7 +17,6 @@ import type { BroadcastKind, AttachState, Want } from '../../wire/payloads.js'
 import type { ChannelCloseOptions, ChannelCloseResult } from '../channel.js'
 import type { EndingFrame } from '../ChannelLifecycle.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
-import { isPromise } from '../../../utils/isPromise.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
 
 const NOT_EVEN_NEWEST = 'the server could not hold even the newest message for its client'
@@ -572,7 +571,7 @@ class ServerBroadcastEnd extends ServerChannel {
     // A page that reads none of its publishes any more would only drop
     // those still waiting for its wire.
     if (!want.text && !want.binary && owner._pageReads?.() === false) this.dropUnhanded()
-    const waits = pending.filter((p) => isPromise(p))
+    const waits = pending.filter((p) => p instanceof Promise)
     this.pageWantInEffect = waits.length === 0
     if (!this.pageWantInEffect) void this.whenInEffect(want.version, waits)
   }
