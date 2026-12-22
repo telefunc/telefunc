@@ -51,12 +51,15 @@ function createHarness() {
             sendNow: (_conn, frame) => sent.push(decode(frame)),
             bufferedAmount: () => 0,
             queueOf: () => ({
+              dataWaits: () => false,
               waitingPublishes: () => 0,
               dropUngiven: () => 0,
               dropWaitingPublishes() {},
               dropWaitingFrom() {},
               copiedBytes: 0,
-              whenTaken() {},
+              lastSentAt: 0,
+              bind() {},
+              endTask() {},
               whenLetGo: (onLetGo) => onLetGo(),
               path: new PathEstimate(),
               receipt() {},
@@ -185,19 +188,21 @@ test('a probe that sends past its early bytes before the commit ends alone, and 
   expect(tagsOf(h.old)).not.toContain(TAG.FIN)
 })
 
-test("a probe's PINGs that name closed channels count against its early bytes, its bare PINGs get their PONGs", async () => {
+test("a probe's RECEIPTs that let channels go count against its early bytes, its bare PINGs don't", async () => {
   const h = await setupUpgrade()
-  const ping = encode.ping(Array.from({ length: 1024 }, (_, ix) => ({ ix, lastSeq: 1 })))
-  const pongs = () => h.probe.sent.filter((frame) => frame.tag === TAG.PONG).length
-  const fit = Math.floor(UPGRADE_EARLY_BYTES / ping.byteLength)
-  for (let i = 0; i < fit; i++) void h.probe.deliver(ping)
+  const all = Array.from({ length: 1024 }, (_, ix) => ix)
+  const receipt = encode.receipt({ frontier: 0, timing: null, released: all, rows: [] })
+  const fit = Math.floor(UPGRADE_EARLY_BYTES / receipt.byteLength)
+  const pongs = () => tagsOf(h.probe).filter((tag) => tag === TAG.PONG).length
+  for (let i = 0; i < fit; i++) void h.probe.deliver(receipt)
   await settle()
   expect(h.probe.terminated()).toBe(false)
-  const before = pongs()
-  await h.probe.deliver(encode.ping())
+  expect(pongs()).toBe(0)
+  for (let i = 0; i < 1024; i++) void h.probe.deliver(encode.ping())
   await settle()
-  expect(pongs()).toBe(before + 1)
-  void h.probe.deliver(ping)
+  expect(h.probe.terminated()).toBe(false)
+  expect(pongs(), 'each bare PING gets its PONG').toBe(1024)
+  void h.probe.deliver(receipt)
   expect(h.probe.terminated()).toBe(true)
 })
 

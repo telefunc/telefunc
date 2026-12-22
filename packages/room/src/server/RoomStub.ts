@@ -407,7 +407,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   private awaitDmReply(ackId: string, sender: string): void {
     const replied = this.publishDmReply(ackId, sender)
     this.replying.add(replied)
-    markHandled(replied.finally(() => this.replying.delete(replied)))
+    void markHandled(replied.finally(() => this.replying.delete(replied)))
     void this.end.trackAck(replied).catch(reportRoomError)
   }
 

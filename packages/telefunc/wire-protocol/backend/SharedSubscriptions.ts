@@ -435,6 +435,6 @@ class Consumer<Kind extends BroadcastKind> implements BackendSubscription {
 
 function createReadiness(): Deferred<void> {
   const readiness = createDeferred()
-  markHandled(readiness.promise)
+  void markHandled(readiness.promise)
   return readiness
 }

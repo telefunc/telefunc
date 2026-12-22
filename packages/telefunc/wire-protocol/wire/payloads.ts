@@ -124,7 +124,8 @@ type LeavePayload = {
 const LEAVE_MAX_BYTES = JSON.stringify({ sessionId: WIDEST_ISSUED_ID, attempt: MAX_U32 } satisfies LeavePayload).length
 
 type ReadyPayload = {
-  /** What the probe may send before its upgrade commits: the bytes its receiver counts (`countsFrontier`). */
+  /** What the probe may send before its upgrade commits: the bytes its receiver counts
+   *  (`countsEarly`). */
   earlyBytes: number
   /** The uploads the probe's uplink moves to once the upgrade commits, as a RECONCILED's
    *  `uploadChain`. */

@@ -138,7 +138,7 @@ class LaneSubscription {
     if (this.pendingReady !== null) return this.pendingReady
     const pending = createDeferred()
     // A failure is reported once by core; a consumer that waits on `ready` gets it too.
-    markHandled(pending.promise)
+    void markHandled(pending.promise)
     this.pendingReady = pending
     this.readyPromise = pending.promise
     this.owner.onLanePending(this, true)

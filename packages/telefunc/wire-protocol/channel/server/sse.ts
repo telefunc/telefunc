@@ -186,12 +186,15 @@ class SseServerTransport {
     return this.answerAfterBody(wire, reader, this.readUpload(wire, reader))
   }
 
-  /** Dispatches the upload's frames as they come, to the body's end; after its wire's end, what the page writes is read
-   *  off and not run, until the server lets go of the body (`endStream`). */
+  /** Dispatches the upload's frames as they come, to the body's end; after its wire's end, what
+   *  the page writes is read off and not run, until the server lets go of the body
+   *  (`endStream`). The page's receipts ride it meanwhile, each as it is written. */
   private async readUpload(wire: SseWire, reader: FrameReader): Promise<void> {
+    wire.events.path.setFeedbackFloor(0)
     try {
       await this.drain(wire, reader, null)
     } finally {
+      wire.events.path.setFeedbackFloor(this.mux.batchedFeedbackFloor)
       await this.settlePendingDispatches(wire)
     }
   }
@@ -310,7 +313,8 @@ class SseServerTransport {
     reader: FrameReader,
     onReconciled: ((outcome: ReconcileOutcome) => void | Promise<void>) | null,
   ): Promise<void> {
-    reader.onBytes = () => this.mux.onWireBytes(wire)
+    if (onReconciled === null) reader.onBytes = () => this.mux.onUploadBytes(wire)
+    else reader.onBytes = () => this.mux.onWireBytes(wire)
     while (true) {
       if (wire.closed) return reader.discardRest('server')
       const raw = await this.nextFrame(wire, reader)

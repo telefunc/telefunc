@@ -169,6 +169,7 @@ async function countPresence(store: RoomStore, room: RoomIncarnation): Promise<n
   const { cells } = await readPrefixAt(store, room, MEMBER_CELL_PREFIX, HOSTED_MEMBERS)
   let count = 0
   for (const raw of cells.values()) {
+    // slopzero-ignore utf8-chunk-boundary-corruption: each cell holds one whole record
     if (!memberRecordOf(raw).hidden) count++
   }
   return count
