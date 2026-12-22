@@ -11,6 +11,7 @@ import {
   type PublishResult,
 } from './driver.js'
 import { assertUsage } from '../../utils/assert.js'
+import { isPromise } from '../../utils/isPromise.js'
 import { stopLogged } from './stopLogged.js'
 
 /** `seq`: positive safe integer, one order per key across both kinds;
@@ -50,7 +51,7 @@ class TransportBroadcastDriver implements BroadcastDriver {
     let result: PublishResult | Promise<PublishResult>
     if (typeof payload === 'string') result = this.transport.send(route.key, payload)
     else result = this.transport.sendBinary(route.key, payload)
-    if (!(result instanceof Promise)) return checkOrdering(result)
+    if (!isPromise(result)) return checkOrdering(result)
     return result.then(checkOrdering)
   }
 
