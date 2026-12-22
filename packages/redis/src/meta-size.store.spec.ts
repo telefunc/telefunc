@@ -45,7 +45,7 @@ function metaWrites(id: string, hold: boolean) {
   let holding = hold
   const { run } = RedisConnection.prototype
   vi.spyOn(RedisConnection.prototype, 'run').mockImplementation(async function (this: RedisConnection, command, input) {
-    const payload = command.name === REDIS_COMMANDS.operation.name ? controlPayload(input, id) : undefined
+    const payload = command === REDIS_COMMANDS.operation ? controlPayload(input, id) : undefined
     const json = payload === undefined ? '' : new TextDecoder().decode(payload.subarray(0, 64))
     if (holding && payload !== undefined && new TextDecoder().decode(payload).includes('"big"')) {
       holding = false

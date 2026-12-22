@@ -104,7 +104,7 @@ end
 `
 
 /** What a write script expects a key of its call to hold: the types Telefunc keeps there,
- *  `|`-separated, or `channel` for a Pub/Sub channel, which no key stands for. */
+ *  `|`-separated. */
 type Hold = string
 
 // A write script can't undo a write, so before its first one it checks what a later call
@@ -329,7 +329,6 @@ end
 //   KEYS: [1]=order (ORDER_RECORD_LUA's Broadcast record) [2]=channel ARGV: [1]=payload
 //   [2]=kind ('text'|'binary') [3]=its id
 // It runs on every publish, so it defines no function: its parts are built in.
-const PUBLISH_HOLDS = ['string', 'channel'] as const
 const PUBLISH_LUA = `
 local t = redis.call('TIME')
 local ts = ${msOfTime('t')}${broadcastOrderOf('KEYS[1]', 't')}
@@ -691,11 +690,10 @@ return {authority, marks}
 // start it, so its first publish follows.
 //   KEYS: [1]=order (ORDER_RECORD_LUA's Broadcast record) Reply: {authority, the record};
 //   a former master's, '' where the key has none
-const BROADCAST_START_HOLDS = ['string'] as const
 const BROADCAST_START_LUA = `${AUTHORITY_LUA}
 local authority, refusal = tf_authority()
 if not authority then return refusal end
-${heldCallLua('local raw', BROADCAST_START_HOLDS[0], `'GET', KEYS[1]`, 'KEYS[1]')}
+${heldCallLua('local raw', 'string', `'GET', KEYS[1]`, 'KEYS[1]')}
 if raw or tf_former then return {authority, raw or ''} end
 local t = redis.call('TIME')
 local no_id = string.rep('\\0', 8)
@@ -712,7 +710,6 @@ return {authority, raw}
 //   KEYS: [1]=head [2..]=the page's keys
 //   ARGV: [1]=inc
 // UNLINK takes a key of any type.
-const DROP_PAGE_HOLDS = ['string'] as const
 const DROP_PAGE_LUA = `${HEAD_PRELUDE}
 ${headReadLua('KEYS[1]')}
 local head = tf_live_head(raw_head, KEYS[1], tf_now())
@@ -725,13 +722,12 @@ return 1
 // so a repeated drop deletes nothing.
 //   KEYS: [1]=invalidation-channel [2]=manifest [3]=head ARGV: [1]=inc
 // UNLINK takes a key of any type: a manifest of another type is refused before it.
-const DROP_INCARNATION_HOLDS = ['channel', 'set', 'string'] as const
 const DROP_INCARNATION_LUA = `${ALLOWED_LUA}${HEAD_PRELUDE}
 ${headReadLua('KEYS[3]')}
 local head = tf_live_head(raw_head, KEYS[3], tf_now())
 if head and head.inc == ARGV[1] then return 0 end
 tf_allowed('PUBLISH', KEYS[1], '')
-${holdsCheckLua('KEYS[2]', DROP_INCARNATION_HOLDS[1])}
+${holdsCheckLua('KEYS[2]', 'set')}
 redis.call('UNLINK', KEYS[2])
 redis.call('PUBLISH', KEYS[1], ARGV[1])
 return 1
@@ -889,32 +885,21 @@ const COMMIT_ALONE: CommitLayout = {
   inOperation: false,
 }
 
-/** What each of COMMIT's KEYS holds, by `COMMIT_KEYS`' names: an order is a
- *  string, or a member lane's order hash. */
+/** What each of COMMIT's KEYS that its checks name holds, by `COMMIT_KEYS`' names:
+ *  an order is a string, or a member lane's order hash. */
 const COMMIT_HOLD = {
   head: 'string',
   order: 'string|hash',
   retained: 'string',
-  channel: 'channel',
   incarnationKeys: 'set',
   cellValues: 'hash',
-  everyTrackChannel: 'channel',
   memberRetained: 'set',
   trackRetained: 'set',
-  everyMemberChannel: 'channel',
   trackLanes: 'set',
   retainedLanes: 'set',
   retainedOwners: 'hash',
   cellLapses: 'hash',
-} satisfies Record<keyof typeof COMMIT_KEYS, Hold>
-const COMMIT_HOLDS = holdList(COMMIT_KEYS, COMMIT_HOLD)
-
-/** `holds` by the index `table` gives each name. */
-function holdList<Name extends string>(table: Record<Name, number>, holds: Record<Name, Hold>): Hold[] {
-  const list: Hold[] = []
-  for (const name in table) list[table[name]] = holds[name]
-  return list
-}
+} satisfies Partial<Record<keyof typeof COMMIT_KEYS, Hold>>
 
 /** Lua that reads a lane's order record (`ORDER_RECORD_LUA`'s Room lane record)
  *  at `orderKey`, a member lane's under `laneKey` in the order hash, as
@@ -1167,8 +1152,6 @@ const COMMIT_IN_OPERATION: CommitLayout = {
   inOperation: true,
 }
 const OPERATION_HOLD = {
-  head: 'string',
-  rev: 'string',
   incarnationKeys: 'set',
   cellIndex: 'zset',
   cellValues: 'hash',
@@ -1177,8 +1160,7 @@ const OPERATION_HOLD = {
   semanticRetained: 'string',
   retainedOwners: 'hash',
   cellLapses: 'hash',
-} satisfies Record<keyof typeof OPERATION_KEYS, Hold>
-const OPERATION_HOLDS = holdList(OPERATION_KEYS, OPERATION_HOLD)
+} satisfies Partial<Record<keyof typeof OPERATION_KEYS, Hold>>
 /** What each key the plan gives the index of holds, by the plan's field
  *  and the key's place in its entry. */
 const OPERATION_PLAN_HOLDS = {
@@ -1391,13 +1373,9 @@ type Invocation = { keys: readonly string[]; argv: ReadonlyArray<string | Buffer
  *  `formerLua` is the same read as a Cluster node that lost the key's slot answers
  *  it, from its own data (`startRead`). */
 type RedisCommand<Input, Output> = {
-  /** The script's name, which tells it from the others where a run is read. */
-  readonly name: string
   readonly lua: string
   /** It may write: a failure that Redis doesn't prove came before it ran may have taken effect. */
   readonly writes: boolean
-  /** What each of a write script's KEYS holds, by index, as its checks read it. */
-  readonly holds?: readonly Hold[]
   readonly numberOfKeys: number | null
   readonly binaryReply?: true
   readonly formerLua?: string
@@ -1487,9 +1465,7 @@ type OperationOutcome =
 
 const REDIS_COMMANDS = {
   publish: command({
-    name: 'tfPublish',
     writes: true,
-    holds: PUBLISH_HOLDS,
     lua: PUBLISH_LUA,
     numberOfKeys: 2,
     invoke: (prefix, { route, payload }: { route: BroadcastRoute; payload: BroadcastPayload }) => {
@@ -1512,9 +1488,7 @@ const REDIS_COMMANDS = {
     },
   }),
   headExchange: command({
-    name: 'tfRoomHeadExchange',
     writes: true,
-    holds: CELL_HOLDS,
     lua: HEAD_EXCHANGE_LUA,
     numberOfKeys: null,
     invoke: (
@@ -1554,7 +1528,6 @@ const REDIS_COMMANDS = {
     },
   }),
   readHead: command({
-    name: 'tfRoomReadHead',
     writes: false,
     lua: READ_HEAD_LUA,
     numberOfKeys: 1,
@@ -1567,7 +1540,6 @@ const REDIS_COMMANDS = {
     },
   }),
   readCells: command({
-    name: 'tfRoomReadCells',
     writes: false,
     lua: READ_CELLS_LUA,
     numberOfKeys: 5,
@@ -1595,7 +1567,6 @@ const REDIS_COMMANDS = {
     },
   }),
   readExpiringCells: command({
-    name: 'tfRoomReadExpiringCells',
     writes: false,
     lua: READ_EXPIRING_CELLS_LUA,
     numberOfKeys: null,
@@ -1613,7 +1584,6 @@ const REDIS_COMMANDS = {
     },
   }),
   readCellPage: command({
-    name: 'tfRoomReadCellPage',
     writes: false,
     lua: READ_CELL_PAGE_LUA,
     numberOfKeys: 5,
@@ -1655,7 +1625,6 @@ const REDIS_COMMANDS = {
     },
   }),
   laneStart: command({
-    name: 'tfRoomLaneStart',
     writes: false,
     ...startRead(LANE_START_LUA),
     numberOfKeys: 2,
@@ -1680,7 +1649,6 @@ const REDIS_COMMANDS = {
     },
   }),
   memberLaneStarts: command({
-    name: 'tfRoomMemberLaneStarts',
     writes: false,
     ...startRead(MEMBER_LANE_STARTS_LUA),
     numberOfKeys: 2,
@@ -1715,7 +1683,6 @@ const REDIS_COMMANDS = {
     },
   }),
   trackLanes: command({
-    name: 'tfRoomTrackLanes',
     writes: false,
     ...startRead(TRACK_LANES_LUA),
     numberOfKeys: 2,
@@ -1732,7 +1699,6 @@ const REDIS_COMMANDS = {
     },
   }),
   laneMarks: command({
-    name: 'tfRoomLaneMarks',
     writes: false,
     ...startRead(LANE_MARKS_LUA),
     numberOfKeys: null,
@@ -1767,10 +1733,8 @@ const REDIS_COMMANDS = {
     },
   }),
   broadcastStart: command({
-    name: 'tfBroadcastStart',
     // It sets the key's mark where none is; as a former master's read, it writes nothing.
     writes: true,
-    holds: BROADCAST_START_HOLDS,
     ...startRead(BROADCAST_START_LUA),
     numberOfKeys: 1,
     binaryReply: true,
@@ -1789,9 +1753,7 @@ const REDIS_COMMANDS = {
     },
   }),
   dropPage: command({
-    name: 'tfRoomDropPage',
     writes: true,
-    holds: DROP_PAGE_HOLDS,
     lua: DROP_PAGE_LUA,
     numberOfKeys: null,
     invoke: (prefix, { roomId, inc, keys }: RoomInc & { keys: readonly string[] }) => ({
@@ -1801,9 +1763,7 @@ const REDIS_COMMANDS = {
     parse: (reply) => reply === 1,
   }),
   dropIncarnation: command({
-    name: 'tfRoomDropIncarnation',
     writes: true,
-    holds: DROP_INCARNATION_HOLDS,
     lua: DROP_INCARNATION_LUA,
     numberOfKeys: 3,
     invoke: (prefix, { roomId, inc }: RoomInc) => ({
@@ -1817,9 +1777,7 @@ const REDIS_COMMANDS = {
     parse: (reply) => reply === 1,
   }),
   cellsExchange: command({
-    name: 'tfRoomCellsExchange',
     writes: true,
-    holds: CELL_HOLDS,
     lua: CELLS_EXCHANGE_LUA,
     numberOfKeys: 7,
     invoke: (prefix, { roomId, inc, exchange }: RoomInc & { exchange: CellsExchange }) => {
@@ -1857,9 +1815,7 @@ const REDIS_COMMANDS = {
     },
   }),
   commit: command({
-    name: 'tfRoomCommit',
     writes: true,
-    holds: COMMIT_HOLDS,
     lua: COMMIT_LUA,
     numberOfKeys: Object.keys(COMMIT_KEYS).length,
     invoke: commitInvocation,
@@ -1872,9 +1828,7 @@ const REDIS_COMMANDS = {
     },
   }),
   operation: command({
-    name: 'tfRoomOperation',
     writes: true,
-    holds: OPERATION_HOLDS,
     lua: OPERATION_LUA,
     numberOfKeys: null,
     invoke: (prefix, { roomId, inc, writes, reads, members, commit, kit }: OperationInput) => {
@@ -1961,9 +1915,7 @@ const REDIS_COMMANDS = {
     },
   }),
   directoryPut: command({
-    name: 'tfRoomDirectoryPut',
     writes: true,
-    holds: DIRECTORY_HOLDS,
     lua: DIRECTORY_PUT_LUA,
     numberOfKeys: 3,
     invoke: (prefix, { roomId, listing, checkAt, minDelayMs }: DirectoryPutInput) => {
@@ -1977,9 +1929,7 @@ const REDIS_COMMANDS = {
     parse: () => {},
   }),
   directoryDelete: command({
-    name: 'tfRoomDirectoryDelete',
     writes: true,
-    holds: DIRECTORY_HOLDS,
     lua: DIRECTORY_DELETE_LUA,
     numberOfKeys: 3,
     invoke: (prefix, { roomId, listing }: { roomId: string; listing: string }) => ({
@@ -1989,7 +1939,6 @@ const REDIS_COMMANDS = {
     parse: () => {},
   }),
   directoryDue: command({
-    name: 'tfRoomDirectoryDue',
     writes: false,
     lua: DIRECTORY_DUE_LUA,
     numberOfKeys: 2,

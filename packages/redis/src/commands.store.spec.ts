@@ -21,6 +21,13 @@ type Recorded = {
 }
 type Store = { name: string; admin: Redis; trialClient: Redis }
 
+/** The script's name in the command table, which tells it from the others where a trial is read. */
+function nameOf(command: object): string {
+  const named = Object.entries(REDIS_COMMANDS).find(([, candidate]) => candidate === command)
+  if (named === undefined) throw new Error('a script outside the command table')
+  return named[0]
+}
+
 const hex = (values: Buffer[]) => values.map((value) => value.toString('hex'))
 
 /** Every key, read by its type: unlike DUMP, it restores on any version of either store. */
@@ -106,7 +113,7 @@ async function record(store: Store): Promise<void> {
     if (command.writes) {
       prefix = this.prefix
       recorded.push({
-        name: command.name,
+        name: nameOf(command),
         keys: command.invoke(this.prefix, input).keys,
         before: await snapshot(store.admin),
         replay: (connection) => run.bind(connection)(command, input),
@@ -147,9 +154,9 @@ async function record(store: Store): Promise<void> {
 type Fault = { name: string; key?: string; plant: (admin: Redis) => Promise<void> }
 
 /** Each key of the call in turn holding a list, a type Telefunc keeps nowhere; but a page of an incarnation's drop,
- *  which UNLINK deletes whatever it holds (`tfRoomDropPage`'s KEYS past the head). */
+ *  which UNLINK deletes whatever it holds (`dropPage`'s KEYS past the head). */
 function anotherType(call: Recorded): Fault[] {
-  const typed = call.name === REDIS_COMMANDS.dropPage.name ? call.keys.slice(0, 1) : call.keys
+  const typed = call.name === 'dropPage' ? call.keys.slice(0, 1) : call.keys
   return [...new Set(typed)].map((key) => ({
     name: `${key} holds a list`,
     key,
@@ -260,7 +267,7 @@ describe.runIf(runs)('every write script, on a key or value it does not expect',
   it('the scenario makes every write script', () => {
     const made = new Set(recorded.map((call) => call.name))
     const writing = Object.values(REDIS_COMMANDS).filter((command) => command.writes)
-    expect(writing.filter((command) => !made.has(command.name)).map((command) => command.name)).toEqual([])
+    expect(writing.map(nameOf).filter((name) => !made.has(name))).toEqual([])
   })
 
   async function checkTrials(name: string, faultsOf: (call: Recorded) => Fault[]): Promise<void> {
@@ -287,7 +294,7 @@ describe.runIf(runs)('every write script, on a key or value it does not expect',
     it(`${name}: a publish whose order holds another type is refused before its first write`, async () => {
       const store = stores.find((candidate) => candidate.name === name)
       if (store === undefined) throw new Error(`${name} didn't start`)
-      const publish = recorded.find((call) => call.name === REDIS_COMMANDS.publish.name && call.before.size > 0)
+      const publish = recorded.find((call) => call.name === 'publish' && call.before.size > 0)
       const [order] = publish?.keys ?? []
       if (publish === undefined || order === undefined) throw new Error('the scenario made no publish of a known key')
       const plants: Record<string, (admin: Redis) => Promise<unknown>> = {
@@ -320,7 +327,7 @@ describe.runIf(runs)('every write script, on a key or value it does not expect',
       const store = stores.find((candidate) => candidate.name === name)
       if (store === undefined) throw new Error(`${name} didn't start`)
       // The script alone, as after the driver's last scan of the manifest: a type that scan met it refuses by itself.
-      const drop = recorded.find((call) => call.name === REDIS_COMMANDS.dropIncarnation.name)
+      const drop = recorded.find((call) => call.name === 'dropIncarnation')
       const manifest = drop?.keys[1]
       if (drop === undefined || manifest === undefined) throw new Error('the scenario made no drop of an incarnation')
       const plants: Record<string, (admin: Redis) => Promise<unknown>> = {
