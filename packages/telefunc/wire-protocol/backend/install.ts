@@ -118,8 +118,7 @@ function getBroadcastPlane(): BroadcastPlane {
 
 /** Broadcast on `transport` alone, apart from the installed one: an add-on's messages on a transport the app gives it. */
 function transportBroadcastPlane(transport: BroadcastTransport): BroadcastPlane {
-  // No transport replaces it.
-  return new BroadcastPlane({ driver: new TransportBroadcastDriver({ transport }), isCurrent: () => true })
+  return new BroadcastPlane(new TransportBroadcastDriver(transport))
 }
 
 /** The installed backend's `plane`, built on first use. */
