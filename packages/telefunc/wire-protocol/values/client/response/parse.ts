@@ -195,14 +195,14 @@ async function loadUnlessAborted(
   lazy: LazyResponseTypes,
   abort: CallAbort,
 ): Promise<ReviverType<TypeContract, ClientReviverContext>[]> {
-  if (abort.signal.aborted) return abort.rejectCall()
+  if (abort.signal.aborted) return await abort.rejectCall()
   try {
     const types = await abort.race(lazy.load())
     if (!abort.signal.aborted) return types
   } catch (err) {
     if (!abort.signal.aborted) throw err
   }
-  return abort.rejectCall()
+  return await abort.rejectCall()
 }
 
 // ===== Frame demultiplexer =====
