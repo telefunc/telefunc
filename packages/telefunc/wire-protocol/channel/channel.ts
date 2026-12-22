@@ -22,7 +22,6 @@ export type {
   ChannelPublishAck,
   ChannelPublishInfo,
   BroadcastPublishOptions,
-  ChannelListenReturn,
   ChannelListener,
   ChannelBinaryListener,
   BroadcastListener,

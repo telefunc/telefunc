@@ -58,12 +58,6 @@ class Listeners<T> {
     this.snapshot = NO_LISTENERS
   }
 
-  /** The registrations as a dispatch walking them meets them: it reaches the ones added meanwhile too, as a `Set`'s
-   *  iteration does, and skips a removed one by its null `listener`. */
-  live(): Iterable<Registration<T>> {
-    return this.registrations ?? NO_LISTENERS
-  }
-
   list(): readonly Registration<T>[] {
     if (this.snapshot !== undefined) return this.snapshot
     // Only a change of `registrations` clears the snapshot.

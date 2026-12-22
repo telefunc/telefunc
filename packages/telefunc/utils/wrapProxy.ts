@@ -12,9 +12,9 @@ import { isObjectOrFunction } from './isObjectOrFunction.js'
  *  underlying resource while the user is still consuming it.
  *
  *  WeakMap semantics: as long as the derived object (key) is reachable, the
- *  wrapper (value) is held strongly, so FinalizationRegistry won't collect it. */
+ *  wrapper (value) is held strongly, so FinalizationRegistry won't collect it.
+ *  Null once `untether()` let the derived object go for good. */
 const keepWrapperAlive = new WeakMap<object, unknown>()
-const untethered = new WeakSet<object>()
 /** Each wrapped value's wrapper, which only its user's references keep alive. */
 const wrappers = new WeakMap<object, WeakRef<object>>()
 
@@ -83,7 +83,7 @@ function wrapProxy<T extends object>(target: T): T {
 /** Pin `wrapper` to live as long as `derived` does (via WeakMap). */
 function tether(derived: unknown, wrapper: unknown): void {
   if (!isObjectOrFunction(derived)) return
-  if (untethered.has(derived)) return
+  if (keepWrapperAlive.get(derived) === null) return
   keepWrapperAlive.set(derived, wrapper)
   // A synchronous array return, such as `tee()`'s branches, hands out each element.
   if (Array.isArray(derived)) for (const value of derived) tether(value, wrapper)
@@ -98,8 +98,7 @@ function tetherTo(derived: object, target: object): void {
 
 /** `derived` never pins a wrapper: a terminal child no longer owns its parent's lifetime. */
 function untether(derived: object): void {
-  untethered.add(derived)
-  keepWrapperAlive.delete(derived)
+  keepWrapperAlive.set(derived, null)
 }
 
 /** Pin `wrapper` to live as long as the async generator `promise` may resolve to, which `await` hands out without the

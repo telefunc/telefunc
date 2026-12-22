@@ -102,7 +102,8 @@ const TAG = {
   ABORT: 0x32 as const,
   /** Channel closed with an error, either way; a page's is `LOST`. Payload: u8 `WIRE_ERROR_CODE`. Sequenced, as CLOSE. */
   ERROR: 0x33 as const,
-  /** Page → server: a broadcast's want. Payload: u32 its version, u8 bit 0 text, bit 1 binary. */
+  /** Page → server: a broadcast's want. Payload: u32 its version, u8 bit 0 text, bit 1 binary, then an add-on's
+   *  `parts` as JSON, where it has any. */
   WANT: 0x35 as const,
   /** Server → page: the broadcast's want at this version is in effect. Payload: u32 the version. */
   WANTED: 0x36 as const,

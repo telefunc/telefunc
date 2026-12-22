@@ -22,8 +22,9 @@ import { Listeners, type Registration } from '../../../utils/Listeners.js'
 import { broadcastMessages } from '../channelMessages.js'
 import { binaryData, binaryPayload, textPayload } from '../broadcastPayload.js'
 import { ChannelClosedError, ChannelOverflowError } from '../channelErrors.js'
+import { Abort } from '../../../shared/Abort.js'
 import { NetworkError } from '../../../shared/NetworkError.js'
-import { classifyTelefuncError } from '../errorClassification.js'
+import { isShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import { isPromise } from '../../../utils/isPromise.js'
 import { forListener } from '../listenerAnswer.js'
 import { ClientChannel, reportChannelError, type ClientChannelOptions, type LossySend } from './ClientChannel.js'
@@ -210,7 +211,6 @@ class ClientBroadcast<T = unknown, Publish = T> extends ClientChannel {
   /** The lossy publishes of `stream`, or of every stream, that wait go before a plain
    *  publish of `bytes` of it, unless that one is too large, which throws first. */
   private lossyGoesFirst(stream: string, bytes: number): void {
-    if (this.lossyStreams.size === 0) return
     let fits = false
     for (const [of, { mailbox }] of this.lossyStreams) {
       if (mailbox.held === null || (stream !== EVERY_STREAM && of !== stream)) continue
@@ -270,12 +270,8 @@ class ClientBroadcast<T = unknown, Publish = T> extends ClientChannel {
   }
 
   protected override dispatchCtrl(frame: ChannelCtrlFrame): void {
-    if (frame.tag === TAG.WANTED) this.onWanted(frame.version)
-    else super.dispatchCtrl(frame)
-  }
-
-  private onWanted(version: number): void {
-    this._attach.confirmWant(version)
+    if (frame.tag !== TAG.WANTED) return super.dispatchCtrl(frame)
+    this._attach.confirmWant(frame.version)
     if (this._attach.unconfirmedWant === null) this.connection.wantSettled(this)
   }
 
@@ -284,7 +280,7 @@ class ClientBroadcast<T = unknown, Publish = T> extends ClientChannel {
     // What waits gets the end: one its close callbacks removed too.
     const end = err ?? new ChannelClosedError()
     for (const { skipped } of this.lossyStreams.values()) {
-      for (const { reject } of skipped.splice(0)) reject(end)
+      for (const { reject } of skipped) reject(end)
     }
     this.lossyStreams.clear()
     this._attach.failWants(end)
@@ -327,33 +323,22 @@ class ClientBroadcast<T = unknown, Publish = T> extends ClientChannel {
     this.sendCredit.count(sent?.byteLength ?? 0)
   }
 
+  /** A publish counts in bytes, consumed once the listeners ran, so the server sees how far behind the page is. */
   protected override dispatchDataFrame(frame: ChannelDataFrame): void {
     if (frame.tag === TAG.PUBLISH) {
-      this.onPeerPublish(frame.text, frame.info, frame.bytes)
-      return
+      this.receiveCredit.onPublishArrived()
+      // The wire carries no type: `T` is what the key's publishers send, as its subscriber declares.
+      const parsed = parse(frame.text) as ChannelData<T>
+      return this.deliverPublish(this.subscribers.text.list(), () => parsed, frame.info, frame.bytes)
     }
     if (frame.tag === TAG.PUBLISH_BINARY) {
-      this.onPeerPublishBinary(frame.data as Uint8Array<ArrayBuffer>, frame.info, frame.bytes)
-      return
+      this.receiveCredit.onPublishArrived()
+      // A `subscribeBinary()` listener reads the payload's mark, as Room's local ones read their own frames.
+      const list = this.subscribers.binary.list()
+      const valueFor = (i: number) => forListener(frame.data, list, i, HEADER + PUBLISH_BINARY_HEADER)
+      return this.deliverPublish(list, valueFor, frame.info, frame.bytes)
     }
     super.dispatchDataFrame(frame)
-  }
-
-  /** A publish counts in bytes, consumed once the listeners ran, so the server sees how far behind the page is. */
-  private onPeerPublish(payload: string, wireInfo: WirePublishInfo, bytes: number): void {
-    this.receiveCredit.onPublishArrived()
-    // The wire carries no type: `T` is what the key's publishers send, as its subscriber declares.
-    const parsed = parse(payload) as ChannelData<T>
-    this.deliverPublish(this.subscribers.text.list(), () => parsed, wireInfo, bytes)
-  }
-
-  /** A `subscribeBinary()` listener reads the payload's mark, as Room's
-   *  local ones read their own frames. */
-  private onPeerPublishBinary(payload: Uint8Array, wireInfo: WirePublishInfo, bytes: number): void {
-    this.receiveCredit.onPublishArrived()
-    const list = this.subscribers.binary.list()
-    const valueFor = (i: number) => forListener(payload, list, i, HEADER + PUBLISH_BINARY_HEADER)
-    this.deliverPublish(list, valueFor, wireInfo, bytes)
   }
 
   /** Calls each listener with its value, `valueFor` its index; an `Abort` stops the rest and leaves the publish
@@ -380,20 +365,14 @@ class ClientBroadcast<T = unknown, Publish = T> extends ClientChannel {
 
 /** Reports a publish rejection that is a bug; the caller still sees every rejection. */
 function reportingUnexpected(publish: Promise<ChannelPublishAck>): Promise<ChannelPublishAck> {
-  void reportIfBug(publish)
+  void publish.catch(reportIfBug)
   return publish
 }
 
-async function reportIfBug(publish: Promise<ChannelPublishAck>): Promise<void> {
-  try {
-    await publish
-  } catch (err) {
-    if (classifyTelefuncError(err, isExpectedChannelFailure).kind === 'bug') reportChannelError(err)
-  }
-}
-
-function isExpectedChannelFailure(err: unknown): err is ChannelClosedError | ChannelOverflowError | NetworkError {
-  return err instanceof ChannelClosedError || err instanceof ChannelOverflowError || err instanceof NetworkError
+function reportIfBug(err: unknown): void {
+  if (err instanceof Abort || isShieldValidationError(err)) return
+  if (err instanceof ChannelClosedError || err instanceof ChannelOverflowError || err instanceof NetworkError) return
+  reportChannelError(err)
 }
 
 /** How a publish's data is framed, and kept where it waits: bytes are copied, as their
