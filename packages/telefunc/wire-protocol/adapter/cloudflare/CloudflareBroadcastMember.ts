@@ -256,7 +256,7 @@ class CloudflareBroadcastMember {
     const sentAt = Date.now()
     try {
       if (!memberRoute.lapsed) {
-        if ((await this.renew(memberRoute)) === 'renewed') {
+        if ((await this.renew(memberRoute, sentAt)) === 'renewed') {
           memberRoute.confirmed(sentAt)
           return this.refreshIn(memberRoute, renewalDue(sentAt))
         }
@@ -316,9 +316,8 @@ class CloudflareBroadcastMember {
     return this.write(name, holdAt, { wanted, deadline, paused: true })
   }
 
-  private async renew(memberRoute: MemberRoute): Promise<LeaseRenewed> {
+  private async renew(memberRoute: MemberRoute, sentAt: number): Promise<LeaseRenewed> {
     const request = this.leaseRequest(memberRoute)
-    const sentAt = Date.now()
     const name = this.broadcast.authorityName(memberRoute.route.key)
     const renewed = await this.broadcast.callAuthority({
       links: this.links,
@@ -349,13 +348,8 @@ class CloudflareBroadcastMember {
     return this.grants.send(
       name,
       () => call((authority) => authority.telefuncBroadcastGrant(this.id)),
-      (order) => call(afterGrant(order)),
+      (order) => call(this.grants.afterGrant(order, write)),
     )
-
-    async function afterGrant(grant: Promise<LeaseOrder>) {
-      const order = await grant
-      return (authority: BroadcastLeaseMethods) => write(authority, order)
-    }
   }
 
   private leaseRequest({ route, lease }: MemberRoute): BroadcastLeaseRequest {

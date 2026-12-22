@@ -148,22 +148,18 @@ class RoomSessionSubscriptions {
     for (;;) {
       let sent = false
       try {
-        return await this.callAuthority(roomId, afterGrant(), options)
+        const joinAt = this.grants.afterGrant(order, (authority: CloudflareRoomAuthorityStub, granted) => {
+          sent = true
+          attempt.sending()
+          return authority.runJoinWithInbox(inc, call, { route: attempt.route, order: granted })
+        })
+        return await this.callAuthority(roomId, joinAt, options)
       } catch (error) {
         const reason = retry.reasonFor(error)
         let delay: number | null = null
         if (sent) delay = retry.delayAfter(error)
         if (delay === null) throw reason
         await new Promise((resolve) => setTimeout(resolve, delay))
-      }
-
-      async function afterGrant() {
-        const granted = await order
-        return (authority: CloudflareRoomAuthorityStub) => {
-          sent = true
-          attempt.sending()
-          return authority.runJoinWithInbox(inc, call, { route: attempt.route, order: granted })
-        }
       }
     }
   }
@@ -219,13 +215,8 @@ class RoomSessionSubscriptions {
     return this.grants.send(
       roomId,
       () => this.grantHere(roomId, options),
-      (order) => this.callAuthority(roomId, afterGrant(order), options),
+      (order) => this.callAuthority(roomId, this.grants.afterGrant(order, write), options),
     )
-
-    async function afterGrant(grant: Promise<LeaseOrder>) {
-      const order = await grant
-      return (authority: CloudflareRoomAuthorityStub) => write(authority, order)
-    }
   }
 
   /** A grant for this session's writes of routes at the room's authority. */

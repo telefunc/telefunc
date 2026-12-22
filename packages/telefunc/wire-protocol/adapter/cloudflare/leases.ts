@@ -389,6 +389,16 @@ class HolderGrants {
     }
   }
 
+  /** `write` under `order`, once its grant is answered: the call made with it takes its
+   *  place in the line at once. */
+  async afterGrant<Authority, T>(
+    order: Promise<LeaseOrder>,
+    write: (authority: Authority, order: LeaseOrder) => Promise<T>,
+  ): Promise<(authority: Authority) => Promise<T>> {
+    const granted = await order
+    return (authority) => write(authority, granted)
+  }
+
   /** Waits for the first removal attempt. Retries transient failures until the lease expires. */
   removeUntilDone(send: (deadline: number) => Promise<unknown>, pausedFor: () => number): Promise<void> {
     const first = createDeferred()
