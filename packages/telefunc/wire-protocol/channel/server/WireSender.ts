@@ -4,25 +4,23 @@ import { WIRE_SEND_AHEAD_MIN_BYTES } from '../../constants.js'
 import { encode, type Receipt } from '../../wire/frame.js'
 import { TAG } from '../../wire/tags.js'
 import { assertProtocol } from '../../wire/protocolViolation.js'
+import { heartbeatHold } from '../../wire/pingDeadline.js'
 import { assert } from '../../../utils/assert.js'
 import { SocketSender, type SocketSenderOwner } from '../../wire/SocketSender.js'
 import type { ServerChannel } from './ServerChannel.js'
 import type { PeerSender } from './IndexedPeer.js'
 import type { ServerTransport, Wire } from './ChannelMux.js'
 import type { ChannelHandle } from './SessionRegistry.js'
-import { WireMux, lossyOf, type BufferedWireQueue, type WireQueue } from '../../flowControl/WireMux.js'
-import {
-  Demands,
-  Ingress,
-  eventBytes,
-  recordBytes,
-  type IngressOwner,
-  type PathEstimate,
-} from '../../flowControl/PathEstimate.js'
-import type { Urgency } from '../../flowControl/credit.js'
+import { WireMux, lossyOf, type BufferedWireQueue } from '../../flowControl/WireMux.js'
+import { Demands } from '../../flowControl/Demands.js'
+import { TaskEnd } from '../../flowControl/TaskEnd.js'
+import { Ingress, type IngressOwner } from '../../flowControl/Ingress.js'
+import type { PathEstimate } from '../../flowControl/PathEstimate.js'
+import { eventBytes, recordBytes } from '../../wire/carrierBytes.js'
 import { MemoryAccount, channelMemory } from './channelMemory.js'
 import { RoomWakes } from '../LossyStream.js'
 import { Fifo } from '../../../utils/Fifo.js'
+import { DeadlineTimer } from '../DeadlineTimer.js'
 
 type WireSenderOptions = {
   wire: Wire
@@ -45,6 +43,7 @@ type WireSenderOptions = {
 class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   private readonly wire: Wire
   private readonly transport: ServerTransport<unknown>
+  private readonly pingInterval: number
   private readonly mode: { kind: 'socket'; sender: SocketSender } | { kind: 'buffered'; queue: BufferedWireQueue }
   readonly ingress = new Ingress(this)
   /** The copies a WebSocket holds that the page hasn't read: where each ends, of what counts, and its bytes. */
@@ -52,6 +51,13 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   /** What waits for the path to take more: lossy values (`LossyStream`). */
   private readonly roomWakes = new RoomWakes()
   private readonly demands: Demands
+  /** What the wire's parts owe goes as the task ends: the credit demands, the receipt owed,
+   *  then the message. */
+  readonly touchTaskEnd = new TaskEnd({
+    demands: () => this.demands.endTask(),
+    receipt: () => this.ingress.endTask(),
+    carrier: () => this.queue.endTask(),
+  }).touch
   private readonly heldChannels: () => ReadonlyMap<number, ChannelHandle> | undefined
   private readonly attaching: ReadonlySet<ServerChannel>
   private readonly onPastBacklog: () => void
@@ -66,6 +72,13 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   private readonly memory = new MemoryAccount()
   /** The largest frame sent on the wire. */
   private largestSent = 0
+  /** When the last receipt `uploadArrived` sent went. */
+  private progressAt = Number.NEGATIVE_INFINITY
+  /** When bytes of the page's streaming upload last arrived. */
+  private uploadAt = Number.NEGATIVE_INFINITY
+  /** Waits for the receipt `uploadArrived` owes to fall due, whether or not more bytes arrive
+   *  by then. */
+  private readonly progressTimer = new DeadlineTimer({ unref: true })
   /** A RECONCILED is owed: what is sent meanwhile is held behind it. */
   private owed = false
   /** What was sent while a RECONCILED was owed, each channel's in order: channels' frames, which their replay also
@@ -77,18 +90,32 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   constructor({ wire, transport, pingInterval, heldChannels, attaching, onPastBacklog }: WireSenderOptions) {
     this.wire = wire
     this.transport = transport
+    this.pingInterval = pingInterval
     if (transport.wholeMessages) {
       const socket = {
-        send: (message: Uint8Array<ArrayBuffer>) => transport.sendNow(wire, message),
+        send: (message: Uint8Array<ArrayBuffer>) => this.transport.sendNow(this.wire, message),
         copiesOnSend: transport.copiesOnSend === true,
       }
-      this.mode = { kind: 'socket', sender: new SocketSender({ socket, owner: this, pingInterval, gathersData: true }) }
+      const sender = new SocketSender({ socket, owner: this, pingInterval })
+      this.mode = { kind: 'socket', sender }
     } else {
       const queue = transport.queueOf(wire)
       this.mode = { kind: 'buffered', queue }
-      queue.whenTaken(this.rebalanceMemory)
+      queue.bind({
+        onTaken: () => {
+          this.rebalanceMemory()
+          this.onRoom()
+        },
+        rider: this.rider,
+        touchTaskEnd: this.touchTaskEnd,
+      })
     }
-    this.demands = new Demands(this.path, (frame) => this.send(frame))
+    this.demands = new Demands({
+      path: this.path,
+      send: (frame) => this.send(frame),
+      touchTaskEnd: this.touchTaskEnd,
+      dataWaits: (ix) => this.queue.dataWaits(ix),
+    })
     this.heldChannels = heldChannels
     this.attaching = attaching
     this.onPastBacklog = onPastBacklog
@@ -99,15 +126,14 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     return this.mode.kind === 'socket'
   }
 
-  private get queue(): WireQueue {
+  private get queue(): SocketSender | BufferedWireQueue {
     const { mode } = this
     return mode.kind === 'socket' ? mode.sender : mode.queue
   }
 
   /** What this side knows of its path to the page. */
   get path(): PathEstimate {
-    const { mode } = this
-    return mode.kind === 'socket' ? mode.sender.path : mode.queue.path
+    return this.queue.path
   }
 
   /** The bytes a page's record of `bytes` counts on this wire: a WebSocket's frame, or an upload's record. */
@@ -115,15 +141,14 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     return this.mode.kind === 'socket' ? bytes : recordBytes(bytes)
   }
 
-  /** Takes the page's RECEIPT, which arrived at `at` on a carrier of `feedbackFloor`: what it read frees room, and
-   *  copies. */
-  receipt(receipt: Receipt, at: number, feedbackFloor: number): void {
+  /** Takes the page's RECEIPT, which arrived at `at`: what it read frees room, and copies. */
+  receipt(receipt: Receipt, at: number): void {
     // Its wire's turns stop as it closes (`runInboundTurn`).
     assert(this.state !== 'closed')
     const { mode } = this
     if (mode.kind === 'socket') mode.sender.receipt(receipt, at)
     else {
-      mode.queue.receipt(receipt, at, feedbackFloor)
+      mode.queue.receipt(receipt, at)
       this.onRoom()
     }
     this.releaseCopies()
@@ -132,26 +157,65 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
 
   /** `SocketSenderOwner`: the path took more. */
   onRoom(): void {
+    if (this.state !== 'open' || this.owed) return
     this.roomWakes.wakeAll()
   }
 
   wakeOnRoom(wake: () => void): void {
     if (this.state === 'closed' || this.roomWakes.add(wake, this.path.lossyWaitMs(performance.now()))) return
+    if (this.owed) return
+    this.queue.waitsForRoom()
+  }
+
+  /** Channel `ix`'s credit ran out on the axes `starved` reads. */
+  demand(ix: number, starved: () => number): void {
+    this.demands.add(ix, starved)
+  }
+
+  /** Expected wait in ms for a riding frame, including the batch heartbeat hold and the round
+   *  trip, which is an interval until measured. */
+  rideMs(): number {
+    let rtt = this.pingInterval
+    if (Number.isFinite(this.path.baseRtt)) rtt = this.path.baseRtt
+    const hold = heartbeatHold(this.pingInterval, this.transport.type)
+    return this.pingInterval + hold + rtt
+  }
+
+  /** Bytes of the page's streaming upload arrived. Its PING waits behind the frame they belong
+   *  to, so once its event stream took nothing for longer than the page waits to send it, the
+   *  receipt goes, whether or not more bytes arrive by then, which tells the page the wire is
+   *  alive: at most one each such wait, however long it is held. */
+  uploadArrived(): void {
+    assert(this.mode.kind === 'buffered')
+    this.uploadAt = performance.now()
+    if (!this.progressTimer.armed) this.sendProgress()
+  }
+
+  /** Sends the receipt for the upload bytes that arrived since the event stream last sent, once
+   *  it is due. */
+  private readonly sendProgress = (): void => {
     const { mode } = this
-    if (mode.kind === 'socket') mode.sender.waitsForRoom()
-    else mode.queue.waitsForRoom()
+    assert(mode.kind === 'buffered')
+    // A wire that ended, or whose session moved to another wire, tells the page nothing.
+    if (this.state !== 'open' || this.heldChannels() === undefined) return
+    const answeredAt = Math.max(mode.queue.lastSentAt, this.progressAt)
+    // What the event stream sent since the bytes arrived told the page the wire is alive.
+    if (this.uploadAt <= answeredAt) return
+    // A quarter interval past the page's PING, whose PONG goes first where nothing holds it back.
+    const dueAt = answeredAt + 1.25 * this.pingInterval
+    const now = performance.now()
+    if (now < dueAt) return this.progressTimer.arm(dueAt, this.sendProgress)
+    this.progressAt = now
+    this.send(this.ingress.take())
   }
 
-  /** Channel `ix`'s credit ran out on `axes`. */
-  demand(ix: number, axes: number): void {
-    this.demands.add(ix, axes)
+  /** `IngressOwner`: a RECEIPT owed past riding goes as any frame of the wire does. */
+  sendReceipt(frame: Uint8Array<ArrayBuffer>): void {
+    this.send(frame)
   }
 
-  /** `IngressOwner`: a RECEIPT goes as any frame of the wire does; an acknowledgement rides the next message. */
-  sendReceipt(frame: Uint8Array<ArrayBuffer>, urgency: Urgency): void {
-    if (urgency === 'acknowledgement') this.carry(frame)
-    else this.send(frame)
-  }
+  /** `SocketSenderOwner`: the RECEIPT that rides each message the wire forms. */
+  readonly rider = (): Uint8Array<ArrayBuffer> | null => this.ingress.takeRider()
 
   /** `SocketSenderOwner`: copies the ledger has no room for wait once a send-ahead's worth is unread. */
   copyRoom(): number {
@@ -206,14 +270,16 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     // Not measured: the session moved off the wire, so its channels' frames it holds would count as the wire's own.
     if (this.state !== 'open') return
     this.state = 'sealed'
+    this.progressTimer.disarm()
     mode.queue.seal(last)
   }
 
   /** The RECONCILED goes ahead of what was held, and that follows, in order. */
   sendReconciled(reconciled: Uint8Array<ArrayBuffer>): void {
-    this.owed = false
     if (this.admit(reconciled)) this.hand(reconciled)
     for (const frame of this.held.clear()) this.hand(frame)
+    this.owed = false
+    this.onRoom()
   }
 
   waitingPublishes(ix: number): number {
@@ -267,8 +333,8 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
 
   carry(frame: Uint8Array<ArrayBuffer>): void {
     const { mode } = this
-    if (mode.kind !== 'socket') return this.send(frame)
-    if (this.admit(frame)) mode.sender.carry(() => frame)
+    assert(mode.kind === 'socket')
+    if (this.admit(frame)) mode.sender.carry(frame)
   }
 
   /** Whether channel `ix`'s next lossy value, of `bytes`, goes on the wire now: nothing of the channel waits ahead of
@@ -300,6 +366,7 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     this.owed = false
     this.held.clear()
     this.roomWakes.clear()
+    this.progressTimer.disarm()
     if (this.mode.kind === 'socket') this.mode.sender.close()
     this.releaseCopies(Number.POSITIVE_INFINITY)
     this.releaseMemory()
