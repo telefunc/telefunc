@@ -25,7 +25,7 @@ function assertCanWrite(): void {
   recentWrites.set(visitorKey, writes)
   // Forget the visitors who wrote last over a minute ago: they are at the start.
   for (const [key, times] of recentWrites) {
-    if (times.at(-1)! > now - WINDOW_MS) break
+    if (times[times.length - 1] > now - WINDOW_MS) break
     recentWrites.delete(key)
   }
 }
@@ -112,7 +112,7 @@ function assertClean({
     const normalized = text
       .normalize('NFKC')
       .toLowerCase()
-      .replace(LEET_CHARACTERS, (character) => LEET[character]!)
+      .replace(LEET_CHARACTERS, (character) => LEET[character])
     for (const word of normalized.split(NOT_WORD)) {
       // `!` can separate words or stand in for `i` ("shit!", "sh!t", "sh!t!you"): check contiguous `!`-split runs joined by `i`.
       const parts = word.split('!')

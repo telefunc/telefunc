@@ -133,7 +133,9 @@ const FILES = [
 function CodeDrawer({ onClose }: { onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
-    dialog.current!.showModal()
+    const el = dialog.current
+    if (!el) throw new Error('Missing dialog element.')
+    if (!el.open) el.showModal()
   }, [])
   return (
     <dialog

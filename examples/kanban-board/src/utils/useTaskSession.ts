@@ -1,5 +1,4 @@
 export { useTaskSession }
-export type { LiveSession }
 
 import { useEffect, useRef, useState } from 'react'
 import { Abort, close } from 'telefunc/client'
@@ -30,9 +29,9 @@ function useTaskSession(taskId: string | undefined, joined: Joined | undefined) 
     setSession(undefined)
     setLoadError(undefined)
     setPeers([])
-    async function open() {
+    async function open(id: string) {
       try {
-        const result = await api.openTask({ id: taskId!, user: identityRef.current ?? undefined })
+        const result = await api.openTask({ id, user: identityRef.current ?? undefined })
         if (cancelled) {
           void close(result)
           return
@@ -53,7 +52,7 @@ function useTaskSession(taskId: string | undefined, joined: Joined | undefined) 
         }
       }
     }
-    void open()
+    void open(taskId)
     return () => {
       cancelled = true
       stopPeers?.()

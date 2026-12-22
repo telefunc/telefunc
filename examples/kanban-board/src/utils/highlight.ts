@@ -1,5 +1,4 @@
 export { linesOf }
-export type { Token }
 
 type Token = { text: string; className: string | undefined }
 
@@ -20,15 +19,21 @@ function linesOf(code: string): { indent: number; tokens: Token[] }[] {
   }
   tokens.push({ text: code.slice(last), className: undefined })
   const lines: Token[][] = [[]]
+  let currentLine = lines[0]
   for (const { text, className } of tokens) {
     text.split('\n').forEach((piece, i) => {
-      if (i > 0) lines.push([])
-      if (piece) lines.at(-1)!.push({ text: piece, className })
+      if (i > 0) {
+        currentLine = []
+        lines.push(currentLine)
+      }
+      if (piece) currentLine.push({ text: piece, className })
     })
   }
   return lines.map((line) => {
-    const indent = line[0]?.text.match(LEADING_INDENT)![0].length ?? 0
-    if (indent) line[0] = { ...line[0]!, text: line[0]!.text.slice(indent) }
+    const first = line[0]
+    if (!first) return { indent: 0, tokens: line }
+    const indent = LEADING_INDENT.exec(first.text)?.[0].length ?? 0
+    if (indent) line[0] = { ...first, text: first.text.slice(indent) }
     return { indent, tokens: line }
   })
 }

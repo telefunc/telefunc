@@ -96,7 +96,7 @@ const ANIMAL_COLORS: Record<string, { color: string; ink: string }> = {
 const ANIMALS = Object.keys(ANIMAL_COLORS)
 
 function animalColors(name: string): { color: string; ink: string } {
-  return ANIMAL_COLORS[name]!
+  return ANIMAL_COLORS[name]
 }
 
 function initials(name: string): string {

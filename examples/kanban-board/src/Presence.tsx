@@ -17,7 +17,7 @@ function sameEditingByTask(prev: Map<string, Peer[]>, next: Map<string, Peer[]>)
     const old = prev.get(taskId)
     if (!old || old.length !== list.length) return false
     for (let i = 0; i < list.length; i++) {
-      if (old[i]!.id !== list[i]!.id) return false
+      if (old[i].id !== list[i].id) return false
     }
   }
   return true
@@ -53,7 +53,7 @@ function useEditingByTask(joined: Joined | undefined): ReadonlyMap<string, Peer[
         if (participant.id === joined.me.id || !participant.isConnected) continue
         const taskId = state.editing?.taskId
         if (!taskId) continue
-        const name = participant.identity!
+        const name = participantName(participant.identity)
         const { color, ink } = animalColors(name)
         const list = next.get(taskId)
         const peer = { id: participant.id, name, color, ink }
@@ -121,7 +121,7 @@ function Avatars({ joined }: { joined: Joined }) {
   return (
     <div className="avatars" aria-label={`${participants.length} online`}>
       {shown.map(({ id, identity, isConnected }) => {
-        const name = identity!
+        const name = participantName(identity)
         const { color, ink } = animalColors(name)
         return (
           <span
@@ -145,9 +145,14 @@ type RemoteMeta = { name: string; draggingId: string | undefined; isConnected: b
 type Box = { left: number; top: number; width: number }
 type Motion = { cursor: Cursor; x: number; y: number; initialized: boolean }
 
+function participantName(identity: string | null): string {
+  if (!identity) throw new Error('Expected room participant to have an assigned identity.')
+  return identity
+}
+
 function project(cursor: Cursor, boxes: Partial<Record<Status, Box>>): { x: number; y: number } | null {
   const index = Math.min(STATUSES.length - 1, Math.floor(cursor.x * STATUSES.length))
-  const box = boxes[STATUSES[index]!]
+  const box = boxes[STATUSES[index]]
   if (!box) return null
   return {
     x: box.left + (cursor.x * STATUSES.length - index) * box.width,
@@ -166,7 +171,8 @@ function RemoteCursors({ joined, tasks, columns }: { joined: Joined; tasks: Task
   // Where each shown column is on the board, measured again when the board resizes or shows other columns.
   const shownColumns = columns.join()
   useLayoutEffect(() => {
-    const board = overlay.current!.parentElement!
+    const board = overlay.current?.parentElement
+    if (!board) throw new Error('Missing board element for remote cursors.')
     const measure = () => {
       const next: Partial<Record<Status, Box>> = {}
       for (const column of board.querySelectorAll<HTMLElement>(':scope > [data-status]')) {
@@ -233,7 +239,7 @@ function RemoteCursors({ joined, tasks, columns }: { joined: Joined; tasks: Task
           })
         }
         active.set(participant.id, {
-          name: participant.identity!,
+          name: participantName(participant.identity),
           draggingId: state.draggingId,
           isConnected: participant.isConnected,
         })

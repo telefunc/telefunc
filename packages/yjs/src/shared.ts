@@ -158,8 +158,9 @@ function createReliableSender(channel: ChannelBase<any, any>, onFailure: () => v
 
   async function drain() {
     try {
-      while (queue.length > 0 && !channel.isClosed) {
-        const next = queue.shift()!
+      while (!channel.isClosed) {
+        const next = queue.shift()
+        if (!next) break
         try {
           await channel.sendBinary(next)
         } catch {

@@ -55,7 +55,7 @@ function useBoardDnd({
     if (columnContainers.length === 0) return closestCorners(args)
 
     const x = args.pointerCoordinates?.x ?? args.collisionRect.left + args.collisionRect.width / 2
-    let bestColumn = columnContainers[0]!
+    let bestColumn = columnContainers[0]
     let bestDistance = Infinity
     for (const column of columnContainers) {
       const rect = args.droppableRects.get(column.id)
@@ -97,7 +97,7 @@ function useBoardDnd({
       if (!current) return current
       const activeIndex = current.findIndex((t) => t.id === activeTaskId)
       if (activeIndex < 0) return current
-      const moving = current[activeIndex]!
+      const moving = current[activeIndex]
       const overTask = isStatus(overId) ? undefined : current.find((t) => t.id === overId)
       const targetStatus: Status = overTask ? overTask.status : isStatus(overId) ? overId : moving.status
       if (moving.status === targetStatus) return current

@@ -37,10 +37,7 @@ const task = z.object({
   yjsState: z.string().max(65_536).optional(),
 })
 
-const taskEdit = task.partial().extend({
-  title: z.string().trim().min(1).max(LIMITS.title),
-  description: z.string().trim().max(LIMITS.description),
-})
+const taskEdit = task.partial().required({ title: true, description: true })
 
 // Exclude binary Yjs snapshots from board list reads; `openTask` loads them on demand.
 const { yjsState: _yjsState, ...boardColumns } = getTableColumns(tasks)
@@ -121,7 +118,7 @@ const telefunctions = {
 }
 
 function randomAnimal(): string {
-  return ANIMALS[Math.floor(Math.random() * ANIMALS.length)]!
+  return ANIMALS[Math.floor(Math.random() * ANIMALS.length)]
 }
 
 /** Merges collaborative Yjs text with the stored snapshot and keeps only explicitly edited metadata fields. */
