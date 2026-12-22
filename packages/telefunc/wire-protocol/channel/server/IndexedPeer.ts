@@ -12,7 +12,8 @@ import type { Ingress } from '../../flowControl/Ingress.js'
 interface PeerSender extends WireQueue {
   send(frame: Uint8Array): void
   sendPublish(index: number, seq: number, body: Uint8Array<ArrayBuffer>): void
-  /** In ms, how long a frame that rides waits for the next message down (see `CreditOwner.rideMs`). */
+  /** In ms, how long a frame that rides waits for the next message down (see
+   *  `CreditOwner.rideMs`). */
   rideMs(): number
   /** Bytes the wire holds for the peer, not yet written out; `undefined` where the runtime can't tell. */
   bufferedAmount(): number | undefined
@@ -105,7 +106,8 @@ class IndexedPeer {
     this.sender.ingress.grant(ix, () => ({ ix, ...limits() }), urgency)
   }
 
-  /** The channel's credit ran out on the axes `starved` reads: the wire's next RECEIPT_REQ says so. */
+  /** The channel's credit ran out on the axes `starved` reads: the wire's next RECEIPT_REQ says
+   *  so. */
   demand(starved: () => number): void {
     this.sender.demand(this.index, starved)
   }

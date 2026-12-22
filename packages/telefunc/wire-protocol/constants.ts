@@ -130,7 +130,8 @@ export const MAX_CHANNEL_ID_BYTES = 256
 /** Largest data-plane frame. Generous because it carries user payloads. */
 export const WIRE_MAX_RAW_FRAME_BYTES = 64 * 1024 * 1024
 
-/** Maximum channels per connection and entries per RECONCILE. Also bounds receipt releases and control-frame sizing. */
+/** Maximum channels per connection and entries per RECONCILE. Also bounds receipt releases and
+ *  control-frame sizing. */
 export const MAX_CHANNELS_PER_CONNECTION = 4_096
 
 /** A peer past its wire's allowance of unprocessed frames is terminated: this base, plus a window per channel. */
@@ -177,9 +178,9 @@ export const TIMER_DELAY_MAX_MS = 2 ** 31 - 1
 
 // ===== Frames in pieces, and the path (see `wire/fragments.ts`, `flowControl/PathEstimate.ts`) =====
 
-/** The most bytes of the small frames one task sends that go in one WebSocket message: a frame this size or larger
- *  goes alone. On a page's upload, the bytes at which a pass stops writing records into its chunk, the record that
- *  reaches them the last. */
+/** The most bytes of the small frames one task sends that go in one WebSocket message: a frame
+ *  this size or larger goes alone. On a page's upload, the bytes at which a pass stops writing
+ *  records into its chunk, the record that reaches them the last. */
 export const WIRE_GATHER_BYTES = 16 * 1024
 /** Maximum payload bytes per PIECE across all carriers. */
 export const WIRE_PIECE_MAX_BYTES = 256 * 1024
@@ -188,7 +189,8 @@ export const WIRE_PIECE_MIN_BYTES = 1024
 /** What a turn hands one lane at most on a measured path: this many ms of its rate, so another lane's frame waits no
  *  longer behind it. */
 export const WIRE_TURN_MS = 20
-/** A sender marks its data for a prompt receipt once half its send-ahead went unmarked, and this much at least... */
+/** A sender marks its data for a prompt receipt once half its send-ahead went unmarked, and
+ *  this much at least... */
 export const WIRE_MARK_MIN_BYTES = 16 * 1024
 /** ...at most this often, but for the second mark of a busy run before a rate is measured. */
 export const WIRE_MARK_GAP_MS = 50

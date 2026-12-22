@@ -39,7 +39,8 @@ class EventStream implements BufferedWireQueue {
   private eventsBytes = 0
   /** When the stream last took a chunk of events, or opened. */
   private pushedAt = performance.now()
-  /** The wire's sender, which binds itself as the stream opens, before the stream can take anything. */
+  /** The wire's sender, which binds itself as the stream opens, before the stream can take
+   *  anything. */
   private owner: WireQueueOwner | null = null
   /** Until `letGo`: the callback to run then, and, once closed, the timer that calls `letGo` after the page had time to
    *  read what is left. Null after `letGo`. */

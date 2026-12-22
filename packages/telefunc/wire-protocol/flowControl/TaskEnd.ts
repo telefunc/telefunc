@@ -9,8 +9,8 @@ type TaskEndStages = {
   carrier: () => void
 }
 
-/** Runs a wire's stages in order as the task ends: its demands, its receipt, then its carrier. Work queued during the
- *  run runs in another microtask. */
+/** Runs a wire's stages in order as the task ends: its demands, its receipt, then its carrier.
+ *  Work queued during the run runs in another microtask. */
 class TaskEnd {
   private readonly stages: TaskEndStages
   private queued = false

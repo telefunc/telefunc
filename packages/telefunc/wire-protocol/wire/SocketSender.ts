@@ -27,7 +27,8 @@ interface SocketSenderOwner {
   copied?(bytes: number, end: number): void
   /** A receipt freed room: what waits elsewhere for it may go (`takes`). */
   onRoom(): void
-  /** The receipt this side owes, built as a message forms so that it rides it; null where none is owed. */
+  /** The receipt this side owes, built as a message forms so that it rides it; null where none
+   *  is owed. */
   rider(): Uint8Array<ArrayBuffer> | null
   /** Has `endTask` run as this task ends: the wire's `TaskEnd`. */
   touchTaskEnd(): void
@@ -47,7 +48,8 @@ type Early = {
   bytes: number
 }
 
-/** Sends one WebSocket's frames: a task's small ones in one message, a large one in PIECEs, a backlog in its lane. */
+/** Sends one WebSocket's frames: a task's small ones in one message, a large one in PIECEs, a
+ *  backlog in its lane. */
 class SocketSender implements WireQueue {
   readonly path = new PathEstimate()
   private readonly socket: MessageSocket
@@ -55,8 +57,8 @@ class SocketSender implements WireQueue {
   private readonly copiesOnSend: boolean
   /** What waits for room, a lane per channel; a lane's head may be under way, in pieces. */
   private readonly mux = new WireMux({ frameOf: (frame: Uint8Array<ArrayBuffer>) => frame })
-  /** The frames this task gathered, until they go to the socket in one message, and whether they hold a frame that
-   *  goes at once. */
+  /** The frames this task gathered, until they go to the socket in one message, and whether
+   *  they hold a frame that goes at once. */
   private readonly gathered: Uint8Array<ArrayBuffer>[] = []
   private gatheredBytes = 0
   private gatheredAtOnce = false
@@ -93,9 +95,10 @@ class SocketSender implements WireQueue {
     return this.waitingBytes + this.gatheredBytes + (this.early?.bytes ?? 0)
   }
 
-  /** The socket is a probe the page moved its session to: till the commit, the server holds what it reads of it, all
-   *  but the frames it answers at once (`countsEarly`), and takes `earlyBytes` of it. What would pass that waits, and
-   *  all that is sent behind it, in order, but a PING. */
+  /** The socket is a probe the page moved its session to: till the commit, the server holds
+   *  what it reads of it, all but the frames it answers at once (`countsEarly`), and takes
+   *  `earlyBytes` of it. What would pass that waits, and all that is sent behind it, in order,
+   *  but a PING. */
   limitEarly(earlyBytes: number): void {
     this.early = { left: earlyBytes, held: [], bytes: 0 }
   }
@@ -147,7 +150,8 @@ class SocketSender implements WireQueue {
 
   /** A control frame goes now; one past a piece goes in pieces, all now. */
   private sendControl(frame: Uint8Array<ArrayBuffer>): void {
-    // The server reads a PING at once: it keeps the probe alive while what waits for the commit waits.
+    // The server reads a PING at once: it keeps the probe alive while what waits for the commit
+    // waits.
     if (this.early !== null && readTag(frame) === TAG.PING) return this.socket.send(frame)
     const { piece } = this.path.sizes(this.pingInterval)
     if (frame.byteLength <= piece) return this.gather(frame, false)
@@ -189,7 +193,8 @@ class SocketSender implements WireQueue {
     // What waits for room keeps its busy run going, however empty the path gets meanwhile.
     this.path.rests(blocked !== null)
     // Data waits: the receipt the ask asks for frees room, or another wire frees copies.
-    if (blocked === 'copies') this.timer = unrefTimer(setTimeout(this.lookAgain, WIRE_COPY_RETRY_MS))
+    if (blocked !== 'copies') return
+    this.timer = unrefTimer(setTimeout(this.lookAgain, WIRE_COPY_RETRY_MS))
   }
 
   private readonly lookAgain = (): void => {
@@ -281,8 +286,9 @@ class SocketSender implements WireQueue {
     if (mark !== null) this.gather(mark, false)
   }
 
-  /** Adds `frame` to the message of this task's frames: data behind a frame that goes at once starts a new one, as does
-   *  one that would take it past `WIRE_GATHER_BYTES` or that size alone. */
+  /** Adds `frame` to the message of this task's frames: data behind a frame that goes at once
+   *  starts a new one, as does one that would take it past `WIRE_GATHER_BYTES` or that size
+   *  alone. */
   private gather(frame: Uint8Array<ArrayBuffer>, data: boolean): void {
     const behind = data && this.gatheredAtOnce
     const alone = frame.byteLength >= WIRE_GATHER_BYTES
@@ -332,16 +338,19 @@ class SocketSender implements WireQueue {
     }
   }
 
-  /** Hands the socket what it gathered, in one message: where that reached `WIRE_GATHER_BYTES`, without the carried
-   *  frames and the rider, which follow in a message of their own. */
+  /** Hands the socket what it gathered, in one message: where that reached `WIRE_GATHER_BYTES`,
+   *  without the carried frames and the rider, which follow in a message of their own. */
   flush(): void {
     if (this.closed) return
     const full = this.gatheredBytes >= WIRE_GATHER_BYTES
     if (!full) this.takeCarried()
     if (this.gathered.length === 0) return
-    // Ahead of the frames: a PIECE descriptor ends its message, where the body's own bytes are next.
-    const rider = full ? null : this.owner.rider()
-    if (rider !== null) this.gathered.unshift(rider)
+    // Ahead of the frames: a PIECE descriptor ends its message, where the body's own bytes are
+    // next.
+    if (!full) {
+      const rider = this.owner.rider()
+      if (rider !== null) this.gathered.unshift(rider)
+    }
     this.giveGathered()
     if (!full || this.closed) return
     this.takeCarried()
@@ -373,10 +382,11 @@ class SocketSender implements WireQueue {
     this.give(message, message !== first || readTag(first) === TAG.PIECE, counted, early)
   }
 
-  /** Hands the socket `message`: a copy it leaves (`copies`) counts against the owner's room till a receipt says the
-   *  peer read past it, so only where the message holds a frame its receiver counts (`counted`). A frame dropped before
-   *  it is handed was never counted. Till the commit, a probe's message of `early` bytes past what it may send waits, as
-   *  does all behind it (`limitEarly`). */
+  /** Hands the socket `message`: a copy it leaves (`copies`) counts against the owner's room
+   *  till a receipt says the peer read past it, so only where the message holds a frame its
+   *  receiver counts (`counted`). A frame dropped before it is handed was never counted. Till
+   *  the commit, a probe's message of `early` bytes past what it may send waits, as does all
+   *  behind it (`limitEarly`). */
   private give(message: Uint8Array<ArrayBuffer>, allocated: boolean, counted = true, early = 0): void {
     const ceiling = this.early
     if (ceiling !== null) {
@@ -400,8 +410,8 @@ class SocketSender implements WireQueue {
     this.carried.length = 0
   }
 
-  /** Whether channel `ix`'s frames wait for room, or may wait for the commit: till then the server reads none of a
-   *  probe's data, and takes its demands at once. */
+  /** Whether channel `ix`'s frames wait for room, or may wait for the commit: till then the
+   *  server reads none of a probe's data, and takes its demands at once. */
   dataWaits(ix: number): boolean {
     return this.early !== null || this.mux.hasWaiting(ix)
   }
@@ -444,7 +454,8 @@ class SocketSender implements WireQueue {
   }
 }
 
-/** The bytes of `frames` the server counts against a probe's early bytes, frame by frame (`countsEarly`). */
+/** The bytes of `frames` the server counts against a probe's early bytes, frame by frame
+ *  (`countsEarly`). */
 function earlyBytesOf(frames: Uint8Array<ArrayBuffer>[]): number {
   let bytes = 0
   for (const frame of frames) if (countsEarly(frame)) bytes += frame.byteLength

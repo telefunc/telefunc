@@ -53,13 +53,15 @@ const TAG = {
   /** A piece of a frame too large for one write turn (`fragments.ts`). Its index and seq: the route of a routed frame,
    *  else 0. Payload: u32 the frame's kind and bytes, then at least one byte of it. */
   PIECE: 0x0a as const,
-  /** What this side read of the wire, its timing and its channels' grants (`flowControl/Ingress.ts`). Its seq: the
-   *  bytes read (mod 2^32). Payload: u8 flags, a timing echo if flag bit 0, a rate span if bit 1, if bit 2 u16 n and the n
-   *  u16 indexes of the channels its sender let go, then grant rows. */
+  /** What this side read of the wire, its timing and its channels' grants
+   *  (`flowControl/Ingress.ts`). Its seq: the bytes read (mod 2^32). Payload: u8 flags, a
+   *  timing echo if flag bit 0, a rate span if bit 1, if bit 2 u16 n and the n u16 indexes of
+   *  the channels its sender let go, then grant rows. */
   RECEIPT: 0x0b as const,
-  /** A mark: say in a RECEIPT when this arrived. Its seq: the mark, never 0. Its index: 1 where it rides, with u32 the
-   *  sender's ms as it went for payload, else 0. Payload: none, or u32 the sender's base round trip plus how late
-   *  receipts came back lately, in µs (0 where unmeasured), and a row per channel its peer's credit holds back. */
+  /** A mark: say in a RECEIPT when this arrived. Its seq: the mark, never 0. Its index: 1 where
+   *  it rides, with u32 the sender's ms as it went for payload, else 0. Payload: none, or u32
+   *  the sender's base round trip plus how late receipts came back lately, in µs (0 where
+   *  unmeasured), and a row per channel its peer's credit holds back. */
   RECEIPT_REQ: 0x0c as const,
   /** Goes ahead of a frame of no fixed size that another follows in its message. Its seq: that frame's bytes (see
    *  `messageFrames`). */
@@ -113,9 +115,10 @@ const TAG = {
   ATTACH_RESULT: 0x3b as const,
 }
 
-/** Per tag, whether its frames count toward the bytes a receipt says were read (`carrierBytes.ts`); a tag not listed
- *  counts. Feedback on what arrived doesn't, as it would otherwise count itself forever, nor does the heartbeat: it
- *  takes its time on the wire, but nothing waits for a receipt of it. */
+/** Per tag, whether its frames count toward the bytes a receipt says were read
+ *  (`carrierBytes.ts`); a tag not listed counts. Feedback on what arrived doesn't, as it would
+ *  otherwise count itself forever, nor does the heartbeat: it takes its time on the wire, but
+ *  nothing waits for a receipt of it. */
 const COUNTS_FRONTIER: { readonly [tag: number]: boolean } = {
   [TAG.PING]: false,
   [TAG.PONG]: false,

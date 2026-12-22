@@ -10,17 +10,19 @@ type WireLinkOptions = {
   path: PathEstimate
   /** Hands the wire a frame of its own, owed at `urgency`. */
   send: (frame: Uint8Array<ArrayBuffer>, urgency: SentUrgency) => void
-  /** What its carrier sends as the task ends, behind the demands and the receipt the task raised. */
+  /** What its carrier sends as the task ends, behind the demands and the receipt the task
+   *  raised. */
   endTask: () => void
   /** Whether channel `ix`'s frames still wait on the carrier (`Demands`). */
   dataWaits: (ix: number) => boolean
-  /** Whether the carrier takes the demands as it forms each message (`Demands.take`), rather than as the task ends: a
-   *  batch POST, which carries only part of what waits. */
+  /** Whether the carrier takes the demands as it forms each message (`Demands.take`), rather
+   *  than as the task ends: a batch POST, which carries only part of what waits. */
   takesDemands: () => boolean
 }
 
-/** A page's wire as its channels' credit sees it: the RECEIPTs that carry their grants, the RECEIPT_REQs that carry
- *  their demands, and the path the page's frames take. One per wire, with the wire's `TaskEnd`. */
+/** A page's wire as its channels' credit sees it: the RECEIPTs that carry their grants, the
+ *  RECEIPT_REQs that carry their demands, and the path the page's frames take. One per wire,
+ *  with the wire's `TaskEnd`. */
 class WireLink implements IngressOwner {
   readonly ingress = new Ingress(this)
   readonly path: PathEstimate
@@ -48,7 +50,8 @@ class WireLink implements IngressOwner {
     })
   }
 
-  /** A prompt mark: the receipt the server owes, the channels it let go included, goes as its task ends. */
+  /** A prompt mark: the receipt the server owes, the channels it let go included, goes as its
+   *  task ends. */
   askReceipt(): void {
     this.sendReceipt(this.path.mark(performance.now()), 'flow-control')
   }

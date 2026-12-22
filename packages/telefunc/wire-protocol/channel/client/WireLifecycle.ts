@@ -118,8 +118,9 @@ type ConnectionState =
 
 type Recovery = { tries: number; deadline: number; lost: Error | null; timer: ReturnType<typeof setTimeout> }
 
-/** The idle timer, from when no channel is open and nothing is queued. `confirming`: it expired, and its prompt mark
- *  asked the server for the closed channels it let go (`disposeOnceDrained`). */
+/** The idle timer, from when no channel is open and nothing is queued. `confirming`: it
+ *  expired, and its prompt mark asked the server for the closed channels it let go
+ *  (`disposeOnceDrained`). */
 type IdleTimer = { timer: ReturnType<typeof setTimeout>; confirming: boolean }
 
 /** The attempt under way, from its start till its RECONCILED or its loss. */
@@ -563,8 +564,8 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.onTransportClosed(transport)
   }
 
-  /** It delivered nothing past its deadline. Until a wire's first RECONCILED, a RECONCILE deadline that runs from the
-   *  start bounds it: the wait may outlast that deadline. */
+  /** It delivered nothing past its deadline. Until a wire's first RECONCILED, a RECONCILE
+   *  deadline that runs from the start bounds it: the wait may outlast that deadline. */
   onWireLate(transport: ClientChannelTransport): void {
     if (this.exchange.timesWire) return
     this.dropWire(transport)
@@ -960,8 +961,9 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.idle = idle
   }
 
-  /** Waits for queued frames to go. If the server still owes confirmation, keep the expired timer and ask with a prompt
-   *  mark, whose receipt names the closed channels the server let go. */
+  /** Waits for queued frames to go. If the server still owes confirmation, keep the expired
+   *  timer and ask with a prompt mark, whose receipt names the closed channels the server let
+   *  go. */
   private async disposeOnceDrained(idle: IdleTimer): Promise<void> {
     await this.transport.drained()
     if (this.idle !== idle || !this.channels.idle) return
@@ -1040,7 +1042,8 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   private endedByServer(record: ChannelRecord): void {
     this.unregister(record.channel)
     assert(record.state.tag === 'closed')
-    // The server hears riding that the page let go too; with no wire, the next RECONCILE leaves it out, which ends it.
+    // The server hears riding that the page let go too; with no wire, the next RECONCILE leaves
+    // it out, which ends it.
     if (this.transport.hasWire()) this.transport.link.ingress.release(record.ix)
     this.sendQueue.release(record)
     // Send frames that this channel was blocking.

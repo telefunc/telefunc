@@ -111,16 +111,21 @@ type ReceiptTiming = {
   span: { mark: number; us: number } | null
 }
 
-/** `frontier`: the bytes the receiver read of the wire (mod 2^32). `released`: the channels its sender let go since its
- *  last receipt, which the other end may let go of too. */
-type Receipt = { frontier: number; timing: ReceiptTiming | null; released: number[]; rows: GrantRow[] }
+/** `frontier`: the bytes the receiver read of the wire (mod 2^32). `released`: the channels its
+ *  sender let go since its last receipt, which the other end may let go of too. */
+type Receipt = {
+  frontier: number
+  timing: ReceiptTiming | null
+  released: number[]
+  rows: GrantRow[]
+}
 
 /** A sender's credit its peer holds back: its round in µs (0: unmeasured), and per channel, bit 0 bytes and bit 1
  *  messages. */
 type Demand = { roundUs: number; rows: { ix: number; axes: number }[] }
 
-/** A mark: with a demand, the sender waits on its receipt; with `sentMs`, the sender's clock as it went (mod 2^32), it
- *  rides, and its receipt goes with whatever the receiver sends next. */
+/** A mark: with a demand, the sender waits on its receipt; with `sentMs`, the sender's clock as
+ *  it went (mod 2^32), it rides, and its receipt goes with whatever the receiver sends next. */
 type ReceiptReq = { mark: number; demand: Demand | null; sentMs: number | null }
 
 /** Ack result outcome on the wire — same byte value in memory and on the wire.
@@ -241,9 +246,13 @@ function encodeJsonFrame(tag: number, payload: unknown): Uint8Array<ArrayBuffer>
   return frame
 }
 
-/** A RECEIPT's bytes ahead of its releases and rows: its header, its flags, and its timing and span where it has them. */
+/** A RECEIPT's bytes ahead of its releases and rows: its header, its flags, and its timing and
+ *  span where it has them. */
 function receiptHeadBytes(timed: boolean, spanned: boolean): number {
-  return HEADER + 1 + (timed ? RECEIPT_TIMING_BYTES : 0) + (spanned ? RECEIPT_SPAN_BYTES : 0)
+  let bytes = HEADER + 1
+  if (timed) bytes += RECEIPT_TIMING_BYTES
+  if (spanned) bytes += RECEIPT_SPAN_BYTES
+  return bytes
 }
 
 /** The bytes of a RECEIPT_REQ whose demand names `rows` channels. */
@@ -251,7 +260,8 @@ function receiptReqBytes(rows: number): number {
   return HEADER + 4 + DEMAND_ROW_BYTES * rows
 }
 
-/** Writes a RECEIPT's timing and its span, where it has them, at `offset`; returns the offset past them. */
+/** Writes a RECEIPT's timing and its span, where it has them, at `offset`; returns the offset
+ *  past them. */
 function writeReceiptTiming(frame: Uint8Array, offset: number, timing: ReceiptTiming | null): number {
   if (!timing) return offset
   writeU32(frame, offset, timing.mark)
@@ -264,7 +274,8 @@ function writeReceiptTiming(frame: Uint8Array, offset: number, timing: ReceiptTi
   return offset + RECEIPT_SPAN_BYTES
 }
 
-/** Writes a RECEIPT's released channels, where it has any, at `offset`; returns the offset past them. */
+/** Writes a RECEIPT's released channels, where it has any, at `offset`; returns the offset past
+ *  them. */
 function writeReleased(frame: Uint8Array, offset: number, released: number[]): number {
   if (released.length === 0) return offset
   writeU16(frame, offset, released.length)
@@ -348,11 +359,16 @@ const encode = {
    *  [released: u16 n, n × u16 ix]([u16 ix][u32 lastSeq][u32 byteLimit][u32 msgLimit])* */
   receipt({ frontier, timing, released, rows }: Receipt): Uint8Array<ArrayBuffer> {
     const span = timing?.span ?? null
-    const releasedBytes = released.length === 0 ? 0 : RECEIPT_RELEASE_BYTES * (1 + released.length)
+    let releasedBytes = 0
+    if (released.length > 0) releasedBytes = RECEIPT_RELEASE_BYTES * (1 + released.length)
     const head = receiptHeadBytes(timing !== null, span !== null) + releasedBytes
     const frame = new Uint8Array(head + RECEIPT_ROW_BYTES * rows.length)
     writeHeader(frame, TAG.RECEIPT, 0, frontier)
-    frame[HEADER] = (timing ? 1 : 0) | (span ? 2 : 0) | (releasedBytes > 0 ? RECEIPT_RELEASED_FLAG : 0)
+    let flags = 0
+    if (timing) flags |= 1
+    if (span) flags |= 2
+    if (releasedBytes > 0) flags |= RECEIPT_RELEASED_FLAG
+    frame[HEADER] = flags
     let offset = writeReceiptTiming(frame, HEADER + 1, timing)
     offset = writeReleased(frame, offset, released)
     for (const row of rows) {
@@ -367,7 +383,9 @@ const encode = {
   /** Wire: [header seq=mark], then with a demand [u32 roundUs]([u16 ix][u8 axes])*: no rows asks for room. */
   receiptReq(mark: number, demand: Demand | null = null): Uint8Array<ArrayBuffer> {
     const rows = demand?.rows ?? []
-    const frame = new Uint8Array(demand ? receiptReqBytes(rows.length) : HEADER)
+    let bytes = HEADER
+    if (demand) bytes = receiptReqBytes(rows.length)
+    const frame = new Uint8Array(bytes)
     writeHeader(frame, TAG.RECEIPT_REQ, 0, mark)
     if (!demand) return frame
     writeU32(frame, HEADER, demand.roundUs)
@@ -380,13 +398,22 @@ const encode = {
     return frame
   },
   /** Wire: [header index=1 seq=mark][u32 sentMs]: a mark that rides. */
-  ridingReceiptReq: (mark: number, sentMs: number) => encodeU32Frame(TAG.RECEIPT_REQ, 1, sentMs, mark),
+  ridingReceiptReq(mark: number, sentMs: number): Uint8Array<ArrayBuffer> {
+    return encodeU32Frame(TAG.RECEIPT_REQ, 1, sentMs, mark)
+  },
   // ── Per-channel ctrls ──
-  close: (index: number, timeoutMs: number, seq: number) => encodeU32Frame(TAG.CLOSE, index, timeoutMs, seq),
-  /** Wire: [header][u32 lastSeq], the last seq its sender read on the channel, as a grant row carries it. */
-  closeAck: (index: number, lastSeq: number, seq: number) => encodeU32Frame(TAG.CLOSE_ACK, index, lastSeq, seq),
+  close(index: number, timeoutMs: number, seq: number): Uint8Array<ArrayBuffer> {
+    return encodeU32Frame(TAG.CLOSE, index, timeoutMs, seq)
+  },
+  /** Wire: [header][u32 lastSeq], the last seq its sender read on the channel, as a grant row
+   *  carries it. */
+  closeAck(index: number, lastSeq: number, seq: number): Uint8Array<ArrayBuffer> {
+    return encodeU32Frame(TAG.CLOSE_ACK, index, lastSeq, seq)
+  },
   /** Wire: [header][u32 lastSeq], as CLOSE_ACK. */
-  closeDone: (index: number, lastSeq: number, seq: number) => encodeU32Frame(TAG.CLOSE_DONE, index, lastSeq, seq),
+  closeDone(index: number, lastSeq: number, seq: number): Uint8Array<ArrayBuffer> {
+    return encodeU32Frame(TAG.CLOSE_DONE, index, lastSeq, seq)
+  },
   abort: (index: number, abortValue: string, seq: number) => encodeTextFrame(TAG.ABORT, index, abortValue, seq),
   error(index: number, reason: WireErrorCode, seq: number): Uint8Array<ArrayBuffer> {
     const frame = new Uint8Array(HEADER + 1)
@@ -622,7 +649,8 @@ function decode(frame: Uint8Array): DecodedFrame {
         seen.add(ix)
         rows.push({ ix, axes })
       }
-      return { tag: TAG.RECEIPT_REQ, mark, demand: { roundUs: readU32(payload, 0), rows }, sentMs: null }
+      const demand = { roundUs: readU32(payload, 0), rows }
+      return { tag: TAG.RECEIPT_REQ, mark, demand, sentMs: null }
     }
 
     case TAG.CLOSE:
@@ -662,8 +690,9 @@ function decode(frame: Uint8Array): DecodedFrame {
   }
 }
 
-/** A RECEIPT's fields past its header, checked as its rows will be applied: a flags byte of bits 0 to 2, bit 1 only with
- *  bit 0, released channels within the cap and none twice, whole rows, no channel twice. */
+/** A RECEIPT's fields past its header, checked as its rows will be applied: a flags byte of
+ *  bits 0 to 2, bit 1 only with bit 0, released channels within the cap and none twice, whole
+ *  rows, no channel twice. */
 function decodeReceipt(frame: Uint8Array, payload: Uint8Array): Receipt {
   assertProtocol(payload.length >= 1, 'RECEIPT payload too short')
   const flags = payload[0] as number
@@ -687,13 +716,15 @@ function decodeReceipt(frame: Uint8Array, payload: Uint8Array): Receipt {
     const n = readU16(payload, offset)
     offset += RECEIPT_RELEASE_BYTES
     assertProtocol(n >= 1 && n <= MAX_CHANNELS_PER_CONNECTION, `RECEIPT releases ${n} channels`)
-    assertProtocol(payload.length >= offset + RECEIPT_RELEASE_BYTES * n, 'RECEIPT released too short')
+    const end = offset + RECEIPT_RELEASE_BYTES * n
+    assertProtocol(payload.length >= end, 'RECEIPT released too short')
     const named = new Set<number>()
-    for (const end = offset + RECEIPT_RELEASE_BYTES * n; offset < end; offset += RECEIPT_RELEASE_BYTES) {
+    while (offset < end) {
       const ix = readU16(payload, offset)
       assertProtocol(!named.has(ix), 'RECEIPT releases a channel twice')
       named.add(ix)
       released.push(ix)
+      offset += RECEIPT_RELEASE_BYTES
     }
   }
   assertProtocol((payload.length - offset) % RECEIPT_ROW_BYTES === 0, 'RECEIPT rows')

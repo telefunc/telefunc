@@ -241,8 +241,11 @@ class ChannelMux implements UpgradeStagesOwner {
 
   private unregisterChannel(channelId: string): void {
     this.channels.delete(channelId)
-    // Its page's closed end, kept for what it sent, may go: the wire holding each session it was in says so, riding.
-    for (const { session, ix } of this.sessions.removeChannel(channelId)) session.holder?.sender.ingress.release(ix)
+    // Its page's closed end, kept for what it sent, may go: the wire holding each session it
+    // was in says so, riding.
+    for (const { session, ix } of this.sessions.removeChannel(channelId)) {
+      session.holder?.sender.ingress.release(ix)
+    }
   }
 
   /** Keeps an ended channel attachable while its client still needs to read the outcome. */
@@ -461,7 +464,7 @@ class ChannelMux implements UpgradeStagesOwner {
     const now = performance.now()
     state.recvBacklog.add(channelOf(rawFrame), byteLength, 1)
     state.lastReceivedAt = now
-    const exec = (): Promise<ReconcileOutcome | null> => this.runInboundTurn(entry, rawFrame, byteLength)
+    const exec = () => this.runInboundTurn(entry, rawFrame, byteLength)
     if (tag === TAG.PING || tag === TAG.RECEIPT || tag === TAG.RECEIPT_REQ) return exec()
     if (tag !== TAG.RECONCILE) return this.chainRecv(entry, exec)
     // Each one owes a RECONCILED, and a page has one out at a time.
@@ -495,8 +498,8 @@ class ChannelMux implements UpgradeStagesOwner {
     return this.dispatchFrame(entry, assembled.frame, 'pieced')
   }
 
-  /** Charges a staged probe's frame to the early bytes its READY granted, as the page counts them (`countsEarly`):
-   *  false once past them. */
+  /** Charges a staged probe's frame to the early bytes its READY granted, as the page counts
+   *  them (`countsEarly`): false once past them. */
   private chargeEarly(entry: WireEntry, rawFrame: Uint8Array<ArrayBuffer>, arrival: Arrival): boolean {
     // Only a wire that holds no session can be a staged probe; a frame put back together was charged as its PIECEs.
     if (entry.holds !== null || arrival === 'pieced') return true
@@ -513,8 +516,9 @@ class ChannelMux implements UpgradeStagesOwner {
     entry.state.lastReceivedAt = performance.now()
   }
 
-  /** Bytes of its streaming upload reached `wire`: they show the wire is alive, and the page's PING waits behind the
-   *  frame they belong to, so its sender may tell the page the wire is alive (`WireSender.uploadArrived`). */
+  /** Bytes of its streaming upload reached `wire`: they show the wire is alive, and the page's
+   *  PING waits behind the frame they belong to, so its sender may tell the page the wire is
+   *  alive (`WireSender.uploadArrived`). */
   onUploadBytes(wire: Wire): void {
     const entry = this.wires.get(wire)
     if (!entry) return
@@ -691,18 +695,20 @@ class ChannelMux implements UpgradeStagesOwner {
     entry.sender.send(encode.pong())
   }
 
-  /** The session's channels acknowledge what arrived, which rides, so the page's replay lets it go. */
+  /** The session's channels acknowledge what arrived, which rides, so the page's replay lets it
+   *  go. */
   private onBeat(entry: WireEntry): void {
     for (const { channel } of entry.holds?.channels.values() ?? []) channel._acknowledge()
   }
 
-  /** The page let go of these channels: as a RECONCILE's `released`, on the wire that holds its session, after the
-   *  RECONCILE or barrier that wire has yet to settle. */
+  /** The page let go of these channels: as a RECONCILE's `released`, on the wire that holds its
+   *  session, after the RECONCILE or barrier that wire has yet to settle. */
   private applyReleased(entry: WireEntry, released: number[]): void {
     const session = entry.holds
     if (session !== null) return this.releaseNamed(entry, session, released)
     void this.chainRecv(entry, async () => {
-      if (entry.closed === null && entry.holds !== null) this.releaseNamed(entry, entry.holds, released)
+      const holder = entry.holds
+      if (entry.closed === null && holder !== null) this.releaseNamed(entry, holder, released)
     })
   }
 
@@ -1174,7 +1180,8 @@ function getGlobals(): { mux: ChannelMux } {
   return getGlobalObject('wire-protocol/channel/server/ChannelMux.ts', () => ({ mux: new ChannelMux() }))
 }
 
-/** A wire that closed or handed its session over keeps no timer: neither its ping deadline nor its beat. */
+/** A wire that closed or handed its session over keeps no timer: neither its ping deadline nor
+ *  its beat. */
 function stopTimers(state: WireState): void {
   state.deadWireTimer.disarm()
   clearInterval(state.beat)

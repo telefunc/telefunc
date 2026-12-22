@@ -14,8 +14,8 @@ interface LivenessOwner {
   onBeat(): void
 }
 
-/** The heartbeat on the connection's wire: a PING after an interval of silence, a deadline for what the wire
- *  delivers. */
+/** The heartbeat on the connection's wire: a PING after an interval of silence, a deadline for
+ *  what the wire delivers. */
 class Liveness {
   private readonly owner: LivenessOwner
   private pingIntervalMs = CHANNEL_PING_INTERVAL_MS

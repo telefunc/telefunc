@@ -8,12 +8,16 @@ type DemandsOptions = {
   path: PathEstimate
   send: (frame: Uint8Array<ArrayBuffer>) => void
   touchTaskEnd: () => void
-  /** Whether channel `ix`'s frames still wait on the wire's carrier, which runs the task end again as it hands them. */
-  dataWaits: (ix: number) => boolean
+  /** Whether channel `ix`'s frames still wait on the wire's carrier, which runs the task end
+   *  again as it hands them. */
+  dataWaits: Waits
 }
 
-/** A channel whose credit ran out: what reads the axes it ran out on, and whether its side still queues frames of it
- *  above the wire. */
+/** Whether channel `ix`'s frames wait. */
+type Waits = (ix: number) => boolean
+
+/** A channel whose credit ran out: what reads the axes it ran out on, and whether its side
+ *  still queues frames of it above the wire. */
 type Row = { starved: () => number; queued: () => boolean }
 
 const never = () => false
@@ -23,7 +27,7 @@ class Demands {
   private readonly path: PathEstimate
   private readonly send: (frame: Uint8Array<ArrayBuffer>) => void
   private readonly touchTaskEnd: () => void
-  private readonly dataWaits: (ix: number) => boolean
+  private readonly dataWaits: Waits
   /** Each channel whose credit ran out. */
   private readonly starved = new Map<number, Row>()
 
@@ -59,15 +63,16 @@ class Demands {
   }
 
   /** Whether a demand goes now (`take`). */
-  ready(waits: (ix: number) => boolean): boolean {
+  ready(waits: Waits): boolean {
     for (const [ix, row] of this.starved) if (goes(row, row.starved(), ix, waits)) return true
     return false
   }
 
-  /** The RECEIPT_REQ that names each channel whose demand goes now, once; null where none goes, or where it takes more
-   *  than `maxBytes`: they wait for the next. A demand for bytes alone waits while its channel's frames do, queued
-   *  above the wire or on its carrier (`waits`): its peer reads them first, and grants on what it consumes meanwhile. */
-  take(waits: (ix: number) => boolean, maxBytes = Number.POSITIVE_INFINITY): Uint8Array<ArrayBuffer> | null {
+  /** The RECEIPT_REQ that names each channel whose demand goes now, once; null where none goes,
+   *  or where it takes more than `maxBytes`: they wait for the next. A demand for bytes alone
+   *  waits while its channel's frames do, queued above the wire or on its carrier (`waits`):
+   *  its peer reads them first, and grants on what it consumes meanwhile. */
+  take(waits: Waits, maxBytes = Number.POSITIVE_INFINITY): Uint8Array<ArrayBuffer> | null {
     const rows: { ix: number; axes: number }[] = []
     for (const [ix, row] of this.starved) {
       const axes = row.starved()
@@ -82,12 +87,15 @@ class Demands {
 
   /** An upgrade moves the uplink to `to`'s wire: each channel still out of credit asks there. */
   handOver(to: Demands): void {
-    for (const [ix, row] of this.starved) if (row.starved() !== 0) to.add(ix, row.starved, row.queued)
+    for (const [ix, row] of this.starved) {
+      if (row.starved() !== 0) to.add(ix, row.starved, row.queued)
+    }
     this.starved.clear()
   }
 }
 
-/** Whether channel `ix`'s demand for the `axes` it ran out on goes now: but for bytes alone while its frames wait. */
-function goes(row: Row, axes: number, ix: number, waits: (ix: number) => boolean): boolean {
+/** Whether channel `ix`'s demand for the `axes` it ran out on goes now: but for bytes alone
+ *  while its frames wait. */
+function goes(row: Row, axes: number, ix: number, waits: Waits): boolean {
   return axes !== 0 && (axes !== BYTES_AXIS || !(row.queued() || waits(ix)))
 }

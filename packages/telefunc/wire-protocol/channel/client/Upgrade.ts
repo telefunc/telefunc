@@ -199,8 +199,9 @@ class Upgrade implements ProbeOwner {
     return this.state.tag === 'probing' && this.state.abort === abort
   }
 
-  /** In one step: the old wire's uplink ends with the BARRIER, and the probe is the transport. The channels out of
-   *  credit ask on the probe, which holds a demand for bytes till the commit: the BARRIER's POST carries none. */
+  /** In one step: the old wire's uplink ends with the BARRIER, and the probe is the transport.
+   *  The channels out of credit ask on the probe, which holds a demand for bytes till the
+   *  commit: the BARRIER's POST carries none. */
   private seal(from: UpgradeSource, to: UpgradeTarget, attempt: number, earlyBytes: number): void {
     to.adoptProbe(earlyBytes)
     from.link.demands.handOver(to.link.demands)

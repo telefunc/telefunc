@@ -7,9 +7,9 @@ import { assert } from '../../../utils/assert.js'
 import { seqNear, seqThrough } from '../../wire/seq.js'
 import type { SequencedFrame } from '../../wire/frame.js'
 
-/** `closed`: unregistered, and kept till the server lets go of it (a RECEIPT's `released`, or the answer to a
- *  RECONCILE), so what it sent can go again; releasing it, the RECONCILE that says so, or a new wire's leaving it out,
- *  ends it on the server. */
+/** `closed`: unregistered, and kept till the server lets go of it (a RECEIPT's `released`, or
+ *  the answer to a RECONCILE), so what it sent can go again; releasing it, the RECONCILE that
+ *  says so, or a new wire's leaving it out, ends it on the server. */
 type ChannelState =
   | { tag: 'pending' }
   | { tag: 'open' }

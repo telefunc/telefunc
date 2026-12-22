@@ -22,7 +22,8 @@ type StreamSenderOptions = {
   frameBytes: (size: number) => number
   /** The wire's ping interval now, which sizes its pieces and the frames that go whole (`PathEstimate.sizes`). */
   pingInterval: () => number
-  /** The RECEIPT this side owes, built as a pass ends so that it rides the chunk; null where none is owed. */
+  /** The RECEIPT this side owes, built as a pass ends so that it rides the chunk; null where
+   *  none is owed. */
   rider: () => Uint8Array<ArrayBuffer> | null
   /** Whether the stream asks for more as the sender starts. */
   asking: boolean
@@ -32,8 +33,9 @@ type StreamSenderOptions = {
   touchTaskEnd: () => void
 }
 
-/** `sealing`: `last` goes once all that waits went (`seal`); `closed`: it went, or the stream ended (`close`), and
- *  nothing goes after it: a send, an ask or a task end queued before writes nothing to it. */
+/** `sealing`: `last` goes once all that waits went (`seal`); `closed`: it went, or the stream
+ *  ended (`close`), and nothing goes after it: a send, an ask or a task end queued before
+ *  writes nothing to it. */
 type SendState =
   | { tag: 'open' }
   | { tag: 'sealing'; last: Uint8Array<ArrayBuffer>; onSealed: (() => void) | undefined }
@@ -88,8 +90,9 @@ class StreamSender {
     })
   }
 
-  /** Sends `frame`: the wire's own as the stream asks, in the chunk of this task's frames, data as its lane, the stream
-   *  and the path's room allow. A publish's head goes only with its body, which follows it at once. */
+  /** Sends `frame`: the wire's own as the stream asks, in the chunk of this task's frames, data
+   *  as its lane, the stream and the path's room allow. A publish's head goes only with its
+   *  body, which follows it at once. */
   send(frame: Uint8Array<ArrayBuffer>): void {
     if (this.state.tag === 'closed') return
     assert(this.state.tag === 'open')
@@ -111,7 +114,8 @@ class StreamSender {
   /** Whether channel `ix`'s next lossy value, a frame of `bytes`, goes now: nothing of the channel waits, and the path
    *  takes it (`PathEstimate.takesLossy`). */
   takesLossy(ix: number, bytes: number): boolean {
-    return !this.waiting.hasWaiting(ix) && this.path.takesLossy(this.unitBytes(bytes), performance.now())
+    if (this.waiting.hasWaiting(ix)) return false
+    return this.path.takesLossy(this.unitBytes(bytes), performance.now())
   }
 
   /** A value waits outside it for the path's room: a mark goes now unless one is in flight, as only a receipt frees
@@ -129,8 +133,8 @@ class StreamSender {
     this.release()
   }
 
-  /** Hands the stream what waits, as far as it asks and the path's room allows, then tells `onTaken` when an open
-   *  stream took all that waited and still asks for more. */
+  /** Hands the stream what waits, as far as it asks and the path's room allows, then tells
+   *  `onTaken` when an open stream took all that waited and still asks for more. */
   release(): void {
     this.drain()
     if (this.state.tag === 'open' && this.asking && this.waiting.size === 0) this.onTaken()
@@ -148,7 +152,9 @@ class StreamSender {
     if (!this.asking) return this.endTask()
     const { turn, whole } = path.sizes(this.pingInterval())
     // A sealed wire sends nothing after what waits: pacing it keeps nothing from waiting behind it.
-    const room = state.tag === 'open' ? () => path.room() : () => Number.POSITIVE_INFINITY
+    let room: () => number
+    if (state.tag === 'open') room = () => path.room()
+    else room = () => Number.POSITIVE_INFINITY
     let blocked = false
     let went = false
     waiting.turns((lane) => {
@@ -180,8 +186,8 @@ class StreamSender {
     path.rests(waiting.size > 0)
   }
 
-  /** Sends all that waits, every lane in turn as the stream asks, then the RECEIPT owed and `last`, then runs
-   *  `onSealed`: nothing is sent after it. */
+  /** Sends all that waits, every lane in turn as the stream asks, then the RECEIPT owed and
+   *  `last`, then runs `onSealed`: nothing is sent after it. */
   seal(last: Uint8Array<ArrayBuffer>, onSealed?: () => void): void {
     assert(this.state.tag === 'open')
     this.state = { tag: 'sealing', last, onSealed }
@@ -210,8 +216,8 @@ class StreamSender {
     return this.waiting.clear()
   }
 
-  /** The stream takes what was written, the RECEIPT owed riding it: as the task ends, and as a pass over what waits
-   *  ends. */
+  /** The stream takes what was written, the RECEIPT owed riding it: as the task ends, and as a
+   *  pass over what waits ends. */
   endTask(): void {
     if (this.state.tag === 'closed' || !this.written) return
     const rider = this.rider()

@@ -51,7 +51,8 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   /** What waits for the path to take more: lossy values (`LossyStream`). */
   private readonly roomWakes = new RoomWakes()
   private readonly demands: Demands
-  /** What the wire's parts owe goes as the task ends: the credit demands, the receipt owed, then the message. */
+  /** What the wire's parts owe goes as the task ends: the credit demands, the receipt owed,
+   *  then the message. */
   readonly touchTaskEnd = new TaskEnd({
     demands: () => this.demands.endTask(),
     receipt: () => this.ingress.endTask(),
@@ -75,7 +76,8 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   private progressAt = Number.NEGATIVE_INFINITY
   /** When bytes of the page's streaming upload last arrived. */
   private uploadAt = Number.NEGATIVE_INFINITY
-  /** Waits for the receipt `uploadArrived` owes to fall due, whether or not more bytes arrive by then. */
+  /** Waits for the receipt `uploadArrived` owes to fall due, whether or not more bytes arrive
+   *  by then. */
   private readonly progressTimer = new DeadlineTimer({ unref: true })
   /** A RECONCILED is owed: what is sent meanwhile is held behind it. */
   private owed = false
@@ -170,23 +172,27 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     this.demands.add(ix, starved)
   }
 
-  /** Expected wait in ms for a riding frame, including the batch heartbeat hold and the round trip, which is an interval
-   *  until measured. */
+  /** Expected wait in ms for a riding frame, including the batch heartbeat hold and the round
+   *  trip, which is an interval until measured. */
   rideMs(): number {
-    const rtt = Number.isFinite(this.path.baseRtt) ? this.path.baseRtt : this.pingInterval
-    return this.pingInterval + heartbeatHold(this.pingInterval, this.transport.type) + rtt
+    let rtt = this.pingInterval
+    if (Number.isFinite(this.path.baseRtt)) rtt = this.path.baseRtt
+    const hold = heartbeatHold(this.pingInterval, this.transport.type)
+    return this.pingInterval + hold + rtt
   }
 
-  /** Bytes of the page's streaming upload arrived. Its PING waits behind the frame they belong to, so once its event
-   *  stream took nothing for longer than the page waits to send it, the receipt goes, whether or not more bytes arrive
-   *  by then, which tells the page the wire is alive: at most one each such wait, however long it is held. */
+  /** Bytes of the page's streaming upload arrived. Its PING waits behind the frame they belong
+   *  to, so once its event stream took nothing for longer than the page waits to send it, the
+   *  receipt goes, whether or not more bytes arrive by then, which tells the page the wire is
+   *  alive: at most one each such wait, however long it is held. */
   uploadArrived(): void {
     assert(this.mode.kind === 'buffered')
     this.uploadAt = performance.now()
     if (!this.progressTimer.armed) this.sendProgress()
   }
 
-  /** Sends the receipt for the upload bytes that arrived since the event stream last sent, once it is due. */
+  /** Sends the receipt for the upload bytes that arrived since the event stream last sent, once
+   *  it is due. */
   private readonly sendProgress = (): void => {
     const { mode } = this
     assert(mode.kind === 'buffered')

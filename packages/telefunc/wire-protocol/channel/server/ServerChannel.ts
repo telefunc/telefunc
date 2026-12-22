@@ -123,8 +123,8 @@ const UNHELD_MESSAGE_TEXT =
 
 /** A `sendAck` awaiting the peer's ACK_RES. */
 type PendingAck<T> = { resolve: (result: ChannelAck<T>) => void; reject: (err: Error) => void }
-/** A `send(data, { lossy: true })` to an attached page, text or a copy of its bytes once held; `bytes` is its frame's,
- *  which its path carries, and `held` what it holds while it waits. */
+/** A `send(data, { lossy: true })` to an attached page, text or a copy of its bytes once held;
+ *  `bytes` is its frame's, which its path carries, and `held` what it holds while it waits. */
 type LossySend = { data: EntryData; bytes: number; held: number }
 /** A lossy send, and what it holds. */
 type LossyBehind = { tag: typeof TAG.TEXT | typeof TAG.BINARY; data: EntryData; bytes: number; held: number }
@@ -452,7 +452,8 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     // Made before the first attached lossy send is measured: the attach may have handed lossy sends that still wait.
     const sends = this.lossyDelivery()
     if (!sends.replaces()) return 0
-    return this.peer.replaceableHeld() + channelMemory.heldFrameBytes(sends.queuedBytes, sends.queuedCount)
+    const queued = channelMemory.heldFrameBytes(sends.queuedBytes, sends.queuedCount)
+    return this.peer.replaceableHeld() + queued
   }
 
   private lossyDelivery(): LossyStream<LossySend> {
@@ -758,8 +759,9 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
       if (frame.seq !== 0 && frame.seq <= this._lastClientSeq) return
       if (frame.seq > this._lastClientSeq) this._lastClientSeq = frame.seq
     }
-    // An ended channel tracks the page's last seq and lets go of what its page confirms; it acts on nothing else. Once
-    // the page ended its side too, or read all the server sent on it, it is kept for nothing.
+    // An ended channel tracks the page's last seq and lets go of what its page confirms; it
+    // acts on nothing else. Once the page ended its side too, or read all the server sent on
+    // it, it is kept for nothing.
     if (this._phase === 'ended') {
       if (tellsLastRead(frame)) this.onPageHasThrough(frame.lastSeq)
       else if (frame.tag === TAG.ABORT || frame.tag === TAG.ERROR) this.pageClosed = true

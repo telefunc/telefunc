@@ -91,7 +91,8 @@ interface MuxConnection {
   demand(channel: MuxChannel, starved: () => number): void
   /** In ms, how long a grant that rides waits for the wire's next frame up (`ClientChannelTransport.rideMs`). */
   rideMs(): number
-  /** In ms, the batch POSTs' heartbeat hold that byte credit is sized to (`CreditOwner.batchHoldMs`). */
+  /** In ms, the batch POSTs' heartbeat hold that byte credit is sized to
+   *  (`CreditOwner.batchHoldMs`). */
   batchHoldMs(): number
   /** Bytes the wire holds that haven't gone out. */
   bufferedAmount(): number
@@ -125,8 +126,8 @@ type ClientChannelTransport = {
   readonly carriesReconcileInOpen: boolean
   /** Expected wait in ms for a riding frame, including the batch heartbeat hold. */
   readonly rideMs: number
-  /** In ms, the heartbeat's hold on batch POSTs, which byte credit is sized to (`CreditOwner.batchHoldMs`); on the
-   *  upload, and over a WebSocket, 0. */
+  /** In ms, the heartbeat's hold on batch POSTs, which byte credit is sized to
+   *  (`CreditOwner.batchHoldMs`); on the upload, and over a WebSocket, 0. */
   readonly batchHoldMs: number
   /** The current wire's link, available once the transport has created it. */
   readonly link: WireLink
@@ -156,7 +157,8 @@ type ClientChannelTransport = {
   applyReconciledSettings(ctrl: ReconciledPayload): void
   /** The heartbeat of its current wire, which also tracks what the wire delivers. */
   readonly heartbeat: Heartbeat | null
-  /** Liveness builds the Heartbeat and hands it over; the transport then reports to it each read that delivered. */
+  /** Liveness builds the Heartbeat and hands it over; the transport then reports to it each
+   *  read that delivered. */
   attachHeartbeat(heartbeat: Heartbeat): void
   detachHeartbeat(): void
   /** Settles once the frames it was handed have left it, a PING aside, or its wire is gone. */
