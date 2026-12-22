@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { LaneHistory, type LaneFrame, type LaneRoute } from './LaneHistory.js'
 import { NO_ID, type LaneStart } from './orderRecord.js'
 
@@ -51,7 +51,7 @@ function route(log: string[]) {
     forked(frame) {
       log.push(`forked ${name(frame)}`)
       reading ??= []
-      reading.push(frame)
+      reading.push({ ...frame })
     },
     waitEnded: () => {},
     pass(frame) {
@@ -85,8 +85,6 @@ function lane(...routes: LaneRoute[]): LaneHistory {
   return history
 }
 const fresh: LaneStart = { place: 0, id: NO_ID }
-
-afterEach(() => vi.useRealTimers())
 
 describe('LaneHistory', () => {
   it('delivers a first establish’s early frames of a promotion during its start read, with no report', () => {
@@ -194,8 +192,7 @@ describe('LaneHistory', () => {
     expect(log.slice(34)).toEqual(['forked x1'])
   })
 
-  it('counts a hole once its wait ends, and drops its late original', () => {
-    vi.useFakeTimers()
+  it('counts a hole once its wait ends, and drops its late original', async () => {
     const log: string[] = []
     const E = route(log)
     const A = new Node()
@@ -206,7 +203,7 @@ describe('LaneHistory', () => {
     const x3 = A.commit('x3', E)
     E.offer(history, x1)
     E.offer(history, x3)
-    vi.advanceTimersByTime(1_000)
+    await new Promise((resolve) => setTimeout(resolve, 1_050))
     E.offer(history, x2)
     expect(log).toEqual(['x1', 'x3', 'lost 1'])
   })
