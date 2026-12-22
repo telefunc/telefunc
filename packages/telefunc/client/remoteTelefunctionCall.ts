@@ -1,6 +1,7 @@
 export { remoteTelefunctionCall, callTelefunction }
 export type { Call }
 
+import { parse } from '@brillout/json-serializer/parse'
 import { makeHttpRequest } from './remoteTelefunctionCall/makeHttpRequest.js'
 import { serializeTelefunctionArguments } from './remoteTelefunctionCall/serializeTelefunctionArguments.js'
 import { resolveEndpoint } from './remoteTelefunctionCall/resolveEndpoint.js'
@@ -11,9 +12,10 @@ import { assertUsage } from '../utils/assert.js'
 import { isBrowser } from '../utils/isBrowser.js'
 import { isReactNative } from '../utils/isReactNative.js'
 import { setAbortController } from './abort.js'
-import { getPendingContext, type ClientCallContext } from './withContext.js'
+import { getPendingContext, withContext, type ClientCallContext } from './withContext.js'
 import { addAsyncGeneratorInterface } from './remoteTelefunctionCall/asyncGeneratorInterface.js'
-import type { TelefuncId } from '../shared/TelefuncId.js'
+import { formatTelefuncId, type TelefuncId } from '../shared/TelefuncId.js'
+import type { ClientReviverContext } from '../wire-protocol/values/types.js'
 
 type Call = {
   id: TelefuncId
@@ -81,6 +83,26 @@ function startCall(call: Call, client: ClientState | null): Promise<unknown> {
     extensions: options?.extensions,
     abort,
   }
-  const { httpRequestBody, requestCloseHandlers } = serializeTelefunctionArguments(callContext, args)
-  return makeHttpRequest({ ...callContext, httpRequestBody, requestCloseHandlers })
+  const { httpRequestBody, requestCloseHandlers, sent } = serializeTelefunctionArguments(callContext, args)
+  const recall = recallOf(id, client, options, sent)
+  return makeHttpRequest({ ...callContext, httpRequestBody, requestCloseHandlers, recall })
+}
+
+/** Calls the telefunction again with the arguments as the call sent them (`sent`), which the caller may have changed
+ *  since. Calling again takes its own `signal`: the first call's belongs to that call. */
+function recallOf(
+  id: TelefuncId,
+  client: ClientState | null,
+  options: ClientCallContext | null,
+  sent: string | undefined,
+): ClientReviverContext['recall'] {
+  const { signal: _, ...recallOptions } = options ?? {}
+  return ({ signal } = {}) => {
+    assertUsage(
+      sent !== undefined,
+      `Cannot call the telefunction ${formatTelefuncId(id)} again: a file, a stream, a function or another value sent alongside its arguments is sent once. Pass it only values that serialize, such as strings, numbers and plain objects.`,
+    )
+    const { args } = parse(sent) as { args: unknown[] }
+    return withContext(() => callTelefunction(id, args, client), { ...recallOptions, signal })()
+  }
 }

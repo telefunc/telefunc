@@ -30,7 +30,7 @@ import type { Readable } from 'node:stream'
 import { formatTelefuncId, type TelefuncId } from '../../../shared/TelefuncId.js'
 
 function serializeTelefunctionResult(
-  runContext: ResponseValuesRun & { telefunctionReturn: unknown; telefunctionAborted: boolean },
+  runContext: ResponseValuesRun & { telefunctionAborted: boolean },
 ): SerializeResult {
   const bodyValue = runContext.telefunctionAborted
     ? { ret: runContext.telefunctionReturn, abort: true }
@@ -68,6 +68,7 @@ type SerializeResult =
     }
 
 type ResponseValuesRun = TelefuncId & {
+  telefunctionReturn: unknown
   context: Context
   requestContext: RequestContext
   streamTransport: StreamTransport
@@ -115,6 +116,7 @@ class ResponseValues {
       sendStream: this.sendStream,
       validators: this.validatorsOf(value),
       maxFrameBytes: this.maxFrameBytes,
+      isRoot: value === this.run.telefunctionReturn,
     }
   }
 

@@ -1,0 +1,294 @@
+// Type checks of the public API, run by `pnpm run test:types`: each `.live()` is typed by its ORM's own rows, and
+// forgetting it is a compile error where the client consumes the telefunction.
+
+import { defineContract } from '@prisma/orm-postgres/contract-builder'
+import type { Collection } from '@prisma/orm-postgres/orm-client'
+import postgres from '@prisma/orm-postgres/runtime'
+import { contractFromJson } from '@prisma/orm-postgres/static'
+import { defineContract as defineSqliteContract } from '@prisma/orm-sqlite/contract-builder'
+import sqlite from '@prisma/orm-sqlite/runtime'
+import { eq } from 'drizzle-orm'
+import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
+import * as libsql from 'drizzle-orm/libsql'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { boolean, integer, pgTable, serial, text } from 'drizzle-orm/pg-core'
+import * as sqliteCore from 'drizzle-orm/sqlite-core'
+import { Kysely, PostgresDialect } from 'kysely'
+import pg from 'pg'
+import { derived, type Live } from '../src/index.js'
+import { liveDrizzle } from '../src/orm/drizzlePostgres.js'
+import * as drizzleOnSqlite from '../src/orm/drizzleSqlite.js'
+import { liveKysely } from '../src/orm/kyselyPostgres.js'
+import { livePrisma } from '../src/orm/prismaPostgres.js'
+import * as onSqlite from '../src/orm/prismaSqlite.js'
+import { watch } from '../src/integrations/tanstack-query.js'
+
+type Todo = { id: number; userId: number; text: string; done: boolean }
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
+const same = <A, B>(_: Same<A, B>) => {}
+
+const pool = new pg.Pool()
+const todos = pgTable('todos', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id').notNull(),
+  text: text('text').notNull(),
+  done: boolean('done').notNull(),
+})
+const users = pgTable('users', { id: serial('id').primaryKey(), name: text('name').notNull() })
+
+// ── Drizzle: `.live()` stays on every step, with Drizzle's own rows ──
+const db = liveDrizzle(drizzle({ client: pool }))
+async function drizzleReads() {
+  const all = await db.select().from(todos).live()
+  same<typeof all, Live<Todo[]>>(true)
+  const page = await db
+    .select({ id: todos.id, text: todos.text })
+    .from(todos)
+    .where(eq(todos.userId, 1))
+    .orderBy(todos.id)
+    .limit(10)
+    .live()
+  same<typeof page, Live<{ id: number; text: string }[]>>(true)
+  const joined = await db.select().from(todos).leftJoin(users, eq(users.id, todos.userId)).live()
+  same<typeof joined, Live<{ todos: Todo; users: { id: number; name: string } | null }[]>>(true)
+  const distinct = await db.selectDistinct().from(todos).live()
+  same<typeof distinct, Live<Todo[]>>(true)
+  const distinctOn = await db.selectDistinctOn([todos.userId], { userId: todos.userId }).from(todos).live()
+  same<typeof distinctOn, Live<{ userId: number }[]>>(true)
+  const open = db.$with('open').as(db.select().from(todos).where(eq(todos.done, false)))
+  const fromCte = await db.with(open).select().from(open).live()
+  same<typeof fromCte, Live<Todo[]>>(true)
+  const fromCteDistinct = await db.with(open).selectDistinct({ id: open.id }).from(open).live()
+  same<typeof fromCteDistinct, Live<{ id: number }[]>>(true)
+  const inTransaction = await db.transaction((tx) => tx.select({ id: todos.id }).from(todos).live())
+  same<typeof inTransaction, Live<{ id: number }[]>>(true)
+  const inSavepoint = await db.transaction((tx) => tx.transaction((sp) => sp.selectDistinct().from(todos).live()))
+  same<typeof inSavepoint, Live<Todo[]>>(true)
+  const plain = await db.select().from(todos).where(eq(todos.done, false))
+  same<typeof plain, Todo[]>(true)
+  await db.insert(todos).values({ userId: 1, text: 'a', done: false })
+}
+
+// ── Drizzle on SQLite: the same, with the driver's own result kind ──
+const sqliteTodos = sqliteCore.sqliteTable('todos', {
+  id: sqliteCore.integer().primaryKey(),
+  userId: sqliteCore.integer().notNull(),
+  text: sqliteCore.text().notNull(),
+})
+const sqliteUsers = sqliteCore.sqliteTable('users', {
+  id: sqliteCore.integer().primaryKey(),
+  name: sqliteCore.text().notNull(),
+})
+type SqliteTodo = { id: number; userId: number; text: string }
+// better-sqlite3 runs each call at once, libSQL returns a promise.
+declare const rawSyncSqlite: BetterSQLite3Database & { $client: unknown }
+const syncSqlite = drizzleOnSqlite.liveDrizzle(rawSyncSqlite)
+const rawAsyncSqlite = libsql.drizzle('file:app.db')
+const asyncSqlite = drizzleOnSqlite.liveDrizzle(rawAsyncSqlite)
+// @ts-expect-error On SQLite, `liveDrizzle()` comes from `@telefunc/live/drizzle/sqlite`.
+liveDrizzle(rawSyncSqlite)
+// @ts-expect-error On Postgres, `liveDrizzle()` comes from `@telefunc/live/drizzle/postgres`.
+drizzleOnSqlite.liveDrizzle(drizzle({ client: pool }))
+async function drizzleSqliteReads() {
+  const all = await syncSqlite.select().from(sqliteTodos).live()
+  same<typeof all, Live<SqliteTodo[]>>(true)
+  // @ts-expect-error The rows are typed, not `any`.
+  same<typeof all, Live<{ id: string }[]>>(true)
+  const joined = await asyncSqlite
+    .select({ text: sqliteTodos.text, name: sqliteUsers.name })
+    .from(sqliteTodos)
+    .leftJoin(sqliteUsers, eq(sqliteUsers.id, sqliteTodos.userId))
+    .live()
+  same<typeof joined, Live<{ text: string; name: string | null }[]>>(true)
+  const distinct = await syncSqlite.selectDistinct({ userId: sqliteTodos.userId }).from(sqliteTodos).live()
+  same<typeof distinct, Live<{ userId: number }[]>>(true)
+  const open = asyncSqlite.$with('open').as(asyncSqlite.select().from(sqliteTodos))
+  const fromCte = await asyncSqlite.with(open).select({ id: open.id }).from(open).live()
+  same<typeof fromCte, Live<{ id: number }[]>>(true)
+  // A transaction returns what the unwrapped database's does: its callback's result, at once on a sync driver.
+  const syncTransaction = syncSqlite.transaction((tx) => tx.select().from(sqliteTodos).all())
+  same<typeof syncTransaction, SqliteTodo[]>(true)
+  const rawSyncTransaction = rawSyncSqlite.transaction((tx) => tx.select().from(sqliteTodos).all())
+  same<typeof syncTransaction, typeof rawSyncTransaction>(true)
+  const asyncTransaction = asyncSqlite.transaction(async (tx) => tx.select().from(sqliteTodos))
+  const rawAsyncTransaction = rawAsyncSqlite.transaction(async (tx) => tx.select().from(sqliteTodos))
+  same<typeof asyncTransaction, typeof rawAsyncTransaction>(true)
+  const inTransaction = await asyncSqlite.transaction(async (tx) => tx.select().from(sqliteTodos).live())
+  same<typeof inTransaction, Live<SqliteTodo[]>>(true)
+}
+
+// ── Kysely ──
+type DB = { todos: Todo }
+const unwrappedKdb = new Kysely<DB>({ dialect: new PostgresDialect({ pool }) })
+const kdb = liveKysely(unwrappedKdb, pool)
+async function kyselyReads() {
+  const rows = await kdb.selectFrom('todos').select(['id', 'text']).where('userId', '=', 1).orderBy('id').live()
+  same<typeof rows, Live<{ id: number; text: string }[]>>(true)
+  // @ts-expect-error `.live()` on a Kysely that `liveKysely()` didn't wrap.
+  await unwrappedKdb.selectFrom('todos').selectAll().live()
+}
+
+// ── Prisma 8 ──
+type PrismaModels = { orm: { public: { Todo: Collection<any, 'Todo', Todo> } } }
+declare const prisma: PrismaModels & {
+  transaction<R>(run: (tx: PrismaModels) => PromiseLike<R>): Promise<R>
+  contract: { target: 'postgres'; roots: Record<string, { model: string; namespace: string }> }
+}
+const pdb = livePrisma(prisma, pool)
+async function prismaReads() {
+  const filtered = await pdb.orm.public.Todo.where({ userId: 1 }).live()
+  same<typeof filtered, Live<Todo[]>>(true)
+  const whole = await pdb.orm.public.Todo.limit(5).live()
+  same<typeof whole, Live<Todo[]>>(true)
+  const picked = await pdb.orm.public.Todo.select('id', 'text')
+    .orderBy((t: any) => t.id.asc())
+    .live()
+  // This stand-in client has no contract types, so a selected column's type is unknown.
+  same<typeof picked, Live<{ id: unknown; text: unknown }[]>>(true)
+}
+// Every step that returns a collection keeps `.live()`, with the rows Prisma gives that step.
+async function prismaSteps() {
+  const { Todo } = pdb.orm.public
+  const ordered = await Todo.orderBy((t: any) => t.id.asc()).live()
+  same<typeof ordered, Live<Todo[]>>(true)
+  const paged = await Todo.orderBy((t: any) => t.id.asc())
+    .offset(10)
+    .limit(5)
+    .live()
+  same<typeof paged, Live<Todo[]>>(true)
+  const distinct = await Todo.distinct('text').live()
+  same<typeof distinct, Live<Todo[]>>(true)
+  const after = await Todo.orderBy((t: any) => t.id.asc())
+    .cursor({ id: 1 })
+    .live()
+  same<typeof after, Live<Todo[]>>(true)
+  const selected = await Todo.select('id').live()
+  same<typeof selected, Live<{ id: unknown }[]>>(true)
+  const picked = await Todo.where({ userId: 1 }).select('id', 'text').limit(5).live()
+  same<typeof picked, Live<{ id: unknown; text: unknown }[]>>(true)
+  const inTransaction = await pdb.transaction((tx) => tx.orm.public.Todo.where({ userId: 1 }).live())
+  same<typeof inTransaction, Live<Todo[]>>(true)
+}
+// A real contract: `select()` keeps what the steps before it typed, an included relation and an order.
+const notesContract = defineContract({}, ({ field, model, type, rel }) => ({
+  models: {
+    Todo: model('Todo', {
+      fields: { id: field.column(type.Int()).id(), text: field.column(type.String()) },
+      relations: { notes: rel.hasMany('Note', { by: 'todoId' }) },
+    }).sql({ table: 'todos' }),
+    Note: model('Note', {
+      fields: {
+        id: field.column(type.Int()).id(),
+        todoId: field.column(type.Int()),
+        text: field.column(type.String()),
+      },
+      relations: { todo: rel.belongsTo('Todo', { from: 'todoId', to: 'id' }) },
+    }).sql({ table: 'notes' }),
+  },
+}))
+const rawNotes = postgres({ contract: notesContract, pg: pool })
+const liveNotes = livePrisma(rawNotes, pool)
+async function prismaSelectKeepsSteps() {
+  const raw = await rawNotes.orm.public.Todo.include('notes').select('id').all()
+  type Row = (typeof raw)[number]
+  same<Row['notes'][number]['text'], string>(true)
+  // Wrapping leaves ordinary reads typed as Prisma types them.
+  const all = await liveNotes.orm.public.Todo.include('notes').select('id').all()
+  same<typeof all, typeof raw>(true)
+  // `include()` keeps `.live()` and `.all()`, with the rows Prisma gives them.
+  const withNotes = await rawNotes.orm.public.Todo.include('notes').all()
+  const liveAllWithNotes = await liveNotes.orm.public.Todo.include('notes').all()
+  same<typeof liveAllWithNotes, typeof withNotes>(true)
+  const liveWithNotes = await liveNotes.orm.public.Todo.include('notes').live()
+  same<typeof liveWithNotes, Live<typeof withNotes>>(true)
+  const included = await liveNotes.orm.public.Todo.include('notes').select('id').live()
+  same<typeof included, Live<Row[]>>(true)
+  // `cursor()` needs an order: `orderBy()` before `select()` still counts.
+  const after = await liveNotes.orm.public.Todo.orderBy((t) => t.id.asc())
+    .select('id')
+    .cursor({ id: 1 })
+    .live()
+  same<typeof after, Live<{ id: number }[]>>(true)
+}
+const unwrappedPrisma = postgres({ contract: contractFromJson({}), pg: pool })
+const wrappedPrisma = livePrisma(unwrappedPrisma, pool)
+async function prismaScope() {
+  // A contract read from JSON may lack any namespace or model.
+  const todos = wrappedPrisma.orm.public?.Todo
+  if (todos) await todos.where({}).live()
+  const unwrappedTodos = unwrappedPrisma.orm.public?.Todo
+  // @ts-expect-error `.live()` on a client that `livePrisma()` didn't wrap.
+  if (unwrappedTodos) await unwrappedTodos.where({}).live()
+}
+// On SQLite, `db.orm` holds the models, typed by `@prisma/orm-sqlite`'s own types.
+const sqliteNotes = defineSqliteContract({}, ({ field, model, type, rel }) => ({
+  models: {
+    Todo: model('Todo', {
+      fields: { id: field.column(type.Int()).id(), text: field.column(type.String()) },
+      relations: { notes: rel.hasMany('Note', { by: 'todoId' }) },
+    }).sql({ table: 'todos' }),
+    Note: model('Note', {
+      fields: {
+        id: field.column(type.Int()).id(),
+        todoId: field.column(type.Int()),
+        text: field.column(type.String()),
+      },
+      relations: { todo: rel.belongsTo('Todo', { from: 'todoId', to: 'id' }) },
+    }).sql({ table: 'notes' }),
+  },
+}))
+const rawSqlite = sqlite({ contract: sqliteNotes, path: 'app.db' })
+const liveSqlite = onSqlite.livePrisma(rawSqlite, 'app.db')
+// @ts-expect-error On SQLite, `livePrisma()` comes from `@telefunc/live/prisma/sqlite`.
+livePrisma(rawSqlite, 'app.db')
+async function prismaOnSqlite() {
+  const filtered = await liveSqlite.orm.Todo.where((t) => t.id.eq(1)).live()
+  same<typeof filtered, Live<{ id: number; text: string }[]>>(true)
+  // @ts-expect-error The rows are typed, not `any`.
+  same<typeof filtered, Live<{ id: string }[]>>(true)
+  const [raw, rawAll, liveAll, included] = await Promise.all([
+    rawSqlite.orm.Todo.include('notes').select('id').all(),
+    rawSqlite.orm.Todo.include('notes').all(),
+    liveSqlite.orm.Todo.include('notes').all(),
+    liveSqlite.orm.Todo.include('notes').select('id').live(),
+  ])
+  same<typeof liveAll, typeof rawAll>(true)
+  same<typeof included, Live<typeof raw>>(true)
+  const inTransaction = await liveSqlite.transaction((tx) => tx.orm.Note.where((n) => n.todoId.eq(1)).live())
+  same<typeof inTransaction, Live<{ id: number; todoId: number; text: string }[]>>(true)
+}
+
+// ── Composing on the server ──
+async function onGetSummary(userId: number) {
+  const list = await db.select().from(todos).where(eq(todos.userId, userId)).live()
+  return derived(() => ({ open: list.data.filter((t) => !t.done).length }))
+}
+async function onGetTodos(userId: number) {
+  return await db.select().from(todos).where(eq(todos.userId, userId)).live()
+}
+async function onGetTodosPlain(userId: number) {
+  return await db.select().from(todos).where(eq(todos.userId, userId))
+}
+
+// ── Client ──
+async function client() {
+  const todos = await onGetTodos(1)
+  same<typeof todos.data, Todo[]>(true)
+  // `useSyncExternalStore(todos.onChange, () => todos.data)` takes it unbound.
+  const subscribe: (onStoreChange: () => void) => () => void = todos.onChange
+  // A library fetching it again itself takes `onStale()` unbound too.
+  const onStale: (callback: () => void, opts?: { signal?: AbortSignal }) => () => void = todos.onStale
+  const stop: () => void = todos.onClose((err) => same<typeof err, Error | null>(true), { signal: AbortSignal.abort() })
+  const closed: Error | null = await todos.close()
+  const isClosed: boolean = todos.isClosed
+  // @ts-expect-error `data` is read-only.
+  todos.data = []
+}
+const queryFn = watch(onGetTodos, 1)
+same<Awaited<ReturnType<typeof queryFn>>, Todo[]>(true)
+const summaryFn = watch(onGetSummary, 1)
+same<Awaited<ReturnType<typeof summaryFn>>, { open: number }>(true)
+// @ts-expect-error Forgetting `.live()`: the telefunction returns rows, not a `Live`.
+watch(onGetTodosPlain, 1)
+// @ts-expect-error The arguments are the telefunction's.
+watch(onGetTodos, 'one')

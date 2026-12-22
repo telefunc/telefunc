@@ -38,6 +38,7 @@ type CallContext = {
   requestCloseHandlers: CloseHandler[]
   extensionResponseTypes: ReviverType<TypeContract, ClientReviverContext>[]
   extensionLazyResponseTypes: LazyResponseTypes[]
+  recall: ClientReviverContext['recall']
 }
 
 type HandOut = Parameters<typeof createStreamingReviver>[1]
@@ -120,6 +121,7 @@ async function reviveResponse(
       demuxer ??= new FrameDemuxer(bodyStreamReader, callContext.telefunctionName)
       return demuxer.create(metadata.__index)
     },
+    recall: callContext.recall,
   }
 
   const allCloseHandlers = [...callContext.requestCloseHandlers]

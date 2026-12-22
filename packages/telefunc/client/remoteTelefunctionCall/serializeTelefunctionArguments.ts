@@ -41,6 +41,8 @@ type Replaced = { value: unknown; close: () => Promise<void> | void; abort: (abo
 type SerializeResult = {
   httpRequestBody: string | Blob
   requestCloseHandlers: CloseHandler[]
+  /** The serialized call, when its arguments are only values that serialize: they can be sent again. */
+  sent: string | undefined
 }
 
 /** `telefunctionArgs` stay out of `callContext`, which what the call returns may keep long after the call. */
@@ -106,7 +108,7 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
     requestCloseHandlers.push(close)
   }
   const httpRequestBody = files.length > 0 ? encodeRequestEnvelope(dataMainSerialized, files) : dataMainSerialized
-  return { httpRequestBody, requestCloseHandlers }
+  return { httpRequestBody, requestCloseHandlers, sent: replacedValues.length === 0 ? dataMainSerialized : undefined }
 }
 
 type Replacer = Parameters<typeof stringify>[1] extends infer O ? (O extends { replacer?: infer R } ? R : never) : never
