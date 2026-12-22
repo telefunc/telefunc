@@ -5,9 +5,60 @@ import { TelefuncStreamBeta, PoweredByTelefuncStream } from '../../components'
 
 <TelefuncStreamBeta />
 
-Live database queries — end a read with `.live()`, and a client showing its rows fetches them again when a write changes them.
+Make your database queries live: end a Drizzle, Kysely or Prisma 8 read with `.live()`, and every client showing its rows refetches them automatically when a write changes them.
 
 <PoweredByTelefuncStream pkg="live" />
+
+## Example
+
+A to-do list that stays up to date across all the user's tabs and devices:
+
+```ts
+// TodoList.telefunc.ts
+// Environment: server
+
+import { eq } from 'drizzle-orm'
+import { db } from './database'
+import { todos } from './schema'
+
+export async function onGetTodos(userId: number) {
+  return await db.select().from(todos).where(eq(todos.userId, userId)).live() // [!code highlight]
+}
+
+export async function onAddTodo(userId: number, text: string) {
+  await db.insert(todos).values({ userId, text })
+}
+```
+
+```tsx
+// TodoList.tsx
+// Environment: client
+
+import { useQuery } from '@tanstack/react-query'
+import { watch } from '@telefunc/live/tanstack-query'
+import { onGetTodos } from './TodoList.telefunc'
+
+function TodoList({ userId }: { userId: number }) {
+  const { data: todos } = useQuery({
+    queryKey: ['todos', userId],
+    queryFn: watch(onGetTodos, userId), // [!code highlight]
+  })
+  return <ul>{todos?.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
+}
+```
+
+That's it: each `onAddTodo(userId, text)` call refetches this user's list on every client showing it. Writes to other users' rows don't refetch it, and every refetch runs `onGetTodos()` again with your <Link href="/permissions">permission checks</Link>.
+
+The same read with Kysely and Prisma 8:
+
+```ts
+// Kysely
+await db.selectFrom('todos').selectAll().where('userId', '=', userId).live()
+// Prisma 8 on Postgres
+await db.orm.public.Todo.where({ userId }).live()
+// Prisma 8 on SQLite
+await db.orm.Todo.where({ userId }).live()
+```
 
 ## Install
 
@@ -15,7 +66,13 @@ Live database queries — end a read with `.live()`, and a client showing its ro
 npm install @telefunc/live
 ```
 
-Wrap your database once, where your app creates it, before its first query. The database client is a `pg.Pool` or `pg.Client`, a postgres.js `sql`, or a PGlite database, on Postgres 17 and above. Kysely and Prisma 8 don't expose the pool they use: pass it as the second argument.
+Wrap your database where your app creates it, with the entry for your ORM and database:
+
+| ORM | Postgres 17+: `pg`, `postgres.js`, PGlite | SQLite: `better-sqlite3`, `bun:sqlite`, local `@libsql/client`, D1 |
+|---|---|---|
+| Drizzle | `@telefunc/live/drizzle/postgres` | `@telefunc/live/drizzle/sqlite` |
+| Kysely | `@telefunc/live/kysely/postgres` | `@telefunc/live/kysely/sqlite` |
+| Prisma 8 | `@telefunc/live/prisma/postgres` | `@telefunc/live/prisma/sqlite`, on a database file |
 
 ```ts
 // database.ts
@@ -28,70 +85,20 @@ import pg from 'pg'
 export const db = liveDrizzle(drizzle({ client: new pg.Pool({ connectionString }) }))
 ```
 
-```ts
-// database.ts
-// Environment: server
-
-import { Kysely, PostgresDialect } from 'kysely'
-import { liveKysely } from '@telefunc/live/kysely/postgres'
-import pg from 'pg'
-
-const pool = new pg.Pool({ connectionString })
-export const db = liveKysely(new Kysely<Database>({ dialect: new PostgresDialect({ pool }) }), pool)
-```
+The other ORMs and SQLite wrap the same way. Kysely and Prisma 8 also take the database client they use (a file path for Prisma on SQLite):
 
 ```ts
-// database.ts
-// Environment: server
-
-import postgres from '@prisma/orm-postgres/runtime'
-import { livePrisma } from '@telefunc/live/prisma/postgres'
-import pg from 'pg'
-
-const pool = new pg.Pool({ connectionString })
-export const db = livePrisma(postgres({ contract, pg: pool }), pool)
+// Drizzle on SQLite
+liveDrizzle(drizzle({ client: new SQLite('app.db') }))
+// Kysely
+liveKysely(new Kysely<Database>({ dialect: new PostgresDialect({ pool }) }), pool)
+liveKysely(new Kysely<Database>({ dialect: new SqliteDialect({ database }) }), database)
+// Prisma 8
+livePrisma(postgres({ contract, pg: pool }), pool)
+livePrisma(sqlite({ contract, path: 'app.db' }), 'app.db')
 ```
 
-> Telefunc finds `@telefunc/*` packages in your `package.json` and auto-loads them.
-
-### SQLite
-
-On SQLite, import from the `sqlite` entries, and wrap a better-sqlite3 or `bun:sqlite` database, or a libSQL client (`@libsql/client`) on a local file (a `file:` URL), the same way. Prisma opens its own connections to the database file: pass the file's path as the second argument.
-
-```ts
-// database.ts
-// Environment: server
-
-import { drizzle } from 'drizzle-orm/better-sqlite3'
-import { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
-import SQLite from 'better-sqlite3'
-
-export const db = liveDrizzle(drizzle({ client: new SQLite('app.db') }))
-```
-
-```ts
-// database.ts
-// Environment: server
-
-import { Kysely, SqliteDialect } from 'kysely'
-import { liveKysely } from '@telefunc/live/kysely/sqlite'
-import SQLite from 'better-sqlite3'
-
-const database = new SQLite('app.db')
-export const db = liveKysely(new Kysely<Database>({ dialect: new SqliteDialect({ database }) }), database)
-```
-
-```ts
-// database.ts
-// Environment: server
-
-import sqlite from '@prisma/orm-sqlite/runtime'
-import { livePrisma } from '@telefunc/live/prisma/sqlite'
-
-export const db = livePrisma(sqlite({ contract, path: 'app.db' }), 'app.db')
-```
-
-> On better-sqlite3, `bun:sqlite` and Prisma, the rows your writes change are copied to a temporary table of the connection, which SQLite's `total_changes()` counts too.
+> Telefunc auto-loads `@telefunc/*` packages from `package.json`. Without a bundler plugin (<Link href="/createClient" />), add `import '@telefunc/live/wire'` to your client entry (`watch()` imports it automatically).
 
 ### Cloudflare Workers
 
@@ -108,104 +115,35 @@ import { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
 export const db = liveDrizzle(drizzle(env.DB))
 ```
 
-With Kysely, pass the D1 binding its dialect uses as the second argument: `liveKysely(db, env.DB)`.
-
 {/* spellcheck-ignore:on */}
 ```jsonc
 // wrangler.jsonc
 {
   "compatibility_date": "2025-08-15", // or later
-  // nodejs_als (or nodejs_compat): @telefunc/live needs it.
   "compatibility_flags": ["nodejs_als", "enable_request_signal"],
   "d1_databases": [{ "binding": "DB", "database_name": "app", "database_id": "<your database's id>" }],
-  "durable_objects": {
-    "bindings": [{ "name": "TelefuncDurableObject", "class_name": "TelefuncDurableObject" }]
-  },
-  // The Telefunc Durable Object is a SQLite class: live queries keep their subscriptions in its storage.
+  "durable_objects": { "bindings": [{ "name": "TelefuncDurableObject", "class_name": "TelefuncDurableObject" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TelefuncDurableObject"] }]
 }
 ```
 {/* spellcheck-ignore:off */}
 
-> Several D1 databases with the same tables, a database per tenant for example, each need a name of their own: `liveDrizzle(drizzle(env.TENANT_A), { name: 'tenant-a' })`. Without one, a write to one refetches the other's matching reads.
+> With Kysely, pass the D1 binding: `liveKysely(db, env.DB)`. Give each D1 database with the same tables a name of its own, such as one per tenant: `liveDrizzle(drizzle(env.TENANT_A), { name: 'tenant-a' })`.
 
-On Postgres through [Hyperdrive](https://developers.cloudflare.com/hyperdrive/), add `nodejs_compat` to your `compatibility_flags`: [Postgres drivers need it](https://developers.cloudflare.com/hyperdrive/examples/connect-to-postgres/). Create a pool in each telefunction call that uses it: a Worker can't use a connection of another request.
+On Postgres through [Hyperdrive](https://developers.cloudflare.com/hyperdrive/), add `nodejs_compat` to `compatibility_flags` ([Postgres drivers need it](https://developers.cloudflare.com/hyperdrive/examples/connect-to-postgres/)) and create the pool in each telefunction call:
 
 ```ts
-// database.ts
-// Environment: server
-
-import { env } from 'cloudflare:workers'
-import { drizzle } from 'drizzle-orm/node-postgres'
-import { liveDrizzle } from '@telefunc/live/drizzle/postgres'
-import pg from 'pg'
-
-// In a telefunction: `await getDb().select().from(todos).live()`
-export function getDb() {
-  return liveDrizzle(drizzle({ client: new pg.Pool({ connectionString: env.HYPERDRIVE.connectionString }) }))
-}
+// In a telefunction
+const db = liveDrizzle(drizzle({ client: new pg.Pool({ connectionString: env.HYPERDRIVE.connectionString }) }))
 ```
-
-> Pools with the same connection settings share what `@telefunc/live` knows about the database, such as its schema: a pool per request doesn't read it again.
-
 
 ## Usage
 
-End a read with `.live()` and return it:
+### TanStack Query
 
-```ts
-// TodoList.telefunc.ts
-// Environment: server
+Pass `watch(onGetTodos, userId)` as `queryFn`, and TanStack Query refetches the query each time its rows change, with `isFetching`, `retry` and inactive queries working as usual. A query rendered on the server shows its rows in the HTML and goes live with one fetch in the browser.
 
-import { eq } from 'drizzle-orm'
-import { db } from './database'
-import { todos } from './schema'
-
-export async function onGetTodos(userId: number) {
-  return await db.select().from(todos).where(eq(todos.userId, userId)).orderBy(todos.id).live()
-}
-
-export async function onAddTodo(userId: number, text: string) {
-  await db.insert(todos).values({ userId, text })
-}
-```
-
-The same read with Kysely and with Prisma 8:
-
-```ts
-// Kysely
-await db.selectFrom('todos').selectAll().where('userId', '=', userId).orderBy('id').live()
-// Prisma on Postgres
-await db.orm.public.Todo.where({ userId }).orderBy((todo) => todo.id.asc()).live()
-// Prisma on SQLite
-await db.orm.Todo.where({ userId }).orderBy((todo) => todo.id.asc()).live()
-```
-
-The query returns a `Live<Todo[]>`. Read the rows from its `data` property. Reads without `.live()`, and writes, run as before.
-
-### With TanStack Query
-
-```tsx
-// TodoList.tsx
-// Environment: client
-
-import { useQuery } from '@tanstack/react-query'
-import { watch } from '@telefunc/live/tanstack-query'
-import { onGetTodos } from './TodoList.telefunc'
-
-const { data: todos } = useQuery({
-  queryKey: ['todos', userId],
-  queryFn: watch(onGetTodos, userId),
-})
-```
-
-When a write changes the rows `onGetTodos()` read, TanStack Query fetches the query again, so `isFetching` and `retry` work as for any query, and a query no component shows fetches on its next mount instead. When the telefunction fails on a refetch, for example with an `Abort()`, the query gets its error.
-
-> Forgetting `.live()` is a type error: `watch()` takes a telefunction returning a `Live`.
-
-A query rendered on the server shows its rows in the HTML, then fetches once more in the browser to go live. If the query runs with `staleTime: 'static'`, the query function returned by `watch()` throws.
-
-> Pass `watch()` directly as `queryFn`, not inside another `queryFn`. To show the data in another shape, use TanStack Query's `select` option.
+> Pass `watch()` directly as `queryFn`, and use TanStack Query's `select` option to transform the data.
 
 ### Without a library
 
@@ -218,66 +156,26 @@ import { onGetTodos } from './TodoList.telefunc'
 const todos = await onGetTodos(userId)
 render(todos.data)
 todos.onChange(() => render(todos.data))
-```
-
-In the browser, a `Live` with an `onChange()` callback calls your telefunction again each time a write changes its rows, then calls your `onChange()` callbacks. At most one call runs at a time: changes the client is told of while it runs lead to one more call after it, unless the `Live` closed. Call `todos.close()` when you no longer show them. Called on the server (SSR), `onGetTodos()` gives the rows it read, which don't change.
-
-> Where no Telefunc bundler plugin compiles your client (<Link href="/createClient" />), add `import '@telefunc/live/wire'` to your client entry. `watch()` imports it already.
-
-With React:
-
-```tsx
-// TodoList.tsx
-// Environment: client
-
-import { useSyncExternalStore } from 'react'
-
-const rows = useSyncExternalStore(todos.onChange, () => todos.data)
-```
-
-While the server is unreachable, the `Live` retries. A terminal failure closes it with the error the client received: an `Abort()` reaches the client, and ordinary server exceptions appear as `Internal Server Error` (see <Link href="/error-handling" />):
-
-```ts
 todos.onClose((err) => {
   if (err) showError(err)
 })
+// Once you no longer show the list
+todos.close()
 ```
 
-To fetch the rows again yourself, as a data library does, use `todos.onStale(callback)` instead of `onChange()`: it calls `callback` once a write changes the rows, and the `Live` doesn't call your telefunction again. A `Live` takes one or the other, not both.
+With React, read it with `useSyncExternalStore(todos.onChange, () => todos.data)`.
 
-> `onChange()`, `onStale()` and `onClose()` take a `signal`: aborting it removes the callback. `await todos.closed` resolves once it closed: to `null` after `close()`, else to the error.
+> To refetch yourself, as a data library does, use `todos.onStale(callback)` in place of `onChange()`: a `Live` takes one or the other.
 
 ### Derived values
 
-Compute a value from live values with `derived()`:
+Combine several live reads into one value with `derived()`, and return it from your telefunction:
 
 ```ts
 // TodoList.telefunc.ts
 // Environment: server
 
 import { derived } from '@telefunc/live'
-import { eq } from 'drizzle-orm'
-import { db } from './database'
-import { todos } from './schema'
-
-export async function onGetOpenCount(userId: number) {
-  const rows = await db.select().from(todos).where(eq(todos.userId, userId)).live()
-  return derived(() => rows.data.filter((todo) => !todo.done).length)
-}
-```
-
-> The callback runs once. When a value it read changes, the client calls your telefunction again.
-
-A telefunction returns a `Live` as its value, not inside an object or an array. To return several, combine them with `derived()`:
-
-```ts
-// TodoList.telefunc.ts
-// Environment: server
-
-import { derived } from '@telefunc/live'
-import { eq } from 'drizzle-orm'
-import { db } from './database'
-import { todos, users } from './schema'
 
 export async function onGetTodoList(userId: number) {
   const [todoRows, userRows] = await Promise.all([
@@ -288,46 +186,18 @@ export async function onGetTodoList(userId: number) {
 }
 ```
 
-
-## What refetches
-
-A client refetches when a committed write, through a wrapped database, changes rows its query returned or could return:
-
-- A write to another user's rows doesn't refetch `onGetTodos(userId)`.
-- A row sorting past the last row of a `limit` doesn't refetch the page.
-- A rolled-back transaction refetches nothing but the queries it ran after its writes; a committed one refetches once its `COMMIT` succeeds.
-- A write also changes the tables its triggers, rules, column defaults and foreign key actions (`on delete cascade`) write to. When the database can't tell which rows a trigger or function changed, queries on the tables it may have changed refetch.
-
-When `@telefunc/live` can't tell whether a write changed the result (a function call in the query, a statement it doesn't follow, a write of more than 10,000 rows), it refetches. On SQLite through better-sqlite3, `bun:sqlite` or Prisma, a write of more than 1,000 rows refetches every query of the tables it writes.
-
-On Postgres, a write refetches every query of the tables it writes, and a query refetches on more writes to its tables, when your role can't `SELECT` every column of the tables they read and write. With row-level security on your role, so does a write without `.returning()`.
-
-> When a statement may have switched roles, the next live read or write that needs the role can take one extra round trip.
-
-The refetch is an ordinary call of your telefunction: its <Link href="/permissions">permission checks</Link> run again, and no row is sent to a client otherwise. Writes that don't go through your app (another app, a migration, `psql`) aren't seen.
-
-
-## Under load
-
-A query that keeps changing refetches at most every 100 ms, one refetch at a time, and while its `Live` is open, the last change the client is told of is always fetched.
-
-When many queries change at once, for example a public feed, the server tells clients to refetch as fast as it can serve them: right away while it has time to spare, in turn while it's busy.
-
-On Postgres, identical queries (same SQL, same parameters, same connection pool or client) refetching at the same time can run once on the database, outside a transaction and on connections whose settings no statement changed. Your telefunction still runs for each client, with its permission checks. A query calling a volatile function, such as `random()` or `nextval()`, runs for each client, and so may one returning a value your driver parses into a class of your own.
-
-Queries stop sharing their runs on a connection that ran a statement which may change a setting (`SET`, `set_config()`, a `DO` block, a procedure or a function of yours).
-
-> They share again once its transaction ends for a `LOCAL` setting, else after `RESET ALL`, `DISCARD ALL` or once the connection closes. On postgres.js, which doesn't tell which connection ran a statement, the queries of its client stop sharing for good after a setting that isn't `LOCAL`.
-
-Bun and Deno don't report how busy the server is: there, clients are told right away.
-
+The client refetches `onGetTodoList()` when either read changes. A telefunction returns a `Live` as its value, so `derived()` is how you return several.
 
 ## Multiple servers
 
-On several servers, a write refetches the queries on every server through the backend <Link href="/channel#broadcast">Broadcast</Link> uses: on Node, <Link href="/redis">install Redis</Link> and configure <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>; on Cloudflare Workers it's built in. With neither a backend nor another transport (below), a write is seen by the server that made it only. When a subscription loses readiness or a later sequence number reveals a gap, every query of that table refetches.
+On several servers, writes reach every server through the backend <Link href="/channel#broadcast">Broadcast</Link> uses: call <Link href="/redis">`installRedis()`</Link> and configure <Link href="/stream/scale#sticky-sessions">sticky sessions</Link> on Node. On <Link href="/stream/cloudflare">Cloudflare Workers</Link>, it's built in.
 
-> To carry the changes over another transport, pass a <Link href="/broadcast-config">`BroadcastTransport`</Link> as `transport`: `liveDrizzle(db, { transport })`, `liveKysely(db, pool, { transport })`, `livePrisma(prisma, pool, { transport })`. It can carry every column of a changed row, so keep it between your servers: a browser only receives a signal to refetch.
+> To use another transport, pass a <Link href="/broadcast-config">`BroadcastTransport`</Link>: `liveDrizzle(db, { transport })`. It carries the changed columns, so keep it between your servers.
 
+## Limitations
+
+- Only writes through your wrapped database refetch: a write from another app, a migration or `psql` isn't seen.
+- On Postgres, `@telefunc/live` needs version 17 or later.
 
 ## See also
 
