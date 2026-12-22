@@ -48,7 +48,6 @@ function route(log: string[]) {
     deliver: (frame, rewound) => void log.push(`${name(frame)}${rewound ? ' rewound' : ''}`),
     dropped: () => {},
     reportMissed: (count) => void log.push(`lost ${count}`),
-    replaced: () => void log.push('lost null'),
     forked(frame) {
       log.push(`forked ${name(frame)}`)
       reading ??= []

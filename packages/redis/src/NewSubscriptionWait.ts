@@ -21,13 +21,15 @@ type WaitRule = {
  *  holds Redis's refusal of each channel it refused meanwhile, and `passed` the channels
  *  its sends deliver on (their `failsOn`). It takes sends while `open`: until its last
  *  check finds none of ours new, it times out or Redis refuses one. */
-type Wait = {
-  readonly ready: Promise<void>
+type SendBatch = {
+  readonly channels: readonly string[]
   readonly refused: Map<string, unknown>
   readonly passed: Set<string>
   sends: number
   open: boolean
 }
+
+type Wait = SendBatch & { readonly ready: Promise<void> }
 
 /** How many sends of one budget wait, and the ledger's holder for their bytes. */
 type WaitingBudget = { sends: number; readonly memory: QueueMemory }
@@ -35,16 +37,6 @@ type WaitingBudget = { sends: number; readonly memory: QueueMemory }
 /** A send's place in its queue's wait: `run(send)` sends its own copy of
  *  the payload in its turn. */
 type WaitingSend<Payload> = { run<Result>(send: (payload: Payload) => Promise<Result>): Promise<Result> }
-
-type NewSubscriptionWaitOptions = { subscriptions: RedisSubscriptions }
-
-type WhenReadyOptions = {
-  channels: readonly string[]
-  passed: ReadonlySet<string>
-  behind: Wait | undefined
-  refuse: (channel: string, refusal: unknown) => void
-  close: () => void
-}
 
 /**
  * Our PUBLISH and COMMIT go out on the command connection, so one can reach Redis
@@ -56,13 +48,10 @@ type WhenReadyOptions = {
  * waiting alone waits whatever its size.
  */
 class NewSubscriptionWait {
-  private readonly subscriptions: RedisSubscriptions
   private readonly waitsByQueue = new Map<string, Wait>()
   private readonly budgetsByKey = new Map<string, WaitingBudget>()
 
-  constructor({ subscriptions }: NewSubscriptionWaitOptions) {
-    this.subscriptions = subscriptions
-  }
+  constructor(private readonly subscriptions: RedisSubscriptions) {}
 
   /** False on the fast path, read before a send builds anything: none of
    *  ours is new and no send waits. */
@@ -78,9 +67,8 @@ class NewSubscriptionWait {
   waitTurn(rule: WaitRule, payload: string | Uint8Array): WaitingSend<string | Uint8Array> | null {
     const { queue, channels, failsOn, budget } = rule
     const current = this.waitsByQueue.get(queue)
-    if (current === undefined && this.subscriptions.establishingOn(channels).length === 0) {
-      return null
-    }
+    const isNew = (channel: string) => this.subscriptions.establishingOn(channel).length > 0
+    if (current === undefined && !channels.some(isNew)) return null
     // Copied before the send takes a place in the wait: a payload it can't copy
     // (a detached buffer) throws with none.
     let owned: string | Uint8Array
@@ -137,51 +125,43 @@ class NewSubscriptionWait {
   /** A wait for our new subscriptions on `channels`, including ones made meanwhile,
    *  behind the queue's wait it replaces. Where Redis refuses one, it closes at once. */
   private openWait(channels: readonly string[], behind: Wait | undefined): Wait {
-    // Made before `whenReady()` runs, which closes it at once when none of
-    // ours on `channels` is new.
-    const state = {
-      refused: new Map<string, unknown>(),
-      passed: new Set<string>(),
+    const batch: SendBatch = {
+      channels,
+      refused: new Map(),
+      passed: new Set(),
       sends: 0,
       open: true,
     }
-    const close = () => {
-      state.open = false
-    }
-    const refuse = (channel: string, refusal: unknown) => {
-      state.refused.set(channel, refusal)
-      close()
-    }
-    const ready = this.whenReady({ channels, passed: state.passed, behind, refuse, close })
-    return Object.assign(state, { ready })
+    return Object.assign(batch, { ready: this.whenReady(batch, behind) })
   }
 
-  /** Once ours on `channels` were ready once, or past SEND_WAIT_MS, where ours on the
-   *  `passed` channels may have missed the sends; and not before the wait it
+  /** Once ours on the batch's `channels` were ready once, or past SEND_WAIT_MS, where ours
+   *  on its `passed` channels may have missed the sends; and not before the wait it
    *  replaces, so a queue's sends go in order. */
-  private async whenReady(options: WhenReadyOptions): Promise<void> {
-    const { passed, behind, close } = options
-    await raceTimeout(this.readyOn(options), SEND_WAIT_MS, () => {
+  private async whenReady(batch: SendBatch, behind: Wait | undefined): Promise<void> {
+    await raceTimeout(this.readyOn(batch), SEND_WAIT_MS, () => {
       // Closed before telling: a send made now waits anew rather than miss its report.
-      close()
-      this.subscriptions.passedBySends([...passed])
+      batch.open = false
+      this.subscriptions.passedBySends(batch.passed)
     })
     await behind?.ready
   }
 
-  /** Once each of ours on `channels` that is new, including ones made meanwhile, was
-   *  ready once, ended or was refused. The check that finds none closes the wait, as a
-   *  later subscription of ours would miss its sends. */
-  private async readyOn({ channels, refuse, close }: WhenReadyOptions): Promise<void> {
+  /** Once each of ours on the batch's `channels` that is new, including ones made
+   *  meanwhile, was ready once, ended or was refused. The check that finds none closes the
+   *  batch, as a later subscription of ours would miss its sends. */
+  private async readyOn(batch: SendBatch): Promise<void> {
     for (;;) {
       const pending: Promise<void>[] = []
-      for (const channel of channels) {
-        for (const firstReady of this.subscriptions.establishingOn([channel])) {
-          pending.push(firstReady.catch((refusal: unknown) => refuse(channel, refusal)))
+      for (const channel of batch.channels) {
+        const refuse = (refusal: unknown) => {
+          batch.open = false
+          batch.refused.set(channel, refusal)
         }
+        for (const ready of this.subscriptions.establishingOn(channel)) pending.push(ready.catch(refuse))
       }
       if (pending.length === 0) {
-        close()
+        batch.open = false
         return
       }
       await Promise.all(pending)

@@ -10,7 +10,6 @@ import {
   nextReady,
   sendRequest,
   StoreRequest,
-  subscriberNodeCount,
   type RedisClient,
   type SubscriberSocket,
 } from './ioredis.js'
@@ -47,20 +46,14 @@ class RedisConnection {
     // Pub/Sub channels span every database, so a standalone client's names carry its database.
     if (isCluster(this.commands)) this.prefix = prefix
     else this.prefix = `${prefix}${this.commands.options.db ?? 0}:`
-    this.subscriptions = new RedisSubscriptions({ connection: this })
-    this.sends = new NewSubscriptionWait({ subscriptions: this.subscriptions })
+    this.subscriptions = new RedisSubscriptions(this)
+    this.sends = new NewSubscriptionWait(this.subscriptions)
   }
 
   /** A fresh, unconnected subscriber socket on the current command client,
    *  which never retries on its own. */
   openSubscriberSocket(): Promise<SubscriberSocket> {
     return createSubscriberSocket(this.commands)
-  }
-
-  /** How many nodes the subscriber tries in turn, one per socket, before a
-   *  refusal of its login stands. */
-  subscriberNodeCount(): number {
-    return subscriberNodeCount(this.commands)
   }
 
   /** The command client, which the drivers ask whether it is a Cluster and the subscriber

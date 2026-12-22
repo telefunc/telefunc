@@ -24,10 +24,9 @@ function decodeLaneFrame(
   via: LaneRoute,
 ): LaneFrame | null {
   const { fanIn, placed } = frames
-  const fenced = message[0] === REDIS_DELIVERY_FENCE_BYTE
   let at = 0
   let token: string | null = null
-  if (fenced) {
+  if (message[0] === REDIS_DELIVERY_FENCE_BYTE) {
     at = 1 + REDIS_DELIVERY_FENCE_TOKEN_LENGTH
     token = message.toString('latin1', 1, at)
   }
