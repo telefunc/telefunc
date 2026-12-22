@@ -38,7 +38,8 @@ class LoneMember implements PageLink {
   private readonly hidden: boolean
   /** Sends its participant's presence at most once per interval, the newest. */
   private readonly presenceTick = new PresenceTick(() => this.sendPresence())
-  /** Monotonic counter of client-side presence writes, used to discard stale server presence notices. */
+  /** Monotonic counter of client-side presence writes, used to discard
+   *  stale server presence notices. */
   private presenceSeq = 0
 
   constructor({ end, metadata }: LoneMemberOptions) {
@@ -101,12 +102,14 @@ class LoneMember implements PageLink {
   /** A newer send takes the place of one still waiting. */
   private sendPresence(): void {
     if (this.end.isClosed) return
-    const { id, _presenceSerialized } = this.participant
-    heldPresenceChanged(this.room.id, id, _presenceSerialized)
-    this.end.send(
-      { __r: 'presence', entries: [[id, _presenceSerialized]], seq: this.presenceSeq } satisfies PresenceDeclaration,
-      { lossy: true },
-    )
+    const { id, _presenceSerialized: presence } = this.participant
+    heldPresenceChanged(this.room.id, id, presence)
+    const declaration: PresenceDeclaration = {
+      __r: 'presence',
+      entries: [[id, presence]],
+      seq: this.presenceSeq,
+    }
+    this.end.send(declaration, { lossy: true })
   }
 
   resolveSender(): Sender | null {
@@ -182,7 +185,10 @@ class LoneRoom implements RoomStateOwner {
       onMemberMeta: () => {},
     })
     // Its stub's notices carry its own participant's presence.
-    this.presence = new PresenceWant({ model: this.mirror.model, holdsOnPage: (member) => member === id })
+    this.presence = new PresenceWant({
+      model: this.mirror.model,
+      holdsOnPage: (member) => member === id,
+    })
     const state = new RoomState({ model: this.mirror.model, owner: this })
     this.remotes = new RoomRemotes({ state, adder: 'app' })
   }
@@ -196,7 +202,8 @@ class LoneRoom implements RoomStateOwner {
     this.presence.change(change.member, change.on)
     this.end._setWantParts((): ParticipantStubWantParts => {
       const presence = this.presence.declare()
-      return presence === undefined ? {} : { presence }
+      if (presence === undefined) return {}
+      return { presence }
     })
   }
 

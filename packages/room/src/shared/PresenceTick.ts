@@ -3,8 +3,9 @@ export { PresenceTick }
 import { unrefTimer } from 'telefunc/__internal'
 import { ROOM_PRESENCE_INTERVAL_MS } from './constants.js'
 
-/** Presence's clock: once something is `due()`, `flush` runs, at the end of the current turn where it last ran an
- *  interval ago or more, else once the interval since then is over. Nothing is armed while nothing is due. */
+/** Presence's clock: once something is `due()`, `flush` runs, at the end of the current
+ *  turn where it last ran an interval ago or more, else once the interval since then is
+ *  over. Nothing is armed while nothing is due. */
 class PresenceTick {
   private readonly flush: () => void
   private flushedAt = Number.NEGATIVE_INFINITY

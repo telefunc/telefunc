@@ -126,7 +126,8 @@ class CloudflareRoomDriver implements RoomDriver {
     return acceptedCommit(lane, wire)
   }
 
-  /** Through the session's link as a commit goes, so a member's presence follows its join. */
+  /** Through the session's link as a commit goes, so a member's
+   *  presence follows its join. */
   async relay(roomId: string, inc: string, payload: Uint8Array): Promise<void> {
     const relay = (stub: CloudflareRoomAuthorityStub) => stub.relayPresence(inc, payload)
     const session = currentRoomSessionSubscriptions()

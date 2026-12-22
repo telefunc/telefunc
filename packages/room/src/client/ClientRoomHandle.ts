@@ -186,7 +186,8 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
     this.presenceTick.due()
   }
 
-  /** Its members' presence, applied here, then sent whole: a newer send takes the place of one still waiting. */
+  /** Its members' presence, applied here, then sent whole: a newer send takes
+   *  the place of one still waiting. */
   private sendPresence(): void {
     if (this.end.isClosed) return
     const entries: PresenceEntry[] = []
@@ -195,7 +196,9 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
       heldPresenceChanged(this.id, local.id, presence)
       entries.push([local.id, presence])
     }
-    if (entries.length > 0) this.end.send({ __r: 'presence', entries } satisfies PresenceDeclaration, { lossy: true })
+    if (entries.length === 0) return
+    const declaration: PresenceDeclaration = { __r: 'presence', entries }
+    this.end.send(declaration, { lossy: true })
   }
 
   get isConnected(): boolean {
@@ -414,9 +417,12 @@ class PendingJoins {
   }
 }
 
-/** The one want a change turns on or off: the room's text or presence, a member's text or presence, or a track. */
+/** The one want a change turns on or off: the room's text or presence, a
+ *  member's text or presence, or a track. */
 function wantKey(change: Exclude<WantChange, { kind: 'listeners' }>): string {
-  if (change.kind === 'text' || change.kind === 'presence') return JSON.stringify([change.kind, change.member])
+  if (change.kind === 'text' || change.kind === 'presence') {
+    return JSON.stringify([change.kind, change.member])
+  }
   const { member, track } = trackWantOnWire(change.change)
   return JSON.stringify(['track', member, track])
 }

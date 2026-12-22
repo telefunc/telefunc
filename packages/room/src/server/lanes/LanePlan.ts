@@ -71,7 +71,8 @@ type LanePlanOptions = {
   outgoingDemand: DemandReport
   /** Where the demand lane delivers, and hears when it delivers and when it stops. */
   demandExchange: DemandExchange
-  /** Where the presence lane delivers, and hears when it delivers; the pages that want presence run the lane. */
+  /** Where the presence lane delivers, and hears when it delivers; the pages
+   *  that want presence run the lane. */
   presenceExchange: PresenceExchange
   /** Who is at each page here, which the plan tells with the demand. */
   pages: PageIndex
@@ -733,7 +734,8 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
       return
     }
     if (address.kind === 'presence') {
-      // A lane that goes pending may miss a relay; forgotten now, not once ready, as one may come while it is lost.
+      // A lane that goes pending may miss a relay; forgotten now, not once ready,
+      // as one may come while it is lost.
       if (pending) this.presenceExchange.forgetRelayed()
       else if (lane.wanted) this.presenceExchange.ask()
       return

@@ -102,7 +102,8 @@ type EveryTrackLane = { kind: 'binary-all'; member: string }
  *  seq of its own (member, track) lane. */
 type EveryMemberLane = { kind: 'binary-track'; track: string }
 
-/** Subscribe-only: the presence its incarnation's servers relay, which no commit carries and nothing stores. */
+/** Subscribe-only: the presence its incarnation's servers relay, which no
+ *  commit carries and nothing stores. */
 type PresenceLane = { kind: 'presence' }
 
 type RoomHead = {
@@ -395,11 +396,11 @@ type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
   ): Promise<OperationResult<OperationValue['join']>>
   /** Keeps `payload` past the call only as a copy: the caller reuses its bytes. */
   commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult>
-  /** Hands `payload` to the subscribers of `inc`'s presence lane while `inc` is open,
-   *  keeping it only as a copy: it writes nothing, keeps no order between senders, and may
-   *  lose it: the `seq` its subscribers get tells neither a loss nor an order. Rejects
-   *  when it couldn't hand `payload` on: Room retries once, then waits for another change
-   *  or request. */
+  /** Hands `payload` to the subscribers of `inc`'s presence lane while `inc` is
+   *  open, keeping it only as a copy: it writes nothing, keeps no order between
+   *  senders, and may lose it: the `seq` its subscribers get tells neither a loss
+   *  nor an order. Rejects when it couldn't hand `payload` on: Room retries once,
+   *  then waits for another change or request. */
   relay(roomId: string, inc: string, payload: Uint8Array): Promise<void>
   /** Throws the `ChannelOverflowError` the write of `payload` on `lane` that `kept` names
    *  rejects with, and returns otherwise: the store's size rule for that write, for a

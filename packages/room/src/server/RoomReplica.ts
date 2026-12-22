@@ -173,11 +173,12 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.demandExchange = new DemandExchange({ incarnation, incomingDemand: this.incomingDemand })
     const { model, demandExchange } = this
     const { outgoingDemand } = demandExchange
-    const presenceExchange = (this.presenceExchange = new PresenceExchange({
+    const presenceExchange = new PresenceExchange({
       incarnation,
       model,
       instance: outgoingDemand.instance,
-    }))
+    })
+    this.presenceExchange = presenceExchange
     const pages = (this.pages = new PageIndex({ model }))
     const roles = this.roles
     this.lanePlan = new LanePlan({
@@ -258,7 +259,10 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     if (served) this.placeAtPage(handle.local)
     else this.leavePage(handle.local)
     const roles = this.roles
-    roles.observed = roles.listened = roles.presenceListened = roles.tailHeld = false
+    roles.observed = false
+    roles.listened = false
+    roles.presenceListened = false
+    roles.tailHeld = false
     for (const served of this.served) {
       roles.observed ||= served.isObserved()
       roles.listened ||= served.state.listenerCount > 0
@@ -330,7 +334,8 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.presenceWanted(stub, null)
   }
 
-  /** Whose presence the stub's page wants, `null` for none, which the presence lane follows. */
+  /** Whose presence the stub's page wants, `null` for none, which
+   *  the presence lane follows. */
   presenceWanted(stub: RoomStub | RoomParticipantStub, wants: MemberWants | null): void {
     if (this.presenceExchange.want(stub, wants)) this.lanePlan.syncLanes()
   }

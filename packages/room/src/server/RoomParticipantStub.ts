@@ -71,9 +71,11 @@ class RoomParticipantStub implements BroadcastEndOwner {
   private readonly presenceShield: ShieldValidator | undefined
   private readonly dmReplies = new PendingDmReplies()
   private readonly presenceTick = new PresenceTick(() => this.flushPresence())
-  /** Highest client presence `seq` received from the holding page, stamped on server notices as `after`. */
+  /** Highest client presence `seq` received from the holding page, stamped
+   *  on server notices as `after`. */
   private acceptedPresenceSeq = 0
-  /** Whether the latest presence came from server code rather than the holding page, so a reconnect re-syncs it. */
+  /** Whether the latest presence came from server code rather than the holding
+   *  page, so a reconnect re-syncs it. */
   private serverOriginatedPresence = false
   /** Whether its participant left, which its page then holds no more. */
   private left = false
@@ -138,12 +140,13 @@ class RoomParticipantStub implements BroadcastEndOwner {
     return undefined
   }
 
-  /** Its participant's presence, as a room stub takes its members': a hidden participant has none. */
+  /** Its participant's presence, as a room stub takes its members': a
+   *  hidden participant has none. */
   private takePresence(entries: PresenceEntry[], seq: number | undefined): void {
     const { id } = this.participant
     if (this.left || this.room.model.memberHidden(id) !== false) return
-    for (const [of, presence] of entries) {
-      if (of !== id) continue
+    for (const [member, presence] of entries) {
+      if (member !== id) continue
       if (seq !== undefined && seq > this.acceptedPresenceSeq) this.acceptedPresenceSeq = seq
       if (!admitsPresence(this.presenceShield, presence)) continue
       this.serverOriginatedPresence = false
@@ -209,7 +212,8 @@ class RoomParticipantStub implements BroadcastEndOwner {
     this.notify({ __r: 'demand', track, ...change })
   }
 
-  /** Server code changed this participant's presence: coalesce at the presence interval and mirror to the holder. */
+  /** Server code changed this participant's presence: coalesce at the presence
+   *  interval and mirror to the holder. */
   presenceChanged(): void {
     if (this.left) return
     this.serverOriginatedPresence = true
@@ -282,7 +286,8 @@ class RoomParticipantStub implements BroadcastEndOwner {
     return visible
   }
 
-  /** `RosterClient`: a standalone holder asks only about watchers it already knows, so it waits for no roster. */
+  /** `RosterClient`: a standalone holder asks only about watchers it already
+   *  knows, so it waits for no roster. */
   rosterSettled(): void {}
 
   /** `BroadcastEndOwner`: no presence body waits for its client any more. */
@@ -290,8 +295,9 @@ class RoomParticipantStub implements BroadcastEndOwner {
     if (stream === PRESENCE_STREAM) this.room.replica.presenceExchange.caughtUp(this)
   }
 
-  /** Whether its client takes a presence body now: it is attached and took the last one. A standalone holder asks only
-   *  about watchers it already knows, so it never waits for the rest of the roster. */
+  /** Whether its client takes a presence body now: it is attached and took the last
+   *  one. A standalone holder asks only about watchers it already knows, so it never
+   *  waits for the rest of the roster. */
   takesPresence(): boolean {
     return this.end.isAttached && !this.end.holdsLossy(PRESENCE_STREAM)
   }

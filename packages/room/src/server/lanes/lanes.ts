@@ -113,7 +113,8 @@ function decodeDemandPage(serialized: string): RoomDemandPage {
   }
 }
 
-/** A presence relay is plain data only servers read, so it skips the room record encoding. */
+/** A presence relay is plain data only servers read, so it skips
+ *  the room record encoding. */
 function encodePresenceRelay(relay: PresenceRelay): Uint8Array {
   return roomTextEncoder.encode(JSON.stringify(relay))
 }

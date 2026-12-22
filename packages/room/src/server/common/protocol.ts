@@ -84,7 +84,8 @@ type RoomDemandPage = {
   wants: Array<({ on: boolean } & DemandEntry) | { kind: 'again'; again: boolean }>
 }
 
-/** Presence between instances, on the presence lane: what the members `instance` owns set. */
+/** Presence between instances, on the presence lane: what the
+ *  members `instance` owns set. */
 type PresenceRelay = { instance: string; entries: PresenceEntry[] }
 
 /** A message on the lane; its order rides the transport frame. A member's is stamped, so

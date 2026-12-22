@@ -319,19 +319,22 @@ function mountBackendControl(
   })
 
   app.post('/api/room-cross-instance/presence', async (c) => {
-    const roomId = c.req.query('roomId')
-    const fixture = roomId ? crossInstanceRooms.get(roomId) : undefined
-    if (!fixture) return c.json({ ok: false, reason: 'room fixture not joined on this instance' }, 404)
+    const fixture = crossInstanceRooms.get(c.req.query('roomId') ?? '')
+    if (!fixture) {
+      return c.json({ ok: false, reason: 'room fixture not joined on this instance' }, 404)
+    }
     fixture.participant.setPresence(await c.req.json())
     return c.json({ ok: true, instance: INST })
   })
 
   app.get('/api/room-cross-instance/presence', (c) => {
-    const roomId = c.req.query('roomId')
-    const fixture = roomId ? crossInstanceRooms.get(roomId) : undefined
-    if (!fixture) return c.json({ ok: false, reason: 'room fixture not joined on this instance' }, 404)
+    const fixture = crossInstanceRooms.get(c.req.query('roomId') ?? '')
+    if (!fixture) {
+      return c.json({ ok: false, reason: 'room fixture not joined on this instance' }, 404)
+    }
     fixture.stopPresence ??= fixture.room.onPresence((list) => {
-      fixture.presence = Object.fromEntries(list.map(({ participant, state }) => [nameOf(participant), state]))
+      fixture.presence = {}
+      for (const { participant, state } of list) fixture.presence[nameOf(participant)] = state
     })
     return c.json({ ok: true, instance: INST, presence: fixture.presence })
   })

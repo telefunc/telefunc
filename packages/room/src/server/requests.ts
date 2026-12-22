@@ -120,23 +120,29 @@ function isMemberMutation(tag: unknown): tag is MemberMutationRequest['__r'] {
   return typeof tag === 'string' && Object.hasOwn(MEMBER_MUTATIONS, tag)
 }
 
-/** A declaration on a room or participant stub: an ack DM's reply, or the presence of the page's members. */
+/** A declaration on a room or participant stub: an ack DM's reply, or the
+ *  presence of the page's members. */
 function decodeRoomDeclaration(value: unknown): RoomDeclaration {
   const decl = record(value, 'declaration')
   switch (decl.__r) {
     case 'dm-reply':
-      return { __r: 'dm-reply', ackId: text(decl.ackId, 'DM reply'), reply: decodeDmReply(decl.reply) }
-    case 'presence': {
-      const declaration: PresenceDeclaration = { __r: 'presence', entries: presenceEntries(decl.entries) }
-      if (decl.seq !== undefined) {
-        const seq = integer(decl.seq, 'presence')
-        if (seq < 0) malformed('presence')
-        declaration.seq = seq
+      return {
+        __r: 'dm-reply',
+        ackId: text(decl.ackId, 'DM reply'),
+        reply: decodeDmReply(decl.reply),
       }
-      return declaration
-    }
+    case 'presence':
+      return presenceDeclaration(decl)
   }
   return malformed('declaration')
+}
+
+function presenceDeclaration(decl: Record<string, unknown>): PresenceDeclaration {
+  const entries = presenceEntries(decl.entries)
+  if (decl.seq === undefined) return { __r: 'presence', entries }
+  const seq = integer(decl.seq, 'presence')
+  if (seq < 0) malformed('presence')
+  return { __r: 'presence', entries, seq }
 }
 
 /** The client library sends no presence over `ROOM_PRESENCE_MAX_BYTES`. */
@@ -155,9 +161,9 @@ function presenceEntry(entry: unknown): PresenceEntry {
   return [memberId(id, 'presence'), presence]
 }
 
-/** A page's `RoomWantParts`, none before its first member, track or presence want: the
- *  members, the pairs as wants to turn on, and whose presence it wants, `null` for
- *  none. */
+/** A page's `RoomWantParts`, none before its first member, track or
+ *  presence want: the members, the pairs as wants to turn on, and whose
+ *  presence it wants, `null` for none. */
 function decodeRoomWantParts(value: unknown): {
   members: Set<string>
   tracks: BinaryWantChange[]
@@ -178,8 +184,8 @@ function decodeRoomWantParts(value: unknown): {
   return { members, tracks, presence: decodePresenceWants(parts.presence) }
 }
 
-/** A participant stub page's `ParticipantStubWantParts`, none before its first presence want: whose presence it wants,
- *  `null` for none. */
+/** A participant stub page's `ParticipantStubWantParts`, none before its first presence
+ *  want: whose presence it wants, `null` for none. */
 function decodeParticipantWantParts(value: unknown): MemberWants | null {
   if (value === undefined) return null
   return decodePresenceWants(record(value, 'want parts').presence)

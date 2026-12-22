@@ -47,7 +47,8 @@ type BroadcastEndOwner = {
   /** Whether its page reads the publishes of `stream`; without one, whether it
    *  reads any. Left out, it reads them all. */
   _pageReads?(stream?: string): boolean
-  /** No lossy publish of `stream` waits for its page any more: its wire took them, or they were let go. */
+  /** No lossy publish of `stream` waits for its page any more: its wire
+   *  took them, or they were let go. */
   _onLossyDrained?(stream: string): void
 }
 

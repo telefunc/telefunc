@@ -820,7 +820,7 @@ function testRoomAcrossSessions() {
     for (const page of pages) await page.context().close()
   })
 
-  test("Room: a participant's presence in one session reaches another session's room, and a session that listens later at once", async () => {
+  test("Room: a participant's presence in one session reaches the other sessions", async () => {
     const id = crypto.randomUUID()
     const pages = await openSessions(id, ['p1', 'p2'])
     for (const page of pages) await clickRoomCard(page, 'listen')

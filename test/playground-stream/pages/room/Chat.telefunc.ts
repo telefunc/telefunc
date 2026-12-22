@@ -39,8 +39,9 @@ function untilServerAction(key: string): Promise<void> {
   return new Promise((resolve) => onServerAction(key, resolve))
 }
 
-/** The server joins you under your account, shows you about to type until your page types, clears your draft once
- *  the test runs `chatClear_<chatId>_<name>`, and tells the chat when your page drops and comes back. */
+/** The server joins you under your account, shows you about to type until your page
+ *  types, clears your draft once the test runs `chatClear_<chatId>_<name>`, and tells the
+ *  chat when your page drops and comes back. */
 async function onSignIn(chatId: string, name: string) {
   const chat = await onGetChat(chatId)
   const me = await chat.join({ meta: { name }, identity: name })

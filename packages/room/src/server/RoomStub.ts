@@ -99,7 +99,8 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   private readonly members = new Map<string, boolean>()
   /** The members whose own messages its page doesn't get back (`PageIndex`). */
   private suppressed: ReadonlySet<string> = new Set()
-  /** All members any end of its page holds (`PageIndex`), whose presence the page applies locally. */
+  /** All members any end of its page holds (`PageIndex`), whose
+   *  presence the page applies locally. */
   private pageHeld: ReadonlySet<string> = new Set()
   /** Hidden members its response handed the client: their events are relayed to it alone. */
   private readonly grantedHidden: ReadonlySet<string>
@@ -192,8 +193,8 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
     return undefined
   }
 
-  /** The presence of the members its client joined: one of a member that left since, or that the presence shield
-   *  refuses, is dropped. */
+  /** The presence of the members its client joined: one of a member that left since, or
+   *  that the presence shield refuses, is dropped. */
   private takePresence(entries: PresenceEntry[]): void {
     for (const [id, presence] of entries) {
       if (!this.members.has(id) || !admitsPresence(this.presenceShield, presence)) continue

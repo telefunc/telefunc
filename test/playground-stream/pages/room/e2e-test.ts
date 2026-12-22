@@ -220,7 +220,7 @@ async function openChat(chatId: string, name: string, how: 'join' | 'sign-in' | 
   let presenceFrames = 0
   tab.on('websocket', (ws) => {
     ws.on('framereceived', ({ payload }) => {
-      const text = typeof payload === 'string' ? payload : payload.toString('utf8')
+      const text = payload.toString()
       if (text.includes('"__r":"presence"') && !text.includes('"entries":[]')) presenceFrames++
     })
   })
@@ -682,19 +682,15 @@ function testRoom(lane: LaneView) {
     received: string[]
     presence: unknown[]
     tooLarge: boolean
-  }>(
-    'shield',
-    'room: the declared message and presence types are shielded at runtime (a malformed publish is rejected, a malformed presence dropped), and a presence over 4 KiB is refused',
-    (r) => {
-      expect(r.okAck).toBe(true)
-      // The generated shield rejects malformed ingress through the publish promise.
-      expect(r.badError).toBe('ShieldValidationError')
-      expect(r.trackBadError).toBe('ShieldValidationError')
-      expect(r.received).deep.equal(['hi'])
-      expect(r.presence).deep.equal([['B', { x: 1 }]])
-      expect(r.tooLarge).toBe(true)
-    },
-  )
+  }>('shield', 'room: the declared message and presence types are shielded at runtime', (r) => {
+    expect(r.okAck).toBe(true)
+    // The generated shield rejects malformed ingress through the publish promise.
+    expect(r.badError).toBe('ShieldValidationError')
+    expect(r.trackBadError).toBe('ShieldValidationError')
+    expect(r.received).deep.equal(['hi'])
+    expect(r.presence).deep.equal([['B', { x: 1 }]])
+    expect(r.tooLarge).toBe(true)
+  })
   testRoomScenario<AdminResult>(
     'admin',
     "room: the server's messages, admin kick and close reach the client",
@@ -1772,7 +1768,7 @@ function testRoomDemand(lane: LaneView) {
   )
   testRoomScenario<{ reads: NamedDemand[][]; watcherPresence: unknown[] }>(
     'watchers-alone',
-    "room: a `me` a server returned alone, with no room of it on the page, names who receives its track, and shows that watcher's presence, meta change and leave",
+    'room: a `me` a server returned alone, with no room of it on the page, names and follows who receives its track',
     (r) => {
       expect(r.reads).deep.include([cam(['Sam'], 1)])
       expect(r.watcherPresence).deep.equal([null, { x: 23 }, { x: 24 }, { x: 25 }])
@@ -2291,11 +2287,12 @@ function testRoomPublishHold() {
   )
 }
 
-/** A participant's presence, on pages and between them: what each view shows, how often, and what it costs. */
+/** A participant's presence, on pages and between them: what each view
+ *  shows, how often, and what it costs. */
 function testRoomPresence(lane: LaneView) {
   testRoomScenario<{ shown: unknown[]; calls: number; changes: number }>(
     'presence-burst',
-    "room: a participant's presence updated 120 times at once reaches another view once, at its last value, and changes nothing snapshot() shows",
+    "room: a participant's presence updated 120 times at once reaches another view once",
     (r) => {
       expect(r.shown).deep.equal([['Mover', { x: 120 }]])
       // The listener's call when added, and one for the burst.
@@ -2303,11 +2300,13 @@ function testRoomPresence(lane: LaneView) {
       expect(r.changes).toBe(0)
     },
   )
-  test("room: a participant's presence listener gets its presence at once, then only its changes, never another participant's, and none it missed while the page didn't listen; the page gets no presence of a participant it doesn't follow, and that participant's last one once it follows it; room.onChange() gets the room's snapshot", async () => {
+  // Its presence at once, then only its changes, and none it missed while the page
+  // didn't listen; the page gets no presence of a participant it doesn't follow.
+  test("room: a participant's presence listener gets that participant's presence alone", async () => {
     const presenceFrames: string[] = []
     const onWebSocket = (ws: WebSocket) =>
       ws.on('framereceived', ({ payload }) => {
-        const text = typeof payload === 'string' ? payload : payload.toString('utf8')
+        const text = payload.toString()
         if (text.includes('"__r":"presence"')) presenceFrames.push(text)
       })
     page.on('websocket', onWebSocket)
@@ -2330,7 +2329,8 @@ function testRoomPresence(lane: LaneView) {
             sameSnapshot: true,
           })
           if (lane.transports[0] !== 'ws') return
-          // Cy's presence changed in the same tick as Ann's, while the page followed Ann alone.
+          // Cy's presence changed in the same tick as Ann's, while
+          // the page followed Ann alone.
           const annFrame = presenceFrames.find((text) => text.includes(String(ann)))
           expect(present(annFrame, "Ann's presence frame")).not.include(String(cy))
         })
@@ -2340,26 +2340,29 @@ function testRoomPresence(lane: LaneView) {
       await page.goto('about:blank')
     }
   })
-  testRoomScenario<Record<'watcher' | 'own' | 'mine' | 'afterUnfollow' | 'afterLeave' | 'mineAfterLeave', unknown>>(
-    'presence-self',
-    "room: presence reaches every view, the own view of a selfDelivery: false participant and a participant's returned alone too; the page keeps its own when it stops following another; a leave takes it",
-    (r) => {
-      const both = [
-        ['Quiet', { at: 1 }],
-        ['Lone', { at: 2 }],
-      ]
-      expect(r).deep.equal({
-        watcher: both,
-        own: both,
-        mine: { at: 1 },
-        afterUnfollow: { own: both, mine: { at: 1 } },
-        afterLeave: [['Lone', { at: 2 }]],
-        mineAfterLeave: null,
-      })
-    },
-  )
-  if (lane.redis)
-    test('room: a room nobody listens to presence in subscribes no presence channel, and its first presence listener does', async () => {
+  testRoomScenario<{
+    watcher: unknown
+    own: unknown
+    mine: unknown
+    afterUnfollow: unknown
+    afterLeave: unknown
+    mineAfterLeave: unknown
+  }>('presence-self', 'room: presence reaches every view, its own included, until its participant leaves', (r) => {
+    const both = [
+      ['Quiet', { at: 1 }],
+      ['Lone', { at: 2 }],
+    ]
+    expect(r).deep.equal({
+      watcher: both,
+      own: both,
+      mine: { at: 1 },
+      afterUnfollow: { own: both, mine: { at: 1 } },
+      afterLeave: [['Lone', { at: 2 }]],
+      mineAfterLeave: null,
+    })
+  })
+  if (lane.redis) {
+    test('room: the first presence listener subscribes the presence channel', async () => {
       await navigate(`${getServerUrl()}/room`)
       try {
         await page.click('#test-room-presence-unused')
@@ -2375,7 +2378,8 @@ function testRoomPresence(lane: LaneView) {
         await page.goto('about:blank')
       }
     })
-  test('room: in a chat, everyone sees what the others type, one who opens it later at once; it goes as they send it or clear it, and shows them reconnecting while they lose their connection', async () => {
+  }
+  test('room: in a chat, everyone sees what the others type until they send or clear it', async () => {
     const chatId = `e2e-chat:${crypto.randomUUID()}`
     const alice = await openChat(chatId, 'Alice', 'join')
     const bob = await openChat(chatId, 'Bob', 'join')
@@ -2402,10 +2406,12 @@ function testRoomPresence(lane: LaneView) {
       })
       if (lane.transports[0] === 'ws') {
         expect(alice.presenceFrames()).greaterThan(0)
-        // Bob's own typing updates apply locally and never echo back over the wire: his one frame is Carol's.
+        // Bob's own typing updates apply locally and never echo back over the
+        // wire: his one frame is Carol's.
         expect(bob.presenceFrames()).toBe(1)
       }
-      // Carol joined on the server (`{ chat, me }`): her typing applies locally to her room without echoing back.
+      // Carol joined on the server (`{ chat, me }`): her typing applies locally
+      // to her room without echoing back.
       const carolFramesBefore = carol.presenceFrames()
       const aliceFramesBefore = alice.presenceFrames()
       await carol.tab.fill('#chat-draft', 'hi')
@@ -2436,7 +2442,8 @@ function testRoomPresence(lane: LaneView) {
         expect(await present(carol, 'Carol').typing()).deep.equal([])
       })
       if (!lane.canCutWire) return
-      // Carol's draft and its clear reached Bob before his count: no frame of theirs lands after it.
+      // Carol's draft and its clear reached Bob before his count: no
+      // frame of theirs lands after it.
       const bobFramesBeforeCut = bob.presenceFrames()
       await bob.tab.fill('#chat-draft', 'back soon')
       await autoRetry(async () => expect(await alice.typing()).deep.equal(['Bob: back soon']))

@@ -57,12 +57,13 @@ type Ordering =
       readStarts: ReadStarts
     }
   | {
-      /** Each frame is a payload alone, published in no order: it is ready once subscribed. */
+      /** Each frame is a payload alone, published in no order: it
+       *  is ready once subscribed. */
       kind: 'relay'
     }
 
-/** Where an attempt's frames arrive, what they carry, how it orders them, and whom it
- *  delivers to. */
+/** Where an attempt's frames arrive, what they carry, how it orders
+ *  them, and whom it delivers to. */
 type RedisAttemptOptions = {
   channel: string
   /** A Room lane's incarnation channel: a message on it means the incarnation was dropped. */
@@ -880,11 +881,14 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
     if (frame !== null) this.holdEarly(frame)
   }
 
-  /** A relay goes on as it arrives while ready: no start orders it, and its seq only counts the relays. */
+  /** A relay goes on as it arrives while ready: no start orders it, and
+   *  its seq only counts the relays. */
   private relay(message: Buffer): void {
     if (this.state() !== 'ready') return
+    this.relays++
+    const info = { seq: this.relays, timestamp: Date.now() }
     try {
-      this.receiver.deliver(Uint8Array.from(message), { seq: ++this.relays, timestamp: Date.now() })
+      this.receiver.deliver(Uint8Array.from(message), info)
     } catch (error) {
       console.error(error)
     }

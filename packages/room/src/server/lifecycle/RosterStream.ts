@@ -84,7 +84,9 @@ class RosterStream {
       return true
     } finally {
       this.reconciling = false
-      for (const client of this.clients) if (this.sentTo(client)) client.rosterSettled()
+      for (const client of this.clients) {
+        if (this.sentTo(client)) client.rosterSettled()
+      }
     }
   }
 

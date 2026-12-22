@@ -34,6 +34,9 @@ function unorderedEventBody(
   })
 }
 
+/** A participant stub's notice of its own participant's presence. */
+type OwnPresenceNotice = Extract<ParticipantStubNotice, { __r: 'p-presence' }>
+
 /** The stream of a page's presence bodies, of which it holds at most one. */
 const PRESENCE_STREAM: RoomPresenceEvent['__r'] = 'presence'
 
@@ -41,7 +44,7 @@ const PRESENCE_STREAM: RoomPresenceEvent['__r'] = 'presence'
  *  none while one waits). A participant stub's notice of its own participant's presence
  *  goes on a stream of its own, named by its tag, so it never takes the place of the
  *  presence of the people it lists. */
-function presenceBody(event: RoomPresenceEvent | Extract<ParticipantStubNotice, { __r: 'p-presence' }>): PublishBody {
+function presenceBody(event: RoomPresenceEvent | OwnPresenceNotice): PublishBody {
   return PublishBody.from({
     payload: stringify(event),
     info: { seq: 0, timestamp: Date.now() },

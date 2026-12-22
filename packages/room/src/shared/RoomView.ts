@@ -41,6 +41,9 @@ type ShownParticipant = {
   participant: RemoteParticipant
 }
 
+/** A member's entry of `presence()`, with the serialized presence it shows. */
+type ShownPresence = { serialized: string; value: ParticipantPresence }
+
 /** Exact-keyed backing lets the serializer recover (room, member) without exposing a
  *  public brand. A remote and the participants `snapshot()` lists of it share one. */
 type RemoteBacking = { state: RoomState; entry: MemberEntry }
@@ -77,9 +80,11 @@ class RoomRemotes {
   private readonly remotes = new WeakMap<MemberEntry, RemoteParticipant>()
   private readonly shown = new WeakMap<MemberEntry, ShownParticipant>()
   private latestSnapshot: { version: number; value: WeakRef<RoomSnapshotView> } | null = null
-  /** Each member's entry of `presence()`, with the presence it shows, which is read once. */
-  private readonly presences = new WeakMap<MemberEntry, { serialized: string; value: ParticipantPresence }>()
-  /** What `presence()` returned last, returned again while its entries are the same; weak, as a listener holds it. */
+  /** Each member's entry of `presence()`, with the presence it
+   *  shows, which is read once. */
+  private readonly presences = new WeakMap<MemberEntry, ShownPresence>()
+  /** What `presence()` returned last, returned again while its entries are the
+   *  same; weak, as a listener holds it. */
   private lastPresence: WeakRef<readonly ParticipantPresence[]> | null = null
 
   constructor({ state, adder }: RoomRemotesOptions) {
@@ -170,8 +175,8 @@ class RoomRemotes {
     return value
   }
 
-  /** The member's entry of `presence()`, the same object until its participant or its
-   *  presence changes. */
+  /** The member's entry of `presence()`, the same object until its
+   *  participant or its presence changes. */
   private presenceOf(entry: MemberEntry, serialized: string): ParticipantPresence {
     const participant = this.shownParticipant(entry)
     const shown = this.presences.get(entry)
@@ -229,10 +234,11 @@ class RoomRemotes {
       subscribeBinary: (cb, opts) => this.holding(state.subscribeMemberBinary(entry, this.taking(cb), opts, adder)),
       onChange: (cb, opts) => this.holding(state.onMember('change', cb, { entry, adder, options: opts })),
       onPresence: (cb, opts) => {
-        const deliver = deliverChanges(
-          () => (entry.presence === null ? null : this.presenceOf(entry, entry.presence).state),
-          cb,
-        )
+        const read = () => {
+          if (entry.presence === null) return null
+          return this.presenceOf(entry, entry.presence).state
+        }
+        const deliver = deliverChanges(read, cb)
         return this.holding(state.onMember('presence', deliver, { entry, adder, options: opts }))
       },
       onDisconnect: (cb, opts) => this.holding(state.onMember('disconnect', cb, { entry, adder, options: opts })),
@@ -376,16 +382,13 @@ class RoomView {
 
   onPresence(callback: (presence: readonly ParticipantPresence[]) => void, options?: ListenerOptions): () => void {
     const remotes = this._remotes
-    return remotes.state.onPresence(
-      deliverChanges(() => remotes.presence(), callback),
-      options,
-      remotes.adder,
-    )
+    const deliver = deliverChanges(() => remotes.presence(), callback)
+    return remotes.state.onPresence(deliver, options, remotes.adder)
   }
 }
 
-/** A presence listener as the state calls it, on any change that may change what `read()` returns: `callback` gets
- *  each value it didn't get yet, never `undefined`. */
+/** A presence listener as the state calls it, on any change that may change what `read()`
+ *  returns: `callback` gets each value it didn't get yet, never `undefined`. */
 function deliverChanges<T>(read: () => T, callback: (value: T) => unknown): () => unknown {
   let delivered: T | undefined
   return () => {

@@ -628,7 +628,8 @@ class MemoryRoomDriver implements RoomDriver {
     const room = this.rooms.get(roomId)
     if (room === undefined || !isOpenIncarnation(this.liveHead(roomId, room), inc)) return
     const incarnation = this.incarnation(room, inc)
-    const mark = (incarnation.relayed = nextOrdering(incarnation.relayed, Date.now()))
+    const mark = nextOrdering(incarnation.relayed, Date.now())
+    incarnation.relayed = mark
     const targets = incarnation.subs.get(PRESENCE_LANE_KEY) ?? NO_TARGETS
     const frame = copyBytes(payload)
     void this.commits.deliverSoon(() => deliverTo(targets, frame, mark))

@@ -506,7 +506,8 @@ function takeOnce(lane: RoomSubscriptionSource['lane'], receiver: BackendReceive
   }
 }
 
-/** Its receiver takes each relay of a presence frame, which the room's authority batches per tick. */
+/** Its receiver takes each relay of a presence frame, which the
+ *  room's authority batches per tick. */
 function eachRelay(receiver: BackendReceiver): BackendReceiver {
   return {
     deliver(frame, info) {

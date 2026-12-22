@@ -74,14 +74,15 @@ async function onSubscribeThenPublish() {
   return received
 }
 
-// What each page's own listeners got, and the presence its room last showed, by `<id>:<page>`.
+// What each page's own listeners got, and the presence its room
+// last showed, by `<id>:<page>`.
 const listeners = new Map<string, { got: string[]; presence: unknown[] }>()
 
-/** The page's session listens to a room's messages and presence and to a Broadcast key, each listener recording
- *  under the page's name. */
+/** The page's session listens to a room's messages and presence and to a Broadcast key,
+ *  each listener recording under the page's name. */
 async function onListen(id: string, page: string) {
-  const heard = { got: [] as string[], presence: [] as unknown[] }
-  const { got } = heard
+  const got: string[] = []
+  const heard: { got: string[]; presence: unknown[] } = { got, presence: [] }
   const room = await Room.getOrCreate(`sessions:${id}`)
   listeners.set(`${id}:${page}`, heard)
   room.subscribe((data) => got.push(`room:${data}`))
@@ -107,7 +108,8 @@ async function onReceived(id: string, page: string) {
 /** A participant of the page's session shows the page's name as its presence. */
 async function onSetPresence(id: string, page: string) {
   const room = await Room.get(`sessions:${id}`)
-  ;(await room.join()).setPresence({ page })
+  const me = await room.join()
+  me.setPresence({ page })
 }
 
 /** The presence the page's session's room shows. */

@@ -42,8 +42,8 @@ declare module '../utils/getGlobalObject.js' {
 }
 const { heldMembers, connectedMembers, rooms, roomHolds } = getGlobalObject('client/page.ts', createGlobalObject)
 
-/** Registers `member` as owned by this page from creation, before its channel opens, so server snapshots never clobber
- *  its presence. */
+/** Registers `member` as owned by this page from creation, before its channel opens, so
+ *  server snapshots never clobber its presence. */
 function ownMember(member: ClientParticipant): void {
   heldMembers.set(member.id, member)
 }
@@ -68,7 +68,8 @@ function holdsMember(id: string): boolean {
 }
 
 function heldConnection(id: string): boolean | null {
-  return connectedMembers.has(id) ? (heldMembers.get(id)?.isConnected ?? null) : null
+  if (!connectedMembers.has(id)) return null
+  return heldMembers.get(id)?.isConnected ?? null
 }
 
 function heldConnectionChanged(id: string, wasConnected: boolean | null): void {

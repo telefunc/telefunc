@@ -348,7 +348,8 @@ class RedisRoomDriver implements RoomDriver {
 
   /** A plain PUBLISH on the presence lane's channel: no script, no key. */
   async relay(roomId: string, inc: string, payload: Uint8Array): Promise<void> {
-    const channel = channelKey(this.connection.prefix, roomId, inc, this.kit.encodeLaneKey({ kind: 'presence' }))
+    const laneKey = this.kit.encodeLaneKey({ kind: 'presence' })
+    const channel = channelKey(this.connection.prefix, roomId, inc, laneKey)
     await this.connection.send(RAW_COMMANDS.publish, channel, Buffer.from(payload))
   }
 

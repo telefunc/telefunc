@@ -46,9 +46,9 @@ type RoomMeta = Record<string, unknown>
 /** Participant metadata (e.g. name, score). Must be serializable. Read-only as Room hands
  *  it to you: build a new value to change any of it. */
 type ParticipantMeta = Record<string, unknown>
-/** A participant's presence (e.g. its cursor, selection or typing status): fast-changing
- *  state everyone in the room sees, which Room keeps in memory only. Must be
- *  serializable. */
+/** A participant's presence (e.g. its cursor, selection or typing status):
+ *  fast-changing state everyone in the room sees, which Room keeps in
+ *  memory only. Must be serializable. */
 type PresenceState = Record<string, unknown>
 /** A meta as Room hands it to you: read-only all the way down. Its objects and arrays are
  *  frozen, the methods that change a `Map`, `Set` or `Date` in it throw, and each read of
@@ -334,8 +334,9 @@ type Room<
   /** Immutable whole-room view, reference-stable until the next change. */
   snapshot(): RoomSnapshotView<M, P, Pub, Pres>
 
-  /** Receive the presence available on this page, in `snapshot()` order, then its changes while the room is open. The
-   *  list is immutable, and an entry that didn't change is the same object. */
+  /** Receive the presence available on this page, in `snapshot()` order, then its
+   *  changes while the room is open. The list is immutable, and an entry that
+   *  didn't change is the same object. */
   onPresence(
     callback: (presence: readonly ParticipantPresence<P, Pub, Pres>[]) => void,
     options?: { signal?: AbortSignal },
@@ -389,8 +390,9 @@ type LocalParticipant<
 
   /** Your presence as you last set it, or `null`. */
   readonly presence: ReadonlyMeta<Pres> | null
-  /** Share fast-changing state, such as your cursor or selection: the room sends the latest up to about 30 times per
-   *  second, keeps it in memory only, and removes it when you leave. Pass `null` to clear it. */
+  /** Share fast-changing state, such as your cursor or selection: the room sends the
+   *  latest up to about 30 times per second, keeps it in memory only, and removes it when
+   *  you leave. Pass `null` to clear it. */
   setPresence(presence: ReadonlyMeta<Pres> | null): void
   /** Merge presence per key; `undefined` deletes an optional key. */
   updatePresence(presence: PresenceUpdate<Pres>): void
@@ -473,7 +475,8 @@ interface RemoteParticipant<
   /** What this member shows changed: its `meta`, whether it is connected,
    *  or a field a package adds. */
   onChange(callback: () => void, options?: { signal?: AbortSignal }): () => void
-  /** Receive this member's state or `null`, then updates until they leave (`onLeave()` tells when). */
+  /** Receive this member's state or `null`, then updates until they
+   *  leave (`onLeave()` tells when). */
   onPresence(callback: (state: ReadonlyMeta<Pres> | null) => void, options?: { signal?: AbortSignal }): () => void
   /** This member left the room. `cause` as on `Room`'s `onLeave`. */
   onLeave(callback: (cause: LeaveCause) => void, options?: { signal?: AbortSignal }): () => void

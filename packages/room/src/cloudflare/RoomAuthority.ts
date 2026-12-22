@@ -237,7 +237,8 @@ class RoomAuthority {
   private snapshot: CommitSnapshot | undefined
   private readonly leases: Leases<RouteHolder>
   private readonly sequences: SequenceBlocks
-  /** The presence each incarnation's sessions relayed since the last tick, which forwards it as one batch. */
+  /** The presence each incarnation's sessions relayed since the last tick,
+   *  which forwards it as one batch. */
   private relays = new Map<string, Uint8Array[]>()
   private readonly relayTick = new PresenceTick(() => this.forwardRelays())
   /** The batches forwarded, which number them. */
@@ -380,7 +381,8 @@ class RoomAuthority {
     this.relayTick.due()
   }
 
-  /** One batch per incarnation still open, to the sessions subscribed to its presence now. */
+  /** One batch per incarnation still open, to the sessions
+   *  subscribed to its presence now. */
   private forwardRelays(): void {
     const relays = this.relays
     this.relays = new Map()
@@ -399,7 +401,8 @@ class RoomAuthority {
         owed: false,
         lossy: false,
       }
-      // Presence is at most once: a session that missed a relay shows the member's next one.
+      // Presence is at most once: a session that missed a relay
+      // shows the member's next one.
       void this.forward(forward).catch(() => {})
     }
   }

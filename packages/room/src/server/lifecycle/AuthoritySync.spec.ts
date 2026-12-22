@@ -21,9 +21,19 @@ function replicaParts(incarnation: RoomIncarnation, applyControl: (change: Autho
   const incomingDemand = new RoomDemand({ ownedMembers: new Map(), publishedTracks: new PublishedTracks() })
   const demandExchange = new DemandExchange({ incarnation, incomingDemand })
   const { outgoingDemand } = demandExchange
-  const presenceExchange = new PresenceExchange({ incarnation, model, instance: outgoingDemand.instance })
+  const presenceExchange = new PresenceExchange({
+    incarnation,
+    model,
+    instance: outgoingDemand.instance,
+  })
   const pages = new PageIndex({ model })
-  const roles = { observed: false, listened: false, presenceListened: false, tailHeld: false, owned: new Map() }
+  const roles = {
+    observed: false,
+    listened: false,
+    presenceListened: false,
+    tailHeld: false,
+    owned: new Map(),
+  }
   const lanePlan = new LanePlan({
     owner,
     roles,

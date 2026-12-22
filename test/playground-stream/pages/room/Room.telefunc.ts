@@ -434,7 +434,8 @@ async function onGetWatched(roomId: string) {
 
 const presenceActors = new Map<string, Map<string, LocalParticipant>>()
 
-/** A server-side view watching a room's presence, kept like `onWatchRoom()`'s: `onGetWatched('presence:<roomId>')`. */
+/** A server-side view watching a room's presence, kept like `onWatchRoom()`'s:
+ *  `onGetWatched('presence:<roomId>')`. */
 async function onWatchRoomPresence(roomId: string) {
   const room = await Room.get(roomId)
   const key = `presence:${roomId}`
@@ -447,7 +448,8 @@ async function onWatchRoomPresence(roomId: string) {
   })
 }
 
-/** Joins named server-side participants (outside any browser tab's page) and returns their ids. */
+/** Joins named server-side participants (outside any browser tab's
+ *  page) and returns their ids. */
 async function onJoinPresenceActors(roomId: string, names: string[]) {
   const room = await Room.get(roomId)
   const map = new Map<string, LocalParticipant>()

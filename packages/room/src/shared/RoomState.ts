@@ -142,7 +142,8 @@ class RoomState {
   private readonly presenceListeners: Listeners<() => void> = new Listeners()
   /** How many members have an `onPresence()` listener. */
   private presenceMembers = 0
-  /** The presence listener lists that fire at the end of the task: the room's, or a member's. */
+  /** The presence listener lists that fire at the end of the task:
+   *  the room's, or a member's. */
   private readonly presenceDue = new Set<Listeners<() => void>>()
   private readonly owner: RoomStateOwner
   /** The owner's `reportCallbackError`, bound once for every listener call. */
@@ -232,7 +233,8 @@ class RoomState {
     return this.roomDataListeners.size > 0 || this.textWanted.has(member)
   }
 
-  /** Whether a listener takes the participants' presence: a room-level `onPresence()` listener, or a member's. */
+  /** Whether a listener takes the participants' presence: a room-level
+   *  `onPresence()` listener, or a member's. */
   get wantsPresence(): boolean {
     return this.presenceListeners.size > 0 || this.presenceMembers > 0
   }
@@ -283,8 +285,8 @@ class RoomState {
     return this.register(this.changeListeners, cb, { adder, options: opts })
   }
 
-  /** `cb` is fired at the end of the task too, so it can deliver the presence as it is
-   *  then. */
+  /** `cb` is fired at the end of the task too, so it can deliver
+   *  the presence as it is then. */
   onPresence(cb: () => void, opts: ListenerOptions | undefined, adder: Adder): () => void {
     const stop = this.register(this.presenceListeners, cb, { adder, options: opts })
     this.presenceSoon(this.presenceListeners)
@@ -316,7 +318,8 @@ class RoomState {
     return this.registerMemberTrack(entry, binaryListener(cb, opts), opts, adder)
   }
 
-  /** A `presence` listener is fired at the end of the task too, as an `onPresence()` one is. */
+  /** A `presence` listener is fired at the end of the task too, as
+   *  an `onPresence()` one is. */
   onMember(
     event: 'change' | 'presence' | 'disconnect' | 'reconnect',
     cb: () => void,
@@ -324,7 +327,10 @@ class RoomState {
   ): () => void {
     if (registration.entry.left) return makeDisposer()
     const stop = this.registerMember(event, cb, registration)
-    if (event === 'presence') this.presenceSoon(this.memberListeners.get(registration.entry)?.presence)
+    if (event === 'presence') {
+      const listeners = this.memberListeners.get(registration.entry)
+      this.presenceSoon(listeners?.presence)
+    }
     return stop
   }
 
@@ -337,7 +343,8 @@ class RoomState {
   }
 
   // Each of these tells one change of the model, while this state has a listener.
-  /** What `snapshot()` shows changed, which may change the presence `onPresence()` lists. */
+  /** What `snapshot()` shows changed, which may change the
+   *  presence `onPresence()` lists. */
   changed(): void {
     this.presenceSoon(this.presenceListeners)
     if (this.changeDue) return
@@ -562,12 +569,16 @@ class RoomState {
     if (track !== null) this.owner.onWantChanged({ kind: 'track', change: track })
   }
 
-  /** The first listener of `list` came, or its last one went: the room's or `entry`'s messages or presence are wanted,
-   *  or not, from now on. */
+  /** The first listener of `list` came, or its last one went: the room's or `entry`'s
+   *  messages or presence are wanted, or not, from now on. */
   private listWantChanged({ list, entry, delta }: ListenerCountChange): void {
     const on = delta > 0
-    if (list === this.roomDataListeners) return this.owner.onWantChanged({ kind: 'text', member: null, on })
-    if (list === this.presenceListeners) return this.owner.onWantChanged({ kind: 'presence', member: null, on })
+    if (list === this.roomDataListeners) {
+      return this.owner.onWantChanged({ kind: 'text', member: null, on })
+    }
+    if (list === this.presenceListeners) {
+      return this.owner.onWantChanged({ kind: 'presence', member: null, on })
+    }
     if (entry === undefined) return
     const lists = this.memberListeners.get(entry)
     if (list === lists?.data) {

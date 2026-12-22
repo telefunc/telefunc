@@ -86,6 +86,9 @@ interface MemberLink {
   request(from: string, req: MemberRequest): Promise<unknown>
 }
 
+/** Its presence, as the app reads it and as it is sent. */
+type OwnPresence = { state: PresenceState; serialized: string }
+
 type ParticipantBaseOptions<Link extends MemberLink = MemberLink> = {
   participant: {
     id: string
@@ -141,7 +144,7 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
   private pendingInboxBytes = 0
   /** Its meta writes the room hasn't answered yet. */
   private metaWrites = 0
-  private _presence: { state: PresenceState; serialized: string } | null = null
+  private _presence: OwnPresence | null = null
   protected readonly link: Link
 
   constructor({ participant, rewinds, link }: ParticipantBaseOptions<Link>) {
@@ -284,36 +287,46 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
   }
 
   setPresence(presence: PresenceState | null): void {
-    this.writePresence(presence === null ? null : ownMetaArgument(presence, 'setPresence() presence'))
+    if (presence === null) this.writePresence(null)
+    else this.writePresence(ownMetaArgument(presence, 'setPresence() presence'))
   }
 
   updatePresence(presence: PresenceState): void {
-    this.writePresence(mergeAttributes(this.presence ?? {}, ownMetaArgument(presence, 'updatePresence() presence')))
+    const current = this.presence ?? {}
+    const changes = ownMetaArgument(presence, 'updatePresence() presence')
+    this.writePresence(mergeAttributes(current, changes))
   }
 
-  /** A participant that left has no presence to change, and a presence equal to its own changes nothing. */
+  /** A participant that left has no presence to change, and a presence
+   *  equal to its own changes nothing. */
   private writePresence(state: PresenceState | null): void {
     if (this._left) return
-    const next = state === null ? null : { state, serialized: stringify(state) }
+    let next: OwnPresence | null = null
+    if (state !== null) next = { state, serialized: stringify(state) }
     const serialized = next?.serialized ?? null
     if (serialized === this._presenceSerialized) return
-    assertUsage(
-      serialized === null || utf8ByteLength(serialized) <= ROOM_PRESENCE_MAX_BYTES,
-      `Presence exceeds ${ROOM_PRESENCE_MAX_BYTES / 1024} KiB serialized: send larger values in messages`,
-    )
+    const fits = serialized === null || utf8ByteLength(serialized) <= ROOM_PRESENCE_MAX_BYTES
+    const maxKiB = ROOM_PRESENCE_MAX_BYTES / 1024
+    assertUsage(fits, `Presence exceeds ${maxKiB} KiB serialized: send larger values in messages`)
     this._sendPresence(serialized)
     this._presence = next
   }
 
-  /** Sends its own presence write, `serialized` (`null`: none), which may throw before the write takes effect. */
+  /** Sends its own presence write, `serialized` (`null`: none), which may
+   *  throw before the write takes effect. */
   protected abstract _sendPresence(serialized: string | null): void
 
-  /** @internal Presence applied from the other end (initial handoff, server write, or client declaration): updates local
-   *  state without feeding back into `_sendPresence()`. */
+  /** @internal Presence applied from the other end (initial handoff,
+   *  server write, or client declaration): updates local state without
+   *  feeding back into `_sendPresence()`. */
   _acceptPresence(serialized: string | null): void {
     if (serialized === this._presenceSerialized) return
-    this._presence =
-      serialized === null ? null : { state: freezeMeta(metaOf(parse(serialized), 'A presence')), serialized }
+    if (serialized === null) {
+      this._presence = null
+      return
+    }
+    const state = freezeMeta(metaOf(parse(serialized), 'A presence'))
+    this._presence = { state, serialized }
   }
 
   /** @internal Its presence as its link sends it. */
