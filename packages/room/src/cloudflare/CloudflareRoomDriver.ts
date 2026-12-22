@@ -13,6 +13,7 @@ import type {
   CommitResult,
   DirectoryEntry,
   DirectoryPage,
+  DroppedCommit,
   HeadExchangeResult,
   HeadExpectation,
   HeadNext,
@@ -25,6 +26,7 @@ import type {
   OperationOptions,
   OperationResult,
   OperationValue,
+  ReplacedCommit,
   RetainedFrame,
   RetainedOf,
   RoomDriver,
@@ -40,7 +42,7 @@ import {
   currentCloudflareMember,
   markHandled,
 } from 'telefunc/__internal'
-import type { AcceptedCommitWire, OperationWire } from './RoomAuthority.js'
+import type { AcceptedCommitWire, CommitWire, OperationWire } from './RoomAuthority.js'
 import { currentRoomSessionSubscriptions } from './RoomSessionSubscriptions.js'
 import {
   ROOM_JOIN_DEADLINE_MS,
@@ -106,26 +108,29 @@ class CloudflareRoomDriver implements RoomDriver {
   }
 
   async compareExchangeCells(roomId: string, inc: string, exchange: CellsExchange): Promise<CellsExchangeResult> {
-    const bytes = exchange.mutations.reduce((total, { bytes }) => total + (bytes?.byteLength ?? 0), 0)
+    let bytes = 0
+    for (const mutation of exchange.mutations) bytes += mutation.bytes?.byteLength ?? 0
     return this.call(roomId, (authority) => authority.compareExchangeCells(inc, exchange), bytes)
   }
 
   async commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult> {
     const session = currentRoomSessionSubscriptions()
     const { lane } = target
-    // Through a session's link, a view would carry its whole buffer across Workers RPC and keep it while it waits.
-    const wire = await rowLimited(
-      session
-        ? session.commitLane([target, new Uint8Array(payload), opts])
-        : this.stub(target.roomId).commitLane(target, payload, opts),
-    )
-    return wire.kind === 'accepted' ? acceptedCommit(lane, wire) : wire
+    // Through a session's link, a view would carry its whole buffer across Workers RPC
+    // and keep it while it waits.
+    let committing: Promise<CommitWire | DroppedCommit | ReplacedCommit>
+    if (session) committing = session.commitLane([target, new Uint8Array(payload), opts])
+    else committing = this.stub(target.roomId).commitLane(target, payload, opts)
+    const wire = await rowLimited(committing)
+    if (wire.kind !== 'accepted') return wire
+    return acceptedCommit(lane, wire)
   }
 
-  /** A delivered payload is handed on and kept in no row, or in chunks of up to 1.5 MB where it is retained, so the
-   *  authority's SQLite row limit doesn't bound it. A stored one is kept in rows that would hold it over that limit: a
-   *  DM reply's cell, and a leave's handoff row and expiring cell. Any other row over the limit is refused inside its
-   *  write's transaction (`rowLimited()`). */
+  /** A delivered payload is handed on and kept in no row, or in chunks of up to 1.5 MB
+   *  where it is retained, so the authority's SQLite row limit doesn't bound it. A stored
+   *  one is kept in rows that would hold it over that limit: a DM reply's cell, and a
+   *  leave's handoff row and expiring cell. Any other row over the limit is refused
+   *  inside its write's transaction (`rowLimited()`). */
   assertCommittable(_lane: LaneId, payload: Uint8Array, kept: CommitKept): void {
     if (kept === 'delivered' || payload.byteLength <= CLOUDFLARE_PAYLOAD_MAX_BYTES) return
     throw new ChannelOverflowError(
@@ -146,9 +151,10 @@ class CloudflareRoomDriver implements RoomDriver {
     return operationResult(operation.name, answer)
   }
 
-  /** As `runOperation()`. A join that waits for this session's inbox of its member, which the join registers, carries
-   *  the inbox's exact route instead, which the authority registers in the join's own transaction: the inbox's one
-   *  write, so both or neither hold. */
+  /** As `runOperation()`. A join that waits for this session's inbox of its
+   *  member, which the join registers, carries the inbox's exact route instead,
+   *  which the authority registers in the join's own transaction: the inbox's
+   *  one write, so both or neither hold. */
   async runJoin(
     roomId: string,
     inc: string,
@@ -184,8 +190,9 @@ class CloudflareRoomDriver implements RoomDriver {
     return this.call(roomId, (authority) => authority.dropIncarnation(inc))
   }
 
-  // A room's listing is kept by its own authority, which lists what its head lists, with the head's exchange, and sends
-  // it to its region's directory for `Room.list()`: a put or a delete sends it and waits for the directory.
+  // A room's listing is kept by its own authority, which lists what its head lists, with
+  // the head's exchange, and sends it to its region's directory for `Room.list()`: a put
+  // or a delete sends it and waits for the directory.
 
   async directoryPut(roomId: string): Promise<void> {
     return this.call(roomId, (authority) => authority.directoryShow())
@@ -207,7 +214,8 @@ class CloudflareRoomDriver implements RoomDriver {
     return mergeRegionPages(pages)
   }
 
-  /** Never any: each room's authority settles its own listing, and finishes a close its closer stopped, on its alarm. */
+  /** Never any: each room's authority settles its own listing, and finishes a
+   *  close its closer stopped, on its alarm. */
   async directoryDue(): Promise<DirectoryEntry[]> {
     return []
   }
@@ -218,7 +226,8 @@ class CloudflareRoomDriver implements RoomDriver {
     bytes?: number,
   ): Promise<T> {
     const session = currentRoomSessionSubscriptions()
-    return rowLimited(session === null ? invoke(this.stub(roomId)) : session.callAuthority(roomId, invoke, { bytes }))
+    if (session === null) return rowLimited(invoke(this.stub(roomId)))
+    return rowLimited(session.callAuthority(roomId, invoke, { bytes }))
   }
 
   /** A room's authority, which the call that creates it places in `bucketHere()`. */
@@ -226,25 +235,27 @@ class CloudflareRoomDriver implements RoomDriver {
     return openRoomAuthority(this.getNamespace(), roomId, this.bucketHere())
   }
 
-  /** The bucket of the session this call runs in, else `locationFallback`: a cron or queue handler has none. */
+  /** The bucket of the session this call runs in, else `locationFallback`:
+   *  a cron or queue handler has none. */
   private bucketHere(): string {
     return currentCloudflareMember()?.bucket ?? this.locationFallback
   }
 }
 
 /** The row limit of a Durable Object's SQLite storage, workerd's `MAX_ROW_LENGTH`
- *  (https://github.com/cloudflare/workerd/blob/v1.20261110.1/src/workerd/util/sqlite.h#L78): the length of a row's
- *  whole record, its header and every column. */
+ *  (https://github.com/cloudflare/workerd/blob/v1.20261110.1/src/workerd/util/sqlite.h#L78):
+ *  the length of a row's whole record, its header and every column. */
 const CLOUDFLARE_ROW_MAX_BYTES = 8 * 1024 * 1024 + 34
-/** The most a row `assertCommittable()` guards holds besides its payload, as SQLite records it: a DM reply's cell, of
- *  an 11-byte header, the incarnation (a UUID, 36 bytes), its key (`ack:<member>:<ack>`, two UUIDs, 77 bytes) and its
- *  version (8 bytes at most). A leave's handoff row holds 77 bytes besides its record, and its expiring cell 98 besides
- *  the leave's cause, which the record holds. */
+/** The most a row `assertCommittable()` guards holds besides its payload, as SQLite
+ *  records it: a DM reply's cell, of an 11-byte header, the incarnation (a UUID, 36
+ *  bytes), its key (`ack:<member>:<ack>`, two UUIDs, 77 bytes) and its version (8 bytes
+ *  at most). A leave's handoff row holds 77 bytes besides its record, and its expiring
+ *  cell 98 besides the leave's cause, which the record holds. */
 const CLOUDFLARE_ROW_BESIDES_PAYLOAD_MAX_BYTES = 132
 const CLOUDFLARE_PAYLOAD_MAX_BYTES = CLOUDFLARE_ROW_MAX_BYTES - CLOUDFLARE_ROW_BESIDES_PAYLOAD_MAX_BYTES
 
-/** `call`, with the authority's refusal of a row over the limit as `ChannelOverflowError`: its transaction rolled
- *  back, so the call wrote nothing. */
+/** `call`, with the authority's refusal of a row over the limit as
+ *  `ChannelOverflowError`: its transaction rolled back, so the call wrote nothing. */
 async function rowLimited<T>(call: Promise<T>): Promise<T> {
   try {
     return await call
@@ -257,30 +268,40 @@ async function rowLimited<T>(call: Promise<T>): Promise<T> {
   }
 }
 
-/** An inbox or control commit's receipt comes once its delivery was handed off: its delivery rejects with why it was
- *  lost, if it was, for its committer to await. */
+/** An inbox or control commit's receipt comes once its delivery was handed off: its
+ *  delivery rejects with why it was lost, if it was, for its committer to await. */
 function acceptedCommit(lane: LaneId, { seq, timestamp, lost }: AcceptedCommitWire): CommitAccepted {
   const receipt: CommitAccepted = { kind: 'accepted', seq, timestamp }
   if (lane.kind !== 'inbox' && lane.kind !== 'control') return receipt
-  receipt.delivery = lost === undefined ? Promise.resolve() : markHandled(Promise.reject(new Error(lost)))
+  if (lost === undefined) receipt.delivery = Promise.resolve()
+  else receipt.delivery = markHandled(Promise.reject(new Error(lost)))
   return receipt
 }
 
-/** One page of the regions' pages, in code point order. A region that has more past its page may list a room before
- *  another region's later entries, so the page ends where the first such region's does. */
+/** One page of the regions' pages, in code point order. A region that has more past
+ *  its page may list a room before another region's later entries, so the page ends
+ *  where the first such region's does. */
 function mergeRegionPages(pages: DirectoryPage[]): DirectoryPage {
-  const cursor = pages.flatMap((page) => (page.cursor === undefined ? [] : [page.cursor])).sort(compareCodePoints)[0]
+  const cursors: string[] = []
+  for (const page of pages) {
+    if (page.cursor !== undefined) cursors.push(page.cursor)
+  }
+  const cursor = cursors.sort(compareCodePoints)[0]
   const entries = pages
     .flatMap((page) => page.entries)
     .filter(({ roomId }) => cursor === undefined || compareCodePoints(roomId, cursor) <= 0)
     .sort((a, b) => compareCodePoints(a.roomId, b.roomId))
-  return cursor === undefined ? { entries } : { entries, cursor }
+  if (cursor === undefined) return { entries }
+  return { entries, cursor }
 }
 
 /** An operation's result as its authority answered it. */
 function operationResult<Value>(name: OperationName, wire: OperationWire<Value>): OperationResult<Value> {
-  // A later write of this session's on the member's inbox, as the removal that rolls a failed join back, came first.
-  if (wire.kind === 'overtaken') throw new Error(`Cloudflare Room operation '${name}' was overtaken`)
+  // A later write of this session's on the member's inbox, as the removal that
+  // rolls a failed join back, came first.
+  if (wire.kind === 'overtaken') {
+    throw new Error(`Cloudflare Room operation '${name}' was overtaken`)
+  }
   if (wire.kind !== 'done') return wire
   const { value, counters, commit } = wire
   const done: OperationResult<Value> = { kind: 'done', value, counters }

@@ -52,10 +52,11 @@ function getTelefuncChannelOptions({
     },
     uploadHome: uploadHome === undefined ? undefined : (peer) => uploadHome(peer.request),
   }
-  // A hook's throw `ends` its peer where it isn't ending already: the mux's peer goes as a loss, through the mux's one
-  // close, so that it can't cut an end already going. The upgrade hook has no guard: neither `readableHost()` nor
-  // `upgradeRefusal()` throws, and the adapters' own `upgrade` builds the peer's context.
-  // Each Cloudflare session Durable Object has its own mux. These hooks serve every session in the isolate.
+  // A hook's throw `ends` its peer where it isn't ending already: the mux's peer goes as
+  // a loss, through the mux's one close, so that it can't cut an end already going. The
+  // upgrade hook has no guard: neither `readableHost()` nor `upgradeRefusal()` throws,
+  // and the adapters' own `upgrade` builds the peer's context. Each Cloudflare session
+  // Durable Object has its own mux. These hooks serve every session in the isolate.
   const hooks = defineHooks<Omit<Hooks, 'ping' | 'pong'>>({
     upgrade: (request) => {
       const host = readableHost(request)
@@ -69,7 +70,9 @@ function getTelefuncChannelOptions({
       (peer) => {
         // A page on another version reloads: none of its frames could be read. Told after the 101, as a close code: a page
         // learns nothing from a refused handshake.
-        if (!namesWireVersion(peer.request)) return peer.close(WS_CLOSE_WIRE_VERSION, 'reload the page')
+        if (!namesWireVersion(peer.request)) {
+          return peer.close(WS_CLOSE_WIRE_VERSION, 'reload the page')
+        }
         getChannelMux().onWireOpen(peer, transport)
       },
       terminate,
@@ -83,8 +86,10 @@ function getTelefuncChannelOptions({
     // Where the server decided the close, the mux forgot the peer as it decided it, and finds nothing here.
     close: guardCrosswsHook(
       (peer, details: Parameters<Hooks['close']>[1]) => {
-        if (details.code === WS_CLOSE_PAGE_LEFT) getChannelMux().onWirePageLeft(peer, details.reason)
-        else getChannelMux().onWireClosed(peer, 'transient')
+        if (details.code === WS_CLOSE_PAGE_LEFT) {
+          return getChannelMux().onWirePageLeft(peer, details.reason)
+        }
+        return getChannelMux().onWireClosed(peer, 'transient')
       },
       null,
       handleError,

@@ -18,9 +18,10 @@ type GossipOutboxOptions = {
   instance: string
 }
 
-/** Commits a room's demand on its demand lane in order, the entries told in one turn sharing pages, and
- *  `ROOM_GOSSIP_IN_FLIGHT_MAX` pages at a time and a slice per turn, so a burst waits as entries rather than as
- *  commits, and its deliveries leave the event loop turning. Its pages are counted, so a reader sees one it missed. */
+/** Commits a room's demand on its demand lane in order, the entries told in one turn
+ *  sharing pages, and `ROOM_GOSSIP_IN_FLIGHT_MAX` pages at a time and a slice per turn,
+ *  so a burst waits as entries rather than as commits, and its deliveries leave the event
+ *  loop turning. Its pages are counted, so a reader sees one it missed. */
 class GossipOutbox {
   private readonly room: RoomIncarnation
   private readonly instance: string
@@ -83,7 +84,12 @@ class GossipOutbox {
         wants.push(want)
         if (wants.length === ROOM_DEMAND_PAGE_ENTRIES) break
       }
-      const page: RoomDemandPage = { __r: 'demand', instance: this.instance, page: ++this.pages, wants }
+      const page: RoomDemandPage = {
+        __r: 'demand',
+        instance: this.instance,
+        page: ++this.pages,
+        wants,
+      }
       this.inFlight++
       void this.sendPage(page)
     }

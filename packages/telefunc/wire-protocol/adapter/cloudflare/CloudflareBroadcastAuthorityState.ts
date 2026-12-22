@@ -14,13 +14,15 @@ import type {
   BroadcastReleaseRequest,
 } from './broadcastRpc.js'
 
-/** The Broadcast state of a key authority DO, in its SQLite storage: each key's `seq` and each route's member presence.
- *  The tables are created on first use, so a DO in another role never has them. */
+/** The Broadcast state of a key authority DO, in its SQLite storage: each key's `seq` and
+ *  each route's member presence. The tables are created on first use, so a DO in another
+ *  role never has them. */
 class CloudflareBroadcastAuthorityState {
   private readonly storage: DurableStorage
   private readonly leases: Leases<MemberPlacement>
   private readonly sequences: SequenceBlocks
-  /** The alarm this run of the object set, null for none; undefined until it first sets or clears it. */
+  /** The alarm this run of the object set, null for none; undefined until it first sets
+   *  or clears it. */
   private alarmAt: number | null | undefined = undefined
 
   constructor(state: { storage: DurableStorage }) {
@@ -29,7 +31,8 @@ class CloudflareBroadcastAuthorityState {
     this.leases = new Leases(this.storage.sql)
   }
 
-  /** A grant for a member DO's writes of presence here; a member DO that holds no presence lapses with its grant. */
+  /** A grant for a member DO's writes of presence here; a member DO that holds
+   *  no presence lapses with its grant. */
   async grant(member: string): Promise<number> {
     return this.scheduledTransaction(() => this.leases.grant(member, Date.now()))
   }
@@ -37,10 +40,9 @@ class CloudflareBroadcastAuthorityState {
   /** The RPC reply waits for the write. A hold that came before is answered as it was. */
   async hold({ key, kind, member, lease, bucket, order }: BroadcastHoldRequest): Promise<LeaseRegistered> {
     const scope = broadcastRouteKey({ key, kind })
-    const held = await this.scheduledTransaction(() =>
-      this.leases.register({ lease: { scope, holder: member, lease, bucket }, order, now: Date.now() }),
-    )
-    return leaseRegistered(held)
+    const leased = { scope, holder: member, lease, bucket }
+    const register = () => this.leases.register({ lease: leased, order, now: Date.now() })
+    return leaseRegistered(await this.scheduledTransaction(register))
   }
 
   renew({ key, kind, member, lease }: BroadcastLeaseRequest): LeaseRenewed {
@@ -51,7 +53,8 @@ class CloudflareBroadcastAuthorityState {
   async release({ key, kind, member, lease, order }: BroadcastReleaseRequest): Promise<LeaseRemoved> {
     const scope = broadcastRouteKey({ key, kind })
     const held = { scope, holder: member, lease }
-    return this.scheduledTransaction(() => this.leases.remove({ lease: held, order, now: Date.now() }))
+    const remove = () => this.leases.remove({ lease: held, order, now: Date.now() })
+    return this.scheduledTransaction(remove)
   }
 
   /** Reclaims expired holders and reschedules for the next deadline. */
@@ -78,8 +81,9 @@ class CloudflareBroadcastAuthorityState {
     return result
   }
 
-  /** Sets the alarm to when a holder may next go idle in the turn of the write that changed it, with no `await`
-   *  between them, so both are stored or neither. An earlier alarm sets the next one when it fires. */
+  /** Sets the alarm to when a holder may next go idle in the turn of the write that
+   *  changed it, with no `await` between them, so both are stored or neither. An earlier
+   *  alarm sets the next one when it fires. */
   private scheduleSweep(): Promise<void> {
     const next = this.leases.nextSweep(Date.now())
     const current = this.alarmAt

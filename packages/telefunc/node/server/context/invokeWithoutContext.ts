@@ -1,5 +1,5 @@
-// The server-side callbacks that deliver other users' messages, a `BroadcastChannel`'s and Room's: each runs with no
-// context.
+// The server-side callbacks that deliver other users' messages, a `BroadcastChannel`'s
+// and Room's: each runs with no context.
 export { invokeChannelListener, invokeChannelListeners, soleAnswer }
 
 import {

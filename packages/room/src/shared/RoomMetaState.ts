@@ -6,10 +6,14 @@ import type { RoomMeta } from '../types.js'
 
 /** Keys go by place, then by key: the order every read of the stored meta lists them in. */
 function compareMetaEntries(a: RoomMetaEntry, b: RoomMetaEntry): number {
-  return a[2] - b[2] || a[3] - b[3] || (a[0] < b[0] ? -1 : 1)
+  if (a[2] !== b[2]) return a[2] - b[2]
+  if (a[3] !== b[3]) return a[3] - b[3]
+  if (a[0] < b[0]) return -1
+  return 1
 }
 
-/** A whole meta's keys, placed at `seq` by their index: what a replace writes, or the created meta at seq 0. */
+/** A whole meta's keys, placed at `seq` by their index: what a replace
+ *  writes, or the created meta at seq 0. */
 function metaEntriesAt(meta: RoomMeta, seq: number): RoomMetaEntry[] {
   return Object.entries(meta).map(([key, value], index) => [key, value, seq, index])
 }
@@ -20,13 +24,13 @@ function metaObject(entries: Iterable<RoomMetaEntry>): RoomMeta {
 
 type RoomMetaStateOptions = { entries: readonly RoomMetaEntry[]; seq: number }
 
-/** A room meta as a view keeps it: its updates apply in `seq` order, each in what it changed, and the plain object is
- *  built when read. */
+/** A room meta as a view keeps it: its updates apply in `seq` order, each in what it
+ *  changed, and the plain object is built when read. */
 class RoomMetaState {
   /** In key order while `ordered`. */
   private _entries: Map<string, RoomMetaEntry>
-  /** False once a change placed a key before the last one added, which concurrent writes can do: the next read
-   *  orders. */
+  /** False once a change placed a key before the last one added, which concurrent
+   *  writes can do: the next read orders. */
   private ordered = true
   private last: RoomMetaEntry | undefined
   private _object: RoomMeta | null = null
@@ -63,8 +67,9 @@ class RoomMetaState {
     this.pendingUpdates.clear()
   }
 
-  /** The updates `update` lets apply, in seq order: a whole meta at any newer seq, a change at the next one, then the
-   *  waiting changes that follow. A change past the next seq waits. */
+  /** The updates `update` lets apply, in seq order: a whole meta at any
+   *  newer seq, a change at the next one, then the waiting changes that
+   *  follow. A change past the next seq waits. */
   apply(update: RoomMetaUpdate): RoomMetaUpdate[] {
     if (update.seq <= this._seq) return []
     if (update.changes !== undefined && update.seq > this._seq + 1) {
@@ -73,7 +78,9 @@ class RoomMetaState {
     }
     const applied = [update]
     this.applyOne(update)
-    for (const seq of this.pendingUpdates.keys()) if (seq <= this._seq) this.pendingUpdates.delete(seq)
+    for (const seq of this.pendingUpdates.keys()) {
+      if (seq <= this._seq) this.pendingUpdates.delete(seq)
+    }
     for (
       let next = this.pendingUpdates.get(this._seq + 1);
       next !== undefined;
@@ -101,8 +108,8 @@ class RoomMetaState {
     }
   }
 
-  /** A key keeps its spot while its place holds; a key placed anew goes after the last one, out of order if it sorts
-   *  before it. */
+  /** A key keeps its spot while its place holds; a key placed anew goes after the last
+   *  one, out of order if it sorts before it. */
   private set(entry: RoomMetaEntry): void {
     const found = this._entries.get(entry[0])
     if (found !== undefined && found[2] === entry[2] && found[3] === entry[3]) {

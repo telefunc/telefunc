@@ -24,24 +24,32 @@ import { runAll, toggle, toggleEntry } from '../../utils/sets.js'
 import { CONTROL_LANE, DEMAND_LANE, SEMANTIC_LANE, decodeRoomText } from './lanes.js'
 assertIsNotBrowser()
 
-/** What a lane but the demand lane carries: the text of a control, semantic or inbox frame, or a framed binary one. */
-type LaneDelivery = { kind: 'control' | 'semantic' | 'inbox'; text: string } | { kind: 'binary'; framed: Uint8Array }
+/** What a lane but the demand lane carries: the text of a control, semantic or
+ *  inbox frame, or a framed binary one. */
+type LaneDelivery =
+  | {
+      kind: 'control' | 'semantic' | 'inbox'
+      text: string
+    }
+  | { kind: 'binary'; framed: Uint8Array }
 
-/** What the lanes ask of the view: its roster read again, a catch-up with the authority once a lane dropped
- *  deliveries (a closed room's lanes too), a look at the heartbeat, as the lanes changed, or the mark a control
+/** What the lanes ask of the view: its roster read again, a catch-up with the
+ *  authority once a lane dropped deliveries (a closed room's lanes too), a
+ *  look at the heartbeat, as the lanes changed, or the mark a control
  *  subscription, new or recovered, starts at. */
 type LaneEvent = 'roster-needed' | 'deliveries-lost' | 'lanes-changed' | 'control-subscribed'
 
-/** The replica the subscriptions serve: it aggregates every handle's holders, applies what the lanes carry, and
- *  answers what they ask. */
+/** The replica the subscriptions serve: it aggregates every handle's holders, applies
+ *  what the lanes carry, and answers what they ask. */
 interface LanePlanOwner {
   laneDelivered(delivery: LaneDelivery, info: OrderingInfo): void
   laneEvent(event: LaneEvent): void
 }
 
-/** What this process's handles are to the room, which decides the lanes it subscribes: data the replica keeps
- *  current. Whether a handle observes the room (a client stub, a participant or a listener), has a listener, or holds a
- *  tail, which ingests all text; and the members it owns, each pending admission's included, as it owns its inbox. */
+/** What this process's handles are to the room, which decides the lanes it subscribes:
+ *  data the replica keeps current. Whether a handle observes the room (a client stub, a
+ *  participant or a listener), has a listener, or holds a tail, which ingests all text;
+ *  and the members it owns, each pending admission's included, as it owns its inbox. */
 type LaneRoles = {
   readonly observed: boolean
   readonly listened: boolean
@@ -64,14 +72,20 @@ type LanePlanOptions = {
   pages: PageIndex
 }
 
-/** What a planning pass replans. `all`: the binary lanes of every member and every track. `members`: the binary lanes
- *  of each listed member. `tracks`: the lanes of each listed track that holders name of every member. `pairs`: the
- *  named pairs of some members. */
-type BinaryPlan = { all: boolean; members: Set<string>; tracks: Set<string>; pairs: Map<string, Set<string>> }
+/** What a planning pass replans. `all`: the binary lanes of every member and every track.
+ *  `members`: the binary lanes of each listed member. `tracks`: the lanes of each listed
+ *  track that holders name of every member. `pairs`: the named pairs of some members. */
+type BinaryPlan = {
+  all: boolean
+  members: Set<string>
+  tracks: Set<string>
+  pairs: Map<string, Set<string>>
+}
 
-/** Decides which lanes of a room this process subscribes. The plan follows the holders' wants, the members this process
- *  owns and the room's membership, and changes with each of them: it chooses the shape that serves each binary pair,
- *  `BinaryLanes` switches the lanes to it, and the plan tells the demand from both. */
+/** Decides which lanes of a room this process subscribes. The plan follows the holders'
+ *  wants, the members this process owns and the room's membership, and changes with each
+ *  of them: it chooses the shape that serves each binary pair, `BinaryLanes` switches the
+ *  lanes to it, and the plan tells the demand from both. */
 class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
   private readonly wants = new WantsIndex({ owner: this })
   /** Whether some handle observes the room, which the control lane serves. */
@@ -82,21 +96,24 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
   private readonly demandLane = new LaneSubscription({ owner: this, address: DEMAND_LANE })
 
   private readonly lanes: BinaryLanes
-  /** Whether the tracks wanted of every member come on the members' every-track lanes instead: on once those tracks
-   *  outnumber both `ROOM_MEMBER_NAMED_LANES_MAX` and the members, off once the members are twice as many. */
+  /** Whether the tracks wanted of every member come on the members' every-track lanes
+   *  instead: on once those tracks outnumber both `ROOM_MEMBER_NAMED_LANES_MAX` and the
+   *  members, off once the members are twice as many. */
   private byMember = false
 
   /** Members left out of the demand told for a track wanted of every member. */
   private readonly excepted = new Set<string>()
   /** For each present member, how many of its tracks holders here want of it alone. */
   private readonly counts = new Map<string, number>()
-  /** The member a planning pass is counting, a slice at a time; `stale` once its wants changed under the count. */
+  /** The member a planning pass is counting, a slice at a time; `stale` once
+   *  its wants changed under the count. */
   private counting: { member: string; stale: boolean } | null = null
   /** The members whose named tracks exceeded `ROOM_MEMBER_NAMED_LANES_MAX` when last planned. */
   private readonly overflowing = new Set<string>()
   private readonly inbox = new Map<string, LaneSubscription>()
-  /** What the next planning pass replans. Binary want changes and lane readiness queue here and wait for that pass, so
-   *  it plans a burst of them from the whole want set before it opens any lane. */
+  /** What the next planning pass replans. Binary want changes and lane readiness
+   *  queue here and wait for that pass, so it plans a burst of them from the whole
+   *  want set before it opens any lane. */
   private queued = newBinaryPlan()
   /** The holders gone whose wants the next planning pass drops. */
   private readonly gone = new Set<LaneHolder>()
@@ -151,16 +168,18 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     return this.planning
   }
 
-  /** A holder attached, or its wants changed wholesale: its room-wide ones, and those of `members` when given. The next
-   *  planning pass recounts each member it may have changed. */
+  /** A holder attached, or its wants changed wholesale: its room-wide
+   *  ones, and those of `members` when given. The next planning pass
+   *  recounts each member it may have changed. */
   holderChanged(holder: LaneHolder, members?: Iterable<string>): void {
     runAll(this.indexHolder(holder, { members }))
     this.pages.endChanged(holder)
     this.updateLanes()
   }
 
-  /** A holder is gone. A planning pass in a later turn drops its wants, so the holders gone in one turn (the clients of
-   *  a mass expiry) are dropped together, a slice at a time. */
+  /** A holder is gone. A planning pass in a later turn drops its wants, so
+   *  the holders gone in one turn (the clients of a mass expiry) are
+   *  dropped together, a slice at a time. */
   holderGone(holder: LaneHolder): void {
     this.gone.add(holder)
     this.updateLanes()
@@ -172,8 +191,8 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     this.syncLanes()
   }
 
-  /** One of a holder's binary wants changed: a want of one track replans only that track's pairs, in the next
-   *  planning pass. */
+  /** One of a holder's binary wants changed: a want of one track replans only that
+   *  track's pairs, in the next planning pass. */
   binaryChanged(holder: LaneHolder, change: BinaryWantChange): void {
     this.pages.endChanged(holder)
     const { track } = change
@@ -187,7 +206,8 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     this.updateLanes()
   }
 
-  /** A want of one named track: each member it affects is recounted and its pairs of the track replanned. */
+  /** A want of one named track: each member it affects is recounted and
+   *  its pairs of the track replanned. */
   private namedTrackChanged(holder: LaneHolder, pair: BinaryWantChange & { track: TrackKey }): void {
     const { track } = pair
     const wasEveryMember = this.wants.namesEveryMember(track)
@@ -195,7 +215,8 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     // Only a want of every track of every member concerns every member.
     assert(affected !== 'all')
     const everyMember = this.wants.namesEveryMember(track)
-    // A track counts for a member while it is named of the member alone; one named of every member counts for none.
+    // A track counts for a member while it is named of the member alone; one
+    // named of every member counts for none.
     for (const member of affected) {
       const count = this.counts.get(member)
       if (count === undefined) {
@@ -235,16 +256,19 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     this.updateLanes()
   }
 
-  /** The planning pass under way, while a holder here receives the member's `track` and no lane here carries it yet;
-   *  else null. Once the pass ends, the lane is establishing, and it holds a commit made on it until it delivers. */
+  /** The planning pass under way, while a holder here receives the member's `track` and
+   *  no lane here carries it yet; else null. Once the pass ends, the lane is
+   *  establishing, and it holds a commit made on it until it delivers. */
   lanePlanned(member: string, track: string): Promise<void> | null {
-    if (this.planning === null || !this.wants.wantsBinary || this.lanes.carries(member, track)) return null
+    if (this.planning === null || !this.wants.wantsBinary || this.lanes.carries(member, track)) {
+      return null
+    }
     if (!this.wants.receives(member, track)) return null
     return this.planning
   }
 
-  /** The lanes delivering the member's `track` (or `EVERY_TRACK`) are ready, so a retained read after this
-   *  misses no live frame. */
+  /** The lanes delivering the member's `track` (or `EVERY_TRACK`) are ready, so a
+   *  retained read after this misses no live frame. */
   async pairsReady(member: string, track: TrackKey | EveryTrack): Promise<void> {
     await this.planning
     await this.lanes.pairReady(member, track)
@@ -256,8 +280,8 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     await this.lanes.allReady()
   }
 
-  /** What the room-wide lanes depend on changed (observers, listeners, the tail, the text wants): they follow it, and
-   *  the demand lane and the heartbeat after them. */
+  /** What the room-wide lanes depend on changed (observers, listeners, the tail, the text
+   *  wants): they follow it, and the demand lane and the heartbeat after them. */
   syncLanes(): void {
     const model = this.model
     const open = !model.closed
@@ -269,7 +293,8 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     if (open && (this.roles.tailHeld || this.wants.wantsText)) this.semantic.start()
     else this.semantic.stop()
     const needsRoster = this.roles.listened || (open && this.wants.wantsBinary)
-    // A known roster is read again for a new observer; an unknown one, once something here needs it.
+    // A known roster is read again for a new observer; an unknown one,
+    // once something here needs it.
     const rereadsRoster = becomesObserved && model.rosterKnown
     const readsRoster = open && !model.rosterKnown && needsRoster
     if (rereadsRoster || readsRoster) this.owner.laneEvent('roster-needed')
@@ -277,7 +302,8 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     this.owner.laneEvent('lanes-changed')
   }
 
-  /** Indexes the wants of each holder that left, a step at a time; one that leaves meanwhile comes too. */
+  /** Indexes the wants of each holder that left, a step at a time; one
+   *  that leaves meanwhile comes too. */
   private *indexGone(): Generator<void> {
     for (const holder of this.gone) {
       this.gone.delete(holder)
@@ -287,7 +313,13 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
   }
 
   /** Indexes the holder's wants a step at a time, each step queueing the members it affected. */
-  private *indexHolder(holder: LaneHolder, opts: { gone?: boolean; members?: Iterable<string> }): Generator<void> {
+  private *indexHolder(
+    holder: LaneHolder,
+    opts: {
+      gone?: boolean
+      members?: Iterable<string>
+    },
+  ): Generator<void> {
     for (const affected of this.wants.update(holder, opts)) {
       if (affected === 'all') {
         this.forgetCounts()
@@ -328,10 +360,11 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     for (const _ of this.pages.report(this.outgoingDemand)) if (slice.over) await slice.next()
   }
 
-  /** Plans what is queued once the current turn's changes are in, then who is at the pages that changed, then tells
-   *  the changed demand. Each round runs in `ROOM_PLAN_SLICE_MS` slices, so timers and I/O run between slices; what is
-   *  queued meanwhile waits for the next round. No other demand is told until the pass ends, so no owner sees the
-   *  demand between two slices. */
+  /** Plans what is queued once the current turn's changes are in, then who is at the
+   *  pages that changed, then tells the changed demand. Each round runs in
+   *  `ROOM_PLAN_SLICE_MS` slices, so timers and I/O run between slices; what is queued
+   *  meanwhile waits for the next round. No other demand is told until the pass ends, so
+   *  no owner sees the demand between two slices. */
   private async runPlan(): Promise<void> {
     try {
       await Promise.resolve()
@@ -358,21 +391,23 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     }
   }
 
-  /** One round of what was queued: the every-member lanes kept, each member planned, the every-member lanes released,
-   *  and with `all`, the inboxes. */
+  /** One round of what was queued: the every-member lanes kept, each member planned, the
+   *  every-member lanes released, and with `all`, the inboxes. */
   private async planRound(slice: Slice, plan: BinaryPlan): Promise<void> {
     this.queued = newBinaryPlan()
     if (this.syncByMember()) plan.all = true
-    const members = chain(
-      plan.members,
-      plan.pairs.keys(),
-      plan.all ? this.model.memberIds() : [],
+    let members: Iterable<string>
+    if (plan.all) {
       // Lanes of members no longer present close too.
-      plan.all ? this.lanes.members() : [],
-      plan.all ? this.excepted : [],
-    )
-    const tracks = () =>
-      plan.all ? chain(this.lanes.everyMemberTracks(), this.wants.everyMemberTracks()) : plan.tracks
+      const memberIds = this.model.memberIds()
+      members = chain(plan.members, plan.pairs.keys(), memberIds, this.lanes.members(), this.excepted)
+    } else {
+      members = chain(plan.members, plan.pairs.keys())
+    }
+    const tracks = () => {
+      if (plan.all) return chain(this.lanes.everyMemberTracks(), this.wants.everyMemberTracks())
+      return plan.tracks
+    }
     // Every lane opens before any lane it replaces is released.
     await this.replanEach(
       slice,
@@ -401,8 +436,8 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     }
   }
 
-  /** Runs `steps` within `slice`, the room-wide lanes synced after each slice; a step that yields can end a slice at
-   *  each yield. */
+  /** Runs `steps` within `slice`, the room-wide lanes synced after each slice; a step
+   *  that yields can end a slice at each yield. */
   private async replanEach(slice: Slice, pending: Generator<void>): Promise<void> {
     for (let done = false; !done; ) {
       if (slice.over) await slice.next()
@@ -422,15 +457,18 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     return true
   }
 
-  /** Plans a member's binary lanes. The member gets its every-track lane while a holder here receives all of its
-   *  tracks, while holders here name more than `ROOM_MEMBER_NAMED_LANES_MAX` of its tracks for it alone, or while the
-   *  tracks named of every member are fetched by member; otherwise it gets a lane per track named of it alone. A switch
-   *  keeps the lanes it leaves until the lanes it takes deliver. The plan yields between tracks and resumes a slice at
-   *  a time: it plans from the counts and lanes it read first, and any change meanwhile queues the member again. */
+  /** Plans a member's binary lanes. The member gets its every-track lane while a holder
+   *  here receives all of its tracks, while holders here name more than
+   *  `ROOM_MEMBER_NAMED_LANES_MAX` of its tracks for it alone, or while the tracks named
+   *  of every member are fetched by member; otherwise it gets a lane per track named of
+   *  it alone. A switch keeps the lanes it leaves until the lanes it takes deliver. The
+   *  plan yields between tracks and resumes a slice at a time: it plans from the counts
+   *  and lanes it read first, and any change meanwhile queues the member again. */
   private *syncMemberBinary(member: string): Generator<void> {
     const present = this.present(member)
     if (!present) this.forgetCount(member)
-    const count = present ? (this.counts.get(member) ?? (yield* this.countNamed(member))) : undefined
+    let count: number | undefined
+    if (present) count = this.counts.get(member) ?? (yield* this.countNamed(member))
     const wantsAll = present && this.wants.wantsEveryTrack(member)
     const overflows = this.overflows(count)
     toggle(this.overflowing, member, overflows)
@@ -443,9 +481,11 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
       yield
     }
     // An establishing every-track lane keeps the named lanes as they are.
-    for (const track of !servedByAll || all.delivers ? this.wants.memberTracksOf(member) : []) {
-      this.syncLane(member, track, servedByAll)
-      yield
+    if (!servedByAll || all.delivers) {
+      for (const track of this.wants.memberTracksOf(member)) {
+        this.syncLane(member, track, servedByAll)
+        yield
+      }
     }
     // Stopping a lane a change meanwhile wants again would only open it again.
     const stillServed = this.servesByAll(member, present, count)
@@ -454,15 +494,16 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     }
   }
 
-  /** Whether the member's every-track lane serves all of its tracks: while it is `present` and a holder here wants
-   *  all of them, names more than `ROOM_MEMBER_NAMED_LANES_MAX` of them (`count`), or the tracks named of every member
-   *  are fetched by member. */
+  /** Whether the member's every-track lane serves all of its tracks: while it is
+   *  `present` and a holder here wants all of them, names more than
+   *  `ROOM_MEMBER_NAMED_LANES_MAX` of them (`count`), or the tracks named of
+   *  every member are fetched by member. */
   private servesByAll(member: string, present: boolean, count: number | undefined): boolean {
     return present && (this.wants.wantsEveryTrack(member) || this.overflows(count) || this.byMember)
   }
 
-  /** No want, lane or demand concerns the member, so its plan has nothing to do; the change that concerns it next
-   *  counts it again. */
+  /** No want, lane or demand concerns the member, so its plan has nothing to do; the
+   *  change that concerns it next counts it again. */
   private unconcerned(member: string): boolean {
     return (
       !(this.byMember && this.present(member)) &&
@@ -489,10 +530,12 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     }
   }
 
-  /** Plans the named lane of one (member, track) pair. The pair has a named lane while a holder names the track of the
-   *  member alone and neither the member's every-track lane nor the track's every-member lane serves it; once either
-   *  one does, the named lane stays until that lane delivers. The pair is demand while a lane here delivers it to a
-   *  holder that wants it, and is told as a pair unless the every-member lane delivers it. */
+  /** Plans the named lane of one (member, track) pair. The pair has a named lane
+   *  while a holder names the track of the member alone and neither the member's
+   *  every-track lane nor the track's every-member lane serves it; once either one
+   *  does, the named lane stays until that lane delivers. The pair is demand while a
+   *  lane here delivers it to a holder that wants it, and is told as a pair unless
+   *  the every-member lane delivers it. */
   private syncLane(member: string, track: string, servedByAll: boolean): void {
     const present = this.present(member)
     const named = present && this.wants.wantsNamedPair(member, track)
@@ -502,19 +545,21 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     this.outgoingDemand.setPair(member, track, (named || coverage.named) && coverage.delivery === 'own')
   }
 
-  /** Plans the every-member lane of `track`: the track has one while a holder here names it of every member, unless the
-   *  tracks are fetched by member. Its demand is one entry, told once the lane delivers, or while the every-track lanes
-   *  it replaces still deliver. */
+  /** Plans the every-member lane of `track`: the track has one while a holder
+   *  here names it of every member, unless the tracks are fetched by member.
+   *  Its demand is one entry, told once the lane delivers, or while the
+   *  every-track lanes it replaces still deliver. */
   private keepEveryMember(track: string): void {
     if (this.byMember || !this.namesEveryMember(track)) return
     const coverage = this.lanes.keepEveryMember(track)
     this.outgoingDemand.setTrack(track, coverage !== null, { byMember: coverage === 'by-member' })
   }
 
-  /** Stops an every-member lane that serves no holder here, once the lanes replacing it deliver. When no holder names
-   *  the track any more, the named lanes and every-track lanes replace it; while the tracks are fetched by member, each
-   *  member's every-track lane replaces it and tells the track's demand. Until then, each replacing lane that becomes
-   *  ready replans the track. */
+  /** Stops an every-member lane that serves no holder here, once the lanes replacing it
+   *  deliver. When no holder names the track any more, the named lanes and every-track
+   *  lanes replace it; while the tracks are fetched by member, each member's
+   *  every-track lane replaces it and tells the track's demand. Until then, each
+   *  replacing lane that becomes ready replans the track. */
   private releaseEveryMember(track: string): void {
     const named = this.namesEveryMember(track)
     if (named && !this.byMember) return
@@ -528,9 +573,10 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     return !this.model.closed && this.wants.namesEveryMember(track)
   }
 
-  /** Leaves `member` out of the demand of each track named of every member that no holder here receives from it. Only a
-   *  member at a holder's page can be left out, since a holder suppresses only those; so this reads only an owned
-   *  member while some track has its every-member lane or is told by member, or a member left out before. */
+  /** Leaves `member` out of the demand of each track named of every member that no holder
+   *  here receives from it. Only a member at a holder's page can be left out, since a
+   *  holder suppresses only those; so this reads only an owned member while some track
+   *  has its every-member lane or is told by member, or a member left out before. */
   private syncExcept(member: string): void {
     const served = this.lanes.servesTracks
     if (!this.excepted.has(member) && (!served || !this.roles.owned.has(member))) return
@@ -554,8 +600,8 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     return !model.closed && model.hasMember(member)
   }
 
-  /** Counted a slice at a time, and kept unless a change of the member's wants meanwhile made it stale: the change
-   *  queued the member, so the next pass counts it again. */
+  /** Counted a slice at a time, and kept unless a change of the member's wants meanwhile
+   *  made it stale: the change queued the member, so the next pass counts it again. */
   private *countNamed(member: string): Generator<void, number> {
     let count = 0
     const counting = (this.counting = { member, stale: false })
@@ -611,7 +657,8 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     return getRoomPlane().subscribeLane({ roomId, inc, lane: address, registeredBy }, listener)
   }
 
-  /** `LaneSubscriptionOwner`: what a lane carries goes to the replica, the demand lane's to the exchange. */
+  /** `LaneSubscriptionOwner`: what a lane carries goes to the replica, the
+   *  demand lane's to the exchange. */
   onLaneDelivery(lane: LaneSubscription, payload: Uint8Array, info: OrderingInfo): void {
     const { kind } = lane.address
     switch (kind) {
@@ -636,8 +683,8 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     this.owner.laneEvent('deliveries-lost')
   }
 
-  /** When the demand lane delivers, the plan asks for demand. What a binary lane carries counts as demand once it
-   *  delivers, so its readiness replans what it serves. */
+  /** When the demand lane delivers, the plan asks for demand. What a binary lane carries
+   *  counts as demand once it delivers, so its readiness replans what it serves. */
   onLanePending(lane: LaneSubscription, pending: boolean): void {
     const address = lane.address
     if (address.kind === 'demand') {
@@ -648,31 +695,39 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
       if (!pending && lane.wanted) this.owner.laneEvent('control-subscribed')
       return
     }
-    if (address.kind !== 'binary' && address.kind !== 'binary-all' && address.kind !== 'binary-track') return
+    if (address.kind !== 'binary' && address.kind !== 'binary-all' && address.kind !== 'binary-track') {
+      return
+    }
     this.lanes.lanePending(lane, pending)
     if (pending || !lane.wanted) return
     this.schedulePlan()
   }
 
-  /** An ended lane isn't subscribed again: the view's catch-up finds a dropped incarnation's close. */
+  /** An ended lane isn't subscribed again: the view's catch-up finds a
+   *  dropped incarnation's close. */
   onLaneEnded(): void {
     this.owner.laneEvent('deliveries-lost')
   }
 }
 
-/** The `byMember` band: on once the tracks named of every member outnumber both `ROOM_MEMBER_NAMED_LANES_MAX` and the
- *  members, off once the members are twice as many; off until the roster is known. */
+/** The `byMember` band: on once the tracks named of every member outnumber both
+ *  `ROOM_MEMBER_NAMED_LANES_MAX` and the members, off once the members are twice as
+ *  many; off until the roster is known. */
 function nextByMember(previous: boolean, tracks: number, members: number, rosterKnown: boolean): boolean {
-  return rosterKnown && tracks > ROOM_MEMBER_NAMED_LANES_MAX && (previous ? tracks * 2 > members : tracks > members)
+  if (!rosterKnown || tracks <= ROOM_MEMBER_NAMED_LANES_MAX) return false
+  if (previous) return tracks * 2 > members
+  return tracks > members
 }
 
-/** The lane shape that serves a pair: the member's every-track lane while it serves all of the member's tracks;
- *  otherwise, while a holder names the pair, the track's every-member lane if a holder names the track of every
+/** The lane shape that serves a pair: the member's every-track lane while it
+ *  serves all of the member's tracks; otherwise, while a holder names the
+ *  pair, the track's every-member lane if a holder names the track of every
  *  member, else the pair's named lane. */
 function shapeOf(servedByAll: boolean, everyMember: boolean, named: boolean): PairShape {
   if (servedByAll) return 'every-track'
   if (!named) return null
-  return everyMember ? 'every-member' : 'named'
+  if (everyMember) return 'every-member'
+  return 'named'
 }
 
 /** Each source's items in turn, each source read live as the iteration reaches it. */
@@ -680,8 +735,8 @@ function* chain<T>(...sources: Iterable<T>[]): Generator<T> {
   for (const source of sources) yield* source
 }
 
-/** The step of each item it reaches the first time, then what that step yields one at a time; every item it reaches, one
- *  seen before too, is one step more. */
+/** The step of each item it reaches the first time, then what that step yields one at a
+ *  time; every item it reaches, one seen before too, is one step more. */
 function* eachDistinctStep<T>(items: Iterable<T>, step: (item: T) => Iterable<void> | void): Generator<void> {
   const seen = new Set<T>()
   for (const item of items) {

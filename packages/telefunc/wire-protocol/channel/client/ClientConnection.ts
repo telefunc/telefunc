@@ -97,7 +97,8 @@ interface MuxConnection {
   /** Bytes the wire holds that haven't gone out. */
   bufferedAmount(): number
   sendWant(channel: MuxChannel, want: Want): void
-  /** `channel` declares its want as this task ends, or before the page sends a channel's frame or calls the server. */
+  /** `channel` declares its want as this task ends, or before the page sends a
+   *  channel's frame or calls the server. */
   wantDue(channel: DueWant): void
   /** The server confirmed every want `channel` sent: a call carries none of it. */
   wantSettled(channel: MuxChannel): void

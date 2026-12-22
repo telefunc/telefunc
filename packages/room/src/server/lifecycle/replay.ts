@@ -14,13 +14,14 @@ assertIsNotBrowser()
 
 type HeldFrame = { from: string; bytes: number; relay: () => void }
 
-/** What holding a frame retains: the whole storage behind `bytes`, the `decoded` bytes parsed out of it, and the
- *  entry. */
+/** What holding a frame retains: the whole storage behind `bytes`, the `decoded`
+ *  bytes parsed out of it, and the entry. */
 function heldWeight(bytes: Uint8Array, decoded = 0): number {
   return bytes.buffer.byteLength + decoded + ROOM_REPLAY_HOLD_ENTRY_BYTES
 }
 
-/** What holding a message retains: its text, or what was parsed from it, two bytes a code unit, and the entry. */
+/** What holding a message retains: its text, or what was parsed from it,
+ *  two bytes a code unit, and the entry. */
 function heldTextWeight(serialized: string): number {
   return serialized.length * 2 + ROOM_REPLAY_HOLD_ENTRY_BYTES
 }
@@ -31,9 +32,9 @@ type ReplayHoldOptions = {
   gate: ReplayGate
 }
 
-/** A want whose retained frames, or retained message (`change` null: a text want), are being read: it holds the live
- *  frames or messages the want covers on lanes its holder has had none from, until `end()` once the read settled, or
- *  `flush()` earlier. */
+/** A want whose retained frames, or retained message (`change` null: a text want), are
+ *  being read: it holds the live frames or messages the want covers on lanes its holder
+ *  has had none from, until `end()` once the read settled, or `flush()` earlier. */
 class ReplayHold {
   readonly change: BinaryWantChange | null
   private readonly gate: ReplayGate
@@ -56,8 +57,8 @@ class ReplayHold {
     )
   }
 
-  /** Lets the held frames go before the read settled: a retained frame it reads later goes out only on a lane the holder
-   *  got no live frame on meanwhile. */
+  /** Lets the held frames go before the read settled: a retained frame it reads later
+   *  goes out only on a lane the holder got no live frame on meanwhile. */
   flush(): void {
     this.gate.flush(this)
   }
@@ -69,11 +70,13 @@ class ReplayHold {
   }
 }
 
-/** One holder's order across retained replay and live frames, per sender: a frame is admitted only if its seq is above
- *  every frame's the holder already has from that sender on its lane. A replayed retained frame can win the race
- *  against live frames committed before it, so this drops its live echo and the sender's older frames. One read after
- *  its replay let its held frames go early goes out only where the holder got nothing live on its lane meanwhile: after
- *  newer frames, it would set the lane's state back. Another sender's frames are never dropped by it, except where a
+/** One holder's order across retained replay and live frames, per sender: a frame is
+ *  admitted only if its seq is above every frame's the holder already has from that
+ *  sender on its lane. A replayed retained frame can win the race against live frames
+ *  committed before it, so this drops its live echo and the sender's older frames. One
+ *  read after its replay let its held frames go early goes out only where the holder
+ *  got nothing live on its lane meanwhile: after newer frames, it would set the lane's
+ *  state back. Another sender's frames are never dropped by it, except where a
  *  failover rewound their lane (`rewound()`). */
 class ReplayGate {
   /** The text lane's seq of each sender's last admitted message. */
@@ -97,20 +100,24 @@ class ReplayGate {
     )
   }
 
-  /** A retained frame `hold` read, or with `track` null its retained message: once the hold let its frames go early, it
-   *  goes out only where the holder has had nothing on its lane. */
+  /** A retained frame `hold` read, or with `track` null its retained
+   *  message: once the hold let its frames go early, it goes out only where
+   *  the holder has had nothing on its lane. */
   admitRetained(hold: ReplayHold, member: string, track: string | null, info: OrderingInfo): boolean {
     if (track === null) return (hold.holding || !this.high.has(member)) && this.admit(member, info)
     return (hold.holding || !this.binaryHigh.get(member)?.has(track)) && this.admitBinary(member, track, info)
   }
 
-  /** A failover replaced what the lane delivered from `seq` on, and the frame at `seq` follows: the holds that would
-   *  hold the lane's frames let theirs go first, as they came before it, and the lane's marks drop below `seq`, so the
-   *  new history's frames are admitted. `member` null is the text lane, which every sender shares. A retained frame read
-   *  later goes out only on a lane that had nothing yet, as after any early flush. */
+  /** A failover replaced what the lane delivered from `seq` on, and the frame at
+   *  `seq` follows: the holds that would hold the lane's frames let theirs go first,
+   *  as they came before it, and the lane's marks drop below `seq`, so the new
+   *  history's frames are admitted. `member` null is the text lane, which every
+   *  sender shares. A retained frame read later goes out only on a lane that had
+   *  nothing yet, as after any early flush. */
   rewound(member: string | null, track: string, seq: number): void {
     for (const hold of this.replays) {
-      if (member === null ? hold.change !== null : !hold.covers(member, track)) continue
+      if (member === null && hold.change !== null) continue
+      if (member !== null && !hold.covers(member, track)) continue
       this.flush(hold)
     }
     if (member === null) {
@@ -121,12 +128,14 @@ class ReplayGate {
     if (high !== undefined && (high.get(track) ?? 0) >= seq) high.set(track, seq - 1)
   }
 
-  /** A sender no text want covers any more starts afresh: a later subscription gets its retained message again. */
+  /** A sender no text want covers any more starts afresh: a later
+   *  subscription gets its retained message again. */
   forgetUnwantedText(wanted: (member: string) => boolean): void {
     for (const key of this.high.keys()) if (!wanted(key)) this.high.delete(key)
   }
 
-  /** A lane no want covers any more starts afresh: a later subscription to it gets its retained frame again. */
+  /** A lane no want covers any more starts afresh: a later subscription to
+   *  it gets its retained frame again. */
   forgetUnwantedBinary(wanted: (member: string, track: string) => boolean): void {
     for (const [member, high] of this.binaryHigh) {
       for (const track of high.keys()) if (!wanted(member, track)) high.delete(track)
@@ -144,8 +153,9 @@ class ReplayGate {
     }
   }
 
-  /** Holds the live frames `change` covers on lanes the holder has had none from, or with `change` null the live
-   *  messages of senders it has had none from: what is retained, read meanwhile, goes out first. */
+  /** Holds the live frames `change` covers on lanes the holder has had none from, or
+   *  with `change` null the live messages of senders it has had none from: what is
+   *  retained, read meanwhile, goes out first. */
   hold(change: BinaryWantChange | null): ReplayHold {
     const hold = new ReplayHold({ change, gate: this })
     this.replays.add(hold)
@@ -158,10 +168,12 @@ class ReplayGate {
     return this._holding > 0
   }
 
-  /** Whether a replay holds `member`'s live frame on `track`, or with `track` null its live message, which retains
-   *  `bytes` (see `heldWeight()`); `relay` delivers it once that replay lets its frames go. */
+  /** Whether a replay holds `member`'s live frame on `track`, or with `track` null its
+   *  live message, which retains `bytes` (see `heldWeight()`); `relay` delivers it
+   *  once that replay lets its frames go. */
   held(member: string, track: string | null, bytes: number, relay: () => void): boolean {
-    if (track === null ? this.high.has(member) : this.binaryHigh.get(member)?.has(track)) return false
+    if (track === null && this.high.has(member)) return false
+    if (track !== null && this.binaryHigh.get(member)?.has(track)) return false
     for (const hold of this.replays) {
       if (!hold.holding || !hold.covers(member, track)) continue
       hold.held.push({ from: member, bytes, relay })
@@ -173,7 +185,8 @@ class ReplayGate {
     return false
   }
 
-  /** Lets what every replay holds go before its read settled: past the cap, or as the room closes. */
+  /** Lets what every replay holds go before its read settled: past the
+   *  cap, or as the room closes. */
   flushAll(): void {
     for (const replay of this.replays) replay.flush()
   }
@@ -216,11 +229,12 @@ function admitInto(high: Map<string, number>, key: string, { seq }: OrderingInfo
   return true
 }
 
-/** A holder's text wants before a change, holding only what changed: its room-wide want, and the own want of each
- *  member whose own want changed. */
+/** A holder's text wants before a change, holding only what changed: its room-wide want,
+ *  and the own want of each member whose own want changed. */
 type TextWantsChange = { all: boolean; members: Map<string, boolean> }
 
-/** A consumer of a room's lanes that retained frames replay into: a client stub, or this instance's own listeners. */
+/** A consumer of a room's lanes that retained frames replay into: a client
+ *  stub, or this instance's own listeners. */
 interface LaneHolder {
   readonly binaryWants: BinaryWants
   /** The participants it holds, who are the people at its page. */
@@ -231,12 +245,13 @@ interface LaneHolder {
   textDemand(): MemberWants
   wantsTextFrom(member: string): boolean
   wantsBinary(member: string, track: string): boolean
-  /** Holds the live frames `change` newly covers, or with `change` null live messages, while its replay reads what is
-   *  retained. */
+  /** Holds the live frames `change` newly covers, or with `change` null live messages,
+   *  while its replay reads what is retained. */
   hold(change: BinaryWantChange | null): ReplayHold
   /** The members whose own frames the holder doesn't get back. */
   suppressedMembers(): ReadonlySet<string>
-  /** A retained frame decoded, then in its wire form, which only a holder that forwards it takes. */
+  /** A retained frame decoded, then in its wire form, which only a holder
+   *  that forwards it takes. */
   emitRetainedText(event: RoomDataEnvelope, info: OrderingInfo, serialized: string, hold: ReplayHold): void
   emitRetainedBinary(frame: BinaryFrame, info: OrderingInfo, framed: Uint8Array, hold: ReplayHold): void
 }
@@ -244,11 +259,17 @@ interface LaneHolder {
 type LocalHolderOptions = {
   state: RoomState
   /** The participants that joined through this handle. */
-  participants: ReadonlyMap<string, { readonly _heldByPage: boolean; readonly selfDelivery: boolean }>
+  participants: ReadonlyMap<
+    string,
+    {
+      readonly _heldByPage: boolean
+      readonly selfDelivery: boolean
+    }
+  >
 }
 
-/** This instance's own listeners as one holder: gated like a client's stub, with wants that change only when they
- *  differ, as a client declares them. */
+/** This instance's own listeners as one holder: gated like a client's stub, with wants
+ *  that change only when they differ, as a client declares them. */
 class LocalHolder implements LaneHolder {
   private readonly state: RoomState
   /** The members whose own messages its page doesn't get back (`PageIndex`). */
@@ -262,7 +283,8 @@ class LocalHolder implements LaneHolder {
     this.participants = participants
   }
 
-  /** The server-side room is its own page: the participants that joined through it and no page holds are at it. */
+  /** The server-side room is its own page: the participants that joined
+   *  through it and no page holds are at it. */
   *heldMembers(): Generator<string> {
     for (const [id, participant] of this.participants) if (!participant._heldByPage) yield id
   }
@@ -271,8 +293,8 @@ class LocalHolder implements LaneHolder {
     return this.participants.get(member)?._heldByPage === false
   }
 
-  /** Every participant that joined through it with `selfDelivery: false`, a page holding it or not: its listeners never
-   *  get that participant's messages. */
+  /** Every participant that joined through it with `selfDelivery: false`, a page holding
+   *  it or not: its listeners never get that participant's messages. */
   *selfSuppressed(): Generator<string> {
     for (const [id, participant] of this.participants) if (!participant.selfDelivery) yield id
   }
@@ -285,7 +307,8 @@ class LocalHolder implements LaneHolder {
     this.suppressed = suppressed
   }
 
-  /** Its listeners' room-wide text want (`member` null) or `member`'s own turned `on` or off; returns the wants before. */
+  /** Its listeners' room-wide text want (`member` null) or `member`'s own turned
+   *  `on` or off; returns the wants before. */
   textChanged(member: string | null, on: boolean): TextWantsChange {
     this.replay.forgetUnwantedText((member) => this.wantsTextFrom(member))
     if (member === null) return { all: !on, members: new Map() }
@@ -294,7 +317,9 @@ class LocalHolder implements LaneHolder {
 
   applyBinary(change: BinaryWantChange): boolean {
     if (!applyBinaryWantChange(this.binaryWants, change)) return false
-    if (!change.on) this.replay.forgetUnwantedBinary((member, track) => this.wantsBinary(member, track))
+    if (!change.on) {
+      this.replay.forgetUnwantedBinary((member, track) => this.wantsBinary(member, track))
+    }
     return true
   }
 
@@ -331,7 +356,8 @@ class LocalHolder implements LaneHolder {
     const { from, track } = frame
     const replay = this.replay
     if (replay.holding) {
-      // The track and metadata decoded out of the frame were encoded in the bytes before its payload.
+      // The track and metadata decoded out of the frame were encoded in
+      // the bytes before its payload.
       const weight = heldWeight(frame.payload, frame.payload.byteOffset)
       if (replay.held(from, track, weight, () => this.relayBinary(frame, info))) return
     }
@@ -347,7 +373,9 @@ class LocalHolder implements LaneHolder {
   }
 
   emitRetainedBinary(frame: BinaryFrame, info: OrderingInfo, _framed: Uint8Array, hold: ReplayHold): void {
-    if (this.replay.admitRetained(hold, frame.from, frame.track, info)) this.applyBinaryFrame(frame, info)
+    if (this.replay.admitRetained(hold, frame.from, frame.track, info)) {
+      this.applyBinaryFrame(frame, info)
+    }
   }
 
   forgetMember(member: string): void {

@@ -851,15 +851,18 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   /** `ServerBroadcastEnd` overrides it; a plain channel ignores wants. */
   protected onPeerWant(_want: Want): void {}
 
-  /** What it held for its page's attach beyond its offline buffer goes ahead of that: `ServerBroadcastEnd` overrides it. */
+  /** What it held for its page's attach beyond its offline buffer goes ahead of that:
+   *  `ServerBroadcastEnd` overrides it. */
   protected sendHeldForAttach(_peer: IndexedPeer): void {}
 
   /** @internal Tells the page which of its wants is in effect, as the answer to its attach or to a WANT frame does:
    *  `ServerBroadcastEnd` overrides it. */
   _confirmWant(): void {}
 
-  /** @internal Applies a want a call of the page's carries, as one the wire brings, and returns what the call waits for
-   *  before its telefunction runs: `ServerBroadcastEnd` overrides it; a plain channel has no want. */
+  /** @internal Applies a want a call of the page's carries, as one the wire brings,
+   *    and returns what the call waits for
+   *  before its telefunction runs: `ServerBroadcastEnd` overrides it; a
+   *  plain channel has no want. */
   _applyCallWant(_want: Want, _callAborted: AbortSignal, _waitAtMost: number): Promise<void> | undefined {
     return undefined
   }
@@ -1276,7 +1279,8 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     return this.answerRequest(seq, listeners.list(), data)
   }
 
-  /** Answers request `seq` with the answer of the one listener that returned one, or with its failure. */
+  /** Answers request `seq` with the answer of the one listener that
+   *  returned one, or with its failure. */
   protected async answerRequest<T>(
     seq: number,
     listeners: readonly ListenerRegistration<(data: T) => unknown>[],
@@ -1294,13 +1298,14 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.sendAckRes(seq, answer)
   }
 
-  /** A listener's answer, as its page reads it: bytes in it are refused, which JSON would turn into an object. */
+  /** A listener's answer, as its page reads it: bytes in it are refused,
+   *  which JSON would turn into an object. */
   protected serializeAnswer(answer: unknown): string {
     return stringifyValue(answer, 'answer')
   }
 
-  /** Whether the code running now runs on the object its page's wire is on: only that object can write to its page. A
-   *  channel no mux registered has no such object yet. */
+  /** Whether the code running now runs on the object its page's wire is on: only that
+   *  object can write to its page. A channel no mux registered has no such object yet. */
   protected onOwnObject(): boolean {
     const { registered } = this
     return registered === null || registered.reg.mux === getChannelMux()

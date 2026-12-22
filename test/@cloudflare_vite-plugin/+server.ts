@@ -45,7 +45,8 @@ export class TelefuncDurableObject extends withTestRpcs(tf.TelefuncDurableObject
   }
   override telefuncLink(): SessionLink {
     const link = super.telefuncLink()
-    // The session's own link class, so that a delivery refused here fails as one the session threw on.
+    // The session's own link class, so that a delivery refused here fails as one the
+    // session threw on.
     const SessionLink = link.constructor as new (receive: (frame: Frame) => unknown) => SessionLink
     const trace = (frame: Frame) => this.trace(frame)
     const effectOf = (frame: Frame) => this.testEffect(frame)
@@ -74,12 +75,14 @@ export class TelefuncDurableObject extends withTestRpcs(tf.TelefuncDurableObject
     }
   }
 
-  /** Test-only: what the session does to a delivery a test acts on before it takes it, or null for any other frame. */
+  /** Test-only: what the session does to a delivery a test acts on before it takes it, or
+   *  null for any other frame. */
   private testEffect(frame: Frame): (() => unknown) | null {
     if (frame.kind !== 'deliver') return null
     const { delivery } = frame
     const refused = delivery.routes.find(({ key }) => key.startsWith('refused-delivery:'))?.key
-    if (refused !== undefined && payloadText(delivery).includes('refused') && !refusedDeliveries.has(refused)) {
+    const refuses = refused !== undefined && payloadText(delivery).includes('refused')
+    if (refuses && !refusedDeliveries.has(refused)) {
       return () => {
         refusedDeliveries.add(refused)
         throw new Error('Test: the session refused the delivery')
@@ -88,10 +91,13 @@ export class TelefuncDurableObject extends withTestRpcs(tf.TelefuncDurableObject
     if (this.region !== 'wnam') return null
     // The session in wnam dies on a `killed-session:` key's message 'kill'.
     const killed = delivery.routes.some(({ key }) => key.startsWith('killed-session:'))
-    if (killed && payloadText(delivery).includes('kill')) return () => this.ctx.abort('Test: the session was killed')
+    if (killed && payloadText(delivery).includes('kill')) {
+      return () => this.ctx.abort('Test: the session was killed')
+    }
     // The session in wnam takes none of a key's deliveries while its page holds them.
     const held = heldDeliveries.get(delivery.routes[0]?.key ?? '')
-    return held === undefined ? null : () => held.promise
+    if (held === undefined) return null
+    return () => held.promise
   }
 
   // Test-only: the Room Durable Objects called while `/__room-calls` traces, by name, with the room a listing call names.
@@ -114,7 +120,9 @@ export class TelefuncDurableObject extends withTestRpcs(tf.TelefuncDurableObject
     // Test-only: the room's authority reads its clock ahead by what a test set, while it serves the call.
     const ahead = object !== null ? authorityClocks.get(object) : undefined
     const call = () => super.telefuncDurableObjectCall(name, method, args)
-    if (name === 'telefunc:broadcast') return this.tracePresence(method, args[0] as PresenceRequest, call)
+    if (name === 'telefunc:broadcast') {
+      return this.tracePresence(method, args[0] as PresenceRequest, call)
+    }
     return ahead === undefined ? await call() : await withClockAhead(ahead, call)
   }
 
@@ -131,14 +139,20 @@ export class TelefuncDurableObject extends withTestRpcs(tf.TelefuncDurableObject
       if (first === undefined) {
         lapsedPresences.set(key, { lease, recordedAt: Date.now(), rerecorded: false })
         // Keep this authority resident so the test measures lapse and recovery in the same run.
-        this.ctx.waitUntil(new Promise((resolve) => setTimeout(resolve, LAPSED_PRESENCE_RECORDED_AGAIN_WITHIN_MS)))
-      } else if (first.lease === lease) first.rerecorded = true
+        const delay = LAPSED_PRESENCE_RECORDED_AGAIN_WITHIN_MS
+        this.ctx.waitUntil(new Promise((resolve) => setTimeout(resolve, delay)))
+      } else if (first.lease === lease) {
+        first.rerecorded = true
+      }
       return held
     }
     if (method === 'telefuncBroadcastRenew') {
       const first = lapsedPresences.get(request.key)
-      if (first?.lease === request.lease && Date.now() - first.recordedAt < LAPSED_PRESENCE_REFUSED_FOR_MS) {
-        throw new Error('Test: the authority refused the refresh')
+      if (first?.lease === request.lease) {
+        const sinceRecorded = Date.now() - first.recordedAt
+        if (sinceRecorded < LAPSED_PRESENCE_REFUSED_FOR_MS) {
+          throw new Error('Test: the authority refused the refresh')
+        }
       }
     }
     return call()
@@ -167,7 +181,9 @@ type TelefuncDurableObjectWithRpcs = new (
 }
 
 function withTestRpcs(base: typeof tf.TelefuncDurableObject): TelefuncDurableObjectWithRpcs {
-  if (!servesTestRpcs(base)) throw new Error('TelefuncDurableObject lacks an RPC method this one overrides')
+  if (!servesTestRpcs(base)) {
+    throw new Error('TelefuncDurableObject lacks an RPC method this one overrides')
+  }
   return base
 }
 function servesTestRpcs(base: typeof tf.TelefuncDurableObject): base is TelefuncDurableObjectWithRpcs {
@@ -212,12 +228,14 @@ function payloadText({ payload }: DeliveryRequest): string {
 }
 const TEST_COLO = /(?:^|;\s*)test-colo=([A-Z]+)/
 const TEST_SESSION = /(?:^|;\s*)test-session=([\w-]+)/
-// Test-only: a page's `test-colo` cookie names the Cloudflare colo its requests come from, and its `test-session` cookie
-// the session token they are routed by, so that two pages reach one session Durable Object.
+// Test-only: a page's `test-colo` cookie names the Cloudflare colo its requests come
+// from, and its `test-session` cookie the session token they are routed by, so that two
+// pages reach one session Durable Object.
 function withTestRouting(request: Request): Request {
   const cookie = request.headers.get('cookie') ?? ''
   const colo = TEST_COLO.exec(cookie)?.[1]
-  const located = colo ? new Request(request, { cf: { ...request.cf, colo } }) : request
+  let located = request
+  if (colo) located = new Request(request, { cf: { ...request.cf, colo } })
   const session = TEST_SESSION.exec(cookie)?.[1]
   const url = new URL(located.url)
   if (session === undefined || !url.searchParams.has('session')) return located
@@ -248,8 +266,9 @@ app.all('/__refused-delivery-publish', async (c) => {
     return c.json({ rejected: String(error), cause: String(cause), causeRemote })
   }
 })
-// Test-only: publishes `{ index }` to `?key=` from the Worker, lossy, for each index from `?from=` up to `?to=`, each
-// once the last is accepted. Each message carries 32 KiB, so that a burst outruns a session that takes none.
+// Test-only: publishes `{ index }` to `?key=` from the Worker, lossy, for each index from
+// `?from=` up to `?to=`, each once the last is accepted. Each message carries 32 KiB, so
+// that a burst outruns a session that takes none.
 app.all('/__lossy-burst', async (c) => {
   const key = present(c.req.query('key'), 'a key')
   const padding = 'x'.repeat(32 * 1024)

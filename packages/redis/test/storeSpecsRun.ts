@@ -29,11 +29,14 @@ function setup(project: TestProject): () => void {
   const run = `${hostname()}/${BOOT ?? 'unknown'}/${process.pid}`
   project.provide('storeSpecsRun', run)
   if (runs) {
-    removeContainers(listed().flatMap(({ id, of }) => (isGone(of) ? [id] : [])))
+    const gone = listed().filter(({ of }) => isGone(of))
+    removeContainers(gone.map(({ id }) => id))
     pullImages()
   }
   return () => {
-    if (runs) removeContainers(listed().flatMap(({ id, of }) => (of === run ? [id] : [])))
+    if (!runs) return
+    const ours = listed().filter(({ of }) => of === run)
+    removeContainers(ours.map(({ id }) => id))
   }
 }
 
@@ -42,7 +45,8 @@ function listed(): { id: string; of: string }[] {
   const lines = docker('ps', '--all', '--filter', `label=${RUN_LABEL}`, '--format', `{{.ID}} {{.Label "${RUN_LABEL}"}}`)
   return lines.split('\n').flatMap((line) => {
     const [id, of] = line.split(' ')
-    return id && of ? [{ id, of }] : []
+    if (!id || !of) return []
+    return [{ id, of }]
   })
 }
 

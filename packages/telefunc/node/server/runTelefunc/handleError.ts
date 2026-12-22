@@ -42,19 +42,21 @@ function viteErrorCleanup(err: unknown, viteDevServer: ViteDevServer | null) {
   }
 }
 
-/** Its stack, then each of its causes', as Node.js prints an error: a cause often says why, such as the broker's refusal
- *  under a backend subscription that closed. */
+/** Its stack, then each of its causes', as Node.js prints an error: a cause often says
+ *  why, such as the broker's refusal under a backend subscription that closed. */
 function describeError(err: unknown): string {
   const texts: string[] = []
   let error = err
   while (error !== undefined) {
-    const value = hasProp(error, 'stack') && error.stack ? error.stack : error
+    let value = error
+    if (hasProp(error, 'stack') && error.stack) value = error.stack
     try {
       texts.push(String(value))
     } catch {
       texts.push(Object.prototype.toString.call(value))
     }
-    error = hasProp(error, 'cause') ? error.cause : undefined
+    if (hasProp(error, 'cause')) error = error.cause
+    else error = undefined
   }
   return texts.join('\n[cause]: ')
 }

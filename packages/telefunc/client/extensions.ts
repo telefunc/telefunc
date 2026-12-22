@@ -14,7 +14,8 @@ type TelefuncClientExtension = {
   responseTypes?: ReviverType<TypeContract, ClientReviverContext>[]
   /** Custom replacer types for client→server serialization (appended after built-in types). */
   requestTypes?: ReplacerType<TypeContract, ClientReplacerContext>[]
-  /** Reviver types used only by a response whose body contains `stem`; that response waits for `load()`. */
+  /** Reviver types used only by a response whose body contains `stem`;
+   *  that response waits for `load()`. */
   lazyResponseTypes?: LazyResponseTypes
 }
 

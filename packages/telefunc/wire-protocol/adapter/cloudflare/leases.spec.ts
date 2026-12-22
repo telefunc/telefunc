@@ -14,7 +14,10 @@ function authority() {
     grant,
     register: (id: string, seq: number, now = 0, order = { grant, seq }) =>
       leases.register({ lease: lease(id), order, now }),
-    remove: (id: string, seq: number, now = 0) => leases.remove({ lease: lease(id), order: { grant, seq }, now }),
+    remove: (id: string, seq: number, now = 0) => {
+      const order = { grant, seq }
+      return leases.remove({ lease: lease(id), order, now })
+    },
     live: (now = 0) => leases.live(['room:test'], now, (holder) => holder),
   }
 }
@@ -47,7 +50,8 @@ describe.runIf(hasNodeSqlite)("an authority's leases", () => {
   it('answer a renewal of a lapsed lease lapsed, and keep it lapsed', () => {
     const { leases, register, live } = authority()
     expect(register('l1', 1)).toBe('registered')
-    expect(leases.renew({ lease: { scope: 'room:test', holder: 'member', lease: 'l1' }, now: 90_001 })).toBe('lapsed')
+    const held = { scope: 'room:test', holder: 'member', lease: 'l1' }
+    expect(leases.renew({ lease: held, now: 90_001 })).toBe('lapsed')
     expect(live(90_001)).toEqual([])
   })
 
@@ -57,9 +61,8 @@ describe.runIf(hasNodeSqlite)("an authority's leases", () => {
     expect(live(90_001)).toEqual([])
     const restarted = new Leases<string>(sql, 100_000)
     expect(restarted.live(['room:test'], 100_000, (holder) => holder)).toEqual([])
-    expect(restarted.renew({ lease: { scope: 'room:test', holder: 'member', lease: 'l1' }, now: 100_000 })).toBe(
-      'lapsed',
-    )
+    const held = { scope: 'room:test', holder: 'member', lease: 'l1' }
+    expect(restarted.renew({ lease: held, now: 100_000 })).toBe('lapsed')
   })
 })
 

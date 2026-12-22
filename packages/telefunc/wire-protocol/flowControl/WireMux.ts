@@ -238,8 +238,8 @@ class WireMux<Unit = Uint8Array<ArrayBuffer>> {
     return count
   }
 
-  /** Drops channel `ix`'s publishes at `seqs` that wait, each head with its body. A head carries its seq's low 32 bits,
-   *  which no two publishes a lane holds share. */
+  /** Drops channel `ix`'s publishes at `seqs` that wait, each head with its body. A head
+   *  carries its seq's low 32 bits, which no two publishes a lane holds share. */
   dropPublishes(ix: number, seqs: readonly number[]): void {
     const dropping = new Set(seqs.map((seq) => seq % SEQ_SPAN))
     let bodyNext = false

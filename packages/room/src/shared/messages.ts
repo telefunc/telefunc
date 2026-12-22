@@ -38,7 +38,8 @@ function roomMessages(source: Source, signal?: AbortSignal, memory?: QueueMemory
   const returnTo = iterator.return.bind(iterator)
   const throwInto = iterator.throw.bind(iterator)
 
-  // A generator queues return()/throw() behind a pending next(). Wake that read so cancellation can reach it.
+  // A generator queues return()/throw() behind a pending next(). Wake that
+  // read so cancellation can reach it.
   iterator.return = (value) => {
     cancel()
     return returnTo(value)
@@ -92,14 +93,11 @@ function roomMessages(source: Source, signal?: AbortSignal, memory?: QueueMemory
     try {
       source.onClose(() => finish(null), options)
       source.subscribe((data, info) => receive({ type: 'text', data, info }, utf8ByteLength(stringify(data))), options)
-      source.subscribeBinary(
-        (data, info) =>
-          receive(
-            { type: 'binary', data, info },
-            data.byteLength + (info.meta ? utf8ByteLength(stringify(info.meta)) : 0),
-          ),
-        options,
-      )
+      source.subscribeBinary((data, info) => {
+        let bytes = data.byteLength
+        if (info.meta) bytes += utf8ByteLength(stringify(info.meta))
+        return receive({ type: 'binary', data, info }, bytes)
+      }, options)
       while (true) {
         if (end) throw end.error
         const message = queue.shift()
@@ -121,11 +119,13 @@ function roomMessages(source: Source, signal?: AbortSignal, memory?: QueueMemory
 }
 
 /**
- * The messages `messages()` holds, within `PUBLISH_HOLD_BYTES`. A message keeps its sender as the listeners got it when
- * it arrived (a live participant's meta changes, and the participant outlives its membership): a snapshot of the id,
- * the identity and the meta object the sender had then, frozen down to its plain objects and arrays, and read-only
- * beyond them. A sender's messages share one snapshot until its meta changes; the server's have none. The bytes count
- * each message's payload, and each snapshot once while any queued message holds it.
+ * The messages `messages()` holds, within `PUBLISH_HOLD_BYTES`. A message keeps its
+ * sender as the listeners got it when it arrived (a live participant's meta changes,
+ * and the participant outlives its membership): a snapshot of the id, the identity and
+ * the meta object the sender had then, frozen down to its plain objects and arrays, and
+ * read-only beyond them. A sender's messages share one snapshot until its meta changes;
+ * the server's have none. The bytes count each message's payload, and each snapshot
+ * once while any queued message holds it.
  */
 class MessageQueue {
   /** Each queued message, with its bytes besides its sender. */
@@ -143,13 +143,17 @@ class MessageQueue {
     return this.bytes === 0
   }
 
-  /** Queues `message`, its sender as it is now, unless its bytes would pass the limit; then it queues nothing. */
+  /** Queues `message`, its sender as it is now, unless its bytes would pass
+   *  the limit; then it queues nothing. */
   push(message: RoomMessage, payloadBytes: number): boolean {
     const sender = message.info.from
     const from = sender && this.snapshotOf(sender)
     const size = payloadBytes + 64
-    const added = size + (from !== null && !this.holders.has(from) ? this.sizeOf(from) : 0)
-    if (this.bytes + added > PUBLISH_HOLD_BYTES || this.memory?.tryHold(added) === false) return false
+    let added = size
+    if (from !== null && !this.holders.has(from)) added += this.sizeOf(from)
+    if (this.bytes + added > PUBLISH_HOLD_BYTES || this.memory?.tryHold(added) === false) {
+      return false
+    }
     this.bytes += added
     if (from !== null) {
       this.holders.set(from, (this.holders.get(from) ?? 0) + 1)

@@ -48,7 +48,8 @@ class SseServerTransport {
   /** Each closed wire's connId, for `connectTtl` from its close: a page never reuses a connId, so meanwhile a POST for
    *  one is refused `retry` at once, as is a second open of it. */
   private readonly closedWires = new Set<string>()
-  /** Per use: a Cloudflare session DO hosts its own channels, and this transport serves every one in the isolate. */
+  /** Per use: a Cloudflare session DO hosts its own channels, and this
+   *  transport serves every one in the isolate. */
   private get mux(): ChannelMux {
     return getChannelMux()
   }

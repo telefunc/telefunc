@@ -16,9 +16,10 @@ function forListener<T>(value: T, listeners: readonly unknown[], i: number, ahea
 /** What `soleAnswer` returns once two listeners answered. */
 const TWO_ANSWERS = Symbol.for('telefunc.twoAnswers')
 
-/** Calls each of `listeners` with `data` and `args` in turn, awaiting each, and returns the value of the one that
- *  returned something: `undefined` answers nothing, so listeners that only observe can stand beside the one that
- *  answers. `TWO_ANSWERS` once two answered. What a listener throws propagates. */
+/** Calls each of `listeners` with `data` and `args` in turn, awaiting each, and returns
+ *  the value of the one that returned something: `undefined` answers nothing, so
+ *  listeners that only observe can stand beside the one that answers. `TWO_ANSWERS` once
+ *  two answered. What a listener throws propagates. */
 async function soleAnswer<T, A extends unknown[]>(
   listeners: readonly Registration<(data: T, ...args: A) => unknown>[],
   data: T,
@@ -35,13 +36,15 @@ async function soleAnswer<T, A extends unknown[]>(
   return answer
 }
 
-/** `soleAnswer`, as `serialize` writes it: null once two listeners answered. What `serialize` throws propagates: by
- *  default, the refusal of bytes in the answer, which JSON would turn into an object. */
+/** `soleAnswer`, as `serialize` writes it: null once two listeners answered. What
+ *  `serialize` throws propagates: by default, the refusal of bytes in the answer,
+ *  which JSON would turn into an object. */
 async function listenerAnswer<T>(
   listeners: readonly Registration<(data: T) => unknown>[],
   data: T,
   serialize: (answer: unknown) => string = (answer) => stringifyValue(answer, 'answer'),
 ): Promise<string | null> {
   const answer = await soleAnswer(listeners, data)
-  return answer === TWO_ANSWERS ? null : serialize(answer)
+  if (answer === TWO_ANSWERS) return null
+  return serialize(answer)
 }

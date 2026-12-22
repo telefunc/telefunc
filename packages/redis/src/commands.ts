@@ -12,6 +12,7 @@ export type { CommitInput, CommitReply, RedisCommand }
 import type { BroadcastPayload, BroadcastRoute } from 'telefunc/__internal'
 import { ChannelOverflowError, isObject, publishedData } from 'telefunc/__internal'
 import type {
+  CellCount,
   CellCounter,
   CellSelection,
   CellsBeside,
@@ -73,22 +74,27 @@ const REDIS_DELIVERY_FENCE_BYTE = 0xff
 const REDIS_DELIVERY_FENCE_TOKEN_LENGTH = 36
 /** What a start read's, a leave's or an incarnation drop's page holds, as a SCAN count. */
 const LANE_PAGE_SIZE = 1024
-/** Telefunc's ceiling on what an app publishes in one message, whatever Redis's limits are set to. Over it, a Redis at
- *  its defaults closes the subscriber: its allocator rounds the buffer up to the default pubsub limit, 32 MiB. */
+/** Telefunc's ceiling on what an app publishes in one message, whatever Redis's limits
+ *  are set to. Over it, a Redis at its defaults closes the subscriber: its allocator
+ *  rounds the buffer up to the default pubsub limit, 32 MiB. */
 const PUBLISH_MAX_BYTES = 28 * 1024 * 1024
-/** The most a Room message carries beside its data (its sender's meta, a track and its meta): with Telefunc's own
- *  framing, under the 8122 bytes past `PUBLISH_MAX_BYTES` that a Redis 7.4 at its defaults delivered at the least. */
+/** The most a Room message carries beside its data (its sender's meta, a track and its
+ *  meta): with Telefunc's own framing, under the 8122 bytes past `PUBLISH_MAX_BYTES` that
+ *  a Redis 7.4 at its defaults delivered at the least. */
 const ROOM_FRAMING_MAX_BYTES = 6 * 1024
-/** How long Redis keeps a head that lapsed open, as long as a closed head's tombstone lasts: a start read past an outage
- *  still tells its incarnation lapsed from lost (`START_HEAD_LUA`). */
+/** How long Redis keeps a head that lapsed open, as long as a closed head's
+ *  tombstone lasts: a start read past an outage still tells its incarnation
+ *  lapsed from lost (`START_HEAD_LUA`). */
 const HEAD_KEPT_PAST_LAPSE_MS = 60_000
-/** How many incarnations a head remembers ended before its own, newest first: a start read past an outage in which the
- *  room was closed and created again more times than that reports its lanes closed, as after Redis lost its data. */
+/** How many incarnations a head remembers ended before its own, newest first: a start
+ *  read past an outage in which the room was closed and created again more times than
+ *  that reports its lanes closed, as after Redis lost its data. */
 const HEAD_ENDED_MAX = 8
 
-// A write script checks each call it may make past its first write before that write, as Redis 7 and later can without
-// making it: one the user's ACL refuses is made there, so Redis answers with its own refusal and nothing is written.
-// Redis 6 can't check, and its scripts can't undo a write, so the guide asks a restricted user for Redis 7.
+// A write script checks each call it may make past its first write before that write, as
+// Redis 7 and later can without making it: one the user's ACL refuses is made there, so
+// Redis answers with its own refusal and nothing is written. Redis 6 can't check, and its
+// scripts can't undo a write, so the guide asks a restricted user for Redis 7.
 const allowedCall = (args: string) =>
   `if redis.acl_check_cmd and not redis.acl_check_cmd(${args}) then redis.call(${args}) end`
 const ALLOWED_LUA = `
@@ -97,28 +103,32 @@ local function tf_allowed(...)
 end
 `
 
-/** What a write script expects a key of its call to hold: the types Telefunc keeps there, `|`-separated, or `channel`
- *  for a Pub/Sub channel, which no key stands for. */
+/** What a write script expects a key of its call to hold: the types Telefunc keeps there,
+ *  `|`-separated, or `channel` for a Pub/Sub channel, which no key stands for. */
 type Hold = string
 
-// A write script can't undo a write, so before its first one it checks what a later call of it could fail on: that
-// each key holds the type Telefunc keeps there, and that each value it decodes or adds to is one Telefunc writes.
-// - A key's first command, made before the first write, is the key's check (`heldCallLua`): Redis answers WRONGTYPE
-//   there, before anything is written. A key the script first reaches past its first write gets a TYPE before it
+// A write script can't undo a write, so before its first one it checks what a later call
+// of it could fail on: that each key holds the type Telefunc keeps there, and that each
+// value it decodes or adds to is one Telefunc writes.
+// - A key's first command, made before the first write, is the key's check
+//   (`heldCallLua`): Redis answers WRONGTYPE there, before anything is written. A key
+//   the script first reaches past its first write gets a TYPE before it
 //   (`holdsCheckLua`), on the calls that reach it.
-// - Each check is Lua at its place, with its message built inside its refusal: a call that isn't refused defines no
-//   function and builds no message for one.
-// A refusal starts its reply with TFNOTRUN, which nothing else puts at the start of one (a Lua error's text comes after
-// `ERR`), and the backend tells it 'not-run'.
+// - Each check is Lua at its place, with its message built inside its refusal: a call
+//   that isn't refused defines no function and builds no message for one.
+// A refusal starts its reply with TFNOTRUN, which nothing else puts at the start of one
+// (a Lua error's text comes after `ERR`), and the backend tells it 'not-run'.
 
 const TF_MAX_INTEGER = Number.MAX_SAFE_INTEGER
 
-/** Lua that refuses the call: `word`, then `detail`, a Lua string expression only the refusal evaluates. */
+/** Lua that refuses the call: `word`, then `detail`, a Lua string
+ *  expression only the refusal evaluates. */
 function refuseLua(word: 'WRONGTYPE' | 'ERR', detail: string): string {
   return `error({ err = 'TFNOTRUN ${word} ' .. ${detail} })`
 }
 
-/** Lua that refuses where the key `key` names holds a type other than `holds`, the types a `Hold` names. */
+/** Lua that refuses where the key `key` names holds a type other than
+ *  `holds`, the types a `Hold` names. */
 function holdsCheckLua(key: string, holds: Hold): string {
   const types = holds.split('|')
   const other = types.map((type) => ` and held ~= '${type}'`).join('')
@@ -129,44 +139,51 @@ function holdsCheckLua(key: string, holds: Hold): string {
 end`
 }
 
-/** Lua that checks `reply`, a Lua name holding what `redis.pcall` answered for the first command on the key `key`
- *  names: WRONGTYPE refuses with `holdsCheckLua`'s words where the key holds a type other than `holds`, and with
- *  `otherwise`, a Lua string expression, where it holds another of them than the command takes. Any other error reply
- *  is raised as it came, so an ACL's refusal reads as Redis wrote it. */
+/** Lua that checks `reply`, a Lua name holding what `redis.pcall` answered for the first
+ *  command on the key `key` names: WRONGTYPE refuses with `holdsCheckLua`'s words where
+ *  the key holds a type other than `holds`, and with `otherwise`, a Lua string
+ *  expression, where it holds another of them than the command takes. Any other error
+ *  reply is raised as it came, so an ACL's refusal reads as Redis wrote it. */
 function heldReplyLua(reply: string, holds: Hold, key: string, otherwise?: string): string {
+  let otherwiseLua: string
+  if (otherwise === undefined) otherwiseLua = `error(${reply})`
+  else otherwiseLua = refuseLua('WRONGTYPE', otherwise)
   return `if type(${reply}) == 'table' and ${reply}.err then
   if string.sub(${reply}.err, 1, 10) ~= 'WRONGTYPE ' then error(${reply}) end
   ${holdsCheckLua(key, holds)}
-  ${otherwise === undefined ? `error(${reply})` : refuseLua('WRONGTYPE', otherwise)}
+  ${otherwiseLua}
 end`
 }
 
 const LOCAL_PREFIX = /^local /
 
-/** Lua that makes `call`, the first command on the key `key` names, with its arguments as Lua expressions, by
- *  `redis.pcall` into `target` (a Lua name, `local` or not), checked by `heldReplyLua`. */
+/** Lua that makes `call`, the first command on the key `key` names, with its
+ *  arguments as Lua expressions, by `redis.pcall` into `target` (a Lua name, `local`
+ *  or not), checked by `heldReplyLua`. */
 function heldCallLua(target: string, holds: Hold, call: string, key: string): string {
   return `${target} = redis.pcall(${call})
 ${heldReplyLua(target.replace(LOCAL_PREFIX, ''), holds, key)}`
 }
 
-/** Lua that declares `name`, the table `raw` decodes to, refused where `raw` isn't the JSON Telefunc writes; `what`
- *  is a Lua string expression. */
+/** Lua that declares `name`, the table `raw` decodes to, refused where `raw` isn't the
+ *  JSON Telefunc writes; `what` is a Lua string expression. */
 function jsonLua(name: string, raw: string, what: string): string {
   return `local ${name}_decoded, ${name} = pcall(cjson.decode, ${raw})
 if not ${name}_decoded or type(${name}) ~= 'table' then ${refuseLua('ERR', `${what} .. " isn't the JSON Telefunc writes"`)} end`
 }
 
-/** Lua that refuses where `value`, a Lua name, isn't a finite number; `what` is a Lua string expression. */
+/** Lua that refuses where `value`, a Lua name, isn't a finite number;
+ *  `what` is a Lua string expression. */
 function numberLua(value: string, what: string): string {
   return `if type(${value}) ~= 'number' or ${value} ~= ${value} or ${value} == math.huge or ${value} == -math.huge then
   ${refuseLua('ERR', `${what} .. " isn't a number Telefunc writes"`)}
 end`
 }
 
-/** Lua that declares `name`, whether the lapse `raw` (a Lua name holding a cell's field of the lapses hash, or false)
- *  is past `now`: a cell written with no lapse holds '' there, and never lapses. Refused where `raw` is no number Telefunc
- *  writes; `what` is a Lua string expression. */
+/** Lua that declares `name`, whether the lapse `raw` (a Lua name holding a cell's
+ *  field of the lapses hash, or false) is past `now`: a cell written with no lapse
+ *  holds '' there, and never lapses. Refused where `raw` is no number Telefunc writes;
+ *  `what` is a Lua string expression. */
 function lapsedLua(name: string, raw: string, now: string, what: string): string {
   return `local ${name} = false
 if ${raw} and ${raw} ~= '' then
@@ -176,7 +193,8 @@ if ${raw} and ${raw} ~= '' then
 end`
 }
 
-/** Lua that refuses where `value`, a Lua name, isn't an integer within ±2^53; `what` is a Lua string expression. */
+/** Lua that refuses where `value`, a Lua name, isn't an integer within ±2^53;
+ *  `what` is a Lua string expression. */
 function integerLua(value: string, what: string): string {
   const outside = `${value} ~= math.floor(${value}) or ${value} < -${TF_MAX_INTEGER} or ${value} > ${TF_MAX_INTEGER}`
   return `if type(${value}) ~= 'number' or ${outside} then
@@ -184,8 +202,8 @@ function integerLua(value: string, what: string): string {
 end`
 }
 
-/** Lua that refuses where the key `key` names, which INCR counts, holds no count it can add one to. As the key's first
- *  command, its GET is the key's check. */
+/** Lua that refuses where the key `key` names, which INCR counts, holds no count it can
+ *  add one to. As the key's first command, its GET is the key's check. */
 function incrementableLua(key: string): string {
   return `do
   ${heldCallLua('local count', 'string', `'GET', ${key}`, key)}
@@ -195,9 +213,10 @@ function incrementableLua(key: string): string {
 end`
 }
 
-/** Lua that refuses where the counter cell `key` of the hash `valuesKey`, changed by `delta` (a Lua name), holds no
- *  count that stays an integer. As the hash's first command, its HGET is the hash's check. What it read goes to
- *  `tf_checked`, so the count (`tf_count`) doesn't read and decode the cell again. */
+/** Lua that refuses where the counter cell `key` of the hash `valuesKey`, changed by
+ *  `delta` (a Lua name), holds no count that stays an integer. As the hash's first
+ *  command, its HGET is the hash's check. What it read goes to `tf_checked`, so the count
+ *  (`tf_count`) doesn't read and decode the cell again. */
 function countableLua(valuesKey: string, key: string, delta: string): string {
   return `${integerLua(delta, `'the change of counter ' .. ${key}`)}
 ${heldCallLua('local raw', 'hash', `'HGET', ${valuesKey}, ${key}`, valuesKey)}
@@ -222,7 +241,8 @@ local function tf_now()
 end
 `
 
-/** Lua that reads the head at the key `key` names into `local raw_head`: a write script's first command on its head. */
+/** Lua that reads the head at the key `key` names into `local raw_head`: a write
+ *  script's first command on its head. */
 function headReadLua(key: string): string {
   return heldCallLua('local raw_head', 'string', `'GET', ${key}`, key)
 }
@@ -247,8 +267,9 @@ local function tf_live_head(raw, key, now)
 end
 `
 
-// The ordering frame orderingFrame.ts reads: four u32 big-endian words, the commit's id and its lane predecessor's,
-// then the payload. What goes before it is built into the same string, as each concatenation copies the payload.
+// The ordering frame orderingFrame.ts reads: four u32 big-endian words, the commit's id
+// and its lane predecessor's, then the payload. What goes before it is built into the
+// same string, as each concatenation copies the payload.
 const u64Words = (n: string) => `math.floor(${n} / 4294967296), ${n} % 4294967296`
 const REDIS_ORDERING_FRAME_LUA = `
 local function tf_u64(n)
@@ -259,18 +280,21 @@ local function tf_ordering_frame(before, seq, ts, id, prev, payload)
 end
 `
 
-// Order records, packed little-endian, which `decodeOrderRecord()` reads: a Room lane's '<dc8>', its last commit's
-// place and id; a Broadcast key's '<dddc8c8>', its seq, each kind's place, and the id of each kind's last publish. An
-// id is the 8 bytes its publisher drew, all zero for none. A record Telefunc didn't write, or one whose next count would
-// pass 2^53 - 1, is refused before the script's first write, as any value Telefunc didn't write is (`refuseLua`).
+// Order records, packed little-endian, which `decodeOrderRecord()` reads: a Room lane's
+// '<dc8>', its last commit's place and id; a Broadcast key's '<dddc8c8>', its seq, each
+// kind's place, and the id of each kind's last publish. An id is the 8 bytes its
+// publisher drew, all zero for none. A record Telefunc didn't write, or one whose next
+// count would pass 2^53 - 1, is refused before the script's first write, as any value
+// Telefunc didn't write is (`refuseLua`).
 const orderRefusal = (key: string) =>
   refuseLua('ERR', `${key} .. " holds no order record Telefunc writes, or one at the last safe integer"`)
 const countOk = (n: string) => `${n} == math.floor(${n}) and ${n} >= 0 and ${n} < 9007199254740991`
-// A missing Broadcast record (new, evicted or flushed) starts at authority time `time` (Redis TIME's pair) in
-// microseconds, above every seq it issued.
+// A missing Broadcast record (new, evicted or flushed) starts at authority time `time`
+// (Redis TIME's pair) in microseconds, above every seq it issued.
 const firstSeqOf = (time: string) => `tonumber(${time}[1]) * 1000000 + tonumber(${time}[2])`
-// Declares seq, text, binary, text_id and binary_id: the Broadcast record at `key`, read and checked, or a missing one's
-// start at `time`. A record the check refuses ends the script with its refusal.
+// Declares seq, text, binary, text_id and binary_id: the Broadcast record at
+// `key`, read and checked, or a missing one's start at `time`. A record the check
+// refuses ends the script with its refusal.
 const broadcastOrderOf = (key: string, time: string) => `
 local seq, text, binary, text_id, binary_id
 do
@@ -286,8 +310,8 @@ do
     end
   end
 end`
-// Declares tf_lane_order(raw): a Room lane's record decoded, place and id, 0 and no id for none, nil for one that
-// `orderRefusal` refuses.
+// Declares tf_lane_order(raw): a Room lane's record decoded, place and id, 0 and no id
+// for none, nil for one that `orderRefusal` refuses.
 const ORDER_RECORD_LUA = `
 local function tf_lane_order(raw)
   local no_id = string.rep('\\0', 8)
@@ -299,10 +323,11 @@ local function tf_lane_order(raw)
 end
 `
 
-// Broadcast publish: next per-key seq, then one PUBLISH of this publish's place among the key's publishes of its kind
-// (two u32 big-endian words, from 1) and the ordering frame, with its id and its kind's last publish's.
-//   KEYS: [1]=order (ORDER_RECORD_LUA's Broadcast record) [2]=channel
-//   ARGV: [1]=payload [2]=kind ('text'|'binary') [3]=its id
+// Broadcast publish: next per-key seq, then one PUBLISH of this publish's place among the
+// key's publishes of its kind (two u32 big-endian words, from 1) and the ordering frame,
+// with its id and its kind's last publish's.
+//   KEYS: [1]=order (ORDER_RECORD_LUA's Broadcast record) [2]=channel ARGV: [1]=payload
+//   [2]=kind ('text'|'binary') [3]=its id
 // It runs on every publish, so it defines no function: its parts are built in.
 const PUBLISH_HOLDS = ['string', 'channel'] as const
 const PUBLISH_LUA = `
@@ -324,12 +349,15 @@ redis.call('PUBLISH', KEYS[2],
 return {seq, ts}
 `
 
-// Writes a cell at `version`, lapsing at `lapses_at` (authority time) or never with none, or deletes it with no value;
-// counts a counter cell, appending its key, value and changedAt to `reply` (see CellCount).
-//   KEYS: [4]=cell-index [5]=values [6]=versions, as every script that uses them has them, and the lapses at `lapses`
-// `tf_checked`: the counter cells the checks before the first write read, by key: `{ counter = <decoded> }`, or `{}`
-// where the cell was absent. A count takes its cell from there, and only from there: a cell the script writes leaves it,
-// so no script counts a cell it wrote, or counts one twice.
+// Writes a cell at `version`, lapsing at `lapses_at` (authority time) or never with none,
+// or deletes it with no value; counts a counter cell, appending its key, value and
+// changedAt to `reply` (see CellCount).
+//   KEYS: [4]=cell-index [5]=values [6]=versions, as every script that uses them
+//   has them, and the lapses at `lapses`
+// `tf_checked`: the counter cells the checks before the first write read, by key:
+// `{ counter = <decoded> }`, or `{}` where the cell was absent. A count takes its cell
+// from there, and only from there: a cell the script writes leaves it, so no script
+// counts a cell it wrote, or counts one twice.
 function cellWritesLua(lapses: string): string {
   return `
 local tf_checked = {}
@@ -380,10 +408,13 @@ end
 `
 }
 
-// HEAD EXCHANGE: compares by form, then stores the next head, and counts a create's cells in its incarnation.
-//   KEYS: [1]=head, and with counts [2]=rev [3]=incarnation-keys [4]=cell-index [5]=values [6]=versions [7]=lapses of
+// HEAD EXCHANGE: compares by form, then stores the next head, and counts a
+// create's cells in its incarnation.
+//   KEYS: [1]=head, and with counts [2]=rev [3]=incarnation-keys [4]=cell-index
+//   [5]=values [6]=versions [7]=lapses of
 //         the next head's incarnation
-//   ARGV: [1]=HeadExpectation JSON {form,rev?,lease?} [2]=nextJson{rev,state,inc?,config,lease?,ttlMs?} [3..]=per counted
+//   ARGV: [1]=HeadExpectation JSON {form,rev?,lease?}
+//   [2]=nextJson{rev,state,inc?,config,lease?,ttlMs?} [3..]=per counted
 //         cell its key, delta and create ('1' or '')
 const CELL_HOLDS = ['string', 'string', 'set', 'zset', 'hash', 'hash', 'hash'] as const
 const HEAD_EXCHANGE_LUA = `${ALLOWED_LUA}${HEAD_PRELUDE}${cellWritesLua('KEYS[7]')}
@@ -467,16 +498,18 @@ if not head then return '{"head":null}' end
 return '{"head":' .. cjson.encode(head) .. '}'
 `
 
-// Reads the named cells, or every cell under a prefix, each with its version, while the head still names the
-// incarnation (closing tails may read), after the authority time of the read. A missing cell is left out.
-//   KEYS: [1]=head [2]=cell-index [3]=values [4]=versions [5]=lapses
-//   ARGV: [1]=inc [2..5]=the read's beside ('1' then of, reference and target; '' and three '' for none) [6]='keys'
-//   then the cell keys, or 'prefix' then the prefix
+// Reads the named cells, or every cell under a prefix, each with its version, while the
+// head still names the incarnation (closing tails may read), after the authority time of
+// the read. A missing cell is left out.
+//   KEYS: [1]=head [2]=cell-index [3]=values [4]=versions [5]=lapses ARGV: [1]=inc
+//   [2..5]=the read's beside ('1' then of, reference and target; '' and three '' for
+//   none) [6]='keys' then the cell keys, or 'prefix' then the prefix
 // No UTF-8 text holds the byte 0xFF, so a prefix's range ends past every key under it.
-// Appends each of keys[first..] that has a value, with its value, its version and whether it lapsed by `now` ('1' or
-// '0'), to reply. With beside, each such cell also gets what its reference names: 'none' where the cell has none (as
-// does every cell outside of), else 'cell' and the named cell's value, or 'gone' where that cell is absent or lapsed,
-// so a reply's tag ends ':beside'.
+// Appends each of keys[first..] that has a value, with its value, its version and
+// whether it lapsed by `now` ('1' or '0'), to reply. With beside, each such cell also
+// gets what its reference names: 'none' where the cell has none (as does every cell
+// outside of), else 'cell' and the named cell's value, or 'gone' where that cell is
+// absent or lapsed, so a reply's tag ends ':beside'.
 const CELLS_REPLY_LUA = `
 local function tf_lapsed(key, now)
   local raw_lapse = redis.call('HGET', KEYS[5], key)
@@ -525,9 +558,9 @@ end
 return tf_cells_reply({'cells', string.format('%.0f', now)}, keys, first, now, ARGV[2], ARGV[3], ARGV[4], ARGV[5])
 `
 
-// The expiring cells of the keys that Redis hasn't expired yet, after the head names the incarnation.
-//   KEYS: [1]=head, then per cell its expiring key
-//   ARGV: [1]=inc, then per cell its key
+// The expiring cells of the keys that Redis hasn't expired yet, after the
+// head names the incarnation.
+//   KEYS: [1]=head, then per cell its expiring key ARGV: [1]=inc, then per cell its key
 const READ_EXPIRING_CELLS_LUA = `${HEAD_PRELUDE}
 local head = tf_live_head(redis.call('GET', KEYS[1]), KEYS[1], tf_now())
 if not head or head.inc ~= ARGV[1] then return {'stale-incarnation'} end
@@ -542,11 +575,13 @@ end
 return reply
 `
 
-// A prefix read's page: up to ARGV[4] cells of the index range from ARGV[2] ('[' then the prefix, or '(' then the
-// previous page's last key) to past the prefix ARGV[3], after the authority time of the read. A full page is tagged
+// A prefix read's page: up to ARGV[4] cells of the index range from ARGV[2]
+// ('[' then the prefix, or '(' then the previous page's last key) to past the
+// prefix ARGV[3], after the authority time of the read. A full page is tagged
 // 'more', with its last key after the time.
-//   KEYS: [1]=head [2]=cell-index [3]=values [4]=versions [5]=lapses
-//   ARGV: [1]=inc [2]=range start [3]=prefix [4]=page size [5..8]=the read's beside, as for READ_CELLS_LUA
+//   KEYS: [1]=head [2]=cell-index [3]=values [4]=versions [5]=lapses ARGV:
+//   [1]=inc [2]=range start [3]=prefix [4]=page size [5..8]=the read's
+//   beside, as for READ_CELLS_LUA
 const READ_CELL_PAGE_LUA = `${HEAD_PRELUDE}${CELLS_REPLY_LUA}
 local now = tf_now()
 local head = tf_live_head(redis.call('GET', KEYS[1]), KEYS[1], now)
@@ -558,10 +593,11 @@ if #keys < limit then return tf_cells_reply({'cells', time}, keys, 1, now, ARGV[
 return tf_cells_reply({'more', time, keys[#keys]}, keys, 1, now, ARGV[5], ARGV[6], ARGV[7], ARGV[8])
 `
 
-// The history a start is read from, read before anything else: the node's replication id, and on a Cluster its config
-// epoch, which a slot moving away and back raises. A node that isn't a primary answers TFSTALE, read again, unless the
-// read asks a former master (`tf_former`); a user whose ACL denies INFO, or CLUSTER INFO on a Cluster, TFINFO, before
-// anything is read or written.
+// The history a start is read from, read before anything else: the node's replication
+// id, and on a Cluster its config epoch, which a slot moving away and back raises. A
+// node that isn't a primary answers TFSTALE, read again, unless the read asks a former
+// master (`tf_former`); a user whose ACL denies INFO, or CLUSTER INFO on a Cluster,
+// TFINFO, before anything is read or written.
 const AUTHORITY_LUA = `
 local function tf_authority()
   if redis.acl_check_cmd and not redis.acl_check_cmd('INFO', 'replication') then
@@ -583,8 +619,9 @@ local function tf_authority()
 end
 `
 
-// A start read's head check, which goes on only where the stored head names the incarnation ARGV[1] open. It replies
-// 'ended' where the head names it otherwise or among those it replaced (closed, lapsed or recreated), and nil where it
+// A start read's head check, which goes on only where the stored head names the
+// incarnation ARGV[1] open. It replies 'ended' where the head names it otherwise
+// or among those it replaced (closed, lapsed or recreated), and nil where it
 // doesn't, as after Redis lost its data.
 const START_HEAD_LUA = `local stored = tf_head(redis.call('GET', KEYS[1]), KEYS[1])
 local head = tf_live(stored, tf_now())
@@ -597,11 +634,13 @@ if not head or head.state ~= 'open' or head.inc ~= ARGV[1] then
   return false
 end`
 
-// Read once SUBSCRIBE is acknowledged: a lane subscription is live only while its incarnation is the open head, so one
-// closed or dropped during establishment is never reported ready, and its frames start after its lane's last commit.
-//   KEYS: [1]=head [2]=order: the order hash of an inbox or binary lane's member, or another lane's own key
-//   ARGV: [1]=inc [2]=an inbox or binary lane's key, or ''
-//   Reply: 'ended' or nil as START_HEAD_LUA's, else {authority, the lane's order record or '' before its first commit}
+// Read once SUBSCRIBE is acknowledged: a lane subscription is live only while its
+// incarnation is the open head, so one closed or dropped during establishment is never
+// reported ready, and its frames start after its lane's last commit.
+//   KEYS: [1]=head [2]=order: the order hash of an inbox or binary lane's member, or
+//   another lane's own key ARGV: [1]=inc [2]=an inbox or binary lane's key, or ''
+//   Reply: 'ended' or nil as START_HEAD_LUA's, else {authority, the lane's order
+//   record or '' before its first commit}
 const LANE_START_LUA = `${HEAD_PRELUDE}${AUTHORITY_LUA}
 local authority, refusal = tf_authority()
 if not authority then return refusal end
@@ -611,11 +650,11 @@ if ARGV[2] == '' then mark = redis.call('GET', KEYS[2]) else mark = redis.call('
 return {authority, mark or ''}
 `
 
-// A page of a member's lanes' last commits, inbox included, read as LANE_START_LUA reads one lane's, for its every-track
-// subscription.
-//   KEYS: [1]=head [2]=the member's order hash
-//   ARGV: [1]=inc [2]=HSCAN cursor
-//   Reply: 'ended' or nil as START_HEAD_LUA's, else {authority, {next cursor, {lane key, order record, ...}}}
+// A page of a member's lanes' last commits, inbox included, read as LANE_START_LUA reads
+// one lane's, for its every-track subscription.
+//   KEYS: [1]=head [2]=the member's order hash ARGV: [1]=inc [2]=HSCAN
+//   cursor Reply: 'ended' or nil as START_HEAD_LUA's, else {authority, {next
+//   cursor, {lane key, order record, ...}}}
 const MEMBER_LANE_STARTS_LUA = `${HEAD_PRELUDE}${AUTHORITY_LUA}
 local authority, refusal = tf_authority()
 if not authority then return refusal end
@@ -647,10 +686,11 @@ for i = 1, #KEYS do marks[i] = redis.call('HGET', KEYS[i], ARGV[i]) or '' end
 return {authority, marks}
 `
 
-// Read once SUBSCRIBE is acknowledged: a key's frames start after its last publish. A key with none starts at authority
-// time in microseconds, as PUBLISH_LUA would start it, so its first publish follows.
-//   KEYS: [1]=order (ORDER_RECORD_LUA's Broadcast record)
-//   Reply: {authority, the record}; a former master's, '' where the key has none
+// Read once SUBSCRIBE is acknowledged: a key's frames start after its last publish.
+// A key with none starts at authority time in microseconds, as PUBLISH_LUA would
+// start it, so its first publish follows.
+//   KEYS: [1]=order (ORDER_RECORD_LUA's Broadcast record) Reply: {authority, the record};
+//   a former master's, '' where the key has none
 const BROADCAST_START_HOLDS = ['string'] as const
 const BROADCAST_START_LUA = `${AUTHORITY_LUA}
 local authority, refusal = tf_authority()
@@ -664,8 +704,9 @@ redis.call('SET', KEYS[1], raw)
 return {authority, raw}
 `
 
-// A drop goes only while no live head names the incarnation: a caller that read another head may come after a turn
-// that named it. Each answers 1 where it dropped, 0 where the head names the incarnation.
+// A drop goes only while no live head names the incarnation: a caller that read
+// another head may come after a turn that named it. Each answers 1 where it dropped, 0
+// where the head names the incarnation.
 
 // Drops a page of the incarnation's keys, which the manifest lists.
 //   KEYS: [1]=head [2..]=the page's keys
@@ -680,9 +721,9 @@ redis.call('UNLINK', unpack(KEYS, 2))
 return 1
 `
 
-// Drops the manifest once its keys are; incarnation ids are never reused, so a repeated drop deletes nothing.
-//   KEYS: [1]=invalidation-channel [2]=manifest [3]=head
-//   ARGV: [1]=inc
+// Drops the manifest once its keys are; incarnation ids are never reused,
+// so a repeated drop deletes nothing.
+//   KEYS: [1]=invalidation-channel [2]=manifest [3]=head ARGV: [1]=inc
 // UNLINK takes a key of any type: a manifest of another type is refused before it.
 const DROP_INCARNATION_HOLDS = ['channel', 'set', 'string'] as const
 const DROP_INCARNATION_LUA = `${ALLOWED_LUA}${HEAD_PRELUDE}
@@ -696,12 +737,14 @@ redis.call('PUBLISH', KEYS[1], ARGV[1])
 return 1
 `
 
-// CELLS EXCHANGE: all mutations and counts or none, while each expected cell is at its version; success implies the
-// head precondition (open + inc) held at apply time. A commit's writes take the incarnation's next revision as version.
-//   KEYS: [1]=head [2]=rev [3]=incarnation-keys [4]=cell-index [5]=values [6]=versions [7]=lapses
-//   ARGV: [1]=inc [2..4]=how many mutated, expected and counted cells, then per mutated cell its key, op('set'|'del'),
-//         value and lapse in ms ('' for none), per expected cell its key and version ('' while absent), per counted
-//         cell its key, delta and create ('1' or '')
+// CELLS EXCHANGE: all mutations and counts or none, while each expected cell is at its
+// version; success implies the head precondition (open + inc) held at apply time. A
+// commit's writes take the incarnation's next revision as version.
+//   KEYS: [1]=head [2]=rev [3]=incarnation-keys [4]=cell-index [5]=values [6]=versions
+//   [7]=lapses ARGV: [1]=inc [2..4]=how many mutated, expected and counted cells, then
+//   per mutated cell its key, op('set'|'del'),
+//         value and lapse in ms ('' for none), per expected cell its key and version (''
+//         while absent), per counted cell its key, delta and create ('1' or '')
 const CELLS_EXCHANGE_LUA = `${ALLOWED_LUA}${HEAD_PRELUDE}${cellWritesLua('KEYS[7]')}
 local head_key, rev_key, incarnation_keys_key, cell_index_key, values_key, versions_key, lapses_key =
   KEYS[1], KEYS[2], KEYS[3], KEYS[4], KEYS[5], KEYS[6], KEYS[7]
@@ -745,19 +788,21 @@ redis.call('SADD', incarnation_keys_key, rev_key, cell_index_key, values_key, ve
 return reply
 `
 
-// COMMIT: while the room is closing, only the close's control commit under its lease lands. A binary commit is also
-// published on the every-track channel of its member and the every-member channel of its track, after its lane key's
-// two-byte length and the key, so a receiver orders it by its own lane; no lane key is long enough for that length's
-// first byte to read as the fence byte.
+// COMMIT: while the room is closing, only the close's control commit under its lease
+// lands. A binary commit is also published on the every-track channel of its member and
+// the every-member channel of its track, after its lane key's two-byte length and the
+// key, so a receiver orders it by its own lane; no lane key is long enough for that
+// length's first byte to read as the fence byte.
 
-/** COMMIT's KEYS, by index: the script reads each by its name, and `commit.invoke` writes each there. A key the lane
- *  has none of repeats another: outside a binary lane, `everyTrackChannel` and `everyMemberChannel` repeat
- *  `channel` and `trackLanes` repeats `order`; for an unindexed retain, `memberRetained` and `trackRetained` repeat
- *  `retained`. */
+/** COMMIT's KEYS, by index: the script reads each by its name, and `commit.invoke`
+ *  writes each there. A key the lane has none of repeats another: outside a binary
+ *  lane, `everyTrackChannel` and `everyMemberChannel` repeat `channel` and
+ *  `trackLanes` repeats `order`; for an unindexed retain, `memberRetained` and
+ *  `trackRetained` repeat `retained`. */
 const COMMIT_KEYS = {
   head: 0,
-  /** The order hash of an inbox or binary lane's member, which holds the lane under its lane key; for any other lane,
-   *  the lane's own key. */
+  /** The order hash of an inbox or binary lane's member, which holds the lane under its
+   *  lane key; for any other lane, the lane's own key. */
   order: 1,
   retained: 2,
   channel: 3,
@@ -778,8 +823,8 @@ const COMMIT_KEYS = {
   cellLapses: 13,
 } as const
 
-/** COMMIT's ARGV, by index; the required cells' keys follow the last (`RequiredCells`). A fence token is the
- *  channel's local delivery-fence token, or `''`. */
+/** COMMIT's ARGV, by index; the required cells' keys follow the last (`RequiredCells`). A
+ *  fence token is the channel's local delivery-fence token, or `''`. */
 const COMMIT_ARGS = {
   inc: 0,
   laneKind: 1,
@@ -796,7 +841,8 @@ const COMMIT_ARGS = {
   owner: 9,
   /** The commit's id, `drawCommitId()`'s. */
   id: 10,
-  /** The required cells' beside: `'1'`, then its `of`, reference and target; `''` and three `''` for none. */
+  /** The required cells' beside: `'1'`, then its `of`, reference and
+   *  target; `''` and three `''` for none. */
   requiredBeside: 11,
   requiredOf: 12,
   requiredReference: 13,
@@ -804,8 +850,8 @@ const COMMIT_ARGS = {
   requiredCells: 15,
 } as const
 
-/** Each name of `table` as the script reads it from the table `array` names: index 0 is `KEYS[1]` or `ARGV[1]`.
- *  Built once, at module load. */
+/** Each name of `table` as the script reads it from the table `array` names: index 0 is
+ *  `KEYS[1]` or `ARGV[1]`. Built once, at module load. */
 function luaRefs<Name extends string>(array: string, table: Record<Name, number>): Record<Name, string> {
   const refs: Record<string, string> = {}
   for (const [name, index] of Object.entries<number>(table)) refs[name] = `${array}[${index + 1}]`
@@ -824,19 +870,27 @@ function namesEach<Name extends string>(
 const COMMIT_KEY = luaRefs('KEYS', COMMIT_KEYS)
 const COMMIT_ARG = luaRefs('ARGV', COMMIT_ARGS)
 
-/** Where COMMIT's body reads its keys (`K`) and args (`A`, of the Lua table `args`): COMMIT's own KEYS and ARGV, or the
- *  tables OPERATION hands `tf_commit`, which runs past OPERATION's own writes (`inOperation`). */
+/** Where COMMIT's body reads its keys (`K`) and args (`A`, of the Lua table `args`):
+ *  COMMIT's own KEYS and ARGV, or the tables OPERATION hands `tf_commit`, which runs past
+ *  OPERATION's own writes (`inOperation`). */
 type CommitLayout = {
   K: Record<keyof typeof COMMIT_KEYS, string>
   A: Record<keyof typeof COMMIT_ARGS, string>
   args: string
   inOperation: boolean
 }
-/** Where a commit's checks run: in COMMIT's body before its writes, or in OPERATION before OPERATION's first write. */
+/** Where a commit's checks run: in COMMIT's body before its writes, or in
+ *  OPERATION before OPERATION's first write. */
 type CheckPhase = 'commit' | 'operation'
-const COMMIT_ALONE: CommitLayout = { K: COMMIT_KEY, A: COMMIT_ARG, args: 'ARGV', inOperation: false }
+const COMMIT_ALONE: CommitLayout = {
+  K: COMMIT_KEY,
+  A: COMMIT_ARG,
+  args: 'ARGV',
+  inOperation: false,
+}
 
-/** What each of COMMIT's KEYS holds, by `COMMIT_KEYS`' names: an order is a string, or a member lane's order hash. */
+/** What each of COMMIT's KEYS holds, by `COMMIT_KEYS`' names: an order is a
+ *  string, or a member lane's order hash. */
 const COMMIT_HOLD = {
   head: 'string',
   order: 'string|hash',
@@ -862,10 +916,12 @@ function holdList<Name extends string>(table: Record<Name, number>, holds: Recor
   return list
 }
 
-/** Lua that reads a lane's order record (`ORDER_RECORD_LUA`'s Room lane record) at `orderKey`, a member lane's under
- *  `laneKey` in the order hash, as `memberLane` tells, into the locals `place`, `id` and `had`: its last commit's place
- *  and id, 0 and no id with none yet, and whether it has one. A record a later commit couldn't go on from is refused
- *  (`orderRefusal`). As the order's first command, its read is the order's check. */
+/** Lua that reads a lane's order record (`ORDER_RECORD_LUA`'s Room lane record)
+ *  at `orderKey`, a member lane's under `laneKey` in the order hash, as
+ *  `memberLane` tells, into the locals `place`, `id` and `had`: its last commit's
+ *  place and id, 0 and no id with none yet, and whether it has one. A record a
+ *  later commit couldn't go on from is refused (`orderRefusal`). As the order's
+ *  first command, its read is the order's check. */
 function laneOrderLua(orderKey: string, memberLane: string, laneKey: string, [place, id, had]: readonly string[]) {
   return `local ${place}, ${id}, ${had}
 do
@@ -878,14 +934,15 @@ do
 end`
 }
 
-/** The checks of what COMMIT writes after its lane's order (`ALLOWED_LUA`). Run from OPERATION, past OPERATION's own
- *  writes, its reads and its order's write are checked too. */
+/** The checks of what COMMIT writes after its lane's order
+ *  (`ALLOWED_LUA`). Run from OPERATION, past OPERATION's own writes, its
+ *  reads and its order's write are checked too. */
 function commitAllowedLua(layout: CommitLayout, phase: CheckPhase) {
   const { K, A } = layout
   const memberLane = `(${A.laneKind} == 'inbox' or ${A.laneKind} == 'binary')`
-  return `${
-    phase === 'operation'
-      ? `tf_allowed('HEXISTS', ${K.cellValues}, '')
+  let operationChecks = ''
+  if (phase === 'operation') {
+    operationChecks = `tf_allowed('HEXISTS', ${K.cellValues}, '')
 if ${memberLane} then
   tf_allowed('HGET', ${K.order}, '')
   tf_allowed('HSET', ${K.order}, '', '')
@@ -894,8 +951,8 @@ else
   tf_allowed('SET', ${K.order}, '')
 end
 `
-      : ''
-  }tf_allowed('SADD', ${K.incarnationKeys}, '')
+  }
+  return `${operationChecks}tf_allowed('SADD', ${K.incarnationKeys}, '')
 tf_allowed('PUBLISH', ${K.channel}, '')
 if ${A.laneKind} == 'binary' then
   tf_allowed('SADD', ${K.trackLanes}, '')
@@ -916,14 +973,15 @@ if ${A.retain} == '1' then
 end`
 }
 
-/** The checks of the keys COMMIT writes after its lane's order that no command before reads, on the commits that write
- *  them (`prev`, a Lua name, tells whether the lane has a commit yet). Run from OPERATION, past OPERATION's own writes,
- *  its head and its required cells' hash are checked too, unless OPERATION's checks cover them. */
+/** The checks of the keys COMMIT writes after its lane's order that no command before
+ *  reads, on the commits that write them (`prev`, a Lua name, tells whether the lane has
+ *  a commit yet). Run from OPERATION, past OPERATION's own writes, its head and its
+ *  required cells' hash are checked too, unless OPERATION's checks cover them. */
 function commitHoldsLua(layout: CommitLayout, prev: string, phase: CheckPhase) {
   const { K, A, args } = layout
-  return `${
-    phase === 'operation'
-      ? `if ${K.head} ~= ${OPERATION_KEY.head} then ${holdsCheckLua(K.head, COMMIT_HOLD.head)} end
+  let phaseChecks: string
+  if (phase === 'operation') {
+    phaseChecks = `if ${K.head} ~= ${OPERATION_KEY.head} then ${holdsCheckLua(K.head, COMMIT_HOLD.head)} end
 if #${args} > ${COMMIT_ARGS.requiredCells} then
   ${holdsCheckLua(K.cellValues, COMMIT_HOLD.cellValues)}
   if ${A.requiredBeside} == '1' then ${holdsCheckLua(K.cellLapses, COMMIT_HOLD.cellLapses)} end
@@ -932,9 +990,11 @@ if ${K.incarnationKeys} ~= ${OPERATION_KEY.incarnationKeys} then
   ${holdsCheckLua(K.incarnationKeys, COMMIT_HOLD.incarnationKeys)}
 end
 `
-      : `${holdsCheckLua(K.incarnationKeys, COMMIT_HOLD.incarnationKeys)}
+  } else {
+    phaseChecks = `${holdsCheckLua(K.incarnationKeys, COMMIT_HOLD.incarnationKeys)}
 `
-  }if not ${prev} and ${A.laneKind} == 'binary' then ${holdsCheckLua(K.trackLanes, COMMIT_HOLD.trackLanes)} end
+  }
+  return `${phaseChecks}if not ${prev} and ${A.laneKind} == 'binary' then ${holdsCheckLua(K.trackLanes, COMMIT_HOLD.trackLanes)} end
 if ${A.retain} == '1' then
   ${holdsCheckLua(K.retained, COMMIT_HOLD.retained)}
   ${holdsCheckLua(K.retainedLanes, COMMIT_HOLD.retainedLanes)}
@@ -947,10 +1007,12 @@ if ${A.retain} == '1' then
 end`
 }
 
-/** COMMIT's body, where `layout` says. Run from OPERATION, its keys are checked before OPERATION's first write
- *  (`commitHoldsLua`). */
+/** COMMIT's body, where `layout` says. Run from OPERATION, its keys are checked before
+ *  OPERATION's first write (`commitHoldsLua`). */
 function commitLua(layout: CommitLayout) {
   const { K, A, args } = layout
+  let holdsLua = ''
+  if (!layout.inOperation) holdsLua = commitHoldsLua(layout, 'had_commit', 'commit')
   return `local head_key, order_key, retained_key, channel_key, incarnation_keys_key =
   ${K.head}, ${K.order}, ${K.retained}, ${K.channel}, ${K.incarnationKeys}
 local now = tf_now()
@@ -992,7 +1054,7 @@ local member_lane = ${A.laneKind} == 'inbox' or ${A.laneKind} == 'binary'
 ${laneOrderLua('order_key', 'member_lane', A.laneKey, ['base', 'prev', 'had_commit'])}
 local seq = base + 1
 ${commitAllowedLua(layout, 'commit')}
-${layout.inOperation ? '' : commitHoldsLua(layout, 'had_commit', 'commit')}
+${holdsLua}
 -- tostring keeps only 14 significant digits.
 local seq_text = string.format('%.0f', seq)
 local ts_text = string.format('%.0f', now)
@@ -1050,8 +1112,9 @@ const COMMIT_LUA = `${ALLOWED_LUA}${HEAD_PRELUDE}
 ${REDIS_ORDERING_FRAME_LUA}${ORDER_RECORD_LUA}
 ${commitLua(COMMIT_ALONE)}`
 
-// Deletes one lane's retained frame. `member` and `track` are the retained lanes of a binary lane's member and its
-// track; another lane repeats `retained` for both, and its owner leaves `owners`.
+// Deletes one lane's retained frame. `member` and `track` are the retained
+// lanes of a binary lane's member and its track; another lane repeats
+// `retained` for both, and its owner leaves `owners`.
 const RETAINED_DELETE_FN_LUA = `
 local function tf_retained_delete(incarnation_keys, all, owners, retained, member, track, kind, lane_key)
   redis.call('SREM', incarnation_keys, retained)
@@ -1068,13 +1131,15 @@ local function tf_retained_delete(incarnation_keys, all, owners, retained, membe
 end
 `
 
-// OPERATION: an operation's writes, while the head names its incarnation open, every cell its plan read is still at
-// the version it read, and each member it drops has the lanes and retained binary frames the executor read: the prefix
-// drops, the mutations and counts at the incarnation's next revision, the members' lane orders, their retained binary
-// frames and the semantic frame of each that owns it as the script finds it, the track lane sets of the members'
-// binary lanes, then its commit, as COMMIT commits.
-//   KEYS: `OPERATION_KEYS`, then the keys the plan gives the index of
-//   ARGV: [1]=inc [2]=the plan, an `OperationPacket` as JSON (its type says what each field holds and where its KEYS
+// OPERATION: an operation's writes, while the head names its incarnation open, every cell
+// its plan read is still at the version it read, and each member it drops has the lanes
+// and retained binary frames the executor read: the prefix drops, the mutations and
+// counts at the incarnation's next revision, the members' lane orders, their retained
+// binary frames and the semantic frame of each that owns it as the script finds it, the
+// track lane sets of the members' binary lanes, then its commit, as COMMIT commits.
+//   KEYS: `OPERATION_KEYS`, then the keys the plan gives the index of ARGV:
+//   [1]=inc [2]=the plan, an `OperationPacket` as JSON (its type says what
+//   each field holds and where its KEYS
 //         and ARGV are), then the bytes and COMMIT's ARGV the plan gives the index of
 const OPERATION_KEYS = {
   head: 0,
@@ -1091,7 +1156,8 @@ const OPERATION_KEYS = {
   cellLapses: 9,
 } as const
 const OPERATION_KEY = luaRefs('KEYS', OPERATION_KEYS)
-/** The KEYS and ARGV of the commit an operation carries, as OPERATION's tables CK and CA hold them. */
+/** The KEYS and ARGV of the commit an operation carries, as OPERATION's
+ *  tables CK and CA hold them. */
 const COMMIT_IN_OPERATION_KEY = luaRefs('CK', COMMIT_KEYS)
 const COMMIT_IN_OPERATION_ARG = luaRefs('CA', COMMIT_ARGS)
 const COMMIT_IN_OPERATION: CommitLayout = {
@@ -1113,14 +1179,16 @@ const OPERATION_HOLD = {
   cellLapses: 'hash',
 } satisfies Record<keyof typeof OPERATION_KEYS, Hold>
 const OPERATION_HOLDS = holdList(OPERATION_KEYS, OPERATION_HOLD)
-/** What each key the plan gives the index of holds, by the plan's field and the key's place in its entry. */
+/** What each key the plan gives the index of holds, by the plan's field
+ *  and the key's place in its entry. */
 const OPERATION_PLAN_HOLDS = {
   members: ['hash', 'set'],
   retained: ['string', 'set', 'set'],
   trackLanes: ['set'],
   expiring: ['string'],
 } as const satisfies Record<string, readonly Hold[]>
-/** The checks of the plan's entries' keys, each entry's first at the entry's field `at` (a Lua index). */
+/** The checks of the plan's entries' keys, each entry's first at the
+ *  entry's field `at` (a Lua index). */
 function planHoldsLua(field: 'retained' | 'trackLanes' | 'expiring', at: number): string {
   const checks = OPERATION_PLAN_HOLDS[field].map((holds, place) =>
     holdsCheckLua(`KEYS[entry[${at}] + ${place}]`, holds),
@@ -1257,10 +1325,11 @@ if plan.commit[1] then commit = tf_commit(CK, CA) end
 return {commit, unpack(counters)}
 `
 
-// Directory records use three co-slotted global keys. Put and compare-delete are each one atomic record, so a delete
-// given the listing it read erases nothing a put wrote since: each put writes a listing no put wrote before.
-//   KEYS: [1]=index [2]=tags [3]=checks
-//   ARGV: [1]=room id [2]=the listing, its tag and version (`directoryListing()` in RedisRoomDriver.ts) [3]=when it is
+// Directory records use three co-slotted global keys. Put and compare-delete are each one
+// atomic record, so a delete given the listing it read erases nothing a put wrote since:
+// each put writes a listing no put wrote before.
+//   KEYS: [1]=index [2]=tags [3]=checks ARGV: [1]=room id [2]=the listing, its tag and
+//   version (`directoryListing()` in RedisRoomDriver.ts) [3]=when it is
 //         due, '' for never [4]=the least delay from authority time (put only)
 const DIRECTORY_HOLDS = ['zset', 'hash', 'zset'] as const
 const DIRECTORY_PUT_LUA = `${ALLOWED_LUA}${NOW_LUA}
@@ -1316,10 +1385,11 @@ return reply
 
 type Invocation = { keys: readonly string[]; argv: ReadonlyArray<string | Buffer> }
 
-/** One script: whether it writes, its KEYS and ARGV for a call, and its reply decoded. `numberOfKeys` is how many KEYS
- *  every call gives, `null` where a call's own input decides; `binaryReply` reads bulk strings as Buffers; a start
- *  read's `formerLua` is the same read as a Cluster node that lost the key's slot answers it, from its own data
- *  (`startRead`). */
+/** One script: whether it writes, its KEYS and ARGV for a call, and its reply
+ *  decoded. `numberOfKeys` is how many KEYS every call gives, `null` where a call's
+ *  own input decides; `binaryReply` reads bulk strings as Buffers; a start read's
+ *  `formerLua` is the same read as a Cluster node that lost the key's slot answers
+ *  it, from its own data (`startRead`). */
 type RedisCommand<Input, Output> = {
   /** The script's name, which tells it from the others where a run is read. */
   readonly name: string
@@ -1337,8 +1407,8 @@ type RedisCommand<Input, Output> = {
 
 const command = <Input, Output>(spec: RedisCommand<Input, Output>): RedisCommand<Input, Output> => spec
 
-/** A start read's script, and the same read as a Cluster node that lost the key's slot answers it: from a replica too,
- *  and writing nothing. */
+/** A start read's script, and the same read as a Cluster node that lost the key's slot
+ *  answers it: from a replica too, and writing nothing. */
 const startRead = (lua: string) => ({
   lua: `local tf_former = false\n${lua}`,
   formerLua: `local tf_former = true\n${lua}`,
@@ -1369,24 +1439,27 @@ type CommitReply =
 /** A commit as the driver hands it on: a required cell that doesn't hold by its key. */
 type CommitOutcome = StaleCommit | Extract<CommitReply, { kind: 'accepted' }>
 
-/** OPERATION_LUA's ARGV[2], as JSON: what the plan read and wrote. A `keys` number is where the entry's KEYS start, and
- *  `invoke` alone decides the order of the KEYS past the script's fixed ones. */
+/** OPERATION_LUA's ARGV[2], as JSON: what the plan read and wrote. A `keys` number
+ *  is where the entry's KEYS start, and `invoke` alone decides the order of the
+ *  KEYS past the script's fixed ones. */
 type OperationPacket = {
-  /** Each cell the plan read, with its version as read ('' while absent): the script applies nothing once one moved. */
+  /** Each cell the plan read, with its version as read ('' while absent): the
+   *  script applies nothing once one moved. */
   expect: [key: string, version: string][]
-  /** Each member the plan drops, with its lane orders and retained lanes counted as read; its order hash and retained
-   *  lanes are its KEYS. */
+  /** Each member the plan drops, with its lane orders and retained lanes counted as read;
+   *  its order hash and retained lanes are its KEYS. */
   members: [member: string, lanes: number, retained: number, keys: number][]
   /** The semantic lane's key, whose retained frame goes with a dropped member that owns it. */
   semantic: string
   /** The cell prefixes the plan drops, before its mutations. */
   prefixes: string[]
-  /** Each cell write: its key, its bytes' index in ARGV, 0 for a delete, and its lapse in ms for a cell that lapses. */
+  /** Each cell write: its key, its bytes' index in ARGV, 0 for a delete, and its
+   *  lapse in ms for a cell that lapses. */
   mutations: ([key: string, argv: number] | [key: string, argv: number, lapsesInMs: number])[]
   /** Each counter cell's change (`CellCount`). */
   counts: [key: string, delta: number, create: boolean][]
-  /** The dropped members' retained binary lanes; a frame's key and its member's and track's retained lanes are its
-   *  KEYS. */
+  /** The dropped members' retained binary lanes; a frame's key and its member's and
+   *  track's retained lanes are its KEYS. */
   retained: [lane: string, keys: number][]
   /** The dropped members' binary lanes, which leave their tracks' lane sets, their KEY. */
   trackLanes: [lane: string, keys: number][]
@@ -1396,8 +1469,9 @@ type OperationPacket = {
   commit: [keys: number, argv: number] | []
 }
 
-/** What OPERATION applies: an operation's writes, the version each cell its plan read was at ('' while absent), each
- *  member it drops with the lanes its order hash had and the binary lanes it retained, and its commit. */
+/** What OPERATION applies: an operation's writes, the version each cell its plan read was
+ *  at ('' while absent), each member it drops with the lanes its order hash had and the
+ *  binary lanes it retained, and its commit. */
 type OperationInput = RoomInc & {
   writes: OperationWrites
   reads: ReadonlyMap<string, string>
@@ -1420,11 +1494,15 @@ const REDIS_COMMANDS = {
     numberOfKeys: 2,
     invoke: (prefix, { route, payload }: { route: BroadcastRoute; payload: BroadcastPayload }) => {
       const data = publishedData(payload)
-      assertPublishable(typeof data === 'string' ? Buffer.byteLength(data) : data.byteLength)
+      if (typeof data === 'string') assertPublishable(Buffer.byteLength(data))
+      else assertPublishable(data.byteLength)
+      // ioredis sends a string as UTF-8.
+      let sent: string | Buffer
+      if (typeof payload === 'string') sent = payload
+      else sent = toBuffer(payload)
       return {
         keys: broadcastPublishKeys(prefix, route),
-        // ioredis sends a string as UTF-8.
-        argv: [typeof payload === 'string' ? payload : toBuffer(payload), route.kind, toBuffer(drawCommitId())],
+        argv: [sent, route.kind, toBuffer(drawCommitId())],
       }
     },
     parse: (reply) => {
@@ -1439,35 +1517,40 @@ const REDIS_COMMANDS = {
     holds: CELL_HOLDS,
     lua: HEAD_EXCHANGE_LUA,
     numberOfKeys: null,
-    invoke: (prefix, { roomId, expected, next }: { roomId: string; expected: HeadExpectation; next: HeadNext }) => {
+    invoke: (
+      prefix,
+      {
+        roomId,
+        expected,
+        next,
+      }: {
+        roomId: string
+        expected: HeadExpectation
+        next: HeadNext
+      },
+    ) => {
       const { counts = [] } = next
       const inc = next.head.currentInc
-      const cells =
-        counts.length === 0 || inc === null
-          ? []
-          : [
-              revKey(prefix, roomId, inc),
-              incarnationKeysKey(prefix, roomId, inc),
-              cellIndexKey(prefix, roomId, inc),
-              cellValuesKey(prefix, roomId, inc),
-              cellVersionsKey(prefix, roomId, inc),
-              cellLapsesKey(prefix, roomId, inc),
-            ]
-      return {
-        keys: [headKey(prefix, roomId), ...cells],
-        argv: [
-          JSON.stringify(expected),
-          encodeNext(next),
-          ...counts.flatMap(({ key, delta, create }) => [key, String(delta), create ? '1' : '']),
-        ],
+      const keys = [headKey(prefix, roomId)]
+      if (counts.length > 0 && inc !== null) {
+        keys.push(
+          revKey(prefix, roomId, inc),
+          incarnationKeysKey(prefix, roomId, inc),
+          cellIndexKey(prefix, roomId, inc),
+          cellValuesKey(prefix, roomId, inc),
+          cellVersionsKey(prefix, roomId, inc),
+          cellLapsesKey(prefix, roomId, inc),
+        )
       }
+      return { keys, argv: [JSON.stringify(expected), encodeNext(next), ...countsArgv(counts)] }
     },
     parse: (reply): HeadExchangeResult => {
       const parsed = json(reply)
       assert(isObject(parsed), 'Head exchange script returned an unexpected reply')
       if (parsed.tag === 'head') return { kind: 'committed', head: publicHead(parsed.head) }
       assert(parsed.tag === 'conflict', 'Head exchange script returned an unexpected reply')
-      return { kind: 'conflict', current: parsed.current === null ? null : publicHead(parsed.current) }
+      if (parsed.current === null) return { kind: 'conflict', current: null }
+      return { kind: 'conflict', current: publicHead(parsed.current) }
     },
   }),
   readHead: command({
@@ -1479,7 +1562,8 @@ const REDIS_COMMANDS = {
     parse: (reply): RoomHead | null => {
       const parsed = json(reply)
       assert(isObject(parsed), 'Head read script returned an unexpected reply')
-      return parsed.head === null ? null : publicHead(parsed.head)
+      if (parsed.head === null) return null
+      return publicHead(parsed.head)
     },
   }),
   readCells: command({
@@ -1488,16 +1572,21 @@ const REDIS_COMMANDS = {
     lua: READ_CELLS_LUA,
     numberOfKeys: 5,
     binaryReply: true,
-    invoke: (prefix, { roomId, inc, sel }: RoomInc & { sel: CellSelection }) => ({
-      keys: [
-        headKey(prefix, roomId),
-        cellIndexKey(prefix, roomId, inc),
-        cellValuesKey(prefix, roomId, inc),
-        cellVersionsKey(prefix, roomId, inc),
-        cellLapsesKey(prefix, roomId, inc),
-      ],
-      argv: [inc, ...besideArgv(sel.beside), ...(sel.kind === 'keys' ? ['keys', ...sel.keys] : ['prefix', sel.prefix])],
-    }),
+    invoke: (prefix, { roomId, inc, sel }: RoomInc & { sel: CellSelection }) => {
+      let selected: string[]
+      if (sel.kind === 'keys') selected = ['keys', ...sel.keys]
+      else selected = ['prefix', sel.prefix]
+      return {
+        keys: [
+          headKey(prefix, roomId),
+          cellIndexKey(prefix, roomId, inc),
+          cellValuesKey(prefix, roomId, inc),
+          cellVersionsKey(prefix, roomId, inc),
+          cellLapsesKey(prefix, roomId, inc),
+        ],
+        argv: [inc, ...besideArgv(sel.beside), ...selected],
+      }
+    },
     parse: (reply): CellsRead => {
       const [tag, now, ...found] = cellsReply(reply)
       if (tag === 'stale-incarnation') return { kind: 'stale-incarnation' }
@@ -1539,22 +1628,21 @@ const REDIS_COMMANDS = {
         pageSize,
         beside,
       }: RoomInc & { cellPrefix: string; after?: string; pageSize: number; beside?: CellsBeside },
-    ) => ({
-      keys: [
-        headKey(prefix, roomId),
-        cellIndexKey(prefix, roomId, inc),
-        cellValuesKey(prefix, roomId, inc),
-        cellVersionsKey(prefix, roomId, inc),
-        cellLapsesKey(prefix, roomId, inc),
-      ],
-      argv: [
-        inc,
-        after === undefined ? `[${cellPrefix}` : `(${after}`,
-        cellPrefix,
-        String(pageSize),
-        ...besideArgv(beside),
-      ],
-    }),
+    ) => {
+      let from: string
+      if (after === undefined) from = `[${cellPrefix}`
+      else from = `(${after}`
+      return {
+        keys: [
+          headKey(prefix, roomId),
+          cellIndexKey(prefix, roomId, inc),
+          cellValuesKey(prefix, roomId, inc),
+          cellVersionsKey(prefix, roomId, inc),
+          cellLapsesKey(prefix, roomId, inc),
+        ],
+        argv: [inc, from, cellPrefix, String(pageSize), ...besideArgv(beside)],
+      }
+    },
     parse: (reply): CellsRead & { after?: string } => {
       const [tag, now, ...found] = cellsReply(reply)
       const [kind, withBeside] = tag.split(':')
@@ -1573,24 +1661,22 @@ const REDIS_COMMANDS = {
     numberOfKeys: 2,
     binaryReply: true,
     invoke: (prefix, { roomId, inc, lane, laneKey }: RoomSubscriptionSource & { laneKey: string }) => {
-      const memberLane = lane.kind === 'inbox' || lane.kind === 'binary'
+      if (lane.kind === 'inbox' || lane.kind === 'binary') {
+        const memberKey = memberOrderKey(prefix, roomId, inc, lane.member)
+        return { keys: [headKey(prefix, roomId), memberKey], argv: [inc, laneKey] }
+      }
       return {
-        keys: [
-          headKey(prefix, roomId),
-          memberLane ? memberOrderKey(prefix, roomId, inc, lane.member) : orderKey(prefix, roomId, inc, laneKey),
-        ],
-        argv: [inc, memberLane ? laneKey : ''],
+        keys: [headKey(prefix, roomId), orderKey(prefix, roomId, inc, laneKey)],
+        argv: [inc, ''],
       }
     },
     parse: (reply, { roomId, laneKey }): StartRead<Map<string, LaneStart>> | 'ended' | null => {
       if (reply === null) return null
       if (isEnded(reply)) return 'ended'
       const [authority, record] = twoOf(bytesList(reply))
-      return {
-        authority: authority.toString(),
-        read:
-          record.byteLength === 0 ? new Map() : new Map([['', decodeLaneOrder(record, laneWhere(roomId, laneKey))]]),
-      }
+      const read = new Map<string, LaneStart>()
+      if (record.byteLength > 0) read.set('', decodeLaneOrder(record, laneWhere(roomId, laneKey)))
+      return { authority: authority.toString(), read }
     },
   }),
   memberLaneStarts: command({
@@ -1603,7 +1689,16 @@ const REDIS_COMMANDS = {
       keys: [headKey(prefix, roomId), memberOrderKey(prefix, roomId, inc, member)],
       argv: [inc, cursor],
     }),
-    parse: (reply, { roomId }): StartRead<{ cursor: string; starts: Array<[string, LaneStart]> }> | 'ended' | null => {
+    parse: (
+      reply,
+      { roomId },
+    ):
+      | StartRead<{
+          cursor: string
+          starts: Array<[string, LaneStart]>
+        }>
+      | 'ended'
+      | null => {
       if (reply === null) return null
       if (isEnded(reply)) return 'ended'
       const [authority, page] = twoOf(list(reply))
@@ -1613,7 +1708,10 @@ const REDIS_COMMANDS = {
         const laneKey = bytes(lane).toString()
         starts.push([laneKey, decodeLaneOrder(bytes(record), laneWhere(roomId, laneKey))])
       })
-      return { authority: bytes(authority).toString(), read: { cursor: bytes(cursor).toString(), starts } }
+      return {
+        authority: bytes(authority).toString(),
+        read: { cursor: bytes(cursor).toString(), starts },
+      }
     },
   }),
   trackLanes: command({
@@ -1639,7 +1737,18 @@ const REDIS_COMMANDS = {
     ...startRead(LANE_MARKS_LUA),
     numberOfKeys: null,
     binaryReply: true,
-    invoke: (prefix, { roomId, inc, lanes, kit }: RoomInc & { lanes: readonly string[]; kit: RoomPlaneKit }) => ({
+    invoke: (
+      prefix,
+      {
+        roomId,
+        inc,
+        lanes,
+        kit,
+      }: RoomInc & {
+        lanes: readonly string[]
+        kit: RoomPlaneKit
+      },
+    ) => ({
       keys: lanes.map((laneKey) => memberOrderKey(prefix, roomId, inc, binaryLaneOf(kit, laneKey).member)),
       argv: lanes,
     }),
@@ -1665,17 +1774,18 @@ const REDIS_COMMANDS = {
     ...startRead(BROADCAST_START_LUA),
     numberOfKeys: 1,
     binaryReply: true,
-    invoke: (prefix, route: BroadcastRoute) => ({ keys: [broadcastSequenceKey(prefix, route.key)], argv: [] }),
+    invoke: (prefix, route: BroadcastRoute) => ({
+      keys: [broadcastSequenceKey(prefix, route.key)],
+      argv: [],
+    }),
     // The lane of a route counts its kind's publishes, in which a hole is a lost message.
     parse: (reply, { key, kind }): StartRead<Map<string, LaneStart>> => {
       const [authority, record] = twoOf(bytesList(reply))
-      return {
-        authority: authority.toString(),
-        read:
-          record.byteLength === 0
-            ? new Map()
-            : new Map([['', decodeBroadcastOrder(record, kind, `the Broadcast key '${key}'`)]]),
+      const read = new Map<string, LaneStart>()
+      if (record.byteLength > 0) {
+        read.set('', decodeBroadcastOrder(record, kind, `the Broadcast key '${key}'`))
       }
+      return { authority: authority.toString(), read }
     },
   }),
   dropPage: command({
@@ -1729,11 +1839,12 @@ const REDIS_COMMANDS = {
           String(exchange.mutations.length),
           String(exchange.expect.length),
           String(counts.length),
-          ...exchange.mutations.flatMap(({ key, bytes, lapsesInMs }) =>
-            bytes === null ? [key, 'del', '', ''] : [key, 'set', toBuffer(bytes), lapseArg(lapsesInMs)],
-          ),
+          ...exchange.mutations.flatMap(({ key, bytes, lapsesInMs }) => {
+            if (bytes === null) return [key, 'del', '', '']
+            return [key, 'set', toBuffer(bytes), lapseArg(lapsesInMs)]
+          }),
           ...exchange.expect.flatMap(({ key, version }) => [key, version ?? '']),
-          ...counts.flatMap(({ key, delta, create }) => [key, String(delta), create ? '1' : '']),
+          ...countsArgv(counts),
         ],
       }
     },
@@ -1784,7 +1895,8 @@ const REDIS_COMMANDS = {
       const mutations = writes.mutations.map(({ key, bytes, lapsesInMs }): OperationPacket['mutations'][number] => {
         if (bytes === null) return [key, 0]
         argv.push(toBuffer(bytes))
-        return lapsesInMs === undefined ? [key, argv.length] : [key, argv.length, lapsesInMs]
+        if (lapsesInMs === undefined) return [key, argv.length]
+        return [key, argv.length, lapsesInMs]
       })
       const retained = members
         .flatMap(({ retained }) => retained)
@@ -1843,11 +1955,9 @@ const REDIS_COMMANDS = {
       }
       const counted = list(reply)
       const commit = text(counted[0])
-      return {
-        kind: 'done',
-        counters: countersOf(counted),
-        commit: commit === 'null' ? null : commitReply(json(commit)),
-      }
+      const counters = countersOf(counted)
+      if (commit === 'null') return { kind: 'done', counters, commit: null }
+      return { kind: 'done', counters, commit: commitReply(json(commit)) }
     },
   }),
   directoryPut: command({
@@ -1856,10 +1966,14 @@ const REDIS_COMMANDS = {
     holds: DIRECTORY_HOLDS,
     lua: DIRECTORY_PUT_LUA,
     numberOfKeys: 3,
-    invoke: (prefix, { roomId, listing, checkAt, minDelayMs }: DirectoryPutInput) => ({
-      keys: [directoryIndexKey(prefix), directoryTagsKey(prefix), directoryChecksKey(prefix)],
-      argv: [roomId, listing, checkAt === Infinity ? '' : String(checkAt), String(minDelayMs)],
-    }),
+    invoke: (prefix, { roomId, listing, checkAt, minDelayMs }: DirectoryPutInput) => {
+      let checkAtArg = ''
+      if (checkAt !== Infinity) checkAtArg = String(checkAt)
+      return {
+        keys: [directoryIndexKey(prefix), directoryTagsKey(prefix), directoryChecksKey(prefix)],
+        argv: [roomId, listing, checkAtArg, String(minDelayMs)],
+      }
+    },
     parse: () => {},
   }),
   directoryDelete: command({
@@ -1885,14 +1999,19 @@ const REDIS_COMMANDS = {
     }),
     parse: (reply) => {
       const entries: { roomId: string; listing: string }[] = []
-      eachPair(list(reply), 0, (roomId, listing) => entries.push({ roomId: text(roomId), listing: text(listing) }))
+      eachPair(list(reply), 0, (roomId, listing) =>
+        entries.push({
+          roomId: text(roomId),
+          listing: text(listing),
+        }),
+      )
       return entries
     },
   }),
 }
 
-/** A head as the scripts store it, JSON: `rev`, `state`, `config` in base64, `inc`, a `lease` whose `until` was minted
- *  from Redis TIME, and `exp`. */
+/** A head as the scripts store it, JSON: `rev`, `state`, `config` in base64, `inc`, a
+ *  `lease` whose `until` was minted from Redis TIME, and `exp`. */
 function publicHead(stored: unknown): RoomHead {
   assert(isObject(stored), 'A stored head is not an object')
   const { rev, state, config, inc, lease, exp } = stored
@@ -1932,8 +2051,8 @@ function commitReply(reply: unknown): CommitReply {
   return { kind, seq, timestamp }
 }
 
-/** The counters a write script returns after its first item, three items each: its key, its value and when it
- *  changed. */
+/** The counters a write script returns after its first item, three items each: its
+ *  key, its value and when it changed. */
 function countersOf(counted: readonly unknown[]): Map<string, CellCounter> {
   const counters = new Map<string, CellCounter>()
   eachTriple(counted, 1, (key, value, changedAt) =>
@@ -1951,7 +2070,9 @@ function encodeNext(next: HeadNext): string {
     config: toBuffer(head.config).toString('base64'),
   }
   if (head.currentInc !== null) payload.inc = head.currentInc
-  if (head.closeLease !== undefined) payload.lease = { id: head.closeLease.id, durationMs: head.closeLease.durationMs }
+  if (head.closeLease !== undefined) {
+    payload.lease = { id: head.closeLease.id, durationMs: head.closeLease.durationMs }
+  }
   if (ttlMs !== undefined) payload.ttlMs = ttlMs
   return JSON.stringify(payload)
 }
@@ -1967,14 +2088,15 @@ function cellsReply(reply: unknown): [string, ...Buffer[]] {
   return [tag.toString(), ...rest]
 }
 
-/** A read's cells, each its key, value, version and whether it lapsed (`CELLS_REPLY_LUA`); with `withBeside`, each
- *  followed by what its reference names. */
+/** A read's cells, each its key, value, version and whether it lapsed
+ *  (`CELLS_REPLY_LUA`); with `withBeside`, each followed by what its reference names. */
 function parseCells(now: Buffer, found: Buffer[], withBeside: boolean): Extract<CellsRead, { kind: 'read' }> {
   const cells = new Map<string, Uint8Array>()
   const versions = new Map<string, string>()
   const lapsed = new Set<string>()
   const beside = new Map<string, Uint8Array | null>()
-  const stride = withBeside ? 6 : 4
+  let stride = 4
+  if (withBeside) stride = 6
   assert(found.length % stride === 0, 'Cells read script returned an unexpected reply')
   for (let i = 0; i < found.length; i += stride) {
     const [key, value, version, lapse, named, target] = found.slice(i, i + stride)
@@ -1986,7 +2108,8 @@ function parseCells(now: Buffer, found: Buffer[], withBeside: boolean): Extract<
     if (!withBeside) continue
     assert(named !== undefined && target !== undefined)
     const tag = named.toString()
-    if (tag !== 'none') beside.set(name, tag === 'cell' ? Uint8Array.from(target) : null)
+    if (tag === 'cell') beside.set(name, Uint8Array.from(target))
+    else if (tag !== 'none') beside.set(name, null)
   }
   const read: Extract<CellsRead, { kind: 'read' }> = {
     kind: 'read',
@@ -2001,21 +2124,37 @@ function parseCells(now: Buffer, found: Buffer[], withBeside: boolean): Extract<
 
 /** A cell's lapse as a script's argument: `''` for one that never lapses. */
 function lapseArg(lapsesInMs: number | undefined): string {
-  return lapsesInMs === undefined ? '' : String(lapsesInMs)
+  if (lapsesInMs === undefined) return ''
+  return String(lapsesInMs)
 }
 
-/** A beside as its script's arguments: `'1'`, then its `of` (empty for every key), reference and target; `''` and three
- *  `''` for none. */
+/** Each count as its script's arguments: its key, its delta, and `'1'` where it creates
+ *  the key, else `''`. */
+function countsArgv(counts: readonly CellCount[]): string[] {
+  const argv: string[] = []
+  for (const { key, delta, create } of counts) {
+    if (create) argv.push(key, String(delta), '1')
+    else argv.push(key, String(delta), '')
+  }
+  return argv
+}
+
+/** A beside as its script's arguments: `'1'`, then its `of` (empty for every key),
+ *  reference and target; `''` and three `''` for none. */
 function besideArgv(beside: CellsBeside | undefined): [string, string, string, string] {
-  return beside === undefined ? ['', '', '', ''] : ['1', beside.of, beside.reference, beside.target]
+  if (beside === undefined) return ['', '', '', '']
+  return ['1', beside.of, beside.reference, beside.target]
 }
 
-/** A start read's reply once the stored head says its incarnation ended: closed, lapsed or replaced. */
+/** A start read's reply once the stored head says its incarnation ended:
+ *  closed, lapsed or replaced. */
 function isEnded(reply: unknown): boolean {
-  return (Buffer.isBuffer(reply) ? reply.toString() : reply) === 'ended'
+  if (Buffer.isBuffer(reply)) return reply.toString() === 'ended'
+  return reply === 'ended'
 }
 
-/** A copy, as a request may go past the call: while the client connects, on a TRYAGAIN retry, or resent after NOSCRIPT. */
+/** A copy, as a request may go past the call: while the client connects, on a
+ *  TRYAGAIN retry, or resent after NOSCRIPT. */
 function toBuffer(bytes: Uint8Array): Buffer {
   return Buffer.from(bytes)
 }
@@ -2026,7 +2165,8 @@ function binaryLaneOf(kit: RoomPlaneKit, laneKey: string): Extract<LaneId, { kin
   return lane
 }
 
-/** Refuses a message over Telefunc's ceiling before it reaches Redis, by the `bytes` its app published. */
+/** Refuses a message over Telefunc's ceiling before it reaches Redis, by
+ *  the `bytes` its app published. */
 function assertPublishable(bytes: number): void {
   if (bytes <= PUBLISH_MAX_BYTES) return
   throw overflowError(bytes)
@@ -2038,8 +2178,9 @@ function overflowError(bytes: number): ChannelOverflowError {
   )
 }
 
-/** A Room commit's ceiling counts what its publisher published, as a broadcast's does, and bounds what Room puts beside
- *  it, which a sender's meta can make as large as it is. */
+/** A Room commit's ceiling counts what its publisher published, as a
+ *  broadcast's does, and bounds what Room puts beside it, which a sender's
+ *  meta can make as large as it is. */
 function assertCommittable({ lane, payload, kit }: Pick<CommitInput, 'lane' | 'payload' | 'kit'>): void {
   if (payload.byteLength <= PUBLISH_MAX_BYTES) return
   const published = kit.publishedBytes(lane, payload)
@@ -2051,15 +2192,31 @@ function assertCommittable({ lane, payload, kit }: Pick<CommitInput, 'lane' | 'p
 }
 
 /** COMMIT's KEYS and ARGV, which OPERATION's commit takes too. */
-function commitInvocation(prefix: string, input: CommitInput): { keys: string[]; argv: (string | Buffer)[] } {
+function commitInvocation(
+  prefix: string,
+  input: CommitInput,
+): {
+  keys: string[]
+  argv: (string | Buffer)[]
+} {
   const { roomId, inc, lane, laneKey, channels, fenceTokens } = input
   assertCommittable(input)
   const retained = retainedKey(prefix, roomId, inc, laneKey)
   const indexed = lane.kind === 'binary' && input.retain
-  const order =
-    lane.kind === 'inbox' || lane.kind === 'binary'
-      ? memberOrderKey(prefix, roomId, inc, lane.member)
-      : orderKey(prefix, roomId, inc, laneKey)
+  let order: string
+  if (lane.kind === 'inbox' || lane.kind === 'binary') {
+    order = memberOrderKey(prefix, roomId, inc, lane.member)
+  } else {
+    order = orderKey(prefix, roomId, inc, laneKey)
+  }
+  let memberRetained = retained
+  let trackRetained = retained
+  if (indexed) {
+    memberRetained = retainedOfKey(prefix, roomId, inc, lane.member)
+    trackRetained = retainedOfTrackKey(prefix, roomId, inc, lane.track)
+  }
+  let trackLanes = order
+  if (lane.kind === 'binary') trackLanes = trackLanesKey(prefix, roomId, inc, lane.track)
   const keys: string[] = []
   keys[COMMIT_KEYS.head] = headKey(prefix, roomId)
   keys[COMMIT_KEYS.order] = order
@@ -2068,10 +2225,10 @@ function commitInvocation(prefix: string, input: CommitInput): { keys: string[];
   keys[COMMIT_KEYS.incarnationKeys] = incarnationKeysKey(prefix, roomId, inc)
   keys[COMMIT_KEYS.cellValues] = cellValuesKey(prefix, roomId, inc)
   keys[COMMIT_KEYS.everyTrackChannel] = channels.everyTrack ?? channels.lane
-  keys[COMMIT_KEYS.memberRetained] = indexed ? retainedOfKey(prefix, roomId, inc, lane.member) : retained
-  keys[COMMIT_KEYS.trackRetained] = indexed ? retainedOfTrackKey(prefix, roomId, inc, lane.track) : retained
+  keys[COMMIT_KEYS.memberRetained] = memberRetained
+  keys[COMMIT_KEYS.trackRetained] = trackRetained
   keys[COMMIT_KEYS.everyMemberChannel] = channels.everyMember ?? channels.lane
-  keys[COMMIT_KEYS.trackLanes] = lane.kind === 'binary' ? trackLanesKey(prefix, roomId, inc, lane.track) : order
+  keys[COMMIT_KEYS.trackLanes] = trackLanes
   keys[COMMIT_KEYS.retainedLanes] = retainedLanesKey(prefix, roomId, inc)
   keys[COMMIT_KEYS.retainedOwners] = retainedOwnersKey(prefix, roomId, inc)
   keys[COMMIT_KEYS.cellLapses] = cellLapsesKey(prefix, roomId, inc)
@@ -2079,7 +2236,8 @@ function commitInvocation(prefix: string, input: CommitInput): { keys: string[];
   argv[COMMIT_ARGS.inc] = inc
   argv[COMMIT_ARGS.laneKind] = lane.kind
   argv[COMMIT_ARGS.closingLease] = input.closingLease ?? ''
-  argv[COMMIT_ARGS.retain] = input.retain ? '1' : '0'
+  if (input.retain) argv[COMMIT_ARGS.retain] = '1'
+  else argv[COMMIT_ARGS.retain] = '0'
   argv[COMMIT_ARGS.payload] = toBuffer(input.payload)
   argv[COMMIT_ARGS.channelFence] = fenceTokens.lane
   argv[COMMIT_ARGS.everyTrackFence] = fenceTokens.everyTrack

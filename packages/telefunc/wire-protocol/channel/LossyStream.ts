@@ -35,12 +35,13 @@ interface LossyHost<U> {
   bytes(unit: U): number
 }
 
-/** A channel's lossy sends, kept in a mailbox until the path has room for them. A page that keeps up gets every value
- *  in order, a healthy burst too: it empties the mailbox. One whose mailbox stays full past a round trip and its slack,
- *  however fast values go out of it, or that granted no more credit, skips: the mailbox keeps only the newest value,
- *  which goes once the path takes it. A value is committed only as it goes, so until then a newer one can take its
- *  place; once its first bytes went, it goes whole. Where the server needs the room, only the newest waits
- *  (`dropStale`). */
+/** A channel's lossy sends, kept in a mailbox until the path has room for them. A page
+ *  that keeps up gets every value in order, a healthy burst too: it empties the mailbox.
+ *  One whose mailbox stays full past a round trip and its slack, however fast values go
+ *  out of it, or that granted no more credit, skips: the mailbox keeps only the newest
+ *  value, which goes once the path takes it. A value is committed only as it goes, so
+ *  until then a newer one can take its place; once its first bytes went, it goes whole.
+ *  Where the server needs the room, only the newest waits (`dropStale`). */
 class LossyStream<U> {
   private readonly host: LossyHost<U>
   /** Its values, oldest first, and the bytes each holds. */

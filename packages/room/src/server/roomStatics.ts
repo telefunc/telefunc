@@ -67,7 +67,8 @@ import { repairRoomIndex } from './store/directory.js'
 import { ROOM_GUARD_USAGE } from './common/constants.js'
 import type { NormalizedRoomOptions } from './lazyRoom.js'
 
-/** A participant as `Room.getParticipants(id)` reads it from the store: its fields, with no room view to act through. */
+/** A participant as `Room.getParticipants(id)` reads it from the store: its
+ *  fields, with no room view to act through. */
 type ParticipantInfo<P extends ParticipantMeta = ParticipantMeta> = Pick<
   RemoteParticipant<P>,
   'id' | 'identity' | 'meta' | 'joinedAt' | 'isConnected'
@@ -99,7 +100,8 @@ function assertRoomId(id: unknown): asserts id is string {
 async function findRoom(store: RoomStore, id: string): Promise<(RoomIncarnation & RoomConfigRecord) | null> {
   assertRoomId(id)
   const config = openConfig(await store.reads.readHead(id))
-  return config === null ? null : { id, ...config }
+  if (config === null) return null
+  return { id, ...config }
 }
 
 async function requireRoom(store: RoomStore, id: string): Promise<RoomIncarnation & RoomConfigRecord> {
@@ -129,8 +131,9 @@ async function getRoom(id: string, tail: boolean): Promise<Room> {
   })
 }
 
-/** A handle on this process's view of the room, with its members: a held view catches up unless it is current; a new
- *  one reads the roster and the meta. Its reads and writes are steps of the call `store` is of. */
+/** A handle on this process's view of the room, with its members: a held view catches up
+ *  unless it is current; a new one reads the roster and the meta. Its reads and writes
+ *  are steps of the call `store` is of. */
 async function openRoom(store: RoomStore, incarnation: RoomIncarnation & RoomConfigRecord): Promise<ServerRoom> {
   const { id } = incarnation
   const held = RoomReplica.of(incarnation.inc)
@@ -140,8 +143,10 @@ async function openRoom(store: RoomStore, incarnation: RoomIncarnation & RoomCon
     requireRoomMeta(store, id, incarnation),
   ])
   const replica = RoomReplica.seeded(id, incarnation, meta, roster.members)
-  // One seeded meanwhile for a join alone has read no roster: its catch-up is a step of the call too.
-  return replica.model.rosterKnown ? replica.handle() : await replica.sharedHandle(store)
+  // One seeded meanwhile for a join alone has read no roster: its catch-up
+  // is a step of the call too.
+  if (replica.model.rosterKnown) return replica.handle()
+  return await replica.sharedHandle(store)
 }
 
 async function requireRoomMeta(store: RoomStore, id: string, config: RoomConfigRecord): Promise<StoredRoomMeta> {
@@ -152,12 +157,14 @@ async function requireRoomMeta(store: RoomStore, id: string, config: RoomConfigR
 
 async function getOrCreateRoom(id: string, options: NormalizedRoomOptions, tail: boolean): Promise<Room> {
   assertRoomId(id)
-  // One account of the call's writes: the create's, or a cleanup it did before it found the room open, and the reap
-  // that opening the room may do.
+  // One account of the call's writes: the create's, or a cleanup it did before it found
+  // the room open, and the reap that opening the room may do.
   return await getRoomPlane().call(async (store) => {
     const result = await tryCreateRoom(store, id, options)
     if (result.kind === 'closing') throw new RoomError('ROOM_CLOSING', `Room is closing: ${id}`)
-    const room = result.kind === 'created' ? result.room : await openRoom(store, { id, ...configFromHead(result.head) })
+    let room: ServerRoom
+    if (result.kind === 'created') room = result.room
+    else room = await openRoom(store, { id, ...configFromHead(result.head) })
     if (tail) await handleOf(room).startTail()
     return room
   })
@@ -173,7 +180,8 @@ type RoomGuardHooks<P extends ParticipantMeta = ParticipantMeta> = {
   onAfterPublish: AfterPublishHook<P>
 }
 
-/** What `Room.guard()` takes: the hooks, and `anyoneCanJoin`, which lets any page join without an `onBeforeJoin`. */
+/** What `Room.guard()` takes: the hooks, and `anyoneCanJoin`, which lets any
+ *  page join without an `onBeforeJoin`. */
 type RoomGuards<P extends ParticipantMeta = ParticipantMeta> = Partial<RoomGuardHooks<P>> & { anyoneCanJoin?: boolean }
 
 /** Each hook `Room.guard()` takes: its type lists every one. */
@@ -223,15 +231,16 @@ async function joinRoom(id: string, options: NormalizedJoinOptions): Promise<Loc
 }
 
 async function listRooms(prefix: string): Promise<RoomInfo[]> {
-  // One account of the call's writes, over every page: a step that fails once a cleanup of a lapsed room or lease was
-  // handed over may have run.
+  // One account of the call's writes, over every page: a step that fails once a cleanup
+  // of a lapsed room or lease was handed over may have run.
   return await getRoomPlane().call(async (store) => {
     const rooms: RoomInfo[] = []
     let cursor: string | undefined
     do {
       const page = await store.reads.directoryList(prefix, cursor)
       cursor = page.cursor
-      // `DIRECTORY_PAGE_SIZE` reads at once, each at its room's authority: a Cloudflare page holds a page per region.
+      // `DIRECTORY_PAGE_SIZE` reads at once, each at its room's authority: a
+      // Cloudflare page holds a page per region.
       for (let at = 0; at < page.entries.length; at += DIRECTORY_PAGE_SIZE) {
         const chunk = page.entries.slice(at, at + DIRECTORY_PAGE_SIZE)
         const listed = await allSettledOrThrow(chunk.map((entry) => listedRoom(store, entry)))
@@ -242,8 +251,8 @@ async function listRooms(prefix: string): Promise<RoomInfo[]> {
   })
 }
 
-/** A directory entry as `Room.list()` lists it, while its listing is repaired; null once the room isn't open. Its
- *  reads and writes are steps of the list's call. */
+/** A directory entry as `Room.list()` lists it, while its listing is repaired; null once
+ *  the room isn't open. Its reads and writes are steps of the list's call. */
 async function listedRoom(store: RoomStore, entry: DirectoryEntry): Promise<RoomInfo | null> {
   const { roomId } = entry
   const head = await store.reads.readHead(roomId)
@@ -267,13 +276,16 @@ async function countListedRoom(store: RoomStore, room: RoomIncarnation): Promise
   try {
     return await reapAndCountPresence(store, room)
   } catch (error) {
-    if (isRoomError(error) && openConfig(await store.reads.readHead(room.id), room.inc) === null) return null
+    if (isRoomError(error) && openConfig(await store.reads.readHead(room.id), room.inc) === null) {
+      return null
+    }
     throw error
   }
 }
 
-/** The room's meta written in a call of its own, then the drop it left (`writeRoomMeta()`) in another: the write answers
- *  for its own commit, and a drop that fails is reported and stays pending for the next meta write or the heartbeat. */
+/** The room's meta written in a call of its own, then the drop it left
+ *  (`writeRoomMeta()`) in another: the write answers for its own commit, and a drop that
+ *  fails is reported and stays pending for the next meta write or the heartbeat. */
 async function writeMeta(id: string, write: RoomMetaWrite): Promise<void> {
   const { inc, dropLeft } = await getRoomPlane().call(async (store) => {
     const room = await requireRoom(store, id)
@@ -291,8 +303,9 @@ async function closeRoom(id: string): Promise<void> {
   if (closed !== null) cancelClose(id, closed)
 }
 
-/** Its reads and writes, a reap of a lapsed lease among them, are steps of the call `store` is of. The call's
- *  `checkBeforeWriting` runs on the members it reads, before it writes (`reapAndReadMembersById`). */
+/** Its reads and writes, a reap of a lapsed lease among them, are steps of the call
+ *  `store` is of. The call's `checkBeforeWriting` runs on the members it reads, before it
+ *  writes (`reapAndReadMembersById`). */
 async function resolveParticipantRef(
   store: RoomStore,
   incarnation: RoomIncarnation,
@@ -308,11 +321,13 @@ async function resolveParticipantRef(
 }
 
 async function removeParticipant(id: string, ref: OwnedParticipantRef, cause: LeaveCause): Promise<void> {
-  // One account of the call's writes: the reap that finding the participant may do, and the evictions.
+  // One account of the call's writes: the reap that finding the
+  // participant may do, and the evictions.
   await getRoomPlane().call(async (store) => {
     const incarnation = await findRoom(store, id)
     if (incarnation === null) {
-      // An `{ identity }` matches nobody in a room that is missing or closed; an `{ id }` names one who isn't there.
+      // An `{ identity }` matches nobody in a room that is missing or closed;
+      // an `{ id }` names one who isn't there.
       if (ref.kind === 'id') throw roomNotFoundError(id)
       return
     }
@@ -362,21 +377,25 @@ async function sendToParticipant(
     const incarnation = await requireRoom(store, id)
     const dms = new DmEnvelopes(message)
     const members = await resolveParticipantRef(store, incarnation, ref, commitFitsBeforeWriting(store, dms))
-    if (ref.kind === 'id') return deliveredOrThrow(id, await sendDm(store, incarnation, ref.id, dms.of(ref.id)))
+    if (ref.kind === 'id') {
+      return deliveredOrThrow(id, await sendDm(store, incarnation, ref.id, dms.of(ref.id)))
+    }
     const receipts: RoomSendReceipt[] = []
     // Each send goes on after another failed, so the failure is told once every one settled.
     await eachInFlight(members, async (member) => {
       const commit = await sendDm(store, incarnation, member.id, dms.of(member.id))
-      // A tab that left since the user's tabs were read is skipped: the others still get the message.
+      // A tab that left since the user's tabs were read is skipped: the
+      // others still get the message.
       if (commit.kind !== 'gone') receipts.push(deliveredOrThrow(id, commit))
     })
     return receipts
   })
 }
 
-/** Each member's DM of `message`. The size check is given the first member's, which that member commits. Every other
- *  member's is encoded at its own commit, as its envelope differs only in the member id, which has one length: the
- *  length is asserted, so the check covers it. */
+/** Each member's DM of `message`. The size check is given the first member's,
+ *  which that member commits. Every other member's is encoded at its own commit,
+ *  as its envelope differs only in the member id, which has one length: the length
+ *  is asserted, so the check covers it. */
 class DmEnvelopes implements CommitsOf {
   private checked: { member: string; envelope: Uint8Array } | null = null
 
@@ -386,7 +405,13 @@ class DmEnvelopes implements CommitsOf {
     const [first] = members
     if (first === undefined) return []
     this.checked ??= { member: first.id, envelope: this.encode(first.id) }
-    return [{ lane: { kind: 'inbox', member: this.checked.member }, payload: this.checked.envelope, kept: 'delivered' }]
+    return [
+      {
+        lane: { kind: 'inbox', member: this.checked.member },
+        payload: this.checked.envelope,
+        kept: 'delivered',
+      },
+    ]
   }
 
   of(member: string): Uint8Array {

@@ -20,8 +20,8 @@ import type { RoomFailure } from './protocol.js'
 import { RoomError, isRoomError } from './RoomError.js'
 import { fieldsOf, numberOf, roomFailureOf, textOf } from './readers.js'
 
-// Error contract: Abort carries its value, RoomError carries a code and a safe message, and bugs are reported on the
-// throwing side and hidden from the caller.
+// Error contract: Abort carries its value, RoomError carries a code and a safe message,
+// and bugs are reported on the throwing side and hidden from the caller.
 
 function roomClosedError(roomId: string): RoomError {
   return new RoomError('ROOM_CLOSED', `Room is closed: ${roomId}`)
@@ -48,8 +48,9 @@ function messageLostError(): RoomError {
 const ROOM_BUG_MESSAGE = 'Internal Server Error — see server logs'
 const CLIENT_ROOM_BUG_MESSAGE = "Internal client room error — see the recipient's client logs"
 
-/** An error as a Room answer carries it: an Abort with its value, a shield's or an overflow's message, a RoomError's
- *  code and message, a bug reported and hidden behind `bugMessage`. */
+/** An error as a Room answer carries it: an Abort with its value, a
+ *  shield's or an overflow's message, a RoomError's code and message, a bug
+ *  reported and hidden behind `bugMessage`. */
 function toRoomFailure(err: unknown, report: (err: unknown) => void, bugMessage: string): RoomFailure {
   if (err instanceof Abort) return { ok: false, kind: 'abort', abortValue: err.abortValue }
   if (isRoomError(err)) return { ok: false, kind: 'error', code: err.code, message: err.message }

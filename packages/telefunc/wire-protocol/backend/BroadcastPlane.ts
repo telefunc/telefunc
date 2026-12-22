@@ -21,7 +21,8 @@ const broadcastSources: SourceRules<BroadcastRoute> = {
   holder: broadcastRouteKey,
 }
 
-/** What core consumes: Broadcast on a driver, its publishes checked, its subscriptions shared by route and host. */
+/** What core consumes: Broadcast on a driver, its publishes checked, its
+ *  subscriptions shared by route and host. */
 class BroadcastPlane {
   private readonly driver: BroadcastDriver
   private readonly subscriptions: SharedSubscriptions<BroadcastRoute>
@@ -37,23 +38,33 @@ class BroadcastPlane {
     payload: BroadcastPayload<Kind>,
   ): ChannelPublishAck | Promise<ChannelPublishAck> {
     const result = this.driver.publish(route, payload)
-    return isPromise(result) ? result.then((receipt) => toAck(route.key, receipt)) : toAck(route.key, result)
+    if (!isPromise(result)) return toAck(route.key, result)
+    return result.then((receipt) => toAck(route.key, receipt))
   }
 
   subscribe<Kind extends BroadcastKind>({ route, listener }: PlaneSubscribeOptions<Kind>): BackendSubscription {
-    return this.subscriptions.subscribe({ source: route, delivers: route.kind, listener: this.fromNow(listener) })
+    return this.subscriptions.subscribe({
+      source: route,
+      delivers: route.kind,
+      listener: this.fromNow(listener),
+    })
   }
 
-  /** `listener`, which gets only what is published from now on: the in-memory backend may still hold publishes made
-   *  before, which it fixed the recipients of as they were made. */
+  /** `listener`, which gets only what is published from now on: the
+   *  in-memory backend may still hold publishes made before, which it fixed
+   *  the recipients of as they were made. */
   fromNow<Listener extends (a: never, b: never) => unknown>(listener: Listener): Listener {
     let live = false
     const gated = this.driver.afterQueued?.(() => {
       live = true
     })
     if (!gated) return listener
-    // Skipped, it answers nothing, as a listener may.
-    return ((a: never, b: never) => (live ? listener(a, b) : undefined)) as Listener
+    const gatedListener = (a: never, b: never) => {
+      // Skipped, it answers nothing, as a listener may.
+      if (!live) return undefined
+      return listener(a, b)
+    }
+    return gatedListener as Listener
   }
 
   dispose(): void {

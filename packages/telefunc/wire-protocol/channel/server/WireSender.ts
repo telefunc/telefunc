@@ -218,7 +218,8 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     mode.queue.seal(last)
   }
 
-  /** The RECONCILED goes ahead of what was held, and that follows, in order; then the lossy values that waited for it. */
+  /** The RECONCILED goes ahead of what was held, and that follows, in order; then
+   *  the lossy values that waited for it. */
   sendReconciled(reconciled: Uint8Array<ArrayBuffer>): void {
     this.owed = false
     if (this.admit(reconciled)) this.hand(reconciled)

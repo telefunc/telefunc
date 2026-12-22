@@ -1,9 +1,10 @@
 export { blobColumn, integerColumn, nullableIntegerColumn, nullableTextColumn, textColumn }
 export type { DurableStorage, SqlBinding, SqlCursor, SqlRow, SqlStore, SqlValue }
 
-// A Durable Object's SQLite storage, as far as Telefunc's Durable Objects and its extensions' use it. Cloudflare's own
-// `ctx.storage` is one as it is. A row's columns are read through the decoders below, which check each value's type as
-// they build a record from it: a row holds what the schema stored, never a type its reader names.
+// A Durable Object's SQLite storage, as far as Telefunc's Durable Objects and its
+// extensions' use it. Cloudflare's own `ctx.storage` is one as it is. A row's columns are
+// read through the decoders below, which check each value's type as they build a record
+// from it: a row holds what the schema stored, never a type its reader names.
 
 /** A column's value, as Cloudflare's SQLite storage gives it. */
 type SqlValue = ArrayBuffer | string | number | null
@@ -51,6 +52,9 @@ function blobColumn(row: SqlRow, column: string): ArrayBuffer {
 }
 
 function columnError(column: string, value: SqlValue | undefined, expected: string): Error {
-  const held = value === undefined ? 'nothing' : value === null ? 'null' : typeof value
+  let held: string
+  if (value === undefined) held = 'nothing'
+  else if (value === null) held = 'null'
+  else held = typeof value
   return new Error(`The SQL column '${column}' holds ${held}, not ${expected}`)
 }

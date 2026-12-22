@@ -12,8 +12,8 @@ import { RoomPlane } from './RoomPlane.js'
 
 const ROOM_PLANE = planeKey<RoomPlaneKey>('telefunc.room.plane')
 
-/** What a backend's Room driver, built outside this package, keys and pages Room's data and records its operations
- *  by. */
+/** What a backend's Room driver, built outside this package, keys and pages Room's
+ *  data and records its operations by. */
 const kit: RoomPlaneKit = {
   encodeLaneKey,
   decodeLaneKey,

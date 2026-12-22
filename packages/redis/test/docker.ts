@@ -17,7 +17,8 @@ function removeContainers(ids: readonly string[]): void {
   try {
     docker('rm', '--force', ...ids)
   } catch (error) {
-    const told = error instanceof Error && 'stderr' in error ? String(error.stderr).trim().split('\n') : []
+    let told: string[] = []
+    if (error instanceof Error && 'stderr' in error) told = String(error.stderr).trim().split('\n')
     if (told.length === 0 || !told.every((line) => /No such container|is already in progress/.test(line))) throw error
   }
 }
@@ -64,7 +65,8 @@ function pullImage(image: string): void {
       return
     } catch (error) {
       if (attempt === 2) {
-        const reason = error instanceof Error ? error.message : String(error)
+        let reason = String(error)
+        if (error instanceof Error) reason = error.message
         throw new Error(`Docker couldn't pull ${image}, tried twice: ${reason}`, { cause: error })
       }
     }

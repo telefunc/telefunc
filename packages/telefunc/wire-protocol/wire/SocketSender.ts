@@ -43,12 +43,14 @@ type Early = {
   bytes: number
 }
 
-/** Sends one WebSocket's frames, each way the same. The small frames one task sends go in one message, with at most
- *  one data frame on a page; a frame larger than a turn allows goes in PIECEs, one per message, between which the
- *  wire's control and other channels' turns go. What the path has no room for waits in its channel's lane (`WireMux`)
- *  for a receipt, so that one channel's backlog holds up no other's. A publish's shared body goes whole right behind
- *  its PUBLISH_TO, or in pieces each a PIECE descriptor and then a message of the body's own bytes. Shared bodies go
- *  separately on sockets that avoid copies or while copies are capped; otherwise small bodies are gathered with their
+/** Sends one WebSocket's frames, each way the same. The small frames one task sends go in
+ *  one message, with at most one data frame on a page; a frame larger than a turn allows
+ *  goes in PIECEs, one per message, between which the wire's control and other channels'
+ *  turns go. What the path has no room for waits in its channel's lane (`WireMux`) for a
+ *  receipt, so that one channel's backlog holds up no other's. A publish's shared body
+ *  goes whole right behind its PUBLISH_TO, or in pieces each a PIECE descriptor and then
+ *  a message of the body's own bytes. Shared bodies go separately on sockets that avoid
+ *  copies or while copies are capped; otherwise small bodies are gathered with their
  *  headers when they fit. */
 class SocketSender implements WireQueue {
   readonly path = new PathEstimate()
@@ -246,8 +248,9 @@ class SocketSender implements WireQueue {
   private handWhole(head: Uint8Array<ArrayBuffer>, body: Uint8Array<ArrayBuffer> | undefined): void {
     this.gather(head, true)
     if (body === undefined) return
-    // Every subscriber's wire sends this same body: where the socket sends it uncopied, it goes alone.
-    // Under a copy cap it goes alone too, so its copy is charged before the next publish takes that room.
+    // Every subscriber's wire sends this same body: where the socket sends it uncopied,
+    // it goes alone. Under a copy cap it goes alone too, so its copy is charged before
+    // the next publish takes that room.
     if (isPublishBody(body[0]) && (!this.copiesOnSend || Number.isFinite(this.owner.copyRoom?.()))) {
       this.flush()
       this.counted(body)

@@ -6,13 +6,15 @@ import { integerColumn, type SqlStore } from './sqlStorage.js'
 const BLOCK_SIZE = 65_536
 type Block = { mark: OrderingInfo; end: number }
 
-/** Reserves sequence numbers in SQLite and spends them in memory. Transactions can undo their in-memory changes. */
+/** Reserves sequence numbers in SQLite and spends them in memory. Transactions can undo
+ *  their in-memory changes. */
 class SequenceBlocks {
   private readonly blocks = new Map<string, Block>()
 
   constructor(private readonly sql: SqlStore) {
     sql.exec(
-      'CREATE TABLE IF NOT EXISTS telefunc_sequence (key TEXT PRIMARY KEY, seq INTEGER NOT NULL, ts INTEGER NOT NULL) WITHOUT ROWID',
+      'CREATE TABLE IF NOT EXISTS telefunc_sequence ' +
+        '(key TEXT PRIMARY KEY, seq INTEGER NOT NULL, ts INTEGER NOT NULL) WITHOUT ROWID',
     )
   }
 
@@ -42,8 +44,10 @@ class SequenceBlocks {
   last(key: string): OrderingInfo | null {
     const block = this.blocks.get(key)
     if (block !== undefined) return block.mark
-    const row = this.sql.exec('SELECT seq, ts FROM telefunc_sequence WHERE key = ?', key).toArray()[0]
-    return row === undefined ? null : { seq: integerColumn(row, 'seq'), timestamp: integerColumn(row, 'ts') }
+    const query = 'SELECT seq, ts FROM telefunc_sequence WHERE key = ?'
+    const row = this.sql.exec(query, key).toArray()[0]
+    if (row === undefined) return null
+    return { seq: integerColumn(row, 'seq'), timestamp: integerColumn(row, 'ts') }
   }
 
   forget(prefix: string, undo?: (() => void)[]): void {

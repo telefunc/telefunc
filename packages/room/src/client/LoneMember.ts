@@ -18,12 +18,14 @@ import { RoomMirror } from './RoomMirror.js'
 import { roomsOf } from './page.js'
 import type { Sender } from '../types.js'
 
-/** A participant stub's channel: it relays the stub's notices, and takes no text publish (one goes as a request). */
+/** A participant stub's channel: it relays the stub's notices, and takes no
+ *  text publish (one goes as a request). */
 type LoneMemberChannel = ClientBroadcast<ParticipantStubNotice, never>
 type LoneMemberOptions = { end: LoneMemberChannel; metadata: ParticipantStubMetadata }
 
-/** A server's `LocalParticipant` that a telefunction returned alone: the page's participant, on a channel of its own
- *  to the participant's stub, and the room it lists its watchers by. */
+/** A server's `LocalParticipant` that a telefunction returned alone: the
+ *  page's participant, on a channel of its own to the participant's stub, and
+ *  the room it lists its watchers by. */
 class LoneMember implements PageLink {
   readonly participant: ClientParticipant
   private readonly end: LoneMemberChannel
@@ -59,8 +61,8 @@ class LoneMember implements PageLink {
     return publishAck(await roomResultValue(this.end._publishBinaryUnreported(framed, stream, lossy)))
   }
 
-  /** Its own meta, as the room accepted it, lands here as its stub's `p-meta` notices of it do; its leave ends it and
-   *  its channel. */
+  /** Its own meta, as the room accepted it, lands here as its stub's `p-meta` notices of
+   *  it do; its leave ends it and its channel. */
   async request(_from: string, req: MemberRequest): Promise<unknown> {
     if (req.__r === 'req-set-meta' || req.__r === 'req-update-meta') {
       const accepted = await request(this.end, req)
@@ -115,9 +117,9 @@ class LoneMember implements PageLink {
   }
 }
 
-/** The room a `me` returned alone lists its watchers by: the roster and presence events its stub sends once someone
- *  receives one of its tracks; it knows nobody before. Its listeners declare nothing: the stub's channel carries no
- *  message of the room. */
+/** The room a `me` returned alone lists its watchers by: the roster and presence events
+ *  its stub sends once someone receives one of its tracks; it knows nobody before. Its
+ *  listeners declare nothing: the stub's channel carries no message of the room. */
 class LoneRoom implements RoomStateOwner {
   readonly mirror: RoomMirror
   readonly remotes: RoomRemotes
