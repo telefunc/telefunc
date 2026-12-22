@@ -165,8 +165,9 @@ class LiveCell<T> implements Live<T> {
   private stale(): void {
     if (this.stops.length === 0) return
     this.stopWatching()
-    for (const { listener } of this.staleCallbacks.list()) if (listener) void runCallback(listener)
+    const callbacks = this.staleCallbacks.list().map((entry) => entry.listener)
     this.staleCallbacks.clear()
+    for (const listener of callbacks) if (listener) void runCallback(listener)
   }
 
   private stopWatching(): void {

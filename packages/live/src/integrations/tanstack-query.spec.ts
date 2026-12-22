@@ -868,7 +868,7 @@ describe('watch()', () => {
       // Offline, it answers with the data the query holds.
       persister: async <C>(queryFn: (context: C) => unknown, context: C, query: Query) => {
         if (onlineManager.isOnline()) return queryFn(context)
-        hits++
+        if (++hits > 1) throw new Error('Second cache hit')
         return query.state.data
       },
     })
@@ -893,9 +893,18 @@ describe('watch()', () => {
     client.unmount()
   })
 
-  it('refetches a watched query while another observer of its key has no queryFn, mounted as its persister restores', async () => {
-    for (const other of [{ queryFn: skipToken }, { enabled: false }] as const) {
-      client = new QueryClient()
+  it('refetches a watched query while another observer of its key is disabled or skips, mounted as its persister restores', async () => {
+    const cases = [
+      { defaultOptions: undefined, other: { queryFn: skipToken } },
+      { defaultOptions: undefined, other: { enabled: false } },
+      {
+        defaultOptions: { queries: { queryFn: () => 999, retry: false } },
+        other: { enabled: false },
+      },
+      { defaultOptions: undefined, other: { enabled: false, queryFn: () => 999 } },
+    ] as const
+    for (const { defaultOptions, other } of cases) {
+      client = new QueryClient({ defaultOptions })
       const { call, values } = telefunction()
       const restored = Promise.withResolvers<void>()
       const observer = new QueryObserver(client, {

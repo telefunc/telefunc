@@ -791,6 +791,9 @@ describe('the onStale() callbacks of a Live on the server', () => {
       const live = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, async () => {
         const rows = await db.select().from(t).where(eq(t.id, 1)).live()
         rows.onStale(() => {
+          void rows.close()
+        })
+        rows.onStale(() => {
           throw thrown
         })
         rows.onStale(async () => {
@@ -804,6 +807,7 @@ describe('the onStale() callbacks of a Live on the server', () => {
       firstChannel(state.channels).listen(() => signals++)
       db.update(t).set({ v: 2 }).where(eq(t.id, 1)).run()
       expect(sqlite.prepare('select v from t where id = 1').get()).toEqual({ v: 2 })
+      expect(live.isClosed).toBe(true)
       expect(signals).toBe(1)
       await vi.waitFor(() => expect(consoleError.mock.calls).toEqual([[thrown], [rejected]]))
     } finally {

@@ -76,7 +76,7 @@ function watch<T, TArgs extends unknown[]>(
     )
     // TanStack Query refetches the query with its own `queryFn`, which must be this one.
     assertUsage(
-      !query || isWatched(query),
+      !query || isWatched(query, queryFn),
       "Pass `watch()` directly as `queryFn`, e.g. `queryFn: watch(onGetTodos, userId)`, not inside another `queryFn`. To transform the data, use TanStack Query's `select` option.",
     )
     // A persister may call the queryFn of a fetch cancelled since.
@@ -110,12 +110,12 @@ function isWatchFn(fn: unknown): boolean {
   return typeof fn === 'function' && Object.hasOwn(fn, WATCH_FN)
 }
 
-/** Whether TanStack Query fetches `query` with a `watch()` function: its `queryFn`, or, when the observer that set its
- *  options last has none (`skipToken`, `enabled: false`), the one of an enabled observer. */
-function isWatched(query: Query): boolean {
-  const { queryFn } = query.options
-  if (typeof queryFn === 'function') return isWatchFn(queryFn)
-  return watchedObserverOptions(query) !== undefined
+/** Whether TanStack Query fetches `query` with a `watch()` function: its `queryFn`, or, when another observer set its
+ *  options last (`skipToken`, `enabled: false`, a client default `queryFn`), an enabled observer holding `fn` directly. */
+function isWatched(query: Query, fn: unknown): boolean {
+  if (isWatchFn(query.options.queryFn)) return true
+  for (const { options } of query.observers) if (options.queryFn === fn && isEnabled(options, query)) return true
+  return false
 }
 
 /** The options of an enabled observer of `query` whose `queryFn` is a `watch()` function. */

@@ -153,8 +153,9 @@ class ClientLive<T> implements Live<T> {
     this.hadStale = true
     if (this.mode === 'change') return this.refetcher.stale()
     // Each is called once: `onStale()` calls the ones given from now on itself.
-    for (const { listener } of this.staleCallbacks.list()) if (listener) void runCallback(listener)
+    const callbacks = this.staleCallbacks.list().map((entry) => entry.listener)
     this.staleCallbacks.clear()
+    for (const listener of callbacks) if (listener) void runCallback(listener)
   }
 
   /** The server closed the channel, or the page lost it: calling the telefunction again opens a new one. */
