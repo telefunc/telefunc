@@ -43,9 +43,9 @@ import { useQuery } from '@tanstack/react-query'
 import { watch } from '@telefunc/live/tanstack-query'
 import { onGetTodos } from './TodoList.telefunc'
 
-function TodoList() {
+function TodoList({ userId }: { userId: number }) {
   const { data: todos } = useQuery({
-    queryKey: ['todos'],
+    queryKey: ['todos', userId],
     queryFn: watch(onGetTodos), // [!code highlight]
   })
   return <ul>{todos?.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
@@ -163,12 +163,12 @@ export async function onGetTodos() {
 
 ### TanStack Query
 
-Pass `watch()` directly as `queryFn` (with any telefunction arguments after it), and use TanStack Query's `select` option to transform the data:
+Pass `watch()` directly as `queryFn` (passing any telefunction arguments after the function, e.g. `watch(onGetTodos, filter)`), and use TanStack Query's `select` option to transform the data:
 
 ```tsx
 const { data: titles } = useQuery({
-  queryKey: ['todos', filter],
-  queryFn: watch(onGetTodos, filter),
+  queryKey: ['todos', userId],
+  queryFn: watch(onGetTodos),
   select: (todos) => todos.map((todo) => todo.text),
 })
 ```
