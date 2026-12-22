@@ -176,13 +176,16 @@ function incarnationInvalidationChannel(prefix: string, roomId: string, inc: str
 }
 /** The directory's keys share their own tag so the tag-guarded delete stays one slot
  *  under Cluster; two prefixes have two tags. */
+function directoryPrefix(prefix: string): string {
+  return `${prefix}room-dir:${hashTag(`${prefix}dir`)}`
+}
 function directoryIndexKey(prefix: string): string {
-  return `${prefix}room-dir:${hashTag(`${prefix}dir`)}:index`
+  return `${directoryPrefix(prefix)}:index`
 }
 function directoryTagsKey(prefix: string): string {
-  return `${prefix}room-dir:${hashTag(`${prefix}dir`)}:tags`
+  return `${directoryPrefix(prefix)}:tags`
 }
 /** Each listed room scored by when it is due, if ever. */
 function directoryChecksKey(prefix: string): string {
-  return `${prefix}room-dir:${hashTag(`${prefix}dir`)}:checks`
+  return `${directoryPrefix(prefix)}:checks`
 }

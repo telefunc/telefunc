@@ -154,7 +154,8 @@ function frameBytes(name: string, args: readonly unknown[]): number {
 function framePieces(name: string, args: readonly unknown[]): (string | Buffer)[] {
   const pieces: (string | Buffer)[] = [frameHead(name, args)]
   for (const arg of args) {
-    pieces.push(`$${Buffer.byteLength(argument(arg), 'utf8')}\r\n`, argument(arg), '\r\n')
+    const piece = argument(arg)
+    pieces.push(`$${Buffer.byteLength(piece, 'utf8')}\r\n`, piece, '\r\n')
   }
   return pieces
 }

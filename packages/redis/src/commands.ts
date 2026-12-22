@@ -85,7 +85,7 @@ const PUBLISH_MAX_BYTES = 28 * 1024 * 1024
 const ROOM_FRAMING_MAX_BYTES = 6 * 1024
 /** How long Redis keeps a head that lapsed open, as long as a closed head's
  *  tombstone lasts: a start read past an outage still tells its incarnation
- *  lapsed from lost (`START_HEAD_LUA`). */
+ *  lapsed from lost (`ROOM_START_LUA`). */
 const HEAD_KEPT_PAST_LAPSE_MS = 60_000
 /** How many incarnations a head remembers ended before its own, newest first: a start
  *  read past an outage in which the room was closed and created again more times than
@@ -288,28 +288,10 @@ end
 // Telefunc didn't write is (`refuseLua`).
 const orderRefusal = (key: string) =>
   refuseLua('ERR', `${key} .. " holds no order record Telefunc writes, or one at the last safe integer"`)
-const countOk = (n: string) => `${n} == math.floor(${n}) and ${n} >= 0 and ${n} < 9007199254740991`
+const countOk = (n: string) => `${n} == math.floor(${n}) and ${n} >= 0 and ${n} < ${TF_MAX_INTEGER}`
 // A missing Broadcast record (new, evicted or flushed) starts at authority time `time`
 // (Redis TIME's pair) in microseconds, above every seq it issued.
 const firstSeqOf = (time: string) => `tonumber(${time}[1]) * 1000000 + tonumber(${time}[2])`
-// Declares seq, text, binary, text_id and binary_id: the Broadcast record at
-// `key`, read and checked, or a missing one's start at `time`. A record the check
-// refuses ends the script with its refusal.
-const broadcastOrderOf = (key: string, time: string) => `
-local seq, text, binary, text_id, binary_id
-do
-  local no_id = string.rep('\\0', 8)
-  seq, text, binary, text_id, binary_id = ${firstSeqOf(time)}, 0, 0, no_id, no_id
-  ${heldCallLua('local raw', 'string', `'GET', ${key}`, key)}
-  if raw then
-    if #raw ~= 40 then ${orderRefusal(key)} end
-    seq, text, binary, text_id, binary_id = struct.unpack('<dddc8c8', raw)
-    if not (${countOk('seq')} and ${countOk('text')} and ${countOk('binary')} and seq >= text + binary
-      and (text == 0) == (text_id == no_id) and (binary == 0) == (binary_id == no_id)) then
-      ${orderRefusal(key)}
-    end
-  end
-end`
 // Declares tf_lane_order(raw): a Room lane's record decoded, place and id, 0 and no id
 // for none, nil for one that `orderRefusal` refuses.
 const ORDER_RECORD_LUA = `
@@ -348,7 +330,19 @@ end
 // It runs on every publish, so it defines no function: its parts are built in.
 const PUBLISH_LUA = `
 local t = redis.call('TIME')
-local ts = ${msOfTime('t')}${broadcastOrderOf('KEYS[1]', 't')}
+local ts = ${msOfTime('t')}
+-- The key's record, or a missing one's start.
+local no_id = string.rep('\\0', 8)
+local seq, text, binary, text_id, binary_id = ${firstSeqOf('t')}, 0, 0, no_id, no_id
+${heldCallLua('local raw', 'string', "'GET', KEYS[1]", 'KEYS[1]')}
+if raw then
+  if #raw ~= 40 then ${orderRefusal('KEYS[1]')} end
+  seq, text, binary, text_id, binary_id = struct.unpack('<dddc8c8', raw)
+  if not (${countOk('seq')} and ${countOk('text')} and ${countOk('binary')} and seq >= text + binary
+    and (text == 0) == (text_id == no_id) and (binary == 0) == (binary_id == no_id)) then
+    ${orderRefusal('KEYS[1]')}
+  end
+end
 seq = seq + 1
 local place, prev
 if ARGV[2] == 'text' then
@@ -367,7 +361,7 @@ return {seq, ts}
 
 // Writes a cell at `version`, lapsing at `lapses_at` (authority time) or never with none,
 // or deletes it with no value; counts a counter cell, appending its key, value and
-// changedAt to `reply` (see CellCount).
+// changedAt to `reply`, if given (see CellCount).
 //   KEYS: [4]=cell-index [5]=values [6]=versions, as every script that uses them
 //   has them, and the lapses at `lapses`
 // `tf_checked`: the counter cells the checks before the first write read, by key:
@@ -383,14 +377,11 @@ local function tf_write(key, value, version, lapses_at)
     redis.call('HSET', KEYS[5], key, value)
     redis.call('HSET', KEYS[6], key, version)
     redis.call('ZADD', KEYS[4], 0, key)
+    redis.call('HSET', ${lapses}, key, lapses_at and string.format('%.0f', lapses_at) or '')
   else
     redis.call('HDEL', KEYS[5], key)
     redis.call('HDEL', KEYS[6], key)
     redis.call('ZREM', KEYS[4], key)
-  end
-  if value then
-    redis.call('HSET', ${lapses}, key, lapses_at and string.format('%.0f', lapses_at) or '')
-  else
     redis.call('HDEL', ${lapses}, key)
   end
 end
@@ -417,6 +408,7 @@ local function tf_count(key, delta, create, version, now, reply)
     counter.changedAt = now
     tf_write(key, string.format('{"value":%d,"changedAt":%d}', counter.value, counter.changedAt), version)
   end
+  if not reply then return end
   reply[#reply + 1] = key
   reply[#reply + 1] = string.format('%d', counter.value)
   reply[#reply + 1] = string.format('%d', counter.changedAt)
@@ -499,7 +491,7 @@ if stored.exp ~= nil then
 end
 if #KEYS > 1 then
   local version = redis.call('INCR', KEYS[2])
-  for at = 3, #ARGV, 3 do tf_count(ARGV[at], tonumber(ARGV[at + 1]), ARGV[at + 2] == '1', version, now, {}) end
+  for at = 3, #ARGV, 3 do tf_count(ARGV[at], tonumber(ARGV[at + 1]), ARGV[at + 2] == '1', version, now) end
   redis.call('SADD', KEYS[3], KEYS[2], KEYS[4], KEYS[5], KEYS[6], KEYS[7])
 end
 return '{"tag":"head","head":' .. encoded .. '}'
@@ -633,13 +625,16 @@ local function tf_authority()
   if type(cluster) == 'table' and cluster.err then return nil, cluster end
   return authority .. ':' .. string.match(cluster, 'cluster_my_epoch:(%d+)')
 end
+local authority, refusal = tf_authority()
+if not authority then return refusal end
 `
 
-// A start read's head check, which goes on only where the stored head names the
-// incarnation ARGV[1] open. It replies 'ended' where the head names it otherwise
+// A Room start read's authority and head check, which goes on only where the stored head
+// names the incarnation ARGV[1] open. It replies 'ended' where the head names it otherwise
 // or among those it replaced (closed, lapsed or recreated), and nil where it
 // doesn't, as after Redis lost its data.
-const START_HEAD_LUA = `local stored = tf_head(redis.call('GET', KEYS[1]), KEYS[1])
+const ROOM_START_LUA = `${HEAD_PRELUDE}${AUTHORITY_LUA}
+local stored = tf_head(redis.call('GET', KEYS[1]), KEYS[1])
 local head = tf_live(stored, tf_now())
 if not head or head.state ~= 'open' or head.inc ~= ARGV[1] then
   if not stored then return false end
@@ -648,19 +643,17 @@ if not head or head.state ~= 'open' or head.inc ~= ARGV[1] then
     if inc == ARGV[1] then return 'ended' end
   end
   return false
-end`
+end
+`
 
 // Read once SUBSCRIBE is acknowledged: a lane subscription is live only while its
 // incarnation is the open head, so one closed or dropped during establishment is never
 // reported ready, and its frames start after its lane's last commit.
 //   KEYS: [1]=head [2]=order: the order hash of an inbox or binary lane's member, or
 //   another lane's own key ARGV: [1]=inc [2]=an inbox or binary lane's key, or ''
-//   Reply: 'ended' or nil as START_HEAD_LUA's, else {authority, the lane's order
+//   Reply: 'ended' or nil as ROOM_START_LUA's, else {authority, the lane's order
 //   record or '' before its first commit}
-const LANE_START_LUA = `${HEAD_PRELUDE}${AUTHORITY_LUA}
-local authority, refusal = tf_authority()
-if not authority then return refusal end
-${START_HEAD_LUA}
+const LANE_START_LUA = `${ROOM_START_LUA}
 local mark
 if ARGV[2] == '' then mark = redis.call('GET', KEYS[2]) else mark = redis.call('HGET', KEYS[2], ARGV[2]) end
 return {authority, mark or ''}
@@ -669,12 +662,9 @@ return {authority, mark or ''}
 // A page of a member's lanes' last commits, inbox included, read as LANE_START_LUA reads
 // one lane's, for its every-track subscription.
 //   KEYS: [1]=head [2]=the member's order hash ARGV: [1]=inc [2]=HSCAN
-//   cursor Reply: 'ended' or nil as START_HEAD_LUA's, else {authority, {next
+//   cursor Reply: 'ended' or nil as ROOM_START_LUA's, else {authority, {next
 //   cursor, {lane key, order record, ...}}}
-const MEMBER_LANE_STARTS_LUA = `${HEAD_PRELUDE}${AUTHORITY_LUA}
-local authority, refusal = tf_authority()
-if not authority then return refusal end
-${START_HEAD_LUA}
+const MEMBER_LANE_STARTS_LUA = `${ROOM_START_LUA}
 return {authority, redis.call('HSCAN', KEYS[2], ARGV[2], 'COUNT', ${LANE_PAGE_SIZE})}
 `
 
@@ -682,11 +672,8 @@ return {authority, redis.call('HSCAN', KEYS[2], ARGV[2], 'COUNT', ${LANE_PAGE_SI
 // for its every-member subscription.
 //   KEYS: [1]=head [2]=the track's lane set
 //   ARGV: [1]=inc [2]=SSCAN cursor
-//   Reply: 'ended' or nil as START_HEAD_LUA's, else {authority, {next cursor, {lane key, ...}}}
-const TRACK_LANES_LUA = `${HEAD_PRELUDE}${AUTHORITY_LUA}
-local authority, refusal = tf_authority()
-if not authority then return refusal end
-${START_HEAD_LUA}
+//   Reply: 'ended' or nil as ROOM_START_LUA's, else {authority, {next cursor, {lane key, ...}}}
+const TRACK_LANES_LUA = `${ROOM_START_LUA}
 return {authority, redis.call('SSCAN', KEYS[2], ARGV[2], 'COUNT', ${LANE_PAGE_SIZE})}
 `
 
@@ -695,8 +682,6 @@ return {authority, redis.call('SSCAN', KEYS[2], ARGV[2], 'COUNT', ${LANE_PAGE_SI
 //   ARGV: [1..]=the lane keys, in KEYS's order
 //   Reply: {authority, {mark, ...}}
 const LANE_MARKS_LUA = `${AUTHORITY_LUA}
-local authority, refusal = tf_authority()
-if not authority then return refusal end
 local marks = {}
 for i = 1, #KEYS do marks[i] = redis.call('HGET', KEYS[i], ARGV[i]) or '' end
 return {authority, marks}
@@ -708,8 +693,6 @@ return {authority, marks}
 //   KEYS: [1]=order (ORDER_RECORD_LUA's Broadcast record) Reply: {authority, the record};
 //   a former master's, '' where the key has none
 const BROADCAST_START_LUA = `${AUTHORITY_LUA}
-local authority, refusal = tf_authority()
-if not authority then return refusal end
 ${heldCallLua('local raw', 'string', `'GET', KEYS[1]`, 'KEYS[1]')}
 if raw or tf_former then return {authority, raw or ''} end
 local t = redis.call('TIME')
@@ -1196,7 +1179,7 @@ if takes_revision then
   end
   for _, count in ipairs(plan.counts) do tf_count(count[1], count[2], count[3], version, now, counters) end
 end
-if #plan.prefixes > 0 or #plan.mutations > 0 or #plan.counts > 0 then
+if takes_revision or #plan.prefixes > 0 then
   redis.call('SADD', incarnation_keys_key, rev_key, cell_index_key, ${OPERATION_KEY.cellValues},
     ${OPERATION_KEY.cellVersions}, ${OPERATION_KEY.cellLapses})
 end
@@ -1434,17 +1417,8 @@ const REDIS_COMMANDS = {
     ) => {
       const { counts = [] } = next
       const inc = next.head.currentInc
-      const keys = [headKey(prefix, roomId)]
-      if (counts.length > 0 && inc !== null) {
-        keys.push(
-          revKey(prefix, roomId, inc),
-          incarnationKeysKey(prefix, roomId, inc),
-          cellIndexKey(prefix, roomId, inc),
-          cellValuesKey(prefix, roomId, inc),
-          cellVersionsKey(prefix, roomId, inc),
-          cellLapsesKey(prefix, roomId, inc),
-        )
-      }
+      let keys = [headKey(prefix, roomId)]
+      if (counts.length > 0 && inc !== null) keys = cellWriteKeys(prefix, { roomId, inc })
       return { keys, argv: [JSON.stringify(expected), encodeNext(next), ...countsArgv(counts)] }
     },
     parse: (reply): HeadExchangeResult => {
@@ -1478,22 +1452,11 @@ const REDIS_COMMANDS = {
       if (sel.kind === 'keys') selected = ['keys', ...sel.keys]
       else selected = ['prefix', sel.prefix]
       return {
-        keys: [
-          headKey(prefix, roomId),
-          cellIndexKey(prefix, roomId, inc),
-          cellValuesKey(prefix, roomId, inc),
-          cellVersionsKey(prefix, roomId, inc),
-          cellLapsesKey(prefix, roomId, inc),
-        ],
+        keys: cellReadKeys(prefix, { roomId, inc }),
         argv: [inc, ...besideArgv(sel.beside), ...selected],
       }
     },
-    parse: (reply): CellsRead => {
-      const [tag, now, ...found] = cellsReply(reply)
-      if (tag === 'stale-incarnation') return { kind: 'stale-incarnation' }
-      assert(now !== undefined, 'Cells read script returned no time')
-      return parseCells(now, found, tag.endsWith(':beside'))
-    },
+    parse: (reply): CellsRead => cellsRead(reply),
   }),
   readExpiringCells: command({
     writes: false,
@@ -1532,26 +1495,11 @@ const REDIS_COMMANDS = {
       if (after === undefined) from = `[${cellPrefix}`
       else from = `(${after}`
       return {
-        keys: [
-          headKey(prefix, roomId),
-          cellIndexKey(prefix, roomId, inc),
-          cellValuesKey(prefix, roomId, inc),
-          cellVersionsKey(prefix, roomId, inc),
-          cellLapsesKey(prefix, roomId, inc),
-        ],
+        keys: cellReadKeys(prefix, { roomId, inc }),
         argv: [inc, from, cellPrefix, String(pageSize), ...besideArgv(beside)],
       }
     },
-    parse: (reply): CellsRead & { after?: string } => {
-      const [tag, now, ...found] = cellsReply(reply)
-      const [kind, withBeside] = tag.split(':')
-      if (kind === 'stale-incarnation') return { kind: 'stale-incarnation' }
-      assert(now !== undefined, 'Cells page script returned no time')
-      if (kind === 'cells') return parseCells(now, found, withBeside !== undefined)
-      const [after, ...cells] = found
-      assert(after !== undefined, 'Cells page script returned no last key')
-      return { ...parseCells(now, cells, withBeside !== undefined), after: after.toString() }
-    },
+    parse: (reply) => cellsRead(reply),
   }),
   laneStart: command({
     writes: false,
@@ -1712,15 +1660,7 @@ const REDIS_COMMANDS = {
     invoke: (prefix, { roomId, inc, exchange }: RoomInc & { exchange: CellsExchange }) => {
       const { counts = [] } = exchange
       return {
-        keys: [
-          headKey(prefix, roomId),
-          revKey(prefix, roomId, inc),
-          incarnationKeysKey(prefix, roomId, inc),
-          cellIndexKey(prefix, roomId, inc),
-          cellValuesKey(prefix, roomId, inc),
-          cellVersionsKey(prefix, roomId, inc),
-          cellLapsesKey(prefix, roomId, inc),
-        ],
+        keys: cellWriteKeys(prefix, { roomId, inc }),
         argv: [
           inc,
           String(exchange.mutations.length),
@@ -1728,7 +1668,7 @@ const REDIS_COMMANDS = {
           String(counts.length),
           ...exchange.mutations.flatMap(({ key, bytes, lapsesInMs }) => {
             if (bytes === null) return [key, 'del', '', '']
-            return [key, 'set', toBuffer(bytes), lapseArg(lapsesInMs)]
+            return [key, 'set', toBuffer(bytes), String(lapsesInMs ?? '')]
           }),
           ...exchange.expect.flatMap(({ key, version }) => [key, version ?? '']),
           ...countsArgv(counts),
@@ -1792,12 +1732,12 @@ const REDIS_COMMANDS = {
           )
           return [laneKey, at]
         })
-      const trackLanes = members
-        .flatMap(({ lanes }) => lanes.filter((key) => kit.decodeLaneKey(key).kind === 'binary'))
-        .map((laneKey): [string, number] => [
-          laneKey,
-          keysAt(trackLanesKey(prefix, roomId, inc, binaryLaneOf(kit, laneKey).track)),
-        ])
+      const trackLanes: OperationPacket['trackLanes'] = []
+      for (const laneKey of members.flatMap(({ lanes }) => lanes)) {
+        const lane = kit.decodeLaneKey(laneKey)
+        if (lane.kind !== 'binary') continue
+        trackLanes.push([laneKey, keysAt(trackLanesKey(prefix, roomId, inc, lane.track))])
+      }
       const expiring = writes.expiring.map(({ key, bytes, ttlMs }): [number, number, number] => {
         argv.push(toBuffer(bytes))
         return [argv.length, ttlMs, keysAt(expiringCellKey(prefix, roomId, inc, key))]
@@ -1854,7 +1794,7 @@ const REDIS_COMMANDS = {
       let checkAtArg = ''
       if (checkAt !== Infinity) checkAtArg = String(checkAt)
       return {
-        keys: [directoryIndexKey(prefix), directoryTagsKey(prefix), directoryChecksKey(prefix)],
+        keys: directoryWriteKeys(prefix),
         argv: [roomId, listing, checkAtArg, String(minDelayMs)],
       }
     },
@@ -1865,7 +1805,7 @@ const REDIS_COMMANDS = {
     script: scriptOf(DIRECTORY_DELETE_LUA),
     numberOfKeys: 3,
     invoke: (prefix, { roomId, listing }: { roomId: string; listing: string }) => ({
-      keys: [directoryIndexKey(prefix), directoryTagsKey(prefix), directoryChecksKey(prefix)],
+      keys: directoryWriteKeys(prefix),
       argv: [roomId, listing],
     }),
     parse: () => {},
@@ -1958,55 +1898,70 @@ function encodeNext(next: HeadNext): string {
   return JSON.stringify(payload)
 }
 
-/** A cells read script's reply (`CELLS_REPLY_LUA`): its tag, then its items. */
-function cellsReply(reply: unknown): [string, ...Buffer[]] {
-  assert(Array.isArray(reply), 'Cells read script returned no array')
-  const items: unknown[] = reply
-  const buffers = items.filter((item): item is Buffer => Buffer.isBuffer(item))
-  assert(buffers.length === items.length, 'Cells read script returned an item that is no bytes')
-  const [tag, ...rest] = buffers
-  assert(tag !== undefined, 'Cells read script returned no tag')
-  return [tag.toString(), ...rest]
-}
-
-/** A read's cells, each its key, value, version and whether it lapsed
- *  (`CELLS_REPLY_LUA`); with `withBeside`, each followed by what its reference names. */
-function parseCells(now: Buffer, found: Buffer[], withBeside: boolean): Extract<CellsRead, { kind: 'read' }> {
-  const cells = new Map<string, Uint8Array>()
-  const versions = new Map<string, string>()
-  const lapsed = new Set<string>()
-  const beside = new Map<string, Uint8Array | null>()
-  let stride = 4
-  if (withBeside) stride = 6
-  assert(found.length % stride === 0, 'Cells read script returned an unexpected reply')
-  for (let i = 0; i < found.length; i += stride) {
-    const [key, value, version, lapse, named, target] = found.slice(i, i + stride)
-    assert(key !== undefined && value !== undefined && version !== undefined && lapse !== undefined)
-    const name = key.toString()
-    cells.set(name, Uint8Array.from(value))
-    versions.set(name, version.toString())
-    if (lapse.toString() === '1') lapsed.add(name)
-    if (!withBeside) continue
-    assert(named !== undefined && target !== undefined)
-    const tag = named.toString()
-    if (tag === 'cell') beside.set(name, Uint8Array.from(target))
-    else if (tag !== 'none') beside.set(name, null)
-  }
-  const read: Extract<CellsRead, { kind: 'read' }> = {
+/** A cells read script's reply: its tag, the time it read at, a full page's last key
+ *  (`after`), then each cell's key, value, version and whether it lapsed, followed under a
+ *  ':beside' tag by what its reference names (`CELLS_REPLY_LUA`). */
+function cellsRead(reply: unknown): CellsRead & { after?: string } {
+  const items = list(reply)
+  const textAt = (at: number) => bytes(items[at]).toString()
+  const [kind, withBeside] = textAt(0).split(':')
+  if (kind === 'stale-incarnation') return { kind }
+  const read: Extract<CellsRead, { kind: 'read' }> & { after?: string } = {
     kind: 'read',
-    cells,
-    versions,
-    now: Number(now.toString()),
-    lapsed,
+    cells: new Map(),
+    versions: new Map(),
+    now: Number(textAt(1)),
+    lapsed: new Set(),
   }
-  if (withBeside) read.beside = beside
+  let first = 2
+  if (kind === 'more') {
+    read.after = textAt(2)
+    first = 3
+  }
+  let stride = 4
+  if (withBeside !== undefined) stride = 6
+  assert((items.length - first) % stride === 0, 'Cells read script returned an unexpected reply')
+  const beside = new Map<string, Uint8Array | null>()
+  for (let at = first; at < items.length; at += stride) {
+    const key = textAt(at)
+    read.cells.set(key, Uint8Array.from(bytes(items[at + 1])))
+    read.versions.set(key, textAt(at + 2))
+    if (textAt(at + 3) === '1') read.lapsed.add(key)
+    if (withBeside === undefined) continue
+    const named = textAt(at + 4)
+    if (named === 'cell') beside.set(key, Uint8Array.from(bytes(items[at + 5])))
+    else if (named !== 'none') beside.set(key, null)
+  }
+  if (withBeside !== undefined) read.beside = beside
   return read
 }
 
-/** A cell's lapse as a script's argument: `''` for one that never lapses. */
-function lapseArg(lapsesInMs: number | undefined): string {
-  if (lapsesInMs === undefined) return ''
-  return String(lapsesInMs)
+/** The KEYS of a script that writes cells beside the head, as `cellWritesLua` has them. */
+function cellWriteKeys(prefix: string, { roomId, inc }: RoomInc): string[] {
+  return [
+    headKey(prefix, roomId),
+    revKey(prefix, roomId, inc),
+    incarnationKeysKey(prefix, roomId, inc),
+    cellIndexKey(prefix, roomId, inc),
+    cellValuesKey(prefix, roomId, inc),
+    cellVersionsKey(prefix, roomId, inc),
+    cellLapsesKey(prefix, roomId, inc),
+  ]
+}
+
+/** The KEYS of a script that reads cells, as `CELLS_REPLY_LUA` has them. */
+function cellReadKeys(prefix: string, { roomId, inc }: RoomInc): string[] {
+  return [
+    headKey(prefix, roomId),
+    cellIndexKey(prefix, roomId, inc),
+    cellValuesKey(prefix, roomId, inc),
+    cellVersionsKey(prefix, roomId, inc),
+    cellLapsesKey(prefix, roomId, inc),
+  ]
+}
+
+function directoryWriteKeys(prefix: string): string[] {
+  return [directoryIndexKey(prefix), directoryTagsKey(prefix), directoryChecksKey(prefix)]
 }
 
 /** Each count as its script's arguments: its key, its delta, and `'1'` where it creates
@@ -2050,11 +2005,7 @@ function binaryLaneOf(kit: RoomPlaneKit, laneKey: string): Extract<LaneId, { kin
  *  the `bytes` its app published. */
 function assertPublishable(bytes: number): void {
   if (bytes <= PUBLISH_MAX_BYTES) return
-  throw overflowError(bytes)
-}
-
-function overflowError(bytes: number): ChannelOverflowError {
-  return new ChannelOverflowError(
+  throw new ChannelOverflowError(
     `Telefunc's Redis backend takes a message of ${PUBLISH_MAX_BYTES} bytes at most, and this one has ${bytes}`,
   )
 }
