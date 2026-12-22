@@ -5,7 +5,7 @@ export {
   REDIS_COMMANDS,
   assertCommittable,
 }
-export type { CommitInput, CommitReply, RedisCommand }
+export type { RedisCommand }
 
 // Every Lua script and the one command table that registers and invokes them.
 
@@ -267,15 +267,14 @@ end
 `
 
 // The ordering frame orderingFrame.ts reads: four u32 big-endian words, the commit's id
-// and its lane predecessor's, then the payload. What goes before it is built into the
-// same string, as each concatenation copies the payload.
+// and its lane predecessor's, then the payload.
 const u64Words = (n: string) => `math.floor(${n} / 4294967296), ${n} % 4294967296`
 const REDIS_ORDERING_FRAME_LUA = `
 local function tf_u64(n)
   return struct.pack('>I4I4', ${u64Words('n')})
 end
-local function tf_ordering_frame(before, seq, ts, id, prev, payload)
-  return before .. tf_u64(seq) .. tf_u64(ts) .. id .. prev .. payload
+local function tf_ordering_frame(seq, ts, id, prev, payload)
+  return tf_u64(seq) .. tf_u64(ts) .. id .. prev .. payload
 end
 `
 
@@ -319,6 +318,23 @@ local function tf_lane_order(raw)
   local place, id = struct.unpack('<dc8', raw)
   if not (${countOk('place')}) or (place == 0) ~= (id == no_id) then return nil end
   return place, id
+end
+`
+
+// What COMMIT and an operation's control commit write alike: a lane's order record, its
+// frame's PUBLISH and the reply. The lane's local subscriptions awaiting the commit find
+// their fence token ahead of its frame, after a byte no frame starts with.
+const COMMIT_PRELUDE = `${REDIS_ORDERING_FRAME_LUA}${ORDER_RECORD_LUA}
+local function tf_order_record(place, id)
+  return struct.pack('<dc8', place, id)
+end
+local function tf_publish(channel, token, frame)
+  if token ~= '' then frame = string.char(${REDIS_DELIVERY_FENCE_BYTE}) .. token .. frame end
+  redis.call('PUBLISH', channel, frame)
+end
+-- '%.0f', as tostring keeps only 14 significant digits.
+local function tf_accepted(seq, now)
+  return string.format('{"kind":"accepted","seq":%.0f,"timestamp":%.0f}', seq, now)
 end
 `
 
@@ -863,29 +879,9 @@ function namesEach<Name extends string>(
 const COMMIT_KEY = luaRefs('KEYS', COMMIT_KEYS)
 const COMMIT_ARG = luaRefs('ARGV', COMMIT_ARGS)
 
-/** Where COMMIT's body reads its keys (`K`) and args (`A`, of the Lua table `args`):
- *  COMMIT's own KEYS and ARGV, or the tables OPERATION hands `tf_commit`, which runs past
- *  OPERATION's own writes (`inOperation`). */
-type CommitLayout = {
-  K: Record<keyof typeof COMMIT_KEYS, string>
-  A: Record<keyof typeof COMMIT_ARGS, string>
-  args: string
-  inOperation: boolean
-}
-/** Where a commit's checks run: in COMMIT's body before its writes, or in
- *  OPERATION before OPERATION's first write. */
-type CheckPhase = 'commit' | 'operation'
-const COMMIT_ALONE: CommitLayout = {
-  K: COMMIT_KEY,
-  A: COMMIT_ARG,
-  args: 'ARGV',
-  inOperation: false,
-}
-
 /** What each of COMMIT's KEYS that its checks name holds, by `COMMIT_KEYS`' names:
  *  an order is a string, or a member lane's order hash. */
 const COMMIT_HOLD = {
-  head: 'string',
   order: 'string|hash',
   retained: 'string',
   incarnationKeys: 'set',
@@ -898,132 +894,45 @@ const COMMIT_HOLD = {
   cellLapses: 'hash',
 } satisfies Partial<Record<keyof typeof COMMIT_KEYS, Hold>>
 
-/** Lua that reads a lane's order record (`ORDER_RECORD_LUA`'s Room lane record)
- *  at `orderKey`, a member lane's under `laneKey` in the order hash, as
- *  `memberLane` tells, into the locals `place`, `id` and `had`: its last commit's
- *  place and id, 0 and no id with none yet, and whether it has one. A record a
- *  later commit couldn't go on from is refused (`orderRefusal`). As the order's
- *  first command, its read is the order's check. */
-function laneOrderLua(orderKey: string, memberLane: string, laneKey: string, [place, id, had]: readonly string[]) {
-  return `local ${place}, ${id}, ${had}
-do
-  local raw
-  if ${memberLane} then raw = redis.pcall('HGET', ${orderKey}, ${laneKey}) else raw = redis.pcall('GET', ${orderKey}) end
-  ${heldReplyLua('raw', COMMIT_HOLD.order, orderKey, `${orderKey} .. " holds no order Telefunc writes for its lane"`)}
-  ${place}, ${id} = tf_lane_order(raw)
-  if not ${place} then ${orderRefusal(orderKey)} end
-  ${had} = raw ~= false
-end`
+/** Lua that takes `raw_order`, what a lane's order record at `orderKey` answered, into the
+ *  locals `base` and `prev`: its last commit's place and id, 0 and no id with none yet. A
+ *  record a later commit couldn't go on from is refused (`orderRefusal`). */
+function laneOrderLua(orderKey: string): string {
+  return `base, prev = tf_lane_order(raw_order)
+if not base then ${orderRefusal(orderKey)} end`
 }
 
-/** The checks of what COMMIT writes after its lane's order
- *  (`ALLOWED_LUA`). Run from OPERATION, past OPERATION's own writes, its
- *  reads and its order's write are checked too. */
-function commitAllowedLua(layout: CommitLayout, phase: CheckPhase) {
-  const { K, A } = layout
-  const memberLane = `(${A.laneKind} == 'inbox' or ${A.laneKind} == 'binary')`
-  let operationChecks = ''
-  if (phase === 'operation') {
-    operationChecks = `tf_allowed('HEXISTS', ${K.cellValues}, '')
-if ${memberLane} then
-  tf_allowed('HGET', ${K.order}, '')
-  tf_allowed('HSET', ${K.order}, '', '')
-else
-  tf_allowed('GET', ${K.order})
-  tf_allowed('SET', ${K.order}, '')
-end
-`
-  }
-  return `${operationChecks}tf_allowed('SADD', ${K.incarnationKeys}, '')
-tf_allowed('PUBLISH', ${K.channel}, '')
-if ${A.laneKind} == 'binary' then
-  tf_allowed('SADD', ${K.trackLanes}, '')
-  tf_allowed('PUBLISH', ${K.everyTrackChannel}, '')
-  tf_allowed('PUBLISH', ${K.everyMemberChannel}, '')
-end
-if ${A.retain} == '1' then
-  tf_allowed('EXISTS', ${K.retained})
-  tf_allowed('SET', ${K.retained}, '')
-  tf_allowed('SADD', ${K.retainedLanes}, '')
-  if ${A.laneKind} == 'binary' then
-    tf_allowed('SADD', ${K.memberRetained}, '')
-    tf_allowed('SADD', ${K.trackRetained}, '')
-  else
-    tf_allowed('HSET', ${K.retainedOwners}, '', '')
-    tf_allowed('HDEL', ${K.retainedOwners}, '')
-  end
-end`
-}
-
-/** The checks of the keys COMMIT writes after its lane's order that no command before
- *  reads, on the commits that write them (`prev`, a Lua name, tells whether the lane has
- *  a commit yet). Run from OPERATION, past OPERATION's own writes, its head and its
- *  required cells' hash are checked too, unless OPERATION's checks cover them. */
-function commitHoldsLua(layout: CommitLayout, prev: string, phase: CheckPhase) {
-  const { K, A, args } = layout
-  let phaseChecks: string
-  if (phase === 'operation') {
-    phaseChecks = `if ${K.head} ~= ${OPERATION_KEY.head} then ${holdsCheckLua(K.head, COMMIT_HOLD.head)} end
-if #${args} > ${COMMIT_ARGS.requiredCells} then
-  ${holdsCheckLua(K.cellValues, COMMIT_HOLD.cellValues)}
-  if ${A.requiredBeside} == '1' then ${holdsCheckLua(K.cellLapses, COMMIT_HOLD.cellLapses)} end
-end
-if ${K.incarnationKeys} ~= ${OPERATION_KEY.incarnationKeys} then
-  ${holdsCheckLua(K.incarnationKeys, COMMIT_HOLD.incarnationKeys)}
-end
-`
-  } else {
-    phaseChecks = `${holdsCheckLua(K.incarnationKeys, COMMIT_HOLD.incarnationKeys)}
-`
-  }
-  return `${phaseChecks}if not ${prev} and ${A.laneKind} == 'binary' then ${holdsCheckLua(K.trackLanes, COMMIT_HOLD.trackLanes)} end
-if ${A.retain} == '1' then
-  ${holdsCheckLua(K.retained, COMMIT_HOLD.retained)}
-  ${holdsCheckLua(K.retainedLanes, COMMIT_HOLD.retainedLanes)}
-  if ${A.laneKind} ~= 'binary' then
-    ${holdsCheckLua(K.retainedOwners, COMMIT_HOLD.retainedOwners)}
-  else
-    ${holdsCheckLua(K.memberRetained, COMMIT_HOLD.memberRetained)}
-    ${holdsCheckLua(K.trackRetained, COMMIT_HOLD.trackRetained)}
-  end
-end`
-}
-
-/** COMMIT's body, where `layout` says. Run from OPERATION, its keys are checked before
- *  OPERATION's first write (`commitHoldsLua`). */
-function commitLua(layout: CommitLayout) {
-  const { K, A, args } = layout
-  let holdsLua = ''
-  if (!layout.inOperation) holdsLua = commitHoldsLua(layout, 'had_commit', 'commit')
-  return `local head_key, order_key, retained_key, channel_key, incarnation_keys_key =
-  ${K.head}, ${K.order}, ${K.retained}, ${K.channel}, ${K.incarnationKeys}
+const COMMIT_LUA = `${ALLOWED_LUA}${HEAD_PRELUDE}${COMMIT_PRELUDE}
+local head_key, order_key, retained_key, incarnation_keys_key =
+  ${COMMIT_KEY.head}, ${COMMIT_KEY.order}, ${COMMIT_KEY.retained}, ${COMMIT_KEY.incarnationKeys}
+local lane_key = ${COMMIT_ARG.laneKey}
 local now = tf_now()
 ${headReadLua('head_key')}
 local head = tf_live_head(raw_head, head_key, now)
 local ok = false
-if head and head.inc == ${A.inc} then
-  if ${A.closingLease} == '' then
+if head and head.inc == ${COMMIT_ARG.inc} then
+  if ${COMMIT_ARG.closingLease} == '' then
     ok = (head.state == 'open')
   else
-    ok = (${A.laneKind} == 'control' and head.state == 'closing' and head.lease ~= nil
-          and head.lease.id == ${A.closingLease} and now <= head.lease['until'])
+    ok = (${COMMIT_ARG.laneKind} == 'control' and head.state == 'closing' and head.lease ~= nil
+          and head.lease.id == ${COMMIT_ARG.closingLease} and now <= head.lease['until'])
   end
 end
 if not ok then return '{"kind":"stale-incarnation"}' end
 -- Each required cell is there, and one under the beside's of has a reference whose target is there, not lapsed: a
 -- cell's lapse field is there exactly while the cell is.
-local required_beside, required_of = ${A.requiredBeside} == '1', ${A.requiredOf}
-for i = ${COMMIT_ARGS.requiredCells + 1}, #${args} do
-  local key = ${args}[i]
-  ${heldCallLua('local present', COMMIT_HOLD.cellValues, `'HEXISTS', ${K.cellValues}, key`, K.cellValues)}
+local required_beside, required_of = ${COMMIT_ARG.requiredBeside} == '1', ${COMMIT_ARG.requiredOf}
+for i = ${COMMIT_ARGS.requiredCells + 1}, #ARGV do
+  local key = ARGV[i]
+  ${heldCallLua('local present', COMMIT_HOLD.cellValues, `'HEXISTS', ${COMMIT_KEY.cellValues}, key`, COMMIT_KEY.cellValues)}
   local held = present == 1
   if held and required_beside and string.sub(key, 1, #required_of) == required_of then
-    local named = redis.call('HGET', ${K.cellValues}, ${A.requiredReference} .. string.sub(key, #required_of + 1))
+    local named = redis.call('HGET', ${COMMIT_KEY.cellValues}, ${COMMIT_ARG.requiredReference} .. string.sub(key, #required_of + 1))
     held = false
     if named then
-      local target = ${A.requiredTarget} .. named
-      ${heldCallLua('local raw_lapse', COMMIT_HOLD.cellLapses, `'HGET', ${K.cellLapses}, target`, K.cellLapses)}
-      ${lapsedLua('lapsed', 'raw_lapse', 'now', `${K.cellLapses} .. ' of ' .. target`)}
+      local target = ${COMMIT_ARG.requiredTarget} .. named
+      ${heldCallLua('local raw_lapse', COMMIT_HOLD.cellLapses, `'HGET', ${COMMIT_KEY.cellLapses}, target`, COMMIT_KEY.cellLapses)}
+      ${lapsedLua('lapsed', 'raw_lapse', 'now', `${COMMIT_KEY.cellLapses} .. ' of ' .. target`)}
       held = raw_lapse ~= false and not lapsed
     end
   end
@@ -1032,65 +941,91 @@ for i = ${COMMIT_ARGS.requiredCells + 1}, #${args} do
   end
 end
 
-local member_lane = ${A.laneKind} == 'inbox' or ${A.laneKind} == 'binary'
-${laneOrderLua('order_key', 'member_lane', A.laneKey, ['base', 'prev', 'had_commit'])}
-local seq = base + 1
-${commitAllowedLua(layout, 'commit')}
-${holdsLua}
--- tostring keeps only 14 significant digits.
-local seq_text = string.format('%.0f', seq)
-local ts_text = string.format('%.0f', now)
+local binary = ${COMMIT_ARG.laneKind} == 'binary'
+local member_lane = binary or ${COMMIT_ARG.laneKind} == 'inbox'
+local retain = ${COMMIT_ARG.retain} == '1'
+local raw_order, base, prev
 if member_lane then
-  redis.call('HSET', order_key, ${A.laneKey}, struct.pack('<dc8', seq, ${A.id}))
+  raw_order = redis.pcall('HGET', order_key, lane_key)
 else
-  redis.call('SET', order_key, struct.pack('<dc8', seq, ${A.id}))
+  raw_order = redis.pcall('GET', order_key)
+end
+${heldReplyLua('raw_order', COMMIT_HOLD.order, 'order_key', 'order_key .. " holds no order Telefunc writes for its lane"')}
+${laneOrderLua('order_key')}
+local seq = base + 1
+local first_binary = binary and not raw_order
+-- The calls past the first write, then the keys they reach that no command above read.
+tf_allowed('SADD', incarnation_keys_key, '')
+tf_allowed('PUBLISH', ${COMMIT_KEY.channel}, '')
+if binary then
+  tf_allowed('SADD', ${COMMIT_KEY.trackLanes}, '')
+  tf_allowed('PUBLISH', ${COMMIT_KEY.everyTrackChannel}, '')
+  tf_allowed('PUBLISH', ${COMMIT_KEY.everyMemberChannel}, '')
+end
+if retain then
+  tf_allowed('EXISTS', retained_key)
+  tf_allowed('SET', retained_key, '')
+  tf_allowed('SADD', ${COMMIT_KEY.retainedLanes}, '')
+  if binary then
+    tf_allowed('SADD', ${COMMIT_KEY.memberRetained}, '')
+    tf_allowed('SADD', ${COMMIT_KEY.trackRetained}, '')
+  else
+    tf_allowed('HSET', ${COMMIT_KEY.retainedOwners}, '', '')
+    tf_allowed('HDEL', ${COMMIT_KEY.retainedOwners}, '')
+  end
+end
+${holdsCheckLua('incarnation_keys_key', COMMIT_HOLD.incarnationKeys)}
+if first_binary then ${holdsCheckLua(COMMIT_KEY.trackLanes, COMMIT_HOLD.trackLanes)} end
+if retain then
+  ${holdsCheckLua('retained_key', COMMIT_HOLD.retained)}
+  ${holdsCheckLua(COMMIT_KEY.retainedLanes, COMMIT_HOLD.retainedLanes)}
+  if binary then
+    ${holdsCheckLua(COMMIT_KEY.memberRetained, COMMIT_HOLD.memberRetained)}
+    ${holdsCheckLua(COMMIT_KEY.trackRetained, COMMIT_HOLD.trackRetained)}
+  else
+    ${holdsCheckLua(COMMIT_KEY.retainedOwners, COMMIT_HOLD.retainedOwners)}
+  end
+end
+if member_lane then
+  redis.call('HSET', order_key, lane_key, tf_order_record(seq, ${COMMIT_ARG.id}))
+else
+  redis.call('SET', order_key, tf_order_record(seq, ${COMMIT_ARG.id}))
 end
 redis.call('SADD', incarnation_keys_key, order_key)
-if not had_commit and ${A.laneKind} == 'binary' then
-  redis.call('SADD', ${K.trackLanes}, ${A.laneKey})
-  redis.call('SADD', incarnation_keys_key, ${K.trackLanes})
+if first_binary then
+  redis.call('SADD', ${COMMIT_KEY.trackLanes}, lane_key)
+  redis.call('SADD', incarnation_keys_key, ${COMMIT_KEY.trackLanes})
 end
-local frame = tf_ordering_frame('', seq, now, ${A.id}, prev, ${A.payload})
-if ${A.retain} == '1' then
+local frame = tf_ordering_frame(seq, now, ${COMMIT_ARG.id}, prev, ${COMMIT_ARG.payload})
+if retain then
   -- A lane holding a retained frame is already indexed: its frame and index entries leave together.
   if redis.call('EXISTS', retained_key) == 0 then
-    redis.call('SADD', incarnation_keys_key, retained_key, ${K.retainedLanes})
-    redis.call('SADD', ${K.retainedLanes}, ${A.laneKey})
-    if ${A.laneKind} == 'binary' then
-      redis.call('SADD', ${K.memberRetained}, ${A.laneKey})
-      redis.call('SADD', ${K.trackRetained}, ${A.laneKey})
-      redis.call('SADD', incarnation_keys_key, ${K.memberRetained}, ${K.trackRetained})
+    redis.call('SADD', incarnation_keys_key, retained_key, ${COMMIT_KEY.retainedLanes})
+    redis.call('SADD', ${COMMIT_KEY.retainedLanes}, lane_key)
+    if binary then
+      redis.call('SADD', ${COMMIT_KEY.memberRetained}, lane_key)
+      redis.call('SADD', ${COMMIT_KEY.trackRetained}, lane_key)
+      redis.call('SADD', incarnation_keys_key, ${COMMIT_KEY.memberRetained}, ${COMMIT_KEY.trackRetained})
     end
   end
   redis.call('SET', retained_key, frame)
-  if ${A.laneKind} ~= 'binary' then
-    if ${A.owner} == '' then
-      redis.call('HDEL', ${K.retainedOwners}, ${A.laneKey})
+  if not binary then
+    if ${COMMIT_ARG.owner} == '' then
+      redis.call('HDEL', ${COMMIT_KEY.retainedOwners}, lane_key)
     else
-      redis.call('HSET', ${K.retainedOwners}, ${A.laneKey}, ${A.owner})
-      redis.call('SADD', incarnation_keys_key, ${K.retainedOwners})
+      redis.call('HSET', ${COMMIT_KEY.retainedOwners}, lane_key, ${COMMIT_ARG.owner})
+      redis.call('SADD', incarnation_keys_key, ${COMMIT_KEY.retainedOwners})
     end
   end
 end
--- The lane's local subscriptions awaiting the commit find their fence token ahead of its frame, after a byte no frame
--- starts with.
-local lane_message = frame
-if ${A.fenceToken} ~= '' then
-  lane_message = string.char(${REDIS_DELIVERY_FENCE_BYTE}) .. ${A.fenceToken} .. frame
+tf_publish(${COMMIT_KEY.channel}, ${COMMIT_ARG.fenceToken}, frame)
+if binary then
+  local fan_in = struct.pack('>I2', #lane_key) .. lane_key .. frame
+  redis.call('PUBLISH', ${COMMIT_KEY.everyTrackChannel}, fan_in)
+  redis.call('PUBLISH', ${COMMIT_KEY.everyMemberChannel}, fan_in)
 end
-redis.call('PUBLISH', channel_key, lane_message)
-if ${A.laneKind} == 'binary' then
-  local fan_in = struct.pack('>I2', #${A.laneKey}) .. ${A.laneKey} .. frame
-  redis.call('PUBLISH', ${K.everyTrackChannel}, fan_in)
-  redis.call('PUBLISH', ${K.everyMemberChannel}, fan_in)
-end
-return '{"kind":"accepted","seq":' .. seq_text .. ',"timestamp":' .. ts_text .. '}'
+return tf_accepted(seq, now)
 `
-}
-
-const COMMIT_LUA = `${ALLOWED_LUA}${HEAD_PRELUDE}
-${REDIS_ORDERING_FRAME_LUA}${ORDER_RECORD_LUA}
-${commitLua(COMMIT_ALONE)}`
 
 // Deletes one lane's retained frame. `member` and `track` are the retained
 // lanes of a binary lane's member and its track; another lane repeats
@@ -1116,11 +1051,11 @@ end
 // and retained binary frames the executor read: the prefix drops, the mutations and
 // counts at the incarnation's next revision, the members' lane orders, their retained
 // binary frames and the semantic frame of each that owns it as the script finds it, the
-// track lane sets of the members' binary lanes, then its commit, as COMMIT commits.
+// track lane sets of the members' binary lanes, then its control commit.
 //   KEYS: `OPERATION_KEYS`, then the keys the plan gives the index of ARGV:
 //   [1]=inc [2]=the plan, an `OperationPacket` as JSON (its type says what
 //   each field holds and where its KEYS
-//         and ARGV are), then the bytes and COMMIT's ARGV the plan gives the index of
+//         and ARGV are), then the bytes the plan gives the index of
 const OPERATION_KEYS = {
   head: 0,
   rev: 1,
@@ -1136,16 +1071,6 @@ const OPERATION_KEYS = {
   cellLapses: 9,
 } as const
 const OPERATION_KEY = luaRefs('KEYS', OPERATION_KEYS)
-/** The KEYS and ARGV of the commit an operation carries, as OPERATION's
- *  tables CK and CA hold them. */
-const COMMIT_IN_OPERATION_KEY = luaRefs('CK', COMMIT_KEYS)
-const COMMIT_IN_OPERATION_ARG = luaRefs('CA', COMMIT_ARGS)
-const COMMIT_IN_OPERATION: CommitLayout = {
-  K: COMMIT_IN_OPERATION_KEY,
-  A: COMMIT_IN_OPERATION_ARG,
-  args: 'CA',
-  inOperation: true,
-}
 const OPERATION_HOLD = {
   incarnationKeys: 'set',
   cellIndex: 'zset',
@@ -1173,10 +1098,7 @@ function planHoldsLua(field: 'retained' | 'trackLanes' | 'expiring', at: number)
   return `for _, entry in ipairs(plan.${field}) do\n  ${checks.join('\n  ')}\nend`
 }
 
-const OPERATION_LUA = `${ALLOWED_LUA}${HEAD_PRELUDE}${REDIS_ORDERING_FRAME_LUA}${ORDER_RECORD_LUA}${cellWritesLua(OPERATION_KEY.cellLapses)}${RETAINED_DELETE_FN_LUA}
-local function tf_commit(CK, CA)
-${commitLua(COMMIT_IN_OPERATION)}
-end
+const OPERATION_LUA = `${ALLOWED_LUA}${HEAD_PRELUDE}${COMMIT_PRELUDE}${cellWritesLua(OPERATION_KEY.cellLapses)}${RETAINED_DELETE_FN_LUA}
 ${jsonLua('plan', 'ARGV[2]', "'the operation'")}
 local rev_key, incarnation_keys_key = ${OPERATION_KEY.rev}, ${OPERATION_KEY.incarnationKeys}
 local cell_index_key, retained_lanes_key = ${OPERATION_KEY.cellIndex}, ${OPERATION_KEY.retainedLanes}
@@ -1194,11 +1116,6 @@ for _, member in ipairs(plan.members) do
   if lanes ~= member[2] then return '{"kind":"conflict"}' end
   ${heldCallLua('local retained', OPERATION_PLAN_HOLDS.members[1], "'SCARD', KEYS[member[4] + 1]", 'KEYS[member[4] + 1]')}
   if retained ~= member[3] then return '{"kind":"conflict"}' end
-end
-local CK, CA = {}, {}
-if plan.commit[1] then
-  for i = 1, ${Object.keys(COMMIT_KEYS).length} do CK[i] = KEYS[plan.commit[1] + i - 1] end
-  for i = plan.commit[2], #ARGV do CA[#CA + 1] = ARGV[i] end
 end
 tf_cell_writes_allowed()
 tf_allowed('INCR', rev_key)
@@ -1223,8 +1140,12 @@ for _, lane in ipairs(plan.trackLanes) do
   tf_allowed('SCARD', KEYS[lane[2]])
 end
 for _, cell in ipairs(plan.expiring) do tf_allowed('SET', KEYS[cell[3]], '', 'PX', '1') end
-if plan.commit[1] then
-${commitAllowedLua(COMMIT_IN_OPERATION, 'operation')}
+local commit_keys, commit_argv = plan.commit[1], plan.commit[2]
+local order_key, base, prev
+if commit_keys then
+  order_key = KEYS[commit_keys]
+  tf_allowed('SET', order_key, '')
+  tf_allowed('PUBLISH', KEYS[commit_keys + 1], '')
 end
 -- What a later write could fail on, checked before the first.
 for _, cell in ipairs(plan.expiring) do
@@ -1238,11 +1159,9 @@ for _, count in ipairs(plan.counts) do
   local delta = count[2]
   ${countableLua(OPERATION_KEY.cellValues, 'count[1]', 'delta')}
 end
-if plan.commit[1] then
-  local commit_kind = ${COMMIT_IN_OPERATION_ARG.laneKind}
-  local commit_member_lane = commit_kind == 'inbox' or commit_kind == 'binary'
-  ${laneOrderLua(COMMIT_IN_OPERATION_KEY.order, 'commit_member_lane', COMMIT_IN_OPERATION_ARG.laneKey, ['commit_base', 'commit_prev', 'commit_had'])}
-  ${commitHoldsLua(COMMIT_IN_OPERATION, 'commit_had', 'operation')}
+if commit_keys then
+  ${heldCallLua('local raw_order', 'string', "'GET', order_key", 'order_key')}
+  ${laneOrderLua('order_key')}
 end
 -- The keys the writes below reach that no command above read: the cell keys a write reaches unread, the members'
 -- dropped frames and lane sets, and the expiring cells.
@@ -1298,7 +1217,14 @@ for _, lane in ipairs(plan.trackLanes) do
 end
 for _, cell in ipairs(plan.expiring) do redis.call('SET', KEYS[cell[3]], ARGV[cell[1]], 'PX', cell[2]) end
 local commit = 'null'
-if plan.commit[1] then commit = tf_commit(CK, CA) end
+if commit_keys then
+  local payload, token, id = ARGV[commit_argv], ARGV[commit_argv + 1], ARGV[commit_argv + 2]
+  local seq = base + 1
+  redis.call('SET', order_key, tf_order_record(seq, id))
+  redis.call('SADD', incarnation_keys_key, order_key)
+  tf_publish(KEYS[commit_keys + 1], token, tf_ordering_frame(seq, now, id, prev, payload))
+  commit = tf_accepted(seq, now)
+end
 return {commit, unpack(counters)}
 `
 
@@ -1410,8 +1336,9 @@ type CommitReply =
   | { kind: 'stale-cell'; index: number }
   | { kind: 'accepted'; seq: number; timestamp: number }
 
+type AcceptedReply = Extract<CommitReply, { kind: 'accepted' }>
 /** A commit as the driver hands it on: a required cell that doesn't hold by its key. */
-type CommitOutcome = StaleCommit | Extract<CommitReply, { kind: 'accepted' }>
+type CommitOutcome = StaleCommit | AcceptedReply
 
 /** OPERATION_LUA's ARGV[2], as JSON: what the plan read and wrote. A `keys` number
  *  is where the entry's KEYS start, and `invoke` alone decides the order of the
@@ -1439,9 +1366,13 @@ type OperationPacket = {
   trackLanes: [lane: string, keys: number][]
   /** Each expiring cell: its bytes' index in ARGV, its TTL, and its KEY. */
   expiring: [argv: number, ttlMs: number, keys: number][]
-  /** Where COMMIT's KEYS and ARGV start; empty without a commit. */
+  /** The control commit's KEYS, its lane's order and channel, and its ARGV: the payload,
+   *  the fence token and the commit's id; empty without a commit. */
   commit: [keys: number, argv: number] | []
 }
+
+/** An operation's commit on `kit.OPERATION_COMMIT_LANE`, by that lane's route. */
+type ControlCommit = Pick<CommitInput, 'laneKey' | 'channels' | 'payload' | 'fenceToken'>
 
 /** What OPERATION applies: an operation's writes, the version each cell its plan read was
  *  at ('' while absent), each member it drops with the lanes its order hash had and the
@@ -1450,14 +1381,14 @@ type OperationInput = RoomInc & {
   writes: OperationWrites
   reads: ReadonlyMap<string, string>
   members: readonly { member: string; lanes: readonly string[]; retained: readonly string[] }[]
-  commit: CommitInput | null
+  commit: ControlCommit | null
   kit: RoomPlaneKit
 }
 
 type OperationOutcome =
   | StaleIncarnation
   | { kind: 'conflict' }
-  | { kind: 'done'; counters: Map<string, CellCounter>; commit: CommitReply | null }
+  | { kind: 'done'; counters: Map<string, CellCounter>; commit: AcceptedReply | null }
 
 const REDIS_COMMANDS = {
   publish: command({
@@ -1871,9 +1802,10 @@ const REDIS_COMMANDS = {
       })
       let commitAt: OperationPacket['commit'] = []
       if (commit !== null) {
-        const invocation = commitInvocation(prefix, commit)
-        commitAt = [keysAt(...invocation.keys), argv.length + 1]
-        argv.push(...invocation.argv)
+        const { laneKey, channels, payload, fenceToken } = commit
+        assertCommittable({ lane: kit.OPERATION_COMMIT_LANE, payload, kit })
+        commitAt = [keysAt(orderKey(prefix, roomId, inc, laneKey), channels.lane), argv.length + 1]
+        argv.push(toBuffer(payload), fenceToken, toBuffer(drawCommitId()))
       }
       const packet: OperationPacket = {
         expect: [...reads],
@@ -1904,10 +1836,12 @@ const REDIS_COMMANDS = {
         return { kind }
       }
       const counted = list(reply)
-      const commit = text(counted[0])
       const counters = countersOf(counted)
-      if (commit === 'null') return { kind: 'done', counters, commit: null }
-      return { kind: 'done', counters, commit: commitReply(json(commit)) }
+      const committed = json(counted[0])
+      if (committed === null) return { kind: 'done', counters, commit: null }
+      const commit = commitReply(committed)
+      assert(commit.kind === 'accepted', 'Operation script refused its commit past its first write')
+      return { kind: 'done', counters, commit }
     },
   }),
   directoryPut: command({
@@ -2136,7 +2070,7 @@ function assertCommittable({ lane, payload, kit }: Pick<CommitInput, 'lane' | 'p
   )
 }
 
-/** COMMIT's KEYS and ARGV, which OPERATION's commit takes too. */
+/** COMMIT's KEYS and ARGV. */
 function commitInvocation(
   prefix: string,
   input: CommitInput,

@@ -23,8 +23,6 @@ function controlPayload(input: unknown, id: string): Uint8Array | undefined {
   if (typeof input !== 'object' || input === null || !('roomId' in input) || input.roomId !== id) return undefined
   if (!('commit' in input) || typeof input.commit !== 'object' || input.commit === null) return undefined
   const { commit } = input
-  if (!('lane' in commit) || typeof commit.lane !== 'object' || commit.lane === null) return undefined
-  if (!('kind' in commit.lane) || commit.lane.kind !== 'control') return undefined
   return 'payload' in commit && commit.payload instanceof Uint8Array ? commit.payload : undefined
 }
 

@@ -57,7 +57,7 @@ import {
   type CommitChannels,
   type CommitRoute,
 } from './keys.js'
-import { LANE_PAGE_SIZE, REDIS_COMMANDS, assertCommittable, type CommitInput, type CommitReply } from './commands.js'
+import { LANE_PAGE_SIZE, REDIS_COMMANDS, assertCommittable } from './commands.js'
 import { decodeLaneOrder, laneWhere, type LaneStart, type StartRead, type Starts } from './orderRecord.js'
 import { assert } from './assert.js'
 import type { RedisConnection } from './RedisConnection.js'
@@ -274,20 +274,7 @@ class RedisRoomDriver implements RoomDriver {
     const { laneKey, channels } = commitRoute(this.connection.prefix, { roomId, inc, lane }, this.kit)
     const operate = async (payload: Uint8Array) => {
       const fence = this.connection.subscriptions.prepareFence(channels.lane)
-      const commit: CommitInput = {
-        roomId,
-        inc,
-        lane,
-        laneKey,
-        channels,
-        payload,
-        retain: false,
-        owner: undefined,
-        closingLease: undefined,
-        required: undefined,
-        fenceToken: fence.token,
-        kit: this.kit,
-      }
+      const commit = { laneKey, channels, payload, fenceToken: fence.token }
       const run = () => this.connection.run(REDIS_COMMANDS.operation, { ...input, commit })
       try {
         if (!isCluster(this.connection.client)) return { fence, outcome: await run() }
@@ -303,12 +290,8 @@ class RedisRoomDriver implements RoomDriver {
       fence.cancel()
       return outcome
     }
-    const commit = fencedCommit(outcome.commit, fence)
-    if (commit === null) {
-      assert(outcome.commit === null) // the script found the incarnation open
-      return { kind: 'done', counters: outcome.counters }
-    }
-    return { kind: 'done', counters: outcome.counters, commit }
+    assert(outcome.commit !== null)
+    return { kind: 'done', counters: outcome.counters, commit: fencedCommit(outcome.commit, fence) }
   }
 
   commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult> {
@@ -442,7 +425,9 @@ class RedisRoomDriver implements RoomDriver {
       fence?.cancel()
       throw error
     }
-    return fencedCommit(reply, fence) ?? reply
+    if (reply.kind === 'accepted') return fencedCommit(reply, fence)
+    fence?.cancel()
+    return reply
   }
 
   async readLaneOrder(roomId: string, inc: string, lane: LaneId): Promise<{ seq: number } | null> {
@@ -635,16 +620,10 @@ function commitWaitRule({ lane, everyTrack, everyMember }: CommitChannels): Wait
   return { queue: lane, channels, failsOn: channels, budget: everyTrack }
 }
 
-/** An accepted commit, with the delivery its frame's fence token proves; null for any
- *  other reply, which cancels the fence. */
-function fencedCommit(reply: CommitReply | CommitResult | null, fence: DeliveryFence | null): CommitAccepted | null {
-  if (reply?.kind !== 'accepted') {
-    fence?.cancel()
-    return null
-  }
-  const accepted: CommitAccepted = { kind: 'accepted', seq: reply.seq, timestamp: reply.timestamp }
-  if (fence !== null) accepted.delivery = fence.delivery
-  return accepted
+/** An accepted commit, with the delivery its frame's fence token proves. */
+function fencedCommit(accepted: CommitAccepted, fence: DeliveryFence | null): CommitAccepted {
+  if (fence === null) return accepted
+  return { ...accepted, delivery: fence.delivery }
 }
 
 /** The turn a Cluster's commits to one lane take. */
