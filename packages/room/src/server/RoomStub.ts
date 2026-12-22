@@ -48,6 +48,7 @@ import {
   type BinaryWants,
   type TrackWants,
 } from './lanes/binaryWants.js'
+import type { PageMembers } from './lanes/PageIndex.js'
 import { RoomError } from '../shared/errors.js'
 import {
   leaveCauseToWire,
@@ -278,7 +279,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
     return this.members.get(member) === false
   }
 
-  atPage(suppressed: ReadonlySet<string>, held: ReadonlySet<string>): void {
+  atPage({ suppressed, held }: PageMembers): void {
     this.suppressed = suppressed
     this.pageHeld = held
   }

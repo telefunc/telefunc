@@ -1,5 +1,5 @@
 export { PageIndex }
-export type { PageEnd }
+export type { PageEnd, PageMembers }
 
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import type { RoomModel } from '../../shared/RoomModel.js'
@@ -24,11 +24,18 @@ interface PageEnd {
   selfSuppressed(): Iterable<string>
   /** Whether `member` is one of `selfSuppressed()`. */
   suppresses(member: string): boolean
-  /** Its page's members whose own messages it doesn't get back, and all
-   *  members its page holds: live sets kept current. */
-  atPage?(suppressed: ReadonlySet<string>, held: ReadonlySet<string>): void
+  /** It is at a page with these members from now on. */
+  atPage?(page: PageMembers): void
   /** Its page's last participant of the room was removed, with `cause`. */
   pageRemoved?(cause: LeaveCause): void
+}
+
+/** A page's members, in live sets kept current. */
+type PageMembers = {
+  /** Those whose own messages none of its ends gets back. */
+  suppressed: ReadonlySet<string>
+  /** All those its ends hold. */
+  held: ReadonlySet<string>
 }
 
 /** A page's ends here, the participants they hold, those whose own
@@ -94,7 +101,7 @@ class PageIndex {
     else page = getOrCreate(this.pageOfKey, key, () => newPage(key))
     this.pageOf.set(end, page)
     page.ends.add(end)
-    end.atPage?.(page.suppressed, page.held)
+    end.atPage?.(page)
     for (const member of page.suppressed) suppressed.add(member)
     this.reportAgain(page)
     this.readHolders(page, suppressed)
