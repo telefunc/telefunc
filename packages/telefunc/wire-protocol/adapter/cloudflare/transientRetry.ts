@@ -16,22 +16,31 @@ import { hasProp } from '../../../utils/hasProp.js'
  *  them drawn as `100 ms × random × 2^n`. */
 const TRANSIENT_ATTEMPTS = 3
 const TRANSIENT_BACKOFF_BASE_MS = 100
-/** Cloudflare's runtime starts none of a call's own retries more than 10 s after the call. A retry of ours starts none
- *  later either, from the first attempt; an overload pause and a lease write's deadline last as long. */
+/** Cloudflare's runtime starts none of a call's own retries more than 10 s after the
+ *  call. A retry of ours starts none later either, from the first attempt; an overload
+ *  pause and a lease write's deadline last as long. */
 const CLOUDFLARE_RETRY_WINDOW_MS = 10_000
 
-/** The properties Workers RPC marks an error it threw across with, which a copy of the error returned across it loses. */
-type ErrorMarks = { remote?: boolean; retryable?: boolean; overloaded?: boolean; durableObjectId?: string }
-/** An error, as it was caught, to be returned across Workers RPC: its marks travel beside it, and `restoredError()`
- *  puts them back on it where the loss is thrown. */
+/** The properties Workers RPC marks an error it threw across with, which a copy of the
+ *  error returned across it loses. */
+type ErrorMarks = {
+  remote?: boolean
+  retryable?: boolean
+  overloaded?: boolean
+  durableObjectId?: string
+}
+/** An error, as it was caught, to be returned across Workers RPC: its marks travel beside
+ *  it, and `restoredError()` puts them back on it where the loss is thrown. */
 type CarriedError = { error: unknown; marks: ErrorMarks }
 
-/** A call that was never sent: its caller had stopped wanting it, its deadline had passed, or its target was paused for
- *  the overload that is its `cause`. */
+/** A call that was never sent: its caller had stopped wanting it, its deadline had
+ *  passed, or its target was paused for the overload that is its `cause`. */
 class CallNotSent extends Error {
   readonly reason: 'unwanted' | 'past its deadline' | 'paused'
   constructor(target: string, reason: CallNotSent['reason'], cause?: unknown) {
-    super(`A call to the Durable Object '${target}' was not sent: ${reason}`, cause === undefined ? {} : { cause })
+    const message = `A call to the Durable Object '${target}' was not sent: ${reason}`
+    if (cause === undefined) super(message, {})
+    else super(message, { cause })
     this.reason = reason
   }
 }
@@ -107,5 +116,6 @@ function carriedError(error: unknown): CarriedError {
 
 /** The error `carried` holds, with the marks a return across Workers RPC took off it put back. */
 function restoredError({ error, marks }: CarriedError): unknown {
-  return error instanceof Error ? Object.assign(error, marks) : error
+  if (error instanceof Error) return Object.assign(error, marks)
+  return error
 }

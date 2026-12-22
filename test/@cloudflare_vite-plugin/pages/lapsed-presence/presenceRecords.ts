@@ -6,10 +6,11 @@ import { LEASE_CALL_DEADLINE_MS, LEASE_RENEW_EVERY_MS } from 'telefunc/__interna
  *  recorded: past the presence's 90 s (`LEASE_TTL_MS`), so that lease lapses (see +server.ts). */
 const LAPSED_PRESENCE_REFUSED_FOR_MS = 100_000
 
-/** The latest a `lapsed-presence:` subscriber's presence is recorded again, from when its subscription is up. Its
- *  session's refresh timer starts then and ticks every `LEASE_RENEW_EVERY_MS`. The first tick once the authority's
- *  refusals end renews, by a call waited on for `LEASE_RENEW_EVERY_MS`, finds the presence lapsed, and holds it again,
- *  by a call waited on for `LEASE_CALL_DEADLINE_MS`. */
+/** The latest a `lapsed-presence:` subscriber's presence is recorded again, from when its
+ *  subscription is up. Its session's refresh timer starts then and ticks every
+ *  `LEASE_RENEW_EVERY_MS`. The first tick once the authority's refusals end renews, by a
+ *  call waited on for `LEASE_RENEW_EVERY_MS`, finds the presence lapsed, and holds it
+ *  again, by a call waited on for `LEASE_CALL_DEADLINE_MS`. */
 const LAPSED_PRESENCE_RECORDED_AGAIN_WITHIN_MS =
   Math.ceil(LAPSED_PRESENCE_REFUSED_FOR_MS / LEASE_RENEW_EVERY_MS) * LEASE_RENEW_EVERY_MS +
   LEASE_RENEW_EVERY_MS +

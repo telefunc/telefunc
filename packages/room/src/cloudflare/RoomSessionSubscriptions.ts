@@ -36,7 +36,8 @@ const ROOM_SESSION = Symbol.for('telefunc.room.cloudflareSession')
 const REGISTER_RETRY_MIN_MS = 100
 const REGISTER_RETRY_MAX_MS = 5_000
 
-/** The Room subscriptions of the session DO whose call this is, null outside a session DO's call. */
+/** The Room subscriptions of the session DO whose call this is, null outside a session
+ *  DO's call. */
 function currentRoomSessionSubscriptions(): RoomSessionSubscriptions | null {
   return hostLocal<RoomSessionSubscriptions | null>(ROOM_SESSION, ({ id }) => {
     if (id === null) return null
@@ -67,8 +68,9 @@ class RoomSessionSubscriptions {
     this.member = member
   }
 
-  /** The lane's frames reach `receiver` in the bucket named by its route or the operation carrying it. A later
-   *  subscription takes over the lane, including frames committed under this one's lease. */
+  /** The lane's frames reach `receiver` in the bucket named by its route or the operation
+   *  carrying it. A later subscription takes over the lane, including frames committed
+   *  under this one's lease. */
   subscribe({ roomId, inc, lane, registeredBy }: RoomSubscriptionSource, receiver: BackendReceiver): DriverAttempt {
     const { bucket } = this.member
     assert(bucket !== null, 'A Room subscription registers from a session that knows its bucket')
@@ -172,10 +174,9 @@ class RoomSessionSubscriptions {
     invoke: Invoke<CloudflareRoomAuthorityStub, T> | Promise<Invoke<CloudflareRoomAuthorityStub, T>>,
     options?: CallOptions,
   ): Promise<T> {
-    return this.member.links.call(this.authorityTarget(roomId), viewedInvoke(roomAuthorityStub, invoke), {
-      opensLink: true,
-      ...options,
-    })
+    const target = this.authorityTarget(roomId)
+    const viewed = viewedInvoke(roomAuthorityStub, invoke)
+    return this.member.links.call(target, viewed, { opensLink: true, ...options })
   }
 
   async commitLane(
@@ -208,8 +209,8 @@ class RoomSessionSubscriptions {
     return this.member.links.pausedFor(this.authorityTarget(roomId).name)
   }
 
-  /** A registration or removal of a route at the room's authority, through its link, with this session's grant there
-   *  and its next order. */
+  /** A registration or removal of a route at the room's authority, through its link, with
+   *  this session's grant there and its next order. */
   writeRoute<T>(
     roomId: string,
     write: (authority: CloudflareRoomAuthorityStub, order: LeaseOrder) => Promise<T | 'regrant'>,

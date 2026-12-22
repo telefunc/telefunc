@@ -46,7 +46,8 @@ const CLOUDFLARE_BUCKETS: readonly string[] = DEFAULT_BROADCAST_BUCKETS
 
 /** Broadcast's regions, as an extension's Durable Object sends through them. */
 type CloudflareRegions = {
-  /** Sends to session DOs through relays where needed; a relay waits for its members only for owed deliveries. */
+  /** Sends to session DOs through relays where needed; a relay waits for its members only
+   *  for owed deliveries. */
   forward(
     key: string,
     delivery: BroadcastDelivery,
@@ -78,7 +79,8 @@ type CloudflarePlaneKit = {
  *  code running in it uses it. */
 type CloudflareMember = {
   readonly links: CloudflareLinks
-  /** The bucket the session was placed in, from the request that reached it; null before one did. */
+  /** The bucket the session was placed in, from the request that reached it; null before
+   *  one did. */
   readonly bucket: string | null
   /** This incarnation of the session DO, as a driver's `hostKey()`. */
   readonly hostKey: string

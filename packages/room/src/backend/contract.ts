@@ -159,10 +159,11 @@ type HeadExchangeResult =
  *  (a DM's reply, a leave's handoff). */
 type CommitKept = 'delivered' | 'stored'
 
-/** `bytes: null` deletes the cell. With `lapsesInMs`, the cell lapses that long after the write, by the authority's
- *  clock (at once where it is negative): a read then lists it among `lapsed`, and a commit that requires it as a
- *  target refuses (`RequiredCells`). A write without it leaves a cell that never lapses. Writing a live lapsing cell
- *  again with the same bytes renews it. */
+/** `bytes: null` deletes the cell. With `lapsesInMs`, the cell lapses that long after the
+ *  write, by the authority's clock (at once where it is negative): a read then lists it
+ *  among `lapsed`, and a commit that requires it as a target refuses (`RequiredCells`). A
+ *  write without it leaves a cell that never lapses. Writing a live lapsing cell again
+ *  with the same bytes renews it. */
 type CellMutation = { key: string; bytes: Uint8Array | null; lapsesInMs?: number }
 
 /** For each cell under `of` it returns, a read also reads the cell `reference` + that key
@@ -181,9 +182,10 @@ function cellSelection(sel: CellSelector): CellSelection {
   return { kind: 'prefix', prefix: sel.prefix, beside }
 }
 
-/** The cells found, each with its version, and the authority time of the read; or the incarnation is no longer the
- *  head's. A write gives each cell it writes a version that cell never had in its incarnation. A write that leaves a
- *  live lapsing cell's bytes and lapse length as they are only moves its lapse, and may keep its version. */
+/** The cells found, each with its version, and the authority time of the read; or the
+ *  incarnation is no longer the head's. A write gives each cell it writes a version that
+ *  cell never had in its incarnation. A write that leaves a live lapsing cell's bytes and
+ *  lapse length as they are only moves its lapse, and may keep its version. */
 type CellsRead =
   | {
       kind: 'read'
@@ -224,7 +226,8 @@ type CellsExchangeResult =
  *  lapsed. A commit that finds one that doesn't hold is `stale-cell`, with its key. */
 type RequiredCells = { keys: string[]; beside?: CellsBeside }
 
-/** `owner`: with `retain`, the member the frame is from; `dropMemberLanes()` of that member drops it. */
+/** `owner`: with `retain`, the member the frame is from;
+ *  `dropMemberLanes()` of that member drops it. */
 type CommitOptions = {
   lossy?: boolean
   retain?: boolean
@@ -265,8 +268,8 @@ type StaleCommit = StaleIncarnation | { kind: 'stale-cell'; key: string }
 
 // A lossy commit did not reach the authority, so it took no sequence number.
 type DroppedCommit = { kind: 'dropped' }
-/** A lossy commit that a newer one of its lane replaced before it reached the authority: it has the newer one's receipt,
- *  and a refusal of the newer one refuses it too. */
+/** A lossy commit that a newer one of its lane replaced before it reached the authority:
+ *  it has the newer one's receipt, and a refusal of the newer one refuses it too. */
 type ReplacedCommit = { kind: 'replaced'; seq: number; timestamp: number }
 type CommitResult = CommitAccepted | StaleCommit | DroppedCommit | ReplacedCommit
 
@@ -392,8 +395,9 @@ type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
    *  rejects with, and returns otherwise: the store's size rule for that write, for a
    *  call that must know it before it writes anything else. */
   assertCommittable(lane: LaneId, payload: Uint8Array, kept: CommitKept): void
-  /** The lane's last commit's seq; null before its first, or once its incarnation or member is gone. Exact for control
-   *  lanes; block-reserving backends may return a higher reserved seq after a restart. */
+  /** The lane's last commit's seq; null before its first, or once its incarnation or
+   *  member is gone. Exact for control lanes; block-reserving backends may return a
+   *  higher reserved seq after a restart. */
   readLaneOrder(roomId: string, inc: string, lane: LaneId): Promise<{ seq: number } | null>
   readRetained(roomId: string, inc: string, lane: LaneId): Promise<RetainedFrame | null>
   /** The lanes holding a retained frame; with `of`, only that member's or that track's

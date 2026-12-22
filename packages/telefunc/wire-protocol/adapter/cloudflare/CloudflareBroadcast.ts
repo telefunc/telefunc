@@ -49,8 +49,9 @@ type AuthorityCall<T> = {
   options?: CallOptions
 }
 
-/** A delivery to copy to `members`. With `settled`, a relay answers once its members took it, with `intake` once it
- *  took it itself; `lossy-publish` is `intake`, and a direct delivery's loss isn't reported, as it logged that itself. */
+/** A delivery to copy to `members`. With `settled`, a relay answers once its members took
+ *  it, with `intake` once it took it itself; `lossy-publish` is `intake`, and a direct
+ *  delivery's loss isn't reported, as it logged that itself. */
 type Forwarding = {
   key: string
   delivery: BroadcastDelivery
@@ -65,8 +66,9 @@ type CloudflareBroadcastOptions = {
   getNamespace: () => BroadcastNamespace
 }
 
-/** The Cloudflare Broadcast driver of the isolate: where each key's authority and each bucket's relays live, and
- *  their RPC handlers. Each session DO subscribes through its own `CloudflareBroadcastMember`. */
+/** The Cloudflare Broadcast driver of the isolate: where each key's authority and each
+ *  bucket's relays live, and their RPC handlers. Each session DO subscribes through its
+ *  own `CloudflareBroadcastMember`. */
 class CloudflareBroadcast {
   private readonly baseInstanceName: string
   private readonly scale: CloudflareScale | undefined
@@ -87,17 +89,16 @@ class CloudflareBroadcast {
   async publish(route: BroadcastRoute, payload: BroadcastPayload): Promise<PublishResult> {
     const member = currentCloudflareSession()?.broadcast
     const links = member?.links ?? this.links()
-    const request = {
-      key: route.key,
-      kind: route.kind,
-      payload: typeof payload === 'string' ? payload : ownBinaryPayload(payload),
-    }
+    let owned: BroadcastPayload = payload
+    if (typeof payload !== 'string') owned = ownBinaryPayload(payload)
+    const request = { key: route.key, kind: route.kind, payload: owned }
     const authority = { name: this.authorityName(route.key), hint: member?.bucket ?? undefined }
     const frame = { kind: 'publish', request } as const
     const barrier = route.key
     try {
       if (isLossy(payload)) {
-        const outcome = await links.send(authority, frame, { slot: broadcastRouteKey(route), barrier })
+        const slot = broadcastRouteKey(route)
+        const outcome = await links.send(authority, frame, { slot, barrier })
         if (outcome.kind === 'dropped') {
           throw new Error(`Cloudflare dropped a queued lossy publish for '${route.key}'.`)
         }
@@ -116,11 +117,13 @@ class CloudflareBroadcast {
   callAuthority<T>({ links, name, locationHint, invoke, options }: AuthorityCall<T>): Promise<T> {
     const view = (peer: TelefuncExtensionStub) =>
       extensionStub<BroadcastLeaseMethods>(peer, BROADCAST_LEASE_EXTENSION, LEASE_METHODS)
-    return links.call({ name, hint: locationHint ?? undefined }, viewedInvoke(view, invoke), options)
+    const target = { name, hint: locationHint ?? undefined }
+    return links.call(target, viewedInvoke(view, invoke), options)
   }
 
-  /** At the key's authority: sequences the publish, reads its presence and forwards it, all in one synchronous turn,
-   *  so forwards leave through this DO's links in `seq` order. */
+  /** At the key's authority: sequences the publish, reads its presence and forwards it,
+   *  all in one synchronous turn, so forwards leave through this DO's links in `seq`
+   *  order. */
   async publishToSubscribers(
     authorityState: CloudflareBroadcastAuthorityState,
     links: Links,
@@ -130,18 +133,20 @@ class CloudflareBroadcast {
     const route = { key, kind }
     const { info, presence } = authorityState.sequencedPresence(route, Date.now())
     const lossy = isLossy(payload)
-    const forwarding = this.forward(links, {
-      key,
-      delivery: { routes: [route], payload, info, lossy: lossy ? true : undefined },
-      members: presence,
-      mode: lossy ? 'lossy-publish' : 'settled',
-    })
+    const delivery: BroadcastDelivery = { routes: [route], payload, info, lossy: undefined }
+    let mode: Forwarding['mode'] = 'settled'
+    if (lossy) {
+      delivery.lossy = true
+      mode = 'lossy-publish'
+    }
+    const forwarding = this.forward(links, { key, delivery, members: presence, mode })
     if (lossy) {
       links.track(reportLostPublish(key, forwarding))
       return { kind: 'published', info }
     }
     const loss = await forwarding
-    return loss === null ? { kind: 'published', info } : { kind: 'lost', ...loss }
+    if (loss === null) return { kind: 'published', info }
+    return { kind: 'lost', ...loss }
   }
 
   /** Copies a delivery once across each bucket, directly or through its relay. */
@@ -162,10 +167,12 @@ class CloudflareBroadcast {
       reason ??= loss.reason
     }
     await Promise.all(Array.from(membersByBucket, count))
-    return reason === undefined ? null : { lost, total, reason }
+    if (reason === undefined) return null
+    return { lost, total, reason }
   }
 
-  /** Copies a delivery to `members`, of the bucket `name`, directly or through its relay: what of it they lost. */
+  /** Copies a delivery to `members`, of the bucket `name`, directly or through its relay:
+   *  what of it they lost. */
   private async forwardInBucket(
     links: Links,
     { forwarding, name, members }: { forwarding: Forwarding; name: string; members: string[] },
@@ -176,10 +183,12 @@ class CloudflareBroadcast {
     try {
       if (count === 0) {
         const loss = await deliverToMembers(links, members, delivery)
-        return mode === 'lossy-publish' ? null : loss
+        if (mode === 'lossy-publish') return null
+        return loss
       }
       const relay = { name: this.relayName(key, bucket, count), hint: bucket }
-      const settled = mode === 'settled' ? true : undefined
+      let settled: true | undefined
+      if (mode === 'settled') settled = true
       const frame = { kind: 'forward', delivery, members, settled } as const
       const { slot, barrier } = deliveryOrder(delivery)
       if (delivery.lossy !== true) return await links.send(relay, frame, { barrier })
@@ -192,7 +201,8 @@ class CloudflareBroadcast {
   regions(links: Links): CloudflareRegions {
     return {
       forward: async (key, delivery, members) => {
-        const mode = delivery.owed === true ? 'settled' : 'intake'
+        let mode: Forwarding['mode'] = 'intake'
+        if (delivery.owed === true) mode = 'settled'
         const loss = await this.forward(links, { key, delivery, members, mode })
         if (loss !== null) throw lostDeliveryError(key, loss)
       },
@@ -212,7 +222,10 @@ class CloudflareBroadcast {
 
   links(keepAlive?: (task: Promise<void>) => void): Links {
     return new Links({
-      peer: ({ name, hint, byId }) => (byId === true ? this.stubById(name) : this.stubByName(name, hint ?? null)),
+      peer: ({ name, hint, byId }) => {
+        if (byId === true) return this.stubById(name)
+        return this.stubByName(name, hint ?? null)
+      },
       keepAlive,
     })
   }
@@ -226,7 +239,8 @@ class CloudflareBroadcast {
     return `${this.baseInstanceName}:broadcast:${locationBucket}:${bucketShardOrdinal}`
   }
 
-  /** Hinted with `locationFallback` outside a session: Cloudflare places a DO on its first `get()`, for good. */
+  /** Hinted with `locationFallback` outside a session: Cloudflare places a DO on its
+   *  first `get()`, for good. */
   private stubByName(name: string, locationHint: string | null): TelefuncBroadcastStub {
     const namespace = this.getNamespace()
     return namespace.get(namespace.idFromName(name), {
@@ -258,16 +272,19 @@ async function deliverToMembers(
   return reportLostDeliveries(`Cloudflare Broadcast delivery of '${keys}'`, outcomes)
 }
 
-/** A delivery's order on the links, by its first route: a lossy one replaces an older one of its route, and every one
- *  keeps the order of its key, or lane, across both kinds. */
+/** A delivery's order on the links, by its first route: a lossy one replaces an older one
+ *  of its route, and every one keeps the order of its key, or lane, across both kinds. */
 function deliveryOrder({ routes }: BroadcastDelivery): { slot: string; barrier: string } {
-  const route = routes[0]!
+  const route = routes[0]
+  assert(route !== undefined)
   return { slot: broadcastRouteKey(route), barrier: route.key }
 }
 
-/** What a lossy frame answered when it went itself: a newer frame that replaced it answers for both. */
+/** What a lossy frame answered when it went itself: a newer frame that replaced it
+ *  answers for both. */
 function sentAnswer<T>(outcome: LossyOutcome<T>): T | null {
-  return outcome.kind === 'sent' ? outcome.answer : null
+  if (outcome.kind === 'sent') return outcome.answer
+  return null
 }
 
 async function reportUnexpectedLoss(delivering: Promise<ForwardLoss | null>): Promise<void> {
@@ -287,8 +304,9 @@ async function reportLostPublish(key: string, forwarding: Promise<DeliveryLoss |
   }
 }
 
-/** Logs the deliveries that failed, with the first one's reason; returns how many were lost, with the routes a member
- *  DO had no receiver for, and why, or null where none was. */
+/** Logs the deliveries that failed, with the first one's reason; returns how many were
+ *  lost, with the routes a member DO had no receiver for, and why, or null where none
+ *  was. */
 function reportLostDeliveries(delivery: string, outcomes: PromiseSettledResult<number | null>[]): ForwardLoss | null {
   let failed = 0
   let missing = 0

@@ -14,13 +14,15 @@ import { hasProp } from '../../../utils/hasProp.js'
 import { integerColumn, nullableIntegerColumn, textColumn, type SqlStore } from './sqlStorage.js'
 import { CallNotSent, CallTimedOut, CLOUDFLARE_RETRY_WINDOW_MS, isOverloaded, isRetryable } from './transientRetry.js'
 
-// A Durable Object's leases at an authority (a Room route, a Broadcast presence): one row per scope and holder DO. A
-// call can reach the authority any time after it was sent, so the authority tells a late write from a current one by
-// a grant it issued to the holder, never by a time. Each register and removal carries the holder's grant and its own
-// sequence number. Writes under an expired grant or before the row's latest order leave the lease alone. A register
-// with the exact order of its row repeats the original answer. Delivery lapses after 90 seconds without activity in
-// this run, and a lapse is stored once seen, so a later run keeps it. The holder and its rows can be reclaimed when its
-// grant and every durable checkpoint have expired.
+// A Durable Object's leases at an authority (a Room route, a Broadcast presence): one row
+// per scope and holder DO. A call can reach the authority any time after it was sent, so
+// the authority tells a late write from a current one by a grant it issued to the holder,
+// never by a time. Each register and removal carries the holder's grant and its own
+// sequence number. Writes under an expired grant or before the row's latest order leave
+// the lease alone. A register with the exact order of its row repeats the original
+// answer. Delivery lapses after 90 seconds without activity in this run, and a lapse is
+// stored once seen, so a later run keeps it. The holder and its rows can be reclaimed
+// when its grant and every durable checkpoint have expired.
 
 const LEASE_TTL_MS = 90_000
 const LEASE_RENEW_EVERY_MS = LEASE_TTL_MS / 3
@@ -163,7 +165,8 @@ class Leases<Recipient> {
     const fence = this.readFence(scope, holder)
     if (fence === null) {
       this.sql.exec(
-        'INSERT INTO telefunc_lease (scope, holder, lease, grant_id, seq, bucket, expires_at) VALUES (?, ?, ?, ?, ?, ?, 0)',
+        'INSERT INTO telefunc_lease (scope, holder, lease, grant_id, seq, bucket, expires_at) ' +
+          'VALUES (?, ?, ?, ?, ?, ?, 0)',
         scope,
         holder,
         lease,
@@ -190,9 +193,11 @@ class Leases<Recipient> {
     const key = JSON.stringify(scopes)
     const cached = this.recipients.get(key)
     if (cached !== undefined && now < cached.until) return cached.values
+    const placeholders = scopes.map(() => '?').join(', ')
     const rows = this.sql
       .exec(
-        `SELECT scope, holder, bucket, lease, expires_at FROM telefunc_lease WHERE scope IN (${scopes.map(() => '?').join(', ')}) AND expires_at > ?`,
+        'SELECT scope, holder, bucket, lease, expires_at FROM telefunc_lease ' +
+          `WHERE scope IN (${placeholders}) AND expires_at > ?`,
         ...scopes,
         now,
       )
@@ -246,7 +251,8 @@ class Leases<Recipient> {
         .one(),
       'deadline',
     )
-    return next === null ? null : Math.max(now, next)
+    if (next === null) return null
+    return Math.max(now, next)
   }
 
   drop(prefix: string): void {
@@ -254,7 +260,8 @@ class Leases<Recipient> {
     this.recipients.clear()
   }
 
-  /** A lapse this run saw, and maybe skipped a delivery for, outlasts it: the next run reads the exact deadline. */
+  /** A lapse this run saw, and maybe skipped a delivery for, outlasts it: the next run
+   *  reads the exact deadline. */
   private storeLapse(scope: string, holder: string, lease: string, expiresAt: number): void {
     this.sql.exec(
       'UPDATE telefunc_lease SET expires_at = ? WHERE scope = ? AND holder = ? AND lease = ?',
@@ -266,18 +273,21 @@ class Leases<Recipient> {
   }
 
   private expiresAt(lease: string, checkpoint: number): number {
-    // Clamped deadlines are exact. Higher checkpoints also record the time of a transactional register.
+    // Clamped deadlines are exact. Higher checkpoints also record the time of a
+    // transactional register.
     if (checkpoint <= this.initialBound) return checkpoint
     const heard = Math.max(this.heardAt.get(lease) ?? -Infinity, checkpoint - CHECKPOINT_MS)
     return Math.min(checkpoint, heard + LEASE_TTL_MS)
   }
 
-  /** A fenced write can count as activity while its holder or any of its checkpoints still holds. */
+  /** A fenced write can count as activity while its holder or any of its checkpoints
+   *  still holds. */
   private isCurrentGrant(holder: string, grant: number, now: number): boolean {
     return (
       this.sql.exec(
-        'UPDATE telefunc_lease_holder SET active_at = ? WHERE holder = ? AND grant_id = ? AND (active_at > ? OR EXISTS ' +
-          '(SELECT 1 FROM telefunc_lease l WHERE l.holder = telefunc_lease_holder.holder AND l.expires_at > ?))',
+        'UPDATE telefunc_lease_holder SET active_at = ? WHERE holder = ? AND grant_id = ? ' +
+          'AND (active_at > ? OR EXISTS (SELECT 1 FROM telefunc_lease l ' +
+          'WHERE l.holder = telefunc_lease_holder.holder AND l.expires_at > ?))',
         now,
         holder,
         grant,
@@ -291,9 +301,12 @@ class Leases<Recipient> {
     const row = this.sql
       .exec('SELECT lease, grant_id, seq FROM telefunc_lease WHERE scope = ? AND holder = ?', scope, holder)
       .toArray()[0]
-    return row === undefined
-      ? null
-      : { lease: textColumn(row, 'lease'), grant: integerColumn(row, 'grant_id'), seq: integerColumn(row, 'seq') }
+    if (row === undefined) return null
+    return {
+      lease: textColumn(row, 'lease'),
+      grant: integerColumn(row, 'grant_id'),
+      seq: integerColumn(row, 'seq'),
+    }
   }
 }
 

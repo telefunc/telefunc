@@ -278,10 +278,12 @@ async function readOpenConfig(store: RoomStore, { id, inc }: RoomIncarnation): P
   return openConfig(await store.reads.readHead(id), inc)
 }
 
-/** An accepted commit, with why its handoff was lost if it was an inbox's, or a lossy one a newer one replaced. */
+/** An accepted commit, with why its handoff was lost if it was an inbox's, or a lossy one
+ *  a newer one replaced. */
 type LaneAccepted = (CommitAccepted | ReplacedCommit) & { lost?: string }
 
-/** An accepted commit; a member whose cell the commit required and that left; or the incarnation ended. */
+/** An accepted commit; a member whose cell the commit required and that left; or the
+ *  incarnation ended. */
 type LaneCommit = LaneAccepted | { kind: 'gone'; member: string } | StaleIncarnation | DroppedCommit
 
 /** Commits `payload` on `target`'s lane. An accepted inbox or control commit waits for

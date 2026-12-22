@@ -45,7 +45,8 @@ function installRetained(sql: SqlStore, { inc, lane, payload, mark, owner }: Ret
   if (lane.kind === 'binary') track = lane.track
   sql.exec(
     'INSERT INTO rt_manifest (inc, lane_key, track, size, seq, ts, owner) VALUES (?, ?, ?, ?, ?, ?, ?) ' +
-      'ON CONFLICT (inc, lane_key) DO UPDATE SET size = excluded.size, seq = excluded.seq, ts = excluded.ts, owner = excluded.owner',
+      'ON CONFLICT (inc, lane_key) DO UPDATE SET size = excluded.size, seq = excluded.seq, ' +
+      'ts = excluded.ts, owner = excluded.owner',
     inc,
     key,
     track,

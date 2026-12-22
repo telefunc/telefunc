@@ -116,8 +116,9 @@ class MemberAttempt extends DriverAttempt {
 
 type CloudflareBroadcastMemberOptions = { broadcast: CloudflareBroadcast; id: string; links: Links }
 
-/** A session DO's Broadcast membership: its routes' presence at their key authorities, its subscriptions, and the
- *  deliveries to them. It is addressed by the DO's id and sends through the DO's own links. */
+/** A session DO's Broadcast membership: its routes' presence at their key authorities,
+ *  its subscriptions, and the deliveries to them. It is addressed by the DO's id and
+ *  sends through the DO's own links. */
 class CloudflareBroadcastMember {
   readonly links: Links
   private readonly broadcast: CloudflareBroadcast
@@ -278,8 +279,10 @@ class CloudflareBroadcastMember {
       // this DO's on the route: its release.
       if ((await this.hold(memberRoute)) === 'registered') memberRoute.presenceRecorded()
     } catch (error) {
-      if (memberRoute.renewsAfterPause(error))
-        return this.refreshIn(memberRoute, this.links.pausedFor(this.broadcast.authorityName(memberRoute.route.key)))
+      if (memberRoute.renewsAfterPause(error)) {
+        const name = this.broadcast.authorityName(memberRoute.route.key)
+        return this.refreshIn(memberRoute, this.links.pausedFor(name))
+      }
       memberRoute.attempt?.lost(error)
     }
     this.refreshIn(memberRoute, renewalDue(sentAt))
@@ -295,11 +298,9 @@ class CloudflareBroadcastMember {
   private removeUntilDone(memberRoute: MemberRoute): Promise<void> {
     const request = this.leaseRequest(memberRoute)
     const name = this.broadcast.authorityName(memberRoute.route.key)
-    const release = (deadline: number) =>
-      this.write(name, (authority, order) => authority.telefuncBroadcastRelease({ ...request, order }), {
-        deadline,
-        paused: true,
-      })
+    const releaseAt = (authority: BroadcastLeaseMethods, order: LeaseOrder) =>
+      authority.telefuncBroadcastRelease({ ...request, order })
+    const release = (deadline: number) => this.write(name, releaseAt, { deadline, paused: true })
     return this.grants.removeUntilDone(release, () => this.links.pausedFor(name))
   }
 
@@ -342,7 +343,8 @@ class CloudflareBroadcastMember {
     return renewed
   }
 
-  /** Through the DO's links, with its grant at the key's authority `name` and its next order there. */
+  /** Through the DO's links, with its grant at the key's authority `name` and its next
+   *  order there. */
   private write<T>(
     name: string,
     write: (authority: BroadcastLeaseMethods, order: LeaseOrder) => Promise<T | 'regrant'>,

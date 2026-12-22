@@ -114,7 +114,9 @@ function createBasicBinding(
           presence({ op: 'release', ...request }, (authority) => authority.release(request), 'removed'),
       }
       const call = (extension: string, method: string, args: unknown[]): Promise<unknown> => {
-        if (extension !== BROADCAST_LEASE_EXTENSION) throw new Error("The spec's binding serves no extension call")
+        if (extension !== BROADCAST_LEASE_EXTENSION) {
+          throw new Error("The spec's binding serves no extension call")
+        }
         return Reflect.apply(Reflect.get(methods, method), methods, args)
       }
       return {
@@ -348,8 +350,10 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
       if (state === 'ready') ready.resolve()
     })
     await ready.promise
-    const publish = (payload: string) =>
-      broadcast.publishToSubscribers(authorityState, broadcast.links(), { key: 'room:test', kind: 'text', payload })
+    const publish = (payload: string) => {
+      const request: BroadcastPublishRequest = { key: 'room:test', kind: 'text', payload }
+      return broadcast.publishToSubscribers(authorityState, broadcast.links(), request)
+    }
 
     await publish('"first"')
     expect(relays).toEqual(['telefunc:broadcast:weur:0'])
@@ -362,16 +366,22 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
   it("a publish its bucket's relay couldn't hand to a member rejects with that member's error as its cause", async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     const authorityState = createAuthorityState()
-    // As the member throws it: its link marks it remote, as Workers RPC marks an error thrown across it.
+    // As the member throws it: its link marks it remote, as Workers RPC marks an error
+    // thrown across it.
     const refused = new Error('The member Durable Object refused the delivery')
     // An answer returned across Workers RPC is a copy: an error in it keeps its cause and loses its own properties.
     const returned = <Answer>(answer: Answer) => structuredClone(answer)
     const broadcast: CloudflareBroadcast = createBroadcast(
       createBasicBinding({
         // The authority and relay each return an answer over their link.
-        onPublish: async (_id, request) =>
-          returned(await broadcast.publishToSubscribers(authorityState, broadcast.links(), request)),
-        onForward: async (_id, request) => returned(await broadcast.forwardToBucket(broadcast.links(), request)),
+        onPublish: async (_id, request) => {
+          const links = broadcast.links()
+          return returned(await broadcast.publishToSubscribers(authorityState, links, request))
+        },
+        onForward: async (_id, request) => {
+          const loss = await broadcast.forwardToBucket(broadcast.links(), request)
+          return returned(loss)
+        },
         onDeliver: (id) => (id.name === 'telefunc-shard-weur-1' ? Promise.reject(refused) : Promise.resolve(0)),
       }),
     )
@@ -425,7 +435,8 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
 
   // A take in flight holds the next lossy frame back, behind its pace, until the take is answered.
   describe('behind a held lossy text delivery of a key', () => {
-    /** Forwards `x` deliveries through one relay link, the relay holding its answer to seq 2: what it took, in order. */
+    /** Forwards `x` deliveries through one relay link, the relay holding its answer to
+     *  seq 2: what it took, in order. */
     async function forwardBehindHeld(
       send: (forward: (seq: number, kind: 'text' | 'binary', lossy: boolean) => unknown) => unknown[],
     ) {
@@ -436,16 +447,22 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
       const broadcast = createBroadcast(
         createBasicBinding({
           onForward(_id, { delivery: { payload, info } }) {
-            taken.push(`${info.seq}:${typeof payload === 'string' ? 'text' : 'binary'}`)
-            return info.seq === 2 ? held.promise : Promise.resolve(null)
+            let kind = 'binary'
+            if (typeof payload === 'string') kind = 'text'
+            taken.push(`${info.seq}:${kind}`)
+            if (info.seq === 2) return held.promise
+            return Promise.resolve(null)
           },
         }),
       )
       const regions = broadcast.regions(broadcast.links())
       const forward = (seq: number, kind: 'text' | 'binary', lossy: boolean) => {
+        let payload: BroadcastDelivery['payload']
+        if (kind === 'text') payload = '"m"'
+        else payload = new Uint8Array([seq])
         const delivery: BroadcastDelivery = {
           routes: [{ key: 'x', kind }],
-          payload: kind === 'text' ? '"m"' : new Uint8Array([seq]),
+          payload,
           info: { seq, timestamp: seq },
         }
         if (lossy) delivery.lossy = true
@@ -624,7 +641,8 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       sessions,
       session,
       delivering,
-      /** A sender's delivery of `routes` to the named member DOs, through the relays, as Room's fanout sends it. */
+      /** A sender's delivery of `routes` to the named member DOs, through the relays, as
+       *  Room's fanout sends it. */
       forward: (routes: BroadcastRoute[], members: string[], owed: boolean) =>
         broadcast.regions(broadcast.links()).forward(
           'room:test',
@@ -1242,9 +1260,10 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       expect(present('room:test').map(({ member }) => member)).toEqual([])
     })
 
-    // A Durable Object subscribes again while the withdrawal of its presence is on its way: that of its release, or the
-    // one after a refresh the authority answered once it had left. Its one stub to the authority carries the withdrawal
-    // ahead of the new registration (Links), so the authority applies them in that order.
+    // A Durable Object subscribes again while the withdrawal of its presence is on its
+    // way: that of its release, or the one after a refresh the authority answered once it
+    // had left. Its one stub to the authority carries the withdrawal ahead of the new
+    // registration (Links), so the authority applies them in that order.
     for (const withdrawing of ['its release', 'a late refresh'] as const) {
       it(`a Durable Object that subscribes again while the withdrawal after ${withdrawing} is under way keeps its presence`, async () => {
         vi.useFakeTimers()

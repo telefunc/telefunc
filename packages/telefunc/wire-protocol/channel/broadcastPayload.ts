@@ -33,7 +33,8 @@ function binaryPayload(data: Uint8Array, lossy = false): Uint8Array {
 
 /** Takes ownership of a `binaryPayload()` result, which already owns its buffer when marked. */
 function ownBinaryPayload(payload: Uint8Array): Uint8Array {
-  return isMarked(payload) ? payload : new Uint8Array(payload)
+  if (isMarked(payload)) return payload
+  return new Uint8Array(payload)
 }
 
 function isLossy(payload: string | Uint8Array): boolean {

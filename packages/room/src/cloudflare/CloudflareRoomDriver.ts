@@ -13,6 +13,7 @@ import type {
   CommitResult,
   DirectoryEntry,
   DirectoryPage,
+  DroppedCommit,
   HeadExchangeResult,
   HeadExpectation,
   HeadNext,
@@ -25,6 +26,7 @@ import type {
   OperationOptions,
   OperationResult,
   OperationValue,
+  ReplacedCommit,
   RetainedFrame,
   RetainedOf,
   RoomDriver,
@@ -40,7 +42,7 @@ import {
   currentCloudflareMember,
   markHandled,
 } from 'telefunc/__internal'
-import type { AcceptedCommitWire, OperationWire } from './RoomAuthority.js'
+import type { AcceptedCommitWire, CommitWire, OperationWire } from './RoomAuthority.js'
 import { currentRoomSessionSubscriptions } from './RoomSessionSubscriptions.js'
 import {
   ROOM_JOIN_DEADLINE_MS,
@@ -106,20 +108,22 @@ class CloudflareRoomDriver implements RoomDriver {
   }
 
   async compareExchangeCells(roomId: string, inc: string, exchange: CellsExchange): Promise<CellsExchangeResult> {
-    const bytes = exchange.mutations.reduce((total, { bytes }) => total + (bytes?.byteLength ?? 0), 0)
+    let bytes = 0
+    for (const mutation of exchange.mutations) bytes += mutation.bytes?.byteLength ?? 0
     return this.call(roomId, (authority) => authority.compareExchangeCells(inc, exchange), bytes)
   }
 
   async commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult> {
     const session = currentRoomSessionSubscriptions()
     const { lane } = target
-    // Through a session's link, a view would carry its whole buffer across Workers RPC and keep it while it waits.
-    const wire = await rowLimited(
-      session
-        ? session.commitLane([target, new Uint8Array(payload), opts])
-        : this.stub(target.roomId).commitLane(target, payload, opts),
-    )
-    return wire.kind === 'accepted' ? acceptedCommit(lane, wire) : wire
+    // Through a session's link, a view would carry its whole buffer across Workers RPC
+    // and keep it while it waits.
+    let committing: Promise<CommitWire | DroppedCommit | ReplacedCommit>
+    if (session) committing = session.commitLane([target, new Uint8Array(payload), opts])
+    else committing = this.stub(target.roomId).commitLane(target, payload, opts)
+    const wire = await rowLimited(committing)
+    if (wire.kind !== 'accepted') return wire
+    return acceptedCommit(lane, wire)
   }
 
   /** A delivered payload is handed on and kept in no row, or in chunks of up to 1.5 MB
@@ -222,7 +226,8 @@ class CloudflareRoomDriver implements RoomDriver {
     bytes?: number,
   ): Promise<T> {
     const session = currentRoomSessionSubscriptions()
-    return rowLimited(session === null ? invoke(this.stub(roomId)) : session.callAuthority(roomId, invoke, { bytes }))
+    if (session === null) return rowLimited(invoke(this.stub(roomId)))
+    return rowLimited(session.callAuthority(roomId, invoke, { bytes }))
   }
 
   /** A room's authority, which the call that creates it places in `bucketHere()`. */
@@ -241,10 +246,11 @@ class CloudflareRoomDriver implements RoomDriver {
  *  (https://github.com/cloudflare/workerd/blob/v1.20261110.1/src/workerd/util/sqlite.h#L78):
  *  the length of a row's whole record, its header and every column. */
 const CLOUDFLARE_ROW_MAX_BYTES = 8 * 1024 * 1024 + 34
-/** The most a row `assertCommittable()` guards holds besides its payload, as SQLite records it: a DM reply's cell, of
- *  an 11-byte header, the incarnation (a UUID, 36 bytes), its key (`ack:<member>:<ack>`, two UUIDs, 77 bytes) and its
- *  version (8 bytes at most). A leave's handoff row holds 77 bytes besides its record, and its expiring cell 98 besides
- *  the leave's cause, which the record holds. */
+/** The most a row `assertCommittable()` guards holds besides its payload, as SQLite
+ *  records it: a DM reply's cell, of an 11-byte header, the incarnation (a UUID, 36
+ *  bytes), its key (`ack:<member>:<ack>`, two UUIDs, 77 bytes) and its version (8 bytes
+ *  at most). A leave's handoff row holds 77 bytes besides its record, and its expiring
+ *  cell 98 besides the leave's cause, which the record holds. */
 const CLOUDFLARE_ROW_BESIDES_PAYLOAD_MAX_BYTES = 132
 const CLOUDFLARE_PAYLOAD_MAX_BYTES = CLOUDFLARE_ROW_MAX_BYTES - CLOUDFLARE_ROW_BESIDES_PAYLOAD_MAX_BYTES
 

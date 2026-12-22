@@ -84,7 +84,8 @@ type HeadExchangeOutcome =
       current: StoredHead | null
     }
 
-/** A write's SQLite transaction, the sequences it takes numbers of, and what it undoes in memory where it throws. */
+/** A write's SQLite transaction, the sequences it takes numbers of, and what it undoes in
+ *  memory where it throws. */
 type Transaction = { sql: SqlStore; sequences: SequenceBlocks; undo: (() => void)[] }
 type CellsExchangeOutcome = CellsExchangeResult | { kind: 'extended' }
 
@@ -279,8 +280,9 @@ function hasIncarnation(sql: SqlStore, inc: string): boolean {
   return sql.exec('SELECT 1 FROM gen WHERE inc = ?', inc).toArray().length > 0
 }
 
-/** When the alarm's sweep next has work: `now` while an orphaned incarnation waits, else the first lapse of a head, a
- *  close lease, an expiring cell or a stored answer, or the listing's next send. */
+/** When the alarm's sweep next has work: `now` while an orphaned incarnation waits, else
+ *  the first lapse of a head, a close lease, an expiring cell or a stored answer, or the
+ *  listing's next send. */
 function nextMaintenanceDeadline(sql: SqlStore, now: number): number | null {
   if (listOrphanIncarnations(sql, readLiveHead(sql, now)?.currentInc ?? null).length > 0) return now
   // Cloudflare's SQLite caps a compound SELECT at five terms.
@@ -340,8 +342,8 @@ function storeHead(tx: Transaction, { next, now }: { next: HeadNext; now: number
   return head
 }
 
-/** `lapsesAt`: the authority time a cell written with `lapsesInMs` lapses at, stored so a later run refuses the commits
- *  this one would. */
+/** `lapsesAt`: the authority time a cell written with `lapsesInMs` lapses at, stored so a
+ *  later run refuses the commits this one would. */
 type CellRow = {
   key: string
   bytes: ArrayBuffer
@@ -419,7 +421,8 @@ function heldCell(
   now: number,
 ): (HeldCell & { lapsesAt: number | null }) | undefined {
   const row = cellRow(sql, inc, key)
-  return row && { bytes: new Uint8Array(row.bytes), lapsed: rowLapsed(row, now), lapsesAt: row.lapsesAt }
+  if (row === undefined) return undefined
+  return { bytes: new Uint8Array(row.bytes), lapsed: rowLapsed(row, now), lapsesAt: row.lapsesAt }
 }
 
 function selectCellRows(sql: SqlStore, inc: string, sel: CellSelection): CellRow[] {
@@ -522,6 +525,8 @@ function writeCell(sql: SqlStore, { inc, mutation, version, now }: CellWrite): v
     sql.exec('DELETE FROM cell WHERE inc = ? AND key = ?', inc, key)
     return
   }
+  let lapsesAt: number | null = null
+  if (lapsesInMs !== undefined) lapsesAt = now + lapsesInMs
   sql.exec(
     'INSERT INTO cell (inc, key, bytes, version, lapse_ms, lapses_at) VALUES (?, ?, ?, ?, ?, ?) ' +
       'ON CONFLICT (inc, key) DO UPDATE SET bytes = excluded.bytes, version = excluded.version, ' +
@@ -531,7 +536,7 @@ function writeCell(sql: SqlStore, { inc, mutation, version, now }: CellWrite): v
     bytes,
     version,
     lapsesInMs ?? null,
-    lapsesInMs === undefined ? null : now + lapsesInMs,
+    lapsesAt,
   )
 }
 
@@ -541,7 +546,8 @@ function extendLapse(sql: SqlStore, inc: string, mutation: CellMutation, now: nu
   const row = cellRow(sql, inc, key)
   if (row === undefined || row.lapseMs !== lapsesInMs || rowLapsed(row, now)) return false
   const stored = new Uint8Array(row.bytes)
-  if (stored.length !== bytes.length || !stored.every((byte, index) => byte === bytes[index])) return false
+  if (stored.length !== bytes.length) return false
+  if (!stored.every((byte, index) => byte === bytes[index])) return false
   sql.exec('UPDATE cell SET lapses_at = ? WHERE inc = ? AND key = ?', now + lapsesInMs, inc, key)
   return true
 }
@@ -552,14 +558,16 @@ function dropCellPrefix(sql: SqlStore, inc: string, prefix: string): void {
   sql.exec(`DELETE FROM cell WHERE inc = ? AND ${range.where}`, inc, ...range.args)
 }
 
-/** Cell writes are all-or-nothing while every expected cell is at its version, and require an open head. */
+/** Cell writes are all-or-nothing while every expected cell is at its version, and
+ *  require an open head. */
 function compareExchangeCells(
   { sql, sequences, undo }: Transaction,
   { inc, exchange, now }: { inc: string; exchange: CellsExchange; now: number },
 ): CellsExchangeOutcome {
   const head = readLiveHead(sql, now)
   if (!isOpenIncarnation(head, inc)) return { kind: 'stale-incarnation' }
-  if (exchange.expect.some(({ key, version }) => cellVersion(sql, inc, key) !== version)) return { kind: 'conflict' }
+  const moved = exchange.expect.some(({ key, version }) => cellVersion(sql, inc, key) !== version)
+  if (moved) return { kind: 'conflict' }
   // The exchange's writes share one version, taken by the first of them.
   let version: number | undefined
   const write = (mutation: CellMutation) => {
@@ -587,7 +595,8 @@ function dropIncarnationRows(sql: SqlStore, inc: string): void {
   }
 }
 
-/** The keys of an incarnation's sequences start with it: its lanes' orders, and its cells' versions under `ver`. */
+/** The keys of an incarnation's sequences start with it: its lanes' orders, and its
+ *  cells' versions under `ver`. */
 function sequencePrefix(inc: string): string {
   return JSON.stringify(inc) + ':'
 }

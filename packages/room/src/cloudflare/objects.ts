@@ -70,13 +70,15 @@ type OperationCall<N extends OperationName = OperationName> =
   | RoomOperationRequest<Extract<N, 'storeDmReply'>>
   | { name: Exclude<N, 'storeDmReply'>; args: Uint8Array }
 
-/** `request` as a call carries it, and the bytes the call weighs on its link: the DM reply's, or the encoded
- *  arguments. */
+/** `request` as a call carries it, and the bytes the call weighs on its link: the DM
+ *  reply's, or the encoded arguments. */
 function encodeOperationCall<N extends OperationName>(
   request: RoomOperationRequest<N>,
 ): { call: OperationCall<N>; bytes: number }
 function encodeOperationCall(request: RoomOperationRequest): { call: OperationCall; bytes: number } {
-  if (request.name === 'storeDmReply') return { call: request, bytes: request.args.reply.byteLength }
+  if (request.name === 'storeDmReply') {
+    return { call: request, bytes: request.args.reply.byteLength }
+  }
   const args = encodeRoomRecord(request.args)
   return { call: { name: request.name, args }, bytes: args.byteLength }
 }
@@ -88,15 +90,16 @@ function decodeOperationCall(call: OperationCall): RoomOperationRequest {
   return { name: call.name, args: decodeRoomRecord(call.args) } as RoomOperationRequest
 }
 
-/** `roomId`'s authority, placed in `bucket` if this `get()` creates it: Cloudflare places a Durable Object on its first
- *  `get()` and never moves it. */
+/** `roomId`'s authority, placed in `bucket` if this `get()` creates it: Cloudflare places
+ *  a Durable Object on its first `get()` and never moves it. */
 function openRoomAuthority(
   namespace: TelefuncExtensionNamespace,
   roomId: string,
   bucket: string,
 ): CloudflareRoomAuthorityStub {
   const target = roomAuthorityTarget(roomId, bucket)
-  return roomAuthorityStub(namespace.get(namespace.idFromName(target.name), { locationHint: target.hint }))
+  const id = namespace.idFromName(target.name)
+  return roomAuthorityStub(namespace.get(id, { locationHint: target.hint }))
 }
 
 function roomAuthorityTarget(roomId: string, bucket: string): LinkTarget {
@@ -115,7 +118,8 @@ type RegionDirectoryStub = Pick<RegionDirectory, (typeof REGION_DIRECTORY_METHOD
 /** The directory of the rooms listed in `bucket`, placed there. */
 function openRegionDirectory(namespace: TelefuncExtensionNamespace, bucket: string): RegionDirectoryStub {
   const target = regionDirectoryTarget(bucket)
-  return regionDirectoryStub(namespace.get(namespace.idFromName(target.name), { locationHint: target.hint }))
+  const id = namespace.idFromName(target.name)
+  return regionDirectoryStub(namespace.get(id, { locationHint: target.hint }))
 }
 
 function regionDirectoryTarget(bucket: string): LinkTarget {
