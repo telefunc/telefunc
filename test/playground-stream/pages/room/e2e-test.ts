@@ -969,12 +969,12 @@ function testRoom(lane: LaneView) {
       expect(r.heard).deep.equal(['other'])
     },
   )
-  testRoomScenario<{ myCause: unknown; closes: unknown[]; isClosed: boolean }>(
+  testRoomScenario<{ leaves: unknown[]; closes: unknown[]; isClosed: boolean }>(
     'self-removed',
-    "room: removing the page's participant closes the page's view of the room when they came over two of the page's connections",
+    "room: removing the page's participant closes the page's view of the room when they came over two of the page's connections, and each listener gets a reason of its own",
     (r) => {
-      const removed = { type: 'removed', reason: 'be nice' }
-      expect(r).deep.equal({ myCause: removed, closes: [removed], isClosed: true })
+      const removed = { type: 'removed', reason: { note: { x: 1 } } }
+      expect(r).deep.equal({ leaves: [removed, removed], closes: [removed, removed], isClosed: true })
     },
   )
   testRoomScenario<{
