@@ -5,6 +5,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { QueryClient, QueryObserver } from '@tanstack/query-core'
 import Database from 'better-sqlite3'
 import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
@@ -26,6 +27,7 @@ vi.mock('telefunc/client', async (importOriginal) => ({
 }))
 await import('./server.js')
 await import('./client.js')
+const { watch } = await import('../integrations/tanstack-query.js')
 const liveReplacer = extensionOf(serverConfig.extensions).responseTypes![0] as ReplacerType<
   never,
   ServerReplacerContext
@@ -504,6 +506,29 @@ describe('a Live in the browser', () => {
     expect(await live.closed).toBe(abort)
     expect(closes).toEqual([abort])
     expect(stale).toBe(0)
+  })
+})
+
+describe('a Live watch() gives TanStack Query', () => {
+  it('is fetched again by TanStack Query alone, once per write', async () => {
+    vi.stubGlobal('window', globalThis)
+    const { state, call } = app()
+    const client = new QueryClient()
+    const queryFn = watch(async () => call())
+    const observer = new QueryObserver(client, { queryKey: ['version'], queryFn, staleTime: Infinity })
+    const stop = observer.subscribe(() => {})
+    await vi.advanceTimersByTimeAsync(0)
+    expect(observer.getCurrentResult().data).toBe(0)
+    state.write()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(observer.getCurrentResult().data).toBe(1)
+    await vi.advanceTimersByTimeAsync(1_000)
+    // Its `Live`s called the telefunction again none of the times.
+    expect([state.calls, state.signals.length]).toEqual([2, 0])
+    expect([...state.channels.values()].map((channel) => channel.isClosed)).toEqual([true, false])
+    stop()
+    client.clear()
+    vi.unstubAllGlobals()
   })
 })
 

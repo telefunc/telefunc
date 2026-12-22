@@ -1,18 +1,20 @@
-// A real QueryClient runs the adapter; the telefunction is a stand-in returning a `Live` that changes as one in the
-// browser does once it fetched itself again.
+// A real QueryClient runs the adapter; the telefunction is a stand-in returning a `Live` that goes stale as one in the
+// browser does once the server says so.
 
 import { QueryClient, type QueryFunction, type QueryFunctionContext, QueryObserver } from '@tanstack/query-core'
 import { Abort } from 'telefunc/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Live, LiveCloseCallback } from '../live/live.js'
+import { REFETCH_WINDOW } from '../live/refetcher.js'
 import { watch } from './tanstack-query.js'
 
 class StandInLive implements Live<number> {
-  data: number
+  readonly data: number
   readonly closed: Promise<Error | null>
-  readonly changeCallbacks = new Set<() => void>()
+  readonly staleCallbacks = new Set<() => void>()
   readonly closeCallbacks = new Set<LiveCloseCallback>()
   private ended: { err: Error | null } | undefined
+  private isStale = false
   private resolveClosed!: (err: Error | null) => void
   constructor(data: number) {
     this.data = data
@@ -21,17 +23,30 @@ class StandInLive implements Live<number> {
   get isClosed() {
     return this.ended !== undefined
   }
-  onChange = (callback: () => void, opts?: { signal?: AbortSignal }) => add(this.changeCallbacks, callback, opts)
+  /** `watch()` fetches it again itself. */
+  onChange = (): (() => void) => {
+    throw new Error('watch() calls onStale(), not onChange()')
+  }
+  onStale = (callback: () => void, opts?: { signal?: AbortSignal }) => {
+    if (!this.isStale) return add(this.staleCallbacks, callback, opts)
+    queueMicrotask(() => {
+      if (!opts?.signal?.aborted && !this.isClosed) callback()
+    })
+    return () => {}
+  }
   onClose = (callback: LiveCloseCallback, opts?: { signal?: AbortSignal }) => {
     if (!this.ended) return add(this.closeCallbacks, callback, opts)
     void callback(this.ended.err)
     return () => {}
   }
   close = () => this.end(null)
-  /** It fetched itself again. */
-  change(data: number) {
-    this.data = data
-    for (const callback of [...this.changeCallbacks]) callback()
+  /** The server said it went stale: its `onStale()` callbacks are called once, those given later too. */
+  goStale() {
+    if (this.isStale) return
+    this.isStale = true
+    const callbacks = [...this.staleCallbacks]
+    this.staleCallbacks.clear()
+    for (const callback of callbacks) callback()
   }
   end(err: Error | null) {
     if (!this.ended) {
@@ -50,19 +65,21 @@ function add<F>(set: Set<F>, callback: F, opts?: { signal?: AbortSignal }): () =
   return remove
 }
 
-/** A telefunction whose n-th call returns a `Live` of `n`. Once `hold()` is called, each call waits for the test to
- *  let it return with `returns[n - 1]()`. */
+/** A telefunction whose n-th call returns a `Live` of `n`, and the times the calls started. Once `hold()` is called,
+ *  each call waits for the test to let it return with `returns[n - 1]()`. */
 function telefunction() {
   const values: StandInLive[] = []
+  const startedAt: number[] = []
   const returns: (() => void)[] = []
   let holding = false
   const call = async (): Promise<Live<number>> => {
+    startedAt.push(performance.now())
     const value = new StandInLive(values.length + 1)
     values.push(value)
     if (holding) await new Promise<void>((resolve) => (returns[values.length - 1] = resolve))
     return value
   }
-  return { call, values, returns, hold: () => (holding = true) }
+  return { call, values, startedAt, returns, hold: () => (holding = true) }
 }
 
 /** A persister that saves each fetch's data once the test settles `saves[n]`. */
@@ -90,6 +107,11 @@ function nextTask() {
   return new Promise((resolve) => setTimeout(resolve, 0))
 }
 
+/** Lets a refetch waiting for `REFETCH_WINDOW` start, if one waits. */
+function afterRefetchWindow() {
+  return new Promise((resolve) => setTimeout(resolve, 2 * REFETCH_WINDOW))
+}
+
 let client: QueryClient
 beforeEach(() => {
   // In the browser.
@@ -101,20 +123,77 @@ afterEach(() => {
 })
 
 describe('watch()', () => {
-  it('sets the data its Live changes to, without fetching it again', async () => {
+  it('fetches the query again once its Live went stale, keeping that Live open until the refetch is stored', async () => {
     client = new QueryClient()
-    const { call, values } = telefunction()
+    const { call, values, returns, hold } = telefunction()
     const observer = new QueryObserver(client, { queryKey: ['todos'], queryFn: watch(call), staleTime: Infinity })
     const stop = observer.subscribe(() => {})
     await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(1))
-    values[0]!.change(7)
-    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(7))
-    expect(values).toHaveLength(1)
+    hold()
+    values[0]!.goStale()
+    await vi.waitFor(() => expect(values).toHaveLength(2))
+    expect(observer.getCurrentResult()).toMatchObject({ data: 1, isFetching: true })
+    expect(values[0]!.isClosed).toBe(false)
+    returns[1]!()
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(2))
+    expect(values.map((value) => value.isClosed)).toEqual([true, false])
     expect(client.getQueryState(['todos'])?.dataUpdateCount).toBe(2)
+    await afterRefetchWindow()
+    expect(values).toHaveLength(2)
     stop()
   })
 
-  it('keeps a change made while its fetch is still being persisted', async () => {
+  it('starts each refetch at least REFETCH_WINDOW ms after the fetch before, and once for the stale signals meanwhile', async () => {
+    client = new QueryClient()
+    const { call, values, startedAt, returns, hold } = telefunction()
+    const observer = new QueryObserver(client, { queryKey: ['todos'], queryFn: watch(call), staleTime: Infinity })
+    const stop = observer.subscribe(() => {})
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(1))
+    hold()
+    values[0]!.goStale()
+    await nextTask()
+    expect(values).toHaveLength(1)
+    await vi.waitFor(() => expect(values).toHaveLength(2))
+    // The rows change again while the refetch runs, and again.
+    values[1]!.goStale()
+    values[1]!.goStale()
+    returns[1]!()
+    await vi.waitFor(() => expect(values).toHaveLength(3))
+    returns[2]!()
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(3))
+    await afterRefetchWindow()
+    expect(values).toHaveLength(3)
+    expect(startedAt[1]! - startedAt[0]!).toBeGreaterThanOrEqual(REFETCH_WINDOW - 1)
+    expect(startedAt[2]! - startedAt[1]!).toBeGreaterThanOrEqual(REFETCH_WINDOW - 1)
+    stop()
+  })
+
+  it('marks a query no observer shows for the next mount once its Live went stale, and closes it, fetching nothing', async () => {
+    client = new QueryClient()
+    const { call, values } = telefunction()
+    const options = { queryKey: ['todos'], queryFn: watch(call), staleTime: Infinity }
+    const observer = new QueryObserver(client, options)
+    const stop = observer.subscribe(() => {})
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(1))
+    // A refetch waits for REFETCH_WINDOW as its last observer leaves.
+    values[0]!.goStale()
+    stop()
+    expect(values[0]!.isClosed).toBe(true)
+    expect(client.getQueryState(['todos'])).toMatchObject({ data: 1, isInvalidated: true, fetchStatus: 'idle' })
+    await afterRefetchWindow()
+    expect(values).toHaveLength(1)
+    const remounted = new QueryObserver(client, options)
+    const stopRemounted = remounted.subscribe(() => {})
+    await vi.waitFor(() => expect(remounted.getCurrentResult().data).toBe(2))
+    // Unmounted, before it went stale: closed once it does.
+    stopRemounted()
+    values[1]!.goStale()
+    expect(values[1]!.isClosed).toBe(true)
+    await afterRefetchWindow()
+    expect(values).toHaveLength(2)
+  })
+
+  it('fetches again once its fetch is persisted, when its Live went stale meanwhile', async () => {
     client = new QueryClient()
     const { call, values } = telefunction()
     const { promise: saved, resolve: save } = Promise.withResolvers<void>()
@@ -130,11 +209,68 @@ describe('watch()', () => {
     })
     const stop = observer.subscribe(() => {})
     await vi.waitFor(() => expect(values).toHaveLength(1))
-    values[0]!.change(7)
+    values[0]!.goStale()
     save()
     await vi.waitFor(() => expect(client.getQueryState(['todos'])?.dataUpdateCount).toBe(2))
-    expect(client.getQueryData(['todos'])).toBe(7)
-    expect(values).toHaveLength(1)
+    expect(client.getQueryData(['todos'])).toBe(2)
+    expect(values.map((value) => value.isClosed)).toEqual([true, false])
+    stop()
+  })
+
+  it('gives the query the error of a refetch its Live going stale started, and fetches no more', async () => {
+    client = new QueryClient()
+    const { call, values } = telefunction()
+    const abort = Abort('no longer allowed')
+    let calls = 0
+    const options = {
+      queryKey: ['todos'],
+      queryFn: watch(async () => {
+        if (++calls > 1) throw abort
+        return call()
+      }),
+      staleTime: Infinity,
+      retry: false,
+    }
+    const observer = new QueryObserver(client, options)
+    const stop = observer.subscribe(() => {})
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(1))
+    values[0]!.goStale()
+    await vi.waitFor(() => expect(observer.getCurrentResult().error).toBe(abort))
+    expect(observer.getCurrentResult()).toMatchObject({ status: 'error', data: 1 })
+    expect(values[0]!.isClosed).toBe(true)
+    await afterRefetchWindow()
+    expect(calls).toBe(2)
+    stop()
+  })
+
+  it('rejects watch() inside another queryFn, in the browser and on the server, before calling the telefunction', async () => {
+    const { call, values } = telefunction()
+    for (const window of [globalThis, undefined]) {
+      vi.stubGlobal('window', window)
+      client = new QueryClient()
+      const queryFn = async (context: QueryFunctionContext) => ({ count: await watch(call)(context) })
+      await expect(client.fetchQuery({ queryKey: ['todos'], queryFn })).rejects.toThrow('[Wrong Usage]')
+      client.clear()
+    }
+    expect(values).toHaveLength(0)
+  })
+
+  it('takes the watch() of a re-render as the queryFn while a persister restores the fetch of the one before', async () => {
+    client = new QueryClient()
+    const { call, values } = telefunction()
+    const { promise: restored, resolve: restore } = Promise.withResolvers<void>()
+    const persister = async <C>(queryFn: (context: C) => unknown, context: C) => {
+      await restored
+      return queryFn(context)
+    }
+    const options = () => ({ queryKey: ['todos'], queryFn: watch(call), staleTime: Infinity, persister })
+    const observer = new QueryObserver(client, options())
+    const stop = observer.subscribe(() => {})
+    observer.setOptions(options())
+    restore()
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(1))
+    values[0]!.goStale()
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(2))
     stop()
   })
 
@@ -148,13 +284,13 @@ describe('watch()', () => {
     expect(values.map((value) => value.isClosed)).toEqual([true, false])
     // Both copies hand their values to one watcher of the client's cache.
     expect(subscribe).toHaveBeenCalledOnce()
-    // The closed one keeps no callbacks: a change of it doesn't set the data.
-    expect(values[0]!.changeCallbacks.size).toBe(0)
+    // The closed one keeps no callbacks: its going stale doesn't refetch.
+    expect(values[0]!.staleCallbacks.size).toBe(0)
     client.clear()
     expect(values.map((value) => value.isClosed)).toEqual([true, true])
   })
 
-  it('sets the data of a query with its own queryHash, and closes its value as it leaves the cache', async () => {
+  it('refetches a query with its own queryHash, and closes its value as it leaves the cache', async () => {
     client = new QueryClient()
     const { call, values } = telefunction()
     const observer = new QueryObserver(client, {
@@ -165,12 +301,12 @@ describe('watch()', () => {
     })
     const stop = observer.subscribe(() => {})
     await vi.waitFor(() => expect(values).toHaveLength(1))
-    values[0]!.change(7)
-    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(7))
+    values[0]!.goStale()
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(2))
     stop()
     client.removeQueries({ queryKey: ['todos'] })
-    expect(values[0]!.isClosed).toBe(true)
-    expect(values[0]!.changeCallbacks.size).toBe(0)
+    expect(values.map((value) => value.isClosed)).toEqual([true, true])
+    expect(values[1]!.staleCallbacks.size).toBe(0)
   })
 
   it('gives the query the error its value closed with', async () => {
@@ -212,23 +348,28 @@ describe('watch()', () => {
     client.clear()
     expect(values[0]!.isClosed).toBe(true)
   })
-  it('sets the data of each query sharing one queryKey array, and closes the value of each as it leaves the cache', async () => {
+  it('refetches each query sharing one queryKey array, and closes the value of each as it leaves the cache', async () => {
     client = new QueryClient()
     const queryKey = ['todos']
     const a = telefunction()
     const b = telefunction()
-    await client.fetchQuery({ queryKey, queryHash: 'a', queryFn: watch(a.call), staleTime: Infinity })
-    await client.fetchQuery({ queryKey, queryHash: 'b', queryFn: watch(b.call), staleTime: Infinity })
+    const stops = [
+      new QueryObserver(client, { queryKey, queryHash: 'a', queryFn: watch(a.call), staleTime: Infinity }),
+      new QueryObserver(client, { queryKey, queryHash: 'b', queryFn: watch(b.call), staleTime: Infinity }),
+    ].map((observer) => observer.subscribe(() => {}))
     const cache = client.getQueryCache()
-    b.values[0]!.change(7)
-    await vi.waitFor(() => expect(cache.get('b')?.state.data).toBe(7))
-    a.values[0]!.change(8)
-    await vi.waitFor(() => expect(cache.get('a')?.state.data).toBe(8))
-    expect(cache.get('b')?.state.data).toBe(7)
+    await vi.waitFor(() => expect([cache.get('a')?.state.data, cache.get('b')?.state.data]).toEqual([1, 1]))
+    b.values[0]!.goStale()
+    await vi.waitFor(() => expect(cache.get('b')?.state.data).toBe(2))
+    expect(a.values).toHaveLength(1)
+    a.values[0]!.goStale()
+    await vi.waitFor(() => expect(cache.get('a')?.state.data).toBe(2))
+    expect(b.values).toHaveLength(2)
+    for (const stop of stops) stop()
     cache.remove(cache.get('a')!)
-    expect([a.values[0]!.isClosed, b.values[0]!.isClosed]).toEqual([true, false])
+    expect([a.values[1]!.isClosed, b.values[1]!.isClosed]).toEqual([true, false])
     cache.remove(cache.get('b')!)
-    expect(b.values[0]!.isClosed).toBe(true)
+    expect(b.values[1]!.isClosed).toBe(true)
   })
 
   it('keeps the error its value closed with while a refetch was being persisted, once the refetch is cancelled', async () => {
@@ -257,7 +398,7 @@ describe('watch()', () => {
     stopRemounted()
   })
 
-  it('keeps its value when a refetch is cancelled while it is being persisted', async () => {
+  it('keeps its value when a refetch is cancelled while it is being persisted, and refetches once it went stale', async () => {
     client = new QueryClient()
     const { call, values } = telefunction()
     const saves: (() => void)[] = []
@@ -283,18 +424,20 @@ describe('watch()', () => {
     saves[1]!()
     await vi.waitFor(() => expect(values[1]!.isClosed).toBe(true))
     expect(values[0]!.isClosed).toBe(false)
-    values[0]!.change(7)
     const remounted = new QueryObserver(client, options)
     const stopRemounted = remounted.subscribe(() => {})
-    await vi.waitFor(() => expect(remounted.getCurrentResult().data).toBe(7))
-    expect(remounted.getCurrentResult().status).toBe('success')
-    expect(values).toHaveLength(2)
+    expect(remounted.getCurrentResult()).toMatchObject({ data: 1, status: 'success' })
+    values[0]!.goStale()
+    await vi.waitFor(() => expect(saves).toHaveLength(3))
+    saves[2]!()
+    await vi.waitFor(() => expect(remounted.getCurrentResult().data).toBe(3))
+    expect(values.map((value) => value.isClosed)).toEqual([true, true, false])
     stopRemounted()
   })
 
-  it('keeps the data of a refetch when the previous value changes, or closes with an error, before it returns', async () => {
+  it('keeps the data of a refetch when the previous value goes stale, or closes with an error, before it returns', async () => {
     for (const outgoing of [
-      (value: StandInLive) => value.change(7),
+      (value: StandInLive) => value.goStale(),
       (value: StandInLive) => value.end(Abort('denied')),
     ]) {
       client = new QueryClient()
@@ -312,12 +455,14 @@ describe('watch()', () => {
       expect(client.getQueryState(['todos'])).toMatchObject({ status: 'success', data: 2, error: null })
       expect(results.slice(results.indexOf(2))).toEqual(results.slice(results.indexOf(2)).map(() => 2))
       expect(values.map((value) => value.isClosed)).toEqual([true, false])
+      await afterRefetchWindow()
+      expect(values).toHaveLength(2)
       stop()
       client.clear()
     }
   })
 
-  it('keeps a change of its value made while a refetch was being persisted, once the refetch is cancelled', async () => {
+  it('closes its value that went stale while a refetch was being persisted, once its last observer cancels the refetch', async () => {
     client = new QueryClient()
     const { call, values } = telefunction()
     const { saves, persister } = persisted()
@@ -335,15 +480,17 @@ describe('watch()', () => {
     await vi.waitFor(() => expect(saves).toHaveLength(2))
     // The app's own write isn't the refetch's.
     client.setQueryData(['todos'], 5)
-    values[0]!.change(7)
+    values[0]!.goStale()
     // Its last observer leaves: TanStack Query cancels the refetch.
     stop()
     saves[1]!.resolve()
-    await vi.waitFor(() => expect(client.getQueryData(['todos'])).toBe(7))
-    expect(values.map((value) => value.isClosed)).toEqual([false, true])
+    await vi.waitFor(() => expect(values.map((value) => value.isClosed)).toEqual([true, true]))
+    expect(client.getQueryState(['todos'])).toMatchObject({ data: 5, isInvalidated: true, fetchStatus: 'idle' })
+    await afterRefetchWindow()
+    expect(values).toHaveLength(2)
   })
 
-  it('keeps a change of its value made while a refetch ran, and closes what the refetch returns once cancelled', async () => {
+  it('closes its value that went stale while a refetch ran, and what the refetch returns, once the refetch is cancelled', async () => {
     client = new QueryClient()
     const { call, values, returns, hold } = telefunction()
     const observer = new QueryObserver(client, { queryKey: ['todos'], queryFn: watch(call), staleTime: Infinity })
@@ -352,14 +499,16 @@ describe('watch()', () => {
     hold()
     void observer.refetch()
     await vi.waitFor(() => expect(values).toHaveLength(2))
-    values[0]!.change(7)
-    // The refetch still runs: setting the data now would end it.
+    values[0]!.goStale()
+    // The refetch still runs: it takes over from the stale value.
     expect(client.getQueryState(['todos'])).toMatchObject({ data: 1, fetchStatus: 'fetching' })
+    expect(values[0]!.isClosed).toBe(false)
     stop()
-    await vi.waitFor(() => expect(client.getQueryData(['todos'])).toBe(7))
+    await vi.waitFor(() => expect(values[0]!.isClosed).toBe(true))
+    expect(client.getQueryState(['todos'])?.isInvalidated).toBe(true)
     returns[1]!()
     await vi.waitFor(() => expect(values[1]!.isClosed).toBe(true))
-    expect(values[0]!.isClosed).toBe(false)
+    expect(values).toHaveLength(2)
   })
 
   it("doesn't call the telefunction of a fetch cancelled before its persister calls the queryFn", async () => {
@@ -382,7 +531,7 @@ describe('watch()', () => {
     stop()
   })
 
-  it('gives the query the error a refetched value closed with while it was being persisted, not its changes', async () => {
+  it('gives the query the error a refetched value closed with while it was being persisted, not a refetch', async () => {
     client = new QueryClient()
     const { call, values } = telefunction()
     const { saves, persister } = persisted()
@@ -392,24 +541,25 @@ describe('watch()', () => {
       staleTime: Infinity,
       persister,
     })
-    const { results, stop } = shown(observer)
+    const stop = observer.subscribe(() => {})
     await vi.waitFor(() => expect(saves).toHaveLength(1))
     saves[0]!.resolve()
     await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(1))
     void observer.refetch()
     await vi.waitFor(() => expect(saves).toHaveLength(2))
     const abort = Abort('denied')
-    values[1]!.change(7)
+    values[1]!.goStale()
     void values[1]!.end(abort)
     saves[1]!.resolve()
     await vi.waitFor(() => expect(observer.getCurrentResult().error).toBe(abort))
-    expect(results).not.toContain(7)
     expect(values[0]!.isClosed).toBe(true)
+    await afterRefetchWindow()
+    expect(values).toHaveLength(2)
     stop()
   })
 
-  it("keeps its value when a refetch's persister fails, and the refetch's error unless the value changed", async () => {
-    for (const changed of [false, true]) {
+  it("keeps its value when a refetch's persister fails, and the refetch's error unless the value went stale", async () => {
+    for (const stale of [false, true]) {
       client = new QueryClient()
       const { call, values } = telefunction()
       const { saves, persister } = persisted()
@@ -421,30 +571,35 @@ describe('watch()', () => {
       await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(1))
       void observer.refetch()
       await vi.waitFor(() => expect(saves).toHaveLength(2))
-      if (changed) values[0]!.change(7)
+      if (stale) values[0]!.goStale()
       saves[1]!.reject(new Error('disk full'))
       await vi.waitFor(() => expect(values[1]!.isClosed).toBe(true))
       await nextTask()
-      expect(client.getQueryState(['todos'])).toMatchObject(
-        changed ? { status: 'success', data: 7 } : { status: 'error', data: 1, error: new Error('disk full') },
-      )
+      expect(client.getQueryState(['todos'])).toMatchObject({ status: 'error', data: 1, error: new Error('disk full') })
       expect(values[0]!.isClosed).toBe(false)
+      if (stale) {
+        // The refetch it going stale starts once the window since the failed one passed.
+        await vi.waitFor(() => expect(saves).toHaveLength(3))
+        saves[2]!.resolve()
+        await vi.waitFor(() => expect(client.getQueryState(['todos'])).toMatchObject({ status: 'success', data: 3 }))
+        expect(values.map((value) => value.isClosed)).toEqual([true, true, false])
+      }
       stop()
       client.clear()
     }
   })
 
-  it('keeps the data of a refetch when the previous value changes right after it is stored', async () => {
+  it('keeps the data of a refetch when the previous value goes stale right after it is stored', async () => {
     client = new QueryClient()
     const { call, values } = telefunction()
     const observer = new QueryObserver(client, { queryKey: ['todos'], queryFn: watch(call), staleTime: Infinity })
     const stop = observer.subscribe(() => {})
     await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(1))
     client.getQueryCache().subscribe((event) => {
-      if (event.type === 'updated' && event.action.type === 'success') queueMicrotask(() => values[0]!.change(7))
+      if (event.type === 'updated' && event.action.type === 'success') queueMicrotask(() => values[0]!.goStale())
     })
     await observer.refetch()
-    await nextTask()
+    await afterRefetchWindow()
     expect(client.getQueryData(['todos'])).toBe(2)
     expect(values.map((value) => value.isClosed)).toEqual([true, false])
     stop()
@@ -468,10 +623,10 @@ describe('watch()', () => {
     returns[1]!()
     await vi.waitFor(() => expect(values).toHaveLength(3))
     expect(values.map((value) => value.isClosed)).toEqual([true, false, false])
-    values[1]!.change(5)
+    values[1]!.goStale()
     returns[2]!()
     await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(3))
-    await nextTask()
+    await afterRefetchWindow()
     expect(client.getQueryData(['todos'])).toBe(3)
     expect(values.map((value) => value.isClosed)).toEqual([true, true, false])
     stop()
@@ -501,8 +656,10 @@ describe('watch()', () => {
     returns[1]!()
     await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(2))
     expect(values.map((value) => value.isClosed)).toEqual([true, false])
-    values[1]!.change(7)
-    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(7))
+    values[1]!.goStale()
+    await vi.waitFor(() => expect(values).toHaveLength(3))
+    returns[2]!()
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(3))
     stop()
   })
 
@@ -535,8 +692,10 @@ describe('watch()', () => {
       await vi.waitFor(() => expect(values).toHaveLength(3))
       returns[2]!()
       await vi.waitFor(() => expect(remounted.getCurrentResult().data).toBe(3))
-      values[2]!.change(9)
-      await vi.waitFor(() => expect(remounted.getCurrentResult().data).toBe(9))
+      values[2]!.goStale()
+      await vi.waitFor(() => expect(values).toHaveLength(4))
+      returns[3]!()
+      await vi.waitFor(() => expect(remounted.getCurrentResult().data).toBe(4))
       stopRemounted()
       client.clear()
     }
@@ -629,8 +788,10 @@ describe('watch()', () => {
     await vi.waitFor(() => expect(values).toHaveLength(3))
     returns[2]!()
     await vi.waitFor(() => expect(remounted.getCurrentResult().data).toBe(3))
-    values[2]!.change(9)
-    await vi.waitFor(() => expect(remounted.getCurrentResult().data).toBe(9))
+    values[2]!.goStale()
+    await vi.waitFor(() => expect(values).toHaveLength(4))
+    returns[3]!()
+    await vi.waitFor(() => expect(remounted.getCurrentResult().data).toBe(4))
     stopRemounted()
   })
 })

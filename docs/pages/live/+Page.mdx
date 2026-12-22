@@ -199,13 +199,13 @@ const { data: todos } = useQuery({
 })
 ```
 
-The query's data updates when a write changes the rows `onGetTodos()` read. When the telefunction fails on a refetch, for example with an `Abort()`, the query gets its error.
+When a write changes the rows `onGetTodos()` read, TanStack Query fetches the query again, so `isFetching` and `retry` work as for any query, and a query no component shows fetches on its next mount instead. When the telefunction fails on a refetch, for example with an `Abort()`, the query gets its error.
 
 > Forgetting `.live()` is a type error: `watch()` takes a telefunction returning a `Live`.
 
 A query rendered on the server shows its rows in the HTML, then fetches once more in the browser to go live. If the query runs with `staleTime: 'static'`, the query function returned by `watch()` throws.
 
-> A `queryFn` of your own wrapping the one `watch()` returns must return its data unchanged: an update puts the telefunction's new data in the cache. To show it in another shape, use TanStack Query's `select` option.
+> Pass `watch()` directly as `queryFn`, not inside another `queryFn`. To show the data in another shape, use TanStack Query's `select` option.
 
 ### Without a library
 
@@ -220,7 +220,7 @@ render(todos.data)
 todos.onChange(() => render(todos.data))
 ```
 
-In the browser, the `Live` calls your telefunction again each time a write changes its rows, then calls your `onChange()` callbacks. At most one call runs at a time: changes the client is told of while it runs lead to one more call after it, unless the `Live` closed. Call `todos.close()` when you no longer show them. Called on the server (SSR), `onGetTodos()` gives the rows it read, which don't change.
+In the browser, a `Live` with an `onChange()` callback calls your telefunction again each time a write changes its rows, then calls your `onChange()` callbacks. At most one call runs at a time: changes the client is told of while it runs lead to one more call after it, unless the `Live` closed. Call `todos.close()` when you no longer show them. Called on the server (SSR), `onGetTodos()` gives the rows it read, which don't change.
 
 > Where no Telefunc bundler plugin compiles your client (<Link href="/createClient" />), add `import '@telefunc/live/wire'` to your client entry. `watch()` imports it already.
 
@@ -243,7 +243,9 @@ todos.onClose((err) => {
 })
 ```
 
-> `onChange()` and `onClose()` take a `signal`: aborting it removes the callback. `await todos.closed` resolves once it closed: to `null` after `close()`, else to the error.
+To fetch the rows again yourself, as a data library does, use `todos.onStale(callback)` instead of `onChange()`: it calls `callback` once a write changes the rows, and the `Live` doesn't call your telefunction again. A `Live` takes one or the other, not both.
+
+> `onChange()`, `onStale()` and `onClose()` take a `signal`: aborting it removes the callback. `await todos.closed` resolves once it closed: to `null` after `close()`, else to the error.
 
 ### Derived values
 

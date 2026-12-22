@@ -8,15 +8,32 @@ import { isObject } from 'telefunc/__internal'
 import { withContext } from 'telefunc/client'
 import { assertUsage } from '../util/assert.js'
 import type { Live } from '../live/live.js'
+import { REFETCH_WINDOW } from '../live/refetcher.js'
 import { processWide } from '../util/processWide.js'
+
+/** Marks the `queryFn`s `watch()` makes, whichever copy of this package made them. */
+const WATCH_FN = Symbol.for('@telefunc/live/watchQueryFn')
 
 /** The `Live`s of one query: `owner`, whose data the query shows, `candidate`, the one its running fetch returned
  *  (which becomes the owner once TanStack Query stores that fetch's data), and `fetch`, the abort subscription for the
- *  running fetch (shared across its retry attempts until it ends). */
-type Slot = { owner: Held | undefined; candidate: Candidate | undefined; fetch: Fetch | undefined }
-/** A `Live` (holding it keeps it fetching), what removes the query's callbacks from it, whether it changed or closed
- *  since the query got its data, and the error it closed with. */
-type Held = { value: Live<unknown>; listening: AbortController; unpublished: boolean; error: Error | undefined }
+ *  running fetch (shared across its retry attempts until it ends). A refetch starts at least `REFETCH_WINDOW` ms after
+ *  the last fetch started (`lastFetchStart`): `timer` waits for it. */
+type Slot = {
+  owner: Held | undefined
+  candidate: Candidate | undefined
+  fetch: Fetch | undefined
+  lastFetchStart: number
+  timer: ReturnType<typeof setTimeout> | undefined
+}
+/** A `Live` (holding it keeps the server listening to its rows), what removes the query's callbacks from it, whether
+ *  it went stale, whether that started a refetch, and the error it closed with. */
+type Held = {
+  value: Live<unknown>
+  listening: AbortController
+  stale: boolean
+  refetched: boolean
+  error: Error | undefined
+}
 type Candidate = Held & { signal: AbortSignal }
 type Fetch = { signal: AbortSignal; stop: () => void }
 /** What the fetches of one `QueryClient` hand their `Live` to, whichever copy of this package made it. Kept per
@@ -27,8 +44,8 @@ type Watcher = {
 const watchers = processWide('tanstackWatchers', () => new WeakMap<QueryClient, Watcher>())
 
 /**
- * Makes a TanStack Query `queryFn` of a telefunction returning a `Live`: the query's data is the value, updated each
- * time the value changes on the server.
+ * Makes a TanStack Query `queryFn` of a telefunction returning a `Live`: TanStack Query fetches the query again each
+ * time the value changes on the server, while an observer shows it.
  *
  * ```ts
  * const { data: todos } = useQuery({ queryKey: ['todos', userId], queryFn: watch(onGetTodos, userId) })
@@ -51,6 +68,11 @@ function watch<T, TArgs extends unknown[]>(
       !isStatic(query),
       "watch() can't keep a query with `staleTime: 'static'` up to date: TanStack Query never refetches it. Give the query a `staleTime` in milliseconds, e.g. `staleTime: Infinity`.",
     )
+    // TanStack Query refetches the query with its own `queryFn`, which must be this one.
+    assertUsage(
+      !query || isWatchFn(query.options.queryFn),
+      "Pass `watch()` directly as `queryFn`, e.g. `queryFn: watch(onGetTodos, userId)`, not inside another `queryFn`. To transform the data, use TanStack Query's `select` option.",
+    )
     // A persister may call the queryFn of a fetch cancelled since.
     context.signal.throwIfAborted()
     const isBrowser = typeof window !== 'undefined'
@@ -58,7 +80,7 @@ function watch<T, TArgs extends unknown[]>(
     // Lets an aborted fetch cancel the telefunction's request.
     const value = await withContext(telefunction, { signal: context.signal })(...args)
     assertUsage(
-      isObject(value) && typeof value.onChange === 'function',
+      isObject(value) && typeof value.onStale === 'function',
       'watch() takes a telefunction returning a `Live`, e.g. a query ending with `.live()`.',
     )
     if (!isBrowser) {
@@ -73,7 +95,13 @@ function watch<T, TArgs extends unknown[]>(
     context.signal.throwIfAborted()
     return value.data
   }
+  // A re-render passes a new `watch()` function as the query's `queryFn` while the previous one may still run.
+  Object.defineProperty(queryFn, WATCH_FN, { value: true, configurable: true })
   return queryFn
+}
+
+function isWatchFn(fn: unknown): boolean {
+  return typeof fn === 'function' && Object.hasOwn(fn, WATCH_FN)
 }
 
 function watcherOf(client: QueryClient): Watcher {
@@ -92,16 +120,19 @@ function watcherOf(client: QueryClient): Watcher {
   function start(query: Query, signal: AbortSignal): (value: Live<unknown>) => void {
     let slot = slots.get(query)
     if (!slot) {
-      slot = { owner: undefined, candidate: undefined, fetch: undefined }
+      slot = { owner: undefined, candidate: undefined, fetch: undefined, lastFetchStart: 0, timer: undefined }
       slots.set(query, slot)
     }
+    clearTimer(slot)
+    slot.lastFetchStart = performance.now()
     watchFetch(query, slot, signal)
     /** Keeps `value` as the candidate of `query`'s running fetch, until that fetch is stored, fails or is cancelled. */
     return (value) => {
       const candidate: Candidate = {
         value,
         listening: new AbortController(),
-        unpublished: false,
+        stale: false,
+        refetched: false,
         error: undefined,
         signal,
       }
@@ -120,8 +151,8 @@ function watcherOf(client: QueryClient): Watcher {
       releaseCandidate(slot)
       // No `Live` keeps the data up to date: the next mount fetches it again.
       if (!slot.owner || slot.owner.value.isClosed) query.invalidate()
-      else publish(query, slot)
-      if (!slot.owner) slots.delete(query)
+      else flush(query, slot)
+      forgetIfEmpty(query, slot)
     }
     signal.addEventListener('abort', onAbort, { once: true })
     slot.fetch = { signal, stop: () => signal.removeEventListener('abort', onAbort) }
@@ -131,65 +162,124 @@ function watcherOf(client: QueryClient): Watcher {
     const { query } = event
     if (event.type === 'removed') {
       slots.delete(query)
+      clearTimer(slot)
       stopFetch(slot)
-      if (slot.owner) release(slot.owner)
+      releaseOwner(slot)
       releaseCandidate(slot)
       return
     }
+    // Its last observer may have left while a refetch waited.
+    if (event.type === 'observerRemoved') return flush(query, slot)
     if (event.type !== 'updated') return
     if (slot.candidate && isStored(event)) return accept(query, slot, slot.candidate)
     if (isRejected(event)) {
       releaseCandidate(slot)
       // Terminal failure (not a retry's `failed`, and no new fetch started): stop watching the ended fetch's signal.
-      if (event.action.type === 'error' && query.state.fetchStatus === 'idle') stopFetch(slot)
+      if (event.action.type === 'error' && query.state.fetchStatus === 'idle') {
+        stopFetch(slot)
+        // The refetch its owner going stale started failed, or its owner closed: no `Live` keeps the data up to date.
+        if (slot.owner?.refetched || slot.owner?.value.isClosed) releaseOwner(slot)
+      }
     }
-    publish(query, slot)
-    if (!slot.owner && !slot.candidate && !slot.fetch) slots.delete(query)
+    flush(query, slot)
+    forgetIfEmpty(query, slot)
+  }
+
+  /** The fetch stored `candidate`'s data: it takes over from the owner. */
+  function accept(query: Query, slot: Slot, candidate: Candidate): void {
+    slot.candidate = undefined
+    if (slot.fetch?.signal === candidate.signal) stopFetch(slot)
+    releaseOwner(slot)
+    slot.owner = candidate
+    // It went stale, or closed, while its fetch was being saved.
+    flush(query, slot)
+  }
+
+  function listen(query: Query, slot: Slot, held: Held): void {
+    const { signal } = held.listening
+    held.value.onStale(
+      () => {
+        held.stale = true
+        flush(query, slot)
+      },
+      { signal },
+    )
+    held.value.onClose(
+      (err) => {
+        if (!err) return
+        held.error = err
+        flush(query, slot)
+      },
+      { signal },
+    )
+  }
+
+  /** Gives the query the error its owner closed with. Once its owner went stale, refetches it while an observer shows
+   *  it, else marks it for the next mount to fetch and lets go of the owner. A running fetch, or one whose value isn't
+   *  stored yet, replaces the owner: the event ending that fetch flushes again. */
+  function flush(query: Query, slot: Slot): void {
+    const { owner } = slot
+    if (query.state.fetchStatus !== 'idle' || slot.candidate || !owner) return
+    if (owner.error) {
+      const { error } = owner
+      clearTimer(slot)
+      releaseOwner(slot)
+      query.setState({ ...query.state, status: 'error', error, errorUpdatedAt: Date.now(), isInvalidated: true })
+      forgetIfEmpty(query, slot)
+      return
+    }
+    if (!owner.stale) return
+    if (!query.isActive()) {
+      clearTimer(slot)
+      releaseOwner(slot)
+      query.invalidate()
+      forgetIfEmpty(query, slot)
+      return
+    }
+    const wait = slot.lastFetchStart + REFETCH_WINDOW - performance.now()
+    if (wait > 0) {
+      slot.timer ??= setTimeout(() => {
+        slot.timer = undefined
+        flush(query, slot)
+      }, wait)
+      return
+    }
+    clearTimer(slot)
+    owner.refetched = true
+    // The owner stays open until the refetch is stored, so that the server keeps listening to its rows meanwhile.
+    query.invalidate()
+    void refetch(query)
+  }
+
+  function forgetIfEmpty(query: Query, slot: Slot): void {
+    if (!slot.owner && !slot.candidate && !slot.fetch && !slot.timer) slots.delete(query)
   }
 }
 
-/** The fetch stored `candidate`'s data: it takes over from the owner. */
-function accept(query: Query, slot: Slot, candidate: Candidate): void {
-  slot.candidate = undefined
-  if (slot.fetch?.signal === candidate.signal) stopFetch(slot)
-  const previous = slot.owner
-  slot.owner = candidate
-  if (previous) release(previous)
-  // It changed, or closed, while its fetch was being saved.
-  publish(query, slot)
-}
-
-function listen(query: Query, slot: Slot, held: Held): void {
-  const { signal } = held.listening
-  const changed = () => {
-    held.unpublished = true
-    publish(query, slot)
+/** Fetches `query` again as its observers would: `cancelRefetch: false` joins a fetch that started meanwhile. */
+async function refetch(query: Query): Promise<void> {
+  try {
+    await query.fetch(undefined, { cancelRefetch: false })
+  } catch {
+    // The query holds the error.
   }
-  held.value.onChange(changed, { signal })
-  held.value.onClose(
-    (err) => {
-      if (!err) return
-      held.error = err
-      changed()
-    },
-    { signal },
-  )
-}
-
-/** Gives the query its owner's data, or the error its owner closed with. A running fetch, or one whose value isn't
- *  stored yet, would overwrite it: the event ending that fetch publishes it. */
-function publish(query: Query, slot: Slot): void {
-  const { owner } = slot
-  if (query.state.fetchStatus !== 'idle' || slot.candidate || !owner?.unpublished) return
-  // Cleared first: setting the data calls the cache's listeners at once, this file's own included.
-  owner.unpublished = false
-  if (owner.error) query.setState({ ...query.state, status: 'error', error: owner.error, errorUpdatedAt: Date.now() })
-  else query.setData(owner.value.data)
 }
 
 function stopFetch(slot: Slot): void {
   slot.fetch?.stop()
   slot.fetch = undefined
+}
+
+function clearTimer(slot: Slot): void {
+  clearTimeout(slot.timer)
+  slot.timer = undefined
+}
+
+function releaseOwner(slot: Slot): void {
+  const { owner } = slot
+  if (!owner) return
+  slot.owner = undefined
+  release(owner)
 }
 
 function releaseCandidate(slot: Slot): void {
