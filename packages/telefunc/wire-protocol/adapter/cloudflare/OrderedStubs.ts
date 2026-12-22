@@ -146,9 +146,9 @@ class OrderedStubs<Stub> {
       try {
         if (ahead !== null) {
           await ahead.done.promise
-          // The last call that waited for it takes it off the line, and is sent in this same
-          // turn: before any call made meanwhile.
-          if (--ahead.waiting === 0 && line.tail === ahead) line.tail = null
+          // In the turn this call is sent in: before any call made meanwhile.
+          ahead.waiting--
+          clearTail(line, ahead)
         }
         let send: Invoke<Stub, T>
         if (typeof invoke === 'function') send = invoke
@@ -158,8 +158,10 @@ class OrderedStubs<Stub> {
         sent = send(line.stub)
       } finally {
         // Sent or not, the calls behind it go on: they wait for its sending, never for its answer.
-        own?.done.resolve()
-        if (own?.waiting === 0 && line.tail === own) line.tail = null
+        if (own !== null) {
+          own.done.resolve()
+          clearTail(line, own)
+        }
       }
       return await sent
     } catch (err) {
@@ -208,6 +210,11 @@ type QueuedCall<Stub, T> = {
   readonly invoke: Invoke<Stub, T> | Promise<Invoke<Stub, T>>
   readonly options: CallOptions
   sent: boolean
+}
+
+/** Takes `tail` off its line once no call waits for it. */
+function clearTail(line: Line<unknown>, tail: Tail): void {
+  if (tail.waiting === 0 && line.tail === tail) line.tail = null
 }
 
 /** `settled`'s outcome, or a rejection at `deadline`: not sent, or not answered by then.
