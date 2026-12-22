@@ -2561,16 +2561,27 @@ function Room() {
       {scenario('self-removed', null, 'Remove me, which came from a call on another connection', async () => {
         const roomId = await createRoomId('self-removed')
         const room = await onGetRoom(roomId)
+        /** Writes into the reason it got, which no other listener's shows. */
+        const write = (cause: unknown) => {
+          const note = fieldOf(fieldOf(cause, 'reason'), 'note')
+          if (typeof note === 'object' && note !== null) Object.assign(note, { x: 9 })
+        }
         const closes: unknown[] = []
+        room.onClose(write)
         room.onClose((cause) => closes.push(cause))
         const me = await withContext(onJoinAsServer, { channel: { connectionKey: 'me' } })(roomId, 'Me')
-        let myCause: unknown = null
-        me.onLeave((cause) => (myCause = cause))
+        const leaves: unknown[] = []
+        me.onLeave(write)
+        me.onLeave((cause) => leaves.push(cause))
         await pollUntil(() => ({ done: me.isConnected }))
-        await onKick(roomId, me.id)
+        await onKick(roomId, me.id, { note: { x: 1 } })
+        await pollUntil(() => ({ done: room.isClosed && leaves.length === 1 }))
+        // Added late, each gets the cause at once.
+        room.onClose((cause) => closes.push(cause))
+        me.onLeave((cause) => leaves.push(cause))
         await pollUntil(() => ({
-          result: { myCause, closes, isClosed: room.isClosed },
-          done: room.isClosed && myCause !== null,
+          result: { leaves, closes, isClosed: room.isClosed },
+          done: leaves.length === 2 && closes.length === 2,
         }))
       })}
 

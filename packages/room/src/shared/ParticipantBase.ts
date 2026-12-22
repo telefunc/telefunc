@@ -308,7 +308,7 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     this.pendingInbox = null
     this.pendingInboxBytes = 0
     for (const { msg, ackResolve } of held ?? []) {
-      if (ackResolve) void to.deliverAck(msg).then(ackResolve)
+      if (ackResolve) void forwardAck(to.deliverAck(msg), ackResolve)
       else to.deliver(msg)
     }
   }
@@ -590,6 +590,10 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     const remove = list.add(cb)
     return makeDisposer(remove, (this.listenerCleanups ??= new Set()), options?.signal)
   }
+}
+
+async function forwardAck(reply: Promise<RoomResult>, resolve: (reply: RoomResult) => void): Promise<void> {
+  resolve(await reply)
 }
 
 /** In code-unit order, as `sort()` orders strings; no two entries share a track. */

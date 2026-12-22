@@ -4,7 +4,7 @@ export { TelefuncDurableObject }
 // A Hono app is a module Worker: its `fetch` answers each request.
 export { worker as default }
 
-import type { DurableObjectNamespace, DurableObjectState } from '@cloudflare/workers-types/experimental'
+import type { DurableObjectId, DurableObjectState } from '@cloudflare/workers-types/experimental'
 import vike from '@vikejs/hono'
 import { Hono } from 'hono'
 import { config, onBug } from 'telefunc'
@@ -14,7 +14,13 @@ import { PING_INTERVAL_MS } from './laneEnv'
 import { mountTestControl, onTelefuncRequest } from './testControl'
 import { telefunctions } from './pages/rxjs/client/telefunctions'
 
-type Env = { TelefuncDurableObject: DurableObjectNamespace }
+type Env = { TelefuncDurableObject: ObjectNamespace }
+/** Of `DurableObjectNamespace`, what the test routes call, with the DOM's `Request` and `Response`, which the Workers
+ *  types' own are at runtime. */
+type ObjectNamespace = {
+  idFromName(name: string): DurableObjectId
+  get(id: DurableObjectId): { fetch(request: Request): Promise<Response> }
+}
 
 config.channel.pingInterval = PING_INTERVAL_MS
 config.shield = true
@@ -84,9 +90,8 @@ function workerApp() {
   const app = new Hono<{ Bindings: Env }>()
   app.all('/api/*', async (c) => {
     const name = c.req.path.startsWith('/api/other-object/') ? OTHER_OBJECT : SESSIONS_OBJECT
-    const object = c.env.TelefuncDurableObject.get(c.env.TelefuncDurableObject.idFromName(name))
-    // The Workers types' own `Request` and `Response`, which are the DOM's at runtime.
-    return (await object.fetch(c.req.raw as never)) as unknown as Response
+    const objects = c.env.TelefuncDurableObject
+    return await objects.get(objects.idFromName(name)).fetch(c.req.raw)
   })
   // Telefunc answers its requests and WebSocket upgrades; Vike renders the rest.
   app.use(async (c, next) => {
