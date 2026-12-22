@@ -15,10 +15,7 @@ import { U32_SIZE, encodeU32 } from '../../wire/envelope.js'
 import { openStreamUpload, type StreamUpload, type WireRequests } from './postWire.js'
 import { asksLater, type HttpAnswer } from './readAnswer.js'
 
-type UploadChainEnd =
-  | { kind: 'probe-failed'; sticky: boolean }
-  | { kind: 'wire-lost'; sticky: boolean }
-  | { kind: 'wrong-wire-version' }
+type UploadChainEnd = { kind: 'probe-failed' | 'wire-lost'; sticky: boolean } | { kind: 'wrong-wire-version' }
 
 type ChainUpload = StreamUpload & {
   readonly index: number
