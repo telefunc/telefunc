@@ -3,7 +3,6 @@ export {
   listWithHead,
   readListedEntry,
   readUnsentListing,
-  settleListing,
   resendListing,
   relistOver,
   readLiveHead,
@@ -34,7 +33,7 @@ export {
   deleteExpiredAnswers,
 }
 
-export type { CellPage, Handoff, ListingPlace, AnswerKey, KeptAnswer }
+export type { CellPage, Handoff, ListingPlace, AnswerKey }
 
 // Room-DO `transactionSync` makes head exchanges, cell batches, and order
 // advance atomic under authority time.
@@ -174,11 +173,6 @@ function listWithHead(sql: SqlStore, head: StoredHead | null, now: number, place
     (listing?.version ?? 0) + 1,
     now,
   )
-}
-
-/** What the alarm lists once a head lapsed. */
-function settleListing(sql: SqlStore, now: number): void {
-  listWithHead(sql, readLiveHead(sql, now), now)
 }
 
 /** The incarnation the listing names, at its version. */
@@ -377,10 +371,15 @@ function cellPage(sql: SqlStore, read: RowsRead): Extract<CellPage, { kind: 'rea
   const { rows, now } = read
   const page: Extract<CellPage, { kind: 'read' }> = {
     kind: 'read',
-    cells: new Map(rows.map((row) => [row.key, new Uint8Array(row.bytes)])),
-    versions: new Map(rows.map((row) => [row.key, String(row.version)])),
+    cells: new Map(),
+    versions: new Map(),
     now,
-    lapsed: new Set(rows.filter((row) => rowLapsed(row, now)).map((row) => row.key)),
+    lapsed: new Set(),
+  }
+  for (const row of rows) {
+    page.cells.set(row.key, new Uint8Array(row.bytes))
+    page.versions.set(row.key, String(row.version))
+    if (rowLapsed(row, now)) page.lapsed.add(row.key)
   }
   const beside = cellsBeside(sql, read)
   if (beside !== undefined) page.beside = beside
@@ -507,8 +506,9 @@ function readCellPage(sql: SqlStore, { inc, prefix, cursor, now, beside }: CellP
   return page
 }
 
-function readRevision(sql: SqlStore, inc: string): number {
-  const row = sql.exec('SELECT revision FROM gen WHERE inc = ?', inc).toArray()[0]
+/** The incarnation's next revision, which the cells a write writes take as version. */
+function nextRevision(sql: SqlStore, inc: string): number {
+  const row = sql.exec('UPDATE gen SET revision = revision + 1 WHERE inc = ? RETURNING revision', inc).toArray()[0]
   if (row === undefined) return 0
   return integerColumn(row, 'revision')
 }
@@ -556,8 +556,7 @@ function compareExchangeCells(sql: SqlStore, inc: string, exchange: CellsExchang
   if (exchange.expect.some(({ key, version }) => cellVersion(sql, inc, key) !== version)) {
     return { kind: 'conflict' }
   }
-  sql.exec('UPDATE gen SET revision = revision + 1 WHERE inc = ?', inc)
-  const version = readRevision(sql, inc)
+  const version = nextRevision(sql, inc)
   for (const { key, bytes, lapsesInMs } of exchange.mutations) {
     let lapsesAt: number | null = null
     if (lapsesInMs !== undefined) lapsesAt = now + lapsesInMs

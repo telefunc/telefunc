@@ -1,5 +1,5 @@
 export { RoomAuthority }
-export type { AcceptedCommitWire, CommitWire, InboxLease, OperationWire, RegisterWire, RenewWire }
+export type { AcceptedCommitWire, OperationWire, RegisterWire, RenewWire }
 
 // A room's authority owns its time, state and fanout.
 
@@ -85,7 +85,6 @@ import {
   listWithHead,
   relistOver,
   resendListing,
-  settleListing,
   type CellPage,
   type ListingPlace,
   readExpiringCells,
@@ -187,9 +186,6 @@ type RegisterWire = LeaseRegistered | 'dropped'
 type RenewWire = 'renewed' | 'lapsed' | 'dropped'
 
 const ROOM_MAINTENANCE_RETRY_MS = 30_000
-/** How long a join's answer is kept for a copy of it: a copy that comes past the join's
- *  deadline has no caller waiting for it. */
-const ANSWER_KEPT_MS = ROOM_JOIN_DEADLINE_MS
 /** When the alarm hands on a stored commit whose hand-on this run of the object hasn't settled. */
 const ROOM_HANDOFF_RESUME_MS = 10_000
 const SEMANTIC_LANE: LaneId = { kind: 'semantic' }
@@ -443,7 +439,8 @@ class RoomAuthority {
    *  `owed`, had no receiver for it. The incarnation picks one coordinator per bucket,
    *  preserving commit order at each session DO. */
   private forward({ inc, laneKeys, routes, payload, info, owed }: Forward): Promise<void> {
-    const members = new Map(routes.map(({ holder, bucket }) => [holder, { member: holder, bucket }]))
+    const members = new Map<string, { member: string; bucket: string }>()
+    for (const { holder, bucket } of routes) members.set(holder, { member: holder, bucket })
     const routed = laneKeys.map((laneKey) => laneRoute(inc, laneKey))
     const name = ROOM_CLOUDFLARE_PREFIX + inc
     if (owed) {
@@ -511,7 +508,7 @@ class RoomAuthority {
   async directoryShow(readVersion?: string): Promise<void> {
     const now = Date.now()
     await this.scheduledTransaction((sql) => {
-      settleListing(sql, now)
+      listWithHead(sql, readLiveHead(sql, now), now)
       if (readVersion !== undefined) relistOver(sql, Number(readVersion), now)
     })
     // The listing is stored: what the directory shows of it follows, here or from the alarm.
@@ -580,13 +577,13 @@ class RoomAuthority {
    *  its next renewal, and the listing of a lapsed head goes. */
   private runSweep(now: number): void {
     this.transaction((sql) => {
-      settleListing(sql, now)
-      const currentInc = readLiveHead(sql, now)?.currentInc ?? null
+      const head = readLiveHead(sql, now)
+      listWithHead(sql, head, now)
       deleteLapsedHead(sql, now)
       sweepLeases(sql, now)
       deleteExpiredCells(sql, now)
       deleteExpiredAnswers(sql, now)
-      for (const inc of listOrphanIncarnations(sql, currentInc)) dropIncarnationRows(sql, inc)
+      for (const inc of listOrphanIncarnations(sql, head?.currentInc ?? null)) dropIncarnationRows(sql, inc)
     })
   }
 
@@ -800,7 +797,8 @@ function keepAnswer<Value>(sql: SqlStore, { lease, inc, applied, now }: KeptOper
     inc,
     answer: encodeRoomRecord(answer),
     commitSeq,
-    keptUntil: now + ANSWER_KEPT_MS,
+    // A copy that comes past the join's deadline has no caller waiting for it.
+    keptUntil: now + ROOM_JOIN_DEADLINE_MS,
   })
 }
 

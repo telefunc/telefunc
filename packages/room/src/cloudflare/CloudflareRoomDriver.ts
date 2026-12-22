@@ -48,7 +48,7 @@ import {
   openRoomAuthority,
   type CloudflareRoomAuthorityStub,
 } from './objects.js'
-import { operationRequest, type RoomOperationRequest } from '../server/store/roomOperations.js'
+import { operationRequest } from '../server/store/roomOperations.js'
 import { compareCodePoints } from '../utils/SortedIds.js'
 import { assert } from '../utils/assert.js'
 import { OPERATION_COMMIT_LANE, beforeOperation } from '../backend/operation.js'
@@ -141,7 +141,9 @@ class CloudflareRoomDriver implements RoomDriver {
     options?: OperationOptions,
   ): Promise<OperationResult<OperationValue[N]>> {
     await beforeOperation(options)
-    return this.sentOperation(roomId, inc, operationRequest(operation, args))
+    const request = operationRequest(operation, args)
+    const run = (stub: CloudflareRoomAuthorityStub) => stub.runOperation(inc, request)
+    return operationResult(operation.name, await rowLimited(this.callRoom(roomId, run)))
   }
 
   /** As `runOperation()`. A join that waits for this session's inbox of its
@@ -158,24 +160,11 @@ class CloudflareRoomDriver implements RoomDriver {
     const session = currentRoomSessionSubscriptions(this)
     const inbox = session?.attemptOf(roomId, inc, { kind: 'inbox', member: options.inbox.member })
     if (session === null || inbox?.registeredByOperation !== true) {
-      await beforeOperation(options)
-      return this.sentOperation(roomId, inc, operationRequest(join, args))
+      return await this.runOperation<'join'>(roomId, inc, join, args, options)
     }
     const deadline = Date.now() + ROOM_JOIN_DEADLINE_MS
-    return operationResult(
-      'join',
-      await rowLimited(session.runCarrying(inbox, args, { deadline, wanted: options.wanted })),
-    )
-  }
-
-  private async sentOperation<N extends OperationName>(
-    roomId: string,
-    inc: string,
-    request: RoomOperationRequest<N>,
-  ): Promise<OperationResult<OperationValue[N]>> {
-    const run = (stub: CloudflareRoomAuthorityStub) => stub.runOperation(inc, request)
-    const wire = await rowLimited(this.callRoom(roomId, run))
-    return operationResult(request.name, wire)
+    const carrying = session.runCarrying(inbox, args, { deadline, wanted: options.wanted })
+    return operationResult(join.name, await rowLimited(carrying))
   }
 
   async readLaneOrder(roomId: string, inc: string, lane: LaneId): Promise<OrderingInfo | null> {
