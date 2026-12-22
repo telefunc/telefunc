@@ -13,7 +13,6 @@ import {
   type Deferred,
 } from 'telefunc/__internal'
 import { assert } from './assert.js'
-import type { CommitChannels, FenceTokens } from './keys.js'
 import { slotOf, type FormerMaster, type RedisClient, type SubscriberSocket } from './ioredis.js'
 import { LaneHistory, type LaneFrame, type LaneRoute } from './LaneHistory.js'
 import { decodeLaneFrame } from './orderingFrame.js'
@@ -25,9 +24,9 @@ import type { RedisConnection } from './RedisConnection.js'
  *  it may sit on, and the client a failure is told against. */
 type RedisSubscriptionsOptions = { connection: RedisConnection }
 
-/** A commit's delivery fence: its channels' `tokens`, and `delivery`, once each
- *  armed subscription saw the commit. */
-type DeliveryFence = { tokens: FenceTokens; delivery: Promise<void>; cancel(): void }
+/** A commit's delivery fence: the `token` its frame carries on its lane's channel, `''`
+ *  where no local subscription awaits it, and `delivery`, once each armed one saw it. */
+type DeliveryFence = { token: string; delivery: Promise<void>; cancel(): void }
 
 /** What a driver's frames carry, and how long its lanes' order lasts. */
 type FrameShape = {
@@ -231,39 +230,20 @@ class RedisSubscriptions {
     }
   }
 
-  /** Arms a delivery fence on the ready attempts of each channel the commit is published
-   *  on: `delivery` settles once each saw the commit. */
-  prepareFence(channels: CommitChannels): DeliveryFence {
-    const token = crypto.randomUUID()
-    const arm = (channel: string | null) => {
-      let attempts: RedisAttempt[]
-      if (channel === null) attempts = []
-      else attempts = [...(this.byChannel.get(channel) ?? [])]
-      return { attempts, armed: attempts.flatMap((attempt) => attempt.prepareFence(token) ?? []) }
-    }
-    const lane = arm(channels.lane)
-    const everyTrack = arm(channels.everyTrack)
-    const everyMember = arm(channels.everyMember)
-    const all = [lane, everyTrack, everyMember]
+  /** Arms a delivery fence on the ready attempts of `channel`, the commit's lane's:
+   *  `delivery` settles once each saw the commit. */
+  prepareFence(channel: string): DeliveryFence {
+    const id = crypto.randomUUID()
+    const attempts = [...(this.byChannel.get(channel) ?? [])]
+    const armed = attempts.flatMap((attempt) => attempt.prepareFence(id) ?? [])
+    let token = ''
+    if (armed.length > 0) token = id
     // The subscriber connection can drop before the commit awaiting this delivery returns.
-    const delivery = markHandled(Promise.all(all.flatMap((channel) => channel.armed)).then(() => {}))
-    const tokenOf = (channel: { armed: unknown[] }) => {
-      if (channel.armed.length === 0) return ''
-      return token
+    const delivery = markHandled(Promise.all(armed).then(() => {}))
+    const cancel = () => {
+      for (const attempt of attempts) attempt.settleFence(id)
     }
-    return {
-      tokens: {
-        lane: tokenOf(lane),
-        everyTrack: tokenOf(everyTrack),
-        everyMember: tokenOf(everyMember),
-      },
-      delivery,
-      cancel: () => {
-        for (const channel of all) {
-          for (const attempt of channel.attempts) attempt.settleFence(token)
-        }
-      },
-    }
+    return { token, delivery, cancel }
   }
 
   /** Forgets an attempt that unsubscribed or ended. */

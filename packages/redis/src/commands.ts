@@ -66,7 +66,6 @@ import {
   revKey,
   trackLanesKey,
   type CommitChannels,
-  type FenceTokens,
 } from './keys.js'
 
 const REDIS_DELIVERY_FENCE_BYTE = 0xff
@@ -819,8 +818,7 @@ const COMMIT_KEYS = {
   cellLapses: 13,
 } as const
 
-/** COMMIT's ARGV, by index; the required cells' keys follow the last (`RequiredCells`). A
- *  fence token is the channel's local delivery-fence token, or `''`. */
+/** COMMIT's ARGV, by index; the required cells' keys follow the last (`RequiredCells`). */
 const COMMIT_ARGS = {
   inc: 0,
   laneKind: 1,
@@ -829,21 +827,20 @@ const COMMIT_ARGS = {
   /** `'0'` or `'1'`. */
   retain: 3,
   payload: 4,
-  channelFence: 5,
-  everyTrackFence: 6,
-  laneKey: 7,
-  everyMemberFence: 8,
+  /** The lane channel's local delivery-fence token, or `''`. */
+  fenceToken: 5,
+  laneKey: 6,
   /** The member a retained frame is from, `''` for none. */
-  owner: 9,
+  owner: 7,
   /** The commit's id, `drawCommitId()`'s. */
-  id: 10,
+  id: 8,
   /** The required cells' beside: `'1'`, then its `of`, reference and
    *  target; `''` and three `''` for none. */
-  requiredBeside: 11,
-  requiredOf: 12,
-  requiredReference: 13,
-  requiredTarget: 14,
-  requiredCells: 15,
+  requiredBeside: 9,
+  requiredOf: 10,
+  requiredReference: 11,
+  requiredTarget: 12,
+  requiredCells: 13,
 } as const
 
 /** Each name of `table` as the script reads it from the table `array` names: index 0 is
@@ -1075,19 +1072,17 @@ if ${A.retain} == '1' then
     end
   end
 end
--- A channel's local subscriptions awaiting the commit find their fence token ahead of its frame, after a byte no frame
+-- The lane's local subscriptions awaiting the commit find their fence token ahead of its frame, after a byte no frame
 -- starts with.
-local fence = string.char(${REDIS_DELIVERY_FENCE_BYTE})
 local lane_message = frame
-if ${A.channelFence} ~= '' then lane_message = fence .. ${A.channelFence} .. frame end
+if ${A.fenceToken} ~= '' then
+  lane_message = string.char(${REDIS_DELIVERY_FENCE_BYTE}) .. ${A.fenceToken} .. frame
+end
 redis.call('PUBLISH', channel_key, lane_message)
 if ${A.laneKind} == 'binary' then
   local fan_in = struct.pack('>I2', #${A.laneKey}) .. ${A.laneKey} .. frame
-  local every_track, every_member = fan_in, fan_in
-  if ${A.everyTrackFence} ~= '' then every_track = fence .. ${A.everyTrackFence} .. fan_in end
-  if ${A.everyMemberFence} ~= '' then every_member = fence .. ${A.everyMemberFence} .. fan_in end
-  redis.call('PUBLISH', ${K.everyTrackChannel}, every_track)
-  redis.call('PUBLISH', ${K.everyMemberChannel}, every_member)
+  redis.call('PUBLISH', ${K.everyTrackChannel}, fan_in)
+  redis.call('PUBLISH', ${K.everyMemberChannel}, fan_in)
 end
 return '{"kind":"accepted","seq":' .. seq_text .. ',"timestamp":' .. ts_text .. '}'
 `
@@ -1404,7 +1399,8 @@ type CommitInput = RoomInc & {
   owner: string | undefined
   closingLease: string | undefined
   required: RequiredCells | undefined
-  fenceTokens: FenceTokens
+  /** The token of its lane channel's delivery fence, `''` for none. */
+  fenceToken: string
   kit: RoomPlaneKit
 }
 
@@ -2148,7 +2144,7 @@ function commitInvocation(
   keys: string[]
   argv: (string | Buffer)[]
 } {
-  const { roomId, inc, lane, laneKey, channels, fenceTokens } = input
+  const { roomId, inc, lane, laneKey, channels } = input
   assertCommittable(input)
   const retained = retainedKey(prefix, roomId, inc, laneKey)
   const indexed = lane.kind === 'binary' && input.retain
@@ -2188,10 +2184,8 @@ function commitInvocation(
   if (input.retain) argv[COMMIT_ARGS.retain] = '1'
   else argv[COMMIT_ARGS.retain] = '0'
   argv[COMMIT_ARGS.payload] = toBuffer(input.payload)
-  argv[COMMIT_ARGS.channelFence] = fenceTokens.lane
-  argv[COMMIT_ARGS.everyTrackFence] = fenceTokens.everyTrack
+  argv[COMMIT_ARGS.fenceToken] = input.fenceToken
   argv[COMMIT_ARGS.laneKey] = laneKey
-  argv[COMMIT_ARGS.everyMemberFence] = fenceTokens.everyMember
   argv[COMMIT_ARGS.owner] = input.owner ?? ''
   const { keys: required = [], beside } = input.required ?? {}
   const [besideFlag, of, reference, target] = besideArgv(beside)

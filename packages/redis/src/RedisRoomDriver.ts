@@ -56,7 +56,6 @@ import {
   commitRoute,
   type CommitChannels,
   type CommitRoute,
-  type FenceTokens,
 } from './keys.js'
 import { LANE_PAGE_SIZE, REDIS_COMMANDS, assertCommittable, type CommitInput, type CommitReply } from './commands.js'
 import { decodeLaneOrder, laneWhere, type LaneStart, type StartRead, type Starts } from './orderRecord.js'
@@ -65,8 +64,6 @@ import type { RedisConnection } from './RedisConnection.js'
 import { neverReachedSubscription, type DeliveryFence } from './RedisSubscriptions.js'
 import { RAW_COMMANDS } from './rawCommands.js'
 import type { WaitRule } from './NewSubscriptionWait.js'
-
-const NO_FENCE_TOKENS: FenceTokens = { lane: '', everyTrack: '', everyMember: '' }
 
 /** A member an operation drops, with the lanes its order hash had and the
  *  binary lanes it retained when read. */
@@ -276,7 +273,7 @@ class RedisRoomDriver implements RoomDriver {
     const lane = this.kit.OPERATION_COMMIT_LANE
     const { laneKey, channels } = commitRoute(this.connection.prefix, { roomId, inc, lane }, this.kit)
     const operate = async (payload: Uint8Array) => {
-      const fence = this.connection.subscriptions.prepareFence(channels)
+      const fence = this.connection.subscriptions.prepareFence(channels.lane)
       const commit: CommitInput = {
         roomId,
         inc,
@@ -288,7 +285,7 @@ class RedisRoomDriver implements RoomDriver {
         owner: undefined,
         closingLease: undefined,
         required: undefined,
-        fenceTokens: fence.tokens,
+        fenceToken: fence.token,
         kit: this.kit,
       }
       const run = () => this.connection.run(REDIS_COMMANDS.operation, { ...input, commit })
@@ -423,7 +420,7 @@ class RedisRoomDriver implements RoomDriver {
     const { laneKey, channels } = route
     let fence: DeliveryFence | null = null
     if (lane.kind === 'inbox' || lane.kind === 'control') {
-      fence = this.connection.subscriptions.prepareFence(channels)
+      fence = this.connection.subscriptions.prepareFence(channels.lane)
     }
     let reply
     try {
@@ -438,7 +435,7 @@ class RedisRoomDriver implements RoomDriver {
         owner: opts?.owner,
         closingLease: opts?.closingLease,
         required: opts?.required,
-        fenceTokens: fence?.tokens ?? NO_FENCE_TOKENS,
+        fenceToken: fence?.token ?? '',
         kit: this.kit,
       })
     } catch (error) {
