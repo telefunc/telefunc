@@ -11,11 +11,7 @@ type Take = { readonly frames: readonly unknown[] }
 /** `sampleRound`: whether its answer shows the round, as none of ours kept it waiting. */
 type Sent = { at: number; sampleRound: boolean }
 
-/** Paces one carrier's takes. While the peer answers in time, takes go freely. Once one
- *  is late, the carrier is behind, and a take goes only while fewer frames are in flight
- *  than the peer serves in a round, or, at most once per late span, as a probe beside a
- *  single take sent in an earlier millisecond. It stops being behind once the peer
- *  answers its last take with none held back since the answer before. */
+/** Pace only after a measured round runs late, and allow a probe while behind. */
 class TakePace {
   /** The least time the peer took to answer a take that waited on none of ours: sent
    *  while the carrier wasn't behind, or alone. */

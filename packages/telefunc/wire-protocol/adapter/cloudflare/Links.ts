@@ -16,7 +16,8 @@ import type {
   TelefuncBroadcastStub,
   TelefuncExtensionStub,
 } from './linkProtocol.js'
-import { CallNotSent, CallTimedOut, CLOUDFLARE_RETRY_WINDOW_MS, isOverloaded, restoredError } from './transientRetry.js'
+import { CallNotSent, CallTimedOut, restoredError } from './transientRetry.js'
+import { CLOUDFLARE_RETRY_WINDOW_MS, isOverloaded } from './transientRetry.js'
 import { TakePace } from './TakePace.js'
 import {
   LinkPressure,
@@ -244,8 +245,6 @@ class Links {
     return this.withDeadline(line, entry, deadline)
   }
 
-  /** How `entry`'s call makes `invoke` through a carrier: on the peer where it is unary,
-   *  else as a frame of a take. */
   private invokeOn<T>(entry: Entry, invoke: Invoke<TelefuncExtensionStub, T>) {
     return (carrier: ActiveCarrier): Promise<T> => {
       if (carrier.kind === 'unary') return invoke(carrier.peer)
@@ -256,7 +255,6 @@ class Links {
     }
   }
 
-  /** `entry` may go once its deferred invoke is ready; where that fails, its call fails with it. */
   private async prepareInvoke<T>(
     line: Line,
     entry: Entry,
@@ -313,8 +311,6 @@ class Links {
     this.keepAlive?.(task)
   }
 
-  /** Queues `entry` on the line to `target`, unless the pressure refuses it: then its
-   *  call ends now. */
   private enqueue(target: LinkTarget, entry: Entry): Line | undefined {
     this.sweepPauses()
     const existing = this.lines.get(target.name)
@@ -336,7 +332,6 @@ class Links {
     return line
   }
 
-  /** A new line to `target`, sparse where it opens over `IDLE_MS` after its target's last send. */
   private openLine(target: LinkTarget): Line {
     const prior = this.lastSends.get(target.name)
     this.lastSends.delete(target.name)
@@ -403,8 +398,6 @@ class Links {
     this.checkIdle(line)
   }
 
-  /** Whether `entry`, reached on `pass`, goes now, waits while later frames may go, or
-   *  waits with all after it. */
   private verdict(line: Line, entry: Entry, pass: Pass, now: number): 'send' | 'skip' | 'stop' {
     const { slot, barrier } = entry
     if (entry.send === undefined || line.carrier.kind === 'draining') return 'stop'
@@ -477,7 +470,6 @@ class Links {
     return answer.promise
   }
 
-  /** The take through `carrier` of the frames of this turn, which goes as the turn ends. */
   private turnTake(carrier: OpenCarrier): PendingTake {
     if (carrier.pending === null) {
       carrier.pending = { frames: [], answers: [], paced: false }
@@ -486,7 +478,6 @@ class Links {
     return carrier.pending
   }
 
-  /** Counts this turn's take through `carrier` against its pace, which let it go. */
   private paceTake(carrier: OpenCarrier, now: number): void {
     const take = this.turnTake(carrier)
     if (take.paced) return
@@ -679,8 +670,6 @@ class Links {
     }
   }
 
-  /** `entry`'s call hears its answer, as sent where it is lossy, and the calls of the
-   *  frames it replaced too. */
   private answerEntry(entry: Entry, answer: unknown): void {
     if (entry.slot === undefined) return entry.answer.resolve(answer)
     entry.answer.resolve({ kind: 'sent', answer })

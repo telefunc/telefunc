@@ -133,12 +133,7 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
     private readonly actions: PressureActions<Frame, Line>,
   ) {}
 
-  /** Whether `entry` may join `line`, where it `waits` or leaves at once. Past
-   *  `HARD_QUEUE_BYTES` of waiting reliable frames, a reliable frame is refused where its
-   *  line would hold more than its share of them, so its caller fails instead of a live
-   *  link; elsewhere it joins, and the pressure sheds the line holding the most past its
-   *  share. Alone on its line, a small one waits only on the line's window and a large
-   *  one counts against the large budget. */
+  /** Refuse a reliable send only if its own queue would exceed its fair share. */
   canEnqueue(entry: PendingFrame, line: Line | undefined, waits: boolean): boolean {
     if (entry.slot !== undefined) return entry.bytes <= MAX_FRAME_BYTES
     if (!waits || line === undefined) return true
