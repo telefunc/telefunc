@@ -47,7 +47,7 @@ export type {
 }
 
 import type { reportLaneLost } from '../server/common/config.js'
-import type { BackendReceiver, DriverAttempt, OrderingInfo, PlaneKey, SubscriptionDriver } from 'telefunc/__internal'
+import type { OrderingInfo, PlaneKey, SubscriptionDriver } from 'telefunc/__internal'
 import type { beforeOperation, recordOperation } from './operation.js'
 import type { OperationArgs, OperationName, OperationOf, OperationValue } from '../server/store/roomOperations.js'
 import type { publishedBytes } from '../server/lanes/lanes.js'
@@ -333,7 +333,8 @@ type RoomSubscriptionSource = {
 
 /** What a backend implements for Room: durable heads, cells, lanes and retained frames,
  *  and lane subscriptions. `ARCHITECTURE.md`, "Implementing a backend", says which of its
- *  writes are atomic and which stand alone. */
+ *  writes are atomic and which stand alone. It subscribes as a Broadcast driver does; an
+ *  incarnation that isn't open is a refusal. */
 type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
   readHead(roomId: string): Promise<RoomHead | null>
   compareExchangeHead(roomId: string, expected: HeadExpectation, next: HeadNext): Promise<HeadExchangeResult>
@@ -414,6 +415,4 @@ type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
   /** Up to a page of the entries due at the authority's now, earliest first; an entry
    *  stays due until it is put again or deleted. */
   directoryDue(): Promise<DirectoryEntry[]>
-  /** As a Broadcast driver's `subscribe`; an incarnation that isn't open is a refusal. */
-  subscribe(source: RoomSubscriptionSource, receiver: BackendReceiver, holder: string): DriverAttempt
 }

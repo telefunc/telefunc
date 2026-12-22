@@ -19,7 +19,6 @@ import type {
   OperationOf,
   OperationResult,
   OperationValue,
-  RetainedFrame,
   RoomDriver,
 } from './contract.js'
 import { assert } from '../utils/assert.js'
@@ -36,10 +35,9 @@ type RoomReads = Pick<
   | 'directoryGet'
   | 'directoryList'
   | 'directoryDue'
-> & {
-  readLaneOrder(roomId: string, inc: string, lane: LaneId): Promise<{ seq: number } | null>
-  readRetained(roomId: string, inc: string, lane: LaneId): Promise<RetainedFrame | null>
-}
+  | 'readLaneOrder'
+  | 'readRetained'
+>
 
 /** The store a Room server step reaches: the driver's writes, with the head writes and
  *  the orderings checked, and its reads. A public call's store (`RoomPlane.call`)
