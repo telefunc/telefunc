@@ -70,11 +70,11 @@ class RedisConnection {
     return this.commands
   }
 
-  /** Sends the raw command `command` with `args` once the command client is ready:
+  /** Sends the raw read `command` with `args` once the command client is ready:
    *  its reply, as the command reads it. */
   async send<Output>(command: RawCommand<Output>, ...args: (string | Buffer)[]): Promise<Output> {
     const request = () => new StoreRequest(command, args, command.bytes)
-    return command.parse(await this.dispatch(command.writes, request))
+    return command.parse(await this.dispatch(false, request))
   }
 
   /** Sends the request `request()` makes on the command client once it is ready;

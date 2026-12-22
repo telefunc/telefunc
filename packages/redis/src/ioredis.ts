@@ -1,8 +1,7 @@
 // The client library's facts: the command client and subscriber socket the backend builds
 // from an app's client, the backend's requests as ioredis commands of its own, a client's
-// deployment and address, which raw commands write by ioredis's own command table, its
-// wording for a command it never wrote, timed out, or redirected until it gave up. What a
-// store's reply means is redisFailure.ts's.
+// deployment and address, its wording for a command it never wrote, timed out, or redirected
+// until it gave up. What a store's reply means is redisFailure.ts's.
 export {
   StoreRequest,
   sendRequest,
@@ -14,7 +13,6 @@ export {
   nextReady,
   ClusterNodesFailed,
   isCluster,
-  rawWrites,
   deploymentOf,
   connectsAlike,
   addressOf,
@@ -32,20 +30,12 @@ export type { RedisClient, SubscriberSocket, FormerMaster }
 import { createHash } from 'node:crypto'
 import { Writable } from 'node:stream'
 import { isDeepStrictEqual } from 'node:util'
-import { hasFlag } from '@ioredis/commands'
 import { Cluster, Command, Redis } from 'ioredis'
 import { isObject } from 'telefunc/__internal'
 import { assert } from './assert.js'
 import { getGlobalObject } from './getGlobalObject.js'
 
 type RedisClient = Redis | Cluster
-
-/** Whether the raw command `name` may write: ioredis's own table of Redis's commands,
- *  which it routes by, doesn't flag it `readonly`. The table throws for a name it lacks;
- *  no flag of a raw command is written by hand. */
-function rawWrites(name: string): boolean {
-  return !hasFlag(name, 'readonly')
-}
 
 /** A script as the backend sends it: its source and its SHA1, by which a
  *  socket that ran it once runs it again. */
