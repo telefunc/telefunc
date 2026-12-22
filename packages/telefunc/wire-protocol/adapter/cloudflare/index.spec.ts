@@ -22,9 +22,9 @@ const mocks = vi.hoisted(() => {
   class MockCloudflareBroadcast {
     readonly options: unknown
     readonly publishToSubscribers = vi.fn()
-    readonly members: Array<{ id: string; locate: Mock; deliver: Mock }> = []
+    readonly members: Array<{ id: string; bucket: string | null; deliver: Mock }> = []
     readonly member = vi.fn((id: string) => {
-      const member = { id, locate: vi.fn(), deliver: vi.fn() }
+      const member = { id, bucket: null, deliver: vi.fn() }
       this.members.push(member)
       return member
     })
@@ -281,7 +281,7 @@ describe('cloudflare adapter entrypoint', () => {
     const [transport] = mocks.transportInstances
     const [member] = transport?.members ?? []
     assert(member !== undefined)
-    expect(member.locate).toHaveBeenCalledWith('weur')
+    expect(member.bucket).toBe('weur')
 
     instance.webSocketMessage(webSocket(vi.fn()), 'payload')
     expect(mocks.crosswsAdapter.handleDurableMessage).toHaveBeenCalledWith(instance, expect.anything(), 'payload')

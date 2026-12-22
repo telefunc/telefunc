@@ -9,12 +9,27 @@ import {
   type LocationBucket,
 } from './routing.js'
 import type { CallOptions, Invoke } from './OrderedStubs.js'
-import type { BroadcastPayload, BroadcastRoute, PublishResult } from '../../backend/driver.js'
+import type {
+  BackendReceiver,
+  BroadcastDriver,
+  BroadcastPayload,
+  BroadcastRoute,
+  DriverAttempt,
+  PlaneServer,
+  PublishResult,
+} from '../../backend/driver.js'
 import { broadcastRouteKey } from '../../backend/routeKey.js'
+import { assert } from '../../../utils/assert.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
-import { currentCloudflareSession } from './session.js'
-import type { BroadcastDelivery, CloudflareRegions } from './extensions.js'
+import { currentBroadcastMember } from './session.js'
+import {
+  currentCloudflareHostKey,
+  getCloudflareExtensionPlanes,
+  type BroadcastDelivery,
+  type CloudflareRegions,
+  type TelefuncExtensionNamespace,
+} from './extensions.js'
 import type {
   BroadcastPublishRequest,
   BroadcastForwardRequest,
@@ -40,21 +55,24 @@ type NamedCall<T> = {
   options?: CallOptions
 }
 
+/** The Telefunc Durable Object binding, as Broadcast and the extensions' planes call it. */
+type CloudflareNamespace = BroadcastNamespace & TelefuncExtensionNamespace
+
 type CloudflareBroadcastOptions = {
   baseInstanceName: string
   scale?: CloudflareScale
   locationFallback: LocationBucket
-  getNamespace: () => BroadcastNamespace
+  getNamespace: () => CloudflareNamespace
 }
 
-/** The Cloudflare Broadcast driver of the isolate: where each key's authority and each
- *  bucket's coordinators live, and their RPC handlers. Each session DO subscribes through
- *  its own `CloudflareBroadcastMember`. */
-class CloudflareBroadcast {
+/** The Cloudflare backend of the isolate: Broadcast's driver and the extensions' planes.
+ *  It knows where each key's authority and each bucket's coordinators live, and has their
+ *  RPC handlers. Each session DO subscribes through its own `CloudflareBroadcastMember`. */
+class CloudflareBroadcast implements BroadcastDriver {
   private readonly baseInstanceName: string
   private readonly scale: CloudflareScale | undefined
   private readonly locationFallback: LocationBucket
-  private readonly getNamespace: () => BroadcastNamespace
+  private readonly getNamespace: () => CloudflareNamespace
 
   constructor({ baseInstanceName, scale, locationFallback, getNamespace }: CloudflareBroadcastOptions) {
     this.baseInstanceName = baseInstanceName
@@ -67,12 +85,28 @@ class CloudflareBroadcast {
     return new CloudflareBroadcastMember({ broadcast: this, id, calls })
   }
 
+  /** The planes of the Cloudflare extensions registered so far. */
+  get planes(): PlaneServer[] {
+    return getCloudflareExtensionPlanes({ getNamespace: this.getNamespace, locationFallback: this.locationFallback })
+  }
+
+  hostKey(): string {
+    return currentCloudflareHostKey()
+  }
+
+  /** From a session DO, to its own member. */
+  subscribe(route: BroadcastRoute, receiver: BackendReceiver): DriverAttempt {
+    const member = currentBroadcastMember()
+    assert(member !== undefined) // `hostKey()` refused a subscribe outside a session
+    return member.openSubscription(route, receiver)
+  }
+
   /** From a session DO, through its ordered stubs; from elsewhere, as a cron trigger,
    *  through a fresh stub. Async, so the caller gets a native promise: a stub's
    *  RpcPromise is callable, which `isPromise` doesn't take for a promise. */
   async publish(route: BroadcastRoute, payload: BroadcastPayload): Promise<PublishResult> {
     const name = this.authorityName(route.key)
-    const member = currentCloudflareSession()?.broadcast
+    const member = currentBroadcastMember()
     let owned: string | Uint8Array
     if (typeof payload === 'string') owned = payload
     else owned = new Uint8Array(payload)

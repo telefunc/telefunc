@@ -126,8 +126,9 @@ type CloudflareBroadcastMemberOptions = {
 class CloudflareBroadcastMember {
   readonly calls: BroadcastCalls
   private readonly broadcast: CloudflareBroadcast
-  private readonly id: string
-  private locatedBucket: LocationBucket | null = null
+  readonly id: string
+  /** The bucket the session was placed in, from the request that reached it. */
+  bucket: LocationBucket | null = null
   /** This incarnation of the DO: a slot an evicted one left is never shared with the next. */
   readonly hostKey = crypto.randomUUID()
   private readonly routes = new Map<string, MemberRoute>()
@@ -143,15 +144,6 @@ class CloudflareBroadcastMember {
     this.broadcast = broadcast
     this.id = id
     this.calls = calls
-  }
-
-  get bucket(): LocationBucket | null {
-    return this.locatedBucket
-  }
-
-  /** The bucket the session was placed in, from the request that reached it. */
-  locate(bucket: LocationBucket): void {
-    this.locatedBucket = bucket
   }
 
   openSubscription(route: BroadcastRoute, receiver: BackendReceiver): DriverAttempt {
@@ -316,8 +308,8 @@ class CloudflareBroadcastMember {
    *  paused: a first one's attempt is made through `retry`, within its window,
    *  with the grant it may ask for first. */
   private hold(memberRoute: MemberRoute, retry?: TransientRetry): Promise<LeaseRegistered> {
-    assert(this.locatedBucket, 'A Broadcast member registers from a session that knows its bucket')
-    const request = { ...this.leaseRequest(memberRoute), bucket: this.locatedBucket }
+    assert(this.bucket, 'A Broadcast member registers from a session that knows its bucket')
+    const request = { ...this.leaseRequest(memberRoute), bucket: this.bucket }
     let wanted: () => boolean
     let deadline: number
     if (retry === undefined) {
@@ -342,7 +334,7 @@ class CloudflareBroadcastMember {
     const renewed = await this.broadcast.callByName({
       calls: this.calls,
       name,
-      locationHint: this.locatedBucket,
+      locationHint: this.bucket,
       invoke: (authority) => authority.telefuncBroadcastRenew(request),
       options: { deadline: sentAt + LEASE_RENEW_EVERY_MS, paused: true },
     })
@@ -362,7 +354,7 @@ class CloudflareBroadcastMember {
       this.broadcast.callByName({
         calls: this.calls,
         name,
-        locationHint: this.locatedBucket,
+        locationHint: this.bucket,
         invoke,
         options,
       })

@@ -19,7 +19,6 @@ import type { EndingFrame } from '../ChannelLifecycle.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
 import { isPromise } from '../../../utils/isPromise.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
-import { inRequestScope } from './requestScope.js'
 
 const NOT_EVEN_NEWEST = 'the server could not hold even the newest message for its client'
 const FELL_BEHIND =
@@ -76,13 +75,6 @@ class ServerBroadcastEnd extends ServerChannel {
   /** The calls waiting for its page's want to take effect, which go on
    *  once it does or the broadcast ends. */
   private readonly callWaits = new Set<() => void>()
-
-  /** The call whose Cloudflare session applies the page's subscriptions. */
-  private get carriedBy(): Request | undefined {
-    const { attachment } = this
-    if (attachment.tag === 'local' || attachment.tag === 'released') return undefined
-    return attachment.reg.request
-  }
 
   setOwner(owner: BroadcastEndOwner): void {
     this.owner = owner
@@ -565,14 +557,14 @@ class ServerBroadcastEnd extends ServerChannel {
 
   /** Applies a want newer than the one it has: the wire and a call can each
    *  bring the page's. A closed one takes none: it would subscribe with nothing
-   *  left to stop it. Its owner applies it as code of the call that returned it,
-   *  which ran on the object its page is on. */
+   *  left to stop it. Its owner applies it on the object its page is on. */
   protected override onPeerWant(want: Want): void {
     if (this.isClosed || want.version <= this.pageWant.version) return
-    const owner = this.owner
+    const { owner, registered } = this
     assert(owner)
+    assert(registered)
     this.pageWant = want
-    const pending = inRequestScope(this.carriedBy, () => [
+    const pending = registered.mux.runInHost(() => [
       owner._onPageSubscription?.('text', want.text),
       owner._onPageSubscription?.('binary', want.binary),
       owner._onPageWantParts?.(want.parts),

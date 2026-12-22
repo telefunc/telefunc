@@ -33,7 +33,7 @@ import type {
   PlaneServer,
 } from '../../backend/driver.js'
 import type { OrderingInfo } from '../../backend/driverOrdering.js'
-import { currentCloudflareSession } from './session.js'
+import { currentBroadcastMember } from './session.js'
 import { DEFAULT_BROADCAST_BUCKETS } from './routing.js'
 import type { DurableStorage } from './sqlStorage.js'
 
@@ -189,7 +189,7 @@ function getCloudflareExtension(name: string): CloudflareExtension | undefined {
 
 /** The Broadcast member of the session Durable Object whose call this is, undefined outside one. */
 function currentCloudflareMember(): CloudflareMember | undefined {
-  return currentCloudflareSession()?.broadcast
+  return currentBroadcastMember()
 }
 
 /** A Cloudflare driver's `hostKey()`: core asks it at each subscribe, which a session
