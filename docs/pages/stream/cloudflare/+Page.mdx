@@ -40,8 +40,6 @@ export default {
 
 Bind its Durable Object in Wrangler:
 
-{/* spellcheck-ignore:on */}
-
 ```jsonc
 // wrangler.jsonc
 {
@@ -62,8 +60,6 @@ Bind its Durable Object in Wrangler:
 ```
 
 If your Worker already uses a KV-backed `TelefuncDurableObject`, bind a new class name on the same Worker or deploy a fresh Worker. Declare the class under `new_sqlite_classes`. Either option ends existing live sessions.
-
-{/* spellcheck-ignore:off */}
 
 > Run `npx wrangler types` to generate `Env`.
 

@@ -20,9 +20,6 @@ importers:
       '@brillout/replace':
         specifier: ^0.1.4
         version: 0.1.4
-      '@brillout/spellcheck':
-        specifier: ^0.1.2
-        version: 0.1.2
       '@brillout/test-e2e':
         specifier: ^0.6.23
         version: 0.6.23
@@ -1483,10 +1480,6 @@ packages:
   '@brillout/shiki-transformers@4.0.2':
     resolution: {integrity: sha512-LELxHWwiIcYoUc/V0KWgfQMWOjRXNebJt9Z1NM9InjPUQ8fsL0ZxttD7qoBzFvaFIbEUJre3N5jc9FmM5b5MBQ==}
     engines: {node: '>=20'}
-
-  '@brillout/spellcheck@0.1.2':
-    resolution: {integrity: sha512-DNJKsGPRps/3rwezmtMMoNwrcIpqnDPkqArEK5eS3vpkRJGzVaSH8suGf1+TmgUIsHn2Y1bgLIz9jh7w0EqwHw==}
-    hasBin: true
 
   '@brillout/test-e2e@0.6.23':
     resolution: {integrity: sha512-qtWFnI/tRt3A9+ymdBatCxeyCTJgZNYYqhI9VKmewMEXevEGZoUmV4SWOzSUqkQlOMdn1AEQuDCkqOh/JgfJjQ==}
@@ -8601,11 +8594,6 @@ snapshots:
     dependencies:
       '@shikijs/core': 4.0.2
       '@shikijs/types': 4.0.2
-
-  '@brillout/spellcheck@0.1.2':
-    dependencies:
-      '@brillout/picocolors': 1.0.28
-      '@brillout/shell': 0.2.1
 
   '@brillout/test-e2e@0.6.23':
     dependencies:
