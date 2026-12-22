@@ -289,7 +289,7 @@ const SET_ROOM_META: RoomOperation<'setRoomMeta', SetRoomMetaArgs, { drop: boole
       const prefix = roomMetaGenPrefix(count)
       tx.write(genMutation(count))
       tx.write({ key: metaDropCellKey(gen), bytes: encodeRoomRecord(gen) })
-      tx.write({ key: META_DROP_PENDING_CELL_KEY, bytes: encodeRoomRecord(gen) })
+      tx.write({ key: META_DROP_PENDING_CELL_KEY, bytes: new Uint8Array() })
       for (const entry of meta) tx.write(metaKeyMutation(prefix, entry))
       tx.commit(encodeRoomRecord({ __r: 'update', seq: count + 1, meta } satisfies RoomMetaUpdate))
       return { drop: true }
@@ -437,7 +437,7 @@ type SetMemberConnectionArgs = { id: string; connected: boolean }
 const SET_MEMBER_CONNECTION: RoomOperation<
   'setMemberConnection',
   SetMemberConnectionArgs,
-  MemberMetaWritten | null | 'gone'
+  MemberMetaWritten['event'] | null | 'gone'
 > = {
   name: 'setMemberConnection',
   plan(tx, { id, connected }) {
@@ -450,22 +450,21 @@ const SET_MEMBER_CONNECTION: RoomOperation<
     const next: RoomMemberRecord = { ...record, metaSeq: seq }
     if (!connected) next.disconnected = true
     tx.write({ key: memberKey, bytes: encodeRoomRecord(next) })
-    const update: MemberMetaUpdate = { seq, connected }
-    const event: MemberMetaWritten['event'] = { __r: 'p-meta', id, ...update }
+    const event: MemberMetaWritten['event'] = { __r: 'p-meta', id, seq, connected }
     if (record.hidden) event.hidden = true
     tx.commit(encodeRoomRecord(event))
-    return { update, event }
+    return event
   },
 }
 
-/** Writes the connection of member `id`'s page with its event; null when
+/** Writes the connection of member `id`'s page with its event, which it returns; null when
  *  the record already has it. */
 async function setMemberConnection(
   store: RoomStore,
   room: RoomIncarnation,
   id: string,
   connected: boolean,
-): Promise<MemberMetaWritten | null> {
+): Promise<MemberMetaWritten['event'] | null> {
   const { value } = await runOperation(store, room, SET_MEMBER_CONNECTION, { id, connected })
   if (value === 'gone') throw participantGoneError(id)
   return value

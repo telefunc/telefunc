@@ -29,10 +29,9 @@ import {
   LEASE_CELL_PREFIX,
   leaseCellKey,
   leaseClaimCellKey,
-  leaseOfCellKey,
+  lastIdOfCellKey,
   leaseMemberCellPrefix,
   leaseViewCellPrefix,
-  memberIdOfLeaseMemberKey,
   viewCellKey,
 } from './cells.js'
 import { readPrefix, readPrefixAt, type CellsAt } from './cellStore.js'
@@ -183,16 +182,13 @@ async function reapLapsedLeases(store: RoomStore, room: RoomIncarnation): Promis
 
 /** False once none of the leases and claims read had lapsed. */
 async function reapLeases(store: RoomStore, room: RoomIncarnation, { lapsed }: CellsAt): Promise<boolean> {
-  const leases = [...lapsed].map((key) => leaseOfCellKey(key).lease)
+  if (lapsed.size === 0) return false
   const cleaner = crypto.randomUUID()
-  await eachInFlight(leases, (lease) => reapLease(store, room, lease, cleaner))
-  return leases.length > 0
-}
-
-async function reapLease(store: RoomStore, room: RoomIncarnation, lease: string, cleaner: string): Promise<void> {
-  const claim = new LeaseClaim(store, room, lease, cleaner)
-  const { value: claimed } = await runOperation(store, room, CLAIM_LEASE, { lease, cleaner })
-  if (claimed) await cleanLease(store, room, lease, claim)
+  await eachInFlight(lapsed, async (key) => {
+    const claim = new LeaseClaim(store, room, { lease: lastIdOfCellKey(key), cleaner })
+    await claim.reap()
+  })
+  return true
 }
 
 /** A reap's claim on a lapsed lease. Before each removal the reap starts, once
@@ -209,18 +205,44 @@ class LeaseClaim {
   /** The renewal under way, or the last one's answer once it was false or failed. */
   private _renewal: Promise<boolean> | null = null
 
-  constructor(store: RoomStore, room: RoomIncarnation, lease: string, cleaner: string) {
+  constructor(store: RoomStore, room: RoomIncarnation, args: LeaseCleanArgs) {
     this._store = store
     this._room = room
-    this._args = { lease, cleaner }
+    this._args = args
   }
 
-  get cleaner(): string {
-    return this._args.cleaner
+  /** Claims the lease, removes what it hosted, then the claim. */
+  async reap(): Promise<void> {
+    const { value: claimed } = await runOperation(this._store, this._room, CLAIM_LEASE, this._args)
+    if (!claimed) return
+    // A failed eviction is told at once, and the store refuses the removals the
+    // views would still hand over; a failed removal is told once the evictions,
+    // which wait for each leave's handoff, settled.
+    const evicting = this.evictMembers()
+    await Promise.all([evicting, failingAfter(evicting, this.removeViews())])
+    if (await this.held()) await runOperation(this._store, this._room, REMOVE_LEASE, this._args)
+  }
+
+  private async evictMembers(): Promise<void> {
+    await this.eachHeld(leaseMemberCellPrefix(this._args.lease), (key) =>
+      evictMember(this._store, this._room, lastIdOfCellKey(key), { type: 'disconnected' }),
+    )
+  }
+
+  private async removeViews(): Promise<void> {
+    await this.eachHeld(leaseViewCellPrefix(this._args.lease), (key) => removeView(this._store, this._room, key))
+  }
+
+  /** Runs `remove` on the key of each cell under `prefix`, while the reap holds the claim. */
+  private async eachHeld(prefix: string, remove: (key: string) => Promise<void>): Promise<void> {
+    const cells = await readPrefix(this._store, this._room, prefix)
+    await eachInFlight(cells.keys(), async (key) => {
+      if (await this.held()) await remove(key)
+    })
   }
 
   /** Whether the reap still holds the claim, written again first once half its length passed. */
-  async held(): Promise<boolean> {
+  private async held(): Promise<boolean> {
     if (this._renewal === null && performance.now() - this._writtenAt < ROOM_CLOSE_LEASE_MS / 2) {
       return true
     }
@@ -236,42 +258,5 @@ class LeaseClaim {
       this._renewal = null
     }
     return renewed
-  }
-}
-
-async function evictLeaseMembers(
-  store: RoomStore,
-  room: RoomIncarnation,
-  lease: string,
-  claim: LeaseClaim,
-): Promise<void> {
-  const marks = await readPrefix(store, room, leaseMemberCellPrefix(lease))
-  await eachInFlight(marks.keys(), async (key) => {
-    if (await claim.held()) {
-      await evictMember(store, room, memberIdOfLeaseMemberKey(key), { type: 'disconnected' })
-    }
-  })
-}
-
-async function removeLeaseViews(
-  store: RoomStore,
-  room: RoomIncarnation,
-  lease: string,
-  claim: LeaseClaim,
-): Promise<void> {
-  const views = await readPrefix(store, room, leaseViewCellPrefix(lease))
-  await eachInFlight(views.keys(), async (key) => {
-    if (await claim.held()) await removeView(store, room, key)
-  })
-}
-
-async function cleanLease(store: RoomStore, room: RoomIncarnation, lease: string, claim: LeaseClaim): Promise<void> {
-  // A failed eviction is told at once, and the store refuses the removals the
-  // views would still hand over; a failed removal is told once the evictions,
-  // which wait for each leave's handoff, settled.
-  const evicting = evictLeaseMembers(store, room, lease, claim)
-  await Promise.all([evicting, failingAfter(evicting, removeLeaseViews(store, room, lease, claim))])
-  if (await claim.held()) {
-    await runOperation(store, room, REMOVE_LEASE, { lease, cleaner: claim.cleaner })
   }
 }

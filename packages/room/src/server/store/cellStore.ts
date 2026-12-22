@@ -15,9 +15,9 @@ async function readPrefix(store: RoomStore, room: RoomIncarnationId, prefix: str
   return (await readPrefixAt(store, room, prefix)).cells
 }
 
-/** Cells read, the authority time of the last page's read, the keys of those that lapsed
- *  by their page's read, and the keys of the cells a `Kept` left out. */
-type CellsAt = { cells: Map<string, Uint8Array>; now: number; lapsed: Set<string>; left: string[] }
+/** Cells read, the keys of those that lapsed by their page's read, and the keys of the
+ *  cells a `Kept` left out. */
+type CellsAt = { cells: Map<string, Uint8Array>; lapsed: Set<string>; left: string[] }
 
 /** A read's `beside`, and which of a read's cells to keep, judged by the read they came in. */
 type Kept = {
@@ -29,7 +29,6 @@ async function readPrefixAt(store: RoomStore, room: RoomIncarnationId, prefix: s
   const cells = new Map<string, Uint8Array>()
   const lapsed = new Set<string>()
   const left: string[] = []
-  let now = 0
   const slice = new Slice()
   for await (const page of store.reads.readCellPages(room.id, room.inc, prefix, kept?.beside)) {
     if (page.kind === 'stale-incarnation') throw roomClosedError(room.id)
@@ -40,10 +39,9 @@ async function readPrefixAt(store: RoomStore, room: RoomIncarnationId, prefix: s
         if (page.lapsed.has(key)) lapsed.add(key)
       }
     }
-    now = page.now
     if (slice.over) await slice.next()
   }
-  return { cells, now, lapsed, left }
+  return { cells, lapsed, left }
 }
 
 async function readOpenCells(
@@ -52,9 +50,7 @@ async function readOpenCells(
   keys: string[],
   beside?: CellsBeside,
 ): Promise<Extract<CellsRead, { kind: 'read' }>> {
-  let read: CellsRead
-  if (beside === undefined) read = await store.reads.readCells(room.id, room.inc, { keys })
-  else read = await store.reads.readCells(room.id, room.inc, { keys, beside })
+  const read = await store.reads.readCells(room.id, room.inc, { keys, beside })
   if (read.kind === 'stale-incarnation') throw roomClosedError(room.id)
   return read
 }

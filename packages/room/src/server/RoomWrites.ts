@@ -114,8 +114,8 @@ class RoomWrites {
   async setMemberConnected(id: string, connected: boolean): Promise<void> {
     await this.inCallOrder(`meta:${id}`, async () => {
       // Its holder saw the page's connection change: work that tells no answer.
-      const written = await setMemberConnection(getRoomPlane().direct, this.incarnation, id, connected)
-      if (written !== null) this.replica.applyControl(written.event)
+      const event = await setMemberConnection(getRoomPlane().direct, this.incarnation, id, connected)
+      if (event !== null) this.replica.applyControl(event)
     })
   }
 

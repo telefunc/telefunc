@@ -12,7 +12,7 @@ import {
   type WireLeaveCause,
 } from '../../shared/protocol.js'
 import type { HoldConfig, RoomMemberRecord, RoomIncarnation } from '../common/protocol.js'
-import type { LeaveCause, ParticipantMeta } from '../../types.js'
+import type { LeaveCause } from '../../types.js'
 import { memberMetaMutations } from './meta.js'
 import { runOperation, settledOperation } from './operations.js'
 import { encodeRoomRecord, memberRecordOf } from '../lanes/lanes.js'
@@ -35,9 +35,6 @@ import { leaseHosting, runHosted, type LeaseState, type RoomLease } from './Room
 type JoinArgs = {
   lease: LeaseState
   hold: HoldConfig | null
-  id: string
-  record: Omit<RoomMemberRecord, 'session'>
-  meta: ParticipantMeta
   join: Extract<RoomCtrlEnvelope, { __r: 'join' }>
 }
 
@@ -46,24 +43,22 @@ type JoinArgs = {
  *  the lease's cell was claimed or removed. */
 const JOIN: RoomOperation<'join', JoinArgs, 'joined' | 'lease-lost'> = {
   name: 'join',
-  plan(tx, { lease, hold, id, record, meta, join }) {
+  plan(tx, { lease, hold, join }) {
     const leaseWrites = leaseHosting(lease, tx)
     if (leaseWrites === null) return 'lease-lost'
     for (const mutation of leaseWrites) tx.write(mutation)
-    tx.write({
-      key: memberCellKey(id),
-      bytes: encodeRoomRecord({ ...record, session: lease.id } satisfies RoomMemberRecord),
-    })
-    tx.write({
-      key: leaseMemberCellKey(lease.id, id),
-      bytes: cellTextEncoder.encode(record.identity ?? ''),
-    })
+    const { id, joinedAt, identity, hidden } = join
+    const record: RoomMemberRecord = { joinedAt, metaSeq: 0, metaGen: 0, session: lease.id }
+    if (identity !== undefined) record.identity = identity
+    if (hidden) record.hidden = true
+    tx.write({ key: memberCellKey(id), bytes: encodeRoomRecord(record) })
+    tx.write({ key: leaseMemberCellKey(lease.id, id), bytes: new Uint8Array() })
     tx.write({ key: memberLeaseCellKey(id), bytes: cellTextEncoder.encode(lease.id) })
-    for (const mutation of memberMetaMutations(id, meta)) tx.write(mutation)
-    if (record.identity !== undefined) {
-      tx.write({ key: identityCellKey(record.identity, id), bytes: new Uint8Array() })
+    for (const mutation of memberMetaMutations(id, join.meta)) tx.write(mutation)
+    if (identity !== undefined) {
+      tx.write({ key: identityCellKey(identity, id), bytes: new Uint8Array() })
     }
-    for (const count of holdDelta(countedHold(record.hidden, hold), 1, { joining: true }).counts) {
+    for (const count of holdDelta(countedHold(hidden, hold), 1, { joining: true }).counts) {
       tx.count(count)
     }
     tx.commit(encodeRoomRecord(join))
@@ -136,45 +131,32 @@ async function joinMember(
   store: RoomStore,
   room: RoomIncarnation,
   lease: RoomLease,
-  member: Omit<JoinArgs, 'lease' | 'hold'>,
+  join: JoinArgs['join'],
   options: JoinOperationOptions,
 ): Promise<void> {
-  const joined = await runHosted(lease, async (state) =>
-    settledOperation(
-      room,
-      await store.runJoin(
-        room.id,
-        room.inc,
-        JOIN,
-        {
-          ...member,
-          hold: room.hold,
-          lease: state,
-        },
-        options,
-      ),
-    ),
-  )
-  const delta = holdDelta(countedHold(member.record.hidden, room.hold), 1, { joining: true })
+  const { id, inc, hold } = room
+  const joined = await runHosted(lease, async (state) => {
+    const args = { lease: state, hold, join }
+    return await settledOperation(id, await store.runJoin(id, inc, JOIN, args, options))
+  })
+  const delta = holdDelta(countedHold(join.hidden, hold), 1, { joining: true })
   afterHoldChange(room, delta.after(joined.counters))
 }
 
-/** Removes a member with its leave; false once it was gone. */
-async function evictMember(store: RoomStore, room: RoomIncarnation, id: string, cause: LeaveCause): Promise<boolean> {
+/** Removes a member with its leave, if it is still there. */
+async function evictMember(store: RoomStore, room: RoomIncarnation, id: string, cause: LeaveCause): Promise<void> {
   try {
     const left = await runOperation(store, room, LEAVE, {
       id,
       cause: leaveCauseToWire(cause),
       hold: room.hold,
     })
-    if (left.value === null) return false
+    if (left.value === null) return
     const delta = holdDelta(countedHold(left.value.hidden, room.hold), -1)
     afterHoldChange(room, delta.after(left.counters))
-    return true
   } catch (error) {
     // A room that closed under the eviction ended the member with everyone else.
-    if (!isOpenIncarnation(await store.reads.readHead(room.id), room.inc)) return true
-    throw error
+    if (isOpenIncarnation(await store.reads.readHead(room.id), room.inc)) throw error
   }
 }
 

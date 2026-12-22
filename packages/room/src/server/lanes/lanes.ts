@@ -9,7 +9,6 @@ export {
   deliveredOrThrow,
   inboxOf,
   openConfig,
-  readOpenConfig,
   configFromHead,
   decodeDemandPage,
   decodeCtrlEnvelope,
@@ -63,7 +62,6 @@ import type {
   RoomDataEnvelope,
   RoomDemandPage,
   RoomDmAckEnvelope,
-  RoomIncarnation,
   RoomMemberRecord,
 } from '../common/protocol.js'
 import { RoomError, messageLostError, participantGoneError, roomClosedError } from '../../shared/errors.js'
@@ -270,12 +268,6 @@ function configFromHead(head: RoomHead): RoomConfigRecord {
 function openConfig(current: RoomHead | null, inc?: string): RoomConfigRecord | null {
   if (current?.state !== 'open' || (inc !== undefined && current.currentInc !== inc)) return null
   return configFromHead(current)
-}
-
-/** The config of `incarnation`, read from the head now; null once the room closed
- *  or a later incarnation replaced it. */
-async function readOpenConfig(store: RoomStore, { id, inc }: RoomIncarnation): Promise<RoomConfigRecord | null> {
-  return openConfig(await store.reads.readHead(id), inc)
 }
 
 /** An accepted commit, with why its handoff was lost if it was an inbox's. */

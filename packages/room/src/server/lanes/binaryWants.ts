@@ -75,11 +75,10 @@ function binaryWantChangesTo(wants: BinaryWants, pairs: readonly BinaryWant[]): 
   }
   const changes: BinaryWantChange[] = []
   const turnOffUnwanted = (member: string | EveryMember, { all, tracks }: TrackWants) => {
-    let held: Array<TrackKey | EveryTrack>
-    if (all) held = [EVERY_TRACK, ...tracks]
-    else held = [...tracks]
-    for (const track of held) {
-      if (!wanted.get(member)?.delete(track)) changes.push({ member, track, on: false })
+    const kept = wanted.get(member)
+    if (all && !kept?.delete(EVERY_TRACK)) changes.push({ member, track: EVERY_TRACK, on: false })
+    for (const track of tracks) {
+      if (!kept?.delete(track)) changes.push({ member, track, on: false })
     }
   }
   turnOffUnwanted(EVERY_MEMBER, wants.everyMember)
