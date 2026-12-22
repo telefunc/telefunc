@@ -4,11 +4,14 @@ export {
   everyTrackLaneKey,
   everyMemberLaneKey,
   binaryLaneKeyPrefix,
+  PRESENCE_LANE_KEY,
   roomSubscriptionSourceKey,
 }
 
 import { assert } from '../utils/assert.js'
 import type { LaneId, RoomSubscriptionSource } from './contract.js'
+
+const PRESENCE_LANE_KEY = encodeLaneKey({ kind: 'presence' })
 
 function encodeLaneKey(lane: RoomSubscriptionSource['lane']): string {
   if (lane.kind === 'semantic' || lane.kind === 'control' || lane.kind === 'demand' || lane.kind === 'presence') {

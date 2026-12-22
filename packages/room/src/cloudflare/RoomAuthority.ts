@@ -55,7 +55,13 @@ import { SEMANTIC_LANE, decodeRoomRecord, encodeRoomRecord, lostReason } from '.
 import { ROOM_CLOUDFLARE_PREFIX, ROOM_TOMBSTONE_TTL_MS } from '../server/common/constants.js'
 import { fieldsOf, numberOf, textOf } from '../shared/readers.js'
 import { reportLaneLost } from '../server/common/config.js'
-import { binaryLaneKeyPrefix, encodeLaneKey, everyMemberLaneKey, everyTrackLaneKey } from '../backend/laneKey.js'
+import {
+  PRESENCE_LANE_KEY,
+  binaryLaneKeyPrefix,
+  encodeLaneKey,
+  everyMemberLaneKey,
+  everyTrackLaneKey,
+} from '../backend/laneKey.js'
 import { commitPreconditionHolds, isOpenIncarnation, publicHead, unheldRequiredCell } from '../backend/semantics.js'
 import {
   ROOM_JOIN_DEADLINE_MS,
@@ -200,7 +206,6 @@ const ROOM_MAINTENANCE_RETRY_MS = 30_000
 /** When the alarm hands on a stored commit whose hand-on this run of the object hasn't settled. */
 const ROOM_HANDOFF_RESUME_MS = 10_000
 const CONTROL_LANE_KEY = encodeLaneKey(OPERATION_COMMIT_LANE)
-const PRESENCE_LANE_KEY = encodeLaneKey({ kind: 'presence' })
 
 type CommitSnapshot = {
   head: NonNullable<ReturnType<typeof readLiveHead>>

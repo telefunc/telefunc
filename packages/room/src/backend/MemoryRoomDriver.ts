@@ -40,7 +40,7 @@ import type {
   DirectoryPage,
 } from './contract.js'
 import { CELL_PAGE_SIZE, DIRECTORY_PAGE_SIZE, cellSelection, retainedSelection } from './contract.js'
-import { encodeLaneKey } from './laneKey.js'
+import { PRESENCE_LANE_KEY, encodeLaneKey } from './laneKey.js'
 import { OPERATION_COMMIT_LANE, beforeOperation, recordOperation } from './operation.js'
 import {
   commitPreconditionHolds,
@@ -98,7 +98,7 @@ type Incarnation = {
   /** Cell keys by each of their prefixes ending in ':', the separator of cell
    *  keys, so a prefix read lists its own. */
   cellsByPrefix: Map<string, Set<string>>
-  /** The room-wide lanes' order, by lane key. */
+  /** The room-wide lanes' order, by lane key, and its presence relays'. */
   order: Map<string, OrderingInfo>
   /** Each member's lanes' order, by lane key, so its leave drops them together. */
   memberOrders: Map<string, Map<string, OrderingInfo>>
@@ -115,8 +115,6 @@ type Incarnation = {
   everyMemberSubs: Subscribers
   /** Its lanes' subscriptions, which end with it. */
   attempts: Set<MemoryAttempt>
-  /** The order of its presence relays, which nothing stores. */
-  relayed: OrderingInfo | undefined
 }
 
 /** A room's one lapse timer, and when it fires: at its head's lapse, or a
@@ -141,7 +139,6 @@ type RoomRecord = {
 const NO_TARGETS = [] as const
 const SEMANTIC_LANE: LaneId = { kind: 'semantic' }
 const SEMANTIC_LANE_KEY = encodeLaneKey(SEMANTIC_LANE)
-const PRESENCE_LANE_KEY = encodeLaneKey({ kind: 'presence' })
 
 function copyBytes(bytes: Uint8Array): Uint8Array {
   return new Uint8Array(bytes)
@@ -170,7 +167,6 @@ function newIncarnation(): Incarnation {
     everyTrackSubs: new Map(),
     everyMemberSubs: new Map(),
     attempts: new Set(),
-    relayed: undefined,
   }
 }
 
@@ -619,8 +615,8 @@ class MemoryRoomDriver implements RoomDriver {
     const room = this.rooms.get(roomId)
     if (room === undefined || !isOpenIncarnation(this.liveHead(roomId, room), inc)) return
     const incarnation = this.incarnation(room, inc)
-    const mark = nextOrdering(incarnation.relayed, Date.now())
-    incarnation.relayed = mark
+    const mark = nextOrdering(incarnation.order.get(PRESENCE_LANE_KEY), Date.now())
+    incarnation.order.set(PRESENCE_LANE_KEY, mark)
     const targets = incarnation.subs.get(PRESENCE_LANE_KEY) ?? NO_TARGETS
     const frame = copyBytes(payload)
     void this.commits.deliverSoon(() => deliverTo(targets, frame, mark))
