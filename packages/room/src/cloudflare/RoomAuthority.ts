@@ -353,8 +353,7 @@ class RoomAuthority {
     return this.snapshot
   }
 
-  /** The first of `required` that isn't held, each read once per snapshot, which ends as
-   *  the first of them lapses. */
+  /** Cache found cells until the first live one can lapse. */
   private unheldCell(snapshot: CommitSnapshot, inc: string, required: RequiredCells, now: number): string | undefined {
     return unheldRequiredCell(required, (key) =>
       getOrCreate(snapshot.cells, key, () => {
