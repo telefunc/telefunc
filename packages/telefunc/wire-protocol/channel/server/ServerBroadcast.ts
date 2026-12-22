@@ -84,13 +84,17 @@ class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
       binary: this.createRoute('binary', (payload, info) => this.deliverBroadcastBinaryMessage(payload, info)),
     }
     this._end.onClose(() => {
-      // What waits gets the end the close ends with, once that is decided:
-      // one its close callbacks removed too.
-      void this._end.closed.then((ended) => this.failWaiting(ended ?? this._end._endError()))
+      void this.failAfterClose()
       for (const route of Object.values(this.routes)) route.close()
       this.subscribers.text.clear()
       this.subscribers.binary.clear()
     })
+  }
+
+  /** What waits gets the end the close ends with, once that is decided: one its close callbacks removed too. */
+  private async failAfterClose(): Promise<void> {
+    const ended = await this._end.closed
+    this.failWaiting(ended ?? this._end._endError())
   }
 
   static isServerBroadcast(value: unknown): value is ServerBroadcast {
