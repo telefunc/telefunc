@@ -33,6 +33,7 @@ import type {
   StaleIncarnation,
 } from '@telefunc/room/backend'
 import { assert } from './assert.js'
+import { scriptOf, type StoreScript } from './ioredis.js'
 import { bytes, bytesList, eachPair, eachTriple, json, list, number, text, texts, twoOf } from './replies.js'
 import {
   decodeBroadcastOrder,
@@ -1291,15 +1292,15 @@ type Invocation = { keys: readonly string[]; argv: ReadonlyArray<string | Buffer
 /** One script: whether it writes, its KEYS and ARGV for a call, and its reply
  *  decoded. `numberOfKeys` is how many KEYS every call gives, `null` where a call's
  *  own input decides; `binaryReply` reads bulk strings as Buffers; a start read's
- *  `formerLua` is the same read as a Cluster node that lost the key's slot answers
+ *  `formerScript` is the same read as a Cluster node that lost the key's slot answers
  *  it, from its own data (`startRead`). */
 type RedisCommand<Input, Output> = {
-  readonly lua: string
+  readonly script: StoreScript
   /** It may write: a failure that Redis doesn't prove came before it ran may have taken effect. */
   readonly writes: boolean
   readonly numberOfKeys: number | null
   readonly binaryReply?: true
-  readonly formerLua?: string
+  readonly formerScript?: StoreScript
   invoke(prefix: string, input: Input): Invocation
   parse(reply: unknown, input: Input): Output
 }
@@ -1309,8 +1310,8 @@ const command = <Input, Output>(spec: RedisCommand<Input, Output>): RedisCommand
 /** A start read's script, and the same read as a Cluster node that lost the key's slot
  *  answers it: from a replica too, and writing nothing. */
 const startRead = (lua: string) => ({
-  lua: `local tf_former = false\n${lua}`,
-  formerLua: `local tf_former = true\n${lua}`,
+  script: scriptOf(`local tf_former = false\n${lua}`),
+  formerScript: scriptOf(`local tf_former = true\n${lua}`),
 })
 
 type RoomInc = { roomId: string; inc: string }
@@ -1393,7 +1394,7 @@ type OperationOutcome =
 const REDIS_COMMANDS = {
   publish: command({
     writes: true,
-    lua: PUBLISH_LUA,
+    script: scriptOf(PUBLISH_LUA),
     numberOfKeys: 2,
     invoke: (prefix, { route, payload }: { route: BroadcastRoute; payload: BroadcastPayload }) => {
       const data = publishedData(payload)
@@ -1416,7 +1417,7 @@ const REDIS_COMMANDS = {
   }),
   headExchange: command({
     writes: true,
-    lua: HEAD_EXCHANGE_LUA,
+    script: scriptOf(HEAD_EXCHANGE_LUA),
     numberOfKeys: null,
     invoke: (
       prefix,
@@ -1456,7 +1457,7 @@ const REDIS_COMMANDS = {
   }),
   readHead: command({
     writes: false,
-    lua: READ_HEAD_LUA,
+    script: scriptOf(READ_HEAD_LUA),
     numberOfKeys: 1,
     invoke: (prefix, roomId: string) => ({ keys: [headKey(prefix, roomId)], argv: [] }),
     parse: (reply): RoomHead | null => {
@@ -1468,7 +1469,7 @@ const REDIS_COMMANDS = {
   }),
   readCells: command({
     writes: false,
-    lua: READ_CELLS_LUA,
+    script: scriptOf(READ_CELLS_LUA),
     numberOfKeys: 5,
     binaryReply: true,
     invoke: (prefix, { roomId, inc, sel }: RoomInc & { sel: CellSelection }) => {
@@ -1495,7 +1496,7 @@ const REDIS_COMMANDS = {
   }),
   readExpiringCells: command({
     writes: false,
-    lua: READ_EXPIRING_CELLS_LUA,
+    script: scriptOf(READ_EXPIRING_CELLS_LUA),
     numberOfKeys: null,
     binaryReply: true,
     invoke: (prefix, { roomId, inc, keys }: RoomInc & { keys: readonly string[] }) => ({
@@ -1512,7 +1513,7 @@ const REDIS_COMMANDS = {
   }),
   readCellPage: command({
     writes: false,
-    lua: READ_CELL_PAGE_LUA,
+    script: scriptOf(READ_CELL_PAGE_LUA),
     numberOfKeys: 5,
     binaryReply: true,
     invoke: (
@@ -1681,7 +1682,7 @@ const REDIS_COMMANDS = {
   }),
   dropPage: command({
     writes: true,
-    lua: DROP_PAGE_LUA,
+    script: scriptOf(DROP_PAGE_LUA),
     numberOfKeys: null,
     invoke: (prefix, { roomId, inc, keys }: RoomInc & { keys: readonly string[] }) => ({
       keys: [headKey(prefix, roomId), ...keys],
@@ -1691,7 +1692,7 @@ const REDIS_COMMANDS = {
   }),
   dropIncarnation: command({
     writes: true,
-    lua: DROP_INCARNATION_LUA,
+    script: scriptOf(DROP_INCARNATION_LUA),
     numberOfKeys: 3,
     invoke: (prefix, { roomId, inc }: RoomInc) => ({
       keys: [
@@ -1705,7 +1706,7 @@ const REDIS_COMMANDS = {
   }),
   cellsExchange: command({
     writes: true,
-    lua: CELLS_EXCHANGE_LUA,
+    script: scriptOf(CELLS_EXCHANGE_LUA),
     numberOfKeys: 7,
     invoke: (prefix, { roomId, inc, exchange }: RoomInc & { exchange: CellsExchange }) => {
       const { counts = [] } = exchange
@@ -1743,7 +1744,7 @@ const REDIS_COMMANDS = {
   }),
   commit: command({
     writes: true,
-    lua: COMMIT_LUA,
+    script: scriptOf(COMMIT_LUA),
     numberOfKeys: Object.keys(COMMIT_KEYS).length,
     invoke: commitInvocation,
     parse: (reply, { required }): CommitOutcome => {
@@ -1756,7 +1757,7 @@ const REDIS_COMMANDS = {
   }),
   operation: command({
     writes: true,
-    lua: OPERATION_LUA,
+    script: scriptOf(OPERATION_LUA),
     numberOfKeys: null,
     invoke: (prefix, { roomId, inc, writes, reads, members, commit, kit }: OperationInput) => {
       const semanticLaneKey = kit.encodeLaneKey({ kind: 'semantic' })
@@ -1846,7 +1847,7 @@ const REDIS_COMMANDS = {
   }),
   directoryPut: command({
     writes: true,
-    lua: DIRECTORY_PUT_LUA,
+    script: scriptOf(DIRECTORY_PUT_LUA),
     numberOfKeys: 3,
     invoke: (prefix, { roomId, listing, checkAt, minDelayMs }: DirectoryPutInput) => {
       let checkAtArg = ''
@@ -1860,7 +1861,7 @@ const REDIS_COMMANDS = {
   }),
   directoryDelete: command({
     writes: true,
-    lua: DIRECTORY_DELETE_LUA,
+    script: scriptOf(DIRECTORY_DELETE_LUA),
     numberOfKeys: 3,
     invoke: (prefix, { roomId, listing }: { roomId: string; listing: string }) => ({
       keys: [directoryIndexKey(prefix), directoryTagsKey(prefix), directoryChecksKey(prefix)],
@@ -1870,7 +1871,7 @@ const REDIS_COMMANDS = {
   }),
   directoryDue: command({
     writes: false,
-    lua: DIRECTORY_DUE_LUA,
+    script: scriptOf(DIRECTORY_DUE_LUA),
     numberOfKeys: 2,
     invoke: (prefix, { limit }: { limit: number }) => ({
       keys: [directoryChecksKey(prefix), directoryTagsKey(prefix)],

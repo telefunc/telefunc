@@ -380,7 +380,7 @@ describe.runIf(runs)('every write script, on a key or value it does not expect',
       client.on('error', () => {})
       const named = [...keys, 'member', 'member-retained'].map(key)
       const reply = await client
-        .eval(REDIS_COMMANDS.operation.lua, named.length, ...named, 'i', JSON.stringify(plan))
+        .eval(REDIS_COMMANDS.operation.script.lua, named.length, ...named, 'i', JSON.stringify(plan))
         .catch((error: unknown) => String(error))
       client.disconnect()
       await store.admin.del(key('head'))
@@ -404,7 +404,7 @@ describe.runIf(runs)('every write script, on a key or value it does not expect',
       const written = '{"value":5,"changedAt":2}'
       const argv = ['i', '1', '0', '1', 'counter', 'set', written, '', 'counter', '1', '']
 
-      const reply = await store.admin.eval(REDIS_COMMANDS.cellsExchange.lua, keys.length, ...keys, ...argv).then(
+      const reply = await store.admin.eval(REDIS_COMMANDS.cellsExchange.script.lua, keys.length, ...keys, ...argv).then(
         () => 'replied',
         (error: unknown) => (error instanceof Error ? error.message : String(error)),
       )

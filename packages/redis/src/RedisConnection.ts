@@ -8,7 +8,6 @@ import {
   formerMaster,
   isCluster,
   nextReady,
-  scriptOf,
   sendRequest,
   StoreRequest,
   subscriberNodeCount,
@@ -170,12 +169,11 @@ class RedisConnection {
     const args = [String(keys.length), ...keys, ...argv]
     const bytes = command.binaryReply === true
     if (on === undefined) {
-      const script = scriptOf(command.lua)
-      const reply = await this.dispatch(command.writes, () => new StoreRequest(script, args, bytes))
+      const reply = await this.dispatch(command.writes, () => new StoreRequest(command.script, args, bytes))
       return command.parse(reply, input)
     }
-    assert(command.formerLua !== undefined)
-    const former = new StoreRequest(scriptOf(command.formerLua), args, bytes)
+    assert(command.formerScript !== undefined)
+    const former = new StoreRequest(command.formerScript, args, bytes)
     return command.parse(await sendRequest(on, former), input)
   }
 }
