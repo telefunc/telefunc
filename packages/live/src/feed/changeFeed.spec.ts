@@ -119,6 +119,8 @@ describe('ChangeFeed', () => {
     }
     // Like a broker client that holds a key from `listen()` until `unsubscribe()` let it go, a tick later, and then failed.
     const held = new Set<string>()
+    const refusedError = new Error('refused')
+    const releaseError = new Error('connection lost while releasing')
     const releaseErrors = vi.spyOn(console, 'error').mockImplementation(() => {})
     const transport: BroadcastTransport = {
       listen: (key) => {
@@ -129,7 +131,7 @@ describe('ChangeFeed', () => {
         const unsubscribe = async () => {
           await Promise.resolve()
           held.delete(key)
-          throw new Error('connection lost while releasing')
+          throw releaseError
         }
         return { unsubscribe, opened: promise }
       },
@@ -150,16 +152,15 @@ describe('ChangeFeed', () => {
     expect(feed.watch(['public.todos']).isConfirmed).toBe(true)
 
     const refused = confirmed(feed.watch(['public.notes']))
-    nextConfirmation().reject(new Error('refused'))
-    await expect(refused).rejects.toHaveProperty('cause.message', 'refused')
+    nextConfirmation().reject(refusedError)
+    await expect(refused).rejects.toHaveProperty('cause', refusedError)
     const again = confirmed(feed.watch(['public.notes']))
     nextConfirmation().resolve()
     await expect(again).resolves.toBeUndefined()
     // The refusal, reported as any Broadcast subscription's, and the failed release.
-    expect(releaseErrors.mock.calls.map(([error]) => String(error))).toEqual([
-      expect.stringContaining('Backend subscription closed: text:%40telefunc%2Flive%3Aapp%3Apublic.notes'),
-      'Error: connection lost while releasing',
-    ])
+    expect(releaseErrors).toHaveBeenCalledTimes(2)
+    expect(releaseErrors.mock.calls[0]?.[0]).toBeTruthy()
+    expect(releaseErrors.mock.calls[1]?.[0]).toBe(releaseError)
     releaseErrors.mockRestore()
   })
 

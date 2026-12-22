@@ -52,7 +52,7 @@ function TodoList({ userId }: { userId: number }) {
 }
 ```
 
-That's it: each `onAddTodo(text)` call refetches this user's list on every client showing it. Writes to other users' rows don't refetch it, and every refetch runs `onGetTodos()` again with your <Link href="/permissions">permission checks</Link>.
+That's it: each `onAddTodo(text)` call refetches this user's list on every client showing it. Adding a todo for someone else leaves this list alone, and every refetch runs `onGetTodos()` again with your <Link href="/permissions">permission checks</Link>.
 
 The same read with Kysely and Prisma 8:
 
