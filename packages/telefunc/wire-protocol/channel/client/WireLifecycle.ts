@@ -1,5 +1,5 @@
 export { WireLifecycle }
-export type { TransportOwner, SseTransportOwner, WsTransportOwner, WireLifecycleOwner }
+export type { SseTransportOwner, WsTransportOwner, WireLifecycleOwner }
 
 import type { ReceivedFrame } from './pairPublishes.js'
 import { parse } from '@brillout/json-serializer/parse'
