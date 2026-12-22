@@ -309,28 +309,12 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
   /** A client's view of this room, with its members, at the page `page` names
    *  (`PageIndex.place`). It attaches before the snapshot, so every later event relays
    *  and every earlier one is in the snapshot. */
-  openStub({
-    end,
-    publishShield,
-    presenceShield,
-    grantedHidden,
-    page,
-  }: Omit<RoomStubOptions, 'room' | 'roster'> & { page: string }): RoomSnapshotMetadata {
-    this.attachStub(
-      new RoomStub({
-        room: this,
-        roster: this.roster,
-        end,
-        publishShield,
-        presenceShield,
-        grantedHidden,
-      }),
-      page,
-    )
+  openStub({ page, ...options }: Omit<RoomStubOptions, 'room' | 'roster'> & { page: string }): RoomSnapshotMetadata {
+    this.attachStub(new RoomStub({ ...options, room: this, roster: this.roster }), page)
     const model = this.model
     const members = model.visibleEntries().map((entry) => model.memberSnapshot(entry.id))
     return {
-      channelId: end.id,
+      channelId: options.end.id,
       roomId: this.roomId,
       meta: model.metaEntries(),
       closed: model.closed,

@@ -1,5 +1,4 @@
 export { RoomParticipantStub }
-export type { RoomParticipantStubOptions }
 
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import {
@@ -46,17 +45,15 @@ import {
   closeAfterReconnectWindow,
   receiveFromPage,
   roomResult,
+  type StubEndpoint,
 } from './pageRequests.js'
 import { assert } from '../utils/assert.js'
 assertIsNotBrowser()
 
-type RoomParticipantStubOptions = {
+type RoomParticipantStubOptions = StubEndpoint & {
   /** The room its participant's requests go to. */
   room: RoomHandle
   participant: ServerLocalParticipant
-  end: ServerBroadcastEnd
-  publishShield?: ShieldValidator
-  presenceShield?: ShieldValidator
 }
 
 /** One client's hold on a server participant: its requests act as that participant, whose

@@ -1,5 +1,5 @@
 export { ParticipantBase }
-export type { ParticipantBaseOptions, MemberLink }
+export type { MemberLink }
 
 import { parse } from '@brillout/json-serializer/parse'
 import { stringify } from '@brillout/json-serializer/stringify'
@@ -42,6 +42,7 @@ import type {
   WholeMemberUpdate,
   RoomResult,
   InboxMessage,
+  ParticipantSeed,
   TrackWatch,
 } from './protocol.js'
 import type {
@@ -93,13 +94,7 @@ interface MemberLink {
 type OwnPresence = { state: PresenceState; serialized: string }
 
 type ParticipantBaseOptions<Link extends MemberLink = MemberLink> = {
-  participant: {
-    id: string
-    meta: ParticipantMeta
-    selfDelivery: boolean
-    identity: string | null
-    presence?: string
-  }
+  participant: ParticipantSeed
   /** Shared with its room view's members; a participant a client holds
    *  without a room view has its own. */
   rewinds: MetaRewinds

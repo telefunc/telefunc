@@ -3,6 +3,7 @@ export { joinedMember, inboxMessageFromWire, dmNotice, leaveCauseFromWire, leave
 export type {
   MemberSnapshot,
   RoomSnapshotMetadata,
+  ParticipantSeed,
   ParticipantStubMetadata,
   RemoteParticipantMetadata,
   RoomRosterEvent,
@@ -72,16 +73,20 @@ type RoomSnapshotMetadata = {
  *  revived first, and the member snapshot. */
 type RemoteParticipantMetadata = MemberSnapshot & { room: unknown; identity: string | null }
 
-/** Serializer metadata of a `LocalParticipant` crossing the wire. */
-type ParticipantStubMetadata = {
-  channelId: string
-  roomId: string
+/** What a `LocalParticipant` starts with, `presence` serialized. */
+type ParticipantSeed = {
   id: string
   meta: ParticipantMeta
   selfDelivery: boolean
   identity: string | null
-  hidden?: boolean
   presence?: string
+}
+
+/** Serializer metadata of a `LocalParticipant` crossing the wire. */
+type ParticipantStubMetadata = ParticipantSeed & {
+  channelId: string
+  roomId: string
+  hidden?: boolean
   maxFrameBytes?: number
 }
 

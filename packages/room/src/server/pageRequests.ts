@@ -1,4 +1,5 @@
 export { PendingDmReplies, roomResult, receiveFromPage, assertPublishShield, admitsPresence, closeAfterReconnectWindow }
+export type { StubEndpoint }
 
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { ROOM_DM_ACK_TIMEOUT_MS } from './common/constants.js'
@@ -9,6 +10,13 @@ import { isRecord } from '../shared/arguments.js'
 import { DM_FAILURE, ROOM_BUG_MESSAGE, toRoomFailure } from '../shared/errors.js'
 import type { RoomFailure, RoomResult, RoomStubRequest } from '../shared/protocol.js'
 assertIsNotBrowser()
+
+/** A stub's channel to its page, and the shields of what the page sends on it. */
+type StubEndpoint = {
+  end: ServerBroadcastEnd
+  publishShield?: ShieldValidator
+  presenceShield?: ShieldValidator
+}
 
 type DmReply = Extract<RoomStubRequest, { __r: 'dm-reply' }>
 

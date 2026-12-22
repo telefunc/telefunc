@@ -78,16 +78,14 @@ import {
   closeAfterReconnectWindow,
   receiveFromPage,
   roomResult,
+  type StubEndpoint,
 } from './pageRequests.js'
 assertIsNotBrowser()
 
-type RoomStubOptions = {
+type RoomStubOptions = StubEndpoint & {
   room: RoomHandle
   /** Whether every client of the view was sent every member it holds. */
   roster: RosterStream
-  end: ServerBroadcastEnd
-  publishShield?: ShieldValidator
-  presenceShield?: ShieldValidator
   /** The hidden members its response handed the client, which a streamed response
    *  may add to after the stub attached. */
   grantedHidden: ReadonlySet<string>
