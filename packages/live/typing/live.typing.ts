@@ -195,8 +195,10 @@ async function prismaSelectKeepsSteps() {
   // Wrapping leaves ordinary reads typed as Prisma types them.
   const all = await liveNotes.orm.public.Todo.include('notes').select('id').all()
   same<typeof all, typeof raw>(true)
-  // `include()` keeps `.live()`, with the rows Prisma gives it.
+  // `include()` keeps `.live()` and `.all()`, with the rows Prisma gives them.
   const withNotes = await rawNotes.orm.public.Todo.include('notes').all()
+  const liveAllWithNotes = await liveNotes.orm.public.Todo.include('notes').all()
+  same<typeof liveAllWithNotes, typeof withNotes>(true)
   const liveWithNotes = await liveNotes.orm.public.Todo.include('notes').live()
   same<typeof liveWithNotes, Live<typeof withNotes>>(true)
   const included = await liveNotes.orm.public.Todo.include('notes').select('id').live()
@@ -244,10 +246,13 @@ async function prismaOnSqlite() {
   same<typeof filtered, Live<{ id: number; text: string }[]>>(true)
   // @ts-expect-error The rows are typed, not `any`.
   same<typeof filtered, Live<{ id: string }[]>>(true)
-  const [raw, included] = await Promise.all([
+  const [raw, rawAll, liveAll, included] = await Promise.all([
     rawSqlite.orm.Todo.include('notes').select('id').all(),
+    rawSqlite.orm.Todo.include('notes').all(),
+    liveSqlite.orm.Todo.include('notes').all(),
     liveSqlite.orm.Todo.include('notes').select('id').live(),
   ])
+  same<typeof liveAll, typeof rawAll>(true)
   same<typeof included, Live<typeof raw>>(true)
   const inTransaction = await liveSqlite.transaction((tx) => tx.orm.Note.where((n) => n.todoId.eq(1)).live())
   same<typeof inTransaction, Live<{ id: number; todoId: number; text: string }[]>>(true)

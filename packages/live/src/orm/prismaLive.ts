@@ -53,15 +53,15 @@ type LiveModels<Models, Target> = Models extends (...args: any[]) => any
     }
 
 /** A collection whose steps keep `live()`. */
-type LiveCollection<C, Target> = Omit<C, 'select'> &
-  LiveMethod<Target> & {
-    // Typed by the collection it's called on, as Prisma's own `select()` is: the steps before it (`include()`,
-    // `orderBy()`, …) typed its rows and its state.
-    select<Self extends HasRow<Target>, Fields extends FieldsOf<C>>(
-      this: Self,
-      ...fields: Fields
-    ): LiveCollection<Picked<Self, Fields[number], Target>, Target>
-  }
+type LiveCollection<C, Target> = {
+  // Before `C` so its overload matches first; intersecting `C` whole (not `Omit<C, 'select'>`) keeps `C`'s class
+  // identity so `all()`/`first()` after `include()` keep their included relation types.
+  select<Self extends HasRow<Target>, Fields extends FieldsOf<C>>(
+    this: Self,
+    ...fields: Fields
+  ): LiveCollection<Picked<Self, Fields[number], Target>, Target>
+} & C &
+  LiveMethod<Target>
 type FieldsOf<C> = C extends { select(...fields: infer Fields): unknown } ? Fields : never
 
 /** `Row` with only the model's `Field`s: its included relations stay. */
