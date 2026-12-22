@@ -11,19 +11,18 @@ class Turns {
   private readonly last = new WeakMap<object, Promise<void>>()
 
   /** `call` passes each statement it queued on the connection to `planned`. */
-  take<T>(connection: object, call: (planned: (statement: AppStatement) => void) => Promise<T>): Promise<T> {
+  async take<T>(connection: object, call: (planned: (statement: AppStatement) => void) => Promise<T>): Promise<T> {
+    // Before the first `await`: a call taken next on this connection waits for this one.
     const { promise: nextMayStart, resolve: next } = createDeferred()
-    const previous = this.last.get(connection) ?? Promise.resolve()
+    const previous = this.last.get(connection)
     this.last.set(connection, nextMayStart)
-    const result = previous.then(() =>
-      call((statement) => {
+    try {
+      await previous
+      return await call((statement) => {
         if (statement.effect?.kind === 'read' && statement.effect.keepsSession) next()
-      }),
-    )
-    result.then(
-      () => next(),
-      () => next(),
-    )
-    return result
+      })
+    } finally {
+      next()
+    }
   }
 }

@@ -16,6 +16,7 @@ import {
   type Column,
 } from '../../core/catalog.js'
 import { tablesChangedBy, WRITES_OF_ANY_KIND } from '../../core/effects.js'
+import { assert } from '../../util/assert.js'
 import { names, quote, tablesIn, walk, type Node, type RangeVar } from '../../core/tree.js'
 import type { TableSet } from '../../core/vocabulary.js'
 import { ACCESS_ROWS, USABLE_SCHEMAS } from './access.js'
@@ -472,16 +473,19 @@ function qualified(
  *  its descendants changes besides their rows: a write to it reaches theirs. */
 function inherit(rows: CatalogRow['tables'], tables: Map<string, Table>): void {
   const parentsOf = new Map(rows.map((t) => [`${t.schema}.${t.name}`, t.parents ?? []]))
-  for (const table of tables.values()) {
-    const pending = [...parentsOf.get(table.id)!]
-    while (pending.length > 0) {
-      const ancestor = tables.get(pending.pop()!)
+  /** Adds the ancestors of `table` reached through the parents of `child`, the last parent first. */
+  const addAncestors = (table: Table, child: Table): void => {
+    const parents = parentsOf.get(child.id)
+    assert(parents)
+    for (const id of parents.toReversed()) {
+      const ancestor = tables.get(id)
       if (!ancestor || table.ancestors.includes(ancestor.id)) continue
       table.ancestors.push(ancestor.id)
       ancestor.descendants.push(table.id)
-      pending.push(...parentsOf.get(ancestor.id)!)
+      addAncestors(table, ancestor)
     }
   }
+  for (const table of tables.values()) addAncestors(table, table)
   for (const table of tables.values()) {
     // A partitioned table's foreign keys are copied to its partitions: each counts once.
     const keys = new Map(table.referencedBy.map((key) => [JSON.stringify(key), key]))

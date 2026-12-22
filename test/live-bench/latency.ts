@@ -196,10 +196,15 @@ async function openLoop(rate: number, run: (i: number) => Promise<void>): Promis
     const due = start + (i * 1000) / rate
     const wait = due - performance.now()
     if (wait > 1) await new Promise((resolve) => setTimeout(resolve, wait))
-    pending.push(run(i).then(() => void latencies.push(performance.now() - due)))
+    pending.push(timed(i, due))
   }
   await Promise.all(pending)
   return latencies
+
+  async function timed(i: number, due: number): Promise<void> {
+    await run(i)
+    latencies.push(performance.now() - due)
+  }
 }
 
 /** Postgres's CPU time (µs), commits and rows read so far. */
@@ -237,6 +242,12 @@ const loadEngineNs = engineNs
 const maxClientRefetches = Math.max(...clients.map((c) => c.refetches))
 const isolated = MODE === 'live' ? await isolatedWrites() : undefined
 
+/** Resolves once `client`, told of a write, fetched the new rows. */
+async function fetchedAfter(told: Promise<void>, client: Client): Promise<void> {
+  await told
+  await new Promise<void>((resolve) => (client.onFetched = resolve))
+}
+
 /** Writes one row a client watches, one at a time with nothing else running: how long until the client is told
  *  (`invalidation`), and until it has fetched the new rows (`refetch`). */
 async function isolatedWrites(): Promise<{ invalidation: number[]; refetch: number[] }> {
@@ -247,7 +258,7 @@ async function isolatedWrites(): Promise<{ invalidation: number[]; refetch: numb
     const client = clients[i % clients.length]!
     const start = performance.now()
     const told = new Promise<void>((resolve) => (client.onInvalidated = resolve))
-    const fetched = told.then(() => new Promise<void>((resolve) => (client.onFetched = resolve)))
+    const fetched = fetchedAfter(told, client)
     await db.insert(todos).values({
       userId: client.user,
       text: `isolated ${i}`,

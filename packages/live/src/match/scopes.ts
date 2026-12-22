@@ -280,7 +280,10 @@ function addJoin(join: Node, nullable: boolean, from: FromItems): Scoped[] {
   const rightNullable = nullable || type === 'JOIN_LEFT' || type === 'JOIN_FULL'
   const right = addFromItem(join.rarg, rightNullable, from)
   // An `ON` condition decides which rows of the null-extended side join; the other side's rows appear anyway.
-  const filtered = type === 'JOIN_INNER' ? undefined : type === 'JOIN_LEFT' ? right : type === 'JOIN_RIGHT' ? left : []
+  let filtered: Scoped[] | undefined = []
+  if (type === 'JOIN_INNER') filtered = undefined
+  else if (type === 'JOIN_LEFT') filtered = right
+  else if (type === 'JOIN_RIGHT') filtered = left
   for (const conjunct of splitAnd(join.quals)) from.filters.push({ conjunct, nullableOnly: filtered })
   const known = scope.opaque.size + scope.lineages.size === unlisted
   for (const column of joinedColumns(join, left, right, known)) {

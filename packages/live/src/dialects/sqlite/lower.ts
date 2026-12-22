@@ -447,14 +447,11 @@ function writeTarget(statement: Ast): { schemaname?: string; relname: string } |
     const table = only?.relation?.Table
     return only && more.length === 0 && !only.joins?.length && table && !table.args ? (table.name as Ast[]) : undefined
   }
-  const name =
-    kind === 'Insert'
-      ? (write.table?.TableName as Ast[] | undefined)
-      : kind === 'Update'
-        ? single([write.table])
-        : kind === 'Delete' && !write.tables?.length && !write.using
-          ? single(write.from?.WithFromKeyword ?? write.from?.WithoutKeyword)
-          : undefined
+  let name: Ast[] | undefined
+  if (kind === 'Insert') name = write.table?.TableName as Ast[] | undefined
+  else if (kind === 'Update') name = single([write.table])
+  else if (kind === 'Delete' && !write.tables?.length && !write.using)
+    name = single(write.from?.WithFromKeyword ?? write.from?.WithoutKeyword)
   const parts = name && objectName(name)
   if (!parts || parts.length > 2) return undefined
   return parts.length === 2 ? { schemaname: parts[0], relname: parts[1]! } : { relname: parts[0]! }

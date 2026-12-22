@@ -166,11 +166,20 @@ async function joinedResult(
 
 function answer(result: Promise<PgResult | PgResult[]>, callback: PgCallback | undefined) {
   if (!callback) return result
-  result.then(
-    (r) => callback(null, r),
-    (err) => callback(err),
-  )
+  void callBack(result, callback)
   return undefined
+}
+
+/** Calls `callback` once, with the error of `result` or its rows: an error `callback` throws isn't passed to it. */
+async function callBack(result: Promise<PgResult | PgResult[]>, callback: PgCallback): Promise<void> {
+  let rows: PgResult | PgResult[]
+  try {
+    rows = await result
+  } catch (err) {
+    callback(err as Error)
+    return
+  }
+  callback(null, rows)
 }
 
 /** How the reads of a pool, or of a client of no pool, return rows. Each parses values its own way (`types`,
@@ -205,8 +214,9 @@ function parsedFor({ result, types }: SharedPgResult, config: PgQueryConfig): Pg
  */
 function checkOutForCaller(pool: PgPool): void {
   const connect = pool.connect.bind(pool)
+  const checkOut = async () => releasedAfterFollowUps(await connect())
   pool.connect = (callback) => {
-    if (!callback) return connect().then(releasedAfterFollowUps)
+    if (!callback) return checkOut()
     return connect(
       AsyncResource.bind((err: Error | undefined, client: CheckedOut | undefined, release: unknown) => {
         if (!client) return callback(err, client, release)

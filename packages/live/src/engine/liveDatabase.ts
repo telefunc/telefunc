@@ -531,7 +531,9 @@ class LiveDatabase {
     const reservation = sharing?.reservation && this.kept(sharing.reservation, session)
     const watched = reservation?.read ?? this.watched(plan.shape, sql, live, session)
     const effect = { kind: 'read', keepsSession: keepsSession && !followsUp(watched), unwatched: false } as const
-    const lead = reservation ? reservation.lead : key === undefined ? undefined : shared.lead(key, watched, connection)
+    let lead: Reservation['lead'] | undefined
+    if (reservation) lead = reservation.lead
+    else if (key !== undefined) lead = shared.lead(key, watched, connection)
     const asked = asksRole ? this.roleQuery(session) : undefined
     return {
       text: plan.liveText ?? text,
@@ -604,7 +606,9 @@ class LiveDatabase {
   /** A live read `live` watches, filed in the router; `session`: of the connection it runs on, once known. */
   private watched(shape: ReadShape, sql: Sql, live: LiveQuery, session: ConnectionSession | undefined): WatchedRead {
     const operandsKey = this.operandsKey(shape, sql, session)
-    const operands = !shape.operandQuery ? [] : operandsKey ? this.knownOperands.get(operandsKey) : undefined
+    let operands: OperandValue[] | undefined
+    if (!shape.operandQuery) operands = []
+    else if (operandsKey) operands = this.knownOperands.get(operandsKey)
     const read = new WatchedRead(shape, sql.values, operands, {
       router: this.host().router,
       listen: this.listenerOf(shape),

@@ -88,12 +88,15 @@ function startingStatements(pglite: Pglite): () => boolean {
   // Decided now: a database that already started runs none, though `waitReady` tells so only a microtask later.
   if (pglite.ready) return () => false
   let starting = true
-  pglite.waitReady.then(
-    () => {
+  const observeReady = async () => {
+    try {
+      await pglite.waitReady
       starting = false
-    },
-    () => {},
-  )
+    } catch {
+      // It didn't start: `pglite.ready` stays false, so no statement counts as starting.
+    }
+  }
+  void observeReady()
   return () => starting && pglite.ready
 }
 

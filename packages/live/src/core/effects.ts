@@ -46,8 +46,11 @@ function sideEffects(table: Table, write: Write | undefined): Written[] | 'all' 
 /** What a foreign key's action does to the referencing rows when their parent gets `write` (`assigned`: the columns
  *  an update assigns, when known). */
 function actionOf(key: ForeignKey, write: Write, assigned?: string[]): 'delete' | 'update' | undefined {
-  if (write === 'delete')
-    return key.onDelete === 'c' ? 'delete' : ['n', 'd'].includes(key.onDelete) ? 'update' : undefined
+  if (write === 'delete') {
+    if (key.onDelete === 'c') return 'delete'
+    if (['n', 'd'].includes(key.onDelete)) return 'update'
+    return undefined
+  }
   const keyAssigned = !assigned || !key.parentColumn || assigned.includes(key.parentColumn)
   return write === 'update' && keyAssigned && ['c', 'n', 'd'].includes(key.onUpdate) ? 'update' : undefined
 }
@@ -57,20 +60,19 @@ function actionOf(key: ForeignKey, write: Write, assigned?: string[]): 'delete' 
 function tablesChangedBy(written: Written[], catalog: Catalog): TableSet {
   const reached = new Set<string>()
   const seen = new Set<string>()
-  const pending = [...written]
-  while (pending.length > 0) {
-    const [id, write] = pending.pop()!
+  /** Whether the catalog names every table writing `id` changes; the last effect is visited first. */
+  const visit = ([id, write]: Written): boolean => {
     const key = `${write}\0${id}`
-    if (seen.has(key)) continue
+    if (seen.has(key)) return true
     seen.add(key)
     reached.add(id)
     const table = catalog.tables.get(id)
-    if (!table) continue
+    if (!table) return true
     const effects = sideEffects(table, write)
-    if (effects === 'all') return 'all'
-    pending.push(...effects)
+    if (effects === 'all') return false
+    return effects.toReversed().every(visit)
   }
-  return reached
+  return written.toReversed().every(visit) ? reached : 'all'
 }
 
 /** What `writes` to `table` change besides their rows: `WritePlan.alsoWrites`. */
