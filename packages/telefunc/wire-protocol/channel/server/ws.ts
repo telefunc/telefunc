@@ -31,11 +31,9 @@ function getTelefuncChannelOptions({
   bufferedAmount?: (peer: Peer) => number | undefined
   copiesOnSend?: boolean
   /** Set where a WebSocket's uplink can move to streaming POSTs: the home they go to. */
-  uploadHome?: (request: Request) => string | undefined
+  uploadHome?: (peer: Peer) => string | undefined
 } = {}) {
   enableWebSocket()
-  let uploadHomeOf: ServerTransport<Peer>['uploadHome']
-  if (uploadHome !== undefined) uploadHomeOf = (peer) => uploadHome(peer.request)
   const transport: ServerTransport<Peer> = {
     // The mux indexes SSE wires by connId. A WebSocket's uploads have their own index.
     getConnId: () => null,
@@ -52,7 +50,7 @@ function getTelefuncChannelOptions({
       if (refusal === null) terminate(peer)
       else peer.close(WS_CLOSE_REFUSED, wireEnd(refusal))
     },
-    uploadHome: uploadHomeOf,
+    uploadHome,
   }
   // A hook's throw `ends` its peer where it isn't ending already: the mux's peer goes as
   // a loss, through the mux's one close, so that it can't cut an end already going. The
