@@ -47,9 +47,15 @@ const HOSTED_MEMBERS: Kept = { beside: MEMBER_LEASE_BESIDE, keeps: hosts }
 
 /** Live members, read again after a lapsed lease's were removed. */
 async function reapAndReadRoster(store: RoomStore, room: RoomIncarnation): Promise<Roster> {
-  const [leases, roster] = await Promise.all([readPrefixAt(store, room, LEASE_CELL_PREFIX), readRoster(store, room)])
-  if (await reapLeases(store, room, leases)) return await readRoster(store, room)
-  return roster
+  return await reapAndRead(store, room, () => readRoster(store, room))
+}
+
+/** What `read` reads beside the leases, or reads again once a lapsed lease was reaped. */
+async function reapAndRead<T>(store: RoomStore, room: RoomIncarnation, read: () => Promise<T>): Promise<T> {
+  const leases = readPrefixAt(store, room, LEASE_CELL_PREFIX)
+  const [found, value] = await Promise.all([leases, read()])
+  if (await reapLeases(store, room, found)) return await read()
+  return value
 }
 
 async function readRoster(store: RoomStore, room: RoomIncarnation): Promise<Roster> {
@@ -95,15 +101,11 @@ async function reapAndReadMembersById(
   ids: string[],
   checkBeforeWriting?: CommitFitsBeforeWriting,
 ): Promise<MemberSnapshot[]> {
-  const [leases, members] = await Promise.all([
-    readPrefixAt(store, room, LEASE_CELL_PREFIX),
-    readMembersById(store, room, ids),
-  ])
-  checkBeforeWriting?.(members)
-  if (!(await reapLeases(store, room, leases))) return members
-  const reread = await readMembersById(store, room, ids)
-  checkBeforeWriting?.(reread)
-  return reread
+  return await reapAndRead(store, room, async () => {
+    const members = await readMembersById(store, room, ids)
+    checkBeforeWriting?.(members)
+    return members
+  })
 }
 
 async function readMembersById(store: RoomStore, room: RoomIncarnation, ids: string[]): Promise<MemberSnapshot[]> {
@@ -159,9 +161,7 @@ function memberSnapshot(id: string, record: RoomMemberRecord, meta: ParticipantM
 
 /** Read again after a lapsed lease's members were removed. */
 async function reapAndCountPresence(store: RoomStore, room: RoomIncarnation): Promise<number> {
-  const [leases, count] = await Promise.all([readPrefixAt(store, room, LEASE_CELL_PREFIX), countPresence(store, room)])
-  if (await reapLeases(store, room, leases)) return await countPresence(store, room)
-  return count
+  return await reapAndRead(store, room, () => countPresence(store, room))
 }
 
 /** The members that host and aren't hidden, from their records alone: a count reads no meta. */

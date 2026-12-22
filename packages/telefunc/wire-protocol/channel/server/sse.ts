@@ -1,7 +1,6 @@
 export { handleSseChannelRequest }
 
 import type { Readable } from 'node:stream'
-import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
 import { getServerConfig } from '../../../node/server/serverConfig.js'
 import { handleCallbackBug } from '../../../node/server/runTelefunc/validateTelefunctionError.js'
@@ -9,9 +8,9 @@ import { CHANNEL_TRANSPORT, SSE_METADATA_MAX_BYTES, STATUS_CODE_WIRE_VERSION } f
 import { namesWireVersion } from '../../wire/requestKind.js'
 import { parseSseRequestMetadata, textDecoder, type SseRequestMetadata } from '../../wire/envelope.js'
 import { FrameReader, OversizeFrameError, StreamTruncatedError } from '../../wire/FrameReader.js'
-import { getChannelMux } from './ChannelMux.js'
+import { getChannelMux, hostLocal } from './ChannelMux.js'
 import { EventStream } from './EventStream.js'
-import type { ChannelMux, Fault, ReconcileOutcome, ServerTransport } from './ChannelMux.js'
+import type { Fault, ReconcileOutcome, ServerTransport } from './ChannelMux.js'
 import { channelOf, encode } from '../../wire/frame.js'
 import { HEADER } from '../../wire/header.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
@@ -36,10 +35,9 @@ type SseWire = {
   bodies: Set<FrameReader>
 }
 
-const globalObject = getGlobalObject('wire-protocol/channel/server/sse.ts', {
-  sseTransport: null as SseServerTransport | null,
-})
+const SSE_TRANSPORT = Symbol.for('telefunc.sseTransport')
 
+/** A host's SSE wires, all of its one mux. */
 class SseServerTransport {
   /** Resolvers for data POSTs that arrived before the stream-response POST registered the
    *  wire — covers the same-instance race where the long-lived stream-request POST
@@ -48,11 +46,7 @@ class SseServerTransport {
   /** Each closed wire's connId, for `connectTtl` from its close: a page never reuses a connId, so meanwhile a POST for
    *  one is refused `retry` at once, as is a second open of it. */
   private readonly closedWires = new Set<string>()
-  /** Per use: a Cloudflare session DO hosts its own channels, and this
-   *  transport serves every one in the isolate. */
-  private get mux(): ChannelMux {
-    return getChannelMux()
-  }
+  private readonly mux = getChannelMux()
   private readonly transport: ServerTransport<SseWire> = {
     getConnId: (wire) => wire.connId,
     sendNow: (wire, frame) => this.sendNow(wire, frame),
@@ -463,6 +457,5 @@ const REFUSED = {
 } as const satisfies Record<string, Refusal>
 
 async function handleSseChannelRequest(request: Request, readable: Readable | undefined): Promise<ChannelHttpResponse> {
-  globalObject.sseTransport ??= new SseServerTransport()
-  return globalObject.sseTransport.handleRequest(request, readable)
+  return hostLocal(SSE_TRANSPORT, () => new SseServerTransport()).handleRequest(request, readable)
 }

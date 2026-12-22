@@ -165,13 +165,11 @@ class CloudflareRoomDriver implements RoomDriver {
     const session = currentRoomSessionSubscriptions()
     const inbox = session?.attemptOf(roomId, inc, { kind: 'inbox', member: options.inbox.member })
     if (session === null || inbox?.registeredByOperation !== true) {
-      return this.runOperation(roomId, inc, join, args, options)
+      return await this.runOperation<'join'>(roomId, inc, join, args, options)
     }
     const deadline = Date.now() + ROOM_JOIN_DEADLINE_MS
-    return operationResult(
-      'join',
-      await rowLimited(session.runCarrying(inbox, args, { deadline, wanted: options.wanted })),
-    )
+    const carrying = session.runCarrying(inbox, args, { deadline, wanted: options.wanted })
+    return operationResult(join.name, await rowLimited(carrying))
   }
 
   async readLaneOrder(roomId: string, inc: string, lane: LaneId): Promise<OrderingInfo | null> {

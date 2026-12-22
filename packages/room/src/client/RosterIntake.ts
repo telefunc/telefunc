@@ -4,8 +4,6 @@ import { assert } from '../utils/assert.js'
 import type { MemberSnapshot, RoomRosterEvent } from '../shared/protocol.js'
 import type { MembershipEvent, RoomModel } from '../shared/RoomModel.js'
 
-type RosterIntakeOptions = { model: RoomModel }
-
 /** The rosters streaming in or applying, from the first part of the first
  *  until the last applies. */
 type Rosters = {
@@ -26,11 +24,8 @@ type Rosters = {
  *  model once whole, in turn. */
 class RosterIntake {
   private rosters: Rosters | null = null
-  private readonly model: RoomModel
 
-  constructor({ model }: RosterIntakeOptions) {
-    this.model = model
-  }
+  constructor(private readonly model: RoomModel) {}
 
   /** A member of a roster streaming in or applying, which an unstamped message may name. */
   pending(id: string): MemberSnapshot | undefined {
@@ -71,14 +66,10 @@ class RosterIntake {
       await this.model.reconcileRoster({ members }, rosters.events)
     } finally {
       rosters.applying--
-      this.stopRecording()
+      if (rosters.parts === null && rosters.applying === 0) {
+        this.rosters = null
+        this.model.stopRecordingMembership()
+      }
     }
-  }
-
-  private stopRecording(): void {
-    const rosters = this.rosters
-    if (rosters === null || rosters.parts !== null || rosters.applying > 0) return
-    this.rosters = null
-    this.model.stopRecordingMembership()
   }
 }

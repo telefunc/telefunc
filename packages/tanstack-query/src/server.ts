@@ -40,7 +40,7 @@ const extension = {
         }
       })
 
-      invalidations.onClose(() => unsub())
+      invalidations.onClose(unsub)
 
       return { [__TQ__DATA_KEY]: ctx.result, [__TQ__CHANNEL_KEY]: invalidations.client } satisfies TanstackQueryResult
     },

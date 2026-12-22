@@ -93,7 +93,6 @@ import {
   listWithHead,
   relistOver,
   resendListing,
-  settleListing,
   sequenceKey,
   sequencePrefix,
   type Transaction,
@@ -198,9 +197,6 @@ type RegisterWire = LeaseRegistered | 'dropped'
 type RenewWire = 'renewed' | 'lapsed' | 'dropped'
 
 const ROOM_MAINTENANCE_RETRY_MS = 30_000
-/** How long a join's answer is kept for a copy of it: a copy that comes past the join's
- *  deadline has no caller waiting for it. */
-const ANSWER_KEPT_MS = ROOM_JOIN_DEADLINE_MS
 /** When the alarm hands on a stored commit whose hand-on this run of the object hasn't settled. */
 const ROOM_HANDOFF_RESUME_MS = 10_000
 const SEMANTIC_LANE: LaneId = { kind: 'semantic' }
@@ -550,7 +546,8 @@ class RoomAuthority {
    *  logs subsequent session RPC losses. Direct and owed deliveries await the session
    *  DOs. A missing receiver counts as a loss for owed deliveries. */
   private forward({ inc, laneKeys, routes, payload, info, owed, lossy }: Forward): Promise<void> {
-    const members = new Map(routes.map(({ holder, bucket }) => [holder, { member: holder, bucket }]))
+    const members = new Map<string, { member: string; bucket: string }>()
+    for (const { holder, bucket } of routes) members.set(holder, { member: holder, bucket })
     const routed = laneKeys.map((laneKey) => laneRoute(inc, laneKey))
     const delivery: BroadcastDelivery = { routes: routed, payload, info }
     if (owed) delivery.owed = true
@@ -616,7 +613,7 @@ class RoomAuthority {
   async directoryShow(readVersion?: string): Promise<void> {
     const now = Date.now()
     await this.scheduledTransaction(({ sql }) => {
-      settleListing(sql, now)
+      listWithHead(sql, readLiveHead(sql, now), now)
       if (readVersion !== undefined) relistOver(sql, Number(readVersion), now)
     })
     // The listing is stored: what the directory shows of it follows, here or from the alarm.
@@ -677,13 +674,13 @@ class RoomAuthority {
   private runSweep(now: number): void {
     this.transaction((tx) => {
       const { sql } = tx
-      settleListing(sql, now)
-      const currentInc = readLiveHead(sql, now)?.currentInc ?? null
+      const head = readLiveHead(sql, now)
+      listWithHead(sql, head, now)
       deleteLapsedHead(sql, now)
       this.leases.sweep(now)
       deleteExpiredCells(sql, now)
       deleteExpiredAnswers(sql, now)
-      const orphans = listOrphanIncarnations(sql, currentInc)
+      const orphans = listOrphanIncarnations(sql, head?.currentInc ?? null)
       for (const inc of orphans) this.dropIncarnationState(tx, inc)
     })
   }
@@ -866,7 +863,8 @@ function keepAnswer<Value>(sql: SqlStore, { lease, inc, applied, now }: KeptOper
     inc,
     answer: encodeRoomRecord(answer),
     commitSeq,
-    keptUntil: now + ANSWER_KEPT_MS,
+    // A copy that comes past the join's deadline has no caller waiting for it.
+    keptUntil: now + ROOM_JOIN_DEADLINE_MS,
   })
 }
 

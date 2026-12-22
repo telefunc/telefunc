@@ -32,12 +32,11 @@ class RoomPlane {
   /** The store with no account: background work and its reads, and a call
    *  whose only write is its last step. */
   readonly direct: RoomStore
-  private readonly reads: RoomReads
   private readonly subscriptions: SharedSubscriptions<RoomSubscriptionSource>
 
   constructor({ driver }: RoomPlaneOptions) {
     this.driver = driver
-    this.reads = {
+    const reads: RoomReads = {
       readHead: (roomId) => driver.readHead(roomId),
       readCells: (roomId, inc, sel) => driver.readCells(roomId, inc, sel),
       readExpiringCells: (roomId, inc, keys) => driver.readExpiringCells(roomId, inc, keys),
@@ -58,14 +57,14 @@ class RoomPlane {
         return retained
       },
     }
-    this.direct = new RoomStore(driver, this.reads)
+    this.direct = new RoomStore(driver, reads)
     this.subscriptions = new SharedSubscriptions({ driver, sources: laneSources })
   }
 
   /** The value of `work`, a public call whose steps go through `store`; its answer is
    *  read at its close (`BackendCall.run`). */
   call<T>(work: (store: RoomStore) => Promise<T>): Promise<T> {
-    return BackendCall.run((account) => work(new RoomStore(this.driver, this.reads, account)))
+    return BackendCall.run((account) => work(new RoomStore(this.driver, this.direct.reads, account)))
   }
 
   subscribeLane(source: RoomSubscriptionSource, listener: BackendListener<Uint8Array>): BackendSubscription {

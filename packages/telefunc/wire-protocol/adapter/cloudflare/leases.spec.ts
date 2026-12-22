@@ -4,7 +4,7 @@ import { HolderGrants, Leases } from './leases.js'
 
 /** An authority's lease rows on the SQLite stand-in, and a holder `member` granted at time 0. */
 function authority() {
-  const { sql } = sqliteStorage().storage
+  const { sql } = sqliteStorage()
   const leases = new Leases<string>(sql, 0)
   const grant = leases.grant('member', 0)
   const lease = (id: string) => ({ scope: 'room:test', holder: 'member', lease: id, bucket: 'weur' })

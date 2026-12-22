@@ -72,7 +72,7 @@ type LeaseRenewed = 'renewed' | 'lapsed'
 /** `regrant`: the holder's grant is not that one, so nothing was removed. */
 type LeaseRemoved = 'removed' | 'regrant'
 
-type Fence = { lease: string; grant: number; seq: number }
+type Fence = LeaseOrder & { lease: string }
 
 /** Durable membership and fences, with liveness and recipient sets held in memory for this run. */
 class Leases<Recipient> {

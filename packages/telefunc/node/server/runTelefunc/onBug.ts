@@ -2,7 +2,6 @@ export { onBug }
 export { callBugListeners }
 
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
-import { isPromise } from '../../../utils/isPromise.js'
 import { logError } from './handleError.js'
 
 const globalObject = getGlobalObject<{ bugListeners: ((err: unknown) => void)[] }>('onBug.ts', {
@@ -19,8 +18,8 @@ function onBug(listener: (err: unknown) => void) {
 function callBugListeners(err: unknown) {
   for (const listener of [...globalObject.bugListeners]) {
     try {
-      const listening = listener(err)
-      if (isPromise(listening)) void listening.then(undefined, logError)
+      const listening: unknown = listener(err)
+      if (listening instanceof Promise) void listening.catch(logError)
     } catch (listenerErr) {
       logError(listenerErr)
     }

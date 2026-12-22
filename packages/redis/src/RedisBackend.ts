@@ -17,12 +17,9 @@ import { neverReachedSubscription } from './RedisSubscriptions.js'
 import { RedisRoomDriver } from './RedisRoomDriver.js'
 import type { WaitRule } from './NewSubscriptionWait.js'
 
-type RedisBackendOptions = { connection: RedisConnection }
-
 /** The installed backend: Broadcast on `connection`, and Room's driver,
  *  built on the same connection. */
 class RedisBackend implements BroadcastDriver {
-  readonly connection: RedisConnection
   readonly planes: NonNullable<BroadcastDriver['planes']> = [
     servePlane(
       planeKey<RoomPlaneKey>('telefunc.room.plane'),
@@ -30,9 +27,7 @@ class RedisBackend implements BroadcastDriver {
     ),
   ]
 
-  constructor({ connection }: RedisBackendOptions) {
-    this.connection = connection
-  }
+  constructor(readonly connection: RedisConnection) {}
 
   /** Publishes `payload` as it is at the call. */
   publish(route: BroadcastRoute, payload: BroadcastPayload): Promise<PublishResult> {
@@ -55,10 +50,7 @@ class RedisBackend implements BroadcastDriver {
         lanesEndWithMembers: false,
       },
       laneChannel: null,
-      readStarts: async (on) => {
-        const { authority, read } = await this.connection.run(REDIS_COMMANDS.broadcastStart, route, on)
-        return { authority, starts: read }
-      },
+      readStarts: (on) => this.connection.run(REDIS_COMMANDS.broadcastStart, route, on),
       receiver,
       reportMissed: (count) =>
         reportBroadcastDeliveryLost(route.key, neverReachedSubscription(count, `${route.kind} message`)),

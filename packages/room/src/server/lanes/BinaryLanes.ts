@@ -180,8 +180,10 @@ class BinaryLanes {
   keepEveryMember(track: string): TrackCoverage {
     this.establishingEveryTrack.waiting.delete(track)
     const lane = this.everyMember.get(track) ?? this.openFanIn({ kind: 'binary-track', track }, this.everyMember, track)
-    if (lane.delivering) this.fetchedByMember.delete(track)
-    if (lane.delivering) return 'every-member'
+    if (lane.delivering) {
+      this.fetchedByMember.delete(track)
+      return 'every-member'
+    }
     if (this.fetchedByMember.has(track)) return 'by-member'
     return null
   }
@@ -301,7 +303,7 @@ class BinaryLanes {
     if (shape === 'every-track') taking = this.everyTrack.get(member)
     else taking = this.everyMember.get(track)
     if (shape === 'named' || (lane !== undefined && shape !== null && taking?.delivering !== true)) {
-      return lane ?? this.openNamed(member, track)
+      return lane ?? this.openNamed(key, member, track)
     }
     if (lane === undefined) return null
     lane.stop()
@@ -312,10 +314,10 @@ class BinaryLanes {
     return null
   }
 
-  private openNamed(member: string, track: string): LaneSubscription {
+  private openNamed(key: string, member: string, track: string): LaneSubscription {
     const address = { kind: 'binary', member, track } as const
     const lane = new LaneSubscription({ owner: this.laneOwner, address })
-    this.named.set(encodeLaneKey(address), lane)
+    this.named.set(key, lane)
     toggleEntry(this.namedByMember, member, track, true)
     toggleEntry(this.namedByTrack, track, member, true)
     lane.start()

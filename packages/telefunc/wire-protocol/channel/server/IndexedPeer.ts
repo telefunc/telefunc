@@ -149,31 +149,31 @@ class IndexedPeer {
 
   /** As `dropUnhanded`, of those only the lossy ones of `stream` that a
    *  newer one of it takes the place of. */
-  dropReplaceableOf(stream: string): Dropped {
-    return this.offWire(this.replay.dropReplaceableOf(stream, this.unhanded()))
+  dropReplaceableOf(stream: string): void {
+    this.offWire(this.replay.dropReplaceableOf(stream, this.unhanded()))
   }
 
   /** As `dropReplaceableOf`, those the wire took included: its page reads them
    *  there, or skips them on a reconnect. */
-  dropSupersededOf(stream: string): Dropped {
-    return this.offWire(this.replay.dropReplaceableOf(stream, Number.POSITIVE_INFINITY))
+  dropSupersededOf(stream: string): void {
+    this.offWire(this.replay.dropReplaceableOf(stream, Number.POSITIVE_INFINITY))
   }
 
   /** As `dropUnhanded`, of those only the lossy ones, of every stream or only of
    *  `stream`, that a newer one of their stream made stale. */
-  dropStaleLossy(stream?: string): Dropped {
-    return this.offWire(this.replay.dropStaleLossy(this.unhanded(), stream))
+  dropStaleLossy(stream?: string): void {
+    this.offWire(this.replay.dropStaleLossy(this.unhanded(), stream))
   }
 
   /** As `dropStaleLossy`, of every stream, those the wire took included: its page reads
    *  them there, or skips them on a reconnect. */
-  dropStale(): Dropped {
-    return this.offWire(this.replay.dropStaleLossy(Number.POSITIVE_INFINITY))
+  dropStale(): void {
+    this.offWire(this.replay.dropStaleLossy(Number.POSITIVE_INFINITY))
   }
 
   /** As `dropUnhanded`, of those only the lossy ones its page isn't owed. */
-  dropUnhandedLossy(): Dropped {
-    return this.offWire(this.replay.dropLossy(this.unhanded()))
+  dropUnhandedLossy(): void {
+    this.offWire(this.replay.dropLossy(this.unhanded()))
   }
 
   private offWire(dropped: Dropped): Dropped {

@@ -1,4 +1,4 @@
-export { CHANNEL_MUX, ChannelMux, getChannelMux, hostLocal }
+export { ChannelMux, getChannelMux, hostLocal }
 export type { Fault, WireEntry, ReconcileOutcome, ServerEnd, ServerTransport, Wire }
 
 import { assert } from '../../../utils/assert.js'
@@ -6,7 +6,7 @@ import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
 import { getAdapterMaxFrameBytes, getChannelConfig, isWebSocketEnabled } from '../../../node/server/serverConfig.js'
 import { DeadlineTimer } from '../DeadlineTimer.js'
-import { getRawContext } from '../../../node/server/context/context.js'
+import { getRawContext, restoreContext } from '../../../node/server/context/context.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { handleTelefunctionBug } from '../../../node/server/runTelefunc/validateTelefunctionError.js'
 import {
@@ -41,7 +41,7 @@ import type { BufferedWireQueue } from '../../flowControl/WireMux.js'
 import { countsEarly, countsFrontier } from '../../wire/carrierBytes.js'
 import { Fragments } from '../../wire/fragments.js'
 import { creditWindowOf } from '../../flowControl/credit.js'
-import { WireSender, type WireSenderOwner } from './WireSender.js'
+import { WireSender } from './WireSender.js'
 import { EndedChannels } from './EndedChannels.js'
 import { UpgradeStages, type UpgradeStagesOwner } from './UpgradeStages.js'
 import { SessionRegistry, type ChannelHandle, type Session } from './SessionRegistry.js'
@@ -174,7 +174,7 @@ type ChannelMuxOptions = { hostId?: string }
 /** The server's channel kernel: it owns the channels, the sessions and each wire's state.
  *  Transports report a wire through `onWireOpen` and name it by identity from then on; a
  *  deployment with several instances relies on sticky sessions at its load balancer. */
-class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
+class ChannelMux implements UpgradeStagesOwner {
   /** Its session Durable Object's id on Cloudflare, else null. */
   readonly hostId: string | null
   readonly hostLocals = new Map<symbol, unknown>()
@@ -205,6 +205,12 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
 
   constructor({ hostId }: ChannelMuxOptions = {}) {
     this.hostId = hostId ?? null
+  }
+
+  /** Runs `fn` as this host's code: on Cloudflare, in its session Durable Object's scope, with no caller's context. */
+  runInHost<T>(fn: () => T): T {
+    if (this.hostId === null) return fn()
+    return restoreContext({ [CHANNEL_MUX]: this }, fn)
   }
 
   private get options(): MuxServerOptions {
@@ -240,7 +246,7 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
     const registered = this.channels.get(channel.id)
     assertProtocol(registered === undefined || registered.channel === channel, `channel ${channel.id} is taken`)
     // Track the channel before attaching any waiter because `onOpen` can close it.
-    channel._registerChannel(this, request)
+    channel._registerChannel(this)
     const session = request && getSessionToken(request)
     this.channels.set(channel.id, { channel, session })
     // Keep an ended channel available for its client to attach and read the outcome.
@@ -309,7 +315,7 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
       },
       transport,
       sender: new WireSender({
-        owner: this,
+        terminate: () => this.endFault(wire, { scope: 'session', cause: 'unreadable' }),
         wire,
         transport,
         pingInterval: this.options.pingInterval,
@@ -602,10 +608,6 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
     } finally {
       entry.state.recvBacklog.add(channelOf(rawFrame), -byteLength, -1)
     }
-  }
-
-  terminateWire(wire: Wire): void {
-    this.endFault(wire, { scope: 'session', cause: 'unreadable' })
   }
 
   /** Ends the affected channel or session and closes the wire when the fault requires it. */

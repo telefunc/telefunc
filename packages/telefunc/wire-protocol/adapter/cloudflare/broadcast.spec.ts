@@ -9,6 +9,7 @@ import {
 } from './routing.js'
 import { CloudflareBroadcastAuthorityState } from './CloudflareBroadcastAuthorityState.js'
 import { CloudflareBroadcast, BROADCAST_LEASE_EXTENSION } from './CloudflareBroadcast.js'
+import type { CloudflareBroadcastMember } from './CloudflareBroadcastMember.js'
 import type {
   BroadcastLeaseMethods,
   BroadcastHoldRequest,
@@ -27,14 +28,12 @@ import { LEASE_TTL_MS } from './leases.js'
 import { integerColumn } from './sqlStorage.js'
 import { LinkEnd } from './LinkEnd.js'
 import type { TelefuncExtensionNamespace } from './extensions.js'
-import type { BroadcastRoute } from '../../backend/driver.js'
 import { hasNodeSqlite, sqliteStorage } from '../../test/cloudflareSql.js'
-import { CloudflareBackend } from './CloudflareBackend.js'
-import { cloudflareSession, servesRequest, withCloudflareSession, type CloudflareSession } from './session.js'
+import { cloudflareSession } from './session.js'
 import { disposeBackend, installBackend } from '../../backend/install.js'
-import { broadcastRouteKey } from '../../backend/routeKey.js'
+import { broadcastRouteKey, type BroadcastRoute } from '../../backend/driver.js'
 import { Broadcast, ServerBroadcast } from '../../channel/server/ServerBroadcast.js'
-import { getChannelMux } from '../../channel/server/ChannelMux.js'
+import type { ChannelMux } from '../../channel/server/ChannelMux.js'
 import { onBug } from '../../../node/server/runTelefunc/onBug.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import type { Links } from './Links.js'
@@ -52,7 +51,7 @@ function createCloudflareRequest({ colo, continent }: { colo?: string; continent
 }
 
 function createAuthorityState() {
-  return new CloudflareBroadcastAuthorityState({ storage: sqliteStorage().storage })
+  return new CloudflareBroadcastAuthorityState({ storage: sqliteStorage() })
 }
 
 /** A member Durable Object's call about its presence at a key's authority. */
@@ -343,7 +342,7 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
       }),
     )
     const member = broadcast.member('telefunc-shard-weur-0', broadcast.links())
-    member.locate('weur')
+    member.bucket = 'weur'
     const attempt = member.openSubscription({ key: 'room:test', kind: 'text' }, { deliver() {} })
     const ready = Promise.withResolvers<void>()
     attempt.onStateChange((state) => {
@@ -501,7 +500,7 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
   it("a key's authority keeps no lease or holder row of a member Durable Object that left, once its alarm fires 90 s after the member's release", async () => {
     vi.useFakeTimers()
     onTestFinished(() => void vi.useRealTimers())
-    const { storage } = sqliteStorage()
+    const storage = sqliteStorage()
     const authority = new CloudflareBroadcastAuthorityState({ storage })
     const rows = (table: string) => integerColumn(storage.sql.exec(`SELECT COUNT(*) AS n FROM ${table}`).one(), 'n')
     const member = 'telefunc-shard-weur-0'
@@ -550,7 +549,7 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
 })
 
 // What a subscriber's `ready` says: the REAL ServerBroadcast on the REAL
-// CloudflareBackend and CloudflareBroadcast, each session's member registering its presence with the key's authority,
+// CloudflareBroadcast, each session's member registering its presence with the key's authority,
 // whose RPC this test answers from a real authority state, refusing or holding it where a case asks.
 describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
   afterEach(() => {
@@ -559,9 +558,12 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
     return disposeBackend()
   })
 
+  /** A session's Durable Object. */
+  type Session = { member: CloudflareBroadcastMember; mux: ChannelMux }
+
   const REFUSAL = 'presence refused: 429 Too Many Requests'
 
-  /** A Worker whose sessions subscribe through its CloudflareBackend. The key's authority stores what reaches it unless
+  /** A Worker whose sessions subscribe through its CloudflareBroadcast. The key's authority stores what reaches it unless
    *  `refuse` or `fail` is set, and a call then rejects with REFUSAL or with `fail`; `held`, where set when a presence
    *  call is made, holds that call's answer until it settles, and `grantHeld` a grant's. */
   function worker() {
@@ -609,24 +611,21 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
         if (session === undefined) return 0
         delivering.in = id.name
         try {
-          return withCloudflareSession(session, () => session.broadcast.deliver(request))
+          return session.mux.runInHost(() => session.member.deliver(request))
         } finally {
           delivering.in = null
         }
       },
     })
-    const byName = new Map<string, CloudflareSession>()
+    const byName = new Map<string, Session>()
     /** The member Durable Object a delivery runs in now. */
     const delivering: { in: string | null } = { in: null }
     const broadcast = createBroadcast(binding)
-    installBackend(
-      () => new CloudflareBackend({ planeKit: { getNamespace: () => binding, locationFallback: 'weur' }, broadcast }),
-      [crypto.randomUUID()],
-    )
-    const session = (name: string): CloudflareSession => {
+    installBackend(() => broadcast, [crypto.randomUUID()])
+    const session = (name: string): Session => {
       const member = broadcast.member(name, broadcast.links())
-      member.locate('weur')
-      const session = cloudflareSession(member, getChannelMux())
+      member.bucket = 'weur'
+      const session = { member, mux: cloudflareSession(member) }
       byName.set(name, session)
       return session
     }
@@ -637,7 +636,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       grants,
       /** The members the authority holds a live presence of for the key's text route. */
       present: (key: string) => authority.livePresence(broadcastRouteKey({ key, kind: 'text' }), Date.now()),
-      inObject: <T>(run: () => T, session = sessions.first) => withCloudflareSession(session, run),
+      inObject: <T>(run: () => T, session = sessions.first) => session.mux.runInHost(run),
       sessions,
       session,
       delivering,
@@ -665,17 +664,16 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
   describe("a page's subscription its call brings", () => {
     /** A broadcast a call of the first session returned, its want brought by that session's next call. */
     const brought = (w: ReturnType<typeof worker>) => {
+      const { mux } = w.sessions.first
       const returning = new Request('https://telefunc.test/_telefunc?session=page', { method: 'POST' })
       const call = new Request('https://telefunc.test/_telefunc?session=page', { method: 'POST' })
-      // Both reached the session's Durable Object, which `fetch` records.
-      servesRequest(w.sessions.first, returning)
-      servesRequest(w.sessions.first, call)
-      const broadcast = new ServerBroadcast<string>({ key: 'room:test' })
-      getChannelMux().registerChannel(broadcast._end, returning)
-      const inEffect = getChannelMux().applyCallWants(call, [
-        { channel: broadcast.id, version: 1, text: true, binary: false },
-      ])
-      return { broadcast, inEffect }
+      // Both reached the session's Durable Object, whose `fetch` runs them in it.
+      return w.inObject(() => {
+        const broadcast = new ServerBroadcast<string>({ key: 'room:test' })
+        mux.registerChannel(broadcast._end, returning)
+        const inEffect = mux.applyCallWants(call, [{ channel: broadcast.id, version: 1, text: true, binary: false }])
+        return { broadcast, inEffect }
+      })
     }
 
     it("a page's subscription its call brings before its first attach is the Durable Object's that the call reached", async () => {
@@ -755,14 +753,14 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
     it('to two Durable Objects rejects where one has no receiver, though the other took it', async () => {
       const { forward, sessions } = worker()
       const taken: unknown[] = []
-      sessions.first.broadcast.subscribeLocal(route, { deliver: (payload) => void taken.push(payload) })
+      sessions.first.member.subscribeLocal(route, { deliver: (payload) => void taken.push(payload) })
       await expect(forward([route], [first, second], true)).rejects.toThrow('lost to 1/2')
       expect(taken).toEqual(['frame'])
     })
 
     it('counts a forwarded delivery as taken after the authority confirms its receiver was released', async () => {
       const { forward, present, sessions, state } = worker()
-      const member = sessions.first.broadcast
+      const member = sessions.first.member
       const received = vi.fn()
       const receiver = { deliver: received }
       const attempt = member.openSubscription(route, receiver)
@@ -797,7 +795,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
 
     it('forgets a thousand retired receivers after a lease without scheduling any timers', () => {
       vi.useFakeTimers()
-      const member = worker().sessions.first.broadcast
+      const member = worker().sessions.first.member
       const delivery = { routes: [route], payload: 'frame', owed: true as const, info: { seq: 1, timestamp: 0 } }
       member.subscribeLocal(route, { deliver() {} })()
       for (let index = 1; index < 1_000; index++) {
@@ -1058,7 +1056,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       const lost = () => reported.mock.calls.filter(([error]) => String(error).includes('presence for')).length
       const { inObject, present, presences, sessions } = worker()
       // This Durable Object's calls, which are all a spy on the prototype counts only while no other row's go on.
-      const tried = vi.spyOn(sessions.first.broadcast.links, 'call')
+      const tried = vi.spyOn(sessions.first.member.links, 'call')
       const renewals = () => presences.filter((call) => call.op === 'renew').length
       const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
       await vi.advanceTimersByTimeAsync(0)

@@ -9,7 +9,7 @@ export {
   decodeParticipantRequest,
   decodeParticipantFrame,
 }
-export type { RoomRequest, RoomDeclaration }
+export type { RoomRequest }
 
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { ProtocolViolationError } from 'telefunc/__internal'
@@ -21,8 +21,8 @@ import {
   isMemberId,
   isRoomTrack,
   type BinaryFrame,
-  type BinaryWantChange,
 } from '../shared/binary.js'
+import type { BinaryWant } from './lanes/binaryWants.js'
 import { isRecord } from '../shared/arguments.js'
 import { isRoomErrorCode } from '../shared/RoomError.js'
 import type {
@@ -34,10 +34,7 @@ import type {
 } from '../shared/protocol.js'
 assertIsNotBrowser()
 
-type RoomRequest = Extract<
-  RoomStubRequest,
-  { __r: 'req-join' | 'req-leave' | 'req-set-meta' | 'req-update-meta' | 'req-dm' | 'req-private' }
->
+type RoomRequest = Extract<RoomStubRequest, { __r: `req-${string}` }>
 
 type RoomDeclaration = Exclude<RoomStubRequest, RoomRequest>
 
@@ -123,19 +120,19 @@ function decodeRoomDeclaration(value: unknown): RoomDeclaration {
 }
 
 /** A page's `RoomWantParts`, none before its first member or track want: the members,
- *  and the pairs as wants to turn on. */
-function decodeRoomWantParts(value: unknown): { members: Set<string>; tracks: BinaryWantChange[] } {
+ *  and the pairs. */
+function decodeRoomWantParts(value: unknown): { members: Set<string>; tracks: BinaryWant[] } {
   if (value === undefined) return { members: new Set(), tracks: [] }
   const parts = record(value, 'want parts')
   if (!Array.isArray(parts.members) || !Array.isArray(parts.tracks)) malformed('want parts')
   const members = new Set<string>()
   for (const id of parts.members) members.add(memberId(id, 'want parts'))
-  const tracks = parts.tracks.map((pair: unknown): BinaryWantChange => {
+  const tracks = parts.tracks.map((pair: unknown): BinaryWant => {
     if (!Array.isArray(pair) || pair.length !== 2) malformed('want parts')
     const [member, track] = pair
     if (member !== null && !isMemberId(member)) malformed('want parts')
     if (track !== null && !isRoomTrack(track)) malformed('want parts')
-    return { member: member ?? EVERY_MEMBER, track: track ?? EVERY_TRACK, on: true }
+    return { member: member ?? EVERY_MEMBER, track: track ?? EVERY_TRACK }
   })
   return { members, tracks }
 }

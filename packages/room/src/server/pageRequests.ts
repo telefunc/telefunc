@@ -5,6 +5,7 @@ import { ROOM_DM_ACK_TIMEOUT_MS } from './common/constants.js'
 import { ProtocolViolationError, reconnectWindow, type ServerBroadcastEnd } from 'telefunc/__internal'
 import { ShieldValidationError, type ShieldValidator } from 'telefunc'
 import { reportRoomError } from './common/reportRoomError.js'
+import { decodeRoomDeclaration } from './requests.js'
 import { DM_FAILURE, ROOM_BUG_MESSAGE, toRoomFailure } from '../shared/errors.js'
 import type { RoomFailure, RoomResult } from '../shared/protocol.js'
 assertIsNotBrowser()
@@ -39,10 +40,12 @@ class PendingDmReplies {
     )
   }
 
-  settle(ackId: string, reply: RoomResult): void {
+  /** A page's `dm-reply`, which it sends without an ack. */
+  receive(message: unknown): void {
+    const { ackId, reply } = decodeRoomDeclaration(message)
     const entry = this.pending.get(ackId)
     // The sender drops a reply after its timeout.
-    if (!entry) return
+    if (entry === undefined) return
     this.pending.delete(ackId)
     entry.resolve(reply)
   }

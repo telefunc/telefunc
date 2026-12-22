@@ -27,7 +27,7 @@ export {
   expiringCellKey,
   directoryChecksKey,
 }
-export type { CommitChannels, CommitRoute, FenceTokens }
+export type { CommitChannels, CommitRoute }
 
 // Redis keys. Every per-room key shares `{rid}`, so a room is one Cluster slot.
 
@@ -39,9 +39,6 @@ import type { CommitTarget, RoomPlaneKit } from '@telefunc/room/backend'
 type CommitChannels = { lane: string; everyTrack: string | null; everyMember: string | null }
 /** A commit's lane key and the channels it is published on. */
 type CommitRoute = { laneKey: string; channels: CommitChannels }
-/** Each commit channel's delivery-fence token, `''` where no local
- *  subscription awaits the commit. */
-type FenceTokens = { [Channel in keyof CommitChannels]: string }
 
 const DEFAULT_PREFIX = 'tf:'
 
@@ -179,13 +176,16 @@ function incarnationInvalidationChannel(prefix: string, roomId: string, inc: str
 }
 /** The directory's keys share their own tag so the tag-guarded delete stays one slot
  *  under Cluster; two prefixes have two tags. */
+function directoryPrefix(prefix: string): string {
+  return `${prefix}room-dir:${hashTag(`${prefix}dir`)}`
+}
 function directoryIndexKey(prefix: string): string {
-  return `${prefix}room-dir:${hashTag(`${prefix}dir`)}:index`
+  return `${directoryPrefix(prefix)}:index`
 }
 function directoryTagsKey(prefix: string): string {
-  return `${prefix}room-dir:${hashTag(`${prefix}dir`)}:tags`
+  return `${directoryPrefix(prefix)}:tags`
 }
 /** Each listed room scored by when it is due, if ever. */
 function directoryChecksKey(prefix: string): string {
-  return `${prefix}room-dir:${hashTag(`${prefix}dir`)}:checks`
+  return `${directoryPrefix(prefix)}:checks`
 }

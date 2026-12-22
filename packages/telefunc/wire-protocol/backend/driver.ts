@@ -1,4 +1,4 @@
-export { DriverAttempt, planeKey, servePlane }
+export { DriverAttempt, broadcastRouteKey, planeKey, servePlane }
 export type {
   AttemptState,
   BackendListener,
@@ -21,11 +21,15 @@ import type { OrderingInfo } from './driverOrdering.js'
  *  order: one `seq` counts both. */
 type BroadcastRoute<Kind extends BroadcastKind = BroadcastKind> = { key: string; kind: Kind }
 
+function broadcastRouteKey({ key, kind }: BroadcastRoute): string {
+  return `${kind}:${encodeURIComponent(key)}`
+}
+
 /** What a route carries: a text route the serialized message, a binary route its bytes. */
 type BroadcastPayload<Kind extends BroadcastKind = BroadcastKind> = { text: string; binary: Uint8Array }[Kind]
 
 /** What an attempt delivers: a string on a text route, bytes on a binary route or a Room lane. */
-type BackendPayload = string | Uint8Array
+type BackendPayload = BroadcastPayload
 
 /** A consumer's callback, called with each message its subscription delivers. */
 type BackendListener<Payload extends BackendPayload = BackendPayload> = (

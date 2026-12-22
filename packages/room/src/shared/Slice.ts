@@ -19,14 +19,10 @@ const waiting = getGlobalObject('Slice.ts', createGlobalObject)
  *  in each later turn it waits for. A turn resumes one waiting slice, the first to wait,
  *  so slices waiting together don't run in one turn. */
 class Slice {
-  private _end = performance.now() + ROOM_PLAN_SLICE_MS
-
-  get end(): number {
-    return this._end
-  }
+  private end = performance.now() + ROOM_PLAN_SLICE_MS
 
   get over(): boolean {
-    return performance.now() >= this._end
+    return performance.now() >= this.end
   }
 
   async next(): Promise<void> {
@@ -34,7 +30,7 @@ class Slice {
       waiting.slices.push(resolve)
       void tick()
     })
-    this._end = performance.now() + ROOM_PLAN_SLICE_MS
+    this.end = performance.now() + ROOM_PLAN_SLICE_MS
   }
 }
 

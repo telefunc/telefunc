@@ -16,7 +16,8 @@ async function eachInFlight<T>(items: Iterable<T>, task: (item: T) => Promise<un
   if (first.done === true) return
   const slice = new Slice()
   let turn: Promise<void> | null = null
-  const failures: unknown[] = []
+  /** The first failure, once a task failed. */
+  const failed: unknown[] = []
   const nextTurn = async () => {
     await slice.next()
     turn = null
@@ -27,7 +28,7 @@ async function eachInFlight<T>(items: Iterable<T>, task: (item: T) => Promise<un
       try {
         await task(next.value)
       } catch (error) {
-        failures.push(error)
+        if (failed.length === 0) failed.push(error)
       }
     }
   }
@@ -37,7 +38,7 @@ async function eachInFlight<T>(items: Iterable<T>, task: (item: T) => Promise<un
     if (workers.length === ROOM_BACKEND_CALLS_IN_FLIGHT_MAX) break
   }
   await Promise.all(workers)
-  if (failures.length > 0) throw failures[0]
+  if (failed.length > 0) throw failed[0]
 }
 
 /** The value of `work`; else its failure, told once `awaited` settled. Beside

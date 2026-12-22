@@ -1,8 +1,7 @@
 // The client library's facts: the command client and subscriber socket the backend builds
 // from an app's client, the backend's requests as ioredis commands of its own, a client's
-// deployment and address, which raw commands write by ioredis's own command table, its
-// wording for a command it never wrote, timed out, or redirected until it gave up. What a
-// store's reply means is redisFailure.ts's.
+// deployment and address, its wording for a command it never wrote, timed out, or redirected
+// until it gave up. What a store's reply means is redisFailure.ts's.
 export {
   StoreRequest,
   sendRequest,
@@ -14,7 +13,6 @@ export {
   nextReady,
   ClusterNodesFailed,
   isCluster,
-  rawWrites,
   deploymentOf,
   connectsAlike,
   addressOf,
@@ -27,24 +25,36 @@ export {
   formerMaster,
   REDIRECTION,
 }
-export type { RedisClient, SubscriberSocket, FormerMaster }
+export type { ClientState, RedisClient, SubscriberSocket, FormerMaster, StoreScript }
 
 import { createHash } from 'node:crypto'
 import { Writable } from 'node:stream'
 import { isDeepStrictEqual } from 'node:util'
-import { hasFlag } from '@ioredis/commands'
 import { Cluster, Command, Redis } from 'ioredis'
 import { isObject } from 'telefunc/__internal'
 import { assert } from './assert.js'
-import { getGlobalObject } from './getGlobalObject.js'
+import { globalObject } from './globalObject.js'
+
+const { clients, socketScripts } = globalObject
 
 type RedisClient = Redis | Cluster
 
-/** Whether the raw command `name` may write: ioredis's own table of Redis's commands,
- *  which it routes by, doesn't flag it `readonly`. The table throws for a name it lacks;
- *  no flag of a raw command is written by hand. */
-function rawWrites(name: string): boolean {
-  return !hasFlag(name, 'readonly')
+/** What the backend keeps of a command client it made. */
+type ClientState = {
+  /** What its connection attempt ended with, until its next `ready` (`recordAttempts()`). */
+  lastError: unknown
+  /** By a Cluster's node: what each answered since the Cluster last read its slots. */
+  readonly nodeErrors: Map<string, unknown>
+  /** The wait for its next `ready` (`nextReady()`). */
+  ready: Promise<void> | null
+  /** The node a Cluster's subscriber was last duplicated from. */
+  subscriberNode: Redis | null
+}
+
+function stateOf(client: RedisClient): ClientState {
+  const state = clients.get(client)
+  assert(state !== undefined)
+  return state
 }
 
 /** A script as the backend sends it: its source and its SHA1, by which a
@@ -53,12 +63,7 @@ type StoreScript = { kind: 'script'; lua: string; sha: string }
 type StoreCommand = { kind: 'raw'; name: string } | StoreScript
 
 function scriptOf(lua: string): StoreScript {
-  let script = scripts.get(lua)
-  if (script === undefined) {
-    script = { kind: 'script', lua, sha: createHash('sha1').update(lua).digest('hex') }
-    scripts.set(lua, script)
-  }
-  return script
+  return { kind: 'script', lua, sha: createHash('sha1').update(lua).digest('hex') }
 }
 
 /** How much of a request the backend hands its socket at once: the socket's progress
@@ -149,7 +154,8 @@ function frameBytes(name: string, args: readonly unknown[]): number {
 function framePieces(name: string, args: readonly unknown[]): (string | Buffer)[] {
   const pieces: (string | Buffer)[] = [frameHead(name, args)]
   for (const arg of args) {
-    pieces.push(`$${Buffer.byteLength(argument(arg), 'utf8')}\r\n`, argument(arg), '\r\n')
+    const piece = argument(arg)
+    pieces.push(`$${Buffer.byteLength(piece, 'utf8')}\r\n`, piece, '\r\n')
   }
   return pieces
 }
@@ -432,18 +438,23 @@ function createCommandClient(redis: RedisClient): RedisClient {
  *  answers; a `ready` clears them. A connection error reaches the backend as its
  *  command's rejection, not as an event. */
 function recordAttempts(client: RedisClient): void {
-  const attempt: Attempt = { lastError: new Error('Connection is closed.'), nodeErrors: new Map() }
-  attempts.set(client, attempt)
+  const state: ClientState = {
+    lastError: new Error('Connection is closed.'),
+    nodeErrors: new Map(),
+    ready: null,
+    subscriberNode: null,
+  }
+  clients.set(client, state)
   client.on('error', (error: unknown) => {
-    attempt.lastError = error
+    state.lastError = error
   })
   if (isCluster(client)) {
-    client.on('node error', (error: unknown, node: string) => void attempt.nodeErrors.set(node, error))
-    client.on('refresh', () => attempt.nodeErrors.clear())
+    client.on('node error', (error: unknown, node: string) => void state.nodeErrors.set(node, error))
+    client.on('refresh', () => state.nodeErrors.clear())
   }
   client.on('ready', () => {
-    attempt.lastError = new Error('Connection is closed.')
-    attempt.nodeErrors.clear()
+    state.lastError = new Error('Connection is closed.')
+    state.nodeErrors.clear()
   })
 }
 
@@ -550,12 +561,12 @@ async function createSubscriberSocket(redis: RedisClient): Promise<SubscriberSoc
     // failed node stays pooled until the Cluster uses it, and a promoted replica keeps
     // its label until a refresh, so each reconnect starts after the last node used.
     const nodes = subscriberNodesOf(redis)
-    const last = subscriberNodes.get(redis)
+    const state = stateOf(redis)
     let next = 0
-    if (last !== undefined) next = (nodes.indexOf(last) + 1) % nodes.length
+    if (state.subscriberNode !== null) next = (nodes.indexOf(state.subscriberNode) + 1) % nodes.length
     const node = nodes[next]
     if (node === undefined) throw new Error('Redis Cluster has no available nodes')
-    subscriberNodes.set(redis, node)
+    state.subscriberNode = node
     source = node
   } else {
     source = redis
@@ -585,39 +596,6 @@ function subscriberNodeCount(redis: RedisClient): number {
   return Math.max(subscriberNodesOf(redis).length, 1)
 }
 
-/** What a client's connection attempt ended with, until its next `ready` (`recordAttempts()`). */
-type Attempt = {
-  lastError: unknown
-  /** By node: what each answered since the Cluster last read its slots. */
-  nodeErrors: Map<string, unknown>
-}
-
-function createGlobalObject() {
-  return {
-    /** Each script's SHA1, computed once. */
-    scripts: new Map<string, StoreScript>(),
-    /** The scripts each socket ran, by SHA1: a socket's first request of a script sends
-     *  its source (EVAL), later ones its SHA1 (EVALSHA), as Redis keeps a script it ran
-     *  until it restarts or SCRIPT FLUSH. */
-    socketScripts: new WeakMap<object, Set<string>>(),
-    /** The node each Cluster's subscriber was last duplicated from. */
-    subscriberNodes: new WeakMap<Cluster, Redis>(),
-    /** Each client's wait for its next `ready` (`nextReady()`). */
-    readyWaits: new WeakMap<RedisClient, Promise<void>>(),
-    /** What each backend client's connection attempt ended with (`recordAttempts()`). */
-    attempts: new WeakMap<RedisClient, Attempt>(),
-  }
-}
-declare module './getGlobalObject.js' {
-  interface GlobalObjects {
-    'ioredis.ts': ReturnType<typeof createGlobalObject>
-  }
-}
-const { scripts, socketScripts, subscriberNodes, readyWaits, attempts } = getGlobalObject(
-  'ioredis.ts',
-  createGlobalObject,
-)
-
 /** A Cluster's connect that closed after its nodes failed, with each node's last error
  *  (`endedWith()`): what the nodes replied tells a refused login from a node that is only
  *  unreachable (`redisFailure()`). Only the backend reads it. */
@@ -636,15 +614,15 @@ class ClusterNodesFailed extends Error {
  *  (`endedWith()`). Every failed connect of a Cluster closes, whether it retries or ends.
  *  A client made with `lazyConnect` connects here. */
 function nextReady(client: RedisClient): Promise<void> {
-  const waiting = readyWaits.get(client)
-  if (waiting !== undefined) return waiting
-  if (client.status === 'end') return Promise.reject(endedWith(client))
-  const promise = new Promise<void>((resolve, reject) => {
+  const state = stateOf(client)
+  if (state.ready !== null) return state.ready
+  if (client.status === 'end') return Promise.reject(endedWith(state))
+  const ready = new Promise<void>((resolve, reject) => {
     const settle = () => {
       client.off('ready', onReady)
       client.off('close', onClose)
       client.off('end', onClose)
-      if (readyWaits.get(client) === promise) readyWaits.delete(client)
+      state.ready = null
     }
     const onReady = () => {
       settle()
@@ -652,23 +630,21 @@ function nextReady(client: RedisClient): Promise<void> {
     }
     const onClose = () => {
       settle()
-      reject(endedWith(client))
+      reject(endedWith(state))
     }
     client.once('ready', onReady)
     client.once('close', onClose)
     client.once('end', onClose)
   })
-  readyWaits.set(client, promise)
+  state.ready = ready
   if (client.status === 'wait') void client.connect().catch(() => {})
-  return promise
+  return ready
 }
 
 /** What the client's last connection attempt ended with (`recordAttempts()`): for a
  *  Cluster whose nodes failed, each node's error (`ClusterNodesFailed`), as ioredis's own
  *  error keeps only the last node's; else its last error. */
-function endedWith(client: RedisClient): unknown {
-  const attempt = attempts.get(client)
-  if (attempt === undefined) return new Error('Connection is closed.')
-  if (attempt.nodeErrors.size === 0) return attempt.lastError
-  return new ClusterNodesFailed([...attempt.nodeErrors.values()])
+function endedWith({ lastError, nodeErrors }: ClientState): unknown {
+  if (nodeErrors.size === 0) return lastError
+  return new ClusterNodesFailed([...nodeErrors.values()])
 }

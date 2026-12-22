@@ -75,6 +75,14 @@ const frameTextDecoder = /* @__PURE__ */ new TextDecoder('utf-8', { fatal: true,
 
 function encodeBinaryFrame(memberId: string, payload: Uint8Array, opts?: BinaryPublishOptions): Uint8Array {
   assertKnownOptions(opts, ['track', 'meta', 'retain', 'lossy'], 'publishBinary()')
+  assertUsage(
+    opts?.retain === undefined || typeof opts.retain === 'boolean',
+    'publishBinary() options.retain should be a boolean',
+  )
+  assertUsage(
+    opts?.lossy === undefined || typeof opts.lossy === 'boolean',
+    'publishBinary() options.lossy should be a boolean',
+  )
   return encodeFrame(memberId, payload, opts, 0)
 }
 
@@ -89,14 +97,6 @@ function encodeFrame(
   opts: BinaryPublishOptions | undefined,
   kindFlag: number,
 ): Uint8Array {
-  assertUsage(
-    opts?.retain === undefined || typeof opts.retain === 'boolean',
-    'publishBinary() options.retain should be a boolean',
-  )
-  assertUsage(
-    opts?.lossy === undefined || typeof opts.lossy === 'boolean',
-    'publishBinary() options.lossy should be a boolean',
-  )
   const idBytes = uuidToBytes(memberId)
   let flags = kindFlag
   if (opts?.retain === true) flags |= FRAME_FLAG_RETAIN
@@ -140,7 +140,6 @@ function encodeFrame(
     framed[offset] = (metaBytes.byteLength >> 8) & 0xff
     framed[offset + 1] = metaBytes.byteLength & 0xff
     framed.set(metaBytes, offset + 2)
-    offset += 2 + metaBytes.byteLength
   }
   framed.set(payload, headerLength)
   return framed

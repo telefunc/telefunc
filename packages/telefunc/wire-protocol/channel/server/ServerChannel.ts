@@ -1,4 +1,5 @@
 export { Channel, ServerChannel, assertFitsPage, passesPage }
+export type { PublishAckReqFrame }
 
 const SERVER_CHANNEL_BRAND = Symbol.for('telefunc.ServerChannel')
 
@@ -125,8 +126,6 @@ type SendAdmission =
   | { tag: 'available' }
   | { tag: 'waiting-for-memory'; wait: RoomWait<LossyBehind>; reject: (err: Error) => void }
 const SEND_AVAILABLE = { tag: 'available' } as const
-/** The request that registered a channel, and the mux a page attaches it through. */
-type Registration = { mux: ChannelMux; request: Request | undefined }
 /** Where a channel stands on the wire; `_phase` is where its application stands.
  *
  *        _registerChannel             _attachPeer
@@ -147,12 +146,17 @@ type Registration = { mux: ChannelMux; request: Request | undefined }
  *  - `released`: it keeps nothing, and no page can attach to it again. */
 type Attachment =
   | { tag: 'local' }
-  | { tag: 'detached'; reg: Registration; replay: ServerReplay; pageWait: ReturnType<typeof setTimeout> | null }
-  | { tag: 'attached'; reg: Registration; replay: ServerReplay; peer: IndexedPeer }
-  | { tag: 'retained'; reg: Registration; replay: ServerReplay }
+  | { tag: 'detached'; mux: ChannelMux; replay: ServerReplay; pageWait: ReturnType<typeof setTimeout> | null }
+  | { tag: 'attached'; mux: ChannelMux; replay: ServerReplay; peer: IndexedPeer }
+  | { tag: 'retained'; mux: ChannelMux; replay: ServerReplay }
   | { tag: 'released' }
 
 type ChannelOptions = { ack?: boolean; id?: string }
+
+type PublishAckReqFrame = Extract<
+  ChannelDataFrame,
+  { tag: typeof TAG.PUBLISH_ACK_REQ | typeof TAG.PUBLISH_BINARY_ACK_REQ }
+>
 
 class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   implements Channel<ClientToServer, ServerToClient>, ChannelLifecycleOwner, BufferedSender
@@ -231,7 +235,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   }
 
   /** Its wire state from its registration until its release. */
-  private get registered(): Exclude<Attachment, { tag: 'local' | 'released' }> | null {
+  protected get registered(): Exclude<Attachment, { tag: 'local' | 'released' }> | null {
     const { attachment } = this
     return attachment.tag === 'local' || attachment.tag === 'released' ? null : attachment
   }
@@ -587,17 +591,18 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
 
   /** In effect at once: the page sends whether the server listens or not. One added once the channel ended never is. */
   listen(callback: ChannelListener<ClientToServer>, options?: { signal?: AbortSignal }): Unsubscribe {
-    if (this._phase === 'ended') return neverOpened(this.endError())
+    if (this._phase === 'ended') return neverOpened(this._endError())
     return unsubscribeOf(this.listeners.add(callback, options))
   }
 
   listenBinary(callback: ChannelBinaryListener, options?: { signal?: AbortSignal }): Unsubscribe {
-    if (this._phase === 'ended') return neverOpened(this.endError())
+    if (this._phase === 'ended') return neverOpened(this._endError())
     return unsubscribeOf(this.binaryListeners.add(callback, options))
   }
 
-  /** What it ended with, or `ChannelClosedError` for a graceful close (used to reject `opened` and waiting sends). */
-  protected endError(): Error {
+  /** @internal What it ended with, or `ChannelClosedError` for a graceful close (used to reject `opened` and waiting
+   *  sends). */
+  _endError(): Error {
     return this.lifecycle.closeError ?? new ChannelClosedError()
   }
 
@@ -677,18 +682,18 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   }
 
   /** @internal Registers the channel with its mux and starts its connect timeout. */
-  _registerChannel(mux: ChannelMux, request?: Request): void {
+  _registerChannel(mux: ChannelMux): void {
     const { attachment } = this
     if (attachment.tag !== 'local') {
-      if (attachment.tag !== 'released') attachment.reg = { mux, request }
+      if (attachment.tag !== 'released') attachment.mux = mux
       return
     }
     // Off the ledger until now: a channel whose telefunction threw never gets here, and just goes.
     // Registration makes it addressable on the wire, so its replay exists before a page can attach.
-    const reg = { mux, request }
     const replay = new ServerReplay(this._memory)
-    const registered: Attachment =
-      this._phase === 'ended' ? { tag: 'retained', reg, replay } : { tag: 'detached', reg, replay, pageWait: null }
+    let registered: Attachment
+    if (this._phase === 'ended') registered = { tag: 'retained', mux, replay }
+    else registered = { tag: 'detached', mux, replay, pageWait: null }
     this.attachment = registered
     this._memory.list()
     // Its sends counted on it alone until now; from here they count with all this server's channels.
@@ -723,7 +728,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
       const { attachment } = this
       assert(attachment.tag === 'detached' || attachment.tag === 'attached')
       this.stopPageWait()
-      this.attachment = { tag: 'attached', reg: attachment.reg, replay: attachment.replay, peer }
+      this.attachment = { tag: 'attached', mux: attachment.mux, replay: attachment.replay, peer }
       this.receiveCredit.attach()
       if (state.want) this.onPeerWant(state.want)
     }
@@ -802,10 +807,8 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
         this.onPeerAckRes(frame.ackedSeq, frame.text, frame.status)
         return
       case TAG.PUBLISH_ACK_REQ:
-        void this._onPeerPublishAckReqMessage(frame.text, frame.seq)
-        return
       case TAG.PUBLISH_BINARY_ACK_REQ:
-        void this._onPeerPublishBinaryAckReqMessage(frame.data, frame.seq)
+        void this.onPeerPublishAckReq(frame)
         return
       case TAG.PUBLISH:
       case TAG.PUBLISH_BINARY:
@@ -848,11 +851,8 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   }
 
   // Only a page's ClientBroadcast publishes, and its server end is a ServerBroadcastEnd.
-  _onPeerPublishAckReqMessage(_text: string, _seq: number): Promise<void> {
-    throw new ProtocolViolationError('PUBLISH_ACK_REQ on a channel that is no broadcast')
-  }
-  _onPeerPublishBinaryAckReqMessage(_data: Uint8Array, _seq: number): Promise<void> {
-    throw new ProtocolViolationError('PUBLISH_BINARY_ACK_REQ on a channel that is no broadcast')
+  protected onPeerPublishAckReq(_frame: PublishAckReqFrame): Promise<void> {
+    throw new ProtocolViolationError('A publish on a channel that is no broadcast')
   }
 
   /** `ServerBroadcastEnd` overrides it; a plain channel ignores wants. */
@@ -1029,7 +1029,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   private detach(): Extract<Attachment, { tag: 'detached' }> | null {
     const { attachment } = this
     if (attachment.tag !== 'attached') return null
-    const detached = { tag: 'detached' as const, reg: attachment.reg, replay: attachment.replay, pageWait: null }
+    const detached = { tag: 'detached' as const, mux: attachment.mux, replay: attachment.replay, pageWait: null }
     this.attachment = detached
     return detached
   }
@@ -1126,8 +1126,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   /** Kept for its page, it goes once the page needs nothing more of it. */
   private letGoIfNeedless(): void {
     const { attachment } = this
-    if (attachment.tag === 'retained' && this.pageNeedsNothing(attachment.replay))
-      attachment.reg.mux.letGoEnded(this.id)
+    if (attachment.tag === 'retained' && this.pageNeedsNothing(attachment.replay)) attachment.mux.letGoEnded(this.id)
   }
 
   /** Whether the offline send, answer, and end queues are empty. */
@@ -1315,12 +1314,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
    *  object can write to its page. A channel no mux registered has no such object yet. */
   protected onOwnObject(): boolean {
     const { registered } = this
-    return registered === null || registered.reg.mux === getChannelMux()
-  }
-
-  /** @internal */
-  _end(err?: Error): void {
-    this.shutdown(err)
+    return registered === null || registered.mux === getChannelMux()
   }
 
   /** @internal A callback threw `Abort`: aborts the response carrying the channel if there is one, else the channel.
@@ -1351,9 +1345,9 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     const { registered } = this
     // Kept for a page that may still attach and lacks something, or for a response that has yet to carry it.
     const keep = !pageGone && !this.pageNeedsNothing(registered?.replay ?? null)
-    if (registered) this.attachment = { tag: 'retained', reg: registered.reg, replay: registered.replay }
+    if (registered) this.attachment = { tag: 'retained', mux: registered.mux, replay: registered.replay }
     if (!keep) this._release()
-    registered?.reg.mux.onChannelEnded(this, { keep, pageAttached: peer !== null })
+    registered?.mux.onChannelEnded(this, { keep, pageAttached: peer !== null })
     this.listeners.clear()
     this.binaryListeners.clear()
     this.sendCredit.shutdown(this.lifecycle.waitingSendOutcome)
@@ -1377,7 +1371,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     if (waiting.tag !== 'waiting-for-memory') return
     this.sendAdmission = SEND_AVAILABLE
     waiting.wait.cancel()
-    waiting.reject(err ?? this.endError())
+    waiting.reject(err ?? this._endError())
   }
 
   /** @internal For its `MemoryAccount`: ended with its page in the close, which confirmed reading what the server sent of it up to
@@ -1387,7 +1381,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   letGoKept(): void {
     const { attachment } = this
     if (attachment.tag !== 'retained' || !this.keepsOnlyTheClose(attachment.replay)) return
-    attachment.reg.mux.letGoEnded(this.id)
+    attachment.mux.letGoEnded(this.id)
   }
 
   /** Its page lacks nothing of it but the outcome of a close it is in: a CLOSE still kept is one its page never

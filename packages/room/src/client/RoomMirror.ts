@@ -47,7 +47,7 @@ class RoomMirror implements RoomModelOwner {
       closed: snapshot.closed,
       owner: this,
     })
-    this.rosters = new RosterIntake({ model: this.model })
+    this.rosters = new RosterIntake(this.model)
   }
 
   apply(event: MirrorEvent): void {

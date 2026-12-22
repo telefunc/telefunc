@@ -9,15 +9,29 @@ import {
   type LocationBucket,
 } from './routing.js'
 import { Links, viewedInvoke, type CallOptions, type Invoke, type LossyOutcome } from './Links.js'
-import { extensionStub } from './extensions.js'
-import type { BroadcastPayload, BroadcastRoute, PublishResult } from '../../backend/driver.js'
+import {
+  broadcastRouteKey,
+  type BackendReceiver,
+  type BroadcastDriver,
+  type BroadcastPayload,
+  type BroadcastRoute,
+  type DriverAttempt,
+  type PlaneServer,
+  type PublishResult,
+} from '../../backend/driver.js'
 import { isLossy, ownBinaryPayload } from '../../channel/broadcastPayload.js'
-import { broadcastRouteKey } from '../../backend/routeKey.js'
 import { assert } from '../../../utils/assert.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
-import { currentCloudflareSession } from './session.js'
+import { currentBroadcastMember } from './session.js'
 import { carriedError, restoredError, type CarriedError } from './transientRetry.js'
-import type { CloudflareRegions } from './extensions.js'
+import {
+  currentCloudflareHostKey,
+  extensionStub,
+  getCloudflareExtensionPlanes,
+  type CloudflareRegions,
+  type MemberPlacement,
+  type TelefuncExtensionNamespace,
+} from './extensions.js'
 import type {
   BroadcastDelivery,
   BroadcastPublishRequest,
@@ -28,7 +42,7 @@ import type {
   TelefuncBroadcastStub,
   TelefuncExtensionStub,
 } from './linkProtocol.js'
-import type { MemberPlacement, BroadcastLeaseMethods, BroadcastNamespace } from './broadcastRpc.js'
+import type { BroadcastLeaseMethods, BroadcastNamespace } from './broadcastRpc.js'
 import { CloudflareBroadcastMember } from './CloudflareBroadcastMember.js'
 import type { CloudflareBroadcastAuthorityState } from './CloudflareBroadcastAuthorityState.js'
 
@@ -49,6 +63,9 @@ type AuthorityCall<T> = {
   options?: CallOptions
 }
 
+/** The Telefunc Durable Object binding, as Broadcast and the extensions' planes call it. */
+type CloudflareNamespace = BroadcastNamespace & TelefuncExtensionNamespace
+
 /** A delivery to copy to `members`. With `settled`, a relay answers once its members took
  *  it, with `intake` once it took it itself; `lossy-publish` is `intake`, and a direct
  *  delivery's loss isn't reported, as it logged that itself. */
@@ -63,17 +80,17 @@ type CloudflareBroadcastOptions = {
   baseInstanceName: string
   scale?: CloudflareScale
   locationFallback: LocationBucket
-  getNamespace: () => BroadcastNamespace
+  getNamespace: () => CloudflareNamespace
 }
 
-/** The Cloudflare Broadcast driver of the isolate: where each key's authority and each
- *  bucket's relays live, and their RPC handlers. Each session DO subscribes through its
- *  own `CloudflareBroadcastMember`. */
-class CloudflareBroadcast {
+/** The Cloudflare backend of the isolate: Broadcast's driver and the extensions' planes.
+ *  It knows where each key's authority and each bucket's relays live, and has their RPC
+ *  handlers. Each session DO subscribes through its own `CloudflareBroadcastMember`. */
+class CloudflareBroadcast implements BroadcastDriver {
   private readonly baseInstanceName: string
   private readonly scale: CloudflareScale | undefined
   private readonly locationFallback: LocationBucket
-  private readonly getNamespace: () => BroadcastNamespace
+  private readonly getNamespace: () => CloudflareNamespace
 
   constructor({ baseInstanceName, scale, locationFallback, getNamespace }: CloudflareBroadcastOptions) {
     this.baseInstanceName = baseInstanceName
@@ -86,8 +103,24 @@ class CloudflareBroadcast {
     return new CloudflareBroadcastMember({ broadcast: this, id, links })
   }
 
+  /** The planes of the Cloudflare extensions registered so far. */
+  get planes(): PlaneServer[] {
+    return getCloudflareExtensionPlanes({ getNamespace: this.getNamespace, locationFallback: this.locationFallback })
+  }
+
+  hostKey(): string {
+    return currentCloudflareHostKey()
+  }
+
+  /** From a session DO, to its own member. */
+  subscribe(route: BroadcastRoute, receiver: BackendReceiver): DriverAttempt {
+    const member = currentBroadcastMember()
+    assert(member !== undefined) // `hostKey()` refused a subscribe outside a session
+    return member.openSubscription(route, receiver)
+  }
+
   async publish(route: BroadcastRoute, payload: BroadcastPayload): Promise<PublishResult> {
-    const member = currentCloudflareSession()?.broadcast
+    const member = currentBroadcastMember()
     const links = member?.links ?? this.links()
     let owned: BroadcastPayload = payload
     if (typeof payload !== 'string') owned = ownBinaryPayload(payload)
@@ -329,10 +362,9 @@ function reportLostDeliveries(delivery: string, outcomes: PromiseSettledResult<n
   return { lost, reason: carriedError(noReceiver) }
 }
 
-/** The rejection of a delivery of `key` that lost `loss`, with why as its
- *  cause, as the error was caught. */
+/** The rejection of a delivery of `key` that lost `loss`, with why as its cause: the error as
+ *  it was caught. */
 function lostDeliveryError(key: string, { lost, total, reason }: DeliveryLoss): Error {
-  return new Error(`Cloudflare Broadcast delivery of '${key}' lost to ${lost}/${total} Durable Objects`, {
-    cause: restoredError(reason),
-  })
+  const message = `Cloudflare Broadcast delivery of '${key}' lost to ${lost}/${total} Durable Objects`
+  return new Error(message, { cause: restoredError(reason) })
 }

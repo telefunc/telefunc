@@ -27,9 +27,9 @@ const mocks = vi.hoisted(() => {
           throw new Error('Unexpected outgoing link')
         },
       })
-    readonly members: Array<{ id: string; locate: Mock }> = []
+    readonly members: Array<{ id: string; bucket: string | null }> = []
     readonly member = vi.fn((id: string) => {
-      const member = { id, locate: vi.fn() }
+      const member = { id, bucket: null }
       this.members.push(member)
       return member
     })
@@ -283,7 +283,7 @@ describe('cloudflare adapter entrypoint', () => {
     const [transport] = mocks.transportInstances
     const [member] = transport?.members ?? []
     assert(member !== undefined)
-    expect(member.locate).toHaveBeenCalledWith('weur')
+    expect(member.bucket).toBe('weur')
 
     instance.webSocketMessage(webSocket(vi.fn()), 'payload')
     expect(mocks.crosswsAdapter.handleDurableMessage).toHaveBeenCalledWith(instance, expect.anything(), 'payload')

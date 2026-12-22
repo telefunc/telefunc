@@ -177,7 +177,7 @@ function ownRedisBackend(route: BroadcastRoute) {
     redis: present(redis, 'a Redis: REDIS_URL is set').duplicate(),
     prefix: 'tf:',
   })
-  const backend = new RedisBackend({ connection })
+  const backend = new RedisBackend(connection)
   const sockets: SubscriberSocket[] = []
   const open = connection.openSubscriberSocket.bind(connection)
   connection.openSubscriberSocket = async () => {
@@ -232,7 +232,7 @@ async function onRedisSubscribeFailure() {
   await store.acl('SETUSER', user, 'on', '>test', '~*', '&*', '+@all', '-subscribe')
   const client = store.duplicate({ username: user, password: 'test', retryStrategy: () => null })
   client.on('error', () => {})
-  const backend = new RedisBackend({ connection: new RedisConnection({ redis: client, prefix: 'tf:' }) })
+  const backend = new RedisBackend(new RedisConnection({ redis: client, prefix: 'tf:' }))
   const text = { key: user, kind: 'text' } as const
   const received: string[] = []
   const subscribe = (receive: (value: string) => void) =>
@@ -285,7 +285,7 @@ async function onRedisChannelDenied() {
   await store.acl('SETUSER', user, 'on', '>test', '~*', 'resetchannels', '&*allowed*', '+@all')
   const client = store.duplicate({ username: user, password: 'test', retryStrategy: () => null })
   client.on('error', () => {})
-  const backend = new RedisBackend({ connection: new RedisConnection({ redis: client, prefix: 'tf:' }) })
+  const backend = new RedisBackend(new RedisConnection({ redis: client, prefix: 'tf:' }))
   const route = (name: string) => ({ key: `${user}:${name}`, kind: 'text' }) as const
   const received: string[] = []
   const subscribe = (name: string) =>

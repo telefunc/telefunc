@@ -71,7 +71,6 @@ import { TIMER_DELAY_MAX_MS } from '../shared/constants.js'
 import { MemoryCommitQueue, type MemoryAttempt } from './MemoryCommitQueue.js'
 import { assert } from '../utils/assert.js'
 
-type Expiring = { expiresAt: number | null }
 /** `lapsesAt`: the authority time the cell lapses at, for one written with `lapsesInMs`. */
 type StoredCell = { bytes: Uint8Array; version: string; lapsesAt?: number }
 type RetainedEntry = {
@@ -137,8 +136,6 @@ type RoomRecord = {
   version: string
 }
 
-/** About 10 ms of commits. */
-const COMMITS_BETWEEN_TURNS = 1024
 const NO_TARGETS = [] as const
 const SEMANTIC_LANE: LaneId = { kind: 'semantic' }
 const SEMANTIC_LANE_KEY = encodeLaneKey(SEMANTIC_LANE)
@@ -151,8 +148,8 @@ function copyLane(lane: LaneId): LaneId {
   return { ...lane }
 }
 
-function isExpired(entry: Expiring, now: number): boolean {
-  return entry.expiresAt !== null && entry.expiresAt <= now
+function isExpired({ expiresAt }: StoredHead, now: number): boolean {
+  return expiresAt !== null && expiresAt <= now
 }
 
 function newIncarnation(): Incarnation {
@@ -343,12 +340,6 @@ function dropMemberLanes(incarnation: Incarnation, member: string): void {
   }
 }
 
-function advanceOrder(order: Map<string, OrderingInfo>, domain: string, now: number): OrderingInfo {
-  const mark = nextOrdering(order.get(domain), now)
-  order.set(domain, mark)
-  return mark
-}
-
 /** A lane of an incarnation that isn't open: over at once and on purpose, as a dropped
  *  incarnation's is on every backend. */
 class EndedAttempt extends DriverAttempt {
@@ -371,7 +362,7 @@ class MemoryRoomDriver implements RoomDriver {
   /** The listing versions written so far, so no two puts or turns of any
    *  room write the same one. */
   private listingVersions = 0
-  private readonly commits = new MemoryCommitQueue({ commitsBetweenTurns: COMMITS_BETWEEN_TURNS })
+  private readonly commits = new MemoryCommitQueue()
 
   async readHead(roomId: string): Promise<RoomHead | null> {
     const head = this.liveHead(roomId, this.rooms.get(roomId))
@@ -480,15 +471,14 @@ class MemoryRoomDriver implements RoomDriver {
     return this.operate(roomId, inc, operation, args)
   }
 
-  async runJoin(
+  runJoin(
     roomId: string,
     inc: string,
     join: OperationOf<'join'>,
     args: OperationArgs['join'],
     options: JoinOperationOptions,
   ): Promise<OperationResult<OperationValue['join']>> {
-    await beforeOperation(options)
-    return this.operate(roomId, inc, join, args)
+    return this.runOperation<'join'>(roomId, inc, join, args, options)
   }
 
   /** Synchronous from its read to its commit's seq, so nothing runs between. */
@@ -573,7 +563,8 @@ class MemoryRoomDriver implements RoomDriver {
     } else {
       order = incarnation.order
     }
-    const mark = advanceOrder(order, key, Date.now())
+    const mark = nextOrdering(order.get(key), Date.now())
+    order.set(key, mark)
     if (retain) {
       // A lane holding a retained frame is already indexed: its frame and
       // index entries leave together.
@@ -882,10 +873,6 @@ class MemoryRoomDriver implements RoomDriver {
  *  retire removes it: every node is a live check. */
 class DueChecks {
   private readonly heap: DueCheck[] = []
-
-  get size(): number {
-    return this.heap.length
-  }
 
   /** Adds `check` at `at`, or moves it there. */
   set(check: DueCheck, at: number): void {

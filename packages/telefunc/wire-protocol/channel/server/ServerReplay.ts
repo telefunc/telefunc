@@ -7,7 +7,7 @@ import { encode } from '../../wire/frame.js'
 import { isClosingTag } from '../../wire/tags.js'
 import { PublishQueue } from './PublishQueue.js'
 import { SeqQueue } from '../SeqQueue.js'
-import { EVERY_STREAM } from '../ownStream.js'
+import { EVERY_STREAM } from '../broadcastPayload.js'
 
 /** When a channel's unconfirmed data was dated, at a loss of its page's wire. */
 type Stall = { since: number }
@@ -229,7 +229,7 @@ class ServerReplay {
 
   /** Walks its newest `count` publishes from the newest. `owed`: its page must get it, as
    *  a plain one, or as a lossy one that a plain one of its stream, or of every stream,
-   *  followed. `visit` returns false to stop. */
+   *  followed. `visit` returns false to stop, and may remove the publish it visits. */
   private walkNewest(count: number, visit: (index: number, body: PublishBody, owed: boolean) => boolean | void): void {
     let followed: Set<string> | null = null
     const oldest = Math.max(0, this.publishes.length - count)
@@ -259,24 +259,15 @@ class ServerReplay {
   /** Takes those of its newest `count` publishes that `pick` says go, visiting
    *  them newest first until it says stop. */
   private takeNewest(count: number, pick: (body: PublishBody, owed: boolean) => 'take' | 'keep' | 'stop'): Dropped {
-    const goes: number[] = []
+    const dropped: Dropped = { seqs: [], bytes: 0 }
     this.walkNewest(count, (index, body, owed) => {
       const picked = pick(body, owed)
-      if (picked === 'take') goes.push(index)
-      return picked !== 'stop'
-    })
-    return this.take(goes)
-  }
-
-  /** Takes out the publishes at `indices`, newest first. */
-  private take(indices: readonly number[]): Dropped {
-    const dropped: Dropped = { seqs: [], bytes: 0 }
-    for (const index of indices) {
+      if (picked !== 'take') return picked !== 'stop'
       dropped.seqs.push(this.publishes.seqAt(index))
-      const body = this.publishes.removeAt(index)
+      this.publishes.removeAt(index)
       dropped.bytes += body.frame.byteLength
       this.letPublishGo(body)
-    }
+    })
     dropped.seqs.reverse()
     return dropped
   }

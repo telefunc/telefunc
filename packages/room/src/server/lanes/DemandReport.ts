@@ -38,8 +38,6 @@ class DemandReport {
   /** The planned tracks of every member that are fetched by member. */
   private readonly byMember = new Set<string>()
   private untold = new DemandSets()
-  /** A telling a deadline stopped, resumed by the next one. */
-  private telling: Iterator<void> | null = null
 
   private readonly told = {
     pairs: new Map<string, Set<string>>(),
@@ -134,7 +132,6 @@ class DemandReport {
   get changed(): boolean {
     const changed = this.untold
     return (
-      this.telling !== null ||
       changed.pairs.size > 0 ||
       changed.members.size > 0 ||
       changed.tracks.size > 0 ||
@@ -142,16 +139,6 @@ class DemandReport {
       changed.except.size > 0 ||
       changed.who.size > 0
     )
-  }
-
-  /** Tells the planned changes until `deadline`, a `performance.now()`
-   *  time, and whether all are told; a call after one the deadline stopped
-   *  resumes it, so their order holds. */
-  tellUntil(deadline: number): boolean {
-    const telling = (this.telling ??= this.tellChanges())
-    while (!telling.next().done) if (performance.now() >= deadline) return false
-    this.telling = null
-    return true
   }
 
   /** Tells every entry told again: a step per entry. */
@@ -189,7 +176,7 @@ class DemandReport {
    *  is told with the ons; a member that a told track starts leaving out is told with the
    *  offs. Only a planning round sets what this reads, and no round runs until the
    *  telling ends, so this reads it as it goes. Each change it reads is one step. */
-  private *tellChanges(): Generator<void, void, void> {
+  *tellChanges(): Generator<void> {
     const changed = this.untold
     this.untold = new DemandSets()
     yield* this.tellWho(changed, true)

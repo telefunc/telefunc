@@ -433,7 +433,7 @@ describe.runIf(runs)('Room.removeParticipant() whose room closed after it planne
         command: RedisCommand<Input, Output>,
         input: Input,
       ): Promise<Output> {
-        if (!armed || command.name !== REDIS_COMMANDS.operation.name) return await run.bind(this)(command, input)
+        if (!armed || command !== REDIS_COMMANDS.operation) return await run.bind(this)(command, input)
         armed = false
         // The leave is planned: the room closes before its script runs.
         await Room.close(room.id)

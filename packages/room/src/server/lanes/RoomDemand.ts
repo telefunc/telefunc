@@ -7,7 +7,7 @@ import type { DemandEntry, RoomDemandPage, WhoEntry } from '../common/protocol.j
 import { runAll, setChange, toggle } from '../../utils/sets.js'
 import { Slice } from '../../shared/Slice.js'
 import type { PublishedTracks } from './PublishedTracks.js'
-import { WhoScopes } from './WhoScopes.js'
+import { WhoScopes, type Scope } from './WhoScopes.js'
 import type { DemandChange, TrackWatch } from '../../shared/protocol.js'
 
 /** The reporters of an entry, each with the generation
@@ -15,7 +15,7 @@ import type { DemandChange, TrackWatch } from '../../shared/protocol.js'
 type Leases = Map<string, number>
 /** A reporter's entry of one track of every member: the members it doesn't receive that
  *  track from, and whether it receives it only of the members it fetches by member. */
-type TrackLease = { instance: string; generation: number; except: Set<string>; byMember: boolean }
+type TrackLease = { generation: number; except: Set<string>; byMember: boolean }
 type TrackLeases = Map<string, TrackLease>
 /** `undefined` where `instance` holds no lease. */
 type TrackLeaseChange = {
@@ -35,8 +35,6 @@ type LeaseDropped = (instance: string, generation: number) => boolean
 /** A who-entry of one scope (see `WhoEntry`): its page, the participant it
  *  names if any, and its reporters. */
 type Who = { page: string; by: string | undefined; leases: Leases }
-/** A scope's who-entries, by page and participant. */
-type WhoScope = Map<string, Who>
 
 /** The handle that owns a member, which hears who receives each of its tracks as it changes. */
 type MemberOwner = { deliverDemand(member: string, track: string, change: DemandChange): void }
@@ -163,14 +161,17 @@ class RoomDemand {
   /** A member this process owns from now on is received on each track
    *  reported of every member, unless excepted. */
   owned(member: string): void {
-    for (const track of this.tracks.keys()) this.queueAndSettle(track, member)
+    if (this.tracks.size === 0) return
+    for (const track of this.tracks.keys()) this.queue(track, member)
+    this.settle()
   }
 
   /** The member publishes on a named track it didn't before, which a report of
    *  its every track covers from now on. */
   published(member: string, track: string): void {
     if (!this.members.has(member)) return
-    this.queueAndSettle(track, member)
+    this.queue(track, member)
+    this.settle()
   }
 
   /** Drops the reporters whose lease lapsed, and all they told: a step per entry once one did. */
@@ -323,7 +324,7 @@ class RoomDemand {
       held.generation = generation
       return
     }
-    const now = { instance, generation, except: new Set(except), byMember }
+    const now = { generation, except: new Set(except), byMember }
     getOrCreate(this.tracks, track, () => new Map()).set(instance, now)
     this.queueLease(track, { instance, was: held, now })
   }
@@ -362,11 +363,6 @@ class RoomDemand {
     else this.due.set(track, new Set([member]))
   }
 
-  private queueAndSettle(track: string, member: string): void {
-    this.queue(track, member)
-    this.settle()
-  }
-
   /** Tells what is due a slice at a time, from the next microtask on, so the
    *  entries told in one turn are told as one change; what falls due
    *  meanwhile is told in the same run. */
@@ -379,11 +375,8 @@ class RoomDemand {
   private async tellDue(): Promise<void> {
     await Promise.resolve()
     const slice = new Slice()
-    const steps = this.evaluations()
     try {
-      while (!steps.next().done) {
-        if (slice.over) await slice.next()
-      }
+      for (const _ of this.evaluations()) if (slice.over) await slice.next()
     } finally {
       this.settling = false
     }
@@ -478,7 +471,7 @@ function changeOf(was: TrackWatch | undefined, now: TrackWatch): DemandChange | 
 }
 
 /** Takes, renews or drops a reporter's lease on a who-entry, and whether the entry came or went. */
-function leaseWho(scope: WhoScope, entry: WhoEntry, report: Report): boolean {
+function leaseWho(scope: Scope<Who>, entry: WhoEntry, report: Report): boolean {
   const { page, by } = entry
   const { instance, on, generation } = report
   const key = `${page} ${by ?? ''}`
@@ -494,7 +487,7 @@ function leaseWho(scope: WhoScope, entry: WhoEntry, report: Report): boolean {
 }
 
 /** Drops the leases `dropped` names from a scope's who-entries, and whether an entry went. */
-function lapseWho(scope: WhoScope, dropped: LeaseDropped): boolean {
+function lapseWho(scope: Scope<Who>, dropped: LeaseDropped): boolean {
   let went = false
   for (const [key, { leases }] of scope) {
     if (!lapse(leases, dropped)) continue

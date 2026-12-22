@@ -3,16 +3,11 @@ export { CloudflareBroadcastAuthorityState }
 
 import type { DurableStorage } from './sqlStorage.js'
 import { SequenceBlocks } from './SequenceBlocks.js'
-import { broadcastRouteKey } from '../../backend/routeKey.js'
-import type { BroadcastRoute } from '../../backend/driver.js'
+import { broadcastRouteKey, type BroadcastRoute } from '../../backend/driver.js'
 import type { OrderingInfo } from '../../backend/driverOrdering.js'
 import { leaseRegistered, Leases, type LeaseRegistered, type LeaseRemoved, type LeaseRenewed } from './leases.js'
-import type {
-  MemberPlacement,
-  BroadcastLeaseRequest,
-  BroadcastHoldRequest,
-  BroadcastReleaseRequest,
-} from './broadcastRpc.js'
+import type { MemberPlacement } from './extensions.js'
+import type { BroadcastLeaseRequest, BroadcastHoldRequest, BroadcastReleaseRequest } from './broadcastRpc.js'
 
 /** The Broadcast state of a key authority DO, in its SQLite storage: each key's `seq` and
  *  each route's member presence. The tables are created on first use, so a DO in another

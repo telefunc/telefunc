@@ -11,7 +11,7 @@ import {
   type BroadcastRoute,
   type PublishResult,
 } from './driver.js'
-import { nextOrdering, type OrderingInfo } from './driverOrdering.js'
+import type { OrderingInfo } from './driverOrdering.js'
 import type { BroadcastKind } from '../wire/payloads.js'
 import { Fifo } from '../../utils/Fifo.js'
 import { utf8ByteLength } from '../../utils/utf8ByteLength.js'
@@ -49,7 +49,9 @@ class MemoryBackend implements BroadcastDriver {
     if (this.delivering) return this.queue(targets, payload, route.key)
     this.delivering = true
     try {
-      return this.deliverNow(targets, payload, route.key)
+      const mark = this.takeOrdering(route.key)
+      deliverTo(targets, payload, mark)
+      return mark
     } finally {
       this.deliverQueued()
       this.delivering = false
@@ -115,18 +117,15 @@ class MemoryBackend implements BroadcastDriver {
     })
   }
 
-  private deliverNow(targets: readonly BackendReceiver[], payload: BackendPayload, key: string): OrderingInfo {
-    const mark = this.takeOrdering(key)
-    deliverTo(targets, payload, mark)
-    return mark
-  }
-
+  /** `seq` strictly increases per key; `timestamp` is this process's time,
+   *  clamped so it never goes back. */
   private takeOrdering(key: string): OrderingInfo {
     const order = this.broadcastOrder.get(key)
-    const mark = nextOrdering(order ?? this.broadcastHighest, Date.now())
+    const highest = this.broadcastHighest
+    const previous = order ?? highest
+    const mark = { seq: previous.seq + 1, timestamp: Math.max(Date.now(), previous.timestamp) }
     // Only a subscribed key has an order.
     if (order !== undefined || this.broadcastSubscribed(key)) this.broadcastOrder.set(key, mark)
-    const highest = this.broadcastHighest
     if (mark.seq > highest.seq) highest.seq = mark.seq
     if (mark.timestamp > highest.timestamp) highest.timestamp = mark.timestamp
     return mark

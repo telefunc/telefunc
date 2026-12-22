@@ -16,7 +16,7 @@ import {
   type DemandChange,
   type RoomResult,
 } from '../shared/protocol.js'
-import type { RoomDataEnvelope, RoomIncarnation } from './common/protocol.js'
+import type { RoomDataEnvelope } from './common/protocol.js'
 import { departureCause, type RoomModel } from '../shared/RoomModel.js'
 import { RoomState, type RoomStateOwner, type WantChange } from '../shared/RoomState.js'
 import { RoomRemotes } from '../shared/RoomView.js'
@@ -32,12 +32,11 @@ import type { RoomDemand } from './lanes/RoomDemand.js'
 import type { RosterStream } from './lifecycle/RosterStream.js'
 import type { PendingDmAcks } from './PendingDmAcks.js'
 import type { RoomHosting } from './lifecycle/RoomHosting.js'
-import { RoomWrites, type RoomWritesOwner } from './RoomWrites.js'
+import { RoomWrites } from './RoomWrites.js'
 import { withinRoomHorizon } from './lanes/lanes.js'
 import { closeAfterReconnectWindow } from './pageRequests.js'
 import { reportRoomError } from './common/reportRoomError.js'
-import { Admission } from './Admission.js'
-import { Admissions, type AdmissionsOwner } from './Admissions.js'
+import { Admission, Admissions, type AdmissionsOwner } from './Admissions.js'
 import { evictMember } from './store/members.js'
 import { getRoomPlane } from '../backend/plane.js'
 import type { RoomStore } from '../backend/RoomStore.js'
@@ -67,11 +66,9 @@ type RoomHandleOptions = {
 /** One `Room.get()`'s handle on a room: its guards, its tail, the stubs it opened, its
  *  participants and its listeners, over this process's one view of the room, which every
  *  handle to it shares. Each serialization opens a fresh stub. */
-class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStateOwner, AdmissionsOwner {
-  /** Every authority check and member write carries this incarnation,
-   *  rejecting stale handles after recreate. */
-  readonly incarnation: RoomIncarnation
-  /** What this process shares of the incarnation. */
+class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, AdmissionsOwner {
+  /** What this process shares of the room's incarnation, which every authority check
+   *  and member write carries, rejecting stale handles after recreate. */
   readonly replica: RoomReplica
   // Update handle ownership and reconsider lanes in the same turn: the
   // replica derives the lanes from it.
@@ -87,7 +84,7 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
   private readonly stubs = new Set<RoomStub>()
   /** The attached stub holding each member a client joined through. */
   private readonly stubOf = new Map<string, RoomStub>()
-  readonly localParticipants = new Map<string, ServerLocalParticipant>()
+  private readonly localParticipants = new Map<string, ServerLocalParticipant>()
   private readonly admissions: Admissions
   readonly writes: RoomWrites
 
@@ -100,7 +97,6 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
     this.lanePlan = lanePlan
     this.roster = roster
     this.incomingDemand = incomingDemand
-    this.incarnation = replica.incarnation
     this.state = new RoomState({ model: replica.model, owner: this })
     this.remotes = new RoomRemotes({ state: this.state, adder: 'app' })
     this.local = new LocalHolder({ state: this.state, participants: this.localParticipants })
@@ -121,8 +117,8 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
     return this.replica.model
   }
 
-  get id(): string {
-    return this.incarnation.id
+  get roomId(): string {
+    return this.replica.incarnation.id
   }
 
   get guards(): RoomGuards | null {
@@ -178,9 +174,9 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
       case 'req-leave':
         return await this.removeMember(id, { type: 'left' })
       case 'req-set-meta':
-        return await this.writes.setMemberMeta(id, req.meta)
+        return await this.writes.writeMetaInOrder(id, { replace: req.meta })
       case 'req-update-meta':
-        return await this.writes.mergeMemberMeta(id, req.attrs)
+        return await this.writes.writeMetaInOrder(id, { merge: req.attrs })
       case 'req-dm':
         return await this.writes.sendDm(id, req.to, req.data, req.ack === true)
       case 'req-private':
@@ -204,7 +200,7 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
 
   async removeMember(id: string, cause: LeaveCause): Promise<void> {
     if (this.model.closed) return // close() already removed everyone
-    await getRoomPlane().call((store) => evictMember(store, this.incarnation, id, cause))
+    await getRoomPlane().call((store) => evictMember(store, this.replica.incarnation, id, cause))
     this.model.applyLeave(id, cause)
   }
 
@@ -220,7 +216,7 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
   /** A room whose close hasn't reached this process fails at its join
    *  operation, with the same error. */
   private assertNotKnownClosed(): void {
-    if (this.model.closed) throw roomClosedError(this.id)
+    if (this.model.closed) throw roomClosedError(this.roomId)
   }
 
   /** What the lane carried for this handle's own listeners, or for its
@@ -257,7 +253,7 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
   teardown(): void {
     const cause = this.model.closedCause
     assert(cause)
-    this.teardownTail()
+    this.tailExpired()
     for (const local of this.localParticipants.values()) local._onLeft(departureCause(cause))
     this.localParticipants.clear()
     this.admissions.abandonAll()
@@ -301,15 +297,8 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
     await withinRoomHorizon(this.replica.tailChanged(this))
   }
 
-  get roomId(): string {
-    return this.id
-  }
-
+  /** The tail's lease expired, or the room closed. */
   tailExpired(): void {
-    this.teardownTail()
-  }
-
-  private teardownTail(): void {
     if (this.tail === null) return // already handed off to a stub
     this.tail.end()
     this.tail = null
@@ -340,7 +329,7 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
     const members = model.visibleEntries().map((entry) => model.memberSnapshot(entry.id))
     return {
       channelId: end.id,
-      roomId: this.id,
+      roomId: this.roomId,
       meta: model.metaEntries(),
       closed: model.closed,
       metaSeq: model.metaSeq,
@@ -365,7 +354,8 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
     }
   }
 
-  private setMemberConnected(id: string, connected: boolean): void {
+  /** The page holding the member can reach it, or can't. */
+  setMemberConnected(id: string, connected: boolean): void {
     void this.writes.setMemberConnected(id, connected).catch(reportRoomError)
   }
 
@@ -392,7 +382,7 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
     if (this.guards?.onBeforeJoin === undefined && this.guards?.anyoneCanJoin !== true) {
       throw new RoomError(
         'JOIN_NOT_GUARDED',
-        `A page called join() on room ${this.id}, but the telefunction that returned the room doesn't say who may ` +
+        `A page called join() on room ${this.roomId}, but the telefunction that returned the room doesn't say who may ` +
           'join: call Room.guard(room, { onBeforeJoin }) there to admit whom you choose, or ' +
           'Room.guard(room, { anyoneCanJoin: true }) to admit anyone',
       )
@@ -417,7 +407,7 @@ class RoomHandle implements RoomWritesOwner, TailHoldOwner, MemberLink, RoomStat
   onWantChanged(change: WantChange): void {
     switch (change.kind) {
       case 'listeners':
-        this.replica.listenersChanged(this)
+        this.replica.handleChanged(this)
         return this.onHolderTextChanged(this.local, null)
       case 'text':
         return this.onHolderTextChanged(this.local, this.local.textChanged(change.member, change.on))
