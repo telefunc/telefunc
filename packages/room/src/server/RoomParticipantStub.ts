@@ -208,7 +208,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
 
   /** Its close waits for the reply's commit, as a room stub's does (`awaitDmReply`). */
   trackReply(replied: Promise<void>): void {
-    if (!this.end.isClosed) markHandled(this.end.trackAck(replied))
+    if (!this.end.isClosed) void markHandled(this.end.trackAck(replied))
   }
 
   /** A closed stub's client gets nothing: a body sent after an overflow

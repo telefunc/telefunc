@@ -87,7 +87,7 @@ class OrderedStubs<Stub> {
     this.sweepPauses()
     // Awaited once the calls ahead of it were sent, or never: a rejection
     // before then is this call's to report.
-    if (typeof invoke !== 'function') markHandled(invoke)
+    if (typeof invoke !== 'function') void markHandled(invoke)
     let line: Line<Stub>
     try {
       line = this.lineTo(target, open)

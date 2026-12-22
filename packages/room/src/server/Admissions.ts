@@ -120,7 +120,7 @@ class Admissions {
       // applies, which the driver sees to.
       const inbox = { member: id, ready: this.replica.openInbox(id) }
       // Awaited once the join applied; where the join fails, that failure is the admission's.
-      markHandled(inbox.ready)
+      void markHandled(inbox.ready)
       admission.assertLive(this.model)
       // The member's record and its join event are one write, so its leave
       // always follows its join. Not sent once the admission was abandoned,
