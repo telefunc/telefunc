@@ -39,6 +39,7 @@ import { SKIPPED, Unexpected } from './orms/rollBack.ts'
 import { sqliteSeed } from './sqliteSchema.ts'
 import { arrayOf, SPELLED_COLUMNS, spell } from './spellings.ts'
 import { derived, type LiveCell } from '../../packages/live/dist/live/live.js'
+import { isPromise } from '../../packages/telefunc/dist/utils/isPromise.js'
 // The same file under another URL: a module of its own, as a second copy of the package is.
 const SECOND_COPY = '../../packages/live/dist/live/live.js?second-copy'
 const secondCopy = (await import(SECOND_COPY)) as { derived: typeof derived }
@@ -120,7 +121,7 @@ let inFlight = 0
 const pgQuery = pg.Client.prototype.query as (...args: unknown[]) => unknown
 pg.Client.prototype.query = function (this: pg.Client, ...args: unknown[]) {
   const result = pgQuery.apply(this, args)
-  if (!(result instanceof Promise)) return result
+  if (!isPromise(result)) return result
   const late = (store.getStore() as Record<symbol, unknown> | undefined)?.[LATE]
   inFlight++
   return result

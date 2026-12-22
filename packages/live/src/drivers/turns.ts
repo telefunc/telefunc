@@ -1,5 +1,6 @@
 export { Turns }
 
+import { createDeferred } from 'telefunc/__internal'
 import type { AppStatement } from '../engine/liveDatabase.js'
 
 /** The calls on each connection, in order: a call starts once the one before it on its connection ended, so that its
@@ -11,8 +12,7 @@ class Turns {
 
   /** `call` passes each statement it queued on the connection to `planned`. */
   take<T>(connection: object, call: (planned: (statement: AppStatement) => void) => Promise<T>): Promise<T> {
-    let next!: () => void
-    const nextMayStart = new Promise<void>((resolve) => (next = resolve))
+    const { promise: nextMayStart, resolve: next } = createDeferred()
     const previous = this.last.get(connection) ?? Promise.resolve()
     this.last.set(connection, nextMayStart)
     const result = previous.then(() =>
@@ -20,7 +20,10 @@ class Turns {
         if (statement.effect?.kind === 'read' && statement.effect.keepsSession) next()
       }),
     )
-    result.then(next, next)
+    result.then(
+      () => next(),
+      () => next(),
+    )
     return result
   }
 }

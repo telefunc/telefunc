@@ -7,13 +7,7 @@ const REFETCH_WINDOW = 100
 const RETRY_MIN_MS = 500
 const RETRY_MAX_MS = 10_000
 
-/**
- * When a client fetches a value again after the server said it went stale: not while a refetch runs, nor less than
- * `window` ms after the last refetch started, or for the first, after the client created the value, nor before the wait
- * after a refetch that couldn't reach the server. Stale signals meanwhile merge into one refetch, which starts once all
- * are over: a value changing a thousand times a second is fetched about ten times a second, and the last change is
- * always fetched.
- */
+/** A write during a refresh needs one more fetch after the pacing and retry delays. */
 class Refetcher {
   private readonly refetch: () => Promise<unknown>
   private readonly window: number

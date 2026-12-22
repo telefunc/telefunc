@@ -1,7 +1,7 @@
 export { derived, LiveCell, LIVE, Closing, runCallback, callOnce }
 export type { Live, LiveCloseCallback, LiveSource }
 
-import { Listeners } from 'telefunc/__internal'
+import { createDeferred, Listeners } from 'telefunc/__internal'
 import { assertUsage } from '../util/assert.js'
 import { processWide } from '../util/processWide.js'
 
@@ -186,11 +186,10 @@ class Closing {
   private readonly callbacks = new Listeners<LiveCloseCallback>()
   /** What it closed with, once it started closing. */
   private ended: { err: Error | null } | undefined
-  readonly closed: Promise<Error | null>
-  private resolveClosed!: (err: Error | null) => void
+  private readonly completion = createDeferred<Error | null>()
 
-  constructor() {
-    this.closed = new Promise((resolve) => (this.resolveClosed = resolve))
+  get closed(): Promise<Error | null> {
+    return this.completion.promise
   }
 
   get isClosed(): boolean {
@@ -218,7 +217,7 @@ class Closing {
     for (const { listener } of this.callbacks.list()) if (listener) running.push(runCallback(() => listener(err)))
     this.callbacks.clear()
     await Promise.all(running)
-    this.resolveClosed(err)
+    this.completion.resolve(err)
   }
 }
 

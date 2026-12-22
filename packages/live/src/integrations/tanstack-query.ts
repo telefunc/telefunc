@@ -21,10 +21,7 @@ import { processWide } from '../util/processWide.js'
 /** Marks the `queryFn`s `watch()` makes, whichever copy of this package made them. */
 const WATCH_FN = Symbol.for('@telefunc/live/watchQueryFn')
 
-/** The `Live`s of one query: `owner`, whose data the query shows, `candidate`, the one its running fetch returned
- *  (which becomes the owner once TanStack Query stores that fetch's data), and `fetch`, the abort subscription for the
- *  running fetch (shared across its retry attempts until it ends). A refetch starts at least `REFETCH_WINDOW` ms after
- *  the last fetch started (`lastFetchStart`): `timer` waits for it. */
+/** The old Live stays open until the cache accepts its replacement, even across fetch retries. */
 type Slot = {
   owner: Held | undefined
   candidate: Candidate | undefined

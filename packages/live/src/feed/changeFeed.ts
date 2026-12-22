@@ -3,6 +3,7 @@ export { ChangeFeed, Watching }
 import type { BroadcastTransport } from 'telefunc'
 import {
   getBroadcastPlane,
+  raceTimeout,
   transportBroadcastPlane,
   unrefTimer,
   type BackendSubscription,
@@ -96,24 +97,17 @@ class ChangeFeed {
   /** Whether the message of `changes` got through by `PUBLISH_DEADLINE_MS`. */
   private async sent(table: string, changes: Change[]): Promise<boolean> {
     const message: Message = { origin: this.origin, changes }
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const deadline = new Promise<never>((_, reject) => {
-      const overdue = () =>
-        reject(
-          new Error(
-            `@telefunc/live: ${table}'s changes weren't published within ${PUBLISH_DEADLINE_MS / 1000} s: sending them again.`,
-          ),
-        )
-      timer = unrefTimer(setTimeout(overdue, PUBLISH_DEADLINE_MS))
-    })
     try {
-      await Promise.race([this.plane().publish(this.route(table), JSON.stringify(message)), deadline])
+      const published = this.plane().publish(this.route(table), JSON.stringify(message))
+      await raceTimeout(Promise.resolve(published), PUBLISH_DEADLINE_MS, () => {
+        throw new Error(
+          `@telefunc/live: ${table}'s changes weren't published within ${PUBLISH_DEADLINE_MS / 1000} s: sending them again.`,
+        )
+      })
       return true
     } catch (err) {
       console.error(err)
       return false
-    } finally {
-      clearTimeout(timer)
     }
   }
 
