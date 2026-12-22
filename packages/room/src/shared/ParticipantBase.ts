@@ -3,7 +3,6 @@ export type { ParticipantBaseOptions, MemberLink }
 
 import { stringify } from '@brillout/json-serializer/stringify'
 import {
-  invokeChannelListener,
   markHandled,
   type ChannelPublishAck,
   type TELEFUNC_SHIELDS,
@@ -16,7 +15,7 @@ import {
 } from 'telefunc/__internal'
 import { Abort } from 'telefunc/client'
 import { assert, assertUsage } from '../utils/assert.js'
-import { makeDisposer, replayToLateListener, type ListenerOptions } from './disposer.js'
+import { fireAll, makeDisposer, replayToLateListener, type ListenerOptions } from './disposer.js'
 import { DM_FAILURE, participantLeftError } from './errors.js'
 import {
   assertKnownOptions,
@@ -134,6 +133,8 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
   /** Its meta writes the room hasn't answered yet. */
   private metaWrites = 0
   protected readonly link: Link
+  /** `_reportError`, bound once for every listener call. */
+  private readonly reportError = (error: unknown) => this._reportError(error)
 
   constructor({ participant, rewinds, link }: ParticipantBaseOptions<Link>) {
     this.id = participant.id
@@ -335,7 +336,7 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
   }
 
   private fireInbox(msg: InboxMessage): void {
-    this.fireAll(this.messageListeners, msg.data, this.inboxSender(msg))
+    fireAll(this.messageListeners, [msg.data, this.inboxSender(msg)], this.reportError)
   }
 
   /** Channel's rule (`soleAnswer`) picks the reply. An `Abort()` the handler
@@ -531,7 +532,7 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     if (seen?.meta === now.meta && seen.connected === now.connected && seen.demand === now.demand) {
       return
     }
-    this.fireAll(this.changeListeners)
+    fireAll(this.changeListeners, [], this.reportError)
   }
 
   private shown(): Shown {
@@ -550,18 +551,18 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
   /** @internal */
   _onDisconnected(): void {
     this._changed()
-    this.fireAll(this.disconnectListeners)
+    fireAll(this.disconnectListeners, [], this.reportError)
   }
 
   /** @internal */
   _onReconnected(): void {
     this._changed()
-    this.fireAll(this.reconnectListeners)
+    fireAll(this.reconnectListeners, [], this.reportError)
   }
 
   onLeave(callback: (cause: LeaveCause) => void, options?: ListenerOptions): () => void {
     const taking = (cause: LeaveCause) => callback(ownDeliveredCause(cause))
-    if (this.leftCause) return replayToLateListener(taking, [this.leftCause], options, (err) => this._reportError(err))
+    if (this.leftCause) return replayToLateListener(taking, [this.leftCause], options, this.reportError)
     return this.register((this.leaveListeners ??= new Listeners()), taking, options)
   }
 
@@ -576,7 +577,7 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     this.pendingInbox = null
     this.pendingInboxBytes = 0
     if (held) for (const entry of held) entry.ackResolve?.(DM_FAILURE.left)
-    this.fireAll(this.leaveListeners, ownedCause)
+    fireAll(this.leaveListeners, [ownedCause], this.reportError)
     for (const unlisten of this.listenerCleanups ?? []) unlisten()
   }
 
@@ -588,15 +589,6 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     if (options?.signal?.aborted) return makeDisposer()
     const remove = list.add(cb)
     return makeDisposer(remove, (this.listenerCleanups ??= new Set()), options?.signal)
-  }
-
-  private fireAll<Args extends unknown[]>(
-    listeners: Listeners<(...args: Args) => unknown> | null,
-    ...args: Args
-  ): void {
-    for (const { listener } of listeners?.list() ?? []) {
-      if (listener) invokeChannelListener(listener, args, (err) => this._reportError(err))
-    }
   }
 }
 

@@ -86,7 +86,7 @@ class RoomRemotes {
 
   /** Who a listener hears from: the member's remote, or the snapshot of a
    *  sender this room doesn't know. */
-  sender(from: ResolvedSender): Sender {
+  private sender(from: ResolvedSender): Sender {
     if (from.kind === 'member') return this.of(from.entry)
     return from.sender
   }
@@ -191,7 +191,7 @@ class RoomRemotes {
       onLeave: (cb: (cause: LeaveCause) => void, opts?: ListenerOptions) =>
         this.holding(state.onMemberLeave((cause) => cb(ownDeliveredCause(cause)), { entry, adder, options: opts })),
     }
-    for (const name of participantFields().keys()) {
+    for (const name of participantFields.keys()) {
       Object.defineProperty(remote, name, {
         get: () => fieldValue(entry.fields, name),
         enumerable: true,
@@ -229,7 +229,7 @@ class RoomRemotes {
       joinedAt: ownValue(entry.joinedAt),
       isConnected: ownValue(isConnected),
     }
-    for (const name of participantFields().keys()) values[name] = ownValue(fieldValue(fields, name))
+    for (const name of participantFields.keys()) values[name] = ownValue(fieldValue(fields, name))
     const participant: RemoteParticipant = Object.freeze(Object.create(remote, values))
     const backing = remoteBackings.get(remote)
     assert(backing !== undefined)

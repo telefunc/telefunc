@@ -55,7 +55,7 @@ describe('AuthoritySync', () => {
     // The close dropped the room's lanes, and its closed frame reaches the view while the check reads the control lane.
     await getRoomPlane().direct.dropIncarnation(room.id, room.inc)
     const check = authority.checkCoverage()
-    model.closed = true
+    model.applyClosed()
     await check
     expect(applyControl).not.toHaveBeenCalled()
   })
