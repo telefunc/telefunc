@@ -1,4 +1,4 @@
-export { UploadChain, pageLeftUploadReason }
+export { UploadChain }
 export type { UploadChainEnd, UploadChainOptions }
 
 import { assert } from '../../../utils/assert.js'
@@ -116,13 +116,16 @@ class UploadChain {
     this.maybeOpenNext(state)
   }
 
-  async finish(timeoutMs: number): Promise<{ finalIndex: number; verified: boolean }> {
+  /** Ends the uploads and returns the reason its socket closes with, which names the last
+   *  one: undefined where the server confirmed them all within `timeoutMs`. */
+  async finish(timeoutMs: number): Promise<string | undefined> {
     const { finalIndex, pending } = this.finishBodies()
     const done = createDeferred<boolean>()
     const timer = setTimeout(() => done.resolve(false), timeoutMs)
     for (const upload of pending.values()) void readFinish(upload)
     try {
-      return { finalIndex, verified: await done.promise }
+      if (await done.promise) return undefined
+      return pageLeftUploadReason(finalIndex)
     } finally {
       clearTimeout(timer)
       for (const upload of pending.values()) abortUpload(upload)
@@ -139,8 +142,9 @@ class UploadChain {
     }
   }
 
-  endForPageHide(): number {
-    return this.finishBodies().finalIndex
+  /** As `finish`, without waiting: the reason always names the last upload. */
+  endForPageHide(): string {
+    return pageLeftUploadReason(this.finishBodies().finalIndex)
   }
 
   abort(): void {

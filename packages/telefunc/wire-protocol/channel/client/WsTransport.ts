@@ -27,7 +27,7 @@ import { REQUEST_KIND } from '../../wire/requestKind.js'
 import { getHttpBaseUrl } from '../../../utils/getHttpBaseUrl.js'
 import { pingDeadline } from '../../wire/pingDeadline.js'
 import { reportUncaught } from '../../../utils/reportUncaught.js'
-import { UploadChain, pageLeftUploadReason, type UploadChainEnd, type UploadChainOptions } from './UploadChain.js'
+import { UploadChain, type UploadChainEnd, type UploadChainOptions } from './UploadChain.js'
 import type { WireFetch } from './postWire.js'
 import { endOfWire } from './readAnswer.js'
 import { onUnopenedEnd } from '../../../workarounds/node22UndiciWebSocketError.js'
@@ -189,7 +189,7 @@ class PageSocket {
       this.sender.flush()
       // An upload that fails as it takes the flushed messages ends them all.
       let reason: string | undefined
-      if (uploads?.carries) reason = pageLeftUploadReason(uploads.endForPageHide())
+      if (uploads?.carries) reason = uploads.endForPageHide()
       let frames: Uint8Array<ArrayBuffer>[] = []
       if (uploads?.switched && ws.readyState === WebSocket.OPEN) frames = unacknowledged()
       if (frames.length > 0) ws.send(encode.fin())
@@ -613,9 +613,7 @@ class WsTransport implements UpgradeTarget {
 }
 
 async function closeAfterUploads(ws: WebSocket, uploads: UploadChain, timeoutMs: number): Promise<void> {
-  const { finalIndex, verified } = await uploads.finish(timeoutMs)
-  let reason: string | undefined
-  if (!verified) reason = pageLeftUploadReason(finalIndex)
+  const reason = await uploads.finish(timeoutMs)
   try {
     ws.close(WS_CLOSE_PAGE_LEFT, reason)
   } catch {}
