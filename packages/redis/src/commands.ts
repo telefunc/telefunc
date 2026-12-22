@@ -104,9 +104,8 @@ local function tf_allowed(...)
 end
 `
 
-/** What a write script expects a key of its call to hold: the types Telefunc keeps there,
- *  `|`-separated. */
-type Hold = string
+/** What a write script expects a key of its call to hold: the type Telefunc keeps there. */
+type Hold = 'string' | 'hash' | 'set' | 'zset'
 
 // A write script can't undo a write, so before its first one it checks what a later call
 // of it could fail on: that each key holds the type Telefunc keeps there, and that each
@@ -128,31 +127,12 @@ function refuseLua(word: 'WRONGTYPE' | 'ERR', detail: string): string {
   return `error({ err = 'TFNOTRUN ${word} ' .. ${detail} })`
 }
 
-/** Lua that refuses where the key `key` names holds a type other than
- *  `holds`, the types a `Hold` names. */
+/** Lua that refuses where the key `key` names holds a type other than `holds`. */
 function holdsCheckLua(key: string, holds: Hold): string {
-  const types = holds.split('|')
-  const other = types.map((type) => ` and held ~= '${type}'`).join('')
-  const detail = `${key} .. ' holds a ' .. held .. ' where Telefunc keeps a ${types.join(' or ')}'`
+  const detail = `${key} .. ' holds a ' .. held .. ' where Telefunc keeps a ${holds}'`
   return `do
   local held = redis.call('TYPE', ${key}).ok
-  if held ~= 'none'${other} then ${refuseLua('WRONGTYPE', detail)} end
-end`
-}
-
-/** Lua that checks `reply`, a Lua name holding what `redis.pcall` answered for the first
- *  command on the key `key` names: WRONGTYPE refuses with `holdsCheckLua`'s words where
- *  the key holds a type other than `holds`, and with `otherwise`, a Lua string
- *  expression, where it holds another of them than the command takes. Any other error
- *  reply is raised as it came, so an ACL's refusal reads as Redis wrote it. */
-function heldReplyLua(reply: string, holds: Hold, key: string, otherwise?: string): string {
-  let otherwiseLua: string
-  if (otherwise === undefined) otherwiseLua = `error(${reply})`
-  else otherwiseLua = refuseLua('WRONGTYPE', otherwise)
-  return `if type(${reply}) == 'table' and ${reply}.err then
-  if string.sub(${reply}.err, 1, 10) ~= 'WRONGTYPE ' then error(${reply}) end
-  ${holdsCheckLua(key, holds)}
-  ${otherwiseLua}
+  if held ~= 'none' and held ~= '${holds}' then ${refuseLua('WRONGTYPE', detail)} end
 end`
 }
 
@@ -160,10 +140,15 @@ const LOCAL_PREFIX = /^local /
 
 /** Lua that makes `call`, the first command on the key `key` names, with its
  *  arguments as Lua expressions, by `redis.pcall` into `target` (a Lua name, `local`
- *  or not), checked by `heldReplyLua`. */
+ *  or not): WRONGTYPE refuses with `holdsCheckLua`'s words. Any other error reply is
+ *  raised as it came, so an ACL's refusal reads as Redis wrote it. */
 function heldCallLua(target: string, holds: Hold, call: string, key: string): string {
+  const reply = target.replace(LOCAL_PREFIX, '')
   return `${target} = redis.pcall(${call})
-${heldReplyLua(target.replace(LOCAL_PREFIX, ''), holds, key)}`
+if type(${reply}) == 'table' and ${reply}.err then
+  if string.sub(${reply}.err, 1, 10) == 'WRONGTYPE ' then ${holdsCheckLua(key, holds)} end
+  error(${reply})
+end`
 }
 
 /** Lua that declares `name`, the table `raw` decodes to, refused where `raw` isn't the
@@ -864,10 +849,8 @@ function namesEach<Name extends string>(
 const COMMIT_KEY = luaRefs('KEYS', COMMIT_KEYS)
 const COMMIT_ARG = luaRefs('ARGV', COMMIT_ARGS)
 
-/** What each of COMMIT's KEYS that its checks name holds, by `COMMIT_KEYS`' names:
- *  an order is a string, or a member lane's order hash. */
+/** What each of COMMIT's KEYS that its checks name holds, by `COMMIT_KEYS`' names. */
 const COMMIT_HOLD = {
-  order: 'string|hash',
   retained: 'string',
   incarnationKeys: 'set',
   cellValues: 'hash',
@@ -888,9 +871,12 @@ if not base then ${orderRefusal(orderKey)} end`
 }
 
 const COMMIT_LUA = `${ALLOWED_LUA}${HEAD_PRELUDE}${COMMIT_PRELUDE}
-local head_key, order_key, retained_key, incarnation_keys_key =
-  ${COMMIT_KEY.head}, ${COMMIT_KEY.order}, ${COMMIT_KEY.retained}, ${COMMIT_KEY.incarnationKeys}
-local lane_key = ${COMMIT_ARG.laneKey}
+local head_key, order_key, incarnation_keys_key = ${COMMIT_KEY.head}, ${COMMIT_KEY.order}, ${COMMIT_KEY.incarnationKeys}
+local cell_values_key, cell_lapses_key = ${COMMIT_KEY.cellValues}, ${COMMIT_KEY.cellLapses}
+local retained_key, retained_lanes_key = ${COMMIT_KEY.retained}, ${COMMIT_KEY.retainedLanes}
+local owners_key, track_lanes_key = ${COMMIT_KEY.retainedOwners}, ${COMMIT_KEY.trackLanes}
+local member_retained_key, track_retained_key = ${COMMIT_KEY.memberRetained}, ${COMMIT_KEY.trackRetained}
+local kind, lane_key, id = ${COMMIT_ARG.laneKind}, ${COMMIT_ARG.laneKey}, ${COMMIT_ARG.id}
 local now = tf_now()
 ${headReadLua('head_key')}
 local head = tf_live_head(raw_head, head_key, now)
@@ -899,7 +885,7 @@ if head and head.inc == ${COMMIT_ARG.inc} then
   if ${COMMIT_ARG.closingLease} == '' then
     ok = (head.state == 'open')
   else
-    ok = (${COMMIT_ARG.laneKind} == 'control' and head.state == 'closing' and head.lease ~= nil
+    ok = (kind == 'control' and head.state == 'closing' and head.lease ~= nil
           and head.lease.id == ${COMMIT_ARG.closingLease} and now <= head.lease['until'])
   end
 end
@@ -909,15 +895,16 @@ if not ok then return '{"kind":"stale-incarnation"}' end
 local required_beside, required_of = ${COMMIT_ARG.requiredBeside} == '1', ${COMMIT_ARG.requiredOf}
 for i = ${COMMIT_ARGS.requiredCells + 1}, #ARGV do
   local key = ARGV[i]
-  ${heldCallLua('local present', COMMIT_HOLD.cellValues, `'HEXISTS', ${COMMIT_KEY.cellValues}, key`, COMMIT_KEY.cellValues)}
+  ${heldCallLua('local present', COMMIT_HOLD.cellValues, "'HEXISTS', cell_values_key, key", 'cell_values_key')}
   local held = present == 1
   if held and required_beside and string.sub(key, 1, #required_of) == required_of then
-    local named = redis.call('HGET', ${COMMIT_KEY.cellValues}, ${COMMIT_ARG.requiredReference} .. string.sub(key, #required_of + 1))
+    local reference = ${COMMIT_ARG.requiredReference} .. string.sub(key, #required_of + 1)
+    local named = redis.call('HGET', cell_values_key, reference)
     held = false
     if named then
       local target = ${COMMIT_ARG.requiredTarget} .. named
-      ${heldCallLua('local raw_lapse', COMMIT_HOLD.cellLapses, `'HGET', ${COMMIT_KEY.cellLapses}, target`, COMMIT_KEY.cellLapses)}
-      ${lapsedLua('lapsed', 'raw_lapse', 'now', `${COMMIT_KEY.cellLapses} .. ' of ' .. target`)}
+      ${heldCallLua('local raw_lapse', COMMIT_HOLD.cellLapses, "'HGET', cell_lapses_key, target", 'cell_lapses_key')}
+      ${lapsedLua('lapsed', 'raw_lapse', 'now', "cell_lapses_key .. ' of ' .. target")}
       held = raw_lapse ~= false and not lapsed
     end
   end
@@ -926,16 +913,15 @@ for i = ${COMMIT_ARGS.requiredCells + 1}, #ARGV do
   end
 end
 
-local binary = ${COMMIT_ARG.laneKind} == 'binary'
-local member_lane = binary or ${COMMIT_ARG.laneKind} == 'inbox'
+local binary = kind == 'binary'
+local member_lane = binary or kind == 'inbox'
 local retain = ${COMMIT_ARG.retain} == '1'
 local raw_order, base, prev
 if member_lane then
-  raw_order = redis.pcall('HGET', order_key, lane_key)
+  ${heldCallLua('raw_order', 'hash', "'HGET', order_key, lane_key", 'order_key')}
 else
-  raw_order = redis.pcall('GET', order_key)
+  ${heldCallLua('raw_order', 'string', "'GET', order_key", 'order_key')}
 end
-${heldReplyLua('raw_order', COMMIT_HOLD.order, 'order_key', 'order_key .. " holds no order Telefunc writes for its lane"')}
 ${laneOrderLua('order_key')}
 local seq = base + 1
 local first_binary = binary and not raw_order
@@ -943,63 +929,63 @@ local first_binary = binary and not raw_order
 tf_allowed('SADD', incarnation_keys_key, '')
 tf_allowed('PUBLISH', ${COMMIT_KEY.channel}, '')
 if binary then
-  tf_allowed('SADD', ${COMMIT_KEY.trackLanes}, '')
+  tf_allowed('SADD', track_lanes_key, '')
   tf_allowed('PUBLISH', ${COMMIT_KEY.everyTrackChannel}, '')
   tf_allowed('PUBLISH', ${COMMIT_KEY.everyMemberChannel}, '')
 end
 if retain then
   tf_allowed('EXISTS', retained_key)
   tf_allowed('SET', retained_key, '')
-  tf_allowed('SADD', ${COMMIT_KEY.retainedLanes}, '')
+  tf_allowed('SADD', retained_lanes_key, '')
   if binary then
-    tf_allowed('SADD', ${COMMIT_KEY.memberRetained}, '')
-    tf_allowed('SADD', ${COMMIT_KEY.trackRetained}, '')
+    tf_allowed('SADD', member_retained_key, '')
+    tf_allowed('SADD', track_retained_key, '')
   else
-    tf_allowed('HSET', ${COMMIT_KEY.retainedOwners}, '', '')
-    tf_allowed('HDEL', ${COMMIT_KEY.retainedOwners}, '')
+    tf_allowed('HSET', owners_key, '', '')
+    tf_allowed('HDEL', owners_key, '')
   end
 end
 ${holdsCheckLua('incarnation_keys_key', COMMIT_HOLD.incarnationKeys)}
-if first_binary then ${holdsCheckLua(COMMIT_KEY.trackLanes, COMMIT_HOLD.trackLanes)} end
+if first_binary then ${holdsCheckLua('track_lanes_key', COMMIT_HOLD.trackLanes)} end
 if retain then
   ${holdsCheckLua('retained_key', COMMIT_HOLD.retained)}
-  ${holdsCheckLua(COMMIT_KEY.retainedLanes, COMMIT_HOLD.retainedLanes)}
+  ${holdsCheckLua('retained_lanes_key', COMMIT_HOLD.retainedLanes)}
   if binary then
-    ${holdsCheckLua(COMMIT_KEY.memberRetained, COMMIT_HOLD.memberRetained)}
-    ${holdsCheckLua(COMMIT_KEY.trackRetained, COMMIT_HOLD.trackRetained)}
+    ${holdsCheckLua('member_retained_key', COMMIT_HOLD.memberRetained)}
+    ${holdsCheckLua('track_retained_key', COMMIT_HOLD.trackRetained)}
   else
-    ${holdsCheckLua(COMMIT_KEY.retainedOwners, COMMIT_HOLD.retainedOwners)}
+    ${holdsCheckLua('owners_key', COMMIT_HOLD.retainedOwners)}
   end
 end
 if member_lane then
-  redis.call('HSET', order_key, lane_key, tf_order_record(seq, ${COMMIT_ARG.id}))
+  redis.call('HSET', order_key, lane_key, tf_order_record(seq, id))
 else
-  redis.call('SET', order_key, tf_order_record(seq, ${COMMIT_ARG.id}))
+  redis.call('SET', order_key, tf_order_record(seq, id))
 end
 redis.call('SADD', incarnation_keys_key, order_key)
 if first_binary then
-  redis.call('SADD', ${COMMIT_KEY.trackLanes}, lane_key)
-  redis.call('SADD', incarnation_keys_key, ${COMMIT_KEY.trackLanes})
+  redis.call('SADD', track_lanes_key, lane_key)
+  redis.call('SADD', incarnation_keys_key, track_lanes_key)
 end
-local frame = tf_ordering_frame(seq, now, ${COMMIT_ARG.id}, prev, ${COMMIT_ARG.payload})
+local frame = tf_ordering_frame(seq, now, id, prev, ${COMMIT_ARG.payload})
 if retain then
   -- A lane holding a retained frame is already indexed: its frame and index entries leave together.
   if redis.call('EXISTS', retained_key) == 0 then
-    redis.call('SADD', incarnation_keys_key, retained_key, ${COMMIT_KEY.retainedLanes})
-    redis.call('SADD', ${COMMIT_KEY.retainedLanes}, lane_key)
+    redis.call('SADD', incarnation_keys_key, retained_key, retained_lanes_key)
+    redis.call('SADD', retained_lanes_key, lane_key)
     if binary then
-      redis.call('SADD', ${COMMIT_KEY.memberRetained}, lane_key)
-      redis.call('SADD', ${COMMIT_KEY.trackRetained}, lane_key)
-      redis.call('SADD', incarnation_keys_key, ${COMMIT_KEY.memberRetained}, ${COMMIT_KEY.trackRetained})
+      redis.call('SADD', member_retained_key, lane_key)
+      redis.call('SADD', track_retained_key, lane_key)
+      redis.call('SADD', incarnation_keys_key, member_retained_key, track_retained_key)
     end
   end
   redis.call('SET', retained_key, frame)
   if not binary then
     if ${COMMIT_ARG.owner} == '' then
-      redis.call('HDEL', ${COMMIT_KEY.retainedOwners}, lane_key)
+      redis.call('HDEL', owners_key, lane_key)
     else
-      redis.call('HSET', ${COMMIT_KEY.retainedOwners}, lane_key, ${COMMIT_ARG.owner})
-      redis.call('SADD', incarnation_keys_key, ${COMMIT_KEY.retainedOwners})
+      redis.call('HSET', owners_key, lane_key, ${COMMIT_ARG.owner})
+      redis.call('SADD', incarnation_keys_key, owners_key)
     end
   end
 end
@@ -1083,7 +1069,8 @@ function planHoldsLua(field: 'retained' | 'trackLanes' | 'expiring', at: number)
   return `for _, entry in ipairs(plan.${field}) do\n  ${checks.join('\n  ')}\nend`
 }
 
-const OPERATION_LUA = `${ALLOWED_LUA}${HEAD_PRELUDE}${COMMIT_PRELUDE}${cellWritesLua(OPERATION_KEY.cellLapses)}${RETAINED_DELETE_FN_LUA}
+const OPERATION_LUA = `${ALLOWED_LUA}${HEAD_PRELUDE}${COMMIT_PRELUDE}
+${cellWritesLua(OPERATION_KEY.cellLapses)}${RETAINED_DELETE_FN_LUA}
 ${jsonLua('plan', 'ARGV[2]', "'the operation'")}
 local rev_key, incarnation_keys_key = ${OPERATION_KEY.rev}, ${OPERATION_KEY.incarnationKeys}
 local cell_index_key, retained_lanes_key = ${OPERATION_KEY.cellIndex}, ${OPERATION_KEY.retainedLanes}
