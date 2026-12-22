@@ -12,7 +12,7 @@ const NICKS = ['ann', 'ANN', 'Bob', 'bob', 'cy', 'Dee']
 /** Prisma 8 on SQLite opens its own node:sqlite connections on `path`, one more per transaction. Shapes its API can't
  *  express are left out. */
 function createPrismaSqlite(path: string): OrmDriver {
-  const db = livePrisma(sqlite({ contract: contractFromJson(contractJson as never), path }) as never, path) as any
+  const db = livePrisma(sqlite({ contract: contractFromJson(contractJson), path }), path) as any
   const { Todo, User, Tag, Setting, DeletedTodo } = db.orm
   const raw = (query: unknown) => db.execute(query.affectedCount().build())
   return {

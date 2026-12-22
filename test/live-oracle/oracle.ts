@@ -169,7 +169,7 @@ async function queriesAnswered(): Promise<void> {
   for (;;) {
     await new Promise((resolve) => setImmediate(resolve))
     if (inFlight > 0) continue
-    if ((staleSignals as unknown as { waiting: unknown[] }).waiting.length === 0) return
+    if (staleSignals['waiting'].length === 0) return
     await new Promise((resolve) => setTimeout(resolve, 5))
   }
 }
@@ -230,7 +230,7 @@ async function connect(): Promise<{
     const { drizzle } = await import('drizzle-orm/bun-sqlite')
     const sqlite = new Database(':memory:')
     sqlite.exec(sqliteSeed(random))
-    const driver = createDrizzleSqlite(sqlite, drizzle as never)
+    const driver = createDrizzleSqlite(sqlite, drizzle)
     return {
       driver,
       writer: driver,

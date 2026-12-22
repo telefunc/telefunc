@@ -24,7 +24,6 @@ import { staleSignals } from '../../packages/live/dist/live/staleSignals.js'
 const live = LiveRead.prototype as any
 const database = LiveDatabase.prototype as any
 const tally = Tally.prototype as any
-const sharedReads = SharedReads.prototype as any
 const router = Router.prototype as any
 const session = ConnectionSession.prototype as any
 
@@ -87,10 +86,10 @@ const probes: Record<string, () => void> = {
   /** A read that joins an identical one gets that read's rows themselves, rather than a copy. It bites through
    *  postgres.js (`DRIVER=postgres-js`) only: on `pg`, each read parses the text values it shares. */
   'row-copies'() {
-    const lead = sharedReads.lead
-    sharedReads.lead = function (...args: unknown[]) {
+    const { lead } = SharedReads.prototype
+    SharedReads.prototype.lead = function (...args: Parameters<typeof lead>) {
       const leading = lead.apply(this, args)
-      return { ...leading, answered: (result: unknown) => leading.answered(result, (rows: unknown) => rows) }
+      return { ...leading, answered: <R>(result: R) => leading.answered(result, (rows) => rows) }
     }
   },
   /** A read calling a volatile function shares a run with identical ones. */
@@ -190,9 +189,8 @@ const probes: Record<string, () => void> = {
   /** A typed operand, a cast or a number, is compared with a column whatever its type, as if Postgres compared both
    *  as the column's type. */
   'operand-type'() {
-    const operands = Operands.prototype as any
-    const of = operands.of
-    operands.of = function (node: any, comparison: any) {
+    const { of } = Operands.prototype
+    Operands.prototype.of = function (node: any, comparison: any) {
       const constant = node.A_Const
       const typed = node.TypeCast || constant?.ival || constant?.fval || constant?.boolval
       return of.call(this, node, typed ? { ...comparison, as: undefined } : comparison)
@@ -250,37 +248,34 @@ const probes: Record<string, () => void> = {
   },
   /** A group the read returned is forgotten when the counts, taken after the read, no longer have it. */
   'tally-view'() {
-    const of = (Tally as any).of
-    ;(Tally as any).of = function (...args: unknown[]) {
+    const of = Tally.of
+    Tally.of = function (...args: Parameters<typeof of>) {
       const counted = of.apply(this, args)
-      for (const [key, group] of counted?.groups ?? []) if (group.counts.size === 0) counted.groups.delete(key)
+      if (!counted) return counted
+      for (const [key, group] of counted['groups']) if (group.counts.size === 0) counted['groups'].delete(key)
       return counted
     }
   },
   /** A stale signal arriving while a refetch runs is dropped: the last change of a burst is never fetched. */
   coalesce() {
-    const stale = (Refetcher.prototype as any).stale
-    ;(Refetcher.prototype as any).stale = function (this: { running: boolean }) {
-      if (!this.running) stale.call(this)
+    const { stale } = Refetcher.prototype
+    Refetcher.prototype.stale = function () {
+      if (!this['running']) stale.call(this)
     }
   },
   /** A stale signal held back while the server is busy is never sent. */
   pace() {
-    const signals = staleSignals as any
-    const tick = signals.tick
-    signals.tick = function (this: { waiting: unknown[] }) {
-      this.waiting.length = 0
+    const tick = staleSignals['tick']
+    staleSignals['tick'] = function () {
+      this['waiting'].length = 0
       tick.call(this)
     }
   },
   /** A read that joins an identical one running gets its result but isn't told when it goes stale. */
   join() {
-    const watch = (WatchedRead.prototype as any).watch
-    ;(WatchedRead.prototype as any).watch = function (
-      this: { watchers: Set<unknown> },
-      query: { add(r: unknown): void },
-    ) {
-      if (this.watchers.size === 0) return watch.call(this, query)
+    const { watch } = WatchedRead.prototype
+    WatchedRead.prototype.watch = function (query) {
+      if (this['watchers'].size === 0) return watch.call(this, query)
       query.add(this)
     }
   },
@@ -296,7 +291,10 @@ const probes: Record<string, () => void> = {
   /** Each copy of the package tracks `derived()`'s dependencies on its own: values one copy reads aren't seen by
    *  another copy's `derived()`. */
   tracking() {
-    delete (globalThis as any)[Symbol.for('@telefunc/live')].tracking
+    const GLOBAL = Symbol.for('@telefunc/live')
+    const shared = (globalThis as { [GLOBAL]?: Record<string, unknown> })[GLOBAL]
+    assert(shared)
+    delete shared.tracking
   },
   /** A `NULL` list (`= ANY(NULL)`) is taken as an empty one: `ANY` is `FALSE` and `ALL` `TRUE`, where SQL gives `NULL`. */
   'null-list'() {

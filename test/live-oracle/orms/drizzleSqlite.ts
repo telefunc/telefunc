@@ -96,7 +96,7 @@ const orphanTag = (db: any, text: string) => [
  *  `product`: the connection has the app's aggregate `product()`. */
 function createDrizzleSqlite(
   client: object,
-  drizzle: (config: { client: any; schema: typeof schema }) => object,
+  drizzle: (config: { client: any; schema: typeof schema }) => Parameters<typeof liveDrizzle>[0],
   {
     exec = (text) => (client as { exec(text: string): unknown }).exec(text),
     named,
@@ -107,7 +107,7 @@ function createDrizzleSqlite(
     product?: boolean
   } = {},
 ): OrmDriver {
-  const db = liveDrizzle(drizzle({ client, schema }) as any) as any
+  const db = liveDrizzle(drizzle({ client, schema })) as any
   const driver: OrmDriver = {
     reads: {
       byUser: ({ user }) => db.select().from(todos).where(eq(todos.userId, user)).orderBy(todos.id),

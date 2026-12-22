@@ -1,13 +1,14 @@
 // A text of several statements on each Postgres driver: Postgres runs it in one transaction, so it runs a statement at
 // a time in one, each captured as on its own, and gives the driver's own result.
 
+import assert from 'node:assert'
 import { PGlite } from '@electric-sql/pglite'
 import { PGLiteSocketServer } from '@electric-sql/pglite-socket'
 import pg from 'pg'
 import postgres from 'postgres'
 import { REQUEST_CONTEXT } from 'telefunc'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { livePostgresOf } from './postgres.js'
+import { isPostgresClient, livePostgresOf } from './postgres.js'
 import { readLive } from '../engine/liveQuery.js'
 import { emptyPGlite } from '../test/pglite.js'
 import { requestStore } from '../test/requestStore.js'
@@ -26,7 +27,12 @@ type Driver = {
 async function database(driver: string, live: boolean): Promise<Driver> {
   const pglite = await emptyPGlite()
   await pglite.exec('create table t (id int primary key, x text)')
-  const wrapped = <T extends object>(client: T) => (live && livePostgresOf(client as never, {}), client)
+  const wrapped = <T extends object>(client: T): T => {
+    if (!live) return client
+    assert(isPostgresClient(client))
+    livePostgresOf(client, {})
+    return client
+  }
   if (driver === 'PGlite') {
     const db = wrapped(pglite)
     const read = async (id: number) => (await db.query('select * from t where id = $1', [id])).rows

@@ -1382,7 +1382,8 @@ describe('a live read of a table and a child table of it', () => {
     const c = pgTable('c', { id: integer('id').primaryKey(), pid: integer('pid'), v: integer('v') })
     const db = liveDrizzle(drizzle(pglite))
     const read = () => db.select({ id: p.id }).from(p).leftJoin(c, eq(p.id, c.pid)).where(isNull(c.id)).orderBy(p.id)
-    const live = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => read().live())
+    const context = { [REQUEST_CONTEXT]: { onClose() {} } }
+    const live = (await requestStore.run(context, () => read().live())) as LiveCell<{ id: number }[]>
     let stale = 0
     live.onStale(() => stale++)
     expect(live.send()).toEqual(await read())

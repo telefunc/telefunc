@@ -78,9 +78,15 @@ const REQUEST_CONTEXT = Symbol.for('telefunc.requestContext')
 async function call(user: number) {
   const closing: (() => void)[] = []
   const context: Record<symbol, unknown> = { [REQUEST_CONTEXT]: { onClose: (cb: () => void) => closing.push(cb) } }
-  const live = await store.run(context, async () =>
-    MODE === 'live' ? ((await (latest(user) as any).live()) as LiveCell<unknown>) : (await latest(user), undefined),
-  )
+  const live = await store.run(context, async () => {
+    const query = latest(user)
+    if (MODE !== 'live') {
+      await query
+      return undefined
+    }
+    assert('live' in query && typeof query.live === 'function')
+    return (await query.live()) as LiveCell<unknown>
+  })
   return {
     watch(onStale: () => void) {
       live?.send()

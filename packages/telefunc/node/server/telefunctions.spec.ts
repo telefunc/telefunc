@@ -15,6 +15,7 @@ import { Session } from '../../wire-protocol/channel/client/Session.js'
 import type { CloudflareOptions } from '../../serve/cloudflare.js'
 import type { StandardSchemaV1 } from './shield/standardSchema.js'
 import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
+import { assert } from '../../utils/assert.js'
 
 // After an e2e build, `node_modules` points to that app's server entry, whose `.telefunc.js` files would replace these.
 vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({ importServerProductionEntry: async () => false }))
@@ -126,8 +127,11 @@ describe('createClient()', () => {
     })
     const server = new Telefunc({ telefunctions: { load } })
     const client = createClient<{ load: (filter: { user: number }) => Promise<() => Promise<unknown>> }>({
-      fetch: async (input, init) =>
-        (await server.serve({ request: new Request(new URL(String(input), 'http://a'), init) }))!,
+      fetch: async (input, init) => {
+        const response = await server.serve({ request: new Request(new URL(String(input), 'http://a'), init) })
+        assert(response)
+        return response
+      },
     })
     const filter = { user: 1 }
     const recall = await client.load(filter)
@@ -136,26 +140,25 @@ describe('createClient()', () => {
     expect(users).toEqual([1, 1])
   })
 
-  it.skipIf(!(globalThis as { gc?: () => void }).gc)(
-    'leaves the arguments of a call collectable while its response is pending',
-    async () => {
-      const response = Promise.withResolvers<Response>()
-      const client = createClient<{ save: (batch: object) => Promise<number> }>({ fetch: () => response.promise })
-      // In a function of its own: the test's frame doesn't hold the argument.
-      const send = () => {
-        const batch = { rows: [1, 2, 3] }
-        return { batch: new WeakRef(batch), saved: client.save(batch) }
-      }
-      const { batch, saved } = send()
-      for (let i = 0; i < 8; i++) {
-        await new Promise((resolve) => setTimeout(resolve, 0))
-        ;(globalThis as { gc?: () => void }).gc!()
-      }
-      expect(batch.deref()).toBeUndefined()
-      response.resolve(new Response('{"ret":3}'))
-      expect(await saved).toBe(3)
-    },
-  )
+  const { gc } = globalThis as { gc?: () => void }
+  it.skipIf(!gc)('leaves the arguments of a call collectable while its response is pending', async () => {
+    assert(gc)
+    const response = Promise.withResolvers<Response>()
+    const client = createClient<{ save: (batch: object) => Promise<number> }>({ fetch: () => response.promise })
+    // In a function of its own: the test's frame doesn't hold the argument.
+    const send = () => {
+      const batch = { rows: [1, 2, 3] }
+      return { batch: new WeakRef(batch), saved: client.save(batch) }
+    }
+    const { batch, saved } = send()
+    for (let i = 0; i < 8; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      gc()
+    }
+    expect(batch.deref()).toBeUndefined()
+    response.resolve(new Response('{"ret":3}'))
+    expect(await saved).toBe(3)
+  })
 
   it("keys a telefunction by its client's URL and header names, in any case, never by their values", () => {
     const key = (client: object) => (client as { greet: { _key: string } }).greet._key

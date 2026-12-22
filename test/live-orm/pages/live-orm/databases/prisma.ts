@@ -21,7 +21,7 @@ async function createPrismaDatabase(pglite: PGlite): Promise<Database> {
   const server = new PGLiteSocketServer({ db: pglite, port: 0 })
   await server.start()
   const pool = new pg.Pool({ connectionString: `postgres://postgres@${server.getServerConn()}/postgres`, max: 1 })
-  const db = livePrisma(postgres({ contract: contractFromJson(contractJson), pg: pool }) as any, pool) as any
+  const db = livePrisma(postgres({ contract: contractFromJson(contractJson), pg: pool }), pool)
   const orm = (from: { orm: any }) => from.orm.public
   return {
     async getTodos() {

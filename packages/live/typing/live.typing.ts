@@ -162,9 +162,6 @@ async function prismaSteps() {
     .cursor({ id: 1 })
     .live()
   same<typeof after, Live<Todo[]>>(true)
-  // The stand-in contract has no relations, so `include()` adds none here.
-  const included = await Todo.include('tags' as never).live()
-  same<typeof included, Live<Todo[]>>(true)
   const selected = await Todo.select('id').live()
   same<typeof selected, Live<{ id: unknown }[]>>(true)
   const picked = await Todo.where({ userId: 1 }).select('id', 'text').limit(5).live()
@@ -198,6 +195,10 @@ async function prismaSelectKeepsSteps() {
   // Wrapping leaves ordinary reads typed as Prisma types them.
   const all = await liveNotes.orm.public.Todo.include('notes').select('id').all()
   same<typeof all, typeof raw>(true)
+  // `include()` keeps `.live()`, with the rows Prisma gives it.
+  const withNotes = await rawNotes.orm.public.Todo.include('notes').all()
+  const liveWithNotes = await liveNotes.orm.public.Todo.include('notes').live()
+  same<typeof liveWithNotes, Live<typeof withNotes>>(true)
   const included = await liveNotes.orm.public.Todo.include('notes').select('id').live()
   same<typeof included, Live<Row[]>>(true)
   // `cursor()` needs an order: `orderBy()` before `select()` still counts.

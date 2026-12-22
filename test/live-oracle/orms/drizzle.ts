@@ -22,6 +22,7 @@ import {
   sum,
   TransactionRollbackError,
 } from 'drizzle-orm'
+import { PGlite } from '@electric-sql/pglite'
 import { drizzle as drizzlePg } from 'drizzle-orm/node-postgres'
 import {
   boolean,
@@ -39,6 +40,7 @@ import {
 import { drizzle as drizzlePglite } from 'drizzle-orm/pglite'
 import { drizzle as drizzlePostgresJs } from 'drizzle-orm/postgres-js'
 import pg from 'pg'
+import type { Sql } from 'postgres'
 import { liveDrizzle } from '@telefunc/live/drizzle/postgres'
 import type { BroadcastTransport } from 'telefunc'
 import { POSTGRES_RAW_READS, RAW_READS, rawReads } from '../rawReads.ts'
@@ -84,13 +86,19 @@ const todosRelations = relations(todos, ({ one }) => ({
 }))
 const schema = { users, todos, tags, usersRelations, todosRelations }
 
+/** The Drizzle database of `client`, through its driver. */
+function connect(client: pg.Pool | PGlite | Sql) {
+  if (client instanceof pg.Pool) return drizzlePg({ client, schema })
+  if (client instanceof PGlite) return drizzlePglite({ client, schema })
+  return drizzlePostgresJs({ client, schema })
+}
+
 function createDrizzle(
-  client: unknown,
+  client: pg.Pool | PGlite | Sql,
   kind: 'pg' | 'pglite' | 'postgres-js',
   transport?: BroadcastTransport,
 ): OrmDriver {
-  const connect = { pg: drizzlePg, pglite: drizzlePglite, 'postgres-js': drizzlePostgresJs }[kind]
-  const db = liveDrizzle(connect({ client: client as never, schema }) as never, { transport }) as any
+  const db = liveDrizzle(connect(client), { transport }) as any
   // Several statements in one text: PGlite runs them through `exec()` only, its `query()` prepares one.
   const several = (text: string) => (kind === 'pglite' ? db.$client.exec(text) : db.execute(sql.raw(text)))
   return {
