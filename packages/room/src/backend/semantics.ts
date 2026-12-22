@@ -6,7 +6,6 @@ export {
   isOpenIncarnation,
   materializeHead,
   publicHead,
-  nextOrdering,
   countCell,
   encodeCellCounter,
   decodeCellCounter,
@@ -14,7 +13,7 @@ export {
 export type { StoredHead, HeldCell }
 
 import type { CellCount, CellCounter, HeadExpectation, HeadNext, LaneId, RequiredCells, RoomHead } from './contract.js'
-import { isObject, type OrderingInfo } from 'telefunc/__internal'
+import { isObject } from 'telefunc/__internal'
 import { assert } from '../utils/assert.js'
 
 // The authority rules both TypeScript drivers apply; Redis spells the same rules in Lua.
@@ -116,12 +115,6 @@ function unheldRequiredCell(
     if (target === undefined || target.lapsed) return key
   }
   return undefined
-}
-
-/** `seq` strictly increases per domain; `timestamp` is authority time,
- *  clamped so it never goes back. */
-function nextOrdering(previous: OrderingInfo | undefined, now: number): OrderingInfo {
-  return { seq: (previous?.seq ?? 0) + 1, timestamp: Math.max(now, previous?.timestamp ?? 0) }
 }
 
 /** A counter cell after `count` at authority time `now`: `written` when it changed,

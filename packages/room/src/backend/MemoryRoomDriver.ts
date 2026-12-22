@@ -50,7 +50,6 @@ import {
   headExpectationHolds,
   isOpenIncarnation,
   materializeHead,
-  nextOrdering,
   publicHead,
   type StoredHead,
   unheldRequiredCell,
@@ -64,6 +63,7 @@ import {
   createDeferred,
   deliverTo,
   getOrCreate,
+  nextOrdering,
   unrefTimer,
 } from 'telefunc/__internal'
 import { SortedIds, compareCodePoints } from '../utils/SortedIds.js'
