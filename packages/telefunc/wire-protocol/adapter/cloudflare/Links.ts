@@ -162,12 +162,7 @@ class Links {
     frame: F,
     options: { slot: string; barrier?: string },
   ): Promise<LossyOutcome<Answers[F['kind']]>>
-  send<F extends DataFrame>(
-    target: LinkTarget,
-    frame: F,
-    options?: { slot?: string; barrier?: string },
-  ): Promise<unknown> {
-    this.sweepPauses()
+  send(target: LinkTarget, frame: DataFrame, options?: { slot?: string; barrier?: string }): Promise<unknown> {
     let source: BroadcastPublishRequest | BroadcastDelivery
     if (frame.kind === 'publish') source = frame.request
     else source = frame.delivery
@@ -225,7 +220,6 @@ class Links {
     invoke: Invoke<TelefuncExtensionStub, T> | Promise<Invoke<TelefuncExtensionStub, T>>,
     options?: CallOptions & { slot?: string; barrier?: string },
   ): Promise<unknown> {
-    this.sweepPauses()
     const payloadBytes = options?.bytes ?? 0
     const entry: Entry = {
       bytes: ENTRY_BYTES + payloadBytes,
@@ -279,8 +273,7 @@ class Links {
 
   /** `entry`'s answer, unless `deadline` passes first: then its call fails, not sent
    *  where `entry` still waits. */
-  private withDeadline(line: Line, entry: Entry, deadline: number): Promise<unknown> {
-    const answer = entry.answer.promise
+  private async withDeadline(line: Line, entry: Entry, deadline: number): Promise<unknown> {
     const late = createDeferred<never>()
     const timer = setTimeout(
       () => {
@@ -291,8 +284,11 @@ class Links {
       },
       Math.max(0, deadline - Date.now()),
     )
-    void clearOnceSettled(answer, timer)
-    return Promise.race([answer, late.promise])
+    try {
+      return await Promise.race([entry.answer.promise, late.promise])
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   pausedFor(target: string): number {
@@ -320,6 +316,7 @@ class Links {
   /** Queues `entry` on the line to `target`, unless the pressure refuses it: then its
    *  call ends now. */
   private enqueue(target: LinkTarget, entry: Entry): Line | undefined {
+    this.sweepPauses()
     const existing = this.lines.get(target.name)
     const waiting = existing !== undefined && waits(existing, entry)
     if (!this.pressure.canEnqueue(entry, existing, waiting)) {
@@ -471,7 +468,7 @@ class Links {
     const answer = createDeferred<unknown>()
     if (!batched) {
       this.flush(carrier)
-      void answerAlone(carrier.end.take([frame]), answer)
+      void sendTake(carrier, { frames: [frame], answers: [answer], paced: false })
       return answer.promise
     }
     const pending = this.turnTake(carrier)
@@ -771,6 +768,7 @@ function windowOf(entry: Entry): 'settledBytes' | 'largeBytes' | 'windowBytes' {
 async function sendTake({ end, pace }: OpenCarrier, take: PendingTake): Promise<void> {
   try {
     const results = await end.take(take.frames)
+    assert(results.length === take.answers.length)
     if (take.paced) pace.answered(take, Date.now())
     for (const [i, result] of results.entries()) {
       const answer = take.answers[i]
@@ -783,25 +781,9 @@ async function sendTake({ end, pace }: OpenCarrier, take: PendingTake): Promise<
   }
 }
 
-/** Settles `answer` as the peer answered the only frame of `taking`, or as the take failed. */
-async function answerAlone(taking: Promise<TakeAnswer[]>, answer: Deferred<unknown>): Promise<void> {
-  try {
-    const [result] = await taking
-    assert(result !== undefined)
-    settle(answer, result)
-  } catch (error) {
-    answer.reject(error)
-  }
-}
-
 function settle(answer: Deferred<unknown>, result: TakeAnswer): void {
   if (result.ok) answer.resolve(result.value)
   else answer.reject(restoredError(result.error))
-}
-
-async function clearOnceSettled(answer: Promise<unknown>, timer: ReturnType<typeof setTimeout>): Promise<void> {
-  await Promise.allSettled([answer])
-  clearTimeout(timer)
 }
 
 /** `invoke` made on `view(peer)`, once a deferred one is ready: its call keeps the place
