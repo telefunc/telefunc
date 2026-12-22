@@ -172,7 +172,8 @@ function defined<T>(value: T | null | undefined, what: string): T {
 }
 
 /** Answers the page's requests matching `match` with `handler` while `run` runs. Routes on the underlying Playwright
- *  page rather than `@brillout/test-e2e`'s `page` Proxy, whose `unroute()` leaves the route installed. */
+ *  page rather than `@brillout/test-e2e`'s `page` Proxy, whose `unroute()` leaves the route installed. Waits for the
+ *  requests `handler` still answers: `unroute()` would continue them, and the late `route.fulfill()` would throw. */
 async function withRoute(
   match: Parameters<Page['route']>[0],
   handler: Parameters<Page['route']>[1],
@@ -183,7 +184,7 @@ async function withRoute(
   try {
     await run()
   } finally {
-    await routed.unroute(match, handler)
+    await routed.unrouteAll({ behavior: 'wait' })
   }
 }
 
