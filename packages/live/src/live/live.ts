@@ -10,8 +10,8 @@ const LIVE = Symbol.for('@telefunc/live/LiveCell')
 
 /**
  * A live value: `.data` is the snapshot the telefunction read. Returned from a telefunction and given an `onChange()`
- * callback, it fetches itself again in the browser each time a write changes what it read, and then calls its
- * `onChange()` callbacks.
+ * callback, it fetches itself again in the browser each time a write may have changed what it read, and calls its
+ * `onChange()` callbacks after each refetch that succeeded.
  *
  * ```ts
  * export async function onGetTodos(userId: number) {
@@ -27,10 +27,10 @@ type Live<T> = {
   readonly isClosed: boolean
   /** Resolves once it closed: to `null` after `close()`, to the error that ended it otherwise. */
   readonly closed: Promise<Error | null>
-  /** Calls `callback` after `data` changed. Returns what removes it, as aborting `signal` does. */
+  /** Calls `callback` after each refetch that succeeded. Returns what removes it, as aborting `signal` does. */
   onChange(callback: () => void, opts?: { signal?: AbortSignal }): () => void
-  /** Calls `callback` once when stale without refetching, so a caller can fetch it again itself. Cannot be combined with
-   *  `onChange()`. */
+  /** Calls `callback` once when `data` may be stale, without refetching, so a caller can fetch it again itself. Cannot
+   *  be combined with `onChange()`. */
   onStale(callback: () => void, opts?: { signal?: AbortSignal }): () => void
   /** Calls `callback` once it closed, at once if it is closed already. Returns what removes it. */
   onClose(callback: LiveCloseCallback, opts?: { signal?: AbortSignal }): () => void

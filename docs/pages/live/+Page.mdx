@@ -163,7 +163,7 @@ export async function onGetTodos() {
 
 ### TanStack Query
 
-Pass `watch()` directly as `queryFn` (passing any telefunction arguments after the function, e.g. `watch(onGetTodos, filter)`), and use TanStack Query's `select` option to transform the data:
+Pass `watch()` directly as `queryFn`, with any arguments after the telefunction. Use TanStack Query's `select` to transform the data.
 
 ```tsx
 const { data: titles } = useQuery({
@@ -192,7 +192,7 @@ todos.onClose((err) => {
 
 With React, read it with `useSyncExternalStore(todos.onChange, () => todos.data)`.
 
-> To refetch yourself, use `todos.onStale(callback)` in place of `onChange()`: the callback runs once when the rows change.
+> To refetch yourself, use `todos.onStale(callback)` in place of `onChange()`: the callback runs once when the result may be stale.
 
 ### Derived values
 
@@ -234,7 +234,7 @@ installRedis(new IORedis('redis://localhost:6379'))
 
 On <Link href="/stream/cloudflare">Cloudflare Workers</Link>, cross-instance updates work out of the box without Redis or sticky sessions.
 
-> To use another transport, pass a <Link href="/broadcast-config">`BroadcastTransport`</Link>: `liveDrizzle(db, { transport })`. It carries the changed columns, so keep it between your servers.
+> To use another transport, pass a <Link href="/broadcast-config">`BroadcastTransport`</Link>: `liveDrizzle(db, { transport })`. It can carry entire rows, so keep it between your servers.
 
 ## Limitations
 
