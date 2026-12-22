@@ -572,6 +572,10 @@ describe('a Live in the browser, given onChange() or onStale()', () => {
 })
 
 describe('a Live watch() gives TanStack Query', () => {
+  beforeEach(() => {
+    vi.useRealTimers()
+  })
+
   it('is fetched again by TanStack Query alone, once per write', async () => {
     vi.stubGlobal('window', globalThis)
     const { state, call } = app()
@@ -579,12 +583,10 @@ describe('a Live watch() gives TanStack Query', () => {
     const queryFn = watch(async () => call())
     const observer = new QueryObserver(client, { queryKey: ['version'], queryFn, staleTime: Infinity })
     const stop = observer.subscribe(() => {})
-    await vi.advanceTimersByTimeAsync(0)
-    expect(observer.getCurrentResult().data).toBe(0)
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(0))
     state.write()
-    await vi.advanceTimersByTimeAsync(100)
-    expect(observer.getCurrentResult().data).toBe(1)
-    await vi.advanceTimersByTimeAsync(1_000)
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(1))
+    await afterRefetchWindow()
     // Its `Live`s called the telefunction again none of the times.
     expect([state.calls, state.signals.length]).toEqual([2, 0])
     expect([...state.channels.values()].map((channel) => channel.isClosed)).toEqual([true, false])
