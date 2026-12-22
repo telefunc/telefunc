@@ -1,8 +1,8 @@
 name: slopzero
 
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, closed]
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, edited, closed]
 
 permissions:
   contents: read
@@ -10,4 +10,5 @@ permissions:
 
 jobs:
   review:
-    uses: nitedani/slopzero/.github/workflows/review.yml@11d2201d8f096f8cbefb2733a514c62bb3f3359b
+    if: github.event.action != 'edited' || github.event.changes.base != null
+    uses: nitedani/slopzero/.github/workflows/review.yml@e70b4db178dc80818ed26a3244cfe5efecef9877
