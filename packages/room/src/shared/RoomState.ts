@@ -308,20 +308,13 @@ class RoomState {
     return this.registerMemberTrack(entry, binaryListener(cb, opts), opts, adder)
   }
 
-  /** A `presence` listener is fired at the end of the task too, as
-   *  an `onPresence()` one is. */
   onMember(
     event: 'change' | 'presence' | 'disconnect' | 'reconnect',
     cb: () => void,
     registration: MemberRegistration,
   ): () => void {
     if (registration.entry.left) return makeDisposer()
-    const stop = this.registerMember(event, cb, registration)
-    if (event === 'presence') {
-      const listeners = this.memberListeners.get(registration.entry)
-      this.presenceSoon(listeners?.presence)
-    }
-    return stop
+    return this.registerMember(event, cb, registration)
   }
 
   /** A member that left already tells a late listener its leave at once. */
@@ -474,13 +467,17 @@ class RoomState {
     return this.register(this.roomTrackListeners, listener, { adder, options: opts, filter })
   }
 
+  /** A `presence` listener is fired at the end of the task too, as
+   *  an `onPresence()` one is. */
   private registerMember<E extends MemberEvent>(
     event: E,
     cb: MemberEventListener[E],
     registration: MemberRegistration,
   ): () => void {
     const lists: MemberEventLists = this.listenersOf(registration.entry)
-    return this.register(lists[event], cb, registration)
+    const stop = this.register(lists[event], cb, registration)
+    if (event === 'presence') this.presenceSoon(lists.presence)
+    return stop
   }
 
   private registerMemberTrack(

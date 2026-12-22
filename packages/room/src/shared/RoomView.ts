@@ -161,9 +161,9 @@ class RoomRemotes {
    *  its entries are the same. */
   presence(): readonly ParticipantPresence[] {
     const entries: ParticipantPresence[] = []
-    for (const entry of this.state.model.visibleEntries()) {
-      const { presence } = entry
-      if (presence !== null) entries.push(this.presenceOf(entry, presence))
+    for (const entry of this.state.model.entries()) {
+      if (entry.hidden || entry.presence === null) continue
+      entries.push(this.presenceOf(entry, entry.presence))
     }
     const last = this.lastPresence?.deref()
     const same = last?.length === entries.length && entries.every((each, i) => each === last[i])

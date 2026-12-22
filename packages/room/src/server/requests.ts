@@ -135,7 +135,8 @@ function decodeRoomDeclaration(value: unknown): RoomDeclaration {
 }
 
 function presenceDeclaration(decl: Record<string, unknown>): PresenceDeclaration {
-  const entries = presenceEntries(decl.entries)
+  if (!Array.isArray(decl.entries)) malformed('presence')
+  const entries = decl.entries.map(presenceEntry)
   if (decl.seq === undefined) return { __r: 'presence', entries }
   const seq = integer(decl.seq, 'presence')
   if (seq < 0) malformed('presence')
@@ -143,11 +144,6 @@ function presenceDeclaration(decl: Record<string, unknown>): PresenceDeclaration
 }
 
 /** The client library sends no presence over `ROOM_PRESENCE_MAX_BYTES`. */
-function presenceEntries(value: unknown): PresenceEntry[] {
-  if (!Array.isArray(value)) malformed('presence')
-  return value.map(presenceEntry)
-}
-
 function presenceEntry(entry: unknown): PresenceEntry {
   if (!Array.isArray(entry) || entry.length !== 2) malformed('presence')
   const [id, presence] = entry
@@ -169,8 +165,6 @@ function decodeRoomWantParts(value: unknown): {
   if (value === undefined) return { members: new Set(), tracks: [], presence: null }
   const parts = record(value, 'want parts')
   if (!Array.isArray(parts.members) || !Array.isArray(parts.tracks)) malformed('want parts')
-  const members = new Set<string>()
-  for (const id of parts.members) members.add(memberId(id, 'want parts'))
   const tracks = parts.tracks.map((pair: unknown): BinaryWant => {
     if (!Array.isArray(pair) || pair.length !== 2) malformed('want parts')
     const [member, track] = pair
@@ -178,7 +172,7 @@ function decodeRoomWantParts(value: unknown): {
     if (track !== null && !isRoomTrack(track)) malformed('want parts')
     return { member: member ?? EVERY_MEMBER, track: track ?? EVERY_TRACK }
   })
-  return { members, tracks, presence: decodePresenceWants(parts.presence) }
+  return { members: memberSet(parts.members), tracks, presence: decodePresenceWants(parts.presence) }
 }
 
 /** A participant stub page's `ParticipantStubWantParts`, none before its first presence
@@ -193,7 +187,14 @@ function decodePresenceWants(value: unknown): MemberWants | null {
   if (value === undefined) return null
   if (value === true) return { all: true, members: new Set() }
   if (!Array.isArray(value) || value.length === 0) malformed('want parts')
-  return { all: false, members: new Set(value.map((id: unknown) => memberId(id, 'want parts'))) }
+  return { all: false, members: memberSet(value) }
+}
+
+/** The members a page's want names. */
+function memberSet(ids: unknown[]): Set<string> {
+  const members = new Set<string>()
+  for (const id of ids) members.add(memberId(id, 'want parts'))
+  return members
 }
 
 /** A client-supplied reply, rebuilt field by field so no other key rides
