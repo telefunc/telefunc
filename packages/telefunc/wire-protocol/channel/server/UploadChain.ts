@@ -10,6 +10,7 @@ import { ProtocolViolationError } from '../../wire/protocolViolation.js'
 import { TAG } from '../../wire/tags.js'
 import { DeadlineTimer } from '../DeadlineTimer.js'
 import { randomUuid } from '../../../utils/randomUuid.js'
+import type { Fault } from './ChannelMux.js'
 
 /** A page-left close reason naming the page's final upload index: `uplink=<index>`. */
 const PAGE_LEFT_UPLOAD_REASON = /^uplink=(0|[1-9]\d{0,9})$/
@@ -18,19 +19,14 @@ type UploadReadOutcome = 'ok' | 'no-wire' | 'truncated'
 /** What a parked upload wakes to: its turn, or its end before that. */
 type ParkOutcome = 'active' | 'truncated' | 'no-wire'
 
-/** The faults of `ChannelMux` a chain reports, which its owner ends the wire with. */
-type UploadFault =
-  | { scope: 'loss' }
-  | { scope: 'session'; cause: 'unreadable' }
-  | { scope: 'channel'; ix: number | undefined; cause: 'frameOverLimit'; wire: 'loss' }
-
 interface UploadChainOwner {
   onUploadMessage(message: Uint8Array<ArrayBuffer>): void
   /** The wire's inbound turns under way, or null where none is. */
   pendingTurns(): Promise<unknown> | null
   canReply(): boolean
   onWireBytes(): void
-  endFault(fault: UploadFault): void
+  /** Ends the wire with `fault`. */
+  endFault(fault: Fault): void
   acknowledgeUpload(index: number): void
 }
 
