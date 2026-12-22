@@ -24,7 +24,7 @@ interface UploadChainOwner {
   /** The wire's inbound turns under way, or null where none is. */
   pendingTurns(): Promise<unknown> | null
   canReply(): boolean
-  onWireBytes(): void
+  onWireBytes: () => void
   /** Ends the wire with `fault`. */
   endFault(fault: Fault): void
   acknowledgeUpload(index: number): void
@@ -299,7 +299,7 @@ class UploadChain {
 
   private activate(state: Reading, upload: Upload): void {
     state.active = upload
-    upload.reader.onBytes = () => this.owner.onWireBytes()
+    upload.reader.onBytes = this.owner.onWireBytes
   }
 
   private wakeTurn(state: Reading): void {
