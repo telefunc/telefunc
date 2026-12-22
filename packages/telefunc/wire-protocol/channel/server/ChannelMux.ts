@@ -424,10 +424,11 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
    *  to the upload its close names, then what its socket sent after them. */
   onWirePageLeft(wire: Wire, closeReason: string | undefined): void {
     const entry = this.wires.get(wire)
-    if (!entry?.uploads || entry.uploads.isDraining) return this.onWireClosed(wire, 'pageLeft')
+    if (entry === undefined || entry.uploads?.isDraining) return
+    if (entry.uploads === null) return this.endPageLeft(entry)
     const deadlineAt = performance.now() + this.pingDeadlineOf(entry)
     const drain = entry.uploads.startPageLeftDrain(closeReason, deadlineAt)
-    if (drain === null) return this.endPageLeftDrain(entry)
+    if (drain === null) return this.endPageLeft(entry)
     stopTimers(entry.state)
     entry.sender.close('dropped')
     void this.finishPageLeftDrain(entry, drain).catch(handleTelefunctionBug)
@@ -437,11 +438,11 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
     try {
       await drain
     } finally {
-      this.endPageLeftDrain(entry)
+      this.endPageLeft(entry)
     }
   }
 
-  private endPageLeftDrain(entry: WireEntry): void {
+  private endPageLeft(entry: WireEntry): void {
     if (entry.closed !== null) return
     const session = entry.holds
     try {
@@ -718,7 +719,7 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
   endFault(wire: Wire, fault: Fault): void {
     const entry = this.wires.get(wire)
     if (!entry) return
-    if (entry.uploads?.isDraining && fault.scope === 'loss') return this.endPageLeftDrain(entry)
+    if (entry.uploads?.isDraining && fault.scope === 'loss') return this.endPageLeft(entry)
     const session = entry.holds
     // A wire that holds no session speaks for no channel, so whatever it did it goes as a loss, and its page reopens: a
     // wire before its first RECONCILE, a staged probe, one whose session another wire took.
@@ -735,7 +736,7 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
     entry.sender.close('first')
     if (scoped && fault.wire === 'loss' && this.endChannelAt(entry, session, fault.ix, fault.cause)) {
       // The page left for good: its other channels end now, with no reopen to wait for.
-      if (entry.uploads?.isDraining) return this.endPageLeftDrain(entry)
+      if (entry.uploads?.isDraining) return this.endPageLeft(entry)
       return this.closeWire(entry, { how: 'transient', refusal: frameRefusal(fault.cause, fault.ix) })
     }
     // A frame that names no channel ends the session. The page reads the end at its reopen if it misses the wire's last
