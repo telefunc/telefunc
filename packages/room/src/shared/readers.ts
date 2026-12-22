@@ -6,6 +6,7 @@ export {
   textOf,
   numberOf,
   metaOf,
+  readPresence,
   optionalText,
   textListOf,
   leaveCauseOf,
@@ -15,9 +16,11 @@ export {
   dmEnvelopeOf,
 }
 
+import { parse } from '@brillout/json-serializer/parse'
 import { isObject } from 'telefunc/__internal'
 import { assert } from '../utils/assert.js'
 import { isRecord } from './arguments.js'
+import { freezeMeta } from './freezeMeta.js'
 import { isRoomErrorCode } from './RoomError.js'
 import type {
   MemberMetaUpdate,
@@ -28,7 +31,7 @@ import type {
   RoomFailure,
   WireLeaveCause,
 } from './protocol.js'
-import type { ParticipantMeta } from '../types.js'
+import type { ParticipantMeta, PresenceState } from '../types.js'
 
 function fieldsOf(value: unknown, what: string): Record<string | symbol, unknown> {
   assert(isObject(value), `${what} is not an object`)
@@ -59,6 +62,11 @@ function isTextList(items: unknown[]): items is string[] {
 function metaOf(value: unknown, what: string): ParticipantMeta {
   assert(isRecord(value), `${what} is not a meta`)
   return value
+}
+
+/** A member's presence from its serialized form, read-only as a meta is. */
+function readPresence(serialized: string): PresenceState {
+  return freezeMeta(metaOf(parse(serialized), 'A presence'))
 }
 
 function optionalText(value: unknown, what: string): string | undefined {

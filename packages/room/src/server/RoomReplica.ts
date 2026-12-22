@@ -15,7 +15,7 @@ import { PublishedTracks } from './lanes/PublishedTracks.js'
 import { PageIndex, type PageEnd } from './lanes/PageIndex.js'
 import { DM_FAILURE } from '../shared/errors.js'
 import { joinedMember, leaveCauseFromWire, leaveCauseToWire, watchStates } from '../shared/protocol.js'
-import type { MemberMetaUpdate, MemberWants, RoomCtrlEnvelope, SenderStamp } from '../shared/protocol.js'
+import type { MemberMetaUpdate, MemberWants, RoomChangeEvent, SenderStamp } from '../shared/protocol.js'
 import type { RoomConfigRecord, RoomDmAckEnvelope, RoomIncarnation } from './common/protocol.js'
 import { RoomModel, type RoomSeed, type ServerModelOwner } from '../shared/RoomModel.js'
 import type { LeaveCause } from '../types.js'
@@ -46,10 +46,6 @@ import { MemberMessageBodies, orderedBody, trackFrameBody, unorderedEventBody } 
 import { LanePlan, type LaneDelivery, type LaneEvent, type LanePlanOwner } from './lanes/LanePlan.js'
 import { RoomHeartbeat } from './lifecycle/RoomHeartbeat.js'
 assertIsNotBrowser()
-
-/** What the control lane carries for the model: everything but another
- *  process's asks, which the exchanges answer. */
-type RosterEvent = Exclude<RoomCtrlEnvelope, { __r: 'demand-ask' | 'presence-ask' }>
 
 const REPLICAS = Symbol.for('telefunc.room.replicas')
 
@@ -406,7 +402,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
    *  from `onMemberLeft`, whatever applied it, and an update as each one it let apply, in
    *  seq order. A failover's rewind of the control lane, and of the meta cells, which
    *  share its slot, makes the view forget its meta seqs. */
-  applyControl(event: RosterEvent | AuthorityChange, carried?: () => PublishBody): void {
+  applyControl(event: RoomChangeEvent | AuthorityChange, carried?: () => PublishBody): void {
     if (event.__r === 'rewound') {
       this.model.forgetMetaSeqs()
       for (const [id, owner] of this.owners) owner.metaRewound(id)
@@ -451,7 +447,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   applyStamp(id: string, { fromMeta, fromMetaSeq, fromDisconnected }: SenderStamp): void {
     const hidden = this.model.memberHidden(id)
     if (hidden === null || !this.model.newerStamp(id, fromMetaSeq)) return
-    const update: Extract<RosterEvent, { __r: 'p-meta' }> = {
+    const update: Extract<RoomChangeEvent, { __r: 'p-meta' }> = {
       __r: 'p-meta',
       id,
       meta: fromMeta,
@@ -630,7 +626,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     void dropDmReply(getRoomPlane().direct, this.incarnation, key).catch(reportRoomError)
   }
 
-  private relayControl(event: RosterEvent, carried: () => PublishBody): void {
+  private relayControl(event: RoomChangeEvent, carried: () => PublishBody): void {
     if (this.rosterClients.size === 0) return
     const body = carried()
     const hiddenMember = hiddenMemberOf(event)
@@ -667,7 +663,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     }
     // Every leave of a known member reaches the clients here, once, whatever applied it.
     if (hidden !== null) {
-      const leave: Extract<RosterEvent, { __r: 'leave' }> = {
+      const leave: Extract<RoomChangeEvent, { __r: 'leave' }> = {
         __r: 'leave',
         id,
         ...leaveCauseToWire(cause),
@@ -711,7 +707,7 @@ async function holdWhile(hold: ReplayHold, reading: Promise<void>): Promise<void
 }
 
 /** The owner that wrote the event flags a hidden member; room-level events always reach clients. */
-function hiddenMemberOf(event: RosterEvent): string | null {
+function hiddenMemberOf(event: RoomChangeEvent): string | null {
   if (event.__r === 'join' || event.__r === 'leave' || event.__r === 'p-meta') {
     if (event.hidden === true) return event.id
     return null

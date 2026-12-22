@@ -5,13 +5,13 @@ import { PublishBody, type OrderingInfo, type ServerBroadcastEnd } from 'telefun
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import type { BinaryFrame } from '../../shared/binary.js'
 import type {
-  ParticipantStubNotice,
+  OwnPresenceNotice,
+  ReliableStubNotice,
   RoomCtrlEnvelope,
   RoomDemandEvent,
   RoomDmEnvelope,
   RoomJoinedEvent,
   RoomPresenceEvent,
-  RoomRosterEvent,
 } from '../../shared/protocol.js'
 import type { RoomDataEnvelope } from './protocol.js'
 import { encodeLaneKey } from '../../backend/laneKey.js'
@@ -19,12 +19,7 @@ assertIsNotBrowser()
 
 /** An event an instance originates, outside any lane's order, which a page never misses. */
 function unorderedEventBody(
-  event:
-    | RoomCtrlEnvelope
-    | RoomRosterEvent
-    | RoomJoinedEvent
-    | RoomDemandEvent
-    | Exclude<ParticipantStubNotice, { __r: 'presence' | 'p-presence' }>,
+  event: RoomCtrlEnvelope | RoomJoinedEvent | RoomDemandEvent | ReliableStubNotice,
 ): PublishBody {
   return PublishBody.from({
     payload: stringify(event),
@@ -33,9 +28,6 @@ function unorderedEventBody(
     lossy: false,
   })
 }
-
-/** A participant stub's notice of its own participant's presence. */
-type OwnPresenceNotice = Extract<ParticipantStubNotice, { __r: 'p-presence' }>
 
 /** The stream of a page's presence bodies, of which it holds at most one. */
 const PRESENCE_STREAM: RoomPresenceEvent['__r'] = 'presence'

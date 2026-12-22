@@ -10,7 +10,7 @@ import {
   leaveCauseFromWire,
   type MemberRequest,
   type RoomDemandEvent,
-  type RoomCtrlEnvelope,
+  type RoomChangeEvent,
   type RoomDataEvent,
   type RoomDataPublish,
   type RoomDmEnvelope,
@@ -36,10 +36,9 @@ import { addRoom, heldPresenceChanged, holdMember, holdsMember } from './page.js
 import { toggle } from '../utils/sets.js'
 import type { JoinOptions, LeaveCause, Sender } from '../types.js'
 
-/** What a room's stub relays to its client on the text lane: none of the room's own
- *  demand and presence asks, which pass only between its server instances. */
+/** What a room's stub relays to its client on the text lane. */
 type ClientRoomEvent =
-  | Exclude<RoomCtrlEnvelope, { __r: 'demand-ask' | 'presence-ask' }>
+  | RoomChangeEvent
   | RoomDataEvent
   | RoomDmEnvelope
   | RoomRosterEvent

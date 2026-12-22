@@ -2,12 +2,10 @@ export { RoomView, RoomRemotes, remoteBacking }
 
 import { assert } from '../utils/assert.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
-import { parse } from '@brillout/json-serializer/parse'
 import { type ChannelPublishInfo, tetherTo, untether, type TELEFUNC_SHIELDS } from 'telefunc/__internal'
 import type { ListenerOptions } from './disposer.js'
 import type { MemberEntry, ResolvedSender } from './RoomModel.js'
-import { freezeMeta } from './freezeMeta.js'
-import { metaOf } from './readers.js'
+import { readPresence } from './readers.js'
 import type { Adder, DeliveryInfo, RoomState, TrackListenerOptions } from './RoomState.js'
 import { fieldValue, participantFields } from './participantFields.js'
 import { ownDelivered, ownDeliveredCause } from './arguments.js'
@@ -18,8 +16,8 @@ import type {
   LeaveCause,
   ParticipantMeta,
   ParticipantPresence,
-  PresenceState,
   RemoteParticipant,
+  Room,
   RoomMessage,
   RoomMeta,
   RoomSnapshotView,
@@ -185,7 +183,7 @@ class RoomRemotes {
       if (shown.value.participant === participant) return shown.value
       state = shown.value.state
     } else {
-      state = freezeMeta(metaOf(parse(serialized), 'A presence'))
+      state = readPresence(serialized)
     }
     const value: ParticipantPresence = Object.freeze({ participant, state })
     this.presences.set(entry, { serialized, value })
@@ -299,7 +297,7 @@ class RoomRemotes {
  *  field's. Client and server keep their own I/O and lifecycle. */
 class RoomView {
   /** Phantom: the publish shield rides the type only (see `RoomShield`), never a runtime field. */
-  declare readonly [TELEFUNC_SHIELDS]: { data: unknown; presence: PresenceState }
+  declare readonly [TELEFUNC_SHIELDS]: Room[typeof TELEFUNC_SHIELDS]
   protected readonly _remotes: RoomRemotes
 
   constructor(remotes: RoomRemotes) {

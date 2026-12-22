@@ -28,7 +28,7 @@ import {
   dmNotice,
   watchStates,
   type DemandChange,
-  type ParticipantStubNotice,
+  type ReliableStubNotice,
   type ParticipantStubRequest,
   type InboxMessage,
   type MemberSnapshot,
@@ -305,7 +305,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
     if (hiddenMember === null) this.relayEventBody(body)
   }
 
-  private notify(notice: Exclude<ParticipantStubNotice, { __r: 'presence' | 'p-presence' }>): void {
+  private notify(notice: ReliableStubNotice): void {
     this.relayEventBody(unorderedEventBody(notice))
   }
 }

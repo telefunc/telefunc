@@ -1,7 +1,6 @@
 export { ParticipantBase }
 export type { MemberLink }
 
-import { parse } from '@brillout/json-serializer/parse'
 import { stringify } from '@brillout/json-serializer/stringify'
 import {
   markHandled,
@@ -31,8 +30,7 @@ import {
   senderSnapshot,
 } from './arguments.js'
 import { MemberMeta, mergeAttributes, wholeUpdate, type MetaRewinds, type MetaWrite } from './MemberMeta.js'
-import { freezeMeta } from './freezeMeta.js'
-import { metaOf } from './readers.js'
+import { readPresence } from './readers.js'
 import { localParticipantKey, type LocalBacking } from './participantFields.js'
 import type { RoomRemotes } from './RoomView.js'
 import { DEFAULT_TRACK, encodeBinaryFrame, encodeMessageFrame, publicTrack, trackKey, type TrackKey } from './binary.js'
@@ -105,7 +103,7 @@ type ParticipantBaseOptions<Link extends MemberLink = MemberLink> = {
  *  server and page; each side supplies its link and what it reads its room through. */
 abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements LocalParticipant {
   /** Phantom: the publish shield rides the type only (see `RoomShield`), never a runtime field. */
-  declare readonly [TELEFUNC_SHIELDS]: { data: unknown; presence: PresenceState }
+  declare readonly [TELEFUNC_SHIELDS]: LocalParticipant[typeof TELEFUNC_SHIELDS]
   readonly id: string
   readonly identity: string | null
   readonly selfDelivery: boolean
@@ -315,8 +313,7 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
       this._presence = null
       return
     }
-    const state = freezeMeta(metaOf(parse(serialized), 'A presence'))
-    this._presence = { state, serialized }
+    this._presence = { state: readPresence(serialized), serialized }
   }
 
   /** @internal Its presence as its link sends it. */
