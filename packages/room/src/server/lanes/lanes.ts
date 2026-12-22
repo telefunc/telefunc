@@ -6,6 +6,7 @@ export {
   commitFitsBeforeWriting,
   commitLane,
   controlLane,
+  deliveredOrThrow,
   inboxOf,
   openConfig,
   readOpenConfig,
@@ -65,7 +66,8 @@ import type {
   RoomIncarnation,
   RoomMemberRecord,
 } from '../common/protocol.js'
-import { RoomError, participantGoneError, roomClosedError } from '../../shared/errors.js'
+import { RoomError, messageLostError, participantGoneError, roomClosedError } from '../../shared/errors.js'
+import type { RoomSendReceipt } from '../../types.js'
 import { assert } from '../../utils/assert.js'
 import { ROOM_HORIZON_MS } from '../common/constants.js'
 import { reportDeliveryLost } from '../common/config.js'
@@ -326,6 +328,13 @@ function acceptedOrThrow(roomId: string, commit: LaneCommit): LaneAccepted {
   if (commit.kind === 'gone') throw participantGoneError(commit.member)
   if (commit.kind === 'stale-incarnation') throw roomClosedError(roomId)
   return commit
+}
+
+/** The delivered message's receipt; a member that left, a closed room or a lost handoff throws. */
+function deliveredOrThrow(roomId: string, commit: LaneCommit): RoomSendReceipt {
+  const { lost, seq, timestamp } = acceptedOrThrow(roomId, commit)
+  if (lost !== undefined) throw messageLostError()
+  return { seq, timestamp }
 }
 
 function controlLane(roomId: string, inc: string): CommitTarget {

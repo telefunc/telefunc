@@ -6,7 +6,7 @@ import { isObject } from 'telefunc/__internal'
 import { getRoomPlane } from '../backend/plane.js'
 import { DIRECTORY_PAGE_SIZE, type DirectoryEntry, type RoomHead } from '../backend/contract.js'
 import type { RoomStore } from '../backend/RoomStore.js'
-import { RoomError, isRoomError, messageLostError, participantGoneError, roomClosedError } from '../shared/errors.js'
+import { RoomError, isRoomError, participantGoneError, roomClosedError } from '../shared/errors.js'
 import { assertKnownOptions, type NormalizedJoinOptions, type OwnedParticipantRef } from '../shared/arguments.js'
 import type { MemberSnapshot } from '../shared/protocol.js'
 import type { RoomConfigRecord, RoomDataEnvelope, RoomIncarnation, RoomIncarnationId } from './common/protocol.js'
@@ -45,6 +45,7 @@ import {
   type CommitsOf,
   type SizedCommit,
   configFromHead,
+  deliveredOrThrow,
   inboxOf,
   openConfig,
   encodeRoomRecord,
@@ -435,11 +436,4 @@ async function sendDm(
   envelope: Uint8Array,
 ): Promise<LaneCommit> {
   return await commitLane(store, inboxOf(room.id, room.inc, member), envelope, { required: hostedMembers(member) })
-}
-
-/** The delivered message's receipt; a member that left, a closed room or a lost handoff throws. */
-function deliveredOrThrow(id: string, commit: LaneCommit): RoomSendReceipt {
-  const accepted = acceptedOrThrow(id, commit)
-  if (accepted.lost !== undefined) throw messageLostError()
-  return { seq: accepted.seq, timestamp: accepted.timestamp }
 }

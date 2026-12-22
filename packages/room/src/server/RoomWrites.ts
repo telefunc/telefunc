@@ -17,7 +17,6 @@ import { publicTrack, type BinaryFrame } from '../shared/binary.js'
 import { ROOM_DM_ACK_TIMEOUT_MS } from './common/constants.js'
 import {
   DM_FAILURE,
-  messageLostError,
   participantGoneError,
   participantLeftError,
   roomClosedError,
@@ -35,7 +34,6 @@ import type {
   MemberSnapshot,
 } from '../shared/protocol.js'
 import type { RoomDataEnvelope, RoomDmAckEnvelope, RoomIncarnation } from './common/protocol.js'
-import type { RoomModel } from '../shared/RoomModel.js'
 import type { ParticipantMeta, RoomSendReceipt, Sender } from '../types.js'
 import { hostedMembers } from './store/cells.js'
 import { reportRoomError } from './common/reportRoomError.js'
@@ -44,6 +42,7 @@ import {
   acceptedOrThrow,
   commitFitsBeforeWriting,
   commitLane,
+  deliveredOrThrow,
   encodeRoomRecord,
   inboxOf,
   type CommitFitsBeforeWriting,
@@ -99,7 +98,6 @@ class RoomWrites {
 
   private readonly owner: RoomWritesOwner
   private readonly incarnation: RoomIncarnation
-  private readonly model: RoomModel
   private readonly replica: RoomReplica
   private readonly acks: PendingDmAcks
   private readonly localParticipants: RoomWritesOptions['localParticipants']
@@ -107,20 +105,9 @@ class RoomWrites {
   constructor({ owner, replica, acks, localParticipants }: RoomWritesOptions) {
     this.owner = owner
     this.incarnation = replica.incarnation
-    this.model = replica.model
     this.replica = replica
     this.acks = acks
     this.localParticipants = localParticipants
-  }
-
-  /** Full replace (`setMeta`), of a meta owned already. */
-  async setMemberMeta(id: string, meta: ParticipantMeta): Promise<MemberMetaUpdate> {
-    return await this.writeMetaInOrder(id, { replace: meta })
-  }
-
-  /** Per-key merge (`updateMeta`), of keys owned already; an `undefined` value deletes the key. */
-  async mergeMemberMeta(id: string, attrs: ParticipantMeta): Promise<MemberMetaUpdate> {
-    return await this.writeMetaInOrder(id, { merge: attrs })
   }
 
   /** The connection of the page holding the member, which its holder here saw change. */
@@ -132,9 +119,10 @@ class RoomWrites {
     })
   }
 
-  /** The member's writes, from its single owner here, each start once the one before it
-   *  committed, so they publish in seq order. */
-  private async writeMetaInOrder(id: string, write: MemberMetaWrite): Promise<MemberMetaUpdate> {
+  /** `setMeta` or `updateMeta`, of a meta owned already. The member's writes, from its
+   *  single owner here, each start once the one before it committed, so they publish in
+   *  seq order. */
+  async writeMetaInOrder(id: string, write: MemberMetaWrite): Promise<MemberMetaUpdate> {
     return await this.inCallOrder(`meta:${id}`, async () => {
       const { update, event } = await getRoomPlane().call((store) => setMemberMeta(store, this.incarnation, id, write))
       this.replica.applyControl(event)
@@ -207,7 +195,7 @@ class RoomWrites {
     payload: unknown,
     track: string | null,
   ): Promise<{ sender: Sender; stamp: SenderStamp }> {
-    if (this.model.closed) throw roomClosedError(this.incarnation.id)
+    if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
     const sender = this.memberSender(from)
     const stamp = this.stampedSender(from, sender)
     const onBeforePublish = this.owner.guards?.onBeforePublish
@@ -218,7 +206,7 @@ class RoomWrites {
   /** `sender` with the meta seq it reflects, read before a guard waits: a meta
    *  write meanwhile takes the next seq. */
   private stampedSender(from: string, sender: Sender): SenderStamp {
-    const accepted = this.model.acceptedMeta(from) ?? this.localParticipants.get(from)?._acceptedMeta
+    const accepted = this.replica.model.acceptedMeta(from) ?? this.localParticipants.get(from)?._acceptedMeta
     assert(accepted !== undefined)
     const stamp: SenderStamp = { fromMeta: sender.meta, fromMetaSeq: accepted.seq }
     if (sender.identity !== null) stamp.fromIdentity = sender.identity
@@ -228,7 +216,7 @@ class RoomWrites {
 
   /** A member that left while its call waited has no sender to show a guard. */
   private memberSender(from: string): Sender {
-    const entry = this.model.entry(from)
+    const entry = this.replica.model.entry(from)
     if (entry) return senderSnapshot(from, entry.meta.object, entry.identity)
     const local = this.localParticipants.get(from)
     if (!local) throw participantLeftError()
@@ -294,7 +282,7 @@ class RoomWrites {
   /** The DM as steps of the call `store` is of: the reap that finding the recipient may
    *  do, its send guard, the send, and its after-send hook. */
   private async publishDmIn(store: RoomStore, { from, to, data, ackId, field }: DmInput): Promise<RoomSendReceipt> {
-    if (this.model.closed) throw roomClosedError(this.incarnation.id)
+    if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
     const inbox = inboxOf(this.incarnation.id, this.incarnation.inc, to)
     const dm = new ParticipantDm(inbox.lane, () => {
       const envelope: RoomDmEnvelope = {
@@ -319,9 +307,7 @@ class RoomWrites {
       payload = dm.encode()
     }
     const committed = await commitLane(store, inbox, payload, { required: hostedMembers(from, to) })
-    const receipt = acceptedOrThrow(this.incarnation.id, committed)
-    if (receipt.lost !== undefined) throw messageLostError()
-    const info: RoomSendReceipt = { seq: receipt.seq, timestamp: receipt.timestamp }
+    const info = deliveredOrThrow(this.incarnation.id, committed)
     const onAfterSend = this.owner.guards?.onAfterSend
     if (onAfterSend) await runAfterHook(() => onAfterSend(sender, target, data, info))
     return info
@@ -343,7 +329,7 @@ class RoomWrites {
   /** Its reads and writes, a reap of a lapsed lease among them, are steps of the call
    *  `store` is of; a lookup in the store runs `fits` before them. */
   private async resolveMember(id: string, store: RoomStore, fits: CommitFitsBeforeWriting): Promise<Sender | null> {
-    const entry = this.model.entry(id)
+    const entry = this.replica.model.entry(id)
     if (entry) return senderSnapshot(id, entry.meta.object, entry.identity)
     const [member] = await reapAndReadMembersById(store, this.incarnation, [id], fits)
     if (member === undefined) return null

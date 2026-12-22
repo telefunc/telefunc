@@ -57,6 +57,7 @@ import { fieldsOf, numberOf } from '../../shared/readers.js'
 
 /** `entries` in key order; `seq` counts the writes that made them, so it orders `update` events. */
 type StoredRoomMeta = { entries: RoomMetaEntry[]; seq: number }
+/** The whole meta, or the keys to merge into it, where an `undefined` value deletes the key. */
 type MetaWrite<Meta> = { replace: Meta } | { merge: Meta }
 type RoomMetaWrite = MetaWrite<RoomMeta>
 type MemberMetaWrite = MetaWrite<ParticipantMeta>

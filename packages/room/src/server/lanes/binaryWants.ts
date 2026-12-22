@@ -1,5 +1,5 @@
 export { emptyBinaryWants, binaryWantsCovers, applyBinaryWantChange, binaryWantChangesTo, forgetMemberWants }
-export type { TrackWants, BinaryWants }
+export type { TrackWants, BinaryWants, BinaryWant }
 
 import {
   EVERY_MEMBER,
@@ -11,6 +11,8 @@ import {
 } from '../../shared/binary.js'
 import { toggle } from '../../utils/sets.js'
 
+/** A want by itself, turned on or off by a `BinaryWantChange`. */
+type BinaryWant = Omit<BinaryWantChange, 'on'>
 /** Which of a publisher's tracks a holder wants: every track while `all`, and each of
  *  `tracks` either way (`DEFAULT_TRACK` selects the unnamed lane). */
 type TrackWants = { all: boolean; tracks: Set<TrackKey> }
@@ -64,27 +66,26 @@ function forgetMemberWants(wants: BinaryWants, member: string): boolean {
   return wants.members.delete(member)
 }
 
-/** The changes that make `wants` want exactly `pairs`, the ones turning a want off first. */
-function binaryWantChangesTo(wants: BinaryWants, pairs: readonly BinaryWantChange[]): BinaryWantChange[] {
+/** The changes that make `wants` hold exactly `pairs`, the ones turning a want off first. */
+function binaryWantChangesTo(wants: BinaryWants, pairs: readonly BinaryWant[]): BinaryWantChange[] {
   const wanted = new Map<string | EveryMember, Set<TrackKey | EveryTrack>>()
   for (const { member, track } of pairs) {
     const tracks = wanted.get(member) ?? new Set()
     wanted.set(member, tracks.add(track))
   }
-  const offs: BinaryWantChange[] = []
+  const changes: BinaryWantChange[] = []
   const turnOffUnwanted = (member: string | EveryMember, { all, tracks }: TrackWants) => {
     let held: Array<TrackKey | EveryTrack>
     if (all) held = [EVERY_TRACK, ...tracks]
     else held = [...tracks]
     for (const track of held) {
-      if (!wanted.get(member)?.delete(track)) offs.push({ member, track, on: false })
+      if (!wanted.get(member)?.delete(track)) changes.push({ member, track, on: false })
     }
   }
   turnOffUnwanted(EVERY_MEMBER, wants.everyMember)
   for (const [member, memberWants] of wants.members) turnOffUnwanted(member, memberWants)
-  const ons: BinaryWantChange[] = []
   for (const [member, tracks] of wanted) {
-    for (const track of tracks) ons.push({ member, track, on: true })
+    for (const track of tracks) changes.push({ member, track, on: true })
   }
-  return [...offs, ...ons]
+  return changes
 }

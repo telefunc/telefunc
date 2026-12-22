@@ -64,9 +64,8 @@ type LanePlanOptions = {
   incarnation: RoomIncarnation
   /** Read-only here: every change goes through the owner's methods. */
   model: RoomModel
-  /** What this process tells of its demand, which the plan sets as it plans. */
-  outgoingDemand: DemandReport
-  /** Where the demand lane delivers, and hears when it delivers and when it stops. */
+  /** Where the demand lane delivers, and hears when it delivers and when it stops, with
+   *  what this process tells of its demand, which the plan sets as it plans. */
   demandExchange: DemandExchange
   /** Who is at each page here, which the plan tells with the demand. */
   pages: PageIndex
@@ -127,12 +126,12 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
   private readonly demandExchange: DemandExchange
   private readonly pages: PageIndex
 
-  constructor({ owner, roles, incarnation, model, outgoingDemand, demandExchange, pages }: LanePlanOptions) {
+  constructor({ owner, roles, incarnation, model, demandExchange, pages }: LanePlanOptions) {
     this.owner = owner
     this.roles = roles
     this.incarnation = incarnation
     this.model = model
-    this.outgoingDemand = outgoingDemand
+    this.outgoingDemand = demandExchange.outgoingDemand
     this.demandExchange = demandExchange
     this.pages = pages
     this.lanes = new BinaryLanes({ laneOwner: this, model })
@@ -154,10 +153,6 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
 
   get semanticReady(): Promise<void> {
     return this.semantic.ready
-  }
-
-  inboxOf(member: string): LaneSubscription | undefined {
-    return this.inbox.get(member)
   }
 
   /** Plans everything in the next planning pass, resolving once it ends. */
@@ -231,9 +226,9 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     if (everyMember || wasEveryMember) this.queued.tracks.add(track)
   }
 
-  /** Who is at a page here changed: the next planning pass tells it. */
+  /** Who is at a page here may have changed: the next planning pass tells it. */
   attributionChanged(): void {
-    this.schedulePlan()
+    if (this.pages.changed) this.schedulePlan()
   }
 
   /** A member joined, or which holders suppress it changed: the next planning pass recounts it. */
@@ -243,10 +238,12 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     this.updateLanes()
   }
 
-  /** A member this instance admits gets its inbox, which the member's join registers. */
-  memberOwned(member: string): void {
+  /** A member this instance admits gets its inbox, which the member's join registers;
+   *  returns its readiness, none where the room closed. */
+  memberOwned(member: string): Promise<void> | undefined {
     this.openInbox(member, 'operation')
     this.syncLanes()
+    return this.inbox.get(member)?.ready
   }
 
   /** A member left, or this instance no longer owns it. */
@@ -355,11 +352,6 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     this.syncLanes()
   }
 
-  /** Tells the demand lane who is at each page that changed, a slice at a time. */
-  private async reportPages(slice: Slice): Promise<void> {
-    for (const _ of this.pages.report(this.outgoingDemand)) if (slice.over) await slice.next()
-  }
-
   /** Plans what is queued once the current turn's changes are in, then who is at the
    *  pages that changed, then tells the changed demand. Each round runs in
    *  `ROOM_PLAN_SLICE_MS` slices, so timers and I/O run between slices; what is queued
@@ -378,9 +370,9 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
         } else if (!isEmpty(plan)) {
           await this.planRound(slice, plan)
         } else if (this.pages.changed) {
-          await this.reportPages(slice)
+          for (const _ of this.pages.report(this.outgoingDemand)) if (slice.over) await slice.next()
         } else if (this.outgoingDemand.changed) {
-          while (!this.outgoingDemand.tellUntil(slice.end)) await slice.next()
+          for (const _ of this.outgoingDemand.tellChanges()) if (slice.over) await slice.next()
         } else {
           return
         }
@@ -679,7 +671,9 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     this.queued.tracks.add(track)
   }
 
-  onLaneRecovered(): void {
+  /** The view's catch-up reads what the lane dropped. An ended lane isn't subscribed
+   *  again: the catch-up finds a dropped incarnation's close. */
+  onDeliveriesLost(): void {
     this.owner.laneEvent('deliveries-lost')
   }
 
@@ -701,12 +695,6 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     this.lanes.lanePending(lane, pending)
     if (pending || !lane.wanted) return
     this.schedulePlan()
-  }
-
-  /** An ended lane isn't subscribed again: the view's catch-up finds a
-   *  dropped incarnation's close. */
-  onLaneEnded(): void {
-    this.owner.laneEvent('deliveries-lost')
   }
 }
 

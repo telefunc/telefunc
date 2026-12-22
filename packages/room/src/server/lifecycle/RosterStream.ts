@@ -52,15 +52,10 @@ class RosterStream {
     this.clients = clients
   }
 
-  /** Whether a client of the view was sent every member it holds, as it holds them:
-   *  no roster reconciles into it unsent. */
-  get settled(): boolean {
-    return !this.reconciling
-  }
-
-  /** Whether `client` was sent every member: no roster streams to it. */
+  /** Whether `client` was sent every member the view holds, as it holds them: no roster
+   *  reconciles into the view unsent, and none streams to the client. */
   sentTo(client: RosterClient): boolean {
-    return !this.streamOf.has(client)
+    return !this.reconciling && !this.streamOf.has(client)
   }
 
   /** The roster to a client that follows the room from now on. */
