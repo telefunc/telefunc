@@ -15,10 +15,10 @@ import type { RoomHandle } from './RoomHandle.js'
 import type { FramedPublish } from './RoomWrites.js'
 import type { ServerLocalParticipant } from './ServerLocalParticipant.js'
 import {
-  decodeRoomDeclaration,
   decodeParticipantFrame,
   decodeParticipantRequest,
   decodeParticipantWantParts,
+  decodeRoomDeclaration,
   isRoomRequest,
   pageFrameMessage,
 } from './requests.js'
@@ -132,11 +132,8 @@ class RoomParticipantStub implements BroadcastEndOwner {
       return roomResult(this.handleRequest(decodeParticipantRequest(message)))
     }
     const declaration = decodeRoomDeclaration(message)
-    if (declaration.__r === 'presence') {
-      this.takePresence(declaration.entries, declaration.seq)
-    } else {
-      this.dmReplies.settle(declaration.ackId, declaration.reply)
-    }
+    if (declaration.__r === 'presence') this.takePresence(declaration.entries, declaration.seq)
+    else this.dmReplies.settle(declaration)
     return undefined
   }
 
@@ -192,8 +189,8 @@ class RoomParticipantStub implements BroadcastEndOwner {
       closeAfterReconnectWindow(this.end)
     })
 
-    this.end.onDisconnect(() => participant._setHolderConnected(false))
-    this.end.onReconnect(() => participant._setHolderConnected(true))
+    this.end.onDisconnect(() => this.room.setMemberConnected(participant.id, false))
+    this.end.onReconnect(() => this.room.setMemberConnected(participant.id, true))
     this.end.onClose(() => {
       this.presenceTick.stop()
       this.room.replica.leavePage(this)
@@ -202,7 +199,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
       unlistenMeta()
       unlistenLeave()
       this.dmReplies.drop()
-      if (!this.left) void participant._releaseHolder()
+      if (!this.left) void this.room.removeDepartedMember(participant.id)
     })
   }
 
@@ -272,7 +269,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
 
   /** Its close waits for the reply's commit, as a room stub's does (`awaitDmReply`). */
   trackReply(replied: Promise<void>): void {
-    if (!this.end.isClosed) markHandled(this.end.trackAck(replied))
+    if (!this.end.isClosed) void markHandled(this.end.trackAck(replied))
   }
 
   /** A closed stub's client gets nothing: a body sent after an overflow

@@ -17,6 +17,10 @@ import { assert } from '../utils/assert.js'
  *  wait for good. There deliveries go on, and the runtime's own limits are what end a
  *  listener that never stops answering. */
 const TURNS_OUTLIVE_REQUESTS = !isCloudflareWorkers()
+/** How many commits go before those from the next microtask on wait for the next turn:
+ *  about 10 ms of them. */
+let COMMITS_BETWEEN_TURNS = Infinity
+if (TURNS_OUTLIVE_REQUESTS) COMMITS_BETWEEN_TURNS = 1024
 
 /** Deliveries in seq order: a commit made inside one is delivered after it. */
 class MemoryDeliveries {
@@ -69,23 +73,12 @@ class MemoryDeliveries {
   }
 }
 
-type MemoryCommitQueueOptions = {
-  /** How many commits go before those from the next microtask on wait for the next turn. */
-  commitsBetweenTurns: number
-}
-
 /** The in-memory driver's commits, delivered in order, a turn's worth at a time. */
 class MemoryCommitQueue {
   private readonly deliveries = new MemoryDeliveries()
-  private readonly commitsBetweenTurns: number
   private commitsSinceTurn = 0
   /** Deliveries a microtask is yet to queue. */
   private queuing = 0
-
-  constructor({ commitsBetweenTurns }: MemoryCommitQueueOptions) {
-    if (TURNS_OUTLIVE_REQUESTS) this.commitsBetweenTurns = commitsBetweenTurns
-    else this.commitsBetweenTurns = Infinity
-  }
 
   /** Adds `receiver` to `key`'s subscribers: ready once what was committed
    *  before it is delivered, as a network subscriber hears its confirmation
@@ -134,7 +127,7 @@ class MemoryCommitQueue {
    *  which only something left waiting ends. A synchronous loop is no such chain and
    *  can't be interrupted anyway, so it goes on. */
   private countCommit(): void {
-    if (++this.commitsSinceTurn !== this.commitsBetweenTurns) return
+    if (++this.commitsSinceTurn !== COMMITS_BETWEEN_TURNS) return
     queueMicrotask(this.holdCommits)
     // Now: a producer's next turn, which it schedules once its loop ends, finds the hold over.
     nextTurn(this.deliveries.drain)

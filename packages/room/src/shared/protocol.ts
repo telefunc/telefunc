@@ -5,7 +5,6 @@ export type {
   RoomSnapshotMetadata,
   ParticipantStubMetadata,
   RemoteParticipantMetadata,
-  RoomEnvelope,
   RoomRosterEvent,
   RoomJoinedEvent,
   RoomDemandEvent,
@@ -139,7 +138,6 @@ type RoomDataEvent = { __r: 'data'; from: string; data: unknown } & Partial<Send
 /** What a client sends upward to publish. Its instance verifies membership
  *  and stamps `fromMeta`. */
 type RoomDataPublish = { __r: 'data'; from: string; data: unknown; retain?: boolean }
-type RoomEnvelope = RoomCtrlEnvelope | RoomDataEvent
 
 /** Sent once a roster read corrected a drift, a part per frame, numbered from 0, each
  *  part reflecting every event relayed before it; `more` on all but the last. `rewound`:

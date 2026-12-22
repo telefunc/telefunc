@@ -54,9 +54,8 @@ class CallTimedOut extends Error {
 /** A Durable Object call that is made again where it failed as Cloudflare says
  *  to retry, from its first attempt on. */
 class TransientRetry {
-  private readonly startedAt = Date.now()
   /** When an attempt's call stops being waited for: the window's end. */
-  readonly deadline = this.startedAt + CLOUDFLARE_RETRY_WINDOW_MS
+  readonly deadline = Date.now() + CLOUDFLARE_RETRY_WINDOW_MS
   private failures = 0
   private lastError: unknown = undefined
   private expired = false
@@ -64,7 +63,7 @@ class TransientRetry {
   /** Makes an attempt's call, where it is made: one that would start past the window
    *  isn't, and rejects with the last failure. */
   attempt<T>(call: () => Promise<T>): Promise<T> {
-    if (this.failures === 0 || Date.now() - this.startedAt < CLOUDFLARE_RETRY_WINDOW_MS) {
+    if (this.failures === 0 || Date.now() < this.deadline) {
       return call()
     }
     this.expired = true
@@ -103,14 +102,10 @@ function isOverloaded(error: unknown): boolean {
 
 function carriedError(error: unknown): CarriedError {
   const marks: ErrorMarks = {}
-  if (typeof error === 'object' && error !== null) {
-    if (hasProp(error, 'remote', 'boolean')) marks.remote = error.remote
-    if (hasProp(error, 'retryable', 'boolean')) marks.retryable = error.retryable
-    if (hasProp(error, 'overloaded', 'boolean')) marks.overloaded = error.overloaded
-    if (hasProp(error, 'durableObjectId', 'string')) {
-      marks.durableObjectId = error.durableObjectId
-    }
-  }
+  if (hasProp(error, 'remote', 'boolean')) marks.remote = error.remote
+  if (hasProp(error, 'retryable', 'boolean')) marks.retryable = error.retryable
+  if (hasProp(error, 'overloaded', 'boolean')) marks.overloaded = error.overloaded
+  if (hasProp(error, 'durableObjectId', 'string')) marks.durableObjectId = error.durableObjectId
   return { error, marks }
 }
 

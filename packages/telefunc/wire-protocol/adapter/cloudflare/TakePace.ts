@@ -8,7 +8,8 @@ import { RecentLeast } from '../../flowControl/RecentLeast.js'
 const LATE_MS = 150
 
 type Take = { readonly frames: readonly unknown[] }
-type Sent = { at: number; behind: boolean; sole: boolean }
+/** `sampleRound`: whether its answer shows the round, as none of ours kept it waiting. */
+type Sent = { at: number; sampleRound: boolean }
 
 /** Paces one carrier's takes. While the peer answers in time, takes go freely. Once one
  *  is late, the carrier is behind, and a take goes only while fewer frames are in flight
@@ -63,13 +64,14 @@ class TakePace {
   }
 
   sent(take: Take, now: number): void {
-    this.flight.set(take, { at: now, behind: this.behind, sole: this.flight.size === 0 })
+    const sampleRound = !this.behind || this.flight.size === 0
+    this.flight.set(take, { at: now, sampleRound })
   }
 
   answered(take: Take, now: number): void {
     const sent = this.remove(take)
     const rtt = now - sent.at
-    if (!sent.behind || sent.sole) this.round.add(rtt, now)
+    if (sent.sampleRound) this.round.add(rtt, now)
     // Answers that come together, as workerd's output gate lets them go, don't show how
     // fast the peer serves.
     if (now > this.answeredAt) this.serve.add((now - this.answeredAt) / take.frames.length, now)

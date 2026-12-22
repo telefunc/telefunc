@@ -43,7 +43,6 @@ class RoomError extends Error {
     super(message)
     this.name = 'RoomError'
     this.code = code
-    Object.setPrototypeOf(this, new.target.prototype)
   }
 
   static [Symbol.hasInstance](thing: unknown): boolean {

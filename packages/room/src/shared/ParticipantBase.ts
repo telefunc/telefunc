@@ -4,7 +4,6 @@ export type { ParticipantBaseOptions, MemberLink }
 import { parse } from '@brillout/json-serializer/parse'
 import { stringify } from '@brillout/json-serializer/stringify'
 import {
-  invokeChannelListener,
   markHandled,
   type ChannelPublishAck,
   type TELEFUNC_SHIELDS,
@@ -18,20 +17,20 @@ import {
 import { Abort } from 'telefunc/client'
 import { assert, assertUsage } from '../utils/assert.js'
 import { ROOM_PRESENCE_MAX_BYTES } from './constants.js'
-import { makeDisposer, replayToLateListener, type ListenerOptions } from './disposer.js'
+import { fireAll, makeDisposer, replayToLateListener, type ListenerOptions } from './disposer.js'
 import { DM_FAILURE, participantLeftError } from './errors.js'
 import {
   assertKnownOptions,
   assertPublishOptions,
-  mergeAttributes,
   ownLeaveCause,
   ownDelivered,
+  ownDeliveredCause,
   ownMetaArgument,
   ownMetadata,
   recipientId,
   senderSnapshot,
 } from './arguments.js'
-import { MemberMeta, type MetaRewinds, type MetaWrite } from './MemberMeta.js'
+import { MemberMeta, mergeAttributes, wholeUpdate, type MetaRewinds, type MetaWrite } from './MemberMeta.js'
 import { freezeMeta } from './freezeMeta.js'
 import { metaOf } from './readers.js'
 import { localParticipantKey, type LocalBacking } from './participantFields.js'
@@ -84,6 +83,10 @@ interface MemberLink {
   /** Resolves once the room performed it and this side applied what it changed for the
    *  member: its accepted meta, or its leave, which ends the participant. */
   request(from: string, req: MemberRequest): Promise<unknown>
+  /** The participants of the room it lists its watchers by, as this side holds them: it
+   *  shows them in the room's order, reads them again when the room's model changes
+   *  version, and follows the room's changes. */
+  readonly remotes: RoomRemotes
 }
 
 /** Its presence, as the app reads it and as it is sent. */
@@ -130,9 +133,8 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
   private allTracksStale = true
   /** The version of its room's roster the entries were read at. */
   private demandRosterVersion = -1
-  /** The entries that changed since `shownDemand` was made: each its new entry, `null`
-   *  for one that went, and whether `shownDemand` lists its track. */
-  private readonly listChanges = new Map<TrackKey, { entry: TrackDemand | null; listed: boolean }>()
+  /** The tracks whose entry changed since `shownDemand` was made, and whether it lists each. */
+  private readonly listChanges = new Map<TrackKey, boolean>()
   private demandChanges = 0
   private disconnectListeners: Listeners<() => unknown> | null = null
   private reconnectListeners: Listeners<() => unknown> | null = null
@@ -146,6 +148,8 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
   private metaWrites = 0
   private _presence: OwnPresence | null = null
   protected readonly link: Link
+  /** `_reportError`, bound once for every listener call. */
+  private readonly reportError = (error: unknown) => this._reportError(error)
 
   constructor({ participant, rewinds, link }: ParticipantBaseOptions<Link>) {
     this.id = participant.id
@@ -162,17 +166,8 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
 
   /** @internal The member's whole meta and its seq, which a client that attaches again is sent. */
   get _acceptedMeta(): WholeMemberUpdate {
-    const update: WholeMemberUpdate = {
-      meta: this.memberMeta.object,
-      seq: this.memberMeta.seq,
-    }
-    if (!this.memberMeta.connected) update.disconnected = true
-    return update
-  }
-
-  /** The connection of the page holding this member, as the room accepted it. */
-  protected get _acceptedConnected(): boolean {
-    return this.memberMeta.connected
+    const { seq, object, connected } = this.memberMeta
+    return wholeUpdate(seq, object, !connected)
   }
 
   /** @internal A meta update the room accepted, applied in seq order; whether it
@@ -409,7 +404,7 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
   }
 
   private fireInbox(msg: InboxMessage): void {
-    this.fireAll(this.messageListeners, msg.data, this.inboxSender(msg))
+    fireAll(this.messageListeners, [msg.data, this.inboxSender(msg)], this.reportError)
   }
 
   /** Channel's rule (`soleAnswer`) picks the reply. An `Abort()` the handler
@@ -428,10 +423,8 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     return { ok: true, value: answer }
   }
 
-  /** The live room-backed sender, when this flavor has a room view. */
-  protected _resolveSender(_id: string): Sender | null {
-    return null
-  }
+  /** The live room-backed sender, where its link has a room view. */
+  protected abstract _resolveSender(id: string): Sender | null
 
   /** Who receives each of its tracks, by track name: each entry the same object until its
    *  watchers or count change, and the list the same array until an entry does. */
@@ -460,7 +453,7 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
   /** Reads again the entries of the tracks that may have changed, and only those: every
    *  one where its room's roster changed since. */
   private refreshDemand(): void {
-    const rosterVersion = this._remotes.state.model.version
+    const rosterVersion = this.link.remotes.state.model.version
     if (rosterVersion !== this.demandRosterVersion) this.allTracksStale = true
     this.demandRosterVersion = rosterVersion
     const watches = this.watchesNow
@@ -475,9 +468,9 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
       if (entry === undefined) this.demandEntries.delete(key)
       else this.demandEntries.set(key, entry)
       // A track the list doesn't show that went again changes nothing in it.
-      const listed = this.listChanges.get(key)?.listed ?? was !== undefined
+      const listed = this.listChanges.get(key) ?? was !== undefined
       if (entry === undefined && !listed) this.listChanges.delete(key)
-      else this.listChanges.set(key, { entry: entry ?? null, listed })
+      else this.listChanges.set(key, listed)
       this.demandChanges++
     }
     this.allTracksStale = false
@@ -498,13 +491,15 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
   /** `shownDemand` with `listChanges` in it, in track order: the changes,
    *  sorted, merged into it in one pass. */
   private demandList(): TrackDemand[] {
-    const changes = Array.from(this.listChanges, ([key, { entry }]) => ({ track: publicTrack(key), entry })).sort(
-      byTrack,
-    )
+    const changed = Array.from(this.listChanges.keys(), (key) => ({
+      track: publicTrack(key),
+      entry: this.demandEntries.get(key),
+    }))
+    const changes = changed.sort(byTrack)
     const list: TrackDemand[] = []
     let next = 0
     const addChange = ({ entry }: (typeof changes)[number]) => {
-      if (entry !== null) list.push(entry)
+      if (entry !== undefined) list.push(entry)
       next++
     }
     for (const shown of this.shownDemand) {
@@ -554,7 +549,7 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
 
   /** The participants `watch` names as its room lists them, and how many receive the track. */
   private watchersIn({ watchers, pages }: TrackWatch): TracksWatchers {
-    return { watchers: this._remotes.shownOf(watchers), watcherCount: watchers.size + pages.size }
+    return { watchers: this.link.remotes.shownOf(watchers), watcherCount: watchers.size + pages.size }
   }
 
   /** @internal Who receives each of its tracks, as the room told it. */
@@ -565,17 +560,13 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     if (this._left) return NO_WATCHES
     return this._watches
   }
-  /** The participants of the room it lists its watchers by, as this side holds them: it
-   *  shows them in the room's order, reads them again when the room's model changes
-   *  version, and follows the room's changes. */
-  protected abstract get _remotes(): RoomRemotes
 
   onChange(callback: () => void, options?: ListenerOptions): () => void {
     if (this._left || options?.signal?.aborted) return makeDisposer()
     const listeners = (this.changeListeners ??= new Listeners())
     if (listeners.size === 0) {
       this.seen = this.shown()
-      this.stopObservingChanges = this._remotes.state.onChange(() => this._changed(), undefined, 'app')
+      this.stopObservingChanges = this.link.remotes.state.onChange(() => this._changed(), undefined, 'app')
     }
     const remove = listeners.add(callback)
     return makeDisposer(
@@ -609,7 +600,7 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     if (seen?.meta === now.meta && seen.connected === now.connected && seen.demand === now.demand) {
       return
     }
-    this.fireAll(this.changeListeners)
+    fireAll(this.changeListeners, [], this.reportError)
   }
 
   private shown(): Shown {
@@ -628,19 +619,19 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
   /** @internal */
   _onDisconnected(): void {
     this._changed()
-    this.fireAll(this.disconnectListeners)
+    fireAll(this.disconnectListeners, [], this.reportError)
   }
 
   /** @internal */
   _onReconnected(): void {
     this._changed()
-    this.fireAll(this.reconnectListeners)
+    fireAll(this.reconnectListeners, [], this.reportError)
   }
 
   onLeave(callback: (cause: LeaveCause) => void, options?: ListenerOptions): () => void {
-    if (this.leftCause)
-      return replayToLateListener(callback, [this.leftCause], options, (err) => this._reportError(err))
-    return this.register((this.leaveListeners ??= new Listeners()), callback, options)
+    const taking = (cause: LeaveCause) => callback(ownDeliveredCause(cause))
+    if (this.leftCause) return replayToLateListener(taking, [this.leftCause], options, this.reportError)
+    return this.register((this.leaveListeners ??= new Listeners()), taking, options)
   }
 
   /** @internal */
@@ -655,7 +646,7 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     this.pendingInbox = null
     this.pendingInboxBytes = 0
     if (held) for (const entry of held) entry.ackResolve?.(DM_FAILURE.left)
-    this.fireAll(this.leaveListeners, ownedCause)
+    fireAll(this.leaveListeners, [ownedCause], this.reportError)
     for (const unlisten of this.listenerCleanups ?? []) unlisten()
   }
 
@@ -666,16 +657,7 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
   private register<T>(list: Listeners<T>, cb: T, options: ListenerOptions | undefined): () => void {
     if (options?.signal?.aborted) return makeDisposer()
     const remove = list.add(cb)
-    return makeDisposer(() => void remove(), (this.listenerCleanups ??= new Set()), options?.signal)
-  }
-
-  private fireAll<Args extends unknown[]>(
-    listeners: Listeners<(...args: Args) => unknown> | null,
-    ...args: Args
-  ): void {
-    for (const { listener } of listeners?.list() ?? []) {
-      if (listener) invokeChannelListener(listener, args, (err) => this._reportError(err))
-    }
+    return makeDisposer(remove, (this.listenerCleanups ??= new Set()), options?.signal)
   }
 }
 

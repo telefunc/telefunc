@@ -491,9 +491,9 @@ function heldSendBytes(bytes: number): number {
   return heldFrameBytes(bytes + HEADER)
 }
 
-/** What `bytes` held for a send, a frame kept or a payload queued, hold in all. */
-function heldFrameBytes(bytes: number): number {
-  return bytes + HELD_SEND_OVERHEAD_BYTES
+/** What `bytes` held for `count` sends, frames kept or payloads queued, hold in all. */
+function heldFrameBytes(bytes: number, count = 1): number {
+  return bytes + count * HELD_SEND_OVERHEAD_BYTES
 }
 
 /** What an answer of `result` holds in a replay, or while its page is away. */

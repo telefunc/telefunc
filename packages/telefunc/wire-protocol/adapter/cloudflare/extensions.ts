@@ -9,14 +9,12 @@ export {
   CLOUDFLARE_BUCKETS,
 }
 export type {
-  CloudflareExtension,
   CloudflareExtensionDurableObject,
   CloudflareExtensionKit,
-  CloudflareExtensionMethods,
-  CloudflareLinks,
   CloudflareMember,
   CloudflarePlaneKit,
   CloudflareRegions,
+  MemberPlacement,
   TelefuncExtensionNamespace,
 }
 
@@ -24,7 +22,7 @@ import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { assertUsage } from '../../../utils/assert.js'
 import { servePlane } from '../../backend/driver.js'
 import type { BackendReceiver, BroadcastRoute, PlaneKey, PlaneOf, PlaneServer } from '../../backend/driver.js'
-import { currentCloudflareSession } from './session.js'
+import { currentBroadcastMember } from './session.js'
 import { DEFAULT_BROADCAST_BUCKETS } from './routing.js'
 import type { Links } from './Links.js'
 import type { BroadcastDelivery, TelefuncExtensionStub } from './linkProtocol.js'
@@ -36,7 +34,6 @@ import type { DurableStorage } from './sqlStorage.js'
 /** The Telefunc Durable Object binding, as an extension calls it. */
 type TelefuncExtensionNamespace = {
   idFromName(name: string): unknown
-  idFromString(id: string): unknown
   /** `locationHint` places the Durable Object near a bucket on its first `get()`. */
   get(id: unknown, options?: { locationHint?: string }): TelefuncExtensionStub
 }
@@ -44,20 +41,20 @@ type TelefuncExtensionNamespace = {
 /** The buckets a Durable Object can be placed in, by `locationHint`. */
 const CLOUDFLARE_BUCKETS: readonly string[] = DEFAULT_BROADCAST_BUCKETS
 
+/** A member DO, by id, and the bucket its session was placed in, as it was stored or
+ *  sent: `forward()` checks each bucket once. */
+type MemberPlacement = { member: string; bucket: string }
+
 /** Broadcast's regions, as an extension's Durable Object sends through them. */
 type CloudflareRegions = {
   /** Sends to session DOs through relays where needed; a relay waits for its members only
    *  for owed deliveries. */
-  forward(
-    key: string,
-    delivery: BroadcastDelivery,
-    members: Iterable<{ member: string; bucket: string }>,
-  ): Promise<void>
+  forward(key: string, delivery: BroadcastDelivery, members: Iterable<MemberPlacement>): Promise<void>
 }
 
 type CloudflareLinks = {
   call: Links['call']
-  pausedFor(target: string): number
+  pausedFor: Links['pausedFor']
 }
 
 /** What an extension's Durable Object gets from Telefunc. */
@@ -169,7 +166,7 @@ function getCloudflareExtension(name: string): CloudflareExtension | undefined {
 
 /** The Broadcast member of the session Durable Object whose call this is, undefined outside one. */
 function currentCloudflareMember(): CloudflareMember | undefined {
-  return currentCloudflareSession()?.broadcast
+  return currentBroadcastMember()
 }
 
 /** A Cloudflare driver's `hostKey()`: core asks it at each subscribe, which a session

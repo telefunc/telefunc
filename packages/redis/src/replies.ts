@@ -78,6 +78,5 @@ function eachTriple(
 
 /** A script's JSON reply, its shape still to be read. */
 function json(reply: unknown): unknown {
-  const value: unknown = JSON.parse(text(reply))
-  return value
+  return JSON.parse(text(reply))
 }

@@ -241,9 +241,7 @@ class AuthoritySync {
    *  read settles it at once. A view the lane doesn't deliver to, or a first roster,
    *  which narrates nothing, waits for nothing. */
   private async deliveryBehind(): Promise<boolean> {
-    if (!this.model.rosterKnown || !this.lanePlan.observing || !this.lanePlan.controlEstablished) {
-      return false
-    }
+    if (!this.current()) return false
     const [mark, baseline] = await Promise.all([this.controlMark(getRoomPlane().direct), this.subscriptionBaseline()])
     if (mark <= Math.max(baseline, this.received)) return false
     const reached = createDeferred<boolean>()
@@ -258,9 +256,11 @@ class AuthoritySync {
 
   /** The current subscription's baseline, read again after a failed read. */
   private subscriptionBaseline(): Promise<number> {
-    const read = (this.baseline ??= this.controlMark(getRoomPlane().direct))
-    void this.forgetFailedBaseline(read)
-    return read
+    if (this.baseline === null) {
+      this.baseline = this.controlMark(getRoomPlane().direct)
+      void this.forgetFailedBaseline(this.baseline)
+    }
+    return this.baseline
   }
 
   private async forgetFailedBaseline(read: Promise<number>): Promise<void> {
@@ -307,7 +307,8 @@ class AuthoritySync {
     try {
       const roster = await reapAndReadRoster(store, this.incarnation)
       const listed = new Set(roster.members.map((member) => member.id))
-      const unlisted = [...this.model.memberIds()].filter((id) => !listed.has(id))
+      const unlisted: string[] = []
+      for (const id of this.model.memberIds()) if (!listed.has(id)) unlisted.push(id)
       const [departing, behind] = await Promise.all([
         readLeaveCauses(store, this.incarnation, unlisted),
         this.deliveryBehind(),

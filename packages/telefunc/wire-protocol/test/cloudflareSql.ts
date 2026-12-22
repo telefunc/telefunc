@@ -8,16 +8,14 @@ const nodeSqlite: typeof import('node:sqlite') | null = await import('node:sqlit
 const hasNodeSqlite = nodeSqlite !== null
 
 /** A Durable Object's SQLite storage over node:sqlite, as far as Telefunc uses it: a blob is bound and read as
- *  Cloudflare's storage does, as an ArrayBuffer. Records the plan of each read. */
-function sqliteStorage(): { storage: DurableStorage & { getAlarm(): Promise<number | null> }; plans: string[] } {
+ *  Cloudflare's storage does, as an ArrayBuffer. */
+function sqliteStorage(): DurableStorage & { getAlarm(): Promise<number | null> } {
   if (!nodeSqlite) throw new Error(`node:sqlite needs Node 22.5 or later, and this is Node ${process.versions.node}`)
   const db = new nodeSqlite.DatabaseSync(':memory:')
-  const plans: string[] = []
   const sql = {
     exec(query: string, ...values: SqlBinding[]): SqlCursor {
       const bindings = values.map(binding)
       if (/^\s*SELECT/i.test(query)) {
-        for (const step of db.prepare(`EXPLAIN QUERY PLAN ${query}`).all(...bindings)) plans.push(planDetail(step))
         return cursor(
           db
             .prepare(query)
@@ -41,7 +39,7 @@ function sqliteStorage(): { storage: DurableStorage & { getAlarm(): Promise<numb
     },
   }
   let alarm: number | null = null
-  const storage = {
+  return {
     sql,
     getAlarm: async () => alarm,
     setAlarm: async (at: number) => void (alarm = at),
@@ -58,7 +56,6 @@ function sqliteStorage(): { storage: DurableStorage & { getAlarm(): Promise<numb
       }
     },
   }
-  return { storage, plans }
 }
 
 /** As Cloudflare's cursor: `one()` throws unless there is exactly one row; `rowsWritten` counts the rows changed. */
@@ -100,10 +97,4 @@ function sqlValue(column: string, value: SQLOutputValue): SqlValue {
   if (typeof value === 'bigint')
     throw new Error(`The column '${column}' read a bigint, which Cloudflare's storage never does`)
   return value
-}
-
-function planDetail(step: Record<string, SQLOutputValue>): string {
-  const { detail } = step
-  if (typeof detail !== 'string') throw new Error('A query plan step has no detail')
-  return detail
 }

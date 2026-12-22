@@ -8,13 +8,12 @@ import type { LaneId, RetainedOf } from '../backend/contract.js'
 import { hostLocal, type OrderingInfo, type PublishBody } from 'telefunc/__internal'
 import type { RoomStore } from '../backend/RoomStore.js'
 import { EVERY_MEMBER, EVERY_TRACK, decodeBinaryFrame, type BinaryWantChange } from '../shared/binary.js'
-import { ROOM_MEMBER_TRACKS_MAX } from '../shared/constants.js'
 import { DemandExchange } from './lanes/DemandExchange.js'
 import { PresenceExchange } from './lanes/PresenceExchange.js'
 import { RoomDemand } from './lanes/RoomDemand.js'
 import { PublishedTracks } from './lanes/PublishedTracks.js'
 import { PageIndex, type PageEnd } from './lanes/PageIndex.js'
-import { DM_FAILURE, RoomError } from '../shared/errors.js'
+import { DM_FAILURE } from '../shared/errors.js'
 import { joinedMember, leaveCauseFromWire, leaveCauseToWire, watchStates } from '../shared/protocol.js'
 import type { MemberMetaUpdate, MemberWants, RoomCtrlEnvelope, SenderStamp } from '../shared/protocol.js'
 import type { RoomConfigRecord, RoomDmAckEnvelope, RoomIncarnation } from './common/protocol.js'
@@ -108,7 +107,6 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     return replica
   }
 
-  readonly id: string
   readonly incarnation: RoomIncarnation
   readonly model: RoomModel
   private readonly incomingDemand: RoomDemand
@@ -156,7 +154,6 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   }
 
   private constructor({ incarnation, stored, seed }: RoomReplicaOptions) {
-    this.id = incarnation.id
     this.incarnation = incarnation
     this.hosting = new RoomHosting({ incarnation })
     this.model = new RoomModel({
@@ -172,26 +169,22 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     })
     this.demandExchange = new DemandExchange({ incarnation, incomingDemand: this.incomingDemand })
     const { model, demandExchange } = this
-    const { outgoingDemand } = demandExchange
-    const presenceExchange = new PresenceExchange({
+    this.presenceExchange = new PresenceExchange({
       incarnation,
       model,
-      instance: outgoingDemand.instance,
+      instance: demandExchange.outgoingDemand.instance,
     })
-    this.presenceExchange = presenceExchange
-    const pages = (this.pages = new PageIndex({ model }))
-    const roles = this.roles
+    this.pages = new PageIndex({ model })
     this.lanePlan = new LanePlan({
       owner: this,
-      roles,
+      roles: this.roles,
       incarnation,
       model,
-      outgoingDemand,
       demandExchange,
-      presenceExchange,
-      pages,
+      presenceExchange: this.presenceExchange,
+      pages: this.pages,
     })
-    const lanePlan = this.lanePlan
+    const { lanePlan } = this
     this.roster = new RosterStream({ model, clients: this.rosterClients })
     this.authority = new AuthoritySync({
       owner: this,
@@ -200,17 +193,15 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
       model,
       lanePlan,
     })
-    const authority = this.authority
     this.heartbeat = new RoomHeartbeat({
       hosting: this.hosting,
       incarnation,
       model,
       lanePlan,
-      outgoingDemand,
       demandExchange,
-      authority,
+      authority: this.authority,
     })
-    this.staleReads = new StaleReads({ roomId: incarnation.id, model, lanePlan })
+    this.staleReads = new StaleReads({ model, lanePlan })
   }
 
   /** A new handle on this view, given the parts of it a handle and its
@@ -241,15 +232,10 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.staleReads.read()
   }
 
-  /** A handle's listeners changed. */
-  listenersChanged(handle: RoomHandle): void {
-    this.reconsider(handle)
-  }
-
   /** Keeps `served`, `receivers` and the roles the lane plan reads current with the
    *  handle. Every transition of a handle runs it after the handle changed (the rule is
    *  beside `RoomHandle`'s collections). */
-  private reconsider(handle: RoomHandle): void {
+  handleChanged(handle: RoomHandle): void {
     handle.syncFields()
     const tailHeld = handle.holdsTail()
     const served = handle.isObserved() || tailHeld
@@ -272,7 +258,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   }
 
   own(member: string, handle: RoomHandle): void {
-    this.reconsider(handle)
+    this.handleChanged(handle)
     this.pageEndChanged(handle.local, member)
     this.owners.set(member, handle)
     // A member's id is fresh at each join, so its inbox starts before seq 1.
@@ -282,7 +268,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
 
   /** The handle let the member go: it owns it here no more, and the member's lanes follow. */
   release(member: string, handle: RoomHandle): void {
-    this.reconsider(handle)
+    this.handleChanged(handle)
     this.disown(member, handle)
     this.lanePlan.memberReleased(member)
   }
@@ -299,7 +285,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   /** The handle's stub attached at the page `page` names: its view is
    *  written and its wants planned. */
   attachStub(handle: RoomHandle, stub: RoomStub, page: string): void {
-    this.reconsider(handle)
+    this.handleChanged(handle)
     this.stubs.add(stub)
     this.rosterClients.add(stub)
     this.hosting.hostView(stub.end)
@@ -325,7 +311,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
 
   /** The handle's stub detached: its view is removed and its wants dropped. */
   detachStub(handle: RoomHandle, stub: RoomStub): void {
-    this.reconsider(handle)
+    this.handleChanged(handle)
     this.leavePage(stub)
     this.stubs.delete(stub)
     this.rosterClients.delete(stub)
@@ -342,7 +328,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
 
   /** A handle's `onPresence()` listeners came or went, which the presence lane follows. */
   presenceListened(handle: RoomHandle): void {
-    this.reconsider(handle)
+    this.handleChanged(handle)
     this.lanePlan.syncLanes()
   }
 
@@ -378,17 +364,13 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
    *  the next planning pass recounts them. */
   private suppressionChanged(members: Set<string>): void {
     for (const member of members) this.lanePlan.memberChanged(member)
-    this.attributionChanged()
-  }
-
-  private attributionChanged(): void {
-    if (this.pages.changed) this.lanePlan.attributionChanged()
+    this.lanePlan.attributionChanged()
   }
 
   /** A handle's tail started or ended: text ingestion follows it, ready
    *  once the returned promise resolves. */
   tailChanged(handle: RoomHandle): Promise<void> {
-    this.reconsider(handle)
+    this.handleChanged(handle)
     this.lanePlan.syncLanes()
     return this.lanePlan.semanticReady
   }
@@ -396,9 +378,8 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   /** The member a handle admits gets its inbox, which delivers (within the
    *  horizon) when this resolves. */
   async openInbox(member: string): Promise<void> {
-    this.lanePlan.memberOwned(member)
-    const inbox = this.lanePlan.inboxOf(member)
-    if (inbox !== undefined) await withinRoomHorizon(inbox.ready)
+    const ready = this.lanePlan.memberOwned(member)
+    if (ready !== undefined) await withinRoomHorizon(ready)
   }
 
   /** The member's publish on `track` goes out after the planning pass that would carry it
@@ -417,9 +398,6 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   }
 
   private publishOnTrack(member: string, track: string): void {
-    if (!this.publishedTracks.admits(member, track)) {
-      throw new RoomError('LIMIT_REACHED', `A participant publishes on at most ${ROOM_MEMBER_TRACKS_MAX} named tracks`)
-    }
     if (this.publishedTracks.add(member, track)) this.incomingDemand.published(member, track)
   }
 
@@ -440,7 +418,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
       case 'join':
         if (!this.model.applyJoin(joinedMember(event))) return
         this.pages.memberChanged(event.id)
-        this.attributionChanged()
+        this.lanePlan.attributionChanged()
         this.lanePlan.memberChanged(event.id)
         relay()
         return
@@ -488,44 +466,27 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     if (before.all) return
     // A live message from a sender another want's subscription already delivers
     // would otherwise beat the retained one.
-    const hold = holder.hold(null)
-    const reading = this.readRetainedText(holder, before, hold)
-    try {
-      await withinRoomHorizon(reading)
-    } finally {
-      // Past the horizon the held messages go out, and a retained one the
-      // read returns later only where none did.
-      hold.flush()
-    }
+    const hold = holder.replay.hold(null)
+    await holdWhile(hold, this.readRetainedText(holder, before, hold))
   }
 
   private async readRetainedText(holder: LaneHolder, before: TextWantsChange, hold: ReplayHold): Promise<void> {
-    try {
-      await this.authority.ensureRoster()
-      // Read retained only after subscription readiness: a racing commit is then
-      // retained or live, never lost in the gap.
-      await withinRoomHorizon(this.lanePlan.semanticReady)
-      const stored = await getRoomPlane().direct.reads.readRetained(this.id, this.incarnation.inc, SEMANTIC_LANE)
-      if (stored === null) return
-      const serialized = decodeRoomText(stored.payload)
-      const event = decodeDataEnvelope(serialized)
-      // A member whose own want didn't change is wanted now only by the
-      // new room-wide want, if at all.
-      const had = before.members.get(event.from) ?? holder.textDemand().members.has(event.from)
-      if (had || !holder.wantsTextFrom(event.from) || !this.model.hasMember(event.from)) return
-      // Replay the stored order as-is; the holder admits it only if it is newer than what it has.
-      holder.emitRetainedText(
-        event,
-        {
-          seq: stored.seq,
-          timestamp: stored.timestamp,
-        },
-        serialized,
-        hold,
-      )
-    } finally {
-      hold.end()
-    }
+    await this.authority.ensureRoster()
+    // Read retained only after subscription readiness: a racing commit is then
+    // retained or live, never lost in the gap.
+    await withinRoomHorizon(this.lanePlan.semanticReady)
+    const { id, inc } = this.incarnation
+    const stored = await getRoomPlane().direct.reads.readRetained(id, inc, SEMANTIC_LANE)
+    if (stored === null) return
+    const serialized = decodeRoomText(stored.payload)
+    const event = decodeDataEnvelope(serialized)
+    // A member whose own want didn't change is wanted now only by the
+    // new room-wide want, if at all.
+    const had = before.members.get(event.from) ?? holder.textDemand().members.has(event.from)
+    if (had || !holder.wantsTextFrom(event.from) || !this.model.hasMember(event.from)) return
+    // Replay the stored order as-is; the holder admits it only if it is newer than what it has.
+    const info = { seq: stored.seq, timestamp: stored.timestamp }
+    holder.emitRetainedText(event, info, serialized, hold)
   }
 
   /** Binary uses the same readiness handoff and stored receipt; its holder dedupes
@@ -537,42 +498,33 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   async replayBinary(holder: LaneHolder, change: BinaryWantChange): Promise<void> {
     // A live frame on a lane another want's subscription already delivers
     // would otherwise beat its retained frame.
-    const hold = holder.hold(change)
-    const reading = this.readRetainedBinary(holder, change, hold)
-    try {
-      await withinRoomHorizon(reading)
-    } finally {
-      // Past the horizon the held frames go out, and a retained frame the
-      // read returns later only where none did.
-      hold.flush()
-    }
+    const hold = holder.replay.hold(change)
+    await holdWhile(hold, this.readRetainedBinary(holder, change, hold))
   }
 
-  private async readRetainedBinary(holder: LaneHolder, change: BinaryWantChange, hold: ReplayHold) {
+  private async readRetainedBinary(holder: LaneHolder, change: BinaryWantChange, hold: ReplayHold): Promise<void> {
     const { member, track } = change
-    try {
-      await this.authority.ensureRoster()
-      if (member === EVERY_MEMBER) await this.lanePlan.binaryReady()
-      else await this.lanePlan.pairsReady(member, track)
-      let lanes: LaneId[]
-      if (member !== EVERY_MEMBER && track !== EVERY_TRACK) {
-        lanes = [{ kind: 'binary', member, track }]
-      } else {
-        let of: RetainedOf | undefined
-        if (member !== EVERY_MEMBER) of = { member }
-        else if (track !== EVERY_TRACK) of = { track }
-        lanes = await getRoomPlane().direct.reads.listRetained(this.id, this.incarnation.inc, of)
-      }
-      // A frame is admitted by its member and track, so the reads may end in any order.
-      await eachInFlight(lanes, (lane) => this.replayRetainedLane(lane, holder, hold))
-    } finally {
-      hold.end()
+    await this.authority.ensureRoster()
+    if (member === EVERY_MEMBER) await this.lanePlan.binaryReady()
+    else await this.lanePlan.pairsReady(member, track)
+    let lanes: LaneId[]
+    if (member !== EVERY_MEMBER && track !== EVERY_TRACK) {
+      lanes = [{ kind: 'binary', member, track }]
+    } else {
+      let of: RetainedOf | undefined
+      if (member !== EVERY_MEMBER) of = { member }
+      else if (track !== EVERY_TRACK) of = { track }
+      const { id, inc } = this.incarnation
+      lanes = await getRoomPlane().direct.reads.listRetained(id, inc, of)
     }
+    // A frame is admitted by its member and track, so the reads may end in any order.
+    await eachInFlight(lanes, (lane) => this.replayRetainedLane(lane, holder, hold))
   }
 
   private async replayRetainedLane(lane: LaneId, holder: LaneHolder, hold: ReplayHold): Promise<void> {
     if (lane.kind !== 'binary' || !holder.wantsBinary(lane.member, lane.track)) return
-    const stored = await getRoomPlane().direct.reads.readRetained(this.id, this.incarnation.inc, lane)
+    const { id, inc } = this.incarnation
+    const stored = await getRoomPlane().direct.reads.readRetained(id, inc, lane)
     // An unsubscribe during the read leaves nothing to deliver to, and no receipt to keep.
     if (stored === null || !holder.wantsBinary(lane.member, lane.track)) return
     if (!this.model.hasMember(lane.member)) return
@@ -704,14 +656,14 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.acks.settleMember(id, DM_FAILURE.left) // strand no waiter on a gone sender or recipient
     this.presenceExchange.forget(id)
     this.pages.memberChanged(id)
-    this.attributionChanged()
-    for (const handle of this.receivers) handle.local.forgetMember(id)
+    this.lanePlan.attributionChanged()
+    for (const handle of this.receivers) handle.local.replay.forgetMember(id)
     const owner = this.owners.get(id)
     if (owner !== undefined) {
       this.disown(id, owner)
       owner.memberLeft(id, cause)
       this.pageEndChanged(owner.local, id)
-      this.reconsider(owner)
+      this.handleChanged(owner)
     }
     // Every leave of a known member reaches the clients here, once, whatever applied it.
     if (hidden !== null) {
@@ -740,11 +692,21 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     for (const [id, owner] of this.owners) this.disown(id, owner)
     for (const handle of [...this.served]) {
       handle.teardown()
-      this.reconsider(handle)
+      this.handleChanged(handle)
     }
     this.demandExchange.close()
     this.presenceExchange.close()
     void this.lanePlan.replan()
+  }
+}
+
+/** Holds the live frames `hold` covers while `reading` reads what is retained. Past the
+ *  horizon they go out, and a retained one the read returns later only where none did. */
+async function holdWhile(hold: ReplayHold, reading: Promise<void>): Promise<void> {
+  try {
+    await withinRoomHorizon(reading)
+  } finally {
+    hold.flush()
   }
 }
 

@@ -1,13 +1,13 @@
 export { roomReplacer, roomParticipantReplacer, roomRemoteReplacer }
 
 import type { ReplacerType, ServerReplacerContext, TypeContract } from 'telefunc'
-import { getOrCreate } from 'telefunc/__internal'
+import { getOrCreate, type ServerBroadcastEnd } from 'telefunc/__internal'
 import {
   SERIALIZER_PREFIX_ROOM,
   SERIALIZER_PREFIX_ROOM_PARTICIPANT,
   SERIALIZER_PREFIX_ROOM_REMOTE,
 } from '../shared/constants.js'
-import { ServerRoom, handleOf, roomOf } from './room.js'
+import { ServerRoom, roomOf } from './room.js'
 import { ServerLocalParticipant } from './ServerLocalParticipant.js'
 import type { RemoteParticipant } from '../types.js'
 import type { ParticipantStubMetadata, RemoteParticipantMetadata, RoomSnapshotMetadata } from '../shared/protocol.js'
@@ -29,6 +29,25 @@ function responseHidden(context: ServerReplacerContext, roomId: string): Set<str
   return getOrCreate(byRoom, roomId, () => new Set())
 }
 
+/** A stub's value as its response carries it: its metadata, with the frame limit where
+ *  there is one, and its channel, which ends with the response's use of it. */
+function stubReplacement<M extends RoomSnapshotMetadata | ParticipantStubMetadata>(
+  end: ServerBroadcastEnd,
+  metadata: M,
+  { maxFrameBytes }: ServerReplacerContext,
+) {
+  if (maxFrameBytes) metadata.maxFrameBytes = maxFrameBytes
+  return {
+    metadata,
+    async close() {
+      await end.close()
+    },
+    abort(abortError: { abortValue?: unknown }) {
+      end.abort(abortError.abortValue)
+    },
+  }
+}
+
 const roomReplacer: ReplacerType<RoomReplacerContract, ServerReplacerContext> = {
   prefix: SERIALIZER_PREFIX_ROOM,
   detect(value): value is RoomReplacerContract['value'] {
@@ -36,23 +55,14 @@ const roomReplacer: ReplacerType<RoomReplacerContract, ServerReplacerContext> = 
   },
   replace(serverRoom, context) {
     const end = context.createBroadcastChannel()
-    const metadata = handleOf(serverRoom).openStub({
+    const metadata = ServerRoom.handleOf(serverRoom).openStub({
       end,
       publishShield: context.validators.get('data'),
       presenceShield: context.validators.get('presence'),
       grantedHidden: responseHidden(context, serverRoom.id),
       page: context.page,
     })
-    if (context.maxFrameBytes) metadata.maxFrameBytes = context.maxFrameBytes
-    return {
-      metadata,
-      async close() {
-        await end.close()
-      },
-      abort(abortError) {
-        end.abort(abortError.abortValue)
-      },
-    }
+    return stubReplacement(end, metadata, context)
   },
 }
 
@@ -107,15 +117,6 @@ const roomParticipantReplacer: ReplacerType<RoomParticipantReplacerContract, Ser
       presenceShield: context.validators.get('presence'),
       page: context.page,
     })
-    if (context.maxFrameBytes) metadata.maxFrameBytes = context.maxFrameBytes
-    return {
-      metadata,
-      async close() {
-        await end.close()
-      },
-      abort(abortError) {
-        end.abort(abortError.abortValue)
-      },
-    }
+    return stubReplacement(end, metadata, context)
   },
 }

@@ -21,9 +21,9 @@ interface PageEnd {
   /** What it receives, where it receives anything. */
   readonly binaryWants?: BinaryWants
   /** The participants it holds that joined with `selfDelivery: false`. */
-  selfSuppressed?(): Iterable<string>
+  selfSuppressed(): Iterable<string>
   /** Whether `member` is one of `selfSuppressed()`. */
-  suppresses?(member: string): boolean
+  suppresses(member: string): boolean
   /** Its page's members whose own messages it doesn't get back, and all
    *  members its page holds: live sets kept current. */
   atPage?(suppressed: ReadonlySet<string>, held: ReadonlySet<string>): void
@@ -170,7 +170,7 @@ class PageIndex {
     const suppressed = new Set<string>()
     for (const end of page.ends) {
       for (const member of end.heldMembers()) held.add(member)
-      for (const member of end.selfSuppressed?.() ?? []) suppressed.add(member)
+      for (const member of end.selfSuppressed()) suppressed.add(member)
     }
     for (const member of page.held) {
       if (held.has(member)) continue
@@ -200,7 +200,7 @@ class PageIndex {
     let suppressed = false
     for (const end of page.ends) {
       held ||= end.holds(member)
-      suppressed ||= end.suppresses?.(member) === true
+      suppressed ||= end.suppresses(member)
     }
     toggleEntry(this.heldAt, member, page, held)
     toggle(page.held, member, held)
@@ -212,13 +212,7 @@ class PageIndex {
   /** Tells the page's who-entries that name `members` as they are now, or
    *  with `'all'`, every entry again. */
   private reportPage(page: Page, members: Set<string> | 'all', report: DemandReport): void {
-    if (members === 'all') {
-      tellWho(page, report, false)
-      page.scopes = [...page.ends].flatMap((end) => [...scopesOf(end.binaryWants)])
-      page.named = new Set([...page.held].filter((member) => this.names(page, member)))
-      tellWho(page, report, true)
-      return
-    }
+    if (members === 'all') return this.reportWhole(page, report)
     const wasNobody = page.named.size === 0
     for (const member of members) {
       const named = this.names(page, member)
@@ -233,6 +227,17 @@ class PageIndex {
     for (const scope of page.scopes) {
       report.setWho({ kind: 'who', page: page.token, ...scope }, nobody)
     }
+  }
+
+  private reportWhole(page: Page, report: DemandReport): void {
+    tellWho(page, report, false)
+    page.scopes = []
+    for (const end of page.ends) {
+      for (const scope of scopesOf(end.binaryWants)) page.scopes.push(scope)
+    }
+    page.named = new Set()
+    for (const member of page.held) if (this.names(page, member)) page.named.add(member)
+    tellWho(page, report, true)
   }
 
   /** A hidden participant, and one whose join hasn't applied here yet, is never named. */
@@ -261,9 +266,8 @@ function tellWho(page: Page, report: DemandReport, on: boolean): void {
     for (const scope of page.scopes) report.setWho({ kind: 'who', page: page.token, ...scope }, on)
     return
   }
-  const who = [...page.named].map((by) => ({ page: page.token, by }))
   for (const scope of page.scopes) {
-    for (const each of who) report.setWho({ kind: 'who', ...each, ...scope }, on)
+    for (const by of page.named) report.setWho({ kind: 'who', page: page.token, by, ...scope }, on)
   }
 }
 

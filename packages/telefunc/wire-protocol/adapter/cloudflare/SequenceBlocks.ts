@@ -50,10 +50,10 @@ class SequenceBlocks {
     return { seq: integerColumn(row, 'seq'), timestamp: integerColumn(row, 'ts') }
   }
 
-  forget(prefix: string, undo?: (() => void)[]): void {
+  forget(prefix: string, undo: (() => void)[]): void {
     this.sql.exec('DELETE FROM telefunc_sequence WHERE key GLOB ?', prefix + '*')
     for (const [key, block] of this.blocks) {
-      if (key.startsWith(prefix) === false) continue
+      if (!key.startsWith(prefix)) continue
       this.remember(key, block, undo)
       this.blocks.delete(key)
     }

@@ -9,7 +9,7 @@ import {
   Listeners,
   type QueueMemory,
 } from 'telefunc/__internal'
-import { makeDisposer, replayToLateListener, type ListenerOptions } from './disposer.js'
+import { fireAll, makeDisposer, replayToLateListener, type ListenerOptions } from './disposer.js'
 import {
   EVERY_MEMBER,
   EVERY_TRACK,
@@ -73,16 +73,6 @@ type MemberListeners = MemberEventLists & {
   tracks: { listeners: Listeners<TrackListener>; counts: TrackCounts } | null
   /** What removes each of them, run when the member leaves. */
   disposers: Set<() => void>
-}
-
-/** A listener that came or went, of `list` (of `entry`, if it is a member's), and
- *  the track want it turned on or off. */
-type ListenerCountChange = {
-  list: { readonly size: number }
-  entry: MemberEntry | undefined
-  asField: boolean
-  delta: 1 | -1
-  track: BinaryWantChange | null
 }
 
 /** One listener's registration: who adds it, its options, the member whose list it joins
@@ -199,7 +189,7 @@ class RoomState {
     // Attaching adds listeners, which can bring the owner back here: the fields run already.
     this.stopFields = () => {}
     const room = (this.fieldView ??= new RoomView(new RoomRemotes({ state: this, adder: 'field' })))
-    const detaches = Array.from(participantFields(), ([name, field]) =>
+    const detaches = Array.from(participantFields, ([name, field]) =>
       field.attach({
         room,
         set: (id, value) => this.model.setField(id, name, value),
@@ -351,7 +341,7 @@ class RoomState {
     this.changeDue = true
     queueMicrotask(() => {
       this.changeDue = false
-      this.fireAll(this.changeListeners)
+      fireAll(this.changeListeners, [], this.reportError)
     })
   }
 
@@ -362,31 +352,26 @@ class RoomState {
 
   /** A visible member joined. */
   joined(entry: MemberEntry): void {
-    this.fireAll(this.joinListeners, entry)
+    fireAll(this.joinListeners, [entry], this.reportError)
   }
 
   left(entry: MemberEntry, cause: LeaveCause): void {
-    const leaveListeners = this.memberListeners.get(entry)?.leave
-    if (leaveListeners) this.fireAll(leaveListeners, cause)
-    if (!entry.hidden) this.fireAll(this.leaveListeners, entry, cause)
+    fireAll(this.memberListeners.get(entry)?.leave, [cause], this.reportError)
+    if (!entry.hidden) fireAll(this.leaveListeners, [entry, cause], this.reportError)
     this.releaseMemberListeners(entry)
     if (entry.hidden) return
-    if (this.model.count === 0) this.fireAll(this.emptyListeners)
+    if (this.model.count === 0) fireAll(this.emptyListeners, [], this.reportError)
   }
 
   connectionChanged(entry: MemberEntry): void {
     const listeners = this.memberListeners.get(entry)
-    if (this.model.isConnected(entry)) {
-      if (listeners?.reconnect) this.fireAll(listeners.reconnect)
-    } else {
-      if (listeners?.disconnect) this.fireAll(listeners.disconnect)
-    }
+    if (this.model.isConnected(entry)) fireAll(listeners?.reconnect, [], this.reportError)
+    else fireAll(listeners?.disconnect, [], this.reportError)
   }
 
   /** What a member shows changed: its meta, its connection, or a package's field. */
   memberChanged(entry: MemberEntry): void {
-    const changeListeners = this.memberListeners.get(entry)?.change
-    if (changeListeners) this.fireAll(changeListeners)
+    fireAll(this.memberListeners.get(entry)?.change, [], this.reportError)
   }
 
   /** The room closed with `cause`, taking the `departed` members, which leave with
@@ -394,22 +379,20 @@ class RoomState {
    *  members' with them, then the room's. */
   closed(departed: MemberEntry[], cause: LeaveCause, departure: LeaveCause): void {
     for (const entry of departed) {
-      const leaveListeners = this.memberListeners.get(entry)?.leave
-      if (leaveListeners) this.fireAll(leaveListeners, departure)
+      fireAll(this.memberListeners.get(entry)?.leave, [departure], this.reportError)
       this.releaseMemberListeners(entry)
     }
     // Its `onChange()` listeners see the closed room before they go: a
     // notification already due finds none.
-    this.fireAll(this.changeListeners)
-    this.fireAll(this.closeListeners, cause)
+    fireAll(this.changeListeners, [], this.reportError)
+    fireAll(this.closeListeners, [cause], this.reportError)
     for (const dispose of this.roomDisposers) dispose()
   }
 
   /** A package's message to a member this state's side holds, for its
    *  field's `onPrivate()` callbacks only. */
   applyPrivate(field: string, from: string, data: unknown): void {
-    const listeners = this.privateListeners.get(field)
-    if (listeners) this.fireAll(listeners, from, data)
+    fireAll(this.privateListeners.get(field), [from, data], this.reportError)
   }
 
   /** Never waits on the roster: an unknown sender (its join may be behind on the control
@@ -417,10 +400,9 @@ class RoomState {
   applyData(event: RoomDataEvent, info: ChannelPublishInfo): void {
     let from: ResolvedSender | null = null
     if (event.from !== '') from = this.model.resolveSender(event)
-    this.fireAll(this.roomDataListeners, event.data, info, from)
+    fireAll(this.roomDataListeners, [event.data, info, from], this.reportError)
     if (from?.kind !== 'member') return
-    const dataListeners = this.memberListeners.get(from.entry)?.data
-    if (dataListeners) this.fireAll(dataListeners, event.data, info, from)
+    fireAll(this.memberListeners.get(from.entry)?.data, [event.data, info, from], this.reportError)
   }
 
   /** A frame names only its sender's id: one from a member not yet known
@@ -484,7 +466,7 @@ class RoomState {
     // A listener may add another, which is due at the end of the next task.
     const due = [...this.presenceDue]
     this.presenceDue.clear()
-    for (const list of due) this.fireAll(list)
+    for (const list of due) fireAll(list, [], this.reportError)
   }
 
   private registerRoomTrack(listener: TrackListener, opts: ListenerOptions | undefined, adder: Adder): () => void {
@@ -516,7 +498,7 @@ class RoomState {
   }
 
   private register<T>(list: Listeners<T>, cb: T, registration: Registration): () => void {
-    const { adder, options, entry, filter } = registration
+    const { options, entry, filter } = registration
     const signal = options?.signal
     if (this.model.closed || signal?.aborted) return makeDisposer()
     assertUsage(
@@ -528,19 +510,10 @@ class RoomState {
         `to receive every track`,
     )
     const remove = list.add(cb)
-    // Counted for its adder by every way it goes: its stop, its signal,
-    // its member's leave or the close.
-    const asField = adder === 'field'
-    if (asField) this.fieldListenerCount++
-    let trackOn: BinaryWantChange | null = null
-    if (filter && countTrack(filter, 1)) trackOn = { ...wantedTrack(entry, filter), on: true }
-    this.bumpListenerCount({ list, entry, asField, delta: 1, track: trackOn })
+    // Counted by every way it goes: its stop, its signal, its member's leave or the close.
+    this.bumpListenerCount(list, registration, 1)
     const dispose = () => {
-      if (!remove()) return
-      if (asField) this.fieldListenerCount--
-      let trackOff: BinaryWantChange | null = null
-      if (filter && countTrack(filter, -1)) trackOff = { ...wantedTrack(entry, filter), on: false }
-      this.bumpListenerCount({ list, entry, asField, delta: -1, track: trackOff })
+      if (remove()) this.bumpListenerCount(list, registration, -1)
     }
     if (entry) return makeDisposer(dispose, this.listenersOf(entry).disposers, signal)
     return makeDisposer(dispose, this.roomDisposers, signal)
@@ -553,25 +526,34 @@ class RoomState {
     if (disposers) for (const dispose of disposers) dispose()
   }
 
-  /** A listener of `list` came (`delta` 1) or went (-1); `track` is the track want it
-   *  turned on or off, if any. The owner hears each want that crossed. */
-  private bumpListenerCount(change: ListenerCountChange): void {
-    const { list, asField, delta, track } = change
+  /** A listener of `list` came (`delta` 1) or went (-1): the owner hears each want that
+   *  crossed. */
+  private bumpListenerCount(
+    list: { readonly size: number },
+    { adder, entry, filter }: Registration,
+    delta: 1 | -1,
+  ): void {
     const on = delta > 0
-    const crossed = (count: number) => crossedZero(count, delta)
+    const asField = adder === 'field'
     this._listenerCount += delta
-    if (crossed(this._listenerCount)) this.model.listen(this, on)
-    if (track !== null && track.track !== EVERY_TRACK) this.trackWants += delta
-    if (crossed(this._listenerCount) || (!asField && crossed(this.ownListenerCount))) {
+    if (asField) this.fieldListenerCount += delta
+    const trackCrossed = filter !== undefined && countTrack(filter, delta)
+    if (trackCrossed && filter.track !== EVERY_TRACK) this.trackWants += delta
+    const crossed = crossedZero(this._listenerCount, delta)
+    if (crossed) this.model.listen(this, on)
+    if (crossed || (!asField && crossedZero(this.ownListenerCount, delta))) {
       this.owner.onWantChanged({ kind: 'listeners' })
     }
-    if (crossed(list.size)) this.listWantChanged(change)
-    if (track !== null) this.owner.onWantChanged({ kind: 'track', change: track })
+    if (crossedZero(list.size, delta)) this.listWantChanged(list, entry, delta)
+    if (trackCrossed) {
+      const member = entry?.id ?? EVERY_MEMBER
+      this.owner.onWantChanged({ kind: 'track', change: { member, track: filter.track, on } })
+    }
   }
 
   /** The first listener of `list` came, or its last one went: the room's or `entry`'s
    *  messages or presence are wanted, or not, from now on. */
-  private listWantChanged({ list, entry, delta }: ListenerCountChange): void {
+  private listWantChanged(list: { readonly size: number }, entry: MemberEntry | undefined, delta: 1 | -1): void {
     const on = delta > 0
     if (list === this.roomDataListeners) {
       return this.owner.onWantChanged({ kind: 'text', member: null, on })
@@ -588,12 +570,6 @@ class RoomState {
     if (list === lists?.presence) {
       this.presenceMembers += delta
       this.owner.onWantChanged({ kind: 'presence', member: entry.id, on })
-    }
-  }
-
-  private fireAll<Args extends unknown[]>(listeners: Listeners<(...args: Args) => unknown>, ...args: Args): void {
-    for (const { listener } of listeners.list()) {
-      if (listener) invokeChannelListener(listener, args, this.reportError)
     }
   }
 }
@@ -645,9 +621,4 @@ function countTrack({ counts, track }: CountedTrack, delta: 1 | -1): boolean {
 function crossedZero(count: number, delta: number): boolean {
   if (delta > 0) return count === 1
   return count === 0
-}
-
-/** The member and track a listener's filter names. */
-function wantedTrack(entry: MemberEntry | undefined, { track }: CountedTrack): Omit<BinaryWantChange, 'on'> {
-  return { member: entry?.id ?? EVERY_MEMBER, track }
 }

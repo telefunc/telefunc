@@ -7,8 +7,10 @@ import { ShieldValidationError, type ShieldValidator } from 'telefunc'
 import { reportRoomError } from './common/reportRoomError.js'
 import { isRecord } from '../shared/arguments.js'
 import { DM_FAILURE, ROOM_BUG_MESSAGE, toRoomFailure } from '../shared/errors.js'
-import type { RoomFailure, RoomResult } from '../shared/protocol.js'
+import type { RoomFailure, RoomResult, RoomStubRequest } from '../shared/protocol.js'
 assertIsNotBrowser()
+
+type DmReply = Extract<RoomStubRequest, { __r: 'dm-reply' }>
 
 /** A stub's ack DMs awaiting their `dm-reply`: null at the next `await()` once
  *  its sender timed out; on `drop()`, as its page went away, that the recipient
@@ -40,10 +42,11 @@ class PendingDmReplies {
     )
   }
 
-  settle(ackId: string, reply: RoomResult): void {
+  /** A page's `dm-reply`, which it sends without an ack. */
+  settle({ ackId, reply }: DmReply): void {
     const entry = this.pending.get(ackId)
     // The sender drops a reply after its timeout.
-    if (!entry) return
+    if (entry === undefined) return
     this.pending.delete(ackId)
     entry.resolve(reply)
   }

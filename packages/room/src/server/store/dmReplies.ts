@@ -10,7 +10,7 @@ import { deleteCells, readOpenCells } from './cellStore.js'
 import { runOperation } from './operations.js'
 import type { RoomIncarnationId } from '../common/protocol.js'
 import { dmReplyOf } from '../lanes/lanes.js'
-import { ackIdOfDmReplyCellKey, dmReplyCellKey, dmReplyCellPrefix, memberCellKey } from './cells.js'
+import { dmReplyCellKey, dmReplyCellPrefix, lastIdOfCellKey, memberCellKey } from './cells.js'
 
 // A DM's reply, stored for its sender to take until the sender leaves: the `dm-ack`
 // frame's own bytes, which read as the reply they carry.
@@ -61,7 +61,7 @@ async function* takeDmReplies(
   const slice = new Slice()
   for await (const page of store.reads.readCellPages(room.id, room.inc, dmReplyCellPrefix(sender))) {
     if (page.kind === 'stale-incarnation') throw roomClosedError(room.id)
-    for (const [key, raw] of page.cells) yield [ackIdOfDmReplyCellKey(key), dmReplyOf(raw)]
+    for (const [key, raw] of page.cells) yield [lastIdOfCellKey(key), dmReplyOf(raw)]
     if (!(await deleteCells(store, room, page.cells.keys()))) throw roomClosedError(room.id)
     if (slice.over) await slice.next()
   }

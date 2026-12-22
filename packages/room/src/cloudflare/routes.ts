@@ -36,7 +36,7 @@ function routeLease({ inc, laneKey, sessionDoId, leaseId, bucket }: RouteInstall
 /** The Broadcast route a session's subscription to a lane takes the lane's frames on; an
  *  incarnation id is unique, so it names the lane across rooms. */
 function laneRoute(inc: string, laneKey: string): BroadcastRoute<'binary'> {
-  return { key: ROOM_CLOUDFLARE_PREFIX + JSON.stringify([inc, laneKey]), kind: 'binary' }
+  return { key: ROOM_CLOUDFLARE_PREFIX + routeScope(inc, laneKey), kind: 'binary' }
 }
 
 /** A binary lane's commits keep their order on the links: only a non-retained lossy one

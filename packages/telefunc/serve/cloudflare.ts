@@ -6,7 +6,7 @@ export type { CloudflareOptions }
 import { DurableObject, env as workerEnv } from 'cloudflare:workers'
 import crossws from 'crossws/adapters/cloudflare'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
-import { ChannelMux } from '../wire-protocol/channel/server/ChannelMux.js'
+import type { ChannelMux } from '../wire-protocol/channel/server/ChannelMux.js'
 import { setAdapterLimits } from '../node/server/serverConfig.js'
 import { serveDurableObject } from '../node/server/telefunc.js'
 import { bindTelefunctions, type Telefunctions } from '../node/server/runTelefunc/telefunctions.js'
@@ -21,7 +21,7 @@ import {
   BROADCAST_LEASE_EXTENSION,
 } from '../wire-protocol/adapter/cloudflare/CloudflareBroadcast.js'
 import { LinkEnd } from '../wire-protocol/adapter/cloudflare/LinkEnd.js'
-import type { Links } from '../wire-protocol/adapter/cloudflare/Links.js'
+import type { TelefuncBroadcastStub } from '../wire-protocol/adapter/cloudflare/linkProtocol.js'
 import type { BroadcastLeaseMethods } from '../wire-protocol/adapter/cloudflare/broadcastRpc.js'
 import {
   TELEFUNC_BROADCAST_BUCKET_HEADER,
@@ -34,19 +34,11 @@ import { assertUsage } from '../utils/assert.js'
 import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
 import type { CloudflareScale, LocationBucket } from '../wire-protocol/adapter/cloudflare/routing.js'
 import { SESSION_HOME_HEADER, STATUS_CODE_WIRE_VERSION } from '../wire-protocol/constants.js'
-import { CloudflareBackend } from '../wire-protocol/adapter/cloudflare/CloudflareBackend.js'
 import {
   getCloudflareExtension,
   type CloudflareExtensionDurableObject,
-  type CloudflareExtensionMethods,
 } from '../wire-protocol/adapter/cloudflare/extensions.js'
-import {
-  servesRequest,
-  cloudflareSession,
-  withCloudflareSession,
-  type CloudflareSession,
-} from '../wire-protocol/adapter/cloudflare/session.js'
-import type { TelefuncDurableObjectNamespace } from '../wire-protocol/adapter/cloudflare/namespace.js'
+import { cloudflareSession } from '../wire-protocol/adapter/cloudflare/session.js'
 import {
   REQUEST_KIND,
   getRequestKind,
@@ -83,6 +75,17 @@ type CloudflareOptions<T extends Telefunctions<T> = Telefunctions> = {
   telefunctions?: T
   /** A `createClient()` client whose calls run `telefunctions` in this process, see https://telefunc.com/createClient#server-side-rendering */
   client?: Client<NoInfer<T>>
+}
+
+/** The Telefunc Durable Object binding, typed by the RPC methods its roles call on one another. */
+type TelefuncDurableObjectNamespace = {
+  idFromName(name: string): DurableObjectId
+  idFromString(id: string): DurableObjectId
+  get(
+    id: DurableObjectId,
+    options?: DurableObjectNamespaceGetDurableObjectOptions,
+  ): DurableObjectStub & TelefuncBroadcastStub
+  jurisdiction(jurisdiction: DurableObjectJurisdiction): TelefuncDurableObjectNamespace
 }
 
 type ServeInput = {
@@ -126,16 +129,13 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
     if (!jurisdiction) return namespace
     return namespace.jurisdiction(jurisdiction)
   }
-  const cloudflareBackend = installBackend(
+  const broadcast = installBackend(
     () =>
-      new CloudflareBackend({
-        planeKit: { getNamespace: () => telefuncNamespace(workerEnv), locationFallback },
-        broadcast: new CloudflareBroadcast({
-          baseInstanceName,
-          scale,
-          locationFallback,
-          getNamespace: () => telefuncNamespace(workerEnv),
-        }),
+      new CloudflareBroadcast({
+        baseInstanceName,
+        scale,
+        locationFallback,
+        getNamespace: () => telefuncNamespace(workerEnv),
       }),
     [
       'cloudflare',
@@ -146,7 +146,6 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
       jurisdiction ?? null,
     ],
   )
-  const broadcast = cloudflareBackend.broadcast
 
   const getContext = options?.context
 
@@ -154,33 +153,25 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
   // Broadcast key authority or relay, or an extension's `durableObject`.
   const TelefuncDurableObject = class extends DurableObject<Cloudflare.Env> {
     private authorityState: CloudflareBroadcastAuthorityState | undefined
-    private readonly links: Links
+    private readonly links = broadcast.links((task) => this.ctx.waitUntil(task))
     private readonly leases: BroadcastLeaseMethods = {
       telefuncBroadcastGrant: (member) => this.authority().grant(member),
       telefuncBroadcastHold: (request) => this.authority().hold(request),
       telefuncBroadcastRenew: async (request) => this.authority().renew(request),
       telefuncBroadcastRelease: (request) => this.authority().release(request),
     }
-    private session: CloudflareSession | undefined
-    // An own field, not a method: Workers RPC lets any stub call a method
-    // on a Durable Object's prototype.
-    private readonly extensionDurableObject: (name: string) => CloudflareExtensionDurableObject
+    private readonly member = broadcast.member(this.ctx.id.toString(), this.links)
+    private session: ChannelMux | undefined
     /** The extension this Durable Object's storage is known to hold. */
     private storedExtension: string | undefined
+    private extension: { name: string; durableObject: CloudflareExtensionDurableObject } | undefined
     /** Its own: a cleanup can do I/O only for the Durable Object that registered it. */
     private readonly gcRegistry = new GcRegistry()
 
-    constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
-      super(ctx, env)
-      this.links = broadcast.links((task) => ctx.waitUntil(task))
-      this.extensionDurableObject = extensionDurableObjects(ctx, this.links)
-    }
-
-    private getSession = (): CloudflareSession => {
+    // Own fields, not methods: Workers RPC lets any stub call a method on a Durable Object's prototype.
+    private getSession = (): ChannelMux => {
       if (this.session === undefined) {
-        const id = this.ctx.id.toString()
-        const member = broadcast.member(id, this.links)
-        this.session = cloudflareSession(member, new ChannelMux({ hostId: id }))
+        this.session = cloudflareSession(this.member)
         crosswsAdapter.handleDurableInit(this, this.ctx, this.env)
       }
       return this.session
@@ -189,12 +180,28 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
     private authority = (): CloudflareBroadcastAuthorityState =>
       (this.authorityState ??= new CloudflareBroadcastAuthorityState(this.ctx))
 
+    private getStoredExtension = (): string | undefined =>
+      (this.storedExtension ??= this.ctx.storage.kv.get<string>(EXTENSION_STORAGE_KEY))
+
+    /** The `durableObject` of the extension `name`, built synchronously, so that concurrent first calls share it. */
+    private getExtensionDurableObject = (name: string): CloudflareExtensionDurableObject => {
+      if (this.extension?.name === name) return this.extension.durableObject
+      const extension = getCloudflareExtension(name)
+      assertUsage(
+        extension?.durableObject,
+        `The Cloudflare extension ${name} isn't registered: is it installed, and does your worker's build use ` +
+          `Telefunc's Vite plugin?`,
+      )
+      const { links } = this
+      const durableObject = extension.durableObject(this.ctx, { regions: broadcast.regions(links), links })
+      this.extension = { name, durableObject }
+      return durableObject
+    }
+
     async fetch(request: Request) {
-      const session = this.getSession()
-      servesRequest(session, request)
-      return withCloudflareSession(session, async () => {
+      return this.getSession().runInHost(async () => {
         const target = readForwardedTarget(request)
-        if (target) session.broadcast.locate(target.locationBucket)
+        if (target) this.member.bucket = target.locationBucket
         if (isWebSocketUpgrade(request)) {
           // This object may run in another isolate than the Worker that forwarded the request.
           const refusal = await prepareWebSocketUpgrade()
@@ -212,18 +219,16 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
     }
 
     webSocketMessage(ws: WebSocket, message: string | ArrayBuffer) {
-      return withCloudflareSession(this.getSession(), () => crosswsAdapter.handleDurableMessage(this, ws, message))
+      return this.getSession().runInHost(() => crosswsAdapter.handleDurableMessage(this, ws, message))
     }
 
     webSocketClose(ws: WebSocket, code: number, reason: string, wasClean: boolean) {
       echoClientClose(ws, code, reason, wasClean)
-      return withCloudflareSession(this.getSession(), () =>
-        crosswsAdapter.handleDurableClose(this, ws, code, reason, wasClean),
-      )
+      return this.getSession().runInHost(() => crosswsAdapter.handleDurableClose(this, ws, code, reason, wasClean))
     }
 
     webSocketError(ws: WebSocket) {
-      return withCloudflareSession(this.getSession(), () => closeOnDurableError(crosswsAdapter, this, ws))
+      return this.getSession().runInHost(() => closeOnDurableError(crosswsAdapter, this, ws))
     }
 
     telefuncLink(): LinkEnd {
@@ -233,10 +238,8 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
             return broadcast.publishToSubscribers(this.authority(), this.links, frame.request)
           case 'forward':
             return broadcast.forwardToBucket(this.links, frame)
-          case 'deliver': {
-            const session = this.getSession()
-            return withCloudflareSession(session, () => session.broadcast.deliver(frame.delivery))
-          }
+          case 'deliver':
+            return this.getSession().runInHost(() => this.member.deliver(frame.delivery))
           case 'call':
             return this.telefuncDurableObjectCall(frame.extension, frame.method, frame.args)
         }
@@ -248,40 +251,22 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
       if (name === BROADCAST_LEASE_EXTENSION) {
         return durableObjectMethod(this.leases, name, method)(args)
       }
-      const storedName = this.storedExtension ?? this.ctx.storage.kv.get<string>(EXTENSION_STORAGE_KEY)
+      const storedName = this.getStoredExtension()
       assertUsage(storedName === undefined || storedName === name, `This Durable Object belongs to ${storedName}`)
-      const call = durableObjectMethod(this.extensionDurableObject(name).methods, name, method)
-      if (storedName === undefined) this.ctx.storage.kv.put(EXTENSION_STORAGE_KEY, name)
-      this.storedExtension = name
+      const call = durableObjectMethod(this.getExtensionDurableObject(name).methods, name, method)
+      if (storedName === undefined) {
+        this.ctx.storage.kv.put(EXTENSION_STORAGE_KEY, name)
+        this.storedExtension = name
+      }
       return call(args)
     }
 
     /** An extension's `durableObject` schedules its alarms; a Broadcast key's authority,
      *  which belongs to no extension, its sweep. */
     async alarm(): Promise<void> {
-      const name = this.storedExtension ?? this.ctx.storage.kv.get<string>(EXTENSION_STORAGE_KEY)
+      const name = this.getStoredExtension()
       if (name === undefined) return this.authority().alarm()
-      this.storedExtension = name
-      await this.extensionDurableObject(name).alarm?.()
-    }
-  }
-
-  /** Each extension's `durableObject` is built once, synchronously, so that concurrent
-   *  first calls share it. */
-  function extensionDurableObjects(ctx: DurableObjectState, links: Links) {
-    const built = new Map<string, CloudflareExtensionDurableObject>()
-    return (name: string): CloudflareExtensionDurableObject => {
-      const durableObject = built.get(name)
-      if (durableObject) return durableObject
-      const extension = getCloudflareExtension(name)
-      assertUsage(
-        extension?.durableObject,
-        `The Cloudflare extension ${name} isn't registered: is it installed, and does your worker's build use ` +
-          `Telefunc's Vite plugin?`,
-      )
-      const created = extension.durableObject(ctx, { regions: broadcast.regions(links), links })
-      built.set(name, created)
-      return created
+      await this.getExtensionDurableObject(name).alarm?.()
     }
   }
 
@@ -337,8 +322,8 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
 }
 
 /** An own method only: an inherited one such as `toString()` isn't served. */
-function durableObjectMethod(methods: CloudflareExtensionMethods, name: string, method: string) {
-  let call: CloudflareExtensionMethods[string] | undefined
+function durableObjectMethod(methods: CloudflareExtensionDurableObject['methods'], name: string, method: string) {
+  let call: (typeof methods)[string] | undefined
   if (Object.hasOwn(methods, method)) call = methods[method]
   assertUsage(call, `The Cloudflare extension ${name} serves no Durable Object method ${method}()`)
   return (args: unknown[]): Promise<unknown> => Reflect.apply(call, methods, args)

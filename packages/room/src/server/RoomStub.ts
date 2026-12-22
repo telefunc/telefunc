@@ -29,7 +29,14 @@ import {
   pageFrameMessage,
   isRoomRequest,
 } from './requests.js'
-import { ReplayGate, heldTextWeight, heldWeight, type LaneHolder, type ReplayHold } from './lifecycle/replay.js'
+import {
+  ReplayGate,
+  heldTextWeight,
+  heldWeight,
+  type LaneHolder,
+  type ReplayHold,
+  type TextWantsChange,
+} from './lifecycle/replay.js'
 import { TailHold, type TailEntry, type TailHoldOwner } from './lifecycle/TailHold.js'
 import { EVERY_MEMBER, EVERY_TRACK, type BinaryFrame, type BinaryWantChange } from '../shared/binary.js'
 import {
@@ -110,7 +117,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   readonly replay = new ReplayGate()
   private wantsText = false
   private readonly textMemberWants = new Set<string>()
-  private readonly binary: BinaryWants = emptyBinaryWants()
+  readonly binaryWants: BinaryWants = emptyBinaryWants()
   /** A tail waits for the client's first text selector, then flushes once in order. */
   private tail: TailHold | null = null
   /** Whether its client attached, before which its tail holds. */
@@ -153,7 +160,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
    *  (`_onPageWantParts`), binary the pairs'. */
   _onPageSubscription(kind: BroadcastKind, on: boolean): void {
     if (kind === 'binary' || on === this.wantsText) return
-    let before: { all: boolean; members: Map<string, boolean> } | null = null
+    let before: TextWantsChange | null = null
     if (on) before = { all: this.wantsText, members: new Map() }
     this.wantsText = on
     if (!on) this.replay.forgetUnwantedText((member) => this.wantsTextFrom(member))
@@ -168,11 +175,8 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   _onPageWantParts(parts: unknown): void {
     const { members, tracks, presence } = decodeRoomWantParts(parts)
     this.room.replica.presenceWanted(this, presence)
-    const texts = new Map<string, boolean>()
-    for (const id of this.textMemberWants) if (!members.has(id)) texts.set(id, false)
-    for (const id of members) if (!this.textMemberWants.has(id)) texts.set(id, true)
-    if (texts.size > 0) this.declareTextWants(texts)
-    for (const change of binaryWantChangesTo(this.binary, tracks)) this.declareBinaryWant(change)
+    this.declareTextWants(members)
+    for (const change of binaryWantChangesTo(this.binaryWants, tracks)) this.declareBinaryWant(change)
   }
 
   _onPageAttach(): void {
@@ -189,7 +193,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
     if (isRoomRequest(message)) return roomResult(this.handleRequest(decodeRoomRequest(message)))
     const declaration = decodeRoomDeclaration(message)
     if (declaration.__r === 'presence') this.takePresence(declaration.entries)
-    else this.dmReplies.settle(declaration.ackId, declaration.reply)
+    else this.dmReplies.settle(declaration)
     return undefined
   }
 
@@ -202,7 +206,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
     }
   }
 
-  async handleRequest(req: RoomRequest): Promise<unknown> {
+  private async handleRequest(req: RoomRequest): Promise<unknown> {
     if (req.__r === 'req-join') return await this.room.joinStubMember(this, req)
     return await this.room.request(this.requireMember(req.id), req)
   }
@@ -210,10 +214,10 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   /** The client library names at most `ROOM_TRACK_WANTS_MAX` tracks, so
    *  only a peer bypassing it names more. */
   private assertTrackWantFits({ member, track, on }: BinaryWantChange): void {
-    if (!on || track === EVERY_TRACK || this.binary.named < ROOM_TRACK_WANTS_MAX) return
+    if (!on || track === EVERY_TRACK || this.binaryWants.named < ROOM_TRACK_WANTS_MAX) return
     let scope: TrackWants | undefined
-    if (member === EVERY_MEMBER) scope = this.binary.everyMember
-    else scope = this.binary.members.get(member)
+    if (member === EVERY_MEMBER) scope = this.binaryWants.everyMember
+    else scope = this.binaryWants.members.get(member)
     assertProtocol(scope?.tracks.has(track), 'Room binary wants over ROOM_TRACK_WANTS_MAX')
   }
 
@@ -223,20 +227,20 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
     this.assertTrackWantFits(change)
     const { member, on } = change
     if (on && member !== EVERY_MEMBER && !this.room.model.hasMember(member)) return
-    if (!applyBinaryWantChange(this.binary, change)) return
+    if (!applyBinaryWantChange(this.binaryWants, change)) return
     if (!on) this.replay.forgetUnwantedBinary((member, track) => this.wantsBinary(member, track))
     this.room.onHolderBinaryChanged(this, change)
   }
 
-  private declareTextWants(changes: Map<string, boolean>): void {
+  /** The page wants the text of `wanted` alone, of whom it can name only the room's members. */
+  private declareTextWants(wanted: ReadonlySet<string>): void {
     const members = new Map<string, boolean>()
-    for (const [id, wanted] of changes) {
-      if (wanted === this.textMemberWants.has(id) || (wanted && !this.room.model.hasMember(id))) {
-        continue
-      }
-      members.set(id, !wanted)
-      toggle(this.textMemberWants, id, wanted)
+    for (const id of this.textMemberWants) if (!wanted.has(id)) members.set(id, true)
+    for (const id of wanted) {
+      if (!this.textMemberWants.has(id) && this.room.model.hasMember(id)) members.set(id, false)
     }
+    if (members.size === 0) return
+    for (const [id, was] of members) toggle(this.textMemberWants, id, !was)
     this.replay.forgetUnwantedText((member) => this.wantsTextFrom(member))
     this.flushTail()
     this.room.onHolderTextChanged(this, { all: this.wantsText, members })
@@ -314,14 +318,10 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   /** Drops its wants naming `id`; returns whether it held any. */
   forgetWantsOf(id: string): boolean {
     const text = this.textMemberWants.delete(id)
-    return forgetMemberWants(this.binary, id) || text
+    return forgetMemberWants(this.binaryWants, id) || text
   }
 
   // Wants, as the room's subscription planner reads them
-
-  get binaryWants(): BinaryWants {
-    return this.binary
-  }
 
   /** A tail-pending stub ingests all text so its hold captures the whole recent
    *  tail; its selector applies at flush. */
@@ -334,7 +334,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   }
 
   wantsBinary(memberId: string, track: string): boolean {
-    return !this.suppressed.has(memberId) && binaryWantsCovers(this.binary, memberId, track)
+    return !this.suppressed.has(memberId) && binaryWantsCovers(this.binaryWants, memberId, track)
   }
 
   suppressedMembers(): ReadonlySet<string> {
@@ -393,10 +393,6 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
     if (replay.admitBinary(from, track, info)) this.end.deliver(carried())
   }
 
-  hold(change: BinaryWantChange | null): ReplayHold {
-    return this.replay.hold(change)
-  }
-
   relayDm(bodies: MemberMessageBodies, { from, ackId }: RoomDmEnvelope): void {
     if (ackId) this.awaitDmReply(ackId, from)
     if (this.namesSender(from)) this.end.deliver(bodies.unstamped())
@@ -417,19 +413,14 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
    *  names every member a body names. */
   takesPresence(): boolean {
     if (!this.end.isAttached || this.end.holdsLossy(PRESENCE_STREAM)) return false
-    return this.roster.sentTo(this) && this.roster.settled
+    return this.roster.sentTo(this)
   }
 
   /** Whether this client names `member` as this view does: it got the whole roster since
    *  it attached, and every event after it, none dropped while it was away. A hidden
    *  member's grant may reach the client after a message does. */
   private namesSender(member: string): boolean {
-    return (
-      this.end.isAttached &&
-      this.roster.sentTo(this) &&
-      this.roster.settled &&
-      this.room.model.memberHidden(member) === false
-    )
+    return this.end.isAttached && this.roster.sentTo(this) && this.room.model.memberHidden(member) === false
   }
 
   emitRetainedText(event: RoomDataEnvelope, info: OrderingInfo, serialized: string, hold: ReplayHold): void {
@@ -454,7 +445,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   private awaitDmReply(ackId: string, sender: string): void {
     const replied = this.publishDmReply(ackId, sender)
     this.replying.add(replied)
-    markHandled(replied.finally(() => this.replying.delete(replied)))
+    void markHandled(replied.finally(() => this.replying.delete(replied)))
     void this.end.trackAck(replied).catch(reportRoomError)
   }
 
@@ -477,7 +468,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   }
 
   get roomId(): string {
-    return this.room.id
+    return this.room.roomId
   }
 
   /** Its expiry ends only this stub's want of all text. */

@@ -1,4 +1,5 @@
 export { WhoScopes }
+export type { Scope }
 
 import { getOrCreate } from 'telefunc/__internal'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'

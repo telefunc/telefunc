@@ -3,7 +3,6 @@ export {
   listWithHead,
   readListedEntry,
   readUnsentListing,
-  settleListing,
   resendListing,
   relistOver,
   readLiveHead,
@@ -168,11 +167,6 @@ function listWithHead(sql: SqlStore, head: StoredHead | null, now: number, place
     (listing?.version ?? 0) + 1,
     now,
   )
-}
-
-/** What the alarm lists once a head lapsed. */
-function settleListing(sql: SqlStore, now: number): void {
-  listWithHead(sql, readLiveHead(sql, now), now)
 }
 
 /** The incarnation the listing names, at its version. */
@@ -374,10 +368,15 @@ function cellPage(sql: SqlStore, read: RowsRead): Extract<CellPage, { kind: 'rea
   const { rows, now } = read
   const page: Extract<CellPage, { kind: 'read' }> = {
     kind: 'read',
-    cells: new Map(rows.map((row) => [row.key, new Uint8Array(row.bytes)])),
-    versions: new Map(rows.map((row) => [row.key, String(row.version)])),
+    cells: new Map(),
+    versions: new Map(),
     now,
-    lapsed: new Set(rows.filter((row) => rowLapsed(row, now)).map((row) => row.key)),
+    lapsed: new Set(),
+  }
+  for (const row of rows) {
+    page.cells.set(row.key, new Uint8Array(row.bytes))
+    page.versions.set(row.key, String(row.version))
+    if (rowLapsed(row, now)) page.lapsed.add(row.key)
   }
   const beside = cellsBeside(sql, read)
   if (beside !== undefined) page.beside = beside

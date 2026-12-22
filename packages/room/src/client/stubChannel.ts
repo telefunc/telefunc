@@ -2,7 +2,7 @@
 // participant share, each acked request with the reader of its answer, and the route of a
 // DM. Every answer arrives as `unknown` and meets one reader here, which builds its value
 // as it reads; a malformed one rejects its own request.
-export { request, deliverDm }
+export { request, sendFrame, deliverDm }
 
 import type { ChannelPublishAck, ClientBroadcast } from 'telefunc/__internal'
 import type {
@@ -66,8 +66,17 @@ async function request<Kind extends PageRequest['__r']>(
   end: ClientBroadcast,
   req: PageRequest & { __r: Kind },
 ): Promise<RequestAnswers[Kind]> {
-  const answer = ANSWERS[req.__r]
-  return answer(await roomResultValue(end._sendRequest(req)))
+  return ANSWERS[req.__r](await roomResultValue(end._sendRequest(req)))
+}
+
+/** A frame of a member's track, up its stream, and its place. */
+async function sendFrame(
+  end: ClientBroadcast,
+  framed: Uint8Array,
+  stream: string,
+  lossy: boolean,
+): Promise<ChannelPublishAck> {
+  return publishAck(await roomResultValue(end._publishBinaryUnreported(framed, stream, lossy)))
 }
 
 /** A join's answer: the member it made. */

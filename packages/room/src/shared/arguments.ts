@@ -3,10 +3,10 @@ export {
   assertPublishOptions,
   isRecord,
   ownDelivered,
+  ownDeliveredCause,
   ownMessage,
   ownMetadata,
   ownLeaveCause,
-  mergeAttributes,
   normalizeJoinOptions,
   assertParticipantIdentity,
   removedCause,
@@ -22,7 +22,6 @@ import { parse } from '@brillout/json-serializer/parse'
 import { isObject } from 'telefunc/__internal'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { assertUsage } from '../utils/assert.js'
-import { assignAttributes } from './MemberMeta.js'
 import { freezeMeta } from './freezeMeta.js'
 import type { JoinOptions, LeaveCause, ParticipantMeta, PublishOptions, RoomMeta, Sender } from '../types.js'
 import { assert } from '../utils/assert.js'
@@ -81,6 +80,11 @@ function removedCause(reason: unknown): LeaveCause {
   if (reason === undefined) return ownLeaveCause({ type: 'removed' })
   return ownLeaveCause({ type: 'removed', reason })
 }
+/** A leave's or close's cause of the listener's own, as `ownDelivered` gives it a value. */
+function ownDeliveredCause(cause: LeaveCause): LeaveCause {
+  if (cause.type !== 'removed' || cause.reason === undefined) return cause
+  return removedCause(ownDelivered(cause.reason))
+}
 /** Validate and own a `setMeta()`/`updateMeta()` argument. */
 function ownMetaArgument(value: ParticipantMeta, what: string): ParticipantMeta {
   assertUsage(isRecord(value), `${what} should be an object`)
@@ -93,12 +97,6 @@ function recipientId(to: string | Sender): string {
   return id
 }
 
-/** Merge `attrs` into `meta`, returning a new object (the `updateMeta()` semantics). */
-function mergeAttributes(meta: ParticipantMeta, attrs: ParticipantMeta): ParticipantMeta {
-  const next: ParticipantMeta = { ...meta }
-  assignAttributes(next, attrs)
-  return freezeMeta(next)
-}
 function assertParticipantIdentity(identity: unknown, where: string): asserts identity is string {
   assertUsage(
     typeof identity === 'string' && identity.length > 0 && identity.isWellFormed(),

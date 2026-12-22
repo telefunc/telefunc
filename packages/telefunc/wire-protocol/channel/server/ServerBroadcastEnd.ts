@@ -1,14 +1,14 @@
 export { ServerBroadcastEnd }
 export type { BroadcastEndOwner }
 
-import { ServerChannel } from './ServerChannel.js'
+import { ServerChannel, type PublishAckReqFrame } from './ServerChannel.js'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { assert } from '../../../utils/assert.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import type { IndexedPeer } from './IndexedPeer.js'
 import { channelMemory, type PublishBody } from './channelMemory.js'
 import { LossyStream } from '../LossyStream.js'
-import { EVERY_STREAM } from '../ownStream.js'
+import { EVERY_STREAM } from '../broadcastPayload.js'
 import { ChannelClosedError, ChannelOverflowError } from '../channelErrors.js'
 import { isShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import { ACK_STATUS, type AckResultStatus } from '../../wire/frame.js'
@@ -16,10 +16,9 @@ import { TAG, WIRE_ERROR_CODE, type WireErrorCode } from '../../wire/tags.js'
 import type { BroadcastKind, AttachState, Want } from '../../wire/payloads.js'
 import type { ChannelCloseOptions, ChannelCloseResult } from '../channel.js'
 import type { EndingFrame } from '../ChannelLifecycle.js'
-import { createDeferred } from '../../../utils/createDeferred.js'
-import { isPromise } from '../../../utils/isPromise.js'
+import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
+import { toError } from '../../../utils/toError.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
-import { inRequestScope } from './requestScope.js'
 
 const NOT_EVEN_NEWEST = 'the server could not hold even the newest message for its client'
 const FELL_BEHIND =
@@ -72,20 +71,13 @@ class ServerBroadcastEnd extends ServerChannel {
    *  the want): that attach sends those its page still wants, ahead of the close where
    *  the broadcast closed meanwhile, as a plain channel does. */
   private beforeAttach: PublishBody[] = []
-  /** The page's want it applied last: which of its publishes the page reads. */
-  private pageWant: Readonly<Want> = { version: 0, text: false, binary: false }
-  /** Whether `pageWant` is in effect: what its owner returned for it settled. */
+  /** The version of the page's want it applied last, 0 before its first. */
+  private pageWantVersion = 0
+  /** Whether that want is in effect: what its owner returned for it settled. */
   private pageWantInEffect = true
-  /** The calls waiting for its page's want to take effect, which go on
-   *  once it does or the broadcast ends. */
-  private readonly callWaits = new Set<() => void>()
-
-  /** The call whose Cloudflare session applies the page's subscriptions. */
-  private get carriedBy(): Request | undefined {
-    const { attachment } = this
-    if (attachment.tag === 'local' || attachment.tag === 'released') return undefined
-    return attachment.reg.request
-  }
+  /** What calls wait for while its page's want isn't in effect: they go on
+   *  once it is or the broadcast ends. */
+  private callsWait: Deferred<void> | null = null
 
   setOwner(owner: BroadcastEndOwner): void {
     this.owner = owner
@@ -111,9 +103,7 @@ class ServerBroadcastEnd extends ServerChannel {
   }
 
   /** @internal A callback's `Abort` aborts the channel: true where `err` is one. */
-  _handleCallbackError(err: unknown): boolean {
-    return this.lifecycle.handleCallbackError(err)
-  }
+  readonly _handleCallbackError = (err: unknown): boolean => this.lifecycle.handleCallbackError(err)
 
   /** A publish to its page, never refused, and held while the page is away. Where
    *  admitting this body or one before it cut the channel, it ends now and sends nothing,
@@ -151,22 +141,11 @@ class ServerBroadcastEnd extends ServerChannel {
     if (lossy && channelMemory.nearBudget(bytes)) this.replaceSuperseded(stream)
   }
 
-  /** @internal What it ended with. */
-  _endError(): Error {
-    return this.endError()
-  }
-
-  /** Its subscription failed for good: it ends with `err` on the server, and on its page
-   *  with a `ChannelClosedError` that says its subscription didn't take effect. */
-  endNotInEffect(err: Error): void {
-    this.endWithError(WIRE_ERROR_CODE.NOT_IN_EFFECT, err)
-  }
-
   /** Its backend ended its subscription for good: it ends with `err` on the server,
    *  and on its page with a `ChannelClosedError` that says whether the subscription
    *  its page wants now had taken effect. */
   endSubscriptionFailed(err: Error): void {
-    const tookEffect = this.pageWant.version > 0 && this.pageWantInEffect
+    const tookEffect = this.pageWantVersion > 0 && this.pageWantInEffect
     if (tookEffect) this.endWithError(WIRE_ERROR_CODE.ENDED, err)
     else this.endWithError(WIRE_ERROR_CODE.NOT_IN_EFFECT, err)
   }
@@ -264,10 +243,7 @@ class ServerBroadcastEnd extends ServerChannel {
    *  ones a plain publish of it followed. One that was cut ends with why instead. */
   override close(opts?: ChannelCloseOptions): Promise<ChannelCloseResult> {
     this.endOverflowed()
-    if (this._phase === 'open') {
-      this.peer?.dropStaleLossy()
-      this.eachLossy((lossy) => lossy.flush())
-    }
+    if (this._phase === 'open') this.peer?.dropStaleLossy()
     return super.close(opts)
   }
 
@@ -538,22 +514,18 @@ class ServerBroadcastEnd extends ServerChannel {
     return this.lifecycle.closeFired
   }
 
-  override _onPeerPublishAckReqMessage(text: string, seq: number): Promise<void> {
-    const owner = this.owner
+  protected override onPeerPublishAckReq(frame: PublishAckReqFrame): Promise<void> {
+    const { owner } = this
     assert(owner)
+    const { seq } = frame
     // What the publish carries is its owner's to hold, so its request
     // holds only the room for its answer.
-    return this.answerHeld(seq, 0, () =>
-      this.answerRequest(seq, [{ listener: (t: string) => owner._onPagePublish(t) }], text),
-    )
-  }
-
-  override _onPeerPublishBinaryAckReqMessage(data: Uint8Array, seq: number): Promise<void> {
-    const owner = this.owner
-    assert(owner)
-    return this.answerHeld(seq, 0, () =>
-      this.answerRequest(seq, [{ listener: (d: Uint8Array) => owner._onPagePublishBinary(d) }], data),
-    )
+    return this.answerHeld(seq, 0, () => {
+      if (frame.tag === TAG.PUBLISH_ACK_REQ) {
+        return this.answerRequest(seq, [{ listener: (text: string) => owner._onPagePublish(text) }], frame.text)
+      }
+      return this.answerRequest(seq, [{ listener: (data: Uint8Array) => owner._onPagePublishBinary(data) }], frame.data)
+    })
   }
 
   /** What it answers is its add-on's, whose page reads it whole: the
@@ -576,14 +548,14 @@ class ServerBroadcastEnd extends ServerChannel {
 
   /** Applies a want newer than the one it has: the wire and a call can each
    *  bring the page's. A closed one takes none: it would subscribe with nothing
-   *  left to stop it. Its owner applies it as code of the call that returned it,
-   *  which ran on the object its page is on. */
+   *  left to stop it. Its owner applies it on the object its page is on. */
   protected override onPeerWant(want: Want): void {
-    if (this.isClosed || want.version <= this.pageWant.version) return
-    const owner = this.owner
+    if (this.isClosed || want.version <= this.pageWantVersion) return
+    const { owner, registered } = this
     assert(owner)
-    this.pageWant = want
-    const pending = inRequestScope(this.carriedBy, () => [
+    assert(registered)
+    this.pageWantVersion = want.version
+    const pending = registered.mux.runInHost(() => [
       owner._onPageSubscription?.('text', want.text),
       owner._onPageSubscription?.('binary', want.binary),
       owner._onPageWantParts?.(want.parts),
@@ -591,7 +563,7 @@ class ServerBroadcastEnd extends ServerChannel {
     // A page that reads none of its publishes any more would only drop
     // those still waiting for its wire.
     if (!want.text && !want.binary && owner._pageReads?.() === false) this.dropUnhanded()
-    const waits = pending.filter((p) => isPromise(p))
+    const waits = pending.filter((p) => p instanceof Promise)
     this.pageWantInEffect = waits.length === 0
     if (!this.pageWantInEffect) void this.whenInEffect(want.version, waits)
   }
@@ -602,12 +574,10 @@ class ServerBroadcastEnd extends ServerChannel {
     try {
       await Promise.all(pending)
     } catch (err) {
-      if (version !== this.pageWant.version) return
-      if (err instanceof Error) this.endNotInEffect(err)
-      else this.endNotInEffect(new Error(String(err)))
+      if (version === this.pageWantVersion) this.endWithError(WIRE_ERROR_CODE.NOT_IN_EFFECT, toError(err))
       return
     }
-    if (version !== this.pageWant.version) return
+    if (version !== this.pageWantVersion) return
     this.pageWantInEffect = true
     this._confirmWant()
   }
@@ -616,8 +586,8 @@ class ServerBroadcastEnd extends ServerChannel {
    *  where it is; else that waits (`whenInEffect`). A page that never
    *  asked for one has nothing to confirm. */
   override _confirmWant(): void {
-    if (this.pageWant.version === 0 || !this.pageWantInEffect) return
-    this.peer?.sendWanted(this.pageWant.version)
+    if (this.pageWantVersion === 0 || !this.pageWantInEffect) return
+    this.peer?.sendWanted(this.pageWantVersion)
     this.releaseCallWaits()
   }
 
@@ -630,28 +600,28 @@ class ServerBroadcastEnd extends ServerChannel {
     this._confirmWant()
     // A want a closing broadcast didn't take never takes effect: the call
     // runs once the broadcast ended.
-    if (want.version > this.pageWant.version) return this.closed.then(() => {})
+    if (want.version > this.pageWantVersion) return this.closed.then(() => {})
     if (this.pageWantInEffect) return undefined
     return this.inEffectOrEnded(callAborted, waitAtMost)
   }
 
   /** Every way the wait ends comes past its `await`, which drops its timer and abort listener. */
   private async inEffectOrEnded(callAborted: AbortSignal, waitAtMost: number): Promise<void> {
-    const inEffect = createDeferred()
-    this.callWaits.add(inEffect.resolve)
+    this.callsWait ??= createDeferred()
+    const { promise } = this.callsWait
     const end = (message: string) => this.endWithError(WIRE_ERROR_CODE.NOT_IN_EFFECT, new ChannelClosedError(message))
     const endAborted = () => end(NOT_IN_EFFECT)
     if (callAborted.aborted) endAborted()
     else callAborted.addEventListener('abort', endAborted, { once: true })
     const timer = unrefTimer(setTimeout(() => end(NOT_IN_EFFECT_IN_TIME), waitAtMost))
-    await inEffect.promise
+    await promise
     clearTimeout(timer)
     callAborted.removeEventListener('abort', endAborted)
   }
 
   private releaseCallWaits(): void {
-    for (const goOn of this.callWaits) goOn()
-    this.callWaits.clear()
+    this.callsWait?.resolve()
+    this.callsWait = null
   }
 }
 

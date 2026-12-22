@@ -5,11 +5,8 @@ import type { Frame, TakeAnswer } from './linkProtocol.js'
 import { carriedError } from './transientRetry.js'
 
 class LinkEnd extends RpcTarget {
-  private readonly receive: (frame: Frame) => unknown
-
-  constructor(receive: (frame: Frame) => unknown) {
+  constructor(private readonly receive: (frame: Frame) => unknown) {
     super()
-    this.receive = receive
   }
 
   /** Starts receiving each of `frames` before the next, and answers each, a failure with

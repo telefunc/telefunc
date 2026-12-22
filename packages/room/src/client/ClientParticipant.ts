@@ -5,8 +5,7 @@ import { getOrCreate } from 'telefunc/__internal'
 import type { TrackKey } from '../shared/binary.js'
 import type { DemandChange, TrackWatch, TrackWatchState } from '../shared/protocol.js'
 import { ParticipantBase, type MemberLink } from '../shared/ParticipantBase.js'
-import type { RoomRemotes } from '../shared/RoomView.js'
-import { heldConnectionChanged, holdMember, holdRoomOpen, letGoOfMember, releaseRoom } from './page.js'
+import { heldConnectionChanged, holdRoomOpen, letGoOfMember, releaseRoom } from './page.js'
 import { applyChange } from '../utils/sets.js'
 import type { LeaveCause, LocalParticipant, Sender } from '../types.js'
 
@@ -18,8 +17,6 @@ interface PageLink extends MemberLink {
   readonly isConnected: boolean
   /** The sender of a message to the participant, live, where its link has a room of its own. */
   resolveSender(id: string): Sender | null
-  /** The app's participants of the room it lists the other participants by. */
-  readonly remotes: RoomRemotes
   /** A package's message to the participant, for its field on the page's rooms of its room. */
   deliverPrivate(field: string, from: string, data: unknown): void
   /** The participant's presence changed, which the link reads and sends at its tick. */
@@ -35,11 +32,6 @@ class ClientParticipant extends ParticipantBase<PageLink> {
 
   get isConnected(): boolean {
     return this.link.isConnected
-  }
-
-  /** @internal The page holds this member from now on, until it leaves. */
-  _holdOnPage(): void {
-    holdMember(this)
   }
 
   override _onDisconnected(): void {
@@ -109,10 +101,6 @@ class ClientParticipant extends ParticipantBase<PageLink> {
   protected override _resolveSender(id: string): Sender | null {
     // A sync read: delivery must not wait on I/O.
     return this.link.resolveSender(id)
-  }
-
-  protected get _remotes(): RoomRemotes {
-    return this.link.remotes
   }
 
   protected _deliverPrivate(field: string, from: string, data: unknown): void {

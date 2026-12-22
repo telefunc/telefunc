@@ -1,24 +1,60 @@
-export { Admissions }
+export { Admission, Admissions }
 export type { AdmissionsOwner }
 
 import { markHandled } from 'telefunc/__internal'
 import { getRoomPlane } from '../backend/plane.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
-import { roomClosedError } from '../shared/errors.js'
+import { participantLeftError, roomClosedError } from '../shared/errors.js'
 import type { RoomCtrlEnvelope } from '../shared/protocol.js'
-import type { RoomMemberRecord } from './common/protocol.js'
-import type { Admission } from './Admission.js'
 import type { RoomModel } from '../shared/RoomModel.js'
 import type { RoomReplica } from './RoomReplica.js'
 import type { LanePlan } from './lanes/LanePlan.js'
 import type { RoomHosting } from './lifecycle/RoomHosting.js'
 import { runAfterHook, type RoomWritesOwner } from './RoomWrites.js'
-import { readOpenConfig } from './lanes/lanes.js'
+import { openConfig } from './lanes/lanes.js'
 import { reportRoomError } from './common/reportRoomError.js'
 import { evictMember, joinMember } from './store/members.js'
 import type { RoomStore } from '../backend/RoomStore.js'
-import type { LeaveCause } from '../types.js'
+import type { LeaveCause, ParticipantMeta } from '../types.js'
 assertIsNotBrowser()
+
+type AdmissionOptions = { meta: ParticipantMeta; identity: string | null; hidden: boolean }
+
+/** A join through one handle: a guard running, then under way once its holder took the
+ *  member, until its join applies or it is given up, as the member left, its holder
+ *  detached or the room closed (`abandoned`). */
+class Admission {
+  readonly id = crypto.randomUUID()
+  readonly joinedAt = Date.now()
+  readonly meta: ParticipantMeta
+  readonly identity: string | null
+  readonly hidden: boolean
+  private _abandoned = false
+
+  constructor({ meta, identity, hidden }: AdmissionOptions) {
+    this.meta = meta
+    this.identity = identity
+    this.hidden = hidden
+  }
+
+  get abandoned(): boolean {
+    return this._abandoned
+  }
+
+  /** Gives the join up; false once it was. */
+  abandon(): boolean {
+    if (this._abandoned) return false
+    this._abandoned = true
+    return true
+  }
+
+  /** Throws once abandoned: the room closed, or the member left. */
+  assertLive(room: { roomId: string; closed: boolean }): void {
+    if (!this._abandoned) return
+    if (room.closed) throw roomClosedError(room.roomId)
+    throw participantLeftError()
+  }
+}
 
 /** What a handle's joins ask of it. */
 interface AdmissionsOwner extends RoomWritesOwner {
@@ -44,8 +80,8 @@ class Admissions {
   private readonly replica: RoomReplica
   private readonly lanePlan: LanePlan
   private readonly hosting: RoomHosting
-  /** The admissions under way; an `owned` one the heartbeat leaves alone, and
-   *  its holder's detach doesn't evict. */
+  /** The admissions under way, whose members the heartbeat leaves alone, and their
+   *  holder's detach doesn't evict. */
   private readonly underWay = new Map<string, Admission>()
 
   constructor({ owner, replica, lanePlan, hosting }: AdmissionsOptions) {
@@ -65,13 +101,10 @@ class Admissions {
   }
 
   /** Member `id` left, its holder detached or the room closed: its join, if
-   *  under way, is given up. True where the admission still owned the
-   *  member, which it then rolls back itself. */
+   *  under way, is given up. True where this gave it up: the admission still owned
+   *  the member, which it then rolls back itself. */
   abandon(id: string): boolean {
-    const admission = this.underWay.get(id)
-    const owned = admission?.owned === true
-    admission?.abandon()
-    return owned
+    return this.underWay.get(id)?.abandon() ?? false
   }
 
   abandonAll(): void {
@@ -88,8 +121,9 @@ class Admissions {
     if (!hidden && onBeforeJoin) {
       // With no control lane, this handle hears of no close, however old it is: a
       // closed room doesn't get its guard run.
-      const closed = !this.lanePlan.observing && (await readOpenConfig(store, incarnation)) === null
-      if (closed) throw roomClosedError(incarnation.id)
+      const { id: roomId, inc } = incarnation
+      const closed = !this.lanePlan.observing && openConfig(await store.reads.readHead(roomId), inc) === null
+      if (closed) throw roomClosedError(roomId)
       await onBeforeJoin({ id, meta, identity })
     }
     hold()
@@ -107,10 +141,9 @@ class Admissions {
    *  announced after, so no DM or event is lost. */
   private async commitAdmission(store: RoomStore, admission: Admission): Promise<void> {
     const { id, meta, identity, joinedAt, hidden } = admission
-    const record: Omit<RoomMemberRecord, 'session'> = { joinedAt, metaSeq: 0, metaGen: 0 }
     const join: Extract<RoomCtrlEnvelope, { __r: 'join' }> = { __r: 'join', id, meta, joinedAt }
-    if (identity !== null) record.identity = join.identity = identity
-    if (hidden) record.hidden = join.hidden = true
+    if (identity !== null) join.identity = identity
+    if (hidden) join.hidden = true
     this.underWay.set(id, admission)
     // A holder that detached during the guard took nothing, and a room
     // that closed meanwhile takes no one.
@@ -120,18 +153,14 @@ class Admissions {
       // applies, which the driver sees to.
       const inbox = { member: id, ready: this.replica.openInbox(id) }
       // Awaited once the join applied; where the join fails, that failure is the admission's.
-      markHandled(inbox.ready)
+      void markHandled(inbox.ready)
       admission.assertLive(this.model)
       // The member's record and its join event are one write, so its leave
       // always follows its join. Not sent once the admission was abandoned,
       // whose own error it then rejects with.
-      await joinMember(
-        store,
-        this.replica.incarnation,
-        this.hosting.lease,
-        { id, record, meta, join },
-        { inbox, wanted: () => !admission.abandoned },
-      ).catch((error: unknown) => {
+      const options = { inbox, wanted: () => !admission.abandoned }
+      const joining = joinMember(store, this.replica.incarnation, this.hosting.lease, join, options)
+      await joining.catch((error: unknown) => {
         admission.assertLive(this.model)
         throw error
       })
@@ -139,7 +168,6 @@ class Admissions {
       // run, though the member is then evicted.
       await inbox.ready
       admission.assertLive(this.model)
-      admission.commit()
       this.underWay.delete(id)
       this.replica.applyControl(join)
       this.owner.joined(id)
@@ -152,7 +180,8 @@ class Admissions {
       if (lost) cause = { type: 'disconnected' }
       else cause = { type: 'left' }
       await this.evictOrLater(id, cause)
-      this.abandonAdmission(id, cause)
+      this.underWay.delete(id)
+      this.model.applyLeave(id, cause)
       throw error
     }
   }
@@ -166,10 +195,5 @@ class Admissions {
       reportRoomError(error)
       this.hosting.evictLater(id)
     }
-  }
-
-  private abandonAdmission(id: string, cause: LeaveCause): void {
-    this.underWay.delete(id)
-    this.model.applyLeave(id, cause)
   }
 }

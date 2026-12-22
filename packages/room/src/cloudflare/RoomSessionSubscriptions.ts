@@ -36,14 +36,14 @@ const ROOM_SESSION = Symbol.for('telefunc.room.cloudflareSession')
 const REGISTER_RETRY_MIN_MS = 100
 const REGISTER_RETRY_MAX_MS = 5_000
 
-/** The Room subscriptions of the session DO whose call this is, null outside a session
- *  DO's call. */
+/** The Room subscriptions of the session DO whose call this is, made by the first Room
+ *  call made in it; null outside a session DO's call. */
 function currentRoomSessionSubscriptions(): RoomSessionSubscriptions | null {
-  return hostLocal<RoomSessionSubscriptions | null>(ROOM_SESSION, ({ id }) => {
-    if (id === null) return null
+  return hostLocal(ROOM_SESSION, (host) => {
+    if (host.id === null) return null
     const member = currentCloudflareMember()
-    assert(member !== undefined)
-    return new RoomSessionSubscriptions({ sessionId: id, member })
+    assert(member !== undefined) // a session DO's call runs in its Cloudflare session
+    return new RoomSessionSubscriptions({ sessionId: host.id, member })
   })
 }
 
@@ -131,7 +131,7 @@ class RoomSessionSubscriptions {
       () => this.grantHere(roomId, callOptions),
       (order) => this.carry(attempt, call, order, { ...callOptions, bytes }),
     )
-    if (wire.kind === 'done' && wire.registered === true) attempt.registeredBy()
+    if (wire.kind === 'done' && wire.registered === true) attempt.registered()
     return wire
   }
 
@@ -151,22 +151,18 @@ class RoomSessionSubscriptions {
     for (;;) {
       let sent = false
       try {
-        return await this.callAuthority(roomId, afterGrant(), options)
+        const joinAt = this.grants.afterGrant(order, (authority: CloudflareRoomAuthorityStub, granted) => {
+          sent = true
+          attempt.sending()
+          return authority.runJoinWithInbox(inc, call, { route: attempt.route, order: granted })
+        })
+        return await this.callAuthority(roomId, joinAt, options)
       } catch (error) {
         const reason = retry.reasonFor(error)
         let delay: number | null = null
         if (sent) delay = retry.delayAfter(error)
         if (delay === null) throw reason
         await new Promise((resolve) => setTimeout(resolve, delay))
-      }
-
-      async function afterGrant() {
-        const granted = await order
-        return (authority: CloudflareRoomAuthorityStub) => {
-          sent = true
-          attempt.sending()
-          return authority.runJoinWithInbox(inc, call, { route: attempt.route, order: granted })
-        }
       }
     }
   }
@@ -222,13 +218,8 @@ class RoomSessionSubscriptions {
     return this.grants.send(
       roomId,
       () => this.grantHere(roomId, options),
-      (order) => this.callAuthority(roomId, afterGrant(order), options),
+      (order) => this.callAuthority(roomId, this.grants.afterGrant(order, write), options),
     )
-
-    async function afterGrant(grant: Promise<LeaseOrder>) {
-      const order = await grant
-      return (authority: CloudflareRoomAuthorityStub) => write(authority, order)
-    }
   }
 
   /** A grant for this session's writes of routes at the room's authority. */
@@ -291,9 +282,14 @@ class RoomSessionSubscriptions {
         paused: true,
       })
     } catch (error) {
-      const live = attempts.filter((attempt) => attempt.state() !== 'closed')
-      const again = live.filter((attempt) => attempt.renewsAfterPause(error))
-      for (const attempt of live) if (!again.includes(attempt)) attempt.lose(error)
+      const again: CloudflareRoomAttempt[] = []
+      const lost: CloudflareRoomAttempt[] = []
+      for (const attempt of attempts) {
+        if (attempt.state() === 'closed') continue
+        if (attempt.renewsAfterPause(error)) again.push(attempt)
+        else lost.push(attempt)
+      }
+      for (const attempt of lost) attempt.lose(error)
       if (again.length > 0) this.renewAfterPause(roomId, again)
       return
     }
@@ -363,11 +359,7 @@ class CloudflareRoomAttempt extends DriverAttempt {
     if (registration === 'stale') {
       return this.lose(new Error(`Cloudflare route '${this.route.laneKey}' was overtaken`))
     }
-    this.firstRegistration = null
-    this.retryDelay = REGISTER_RETRY_MIN_MS
-    this.confirm()
-    this.transition('ready')
-    this.owner.renewWithRoom(this)
+    this.registered()
   }
 
   /** A write of its route goes out. */
@@ -375,12 +367,14 @@ class CloudflareRoomAttempt extends DriverAttempt {
     this.sentAt = Date.now()
   }
 
-  /** Its route was registered by the operation that carried it (a member's join): ready,
-   *  as if its own registration had been answered. */
-  registeredBy(): void {
+  /** The authority registered its route, by the write of it that went out last: its own
+   *  registration, or the operation that carried it (a member's join). */
+  registered(): void {
     if (this.state() === 'closed') return
+    assert(this.sentAt !== null)
     this.firstRegistration = null
-    this.confirm()
+    this.retryDelay = REGISTER_RETRY_MIN_MS
+    this.confirmedAt = this.sentAt
     this.transition('ready')
     this.owner.renewWithRoom(this)
   }
@@ -410,12 +404,6 @@ class CloudflareRoomAttempt extends DriverAttempt {
     else this.lose(new Error(`Cloudflare route '${this.route.laneKey}' lapsed`))
   }
 
-  /** The authority answered the write of its route that went out last: registered. */
-  private confirm(): void {
-    assert(this.sentAt !== null)
-    this.confirmedAt = this.sentAt
-  }
-
   /** Whether its renewal, which failed with `error`, is made again once
    *  its room's overload pause ends. */
   renewsAfterPause(error: unknown): boolean {
@@ -430,13 +418,7 @@ class CloudflareRoomAttempt extends DriverAttempt {
     this.owner.stopRenewing(this)
     if (this.state() === 'ready') this.transition('lost')
     if (this.retryDelay === REGISTER_RETRY_MIN_MS) console.error(error)
-    this.retry = setTimeout(
-      () => {
-        this.retry = null
-        void this.register()
-      },
-      Math.max(this.retryDelay, this.owner.pausedFor(this.route.roomId)),
-    )
+    this.registerAfter(Math.max(this.retryDelay, this.owner.pausedFor(this.route.roomId)))
     this.retryDelay = Math.min(this.retryDelay * 2, REGISTER_RETRY_MAX_MS)
   }
 
@@ -451,6 +433,10 @@ class CloudflareRoomAttempt extends DriverAttempt {
       void this.remove()
       return this.transition('closed', reason)
     }
+    this.registerAfter(delay)
+  }
+
+  private registerAfter(delay: number): void {
     this.retry = setTimeout(() => {
       this.retry = null
       void this.register()

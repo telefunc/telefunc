@@ -29,7 +29,6 @@ import { cellSelection, retainedSelection } from '../backend/contract.js'
 import {
   LEASE_CALL_DEADLINE_MS,
   type BroadcastDelivery,
-  type CloudflareLinks,
   getOrCreate,
   leaseRegistered,
   Leases,
@@ -52,7 +51,7 @@ import {
   type OperationValue,
   type RoomOperationRequest,
 } from '../server/store/roomOperations.js'
-import { decodeRoomRecord, encodeRoomRecord, lostReason } from '../server/lanes/lanes.js'
+import { SEMANTIC_LANE, decodeRoomRecord, encodeRoomRecord, lostReason } from '../server/lanes/lanes.js'
 import { ROOM_CLOUDFLARE_PREFIX, ROOM_TOMBSTONE_TTL_MS } from '../server/common/constants.js'
 import { fieldsOf, numberOf, textOf } from '../shared/readers.js'
 import { reportLaneLost } from '../server/common/config.js'
@@ -95,7 +94,6 @@ import {
   listWithHead,
   relistOver,
   resendListing,
-  settleListing,
   sequenceKey,
   sequencePrefix,
   type Transaction,
@@ -124,15 +122,14 @@ type AcceptedCommitWire = {
   lost?: string
 }
 /** A session DO subscribed to a lane, and the bucket it is in. */
-type RouteHolder = { holder: string; bucket: string }
-const routeHolder = (holder: string, bucket: string): RouteHolder => ({ holder, bucket })
+type RoutePlacement = ReturnType<Leases['live']>[number]
 /** A commit the transaction accepted: its order, the lanes it reaches, and the
  *  session DOs subscribed to them then. */
 type AcceptedCommit = {
   kind: 'accepted'
   mark: OrderingInfo
   laneKeys: string[]
-  routes: RouteHolder[]
+  routes: RoutePlacement[]
 }
 type CommitWire = AcceptedCommitWire | StaleCommit
 /** An operation that ran, with its commit's receipt, or its incarnation stale, or the
@@ -200,12 +197,8 @@ type RegisterWire = LeaseRegistered | 'dropped'
 type RenewWire = 'renewed' | 'lapsed' | 'dropped'
 
 const ROOM_MAINTENANCE_RETRY_MS = 30_000
-/** How long a join's answer is kept for a copy of it: a copy that comes past the join's
- *  deadline has no caller waiting for it. */
-const ANSWER_KEPT_MS = ROOM_JOIN_DEADLINE_MS
 /** When the alarm hands on a stored commit whose hand-on this run of the object hasn't settled. */
 const ROOM_HANDOFF_RESUME_MS = 10_000
-const SEMANTIC_LANE: LaneId = { kind: 'semantic' }
 const CONTROL_LANE_KEY = encodeLaneKey(OPERATION_COMMIT_LANE)
 const PRESENCE_LANE_KEY = encodeLaneKey({ kind: 'presence' })
 
@@ -222,7 +215,7 @@ class RoomAuthority {
   private readonly regions: CloudflareRegions
   /** Its calls to its listing's region directory, which reach it in the order the listing
    *  changed. */
-  private readonly links: CloudflareLinks
+  private readonly links: CloudflareExtensionKit['links']
   /** The listing's versions this run is sending, one call at a time, until none is unsent. */
   private showing: Promise<void> | null = null
   private directoryUnavailable = false
@@ -235,7 +228,7 @@ class RoomAuthority {
   /** Whether this run handed on what an earlier one stored and didn't. */
   private resumed = false
   private snapshot: CommitSnapshot | undefined
-  private readonly leases: Leases<RouteHolder>
+  private readonly leases: Leases
   private readonly sequences: SequenceBlocks
   /** The presence each incarnation's sessions relayed since the last tick,
    *  which forwards it as one batch. */
@@ -326,11 +319,8 @@ class RoomAuthority {
     } else {
       laneKeys = [key]
     }
-    const routes = this.leases.live(
-      laneKeys.map((laneKey) => routeScope(inc, laneKey)),
-      now,
-      routeHolder,
-    )
+    const scopes = laneKeys.map((laneKey) => routeScope(inc, laneKey))
+    const routes = this.leases.live(scopes, now)
     const orderKey = sequenceKey(inc, key)
     let blockSize: number | undefined
     if (lane.kind === 'control') blockSize = 1
@@ -390,7 +380,7 @@ class RoomAuthority {
     const head = this.commitSnapshot(now)?.head ?? null
     for (const [inc, payloads] of relays) {
       if (!isOpenIncarnation(head, inc)) continue
-      const routes = this.leases.live([routeScope(inc, PRESENCE_LANE_KEY)], now, routeHolder)
+      const routes = this.leases.live([routeScope(inc, PRESENCE_LANE_KEY)], now)
       this.relayBatches++
       const forward: Forward = {
         inc,
@@ -542,7 +532,7 @@ class RoomAuthority {
     const handing = this.handingOn.get(key)
     if (handing !== undefined) return handing
     const { inc, laneKey, seq, timestamp, payload } = handoff
-    const routes = this.leases.live([routeScope(inc, laneKey)], Date.now(), routeHolder)
+    const routes = this.leases.live([routeScope(inc, laneKey)], Date.now())
     const info = { seq, timestamp }
     const laneKeys = [laneKey]
     const delivery = this.forward({ inc, laneKeys, routes, payload, info, owed: true, lossy: false })
@@ -594,7 +584,8 @@ class RoomAuthority {
    *  logs subsequent session RPC losses. Direct and owed deliveries await the session
    *  DOs. A missing receiver counts as a loss for owed deliveries. */
   private forward({ inc, laneKeys, routes, payload, info, owed, lossy }: Forward): Promise<void> {
-    const members = new Map(routes.map(({ holder, bucket }) => [holder, { member: holder, bucket }]))
+    const members = new Map<string, RoutePlacement>()
+    for (const route of routes) members.set(route.member, route)
     const routed = laneKeys.map((laneKey) => laneRoute(inc, laneKey))
     const delivery: BroadcastDelivery = { routes: routed, payload, info }
     if (owed) delivery.owed = true
@@ -660,7 +651,7 @@ class RoomAuthority {
   async directoryShow(readVersion?: string): Promise<void> {
     const now = Date.now()
     await this.scheduledTransaction(({ sql }) => {
-      settleListing(sql, now)
+      listWithHead(sql, readLiveHead(sql, now), now)
       if (readVersion !== undefined) relistOver(sql, Number(readVersion), now)
     })
     // The listing is stored: what the directory shows of it follows, here or from the alarm.
@@ -721,13 +712,13 @@ class RoomAuthority {
   private runSweep(now: number): void {
     this.transaction((tx) => {
       const { sql } = tx
-      settleListing(sql, now)
-      const currentInc = readLiveHead(sql, now)?.currentInc ?? null
+      const head = readLiveHead(sql, now)
+      listWithHead(sql, head, now)
       deleteLapsedHead(sql, now)
       this.leases.sweep(now)
       deleteExpiredCells(sql, now)
       deleteExpiredAnswers(sql, now)
-      const orphans = listOrphanIncarnations(sql, currentInc)
+      const orphans = listOrphanIncarnations(sql, head?.currentInc ?? null)
       for (const inc of orphans) this.dropIncarnationState(tx, inc)
     })
   }
@@ -871,7 +862,7 @@ type Delivered = {
 type Forward = {
   inc: string
   laneKeys: readonly string[]
-  routes: RouteHolder[]
+  routes: RoutePlacement[]
   payload: Uint8Array
   info: OrderingInfo
   owed: boolean
@@ -910,7 +901,8 @@ function keepAnswer<Value>(sql: SqlStore, { lease, inc, applied, now }: KeptOper
     inc,
     answer: encodeRoomRecord(answer),
     commitSeq,
-    keptUntil: now + ANSWER_KEPT_MS,
+    // A copy that comes past the join's deadline has no caller waiting for it.
+    keptUntil: now + ROOM_JOIN_DEADLINE_MS,
   })
 }
 

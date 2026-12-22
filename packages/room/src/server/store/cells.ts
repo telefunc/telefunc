@@ -12,11 +12,10 @@ export {
   LEASE_CELL_PREFIX,
   leaseCellKey,
   leaseClaimCellKey,
-  leaseOfCellKey,
   hostedMembers,
   leaseMemberCellPrefix,
   leaseMemberCellKey,
-  memberIdOfLeaseMemberKey,
+  lastIdOfCellKey,
   leaseViewCellPrefix,
   viewCellKey,
   META_CELL_PREFIX,
@@ -35,7 +34,6 @@ export {
   metaKeyOfCellKey,
   dmReplyCellPrefix,
   dmReplyCellKey,
-  ackIdOfDmReplyCellKey,
 }
 
 import type { CellsBeside, RequiredCells } from '../../backend/contract.js'
@@ -84,16 +82,8 @@ const LEASE_CELL_PREFIX = 'session:'
 function leaseCellKey(lease: string): string {
   return LEASE_CELL_PREFIX + lease
 }
-const LEASE_CLAIM_CELL_PREFIX = `${LEASE_CELL_PREFIX}claim:`
 function leaseClaimCellKey(lease: string): string {
-  return LEASE_CLAIM_CELL_PREFIX + lease
-}
-/** The lease a lease's or a claim's cell is of, and whether it is the claim. */
-function leaseOfCellKey(key: string): { lease: string; claim: boolean } {
-  if (key.startsWith(LEASE_CLAIM_CELL_PREFIX)) {
-    return { lease: key.slice(LEASE_CLAIM_CELL_PREFIX.length), claim: true }
-  }
-  return { lease: key.slice(LEASE_CELL_PREFIX.length), claim: false }
+  return `${LEASE_CELL_PREFIX}claim:${lease}`
 }
 /** Beside each member's record, the cell of the lease it joined under, which
  *  a read gives only while it is live. */
@@ -114,9 +104,6 @@ function leaseMemberCellPrefix(lease: string): string {
 }
 function leaseMemberCellKey(lease: string, memberId: string): string {
   return leaseMemberCellPrefix(lease) + memberId
-}
-function memberIdOfLeaseMemberKey(key: string): string {
-  return key.slice(key.lastIndexOf(':') + 1)
 }
 /** One per page holding the room: its view, under the lease that wrote it. */
 function leaseViewCellPrefix(lease: string): string {
@@ -183,6 +170,9 @@ function dmReplyCellPrefix(senderId: string): string {
 function dmReplyCellKey(senderId: string, ackId: string): string {
   return dmReplyCellPrefix(senderId) + ackId
 }
-function ackIdOfDmReplyCellKey(cellKey: string): string {
+
+/** The id a cell's key ends with, which holds no `:`: the lease of a lease's or a claim's
+ *  key, the member of its mark under a lease, or the `ackId` of a stored reply's. */
+function lastIdOfCellKey(cellKey: string): string {
   return cellKey.slice(cellKey.lastIndexOf(':') + 1)
 }

@@ -22,6 +22,10 @@ function metaObject(entries: Iterable<RoomMetaEntry>): RoomMeta {
   return freezeMeta(Object.fromEntries(Array.from(entries, ([key, value]) => [key, value])))
 }
 
+function byKey(entries: readonly RoomMetaEntry[]): Map<string, RoomMetaEntry> {
+  return new Map(entries.map((entry) => [entry[0], entry]))
+}
+
 type RoomMetaStateOptions = { entries: readonly RoomMetaEntry[]; seq: number }
 
 /** A room meta as a view keeps it: its updates apply in `seq` order, each in what it
@@ -39,7 +43,7 @@ class RoomMetaState {
   private readonly pendingUpdates = new Map<number, RoomMetaUpdate>()
 
   constructor({ entries, seq }: RoomMetaStateOptions) {
-    this._entries = new Map(entries.map((entry) => [entry[0], entry]))
+    this._entries = byKey(entries)
     this.last = entries.at(-1)
     this._seq = seq
   }
@@ -97,7 +101,7 @@ class RoomMetaState {
     this._seq = update.seq
     this._object = null
     if (update.meta !== undefined) {
-      this._entries = new Map(update.meta.map((entry) => [entry[0], entry]))
+      this._entries = byKey(update.meta)
       this.last = update.meta.at(-1)
       this.ordered = true
       return
@@ -126,7 +130,7 @@ class RoomMetaState {
     if (!this.ordered) {
       // Mostly in order already, so the sort runs close to one pass.
       const entries = [...this._entries.values()].sort(compareMetaEntries)
-      this._entries = new Map(entries.map((entry) => [entry[0], entry]))
+      this._entries = byKey(entries)
       this.last = entries.at(-1)
       this.ordered = true
     }

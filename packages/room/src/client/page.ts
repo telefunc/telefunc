@@ -73,7 +73,9 @@ function heldConnection(id: string): boolean | null {
 }
 
 function heldConnectionChanged(id: string, wasConnected: boolean | null): void {
-  for (const room of liveRooms()) room.heldConnectionChanged(id, wasConnected)
+  for (const room of liveRooms()) {
+    room.state.model.heldConnectionChanged(id, wasConnected)
+  }
 }
 
 function heldPresence(id: string): string | null {
@@ -81,7 +83,7 @@ function heldPresence(id: string): string | null {
 }
 
 function heldPresenceChanged(roomId: string, id: string, presence: string | null): void {
-  for (const room of roomsOf(roomId)) room.heldPresenceChanged(id, presence)
+  for (const room of roomsOf(roomId)) room.state.model.setPresence(id, presence)
 }
 
 /** A room of the page, until the returned function removes it. */

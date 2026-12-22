@@ -8,7 +8,6 @@ import type { LanePlan } from '../lanes/LanePlan.js'
 assertIsNotBrowser()
 
 type StaleReadsOptions = {
-  roomId: string
   model: RoomModel
   lanePlan: LanePlan
 }
@@ -22,12 +21,10 @@ class StaleReads {
   private followed = false
   private warned = false
 
-  private readonly roomId: string
   private readonly model: RoomModel
   private readonly lanePlan: LanePlan
 
-  constructor({ roomId, model, lanePlan }: StaleReadsOptions) {
-    this.roomId = roomId
+  constructor({ model, lanePlan }: StaleReadsOptions) {
     this.model = model
     this.lanePlan = lanePlan
   }
@@ -51,7 +48,7 @@ class StaleReads {
     this.warned = true
     assertWarning(
       false,
-      `Room '${this.roomId}' was read ${Math.round(age / 1000)} s after it was last current on this server (its last ` +
+      `Room '${this.model.roomId}' was read ${Math.round(age / 1000)} s after it was last current on this server (its last ` +
         'Room.get(), or when nothing here listened to it or had joined it any more), so the read misses what other ' +
         'servers changed since. Call Room.get() where you read the room, or listen to it to keep it current.',
     )

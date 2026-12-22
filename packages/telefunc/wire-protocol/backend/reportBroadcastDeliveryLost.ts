@@ -1,7 +1,6 @@
 export { reportBroadcastDeliveryLost }
 
 import { handleCallbackBug } from '../../node/server/runTelefunc/validateTelefunctionError.js'
-import { isPromise } from '../../utils/isPromise.js'
 import { config } from '../../node/server/serverConfig.js'
 
 /** Tells the app of messages its backend lost: delivery is at-most-once, so
@@ -15,7 +14,7 @@ function reportBroadcastDeliveryLost(key: string, reason: string): void {
   } catch (err) {
     return handleCallbackBug(err)
   }
-  if (isPromise(reporting)) void reporting.then(undefined, handleCallbackBug)
+  if (reporting instanceof Promise) void reporting.catch(handleCallbackBug)
 }
 
 function logDeliveryLost({ key, reason }: { key: string; reason: string }): void {

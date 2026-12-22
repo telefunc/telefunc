@@ -5,7 +5,7 @@ export type { RoomSeed }
 import { assert } from '../utils/assert.js'
 import { Slice } from './Slice.js'
 import { RoomMetaState } from './RoomMetaState.js'
-import { MemberMeta, sameValue, type MetaRewinds } from './MemberMeta.js'
+import { MemberMeta, sameValue, wholeUpdate, type MetaRewinds } from './MemberMeta.js'
 import { ownLeaveCause, senderSnapshot, unknownLeaveCause } from './arguments.js'
 import { fieldValue, ownFieldValue } from './participantFields.js'
 import type {
@@ -123,7 +123,6 @@ interface ServerModelOwner extends RoomModelOwner {
  *  applies reaches every view with listeners. */
 class RoomModel {
   readonly roomId: string
-  closed: boolean
   /** Bumped on every observable change (membership, participant meta, room config, closure). Drives
    *  `onChange`/`snapshot()` cache invalidation. */
   private stateVersion = 0
@@ -138,13 +137,14 @@ class RoomModel {
   /** Shared by the members' metas here and by the local participants of this view. */
   readonly metaRewinds: MetaRewinds = { count: 0 }
   private _rosterKnown: boolean
-  private _closedCause: LeaveCause = CLOSED
+  /** How the room closed for this model; `null` while it is open. */
+  private _closedCause: LeaveCause | null = null
   private seedCount = 0
 
   constructor(opts: RoomModelOptions) {
     this.roomId = opts.roomId
     this.metaState = new RoomMetaState({ entries: opts.meta, seq: opts.metaSeq })
-    this.closed = opts.closed === true
+    if (opts.closed) this._closedCause = CLOSED
     this.owner = opts.owner
     this._rosterKnown = opts.seed !== null
     for (const member of opts.seed ?? []) this.createEntry(member)
@@ -157,9 +157,11 @@ class RoomModel {
     return this.members.size - this.hiddenMembers
   }
 
-  /** How the room closed for this model; `null` while it is open. */
+  get closed(): boolean {
+    return this._closedCause !== null
+  }
+
   get closedCause(): LeaveCause | null {
-    if (!this.closed) return null
     return this._closedCause
   }
 
@@ -266,7 +268,7 @@ class RoomModel {
     const entry = newEntry(snap, this.metaRewinds)
     entry.left = true
     // A closed room has no members: one it hands out left with it.
-    if (this.closed) entry.leaveCause = departureCause(this._closedCause)
+    if (this._closedCause !== null) entry.leaveCause = departureCause(this._closedCause)
     else entry.leaveCause = unknownLeaveCause()
     return entry
   }
@@ -281,12 +283,6 @@ class RoomModel {
   private bumpState(): void {
     this.stateVersion++
     for (const state of [...this.states]) state.changed()
-  }
-
-  /** The first roster changed what a read shows: the version moves, and `onChange`
-   *  hears of it once the roster is in. */
-  private loadedQuietly(): void {
-    this.stateVersion++
   }
 
   /** As this side shows it: its own connection to a member it holds, the
@@ -361,9 +357,7 @@ class RoomModel {
     this.recording?.push({ kind: 'leave', id })
     const entry = this.members.get(id)
     if (entry) this.removeEntry(entry, ownLeaveCause(cause))
-    let hidden: boolean | null = null
-    if (entry) hidden = entry.hidden
-    this.owner.onMemberLeft(id, cause, hidden)
+    this.owner.onMemberLeft(id, cause, entry?.hidden ?? null)
   }
 
   private removeEntry(entry: MemberEntry, cause: LeaveCause): void {
@@ -433,7 +427,6 @@ class RoomModel {
     cause = ownLeaveCause(cause)
     this._closedCause = cause
     const departed = [...this.members.values()]
-    this.closed = true
     const departure = departureCause(cause)
     this._rosterKnown = true // authoritatively empty
     this.members.clear()
@@ -494,7 +487,7 @@ class RoomModel {
   /** Reconciles with a roster read a member per step, the membership `events` since the
    *  read began, which may grow between steps, replayed onto it first, so no step undoes
    *  one. Returns whether a drift was narrated. */
-  *reconcilingRoster(roster: RosterRead, events: readonly MembershipEvent[]): Generator<void, boolean> {
+  private *reconcilingRoster(roster: RosterRead, events: readonly MembershipEvent[]): Generator<void, boolean> {
     const listed = new Map<string, MemberSnapshot>()
     for (const member of roster.members) {
       listed.set(member.id, member)
@@ -544,10 +537,11 @@ class RoomModel {
   /** Whether the member's drift was narrated as events. */
   private mergeRosterMember(member: MemberSnapshot, narrate: boolean): boolean {
     const entry = this.members.get(member.id)
+    // The first roster's changes move only the version: `onChange` hears of them once it is in.
     if (!entry) {
       if (!narrate) {
         this.createEntry(member)
-        this.loadedQuietly()
+        this.stateVersion++
         return false
       }
       this.applyJoin(member)
@@ -560,7 +554,7 @@ class RoomModel {
       return true
     }
     const applied = entry.meta.apply(update)
-    if (applied === 'changed') this.loadedQuietly()
+    if (applied === 'changed') this.stateVersion++
     if (applied !== 'stale' && applied !== 'gap') this.owner.onMemberMeta(member.id, update)
     return false
   }
@@ -616,11 +610,4 @@ function replayMembershipEvent(
     if (!meta.connected) next.disconnected = true
     members.set(id, next)
   }
-}
-
-/** A member's whole meta and connection at `seq`, as a roster or a stamp carries them. */
-function wholeUpdate(seq: number, meta: ParticipantMeta, disconnected: boolean): WholeMemberUpdate {
-  const update: WholeMemberUpdate = { seq, meta }
-  if (disconnected) update.disconnected = true
-  return update
 }

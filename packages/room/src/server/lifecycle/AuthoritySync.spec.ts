@@ -20,11 +20,10 @@ function replicaParts(incarnation: RoomIncarnation, applyControl: (change: Autho
   const model = new RoomModel({ roomId: incarnation.id, meta: [], seed: [], metaSeq: 0, owner })
   const incomingDemand = new RoomDemand({ ownedMembers: new Map(), publishedTracks: new PublishedTracks() })
   const demandExchange = new DemandExchange({ incarnation, incomingDemand })
-  const { outgoingDemand } = demandExchange
   const presenceExchange = new PresenceExchange({
     incarnation,
     model,
-    instance: outgoingDemand.instance,
+    instance: demandExchange.outgoingDemand.instance,
   })
   const pages = new PageIndex({ model })
   const roles = {
@@ -39,7 +38,6 @@ function replicaParts(incarnation: RoomIncarnation, applyControl: (change: Autho
     roles,
     incarnation,
     model,
-    outgoingDemand,
     demandExchange,
     presenceExchange,
     pages,
@@ -76,7 +74,7 @@ describe('AuthoritySync', () => {
     // The close dropped the room's lanes, and its closed frame reaches the view while the check reads the control lane.
     await getRoomPlane().direct.dropIncarnation(room.id, room.inc)
     const check = authority.checkCoverage()
-    model.closed = true
+    model.applyClosed()
     await check
     expect(applyControl).not.toHaveBeenCalled()
   })
