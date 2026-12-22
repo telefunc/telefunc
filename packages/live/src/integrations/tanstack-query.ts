@@ -43,6 +43,8 @@ type Fetch = { signal: AbortSignal; stop: () => void }
  *  client, not per `watch()` call: `queryFn: watch(onGetTodos)` makes a new function on each render. */
 type Watcher = {
   start(query: Query, signal: AbortSignal): (value: Live<unknown>) => void
+  /** Whether the last fetch of `query` called a `watch()` function, `undefined` if it started before the watcher. */
+  isFetchWatched(query: Query): boolean | undefined
 }
 const watchers = processWide('tanstackWatchers', () => new WeakMap<QueryClient, Watcher>())
 
@@ -71,15 +73,16 @@ function watch<T, TArgs extends unknown[]>(
       !isStatic(query),
       "watch() can't keep a query with `staleTime: 'static'` up to date: TanStack Query never refetches it. Give the query a `staleTime` in milliseconds, e.g. `staleTime: Infinity`.",
     )
+    const isBrowser = typeof window !== 'undefined'
+    const watcher = isBrowser ? watcherOf(context.client) : undefined
     // TanStack Query refetches the query with its own `queryFn`, which must be this one.
     assertUsage(
-      !query || isWatched(query, queryFn),
+      !query || isWatched(query, queryFn, watcher),
       "Pass `watch()` directly as `queryFn`, e.g. `queryFn: watch(onGetTodos, userId)`, not inside another `queryFn`. To transform the data, use TanStack Query's `select` option.",
     )
     // A persister may call the queryFn of a fetch cancelled since.
     context.signal.throwIfAborted()
-    const isBrowser = typeof window !== 'undefined'
-    const offer = isBrowser && query ? watcherOf(context.client).start(query, context.signal) : undefined
+    const offer = watcher && query ? watcher.start(query, context.signal) : undefined
     // Lets an aborted fetch cancel the telefunction's request.
     const value = await withContext(telefunction, { signal: context.signal })(...args)
     assertUsage(
@@ -107,20 +110,20 @@ function isWatchFn(fn: unknown): boolean {
   return typeof fn === 'function' && Object.hasOwn(fn, WATCH_FN)
 }
 
-/** Whether TanStack Query fetches `query` with a `watch()` function: its `queryFn`, or, beside an enabled observer
- *  holding one, the `queryFn` of a disabled observer that set the options last (`skipToken`, `enabled: false`, a client
- *  default `queryFn`), or `fn` held by an enabled observer. */
-function isWatched(query: Query, fn: unknown): boolean {
+/** Whether the fetch of `query` that started last calls a `watch()` function. One that started before the client's
+ *  watcher listened did if the query's `queryFn` is one, or, beside an enabled observer holding one, if the query has
+ *  no `queryFn` (`skipToken`), an enabled observer holds `fn`, or a disabled observer set the options while a persister
+ *  restored the fetch. */
+function isWatched(query: Query, fn: unknown, watcher: Watcher | undefined): boolean {
+  const isFetchWatched = watcher?.isFetchWatched(query)
+  if (isFetchWatched !== undefined) return isFetchWatched
   if (isWatchFn(query.options.queryFn)) return true
-  if (!watchedObserverOptions(query)) return false
-  const { queryFn } = query.options
-  if (typeof queryFn !== 'function') return true
-  for (const { options } of query.observers) {
-    if (isEnabled(options, query)) {
-      if (options.queryFn === fn) return true
-    } else if (options.queryFn === queryFn) return true
-  }
-  return false
+  const watched = watchedObserverOptions(query)
+  if (!watched) return false
+  if (typeof query.options.queryFn !== 'function') return true
+  for (const { options } of query.observers) if (options.queryFn === fn && isEnabled(options, query)) return true
+  // TanStack Query keeps the options of the observer that set them last, even once it left.
+  return watched.persister !== undefined && !isEnabled(query.options as QueryObserverOptions, query)
 }
 
 /** The options of an enabled observer of `query` whose `queryFn` is a `watch()` function. */
@@ -138,11 +141,16 @@ function watcherOf(client: QueryClient): Watcher {
   let watcher = watchers.get(client)
   if (watcher) return watcher
   const slots = new Map<Query, Slot>()
+  const fetchWatched = new WeakMap<Query, boolean>()
   client.getQueryCache().subscribe((event) => {
-    const slot = slots.get(event.query)
+    const { query } = event
+    // A fetch calls the `queryFn` of the options it starts with: those of the observer starting it.
+    if (event.type === 'updated' && event.action.type === 'fetch')
+      fetchWatched.set(query, isWatchFn(query.options.queryFn))
+    const slot = slots.get(query)
     if (slot) onCacheEvent(event, slot)
   })
-  watcher = { start }
+  watcher = { start, isFetchWatched: (query) => fetchWatched.get(query) }
   watchers.set(client, watcher)
   return watcher
 
