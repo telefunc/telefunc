@@ -562,7 +562,7 @@ function testLapsedPresence() {
 function testRefusedDelivery() {
   test('Broadcast: a publish a session Durable Object refuses to take rejects, the other session still gets it, and the next publish reaches both', async () => {
     const key = `refused-delivery:${Math.random()}`
-    const regions = await sessionsInTwoRegions('/refused-delivery', key)
+    const regions = await sessionsInTwoRegions(key)
     const received = async () => (await regions.received()).map(textListOf)
     const refused = await publishFromWorker(key, 'refused')
     expect(refused.rejected).toContain('lost to 1/2 Durable Objects')
@@ -572,23 +572,18 @@ function testRefusedDelivery() {
     await autoRetry(async () => {
       expect((await received()).map((got) => got.includes('refused')).sort()).deep.equal([false, true])
     })
-    const delivered = { rejected: null, cause: null, causeRemote: null }
-    expect(await publishFromWorker(key, 'after')).deep.equal(delivered)
-    await autoRetry(async () => {
-      for (const got of await received()) expect(got).toContain('after')
-    })
+    await regions.expectRecovery()
     await regions.close()
   })
 }
 
 function testKilledSession(setKilling: (active: boolean) => void) {
-  test('Broadcast: a publish whose session Durable Object dies taking it rejects, and once that session subscribes again the next publish reaches both', async () => {
+  test('Broadcast recovers after a session dies and resubscribes', async () => {
     const key = `killed-session:${Math.random()}`
     // Both of its pages in wnam are routed by one session token, so the second reaches
     // the Durable Object that died.
     const wnamSession = crypto.randomUUID()
-    const regions = await sessionsInTwoRegions('/refused-delivery', key, { wnamSession })
-    const received = async () => (await regions.received()).map(textListOf)
+    const regions = await sessionsInTwoRegions(key, { wnamSession })
     // Its page leaves first, so that the Durable Object dies with no request of the page open.
     await present(regions.sessions[0], "wnam's page").context().close()
     setKilling(true)
@@ -598,11 +593,7 @@ function testKilledSession(setKilling: (active: boolean) => void) {
       // The subscriber died with the Durable Object: a new page in wnam subscribes again,
       // as the app would.
       regions.sessions[0] = await regions.open('p1', 'LAX', wnamSession)
-      const delivered = { rejected: null, cause: null, causeRemote: null }
-      expect(await publishFromWorker(key, 'after')).deep.equal(delivered)
-      await autoRetry(async () => {
-        for (const got of await received()) expect(got).toContain('after')
-      })
+      await regions.expectRecovery()
     } finally {
       setKilling(false)
     }
@@ -611,9 +602,9 @@ function testKilledSession(setKilling: (active: boolean) => void) {
 }
 
 function testLossyBurst() {
-  test('Broadcast: of a lossy burst, a session that keeps up gets the newest while another takes none, which then skips to the newest', async () => {
+  test('A slow session skips to the newest publish while its peer keeps up', async () => {
     const key = `lossy-burst:${Math.random()}`
-    const regions = await sessionsInTwoRegions('/refused-delivery', key)
+    const regions = await sessionsInTwoRegions(key)
     const indexOf = (message: unknown) => numberOf(fieldOf(message, 'index'))
     const indexesOf = (got: unknown) => listOf(got).map(indexOf)
     const received = async () => (await regions.received()).map(indexesOf)
@@ -671,13 +662,10 @@ function isIncreasing(indexes: number[]): boolean {
   return true
 }
 
-/** A session in wnam (LAX) and one in weur (FRA), so that each takes its deliveries in a
- *  Durable Object of its own, each subscribed on `key` by the page at `pathname`;
- *  `received()` reads what each one's subscriber got, wnam's first, and `open()` opens
- *  another page. `wnamSession` is the session token wnam's page is routed by. */
-async function sessionsInTwoRegions(pathname: string, key: string, { wnamSession }: { wnamSession?: string } = {}) {
+/** Subscribes on `key` a session in wnam, then one in weur, each in a Durable Object of its own. */
+async function sessionsInTwoRegions(key: string, { wnamSession }: { wnamSession?: string } = {}) {
   const browser = present(page.context().browser(), 'the browser')
-  const state = `#${pathname.slice(1)}-state`
+  const state = '#refused-delivery-state'
   const open = async (name: string, colo: string, token?: string) => {
     const context = await browser.newContext()
     const cookies = [{ name: 'test-colo', value: colo, url: getServerUrl() }]
@@ -686,7 +674,7 @@ async function sessionsInTwoRegions(pathname: string, key: string, { wnamSession
     }
     await context.addCookies(cookies)
     const session = await context.newPage()
-    await session.goto(`${getServerUrl()}${pathname}?key=${key}&page=${name}`)
+    await session.goto(`${getServerUrl()}/refused-delivery?key=${key}&page=${name}`)
     await autoRetry(async () => {
       expect(await session.locator('#hydrated').count()).toBe(1)
     })
@@ -699,20 +687,24 @@ async function sessionsInTwoRegions(pathname: string, key: string, { wnamSession
   // One after the other: in `vite dev`, a second first request to a page can get its
   // half-evaluated entry and fail.
   const sessions = [await open('p1', 'LAX', wnamSession), await open('p2', 'FRA')]
-  return {
-    sessions,
-    open,
-    received: async () =>
-      await Promise.all(
-        sessions.map(async (session) => {
-          await session.click('#read')
-          return fieldOf(await shownJson(session, state), 'received')
-        }),
-      ),
-    close: async () => {
-      for (const session of sessions) await session.context().close()
-    },
+  const received = () =>
+    Promise.all(
+      sessions.map(async (session) => {
+        await session.click('#read')
+        return fieldOf(await shownJson(session, state), 'received')
+      }),
+    )
+  const expectRecovery = async () => {
+    const delivered = { rejected: null, cause: null, causeRemote: null }
+    expect(await publishFromWorker(key, 'after')).deep.equal(delivered)
+    await autoRetry(async () => {
+      for (const got of await received()) expect(textListOf(got)).toContain('after')
+    })
   }
+  const close = async () => {
+    for (const session of sessions) await session.context().close()
+  }
+  return { sessions, open, received, expectRecovery, close }
 }
 
 /** Publishes `message` to `key` from the Worker: whether publish() rejected, with what and why. */

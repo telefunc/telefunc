@@ -31,7 +31,7 @@ import type { TelefuncExtensionNamespace } from './extensions.js'
 import { hasNodeSqlite, sqliteStorage } from '../../test/cloudflareSql.js'
 import { cloudflareSession } from './session.js'
 import { disposeBackend, installBackend } from '../../backend/install.js'
-import { broadcastRouteKey, type BroadcastRoute } from '../../backend/driver.js'
+import type { BroadcastRoute } from '../../backend/driver.js'
 import { Broadcast, ServerBroadcast } from '../../channel/server/ServerBroadcast.js'
 import type { ChannelMux } from '../../channel/server/ChannelMux.js'
 import { onBug } from '../../../node/server/runTelefunc/onBug.js'
@@ -362,7 +362,7 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
     expect(relays).toEqual(['telefunc:broadcast:weur:0'])
   })
 
-  it("a publish its bucket's relay couldn't hand to a member rejects with that member's error as its cause", async () => {
+  it("A relay refusal preserves the member's error as cause", async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     const authorityState = createAuthorityState()
     // As the member throws it: its link marks it remote, as Workers RPC marks an error
@@ -439,8 +439,7 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
     async function forwardBehindHeld(
       send: (forward: (seq: number, kind: 'text' | 'binary', lossy: boolean) => unknown) => unknown[],
     ) {
-      vi.useFakeTimers({ now: 0 })
-      onTestFinished(() => void vi.useRealTimers())
+      const reached = Promise.withResolvers<void>()
       const held = Promise.withResolvers<null>()
       const taken: string[] = []
       const broadcast = createBroadcast(
@@ -449,8 +448,9 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
             let kind = 'binary'
             if (typeof payload === 'string') kind = 'text'
             taken.push(`${info.seq}:${kind}`)
-            if (info.seq === 2) return held.promise
-            return Promise.resolve(null)
+            if (info.seq !== 2) return Promise.resolve(null)
+            reached.resolve()
+            return held.promise
           },
         }),
       )
@@ -469,12 +469,12 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
       }
       await forward(1, 'text', true)
       const second = forward(2, 'text', true)
-      await flushMicrotasks()
-      vi.advanceTimersByTime(200)
+      await reached.promise
+      // Past the time an answer may take, the relay counts as behind.
+      await new Promise((resolve) => setTimeout(resolve, 250))
       const rest = send(forward)
-      await flushMicrotasks()
       // Past a blip, the waiting lossy frames of one route coalesce.
-      vi.advanceTimersByTime(60)
+      await new Promise((resolve) => setTimeout(resolve, 60))
       held.resolve(null)
       await Promise.all([second, ...rest])
       return taken
@@ -634,8 +634,8 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       state,
       presences,
       grants,
-      /** The members the authority holds a live presence of for the key's text route. */
-      present: (key: string) => authority['leases'].live([broadcastRouteKey({ key, kind: 'text' })], Date.now()),
+      /** The live presence of the key's text route, sampled with the key's next `seq`. */
+      samplePresence: (key: string) => authority.sequencedPresence({ key, kind: 'text' }, Date.now()).presence,
       inObject: <T>(run: () => T, session = sessions.first) => session.mux.runInHost(run),
       sessions,
       session,
@@ -712,7 +712,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
 
   // Its publishes reach this Durable Object only where another one's publish finds its presence at the key's authority.
   it("a subscriber's `ready` resolves once the key's authority stored its Durable Object's presence", async () => {
-    const { state, inObject, present } = worker()
+    const { state, inObject, samplePresence } = worker()
     const stored = Promise.withResolvers<void>()
     state.held = stored.promise
     const remove = inObject(() => Broadcast.subscribe('room:test', () => {}))
@@ -722,19 +722,19 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
     expect(ready).toBe(false)
     stored.resolve()
     await vi.waitFor(() => expect(ready).toBe(true))
-    expect(present('room:test').map(({ member }) => member)).toEqual(['telefunc-shard-weur-0'])
+    expect(samplePresence('room:test').map(({ member }) => member)).toEqual(['telefunc-shard-weur-0'])
     remove()
   })
 
   it("a subscriber's presence is renewed every 30 s and stays at the key's authority for as long as it is subscribed", async () => {
     vi.useFakeTimers()
-    const { inObject, present, presences } = worker()
+    const { inObject, samplePresence, presences } = worker()
     const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
     await vi.advanceTimersByTimeAsync(0)
     await subscriber.opened
     await vi.advanceTimersByTimeAsync(300_000)
     expect({
-      present: present('room:test').map(({ member }) => member),
+      present: samplePresence('room:test').map(({ member }) => member),
       renewals: presences.filter((call) => call.op === 'renew').length,
     }).toEqual({ present: ['telefunc-shard-weur-0'], renewals: 10 })
     subscriber()
@@ -759,7 +759,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
     })
 
     it('counts a forwarded delivery as taken after the authority confirms its receiver was released', async () => {
-      const { forward, present, sessions, state } = worker()
+      const { forward, samplePresence, sessions, state } = worker()
       const member = sessions.first.member
       const received = vi.fn()
       const receiver = { deliver: received }
@@ -782,7 +782,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       await forwarded.promise
       release()
       await attempt.unsubscribe()
-      expect(present(route.key)).toEqual([])
+      expect(samplePresence(route.key)).toEqual([])
       deliver.resolve()
       await expect(delivery).resolves.toBeUndefined()
       expect(received).not.toHaveBeenCalled()
@@ -887,7 +887,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
   describe("where the key's authority refuses the presence write", () => {
     it("a subscriber's `ready` rejects with the authority's error, the subscriber is removed, and a later one of the same Durable Object registers again", async () => {
       vi.useFakeTimers()
-      const { state, presences, inObject, present } = worker()
+      const { state, presences, inObject, samplePresence } = worker()
       state.refuse = true
       const first = inObject(() => Broadcast.subscribe('room:test', () => {}))
       const firstOpened = outcome(first.opened)
@@ -913,7 +913,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       await vi.advanceTimersByTimeAsync(5_000)
       const calls = presences.length
       await vi.advanceTimersByTimeAsync(5_000)
-      expect({ present: present('room:test'), callsSince: presences.length - calls }).toEqual({
+      expect({ present: samplePresence('room:test'), callsSince: presences.length - calls }).toEqual({
         present: [],
         callsSince: 0,
       })
@@ -1054,7 +1054,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       vi.useFakeTimers()
       const reported = vi.spyOn(console, 'error').mockImplementation(() => {})
       const lost = () => reported.mock.calls.filter(([error]) => String(error).includes('presence for')).length
-      const { inObject, present, presences, sessions } = worker()
+      const { inObject, samplePresence, presences, sessions } = worker()
       // This Durable Object's calls, which are all a spy on the prototype counts only while no other row's go on.
       const tried = vi.spyOn(sessions.first.member.links, 'call')
       const renewals = () => presences.filter((call) => call.op === 'renew').length
@@ -1066,13 +1066,13 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       const before = tried.mock.calls.length
       await vi.advanceTimersByTimeAsync(9_500)
       expect({
-        present: present('room:test').length,
+        present: samplePresence('room:test').length,
         lost: lost(),
         renewals: renewals(),
         tries: tried.mock.calls.length - before,
       }).toEqual({ present: 1, lost: 0, renewals: 0, tries: 1 })
       await vi.advanceTimersByTimeAsync(2_500)
-      expect({ present: present('room:test').length, lost: lost(), renewals: renewals() }).toEqual({
+      expect({ present: samplePresence('room:test').length, lost: lost(), renewals: renewals() }).toEqual({
         present: 1,
         lost: 0,
         renewals: 1,
@@ -1084,7 +1084,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       vi.useFakeTimers()
       const reported = vi.spyOn(console, 'error').mockImplementation(() => {})
       const lost = () => reported.mock.calls.filter(([error]) => String(error).includes('presence for')).length
-      const { inObject, present, presences } = worker()
+      const { inObject, samplePresence, presences } = worker()
       const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
       await vi.advanceTimersByTimeAsync(0)
       await subscriber.opened
@@ -1099,7 +1099,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
         renewals: 0,
       })
       await vi.advanceTimersByTimeAsync(60_000)
-      expect(present('room:test').map(({ member }) => member)).toEqual(['telefunc-shard-weur-0'])
+      expect(samplePresence('room:test').map(({ member }) => member)).toEqual(['telefunc-shard-weur-0'])
       subscriber()
     })
 
@@ -1166,21 +1166,21 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       vi.useFakeTimers()
       const reported = vi.spyOn(console, 'error').mockImplementation(() => {})
       const lost = () => reported.mock.calls.filter(([text]) => String(text).startsWith('Broadcast delivery of')).length
-      const { state, inObject, present } = worker()
+      const { state, inObject, samplePresence } = worker()
       const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
       await vi.advanceTimersByTimeAsync(0)
       await subscriber.opened
       // Its refreshes fail past the presence's 90 s.
       state.fail = new Error('reset')
       await vi.advanceTimersByTimeAsync(90_000)
-      expect([present('room:test'), lost()]).toEqual([[], 0])
+      expect([samplePresence('room:test'), lost()]).toEqual([[], 0])
       // The next refresh is told of the lapse; recording the presence again fails twice, then succeeds.
       state.failOnly = 'hold'
       await vi.advanceTimersByTimeAsync(60_000)
-      expect([present('room:test'), lost()]).toEqual([[], 1])
+      expect([samplePresence('room:test'), lost()]).toEqual([[], 1])
       state.fail = undefined
       await vi.advanceTimersByTimeAsync(30_000)
-      expect([present('room:test').map(({ member }) => member), lost()]).toEqual([['telefunc-shard-weur-0'], 1])
+      expect([samplePresence('room:test').map(({ member }) => member), lost()]).toEqual([['telefunc-shard-weur-0'], 1])
       subscriber()
     })
 
@@ -1188,11 +1188,11 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
     for (const comesBack of [false, true]) {
       it(`a refresh the key's authority acknowledges after the Durable Object's last subscriber left${comesBack ? ', and a new one came' : ''} ${comesBack ? 'keeps' : 'leaves no'} presence`, async () => {
         vi.useFakeTimers()
-        const { state, inObject, present } = worker()
+        const { state, inObject, samplePresence } = worker()
         const left = inObject(() => Broadcast.subscribe('room:test', () => {}))
         await vi.advanceTimersByTimeAsync(0)
         await left.opened
-        const written = present('room:test').map(({ member }) => member)
+        const written = samplePresence('room:test').map(({ member }) => member)
         const acknowledge = Promise.withResolvers<void>()
         state.held = acknowledge.promise
         await vi.advanceTimersByTimeAsync(30_000)
@@ -1202,7 +1202,9 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
         acknowledge.resolve()
         await vi.advanceTimersByTimeAsync(0)
         await back?.opened
-        expect(present('room:test').map(({ member }) => member)).toEqual(comesBack ? written : [])
+        let kept: string[] = []
+        if (comesBack) kept = written
+        expect(samplePresence('room:test').map(({ member }) => member)).toEqual(kept)
         back?.()
       })
     }
@@ -1237,7 +1239,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
     it('whose refresh is answered lapsed after the last subscriber left stores no presence', async () => {
       vi.useFakeTimers()
       vi.spyOn(console, 'error').mockImplementation(() => {})
-      const { state, inObject, present } = worker()
+      const { state, inObject, samplePresence } = worker()
       const left = inObject(() => Broadcast.subscribe('room:test', () => {}))
       await vi.advanceTimersByTimeAsync(0)
       await left.opened
@@ -1255,7 +1257,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       answer.resolve()
       await vi.advanceTimersByTimeAsync(0)
       await vi.advanceTimersByTimeAsync(0)
-      expect(present('room:test').map(({ member }) => member)).toEqual([])
+      expect(samplePresence('room:test').map(({ member }) => member)).toEqual([])
     })
 
     // A Durable Object subscribes again while the withdrawal of its presence is on its
@@ -1265,11 +1267,11 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
     for (const withdrawing of ['its release', 'a late refresh'] as const) {
       it(`a Durable Object that subscribes again while the withdrawal after ${withdrawing} is under way keeps its presence`, async () => {
         vi.useFakeTimers()
-        const { state, inObject, present, presences } = worker()
+        const { state, inObject, samplePresence, presences } = worker()
         const left = inObject(() => Broadcast.subscribe('room:test', () => {}))
         await vi.advanceTimersByTimeAsync(0)
         await left.opened
-        const written = present('room:test').map(({ member }) => member)
+        const written = samplePresence('room:test').map(({ member }) => member)
         const answer = Promise.withResolvers<void>()
         state.held = answer.promise
         if (withdrawing === 'a late refresh') await vi.advanceTimersByTimeAsync(30_000)
@@ -1282,7 +1284,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
         await back.opened
         expect({
           asked: presences.map(({ op }) => (op === 'release' ? 'withdraw' : 'record')).slice(-2),
-          present: present('room:test').map(({ member }) => member),
+          present: samplePresence('room:test').map(({ member }) => member),
         }).toEqual({ asked: ['withdraw', 'record'], present: written })
         back()
       })

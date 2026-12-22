@@ -343,9 +343,7 @@ async function reportLostPublish(key: string, forwarding: Promise<DeliveryLoss |
   }
 }
 
-/** Logs the deliveries that failed, with the first one's reason; returns how many were
- *  lost, with the routes a member DO had no receiver for, and why, or null where none
- *  was. */
+/** Prefer the first failed call's cause over the count of missing receivers. */
 function reportLostDeliveries(
   routes: BroadcastRoute[],
   outcomes: PromiseSettledResult<number | null>[],

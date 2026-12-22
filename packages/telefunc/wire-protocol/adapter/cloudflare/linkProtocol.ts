@@ -73,9 +73,7 @@ type BroadcastForwardRequest = {
   members: string[]
   settled?: true
 }
-/** What a bucket relay lost of a forward: how many member DOs failed to take it, with the
- *  routes an owed one had no receiver for, and why: the first failure's error, else what
- *  had no receiver. */
+/** Count failed member calls and missing owed routes, retaining one cause. */
 type ForwardLoss = { lost: number; reason: CarriedError }
 /** What a delivery lost, of its `total` member DOs, by the time it is answered to its sender. */
 type DeliveryLoss = ForwardLoss & { total: number }
