@@ -768,7 +768,12 @@ function watchRequestKinds(ack: string) {
   const fetchPage = window.fetch
   window.fetch = async (input, init) => {
     const upload = init?.body instanceof ReadableStream
-    const kind = upload ? 'upload' : new Headers(init?.headers).get('accept') === 'text/event-stream' ? 'open' : 'post'
+    let kind: RequestKind = 'post'
+    if (upload) {
+      kind = 'upload'
+    } else if (new Headers(init?.headers).get('accept') === 'text/event-stream') {
+      kind = 'open'
+    }
     const n = kinds.push(kind) - 1
     if (upload && window.beforeUpload) await window.beforeUpload()
     const response = await fetchPage(input, init)

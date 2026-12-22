@@ -160,15 +160,18 @@ test('a page that stays silent past the ping deadline loses its wire', async () 
  *  all once `'stopped'`. The event stream of the open numbered `link.withheld` delivers nothing more from then on. */
 function pageOnSlowingLink() {
   const channel = new ServerChannel()
-  const delivered: number[][] = []
+  const delivered: (number | undefined)[][] = []
   channel.listenBinary((bytes) => {
-    delivered.push([bytes.length, bytes[0]!, bytes.at(-1)!])
+    delivered.push([bytes.length, bytes[0], bytes.at(-1)])
     return 'ok'
   })
   getChannelMux().registerChannel(channel)
   const link = { up: 'fast' as 'fast' | 'crawling' | 'stopped', opens: 0, withheld: 0 }
   const fetchImpl = async (url: string | URL | Request, init: RequestInit = {}) => {
-    const open = new Headers(init.headers).get('accept') === 'text/event-stream' ? ++link.opens : 0
+    let open = 0
+    if (new Headers(init.headers).get('accept') === 'text/event-stream') {
+      open = ++link.opens
+    }
     let body = init.body
     if (body instanceof ReadableStream) {
       const network = new TransformStream(undefined, new ByteLengthQueuingStrategy({ highWaterMark: 512 * 1024 }))
@@ -225,7 +228,7 @@ function pageOnSlowingLink() {
 
 test('a page whose streaming upload slows to a crawl as it sends a large frame keeps its wire', async () => {
   const { channel, page, delivered, link } = pageOnSlowingLink()
-  const pings = vi.spyOn(ChannelMux.prototype as unknown as { handlePing(): void }, 'handlePing')
+  const messages = vi.spyOn(ChannelMux.prototype, 'dispatchWireMessage')
   const pongs = vi.spyOn(encode, 'pong')
   try {
     await page.opened
@@ -240,11 +243,12 @@ test('a page whose streaming upload slows to a crawl as it sends a large frame k
       [256 * 1024, 42, 42],
     ])
     // Each PONG answers a PING the server read.
-    expect(pongs.mock.calls.length).toBe(pings.mock.calls.length)
+    const pings = messages.mock.calls.filter(([, frame]) => frame[0] === TAG.PING)
+    expect(pongs.mock.calls.length).toBe(pings.length)
   } finally {
     page.abort()
     channel.close()
-    pings.mockRestore()
+    messages.mockRestore()
     pongs.mockRestore()
   }
 }, 15_000)

@@ -268,7 +268,11 @@ describe('riding marks', () => {
       ingress.marked({ mark: n + 1, demand: null, sentMs: 150 * n })
       const before = sendReceipt.mock.calls.length
       await Promise.resolve()
-      sent.push(sendReceipt.mock.calls.length > before ? (sendReceipt.mock.lastCall?.[1] ?? null) : null)
+      if (sendReceipt.mock.calls.length > before) {
+        sent.push(sendReceipt.mock.lastCall?.[1] ?? null)
+      } else {
+        sent.push(null)
+      }
     }
     return { sent, rider: ingress.takeRider() }
   }
@@ -439,7 +443,9 @@ describe('the lossy pace', () => {
       else expect(path.takesLossy(65_536, now)).toBe(false)
       expect(path.fallsBehind(524_288, now, now)).toBe(false)
       // The mark behind them times only what went after the idle.
-      const mark = reqOf(path.takeDueMark(now, first === 'data' ? null : 'lossy')).mark
+      let blocked: 'lossy' | null = null
+      if (first !== 'data') blocked = 'lossy'
+      const mark = reqOf(path.takeDueMark(now, blocked)).mark
       vi.advanceTimersByTime(4)
       path.receipt(receiptOf(path.sent, mark, Math.floor(now + 2)), now + 4)
       expect(path.rate).toBeGreaterThanOrEqual(rate)
