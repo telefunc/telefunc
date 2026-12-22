@@ -47,8 +47,9 @@ type ChannelAck<T> = [T] extends [never] ? never : T extends (data: any) => infe
 /** Metadata delivered to broadcast subscribers alongside each message. */
 type ChannelPublishInfo = {
   key: string
-  /** Per-key counter: 1 more per publish while the key has a subscriber. A jump means missed messages. Orders text and
-   *  binary publishes together for a key. The initial value depends on the backend. Redis failover can rewind it. */
+  /** Per-key counter: 1 more per publish while the key has a subscriber. A jump means
+   *  missed messages. Orders text and binary publishes together for a key. The initial
+   *  value depends on the backend. Redis failover can rewind it. */
   seq: number
   /** Server timestamp, Unix epoch milliseconds. */
   timestamp: number
@@ -58,10 +59,11 @@ type ChannelPublishAck = ChannelPublishInfo
 /** The options of a broadcast's `publish()` and `publishBinary()`. */
 type BroadcastPublishOptions = {
   /**
-   * Where only the newest message matters: a client that keeps up gets every message, and one that falls behind misses
-   * older queued messages to make room for newer ones, with `info.seq` jumping over what it missed. Its channel closes
-   * with `ChannelOverflowError` if even the newest message cannot fit. A message without it reaches every client, after
-   * the lossy ones published on the key before it.
+   * Where only the newest message matters: a client that keeps up gets every message, and
+   * one that falls behind misses older queued messages to make room for newer ones, with
+   * `info.seq` jumping over what it missed. Its channel closes with
+   * `ChannelOverflowError` if even the newest message cannot fit. A message without it
+   * reaches every client, after the lossy ones published on the key before it.
    *
    * https://telefunc.com/channel#lossy-broadcast
    *
@@ -70,8 +72,9 @@ type BroadcastPublishOptions = {
   lossy?: boolean
 }
 
-/** Invoke a fire-and-forget listener while routing both thrown and rejected failures. Returns what `handleError`
- *  returned for a synchronous throw only, which a caller can use to stop iterating; a rejection can't stop it. */
+/** Invoke a fire-and-forget listener while routing both thrown and rejected failures.
+ *  Returns what `handleError` returned for a synchronous throw only, which a caller can
+ *  use to stop iterating; a rejection can't stop it. */
 function invokeChannelListener<Args extends unknown[]>(
   listener: (...args: Args) => unknown,
   args: Args,
@@ -85,8 +88,9 @@ function invokeChannelListener<Args extends unknown[]>(
   }
 }
 
-/** `call(listener, arg)` for each of `listeners` still registered, each failure routed as `invokeChannelListener` routes
- *  it. True where `handleError` returned true for a synchronous throw, which ends the walk. */
+/** `call(listener, arg)` for each of `listeners` still registered, each failure routed as
+ *  `invokeChannelListener` routes it. True where `handleError` returned true for a
+ *  synchronous throw, which ends the walk. */
 function invokeChannelListeners<L, A>(
   listeners: readonly Registration<L>[],
   call: (listener: L, arg: A) => unknown,
@@ -213,9 +217,9 @@ type BroadcastBinaryListener = (data: Uint8Array, info: ChannelPublishInfo) => u
 type BroadcastListenerByKind<T> = { text: BroadcastListener<T>; binary: BroadcastBinaryListener }
 /** A broadcast's local listeners, by kind. */
 type BroadcastListeners<T> = { [K in keyof BroadcastListenerByKind<T>]: Listeners<BroadcastListenerByKind<T>[K]> }
-/** Removes the listener, as aborting its `signal` does. `opened` resolves once the listener is in effect, at once for
- *  `listen()`, or once you remove it while its channel is open, and rejects where its channel closes before the
- *  subscription takes effect.
+/** Removes the listener, as aborting its `signal` does. `opened` resolves once the
+ *  listener is in effect, at once for `listen()`, or once you remove it while its channel
+ *  is open, and rejects where its channel closes before the subscription takes effect.
  *
  *  https://telefunc.com/channel#broadcastchannel-methods */
 type Unsubscribe = (() => void) & { readonly opened: Promise<void> }

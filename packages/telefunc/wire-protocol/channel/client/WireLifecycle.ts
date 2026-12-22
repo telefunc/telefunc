@@ -834,11 +834,13 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     const delay = Math.max(ended?.nextDelay ?? reconnectDelay(attempt, stalled), retryAfterMs)
     const at = Math.min(now, ended?.cutAt ?? Infinity)
     this.enterReconnecting(at <= this.latestEnd(delay, recovery.deadline, this.handshakeMs ?? 0) ? delay : null)
-    // Told once the wire is reconnecting, so what an `onDisconnect` callback sends (a `close()`) waits for the next wire.
+    // Told once the wire is reconnecting, so what an `onDisconnect` callback sends
+    // (a `close()`) waits for the next wire.
     if (tries === 0) this.tellDisconnected()
   }
 
-  /** Releases the closed channels whose frames the server confirmed; the others' stalls are dated `now`. */
+  /** Releases the closed channels whose frames the server confirmed; the
+   *  others' stalls are dated `now`. */
   private releaseConfirmed(now: number): void {
     for (const record of this.channels.values()) {
       if (record.state.tag === 'closed' && record.state.delivered) this.sendQueue.release(record)
@@ -847,7 +849,9 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   }
 
   private tellDisconnected(): void {
-    for (const { channel, state } of this.channels.values()) if (state.tag === 'open') channel._onTransportDisconnect()
+    for (const { channel, state } of this.channels.values()) {
+      if (state.tag === 'open') channel._onTransportDisconnect()
+    }
   }
 
   /** The latest moment an attempt can end and the next, `delay` later, still reconcile by `deadline` if it takes

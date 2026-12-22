@@ -5,8 +5,9 @@ import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { markHandled } from '../../../utils/markHandled.js'
 
-/** Cloudflare's runtime starts none of a call's own retries more than 10 s after the call. A retry of ours starts none
- *  later either, from the first attempt; an overload pause and a lease write's deadline last as long. */
+/** Cloudflare's runtime starts none of a call's own retries more than 10 s after the
+ *  call. A retry of ours starts none later either, from the first attempt; an overload
+ *  pause and a lease write's deadline last as long. */
 const CLOUDFLARE_RETRY_WINDOW_MS = 10_000
 
 /** A failure Cloudflare marks `.overloaded`, which it says not to retry. */
@@ -16,8 +17,9 @@ function isOverloaded(error: unknown): boolean {
 
 type Line<Stub> = {
   readonly stub: Stub
-  /** What the line's next call waits for before it is sent: the failed line's calls settling, where this line replaced
-   *  one, or the sending of a call that waited for its invoke. */
+  /** What the line's next call waits for before it is sent: the failed
+   *  line's calls settling, where this line replaced one, or the sending of
+   *  a call that waited for its invoke. */
   tail: Tail | null
   readonly idle: Deferred<void>
   calls: number
@@ -29,8 +31,9 @@ type Tail = { readonly done: Promise<void>; waiting: number }
 
 type Invoke<Stub, T> = (stub: Stub) => Promise<T>
 
-/** A call to `target`, through a stub `open()` makes where its line has none. An `invoke` that is still to come keeps
- *  the call's place: the calls made after it wait until it is sent, or isn't. */
+/** A call to `target`, through a stub `open()` makes where its line has none. An
+ *  `invoke` that is still to come keeps the call's place: the calls made after
+ *  it wait until it is sent, or isn't. */
 type StubCall<Stub, T> = {
   target: string
   open: () => Stub
@@ -41,19 +44,21 @@ type StubCall<Stub, T> = {
 type CallOptions = {
   /** Checked when the call would be sent: one no longer wanted isn't. */
   wanted?: () => boolean
-  /** When its caller stops waiting, wherever the call stands: one not sent by then never is, and one sent keeps its
-   *  place in its line until its target answers it. */
+  /** When its caller stops waiting, wherever the call stands: one not sent by then never
+   *  is, and one sent keeps its place in its line until its target answers it. */
   deadline?: number
   /** Not sent while its target is paused after an overloaded answer. */
   paused?: boolean
 }
 
-/** A call that was never sent: its caller had stopped wanting it, its deadline had passed, or its target was paused for
- *  the overload that is its `cause`. */
+/** A call that was never sent: its caller had stopped wanting it, its deadline had
+ *  passed, or its target was paused for the overload that is its `cause`. */
 class CallNotSent extends Error {
   readonly reason: 'unwanted' | 'past its deadline' | 'paused'
   constructor(target: string, reason: CallNotSent['reason'], cause?: unknown) {
-    super(`A call to the Durable Object '${target}' was not sent: ${reason}`, cause === undefined ? {} : { cause })
+    const message = `A call to the Durable Object '${target}' was not sent: ${reason}`
+    if (cause === undefined) super(message, {})
+    else super(message, { cause })
     this.reason = reason
   }
 }
@@ -64,21 +69,24 @@ class CallTimedOut extends Error {
   }
 }
 
-/** One Durable Object's calls to others. Calls to one target share a stub while any is in flight: Cloudflare delivers
- *  RPC calls through one stub in call order, and calls through different stubs in no order. A stub that rejected may be
- *  broken, so later calls get a fresh one, which waits until the failed stub's calls settle so it can't overtake
- *  them. A caller's deadline settles the caller only: a call keeps its place in its line until it was sent and
- *  answered, or wasn't sent. */
+/** One Durable Object's calls to others. Calls to one target share a stub while any is in
+ *  flight: Cloudflare delivers RPC calls through one stub in call order, and calls
+ *  through different stubs in no order. A stub that rejected may be broken, so later
+ *  calls get a fresh one, which waits until the failed stub's calls settle so it can't
+ *  overtake them. A caller's deadline settles the caller only: a call keeps its place in
+ *  its line until it was sent and answered, or wasn't sent. */
 class OrderedStubs<Stub> {
   private readonly lines = new Map<string, Line<Stub>>()
   /** By target: until when it is paused, and the overloaded answer that paused it. */
   private readonly pauses = new Map<string, { until: number; error: unknown }>()
   private sweepAt = 0
 
-  /** Never throws: a stub that can't be opened rejects the call, and the next call opens one again. */
+  /** Never throws: a stub that can't be opened rejects the call, and the
+   *  next call opens one again. */
   call<T>({ target, open, invoke, options = {} }: StubCall<Stub, T>): Promise<T> {
     this.sweepPauses()
-    // Awaited once the calls ahead of it were sent, or never: a rejection before then is this call's to report.
+    // Awaited once the calls ahead of it were sent, or never: a rejection
+    // before then is this call's to report.
     if (typeof invoke !== 'function') markHandled(invoke)
     let line: Line<Stub>
     try {
@@ -89,7 +97,8 @@ class OrderedStubs<Stub> {
     line.calls++
     const call: QueuedCall<Stub, T> = { target, line, invoke, options, sent: false }
     const settled = this.run(call)
-    return options.deadline === undefined ? settled : settleBy(settled, options.deadline, call)
+    if (options.deadline === undefined) return settled
+    return settleBy(settled, options.deadline, call)
   }
 
   /** How long `target` stays paused after an overloaded answer, 0 if it isn't. */
@@ -114,21 +123,26 @@ class OrderedStubs<Stub> {
   private lineTo(target: string, open: () => Stub): Line<Stub> {
     const line = this.lines.get(target)
     if (line !== undefined && !line.failed) return line
-    const tail = line === undefined ? null : { done: line.idle.promise, waiting: 0 }
+    let tail: Tail | null = null
+    if (line !== undefined) tail = { done: line.idle.promise, waiting: 0 }
     const next: Line<Stub> = { stub: open(), tail, idle: createDeferred(), calls: 0, failed: false }
     this.lines.set(target, next)
     return next
   }
 
-  /** With nothing ahead, it invokes in this turn: a stub's calls keep their call order. Settles once the call was
-   *  answered, or wasn't sent. */
+  /** With nothing ahead, it invokes in this turn: a stub's calls keep their call order.
+   *  Settles once the call was answered, or wasn't sent. */
   private async run<T>(call: QueuedCall<Stub, T>): Promise<T> {
     const { line, invoke } = call
     const ahead = line.tail
     if (ahead !== null) ahead.waiting++
-    const place = typeof invoke === 'function' ? null : createDeferred()
-    const own: Tail | null = place === null ? null : { done: place.promise, waiting: 0 }
-    if (own !== null) line.tail = own
+    let place: Deferred<void> | null = null
+    let own: Tail | null = null
+    if (typeof invoke !== 'function') {
+      place = createDeferred()
+      own = { done: place.promise, waiting: 0 }
+      line.tail = own
+    }
     try {
       let sent: Promise<T>
       try {
@@ -136,7 +150,9 @@ class OrderedStubs<Stub> {
           await ahead.done
           passed(line, ahead)
         }
-        const send = typeof invoke === 'function' ? invoke : await invoke
+        let send: Invoke<Stub, T>
+        if (typeof invoke === 'function') send = invoke
+        else send = await invoke
         this.assertSendable(call)
         call.sent = true
         sent = send(line.stub)
@@ -156,7 +172,9 @@ class OrderedStubs<Stub> {
   /** Throws `CallNotSent` where the call is no longer to be sent. */
   private assertSendable({ target, options: { wanted, deadline, paused } }: QueuedCall<Stub, unknown>): void {
     if (wanted?.() === false) throw new CallNotSent(target, 'unwanted')
-    if (deadline !== undefined && Date.now() >= deadline) throw new CallNotSent(target, 'past its deadline')
+    if (deadline !== undefined && Date.now() >= deadline) {
+      throw new CallNotSent(target, 'past its deadline')
+    }
     if (paused === true && this.pausedFor(target) > 0) {
       throw new CallNotSent(target, 'paused', this.pauses.get(target)?.error)
     }
@@ -167,9 +185,12 @@ class OrderedStubs<Stub> {
     // What kept it from being sent says nothing of the stub.
     if (!sent) return
     line.failed = true
-    // A target that answered overloaded gets no call that opts into its pause while Cloudflare's runtime may still be
-    // making its own retries of this one, so ours add none to them.
-    if (isOverloaded(err)) this.pauses.set(target, { until: Date.now() + CLOUDFLARE_RETRY_WINDOW_MS, error: err })
+    // A target that answered overloaded gets no call that opts into its
+    // pause while Cloudflare's runtime may still be making its own retries
+    // of this one, so ours add none to them.
+    if (isOverloaded(err)) {
+      this.pauses.set(target, { until: Date.now() + CLOUDFLARE_RETRY_WINDOW_MS, error: err })
+    }
   }
 
   /** The calls waiting for this one go on. */
@@ -195,20 +216,22 @@ type QueuedCall<Stub, T> = {
   sent: boolean
 }
 
-/** What is ahead of a call in its line was sent: the last call waiting for it takes it off the line. It returns in
- *  the same turn, so the call is sent before any call made meanwhile. */
+/** What is ahead of a call in its line was sent: the last call waiting for
+ *  it takes it off the line. It returns in the same turn, so the call is
+ *  sent before any call made meanwhile. */
 function passed(line: Line<unknown>, ahead: Tail): void {
   if (--ahead.waiting === 0 && line.tail === ahead) line.tail = null
 }
 
-/** `settled`'s outcome, or a rejection at `deadline`: not sent, or not answered by then. What `settled` settles with
- *  later goes nowhere. */
+/** `settled`'s outcome, or a rejection at `deadline`: not sent, or not answered by then.
+ *  What `settled` settles with later goes nowhere. */
 function settleBy<T>(settled: Promise<T>, deadline: number, call: { target: string; sent: boolean }): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(call.sent ? new CallTimedOut(call.target) : new CallNotSent(call.target, 'past its deadline')),
-      deadline - Date.now(),
-    )
+    const expire = () => {
+      if (call.sent) reject(new CallTimedOut(call.target))
+      else reject(new CallNotSent(call.target, 'past its deadline'))
+    }
+    const timer = setTimeout(expire, deadline - Date.now())
     settled.then(
       (value) => {
         clearTimeout(timer)

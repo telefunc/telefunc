@@ -14,7 +14,8 @@ import { assertUsage } from '../../utils/assert.js'
 import { isPromise } from '../../utils/isPromise.js'
 import { stopLogged } from './stopLogged.js'
 
-/** `seq`: positive safe integer, one order per key across both kinds; `timestamp`: non-negative safe integer. */
+/** `seq`: positive safe integer, one order per key across both kinds;
+ *  `timestamp`: non-negative safe integer. */
 type BroadcastTransport = {
   send(key: string, payload: string): { seq: number; timestamp: number } | Promise<{ seq: number; timestamp: number }>
   listen(
@@ -31,15 +32,18 @@ type BroadcastTransport = {
   ): BroadcastUnsubscribe
 }
 
-/** What stops a listener: the function, where the listener receives what any server publishes from the moment `listen()`
- *  returns; with `opened`, where the broker confirms the listener later: it resolves once the listener receives what any
- *  server publishes to the key, and rejects where the broker refuses it. Once the listener receives, the transport keeps it
- *  receiving across its reconnects: it has no way to end it. Telefunc calls `unsubscribe()` once for every `listen()` that
- *  returned, also where its `opened` rejected. It waits on nothing `unsubscribe()` returns and logs what it throws or what a
- *  promise it returns rejects with; it may call `listen()` for the key again meanwhile. With `telefunc/cloudflare` it is
- *  called on the Durable Object that holds the subscription: a cleanup that must go on after that object's handler
- *  returns passes its promise to `waitUntil()` from `cloudflare:workers`. A `listen()` that throws returns nothing to
- *  call, so it releases what it took before it throws. */
+/** What stops a listener: the function, where the listener receives what any server
+ *  publishes from the moment `listen()` returns; with `opened`, where the broker confirms
+ *  the listener later: it resolves once the listener receives what any server publishes
+ *  to the key, and rejects where the broker refuses it. Once the listener receives, the
+ *  transport keeps it receiving across its reconnects: it has no way to end it. Telefunc
+ *  calls `unsubscribe()` once for every `listen()` that returned, also where its `opened`
+ *  rejected. It waits on nothing `unsubscribe()` returns and logs what it throws or what
+ *  a promise it returns rejects with; it may call `listen()` for the key again meanwhile.
+ *  With `telefunc/cloudflare` it is called on the Durable Object that holds the
+ *  subscription: a cleanup that must go on after that object's handler returns passes its
+ *  promise to `waitUntil()` from `cloudflare:workers`. A `listen()` that throws returns
+ *  nothing to call, so it releases what it took before it throws. */
 type BroadcastUnsubscribe = (() => void) | { unsubscribe: () => void; opened: Promise<void> }
 
 type TransportBroadcastDriverOptions = { transport: BroadcastTransport }
@@ -53,20 +57,20 @@ class TransportBroadcastDriver implements BroadcastDriver {
   }
 
   publish(route: BroadcastRoute, payload: BroadcastPayload): PublishResult | Promise<PublishResult> {
-    const result =
-      typeof payload === 'string'
-        ? this.transport.send(route.key, payload)
-        : this.transport.sendBinary(route.key, payload)
-    return isPromise(result) ? result.then(checkOrdering) : checkOrdering(result)
+    let result: PublishResult | Promise<PublishResult>
+    if (typeof payload === 'string') result = this.transport.send(route.key, payload)
+    else result = this.transport.sendBinary(route.key, payload)
+    if (!isPromise(result)) return checkOrdering(result)
+    return result.then(checkOrdering)
   }
 
   subscribe(route: BroadcastRoute, receiver: BackendReceiver): DriverAttempt {
+    const deliver = (payload: string | Uint8Array, info: { seq: number; timestamp: number }) =>
+      receiver.deliver(payload, checkOrdering(info))
     let listening: BroadcastUnsubscribe
     try {
-      listening =
-        route.kind === 'text'
-          ? this.transport.listen(route.key, (payload, info) => receiver.deliver(payload, checkOrdering(info)))
-          : this.transport.listenBinary(route.key, (payload, info) => receiver.deliver(payload, checkOrdering(info)))
+      if (route.kind === 'text') listening = this.transport.listen(route.key, deliver)
+      else listening = this.transport.listenBinary(route.key, deliver)
     } catch (err) {
       throw refusal(err)
     }
@@ -74,12 +78,14 @@ class TransportBroadcastDriver implements BroadcastDriver {
   }
 }
 
-/** Ready once the transport's listener is: at once where `listen()` returned the function that stops it, else once its
- *  `opened` resolves; closed with the broker's refusal where that rejects, and the listener stopped. */
+/** Ready once the transport's listener is: at once where `listen()` returned the function
+ *  that stops it, else once its `opened` resolves; closed with the broker's refusal where
+ *  that rejects, and the listener stopped. */
 class ListenAttempt extends DriverAttempt {
   private readonly listening: BroadcastUnsubscribe
-  /** What the reactions on the broker's `opened` settle, until it is unsubscribed: a broker may keep `opened` pending for
-   *  good, and the reactions then hold none of the attempt. */
+  /** What the reactions on the broker's `opened` settle, until it is
+   *  unsubscribed: a broker may keep `opened` pending for good, and the
+   *  reactions then hold none of the attempt. */
   private readonly confirming: Confirming = { attempt: null }
 
   constructor(listening: BroadcastUnsubscribe) {
@@ -113,14 +119,15 @@ class ListenAttempt extends DriverAttempt {
   /** As the method it is, where `listen()` returned an object. */
   private stop(): void {
     const listening = this.listening
-    stopLogged(typeof listening === 'function' ? listening : () => listening.unsubscribe())
+    if (typeof listening === 'function') stopLogged(listening)
+    else stopLogged(() => listening.unsubscribe())
   }
 }
 
 type Confirming = { attempt: ListenAttempt | null }
 
-/** What the broker refused a listener with: a close without a reason is a backend's on purpose, which isn't reported,
- *  while a refusal always is. */
+/** What the broker refused a listener with: a close without a reason is a backend's on
+ *  purpose, which isn't reported, while a refusal always is. */
 function refusal(err: unknown): unknown {
   return err ?? new Error('config.broadcast.transport refused the listener with no error')
 }

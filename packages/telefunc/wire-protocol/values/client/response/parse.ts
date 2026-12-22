@@ -179,7 +179,8 @@ async function reviveResponse(
   return { ret }
 }
 
-/** The extensions' response types, with those of each lazy extension whose stem the body names, loaded in order. */
+/** The extensions' response types, with those of each lazy extension whose
+ *  stem the body names, loaded in order. */
 async function loadResponseTypes(
   body: string,
   callContext: CallContext,

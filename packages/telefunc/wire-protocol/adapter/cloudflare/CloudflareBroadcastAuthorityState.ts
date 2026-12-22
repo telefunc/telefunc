@@ -26,12 +26,14 @@ import type {
 
 const AUTHORITY_SCHEMA = 'CREATE TABLE IF NOT EXISTS broadcast_key (key TEXT PRIMARY KEY, seq INTEGER NOT NULL)'
 
-/** The Broadcast state of a key authority DO, in its SQLite storage: each key's `seq` and each route's member presence.
- *  The tables are created on first use, so a DO in another role never has them. */
+/** The Broadcast state of a key authority DO, in its SQLite storage: each key's
+ *  `seq` and each route's member presence. The tables are created on first use, so a
+ *  DO in another role never has them. */
 class CloudflareBroadcastAuthorityState {
   private readonly storage: DurableStorage
   private schema = false
-  /** The alarm this run of the object set, null for none; undefined until it first sets or clears it. */
+  /** The alarm this run of the object set, null for none; undefined until
+   *  it first sets or clears it. */
   private alarmAt: number | null | undefined = undefined
 
   constructor(state: { storage: DurableStorage }) {
@@ -42,13 +44,15 @@ class CloudflareBroadcastAuthorityState {
     const sql = this.sql()
     return this.storage.transactionSync(() => {
       const row = sql.exec('SELECT seq FROM broadcast_key WHERE key = ?', key).toArray()[0]
-      const seq = (row === undefined ? 0 : integerColumn(row, 'seq')) + 1
+      let seq = 1
+      if (row !== undefined) seq = integerColumn(row, 'seq') + 1
       sql.exec('INSERT OR REPLACE INTO broadcast_key (key, seq) VALUES (?, ?)', key, seq)
       return seq
     })
   }
 
-  /** A grant for a member DO's writes of presence here; a member DO that holds no presence lapses with its grant. */
+  /** A grant for a member DO's writes of presence here; a member DO that holds
+   *  no presence lapses with its grant. */
   async grant(member: string): Promise<number> {
     return this.scheduledTransaction((sql) => grantHolder(sql, member, Date.now()))
   }
@@ -57,14 +61,23 @@ class CloudflareBroadcastAuthorityState {
   async hold({ key, kind, member, lease, bucket, order }: BroadcastHoldRequest): Promise<LeaseRegistered> {
     const scope = broadcastRouteKey({ key, kind })
     const held = await this.scheduledTransaction((sql) =>
-      registerLease(sql, { lease: { scope, holder: member, lease, bucket }, order, now: Date.now() }),
+      registerLease(sql, {
+        lease: { scope, holder: member, lease, bucket },
+        order,
+        now: Date.now(),
+      }),
     )
     return leaseRegistered(held)
   }
 
   renew({ key, kind, member, lease }: BroadcastLeaseRequest): LeaseRenewed {
     const scope = broadcastRouteKey({ key, kind })
-    return this.transaction((sql) => renewLease(sql, { lease: { scope, holder: member, lease }, now: Date.now() }))
+    return this.transaction((sql) =>
+      renewLease(sql, {
+        lease: { scope, holder: member, lease },
+        now: Date.now(),
+      }),
+    )
   }
 
   async release({ key, kind, member, lease, order }: BroadcastReleaseRequest): Promise<LeaseRemoved> {
@@ -73,7 +86,8 @@ class CloudflareBroadcastAuthorityState {
     return this.scheduledTransaction((sql) => removeLease(sql, { lease: held, order, now: Date.now() }))
   }
 
-  /** Drops the holders that went idle, so a key nobody holds stores no lease row once `LEASE_TTL_MS` passed. */
+  /** Drops the holders that went idle, so a key nobody holds stores no
+   *  lease row once `LEASE_TTL_MS` passed. */
   async alarm(): Promise<void> {
     this.alarmAt = null
     await this.scheduledTransaction((sql) => sweepLeases(sql, Date.now()))
@@ -96,8 +110,9 @@ class CloudflareBroadcastAuthorityState {
     return result
   }
 
-  /** Sets the alarm to when a holder may next go idle in the turn of the write that changed it, with no `await`
-   *  between them, so both are stored or neither. An earlier alarm sets the next one when it fires. */
+  /** Sets the alarm to when a holder may next go idle in the turn of the write that
+   *  changed it, with no `await` between them, so both are stored or neither. An earlier
+   *  alarm sets the next one when it fires. */
   private scheduleSweep(): Promise<void> {
     const next = nextLeaseSweep(this.sql())
     const current = this.alarmAt

@@ -65,8 +65,9 @@ function provideTelefuncContext<Context extends object, Result>(context: Context
   return restoreContext(composeContext(context), fn)
 }
 
-/** A new scope keeps the keys of the current one: `provided` adds to its provided context and overrides its keys. A
- *  withheld context stays with the callback that withholds it. */
+/** A new scope keeps the keys of the current one: `provided` adds to its
+ *  provided context and overrides its keys. A withheld context stays with
+ *  the callback that withholds it. */
 function composeContext(provided: object | null | undefined): Context {
   const { [WITHHELD_CONTEXT]: _withheld, ...context }: Context = getRawContext() ?? {}
   if (provided) {
@@ -76,13 +77,15 @@ function composeContext(provided: object | null | undefined): Context {
   return context
 }
 
-/** Runs `fn(...args)` where `getContext()` throws: a server-side callback that delivers other users' messages gets no
- *  user's context, whoever's code delivered the message. */
+/** Runs `fn(...args)` where `getContext()` throws: a server-side callback that delivers
+ *  other users' messages gets no user's context, whoever's code delivered the message. */
 function withoutContext<Args extends unknown[], R>(fn: (...args: Args) => R, ...args: Args): R {
   const raw = getRawContext()
-  // Outside any context there is none to withhold, and inside a withheld one it is withheld already.
+  // Outside any context there is none to withhold, and inside a withheld
+  // one it is withheld already.
   if (!raw || raw[WITHHELD_CONTEXT]) return fn(...args)
-  // An adapter's scope stays: on Cloudflare, the session a publish or subscribe from `fn` goes through.
+  // An adapter's scope stays: on Cloudflare, the session a publish or
+  // subscribe from `fn` goes through.
   const { [PROVIDED_CONTEXT]: _provided, [REQUEST_CONTEXT]: _request, ...adapterScope } = raw
   adapterScope[WITHHELD_CONTEXT] = true
   return restoreContext(adapterScope, () => fn(...args))

@@ -23,22 +23,27 @@ import { isRetryable } from './transientRetry.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { integerColumn, nullableIntegerColumn, textColumn, type SqlRow, type SqlStore } from './sqlStorage.js'
 
-// A Durable Object's leases at an authority (a Room route, a Broadcast presence): one row per scope and holder DO. A
-// call can reach the authority any time after it was sent, so the authority tells a late write from a current one by
-// a grant it issued to the holder, never by a time. Each register and removal carries the holder's grant and its own
-// sequence number: one under a grant the holder no longer has, or not after the row's latest, changes nothing. An
-// expired row stays, answered as lapsed, until its holder registers again; a holder's grant and rows go once it has
-// held no unexpired lease for LEASE_TTL_MS, and every write it sent before carries a grant the authority no longer has.
-// A register that carries the exact order of its row is that register again: it changes nothing.
+// A Durable Object's leases at an authority (a Room route, a Broadcast presence): one
+// row per scope and holder DO. A call can reach the authority any time after it was
+// sent, so the authority tells a late write from a current one by a grant it issued
+// to the holder, never by a time. Each register and removal carries the holder's
+// grant and its own sequence number: one under a grant the holder no longer has, or
+// not after the row's latest, changes nothing. An expired row stays, answered as
+// lapsed, until its holder registers again; a holder's grant and rows go once it has
+// held no unexpired lease for LEASE_TTL_MS, and every write it sent before carries a
+// grant the authority no longer has. A register that carries the exact order of its
+// row is that register again: it changes nothing.
 
 const LEASE_TTL_MS = 90_000
 const LEASE_RENEW_EVERY_MS = LEASE_TTL_MS / 3
-/** How long a registration's or removal's call is waited for, as long as Cloudflare's runtime retries one itself. */
+/** How long a registration's or removal's call is waited for, as long as
+ *  Cloudflare's runtime retries one itself. */
 const LEASE_CALL_DEADLINE_MS = CLOUDFLARE_RETRY_WINDOW_MS
 
-/** Whether a renewal that failed with `error` was only kept from being sent by its target's overload pause, while its
- *  lease, last confirmed at `confirmedAt` by this side's clock, still lasts: it is made again once the pause ends, and
- *  nothing is lost. */
+/** Whether a renewal that failed with `error` was only kept from being sent
+ *  by its target's overload pause, while its lease, last confirmed at
+ *  `confirmedAt` by this side's clock, still lasts: it is made again once
+ *  the pause ends, and nothing is lost. */
 function renewsAfterPause(error: unknown, confirmedAt: number): boolean {
   return error instanceof CallNotSent && error.reason === 'paused' && Date.now() - confirmedAt < LEASE_TTL_MS
 }
@@ -54,27 +59,29 @@ const LEASE_SCHEMA = `
   CREATE INDEX IF NOT EXISTS telefunc_lease_by_holder ON telefunc_lease(holder);
 `
 
-/** Creates the lease tables in `sql`, if they aren't there: outside any transaction, which a refused write rolls
- *  back. */
+/** Creates the lease tables in `sql`, if they aren't there: outside any
+ *  transaction, which a refused write rolls back. */
 function initLeaseSchema(sql: SqlStore): void {
   sql.exec(LEASE_SCHEMA)
 }
 
-/** Where a write stands among its holder's writes: the grant its authority issued to the holder, then the holder's
- *  sequence number. */
+/** Where a write stands among its holder's writes: the grant its authority issued to the
+ *  holder, then the holder's sequence number. */
 type LeaseOrder = { grant: number; seq: number }
 /** A holder DO's lease on a scope. */
 type HeldLease = { scope: string; holder: string; lease: string }
 /** A held lease whose deliveries go to the holder in `bucket`. */
 type Lease = HeldLease & { bucket: string }
-/** `stale`: a later write of the holder on the scope came first. `regrant`: the holder's grant is not that one. */
+/** `stale`: a later write of the holder on the scope came first. `regrant`:
+ *  the holder's grant is not that one. */
 type LeaseRegistered = 'registered' | 'stale' | 'regrant'
 /** `repeated`: this register reached the authority before, and is the row's latest write. */
 type LeaseWritten = LeaseRegistered | 'repeated'
 
 /** What a register's caller is answered: one that came before, as it was. */
 function leaseRegistered(written: LeaseWritten): LeaseRegistered {
-  return written === 'repeated' ? 'registered' : written
+  if (written === 'repeated') return 'registered'
+  return written
 }
 type LeaseRenewed = 'renewed' | 'lapsed'
 /** `regrant`: the holder's grant is not that one, so nothing was removed. */
@@ -102,8 +109,8 @@ function grantHolder(sql: SqlStore, holder: string, now: number): number {
   return last
 }
 
-/** Holds `lease` on its scope for its holder, unless a later write of the holder's came first. Called inside a
- *  transaction. */
+/** Holds `lease` on its scope for its holder, unless a later write of the holder's came
+ *  first. Called inside a transaction. */
 function registerLease(
   sql: SqlStore,
   { lease, order, now }: { lease: Lease; order: LeaseOrder; now: number },
@@ -126,8 +133,8 @@ function registerLease(
   return 'registered'
 }
 
-/** Extends `lease` if it is the scope's unexpired lease of its holder; an expired one stays lapsed until its holder
- *  registers it again. Called inside a transaction. */
+/** Extends `lease` if it is the scope's unexpired lease of its holder; an expired one
+ *  stays lapsed until its holder registers it again. Called inside a transaction. */
 function renewLease(sql: SqlStore, { lease: held, now }: { lease: HeldLease; now: number }): LeaseRenewed {
   const { scope, holder, lease } = held
   const renewed = sql.exec(
@@ -143,8 +150,9 @@ function renewLease(sql: SqlStore, { lease: held, now }: { lease: HeldLease; now
   return 'renewed'
 }
 
-/** Ends `lease`, and only that lease, on its scope; a register of the holder's made before it is refused from then on,
- *  however late it comes. Called inside a transaction. */
+/** Ends `lease`, and only that lease, on its scope; a register of the
+ *  holder's made before it is refused from then on, however late it comes.
+ *  Called inside a transaction. */
 function removeLease(
   sql: SqlStore,
   { lease: held, order, now }: { lease: HeldLease; order: LeaseOrder; now: number },
@@ -178,7 +186,8 @@ function removeLease(
   return 'removed'
 }
 
-/** The unexpired leases on `scopes`, each as `build` makes it of its holder and the bucket the holder is in. */
+/** The unexpired leases on `scopes`, each as `build` makes it of its
+ *  holder and the bucket the holder is in. */
 function liveLeases<Lease>(
   sql: SqlStore,
   scopes: readonly string[],
@@ -195,8 +204,8 @@ function liveLeases<Lease>(
     .map((row) => build(textColumn(row, 'holder'), textColumn(row, 'bucket')))
 }
 
-/** Drops each holder that has held no unexpired lease for LEASE_TTL_MS, with its grant and rows. Called inside a
- *  transaction. */
+/** Drops each holder that has held no unexpired lease for LEASE_TTL_MS, with its grant
+ *  and rows. Called inside a transaction. */
 function sweepLeases(sql: SqlStore, now: number): void {
   const idle = sql
     .exec(
@@ -219,16 +228,19 @@ function nextLeaseSweep(sql: SqlStore): number | null {
     sql.exec('SELECT MIN(active_at) AS active FROM telefunc_lease_holder').one(),
     'active',
   )
-  return active === null ? null : active + LEASE_TTL_MS
+  if (active === null) return null
+  return active + LEASE_TTL_MS
 }
 
-/** Deletes the rows of every scope that starts with `prefix`, whose writes its caller refuses from then on. */
+/** Deletes the rows of every scope that starts with `prefix`, whose writes
+ *  its caller refuses from then on. */
 function dropLeaseScopes(sql: SqlStore, prefix: string): void {
   sql.exec('DELETE FROM telefunc_lease WHERE substr(scope, 1, length(?)) = ?', prefix, prefix)
 }
 
-/** Whether `grant` is `holder`'s, and the holder hasn't gone idle as `sweepLeases()` tells it, whether or not a sweep
- *  ran since: a Cloudflare alarm can run late. It then counts as active now. */
+/** Whether `grant` is `holder`'s, and the holder hasn't gone idle as
+ *  `sweepLeases()` tells it, whether or not a sweep ran since: a Cloudflare alarm
+ *  can run late. It then counts as active now. */
 function isCurrentGrant(sql: SqlStore, holder: string, grant: number, now: number): boolean {
   return (
     sql.exec(
@@ -247,11 +259,16 @@ function readFence(sql: SqlStore, scope: string, holder: string): Fence | null {
   const row = sql
     .exec('SELECT lease, grant_id, seq FROM telefunc_lease WHERE scope = ? AND holder = ?', scope, holder)
     .toArray()[0]
-  return row === undefined ? null : fence(row)
+  if (row === undefined) return null
+  return fence(row)
 }
 
 function fence(row: SqlRow): Fence {
-  return { lease: textColumn(row, 'lease'), grant: integerColumn(row, 'grant_id'), seq: integerColumn(row, 'seq') }
+  return {
+    lease: textColumn(row, 'lease'),
+    grant: integerColumn(row, 'grant_id'),
+    seq: integerColumn(row, 'seq'),
+  }
 }
 
 function isSame(order: LeaseOrder, lease: string, fence: Fence): boolean {
@@ -266,20 +283,24 @@ const REGRANTS = 2
 const REMOVE_RETRY_MIN_MS = 100
 const REMOVE_RETRY_MAX_MS = 5_000
 
-/** How long after a call the authority counted, from before it was sent, its holder's grant there surely still holds:
- *  the authority drops a holder only once it counted nothing of it for `LEASE_TTL_MS`, by its own clock. */
+/** How long after a call the authority counted, from before it was sent, its holder's
+ *  grant there surely still holds: the authority drops a holder only once it counted
+ *  nothing of it for `LEASE_TTL_MS`, by its own clock. */
 const GRANT_HOLDS_MS = LEASE_TTL_MS - LEASE_RENEW_EVERY_MS
-/** The answers of a write its authority counted as its holder's activity, under the holder's grant. */
+/** The answers of a write its authority counted as its holder's activity,
+ *  under the holder's grant. */
 const COUNTED_ANSWERS: ReadonlySet<unknown> = new Set<LeaseRegistered | LeaseRemoved>([
   'registered',
   'stale',
   'removed',
 ])
 
-/** A grant asked for at a target: `pending` until the target answers, then `held`, or `failed` where the call failed. */
+/** A grant asked for at a target: `pending` until the target answers, then `held`,
+ *  or `failed` where the call failed. */
 type Grant = { readonly granted: Promise<number>; state: 'pending' | 'held' | 'failed' }
 
-/** A Durable Object's grants at the authorities it holds leases at, and the order of its writes there. */
+/** A Durable Object's grants at the authorities it holds leases at, and
+ *  the order of its writes there. */
 class HolderGrants {
   private readonly grants = new Map<string, Grant>()
   /** By target: when the latest call the target counted as this DO's activity was sent. */
@@ -287,10 +308,12 @@ class HolderGrants {
   private seq = 0
   private sweepAt = 0
 
-  /** Sends `write` with this DO's next order at `target`, getting a grant from `grant` first where it has none, or
-   *  where the target may have dropped it since, and again where the target answers that the grant is no longer this
-   *  DO's, or where a grant another write asked for failed. `write` is called at once, with the order still to come, so
-   *  it takes its place among this DO's calls to `target` before the grant is answered. */
+  /** Sends `write` with this DO's next order at `target`, getting a grant from
+   *  `grant` first where it has none, or where the target may have dropped it since,
+   *  and again where the target answers that the grant is no longer this DO's, or
+   *  where a grant another write asked for failed. `write` is called at once, with
+   *  the order still to come, so it takes its place among this DO's calls to
+   *  `target` before the grant is answered. */
   async send<T>(
     target: string,
     grant: () => Promise<number>,
@@ -301,13 +324,16 @@ class HolderGrants {
       const sentAt = Date.now()
       const known = this.grants.get(target)
       const shared = known !== undefined && (known.state === 'pending' || !this.mayBeDropped(target, sentAt))
-      const current = shared ? known : this.ask(target, grant, sentAt)
+      let current: Grant
+      if (shared) current = known
+      else current = this.ask(target, grant, sentAt)
       const seq = ++this.seq
       let answer: T | 'regrant'
       try {
         answer = await write(current.granted.then((grant) => ({ grant, seq })))
       } catch (error) {
-        // The grant another write asked for, in that write's time and while it wanted it, failed: this one asks again.
+        // The grant another write asked for, in that write's time and while it
+        // wanted it, failed: this one asks again.
         if (!shared || current.state !== 'failed' || regrants === REGRANTS) throw error
         continue
       }
@@ -316,7 +342,9 @@ class HolderGrants {
         return answer
       }
       if (this.grants.get(target) === current) this.grants.delete(target)
-      if (regrants === REGRANTS) throw new Error(`The Durable Object at '${target}' refused each grant it issued`)
+      if (regrants === REGRANTS) {
+        throw new Error(`The Durable Object at '${target}' refused each grant it issued`)
+      }
     }
   }
 
@@ -364,7 +392,8 @@ class HolderGrants {
   private ask(target: string, grant: () => Promise<number>, sentAt: number): Grant {
     const asked: Grant = { granted: grant(), state: 'pending' }
     this.grants.set(target, asked)
-    // A grant counts as activity where it is issued; one that failed is asked for again by the next write.
+    // A grant counts as activity where it is issued; one that failed is
+    // asked for again by the next write.
     asked.granted.then(
       () => {
         asked.state = 'held'
@@ -378,12 +407,14 @@ class HolderGrants {
     return asked
   }
 
-  /** Whether `target` may have dropped this DO's grant by `sentAt`: it counted none of its calls for that long. */
+  /** Whether `target` may have dropped this DO's grant by `sentAt`: it
+   *  counted none of its calls for that long. */
   private mayBeDropped(target: string, sentAt: number): boolean {
     return sentAt - (this.countedAt.get(target) ?? -Infinity) >= GRANT_HOLDS_MS
   }
 
-  /** `target` counted a call of this DO's that was sent at `sentAt`, as it does a renewal it answered renewed. */
+  /** `target` counted a call of this DO's that was sent at `sentAt`, as it
+   *  does a renewal it answered renewed. */
   counted(target: string, sentAt: number): void {
     if (sentAt > (this.countedAt.get(target) ?? -Infinity)) this.countedAt.set(target, sentAt)
   }

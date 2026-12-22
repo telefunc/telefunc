@@ -145,24 +145,26 @@ class IndexedPeer {
     return this.offWire(this.replay.dropNewestPublishes(this.replay.sinceFrame(this.unhanded())))
   }
 
-  /** As `dropUnhanded`, of those only the lossy ones of `stream` that a newer one of it takes the place of. */
+  /** As `dropUnhanded`, of those only the lossy ones of `stream` that a
+   *  newer one of it takes the place of. */
   dropReplaceableOf(stream: string): Dropped {
     return this.offWire(this.replay.dropReplaceableOf(stream, this.unhanded()))
   }
 
-  /** As `dropReplaceableOf`, those the wire took included: its page reads them there, or skips them on a reconnect. */
+  /** As `dropReplaceableOf`, those the wire took included: its page reads them
+   *  there, or skips them on a reconnect. */
   dropSupersededOf(stream: string): Dropped {
     return this.offWire(this.replay.dropReplaceableOf(stream, Number.POSITIVE_INFINITY))
   }
 
-  /** As `dropUnhanded`, of those only the lossy ones, of every stream or only of `stream`, that a newer one of their
-   *  stream made stale. */
+  /** As `dropUnhanded`, of those only the lossy ones, of every stream or only of
+   *  `stream`, that a newer one of their stream made stale. */
   dropStaleLossy(stream?: string): Dropped {
     return this.offWire(this.replay.dropStaleLossy(this.unhanded(), stream))
   }
 
-  /** As `dropStaleLossy`, of every stream, those the wire took included: its page reads them there, or skips them on a
-   *  reconnect. */
+  /** As `dropStaleLossy`, of every stream, those the wire took included: its page reads
+   *  them there, or skips them on a reconnect. */
   dropStale(): Dropped {
     return this.offWire(this.replay.dropStaleLossy(Number.POSITIVE_INFINITY))
   }

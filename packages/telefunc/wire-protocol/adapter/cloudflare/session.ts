@@ -8,8 +8,8 @@ import { CHANNEL_MUX, type ChannelMux } from '../../channel/server/ChannelMux.js
 import { setRequestScope } from '../../channel/server/requestScope.js'
 import type { CloudflareBroadcastMember } from './CloudflareBroadcastMember.js'
 
-/** What a session DO lends the code it runs: its Broadcast membership and its channels, both of which end with this
- *  incarnation of the DO. */
+/** What a session DO lends the code it runs: its Broadcast membership and its channels,
+ *  both of which end with this incarnation of the DO. */
 type CloudflareSession = {
   readonly [SESSION_BRAND]: true
   broadcast: CloudflareBroadcastMember
@@ -32,7 +32,8 @@ const SESSION = Symbol.for('telefunc.cloudflare.session')
 const globalObject = getGlobalObject<{
   requests: WeakMap<Request, CloudflareSession>
 }>('wire-protocol/adapter/cloudflare/session.ts', {
-  /** The session each request reached, so that a page's subscription its call brings runs in it (`inRequestScope`). */
+  /** The session each request reached, so that a page's subscription its call
+   *  brings runs in it (`inRequestScope`). */
   requests: new WeakMap<Request, CloudflareSession>(),
 })
 
@@ -53,5 +54,6 @@ function servesRequest(session: CloudflareSession, request: Request): void {
 
 function currentCloudflareSession(): CloudflareSession | undefined {
   const session = getRawContext()?.[SESSION]
-  return isCloudflareSession(session) ? session : undefined
+  if (!isCloudflareSession(session)) return undefined
+  return session
 }

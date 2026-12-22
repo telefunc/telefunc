@@ -47,8 +47,9 @@ type CloudflareBroadcastOptions = {
   getNamespace: () => BroadcastNamespace
 }
 
-/** The Cloudflare Broadcast driver of the isolate: where each key's authority and each bucket's coordinators live, and
- *  their RPC handlers. Each session DO subscribes through its own `CloudflareBroadcastMember`. */
+/** The Cloudflare Broadcast driver of the isolate: where each key's authority and each
+ *  bucket's coordinators live, and their RPC handlers. Each session DO subscribes through
+ *  its own `CloudflareBroadcastMember`. */
 class CloudflareBroadcast {
   private readonly baseInstanceName: string
   private readonly scale: CloudflareScale | undefined
@@ -66,28 +67,35 @@ class CloudflareBroadcast {
     return new CloudflareBroadcastMember({ broadcast: this, id, calls })
   }
 
-  /** From a session DO, through its ordered stubs; from elsewhere, as a cron trigger, through a fresh stub. Async, so
-   *  the caller gets a native promise: a stub's RpcPromise is callable, which `isPromise` doesn't take for a
-   *  promise. */
+  /** From a session DO, through its ordered stubs; from elsewhere, as a cron trigger,
+   *  through a fresh stub. Async, so the caller gets a native promise: a stub's
+   *  RpcPromise is callable, which `isPromise` doesn't take for a promise. */
   async publish(route: BroadcastRoute, payload: BroadcastPayload): Promise<PublishResult> {
     const name = this.authorityName(route.key)
     const member = currentCloudflareSession()?.broadcast
-    const request = {
-      key: route.key,
-      kind: route.kind,
-      payload: typeof payload === 'string' ? payload : new Uint8Array(payload),
-    }
+    let owned: string | Uint8Array
+    if (typeof payload === 'string') owned = payload
+    else owned = new Uint8Array(payload)
+    const request = { key: route.key, kind: route.kind, payload: owned }
     const send = (authority: TelefuncBroadcastStub) => authority.telefuncBroadcastPublish(request)
-    const answer =
-      member === undefined
-        ? await send(this.stubByName(name, null))
-        : await this.callByName({ calls: member.calls, name, locationHint: member.bucket, invoke: send })
+    let answer
+    if (member === undefined) {
+      answer = await send(this.stubByName(name, null))
+    } else {
+      answer = await this.callByName({
+        calls: member.calls,
+        name,
+        locationHint: member.bucket,
+        invoke: send,
+      })
+    }
     if (answer.kind === 'lost') throw lostDeliveryError(route.key, answer)
     return answer.info
   }
 
-  /** At the key's authority: sequences the publish, reads its presence and forwards it, all in one synchronous turn,
-   *  so forwards leave through this DO's ordered stubs in `seq` order. */
+  /** At the key's authority: sequences the publish, reads its presence and
+   *  forwards it, all in one synchronous turn, so forwards leave through this
+   *  DO's ordered stubs in `seq` order. */
   async publishToSubscribers(
     authorityState: CloudflareBroadcastAuthorityState,
     calls: BroadcastCalls,
@@ -96,13 +104,24 @@ class CloudflareBroadcast {
     const { key, kind, payload } = request
     const info = { seq: authorityState.nextSequence(key), timestamp: Date.now() }
     const presence = authorityState.livePresence(broadcastRouteKey({ key, kind }), info.timestamp)
-    const loss = await this.forward(calls, key, { routes: [{ key, kind }], payload, info }, presence)
-    return loss === null ? { kind: 'published', info } : { kind: 'lost', ...loss }
+    const loss = await this.forward(
+      calls,
+      key,
+      {
+        routes: [{ key, kind }],
+        payload,
+        info,
+      },
+      presence,
+    )
+    if (loss === null) return { kind: 'published', info }
+    return { kind: 'lost', ...loss }
   }
 
-  /** Sends `delivery` across to each bucket once, to the coordinator `key` picks there, which hands it to the bucket's
-   *  `members`; resolves, once every coordinator answered, to what the delivery lost, or null where every member DO
-   *  took it. The forwards leave through `calls` before this returns, so a DO's forwards for one key reach each
+  /** Sends `delivery` across to each bucket once, to the coordinator `key` picks there,
+   *  which hands it to the bucket's `members`; resolves, once every coordinator answered,
+   *  to what the delivery lost, or null where every member DO took it. The forwards leave
+   *  through `calls` before this returns, so a DO's forwards for one key reach each
    *  coordinator in the order it made them. */
   async forward(
     calls: BroadcastCalls,
@@ -136,11 +155,12 @@ class CloudflareBroadcast {
       }
     }
     await Promise.all(Array.from(membersByBucket, forwardThrough))
-    return reason === undefined ? null : { lost, total, reason }
+    if (reason === undefined) return null
+    return { lost, total, reason }
   }
 
-  /** Broadcast's regions as an extension's Durable Object sends through them, from the DO owning `calls`: a forward
-   *  rejects once a member DO failed to take its delivery. */
+  /** Broadcast's regions as an extension's Durable Object sends through them, from the DO
+   *  owning `calls`: a forward rejects once a member DO failed to take its delivery. */
   regions(calls: BroadcastCalls): CloudflareRegions {
     return {
       forward: async (key, delivery, members) => {
@@ -150,8 +170,8 @@ class CloudflareBroadcast {
     }
   }
 
-  /** At a bucket coordinator: delivers a forwarded delivery to the named member DOs, in arrival order. Returns what they
-   *  lost of it, or null where none lost any. */
+  /** At a bucket coordinator: delivers a forwarded delivery to the named member DOs, in
+   *  arrival order. Returns what they lost of it, or null where none lost any. */
   async forwardToBucket(
     calls: BroadcastCalls,
     { members, ...delivery }: BroadcastForwardRequest,
@@ -171,7 +191,12 @@ class CloudflareBroadcast {
 
   /** A call from the DO owning `calls`, through its stub for the named instance. */
   callByName<T>({ calls, name, locationHint, invoke, options }: NamedCall<T>): Promise<T> {
-    return calls.call({ target: name, open: () => this.stubByName(name, locationHint), invoke, options })
+    return calls.call({
+      target: name,
+      open: () => this.stubByName(name, locationHint),
+      invoke,
+      options,
+    })
   }
 
   authorityName(key: string): string {
@@ -184,7 +209,8 @@ class CloudflareBroadcast {
     return `${this.baseInstanceName}:broadcast:${locationBucket}:${bucketShardOrdinal}`
   }
 
-  /** Hinted with `locationFallback` outside a session: Cloudflare places a DO on its first `get()`, for good. */
+  /** Hinted with `locationFallback` outside a session: Cloudflare places a
+   *  DO on its first `get()`, for good. */
   private stubByName(name: string, locationHint: LocationBucket | null): TelefuncBroadcastStub {
     const namespace = this.getNamespace()
     return namespace.get(namespace.idFromName(name), { locationHint: locationHint ?? this.locationFallback })
@@ -196,8 +222,9 @@ class CloudflareBroadcast {
   }
 }
 
-/** Logs the deliveries that failed, with the first one's reason; returns how many were lost, with the routes a member
- *  DO had no receiver for, and why, or null where none was. */
+/** Logs the deliveries that failed, with the first one's reason; returns
+ *  how many were lost, with the routes a member DO had no receiver for,
+ *  and why, or null where none was. */
 function reportLostDeliveries(delivery: string, outcomes: PromiseSettledResult<number>[]): ForwardLoss | null {
   let failed = 0
   let missing = 0
@@ -210,18 +237,18 @@ function reportLostDeliveries(delivery: string, outcomes: PromiseSettledResult<n
       failed++
     }
   }
-  if (failed > 0) console.error(`${delivery} lost to ${failed}/${outcomes.length} Durable Objects: ${reason}`)
+  if (failed > 0) {
+    console.error(`${delivery} lost to ${failed}/${outcomes.length} Durable Objects: ${reason}`)
+  }
   const lost = failed + missing
   if (lost === 0) return null
-  return {
-    lost,
-    reason: carriedError(
-      failed > 0 ? reason : new Error(`${delivery} had no receiver for ${missing} of its owed routes`),
-    ),
-  }
+  if (failed > 0) return { lost, reason: carriedError(reason) }
+  const noReceiver = new Error(`${delivery} had no receiver for ${missing} of its owed routes`)
+  return { lost, reason: carriedError(noReceiver) }
 }
 
-/** The rejection of a delivery of `key` that lost `loss`, with why as its cause, as the error was caught. */
+/** The rejection of a delivery of `key` that lost `loss`, with why as its
+ *  cause, as the error was caught. */
 function lostDeliveryError(key: string, { lost, total, reason }: DeliveryLoss): Error {
   return new Error(`Cloudflare Broadcast delivery of '${key}' lost to ${lost}/${total} Durable Objects`, {
     cause: restoredError(reason),
@@ -243,5 +270,6 @@ function carriedError(error: unknown): CarriedError {
 
 /** The error `carried` holds, with the marks a return across Workers RPC took off it put back. */
 function restoredError({ error, marks }: CarriedError): unknown {
-  return error instanceof Error ? Object.assign(error, marks) : error
+  if (!(error instanceof Error)) return error
+  return Object.assign(error, marks)
 }

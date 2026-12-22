@@ -37,7 +37,8 @@ import { currentCloudflareSession } from './session.js'
 import { DEFAULT_BROADCAST_BUCKETS } from './routing.js'
 import type { DurableStorage } from './sqlStorage.js'
 
-// The types name no Cloudflare global, so that telefunc/__internal type-checks without @cloudflare/workers-types.
+// The types name no Cloudflare global, so that telefunc/__internal
+// type-checks without @cloudflare/workers-types.
 
 /** The Telefunc Durable Object binding, as an extension calls it. */
 type TelefuncExtensionNamespace = {
@@ -49,21 +50,29 @@ type TelefuncExtensionNamespace = {
 
 /** The methods of a Telefunc Durable Object that extensions call. */
 type TelefuncExtensionStub = {
-  /** Calls `method` of the extension's `durableObject` on this Durable Object, which then belongs to that extension. */
+  /** Calls `method` of the extension's `durableObject` on this Durable Object,
+   *  which then belongs to that extension. */
   telefuncDurableObjectCall(name: string, method: string, args: unknown[]): Promise<unknown>
 }
 
-/** A sequenced payload for the subscribers of `routes` on each member DO it reaches. `owed`: its sender awaits every
- *  receiver, so a member DO that has none for a route it wasn't released from counts it lost. */
-type BroadcastDelivery = { routes: BroadcastRoute[]; payload: BroadcastPayload; info: OrderingInfo; owed?: true }
+/** A sequenced payload for the subscribers of `routes` on each member DO it reaches.
+ *  `owed`: its sender awaits every receiver, so a member DO that has none for a route it
+ *  wasn't released from counts it lost. */
+type BroadcastDelivery = {
+  routes: BroadcastRoute[]
+  payload: BroadcastPayload
+  info: OrderingInfo
+  owed?: true
+}
 
 /** The buckets a Durable Object can be placed in, by `locationHint`. */
 const CLOUDFLARE_BUCKETS: readonly string[] = DEFAULT_BROADCAST_BUCKETS
 
 /** Broadcast's regions, as an extension's Durable Object sends through them. */
 type CloudflareRegions = {
-  /** Sends `delivery` across to each bucket of `members` once, to the coordinator `key` picks there, which hands it to
-   *  the bucket's members; settles once every coordinator did. Calls made in order reach each coordinator in order. */
+  /** Sends `delivery` across to each bucket of `members` once, to the coordinator `key`
+   *  picks there, which hands it to the bucket's members; settles once every coordinator
+   *  did. Calls made in order reach each coordinator in order. */
   forward(
     key: string,
     delivery: BroadcastDelivery,
@@ -87,18 +96,21 @@ type CloudflarePlaneKit = {
   locationFallback: string
 }
 
-/** The Broadcast member of a session Durable Object, as an extension's code running in it uses it. */
+/** The Broadcast member of a session Durable Object, as an extension's
+ *  code running in it uses it. */
 type CloudflareMember = {
-  /** The bucket the session was placed in, from the request that reached it; null before one did. */
+  /** The bucket the session was placed in, from the request that reached
+   *  it; null before one did. */
   readonly bucket: string | null
   /** This incarnation of the session DO, as a driver's `hostKey()`. */
   readonly hostKey: string
-  /** Takes `route`'s deliveries for `receiver` with no presence at a key authority, for a sender that keeps its own
-   *  list of receivers; returns what stops them. */
+  /** Takes `route`'s deliveries for `receiver` with no presence at a key authority, for a
+   *  sender that keeps its own list of receivers; returns what stops them. */
   subscribeLocal(route: BroadcastRoute, receiver: BackendReceiver): () => void
 }
 
-/** The methods an extension's Durable Object serves, by name, which are all a call can reach of it. */
+/** The methods an extension's Durable Object serves, by name, which are
+ *  all a call can reach of it. */
 type CloudflareExtensionMethods = Readonly<Record<string, (...args: never[]) => Promise<unknown>>>
 
 /** An extension's part of a Durable Object: its methods and its alarm. */
@@ -107,8 +119,9 @@ type CloudflareExtensionDurableObject = {
   alarm?(): Promise<void>
 }
 
-/** The extension `name`'s `methods` of the Durable Object `stub` reaches, as the extension's `Methods` declares them,
- *  each called through the object's `telefuncDurableObjectCall()`. */
+/** The extension `name`'s `methods` of the Durable Object `stub` reaches,
+ *  as the extension's `Methods` declares them, each called through the
+ *  object's `telefuncDurableObjectCall()`. */
 function extensionStub<Methods extends CloudflareExtensionMethods>(
   stub: TelefuncExtensionStub,
   name: string,
@@ -119,28 +132,32 @@ function extensionStub<Methods extends CloudflareExtensionMethods>(
     (...args: unknown[]) =>
       stub.telefuncDurableObjectCall(name, method, args)
   const called: CloudflareExtensionMethods = Object.fromEntries(methods.map((method) => [method, call(method)]))
-  // The one place an extension's declared methods meet the Durable Object's untyped call, as a Broadcast's declared `T`
-  // meets its parsed payload (`ServerBroadcast`'s delivery).
+  // The one place an extension's declared methods meet the Durable
+  // Object's untyped call, as a Broadcast's declared `T` meets its parsed
+  // payload (`ServerBroadcast`'s delivery).
   return called as Methods
 }
 
 type CloudflareExtension = {
   name: string
-  /** Builds the extension's part of a Durable Object, once, on its first `telefuncDurableObjectCall()`; `ctx` holds the
-   *  Durable Object's storage. Its `alarm()` gets the Durable Object's alarms. */
+  /** Builds the extension's part of a Durable Object, once, on its first
+   *  `telefuncDurableObjectCall()`; `ctx` holds the Durable Object's storage. Its
+   *  `alarm()` gets the Durable Object's alarms. */
   durableObject?: (
     ctx: { storage: DurableStorage; waitUntil(promise: Promise<unknown>): void },
     kit: CloudflareExtensionKit,
   ) => CloudflareExtensionDurableObject
-  /** The backend planes the Cloudflare backend serves for the extension; `serveCloudflarePlane()` makes each. */
+  /** The backend planes the Cloudflare backend serves for the extension;
+   *  `serveCloudflarePlane()` makes each. */
   planes?: readonly CloudflarePlane[]
 }
 
 /** Marks a plane `serveCloudflarePlane()` made. */
 const servedCloudflarePlane: unique symbol = Symbol('servedCloudflarePlane')
 
-/** How the Cloudflare backend builds one of an extension's planes, from Cloudflare's kit. Only `serveCloudflarePlane()`
- *  makes one, so an entry in `planes` was checked against its key. */
+/** How the Cloudflare backend builds one of an extension's planes, from
+ *  Cloudflare's kit. Only `serveCloudflarePlane()` makes one, so an entry in
+ *  `planes` was checked against its key. */
 type CloudflarePlane = {
   readonly key: PlaneKey
   build(kit: CloudflarePlaneKit): unknown
@@ -156,8 +173,9 @@ function registerCloudflareExtension(extension: CloudflareExtension): void {
   globalObject.extensions.set(extension.name, extension)
 }
 
-/** An extension's entry in `planes`: `build` makes, from Cloudflare's kit, the driver the plane `key` names. The key
- *  alone types the entry, so a driver that lacks one of its methods doesn't compile. */
+/** An extension's entry in `planes`: `build` makes, from Cloudflare's kit, the
+ *  driver the plane `key` names. The key alone types the entry, so a driver that
+ *  lacks one of its methods doesn't compile. */
 function serveCloudflarePlane<Key extends PlaneKey>(
   key: Key,
   build: (kit: CloudflarePlaneKit) => PlaneOf<Key>['driver'],
@@ -174,8 +192,8 @@ function currentCloudflareMember(): CloudflareMember | undefined {
   return currentCloudflareSession()?.broadcast
 }
 
-/** A Cloudflare driver's `hostKey()`: core asks it at each subscribe, which a session Durable Object must make, as the
- *  subscription delivers to that session. */
+/** A Cloudflare driver's `hostKey()`: core asks it at each subscribe, which a session
+ *  Durable Object must make, as the subscription delivers to that session. */
 function currentCloudflareHostKey(): string {
   const member = currentCloudflareMember()
   assertUsage(
