@@ -400,7 +400,7 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
           sseFlushThrottle: this.options.sseFlushThrottle,
           ssePostIdleFlushDelay: this.options.ssePostIdleFlushDelay,
           transports: isWebSocketEnabled() ? this.options.transports : this.options.transportsWithoutWs,
-          ...uploadOffer(entry),
+          uploadChain: uploadOffer(entry),
         }),
       )
     }
@@ -970,7 +970,7 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
       return null
     }
     void this.chainRecv(entry, () => stage.ended)
-    entry.sender.send(encode.ready({ earlyBytes: stage.earlyBytes, ...uploadOffer(entry) }))
+    entry.sender.send(encode.ready({ earlyBytes: stage.earlyBytes, uploadChain: uploadOffer(entry) }))
     return null
   }
 
@@ -1298,9 +1298,9 @@ class ChannelMux implements WireSenderOwner, UpgradeStagesOwner {
 }
 
 /** The uploads a WebSocket wire offers its page, in its RECONCILEDs and, on a probe, its READY. */
-function uploadOffer({ uploads }: WireEntry): { uploadChain?: UploadChainOffer } {
-  if (uploads === null) return {}
-  return { uploadChain: { id: uploads.id, home: uploads.home } }
+function uploadOffer({ uploads }: WireEntry): UploadChainOffer | undefined {
+  if (uploads === null) return undefined
+  return { id: uploads.id, home: uploads.home }
 }
 
 function resolveMuxServerOptions(): MuxServerOptions {
