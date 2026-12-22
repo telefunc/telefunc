@@ -8,10 +8,8 @@ import {
   formerMaster,
   isCluster,
   nextReady,
-  scriptOf,
   sendRequest,
   StoreRequest,
-  subscriberNodeCount,
   type RedisClient,
   type SubscriberSocket,
 } from './ioredis.js'
@@ -48,8 +46,8 @@ class RedisConnection {
     // Pub/Sub channels span every database, so a standalone client's names carry its database.
     if (isCluster(this.commands)) this.prefix = prefix
     else this.prefix = `${prefix}${this.commands.options.db ?? 0}:`
-    this.subscriptions = new RedisSubscriptions({ connection: this })
-    this.sends = new NewSubscriptionWait({ subscriptions: this.subscriptions })
+    this.subscriptions = new RedisSubscriptions(this)
+    this.sends = new NewSubscriptionWait(this.subscriptions)
   }
 
   /** A fresh, unconnected subscriber socket on the current command client,
@@ -58,23 +56,17 @@ class RedisConnection {
     return createSubscriberSocket(this.commands)
   }
 
-  /** How many nodes the subscriber tries in turn, one per socket, before a
-   *  refusal of its login stands. */
-  subscriberNodeCount(): number {
-    return subscriberNodeCount(this.commands)
-  }
-
   /** The command client, which the drivers ask whether it is a Cluster and the subscriber
    *  names in its failures; commands go through `send()` and `run()`. */
   get client(): RedisClient {
     return this.commands
   }
 
-  /** Sends the raw command `command` with `args` once the command client is ready:
+  /** Sends the raw read `command` with `args` once the command client is ready:
    *  its reply, as the command reads it. */
   async send<Output>(command: RawCommand<Output>, ...args: (string | Buffer)[]): Promise<Output> {
     const request = () => new StoreRequest(command, args, command.bytes)
-    return command.parse(await this.dispatch(command.writes, request))
+    return command.parse(await this.dispatch(false, request))
   }
 
   /** Sends the request `request()` makes on the command client once it is ready;
@@ -170,12 +162,11 @@ class RedisConnection {
     const args = [String(keys.length), ...keys, ...argv]
     const bytes = command.binaryReply === true
     if (on === undefined) {
-      const script = scriptOf(command.lua)
-      const reply = await this.dispatch(command.writes, () => new StoreRequest(script, args, bytes))
+      const reply = await this.dispatch(command.writes, () => new StoreRequest(command.script, args, bytes))
       return command.parse(reply, input)
     }
-    assert(command.formerLua !== undefined)
-    const former = new StoreRequest(scriptOf(command.formerLua), args, bytes)
+    assert(command.formerScript !== undefined)
+    const former = new StoreRequest(command.formerScript, args, bytes)
     return command.parse(await sendRequest(on, former), input)
   }
 }

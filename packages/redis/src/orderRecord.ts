@@ -51,6 +51,11 @@ function isCount(n: number): boolean {
   return Number.isSafeInteger(n) && n >= 0
 }
 
+/** `start` is one the scripts write: an id exactly where a commit was counted. */
+function isStart({ place, id }: LaneStart): boolean {
+  return isCount(place) && (place === 0) === (id === NO_ID)
+}
+
 /** A Room lane's record, as a refusal names it. */
 function laneWhere(roomId: string, laneKey: string): string {
   return `lane ${laneKey} of the room '${roomId}'`
@@ -61,7 +66,7 @@ function decodeLaneOrder(record: Uint8Array, where: string): LaneStart {
   if (record.byteLength === 16) {
     const view = new DataView(record.buffer, record.byteOffset, record.byteLength)
     const start = { place: view.getFloat64(0, true), id: view.getBigUint64(8) }
-    if (isCount(start.place) && (start.place === 0) === (start.id === NO_ID)) return start
+    if (isStart(start)) return start
   }
   throw orderRecordRefusal(where)
 }
@@ -74,8 +79,7 @@ function decodeBroadcastOrder(record: Uint8Array, kind: BroadcastKind, where: st
     const seq = view.getFloat64(0, true)
     const text = { place: view.getFloat64(8, true), id: view.getBigUint64(24) }
     const binary = { place: view.getFloat64(16, true), id: view.getBigUint64(32) }
-    const valid = (start: LaneStart) => isCount(start.place) && (start.place === 0) === (start.id === NO_ID)
-    if (isCount(seq) && seq >= text.place + binary.place && valid(text) && valid(binary)) {
+    if (isCount(seq) && seq >= text.place + binary.place && isStart(text) && isStart(binary)) {
       if (kind === 'text') return text
       return binary
     }

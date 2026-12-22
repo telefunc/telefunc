@@ -6,6 +6,7 @@ import { getOrCreate } from 'telefunc/__internal'
 import type { ChannelPublishInfo, OrderingInfo } from 'telefunc/__internal'
 import { EVERY_MEMBER, EVERY_TRACK, type BinaryFrame, type BinaryWantChange } from '../../shared/binary.js'
 import { applyBinaryWantChange, binaryWantsCovers, emptyBinaryWants, type BinaryWants } from '../lanes/binaryWants.js'
+import type { PageEnd } from '../lanes/PageIndex.js'
 import type { MemberWants } from '../../shared/protocol.js'
 import type { RoomDataEnvelope } from '../common/protocol.js'
 import type { RoomState } from '../../shared/RoomState.js'
@@ -34,13 +35,12 @@ type ReplayHoldOptions = {
 
 /** A want whose retained frames, or retained message (`change` null: a text want), are
  *  being read: it holds the live frames or messages the want covers on lanes its holder
- *  has had none from, until `end()` once the read settled, or `flush()` earlier. */
+ *  has had none from, until `flush()` once the read settled, or earlier. */
 class ReplayHold {
   readonly change: BinaryWantChange | null
   private readonly gate: ReplayGate
   held: HeldFrame[] = []
   bytes = 0
-  holding = true
 
   constructor({ change, gate }: ReplayHoldOptions) {
     this.change = change
@@ -57,16 +57,11 @@ class ReplayHold {
     )
   }
 
-  /** Lets the held frames go before the read settled: a retained frame it reads later
-   *  goes out only on a lane the holder got no live frame on meanwhile. */
+  /** Lets the held frames go: after the retained ones the read emitted once it settled.
+   *  Before that, a retained frame it reads later goes out only on a lane the holder got
+   *  no live frame on meanwhile. */
   flush(): void {
     this.gate.flush(this)
-  }
-
-  /** The read settled: the held frames follow the retained ones it emitted. */
-  end(): void {
-    this.gate.flush(this)
-    this.gate.end(this)
   }
 }
 
@@ -83,9 +78,8 @@ class ReplayGate {
   private readonly high = new Map<string, number>()
   /** Binary lanes by sender, then track, so a sender's leave forgets only its own. */
   private readonly binaryHigh = new Map<string, Map<string, number>>()
-  /** The binary replays whose reads haven't settled. */
+  /** The replays that hold live frames, each until it is flushed. */
   private readonly replays = new Set<ReplayHold>()
-  private _holding = 0
   private heldBytes = 0
 
   admit(key: string, info: OrderingInfo): boolean {
@@ -104,8 +98,9 @@ class ReplayGate {
    *  message: once the hold let its frames go early, it goes out only where
    *  the holder has had nothing on its lane. */
   admitRetained(hold: ReplayHold, member: string, track: string | null, info: OrderingInfo): boolean {
-    if (track === null) return (hold.holding || !this.high.has(member)) && this.admit(member, info)
-    return (hold.holding || !this.binaryHigh.get(member)?.has(track)) && this.admitBinary(member, track, info)
+    const holding = this.replays.has(hold)
+    if (track === null) return (holding || !this.high.has(member)) && this.admit(member, info)
+    return (holding || !this.binaryHigh.get(member)?.has(track)) && this.admitBinary(member, track, info)
   }
 
   /** A failover replaced what the lane delivered from `seq` on, and the frame at
@@ -159,13 +154,12 @@ class ReplayGate {
   hold(change: BinaryWantChange | null): ReplayHold {
     const hold = new ReplayHold({ change, gate: this })
     this.replays.add(hold)
-    this._holding++
     return hold
   }
 
   /** Whether some replay may hold a live frame. */
   get holding(): boolean {
-    return this._holding > 0
+    return this.replays.size > 0
   }
 
   /** Whether a replay holds `member`'s live frame on `track`, or with `track` null its
@@ -175,7 +169,7 @@ class ReplayGate {
     if (track === null && this.high.has(member)) return false
     if (track !== null && this.binaryHigh.get(member)?.has(track)) return false
     for (const hold of this.replays) {
-      if (!hold.holding || !hold.covers(member, track)) continue
+      if (!hold.covers(member, track)) continue
       hold.held.push({ from: member, bytes, relay })
       hold.bytes += bytes
       this.heldBytes += bytes
@@ -193,27 +187,17 @@ class ReplayGate {
 
   /** The holder is gone: what its replays hold is dropped. */
   dropHolds(): void {
-    for (const hold of this.replays) {
-      hold.holding = false
-      hold.held = []
-    }
+    for (const hold of this.replays) hold.held = []
     this.replays.clear()
-    this._holding = 0
     this.heldBytes = 0
   }
 
   flush(hold: ReplayHold): void {
-    if (!hold.holding) return
-    hold.holding = false
-    this._holding--
+    if (!this.replays.delete(hold)) return
     this.unhold(hold, hold.bytes)
     const held = hold.held
     hold.held = []
     for (const frame of held) frame.relay()
-  }
-
-  end(hold: ReplayHold): void {
-    this.replays.delete(hold)
   }
 
   private unhold(hold: ReplayHold, bytes: number): void {
@@ -233,21 +217,16 @@ function admitInto(high: Map<string, number>, key: string, { seq }: OrderingInfo
  *  and the own want of each member whose own want changed. */
 type TextWantsChange = { all: boolean; members: Map<string, boolean> }
 
-/** A consumer of a room's lanes that retained frames replay into: a client
- *  stub, or this instance's own listeners. */
-interface LaneHolder {
+/** A page's end that consumes the room's lanes, and that retained frames replay into: a
+ *  client stub, or this instance's own listeners. */
+interface LaneHolder extends PageEnd {
   readonly binaryWants: BinaryWants
-  /** The participants it holds, who are the people at its page. */
-  heldMembers(): Iterable<string>
-  /** Whether `member` is one of `heldMembers()`. */
-  holds(member: string): boolean
+  /** Holds its live frames while a replay reads what is retained. */
+  readonly replay: ReplayGate
   /** The text the holder needs ingested; its relay filters further. */
   textDemand(): MemberWants
   wantsTextFrom(member: string): boolean
   wantsBinary(member: string, track: string): boolean
-  /** Holds the live frames `change` newly covers, or with `change` null live messages,
-   *  while its replay reads what is retained. */
-  hold(change: BinaryWantChange | null): ReplayHold
   /** The members whose own frames the holder doesn't get back. */
   suppressedMembers(): ReadonlySet<string>
   /** A retained frame decoded, then in its wire form, which only a holder
@@ -364,10 +343,6 @@ class LocalHolder implements LaneHolder {
     if (replay.admitBinary(from, track, info)) this.applyBinaryFrame(frame, info)
   }
 
-  hold(change: BinaryWantChange | null): ReplayHold {
-    return this.replay.hold(change)
-  }
-
   emitRetainedText(event: RoomDataEnvelope, info: OrderingInfo, _serialized: string, hold: ReplayHold): void {
     if (this.replay.admitRetained(hold, event.from, null, info)) this.applyTextMessage(event, info)
   }
@@ -376,10 +351,6 @@ class LocalHolder implements LaneHolder {
     if (this.replay.admitRetained(hold, frame.from, frame.track, info)) {
       this.applyBinaryFrame(frame, info)
     }
-  }
-
-  forgetMember(member: string): void {
-    this.replay.forgetMember(member)
   }
 
   private applyTextMessage(event: RoomDataEnvelope, info: OrderingInfo): void {

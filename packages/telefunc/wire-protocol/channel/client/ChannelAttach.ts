@@ -45,8 +45,8 @@ class ChannelAttach {
 
   /** Changes the want as `change` says at the next version, and returns the new want. */
   changeWant(change: Partial<Omit<Want, 'version'>>): Readonly<Want> {
-    const { version, ...want } = this.want ?? { version: 0, text: false, binary: false }
-    this.want = { ...want, ...change, version: version + 1 }
+    const previous = this.want ?? { version: 0, text: false, binary: false }
+    this.want = { ...previous, ...change, version: previous.version + 1 }
     return this.want
   }
 

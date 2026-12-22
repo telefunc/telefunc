@@ -51,11 +51,7 @@ type Answers = {
 /** How the peer answered one frame of a take: with what it returned, or with what it threw. */
 type TakeAnswer = { ok: true; value: unknown } | { ok: false; error: CarriedError }
 
-type BroadcastPublishRequest = {
-  key: string
-  kind: BroadcastRoute['kind']
-  payload: BroadcastPayload
-}
+type BroadcastPublishRequest = BroadcastRoute & { payload: BroadcastPayload }
 
 /** A sequenced payload for the subscribers of `routes` on each member DO it reaches.
  *  `owed`: its sender awaits every receiver, so a member DO that has none for a route it

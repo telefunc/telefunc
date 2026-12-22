@@ -22,7 +22,6 @@ export type {
   ChannelPublishAck,
   ChannelPublishInfo,
   BroadcastPublishOptions,
-  ChannelListenReturn,
   ChannelListener,
   ChannelBinaryListener,
   BroadcastListener,
@@ -82,6 +81,7 @@ function invokeChannelListener<Args extends unknown[]>(
 ): boolean | void {
   try {
     const result = listener(...args)
+    // Any thenable: an ORM's query runs only once `then()` or `catch()` is called on it.
     if (isPromise(result)) void result.catch(handleError)
   } catch (error) {
     return handleError(error)

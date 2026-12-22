@@ -6,7 +6,6 @@ import { unrefTimer } from 'telefunc/__internal'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import type { RoomModel } from '../../shared/RoomModel.js'
 import { ROOM_HEARTBEAT_INTERVAL_MS } from '../common/constants.js'
-import type { DemandReport } from '../lanes/DemandReport.js'
 import type { DemandExchange } from '../lanes/DemandExchange.js'
 import { sweepLapsedRoomsSoon } from '../store/directory.js'
 import { reportRoomError } from '../common/reportRoomError.js'
@@ -25,7 +24,6 @@ type RoomHeartbeatOptions = {
   incarnation: RoomIncarnation
   model: RoomModel
   lanePlan: LanePlan
-  outgoingDemand: DemandReport
   /** Renews what this process told of its demand. */
   demandExchange: DemandExchange
   authority: AuthoritySync
@@ -45,32 +43,22 @@ class RoomHeartbeat {
   private readonly incarnation: RoomIncarnation
   private readonly model: RoomModel
   private readonly lanePlan: LanePlan
-  private readonly outgoingDemand: DemandReport
   private readonly demandExchange: DemandExchange
   private readonly authority: AuthoritySync
 
-  constructor({
-    hosting,
-    incarnation,
-    model,
-    lanePlan,
-    outgoingDemand,
-    demandExchange,
-    authority,
-  }: RoomHeartbeatOptions) {
+  constructor({ hosting, incarnation, model, lanePlan, demandExchange, authority }: RoomHeartbeatOptions) {
     this.hosting = hosting
     this.incarnation = incarnation
     this.model = model
     this.lanePlan = lanePlan
-    this.outgoingDemand = outgoingDemand
     this.demandExchange = demandExchange
     this.authority = authority
   }
 
   /** Starts or stops the heartbeat by what this process is to the room now. */
   update(): void {
-    const on =
-      !this.model.closed && (this.lanePlan.observing || this.lanePlan.ownsInbox || this.outgoingDemand.reporting)
+    const { reporting } = this.demandExchange.outgoingDemand
+    const on = !this.model.closed && (this.lanePlan.observing || this.lanePlan.ownsInbox || reporting)
     if (on && !this.timer) {
       this.timer = unrefTimer(setInterval(() => void this.tick().catch(reportRoomError), ROOM_HEARTBEAT_INTERVAL_MS))
     } else if (!on && this.timer) {

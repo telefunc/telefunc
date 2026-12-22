@@ -4,7 +4,7 @@ export { redisFailure, isRefusal, isLoginRefusal, orderRecordRefusal, staleStart
 
 import { BackendError } from 'telefunc/__internal'
 import { isBug } from './assert.js'
-import { getGlobalObject } from './getGlobalObject.js'
+import { globalObject } from './globalObject.js'
 import {
   addressOf,
   ClusterNodesFailed,
@@ -18,21 +18,23 @@ import {
   type RedisClient,
 } from './ioredis.js'
 
+const { refusals } = globalObject
+
 type Code = BackendError['code']
 
 /** A reply's wording the backend tells by its kind, whatever its first word. `notRun`:
  *  the reply, given at top level or by Redis 7 and later inside a script, proves the
- *  command didn't run. `stands`: it is `'denied'`, which stands until an operator
- *  changes something, so it ends a subscription (`isRefusal()`); what is `'unavailable'`
- *  passes, and a subscription waits it out. */
-type ReplyRow = { kind: Kind; wording: RegExp; code: Code; notRun: boolean; stands: boolean }
+ *  command didn't run. A `'denied'` one stands until an operator changes something, so it
+ *  ends a subscription (`isRefusal()`); an `'unavailable'` one passes, and a subscription
+ *  waits it out. */
+type ReplyRow = { kind: Kind; wording: RegExp; code: 'denied' | 'unavailable'; notRun: boolean }
 type Kind = 'replica' | 'acl' | 'login' | 'unknown command'
 
 /** In order: the first row whose wording starts the reply (unwrapped, see
  *  `IN_SCRIPT`) is the reply's. */
 const REPLIES: readonly ReplyRow[] = [
   // A replica's refusal of a write, at top level or inside a script: a failover passes.
-  { kind: 'replica', wording: /^READONLY /, code: 'unavailable', notRun: true, stands: false },
+  { kind: 'replica', wording: /^READONLY /, code: 'unavailable', notRun: true },
   // Its user's ACL, at top level or inside a script: Redis 7 and later word a script's
   // ACL refusal as `ERR`. An ACL refusal inside one of Telefunc's write scripts comes
   // before its first write, as each script checks its calls first (`tf_allowed`).
@@ -41,25 +43,22 @@ const REPLIES: readonly ReplyRow[] = [
     wording: /^(?:NOPERM |ERR ACL failure in script: |(?:ERR )?The user executing the script )/,
     code: 'denied',
     notRun: true,
-    stands: true,
   },
   // A refused login: Redis 6 and later, and Redis 5's `AUTH`.
-  { kind: 'login', wording: /^(?:WRONGPASS|NOAUTH) /, code: 'denied', notRun: true, stands: true },
-  { kind: 'login', wording: /^ERR invalid password/, code: 'denied', notRun: false, stands: true },
+  { kind: 'login', wording: /^(?:WRONGPASS|NOAUTH) /, code: 'denied', notRun: true },
+  { kind: 'login', wording: /^ERR invalid password/, code: 'denied', notRun: false },
   // A command Redis doesn't know: disabled or renamed by its operator.
   {
     kind: 'unknown command',
     wording: /^ERR unknown command /,
     code: 'denied',
     notRun: true,
-    stands: true,
   },
   {
     kind: 'unknown command',
     wording: /^ERR unknown subcommand /,
     code: 'denied',
     notRun: false,
-    stands: true,
   },
 ]
 
@@ -212,17 +211,17 @@ function replyFailure(message: string, redis: RedisClient, writes: boolean): Bac
   if (info !== undefined) {
     const failure = new BackendError({
       code: 'denied',
-      outcome: outcomeOf(writes, true),
+      outcome: 'not-run',
       message:
         `Redis at ${where} refused Telefunc's Redis backend ${info} by its user's ACL: allow that user +info, and ` +
         '+cluster|info on a Cluster, see https://telefunc.com/redis#a-redis-user-of-its-own',
     })
-    refusals.set(failure, 'acl')
+    refusals.set(failure, false)
     return failure
   }
   if (message.startsWith('TFSTALE ')) return staleStart(where)
   const guarded = GUARD_REFUSAL.exec(message)?.[1]
-  if (guarded !== undefined) return guardRefusal(guarded, where, writes)
+  if (guarded !== undefined) return guardRefusal(guarded, where)
   const wrapper = IN_SCRIPT.exec(message)
   let reply = message
   if (wrapper !== null) reply = message.slice(wrapper[0].length)
@@ -237,7 +236,7 @@ function replyFailure(message: string, redis: RedisClient, writes: boolean): Bac
       outcome: outcomeOf(writes, row.notRun && wrapper === null),
       message: sentence(row.kind, where, tagged, isCluster(redis)),
     })
-    if (row.stands) refusals.set(failure, row.kind)
+    if (row.code === 'denied') refusals.set(failure, row.kind === 'login')
     return failure
   }
   let known: (typeof CODES)[string] | undefined
@@ -254,17 +253,17 @@ function replyFailure(message: string, redis: RedisClient, writes: boolean): Bac
 
 /** A write script's guard's refusal, by its word, in Telefunc's own words, as for every
  *  reply: the reply's text names the key. */
-function guardRefusal(word: string, where: string, writes: boolean): BackendError {
+function guardRefusal(word: string, where: string): BackendError {
   let held = "a value Telefunc didn't write"
   if (word === 'WRONGTYPE') held = 'a key of another type than Telefunc keeps there'
   const failure = new BackendError({
     code: 'failed',
-    outcome: outcomeOf(writes, true),
+    outcome: 'not-run',
     message:
       `Redis at ${where} holds, under Telefunc's prefix, ${held}, so Telefunc's Redis backend changed nothing ` +
       `(${word}): keep that prefix to Telefunc`,
   })
-  refusals.set(failure, 'guard')
+  refusals.set(failure, false)
   return failure
 }
 
@@ -286,7 +285,7 @@ function orderRecordRefusal(key: string): BackendError {
       `Telefunc's Redis backend can't go on from the order record at ${key}: it isn't one Telefunc writes, or its next ` +
       "count would pass 2^53 - 1; keep Telefunc's prefix to Telefunc",
   })
-  refusals.set(failure, 'order record')
+  refusals.set(failure, false)
   return failure
 }
 
@@ -349,8 +348,8 @@ function connectionCode(error: unknown): string | undefined {
   return error.code
 }
 
-/** A refusal that stands until an operator changes something: a row of
- *  `REPLIES` that `stands`, an ACL refusal, a refused login, a command Redis
+/** A refusal that stands until an operator changes something: a `'denied'` row
+ *  of `REPLIES`, an ACL refusal, a refused login, a command Redis
  *  doesn't run or an order record Telefunc can't go on from; `READONLY`,
  *  `BUSY`, `LOADING`, a stale start and the like pass. */
 function isRefusal(error: unknown): error is BackendError {
@@ -362,19 +361,5 @@ function isRefusal(error: unknown): error is BackendError {
  *  and Valkey 7.2.5 and 8.1.1 word alike. A login is each node's own; an ACL refusal
  *  is of one command, key or channel. */
 function isLoginRefusal(error: unknown): error is BackendError {
-  return error instanceof BackendError && refusals.get(error) === 'login'
+  return error instanceof BackendError && refusals.get(error) === true
 }
-
-function createGlobalObject() {
-  return {
-    /** The failures that are a refusal that stands, with their reply's kind
-     *  (`isRefusal()`, `isLoginRefusal()`). */
-    refusals: new WeakMap<BackendError, Kind | 'guard' | 'order record'>(),
-  }
-}
-declare module './getGlobalObject.js' {
-  interface GlobalObjects {
-    'redisFailure.ts': ReturnType<typeof createGlobalObject>
-  }
-}
-const { refusals } = getGlobalObject('redisFailure.ts', createGlobalObject)

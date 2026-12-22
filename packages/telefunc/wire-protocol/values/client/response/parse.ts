@@ -18,7 +18,8 @@ import type { CallAbort } from '../../../../client/remoteTelefunctionCall/CallAb
 import { ownValue } from '../../ownValue.js'
 import { InlineStreamReader } from './InlineStreamReader.js'
 import { PendingValue, resolvePendingValues } from './PendingValue.js'
-import { ClientChannel, type ConnectionOptions } from '../../../channel/client/ClientChannel.js'
+import { ClientChannel } from '../../../channel/client/ClientChannel.js'
+import type { ClientConnectionOptions } from '../../../channel/client/ClientConnection.js'
 import { ClientBroadcast } from '../../../channel/client/ClientBroadcast.js'
 import { tetherResolved, wrapProxy } from '../../../../utils/wrapProxy.js'
 import { isPendingCall } from '../../../../utils/isAsyncGenerator.js'
@@ -54,7 +55,7 @@ type CallContext = {
 async function parseResponse(
   response: Response,
   callContext: CallContext,
-  connection: ConnectionOptions,
+  connection: ClientConnectionOptions,
 ): Promise<unknown> {
   const contentType = response.headers.get('content-type') ?? ''
   const isStreaming = contentType.includes('application/octet-stream') || contentType.includes('text/event-stream')
@@ -78,7 +79,7 @@ async function parseResponse(
 async function reviveResponse(
   body: string,
   callContext: CallContext,
-  connection: ConnectionOptions,
+  connection: ClientConnectionOptions,
   bodyStreamReader: InlineStreamReader | null,
 ): Promise<unknown> {
   const closeHandlers = new WeakMap<object, () => void>()

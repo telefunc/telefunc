@@ -66,7 +66,7 @@ class RoomHosting {
     await keys
   }
 
-  private async writeViewsAfter(earlier: Promise<unknown>, ends: ServerBroadcastEnd[]): Promise<(string | null)[]> {
+  private async writeViewsAfter(earlier: Promise<unknown>, ends: ServerBroadcastEnd[]): Promise<string[]> {
     await earlier
     return this.writeViews(ends)
   }
@@ -82,24 +82,23 @@ class RoomHosting {
     this.unevicted.delete(id)
   }
 
-  /** The stub ends' views' keys, in order; each null and the views lost if the write failed. */
-  private async writeViews(ends: ServerBroadcastEnd[]): Promise<(string | null)[]> {
+  /** The stub ends' views' keys, in order; none and the views lost if the write failed. */
+  private async writeViews(ends: ServerBroadcastEnd[]): Promise<string[]> {
     try {
-      const keys = await holdViews(
+      return await holdViews(
         getRoomPlane().direct,
         this.incarnation,
         this.lease,
         ends.map((end) => end.id),
       )
-      return ends.map((_, i) => keys[i] ?? null)
     } catch (error) {
       this.viewsLost = true
       reportRoomError(error)
-      return ends.map(() => null)
+      return []
     }
   }
 }
 
-async function viewKey(written: Promise<(string | null)[]>, i: number): Promise<string | null> {
+async function viewKey(written: Promise<string[]>, i: number): Promise<string | null> {
   return (await written)[i] ?? null
 }

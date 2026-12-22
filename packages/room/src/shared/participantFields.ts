@@ -64,6 +64,7 @@ declare module '../utils/getGlobalObject.js' {
   }
 }
 const { fields } = getGlobalObject('shared/participantFields.ts', createGlobalObject)
+const participantFields: ReadonlyMap<string, ParticipantField<unknown>> = fields
 
 /** `name` on every participant, and on every participant of `room.snapshot()`, as the
  *  package sets it. A name defined already keeps its first definition, as every copy of
@@ -90,10 +91,6 @@ function watchersOf<P extends ParticipantMeta, Pub>(
   tracks: readonly string[],
 ): TracksWatchers<P, Pub> {
   return backingOf(me).watchersOf(tracks) as TracksWatchers<P, Pub>
-}
-
-function participantFields(): ReadonlyMap<string, ParticipantField<unknown>> {
-  return fields
 }
 
 /** A member's value of the field `name`: the one set, else the field's initial value. */

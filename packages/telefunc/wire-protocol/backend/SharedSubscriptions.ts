@@ -149,7 +149,7 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
   /** Taken at a delivery or a state change and dropped when a consumer comes or goes, so
    *  each reaches the consumers it started with. */
   private snapshot: readonly Consumer<Kind>[] | null = null
-  private current: AttemptState = 'establishing'
+  state: AttemptState = 'establishing'
   private latestReadiness: Deferred<void> = createReadiness()
   /** What `latestReadiness` rejects with once it closed for good. */
   failure: Error | undefined = undefined
@@ -169,10 +169,6 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
     this.delivers = delivers
     this.carries = CARRIES[delivers]
     this.holder = holder
-  }
-
-  get state(): AttemptState {
-    return this.current
   }
 
   /** Settles when the current establishment does. */
@@ -283,11 +279,9 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
   }
 
   private becameReady(): void {
-    const drain = this.early !== null
     this.latestReadiness.resolve()
     this.enter('ready')
-    if (!drain) return
-    const early = this.early
+    const { early } = this
     while (early && !this.finished) {
       const message = early.messages.shift()
       if (message === undefined) break
@@ -312,7 +306,7 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
   }
 
   private lost(): void {
-    if (this.current === 'ready') this.latestReadiness = createReadiness()
+    if (this.state === 'ready') this.latestReadiness = createReadiness()
     this.enter('lost')
   }
 
@@ -331,7 +325,7 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
     else this.failure = error
     // A resolved readiness can't carry the failure, so `ready` read from
     // here on is a fresh, rejected one.
-    if (this.current === 'ready') this.latestReadiness = createReadiness()
+    if (this.state === 'ready') this.latestReadiness = createReadiness()
     this.enter('closed')
     this.latestReadiness.reject(this.failure)
     if (reason !== undefined) handleCallbackBug(error)
@@ -362,9 +356,9 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
   }
 
   private enter(state: AttemptState): void {
-    this.current = state
+    this.state = state
     for (const consumer of this.targets()) {
-      if (this.current !== state) return
+      if (this.state !== state) return
       consumer.notify(state)
     }
   }

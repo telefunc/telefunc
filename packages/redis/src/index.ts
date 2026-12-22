@@ -16,7 +16,7 @@ function installRedis(redis: RedisClient, options: InstallRedisOptions = {}): vo
   // A module evaluated again (a dev server, HMR) builds a new client for the
   // same deployment, which keeps the backend.
   const backend = installBackend(
-    () => new RedisBackend({ connection: new RedisConnection({ redis, prefix }) }),
+    () => new RedisBackend(new RedisConnection({ redis, prefix })),
     ['redis', deploymentOf(redis), prefix],
   )
   backend.connection.holdFor(redis)

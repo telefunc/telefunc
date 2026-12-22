@@ -4,8 +4,8 @@ import { HolderGrants, Leases } from './leases.js'
 
 /** An authority's lease rows on the SQLite stand-in, and a holder `member` granted at time 0. */
 function authority() {
-  const { sql } = sqliteStorage().storage
-  const leases = new Leases<string>(sql, 0)
+  const { sql } = sqliteStorage()
+  const leases = new Leases(sql, 0)
   const grant = leases.grant('member', 0)
   const lease = (id: string) => ({ scope: 'room:test', holder: 'member', lease: id, bucket: 'weur' })
   return {
@@ -18,7 +18,7 @@ function authority() {
       const order = { grant, seq }
       return leases.remove({ lease: lease(id), order, now })
     },
-    live: (now = 0) => leases.live(['room:test'], now, (holder) => holder),
+    live: (now = 0) => leases.live(['room:test'], now),
   }
 }
 
@@ -59,8 +59,8 @@ describe.runIf(hasNodeSqlite)("an authority's leases", () => {
     const { sql, register, live } = authority()
     expect(register('l1', 1)).toBe('registered')
     expect(live(90_001)).toEqual([])
-    const restarted = new Leases<string>(sql, 100_000)
-    expect(restarted.live(['room:test'], 100_000, (holder) => holder)).toEqual([])
+    const restarted = new Leases(sql, 100_000)
+    expect(restarted.live(['room:test'], 100_000)).toEqual([])
     const held = { scope: 'room:test', holder: 'member', lease: 'l1' }
     expect(restarted.renew({ lease: held, now: 100_000 })).toBe('lapsed')
   })

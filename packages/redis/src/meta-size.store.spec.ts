@@ -23,8 +23,6 @@ function controlPayload(input: unknown, id: string): Uint8Array | undefined {
   if (typeof input !== 'object' || input === null || !('roomId' in input) || input.roomId !== id) return undefined
   if (!('commit' in input) || typeof input.commit !== 'object' || input.commit === null) return undefined
   const { commit } = input
-  if (!('lane' in commit) || typeof commit.lane !== 'object' || commit.lane === null) return undefined
-  if (!('kind' in commit.lane) || commit.lane.kind !== 'control') return undefined
   return 'payload' in commit && commit.payload instanceof Uint8Array ? commit.payload : undefined
 }
 
@@ -45,7 +43,8 @@ function metaWrites(id: string, hold: boolean) {
   let holding = hold
   const { run } = RedisConnection.prototype
   vi.spyOn(RedisConnection.prototype, 'run').mockImplementation(async function (this: RedisConnection, command, input) {
-    const payload = command.name === REDIS_COMMANDS.operation.name ? controlPayload(input, id) : undefined
+    let payload: Uint8Array | undefined
+    if (command === REDIS_COMMANDS.operation) payload = controlPayload(input, id)
     const json = payload === undefined ? '' : new TextDecoder().decode(payload.subarray(0, 64))
     if (holding && payload !== undefined && new TextDecoder().decode(payload).includes('"big"')) {
       holding = false

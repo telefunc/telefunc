@@ -6,9 +6,9 @@ export {
   commitFitsBeforeWriting,
   commitLane,
   controlLane,
+  deliveredOrThrow,
   inboxOf,
   openConfig,
-  readOpenConfig,
   configFromHead,
   decodeDemandPage,
   decodeCtrlEnvelope,
@@ -64,10 +64,10 @@ import type {
   RoomDataEnvelope,
   RoomDemandPage,
   RoomDmAckEnvelope,
-  RoomIncarnation,
   RoomMemberRecord,
 } from '../common/protocol.js'
-import { RoomError, participantGoneError, roomClosedError } from '../../shared/errors.js'
+import { RoomError, messageLostError, participantGoneError, roomClosedError } from '../../shared/errors.js'
+import type { RoomSendReceipt } from '../../types.js'
 import { assert } from '../../utils/assert.js'
 import { ROOM_HORIZON_MS } from '../common/constants.js'
 import { reportDeliveryLost } from '../common/config.js'
@@ -272,12 +272,6 @@ function openConfig(current: RoomHead | null, inc?: string): RoomConfigRecord | 
   return configFromHead(current)
 }
 
-/** The config of `incarnation`, read from the head now; null once the room closed
- *  or a later incarnation replaced it. */
-async function readOpenConfig(store: RoomStore, { id, inc }: RoomIncarnation): Promise<RoomConfigRecord | null> {
-  return openConfig(await store.reads.readHead(id), inc)
-}
-
 /** An accepted commit, with why its handoff was lost if it was an inbox's, or a lossy one
  *  a newer one replaced. */
 type LaneAccepted = (CommitAccepted | ReplacedCommit) & { lost?: string }
@@ -332,6 +326,13 @@ function acceptedOrThrow(roomId: string, commit: LaneCommit): LaneAccepted {
     throw new RoomError('PUBLISH_DROPPED', 'Lossy publish was dropped before the room could commit it')
   }
   return commit
+}
+
+/** The delivered message's receipt; a member that left, a closed room or a lost handoff throws. */
+function deliveredOrThrow(roomId: string, commit: LaneCommit): RoomSendReceipt {
+  const { lost, seq, timestamp } = acceptedOrThrow(roomId, commit)
+  if (lost !== undefined) throw messageLostError()
+  return { seq, timestamp }
 }
 
 function controlLane(roomId: string, inc: string): CommitTarget {

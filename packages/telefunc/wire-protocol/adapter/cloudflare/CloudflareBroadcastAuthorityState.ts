@@ -3,23 +3,18 @@ export { CloudflareBroadcastAuthorityState }
 
 import type { DurableStorage } from './sqlStorage.js'
 import { SequenceBlocks } from './SequenceBlocks.js'
-import { broadcastRouteKey } from '../../backend/routeKey.js'
-import type { BroadcastRoute } from '../../backend/driver.js'
+import { broadcastRouteKey, type BroadcastRoute } from '../../backend/driver.js'
 import type { OrderingInfo } from '../../backend/driverOrdering.js'
 import { leaseRegistered, Leases, type LeaseRegistered, type LeaseRemoved, type LeaseRenewed } from './leases.js'
-import type {
-  MemberPlacement,
-  BroadcastLeaseRequest,
-  BroadcastHoldRequest,
-  BroadcastReleaseRequest,
-} from './broadcastRpc.js'
+import type { MemberPlacement } from './extensions.js'
+import type { BroadcastLeaseRequest, BroadcastHoldRequest, BroadcastReleaseRequest } from './broadcastRpc.js'
 
 /** The Broadcast state of a key authority DO, in its SQLite storage: each key's `seq` and
  *  each route's member presence. The tables are created on first use, so a DO in another
  *  role never has them. */
 class CloudflareBroadcastAuthorityState {
   private readonly storage: DurableStorage
-  private readonly leases: Leases<MemberPlacement>
+  private readonly leases: Leases
   private readonly sequences: SequenceBlocks
   /** The alarm this run of the object set, null for none; undefined until it first sets
    *  or clears it. */
@@ -66,12 +61,7 @@ class CloudflareBroadcastAuthorityState {
   /** The next `seq` of a publish of `route`'s key, and the route's live presence then. */
   sequencedPresence(route: BroadcastRoute, now: number): { info: OrderingInfo; presence: MemberPlacement[] } {
     const info = this.sequences.next(route.key, now)
-    return { info, presence: this.livePresence(broadcastRouteKey(route), info.timestamp) }
-  }
-
-  /** The route's member DOs whose presence is unexpired, each with its bucket. */
-  livePresence(routeKey: string, now: number): MemberPlacement[] {
-    return this.leases.live([routeKey], now, (member, bucket) => ({ member, bucket }))
+    return { info, presence: this.leases.live([broadcastRouteKey(route)], info.timestamp) }
   }
 
   /** Runs `fn` in a transaction, then sets the alarm to what it stored. */

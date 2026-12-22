@@ -7,7 +7,7 @@ import type { ListenerOptions } from './disposer.js'
 import type { MemberEntry, ResolvedSender } from './RoomModel.js'
 import type { Adder, DeliveryInfo, RoomState, TrackListenerOptions } from './RoomState.js'
 import { fieldValue, participantFields } from './participantFields.js'
-import { ownDelivered } from './arguments.js'
+import { ownDelivered, ownDeliveredCause } from './arguments.js'
 import { roomMessages } from './messages.js'
 import type { MemberSnapshot } from './protocol.js'
 import type {
@@ -86,7 +86,7 @@ class RoomRemotes {
 
   /** Who a listener hears from: the member's remote, or the snapshot of a
    *  sender this room doesn't know. */
-  sender(from: ResolvedSender): Sender {
+  private sender(from: ResolvedSender): Sender {
     if (from.kind === 'member') return this.of(from.entry)
     return from.sender
   }
@@ -189,9 +189,9 @@ class RoomRemotes {
       onDisconnect: (cb, opts) => this.holding(state.onMember('disconnect', cb, { entry, adder, options: opts })),
       onReconnect: (cb, opts) => this.holding(state.onMember('reconnect', cb, { entry, adder, options: opts })),
       onLeave: (cb: (cause: LeaveCause) => void, opts?: ListenerOptions) =>
-        this.holding(state.onMemberLeave(cb, { entry, adder, options: opts })),
+        this.holding(state.onMemberLeave((cause) => cb(ownDeliveredCause(cause)), { entry, adder, options: opts })),
     }
-    for (const name of participantFields().keys()) {
+    for (const name of participantFields.keys()) {
       Object.defineProperty(remote, name, {
         get: () => fieldValue(entry.fields, name),
         enumerable: true,
@@ -229,7 +229,7 @@ class RoomRemotes {
       joinedAt: ownValue(entry.joinedAt),
       isConnected: ownValue(isConnected),
     }
-    for (const name of participantFields().keys()) values[name] = ownValue(fieldValue(fields, name))
+    for (const name of participantFields.keys()) values[name] = ownValue(fieldValue(fields, name))
     const participant: RemoteParticipant = Object.freeze(Object.create(remote, values))
     const backing = remoteBackings.get(remote)
     assert(backing !== undefined)
@@ -309,7 +309,11 @@ class RoomView {
 
   onLeave(callback: (member: RemoteParticipant, cause: LeaveCause) => void, options?: ListenerOptions): () => void {
     const remotes = this._remotes
-    return remotes.state.onLeave((entry, cause) => callback(remotes.of(entry), cause), options, remotes.adder)
+    return remotes.state.onLeave(
+      (entry, cause) => callback(remotes.of(entry), ownDeliveredCause(cause)),
+      options,
+      remotes.adder,
+    )
   }
 
   onEmpty(callback: () => void, options?: ListenerOptions): () => void {
@@ -317,7 +321,8 @@ class RoomView {
   }
 
   onClose(callback: (cause: LeaveCause) => void, options?: ListenerOptions): () => void {
-    return this._remotes.state.onClose(callback, options, this._remotes.adder)
+    const remotes = this._remotes
+    return remotes.state.onClose((cause) => callback(ownDeliveredCause(cause)), options, remotes.adder)
   }
 
   onChange(callback: () => void, options?: ListenerOptions): () => void {

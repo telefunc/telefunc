@@ -103,6 +103,7 @@ async function onHello() {
 
 /** Ends `channel` as the server does once its page left for good. */
 function endChannelForPageDeparture(channel: Channel<never, string>) {
-  const end = channel as unknown as { _onPeerGone(err: Error): void }
-  end._onPeerGone(new ChannelPageLeftError())
+  if (!('_onPeerGone' in channel) || typeof channel._onPeerGone !== 'function')
+    throw new Error("the channel can't be ended for its page")
+  channel._onPeerGone(new ChannelPageLeftError())
 }

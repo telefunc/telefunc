@@ -16,20 +16,13 @@ import { stopLogged } from './stopLogged.js'
 
 /** `seq`: positive safe integer, one order per key across both kinds;
  *  `timestamp`: non-negative safe integer. */
+type TransportReceipt = { seq: number; timestamp: number }
+
 type BroadcastTransport = {
-  send(key: string, payload: string): { seq: number; timestamp: number } | Promise<{ seq: number; timestamp: number }>
-  listen(
-    key: string,
-    onMessage: (payload: string, info: { seq: number; timestamp: number }) => void,
-  ): BroadcastUnsubscribe
-  sendBinary(
-    key: string,
-    payload: Uint8Array,
-  ): { seq: number; timestamp: number } | Promise<{ seq: number; timestamp: number }>
-  listenBinary(
-    key: string,
-    onMessage: (payload: Uint8Array, info: { seq: number; timestamp: number }) => void,
-  ): BroadcastUnsubscribe
+  send(key: string, payload: string): TransportReceipt | Promise<TransportReceipt>
+  listen(key: string, onMessage: (payload: string, info: TransportReceipt) => void): BroadcastUnsubscribe
+  sendBinary(key: string, payload: Uint8Array): TransportReceipt | Promise<TransportReceipt>
+  listenBinary(key: string, onMessage: (payload: Uint8Array, info: TransportReceipt) => void): BroadcastUnsubscribe
 }
 
 /** What stops a listener: the function, where the listener receives what any server
@@ -46,13 +39,11 @@ type BroadcastTransport = {
  *  nothing to call, so it releases what it took before it throws. */
 type BroadcastUnsubscribe = (() => void) | { unsubscribe: () => void; opened: Promise<void> }
 
-type TransportBroadcastDriverOptions = { transport: BroadcastTransport }
-
 /** Broadcast on the app's `config.broadcast.transport`. */
 class TransportBroadcastDriver implements BroadcastDriver {
   private readonly transport: BroadcastTransport
 
-  constructor({ transport }: TransportBroadcastDriverOptions) {
+  constructor(transport: BroadcastTransport) {
     this.transport = transport
   }
 
@@ -65,7 +56,7 @@ class TransportBroadcastDriver implements BroadcastDriver {
   }
 
   subscribe(route: BroadcastRoute, receiver: BackendReceiver): DriverAttempt {
-    const deliver = (payload: string | Uint8Array, info: { seq: number; timestamp: number }) =>
+    const deliver = (payload: BroadcastPayload, info: TransportReceipt) =>
       receiver.deliver(payload, checkOrdering(info))
     let listening: BroadcastUnsubscribe
     try {
@@ -83,9 +74,8 @@ class TransportBroadcastDriver implements BroadcastDriver {
  *  that rejects, and the listener stopped. */
 class ListenAttempt extends DriverAttempt {
   private readonly listening: BroadcastUnsubscribe
-  /** What the reactions on the broker's `opened` settle, until it is
-   *  unsubscribed: a broker may keep `opened` pending for good, and the
-   *  reactions then hold none of the attempt. */
+  /** What `confirm()` settles, until it is unsubscribed: a broker may keep
+   *  `opened` pending for good, and the wait then holds none of the attempt. */
   private readonly confirming: Confirming = { attempt: null }
 
   constructor(listening: BroadcastUnsubscribe) {
@@ -95,12 +85,19 @@ class ListenAttempt extends DriverAttempt {
       this.transition('ready')
       return
     }
-    const confirming = this.confirming
-    confirming.attempt = this
-    void listening.opened.then(
-      () => confirming.attempt?.transition('ready'),
-      (err: unknown) => confirming.attempt?.refused(err),
-    )
+    this.confirming.attempt = this
+    void ListenAttempt.confirm(listening.opened, this.confirming)
+  }
+
+  /** Static, as a method's wait would hold its attempt. */
+  private static async confirm(opened: Promise<void>, confirming: Confirming): Promise<void> {
+    try {
+      await opened
+    } catch (err) {
+      confirming.attempt?.refused(err)
+      return
+    }
+    confirming.attempt?.transition('ready')
   }
 
   unsubscribe(): Promise<void> {
@@ -132,7 +129,7 @@ function refusal(err: unknown): unknown {
   return err ?? new Error('config.broadcast.transport refused the listener with no error')
 }
 
-function checkOrdering<Ordering extends { seq: number; timestamp: number }>(ordering: Ordering): Ordering {
+function checkOrdering<Receipt extends TransportReceipt>(ordering: Receipt): Receipt {
   assertUsage(
     isOrdering(ordering),
     `config.broadcast.transport returned { seq: ${ordering.seq}, timestamp: ${ordering.timestamp} }: seq must be a ` +

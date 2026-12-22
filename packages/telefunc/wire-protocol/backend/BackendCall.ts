@@ -51,10 +51,11 @@ class BackendCall {
    *  counts as this call's, so a failure of `work`, or of a later step of this
    *  call, is told as this call stands with it. */
   async join<T>(shared: BackendCall, work: Promise<T>): Promise<T> {
-    const [settled] = await Promise.allSettled([this.track(work)])
-    if (shared.wrote || shared.writing > 0) this.wrote = true
-    if (settled.status === 'rejected') throw settled.reason
-    return settled.value
+    try {
+      return await this.track(work)
+    } finally {
+      if (shared.wrote || shared.writing > 0) this.wrote = true
+    }
   }
 
   private async written<T>(step: () => Promise<T>): Promise<T> {

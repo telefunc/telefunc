@@ -5,8 +5,7 @@ import type { LocationBucket } from './routing.js'
 import type { CallOptions, Invoke, Links } from './Links.js'
 import { CallNotSent, TransientRetry } from './transientRetry.js'
 import { assert } from '../../../utils/assert.js'
-import { DriverAttempt, type BackendReceiver, type BroadcastRoute } from '../../backend/driver.js'
-import { broadcastRouteKey } from '../../backend/routeKey.js'
+import { DriverAttempt, broadcastRouteKey, type BackendReceiver, type BroadcastRoute } from '../../backend/driver.js'
 import { reportBroadcastDeliveryLost } from '../../backend/reportBroadcastDeliveryLost.js'
 import type { BroadcastDelivery } from './linkProtocol.js'
 import {
@@ -21,8 +20,6 @@ import {
 } from './leases.js'
 import type { BroadcastLeaseRequest, BroadcastLeaseMethods } from './broadcastRpc.js'
 import type { CloudflareBroadcast } from './CloudflareBroadcast.js'
-
-type MemberRouteOptions = { route: BroadcastRoute }
 
 /** One route's presence at its key's authority, for one member DO, and the attempt it
  *  serves, which holds whether the presence is recorded. */
@@ -42,7 +39,7 @@ class MemberRoute {
    *  while the route is wanted. */
   refreshTimer: ReturnType<typeof setTimeout> | undefined
 
-  constructor({ route }: MemberRouteOptions) {
+  constructor(route: BroadcastRoute) {
     this.route = route
   }
 
@@ -122,8 +119,9 @@ type CloudflareBroadcastMemberOptions = { broadcast: CloudflareBroadcast; id: st
 class CloudflareBroadcastMember {
   readonly links: Links
   private readonly broadcast: CloudflareBroadcast
-  private readonly id: string
-  private locatedBucket: LocationBucket | null = null
+  readonly id: string
+  /** The bucket the session was placed in, from the request that reached it. */
+  bucket: LocationBucket | null = null
   /** This incarnation of the DO: a slot an evicted one left is never shared with the next. */
   readonly hostKey = crypto.randomUUID()
   private readonly routes = new Map<string, MemberRoute>()
@@ -141,21 +139,12 @@ class CloudflareBroadcastMember {
     this.links = links
   }
 
-  get bucket(): LocationBucket | null {
-    return this.locatedBucket
-  }
-
-  /** The bucket the session was placed in, from the request that reached it. */
-  locate(bucket: LocationBucket): void {
-    this.locatedBucket = bucket
-  }
-
   openSubscription(route: BroadcastRoute, receiver: BackendReceiver): DriverAttempt {
     const routeKey = broadcastRouteKey(route)
     // One that is still here was unsubscribed while establishing: it is subscribed again
     // before its presence was recorded, and that presence serves this attempt.
     const existing = this.routes.get(routeKey)
-    const memberRoute = existing ?? new MemberRoute({ route })
+    const memberRoute = existing ?? new MemberRoute(route)
     const attempt = new MemberAttempt({ member: this, memberRoute, receiver })
     memberRoute.attempt = attempt
     if (existing === undefined) {
@@ -267,7 +256,7 @@ class CloudflareBroadcastMember {
     const sentAt = Date.now()
     try {
       if (!memberRoute.lapsed) {
-        if ((await this.renew(memberRoute)) === 'renewed') {
+        if ((await this.renew(memberRoute, sentAt)) === 'renewed') {
           memberRoute.confirmed(sentAt)
           return this.refreshIn(memberRoute, renewalDue(sentAt))
         }
@@ -305,11 +294,11 @@ class CloudflareBroadcastMember {
   }
 
   /** While the route is wanted, in its time, and its key's authority isn't
-   *  paused: a first one's attempt is made through `retry`, within its window,
-   *  with the grant it may ask for first. */
+   *  paused: a first one's attempt, with the grant it may ask for first, is sent
+   *  within `retry`'s window. */
   private hold(memberRoute: MemberRoute, retry?: TransientRetry): Promise<LeaseRegistered> {
-    assert(this.locatedBucket, 'A Broadcast member registers from a session that knows its bucket')
-    const request = { ...this.leaseRequest(memberRoute), bucket: this.locatedBucket }
+    assert(this.bucket, 'A Broadcast member registers from a session that knows its bucket')
+    const request = { ...this.leaseRequest(memberRoute), bucket: this.bucket }
     let wanted: () => boolean
     let deadline: number
     if (retry === undefined) {
@@ -321,21 +310,19 @@ class CloudflareBroadcastMember {
     }
     const holdAt = (authority: BroadcastLeaseMethods, order: LeaseOrder) => {
       memberRoute.holding()
-      if (retry === undefined) return authority.telefuncBroadcastHold({ ...request, order })
-      return retry.attempt(() => authority.telefuncBroadcastHold({ ...request, order }))
+      return authority.telefuncBroadcastHold({ ...request, order })
     }
     const name = this.broadcast.authorityName(memberRoute.route.key)
     return this.write(name, holdAt, { wanted, deadline, paused: true })
   }
 
-  private async renew(memberRoute: MemberRoute): Promise<LeaseRenewed> {
+  private async renew(memberRoute: MemberRoute, sentAt: number): Promise<LeaseRenewed> {
     const request = this.leaseRequest(memberRoute)
-    const sentAt = Date.now()
     const name = this.broadcast.authorityName(memberRoute.route.key)
     const renewed = await this.broadcast.callAuthority({
       links: this.links,
       name,
-      locationHint: this.locatedBucket,
+      locationHint: this.bucket,
       invoke: (authority) => authority.telefuncBroadcastRenew(request),
       options: { deadline: sentAt + LEASE_RENEW_EVERY_MS, paused: true },
     })
@@ -354,20 +341,15 @@ class CloudflareBroadcastMember {
       this.broadcast.callAuthority({
         links: this.links,
         name,
-        locationHint: this.locatedBucket,
+        locationHint: this.bucket,
         invoke,
         options,
       })
     return this.grants.send(
       name,
       () => call((authority) => authority.telefuncBroadcastGrant(this.id)),
-      (order) => call(afterGrant(order)),
+      (order) => call(this.grants.afterGrant(order, write)),
     )
-
-    async function afterGrant(grant: Promise<LeaseOrder>) {
-      const order = await grant
-      return (authority: BroadcastLeaseMethods) => write(authority, order)
-    }
   }
 
   private leaseRequest({ route, lease }: MemberRoute): BroadcastLeaseRequest {

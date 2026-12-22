@@ -14,13 +14,7 @@ import type { ShieldValidator } from 'telefunc'
 import type { RoomHandle } from './RoomHandle.js'
 import type { FramedPublish } from './RoomWrites.js'
 import type { ServerLocalParticipant } from './ServerLocalParticipant.js'
-import {
-  decodeRoomDeclaration,
-  decodeParticipantFrame,
-  decodeParticipantRequest,
-  isRoomRequest,
-  pageFrameMessage,
-} from './requests.js'
+import { decodeParticipantFrame, decodeParticipantRequest, isRoomRequest, pageFrameMessage } from './requests.js'
 import type { TrackKey } from '../shared/binary.js'
 import { DM_FAILURE, participantLeftError } from '../shared/errors.js'
 import {
@@ -109,8 +103,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
     if (isRoomRequest(message)) {
       return roomResult(this.handleRequest(decodeParticipantRequest(message)))
     }
-    const { ackId, reply } = decodeRoomDeclaration(message)
-    this.dmReplies.settle(ackId, reply)
+    this.dmReplies.receive(message)
     return undefined
   }
 
@@ -149,15 +142,15 @@ class RoomParticipantStub implements BroadcastEndOwner {
       closeAfterReconnectWindow(this.end)
     })
 
-    this.end.onDisconnect(() => participant._setHolderConnected(false))
-    this.end.onReconnect(() => participant._setHolderConnected(true))
+    this.end.onDisconnect(() => this.room.setMemberConnected(participant.id, false))
+    this.end.onReconnect(() => this.room.setMemberConnected(participant.id, true))
     this.end.onClose(() => {
       this.room.replica.leavePage(this)
       this.room.replica.unfollowRoster(this)
       unlistenMeta()
       unlistenLeave()
       this.dmReplies.drop()
-      if (!this.left) void participant._releaseHolder()
+      if (!this.left) void this.room.removeDepartedMember(participant.id)
     })
   }
 

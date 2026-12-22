@@ -140,10 +140,10 @@ async function maintainHold(room: RoomIncarnation, head: RoomHead): Promise<void
 async function extendLapse(
   { id, inc }: RoomIncarnation,
   record: HoldRecord,
-  opts?: { firstHold?: boolean; head?: RoomHead },
+  opts: { firstHold?: boolean; head?: RoomHead },
 ): Promise<void> {
-  const firstHold = opts?.firstHold === true
-  let known = opts?.head
+  const firstHold = opts.firstHold === true
+  let known = opts.head
   const timeout = unheldTimeout(record)
   const ttlMs = heldHeadTtl(timeout)
   const { direct } = getRoomPlane()

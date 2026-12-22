@@ -230,22 +230,6 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
     return bytes
   }
 
-  /** The line holding the most of `reliable` while it exceeds `HARD_QUEUE_BYTES`: more
-   *  than its share of them. */
-  private reliableHog(): Line | undefined {
-    if (this.reliable.bytes <= HARD_QUEUE_BYTES) return undefined
-    let hog: Line | undefined
-    let most = 0
-    for (const line of this.lines.values()) {
-      const bytes = this.reliableShare(line)
-      if (bytes > most) {
-        hog = line
-        most = bytes
-      }
-    }
-    return hog
-  }
-
   private updateSettledPressure(line: Line): void {
     let cap: number | undefined
     if (line.queue.size > 1) cap = line.queue.values().next().value?.settledCap
@@ -306,13 +290,15 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
   }
 
   /** Past `QUEUE_BYTES`: the largest lossy frame of a stalled line, or of any line past
-   *  `HARD_QUEUE_BYTES`; else the stalled line holding the most reliable frames, or the
-   *  reliable hog; else none until the first line stalls. */
+   *  `HARD_QUEUE_BYTES`; else the line holding the most reliable frames, a stalled one
+   *  first; else none until the first line stalls. */
   private relief(now: number): Relief<Frame, Line> {
     // Past the hard budget, a live link's lossy frames are victims too.
     const hard = this.ordinary.bytes > HARD_QUEUE_BYTES
-    let heaviestReliable: Line | undefined
-    let heaviestReliableBytes = 0
+    let hog: Line | undefined
+    let hogBytes = 0
+    let stalledHog: Line | undefined
+    let stalledHogBytes = 0
     let lossy: Victim<Frame, Line> | undefined
     let lossyShare = 0
     let oldest = Infinity
@@ -335,13 +321,17 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
           lossyShare = share
         }
       }
-      if (stalled && lineReliable > heaviestReliableBytes) {
-        heaviestReliable = line
-        heaviestReliableBytes = lineReliable
+      if (lineReliable > hogBytes) {
+        hog = line
+        hogBytes = lineReliable
+      }
+      if (stalled && lineReliable > stalledHogBytes) {
+        stalledHog = line
+        stalledHogBytes = lineReliable
       }
     }
     if (lossy !== undefined) return { kind: 'drop', victim: lossy }
-    const shed = heaviestReliable ?? this.reliableHog()
+    const shed = stalledHog ?? hog
     if (shed === undefined) return { kind: 'wait', until: oldest }
     return { kind: 'shed', line: shed }
   }

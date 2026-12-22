@@ -1,5 +1,4 @@
 export { WireSender }
-export type { WireSenderOwner }
 
 import { WIRE_SEND_AHEAD_MIN_BYTES } from '../../constants.js'
 import { encode, type Receipt } from '../../wire/frame.js'
@@ -23,18 +22,9 @@ import { RoomWakes } from '../LossyStream.js'
 import { Fifo } from '../../../utils/Fifo.js'
 import { DeadlineTimer } from '../DeadlineTimer.js'
 
-/** The mux, which ends a wire. */
-interface WireSenderOwner {
-  /** Ends the wire for good, as a frame that breaks the protocol does. */
-  terminateWire(wire: Wire): void
-  /** Drops the wire, once the ledger refused it what it holds for its page beyond its channels. */
-  endFault(wire: Wire, fault: { scope: 'loss' }): void
-  /** Ends the wire, once the transport threw as it was handed a message of a WebSocket wire. */
-  sendFailed(wire: Wire, err: unknown): void
-}
-
 type WireSenderOptions = {
-  owner: WireSenderOwner
+  /** Ends the wire for good, as a frame that breaks the protocol does. */
+  terminate: () => void
   wire: Wire
   transport: ServerTransport<unknown>
   /** The wire's ping interval, which sizes the frames it sends whole. */
@@ -43,6 +33,11 @@ type WireSenderOptions = {
   heldChannels: () => ReadonlyMap<number, ChannelHandle> | undefined
   /** The channels attaching to the wire in this turn, which its backlog counts too. */
   attaching: ReadonlySet<ServerChannel>
+  /** The ledger refused the wire what it holds for its page beyond its channels, in a frame the sender was handed: the
+   *  owner drops the wire. */
+  onPastBacklog: () => void
+  /** The transport threw as it was handed a message of a WebSocket wire: the owner drops the wire. */
+  onSendFailed: (err: unknown) => void
 }
 
 /** Sends a wire's frames in call order, but for a RECONCILED, which goes ahead of what waits for it; has its owner end
@@ -50,7 +45,7 @@ type WireSenderOptions = {
  *  and once the wire closed it drops what they send. Its `ingress` reads what the page sends on the wire, and its
  *  RECEIPTs go through it. */
 class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
-  private readonly owner: WireSenderOwner
+  readonly terminate: () => void
   private readonly wire: Wire
   private readonly transport: ServerTransport<unknown>
   private readonly pingInterval: number
@@ -70,6 +65,8 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   }).touch
   private readonly heldChannels: () => ReadonlyMap<number, ChannelHandle> | undefined
   private readonly attaching: ReadonlySet<ServerChannel>
+  private readonly onPastBacklog: () => void
+  private readonly onSendFailed: (err: unknown) => void
   /** `'pastBacklog'`: the ledger refused the wire its backlog, and its owner ends the
    *  wire: it hands nothing more. `'sendFailed'`: the same, where the transport threw on
    *  a message. `'sealed'`: its last frame went behind what it held (`seal`): it hands
@@ -98,8 +95,17 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   /** The channels' ends a close the server decides keeps for the transport, in their order (see `close`). */
   private readonly lastEnds: Uint8Array<ArrayBuffer>[] = []
 
-  constructor({ owner, wire, transport, pingInterval, heldChannels, attaching }: WireSenderOptions) {
-    this.owner = owner
+  constructor({
+    terminate,
+    wire,
+    transport,
+    pingInterval,
+    heldChannels,
+    attaching,
+    onPastBacklog,
+    onSendFailed,
+  }: WireSenderOptions) {
+    this.terminate = terminate
     this.wire = wire
     this.transport = transport
     this.pingInterval = pingInterval
@@ -130,6 +136,8 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     })
     this.heldChannels = heldChannels
     this.attaching = attaching
+    this.onPastBacklog = onPastBacklog
+    this.onSendFailed = onSendFailed
   }
 
   /** Whether the page's messages arrive whole, as on a WebSocket, where several frames share one. */
@@ -330,7 +338,7 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
       this.transport.sendNow(this.wire, message)
     } catch (err) {
       this.state = 'sendFailed'
-      queueMicrotask(() => this.owner.sendFailed(this.wire, err))
+      queueMicrotask(() => this.onSendFailed(err))
     }
   }
 
@@ -343,7 +351,7 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
       this.backlogRoom = this.measureBacklogRoom()
       if (this.backlogRoom < 0) {
         this.state = 'pastBacklog'
-        queueMicrotask(() => this.owner.endFault(this.wire, { scope: 'loss' }))
+        queueMicrotask(this.onPastBacklog)
         return false
       }
     }
@@ -427,10 +435,6 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     if (this.mode.kind === 'socket') this.mode.sender.dropUngivenWhere(take)
     for (const frame of this.held) take(frame)
     return ends
-  }
-
-  terminate(): void {
-    this.owner.terminateWire(this.wire)
   }
 
   /** What its socket holds unsent, and what its sender hasn't handed it. */

@@ -42,7 +42,9 @@ function heldConnection(id: string): boolean | null {
 }
 
 function heldConnectionChanged(id: string, wasConnected: boolean | null): void {
-  for (const room of liveRooms()) room.heldConnectionChanged(id, wasConnected)
+  for (const room of liveRooms()) {
+    room.state.model.heldConnectionChanged(id, wasConnected)
+  }
 }
 
 /** A room of the page, until the returned function removes it. */

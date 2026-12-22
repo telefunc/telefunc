@@ -34,7 +34,7 @@ import type {
   RoomSubscriptionSource,
   ExpiringCellsRead,
 } from '../backend/contract.js'
-import type { BackendReceiver, CloudflarePlaneKit, DriverAttempt, OrderingInfo } from 'telefunc/__internal'
+import type { BackendReceiver, CloudflarePlaneKit, DriverAttempt, Invoke, OrderingInfo } from 'telefunc/__internal'
 import {
   CLOUDFLARE_BUCKETS,
   ChannelOverflowError,
@@ -165,13 +165,11 @@ class CloudflareRoomDriver implements RoomDriver {
     const session = currentRoomSessionSubscriptions()
     const inbox = session?.attemptOf(roomId, inc, { kind: 'inbox', member: options.inbox.member })
     if (session === null || inbox?.registeredByOperation !== true) {
-      return this.runOperation(roomId, inc, join, args, options)
+      return await this.runOperation<'join'>(roomId, inc, join, args, options)
     }
     const deadline = Date.now() + ROOM_JOIN_DEADLINE_MS
-    return operationResult(
-      'join',
-      await rowLimited(session.runCarrying(inbox, args, { deadline, wanted: options.wanted })),
-    )
+    const carrying = session.runCarrying(inbox, args, { deadline, wanted: options.wanted })
+    return operationResult(join.name, await rowLimited(carrying))
   }
 
   async readLaneOrder(roomId: string, inc: string, lane: LaneId): Promise<OrderingInfo | null> {
@@ -220,11 +218,7 @@ class CloudflareRoomDriver implements RoomDriver {
     return []
   }
 
-  private call<T>(
-    roomId: string,
-    invoke: (authority: CloudflareRoomAuthorityStub) => Promise<T>,
-    bytes?: number,
-  ): Promise<T> {
+  private call<T>(roomId: string, invoke: Invoke<CloudflareRoomAuthorityStub, T>, bytes?: number): Promise<T> {
     const session = currentRoomSessionSubscriptions()
     if (session === null) return rowLimited(invoke(this.stub(roomId)))
     return rowLimited(session.callAuthority(roomId, invoke, { bytes }))
