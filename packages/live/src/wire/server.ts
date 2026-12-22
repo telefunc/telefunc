@@ -23,11 +23,8 @@ const liveReplacer: ReplacerType<LiveContract, ServerReplacerContext> = {
     const data = live.send()
     // The message carries nothing: its arrival is the signal.
     const stale = context.createChannel<never, undefined>()
-    const stop = live.onStale(() => void stale.send(undefined))
-    stale.onClose(() => {
-      stop()
-      live.release()
-    })
+    live.notifyClient = () => void stale.send(undefined)
+    stale.onClose(() => live.release())
     return {
       metadata: { data, channelId: stale.id },
       close: async () => {

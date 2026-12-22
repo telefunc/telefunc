@@ -1,4 +1,4 @@
-export { derived, LiveCell, LIVE, Closing, runCallback }
+export { derived, LiveCell, LIVE, Closing, runCallback, callOnce }
 export type { Live, LiveCloseCallback, LiveSource }
 
 import { Listeners } from 'telefunc/__internal'
@@ -76,7 +76,10 @@ class LiveCell<T> implements Live<T> {
   readonly isUntracked: boolean
   private isSent = false
   private stops: (() => void)[] = []
-  private readonly staleCallbacks = new Listeners<() => void>()
+  private staleCallbacks = new Listeners<() => void>()
+  /** Tells the client it went stale: set by the response once it opened the channel, apart from the `onStale()`
+   *  callbacks, so that `close()` never keeps the client from fetching again. */
+  notifyClient = () => {}
   private readonly closing = new Closing()
 
   constructor(value: T, sources: LiveSource[] = [], isUntracked = false) {
@@ -156,6 +159,7 @@ class LiveCell<T> implements Live<T> {
    *  sources stop listening. */
   release(): void {
     this.stopWatching()
+    this.notifyClient = () => {}
     this.staleCallbacks.clear()
     for (const source of this.sources) source.release()
   }
@@ -165,9 +169,10 @@ class LiveCell<T> implements Live<T> {
   private stale(): void {
     if (this.stops.length === 0) return
     this.stopWatching()
-    const callbacks = this.staleCallbacks.list().map((entry) => entry.listener)
-    this.staleCallbacks.clear()
-    for (const listener of callbacks) if (listener) void runCallback(listener)
+    void runCallback(this.notifyClient)
+    const callbacks = this.staleCallbacks
+    this.staleCallbacks = new Listeners()
+    callOnce(callbacks)
   }
 
   private stopWatching(): void {
@@ -215,6 +220,12 @@ class Closing {
     await Promise.all(running)
     this.resolveClosed(err)
   }
+}
+
+/** Calls each of `callbacks` once, skipping one removed by another meanwhile, then removes them all. */
+function callOnce(callbacks: Listeners<() => void>): void {
+  for (const registration of callbacks.list()) if (registration.listener) void runCallback(registration.listener)
+  callbacks.clear()
 }
 
 /** Calls `callback` at once. A callback that throws, or returns a promise that rejects, is reported, and the others still

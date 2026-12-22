@@ -7,7 +7,7 @@ import { Abort, NetworkError, config } from 'telefunc/client'
 import type { ClientReviverContext, ReviverType, TypeContract } from 'telefunc/client'
 import { isObject, Listeners } from 'telefunc/__internal'
 import { assertUsage, usageError } from '../util/assert.js'
-import { Closing, runCallback, type Live, type LiveCloseCallback } from '../live/live.js'
+import { callOnce, Closing, runCallback, type Live, type LiveCloseCallback } from '../live/live.js'
 import { Refetcher } from '../live/refetcher.js'
 import { EXTENSION_NAME, LIVE_PREFIX } from './shared.js'
 
@@ -55,7 +55,7 @@ class ClientLive<T> implements Live<T> {
   /** Which of `onChange()` and `onStale()` it was given callbacks with: `undefined` before either. */
   private mode: 'change' | 'stale' | undefined
   private readonly changeCallbacks = new Listeners<() => void>()
-  private readonly staleCallbacks = new Listeners<() => void>()
+  private staleCallbacks = new Listeners<() => void>()
   private readonly closing = new Closing()
   /** Makes telefunc forget this value, which no longer needs closing once it closed or was taken over. */
   forget = () => {}
@@ -153,9 +153,9 @@ class ClientLive<T> implements Live<T> {
     this.hadStale = true
     if (this.mode === 'change') return this.refetcher.stale()
     // Each is called once: `onStale()` calls the ones given from now on itself.
-    const callbacks = this.staleCallbacks.list().map((entry) => entry.listener)
-    this.staleCallbacks.clear()
-    for (const listener of callbacks) if (listener) void runCallback(listener)
+    const callbacks = this.staleCallbacks
+    this.staleCallbacks = new Listeners()
+    callOnce(callbacks)
   }
 
   /** The server closed the channel, or the page lost it: calling the telefunction again opens a new one. */

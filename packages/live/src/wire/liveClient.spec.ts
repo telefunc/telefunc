@@ -490,11 +490,17 @@ describe('a Live in the browser, given onChange() or onStale()', () => {
       const live = call()
       // Unbound, as a library takes it.
       const { onStale } = live
-      const stale = { kept: 0, removed: 0, aborted: 0 }
-      onStale(() => stale.kept++)
+      const stale = { kept: 0, removed: 0, aborted: 0, cancelled: 0 }
+      // A callback cancelling another, as a view closing in it does.
+      const cancelling = new AbortController()
+      onStale(() => {
+        stale.kept++
+        cancelling.abort()
+      })
       const remove = onStale(() => stale.removed++)
       const controller = new AbortController()
       onStale(() => stale.aborted++, { signal: controller.signal })
+      onStale(() => stale.cancelled++, { signal: cancelling.signal })
       remove()
       controller.abort()
       const channel = firstChannel(state.channels)
@@ -502,7 +508,7 @@ describe('a Live in the browser, given onChange() or onStale()', () => {
       await channel.send()
       channel.end()
       await afterRefetchWindow()
-      expect(stale).toEqual({ kept: 1, removed: 0, aborted: 0 })
+      expect(stale).toEqual({ kept: 1, removed: 0, aborted: 0, cancelled: 0 })
       expect(state.signals).toHaveLength(0)
       expect(live.isClosed).toBe(false)
     }
@@ -788,11 +794,15 @@ describe('the onStale() callbacks of a Live on the server', () => {
       const db = liveDrizzle(drizzle({ client: sqlite }))
       const thrown = new Error('render failed')
       const rejected = new Error('save failed')
+      const cancelling = new AbortController()
+      let cancelled = 0
       const live = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, async () => {
         const rows = await db.select().from(t).where(eq(t.id, 1)).live()
         rows.onStale(() => {
           void rows.close()
+          cancelling.abort()
         })
+        rows.onStale(() => cancelled++, { signal: cancelling.signal })
         rows.onStale(() => {
           throw thrown
         })
@@ -809,12 +819,32 @@ describe('the onStale() callbacks of a Live on the server', () => {
       expect(sqlite.prepare('select v from t where id = 1').get()).toEqual({ v: 2 })
       expect(live.isClosed).toBe(true)
       expect(signals).toBe(1)
+      expect(cancelled).toBe(0)
       await vi.waitFor(() => expect(consoleError.mock.calls).toEqual([[thrown], [rejected]]))
     } finally {
       sqlite.close()
       rmSync(folder, { recursive: true, force: true })
       consoleError.mockRestore()
     }
+  })
+
+  it('tells the client it went stale after the server closed it', () => {
+    const watchers = new Set<() => void>()
+    const source: LiveSource = {
+      subscribe(onStale) {
+        watchers.add(onStale)
+        return () => watchers.delete(onStale)
+      },
+      release() {},
+    }
+    const { state, send } = app()
+    const live = new LiveCell(1, [source])
+    send(live)
+    void live.close()
+    let signals = 0
+    firstChannel(state.channels).listen(() => signals++)
+    for (const onStale of [...watchers]) onStale()
+    expect(signals).toBe(1)
   })
 
   it('keeps none once called, once the client let go, or when it never can be called', async () => {
