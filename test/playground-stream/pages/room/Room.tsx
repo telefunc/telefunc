@@ -864,7 +864,7 @@ function Room() {
           const lone = await onJoinAsServer(roomId, 'Lone')
           let own: Presence = []
           let watched: Presence = []
-          room.onPresence((presence) => {
+          const stopOwn = room.onPresence((presence) => {
             own = presence
           })
           watcher.onPresence((presence) => {
@@ -874,12 +874,12 @@ function Room() {
           lone.setPresence({ at: 2 })
           await pollUntil(() => ({ done: watched.length === 2 && own.length === 2 }))
           const before = { watcher: named(watched), own: named(own), mine: me.presence }
-          // Following Lone and stopping turns a presence want off, as the task
-          // ends: the page keeps its own presence.
-          const stopFollowing = room.getParticipant(lone.id)?.onPresence(() => {})
-          stopFollowing?.()
+          // Stopping the room's only listener turns its presence want off, as the
+          // task ends: a new listener still gets the page's own presence.
+          stopOwn()
           await new Promise((next) => setTimeout(next))
-          const afterUnfollow = { own: named(own), mine: me.presence }
+          const first = await new Promise<Presence>((resolve) => room.onPresence(resolve))
+          const afterUnfollow = { own: named(first), mine: me.presence }
           await me.leave()
           await pollUntil(() => ({ done: watched.length === 1 }))
           const after = { afterLeave: named(watched), mineAfterLeave: me.presence }
