@@ -1,7 +1,9 @@
 export { PresenceTick }
 
 import { unrefTimer } from 'telefunc/__internal'
-import { ROOM_PRESENCE_INTERVAL_MS } from './constants.js'
+
+/** About 30 times a second: a pointer moves faster than people follow it. */
+const ROOM_PRESENCE_INTERVAL_MS = 33
 
 /** Presence's clock: once something is `due()`, `flush` runs, at the end of the current
  *  turn where it last ran an interval ago or more, else once the interval since then is

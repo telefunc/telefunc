@@ -1,5 +1,5 @@
 export { ROOM_TRACK_WANTS_MAX, ROOM_VIEW_MEMBERS_MAX, ROOM_MEMBER_TRACKS_MAX, ROOM_PLAN_SLICE_MS }
-export { ROOM_PRESENCE_INTERVAL_MS, ROOM_PRESENCE_MAX_BYTES }
+export { ROOM_PRESENCE_MAX_BYTES }
 export {
   SERIALIZER_PREFIX_ROOM_STEM,
   SERIALIZER_PREFIX_ROOM,
@@ -20,9 +20,6 @@ const ROOM_MEMBER_TRACKS_MAX = ROOM_TRACK_WANTS_MAX
 // Lane planning, demand telling, or a heartbeat's renewals and roster read: what one
 // event-loop turn runs before timers and I/O get theirs.
 const ROOM_PLAN_SLICE_MS = 10
-// Presence goes out at most once per interval, about 30 times a second: a
-// pointer moves faster than people follow it.
-const ROOM_PRESENCE_INTERVAL_MS = 33
 // A participant's presence, serialized: a cursor, a selection or a status,
 // which each page following it holds.
 const ROOM_PRESENCE_MAX_BYTES = 4096
