@@ -25,7 +25,8 @@ class Node {
   commit(name: string, via: LaneRoute): LaneFrame {
     const frame = { place: ++this.place, id: idOf(name), prev: this.last, via }
     this.last = frame.id
-    return { lane: '', payload: new Uint8Array(), info: { seq: frame.place, timestamp: 0 }, token: null, ...frame }
+    const info = { seq: frame.place, timestamp: 0 }
+    return { lane: '', payload: new Uint8Array(), info, token: null, passedBefore: null, ...frame }
   }
   start(): LaneStart {
     return { place: this.place, id: this.last }

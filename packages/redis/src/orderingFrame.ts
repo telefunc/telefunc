@@ -59,6 +59,7 @@ function decodeLaneFrame(
     info,
     token,
     via,
+    passedBefore: null,
   }
 }
 
