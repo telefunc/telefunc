@@ -110,11 +110,19 @@ function isWatchFn(fn: unknown): boolean {
   return typeof fn === 'function' && Object.hasOwn(fn, WATCH_FN)
 }
 
-/** Whether TanStack Query fetches `query` with a `watch()` function: its `queryFn`, or, when another observer set its
- *  options last (`skipToken`, `enabled: false`, a client default `queryFn`), an enabled observer holding `fn` directly. */
+/** Whether TanStack Query fetches `query` with a `watch()` function: its `queryFn`, or, beside an enabled observer
+ *  holding one, the `queryFn` of a disabled observer that set the options last (`skipToken`, `enabled: false`, a client
+ *  default `queryFn`), or `fn` held by an enabled observer. */
 function isWatched(query: Query, fn: unknown): boolean {
   if (isWatchFn(query.options.queryFn)) return true
-  for (const { options } of query.observers) if (options.queryFn === fn && isEnabled(options, query)) return true
+  if (!watchedObserverOptions(query)) return false
+  const { queryFn } = query.options
+  if (typeof queryFn !== 'function') return true
+  for (const { options } of query.observers) {
+    if (isEnabled(options, query)) {
+      if (options.queryFn === fn) return true
+    } else if (options.queryFn === queryFn) return true
+  }
   return false
 }
 
