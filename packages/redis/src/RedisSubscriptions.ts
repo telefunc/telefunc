@@ -44,18 +44,10 @@ type FrameShape = {
  *  so. `on`: a former master (`followMoves`) to read them from. */
 type ReadStarts = (on?: RedisClient) => Promise<Starts | 'ended' | null>
 
-/** How an attempt orders its frames. */
-type Ordering =
-  | {
-      /** Each frame is a commit, placed on its lane from where the lane starts. */
-      kind: 'lane'
-      readStarts: ReadStarts
-    }
-  | {
-      /** Each frame is a payload alone, published in no order: it
-       *  is ready once subscribed. */
-      kind: 'relay'
-    }
+/** How an attempt orders its frames: each a commit, placed on its lane from where
+ *  `ReadStarts` reads the lane starts, or, for `'relay'`, a payload alone, published in
+ *  no order, so the attempt is ready once subscribed. */
+type Ordering = ReadStarts | 'relay'
 
 /** Where an attempt's frames arrive, what they carry, how it orders
  *  them, and whom it delivers to. */
@@ -347,7 +339,7 @@ class RedisSubscriptions {
     const follow = async (attempt: RedisAttempt) => {
       const { ordering } = attempt
       // A relay follows no history.
-      if (ordering.kind === 'relay') return
+      if (ordering === 'relay') return
       const before = moved.get(slotOf(attempt.channel))
       if (before === undefined) return
       const history = attempt.history
@@ -355,7 +347,7 @@ class RedisSubscriptions {
       const old = await getOrCreate(nodes, before, () => former(before))
       let starts: Starts | null = null
       try {
-        starts = await lostNothing(attempt, ordering.readStarts, old, history)
+        starts = await lostNothing(attempt, ordering, old, history)
       } catch {
         // An answer it can't read proves nothing.
       }
@@ -532,10 +524,10 @@ class RedisSubscriptions {
    *  now, unless its incarnation is no longer open. */
   private async confirm(attempt: RedisAttempt, { id, socket }: ConnectedSocket): Promise<void> {
     const { ordering } = attempt
-    if (ordering.kind === 'relay') return attempt.confirmRelays()
+    if (ordering === 'relay') return attempt.confirmRelays()
     let starts: Starts | 'ended' | null
     try {
-      starts = await ordering.readStarts()
+      starts = await ordering()
       // A resume delivers what the starts count that reached this connection. A frame
       // published just before the read can still be on its way, and the acknowledgment
       // of a repeated SUBSCRIBE comes after it.
@@ -823,7 +815,7 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
 
   receive(channel: string, message: Buffer): void {
     if (channel === this.invalidationChannel) return this.end()
-    if (this.ordering.kind === 'relay') return this.relay(message)
+    if (this.ordering === 'relay') return this.relay(message)
     if (this.state() === 'closed') return
     const frame = decodeLaneFrame(message, this.frames, this)
     if (frame === null) return this.dropForeign()

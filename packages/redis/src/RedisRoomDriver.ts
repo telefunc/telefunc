@@ -332,9 +332,8 @@ class RedisRoomDriver implements RoomDriver {
     const { roomId, inc } = source
     let laneChannel: ((laneKey: string) => string) | null = null
     if (fanIn) laneChannel = (laneKey) => channelKey(prefix, roomId, inc, laneKey)
-    let ordering: Ordering
-    if (kind === 'presence') ordering = { kind: 'relay' }
-    else ordering = { kind: 'lane', readStarts: (on) => this.readStarts(source, on) }
+    let ordering: Ordering = (on) => this.readStarts(source, on)
+    if (kind === 'presence') ordering = 'relay'
     return this.connection.subscriptions.subscribe({
       channel: channelKey(prefix, source.roomId, source.inc, this.kit.encodeLaneKey(source.lane)),
       invalidationChannel: incarnationInvalidationChannel(prefix, source.roomId, source.inc),
