@@ -356,7 +356,7 @@ class RedisSubscriptions {
       const old = await getOrCreate(nodes, before, () => former(before))
       let starts: Starts | null = null
       try {
-        starts = await lostNothing(attempt, ordering, old, history)
+        starts = await lostNothing({ attempt, readStarts: ordering, old, history })
       } catch {
         // An answer it can't read proves nothing.
       }
@@ -976,6 +976,14 @@ async function closeFormerMaster(node: Promise<FormerMaster | null>): Promise<vo
   former?.close()
 }
 
+/** An attempt whose slot moved from the master `old`, null where that one isn't reached. */
+type MasterMove = {
+  attempt: RedisAttempt
+  readStarts: ReadStarts
+  old: FormerMaster | null
+  history: string
+}
+
 /** The starts of `attempt`'s key's master now (`readStarts`), where the attempt follows
  *  that master's history already, or `old`, the master its slot had, shows that it lost
  *  nothing of `history`, its own, in the move; else null. It lost nothing where `old`
@@ -983,12 +991,7 @@ async function closeFormerMaster(node: Promise<FormerMaster | null>): Promise<vo
  *  and the bus delivers); where it rejoined the new master by a partial resync, which
  *  Redis grants only to a node with nothing the new master lacks; and where, not yet
  *  resynced, each lane got all its record holds there. */
-async function lostNothing(
-  attempt: RedisAttempt,
-  readStarts: ReadStarts,
-  old: FormerMaster | null,
-  history: string,
-): Promise<Starts | null> {
+async function lostNothing({ attempt, readStarts, old, history }: MasterMove): Promise<Starts | null> {
   const here = await readStarts()
   if (here === null || here === 'ended') return null
   if (historyOf(here.authority) === history) return here
