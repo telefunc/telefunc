@@ -17,12 +17,8 @@ import {
   type LeaseRemoved,
   type LeaseRenewed,
 } from './leases.js'
-import type {
-  MemberPlacement,
-  BroadcastLeaseRequest,
-  BroadcastHoldRequest,
-  BroadcastReleaseRequest,
-} from './broadcastRpc.js'
+import type { MemberPlacement } from './extensions.js'
+import type { BroadcastLeaseRequest, BroadcastHoldRequest, BroadcastReleaseRequest } from './broadcastRpc.js'
 
 const AUTHORITY_SCHEMA = 'CREATE TABLE IF NOT EXISTS broadcast_key (key TEXT PRIMARY KEY, seq INTEGER NOT NULL)'
 
@@ -41,14 +37,9 @@ class CloudflareBroadcastAuthorityState {
   }
 
   nextSequence(key: string): number {
-    const sql = this.sql()
-    return this.storage.transactionSync(() => {
-      const row = sql.exec('SELECT seq FROM broadcast_key WHERE key = ?', key).toArray()[0]
-      let seq = 1
-      if (row !== undefined) seq = integerColumn(row, 'seq') + 1
-      sql.exec('INSERT OR REPLACE INTO broadcast_key (key, seq) VALUES (?, ?)', key, seq)
-      return seq
-    })
+    const next =
+      'INSERT INTO broadcast_key (key, seq) VALUES (?, 1) ON CONFLICT (key) DO UPDATE SET seq = seq + 1 RETURNING seq'
+    return integerColumn(this.sql().exec(next, key).one(), 'seq')
   }
 
   /** A grant for a member DO's writes of presence here; a member DO that holds

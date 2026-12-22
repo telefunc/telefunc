@@ -302,8 +302,8 @@ class CloudflareBroadcastMember {
   }
 
   /** While the route is wanted, in its time, and its key's authority isn't
-   *  paused: a first one's attempt is made through `retry`, within its window,
-   *  with the grant it may ask for first. */
+   *  paused: a first one's attempt, with the grant it may ask for first, is sent
+   *  within `retry`'s window. */
   private hold(memberRoute: MemberRoute, retry?: TransientRetry): Promise<LeaseRegistered> {
     assert(this.bucket, 'A Broadcast member registers from a session that knows its bucket')
     const request = { ...this.leaseRequest(memberRoute), bucket: this.bucket }
@@ -318,8 +318,7 @@ class CloudflareBroadcastMember {
     }
     const holdAt = (authority: TelefuncBroadcastStub, order: LeaseOrder) => {
       memberRoute.holding()
-      if (retry === undefined) return authority.telefuncBroadcastHold({ ...request, order })
-      return retry.attempt(() => authority.telefuncBroadcastHold({ ...request, order }))
+      return authority.telefuncBroadcastHold({ ...request, order })
     }
     return this.write(memberRoute.route, holdAt, { wanted, deadline, paused: true })
   }

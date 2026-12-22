@@ -28,6 +28,7 @@ import {
   getCloudflareExtensionPlanes,
   type BroadcastDelivery,
   type CloudflareRegions,
+  type MemberPlacement,
   type TelefuncExtensionNamespace,
 } from './extensions.js'
 import type {
@@ -38,7 +39,6 @@ import type {
   PublishAnswer,
   ErrorMarks,
   CarriedError,
-  MemberPlacement,
   TelefuncBroadcastStub,
   BroadcastCalls,
   BroadcastNamespace,
@@ -138,16 +138,7 @@ class CloudflareBroadcast implements BroadcastDriver {
     const { key, kind, payload } = request
     const info = { seq: authorityState.nextSequence(key), timestamp: Date.now() }
     const presence = authorityState.livePresence(broadcastRouteKey({ key, kind }), info.timestamp)
-    const loss = await this.forward(
-      calls,
-      key,
-      {
-        routes: [{ key, kind }],
-        payload,
-        info,
-      },
-      presence,
-    )
+    const loss = await this.forward(calls, key, { routes: [{ key, kind }], payload, info }, presence)
     if (loss === null) return { kind: 'published', info }
     return { kind: 'lost', ...loss }
   }
@@ -157,7 +148,7 @@ class CloudflareBroadcast implements BroadcastDriver {
    *  to what the delivery lost, or null where every member DO took it. The forwards leave
    *  through `calls` before this returns, so a DO's forwards for one key reach each
    *  coordinator in the order it made them. */
-  async forward(
+  private async forward(
     calls: BroadcastCalls,
     key: string,
     delivery: BroadcastDelivery,
@@ -281,12 +272,12 @@ function reportLostDeliveries(delivery: string, outcomes: PromiseSettledResult<n
   return { lost, reason: carriedError(noReceiver) }
 }
 
-/** The rejection of a delivery of `key` that lost `loss`, with why as its
- *  cause, as the error was caught. */
-function lostDeliveryError(key: string, { lost, total, reason }: DeliveryLoss): Error {
-  return new Error(`Cloudflare Broadcast delivery of '${key}' lost to ${lost}/${total} Durable Objects`, {
-    cause: restoredError(reason),
-  })
+/** The rejection of a delivery of `key` that lost `loss`, with why as its cause: the error as
+ *  it was caught, the marks a return across Workers RPC took off it put back. */
+function lostDeliveryError(key: string, { lost, total, reason: { error, marks } }: DeliveryLoss): Error {
+  if (error instanceof Error) Object.assign(error, marks)
+  const message = `Cloudflare Broadcast delivery of '${key}' lost to ${lost}/${total} Durable Objects`
+  return new Error(message, { cause: error })
 }
 
 function carriedError(error: unknown): CarriedError {
@@ -300,10 +291,4 @@ function carriedError(error: unknown): CarriedError {
     }
   }
   return { error, marks }
-}
-
-/** The error `carried` holds, with the marks a return across Workers RPC took off it put back. */
-function restoredError({ error, marks }: CarriedError): unknown {
-  if (!(error instanceof Error)) return error
-  return Object.assign(error, marks)
 }

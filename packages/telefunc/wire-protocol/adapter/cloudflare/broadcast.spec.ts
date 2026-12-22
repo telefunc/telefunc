@@ -43,7 +43,7 @@ function createCloudflareRequest({ colo, continent }: { colo?: string; continent
 }
 
 function createAuthorityState() {
-  return new CloudflareBroadcastAuthorityState({ storage: sqliteStorage().storage })
+  return new CloudflareBroadcastAuthorityState({ storage: sqliteStorage() })
 }
 
 /** A member Durable Object's call about its presence at a key's authority. */
@@ -418,7 +418,7 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
   it("a key's authority keeps no lease or holder row of a member Durable Object that left, once its alarm fires 90 s after the member's release", async () => {
     vi.useFakeTimers()
     onTestFinished(() => void vi.useRealTimers())
-    const { storage } = sqliteStorage()
+    const storage = sqliteStorage()
     const authority = new CloudflareBroadcastAuthorityState({ storage })
     const rows = (table: string) => integerColumn(storage.sql.exec(`SELECT COUNT(*) AS n FROM ${table}`).one(), 'n')
     const member = 'telefunc-shard-weur-0'

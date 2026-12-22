@@ -15,13 +15,13 @@ export {
   renewLease,
   sweepLeases,
 }
-export type { Lease, LeaseOrder, LeaseRegistered, LeaseRemoved, LeaseRenewed, LeaseWritten }
+export type { LeaseOrder, LeaseRegistered, LeaseRemoved, LeaseRenewed }
 
 import { createDeferred } from '../../../utils/createDeferred.js'
 import { CallNotSent, CallTimedOut, CLOUDFLARE_RETRY_WINDOW_MS, isOverloaded } from './OrderedStubs.js'
 import { isRetryable } from './transientRetry.js'
 import { hasProp } from '../../../utils/hasProp.js'
-import { integerColumn, nullableIntegerColumn, textColumn, type SqlRow, type SqlStore } from './sqlStorage.js'
+import { integerColumn, nullableIntegerColumn, textColumn, type SqlStore } from './sqlStorage.js'
 
 // A Durable Object's leases at an authority (a Room route, a Broadcast presence): one
 // row per scope and holder DO. A call can reach the authority any time after it was
@@ -87,7 +87,7 @@ type LeaseRenewed = 'renewed' | 'lapsed'
 /** `regrant`: the holder's grant is not that one, so nothing was removed. */
 type LeaseRemoved = 'removed' | 'regrant'
 
-type Fence = { lease: string; grant: number; seq: number }
+type Fence = LeaseOrder & { lease: string }
 
 /** A new grant for `holder`, which ends its earlier one. Called inside a transaction. */
 function grantHolder(sql: SqlStore, holder: string, now: number): number {
@@ -260,10 +260,6 @@ function readFence(sql: SqlStore, scope: string, holder: string): Fence | null {
     .exec('SELECT lease, grant_id, seq FROM telefunc_lease WHERE scope = ? AND holder = ?', scope, holder)
     .toArray()[0]
   if (row === undefined) return null
-  return fence(row)
-}
-
-function fence(row: SqlRow): Fence {
   return {
     lease: textColumn(row, 'lease'),
     grant: integerColumn(row, 'grant_id'),

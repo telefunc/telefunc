@@ -1,5 +1,5 @@
 export { OrderedStubs, CallNotSent, CallTimedOut, CLOUDFLARE_RETRY_WINDOW_MS, isOverloaded }
-export type { CallOptions, Invoke, StubCall }
+export type { CallOptions, Invoke }
 
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
 import { hasProp } from '../../../utils/hasProp.js'
@@ -27,7 +27,7 @@ type Line<Stub> = {
 }
 
 /** Gone from its line once every call that waits for it was sent, or never had to be. */
-type Tail = { readonly done: Promise<void>; waiting: number }
+type Tail = { readonly done: Deferred<void>; waiting: number }
 
 type Invoke<Stub, T> = (stub: Stub) => Promise<T>
 
@@ -124,7 +124,7 @@ class OrderedStubs<Stub> {
     const line = this.lines.get(target)
     if (line !== undefined && !line.failed) return line
     let tail: Tail | null = null
-    if (line !== undefined) tail = { done: line.idle.promise, waiting: 0 }
+    if (line !== undefined) tail = { done: line.idle, waiting: 0 }
     const next: Line<Stub> = { stub: open(), tail, idle: createDeferred(), calls: 0, failed: false }
     this.lines.set(target, next)
     return next
@@ -136,19 +136,19 @@ class OrderedStubs<Stub> {
     const { line, invoke } = call
     const ahead = line.tail
     if (ahead !== null) ahead.waiting++
-    let place: Deferred<void> | null = null
     let own: Tail | null = null
     if (typeof invoke !== 'function') {
-      place = createDeferred()
-      own = { done: place.promise, waiting: 0 }
+      own = { done: createDeferred(), waiting: 0 }
       line.tail = own
     }
     try {
       let sent: Promise<T>
       try {
         if (ahead !== null) {
-          await ahead.done
-          passed(line, ahead)
+          await ahead.done.promise
+          // The last call that waited for it takes it off the line, and is sent in this same
+          // turn: before any call made meanwhile.
+          if (--ahead.waiting === 0 && line.tail === ahead) line.tail = null
         }
         let send: Invoke<Stub, T>
         if (typeof invoke === 'function') send = invoke
@@ -158,7 +158,8 @@ class OrderedStubs<Stub> {
         sent = send(line.stub)
       } finally {
         // Sent or not, the calls behind it go on: they wait for its sending, never for its answer.
-        this.pass(line, place, own)
+        own?.done.resolve()
+        if (own?.waiting === 0 && line.tail === own) line.tail = null
       }
       return await sent
     } catch (err) {
@@ -193,13 +194,6 @@ class OrderedStubs<Stub> {
     }
   }
 
-  /** The calls waiting for this one go on. */
-  private pass(line: Line<Stub>, place: Deferred<void> | null, own: Tail | null): void {
-    if (place === null) return
-    place.resolve()
-    if (own?.waiting === 0 && line.tail === own) line.tail = null
-  }
-
   private settle(target: string, line: Line<Stub>): void {
     if (--line.calls > 0) return
     line.idle.resolve()
@@ -214,13 +208,6 @@ type QueuedCall<Stub, T> = {
   readonly invoke: Invoke<Stub, T> | Promise<Invoke<Stub, T>>
   readonly options: CallOptions
   sent: boolean
-}
-
-/** What is ahead of a call in its line was sent: the last call waiting for
- *  it takes it off the line. It returns in the same turn, so the call is
- *  sent before any call made meanwhile. */
-function passed(line: Line<unknown>, ahead: Tail): void {
-  if (--ahead.waiting === 0 && line.tail === ahead) line.tail = null
 }
 
 /** `settled`'s outcome, or a rejection at `deadline`: not sent, or not answered by then.

@@ -13,7 +13,7 @@ import {
 
 /** An authority's lease rows on the SQLite stand-in, and a holder `member` granted at time 0. */
 function authority() {
-  const { sql } = sqliteStorage().storage
+  const { sql } = sqliteStorage()
   initLeaseSchema(sql)
   const grant = grantHolder(sql, 'member', 0)
   const lease = (id: string) => ({ scope: 'room:test', holder: 'member', lease: id, bucket: 'weur' })

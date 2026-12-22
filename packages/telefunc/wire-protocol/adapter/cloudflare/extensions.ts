@@ -10,13 +10,12 @@ export {
 }
 export type {
   BroadcastDelivery,
-  CloudflareExtension,
   CloudflareExtensionDurableObject,
   CloudflareExtensionKit,
-  CloudflareExtensionMethods,
   CloudflareMember,
   CloudflarePlaneKit,
   CloudflareRegions,
+  MemberPlacement,
   TelefuncExtensionNamespace,
   TelefuncExtensionStub,
 }
@@ -43,7 +42,6 @@ import type { DurableStorage } from './sqlStorage.js'
 /** The Telefunc Durable Object binding, as an extension calls it. */
 type TelefuncExtensionNamespace = {
   idFromName(name: string): unknown
-  idFromString(id: string): unknown
   /** `locationHint` places the Durable Object near a bucket on its first `get()`. */
   get(id: unknown, options?: { locationHint?: string }): TelefuncExtensionStub
 }
@@ -68,16 +66,16 @@ type BroadcastDelivery = {
 /** The buckets a Durable Object can be placed in, by `locationHint`. */
 const CLOUDFLARE_BUCKETS: readonly string[] = DEFAULT_BROADCAST_BUCKETS
 
+/** A member DO, by id, and the bucket its session was placed in, as it was stored or
+ *  sent: `forward()` checks each bucket once. */
+type MemberPlacement = { member: string; bucket: string }
+
 /** Broadcast's regions, as an extension's Durable Object sends through them. */
 type CloudflareRegions = {
   /** Sends `delivery` across to each bucket of `members` once, to the coordinator `key`
    *  picks there, which hands it to the bucket's members; settles once every coordinator
    *  did. Calls made in order reach each coordinator in order. */
-  forward(
-    key: string,
-    delivery: BroadcastDelivery,
-    members: Iterable<{ member: string; bucket: string }>,
-  ): Promise<void>
+  forward(key: string, delivery: BroadcastDelivery, members: Iterable<MemberPlacement>): Promise<void>
 }
 
 /** What an extension's Durable Object gets from Telefunc. */

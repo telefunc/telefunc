@@ -11,7 +11,6 @@ export type {
   DeliveryLoss,
   ErrorMarks,
   ForwardLoss,
-  MemberPlacement,
   PublishAnswer,
   TelefuncBroadcastStub,
 }
@@ -22,11 +21,7 @@ import type { BroadcastPayload, BroadcastRoute, PublishResult } from '../../back
 import type { BroadcastDelivery } from './extensions.js'
 import type { LeaseOrder, LeaseRegistered, LeaseRemoved, LeaseRenewed } from './leases.js'
 
-type BroadcastPublishRequest = {
-  key: string
-  kind: BroadcastRoute['kind']
-  payload: BroadcastPayload
-}
+type BroadcastPublishRequest = BroadcastRoute & { payload: BroadcastPayload }
 
 /** A delivery, handed to one bucket coordinator for the member DOs it names by id. */
 type BroadcastForwardRequest = BroadcastDelivery & { members: string[] }
@@ -48,21 +43,12 @@ type ErrorMarks = {
   durableObjectId?: string
 }
 /** An error, as it was caught, to be returned across Workers RPC: its marks travel beside
- *  it, and `restoredError()` puts them back on it where the loss is thrown. */
+ *  it, and are put back on it where the loss is thrown. */
 type CarriedError = { error: unknown; marks: ErrorMarks }
-
-/** A member DO, by id, and the bucket its session was placed in, as it was stored or
- *  sent: `forward()` checks each bucket once. */
-type MemberPlacement = { member: string; bucket: string }
 
 /** A member DO's presence on a route, at the key's authority, by DO id and
  *  the lease of its subscription there. */
-type BroadcastLeaseRequest = {
-  key: string
-  kind: BroadcastRoute['kind']
-  member: string
-  lease: string
-}
+type BroadcastLeaseRequest = BroadcastRoute & { member: string; lease: string }
 /** Records the presence, in the bucket its member DO was placed in. */
 type BroadcastHoldRequest = BroadcastLeaseRequest & { bucket: LocationBucket; order: LeaseOrder }
 type BroadcastReleaseRequest = BroadcastLeaseRequest & { order: LeaseOrder }
