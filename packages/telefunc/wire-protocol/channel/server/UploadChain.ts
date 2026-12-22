@@ -74,18 +74,14 @@ class UploadChain {
   readonly id = randomUuid()
   readonly home: string | undefined
   private readonly owner: UploadChainOwner
-  private readonly socketTimeoutMs: number
-  private readonly maxFrameBytes: number
-  private readonly maxTailBytes: number
+  private readonly options: UploadChainOptions
   private readonly socketTimer = new DeadlineTimer({ unref: true })
   private state: ChainState = { tag: 'pre-fin', parked: null }
 
-  constructor({ owner, socketTimeoutMs, maxFrameBytes, maxTailBytes, home }: UploadChainOptions) {
-    this.owner = owner
-    this.socketTimeoutMs = socketTimeoutMs
-    this.maxFrameBytes = maxFrameBytes
-    this.maxTailBytes = maxTailBytes
-    this.home = home
+  constructor(options: UploadChainOptions) {
+    this.options = options
+    this.owner = options.owner
+    this.home = options.home
   }
 
   private get socketEnded(): boolean {
@@ -142,7 +138,7 @@ class UploadChain {
   private startTail(state: Reading, maxIndex: number): void {
     this.state = { ...state, tag: 'tail', maxIndex, tail: { frames: [], bytes: 0 } }
     // Its close comes right after what it sends.
-    const closesBy = performance.now() + this.socketTimeoutMs
+    const closesBy = performance.now() + this.options.socketTimeoutMs
     this.socketTimer.arm(closesBy, () => this.endUnreadable())
   }
 
@@ -155,7 +151,8 @@ class UploadChain {
   private takeTail(state: Leaving, rawFrame: Uint8Array<ArrayBuffer>): boolean {
     const { tail } = state
     tail.bytes += rawFrame.byteLength
-    if (rawFrame.byteLength > this.maxFrameBytes || tail.bytes > this.maxTailBytes) return false
+    const { maxFrameBytes, maxTailBytes } = this.options
+    if (rawFrame.byteLength > maxFrameBytes || tail.bytes > maxTailBytes) return false
     let frame: ReturnType<typeof decodeClientFrame>
     try {
       frame = decodeClientFrame(rawFrame)
@@ -259,7 +256,7 @@ class UploadChain {
     } else {
       signal.addEventListener('abort', cancel, { once: true })
       if (state.tag === 'pre-fin') {
-        this.socketTimer.arm(performance.now() + this.socketTimeoutMs, cancel)
+        this.socketTimer.arm(performance.now() + this.options.socketTimeoutMs, cancel)
       }
       if (state.tag !== 'draining') this.owner.acknowledgeUpload(upload.index)
     }
@@ -316,7 +313,7 @@ class UploadChain {
   private async pump({ index, reader }: Upload): Promise<UploadReadOutcome> {
     try {
       while (this.socketEnded) {
-        const message = await reader.readFrame(this.maxFrameBytes, HEADER)
+        const message = await reader.readFrame(this.options.maxFrameBytes, HEADER)
         if (message === null) {
           const { by } = reader.truncation()
           if (by === 'body') return await this.completed(index)
