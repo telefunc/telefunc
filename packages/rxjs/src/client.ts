@@ -90,6 +90,7 @@ function createSubjectAbort(unopened: UnopenedSubject, abortChannel: AbortHandle
     abortChannel(abortError)
     const { subject } = unopened
     if (!subject || subject.closed) return
+    unopened.subject = null
     markSwallowed(abortError)
     subject.error(abortError)
   }

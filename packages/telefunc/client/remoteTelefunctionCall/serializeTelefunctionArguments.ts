@@ -135,9 +135,8 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
 
   /** The call won't be made: ends what its arguments opened, or were to open. */
   const abandon = () => {
-    const abortError = makeAbortError(undefined, callContext)
-    for (const { cancel } of pending.splice(0)) cancel(abortError)
-    for (const { abort } of replacedValues) abort(abortError)
+    for (const { cancel } of pending.splice(0)) cancel(makeAbortError(undefined, callContext))
+    for (const { abort } of replacedValues.splice(0)) abort(makeAbortError(undefined, callContext))
   }
 
   const ownValues = () => {
