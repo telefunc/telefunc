@@ -326,10 +326,9 @@ function testStreaming(lane: LaneView) {
   })
 
   if (lane.stream !== 'channel') {
-    // Half-duplex: browser withholds the response until upload completes,
-    // so progress updates arrive simultaneously on the client side.
-    // When full duplex is supported, client duration will exceed server duration
-    // and the assertion below should be inverted.
+    // Half-duplex: the browser withholds the response until the upload completes. The telefunction reads the file only
+    // after its 3 s sleep, and the upload waits for that read, so both updates reach the page together. On Cloudflare
+    // the upload completes before that read, so the first update reaches the page while the telefunction still sleeps.
     test('streaming: upload with progress (half duplex)', async () => {
       await navigate(`${getServerUrl()}/streaming`)
       await page.click('#test-upload-progress')
@@ -348,7 +347,9 @@ function testStreaming(lane: LaneView) {
         }
         const firstMs: number = first.clientMs
         const lastMs: number = last.clientMs
-        expect(lastMs - firstMs).lessThan(last.duration)
+        expect(last.duration).greaterThan(2_500)
+        if (lane.runtime === 'cloudflare') expect(lastMs - firstMs).greaterThan(1_500)
+        else expect(lastMs - firstMs).lessThan(last.duration)
       })
     })
   }
@@ -471,6 +472,7 @@ function testStreaming(lane: LaneView) {
       await autoRetry(async () => {
         key = (await getResult('#streaming-result')).key
       })
+      if (!lane.seesStreamCancel) return
       await autoRetry(async () => {
         const state = await serverState()
         expect(state[`endless_${key}`]).toBe('cancelled')
