@@ -60,7 +60,7 @@ class TailHold {
     const bytes = heldFrameBytes(utf8ByteLength(entry.serialized))
     while (!this.account.tryHold(bytes)) {
       if (this.entries.length === 0) {
-        this.reportDrop('its tail dropped a message that does not fit within config.channel.maxMemory')
+        this.reportDrop('its tail dropped a message that does not fit within the channel memory budget')
         return
       }
       this.dropOldest()
@@ -77,7 +77,7 @@ class TailHold {
     const oldest = this.entries.shift()
     assert(oldest)
     this.account.letGo(oldest.bytes)
-    this.reportDrop('its tail dropped its oldest message to stay within config.channel.maxMemory')
+    this.reportDrop('its tail dropped its oldest message to stay within the channel memory budget')
   }
 
   private reportDrop(reason: string): void {

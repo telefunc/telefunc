@@ -879,14 +879,15 @@ function testRoom(lane: LaneView) {
     'chat-history-lost',
     "room: the guide's chat example shows a message sent while the page loads whose save waits until it has loaded",
     (r) => {
-      expect(r.saved).deep.equal(['hello', 'before', 'control'])
+      expect(r.saved).deep.equal(['older', 'hello', 'before', 'control'])
       expect(r.rendered).deep.equal(r.saved)
     },
   )
   testRoomScenario<{ rendered: string[]; saved: string[] }>(
     'chat-history-burst',
-    "room: the guide's chat example shows each of 257 messages sent between onJoinChat() and subscribe(), and every message after them",
+    'room: chat history shows all 257 messages sent between onJoinChat() and subscribe(), plus later ones',
     (r) => {
+      expect(r.saved.length).toBe(259)
       expect(r.rendered).deep.equal([...Array.from({ length: 257 }, (_, n) => `burst-${n + 1}`), 'hello', 'control'])
     },
   )
@@ -1651,7 +1652,7 @@ function testRoom(lane: LaneView) {
   })
   testRoomScenario<{ received: string[]; kept: string[] }>(
     'tail-order',
-    "room: a tail hands its first subscriber what it held in order, the server's messages too, and all of 300 sent at once",
+    'room: a tail hands its first subscriber held messages in order, server messages too, and all 300 sent at once',
     (r) => {
       expect(r.received).deep.equal(['a', 'system', 'b'])
       expect(r.kept).deep.equal(Array.from({ length: 300 }, (_, i) => `n${i}`))
@@ -2054,11 +2055,11 @@ function testRoomSmallMemory(lane: LaneView) {
   )
   testRoomScenario<{ kept: number[] }>(
     'tail-past-memory',
-    'room: a tail sent more than maxMemory holds hands its first subscriber the latest messages, and the server logs that it dropped the oldest',
+    'room: memory pressure drops the oldest tail messages and logs the loss',
     (r) => {
-      expect(r.kept.length).within(2, 15)
+      expect(r.kept.length).within(8, 13)
       expect(r.kept).deep.equal(Array.from(r.kept, (_, i) => 16 - r.kept.length + i))
-      expectLog('lost: its tail dropped its oldest message to stay within config.channel.maxMemory', {
+      expectLog('lost: its tail dropped its oldest message to stay within the channel memory budget', {
         filter: (log) => log.logSource === 'stderr',
       })
     },

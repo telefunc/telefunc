@@ -363,7 +363,7 @@ export async function onJoinChat(roomId: string) {
 
 import { onJoinChat } from './Chat.telefunc'
 
-const { room, me, history } = await onJoinChat('lobby')
+const { room, me, history } = await onJoinChat('chat')
 const shown = new Set(history.map((message) => message.id))
 for (const message of history) render(message)
 room.subscribe((message) => {
@@ -375,7 +375,7 @@ room.subscribe((message) => {
 await me.publish({ id: crypto.randomUUID(), text: 'hello' })
 ```
 
-With `tail: true`, the room holds the messages sent while history loads until `room.subscribe()` runs. Give messages stable IDs so the client displays each one once, even if it is also in the history.
+With `tail: true`, the room holds new messages until your first `room.subscribe()`, within the <Link href="/channel-config">channel memory budget</Link> and for up to 60 seconds after the call returns. Give messages stable IDs so the client displays each one once, even if it is also in the history.
 
 ## Leave a room
 
@@ -427,7 +427,7 @@ Pass `meta` and the timeouts from <Link href="/room-config" /> in the room optio
 
 When you send to one participant, you get a `{ seq, timestamp }` receipt. Sending to an identity returns a list of receipts, one per participant reached.
 
-> With `tail: true`, the room also holds the messages published after the call, for up to 60 seconds, until the client's first `subscribe()`. They count toward <Link href="/channel-config">`config.channel.maxMemory`</Link>: when it runs out, the room drops the oldest ones and logs it.
+> Pass `tail: true` to `Room.get()` or `Room.getOrCreate()` to hold recent room messages for up to 60 seconds while preparing the response; returning the room starts a fresh 60-second wait for the client's first `subscribe()`. Held messages count toward the <Link href="/channel-config">channel memory budget</Link> (`config.channel.maxMemory` and `config.channel.maxChannelMemory`): when it runs out, the room drops the oldest ones and logs it.
 
 ### `room`
 

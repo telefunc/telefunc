@@ -2346,8 +2346,9 @@ function Room() {
           {scenario(`chat-history-${form}`, null, `The guide's chat example, ${form}`, async () => {
             const roomId = `e2e-chat-history-${form}:${crypto.randomUUID()}`
             await onJoinChatWriter(roomId)
-            // The check's lost case: a message sent as the page loads, whose save waits until it has loaded.
+            // The check's lost case: a saved row already in history, plus one whose save waits until load finishes.
             if (form === 'lost') {
+              await onWriterPublishes(roomId, ['older'])
               await onHoldSave('before')
               await onWriterPublishes(roomId, ['before'])
             }
