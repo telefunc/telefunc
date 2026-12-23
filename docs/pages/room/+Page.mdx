@@ -375,7 +375,7 @@ room.subscribe((message) => {
 await me.publish({ id: crypto.randomUUID(), text: 'hello' })
 ```
 
-With `tail: true`, the room holds new messages until your first `room.subscribe()`, within the <Link href="/channel-config">channel memory budget</Link> and for up to 60 seconds after the call returns. Give messages stable IDs so the client displays each one once, even if it is also in the history.
+With `tail: true`, the room holds new messages while history loads (up to 60 seconds). If the telefunction returns within that window, the client gets another 60 seconds to call `room.subscribe()`, within the <Link href="/channel-config">channel memory budget</Link>. Give messages stable IDs so the client displays each one once, even if it is also in the history.
 
 ## Leave a room
 
@@ -427,7 +427,7 @@ Pass `meta` and the timeouts from <Link href="/room-config" /> in the room optio
 
 When you send to one participant, you get a `{ seq, timestamp }` receipt. Sending to an identity returns a list of receipts, one per participant reached.
 
-> Pass `tail: true` to `Room.get()` or `Room.getOrCreate()` to hold recent room messages for up to 60 seconds while preparing the response; returning the room starts a fresh 60-second wait for the client's first `subscribe()`. Held messages count toward the <Link href="/channel-config">channel memory budget</Link> (`config.channel.maxMemory` and `config.channel.maxChannelMemory`): when it runs out, the room drops the oldest ones and logs it.
+> Pass `tail: true` to `Room.get()` or `Room.getOrCreate()` to hold recent room messages for up to 60 seconds while preparing the response. Return the room before those 60 seconds expire to give the client another 60 seconds for its first `subscribe()`. Held messages count toward the <Link href="/channel-config">channel memory budget</Link> (`config.channel.maxMemory` and `config.channel.maxChannelMemory`): when it runs out, the room drops the oldest ones and logs it.
 
 ### `room`
 
