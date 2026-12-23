@@ -28,7 +28,7 @@ import {
 const method = 'POST'
 
 /** From the first character that serializing a string may escape. */
-const ESCAPABLE_TAIL = /[/<\\"].*/s
+const ESCAPABLE_TAIL = /[\x00-\x1f\ud800-\udfff"/<\\].*/su
 
 type CallContext = {
   telefuncUrl: string
