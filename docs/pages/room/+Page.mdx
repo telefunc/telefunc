@@ -319,7 +319,7 @@ The room keeps its last retained room-wide message and each participant's last r
 
 ## Load chat history
 
-Save each message in `onBeforePublish()`, then load the history after subscribing:
+Save each message in `onBeforePublish()`, and return the history with the room:
 
 ```ts
 // Chat.telefunc.ts
@@ -344,20 +344,16 @@ function isChatMessage(data: unknown): data is ChatMessage {
 export async function onJoinChat(roomId: string) {
   const { user } = getContext()
   if (!(await canRead(user, roomId))) throw Abort()
-  const room = await Room.getOrCreate<RoomMeta, ParticipantMeta, ChatMessage>(roomId)
+  const room = await Room.getOrCreate<RoomMeta, ParticipantMeta, ChatMessage>(roomId, { tail: true })
   Room.guard(room, {
     onBeforePublish: async (from, message, { track }) => {
       if (track !== null || !isChatMessage(message)) return
       await db.messages.insert({ ...message, roomId, authorId: from.identity })
     },
   })
+  const history = await db.messages.latest(roomId, 50) // oldest first
   const me = await room.join({ identity: user.id, meta: { name: user.name } })
-  return { room, me }
-}
-
-export async function onLoadHistory(roomId: string) {
-  if (!(await canRead(getContext().user, roomId))) throw Abort()
-  return await db.messages.latest(roomId, 50) // oldest first
+  return { room, me, history }
 }
 ```
 
@@ -365,29 +361,21 @@ export async function onLoadHistory(roomId: string) {
 // Chat.js
 // Environment: client
 
-import { onJoinChat, onLoadHistory } from './Chat.telefunc'
+import { onJoinChat } from './Chat.telefunc'
 
-const { room, me } = await onJoinChat('lobby')
-const shown = new Set()
-const show = (message) => {
+const { room, me, history } = await onJoinChat('lobby')
+const shown = new Set(history.map((message) => message.id))
+for (const message of history) render(message)
+room.subscribe((message) => {
   if (shown.has(message.id)) return
   shown.add(message.id)
   render(message)
-}
-let live = []
-room.subscribe((message) => (live ? live.push(message) : show(message)))
-try {
-  for (const message of await onLoadHistory(room.id)) show(message)
-} finally {
-  const pending = live
-  live = null
-  for (const message of pending) show(message)
-}
+})
 
 await me.publish({ id: crypto.randomUUID(), text: 'hello' })
 ```
 
-The subscription takes effect before `onLoadHistory()` runs, so it picks up messages sent while history loads. Give messages stable IDs so the client can display each message once even if it arrives through both paths.
+With `tail: true`, the room holds the messages sent while history loads until `room.subscribe()` runs. Give messages stable IDs so the client displays each one once, even if it is also in the history.
 
 ## Leave a room
 
@@ -439,7 +427,7 @@ Pass `meta` and the timeouts from <Link href="/room-config" /> in the room optio
 
 When you send to one participant, you get a `{ seq, timestamp }` receipt. Sending to an identity returns a list of receipts, one per participant reached.
 
-> With `tail: true`, the room also holds the messages published after the call for the client's first `subscribe()`: up to 256 messages and 1,048,576 UTF-16 code units of serialized text, for 60 seconds.
+> With `tail: true`, the room also holds the messages published after the call, for up to 60 seconds, until the client's first `subscribe()`. They count toward <Link href="/channel-config">`config.channel.maxMemory`</Link>: when it runs out, the room drops the oldest ones and logs it.
 
 ### `room`
 
