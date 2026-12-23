@@ -7,7 +7,7 @@ import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
 import { getRichCode, loadRichCode, type RichClientCode } from '../../wire-protocol/values/client/code.js'
 import type { ReviverType, TypeContract, ClientReviverContext } from '../../wire-protocol/values/types.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../../wire-protocol/wire/requestKind.js'
-import { throwAbortError, throwBugError } from './errors.js'
+import { makeAbortError, throwAbortError, throwBugError } from './errors.js'
 import { getConnectionOptions } from './getConnectionOptions.js'
 import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
 import { setAbortController } from '../abort.js'
@@ -28,6 +28,9 @@ import {
 } from '../../shared/constants.js'
 
 const method = 'POST'
+
+/** From the first character that serializing a string may escape. */
+const ESCAPABLE_TAIL = /[/<\\"].*/s
 
 type CallContext = {
   telefuncUrl: string
@@ -54,6 +57,8 @@ async function makeHttpRequest(callContext: CallContext): Promise<unknown> {
   // Copied before anything is awaited: the app may change its `headers` object after the call.
   const headers = { ...contentType, ...requestKindHeader, ...callContext.headers }
   if (callContext.openPending) await callContext.openPending()
+  // Cleared, as what the call returns may keep `callContext`.
+  callContext.openPending = null
   const requestUrl = callContext.session.requestUrl(requestKind)
   let response: Response
   try {
@@ -129,7 +134,7 @@ async function makeHttpRequest(callContext: CallContext): Promise<unknown> {
 
 // ===== Result =====
 
-/** Parses what the telefunction returned. Only a result with a stream or a channel loads their code. */
+/** Parses what the telefunction returned. Loads the streams and channels code only for a result that may need it. */
 async function parseResult(response: Response, callContext: CallContext): Promise<unknown> {
   const connection = getConnectionOptions(callContext)
   const loaded = getRichCode()
@@ -151,7 +156,9 @@ async function parseResult(response: Response, callContext: CallContext): Promis
 
 async function loadResultCode(response: Response, { abort }: CallContext): Promise<RichClientCode> {
   try {
-    return await abort.race(loadRichCode())
+    const rich = await abort.race(loadRichCode())
+    if (abort.signal.aborted) throw makeAbortError(undefined, abort.id)
+    return rich
   } catch (err) {
     // Nothing will read the body. Its `cancel()` rejects where the call's abort ended it.
     response.body?.cancel().catch(() => {})
@@ -163,7 +170,12 @@ async function loadResultCode(response: Response, { abort }: CallContext): Promi
 
 /** Also true for a string of the app that holds a prefix: loading the code for it is harmless. */
 function mayContainWireType(body: string, extensionTypes: CallContext['extensionResponseTypes']): boolean {
-  return body.includes(SERIALIZER_PREFIX_START) || extensionTypes.some(({ prefix }) => body.includes(prefix))
+  if (body.includes(SERIALIZER_PREFIX_START)) return true
+  for (const { prefix } of extensionTypes) {
+    const literal = prefix.replace(ESCAPABLE_TAIL, '')
+    if (body.includes(literal)) return true
+  }
+  return false
 }
 
 function parsePlainResult(body: string, callContext: CallContext): unknown {

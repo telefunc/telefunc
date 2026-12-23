@@ -141,7 +141,7 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
   }
 
   const ownValues = () => {
-    // Emptied, as `openPending` outlives the request: what stays in it is never collected.
+    // Emptied, as `openPending` holds it: a value left in it can't be collected before `openPending` is.
     for (const { value, close, abort } of replacedValues.splice(0)) {
       // Track the user's actual value — when they drop all references to it, close.
       // (Unlike the response side, we don't create a value here; the user already
@@ -174,6 +174,8 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
     throw err
   }
   const httpRequestBody = files.length > 0 ? encodeRequestEnvelope(dataMainSerialized, files) : dataMainSerialized
+  // Emptied like `replacedValues`, as `openPending` holds both.
+  files.length = 0
   if (pending.length > 0) return { httpRequestBody, requestCloseHandlers, openPending }
   ownValues()
   return { httpRequestBody, requestCloseHandlers, openPending: null }

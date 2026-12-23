@@ -80,15 +80,32 @@ const observableReviver: ReviverType<ObservableContract, ClientReviverContext> =
 
 // === Client→server replacers ===
 
+/** The Subject of a call until its channel opens: from then on, the channel's end errors it. */
+type UnopenedSubject = { subject: Subject<unknown> | null }
+type AbortHandle = ReturnType<ReplacerType<SubjectContract>['replace']>['abort']
+
+// Out of the Subject's scope: the call's signal holds `abort()`, which mustn't keep the Subject.
+function createSubjectAbort(unopened: UnopenedSubject, abortChannel: AbortHandle): AbortHandle {
+  return (abortError) => {
+    abortChannel(abortError)
+    const { subject } = unopened
+    if (!subject || subject.closed) return
+    markSwallowed(abortError)
+    subject.error(abortError)
+  }
+}
+
 const subjectReplacer: ReplacerType<SubjectContract, ClientReplacerContext> = {
   prefix: SERIALIZER_PREFIX_SUBJECT,
   detect(value): value is Subject<unknown> {
     return isRxSubject(value)
   },
   replace(subject, context) {
+    const unopened: UnopenedSubject = { subject }
     const { channelId, close, abort } = context.createChannel<SubjectMessage, SubjectMessage>(
       { ack: false },
       (channel) => {
+        unopened.subject = null
         const wire = wireSubject(subject, channel)
 
         // Source side on client: the Subject is owned by this call. If the server
@@ -105,7 +122,7 @@ const subjectReplacer: ReplacerType<SubjectContract, ClientReplacerContext> = {
     )
     const metadata: SubjectMetadata = { channelId }
 
-    return { metadata, close, abort }
+    return { metadata, close, abort: createSubjectAbort(unopened, abort) }
   },
 }
 
