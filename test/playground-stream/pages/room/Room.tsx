@@ -151,7 +151,6 @@ import {
 } from './Room.telefunc'
 import {
   onJoinChat,
-  onLoadHistory,
   onJoinChatWriter,
   onWriterPublishes,
   onHoldSave,
@@ -2525,8 +2524,9 @@ function Room() {
           {scenario(`chat-history-${form}`, null, `The guide's chat example, ${form}`, async () => {
             const roomId = `e2e-chat-history-${form}:${crypto.randomUUID()}`
             await onJoinChatWriter(roomId)
-            // The check's lost case: a message sent as the page loads, whose save waits until it has loaded.
+            // The check's lost case: a saved row already in history, plus one whose save waits until load finishes.
             if (form === 'lost') {
+              await onWriterPublishes(roomId, ['older'])
               await onHoldSave('before')
               await onWriterPublishes(roomId, ['before'])
             }
@@ -2534,26 +2534,20 @@ function Room() {
             const render = (message: { text: string }) => rendered.push(message.text)
 
             // The guide's `Chat.js`, `render()` above.
-            const { room, me } = await onJoinChat(roomId, { id: 'reader', name: 'Reader' })
+            const { room, me, history } = await onJoinChat(roomId, { id: 'reader', name: 'Reader' })
             // The check's burst: 257 messages between `onJoinChat()` returning and `subscribe()`.
             if (form === 'burst')
               await onWriterPublishes(
                 roomId,
                 Array.from({ length: 257 }, (_, n) => `burst-${n + 1}`),
               )
-            const shown = new Set<string>()
-            const show = (message: { id: string; text: string }) => {
+            const shown = new Set(history.map((message) => message.id))
+            for (const message of history) render(message)
+            room.subscribe((message) => {
               if (shown.has(message.id)) return // the history and the room can both bring it
               shown.add(message.id)
               render(message)
-            }
-            let arrived: Array<{ id: string; text: string }> | null = [] // what the room brings before the history is shown
-            room.subscribe((message) => (arrived ? arrived.push(message) : show(message)))
-            // Runs once the subscription is in effect: a message sent before is in the history, one sent after reaches subscribe().
-            const history = await onLoadHistory(roomId)
-            for (const message of history) show(message)
-            for (const message of arrived) show(message)
-            arrived = null
+            })
 
             await me.publish({ id: crypto.randomUUID(), text: 'hello' }) // saved by onBeforePublish()
 
@@ -3513,7 +3507,7 @@ function Room() {
         setResult(JSON.stringify({ roomId }))
       })}
 
-      {scenario('tail-order', 'Tail: order and cap', 'Held text flushed in order', async () => {
+      {scenario('tail-order', 'Tail: order', 'Held text flushed in order', async () => {
         const [roomId, owner] = await createRoom('tail-order')
         const me = await owner.join({ meta: { name: 'Src' } })
         const tailed = await onGetRoomTail(roomId)
@@ -3525,15 +3519,24 @@ function Room() {
         await pollUntil(() => ({ done: received.includes('b') }))
         const flushed = [...received]
 
-        const capped = await onGetRoomTail(roomId)
+        const second = await onGetRoomTail(roomId)
         await Promise.all(Array.from({ length: 300 }, (_, n) => me.publish(`n${n}`)))
-        // A publish resolves once stored; the server hands it to every view here, `capped`'s tail too, by the time
+        // A publish resolves once stored; the server hands it to every view here, `second`'s tail too, by the time
         // `tailed` gets it.
         await pollUntil(() => ({ done: received.includes('n299') }))
         const kept: string[] = []
-        capped.subscribe((data) => kept.push(textOf(data)))
+        second.subscribe((data) => kept.push(textOf(data)))
         await pollUntil(() => ({ done: kept.includes('n299') }))
         setResult(JSON.stringify({ received: flushed, kept }))
+      })}
+
+      {scenario('tail-past-memory', null, 'A tail sent more than maxMemory', async () => {
+        const [roomId] = await createRoom('tail-past-memory')
+        const tailed = await onGetRoomTail(roomId)
+        for (let n = 0; n < 16; n++) await onSystemPublish(roomId, String(n).padEnd(128 * 1024))
+        const kept: number[] = []
+        tailed.subscribe((data) => kept.push(Number(textOf(data))))
+        await pollUntil(() => ({ result: { kept }, done: kept.includes(15) }))
       })}
 
       {scenario('tail-lease', null, 'Subscribe to a tail after its lease', async () => {

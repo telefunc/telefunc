@@ -1,4 +1,4 @@
-export { onJoinChat, onLoadHistory, onJoinChatWriter, onWriterPublishes, onHoldSave, onReleaseSave, onSavedTexts }
+export { onJoinChat, onJoinChatWriter, onWriterPublishes, onHoldSave, onReleaseSave, onSavedTexts }
 
 import { Room, type LocalParticipant } from '@telefunc/room'
 
@@ -24,17 +24,22 @@ const db = {
 }
 
 async function onJoinChat(roomId: string, user: { id: string; name: string }) {
-  const room = await Room.getOrCreate<Record<string, never>, { name: string }, ChatMessage>(roomId)
+  const room = await Room.getOrCreate<Record<string, never>, { name: string }, ChatMessage>(roomId, { tail: true })
+  saveMessages(room)
+  const history = await db.messages.latest(roomId, 50) // oldest first
+  const me = await room.join({ meta: { name: user.name }, identity: user.id })
+  return { room, me, history }
+}
+
+function saveMessages(room: Room<Record<string, never>, { name: string }, ChatMessage>) {
   Room.guard(room, {
     anyoneCanJoin: true,
     // Saved before it is sent, so that a history loaded once it was sent has it.
     onBeforePublish: async (from, message, { track }) => {
       if (track !== null || !isChatMessage(message)) return
-      await db.messages.insert({ ...message, roomId, authorId: from.identity })
+      await db.messages.insert({ ...message, roomId: room.id, authorId: from.identity })
     },
   })
-  const me = await room.join({ meta: { name: user.name }, identity: user.id })
-  return { room, me }
 }
 
 function isChatMessage(data: unknown): data is ChatMessage {
@@ -48,16 +53,13 @@ function isChatMessage(data: unknown): data is ChatMessage {
   )
 }
 
-async function onLoadHistory(roomId: string) {
-  return await db.messages.latest(roomId, 50) // oldest first
-}
-
-/** A server member who sends through the example's `onJoinChat()`, so its messages are saved as a page's are. */
+/** A server member whose messages are saved as a page's are, in a room without a tail, as no page subscribes to it. */
 const writers = new Map<string, LocalParticipant<{ name: string }, ChatMessage>>()
 
 async function onJoinChatWriter(roomId: string) {
-  const { me } = await onJoinChat(roomId, { id: 'writer', name: 'Writer' })
-  writers.set(roomId, me)
+  const room = await Room.getOrCreate<Record<string, never>, { name: string }, ChatMessage>(roomId)
+  saveMessages(room)
+  writers.set(roomId, await room.join({ meta: { name: 'Writer' }, identity: 'writer' }))
 }
 
 /** Resolves once each is sent, but for one whose save is held: that one is sent once the test releases its save. */
