@@ -1,6 +1,7 @@
 export { testRun }
 
 import { page, test, expect, expectLog, run, getServerUrl, autoRetry, fetchHtml } from '@brillout/test-e2e'
+import type { Request } from 'playwright-chromium'
 import { testCounter } from '../utils'
 
 function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
@@ -9,6 +10,8 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
       log.includes('Listening on') ||
       log.includes('Server running at') ||
       (log.includes('Local:') && log.includes('http://localhost:3000')),
+    // Chrome logs it for a channel's streaming upload over HTTP/1.1, which it refuses.
+    tolerateError: (log) => log.logText.includes('ERR_ALPN_NEGOTIATION_FAILED'),
   })
 
   const isDev = cmd === 'pnpm run dev'
@@ -86,6 +89,34 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
   })
 
   if (!isDev) {
+    test('the streams and channels code loads on the first call that needs it', async () => {
+      const scripts: string[] = []
+      const onRequest = (request: Request) => {
+        const { pathname } = new URL(request.url())
+        if (pathname.endsWith('.js')) scripts.push(pathname)
+      }
+      page.on('request', onRequest)
+      for (const [button, result] of [
+        ['Read stream', ['hello stream']],
+        ['Upload', ['A', 'function', 'B']],
+        ['Call back', 'called back'],
+      ] as const) {
+        scripts.length = 0
+        await page.goto(`${getServerUrl()}/`)
+        await autoRetry(async () => {
+          expect(await page.textContent('body')).toContain('Welcome Eva')
+        })
+        expect(await isOnDemandCodeLoaded(scripts)).toBe(false)
+
+        await page.click(`text="${button}"`)
+        await autoRetry(async () => {
+          expect(await page.textContent('output')).toBe(JSON.stringify(result))
+        })
+        expect(await isOnDemandCodeLoaded(scripts)).toBe(true)
+      }
+      page.off('request', onRequest)
+    })
+
     test('shield() generation', async () => {
       {
         const resp = await makeTelefuncHttpRequest('Jon')
@@ -119,3 +150,13 @@ async function makeTelefuncHttpRequest(name: string | number) {
   })
   return resp
 }
+
+/** Whether `scripts` hold modules of the streams and channels code, as `vite.config.ts` lists them. */
+async function isOnDemandCodeLoaded(scripts: string[]): Promise<boolean> {
+  const resp = await fetch(`${getServerUrl()}/chunk-modules.json`)
+  const chunkModules: Record<string, string[]> = await resp.json()
+  const modules = scripts.flatMap((script) => chunkModules[script])
+  return modules.some((id) => ON_DEMAND_MODULE.test(id))
+}
+/** Every call reads its `Session`. */
+const ON_DEMAND_MODULE = /\/wire-protocol\/(values\/client\/response|channel\/client)\/(?!Session\.js)/

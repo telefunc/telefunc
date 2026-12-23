@@ -52,6 +52,8 @@ function testSlowLink(lane: LaneView) {
     test('channel: SSE wires the page gave up on hold nothing of the 32 MiB waiting for it, and all of it arrives', async () => {
       await navigate(`${getServerUrl()}/channel`)
       const before = (await serverMemory(lane)).arrayBuffers
+      // Scripts skip the slow link: the page's first call loads the channels code.
+      await page.route('**/*.js', async (route) => route.fulfill({ response: await route.fetch() }))
       await withNetworkConditions({ downloadThroughput: 1000, uploadThroughput: -1 }, async () => {
         await page.click('#channel-test-binary-burst-unawaited-32')
         // Time for the page to give up on a few wires, each with what waited on it.
@@ -59,6 +61,7 @@ function testSlowLink(lane: LaneView) {
         // The replay of 32 MiB and, in base64, what waits on the current wire: 75 MiB.
         expect((await serverMemory(lane)).arrayBuffers - before).lessThan(96 * 1024 * 1024)
       })
+      await page.unroute('**/*.js')
       await autoRetry(
         async () => {
           const { binaryBurst } = await getResult<{

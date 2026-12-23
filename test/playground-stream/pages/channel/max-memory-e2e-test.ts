@@ -431,7 +431,6 @@ function testMaxMemory(lane: LaneView) {
     try {
       for (const each of pages) await each.goto(`${proxy.url}/channel`)
       for (const each of pages) await each.waitForSelector('#hydrated', { state: 'attached' })
-      proxy.pace({ downBytesPerSecond: 4096, upBytesPerSecond: 1_000_000, queueBytes: 16 * 1024 })
       for (const each of pages) {
         await each.click('#channel-test-unread-sends')
         await autoRetry(
@@ -442,6 +441,8 @@ function testMaxMemory(lane: LaneView) {
           { timeout: 30_000 },
         )
       }
+      // Paced once each page has the channels code, which its first call loads.
+      proxy.pace({ downBytesPerSecond: 4096, upBytesPerSecond: 1_000_000, queueBytes: 16 * 1024 })
       await runServerAction('unreadSends')
       await sleep(3000)
       await runServerAction('unreadSendsPeak')
