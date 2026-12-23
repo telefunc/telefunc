@@ -38,15 +38,8 @@ type CallContext = {
 
 // ===== Public entry point =====
 
-/** Single entry point for all response transports.
- *
- *  Detects the transport from response headers / body and delegates to
- *  the right reviver — the caller never needs to know which transport
- *  was used.
- *
- *  - `application/octet-stream` → HTTP binary stream
- *  - `text/event-stream`        → SSE stream
- *  - text                       → plain or channel-pump streaming */
+/** Reads an unread response after the channel and stream code has loaded.
+ *  For text already read by the caller, use `reviveResponse()`. */
 async function parseResponse(
   response: Response,
   callContext: CallContext,
