@@ -1,4 +1,5 @@
 import { config } from 'telefunc/client'
+import type { ChannelBase } from 'telefunc'
 import type {
   TelefuncClientExtension,
   ReplacerType,
@@ -38,6 +39,17 @@ rxjsConfig.onUnhandledError = (err) => {
   else throw err
 }
 
+/** The Subject belongs to one call: its channel's error ends it, for `subscribe({ error })`. */
+function wireClientSubject(subject: Subject<unknown>, channel: ChannelBase<SubjectMessage, SubjectMessage>) {
+  const wire = wireSubject(subject, channel)
+  channel.onClose((err) => {
+    if (!err) return
+    markSwallowed(err)
+    subject.error(err)
+  })
+  return wire
+}
+
 // === Server→client revivers ===
 
 const subjectReviver: ReviverType<SubjectContract, ClientReviverContext> = {
@@ -45,16 +57,7 @@ const subjectReviver: ReviverType<SubjectContract, ClientReviverContext> = {
   revive(metadata, context) {
     const channel = context.createChannel<SubjectMessage, SubjectMessage>({ channelId: metadata.channelId })
     const subject = new Subject<unknown>()
-    const wire = wireSubject(subject, channel)
-
-    // Proxy side: Subject is per-request (created here). Propagate abort errors
-    // to local subscribers so the user's `subscribe({ error })` fires.
-    channel.onClose((err) => {
-      if (err) {
-        markSwallowed(err)
-        subject.error(err)
-      }
-    })
+    const wire = wireClientSubject(subject, channel)
 
     return {
       value: subject,
@@ -107,18 +110,7 @@ const subjectReplacer: ReplacerType<SubjectContract, ClientReplacerContext> = {
       { ack: false },
       (channel) => {
         unopened.subject = null
-        const wire = wireSubject(subject, channel)
-
-        // Source side on client: the Subject is owned by this call. If the server
-        // aborts, terminate the Subject so local subscribers see the error.
-        channel.onClose((err) => {
-          if (err) {
-            markSwallowed(err)
-            subject.error(err)
-          }
-        })
-
-        return wire
+        return wireClientSubject(subject, channel)
       },
     )
     const metadata: SubjectMetadata = { channelId }

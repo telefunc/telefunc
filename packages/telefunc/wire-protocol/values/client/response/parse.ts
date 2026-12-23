@@ -10,8 +10,7 @@ import { createDeferred, type Deferred } from '../../../../utils/createDeferred.
 import { unrefTimer } from '../../../../utils/unrefTimer.js'
 import { createStreamingReviver } from './registry.js'
 import type { StreamSource, ClientReviverContext, ReviverType, TypeContract } from '../../types.js'
-import { setAbortController } from '../../../../client/abort.js'
-import { setCloseHandlers, addExtraCloseHandlers, type CloseHandler } from '../../../../client/close.js'
+import { attachResultHandlers, type CloseHandler } from '../../../../client/close.js'
 import type { CallAbort } from '../../../../client/remoteTelefunctionCall/CallAbort.js'
 import { ownValue } from '../../ownValue.js'
 import { InlineStreamReader } from './InlineStreamReader.js'
@@ -161,12 +160,7 @@ async function reviveResponse(
   if (!isObject(parsed)) return parsed
 
   const { ret } = parsed
-  if (isObjectOrFunction(ret)) {
-    setAbortController(ret, callContext.abort.controller)
-    setCloseHandlers(ret, closeHandlers)
-    addExtraCloseHandlers(ret, callContext.requestCloseHandlers)
-  }
-
+  attachResultHandlers(ret, callContext, closeHandlers)
   return { ret }
 }
 

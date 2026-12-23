@@ -15,7 +15,7 @@ function pumpClientProducerToChannel(
   connection: ConnectionOptions,
   channelId = randomUuid(),
 ) {
-  // Open the channel first so a full connection rejects before locking the stream.
+  // Opened first: on warm calls, a full connection rejects before locking the stream.
   const channel = new ClientChannel({ channelId, connection })
   let producer: StreamingProducer
   try {

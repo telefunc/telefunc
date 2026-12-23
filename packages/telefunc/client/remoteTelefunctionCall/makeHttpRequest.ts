@@ -3,15 +3,13 @@ export { makeHttpRequest }
 import { parse } from '@brillout/json-serializer/parse'
 import { assert, assertUsage } from '../../utils/assert.js'
 import { isObject } from '../../utils/isObject.js'
-import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
 import { getRichCode, loadRichCode, type RichClientCode } from '../../wire-protocol/values/client/code.js'
 import type { ReviverType, TypeContract, ClientReviverContext } from '../../wire-protocol/values/types.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../../wire-protocol/wire/requestKind.js'
 import { makeAbortError, throwAbortError, throwBugError } from './errors.js'
 import { getConnectionOptions } from './getConnectionOptions.js'
 import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
-import { setAbortController } from '../abort.js'
-import { addExtraCloseHandlers, setCloseHandlers, type CloseHandler } from '../close.js'
+import { attachResultHandlers, type CloseHandler } from '../close.js'
 import type { CallAbort } from './CallAbort.js'
 import { ConnectionError } from '../ConnectionError.js'
 import type { Session } from '../../wire-protocol/channel/client/Session.js'
@@ -168,7 +166,7 @@ async function loadResultCode(response: Response, { abort }: CallContext): Promi
   }
 }
 
-/** Also true for a string of the app that holds a prefix: loading the code for it is harmless. */
+/** Also true for an app string that holds a prefix. */
 function mayContainWireType(body: string, extensionTypes: CallContext['extensionResponseTypes']): boolean {
   if (body.includes(SERIALIZER_PREFIX_START)) return true
   for (const { prefix } of extensionTypes) {
@@ -180,11 +178,7 @@ function mayContainWireType(body: string, extensionTypes: CallContext['extension
 
 function parsePlainResult(body: string, callContext: CallContext): unknown {
   const parsed: unknown = parse(body)
-  if (isObject(parsed) && isObjectOrFunction(parsed.ret)) {
-    setAbortController(parsed.ret, callContext.abort.controller)
-    setCloseHandlers(parsed.ret, new WeakMap())
-    addExtraCloseHandlers(parsed.ret, callContext.requestCloseHandlers)
-  }
+  if (isObject(parsed)) attachResultHandlers(parsed.ret, callContext, new WeakMap())
   return parsed
 }
 

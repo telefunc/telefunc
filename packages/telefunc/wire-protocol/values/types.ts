@@ -207,8 +207,7 @@ type ChannelHandles = {
 /** Context for all client-side request replacers (File/Blob + Function + ReadableStream). */
 type ClientReplacerContext = {
   registerFile(body: Blob): number
-  /** Mints a channel's id at once, and calls `setup` with the channel once it opens, before the request goes: at once,
-   *  or once the channels code loaded. `setup` returns how the channel ends, if it takes more than ending the channel. */
+  /** Reserves the ID now and runs `setup` before dispatch, without waiting for the peer. */
   createChannel<ClientToServer = unknown, ServerToClient = unknown>(
     opts: { ack?: boolean } | undefined,
     setup: (channel: ClientChannel<ClientToServer, ServerToClient>) => ChannelHandles | void,

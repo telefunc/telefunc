@@ -7,9 +7,10 @@ const functionReplacer: ReplacerType<FunctionContract, ClientReplacerContext> = 
   prefix: SERIALIZER_PREFIX_FUNCTION,
   detect: (value): value is FunctionContract['value'] => typeof value === 'function',
   replace: (fn, context) => {
-    const { channelId, close, abort } = context.createChannel<unknown, readonly unknown[]>({ ack: true }, (channel) => {
+    const handles = context.createChannel<unknown, readonly unknown[]>({ ack: true }, (channel) => {
       channel.listen((args) => fn(...args))
     })
+    const { channelId, close, abort } = handles
     return { metadata: { channelId }, close, abort }
   },
 }

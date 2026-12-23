@@ -1,7 +1,9 @@
-export { close, setCloseHandlers, getCloseHandlers, addExtraCloseHandlers }
+export { close, setCloseHandlers, attachResultHandlers }
 
 import { assertUsage } from '../utils/assert.js'
 import { isObjectOrFunction } from '../utils/isObjectOrFunction.js'
+import { setAbortController } from './abort.js'
+import type { CallAbort } from './remoteTelefunctionCall/CallAbort.js'
 
 const CLOSE_HANDLERS = Symbol.for('telefuncCloseHandlers')
 const EXTRA_CLOSE_HANDLERS = Symbol.for('telefuncExtraCloseHandlers')
@@ -9,6 +11,7 @@ const EXTRA_CLOSE_HANDLERS = Symbol.for('telefuncExtraCloseHandlers')
 export type CloseHandler = () => void | Promise<unknown>
 type CloseHandlers = WeakMap<object, CloseHandler>
 type ExtraCloseHandlers = Array<CloseHandler>
+type ResultContext = { abort: CallAbort; requestCloseHandlers: ExtraCloseHandlers }
 type WithCloseHandlers = { [CLOSE_HANDLERS]?: CloseHandlers; [EXTRA_CLOSE_HANDLERS]?: ExtraCloseHandlers }
 
 function setCloseHandlers(value: object, closeHandlers: CloseHandlers): void {
@@ -20,6 +23,14 @@ function addExtraCloseHandlers(value: object, closeHandlers: ExtraCloseHandlers)
   if (closeHandlers.length === 0) return
   const p = value as WithCloseHandlers
   p[EXTRA_CLOSE_HANDLERS] = closeHandlers
+}
+
+/** Lets `abort()` and `close()` take what a call over HTTP returned. */
+function attachResultHandlers(ret: unknown, callContext: ResultContext, closeHandlers: CloseHandlers): void {
+  if (!isObjectOrFunction(ret)) return
+  setAbortController(ret, callContext.abort.controller)
+  setCloseHandlers(ret, closeHandlers)
+  addExtraCloseHandlers(ret, callContext.requestCloseHandlers)
 }
 
 async function close(value: object): Promise<void> {
