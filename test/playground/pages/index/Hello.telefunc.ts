@@ -9,8 +9,8 @@ async function* onStream() {
   yield 'hello stream'
 }
 
-async function onUpload(first: File, onDone: () => void, second: File) {
-  return [await first.text(), typeof onDone, await second.text()]
+async function onUpload(first: File, onDone: () => Promise<string>, second: File) {
+  return [await first.text(), await onDone(), await second.text()]
 }
 
 async function onCallback() {

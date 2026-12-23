@@ -14,7 +14,7 @@ function Hello() {
   }, [])
   return (
     <>
-      <p>{!msg ? <>Loading...</> : <>{msg}</>}</p>
+      <p>{msg || 'Loading...'}</p>
       <button type="button" onClick={async () => setResult(await readStream())}>
         Read stream
       </button>
@@ -36,7 +36,7 @@ async function readStream() {
 }
 
 async function upload() {
-  return await onUpload(new File(['A'], 'a.txt'), () => {}, new File(['B'], 'b.txt'))
+  return await onUpload(new File(['A'], 'a.txt'), async () => 'done', new File(['B'], 'b.txt'))
 }
 
 async function callBack() {

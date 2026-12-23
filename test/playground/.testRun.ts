@@ -98,7 +98,7 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
       page.on('request', onRequest)
       for (const [button, result] of [
         ['Read stream', ['hello stream']],
-        ['Upload', ['A', 'function', 'B']],
+        ['Upload', ['A', 'done', 'B']],
         ['Call back', 'called back'],
       ] as const) {
         scripts.length = 0
