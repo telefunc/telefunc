@@ -1,4 +1,4 @@
-export { parseResponse }
+export { parseResponse, reviveResponse }
 
 import { parse } from '@brillout/json-serializer/parse'
 import { assert, assertWarning } from '../../../../utils/assert.js'

@@ -86,25 +86,26 @@ const subjectReplacer: ReplacerType<SubjectContract, ClientReplacerContext> = {
     return isRxSubject(value)
   },
   replace(subject, context) {
-    const channel = context.createChannel<SubjectMessage, SubjectMessage>({ ack: false })
-    const metadata: SubjectMetadata = { channelId: channel.id }
+    const { channelId, close, abort } = context.createChannel<SubjectMessage, SubjectMessage>(
+      { ack: false },
+      (channel) => {
+        const wire = wireSubject(subject, channel)
 
-    const wire = wireSubject(subject, channel)
+        // Source side on client: the Subject is owned by this call. If the server
+        // aborts, terminate the Subject so local subscribers see the error.
+        channel.onClose((err) => {
+          if (err) {
+            markSwallowed(err)
+            subject.error(err)
+          }
+        })
 
-    // Source side on client: the Subject is owned by this call. If the server
-    // aborts, terminate the Subject so local subscribers see the error.
-    channel.onClose((err) => {
-      if (err) {
-        markSwallowed(err)
-        subject.error(err)
-      }
-    })
+        return wire
+      },
+    )
+    const metadata: SubjectMetadata = { channelId }
 
-    return {
-      metadata,
-      close: wire.close,
-      abort: wire.abort,
-    }
+    return { metadata, close, abort }
   },
 }
 
@@ -114,15 +115,13 @@ const observableReplacer: ReplacerType<ObservableContract, ClientReplacerContext
     return isObservable(value)
   },
   replace(observable, context) {
-    const channel = context.createChannel<ObservableMessage, ObservableMessage>({ ack: false })
-    const wire = wireSourceObservable(observable, channel)
+    const { channelId, close, abort } = context.createChannel<ObservableMessage, ObservableMessage>(
+      { ack: false },
+      (channel) => wireSourceObservable(observable, channel),
+    )
+    const metadata: ObservableMetadata = { channelId }
 
-    const metadata: ObservableMetadata = { channelId: channel.id }
-    return {
-      metadata,
-      close: wire.close,
-      abort: wire.abort,
-    }
+    return { metadata, close, abort }
   },
 }
 

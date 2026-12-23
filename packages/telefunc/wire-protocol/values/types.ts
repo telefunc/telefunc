@@ -10,6 +10,7 @@ export type {
   ServerReviverContext,
   ClientReplacerContext,
   ServerReplacerContext,
+  ChannelHandles,
   StreamSource,
   StreamReadOptions,
   // ===== Supporting =====
@@ -197,12 +198,21 @@ type ServerReplacerContext = {
   validators: ShieldValidators
 }
 
+/** How a value sent over a channel ends. */
+type ChannelHandles = {
+  close: () => Promise<void> | void
+  abort: (abortError: AbortError) => void
+}
+
 /** Context for all client-side request replacers (File/Blob + Function + ReadableStream). */
 type ClientReplacerContext = {
   registerFile(body: Blob): number
-  createChannel<ClientToServer = unknown, ServerToClient = unknown>(opts?: {
-    ack?: boolean
-  }): ClientChannel<ClientToServer, ServerToClient>
+  /** Mints a channel's id at once, and calls `setup` with the channel once it opens, before the request goes: at once,
+   *  or once the channels code loaded. `setup` returns how the channel ends, if it takes more than ending the channel. */
+  createChannel<ClientToServer = unknown, ServerToClient = unknown>(
+    opts: { ack?: boolean } | undefined,
+    setup: (channel: ClientChannel<ClientToServer, ServerToClient>) => ChannelHandles | void,
+  ): { channelId: string } & ChannelHandles
   sendStream(createProducer: () => StreamingProducer): {
     metadata: { channelId: string }
     close: () => Promise<void> | void

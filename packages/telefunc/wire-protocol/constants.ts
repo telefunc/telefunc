@@ -1,6 +1,8 @@
 import { assertUsage } from '../utils/assert.js'
 import { isObject } from '../utils/isObject.js'
 
+/** What each prefix below starts with. */
+export const SERIALIZER_PREFIX_START = '!Telefunc'
 export const SERIALIZER_PREFIX_FILE = '!TelefuncFile:'
 export const SERIALIZER_PREFIX_BLOB = '!TelefuncBlob:'
 export const SERIALIZER_PREFIX_FILE_DOWNLOAD = '!TelefuncFileDownload:'

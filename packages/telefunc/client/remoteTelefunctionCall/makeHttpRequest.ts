@@ -3,17 +3,19 @@ export { makeHttpRequest }
 import { parse } from '@brillout/json-serializer/parse'
 import { assert, assertUsage } from '../../utils/assert.js'
 import { isObject } from '../../utils/isObject.js'
-import { parseResponse } from '../../wire-protocol/values/client/response/parse.js'
+import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
+import { getRichCode, loadRichCode, type RichClientCode } from '../../wire-protocol/values/client/code.js'
 import type { ReviverType, TypeContract, ClientReviverContext } from '../../wire-protocol/values/types.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../../wire-protocol/wire/requestKind.js'
 import { throwAbortError, throwBugError } from './errors.js'
 import { getConnectionOptions } from './getConnectionOptions.js'
 import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
-import type { CloseHandler } from '../close.js'
+import { setAbortController } from '../abort.js'
+import { addExtraCloseHandlers, setCloseHandlers, type CloseHandler } from '../close.js'
 import type { CallAbort } from './CallAbort.js'
 import { ConnectionError } from '../ConnectionError.js'
 import type { Session } from '../../wire-protocol/channel/client/Session.js'
-import { SESSION_HOME_HEADER, type ChannelTransports } from '../../wire-protocol/constants.js'
+import { SERIALIZER_PREFIX_START, SESSION_HOME_HEADER, type ChannelTransports } from '../../wire-protocol/constants.js'
 import {
   STATUS_CODE_SUCCESS,
   STATUS_CODE_THROW_ABORT,
@@ -27,7 +29,7 @@ import {
 
 const method = 'POST'
 
-async function makeHttpRequest(callContext: {
+type CallContext = {
   telefuncUrl: string
   httpRequestBody: string | Blob
   telefunctionName: string
@@ -38,15 +40,21 @@ async function makeHttpRequest(callContext: {
   abort: CallAbort
   channel: { transports: ChannelTransports }
   requestCloseHandlers: CloseHandler[]
+  openPending: (() => Promise<void>) | null
   extensionResponseTypes: ReviverType<TypeContract, ClientReviverContext>[]
   connectionKey?: string
   channelIdleTimeout?: number
-}): Promise<unknown> {
+}
+
+async function makeHttpRequest(callContext: CallContext): Promise<unknown> {
   const isBinaryFrame = typeof callContext.httpRequestBody !== 'string'
   const requestKind = isBinaryFrame ? REQUEST_KIND.BINARY : REQUEST_KIND.TEXT
-  const requestUrl = callContext.session.requestUrl(requestKind)
   const contentType = isBinaryFrame ? { 'Content-Type': 'application/octet-stream' } : { 'Content-Type': 'text/plain' }
   const requestKindHeader = { [REQUEST_KIND_HEADER]: requestKind }
+  // Copied before anything is awaited: the app may change its `headers` object after the call.
+  const headers = { ...contentType, ...requestKindHeader, ...callContext.headers }
+  if (callContext.openPending) await callContext.openPending()
+  const requestUrl = callContext.session.requestUrl(requestKind)
   let response: Response
   try {
     const fetch = callContext.fetch ?? globalThis.fetch
@@ -54,11 +62,7 @@ async function makeHttpRequest(callContext: {
       method,
       body: callContext.httpRequestBody,
       credentials: 'same-origin',
-      headers: {
-        ...contentType,
-        ...requestKindHeader,
-        ...callContext.headers,
-      },
+      headers,
       signal: callContext.abort.signal,
     })
   } catch (err) {
@@ -74,7 +78,7 @@ async function makeHttpRequest(callContext: {
   const statusCode = response.status
 
   if (statusCode === STATUS_CODE_SUCCESS) {
-    const parsed = await parseResponse(response, callContext, getConnectionOptions(callContext))
+    const parsed = await parseResult(response, callContext)
     assertUsage(isObject(parsed) && 'ret' in parsed, wrongInstallation({ method, callContext }))
     return parsed.ret
   } else if (statusCode === STATUS_CODE_THROW_ABORT) {
@@ -121,6 +125,55 @@ async function makeHttpRequest(callContext: {
       }),
     )
   }
+}
+
+// ===== Result =====
+
+/** Parses what the telefunction returned. Only a result with a stream or a channel loads their code. */
+async function parseResult(response: Response, callContext: CallContext): Promise<unknown> {
+  const connection = getConnectionOptions(callContext)
+  const loaded = getRichCode()
+  if (loaded) return loaded.parseResponse(response, callContext, connection)
+
+  const contentType = response.headers.get('content-type') ?? ''
+  if (contentType.includes('application/octet-stream') || contentType.includes('text/event-stream')) {
+    const rich = await loadResultCode(response, callContext)
+    return rich.parseResponse(response, callContext, connection)
+  }
+
+  const body = await response.text()
+  if (mayContainWireType(body, callContext.extensionResponseTypes)) {
+    const rich = await loadResultCode(response, callContext)
+    return rich.reviveResponse(body, callContext, connection, null)
+  }
+  return parsePlainResult(body, callContext)
+}
+
+async function loadResultCode(response: Response, { abort }: CallContext): Promise<RichClientCode> {
+  try {
+    return await abort.race(loadRichCode())
+  } catch (err) {
+    // Nothing will read the body. Its `cancel()` rejects where the call's abort ended it.
+    response.body?.cancel().catch(() => {})
+    if (abort.signal.aborted) return abort.rejectCall()
+    abort.controller.abort()
+    throw err
+  }
+}
+
+/** Also true for a string of the app that holds a prefix: loading the code for it is harmless. */
+function mayContainWireType(body: string, extensionTypes: CallContext['extensionResponseTypes']): boolean {
+  return body.includes(SERIALIZER_PREFIX_START) || extensionTypes.some(({ prefix }) => body.includes(prefix))
+}
+
+function parsePlainResult(body: string, callContext: CallContext): unknown {
+  const parsed: unknown = parse(body)
+  if (isObject(parsed) && isObjectOrFunction(parsed.ret)) {
+    setAbortController(parsed.ret, callContext.abort.controller)
+    setCloseHandlers(parsed.ret, new WeakMap())
+    addExtraCloseHandlers(parsed.ret, callContext.requestCloseHandlers)
+  }
+  return parsed
 }
 
 // ===== Helpers =====

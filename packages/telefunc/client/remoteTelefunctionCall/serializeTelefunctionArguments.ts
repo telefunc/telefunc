@@ -7,16 +7,22 @@ import { hasProp } from '../../utils/hasProp.js'
 import { lowercaseFirstLetter } from '../../utils/lowercaseFirstLetter.js'
 import { createRequestReplacer } from '../../wire-protocol/values/client/request/registry.js'
 import { encodeRequestEnvelope } from '../../wire-protocol/wire/envelope.js'
-import { pumpClientProducerToChannel } from '../../wire-protocol/values/client/request/pumpToChannel.js'
-import { ClientChannel } from '../../wire-protocol/channel/client/ClientChannel.js'
+import { channelLifetime } from '../../wire-protocol/values/client/request/channelLifetime.js'
+import { getRichCode, loadRichCode, type RichClientCode } from '../../wire-protocol/values/client/code.js'
 import { getConnectionOptions } from './getConnectionOptions.js'
 import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
 import { makeAbortError } from './errors.js'
 import type { CallAbort } from './CallAbort.js'
 import { ownValue } from '../../wire-protocol/values/ownValue.js'
 import type { ChannelTransports, StreamTransport } from '../../wire-protocol/constants.js'
-import type { ReplacerType, TypeContract, ClientReplacerContext } from '../../wire-protocol/values/types.js'
+import type {
+  ReplacerType,
+  TypeContract,
+  ClientReplacerContext,
+  ChannelHandles,
+} from '../../wire-protocol/values/types.js'
 import { CloseHandler } from '../close.js'
+import type { ClientChannel } from '../../wire-protocol/channel/client/ClientChannel.js'
 import type { Session } from '../../wire-protocol/channel/client/Session.js'
 import { randomUuid } from '../../utils/randomUuid.js'
 import type { AbortError } from '../../shared/Abort.js'
@@ -36,11 +42,19 @@ type CallContext = {
   session: Session
 }
 
-type Replaced = { value: unknown; close: () => Promise<void> | void; abort: (abortError: AbortError) => void }
+type Replaced = { value: unknown } & ChannelHandles
+
+/** A channel that opens once its code loaded. */
+type PendingChannel = {
+  open: (rich: RichClientCode) => void
+  cancel: (abortError: AbortError) => void
+}
 
 type SerializeResult = {
   httpRequestBody: string | Blob
   requestCloseHandlers: CloseHandler[]
+  /** Opens the arguments' channels, to await before the request goes. Null where none is left to open. */
+  openPending: (() => Promise<void>) | null
 }
 
 /** `telefunctionArgs` stay out of `callContext`, which what the call returns may keep long after the call. */
@@ -71,6 +85,8 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
   const files: Blob[] = []
   const requestCloseHandlers: CloseHandler[] = []
   const replacedValues: Replaced[] = []
+  const pending: PendingChannel[] = []
+  const loaded = getRichCode()
 
   const replacer = createRequestReplacer(
     {
@@ -79,34 +95,104 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
         files.push(body)
         return index
       },
-      createChannel(opts) {
-        return new ClientChannel({ channelId: randomUuid(), ack: opts?.ack, connection })
+      createChannel<ClientToServer, ServerToClient>(
+        opts: { ack?: boolean } | undefined,
+        setup: (channel: ClientChannel<ClientToServer, ServerToClient>) => ChannelHandles | void,
+      ) {
+        const channelId = randomUuid()
+        const lifecycle = createChannelLifecycle(channelId)
+        const open = (rich: RichClientCode) => {
+          const channel = new rich.ClientChannel<ClientToServer, ServerToClient>({
+            channelId,
+            ack: opts?.ack,
+            connection,
+          })
+          lifecycle.bind(channelLifetime(channel))
+          const handles = setup(channel)
+          if (handles) lifecycle.bind(handles)
+        }
+        if (loaded) open(loaded)
+        else pending.push({ open, cancel() {} })
+        return lifecycle.result
       },
       sendStream(createProducer) {
-        return pumpClientProducerToChannel(createProducer, connection)
+        if (loaded) return loaded.pumpClientProducerToChannel(createProducer, connection)
+        // Locks the stream at once: the app can't read it while the code loads.
+        const producer = createProducer()
+        const channelId = randomUuid()
+        const lifecycle = createChannelLifecycle(channelId)
+        pending.push({
+          open: (rich) => lifecycle.bind(rich.pumpClientProducerToChannel(() => producer, connection, channelId)),
+          cancel: (abortError) => producer.cancel(abortError),
+        })
+        const { close, abort } = lifecycle.result
+        return { metadata: { channelId }, close, abort }
       },
     },
     (replaced) => replacedValues.push(replaced),
     callContext.extensionRequestTypes,
   )
+
+  /** The call won't be made: ends what its arguments opened, or were to open. */
+  const abandon = () => {
+    const abortError = makeAbortError(undefined, callContext)
+    for (const { cancel } of pending.splice(0)) cancel(abortError)
+    for (const { abort } of replacedValues) abort(abortError)
+  }
+
+  const ownValues = () => {
+    // Emptied, as `openPending` outlives the request: what stays in it is never collected.
+    for (const { value, close, abort } of replacedValues.splice(0)) {
+      // Track the user's actual value — when they drop all references to it, close.
+      // (Unlike the response side, we don't create a value here; the user already
+      //  holds the original, so it serves as its own GC anchor.)
+      assert(isObjectOrFunction(value))
+      ownValue(value, { close, abort }, { abort: callContext.abort, gcRegistry: callContext.session.gcRegistry })
+      requestCloseHandlers.push(close)
+    }
+  }
+
+  const openPending = async () => {
+    try {
+      const rich = await callContext.abort.race(loadRichCode())
+      if (callContext.abort.signal.aborted) throw makeAbortError(undefined, callContext)
+      for (const { open } of pending) open(rich)
+    } catch (err) {
+      abandon()
+      if (callContext.abort.signal.aborted) return callContext.abort.rejectCall()
+      throw err
+    }
+    pending.length = 0
+    ownValues()
+  }
+
   let dataMainSerialized: string
   try {
     dataMainSerialized = serialize(dataMain, callContext, replacer)
   } catch (err) {
-    // The call won't be made: abort channels created for arguments serialized before the failure.
-    for (const { abort } of replacedValues) abort(makeAbortError(undefined, callContext))
+    abandon()
     throw err
   }
-  for (const { value, close, abort } of replacedValues) {
-    // Track the user's actual value — when they drop all references to it, close.
-    // (Unlike the response side, we don't create a value here; the user already
-    //  holds the original, so it serves as its own GC anchor.)
-    assert(isObjectOrFunction(value))
-    ownValue(value, { close, abort }, { abort: callContext.abort, gcRegistry: callContext.session.gcRegistry })
-    requestCloseHandlers.push(close)
-  }
   const httpRequestBody = files.length > 0 ? encodeRequestEnvelope(dataMainSerialized, files) : dataMainSerialized
-  return { httpRequestBody, requestCloseHandlers }
+  if (pending.length > 0) return { httpRequestBody, requestCloseHandlers, openPending }
+  ownValues()
+  return { httpRequestBody, requestCloseHandlers, openPending: null }
+}
+
+/** The `close()` and `abort()` of a channel that may open later. Out of the value's scope: the GC registry holds
+ *  `close()` until the value is collected, so a `close()` that kept the value would keep it for good. */
+function createChannelLifecycle(channelId: string) {
+  let handles: ChannelHandles | null = null
+  return {
+    bind(opened: ChannelHandles) {
+      handles = opened
+    },
+    result: {
+      channelId,
+      close: () => handles?.close(),
+      abort: (abortError: AbortError) => handles?.abort(abortError),
+    },
+  }
 }
 
 type Replacer = Parameters<typeof stringify>[1] extends infer O ? (O extends { replacer?: infer R } ? R : never) : never
