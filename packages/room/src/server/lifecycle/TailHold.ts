@@ -1,14 +1,16 @@
 export { TailHold }
 export type { TailEntry, TailHoldOwner }
 
-import { unrefTimer } from 'telefunc/__internal'
+import { Fifo, heldFrameBytes, MemoryAccount, unrefTimer, utf8ByteLength } from 'telefunc/__internal'
+import { assert } from '../../utils/assert.js'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
-import { ROOM_TAIL_ATTACH_TIMEOUT_MS, ROOM_TAIL_HOLD_CODE_UNITS_MAX, ROOM_TAIL_HOLD_MAX } from '../common/constants.js'
+import { ROOM_TAIL_ATTACH_TIMEOUT_MS } from '../common/constants.js'
 import { reportDeliveryLost } from '../common/config.js'
 import type { OrderingInfo } from 'telefunc/__internal'
 assertIsNotBrowser()
 
 type TailEntry = { serialized: string; ord: OrderingInfo; from: string }
+type HeldEntry = { entry: TailEntry; bytes: number }
 
 /** The room or stub whose tail it holds. */
 interface TailHoldOwner {
@@ -23,20 +25,19 @@ type TailHoldOptions = {
   seed?: TailEntry[]
 }
 
-/** A bounded suffix of the recent text, held drop-oldest under both caps until its
- *  holder subscribes, or until its lease expires; what it drops is reported, once
- *  per hold, as a delivery Room lost. */
+/** The recent text, held within `config.channel.maxMemory` until its holder subscribes,
+ *  or until its lease expires. It drops its oldest to make room; what it drops is
+ *  reported, once per hold, as a delivery Room lost. */
 class TailHold {
   private readonly owner: TailHoldOwner
-  private readonly entries: TailEntry[]
-  private codeUnits = 0
+  private readonly account = new MemoryAccount({ shed: (toBytes) => this.shed(toBytes) })
+  private entries = new Fifo<HeldEntry>()
   private dropReported = false
   private readonly lease: ReturnType<typeof setTimeout>
 
   constructor({ owner, seed = [] }: TailHoldOptions) {
     this.owner = owner
-    this.entries = seed
-    for (const entry of seed) this.codeUnits += entry.serialized.length
+    for (const entry of seed) this.push(entry)
     this.lease = unrefTimer(
       setTimeout(() => {
         const held = this.entries.length
@@ -49,29 +50,34 @@ class TailHold {
               `within ${ROOM_TAIL_ATTACH_TIMEOUT_MS / 1000} s`,
           )
         }
+        this.end()
         owner.tailExpired()
       }, ROOM_TAIL_ATTACH_TIMEOUT_MS),
     )
   }
 
   push(entry: TailEntry): void {
-    if (entry.serialized.length > ROOM_TAIL_HOLD_CODE_UNITS_MAX) {
-      this.reportDrop(
-        `its tail dropped a message of more than ${ROOM_TAIL_HOLD_CODE_UNITS_MAX} UTF-16 code units, its cap`,
-      )
-      return
+    const bytes = heldFrameBytes(utf8ByteLength(entry.serialized))
+    while (!this.account.tryHold(bytes)) {
+      if (this.entries.length === 0) {
+        this.reportDrop('its tail dropped a message that does not fit within config.channel.maxMemory')
+        return
+      }
+      this.dropOldest()
     }
-    this.entries.push(entry)
-    this.codeUnits += entry.serialized.length
-    while (this.codeUnits > ROOM_TAIL_HOLD_CODE_UNITS_MAX || this.entries.length > ROOM_TAIL_HOLD_MAX) {
-      const dropped = this.entries.shift()
-      if (dropped === undefined) break
-      this.codeUnits -= dropped.serialized.length
-      this.reportDrop(
-        `its tail dropped its oldest message, to hold at most the last ${ROOM_TAIL_HOLD_MAX} messages and ` +
-          `${ROOM_TAIL_HOLD_CODE_UNITS_MAX} UTF-16 code units of them until a page subscribes`,
-      )
-    }
+    this.entries.push({ entry, bytes })
+  }
+
+  /** Frees its oldest messages when the server's channels need the memory. */
+  private shed(toBytes: number): void {
+    while (this.account.heldBytes > toBytes && this.entries.length > 0) this.dropOldest()
+  }
+
+  private dropOldest(): void {
+    const oldest = this.entries.shift()
+    assert(oldest)
+    this.account.letGo(oldest.bytes)
+    this.reportDrop('its tail dropped its oldest message to stay within config.channel.maxMemory')
   }
 
   private reportDrop(reason: string): void {
@@ -82,11 +88,15 @@ class TailHold {
 
   /** Ends the lease and hands over the held entries, oldest first. */
   take(): TailEntry[] {
+    const held: TailEntry[] = []
+    for (const { entry } of this.entries) held.push(entry)
     this.end()
-    return this.entries
+    return held
   }
 
   end(): void {
     clearTimeout(this.lease)
+    this.account.release()
+    this.entries = new Fifo()
   }
 }
