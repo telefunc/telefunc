@@ -1,4 +1,4 @@
-export { roomStatics, openRoomHandle }
+export { roomStatics }
 export type { ParticipantInfo, RoomGuardHooks, RoomGuards }
 
 import { assert, assertUsage } from '../utils/assert.js'
@@ -156,7 +156,7 @@ async function requireRoomMeta(store: RoomStore, id: string, config: RoomConfigR
   return stored
 }
 
-async function getOrCreateRoom(id: string, options: NormalizedRoomOptions, tail: boolean): Promise<ServerRoom> {
+async function getOrCreateRoom(id: string, options: NormalizedRoomOptions, tail: boolean): Promise<Room> {
   assertRoomId(id)
   // One account of the call's writes: the create's, or a cleanup it did before it found
   // the room open, and the reap that opening the room may do.
@@ -169,12 +169,6 @@ async function getOrCreateRoom(id: string, options: NormalizedRoomOptions, tail:
     if (tail) await ServerRoom.handleOf(room).startTail()
     return room
   })
-}
-
-/** The room `Room.open()` opens, with its handle. */
-async function openRoomHandle(id: string, options: NormalizedRoomOptions) {
-  const room = await getOrCreateRoom(id, options, false)
-  return { room, handle: ServerRoom.handleOf(room) }
 }
 
 /** A room's guards and after-hooks, typed by its participants' meta. */

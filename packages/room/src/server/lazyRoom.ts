@@ -15,7 +15,6 @@ import type {
   RoomSendReceipt,
 } from '../types.js'
 import type { ParticipantInfo, RoomGuards } from './roomStatics.js'
-import { OpeningRoom } from './OpeningRoom.js'
 import { loadRoomServer, loadedRoomServer, type RoomServer } from './load.js'
 import { assertUsage } from '../utils/assert.js'
 import { isObject } from 'telefunc/__internal'
@@ -45,7 +44,6 @@ type RoomStatic = {
   get: typeof get
   getOrCreate: typeof getOrCreate
   guard: typeof guard
-  open: typeof open
   join: typeof join
   list: typeof list
   setMeta(id: string, meta: RoomMeta): Promise<void>
@@ -173,26 +171,12 @@ function guard<
   P extends ParticipantMeta,
   Pub = unknown,
   Pres extends PresenceState = PresenceState,
->(room: Room<M, P, Pub, Pres> | OpeningRoom, guards: RoomGuards<P>): void
-function guard(room: Room | OpeningRoom, guards: RoomGuards): void {
-  if (OpeningRoom.isOpeningRoom(room)) return room._onceOpen((opened) => guard(opened, guards))
+>(room: Room<M, P, Pub, Pres>, guards: RoomGuards<P>): void
+function guard(room: Room, guards: RoomGuards): void {
   const server = loadedRoomServer()
   // Only Room's server code makes a room.
   assertUsage(server !== undefined, ROOM_GUARD_USAGE)
   server.roomStatics.guard(room, guards)
-}
-
-/** Like `getOrCreate()`, without waiting: for an extension that sends a room along with a value it replaces, which it
- *  can't do later. Its page gets a `Room`, whose subscriptions take effect once the room is open. On the server only
- *  `Room.guard()` accepts it. */
-function open(id: string, options?: RoomOptions): OpeningRoom {
-  const normalized = normalizeRoomOptions(options)
-  return new OpeningRoom(id, openRoomHandle(id, normalized))
-}
-
-async function openRoomHandle(id: string, options: NormalizedRoomOptions) {
-  const server = await loadRoomServer()
-  return await server.openRoomHandle(id, options)
 }
 
 type NormalizedRoomOptions = { meta: RoomMeta; emptyTimeout: number; departureTimeout: number }
@@ -231,5 +215,4 @@ const Room: RoomStatic = {
   send,
   getParticipants,
   guard,
-  open,
 }
