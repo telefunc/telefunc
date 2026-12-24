@@ -77,7 +77,7 @@ async function parseResponse(
       body = await readText(response, callContext.abort)
     }
   } catch (err) {
-    for (const close of callContext.requestCloseHandlers) close()
+    for (const close of callContext.requestCloseHandlers) void close()
     throw err
   }
   return reviveResponse(body, callContext, connection, streamReader)
