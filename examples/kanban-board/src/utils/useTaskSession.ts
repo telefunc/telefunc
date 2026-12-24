@@ -1,77 +1,62 @@
 export { useTaskSession }
 
-import { useEffect, useRef, useState } from 'react'
-import { Abort, close } from 'telefunc/client'
+import { useEffect, useState } from 'react'
+import { skipToken, useQuery } from '@tanstack/react-query'
+import { Abort } from 'telefunc/client'
 import '@telefunc/yjs/client'
-import type * as Y from 'yjs'
 import type { Awareness } from 'y-protocols/awareness'
 import { animalColors, type Peer } from '../board'
 import type { Joined } from '../Presence'
 import { api } from '../useBoard'
 
-type LiveSession = { doc: Y.Doc; awareness: Awareness }
-
 /** Opens a task's `@telefunc/yjs` `Y.Doc` + `Awareness`, tracks active peers, and sets the board's editing badge. */
 function useTaskSession(taskId: string | undefined, joined: Joined | undefined) {
-  const identityRef = useRef(joined?.me.identity)
-  identityRef.current = joined?.me.identity
-  const [session, setSession] = useState<LiveSession>()
-  const [loadError, setLoadError] = useState<string>()
-  const [retryKey, setRetryKey] = useState(0)
-  const [peers, setPeers] = useState<Peer[]>([])
+  const name = joined?.me.identity ?? undefined
+  // `main.tsx` closes the session once the query cache drops it.
+  const {
+    data: session,
+    error,
+    refetch,
+  } = useQuery({
+    queryKey: ['task-doc', taskId],
+    queryFn: taskId ? () => api.openTask({ id: taskId, user: name }) : skipToken,
+    staleTime: 'static',
+    gcTime: 0,
+    retry: false,
+  })
+  const awareness = session?.awareness
 
-  // Keyed on `taskId` and explicit retry only so a late Room join never resets unsaved edits.
-  useEffect(() => {
-    if (!taskId) return
-    let cancelled = false
-    let opened: LiveSession | undefined
-    let stopPeers: (() => void) | undefined
-    setSession(undefined)
-    setLoadError(undefined)
-    setPeers([])
-    async function open(id: string) {
-      try {
-        const result = await api.openTask({ id, user: identityRef.current ?? undefined })
-        if (cancelled) {
-          void close(result)
-          return
-        }
-        opened = result
-        setSession(result)
-        const syncPeers = () => setPeers(readPeers(result.awareness))
-        syncPeers()
-        result.awareness.on('change', syncPeers)
-        stopPeers = () => result.awareness.off('change', syncPeers)
-      } catch (err) {
-        if (!cancelled) {
-          setLoadError(
-            err instanceof Abort && typeof err.abortValue === 'string'
-              ? err.abortValue
-              : "Couldn't open the live editor. Check your connection and try again.",
-          )
-        }
-      }
-    }
-    void open(taskId)
-    return () => {
-      cancelled = true
-      stopPeers?.()
-      if (opened) void close(opened)
-    }
-  }, [taskId, retryKey])
-
-  // Announce the card editing badge on the board room and align caret identity if the room connects later.
   useEffect(() => {
     if (!taskId || !joined) return
     joined.me.updatePresence({ editing: { taskId } })
-    const name = joined.me.identity
-    if (session && name && (session.awareness.getLocalState()?.user as { name?: string } | undefined)?.name !== name) {
-      session.awareness.setLocalStateField('user', { name, ...animalColors(name) })
-    }
     return () => joined.me.updatePresence({ editing: undefined })
-  }, [taskId, joined, session])
+  }, [taskId, joined])
 
-  return { session, loadError, peers, retry: () => setRetryKey((k) => k + 1) }
+  // The board's room may connect after the task has opened.
+  useEffect(() => {
+    if (awareness && name && awareness.getLocalState()?.user?.name !== name) {
+      awareness.setLocalStateField('user', { name, ...animalColors(name) })
+    }
+  }, [awareness, name])
+
+  return {
+    session,
+    loadError: error ? loadErrorMessage(error) : undefined,
+    peers: usePeers(awareness),
+    retry: () => void refetch(),
+  }
+}
+
+function usePeers(awareness: Awareness | undefined): Peer[] {
+  const [peers, setPeers] = useState<Peer[]>([])
+  useEffect(() => {
+    if (!awareness) return
+    const update = () => setPeers(readPeers(awareness))
+    update()
+    awareness.on('change', update)
+    return () => awareness.off('change', update)
+  }, [awareness])
+  return peers
 }
 
 function readPeers(awareness: Awareness): Peer[] {
@@ -84,4 +69,9 @@ function readPeers(awareness: Awareness): Peer[] {
     }
   }
   return peers
+}
+
+function loadErrorMessage(err: Error): string {
+  if (err instanceof Abort && typeof err.abortValue === 'string') return err.abortValue
+  return "Couldn't open the live editor. Check your connection and try again."
 }

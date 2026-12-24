@@ -92,7 +92,7 @@ function Board({ boardId }: { boardId: string }) {
   const { data: { room, me } } = useSuspenseQuery({
     queryKey: ['room', boardId],
     queryFn: () => api.joinBoard(boardId),
-    staleTime: Infinity,
+    staleTime: 'static',
   })
 
   // Online avatars + live cursors and drag previews via room presence.
@@ -110,14 +110,15 @@ function TaskEditor({ taskId }: { taskId: string }) {
   const { data: { doc, awareness } } = useSuspenseQuery({
     queryKey: ['task-doc', taskId],
     queryFn: () => api.openTask({ id: taskId }),
-    staleTime: Infinity,
+    staleTime: 'static',
+    gcTime: 0,
   })
 
   const editor = useEditor({
     extensions: [
       StarterKit.configure({ undoRedo: false }),
       Collaboration.configure({ document: doc, field: 'description' }),
-      CollaborationCaret.configure({ provider: { awareness } }),
+      CollaborationCaret.configure({ provider: { awareness }, user: awareness.getLocalState()?.user }),
     ],
   })
 

@@ -3,6 +3,7 @@ import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { close } from 'telefunc/client'
 import { Board } from './Board'
 
 const BOARD_ID = /^[a-z0-9][a-z0-9-]{2,39}$/
@@ -10,6 +11,11 @@ const BOARD_ID = /^[a-z0-9][a-z0-9-]{2,39}$/
 type Theme = 'light' | 'dark'
 
 const queryClient = new QueryClient()
+// Leaving a task takes the visitor off its list of editors.
+queryClient.getQueryCache().subscribe(({ type, query }) => {
+  const { data } = query.state
+  if (type === 'removed' && query.queryKey[0] === 'task-doc' && data) void close(data)
+})
 
 function App() {
   const [boardId, setBoardId] = useState(boardIdOfUrl)

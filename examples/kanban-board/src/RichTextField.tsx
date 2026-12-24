@@ -80,7 +80,11 @@ function RichTextField({
               }),
             ]),
         Collaboration.configure({ document: doc, field }),
-        CollaborationCaret.configure({ provider: { awareness }, render: renderCaret }),
+        CollaborationCaret.configure({
+          provider: { awareness },
+          user: awareness.getLocalState()?.user,
+          render: renderCaret,
+        }),
         ...(placeholder ? [Placeholder.configure({ placeholder })] : []),
       ],
       editorProps: {
