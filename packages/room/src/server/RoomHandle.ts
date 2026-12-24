@@ -326,6 +326,8 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
   /** A view opened before the room was: its page gets the members and the meta as events. */
   openStubLate({ page, ...options }: Omit<RoomStubOptions, 'room' | 'roster'> & { page: string }): RoomStub {
     const stub = new RoomStub({ ...options, room: this, roster: this.roster })
+    // A page that left while the room opened would hold it for good
+    if (stub.end.isClosed) return stub
     this.attachStub(stub, page)
     this.roster.sendTo(stub)
     return stub

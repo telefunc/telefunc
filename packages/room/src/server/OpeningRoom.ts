@@ -53,7 +53,9 @@ class OpeningRoom {
       reportRoomError(err)
       end.endSubscriptionFailed(err)
     })
-    return { channelId: end.id, roomId: this.id, meta: [], closed: false, metaSeq: 0, members: [] }
+    // Before every stored meta, the initial one included
+    const metaSeq = -1
+    return { channelId: end.id, roomId: this.id, meta: [], closed: false, metaSeq, members: [] }
   }
 }
 
