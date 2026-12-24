@@ -101,7 +101,7 @@ async function reviveResponse(
   connection: ClientConnectionOptions,
   bodyStreamReader: InlineStreamReader | null,
 ): Promise<unknown> {
-  const closeHandlers = new WeakMap<object, () => void>()
+  const closeHandlers = new WeakMap<object, CloseHandler>()
 
   const pendingValues: PendingValue<unknown>[] = []
   let demuxer: FrameDemuxer | undefined
@@ -110,6 +110,11 @@ async function reviveResponse(
       const close = closeHandlers.get(owner)
       assert(close)
       closeHandlers.set(child, close)
+    },
+    async closeValue(value) {
+      const close = closeHandlers.get(value)
+      assert(close)
+      await close()
     },
     createChannel(opts) {
       return new ClientChannel({
@@ -143,7 +148,7 @@ async function reviveResponse(
 
   const allCloseHandlers = [...callContext.requestCloseHandlers]
   const handOut: HandOut = (revived) => {
-    const { value, abort, close, closeCall, onEnd } = revived
+    const { value, unwrapped, abort, close, closeCall, onEnd } = revived
     // An adopted value keeps exact identity and shares its tracked owner's lifecycle.
     if (isObjectOrFunction(value) && closeHandlers.has(value)) return value
     allCloseHandlers.push(close)
@@ -158,14 +163,15 @@ async function reviveResponse(
     }
 
     assert(isObjectOrFunction(value))
-    const wrapper = wrapProxy(value)
+    let handedOut = value
+    if (!unwrapped) handedOut = wrapProxy(value)
     // A call's promise may resolve to a generator, which `close()` ends once the wrapper is collected
-    if (isPendingCall(value)) tetherResolved(value, wrapper)
+    if (isPendingCall(value)) tetherResolved(value, handedOut)
     const owner = { abort: callContext.abort, gcRegistry: connection.session.gcRegistry }
-    ownValue(wrapper, { close, abort, onEnd }, owner)
-    closeHandlers.set(wrapper, closeCall ?? close)
+    ownValue(handedOut, { close, abort, onEnd }, owner)
+    closeHandlers.set(handedOut, closeCall ?? close)
     // This is what the user gets
-    return wrapper
+    return handedOut
   }
 
   let parsed: unknown

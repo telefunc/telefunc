@@ -1,6 +1,7 @@
 export { ClientRoomHandle }
 export type { ClientRoomEvent, ClientRoomHandleOptions }
 
+import { Tick } from 'telefunc/__internal'
 import { assert, assertUsage } from '../utils/assert.js'
 import type { ChannelPublishAck, ChannelPublishInfo, ClientBroadcast } from 'telefunc/__internal'
 import { EVERY_MEMBER, EVERY_TRACK, decodeBinaryFrame, type BinaryWantChange } from '../shared/binary.js'
@@ -26,7 +27,6 @@ import { departureCause } from '../shared/RoomModel.js'
 import { RoomState, type RoomStateOwner, type WantChange } from '../shared/RoomState.js'
 import { RoomRemotes } from '../shared/RoomView.js'
 import { ROOM_TRACK_WANTS_MAX } from '../shared/constants.js'
-import { PresenceTick } from '../shared/PresenceTick.js'
 import { publishAck, roomResultValue } from '../shared/errors.js'
 import { RoomMirror } from './RoomMirror.js'
 import { PresenceWant } from './PresenceWant.js'
@@ -76,7 +76,7 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
   /** Whose presence it wants: the last part of its want. */
   private readonly presence: PresenceWant
   /** Sends its members' presence at most once per interval, each member's newest. */
-  private readonly presenceTick = new PresenceTick(() => this.sendPresence())
+  private readonly presenceTick = new Tick(() => this.sendPresence())
 
   constructor({ end, snapshot }: ClientRoomHandleOptions) {
     this.end = end

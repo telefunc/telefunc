@@ -1,120 +1,110 @@
-export { yjsExtension }
-
+import type { ParticipantMeta, Room, RoomMeta } from '@telefunc/room'
+import '@telefunc/room/client'
 import { config } from 'telefunc/client'
 import type { ClientReviverContext, ReviverType, TelefuncClientExtension } from 'telefunc/client'
-import { getOrCreate, isObject, tetherWrapperTo, untether } from 'telefunc/__internal'
+import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate, removeAwarenessStates } from 'y-protocols/awareness'
+import { createDecoder } from 'lib0/decoding'
 import * as Y from 'yjs'
-import { Awareness } from 'y-protocols/awareness'
-import {
-  SERIALIZER_PREFIX_YAWARENESS,
-  SERIALIZER_PREFIX_YDOC,
-  fromBase64,
-  getGlobalObject,
-  wireChannelAwareness,
-  wireChannelDoc,
-  type AwarenessContract,
-  type DocContract,
-} from './shared.js'
-
-const docsByResponse = getGlobalObject('revivedDocs', () => new WeakMap<object, Map<string, Y.Doc>>())
-
-function mirrorMap<K, V>(map: Map<K, V>, getPeer: () => Map<K, V> | undefined): void {
-  map.set = function (key: K, value: V) {
-    Map.prototype.set.call(this, key, value)
-    const peer = getPeer()
-    if (peer) Map.prototype.set.call(peer, key, value)
-    return this
-  }
-  map.delete = function (key: K) {
-    const removed = Map.prototype.delete.call(this, key)
-    const peer = getPeer()
-    if (peer) Map.prototype.delete.call(peer, key)
-    return removed
-  }
-  map.clear = function () {
-    Map.prototype.clear.call(this)
-    const peer = getPeer()
-    if (peer) Map.prototype.clear.call(peer)
-  }
-}
-
-// One response reviving `{ doc, awareness }` shares the same `Y.Doc` regardless of property order.
-function getOrCreateRevivedDoc(context: ClientReviverContext, docKey: string, guid: string): Y.Doc {
-  let map = docsByResponse.get(context)
-  if (!map) {
-    map = new Map<string, Y.Doc>()
-    docsByResponse.set(context, map)
-  }
-  return getOrCreate(map, docKey, () => new Y.Doc({ guid }))
-}
-
-// === Server→client revivers ===
+import { AWARENESS_PREFIX, DOC_PREFIX } from './contracts.js'
+import type { AwarenessContract, AwarenessPresence, DocContract } from './contracts.js'
+import { readMessage, updateMessage } from './syncMessages.js'
 
 const docReviver: ReviverType<DocContract, ClientReviverContext> = {
-  prefix: SERIALIZER_PREFIX_YDOC,
-  revive(metadata, context) {
-    const channel = context.createChannel({ channelId: metadata.channelId, ack: false })
-    const doc = getOrCreateRevivedDoc(context, metadata.docKey, metadata.guid)
-    if (metadata.initialState) Y.applyUpdate(doc, fromBase64(metadata.initialState), 'remote')
-    const wire = wireChannelDoc(doc, channel, Boolean(metadata.readOnly))
-    return { value: doc, close: wire.close, abort: wire.abort, onEnd: wire.onEnd }
+  prefix: DOC_PREFIX,
+  revive({ channelId, guid, update }, context) {
+    const doc = new Y.Doc({ guid })
+    const channel = context.createChannel({ channelId })
+    Y.applyUpdate(doc, update, channel)
+
+    doc.on('update', (update, origin) => {
+      if (origin !== channel && !channel.isClosed) void channel.sendBinary(updateMessage(update))
+    })
+    channel.listenBinary(
+      whileHeld(doc, (doc, message) => {
+        readMessage(doc, createDecoder(message), { origin: channel })
+      }),
+    )
+    // How Yjs tells the page that nothing syncs the doc any longer
+    channel.onClose(whileHeld(doc, (doc) => doc.destroy()))
+
+    return {
+      value: doc,
+      // Yjs compares docs by identity, as in `new UndoManager(doc)`
+      unwrapped: true,
+      async close() {
+        await channel.close()
+      },
+      abort: (error) => channel.abort(error.abortValue, error.message),
+      onEnd: (callback) => channel.onClose(callback),
+    }
   },
 }
 
-const awarenessReviver: ReviverType<AwarenessContract, ClientReviverContext> = {
-  prefix: SERIALIZER_PREFIX_YAWARENESS,
-  revive(metadata, context) {
-    const channel = context.createChannel({ channelId: metadata.channelId, ack: false })
-    const doc = getOrCreateRevivedDoc(context, metadata.docKey, metadata.guid)
+type AwarenessRoom = Room<RoomMeta, ParticipantMeta, unknown, AwarenessPresence>
+
+const awarenessReviver: ReviverType<AwarenessContract<AwarenessRoom>, ClientReviverContext> = {
+  prefix: AWARENESS_PREFIX,
+  revive({ doc, state, room }, context) {
     const awareness = new Awareness(doc)
-    // Keeping only the Awareness wrapper must keep its paired Y.Doc wrapper synced.
-    tetherWrapperTo(awareness, doc)
-    // Expose `getStates()` as a weakly cached real Map mirrored both ways with `awareness.states` so `structuredClone()` and direct Map mutations match native y-protocols while dropping the view still allows GC despite y-protocols' 3s timer.
-    let statesViewRef: WeakRef<Map<number, Record<string, any>>> | undefined
-    mirrorMap(awareness.states, () => statesViewRef?.deref())
-    awareness.getStates = () => {
-      let view = statesViewRef?.deref()
-      if (!view) {
-        view = new Map(awareness.states)
-        mirrorMap(view, () => awareness.states)
-        statesViewRef = new WeakRef(view)
-      }
-      return view
+    awareness.setLocalState(state)
+    // The room knows who is online, so nobody needs to repeat an unchanged state, nor times out for not doing so
+    clearInterval(awareness._checkInterval)
+
+    room.onPresence(whileHeld(awareness, showPresence))
+    void sharePresence(awareness, room)
+    const destroy = whileHeld(awareness, (awareness) => awareness.destroy())
+    room.onClose(destroy)
+
+    return {
+      value: awareness,
+      // Its doc holds the awareness itself, so a page that keeps only the doc stays online
+      unwrapped: true,
+      close: () => context.closeValue(room),
+      abort: destroy,
+      onEnd: (callback) => room.onClose(callback),
     }
-    const origGetLocalState = awareness.getLocalState.bind(awareness)
-    awareness.getLocalState = () => {
-      const state = origGetLocalState()
-      if (isObject(state)) untether(state)
-      return state
-    }
-    if (metadata.localState !== undefined) {
-      awareness.setLocalState(metadata.localState)
-      // Preserve server-seeded `user` when TipTap CollaborationCaret mounts with its exact blank default `{ name: null, color: null }`.
-      const origSetField = awareness.setLocalStateField.bind(awareness)
-      awareness.setLocalStateField = (field: string, value: any) => {
-        if (
-          field === 'user' &&
-          isObject(value) &&
-          value.name === null &&
-          value.color === null &&
-          Object.keys(value).length === 2 &&
-          awareness.getLocalState()?.user
-        ) {
-          return
-        }
-        origSetField(field, value)
-      }
-    }
-    const wire = wireChannelAwareness(awareness, channel)
-    return { value: awareness, close: wire.close, abort: wire.abort, onEnd: wire.onEnd }
   },
 }
 
-// === Extension registration ===
+/** Calls `act` on `target` until the page dropped it, which a callback that held it would prevent. */
+function whileHeld<T extends object, Args extends unknown[]>(target: T, act: (target: T, ...args: Args) => void) {
+  const ref = new WeakRef(target)
+  return (...args: Args) => {
+    const held = ref.deref()
+    if (held) act(held, ...args)
+  }
+}
 
-const yjsExtension = {
+/** Shows everyone in the room as online, and nobody else. */
+function showPresence(awareness: Awareness, presence: readonly { state: AwarenessPresence }[]): void {
+  const online = new Set([awareness.clientID])
+  for (const { state } of presence) {
+    online.add(state.clientID)
+    applyAwarenessUpdate(awareness, state.update, 'room')
+  }
+  const offline = [...awareness.getStates().keys()].filter((id) => !online.has(id))
+  removeAwarenessStates(awareness, offline, 'room')
+  // Someone back after a lost connection has the same clock, which would otherwise be ignored as old
+  for (const id of offline) awareness.meta.delete(id)
+}
+
+/** Joins the room, and keeps the page's own state there as its presence. */
+async function sharePresence(awareness: Awareness, room: AwarenessRoom): Promise<void> {
+  let me: Awaited<ReturnType<AwarenessRoom['join']>>
+  try {
+    me = await room.join()
+  } catch {
+    return // The room closed first, which `room.onClose` hears
+  }
+  const { clientID } = awareness
+  const share = () => me.setPresence({ clientID, update: encodeAwarenessUpdate(awareness, [clientID]) })
+  awareness.on('change', (_changes: unknown, origin: unknown) => {
+    if (origin === 'local') share()
+  })
+  share()
+}
+
+config.extensions.push({
   name: '@telefunc/yjs',
   responseTypes: [awarenessReviver, docReviver],
-} satisfies TelefuncClientExtension
-
-config.extensions.push(yjsExtension)
+} satisfies TelefuncClientExtension)

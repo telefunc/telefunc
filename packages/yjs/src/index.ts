@@ -1,1 +1,1 @@
-export { readOnly } from './shared.js'
+export { readOnly } from './readOnly.js'

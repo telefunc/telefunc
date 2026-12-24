@@ -428,6 +428,13 @@ function bodyOf(payload: string | Uint8Array, info: WirePublishInfo, stream: str
   return body
 }
 
+type SubscribeOptions = {
+  signal?: AbortSignal
+  /** Called each time the subscription takes effect: at first, and again after its backend lost it. What was published
+   *  in between is missing. */
+  onOpen?: () => void
+}
+
 const Broadcast = {
   /** Serializes `data` as JSON: bytes go through `publishBinary()`. */
   publish<U = unknown>(
@@ -441,8 +448,8 @@ const Broadcast = {
   },
   /** Receive `(data, info)` for each publish to `key`, in effect once it gets
    *  what any server publishes to `key`. */
-  subscribe<U = unknown>(key: string, callback: BroadcastListener<U>, options?: { signal?: AbortSignal }): Unsubscribe {
-    return subscribeRoute({ key, kind: 'text' }, decodePublish<U>, callback, options?.signal)
+  subscribe<U = unknown>(key: string, callback: BroadcastListener<U>, options?: SubscribeOptions): Unsubscribe {
+    return subscribeRoute({ key, kind: 'text' }, decodePublish<U>, callback, options)
   },
   publishBinary(
     key: string,
@@ -454,8 +461,8 @@ const Broadcast = {
     return publishOnPlane({ key, kind: 'binary' }, payload)
   },
   /** As `subscribe()`, for binary publishes. */
-  subscribeBinary(key: string, callback: BroadcastBinaryListener, options?: { signal?: AbortSignal }): Unsubscribe {
-    return subscribeRoute({ key, kind: 'binary' }, ownBytes, callback, options?.signal)
+  subscribeBinary(key: string, callback: BroadcastBinaryListener, options?: SubscribeOptions): Unsubscribe {
+    return subscribeRoute({ key, kind: 'binary' }, ownBytes, callback, options)
   },
 }
 
@@ -467,7 +474,7 @@ function subscribeRoute<Kind extends BroadcastKind, Data>(
   route: BroadcastRoute<Kind>,
   decode: (payload: BroadcastPayload<Kind>) => Data,
   callback: (data: Data, info: ChannelPublishInfo) => unknown,
-  signal: AbortSignal | undefined,
+  { signal, onOpen }: SubscribeOptions = {},
 ): Unsubscribe {
   if (signal?.aborted) return unsubscribeOf(() => {})
   assertBroadcastKey(route.key)
@@ -478,7 +485,10 @@ function subscribeRoute<Kind extends BroadcastKind, Data>(
       const info = { key: route.key, seq, timestamp }
       invokeChannelListener(callback, [decode(payload), info], reportStaticListenerError)
     },
-    onReady: () => outcome.settle(true),
+    onReady: () => {
+      outcome.settle(true)
+      if (onOpen) invokeChannelListener(onOpen, [], reportStaticListenerError)
+    },
     // An `opened` that resolved stays resolved.
     onFailed: (err) => {
       outcome.settle(err)

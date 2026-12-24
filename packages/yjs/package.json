@@ -1,7 +1,7 @@
 {
   "name": "@telefunc/yjs",
   "version": "0.1.0",
-  "description": "Yjs Doc and Awareness support for Telefunc — return native Y.Doc and Awareness objects from telefunctions and sync them across browsers and servers.",
+  "description": "Yjs for Telefunc: return a Y.Doc and Awareness from a telefunction and share them between browsers and servers.",
   "homepage": "https://github.com/telefunc/telefunc/tree/main/packages/yjs#readme",
   "repository": {
     "type": "git",
@@ -45,15 +45,20 @@
     "build": "tsc",
     "dev": "tsc --watch"
   },
+  "dependencies": {
+    "lib0": "^0.2.85"
+  },
   "peerDependencies": {
+    "@telefunc/room": ">=0.1.0",
     "telefunc": ">=0.4.3",
-    "yjs": ">=13.0.0",
-    "y-protocols": ">=1.0.0"
+    "y-protocols": ">=1.0.6",
+    "yjs": ">=13.6.0"
   },
   "devDependencies": {
+    "@telefunc/room": "workspace:*",
     "telefunc": "workspace:*",
-    "yjs": "^13.6.33",
+    "typescript": "^7.0.2",
     "y-protocols": "^1.0.7",
-    "typescript": "^7.0.2"
+    "yjs": "^13.6.33"
   }
 }

@@ -1,5 +1,6 @@
 export { LoneMember }
 
+import { Tick } from 'telefunc/__internal'
 import type { ChannelPublishAck, ClientBroadcast } from 'telefunc/__internal'
 import {
   inboxMessageFromWire,
@@ -19,7 +20,6 @@ import { deliverDm, request, sendFrame } from './stubChannel.js'
 import { RoomMirror } from './RoomMirror.js'
 import { PresenceWant } from './PresenceWant.js'
 import { heldPresenceChanged, holdMember, ownMember, roomsOf } from './page.js'
-import { PresenceTick } from '../shared/PresenceTick.js'
 import { assertUsage } from '../utils/assert.js'
 import type { LeaveCause, Sender } from '../types.js'
 
@@ -42,7 +42,7 @@ class LoneMember implements PageLink, RoomStateOwner {
   /** Whose presence it wants: its channel's want. */
   private readonly presence: PresenceWant
   /** Sends its participant's presence at most once per interval, the newest. */
-  private readonly presenceTick = new PresenceTick(() => this.sendPresence())
+  private readonly presenceTick = new Tick(() => this.sendPresence())
   /** Monotonic counter of client-side presence writes, used to discard
    *  stale server presence notices. */
   private presenceSeq = 0
