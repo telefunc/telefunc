@@ -99,6 +99,11 @@ class MemberAttempt extends DriverAttempt {
     this.transition('lost')
   }
 
+  /** Its route's presence lapsed, which its member reports: it may have missed messages. */
+  missed(): void {
+    if (this.state() === 'ready') this.transition('lost')
+  }
+
   /** Its route's presence failed to record, with `reason`. */
   failed(reason: unknown): void {
     this.transition('closed', reason)
@@ -263,6 +268,7 @@ class CloudflareBroadcastMember {
         memberRoute.lapsed = true
         const reason = 'the subscription expired, so messages may have been missed'
         reportBroadcastDeliveryLost(memberRoute.route.key, reason)
+        memberRoute.attempt?.missed()
       }
       // A hold that isn't registered was overtaken by a later write of
       // this DO's on the route: its release.

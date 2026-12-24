@@ -57,13 +57,11 @@ class TransportBroadcastDriver implements BroadcastDriver {
 
   subscribe(route: BroadcastRoute, receiver: BackendReceiver): DriverAttempt {
     let attempt: ListenAttempt | undefined
-    let last: number | undefined
+    let last: TransportReceipt | undefined
     const deliver = (payload: BroadcastPayload, info: TransportReceipt) => {
       const ordering = checkOrdering(info)
-      const { seq } = ordering
-      // Neither the next message nor a repeat of the last: the broker may have dropped some.
-      if (last !== undefined && seq !== last + 1 && seq !== last) attempt?.missed()
-      last = seq
+      if (last && !follows(ordering, last)) attempt?.missed()
+      last = ordering
       receiver.deliver(payload, ordering)
     }
     let listening: BroadcastUnsubscribe
@@ -143,6 +141,12 @@ type Confirming = { attempt: ListenAttempt | null }
  *  purpose, which isn't reported, while a refusal always is. */
 function refusal(err: unknown): unknown {
   return err ?? new Error('config.broadcast.transport refused the listener with no error')
+}
+
+/** Whether `next` is the message after `last`, or `last` again: otherwise the broker may have dropped some. */
+function follows(next: TransportReceipt, last: TransportReceipt): boolean {
+  if (next.seq === last.seq) return next.timestamp === last.timestamp
+  return next.seq === last.seq + 1
 }
 
 function checkOrdering<Receipt extends TransportReceipt>(ordering: Receipt): Receipt {
