@@ -20,15 +20,21 @@ const docReviver: ReviverType<DocContract, ClientReviverContext> = {
       if (origin !== channel) void channel.sendBinary(updateMessage(update))
     }
     doc.on('update', onUpdate)
-    channel.listenBinary((message) => void readMessage(doc, createDecoder(message), { origin: channel }))
+    const docRef = new WeakRef(doc)
+    channel.listenBinary((message) => {
+      const doc = docRef.deref()
+      if (doc) readMessage(doc, createDecoder(message), { origin: channel })
+    })
     // How Yjs tells the page that nothing syncs the doc any longer
-    channel.onClose(() => doc.destroy())
+    channel.onClose(() => docRef.deref()?.destroy())
 
     return {
       value: doc,
-      close: () => {
-        doc.off('update', onUpdate)
-        return channel.close().then(() => {})
+      // Yjs compares docs by identity, as in `new UndoManager(doc)`
+      unwrapped: true,
+      async close() {
+        docRef.deref()?.off('update', onUpdate)
+        await channel.close()
       },
       abort: (error) => channel.abort(error.abortValue, error.message),
       onEnd: (callback) => channel.onClose(callback),
@@ -42,44 +48,61 @@ const awarenessReviver: ReviverType<AwarenessContract<AwarenessRoom>, ClientRevi
   prefix: AWARENESS_PREFIX,
   revive({ doc, state, room }, context) {
     const awareness = new Awareness(doc)
-    const { clientID } = awareness
     awareness.setLocalState(state)
     // The room knows who is online, so nobody needs to repeat an unchanged state, nor times out for not doing so
     clearInterval(awareness._checkInterval)
 
+    const awarenessRef = new WeakRef(awareness)
     room.onPresence((presence) => {
-      const online = new Set([clientID])
-      for (const { state } of presence) {
-        online.add(state.clientID)
-        applyAwarenessUpdate(awareness, state.update, room)
-      }
-      const offline = [...awareness.getStates().keys()].filter((id) => !online.has(id))
-      removeAwarenessStates(awareness, offline, room)
-      // Someone back after a lost connection has the same clock, which would otherwise be ignored as old
-      for (const id of offline) awareness.meta.delete(id)
+      const awareness = awarenessRef.deref()
+      if (awareness) applyPresence(awareness, presence)
     })
-    room.join().then(
-      (me) => {
-        const share = () => me.setPresence({ clientID, update: encodeAwarenessUpdate(awareness, [clientID]) })
-        const onChange = (_changes: unknown, origin: unknown) => {
-          if (origin === 'local') share()
-        }
-        awareness.on('change', onChange)
-        me.onLeave(() => awareness.off('change', onChange))
-        share()
-      },
-      // The room closed first, which `room.onClose` hears
-      () => {},
-    )
-    room.onClose(() => awareness.destroy())
+    void shareLocalState(awarenessRef, room)
+    room.onClose(() => awarenessRef.deref()?.destroy())
 
     return {
       value: awareness,
+      unwrapped: true,
       close: () => context.closeValue(room),
-      abort: () => awareness.destroy(),
+      abort: () => awarenessRef.deref()?.destroy(),
       onEnd: (callback) => room.onClose(callback),
     }
   },
+}
+
+/** Shows everyone in the room as online, and nobody else. */
+function applyPresence(awareness: Awareness, presence: readonly { state: AwarenessPresence }[]): void {
+  const online = new Set([awareness.clientID])
+  for (const { state } of presence) {
+    online.add(state.clientID)
+    applyAwarenessUpdate(awareness, state.update, 'room')
+  }
+  const offline = [...awareness.getStates().keys()].filter((id) => !online.has(id))
+  removeAwarenessStates(awareness, offline, 'room')
+  // Someone back after a lost connection has the same clock, which would otherwise be ignored as old
+  for (const id of offline) awareness.meta.delete(id)
+}
+
+/** Joins the room, then shares the local state there and each change of it. */
+async function shareLocalState(awarenessRef: WeakRef<Awareness>, room: AwarenessRoom): Promise<void> {
+  let me: Awaited<ReturnType<AwarenessRoom['join']>>
+  try {
+    me = await room.join()
+  } catch {
+    return // The room closed first, which `room.onClose` hears
+  }
+  const awareness = awarenessRef.deref()
+  if (!awareness) return
+  const { clientID } = awareness
+  const share = (awareness: Awareness) =>
+    me.setPresence({ clientID, update: encodeAwarenessUpdate(awareness, [clientID]) })
+  const onChange = (_changes: unknown, origin: unknown) => {
+    const awareness = awarenessRef.deref()
+    if (awareness && origin === 'local') share(awareness)
+  }
+  awareness.on('change', onChange)
+  me.onLeave(() => awarenessRef.deref()?.off('change', onChange))
+  share(awareness)
 }
 
 config.extensions.push({

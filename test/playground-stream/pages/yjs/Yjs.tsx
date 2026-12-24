@@ -2,7 +2,7 @@ export { YjsDemo }
 
 import React, { useEffect, useRef, useState } from 'react'
 import type { Awareness } from 'y-protocols/awareness'
-import type * as Y from 'yjs'
+import * as Y from 'yjs'
 import { close } from 'telefunc/client'
 import { onOpenDoc, onOpenReadOnly } from './Yjs.telefunc'
 
@@ -83,6 +83,7 @@ function YjsDemo() {
     const textToAdd = new URLSearchParams(location.search).get('write') ?? 'hello'
     const text = session.doc.getText('content')
     text.insert(text.length, textToAdd)
+    if (textToAdd === 'hello') session.awareness.setLocalStateField('user', { name: 'Alice (editing)' })
   }
 
   async function runLeave() {
@@ -119,6 +120,9 @@ function YjsDemo() {
     try {
       await waitFor(() => peerNames(b.awareness).includes('Writer'))
       const mapA = a.doc.getMap<string>('items')
+      const undoManager = new Y.UndoManager(a.doc)
+      mapA.set('undone', 'v0')
+      undoManager.undo()
       mapA.set('k1', 'v1')
       mapA.set('k2', 'v2')
       mapA.set('k3', 'v3')

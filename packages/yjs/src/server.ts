@@ -18,7 +18,9 @@ const docReplacer: ReplacerType<DocContract, ServerReplacerContext> = {
     serverDoc.connect(channel, { readOnly: isReadOnly(doc) })
     return {
       metadata: { channelId: channel.id, guid: doc.guid, update: Y.encodeStateAsUpdate(serverDoc.doc) },
-      close: () => channel.close().then(() => {}),
+      async close() {
+        await channel.close()
+      },
       abort: (error) => channel.abort(error.abortValue),
     }
   },

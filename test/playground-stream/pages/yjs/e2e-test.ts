@@ -37,6 +37,7 @@ function testYjs() {
       await autoRetry(async () => {
         const resB = await getPageResult(pageB)
         expect(resB.text).toBe('hello')
+        expect(resB.peers).deep.equal(['Alice (editing)', 'Bob'])
       })
 
       await pageB.click('#test-yjs-write')
@@ -74,7 +75,7 @@ function testYjs() {
     })
   })
 
-  test('yjs: queued updates flush before immediate close()', async () => {
+  test('yjs: an undo on the whole doc and queued updates flush before immediate close()', async () => {
     await navigate(`${getServerUrl()}/yjs`)
     await page.click('#test-yjs-flush-close')
     await autoRetry(async () => {
