@@ -89,6 +89,7 @@ class Tally {
     alias: Alias,
     { old, now, surely, several }: { old?: Row; now?: Row; surely: boolean; several: boolean },
   ): boolean {
+    const { rule } = this.shape
     const touched: string[] = []
     for (const [source, { alias: sourceAlias, columns }] of this.shape.sources.entries()) {
       if (sourceAlias !== alias) continue
@@ -112,7 +113,13 @@ class Tally {
         )
       if ((old && !before) || (now && !after)) return true
       // Counted where it was.
-      if (surely && samePlace(before, after)) continue
+      if (surely && before && samePlace(before, after)) {
+        if (rule.kind === 'groups' && rule.otherColumns) {
+          this.countAt(before)
+          touched.push(before.group)
+        }
+        continue
+      }
       if (before) {
         const counted = this.countAt(before)
         counted.lo = Math.max(0, counted.lo - 1)
@@ -155,7 +162,7 @@ class Tally {
     for (const test of rule.having) present = and(present, this.holds(test, counts))
     if (differs(present)) return true
     if (!shown) return false
-    if (rule.otherOutputs) return true
+    if (rule.otherAggregates || rule.otherColumns) return true
     return rule.outputs.some(({ aggregate, hidden }) => {
       const value = shown[hidden]
       assert(value !== undefined)

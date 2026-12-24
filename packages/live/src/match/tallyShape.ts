@@ -34,10 +34,12 @@ type GroupRule = {
   grouped: boolean
   /** The hidden columns holding each result row's group columns. */
   groupHidden: number[]
-  /** `min`, `max` and `count(DISTINCT)` in the select list, and the hidden column holding each value. */
+  /** `min`, `max` and `count(DISTINCT)` in the select list or `ORDER BY`, and the hidden column holding each value. */
   outputs: { aggregate: ColumnAggregate; hidden: number }[]
-  /** Another aggregate is in the select list: any change to its group can change it. */
-  otherOutputs: boolean
+  /** Another aggregate is in either: a row entering or leaving its group can change it. */
+  otherAggregates: boolean
+  /** Either uses a column the groups don't share and `outputs` doesn't hold: any change to a row can change its group. */
+  otherColumns: boolean
   /** `HAVING`, as comparisons that all hold. */
   having: Comparison[]
 }
@@ -114,9 +116,13 @@ function analyzeGroups(select: Node, context: TallyContext): TallyAnalysis | und
   const qualified = (c: Column) => `${quote(alias.name)}.${quote(c.name)}`
   const hiddenColumns = columns.map((c) => dialect.text(qualified(c), c))
   const outputs: GroupRule['outputs'] = []
-  let otherOutputs = false
-  for (const target of select.targetList as Node[]) {
-    const value = target.ResTarget.val
+  let otherAggregates = false
+  let otherColumns = false
+  const targets = (select.targetList as Node[]).map((target) => target.ResTarget)
+  const sorts = ((select.sortClause ?? []) as Node[]).map((sort) => sort.SortBy.node as Node)
+  // A name `ORDER BY` shares with the select list is that value.
+  const sortedBy = sorts.filter((node) => !targets.some((target) => target.name && target.name === onlyName(node)))
+  for (const value of [...targets.map((target) => target.val as Node), ...sortedBy]) {
     const aggregate = aggregateOf(value, counted)
     if (aggregate && aggregate.kind !== 'count') {
       const c = qualified(columnAt(columns, aggregate.column))
@@ -126,12 +132,16 @@ function analyzeGroups(select: Node, context: TallyContext): TallyAnalysis | und
     }
     const calls = callsIn(value, context.aggregates)
     if (calls.window) return undefined
-    otherOutputs ||= calls.aggregate
+    otherAggregates ||= calls.aggregate
+    otherColumns ||= columnsIn(value).some((ref) => {
+      const c = columnOf(ref)
+      return !c || !columns.slice(0, counted.groupColumns).includes(c)
+    })
   }
   const having = havingOf(select, counted, context.operands)
   if (!having) return undefined
-  // `count`, `sum` and `avg` alone change with any row of their group: the counts can't rule anything out.
-  if (having.length === 0 && outputs.length === 0) return undefined
+  // Without `HAVING`, each group is in the result: the counts can't rule out a change to what they don't hold.
+  if (having.length === 0 && (otherColumns || outputs.length === 0)) return undefined
 
   const from = dialect.fromClauseAt(context.text, select.fromClause[0].RangeVar.location)
   if (!from) return undefined
@@ -141,7 +151,7 @@ function analyzeGroups(select: Node, context: TallyContext): TallyAnalysis | und
   return {
     shape: {
       sources: [source],
-      rule: { kind: 'groups', grouped: groupColumns > 0, groupHidden, outputs, otherOutputs, having },
+      rule: { kind: 'groups', grouped: groupColumns > 0, groupHidden, outputs, otherAggregates, otherColumns, having },
     },
     hiddenColumns,
     query: countsQuery([source], [from.text], dialect),
@@ -200,6 +210,22 @@ function callsIn(node: Node, aggregates: ReadonlySet<string>): { window: boolean
     return true
   })
   return calls
+}
+
+/** The column references in `node`. */
+function columnsIn(node: Node): Node[] {
+  const refs: Node[] = []
+  walk(node, (key, value) => {
+    if (key === 'ColumnRef') refs.push({ ColumnRef: value })
+    return true
+  })
+  return refs
+}
+
+/** The name `node` is, when it's an unqualified one. */
+function onlyName(node: Node): string | undefined {
+  const [name, ...more] = names(node.ColumnRef?.fields ?? [])
+  return more.length === 0 ? name : undefined
 }
 
 /** `HAVING` as comparisons of aggregates with operands; `undefined` when one isn't. */

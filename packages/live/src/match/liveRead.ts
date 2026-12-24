@@ -178,7 +178,7 @@ class LiveRead {
     if (old && wasInResult(result, alias, old)) return true
     if (now && this.mayEnter(result, alias, now, matching.inserted)) return true
     // A row leaving from before the page moves the page.
-    return old !== undefined && offset !== undefined && this.sortsBefore(alias, old, result.first)
+    return old !== undefined && offset !== undefined && this.maySortBefore(alias, old, result.first)
   }
 
   /** A row of a subquery filling columns of the outer rows: it changes them when it was or is tied to one. */
@@ -208,7 +208,7 @@ class LiveRead {
     }
     if (!alias.joins.every((join) => mayHavePartner(result, join, row, inserted))) return false
     if (!result.full) return true
-    return this.sortsBefore(alias, row, result.last, true)
+    return this.maySortBefore(alias, row, result.last)
   }
 
   /** A row of a `SELECT DISTINCT` of `columns`: its values enter when no row had them, leave when it was their last
@@ -228,7 +228,7 @@ class LiveRead {
     if (newSurely && before === after) return false
     // Values before the page, whose last row may have left.
     const count = tuples.get(before)
-    if (count === undefined) return this.shape.offset !== undefined && this.sortsBefore(alias, old, first)
+    if (count === undefined) return this.shape.offset !== undefined && this.maySortBefore(alias, old, first)
     if (several) return true
     const left = count - 1
     tuples.set(before, left)
@@ -266,8 +266,8 @@ class LiveRead {
     return old !== undefined && before !== null && !(newSurely && before === after)
   }
 
-  /** Whether `row` sorts before the boundary row (or ties with it, when `orEqual`). Unknown order counts as before. */
-  private sortsBefore(alias: Alias, row: Row, boundary: HiddenValue[] | undefined, orEqual = false): boolean {
+  /** Whether `row` may sort before the boundary row, as one that ties with it or whose order is unknown may. */
+  private maySortBefore(alias: Alias, row: Row, boundary: HiddenValue[] | undefined): boolean {
     const keys = this.shape.sort
     if (!keys || !boundary || keys.some((k) => k.alias !== alias)) return true
     for (const [i, key] of keys.entries()) {
@@ -275,7 +275,7 @@ class LiveRead {
       if (order === undefined) return true
       if (order !== 0) return order < 0
     }
-    return orEqual
+    return true
   }
 
   /** `seedRow`: the seeds, when no row carries them. */
