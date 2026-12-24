@@ -23,7 +23,7 @@ import { Abort, getContext } from 'telefunc'
 
 export async function onOpenDoc(docId: string) {
   const { user } = getContext()
-  if (!user) throw Abort()
+  if (!user || !(await canOpen(user, docId))) throw Abort()
 
   return new Y.Doc({ guid: `doc:${docId}` })
 }
