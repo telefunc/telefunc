@@ -18,6 +18,9 @@ type Count = { source: number; texts: (string | null)[]; lo: number; hi: number 
  *  columns, and its hidden columns when the read returned it. */
 type Group = { texts: (string | null)[]; counts: Map<string, Count>; shown?: HiddenValue[] }
 
+/** How many rows of a group have a value of one column: its text, the first of several equal ones (`severalTexts`). */
+type ValueCount = { text: string; severalTexts: boolean; lo: number; hi: number }
+
 /** Where a row is counted. */
 type Place = { group: string; entry: string; source: number; texts: (string | null)[] }
 
@@ -163,6 +166,7 @@ class Tally {
     if (differs(present)) return true
     if (!shown) return false
     if (rule.otherAggregates || rule.otherColumns) return true
+    if (rule.groupHidden.some((i) => new Set(counts.map((c) => c.texts[i])).size > 1)) return true
     return rule.outputs.some(({ aggregate, hidden }) => {
       const value = shown[hidden]
       assert(value !== undefined)
@@ -195,11 +199,14 @@ class Tally {
     }
     const extreme = this.extreme(aggregate, counts)
     if (!extreme || extreme.value === null || shown === null) return extreme?.value === shown
-    return compareValues(extreme.value, shown, this.columnOf(aggregate)) === 0
+    return !extreme.severalTexts && compareValues(extreme.value, shown, this.columnOf(aggregate)) === 0
   }
 
-  /** The `min` or `max`, when it can only be one value. */
-  private extreme(aggregate: ColumnAggregate, counts: Count[]): { value: string | null } | undefined {
+  /** The `min` or `max`, when it can only be one value; `severalTexts`, when rows had it as different texts. */
+  private extreme(
+    aggregate: ColumnAggregate,
+    counts: Count[],
+  ): { value: string | null; severalTexts: boolean } | undefined {
     const column = this.columnOf(aggregate)
     const sign = aggregate.kind === 'max' ? 1 : -1
     const beats = (a: string, b: string) => {
@@ -208,7 +215,7 @@ class Tally {
     }
     const values = this.values(aggregate.column, counts)
     let possible = false
-    let best: { text: string } | undefined
+    let best: ValueCount | undefined
     for (const v of values.values()) {
       if (v.hi <= 0) continue
       possible = true
@@ -218,10 +225,10 @@ class Tally {
       if (better === undefined) return undefined
       if (better) best = v
     }
-    if (!best) return possible ? undefined : { value: null }
+    if (!best) return possible ? undefined : { value: null, severalTexts: false }
     // A value that may still be there and would win leaves it open.
     for (const v of values.values()) if (v.hi > 0 && v !== best && beats(v.text, best.text) !== false) return undefined
-    return { value: best.text }
+    return { value: best.text, severalTexts: best.severalTexts }
   }
 
   /** How many distinct values `count(DISTINCT)` may count. */
@@ -236,15 +243,16 @@ class Tally {
   }
 
   /** The non-`NULL` values of `column` in a group, by key, with their counts. */
-  private values(column: number, counts: Count[]): Map<string, { text: string; lo: number; hi: number }> {
-    const values = new Map<string, { text: string; lo: number; hi: number }>()
+  private values(column: number, counts: Count[]): Map<string, ValueCount> {
+    const values = new Map<string, ValueCount>()
     const type = this.columnAt(column)
     for (const { texts, lo, hi } of counts) {
       const text = texts[column]
       if (text === null || text === undefined) continue
       const key = valueKey(text, type)
       assert(key !== undefined)
-      const value = values.get(key) ?? { text, lo: 0, hi: 0 }
+      const value = values.get(key) ?? { text, severalTexts: false, lo: 0, hi: 0 }
+      value.severalTexts ||= value.text !== text
       value.lo += lo
       value.hi += hi
       values.set(key, value)
@@ -274,9 +282,9 @@ class Tally {
     if (texts.some((t) => t === undefined)) return undefined
     const { columns, groupColumns } = this.sourceAt(source)
     const group = tupleKey(columns.slice(0, groupColumns), texts.slice(0, groupColumns))
-    const rest = tupleKey(columns.slice(groupColumns), texts.slice(groupColumns))
-    if (group === undefined || rest === undefined) return undefined
-    return { group, entry: `${source}:${rest}`, source, texts: texts as (string | null)[] }
+    // The counts are by text: equal values may show differently (`1.0` and `1.00`).
+    if (group === undefined || tupleKey(columns, texts) === undefined) return undefined
+    return { group, entry: `${source}:${JSON.stringify(texts)}`, source, texts: texts as (string | null)[] }
   }
 
   private groupAt(key: string, texts: (string | null)[]): Group {

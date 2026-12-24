@@ -68,8 +68,10 @@ const POSTGRES_RAW_READS: Record<string, RawRead> = {
     sql`select id from users where id = any (select user_id from todos where priority = ${high}) order by id`,
 }
 
-/** Reads in SQLite's SQL only: `due` holds `NULL`s. */
+/** Reads in SQLite's SQL only: `due` holds `NULL`s, `nick` ignores case. */
 const SQLITE_RAW_READS: Record<string, RawRead> = {
+  // Nicks equal but for their case are one group, shown as one of them.
+  nickGroups: (sql) => sql`select nick from users where id > 0 group by nick order by max(id)`,
   dueDistinct: (sql, { low }) => sql`select id from todos where due is distinct from ${low} order by id`,
 }
 

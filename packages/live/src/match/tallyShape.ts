@@ -34,7 +34,8 @@ type GroupRule = {
   grouped: boolean
   /** The hidden columns holding each result row's group columns. */
   groupHidden: number[]
-  /** `min`, `max` and `count(DISTINCT)` in the select list or `ORDER BY`, and the hidden column holding each value. */
+  /** `min`, `max` and `count(DISTINCT)` in the select list or `ORDER BY`, alone or in an expression, and the hidden column
+   *  holding each value. */
   outputs: { aggregate: ColumnAggregate; hidden: number }[]
   /** Another aggregate is in either: a row entering or leaving its group can change it. */
   otherAggregates: boolean
@@ -118,26 +119,31 @@ function analyzeGroups(select: Node, context: TallyContext): TallyAnalysis | und
   const outputs: GroupRule['outputs'] = []
   let otherAggregates = false
   let otherColumns = false
+  let windowed = false
   const targets = (select.targetList as Node[]).map((target) => target.ResTarget)
   const sorts = ((select.sortClause ?? []) as Node[]).map((sort) => sort.SortBy.node as Node)
   // A name `ORDER BY` shares with the select list is that value.
   const sortedBy = sorts.filter((node) => !targets.some((target) => target.name && target.name === onlyName(node)))
   for (const value of [...targets.map((target) => target.val as Node), ...sortedBy]) {
-    const aggregate = aggregateOf(value, counted)
-    if (aggregate && aggregate.kind !== 'count') {
-      const c = qualified(columnAt(columns, aggregate.column))
-      const call = aggregate.kind === 'countDistinct' ? `count(DISTINCT ${c})` : `${aggregate.kind}(${c})`
-      outputs.push({ aggregate, hidden: hiddenColumns.push(dialect.text(call)) - 1 })
-      continue
-    }
-    const calls = callsIn(value, context.aggregates)
-    if (calls.window) return undefined
-    otherAggregates ||= calls.aggregate
-    otherColumns ||= columnsIn(value).some((ref) => {
-      const c = columnOf(ref)
-      return !c || !columns.slice(0, counted.groupColumns).includes(c)
+    walk(value, (key, node) => {
+      if (key === 'ColumnRef') {
+        const c = columnOf({ ColumnRef: node })
+        otherColumns ||= !c || !columns.slice(0, counted.groupColumns).includes(c)
+      }
+      if (key !== 'FuncCall') return true
+      const aggregate = aggregateOf({ FuncCall: node }, counted)
+      if (aggregate && aggregate.kind !== 'count') {
+        const c = qualified(columnAt(columns, aggregate.column))
+        const call = aggregate.kind === 'countDistinct' ? `count(DISTINCT ${c})` : `${aggregate.kind}(${c})`
+        outputs.push({ aggregate, hidden: hiddenColumns.push(dialect.text(call)) - 1 })
+        return false
+      }
+      windowed ||= Boolean(node.over)
+      otherAggregates ||= isAggregateCall(node, context.aggregates)
+      return true
     })
   }
+  if (windowed) return undefined
   const having = havingOf(select, counted, context.operands)
   if (!having) return undefined
   // Without `HAVING`, each group is in the result: the counts can't rule out a change to what they don't hold.
@@ -198,28 +204,6 @@ function onlyColumnOf(call: Node, counted: Counted): Column | undefined {
 function countedIndex(c: Column, { columns, groupColumns }: Counted): number {
   const known = columns.indexOf(c, groupColumns)
   return known !== -1 ? known : columns.push(c) - 1
-}
-
-/** Whether `node` calls a window function, and whether it calls an aggregate. */
-function callsIn(node: Node, aggregates: ReadonlySet<string>): { window: boolean; aggregate: boolean } {
-  const calls = { window: false, aggregate: false }
-  walk(node, (key, call) => {
-    if (key !== 'FuncCall') return true
-    if (call.over) calls.window = true
-    if (isAggregateCall(call, aggregates)) calls.aggregate = true
-    return true
-  })
-  return calls
-}
-
-/** The column references in `node`. */
-function columnsIn(node: Node): Node[] {
-  const refs: Node[] = []
-  walk(node, (key, value) => {
-    if (key === 'ColumnRef') refs.push({ ColumnRef: value })
-    return true
-  })
-  return refs
 }
 
 /** The name `node` is, when it's an unqualified one. */
