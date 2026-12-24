@@ -63,27 +63,32 @@ async function parseResponse(
   const contentType = response.headers.get('content-type') ?? ''
   const isStreaming = contentType.includes('application/octet-stream') || contentType.includes('text/event-stream')
 
-  // HTTP streaming (binary / SSE)
-  if (isStreaming) {
-    assert(response.body)
-    const reader = response.body.getReader() as ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>
-    const streamReader = new InlineStreamReader(reader, callContext, contentType.includes('text/event-stream'))
-    const metaText = textDecoder.decode(await streamReader.readMetadata())
-    return reviveResponse(metaText, callContext, connection, streamReader)
+  let body: string
+  let streamReader: InlineStreamReader | null = null
+  try {
+    if (isStreaming) {
+      // HTTP streaming (binary / SSE)
+      assert(response.body)
+      const reader = response.body.getReader() as ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>
+      streamReader = new InlineStreamReader(reader, callContext, contentType.includes('text/event-stream'))
+      body = textDecoder.decode(await streamReader.readMetadata())
+    } else {
+      // Text response: plain or channel-pump streaming (each streaming value owns its own channel).
+      body = await readText(response, callContext.abort)
+    }
+  } catch (err) {
+    for (const close of callContext.requestCloseHandlers) close()
+    throw err
   }
-
-  // Text response: plain or channel-pump streaming (each streaming value owns its own channel).
-  const body = await readText(response, callContext)
-  return reviveResponse(body, callContext, connection, null)
+  return reviveResponse(body, callContext, connection, streamReader)
 }
 
-async function readText(response: Response, { abort, requestCloseHandlers }: CallContext): Promise<string> {
+async function readText(response: Response, abort: CallAbort): Promise<string> {
   try {
     return await response.text()
   } catch {
     if (abort.signal.aborted) return await abort.rejectCall()
     // The connection was lost during the download.
-    for (const close of requestCloseHandlers) close()
     throw new ConnectionError()
   }
 }
