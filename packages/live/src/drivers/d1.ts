@@ -25,8 +25,6 @@ type D1 = D1Session & {
   withSession?(...args: unknown[]): D1Session
 }
 
-const CAPTURED = Symbol.for('@telefunc/live/captured')
-
 function isD1(client: object): client is D1 {
   return 'prepare' in client && 'batch' in client && 'exec' in client && !('transaction' in client)
 }
@@ -34,8 +32,6 @@ function isD1(client: object): client is D1 {
 /** Captures every statement of a D1 database. D1 runs each statement, and each `batch()`, as a transaction of its
  *  own, whichever request sends it: the database is the connection. */
 function captureD1(db: D1, live: LiveDatabase): void {
-  if (CAPTURED in db) return
-  Object.defineProperty(db, CAPTURED, { value: true, configurable: true })
   const exec = db.exec.bind(db)
   const ready = captureSession(db, db, live)
   db.exec = async (text) => {

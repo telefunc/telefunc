@@ -71,7 +71,6 @@ type Target = {
   shared: boolean
 }
 
-const CAPTURED = Symbol.for('@telefunc/live/captured')
 /** How many postgres.js clients were captured: each is numbered, its transactions and reserved connections with it. Two
  *  clients may turn rows into results apart (`transform`, `types`): their reads share no result. */
 const clients = processWide('postgresJsClients', () => ({ count: 0 }))
@@ -93,8 +92,6 @@ function postgresJsConnectionTarget({ options }: PostgresJs): string {
 
 /** Captures every statement of a postgres.js `sql`: its own, and those of its transactions and reserved connections. */
 function capturePostgresJs(sql: PostgresJs, live: LiveDatabase): void {
-  if (CAPTURED in sql) return
-  Object.defineProperty(sql, CAPTURED, { value: true, configurable: true })
   const targets = captureQueries(Object.getPrototypeOf(sql.unsafe('')))
   // With one connection, a `BEGIN` sent through `sql` holds for the statements after it.
   const target: Target = {

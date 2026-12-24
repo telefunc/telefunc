@@ -27,7 +27,6 @@ type BetterSqlite3 = {
   readonly memory: boolean
 }
 
-const CAPTURED = Symbol.for('@telefunc/live/captured')
 const BEHAVIORS: Behavior[] = ['default', 'deferred', 'immediate', 'exclusive']
 const MODES = ['raw', 'pluck', 'expand', 'safeIntegers'] as const
 
@@ -37,7 +36,6 @@ function isBetterSqlite3(client: object): client is BetterSqlite3 {
 
 /** Captures every statement of a better-sqlite3 database, which is its one connection. */
 function captureBetterSqlite3(db: BetterSqlite3, live: LiveDatabase): void {
-  if (CAPTURED in db) return
   const prepare = db.prepare.bind(db)
   const exec = db.exec.bind(db)
   const pragma = db.pragma.bind(db)
@@ -57,7 +55,6 @@ function captureBetterSqlite3(db: BetterSqlite3, live: LiveDatabase): void {
     },
     live,
   )
-  Object.defineProperty(db, CAPTURED, { value: true, configurable: true })
 
   db.prepare = (text: string) => {
     const prepared = prepare(text)

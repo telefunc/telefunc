@@ -168,25 +168,16 @@ function callsVolatile(node: unknown, catalog: Catalog): boolean {
  *  nor calls a window function, nor one returning a set, which makes a row none or several (in `ORDER BY` too). */
 function isRowsRead(select: Node, catalog: Catalog): boolean {
   if (select.groupClause || select.havingClause || select.windowClause) return false
-  if (mayReturnSet(select.targetList, catalog) || mayReturnSet(select.sortClause, catalog)) return false
   let rows = true
   walk([select.targetList, select.sortClause], (key, value) => {
-    if (key === 'FuncCall' && (value.over || isAggregateCall(value, catalog.aggregates))) rows = false
+    if (key === 'FuncCall') {
+      const name = names(value.funcname).at(-1) ?? ''
+      if (value.over || isAggregateCall(value, catalog.aggregates) || catalog.setReturningFunctions.has(name))
+        rows = false
+    }
     return key !== 'SubLink'
   })
   return rows
-}
-
-/** Whether `node` calls one of `Catalog.setReturningFunctions` outside its subqueries. */
-function mayReturnSet(node: unknown, catalog: Catalog): boolean {
-  let calls = false
-  walk(node, (key, value) => {
-    // By its name without a schema.
-    const [name] = key === 'FuncCall' ? names(value.funcname).slice(-1) : []
-    if (name !== undefined && catalog.setReturningFunctions.has(name)) calls = true
-    return key !== 'SubLink'
-  })
-  return calls
 }
 
 /** What the app's functions `node` calls read (`Catalog.functionReads`): every table for one whose body doesn't tell. */

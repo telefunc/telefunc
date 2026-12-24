@@ -1,4 +1,4 @@
-export { names, unqualifiedName, walk, tablesIn, isAggregateCall, splitAnd, quote }
+export { names, unqualifiedName, walk, tablesIn, isAggregateCall, splitAnd, quote, sqlString }
 export type { Node, RangeVar }
 
 import { assert } from '../util/assert.js'
@@ -61,4 +61,9 @@ function splitAnd(node: Node | undefined): Node[] {
 /** `identifier` as a quoted SQL identifier. */
 function quote(identifier: string): string {
   return `"${identifier.replace(/"/g, '""')}"`
+}
+
+/** `text` as a string in a statement. */
+function sqlString(text: string): string {
+  return `'${text.replace(/'/g, "''")}'`
 }

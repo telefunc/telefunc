@@ -161,6 +161,11 @@ describe('watch()', () => {
   it('starts each refetch at least REFETCH_WINDOW ms after the fetch before, when its value went stale while it ran', async () => {
     client = new QueryClient()
     const { call, values, startedAt, returns, hold } = telefunction()
+    // `watch()` starts its window between this and `startedAt`.
+    const fetchedAt: number[] = []
+    const stopTiming = client.getQueryCache().subscribe((event) => {
+      if (event.type === 'updated' && event.action.type === 'fetch') fetchedAt.push(performance.now())
+    })
     const observer = new QueryObserver(client, { queryKey: ['todos'], queryFn: watch(call), staleTime: Infinity })
     const stop = observer.subscribe(() => {})
     await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(1))
@@ -175,9 +180,10 @@ describe('watch()', () => {
     await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(3))
     await afterRefetchWindow()
     expect(values).toHaveLength(3)
-    expect(at(startedAt, 1) - at(startedAt, 0)).toBeGreaterThanOrEqual(REFETCH_WINDOW - 1)
-    expect(at(startedAt, 2) - at(startedAt, 1)).toBeGreaterThanOrEqual(REFETCH_WINDOW - 1)
+    expect(at(startedAt, 1) - at(fetchedAt, 0)).toBeGreaterThanOrEqual(REFETCH_WINDOW)
+    expect(at(startedAt, 2) - at(fetchedAt, 1)).toBeGreaterThanOrEqual(REFETCH_WINDOW)
     stop()
+    stopTiming()
   })
 
   it('marks a query no observer shows for the next mount once its Live went stale, and closes it, fetching nothing', async () => {

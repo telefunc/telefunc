@@ -172,13 +172,13 @@ class LiveRead {
   private topChanged(result: Result, alias: TopAlias, matching: Matching): boolean {
     const { old, now } = matching
     if (now) growSeeds(result.seeds, alias, now)
-    const { distinct, offset } = this.shape
+    const { distinct } = this.shape
     if (distinct) return this.distinctChanged(result, alias, distinct.columns, matching)
     if (this.staysOutside(result, alias, matching)) return false
     if (old && wasInResult(result, alias, old)) return true
     if (now && this.mayEnter(result, alias, now, matching.inserted)) return true
     // A row leaving from before the page moves the page.
-    return old !== undefined && offset !== undefined && this.maySortBefore(alias, old, result.first)
+    return old !== undefined && result.skipped && this.maySortBefore(alias, old, result.first)
   }
 
   /** A row of a subquery filling columns of the outer rows: it changes them when it was or is tied to one. */
@@ -219,7 +219,7 @@ class LiveRead {
     columns: { column: Column }[],
     { old, now, newSurely, several }: Matching,
   ): boolean {
-    const { tuples, first } = result
+    const { tuples, first, skipped } = result
     const before = old && rowKey(columns, old)
     const after = now && rowKey(columns, now)
     if (now && (after === undefined || !tuples.has(after)) && this.mayEnter(result, alias, now, false)) return true
@@ -228,7 +228,7 @@ class LiveRead {
     if (newSurely && before === after) return false
     // Values before the page, whose last row may have left.
     const count = tuples.get(before)
-    if (count === undefined) return this.shape.offset !== undefined && this.maySortBefore(alias, old, first)
+    if (count === undefined) return skipped && this.maySortBefore(alias, old, first)
     if (several) return true
     const left = count - 1
     tuples.set(before, left)
@@ -244,7 +244,7 @@ class LiveRead {
     if (now && after !== null && !inResult(result, after, column, hidden)) return true
     if (before === undefined || before === null || (newSurely && before === after)) return false
     // An outer row before the page that loses its last row moves the page.
-    if (!inResult(result, before, column, hidden)) return this.shape.offset !== undefined
+    if (!inResult(result, before, column, hidden)) return result.skipped
     if (several) return true
     const counts = result.counts.get(alias.countHidden)
     assert(counts)
@@ -261,8 +261,7 @@ class LiveRead {
     const before = old?.[column.name]
     const after = now?.[column.name]
     // An outer row the page doesn't hold was already out, or past the page; with an `OFFSET`, maybe before it.
-    const offset = this.shape.offset !== undefined
-    if (now && after !== null && (offset || inResult(result, after, column, hidden))) return true
+    if (now && after !== null && (result.skipped || inResult(result, after, column, hidden))) return true
     return old !== undefined && before !== null && !(newSurely && before === after)
   }
 

@@ -37,7 +37,6 @@ type Libsql = {
   readonly protocol: string
 }
 
-const CAPTURED = Symbol.for('@telefunc/live/captured')
 /** What a write that returns no rows of its own answers: SQLite's, not the `RETURNING` of ours it was sent with. As
  *  text, so that no `intMode` turns them into what the caller's result doesn't hold. */
 const WRITE_INFO = 'SELECT CAST(changes() AS TEXT), CAST(last_insert_rowid() AS TEXT)'
@@ -60,12 +59,10 @@ type Planned = { app: { sql: string; args: Args }; statement: AppStatement }
  * calls take turns, a read letting the next start once it's planned.
  */
 function captureLibsql(client: Libsql, live: LiveDatabase): void {
-  if (CAPTURED in client) return
   assertUsage(
     client.protocol === 'file',
     `live…() follows a local libSQL database (a file: URL) only, not one at a ${client.protocol}: URL.`,
   )
-  Object.defineProperty(client, CAPTURED, { value: true, configurable: true })
   const execute = client.execute.bind(client)
   const batch = client.batch.bind(client)
   const migrate = client.migrate.bind(client)

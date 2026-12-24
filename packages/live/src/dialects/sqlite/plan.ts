@@ -3,7 +3,7 @@ export { planSqlite, planPragma }
 import type { Catalog, Table, Written } from '../../core/catalog.js'
 import { alsoWrites, cascadesOf, tablesChangedBy } from '../../core/effects.js'
 import { topLevel } from '../../core/dialect.js'
-import { quote } from '../../core/tree.js'
+import { quote, sqlString } from '../../core/tree.js'
 import { HIDDEN_PREFIX, type TableSet } from '../../core/vocabulary.js'
 import { assert } from '../../util/assert.js'
 import {
@@ -344,7 +344,7 @@ function literalOf(expression: Ast): string | undefined {
   const value = expression.Value?.value
   if (typeof value?.Placeholder === 'string') return value.Placeholder
   if (value?.Number) return String(value.Number[0])
-  if (typeof value?.SingleQuotedString === 'string') return `'${value.SingleQuotedString.replace(/'/g, "''")}'`
+  if (typeof value?.SingleQuotedString === 'string') return sqlString(value.SingleQuotedString)
   if (value === 'Null') return 'NULL'
   return undefined
 }
