@@ -93,14 +93,10 @@ function connect(client: pg.Pool | PGlite | Sql) {
   return drizzlePostgresJs({ client, schema })
 }
 
-function createDrizzle(
-  client: pg.Pool | PGlite | Sql,
-  kind: 'pg' | 'pglite' | 'postgres-js',
-  transport?: BroadcastTransport,
-): OrmDriver {
+function createDrizzle(client: pg.Pool | PGlite | Sql, transport?: BroadcastTransport): OrmDriver {
   const db = liveDrizzle(connect(client), { transport }) as any
   // Several statements in one text: PGlite runs them through `exec()` only, its `query()` prepares one.
-  const several = (text: string) => (kind === 'pglite' ? db.$client.exec(text) : db.execute(sql.raw(text)))
+  const several = (text: string) => (client instanceof PGlite ? db.$client.exec(text) : db.execute(sql.raw(text)))
   return {
     reads: {
       byUser: ({ user }) => db.select().from(todos).where(eq(todos.userId, user)).orderBy(todos.id),

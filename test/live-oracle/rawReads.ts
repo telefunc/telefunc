@@ -42,6 +42,16 @@ const RAW_READS: Record<string, RawRead> = {
   taggedNewUsers: (sql) =>
     sql`select users.id, tags.id as tag from users join tags on tags.todo_id = users.id where tags.todo_id = 1000000
       order by users.id, tags.id`,
+  // A todo before the page may have the priority of its first row.
+  priorityPage: (sql) => sql`select priority from todos order by priority limit 3 offset 3`,
+  // What the groups show or sort by besides `max(id)` changes while `max(id)` stays.
+  groupTotals: (sql) =>
+    sql`select priority, max(id) as top, sum(user_id) as total from todos where priority >= 0
+      group by priority order by priority`,
+  groupsBySum: (sql) =>
+    sql`select priority, max(id) as top from todos where priority >= 0 group by priority
+      order by sum(user_id), priority`,
+  namedMaxTeam: (sql) => sql`select id, name, max(team) as top from users where id > 0 group by id order by id`,
   priorityOther: (sql, { user, low }) =>
     sql`select id, priority is distinct from ${low} as other from todos where user_id = ${user} order by id`,
 }
@@ -58,8 +68,10 @@ const POSTGRES_RAW_READS: Record<string, RawRead> = {
     sql`select id from users where id = any (select user_id from todos where priority = ${high}) order by id`,
 }
 
-/** Reads in SQLite's SQL only: `due` holds `NULL`s. */
+/** Reads in SQLite's SQL only: `due` holds `NULL`s, `nick` ignores case. */
 const SQLITE_RAW_READS: Record<string, RawRead> = {
+  // Nicks equal but for their case are one group, shown as one of them.
+  nickGroups: (sql) => sql`select nick from users where id > 0 group by nick order by max(id)`,
   dueDistinct: (sql, { low }) => sql`select id from todos where due is distinct from ${low} order by id`,
 }
 

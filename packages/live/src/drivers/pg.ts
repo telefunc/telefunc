@@ -249,9 +249,6 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
   const turns = new Turns()
   const runOurs = async (text: string) =>
     ((await query(text)) as PgResult).rows.map((row: any) => row.catalog)[0] as string
-  /** A query of ours: its rows, as arrays of text. */
-  const sendOurs = async (text: string) =>
-    ((await query({ text, rowMode: 'array' })) as PgResult).rows as (string | null)[][]
   /** Loads the schema unless known, through this client. */
   const ready = async () => {
     if (!live.isReady()) await live.ready(client, runOurs)
@@ -313,7 +310,7 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
     }
     let result: PgResult | PgResult[]
     try {
-      result = await sendWithBeforeCommit(statement, send, sendOurs)
+      result = await sendWithBeforeCommit(statement, send, arrays)
     } catch (err) {
       settleUnavailable(statement.failed())
       throw err
@@ -351,7 +348,7 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
   }
 
   /** Sends a query of ours: its rows, as arrays of text. */
-  async function arrays(text: string, values: unknown[]): Promise<(string | null)[][]> {
+  async function arrays(text: string, values: unknown[] = []): Promise<(string | null)[][]> {
     return ((await query({ text, values, rowMode: 'array' })) as PgResult).rows as (string | null)[][]
   }
 

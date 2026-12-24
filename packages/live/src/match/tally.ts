@@ -11,12 +11,16 @@ import type { ColumnAggregate, Comparison, SetTree, TallyShape } from './tallySh
 
 /** How many matching rows of `source` have some values (`texts`, the source's columns): at least `lo`, at most `hi`.
  *  A change may be counted already, by the counts query that ran after the read, or not: an insert raises `hi`, a
- *  delete lowers `lo`. A change seen twice only widens the range. */
-type Count = { source: number; texts: (string | null)[]; lo: number; hi: number }
+ *  delete lowers `lo`. A change seen twice only widens the range. `varied`: the columns whose value rows had as
+ *  different texts, equal to the database (`1.0` and `1.00`). */
+type Count = { source: number; texts: (string | null)[]; varied?: Set<number>; lo: number; hi: number }
 
 /** A group of an aggregate, or an output row of a set operation: its values, its counts by source and the other
  *  columns, and its hidden columns when the read returned it. */
 type Group = { texts: (string | null)[]; counts: Map<string, Count>; shown?: HiddenValue[] }
+
+/** How many rows of a group have a value of one column: its text, the first of several equal ones (`isVaried`). */
+type ValueCount = { text: string; isVaried: boolean; lo: number; hi: number }
 
 /** Where a row is counted. */
 type Place = { group: string; entry: string; source: number; texts: (string | null)[] }
@@ -89,6 +93,7 @@ class Tally {
     alias: Alias,
     { old, now, surely, several }: { old?: Row; now?: Row; surely: boolean; several: boolean },
   ): boolean {
+    const { rule } = this.shape
     const touched: string[] = []
     for (const [source, { alias: sourceAlias, columns }] of this.shape.sources.entries()) {
       if (sourceAlias !== alias) continue
@@ -112,7 +117,12 @@ class Tally {
         )
       if ((old && !before) || (now && !after)) return true
       // Counted where it was.
-      if (surely && samePlace(before, after)) continue
+      if (surely && before && after && samePlace(before, after)) {
+        this.countAt(before)
+        const { varied } = this.countAt(after)
+        if ((varied || (rule.kind === 'groups' && rule.otherColumns)) && this.mayShowOther(before.group)) return true
+        continue
+      }
       if (before) {
         const counted = this.countAt(before)
         counted.lo = Math.max(0, counted.lo - 1)
@@ -124,11 +134,7 @@ class Tally {
       }
     }
     if (this.counts > this.maxCounts) return true
-    return touched.some((key) => {
-      const group = this.groups.get(key)
-      assert(group)
-      return this.mayDiffer(group)
-    })
+    return touched.some((key) => this.mayDiffer(key))
   }
 
   /** Every count of `source` whose values `row` may have can be down to 0; returns the groups `row` may be in. */
@@ -146,21 +152,35 @@ class Tally {
     return touched
   }
 
-  private mayDiffer({ counts: byEntry, shown }: Group): boolean {
-    const counts = [...byEntry.values()]
+  /** After rows may have entered or left the group `key`. */
+  private mayDiffer(key: string): boolean {
+    const { counts, shown } = this.countsIn(key)
     const { rule } = this.shape
     const differs = (present: Truth) => (shown ? !isTrue(present) : mayBeTrue(present))
     if (rule.kind === 'set') return differs(member(rule.tree, counts))
     let present = rule.grouped ? presence(total(counts)) : TRUE
     for (const test of rule.having) present = and(present, this.holds(test, counts))
     if (differs(present)) return true
-    if (!shown) return false
-    if (rule.otherOutputs) return true
+    return shown !== undefined && (rule.otherAggregates || this.mayShowOther(key))
+  }
+
+  /** Whether the result may show another value for the group `key`, or the same one as another text. */
+  private mayShowOther(key: string): boolean {
+    const { counts, shown } = this.countsIn(key)
+    const { rule } = this.shape
+    if (rule.kind === 'set' || !shown) return false
+    if (rule.otherColumns || rule.groupHidden.some((i) => isVaried(counts, i))) return true
     return rule.outputs.some(({ aggregate, hidden }) => {
       const value = shown[hidden]
       assert(value !== undefined)
       return !this.surelyEquals(aggregate, counts, value)
     })
+  }
+
+  private countsIn(key: string): { counts: Count[]; shown: HiddenValue[] | undefined } {
+    const group = this.groups.get(key)
+    assert(group)
+    return { counts: [...group.counts.values()], shown: group.shown }
   }
 
   private holds(test: Comparison, counts: Count[]): Truth {
@@ -188,11 +208,14 @@ class Tally {
     }
     const extreme = this.extreme(aggregate, counts)
     if (!extreme || extreme.value === null || shown === null) return extreme?.value === shown
-    return compareValues(extreme.value, shown, this.columnOf(aggregate)) === 0
+    return !extreme.isVaried && compareValues(extreme.value, shown, this.columnOf(aggregate)) === 0
   }
 
-  /** The `min` or `max`, when it can only be one value. */
-  private extreme(aggregate: ColumnAggregate, counts: Count[]): { value: string | null } | undefined {
+  /** The `min` or `max`, when it can only be one value; `isVaried`, when rows had it as different texts. */
+  private extreme(
+    aggregate: ColumnAggregate,
+    counts: Count[],
+  ): { value: string | null; isVaried: boolean } | undefined {
     const column = this.columnOf(aggregate)
     const sign = aggregate.kind === 'max' ? 1 : -1
     const beats = (a: string, b: string) => {
@@ -201,7 +224,7 @@ class Tally {
     }
     const values = this.values(aggregate.column, counts)
     let possible = false
-    let best: { text: string } | undefined
+    let best: ValueCount | undefined
     for (const v of values.values()) {
       if (v.hi <= 0) continue
       possible = true
@@ -211,10 +234,10 @@ class Tally {
       if (better === undefined) return undefined
       if (better) best = v
     }
-    if (!best) return possible ? undefined : { value: null }
+    if (!best) return possible ? undefined : { value: null, isVaried: false }
     // A value that may still be there and would win leaves it open.
     for (const v of values.values()) if (v.hi > 0 && v !== best && beats(v.text, best.text) !== false) return undefined
-    return { value: best.text }
+    return { value: best.text, isVaried: best.isVaried }
   }
 
   /** How many distinct values `count(DISTINCT)` may count. */
@@ -229,15 +252,16 @@ class Tally {
   }
 
   /** The non-`NULL` values of `column` in a group, by key, with their counts. */
-  private values(column: number, counts: Count[]): Map<string, { text: string; lo: number; hi: number }> {
-    const values = new Map<string, { text: string; lo: number; hi: number }>()
+  private values(column: number, counts: Count[]): Map<string, ValueCount> {
+    const values = new Map<string, ValueCount>()
     const type = this.columnAt(column)
-    for (const { texts, lo, hi } of counts) {
+    for (const { texts, varied, lo, hi } of counts) {
       const text = texts[column]
       if (text === null || text === undefined) continue
       const key = valueKey(text, type)
       assert(key !== undefined)
-      const value = values.get(key) ?? { text, lo: 0, hi: 0 }
+      const value = values.get(key) ?? { text, isVaried: false, lo: 0, hi: 0 }
+      value.isVaried ||= Boolean(varied?.has(column)) || value.text !== text
       value.lo += lo
       value.hi += hi
       values.set(key, value)
@@ -289,12 +313,18 @@ class Tally {
       counts.set(entry, count)
       this.counts++
     }
+    for (const [i, text] of texts.entries()) if (text !== count.texts[i]) (count.varied ??= new Set()).add(i)
     return count
   }
 }
 
-function samePlace(a: Place | undefined, b: Place | undefined): boolean {
-  return a !== undefined && b !== undefined && a.group === b.group && a.entry === b.entry
+/** Whether rows had the value of `column`, one the group's rows share, as different texts. */
+function isVaried(counts: Count[], column: number): boolean {
+  return counts.some((count) => count.varied?.has(column) || count.texts[column] !== counts[0]?.texts[column])
+}
+
+function samePlace(a: Place, b: Place): boolean {
+  return a.group === b.group && a.entry === b.entry
 }
 
 /** How a count from `lo` to `hi` compares with `text` (`holds`): as the ends do, or as `text` itself when it's between

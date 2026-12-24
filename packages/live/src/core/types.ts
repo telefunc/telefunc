@@ -1,4 +1,4 @@
-export { compareValues, valueKey, tupleKey, hasCanonicalText, likeable, compareAlike, paramText }
+export { compareValues, valueKey, tupleKey, hasCanonicalText, likeable, compareAlike, paramText, foldAscii }
 export { isJson, memberText, MEMBER_TEXT }
 export type { HiddenValue }
 
@@ -187,6 +187,7 @@ function paramText(value: unknown): string | null | undefined {
   return undefined
 }
 
+/** `text` with its ASCII letters in lower case, as SQLite compares names and `NOCASE` values. */
 function foldAscii(text: string): string {
   return text.replace(/[A-Z]/g, (c) => c.toLowerCase())
 }

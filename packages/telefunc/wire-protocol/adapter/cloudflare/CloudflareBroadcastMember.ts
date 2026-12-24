@@ -50,6 +50,7 @@ class MemberRoute {
 
   /** Its key's authority recorded the hold that went out last: no longer lapsed. */
   presenceRecorded(): void {
+    if (this.lapsed) this.attempt?.missed()
     this.lapsed = false
     this.confirmed(this.heldAt)
   }
@@ -97,6 +98,11 @@ class MemberAttempt extends DriverAttempt {
     if (this.state() !== 'ready') return
     console.error(new Error(`Cloudflare Broadcast presence for '${this.memberRoute.route.key}' lost`, { cause: error }))
     this.transition('lost')
+  }
+
+  /** Its route's presence is recorded again after a lapse, which its member reported: messages may be missing. */
+  missed(): void {
+    if (this.state() === 'ready') this.transition('lost')
   }
 
   /** Its route's presence failed to record, with `reason`. */

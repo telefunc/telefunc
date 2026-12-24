@@ -26,6 +26,9 @@ type Settings = {
   readonly diverged: boolean
 }
 
+/** The settings a session starts with. */
+const START: Settings = { role: LOGIN, searchPath: 'default', diverged: false }
+
 /** The connections of a pool: how many of them have settings that differ for good from how sessions start, and
  *  whether they all may (`always`): a statement changed how sessions start, or one changed the settings of a connection
  *  the capture can't tell apart from the others. */
@@ -66,7 +69,8 @@ class ConnectionSession {
   /** How far the connection's change log was read (`Engine.changeLog`): the count its rows were read up to, once set
    *  up for the catalog of `generation`. */
   changeLog: { generation: number; upTo: number } | undefined
-  private settings: Settings = { role: LOGIN, searchPath: 'default', diverged: false }
+  /** The settings committed on the connection. */
+  private committed: { settings: Settings } = { settings: START }
   private transaction: OpenTransaction | undefined
   private readonly owner: SessionOwner
   /** The pool of the connection: its own, or any of the pool's (postgres.js, which doesn't tell which). */
@@ -80,9 +84,20 @@ class ConnectionSession {
     this.pool = { of: pool, connection }
   }
 
+  /** Both sessions are the same connection's: what one commits, the other's statements run with. */
+  sharesConnection(session: ConnectionSession): void {
+    this.committed = session.committed
+  }
+
+  /** The connection closed, and a new one takes its place: its transaction rolled back, its settings are gone. */
+  replaced(): void {
+    this.rollback()
+    this.commitSettings(START)
+  }
+
   /** The connection closed: its settings are no longer among its pool's. */
   ended(): void {
-    if (this.pool?.connection === 'own' && this.settings.diverged) this.pool.of.diverged--
+    if (this.pool?.connection === 'own' && this.committed.settings.diverged) this.pool.of.diverged--
     this.pool = undefined
   }
 
@@ -108,7 +123,7 @@ class ConnectionSession {
 
   /** The `search_path` the connection's statements run with. One as sessions start is unknown under another role than
    *  the one they start as: it may name the role's own schema (`$user`), or schemas only some roles may use; and on a
-   *  connection standing for any of its pool's, once a statement changed one's settings for good. */
+   *  connection of a pool whose connections all may have other settings (`Pool.always`). */
   searchPath(): SearchPath {
     const { role, searchPath } = this.current()
     if (searchPath !== 'default') return searchPath
@@ -118,14 +133,14 @@ class ConnectionSession {
 
   /** Whether the connection's settings may differ from how sessions start: until its transaction ends, or for good. */
   diverged(): 'no' | 'transaction' | 'persistent' {
-    if (this.settings.diverged) return 'persistent'
+    if (this.committed.settings.diverged) return 'persistent'
     return this.transaction && this.current().diverged ? 'transaction' : 'no'
   }
 
-  /** Whether the connection stands for any of its pool's, one of which a statement changed the settings of for good:
-   *  what its own statements didn't set may be what that one did. */
+  /** Whether what the connection's own statements didn't set may differ from how the catalog's connection started
+   *  (`Pool.always`). */
   private inherits(): boolean {
-    return this.pool?.connection === 'any' && this.pool.of.always
+    return this.pool !== undefined && this.pool.of.always
   }
 
   /** Whether a read on the connection answers as on any connection of the database whose settings no statement
@@ -253,7 +268,7 @@ class ConnectionSession {
   roleAnswered(role: string): void {
     const transaction = this.transaction
     if (transaction) transaction.local = { ...transaction.local, role }
-    else this.committed({ ...this.settings, role })
+    else this.commitSettings({ ...this.committed.settings, role })
   }
 
   /** After a statement changing other settings succeeded. */
@@ -285,7 +300,7 @@ class ConnectionSession {
   private setForGood(set: Partial<Settings>): void {
     const transaction = this.transaction
     if (!transaction) {
-      this.committed({ ...this.settings, ...set })
+      this.commitSettings({ ...this.committed.settings, ...set })
       return
     }
     transaction.settings = { ...transaction.settings, ...set }
@@ -295,18 +310,18 @@ class ConnectionSession {
   }
 
   /** The settings `next` commits, which its pool counts. */
-  private committed(next: Settings): void {
+  private commitSettings(next: Settings): void {
     const pool = this.pool
-    if (pool && next.diverged !== this.settings.diverged) {
+    if (pool && next.diverged !== this.committed.settings.diverged) {
       if (pool.connection === 'any') pool.of.always ||= next.diverged
       else pool.of.diverged += next.diverged ? 1 : -1
     }
-    this.settings = next
+    this.committed.settings = next
   }
 
   private current(): Settings {
     const transaction = this.transaction
-    return transaction ? { ...transaction.settings, ...transaction.local } : this.settings
+    return transaction ? { ...transaction.settings, ...transaction.local } : this.committed.settings
   }
 
   private end(action: 'commit' | 'rollback', chain: boolean): void {
@@ -316,7 +331,7 @@ class ConnectionSession {
       const ended = transaction.failed ? 'rollback' : action
       if (transaction.changedSchema && ended === 'rollback') this.owner.forgetSchema()
       if (ended === 'commit') {
-        this.committed(transaction.settings)
+        this.commitSettings(transaction.settings)
         this.owner.announce(partsOf(transaction).flatMap((part) => part.changes))
       } else for (const part of partsOf(transaction)) undo(part)
     }
@@ -325,7 +340,7 @@ class ConnectionSession {
 
   /** A transaction begun by `BEGIN`, or by a `SAVEPOINT` named `savepoint`. */
   private opened(savepoint: string | undefined): OpenTransaction {
-    const { settings } = this
+    const { settings } = this.committed
     const savepoints =
       savepoint === undefined ? [] : [{ name: savepoint, changes: [], undone: [], settings, local: {} }]
     return {

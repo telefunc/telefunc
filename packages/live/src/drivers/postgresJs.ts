@@ -26,6 +26,8 @@ type PostgresJs = {
     port: number[]
     database: string
     connection: Record<string, unknown>
+    /** Called when one of its connections closed, before another one opens in its place. */
+    onclose?: (connection: number) => void
   }
 }
 /** A connection `reserve()` took from the pool. */
@@ -71,7 +73,6 @@ type Target = {
   shared: boolean
 }
 
-const CAPTURED = Symbol.for('@telefunc/live/captured')
 /** How many postgres.js clients were captured: each is numbered, its transactions and reserved connections with it. Two
  *  clients may turn rows into results apart (`transform`, `types`): their reads share no result. */
 const clients = processWide('postgresJsClients', () => ({ count: 0 }))
@@ -93,8 +94,6 @@ function postgresJsConnectionTarget({ options }: PostgresJs): string {
 
 /** Captures every statement of a postgres.js `sql`: its own, and those of its transactions and reserved connections. */
 function capturePostgresJs(sql: PostgresJs, live: LiveDatabase): void {
-  if (CAPTURED in sql) return
-  Object.defineProperty(sql, CAPTURED, { value: true, configurable: true })
   const targets = captureQueries(Object.getPrototypeOf(sql.unsafe('')))
   // With one connection, a `BEGIN` sent through `sql` holds for the statements after it.
   const target: Target = {
@@ -106,6 +105,11 @@ function capturePostgresJs(sql: PostgresJs, live: LiveDatabase): void {
     shared: true,
   }
   targets.set(handlerOf(sql), target)
+  const { onclose } = sql.options
+  sql.options.onclose = (id) => {
+    if (target.connection) live.session(target.connection).replaced()
+    onclose?.(id)
+  }
 
   const begin = sql.begin.bind(sql)
   sql.begin = async (...args) => {
@@ -113,8 +117,10 @@ function capturePostgresJs(sql: PostgresJs, live: LiveDatabase): void {
     await whenReady(live, sql, target.connection ?? {})
     const callback = args.pop() as (scope: Scope) => unknown
     return begin(...args, (scope: Scope) => {
-      const transaction = {}
-      live.session(transaction).begin()
+      const transaction = { savepoints: 0 }
+      const session = live.session(transaction)
+      if (target.connection) session.sharesConnection(live.session(target.connection))
+      session.begin()
       captureScope(scope, transaction, target, targets)
       return callback(scope)
     })
@@ -122,21 +128,26 @@ function capturePostgresJs(sql: PostgresJs, live: LiveDatabase): void {
   const reserve = sql.reserve.bind(sql)
   sql.reserve = async () => {
     const reserved = await reserve()
+    if (target.connection) live.session(reserved).sharesConnection(live.session(target.connection))
     targets.set(handlerOf(reserved), { ...target, sql: reserved, connection: reserved, shared: false })
     return reserved
   }
 }
 
 /** `client`: the target of the client whose transaction `scope` is part of. */
-function captureScope(scope: Scope, transaction: object, client: Target, targets: WeakMap<object, Target>): void {
+function captureScope(
+  scope: Scope,
+  transaction: { savepoints: number },
+  client: Target,
+  targets: WeakMap<object, Target>,
+): void {
   const { live } = client
   targets.set(handlerOf(scope), { ...client, sql: scope, connection: transaction, shared: false })
   const savepoint = scope.savepoint.bind(scope)
-  let savepoints = 0
   scope.savepoint = (...args) => {
     const callback = args.pop() as (inner: Scope) => unknown
     // postgres.js names its savepoint and sends it before the callback: ours stands for it.
-    const name = `${HIDDEN_PREFIX}${savepoints++}`
+    const name = `${HIDDEN_PREFIX}${transaction.savepoints++}`
     live.session(transaction).savepoint(name)
     const done = savepoint(...args, (inner: Scope) => {
       captureScope(inner, transaction, client, targets)
@@ -171,9 +182,9 @@ function captureQueries(query: Query): WeakMap<object, Target> {
 /** `planned` is told each statement it queues on its connection. */
 async function run(query: Query, target: Target, planned: (statement: AppStatement) => void = () => {}): Promise<void> {
   const { live, sql, pool, client, connection = {}, shared } = target
-  // Which of the pool's connections a statement runs on isn't told: the same one after a transaction or a reserved
+  // Which connection of a larger pool a statement runs on isn't told: the same one after a transaction or a reserved
   // connection ends, or another one.
-  live.pooled(connection, pool, 'any')
+  live.pooled(connection, pool, pool.options.max === 1 ? 'own' : 'any')
   // As postgres.js does: `.values()` and the like are called before it runs.
   await Promise.resolve()
   // The connection of the pool the statement runs on once it needs one: the one its role is asked on, or the one of its

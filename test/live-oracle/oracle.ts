@@ -320,11 +320,11 @@ async function connect(): Promise<{
       postgres(connectionString, { max: SEED % 2 === 0 ? 1 : 8, onnotice: () => {} })
     const sql = connectSql(url)
     const writerSql = SERVERS === 2 ? connectSql(writerUrl) : sql
-    const driver = createDrizzle(sql, 'postgres-js', transport)
+    const driver = createDrizzle(sql, transport)
     countQueries(sql)
     return {
       driver,
-      writer: SERVERS === 2 ? createDrizzle(writerSql, 'postgres-js', transport) : driver,
+      writer: SERVERS === 2 ? createDrizzle(writerSql, transport) : driver,
       query: async (text) => (await admin.query(text)).rows,
       close: async () => {
         await sql.end()
@@ -338,7 +338,7 @@ async function connect(): Promise<{
       ? createPrisma(pool, transport)
       : ORM === 'kysely'
         ? createKysely(pool, 'pg', transport)
-        : createDrizzle(pool, 'pg', transport)
+        : createDrizzle(pool, transport)
   const pool = new pg.Pool({ connectionString: url, max: 8 })
   const writerPool = SERVERS === 2 ? new pg.Pool({ connectionString: writerUrl, max: 8 }) : pool
   const driver = create(pool)
@@ -360,7 +360,7 @@ async function connect(): Promise<{
  *  after it started (its first query is then a live read), or from inside its startup (`SET ROLE`, its first statement
  *  of its own, then `_initArrayTypes()`'s query reaches the wrapper before `waitReady` resolves). */
 async function wrappedPglite(): Promise<{ pglite: PGlite; driver: OrmDriver }> {
-  const wrap = (pglite: PGlite) => (ORM === 'kysely' ? createKysely(pglite, 'pglite') : createDrizzle(pglite, 'pglite'))
+  const wrap = (pglite: PGlite) => (ORM === 'kysely' ? createKysely(pglite, 'pglite') : createDrizzle(pglite))
   const moment = ['created', 'started', 'starting'][SEED % 3]
   console.log(`# PGlite wrapped when ${moment}`)
   if (moment === 'created') {

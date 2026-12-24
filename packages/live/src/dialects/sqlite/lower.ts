@@ -1,6 +1,7 @@
 export { Lowering, identifier, objectName, lastName, variant, writeTarget, CannotLower, AGGREGATES }
 
 import type { Node } from '../../core/tree.js'
+import { foldAscii } from '../../core/types.js'
 import { assert } from '../../util/assert.js'
 import { offsetOf, type Ast, type Span } from './parser.js'
 
@@ -470,7 +471,7 @@ function writeTarget(statement: Ast): { schemaname?: string; relname: string } |
 /** A name as SQLite matches it: ASCII letters in any case are the same. */
 function identifier(ident: Ast | undefined): string {
   if (typeof ident?.value !== 'string') throw new CannotLower('name')
-  return ident.value.replace(/[A-Z]/g, (c: string) => c.toLowerCase())
+  return foldAscii(ident.value)
 }
 
 /** The parts of a dotted name (`main.todos`). */

@@ -28,8 +28,6 @@ type Pglite = Executor & {
  *  transaction of ours. `turns`: a call through one of its executors starts once the one before it ended. */
 type Captured = { connection: Pglite; live: LiveDatabase; transaction: TransactionOf; turns: Turns }
 
-const CAPTURED = Symbol.for('@telefunc/live/captured')
-
 /** `waitReady` tells it apart from the SQLite clients, which have `transaction` and `exec` too. */
 function isPglite(client: object): client is Pglite {
   return 'waitReady' in client && 'transaction' in client && 'exec' in client
@@ -37,8 +35,6 @@ function isPglite(client: object): client is Pglite {
 
 /** Captures every statement of a PGlite database. It has one session, so it is the connection. */
 function capturePglite(pglite: Pglite, live: LiveDatabase): void {
-  if (CAPTURED in pglite) return
-  Object.defineProperty(pglite, CAPTURED, { value: true, configurable: true })
   const transaction: TransactionOf = pglite.transaction.bind(pglite)
   // A transaction holds the database: `pglite.query()` waits for it, its own statements don't.
   const turns = new Turns()

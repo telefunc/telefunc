@@ -35,7 +35,6 @@ function isBunSqlite(client: object): client is BunSqlite {
 
 /** Captures every statement of a bun:sqlite database, which is its one connection. */
 function captureBunSqlite(db: BunSqlite, live: LiveDatabase): void {
-  if (CAPTURED in db) return
   const prepare = db.prepare.bind(db)
   const query = db.query.bind(db)
   const run = db.run.bind(db)
@@ -49,7 +48,6 @@ function captureBunSqlite(db: BunSqlite, live: LiveDatabase): void {
     },
     live,
   )
-  Object.defineProperty(db, CAPTURED, { value: true, configurable: true })
   // The mode a statement gets as it's prepared: `new Database(path, { safeIntegers })` set it.
   const [one] = prepare('SELECT 1').values()
   assert(one)

@@ -219,6 +219,45 @@ it.each([
   await pglite.close()
 })
 
+it.each([
+  ['a transaction', (sql: postgres.Sql) => sql.begin((tx) => tx`set search_path to tenant`)],
+  [
+    'a reserved connection',
+    async (sql: postgres.Sql) => {
+      const reserved = await sql.reserve()
+      await reserved`set search_path to tenant`
+      reserved.release()
+    },
+  ],
+])('tells the table a one-connection pool writes once %s replaced the search_path it had set', async (_, replace) => {
+  const pglite = await emptyPGlite()
+  await pglite.exec(`create schema tenant;
+    create table p (id int primary key, v int);
+    create table tenant.p (id int primary key, v int);
+    insert into p values (1, 2);
+    insert into tenant.p values (1, 1);`)
+  const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections: 1 })
+  await server.start()
+  const sql = postgres(`postgres://postgres@${server.getServerConn()}/postgres`, { max: 1, onnotice: () => {} })
+  livePostgresOf(sql, {})
+  await sql`set search_path to public`
+  await replace(sql)
+  const staleReads: string[] = []
+  for (const table of ['public.p', 'tenant.p']) {
+    const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+      readLive(() => sql.unsafe(`select v from ${table} where id = 1`), 'the spec'),
+    )
+    cell.send()
+    cell.onStale(() => staleReads.push(table))
+  }
+  await sql`update p set v = 5 where id = 1`
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(staleReads).toEqual(['tenant.p'])
+  await sql.end()
+  await server.stop()
+  await pglite.close()
+})
+
 it('asks the role of a transaction of a pool one of whose connections set its search_path, and watches its read', async () => {
   const pglite = await emptyPGlite()
   await pglite.exec('create table p (id int primary key, v int); insert into p values (1, 2)')

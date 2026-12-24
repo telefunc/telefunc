@@ -158,6 +158,8 @@ const MAX_PLANS = 10_000
 const MAX_KNOWN_OPERANDS = 10_000
 /** The savepoint the queries of ours a read needs run in, inside a transaction on Postgres. */
 const PROBE = '__telefunc_live_probe'
+/** What a statement nothing was added to gives the caller: its rows as they come. */
+const AS_SENT = { hiddenColumns: 0, returnsRows: true }
 
 /** A host's part of a database (`LiveDatabase.host()`): one per process, one per session Durable Object on Cloudflare. */
 type Host = {
@@ -394,7 +396,8 @@ class LiveDatabase {
     const catalog = this.loadedCatalog()
     const logRead = (): FollowUp[] => (readsLog ? [this.logRead(session, plan, catalog)] : [])
     return {
-      ...this.sent(session, text, { done: () => {}, kept: [] }),
+      text,
+      ...AS_SENT,
       succeeded: () => {
         this.applied(session, plan, catalog)
         return [...logRead(), ...this.accessToLearn(session)]
@@ -468,7 +471,8 @@ class LiveDatabase {
         ? namingQueries(this.engine.session, (tables) => (locked = tables))
         : undefined
     return {
-      ...this.sent(session, text, { done: () => {}, kept: [] }),
+      text,
+      ...AS_SENT,
       ...(queries ? { beforeCommit: { queries, ownTransaction: false } } : {}),
       succeeded: (_, command) => {
         if (locked) session.name(locked)
@@ -586,7 +590,8 @@ class LiveDatabase {
   ): AppStatement {
     const watched = this.watched(READS_EVERYTHING, { text: '', values: [] }, live, undefined)
     return {
-      ...this.sent(session, text, { done: () => {}, kept: [] }),
+      text,
+      ...AS_SENT,
       succeeded: () => {
         for (const event of eventsOf(plan)) apply(event, session, this.owner)
         watched.resolve(undefined)
@@ -699,8 +704,7 @@ class LiveDatabase {
     const catalog = this.catalog
     return {
       text,
-      hiddenColumns: 0,
-      returnsRows: true,
+      ...AS_SENT,
       succeeded: (rows) => {
         done(rows)
         return []
@@ -847,9 +851,6 @@ class LiveDatabase {
     this.feedOf(host).publish(changes)
   }
 
-  /** This host's part: its live reads, the reads running that others join, its feed and its catalog load. What a host
-   *  does on I/O, it does itself: workerd lets no Durable Object use the I/O of another (the WebSocket a stale signal
-   *  goes out on), and a load another one started never settles once that one is reset. */
   /** The queries of the engine's sessions, which a statement is planned to ask only on an engine that has them. */
   private sessionQueries(): NonNullable<Engine['session']> {
     assert(this.engine.session)
@@ -862,6 +863,9 @@ class LiveDatabase {
     return this.catalog
   }
 
+  /** This host's part: its live reads, the reads running that others join, its feed and its catalog load. What a host
+   *  does on I/O, it does itself: workerd lets no Durable Object use the I/O of another (the WebSocket a stale signal
+   *  goes out on), and a load another one started never settles once that one is reset. */
   private host(): Host {
     return hostLocal(this.hosts, () => ({
       router: new Router(),

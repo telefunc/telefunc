@@ -3,7 +3,7 @@ export type { Operand, OperandValue }
 
 import type { Catalog } from '../core/catalog.js'
 import type { Comparison, Dialect } from '../core/dialect.js'
-import { names, quote, type Node } from '../core/tree.js'
+import { names, quote, sqlString, type Node } from '../core/tree.js'
 
 /**
  * A parameter or constant a predicate compares a column with, casts included. Its value is the one Postgres gives it:
@@ -97,7 +97,7 @@ function constantSql(constant: Node): string | undefined {
   if (constant.ival) return String(constant.ival.ival ?? 0)
   if (constant.fval) return constant.fval.fval
   if (constant.boolval) return constant.boolval.boolval ? 'TRUE' : 'FALSE'
-  if (constant.sval) return `'${(constant.sval.sval ?? '').replace(/'/g, "''")}'`
+  if (constant.sval) return sqlString(constant.sval.sval ?? '')
   return undefined
 }
 

@@ -3,7 +3,8 @@ export { catalogQuery, catalogOf, changeLogSetup, CHANGE_LOG_TRIGGERS, CHANGE_CO
 import type { Access, Catalog, Table, Column } from '../../core/catalog.js'
 import { callsVolatile, union } from '../../core/catalog.js'
 import { tablesChangedBy } from '../../core/effects.js'
-import { names, quote, tablesIn, walk, type Node } from '../../core/tree.js'
+import { names, quote, sqlString, tablesIn, walk, type Node } from '../../core/tree.js'
+import { foldAscii } from '../../core/types.js'
 import { rowOf, type Change, type TableSet } from '../../core/vocabulary.js'
 import { assert } from '../../util/assert.js'
 import { SQLITE, tokensOf } from './dialect.js'
@@ -176,7 +177,7 @@ function catalogOf(answer: string, changeLog: boolean): Catalog {
   }
   // Second pass: these name other tables, which must all be known first.
   for (const t of row.tables) {
-    const table = tables.get(`main.${lowerCase(t.name)}`)
+    const table = tables.get(`main.${foldAscii(t.name)}`)
     assert(table)
     if (t.type === 'view') {
       Object.assign(table, readOfView(t.sql, catalog))
@@ -189,7 +190,7 @@ function catalogOf(answer: string, changeLog: boolean): Catalog {
     addForeignKeys(table, keys, { tables, checked: Boolean(row.foreignKeys) && !deferring.has(table.id) })
   }
   for (const [tableName, sql] of row.triggers) {
-    const table = tables.get(`main.${lowerCase(tableName)}`)
+    const table = tables.get(`main.${foldAscii(tableName)}`)
     if (table) addTrigger(table, sql, catalog)
   }
   return catalog
@@ -214,7 +215,7 @@ function addForeignKeys(
   { tables, checked }: { tables: Map<string, Table>; checked: boolean },
 ): void {
   for (const key of keys) {
-    const parent = tables.get(`main.${lowerCase(key.parent)}`)
+    const parent = tables.get(`main.${foldAscii(key.parent)}`)
     if (!parent) continue
     const parentColumn = key.column && (key.parentColumn ?? parent.primaryKey[0])
     const columns = key.column && parentColumn ? { column: key.column, parentColumn } : {}
@@ -226,9 +227,9 @@ function addForeignKeys(
 
 /** A table or view as `pragma_table_xinfo` and its `CREATE TABLE` (`definition`, when read) tell. */
 function tableOf(t: CatalogRow['tables'][number], definition: Definition | undefined): Table {
-  const name = lowerCase(t.name)
+  const name = foldAscii(t.name)
   const columns = t.columns.map(([column, type, , hidden]) =>
-    columnOf(lowerCase(column), type, collationOf(definition, lowerCase(column)), {
+    columnOf(foldAscii(column), type, collationOf(definition, foldAscii(column)), {
       // A table whose definition can't be read may be `STRICT`.
       strict: definition?.kind !== 'ordinary' || definition.strict,
       generated: hidden === 2 || hidden === 3,
@@ -242,7 +243,7 @@ function tableOf(t: CatalogRow['tables'][number], definition: Definition | undef
     primaryKey: t.columns
       .filter(([, , primaryKey]) => primaryKey > 0)
       .sort(([, , a], [, , b]) => a - b)
-      .map(([column]) => lowerCase(column)),
+      .map(([column]) => foldAscii(column)),
     isView: t.type === 'view',
     alsoReads: new Set(),
     alsoWrites: { insert: new Set(), update: new Set(), delete: new Set(), truncate: new Set() },
@@ -334,8 +335,8 @@ function keysOf(rows: CatalogRow['tables'][number]['keys']): Key[] {
     return [
       {
         parent,
-        ...(single ? { column: lowerCase(column) } : {}),
-        ...(single && parentColumn ? { parentColumn: lowerCase(parentColumn) } : {}),
+        ...(single ? { column: foldAscii(column) } : {}),
+        ...(single && parentColumn ? { parentColumn: foldAscii(parentColumn) } : {}),
         onDelete: ACTIONS[onDelete] ?? 'a',
         onUpdate: ACTIONS[onUpdate] ?? 'a',
       },
@@ -439,12 +440,4 @@ function changesOfLog(rows: (string | null)[][], after: number, catalog: Catalog
     if (kind === 'delete') return { table, kind: 'delete', old: image(old) }
     return { table, kind: 'update', old: image(old), new: image(now) }
   })
-}
-
-function sqlString(text: string): string {
-  return `'${text.replace(/'/g, "''")}'`
-}
-
-function lowerCase(name: string): string {
-  return name.replace(/[A-Z]/g, (c) => c.toLowerCase())
 }
