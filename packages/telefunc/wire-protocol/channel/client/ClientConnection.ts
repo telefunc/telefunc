@@ -229,6 +229,8 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
       this.onDisposed()
       const err = new NetworkError("The code of the channels' connection couldn't be loaded", true, { cause })
       for (const { channel } of this.channels.values()) channel._onConnectionLost(err)
+      this.sendQueue.clear()
+      this.channels.clear()
       return
     }
     const { options, channels, sendQueue } = this

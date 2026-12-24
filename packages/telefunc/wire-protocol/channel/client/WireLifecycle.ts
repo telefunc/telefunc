@@ -219,7 +219,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.idleTimeoutMs = options.idleTimeout ?? CHANNEL_IDLE_TIMEOUT_MS
     this.transport = TRANSPORT_REGISTRY[options.transports[0]!](options, this)
     // React Native has a `window` without `addEventListener`.
-    globalThis.addEventListener?.('pagehide', this.onPageHide, { capture: true })
+    globalThis.addEventListener?.('pagehide', this.onPageHide)
   }
 
   /** A page that leaves for good ends its connection; one kept in the back/forward cache keeps it. */
@@ -1003,7 +1003,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
 
   private dispose(reason?: 'pageLeft'): void {
     if (this.closed) return
-    globalThis.removeEventListener?.('pagehide', this.onPageHide, { capture: true })
+    globalThis.removeEventListener?.('pagehide', this.onPageHide)
     this.stopIdle()
     this.exchange.cancelRegisterReconcile()
     this.clearReconnectTimer()

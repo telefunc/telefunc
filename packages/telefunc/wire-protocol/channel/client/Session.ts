@@ -35,7 +35,6 @@ class Session {
 
   /** Where its values are tracked till the app lets them go. */
   get gcRegistry(): GcRegistry {
-    // Looked up at the first value: a channel's transports must hear `pagehide` before the page's registry does.
     return (this.registry ??= this.perCall ? getRequestGcRegistry() : getGcRegistry())
   }
 
