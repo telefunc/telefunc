@@ -16,18 +16,11 @@ type Message = { origin: string; changes: Change[] }
 /** A table's subscription, how many `Watching` hold it, and what stops following its state. */
 type Listening = { subscription: BackendSubscription; holders: number; stopFollowing: () => void }
 
-/** A subscription's highest sequence number received, and those of the last `RECEIVED_WINDOW`, each at its number
- *  modulo `RECEIVED_WINDOW`. */
-type Received = { highest: number | undefined; recent: number[] }
-
 /** A message not through by then counts as lost: it's sent again (a duplicate only refetches twice). */
 const PUBLISH_DEADLINE_MS = 10_000
 /** After a message was lost, the pause before it's sent again: it doubles on each loss in a row, up to the last. */
 const RETRY_FIRST_MS = 100
 const RETRY_LAST_MS = 10_000
-/** How far below a table's highest sequence number a message is still told apart from one received already: a
- *  transport of the app's may reorder or repeat messages. */
-const RECEIVED_WINDOW = 64
 
 /** Sends this host's committed changes to the other hosts, and hands theirs to `onRemote`, one key per table. A host
  *  is a process, or a session Durable Object on Cloudflare: several of those in one isolate are other hosts. */
@@ -112,17 +105,11 @@ class ChangeFeed {
   }
 
   private subscribe(table: string): Listening {
-    // Numbered by this subscription's transport: one replacing it numbers its messages anew.
-    const received: Received = { highest: undefined, recent: [] }
     const subscription = this.plane().subscribe({
       route: this.route(table),
-      listener: (payload, { seq, rewound }) => {
-        // A failover restarted the numbers: an earlier one's names another message now.
-        if (rewound) {
-          received.highest = undefined
-          received.recent = []
-        }
-        this.receive(table, payload, seq, received)
+      listener: (payload) => {
+        const message = JSON.parse(payload) as Message
+        if (message.origin !== this.origin) this.onRemote(message.changes)
       },
     })
     // Closed at once, it failed: the next read subscribes again.
@@ -147,26 +134,6 @@ class ChangeFeed {
     this.listening.delete(table)
     listening.stopFollowing()
     listening.subscription.unsubscribe()
-  }
-
-  private receive(table: string, serialized: string, seq: number, received: Received): void {
-    // The first message follows on from none.
-    const highest = received.highest ?? seq - 1
-    const slot = seq % RECEIVED_WINDOW
-    if (seq > highest) {
-      // A message was lost on the way: any row of the table may have changed.
-      if (seq !== highest + 1) this.onRemote([lost(table)])
-      received.highest = seq
-    } else if (highest - seq >= RECEIVED_WINDOW) {
-      // Too old to tell whether it was received already: any row may have changed.
-      return this.onRemote([lost(table)])
-    } else if (received.recent[slot] === seq) {
-      // Received already.
-      return
-    }
-    received.recent[slot] = seq
-    const message = JSON.parse(serialized) as Message
-    if (message.origin !== this.origin) this.onRemote(message.changes)
   }
 
   private route(table: string) {

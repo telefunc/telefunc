@@ -79,26 +79,6 @@ describe('ChangeFeed', () => {
     vi.restoreAllMocks()
   })
 
-  it('delivers a message that arrives after a later one, and a repeat of one once', () => {
-    const { transport, deliver } = deliveredByTest()
-    const received: Change[] = []
-    new ChangeFeed(transport, 'app', (changes) => received.push(...changes)).watch(['public.todos'])
-    deliver(2, todo2)
-    deliver(1, todo1)
-    deliver(2, todo2)
-    expect(received).toEqual([todo2, todo1])
-  })
-
-  it('takes a message too far behind the latest to tell from a repeat as a change to any row', () => {
-    const { transport, deliver } = deliveredByTest()
-    const received: Change[] = []
-    new ChangeFeed(transport, 'app', (changes) => received.push(...changes)).watch(['public.todos'])
-    deliver(100, todo2)
-    deliver(37, todo1)
-    deliver(36, todo1)
-    expect(received).toEqual([todo2, todo1, { table: 'public.todos', kind: 'unknown' }])
-  })
-
   it('takes a lost message of every table as a schema change', () => {
     const { transport, deliver } = deliveredByTest()
     const received: Change[] = []
