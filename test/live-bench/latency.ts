@@ -24,6 +24,7 @@ import type { LiveCell } from '../../packages/live/dist/live/live.js'
 import { Router } from '../../packages/live/dist/match/router.js'
 import { REFETCH_WINDOW, Refetcher } from '../../packages/live/dist/live/refetcher.js'
 import { getGlobalObject } from '../../packages/telefunc/dist/utils/getGlobalObject.js'
+import { hasProp } from '../../packages/telefunc/dist/utils/hasProp.js'
 
 const MODE = process.env.MODE ?? 'live'
 const RATE = Number(process.env.RATE ?? 1000)
@@ -84,7 +85,7 @@ async function call(user: number) {
       await query
       return undefined
     }
-    assert('live' in query && typeof query.live === 'function')
+    assert(hasProp(query, 'live', 'function'))
     return (await query.live()) as LiveCell<unknown>
   })
   return {

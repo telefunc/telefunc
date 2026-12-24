@@ -953,49 +953,55 @@ describe('watch()', () => {
     client.unmount()
   })
 
-  it('refetches a watched query while another observer of its key is disabled or skips, mounted as its persister restores', async () => {
-    const cases = [
-      { defaultOptions: undefined, other: { queryFn: skipToken } },
-      { defaultOptions: undefined, other: { enabled: false } },
-      {
-        defaultOptions: { queries: { queryFn: () => 999, retry: false } },
-        other: { enabled: false },
-      },
-      { defaultOptions: undefined, other: { enabled: false, queryFn: () => 999 } },
-    ] as const
-    // With and without a render passing a new watch() before the other observer mounts, which may leave before the
-    // persister restores.
-    for (const isRendered of [false, true])
-      for (const isLeft of [false, true])
-        for (const { defaultOptions, other } of cases) {
-          client = new QueryClient({ defaultOptions })
-          const { call, values } = telefunction()
-          const restored = Promise.withResolvers<void>()
-          const options = () => ({
-            queryKey: ['todos'],
-            queryFn: watch(call),
-            staleTime: Infinity,
-            retry: false,
-            persister: async <C>(queryFn: (context: C) => unknown, context: C) => {
-              await restored.promise
-              return queryFn(context)
-            },
-          })
-          const observer = new QueryObserver(client, options())
-          const stop = observer.subscribe(() => {})
-          if (isRendered) observer.setOptions(options())
-          const stopOther = new QueryObserver(client, { queryKey: ['todos'], staleTime: Infinity, ...other }).subscribe(
-            () => {},
-          )
-          if (isLeft) stopOther()
-          restored.resolve()
-          await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(1))
-          at(values, 0).goStale()
-          await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(2))
-          expect(values.map((value) => value.isClosed)).toEqual([true, false])
-          if (!isLeft) stopOther()
-          stop()
-          client.clear()
-        }
-  })
+  // With and without a render passing a new watch() before the other observer mounts, which may leave before the
+  // persister restores.
+  it.each([
+    { isRendered: false, isLeft: false },
+    { isRendered: false, isLeft: true },
+    { isRendered: true, isLeft: false },
+    { isRendered: true, isLeft: true },
+  ])(
+    'refetches a watched query while another observer of its key is disabled or skips, mounted as its persister restores (rendered: $isRendered, left: $isLeft)',
+    async ({ isRendered, isLeft }) => {
+      const cases = [
+        { defaultOptions: undefined, other: { queryFn: skipToken } },
+        { defaultOptions: undefined, other: { enabled: false } },
+        {
+          defaultOptions: { queries: { queryFn: () => 999, retry: false } },
+          other: { enabled: false },
+        },
+        { defaultOptions: undefined, other: { enabled: false, queryFn: () => 999 } },
+      ] as const
+      for (const { defaultOptions, other } of cases) {
+        client = new QueryClient({ defaultOptions })
+        const { call, values } = telefunction()
+        const restored = Promise.withResolvers<void>()
+        const options = () => ({
+          queryKey: ['todos'],
+          queryFn: watch(call),
+          staleTime: Infinity,
+          retry: false,
+          persister: async <C>(queryFn: (context: C) => unknown, context: C) => {
+            await restored.promise
+            return queryFn(context)
+          },
+        })
+        const observer = new QueryObserver(client, options())
+        const stop = observer.subscribe(() => {})
+        if (isRendered) observer.setOptions(options())
+        const stopOther = new QueryObserver(client, { queryKey: ['todos'], staleTime: Infinity, ...other }).subscribe(
+          () => {},
+        )
+        if (isLeft) stopOther()
+        restored.resolve()
+        await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(1))
+        at(values, 0).goStale()
+        await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(2))
+        expect(values.map((value) => value.isClosed)).toEqual([true, false])
+        if (!isLeft) stopOther()
+        stop()
+        client.clear()
+      }
+    },
+  )
 })

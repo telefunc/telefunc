@@ -11,7 +11,7 @@ import type { OrmDriver } from './types.ts'
 
 /** Prisma 8 connects through the app's `pg.Pool`. Shapes its API can't express are left out. */
 function createPrisma(pool: pg.Pool, transport?: BroadcastTransport): OrmDriver {
-  const db = livePrisma(postgres({ contract: contractFromJson(contractJson), pg: pool }), pool, { transport }) as any
+  const db = livePrisma(postgres({ contract: contractFromJson(contractJson), pg: pool }), pool, { transport })
   const orm = (from: any) => from.orm.public
   const { Todo, User, Tag } = orm(db)
   return {
