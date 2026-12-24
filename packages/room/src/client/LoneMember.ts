@@ -31,8 +31,8 @@ type LoneMemberOptions = { end: LoneMemberChannel; metadata: ParticipantStubMeta
 /** A server's `LocalParticipant` that a telefunction returned alone: the page's
  *  participant, on a channel of its own to the participant's stub, and the room it lists
  *  its watchers by. That room has the roster and its events the stub sends once someone
- *  receives one of the participant's tracks, and the presence of those of them it
- *  listens to; it knows nobody before. */
+ *  receives one of the participant's tracks or it listens to everyone's presence, and the
+ *  presence it listens to; it knows nobody before. */
 class LoneMember implements PageLink, RoomStateOwner {
   readonly participant: ClientParticipant
   readonly remotes: RoomRemotes
@@ -58,7 +58,7 @@ class LoneMember implements PageLink, RoomStateOwner {
     const { model } = this.mirror
     // Its stub's notices carry its own participant's presence.
     this.presence = new PresenceWant({
-      model,
+      mirror: this.mirror,
       holdsOnPage: (member) => member === metadata.id,
     })
     const state = new RoomState({ model, owner: this })
@@ -184,7 +184,8 @@ class LoneMember implements PageLink, RoomStateOwner {
         this.showOwnPresence(msg.presence)
         return
       case 'presence':
-        return this.presence.apply(msg)
+        void this.presence.apply(msg)
+        return
       case 'dm':
         return deliverDm(this.end, participant, inboxMessageFromWire(msg))
       case 'left':
