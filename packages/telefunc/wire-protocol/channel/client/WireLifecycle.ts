@@ -217,13 +217,6 @@ class WireLifecycle implements SseTransportOwner, LivenessOwner, UpgradeOwner, A
     this.allowsWebSocket = options.transports.includes(CHANNEL_TRANSPORT.WS)
     this.idleTimeoutMs = options.idleTimeout ?? CHANNEL_IDLE_TIMEOUT_MS
     this.transport = TRANSPORT_REGISTRY[options.transports[0]!](options, this)
-    // React Native has a `window` without `addEventListener`.
-    globalThis.addEventListener?.('pagehide', this.onPageHide)
-  }
-
-  /** A page that leaves for good ends its connection; one kept in the back/forward cache keeps it. */
-  private readonly onPageHide = (event: PageTransitionEvent): void => {
-    if (!event.persisted) this.leave()
   }
 
   private enterOpen(): void {
@@ -985,7 +978,7 @@ class WireLifecycle implements SseTransportOwner, LivenessOwner, UpgradeOwner, A
   }
 
   /** The page left for good: the server ends its session at once, whatever wire it holds or lost. */
-  private leave(): void {
+  leave(): void {
     const { lastAttempt } = this.exchange
     if (lastAttempt !== null) {
       const { session, fetchImpl, headers } = this.connectionOptions
@@ -996,7 +989,6 @@ class WireLifecycle implements SseTransportOwner, LivenessOwner, UpgradeOwner, A
 
   private dispose(reason?: 'pageLeft'): void {
     if (this.closed) return
-    globalThis.removeEventListener?.('pagehide', this.onPageHide)
     this.stopIdle()
     this.exchange.cancelRegisterReconcile()
     this.clearReconnectTimer()

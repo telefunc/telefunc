@@ -217,7 +217,14 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
   private constructor({ options, cacheKey }: { options: ClientConnectionOptions; cacheKey: string }) {
     this.cacheKey = cacheKey
     this.session = options.session
+    // React Native has a `window` without `addEventListener`.
+    globalThis.addEventListener?.('pagehide', this.onPageHide)
     void this.connect(options)
+  }
+
+  /** A page that leaves for good ends its connection; one kept in the back/forward cache keeps it. */
+  private readonly onPageHide = (event: PageTransitionEvent): void => {
+    if (!event.persisted && !this.loading) this.wire.leave()
   }
 
   /** What the channels send meanwhile waits in the send queue. */
@@ -266,6 +273,7 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
 
   /** The next `getOrCreate` opens a fresh connection; one that already replaced this one stays cached. */
   onDisposed(): void {
+    globalThis.removeEventListener?.('pagehide', this.onPageHide)
     const { connections } = this.session
     if (connections.get(this.cacheKey) === this) connections.delete(this.cacheKey)
   }
