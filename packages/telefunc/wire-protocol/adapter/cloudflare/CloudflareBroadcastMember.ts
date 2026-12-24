@@ -50,7 +50,6 @@ class MemberRoute {
 
   /** Its key's authority recorded the hold that went out last: no longer lapsed. */
   presenceRecorded(): void {
-    if (this.lapsed) this.attempt?.missed()
     this.lapsed = false
     this.confirmed(this.heldAt)
   }
@@ -79,6 +78,8 @@ class MemberAttempt extends DriverAttempt {
   readonly receiver: BackendReceiver
   private readonly member: CloudflareBroadcastMember
   private readonly memberRoute: MemberRoute
+  /** A failed refresh was reported, and its route's presence wasn't recorded since. */
+  private isLossReported = false
 
   constructor({ member, memberRoute, receiver }: MemberAttemptOptions) {
     super()
@@ -89,18 +90,20 @@ class MemberAttempt extends DriverAttempt {
 
   /** Its route's presence was recorded. */
   recorded(): void {
+    this.isLossReported = false
     this.transition('ready')
   }
 
   /** Its route's presence may have lapsed: a refresh failed with `error`,
-   *  which is reported where it was ready. */
+   *  which is reported once until the presence is recorded. */
   lost(error: unknown): void {
-    if (this.state() !== 'ready') return
+    this.missed()
+    if (this.isLossReported) return
+    this.isLossReported = true
     console.error(new Error(`Cloudflare Broadcast presence for '${this.memberRoute.route.key}' lost`, { cause: error }))
-    this.transition('lost')
   }
 
-  /** Its route's presence is recorded again after a lapse, which its member reported: messages may be missing. */
+  /** Its route's presence lapsed, or may have: messages may be missing until it is recorded again. */
   missed(): void {
     if (this.state() === 'ready') this.transition('lost')
   }
@@ -269,6 +272,7 @@ class CloudflareBroadcastMember {
         memberRoute.lapsed = true
         const reason = 'the subscription expired, so messages may have been missed'
         reportBroadcastDeliveryLost(memberRoute.route.key, reason)
+        memberRoute.attempt?.missed()
       }
       // A hold that isn't registered was overtaken by a later write of
       // this DO's on the route: its release.
