@@ -1,11 +1,11 @@
 export { PresenceWant }
 
 import type { PresenceEntry, RoomPresenceEvent, RoomWantParts } from '../shared/protocol.js'
-import type { RoomModel } from '../shared/RoomModel.js'
+import type { RoomMirror } from './RoomMirror.js'
 import { toggle } from '../utils/sets.js'
 
 type PresenceWantOptions = {
-  model: RoomModel
+  mirror: RoomMirror
   /** Whether the page holds `member`, whose presence it shows as it sets it
    *  rather than as the server tells it. */
   holdsOnPage: (member: string) => boolean
@@ -40,9 +40,11 @@ class PresenceWant {
 
   /** The presence of the members it wants, as the server tells it: one it
    *  stopped wanting since the server sent it is dropped. With `all`, a
-   *  member it doesn't list has none. */
-  apply({ entries, all }: RoomPresenceEvent): void {
-    const { model } = this.options
+   *  member it doesn't list has none. A big roster applies over several turns, and
+   *  presence is only for the members it added. */
+  async apply({ entries, all }: RoomPresenceEvent): Promise<void> {
+    const { model, rosterApplied } = this.options.mirror
+    await rosterApplied
     let updates: Iterable<PresenceEntry> = entries
     if (all) {
       const snapshot = new Map(entries)
@@ -61,7 +63,8 @@ class PresenceWant {
   private forgetUnwanted(): void {
     this.narrowed = false
     if (this.all) return
-    const { model, holdsOnPage } = this.options
+    const { mirror, holdsOnPage } = this.options
+    const { model } = mirror
     for (const { id, presence } of model.entries()) {
       if (presence === null || holdsOnPage(id) || this.members.has(id)) continue
       model.setPresence(id, null)

@@ -23,7 +23,7 @@ import { Abort, getContext } from 'telefunc'
 
 export async function onOpenDoc(docId: string) {
   const { user } = getContext()
-  if (!user) throw Abort()
+  if (!user || !(await canOpen(user, docId))) throw Abort()
 
   return new Y.Doc({ guid: `doc:${docId}` })
 }
@@ -62,9 +62,14 @@ On a single server, documents with the same `guid` synchronize automatically acr
 To let a client read live updates without writing back, wrap the document with `readOnly(doc)`. `readOnly(doc)` marks that instance for future calls too. For different permissions, return separate instances with the same `guid`.
 
 ```ts
+import * as Y from 'yjs'
 import { readOnly } from '@telefunc/yjs'
+import { Abort, getContext } from 'telefunc'
 
 export async function onViewDoc(docId: string) {
+  const { user } = getContext()
+  if (!user || !(await canOpen(user, docId))) throw Abort()
+
   const doc = new Y.Doc({ guid: `doc:${docId}` })
   return readOnly(doc)
 }

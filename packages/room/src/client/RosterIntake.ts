@@ -32,6 +32,11 @@ class RosterIntake {
     return this.rosters?.pending.get(id)
   }
 
+  /** Settles once the rosters received whole are applied. */
+  get applied(): Promise<void> | undefined {
+    return this.rosters?.applied
+  }
+
   part({ members, part, more }: Extract<RoomRosterEvent, { __r: 'roster' }>): void {
     if (part === 0) {
       this.rosters ??= {

@@ -47,8 +47,6 @@ function waitFor(predicate: () => boolean, timeoutMs = 10_000): Promise<void> {
 function YjsDemo() {
   const [result, setResult] = useState('')
   const [hydrated, setHydrated] = useState(false)
-  const [joinDisabled, setJoinDisabled] = useState(false)
-  const joiningRef = useRef(false)
   const sessionRef = useRef<OpenedSession | null>(null)
   useEffect(() => setHydrated(true), [])
 
@@ -63,26 +61,16 @@ function YjsDemo() {
   }
 
   async function runJoin() {
-    if (joiningRef.current || sessionRef.current) return
-    joiningRef.current = true
-    setJoinDisabled(true)
     setResult('')
-    try {
-      const params = new URLSearchParams(location.search)
-      const guid = params.get('guid') ?? `yjs-collab-${crypto.randomUUID()}`
-      const user = params.get('user') ?? 'Alice'
-      const session = await openDoc(guid, user)
-      sessionRef.current = session
-      const sync = () => publishTabState(session)
-      session.doc.getText('content').observe(sync)
-      session.awareness.on('change', sync)
-      sync()
-    } catch (err) {
-      setJoinDisabled(false)
-      throw err
-    } finally {
-      joiningRef.current = false
-    }
+    const params = new URLSearchParams(location.search)
+    const guid = params.get('guid') ?? `yjs-collab-${crypto.randomUUID()}`
+    const user = params.get('user') ?? 'Alice'
+    const session = await openDoc(guid, user)
+    sessionRef.current = session
+    const sync = () => publishTabState(session)
+    session.doc.getText('content').observe(sync)
+    session.awareness.on('change', sync)
+    sync()
   }
 
   function runWrite() {
@@ -99,7 +87,6 @@ function YjsDemo() {
     if (!session) return
     sessionRef.current = null
     await close(session)
-    setJoinDisabled(false)
     publishTabState(session, true)
   }
 
@@ -151,7 +138,7 @@ function YjsDemo() {
       <h1 className="text-2xl font-bold">Yjs Playground</h1>
       {hydrated && <span id="hydrated" />}
 
-      <button id="test-yjs-join" disabled={joinDisabled} onClick={() => void runJoin()}>
+      <button id="test-yjs-join" onClick={() => void runJoin()}>
         Join doc
       </button>
 

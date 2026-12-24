@@ -3,14 +3,15 @@ export type { AwarenessPresence }
 import type { LocalParticipant, ParticipantMeta, PresenceState } from '@telefunc/room'
 import { defineOwnMethod, onPresence } from '@telefunc/room/__internal'
 import { createEncoder, toUint8Array, writeVarString, writeVarUint } from 'lib0/encoding'
-import { Awareness, applyAwarenessUpdate } from 'y-protocols/awareness'
+import { Awareness, applyAwarenessUpdate, removeAwarenessStates } from 'y-protocols/awareness'
 import type * as Y from 'yjs'
 import { whileHeld } from './whileHeld.js'
 
 type AwarenessState = Record<string, unknown>
 
-/** What a participant shows in each document, by its `guid`: the `awareness` field of their presence. */
-type AwarenessPresence = Record<string, { clientID: number; state: AwarenessState }>
+/** What a participant shows in each document they have open, by its `guid` and `clientID`: the `awareness` field of
+ *  their presence. */
+type AwarenessPresence = Record<string, Record<string, AwarenessState>>
 
 /** A room whose own presence type has no `awareness: AwarenessPresence` would refuse it. */
 type SharesAwareness = { updatePresence: (presence: { awareness: AwarenessPresence }) => void }
@@ -46,29 +47,30 @@ function createAwareness(me: Me, doc: Y.Doc): Awareness {
 
   const { guid } = doc
   const { clientID } = awareness
-  const meId = me.id
   const shown = new Map<number, AwarenessState>()
   const stopFollowing = onPresence(
-    me as LocalParticipant,
+    me,
     whileHeld(awareness, (awareness, presence) => {
       const inDoc = new Map<number, AwarenessState>()
       for (const { participant, state } of presence) {
-        if (participant.id === meId) continue
-        const entry = (state as { awareness?: AwarenessPresence }).awareness?.[guid]
-        if (entry) inDoc.set(entry.clientID, entry.state)
+        if (participant.id === me.id) continue
+        for (const [id, shownState] of Object.entries(state.awareness?.[guid] ?? {})) inDoc.set(Number(id), shownState)
       }
+      // Left there by an earlier `me` of this page, for as long as the room keeps it
+      inDoc.delete(clientID)
       show(awareness, shown, inDoc)
     }),
   )
   const stopOnLeave = me.onLeave(whileHeld(awareness, (awareness) => awareness.destroy()))
   // Holds no awareness, which would otherwise never be collected
   const stop = () => {
+    dropped.unregister(stop)
     stopFollowing()
     stopOnLeave()
     share(me, guid, clientID, null)
   }
   awareness.on('destroy', stop)
-  dropped.register(awareness, stop)
+  dropped.register(awareness, stop, stop)
   return awareness
 }
 
@@ -81,33 +83,32 @@ function shareLocalState(me: Me, awareness: Awareness): void {
 }
 
 function share(me: Me, guid: string, clientID: number, state: AwarenessState | null): void {
-  const { [guid]: current, ...others } = me.presence?.awareness ?? {}
+  const awareness: AwarenessPresence = { ...me.presence?.awareness }
+  const states = { ...awareness[guid] }
+  // Gone already where the app replaced its whole presence
+  if (!state && !states[clientID]) return
   // As JSON, which Yjs sends too: an editor's caret position is a class instance
-  if (state)
-    me.updatePresence({ awareness: { ...others, [guid]: { clientID, state: JSON.parse(JSON.stringify(state)) } } })
-  else if (current?.clientID === clientID) me.updatePresence({ awareness: others })
+  if (state) states[clientID] = JSON.parse(JSON.stringify(state))
+  else delete states[clientID]
+  if (Object.keys(states).length > 0) awareness[guid] = states
+  else delete awareness[guid]
+  me.updatePresence({ awareness })
 }
 
 /** Makes `awareness` show `states` and nobody else, `shown` being what it showed. */
 function show(awareness: Awareness, shown: Map<number, AwarenessState>, states: Map<number, AwarenessState>): void {
   const changed = [...states].filter(([id, state]) => shown.get(id) !== state)
   const gone = [...shown.keys()].filter((id) => !states.has(id))
-  if (changed.length + gone.length === 0) return
+  removeAwarenessStates(awareness, gone, 'room')
+  for (const id of gone) shown.delete(id)
 
   const encoder = createEncoder()
-  writeVarUint(encoder, changed.length + gone.length)
-  const write = (id: number, state: AwarenessState | null) => {
+  writeVarUint(encoder, changed.length)
+  for (const [id, state] of changed) {
     writeVarUint(encoder, id)
     writeVarUint(encoder, (awareness.meta.get(id)?.clock ?? 0) + 1)
     writeVarString(encoder, JSON.stringify(state))
-  }
-  for (const [id, state] of changed) {
-    write(id, state)
     shown.set(id, state)
-  }
-  for (const id of gone) {
-    write(id, null)
-    shown.delete(id)
   }
   applyAwarenessUpdate(awareness, toUint8Array(encoder), 'room')
 }

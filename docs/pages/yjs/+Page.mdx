@@ -32,7 +32,7 @@ import { Abort, getContext } from 'telefunc'
 
 export async function onOpenDoc(docId: string) {
   const { user } = getContext()
-  if (!user) throw Abort()
+  if (!user || !(await canOpen(user, docId))) throw Abort()
 
   return new Y.Doc({ guid: `doc:${docId}` })
 }
@@ -75,7 +75,7 @@ import { Abort, getContext } from 'telefunc'
 
 export async function onOpenDoc(docId: string) {
   const { user } = getContext()
-  if (!user) throw Abort()
+  if (!user || !(await canOpen(user, docId))) throw Abort()
 
   const doc = new Y.Doc({ guid: `doc:${docId}` })
   const room = await Room.getOrCreate(`doc:${docId}`)
@@ -100,7 +100,7 @@ awareness.on('change', () => renderPeople(awareness.getStates()))
 
 One room can serve many documents: on a board, join the board's room once and call `me.awareness(doc)` for each card that is open.
 
-> If you <Link href="/room#create-and-join-a-room">type the room's presence</Link>, add `awareness?: AwarenessPresence` to it, imported from `@telefunc/yjs/awareness`. What a user shows in all their open documents counts toward the 4 KiB of their presence.
+> If you <Link href="/room#create-and-join-a-room">type the room's presence</Link>, add `awareness?: AwarenessPresence` to it, imported from `@telefunc/yjs/awareness`, and make its other fields optional. What a user shows in all their open documents counts toward the 4 KiB of their presence.
 
 
 ## Load and save documents
@@ -112,8 +112,12 @@ Load what you saved before returning the document, and save each update:
 // Environment: server
 
 import * as Y from 'yjs'
+import { Abort, getContext } from 'telefunc'
 
 export async function onOpenDoc(docId: string) {
+  const { user } = getContext()
+  if (!user || !(await canOpen(user, docId))) throw Abort()
+
   const doc = new Y.Doc({ guid: `doc:${docId}` })
   for (const update of await db.docUpdates.list(docId)) Y.applyUpdate(doc, update)
   doc.on('update', (update) => db.docUpdates.add(docId, update))
@@ -193,10 +197,12 @@ Wrap a `Y.Doc` with `readOnly()` on the server when a user may view live updates
 
 import * as Y from 'yjs'
 import { readOnly } from '@telefunc/yjs'
-import { getContext } from 'telefunc'
+import { Abort, getContext } from 'telefunc'
 
 export async function onOpenDoc(docId: string) {
   const { user } = getContext()
+  if (!user || !(await canOpen(user, docId))) throw Abort()
+
   const doc = new Y.Doc({ guid: `doc:${docId}` })
   return { doc: user.canEdit ? doc : readOnly(doc), canEdit: user.canEdit }
 }
