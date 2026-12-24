@@ -73,7 +73,7 @@ function watch<T, TArgs extends unknown[]>(
     )
     const isBrowser = typeof window !== 'undefined'
     const watcher = isBrowser ? watcherOf(context.client) : undefined
-    // TanStack Query refetches the query with its own `queryFn`, which must be this one.
+    // TanStack Query refetches the query with its own `queryFn`, which must be a `watch()`.
     assertUsage(
       !query || isWatched(query),
       "Pass `watch()` directly as `queryFn`, e.g. `queryFn: watch(onGetTodos, userId)`, not inside another `queryFn`. To transform the data, use TanStack Query's `select` option.",
