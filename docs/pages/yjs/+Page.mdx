@@ -3,7 +3,7 @@ import { TelefuncStreamBeta, PoweredByTelefuncStream } from '../../components'
 
 <TelefuncStreamBeta />
 
-The `@telefunc/yjs` integration lets you return native [Yjs](https://yjs.dev) `Y.Doc` and `Awareness` instances from telefunctions and sync them across browsers and servers — with no separate WebSocket server or custom client provider.
+The `@telefunc/yjs` integration lets you return a native [Yjs](https://yjs.dev) `Y.Doc` from a telefunction and sync it across browsers and servers — with no separate WebSocket server or custom client provider.
 
 <PoweredByTelefuncStream pkg="yjs" />
 
@@ -11,7 +11,7 @@ The `@telefunc/yjs` integration lets you return native [Yjs](https://yjs.dev) `Y
 ## Install
 
 ```bash
-npm install @telefunc/yjs @telefunc/room yjs y-protocols
+npm install @telefunc/yjs yjs y-protocols
 ```
 
 That's it.
@@ -21,14 +21,56 @@ That's it.
 
 ## Example: collaborative editor
 
-Use `doc.guid` to identify the shared document. Every client that opens the same `guid` stays in sync, including online user presence through `Awareness`.
+Use `doc.guid` to identify the shared document. Every client that opens the same `guid` stays in sync.
 
 ```ts
 // Editor.telefunc.ts
 // Environment: server
 
 import * as Y from 'yjs'
-import { Awareness } from 'y-protocols/awareness'
+import { Abort, getContext } from 'telefunc'
+
+export async function onOpenDoc(docId: string) {
+  const { user } = getContext()
+  if (!user) throw Abort()
+
+  return new Y.Doc({ guid: `doc:${docId}` })
+}
+```
+
+```ts
+// Editor.ts
+// Environment: client
+
+import { close } from 'telefunc/client'
+import { onOpenDoc } from './Editor.telefunc'
+
+export async function mountEditor(docId: string) {
+  const doc = await onOpenDoc(docId)
+  const text = doc.getText('content')
+
+  render(text.toString())
+  text.observe(() => render(text.toString()))
+  text.insert(0, 'Hello')
+
+  // Return a cleanup callback for component unmount:
+  return () => close(doc)
+}
+```
+
+Create a new `Y.Doc` in each call.
+
+
+## Show carets and pointers
+
+To show who has the document open, install <Link href="/room">`@telefunc/room`</Link>, join a room and return `me` with the document:
+
+```ts
+// Editor.telefunc.ts
+// Environment: server
+
+import * as Y from 'yjs'
+import { Room } from '@telefunc/room'
 import { Abort, getContext } from 'telefunc'
 
 export async function onOpenDoc(docId: string) {
@@ -36,47 +78,29 @@ export async function onOpenDoc(docId: string) {
   if (!user) throw Abort()
 
   const doc = new Y.Doc({ guid: `doc:${docId}` })
-  const awareness = new Awareness(doc)
-  awareness.setLocalStateField('user', { name: user.name, color: user.color })
-
-  return { doc, awareness }
+  const room = await Room.getOrCreate(`doc:${docId}`)
+  const me = await room.join({ identity: user.id, meta: { name: user.name, color: user.color } })
+  return { doc, me }
 }
 ```
 
-```tsx
-// Editor.tsx
-// Environment: client
-
-import { close } from 'telefunc/client'
-import { onOpenDoc } from './Editor.telefunc'
-
-export async function mountEditor(docId: string) {
-  const session = await onOpenDoc(docId)
-  const text = session.doc.getText('content')
-
-  render(text.toString())
-  renderPeers(session.awareness.getStates())
-  text.observe(() => render(text.toString()))
-  session.awareness.on('change', () => renderPeers(session.awareness.getStates()))
-
-  text.insert(0, 'Hello')
-
-  // Return a cleanup callback for component unmount:
-  return () => close(session)
-}
-```
-
-Create a new `Y.Doc` and `Awareness` in each call. The state you set on the server, such as the user's name, is the browser's initial state. Keep a user's state under about 3 KB.
-
-> Returning `awareness` also returns its document, as `awareness.doc`. If the user may not edit it, make the document <Link href="#read-only-documents">read-only</Link>.
-
-To show mouse pointers over the document, add them to the same `awareness`, as often as they move:
+`me.awareness(doc)` is the document's Yjs `Awareness`, which editors use to show carets. Use it for mouse pointers too, as often as they move:
 
 ```ts
+// Editor.ts
+// Environment: client
+
+import '@telefunc/yjs/awareness' // Adds me.awareness()
+
+const awareness = me.awareness(doc)
+awareness.setLocalStateField('user', me.meta)
 awareness.setLocalStateField('pointer', { x: 0.4, y: 120 })
+awareness.on('change', () => renderPeople(awareness.getStates()))
 ```
 
-> If the page already has a <Link href="/room">room</Link>, such as a board that shows many documents, use the <Link href="/room#show-cursors-and-selections">presence of that room</Link> for its pointers.
+One room can serve many documents: on a board, join the board's room once and call `me.awareness(doc)` for each card that is open.
+
+> If you <Link href="/room#create-and-join-a-room">type the room's presence</Link>, add `awareness?: AwarenessPresence` to it, imported from `@telefunc/yjs/awareness`. What a user shows in all their open documents counts toward the 4 KiB of their presence.
 
 
 ## Load and save documents
@@ -88,13 +112,12 @@ Load what you saved before returning the document, and save each update:
 // Environment: server
 
 import * as Y from 'yjs'
-import { Awareness } from 'y-protocols/awareness'
 
 export async function onOpenDoc(docId: string) {
   const doc = new Y.Doc({ guid: `doc:${docId}` })
   for (const update of await db.docUpdates.list(docId)) Y.applyUpdate(doc, update)
   doc.on('update', (update) => db.docUpdates.add(docId, update))
-  return { doc, awareness: new Awareness(doc) }
+  return doc
 }
 ```
 
@@ -103,7 +126,7 @@ export async function onOpenDoc(docId: string) {
 
 ## Example: TipTap
 
-Pass the returned `doc` and `awareness` directly into [TipTap](https://tiptap.dev)'s collaboration extensions (`@tiptap/react`, `@tiptap/starter-kit`, `@tiptap/extension-collaboration`, `@tiptap/extension-collaboration-caret`):
+Pass `doc` and `me.awareness(doc)` directly into [TipTap](https://tiptap.dev)'s collaboration extensions (`@tiptap/react`, `@tiptap/starter-kit`, `@tiptap/extension-collaboration`, `@tiptap/extension-collaboration-caret`):
 
 ```tsx
 // RichEditor.tsx
@@ -114,12 +137,13 @@ import { useEditor, EditorContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Collaboration from '@tiptap/extension-collaboration'
 import CollaborationCaret from '@tiptap/extension-collaboration-caret'
+import '@telefunc/yjs/awareness'
 import { onOpenDoc } from './Editor.telefunc'
 
 // Render it inside <Suspense>, with key={docId}
 export function RichEditor({ docId }: { docId: string }) {
   const {
-    data: { doc, awareness },
+    data: { doc, me },
   } = useSuspenseQuery({
     queryKey: ['doc', docId],
     queryFn: () => onOpenDoc(docId),
@@ -131,7 +155,7 @@ export function RichEditor({ docId }: { docId: string }) {
     extensions: [
       StarterKit.configure({ undoRedo: false }),
       Collaboration.configure({ document: doc }),
-      CollaborationCaret.configure({ provider: { awareness }, user: awareness.getLocalState()?.user }),
+      CollaborationCaret.configure({ provider: { awareness: me.awareness(doc) }, user: me.meta }),
     ],
   })
 
@@ -186,7 +210,7 @@ On a single server, documents with the same `guid` synchronize automatically acr
 
 ## Lifecycle
 
-Call <Link href="/close">`close()`</Link> on the returned value when leaving a document to flush pending edits and announce your departure.
+Call <Link href="/close">`close()`</Link> on the returned value when leaving a document to flush pending edits and take the user offline.
 
 The document emits `destroy` once it no longer syncs: after `close()`, or after the user was offline for longer than <Link href="/channel-config">`reconnectTimeout`</Link>. Call the telefunction again to reopen it.
 

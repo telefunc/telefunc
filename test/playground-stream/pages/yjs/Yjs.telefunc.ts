@@ -1,14 +1,14 @@
 export { onOpenDoc, onOpenReadOnly }
 
 import * as Y from 'yjs'
-import { Awareness } from 'y-protocols/awareness'
+import { Room } from '@telefunc/room'
 import { readOnly } from '@telefunc/yjs'
 
 async function onOpenDoc(guid: string, userName: string) {
   const doc = new Y.Doc({ guid })
-  const awareness = new Awareness(doc)
-  awareness.setLocalStateField('user', { name: userName })
-  return { doc, awareness }
+  const room = await Room.getOrCreate(guid)
+  const me = await room.join({ meta: { name: userName } })
+  return { doc, me }
 }
 
 async function onOpenReadOnly(guid: string) {

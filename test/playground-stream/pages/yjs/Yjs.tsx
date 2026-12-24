@@ -4,9 +4,18 @@ import React, { useEffect, useRef, useState } from 'react'
 import type { Awareness } from 'y-protocols/awareness'
 import * as Y from 'yjs'
 import { close } from 'telefunc/client'
+import '@telefunc/yjs/awareness'
 import { onOpenDoc, onOpenReadOnly } from './Yjs.telefunc'
 
-type OpenedSession = { doc: Y.Doc; awareness: Awareness }
+type OpenedSession = Awaited<ReturnType<typeof openDoc>>
+
+async function openDoc(guid: string, userName: string) {
+  const session = await onOpenDoc(guid, userName)
+  const awareness = session.me.awareness(session.doc)
+  awareness.setLocalStateField('user', session.me.meta)
+  // Adds to what the telefunction returned, which is what `close()` takes
+  return Object.assign(session, { awareness })
+}
 
 function peerNames(awareness: Awareness): string[] {
   const names: string[] = []
@@ -46,7 +55,6 @@ function YjsDemo() {
   function publishTabState(session: OpenedSession, closed = false) {
     setResult(
       JSON.stringify({
-        sameDoc: session.awareness.doc === session.doc,
         peers: peerNames(session.awareness),
         text: session.doc.getText('content').toString(),
         closed,
@@ -63,7 +71,7 @@ function YjsDemo() {
       const params = new URLSearchParams(location.search)
       const guid = params.get('guid') ?? `yjs-collab-${crypto.randomUUID()}`
       const user = params.get('user') ?? 'Alice'
-      const session = await onOpenDoc(guid, user)
+      const session = await openDoc(guid, user)
       sessionRef.current = session
       const sync = () => publishTabState(session)
       session.doc.getText('content').observe(sync)
@@ -115,8 +123,8 @@ function YjsDemo() {
   async function runFlushClose() {
     setResult('')
     const guid = `yjs-flush-${crypto.randomUUID()}`
-    const a = await onOpenDoc(guid, 'Writer')
-    const b = await onOpenDoc(guid, 'Reader')
+    const a = await openDoc(guid, 'Writer')
+    const b = await openDoc(guid, 'Reader')
     try {
       await waitFor(() => peerNames(b.awareness).includes('Writer'))
       const mapA = a.doc.getMap<string>('items')
