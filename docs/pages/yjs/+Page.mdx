@@ -117,7 +117,7 @@ export function RichEditor({ docId }: { docId: string }) {
   } = useSuspenseQuery({
     queryKey: ['doc', docId],
     queryFn: () => onOpenDoc(docId),
-    staleTime: Infinity,
+    staleTime: 'static', // Never refetch: it would open the document again
     gcTime: 0,
   })
 
@@ -133,7 +133,7 @@ export function RichEditor({ docId }: { docId: string }) {
 }
 ```
 
-Close a document once [TanStack Query](https://tanstack.com/query) drops it, so that whoever leaves the page goes offline right away:
+[TanStack Query](https://tanstack.com/query) drops the document about a second after the editor unmounts. Close it then, so that the user goes offline:
 
 ```ts
 // queryClient.ts
