@@ -5,37 +5,33 @@ import { getOrCreate } from 'telefunc/__internal'
 import type { TrackKey } from '../shared/binary.js'
 import type { DemandChange, TrackWatch, TrackWatchState } from '../shared/protocol.js'
 import { ParticipantBase, type MemberLink } from '../shared/ParticipantBase.js'
-import type { RoomRemotes } from '../shared/RoomView.js'
-import { heldConnectionChanged, holdMember, holdRoomOpen, letGoOfMember, releaseRoom } from './page.js'
-import { withChange } from '../utils/sets.js'
+import { heldConnectionChanged, holdRoomOpen, letGoOfMember, releaseRoom } from './page.js'
+import { applyChange } from '../utils/sets.js'
 import type { LeaveCause, LocalParticipant, Sender } from '../types.js'
 
-/** Where a page's participant acts, and the room it lists the other participants by: the room it joined through
- *  (`ClientRoomHandle`), or, for one a telefunction returned alone, its own channel (`LoneMember`). */
+/** Where a page's participant acts, and the room it lists the other participants by: the
+ *  room it joined through (`ClientRoomHandle`), or, for one a telefunction returned
+ *  alone, its own channel (`LoneMember`). */
 interface PageLink extends MemberLink {
   /** Whether the participant's channel is connected. */
   readonly isConnected: boolean
   /** The sender of a message to the participant, live, where its link has a room of its own. */
   resolveSender(id: string): Sender | null
-  /** The app's participants of the room it lists the other participants by. */
-  readonly remotes: RoomRemotes
   /** A package's message to the participant, for its field on the page's rooms of its room. */
   deliverPrivate(field: string, from: string, data: unknown): void
+  /** The participant's presence changed, which the link reads and sends at its tick. */
+  presenceChanged(): void
 }
 
-/** A page's `LocalParticipant`: joined through a room the page holds, or returned alone by a telefunction. */
+/** A page's `LocalParticipant`: joined through a room the page holds, or
+ *  returned alone by a telefunction. */
 class ClientParticipant extends ParticipantBase<PageLink> {
-  private readonly watches = new Map<TrackKey, TrackWatch>()
+  private readonly watches = new Map<TrackKey, { watchers: Set<string>; pages: Set<string> }>()
   /** Weak: the room reaches this member, so a strong one would hold the room open for good. */
   private handle: WeakRef<LocalParticipant> | null = null
 
   get isConnected(): boolean {
     return this.link.isConnected
-  }
-
-  /** @internal The page holds this member from now on, until it leaves. */
-  _holdOnPage(): void {
-    holdMember(this)
   }
 
   override _onDisconnected(): void {
@@ -55,14 +51,16 @@ class ClientParticipant extends ParticipantBase<PageLink> {
     if (handle) releaseRoom(handle)
   }
 
-  /** @internal The page's handle of a member its room's `join()` returns: it holds the room open until the member
+  /** @internal The page's handle of a member its room's `join()` returns: it
+   *    holds the room open until the member
    *  leaves, and nothing in the room reaches it. */
   _handOut(joining: Promise<LocalParticipant>): LocalParticipant {
     const bound = new Map<PropertyKey, unknown>()
     const handle = new Proxy<LocalParticipant>(this, {
       get(target, prop) {
         const value: unknown = Reflect.get(target, prop, target)
-        return typeof value === 'function' ? getOrCreate(bound, prop, () => value.bind(target)) : value
+        if (typeof value !== 'function') return value
+        return getOrCreate(bound, prop, () => value.bind(target))
       },
     })
     if (this._left) return handle
@@ -78,15 +76,19 @@ class ClientParticipant extends ParticipantBase<PageLink> {
 
   /** @internal Who receives one of its tracks changed. */
   _applyDemand(track: TrackKey, change: DemandChange): void {
-    const was = this.watches.get(track)
-    const watch = { watchers: withChange(was?.watchers, change), pages: withChange(was?.pages, change.pages) }
+    const watch = getOrCreate(this.watches, track, () => ({
+      watchers: new Set<string>(),
+      pages: new Set<string>(),
+    }))
+    applyChange(watch.watchers, change)
+    applyChange(watch.pages, change.pages)
     if (watch.watchers.size === 0 && watch.pages.size === 0) this.watches.delete(track)
-    else this.watches.set(track, watch)
     this._demandStale(track)
     this._changed()
   }
 
-  /** @internal Who receives each of its tracks, whole, as a holder hears it when it attaches again. */
+  /** @internal Who receives each of its tracks, whole, as a holder hears
+   *    it when it attaches again. */
   _applyDemandState(tracks: TrackWatchState[]): void {
     this.watches.clear()
     for (const { track, watchers, pages } of tracks) {
@@ -101,12 +103,12 @@ class ClientParticipant extends ParticipantBase<PageLink> {
     return this.link.resolveSender(id)
   }
 
-  protected get _remotes(): RoomRemotes {
-    return this.link.remotes
-  }
-
   protected _deliverPrivate(field: string, from: string, data: unknown): void {
     this.link.deliverPrivate(field, from, data)
+  }
+
+  protected _sendPresence(): void {
+    this.link.presenceChanged()
   }
 
   protected _reportError(err: unknown): void {
@@ -115,5 +117,6 @@ class ClientParticipant extends ParticipantBase<PageLink> {
 }
 
 function reportClientCallbackError(err: unknown): void {
-  console.error('[telefunc:room-error]', err instanceof Error ? err : new Error(String(err)))
+  if (err instanceof Error) console.error('[telefunc:room-error]', err)
+  else console.error('[telefunc:room-error]', new Error(String(err)))
 }

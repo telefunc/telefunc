@@ -17,9 +17,10 @@ import type { Response, WebSocket } from 'playwright-chromium'
 import { startFaultyLink } from '../../faulty-link'
 import { navigate, getResult, retryOnNetworkChange } from '../../e2e-utils'
 import { serverState, runServerAction, cutWire, forceServerGc } from '../../control'
+import { getRedisChannels } from '../../backendControl'
 import type { LaneView } from '../../lane'
 import { newCDPSession } from '../../../utils'
-import { fieldOf, listOf, numberOf, present } from '../../../checked'
+import { fieldOf, listOf, numberOf, present, textAt } from '../../../checked'
 import type { NamedDemand } from './demandNames'
 import { TAG } from '../../../../packages/telefunc/wire-protocol/wire/tags'
 
@@ -216,6 +217,13 @@ function testRoomLimits() {
 async function openChat(chatId: string, name: string, how: 'join' | 'sign-in' | 'watch') {
   const context = await present(page.context().browser(), 'the browser').newContext()
   const tab = await context.newPage()
+  let presenceFrames = 0
+  tab.on('websocket', (ws) => {
+    ws.on('framereceived', ({ payload }) => {
+      const text = payload.toString()
+      if (text.includes('"__r":"presence"') && !text.includes('"entries":[]')) presenceFrames++
+    })
+  })
   await navigate(`${getServerUrl()}/room?chat=${encodeURIComponent(chatId)}&as=${name}`, undefined, tab)
   await tab.click(`#chat-${how}`)
   await tab.waitForSelector('#chat-status')
@@ -226,11 +234,14 @@ async function openChat(chatId: string, name: string, how: 'join' | 'sign-in' | 
   /** The chat's activity lines about `who`: a test's cut drops every page's connection for a moment. */
   const activity = async (who: string) =>
     (await tab.locator('#chat-activity li').allTextContents()).filter((line) => line.startsWith(who))
-  return { context, tab, sees, activity }
+  /** What the chat shows the others typing. */
+  const typing = () => tab.locator('#chat-typing li').allTextContents()
+  return { context, tab, sees, activity, typing, presenceFrames: () => presenceFrames }
 }
 
 function testRoom(lane: LaneView) {
   if (lane.transports[0] === 'ws') testRoomMalformedAnswer()
+  testRoomPresence(lane)
 
   testRoomScenario<{ first: string; outcomes: string[]; got: string[] }>(
     'dm-overflow',
@@ -664,17 +675,22 @@ function testRoom(lane: LaneView) {
       expect(result.inbox).deep.equal(['psst'])
     },
   )
-  testRoomScenario<{ okAck: boolean; badError: string | null; trackBadError: string | null; received: string[] }>(
-    'shield',
-    'room: the declared message type is shielded at runtime (a malformed publish is rejected)',
-    (r) => {
-      expect(r.okAck).toBe(true)
-      // The generated shield rejects malformed ingress through the publish promise.
-      expect(r.badError).toBe('ShieldValidationError')
-      expect(r.trackBadError).toBe('ShieldValidationError')
-      expect(r.received).deep.equal(['hi'])
-    },
-  )
+  testRoomScenario<{
+    okAck: boolean
+    badError: string | null
+    trackBadError: string | null
+    received: string[]
+    presence: unknown[]
+    tooLarge: boolean
+  }>('shield', 'room: the declared message and presence types are shielded at runtime', (r) => {
+    expect(r.okAck).toBe(true)
+    // The generated shield rejects malformed ingress through the publish promise.
+    expect(r.badError).toBe('ShieldValidationError')
+    expect(r.trackBadError).toBe('ShieldValidationError')
+    expect(r.received).deep.equal(['hi'])
+    expect(r.presence).deep.equal([['B', { x: 1 }]])
+    expect(r.tooLarge).toBe(true)
+  })
   testRoomScenario<AdminResult>(
     'admin',
     "room: the server's messages, admin kick and close reach the client",
@@ -879,16 +895,16 @@ function testRoom(lane: LaneView) {
     'chat-history-lost',
     "room: the guide's chat example shows a message sent while the page loads whose save waits until it has loaded",
     (r) => {
-      expect(r.saved).deep.equal(['hello', 'before', 'control'])
+      expect(r.saved).deep.equal(['older', 'hello', 'before', 'control'])
       expect(r.rendered).deep.equal(r.saved)
     },
   )
   testRoomScenario<{ rendered: string[]; saved: string[] }>(
     'chat-history-burst',
-    "room: the guide's chat example shows the latest 50 of 257 messages sent between onJoinChat() and subscribe(), and every message after them",
+    'room: chat history shows all 257 messages sent between onJoinChat() and subscribe(), plus later ones',
     (r) => {
       expect(r.saved.length).toBe(259)
-      expect(r.rendered).deep.equal([...Array.from({ length: 50 }, (_, n) => `burst-${n + 208}`), 'hello', 'control'])
+      expect(r.rendered).deep.equal([...Array.from({ length: 257 }, (_, n) => `burst-${n + 1}`), 'hello', 'control'])
     },
   )
   testRoomScenario<{ snapshot: unknown; getParticipants: unknown }>(
@@ -969,12 +985,12 @@ function testRoom(lane: LaneView) {
       expect(r.heard).deep.equal(['other'])
     },
   )
-  testRoomScenario<{ myCause: unknown; closes: unknown[]; isClosed: boolean }>(
+  testRoomScenario<{ leaves: unknown[]; closes: unknown[]; isClosed: boolean }>(
     'self-removed',
-    "room: removing the page's participant closes the page's view of the room when they came over two of the page's connections",
+    "room: removing the page's participant closes the page's view of the room when they came over two of the page's connections, and each listener gets a reason of its own",
     (r) => {
-      const removed = { type: 'removed', reason: 'be nice' }
-      expect(r).deep.equal({ myCause: removed, closes: [removed], isClosed: true })
+      const removed = { type: 'removed', reason: { note: { x: 1 } } }
+      expect(r).deep.equal({ leaves: [removed, removed], closes: [removed, removed], isClosed: true })
     },
   )
   testRoomScenario<{
@@ -1652,14 +1668,10 @@ function testRoom(lane: LaneView) {
   })
   testRoomScenario<{ received: string[]; kept: string[] }>(
     'tail-order',
-    "room: a tail hands its first subscriber what it held in order, the server's messages too, and only the latest 256, and the server logs that it dropped the others",
+    'room: a tail hands its first subscriber held messages in order, server messages too, and all 300 sent at once',
     (r) => {
       expect(r.received).deep.equal(['a', 'system', 'b'])
-      expect(r.kept).deep.equal(Array.from({ length: 256 }, (_, i) => `n${i + 44}`))
-      expectLog(
-        'lost: its tail dropped its oldest message, to hold at most the last 256 messages and 1048576 UTF-16 code units of them until a page subscribes',
-        { filter: (log) => log.logSource === 'stderr' },
-      )
+      expect(r.kept).deep.equal(Array.from({ length: 300 }, (_, i) => `n${i}`))
     },
   )
   if (lane.canCutWire)
@@ -1750,11 +1762,12 @@ function testRoomDemand(lane: LaneView) {
       expect(r.tracks).deep.equal([cam(['Sam', 'Tia'], 3), { track: 'mic', watchers: [], watcherCount: 1 }])
     },
   )
-  testRoomScenario<{ reads: NamedDemand[][] }>(
+  testRoomScenario<{ reads: NamedDemand[][]; watcherPresence: unknown[] }>(
     'watchers-alone',
-    "room: a `me` a server returned alone, with no room of it on the page, names who receives its track, and shows that watcher's meta change and leave",
+    'room: a `me` a server returned alone, with no room of it on the page, names and follows who receives its track',
     (r) => {
       expect(r.reads).deep.include([cam(['Sam'], 1)])
+      expect(r.watcherPresence).deep.equal([null, { x: 23 }, { x: 24 }, { x: 25 }])
       expect(r.reads).deep.include([cam(['Samuel'], 1)])
       expect(r.reads.at(-1)).deep.equal([cam([], 1)]) // the server room still receives it, with nobody to name
     },
@@ -2057,6 +2070,17 @@ function testRoomSmallMemory(lane: LaneView) {
       expect(r.seen).deep.equal(r.seen.map((_, n) => n))
     },
   )
+  testRoomScenario<{ kept: number[] }>(
+    'tail-past-memory',
+    'room: memory pressure drops the oldest tail messages and logs the loss',
+    (r) => {
+      expect(r.kept.length).within(8, 13)
+      expect(r.kept).deep.equal(Array.from(r.kept, (_, i) => 16 - r.kept.length + i))
+      expectLog('lost: its tail dropped its oldest message to stay within the channel memory budget', {
+        filter: (log) => log.logSource === 'stderr',
+      })
+    },
+  )
   testRoomScenario<Record<string, string | null>>(
     'track-lossy',
     "room: each publish on a track says lossy itself, a track takes publishes with and without it, and a message's lossy: true needs a track",
@@ -2268,6 +2292,180 @@ function testRoomPublishHold() {
       expect(r.seen).deep.equal(['1', '2', '3'])
     },
   )
+}
+
+/** A participant's presence, on pages and between them: what each view
+ *  shows, how often, and what it costs. */
+function testRoomPresence(lane: LaneView) {
+  testRoomScenario<{ shown: unknown[]; calls: number; changes: number }>(
+    'presence-burst',
+    "room: a participant's presence updated 120 times at once reaches another view once",
+    (r) => {
+      expect(r.shown).deep.equal([['Mover', { x: 120 }]])
+      // The listener's call when added, and one for the burst.
+      expect(r.calls).lessThanOrEqual(2)
+      expect(r.changes).toBe(0)
+    },
+  )
+  // Its presence at once, then only its changes, and none it missed while the page
+  // didn't listen; the page gets no presence of a participant it doesn't follow.
+  test("room: a participant's presence listener gets that participant's presence alone", async () => {
+    const presenceFrames: string[] = []
+    const onWebSocket = (ws: WebSocket) =>
+      ws.on('framereceived', ({ payload }) => {
+        const text = payload.toString()
+        if (text.includes('"__r":"presence"')) presenceFrames.push(text)
+      })
+    page.on('websocket', onWebSocket)
+    try {
+      await retryOnNetworkChange(async (cut) => {
+        presenceFrames.length = 0
+        await navigate(`${getServerUrl()}/room`)
+        await page.click('#test-room-presence-member')
+        await autoRetry(async () => {
+          if (cut()) return
+          const { ann, cy, ...r } = await getResult<Record<string, unknown>>('#room-result')
+          expect(r).deep.equal({
+            heard: [null, { x: 1 }],
+            rebound: [{ x: 1 }],
+            cyHeard: [null, { x: 0 }],
+            late: [{ x: 1 }],
+            benHeard: [null, { x: 2 }],
+            again: [null],
+            benAgain: [null, { x: 3 }],
+            sameSnapshot: true,
+          })
+          if (lane.transports[0] !== 'ws') return
+          // Cy's presence changed in the same tick as Ann's, while
+          // the page followed Ann alone.
+          const annFrame = presenceFrames.find((text) => text.includes(String(ann)))
+          expect(present(annFrame, "Ann's presence frame")).not.include(String(cy))
+        })
+      })
+    } finally {
+      page.off('websocket', onWebSocket)
+      await page.goto('about:blank')
+    }
+  })
+  testRoomScenario<{
+    watcher: unknown
+    own: unknown
+    mine: unknown
+    afterUnfollow: unknown
+    afterLeave: unknown
+    mineAfterLeave: unknown
+  }>('presence-self', 'room: presence reaches every view, its own included, until its participant leaves', (r) => {
+    const both = [
+      ['Quiet', { at: 1 }],
+      ['Lone', { at: 2 }],
+    ]
+    expect(r).deep.equal({
+      watcher: both,
+      own: both,
+      mine: { at: 1 },
+      afterUnfollow: { own: both, mine: { at: 1 } },
+      afterLeave: [['Lone', { at: 2 }]],
+      mineAfterLeave: null,
+    })
+  })
+  if (lane.redis) {
+    test('room: the first presence listener subscribes the presence channel', async () => {
+      await navigate(`${getServerUrl()}/room`)
+      try {
+        await page.click('#test-room-presence-unused')
+        let roomId = ''
+        await autoRetry(async () => {
+          roomId = textAt(await getResult('#room-result'), 'roomId')
+        })
+        const channels = () => getRedisChannels(`*${encodeURIComponent(roomId)}*presence`)
+        expect(await channels()).deep.equal([])
+        await page.click('#test-room-presence-unused-listen')
+        await autoRetry(async () => expect(await channels()).lengthOf(1))
+      } finally {
+        await page.goto('about:blank')
+      }
+    })
+  }
+  test('room: in a chat, everyone sees what the others type until they send or clear it', async () => {
+    const chatId = `e2e-chat:${crypto.randomUUID()}`
+    const alice = await openChat(chatId, 'Alice', 'join')
+    const bob = await openChat(chatId, 'Bob', 'join')
+    let carol: Awaited<ReturnType<typeof openChat>> | undefined
+    try {
+      await bob.tab.fill('#chat-draft', 'hello')
+      await autoRetry(async () => expect(await alice.typing()).deep.equal(['Bob: hello']))
+      // Her server set her presence before returning her.
+      carol = await openChat(chatId, 'Carol', 'sign-in')
+      await autoRetry(async () => {
+        expect(await present(carol, 'Carol').typing()).deep.equal(['Bob: hello', 'Carol: …'])
+        expect(await alice.typing()).deep.equal(['Bob: hello', 'Carol: …'])
+      })
+      await bob.tab.fill('#chat-draft', '')
+      await autoRetry(async () => expect(await alice.typing()).deep.equal(['Carol: …']))
+      await bob.tab.fill('#chat-draft', 'bye')
+      await autoRetry(async () => expect(await alice.typing()).deep.equal(['Bob: bye', 'Carol: …']))
+      await bob.tab.press('#chat-draft', 'Enter')
+      await autoRetry(async () => {
+        expect(await alice.typing()).deep.equal(['Carol: …'])
+        expect(await alice.activity('bye')).deep.equal(['bye'])
+        expect(await present(carol, 'Carol').typing()).deep.equal(['Carol: …'])
+        expect(await bob.typing()).deep.equal(['Carol: …'])
+      })
+      if (lane.transports[0] === 'ws') {
+        expect(alice.presenceFrames()).greaterThan(0)
+        // Bob's own typing updates apply locally and never echo back over the
+        // wire: his one frame is Carol's.
+        expect(bob.presenceFrames()).toBe(1)
+      }
+      // Carol joined on the server (`{ chat, me }`): her typing applies locally
+      // to her room without echoing back.
+      const carolFramesBefore = carol.presenceFrames()
+      const aliceFramesBefore = alice.presenceFrames()
+      await carol.tab.fill('#chat-draft', 'hi')
+      await autoRetry(async () => {
+        expect(await alice.typing()).deep.equal(['Carol: hi'])
+        expect(await present(carol, 'Carol').typing()).deep.equal(['Carol: hi'])
+      })
+      await carol.tab.press('#chat-draft', 'Enter')
+      await autoRetry(async () => {
+        expect(await alice.typing()).deep.equal([])
+        expect(await bob.typing()).deep.equal([])
+        expect(await present(carol, 'Carol').typing()).deep.equal([])
+      })
+      if (lane.transports[0] === 'ws') {
+        expect(alice.presenceFrames()).greaterThan(aliceFramesBefore)
+        expect(carol.presenceFrames()).toBe(carolFramesBefore)
+      }
+      // Her server clears what her page shares.
+      await carol.tab.fill('#chat-draft', 'later')
+      await autoRetry(async () => {
+        expect(await alice.typing()).deep.equal(['Carol: later'])
+        expect(await bob.typing()).deep.equal(['Carol: later'])
+      })
+      await runServerAction(`chatClear_${chatId}_Carol`)
+      await autoRetry(async () => {
+        expect(await alice.typing()).deep.equal([])
+        expect(await bob.typing()).deep.equal([])
+        expect(await present(carol, 'Carol').typing()).deep.equal([])
+      })
+      if (!lane.canCutWire) return
+      // Carol's draft and its clear reached Bob before his count: no
+      // frame of theirs lands after it.
+      const bobFramesBeforeCut = bob.presenceFrames()
+      await bob.tab.fill('#chat-draft', 'back soon')
+      await autoRetry(async () => expect(await alice.typing()).deep.equal(['Bob: back soon']))
+      await bob.context.setOffline(true)
+      await cutWire()
+      await autoRetry(async () => expect(await alice.typing()).deep.equal(['Bob: back soon (reconnecting…)']))
+      await bob.context.setOffline(false)
+      await autoRetry(async () => expect(await alice.typing()).deep.equal(['Bob: back soon']))
+      if (lane.transports[0] === 'ws') expect(bob.presenceFrames()).toBe(bobFramesBeforeCut)
+    } finally {
+      await alice.context.close()
+      await bob.context.close()
+      await carol?.context.close()
+    }
+  })
 }
 
 /** Tests that wait out Room's fixed timeouts, run in one lane. */

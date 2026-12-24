@@ -6,6 +6,7 @@ import type {
   LocalParticipant,
   ParticipantMeta,
   ParticipantRef,
+  PresenceState,
   Room as RoomInstance,
   RoomGetOptions,
   RoomInfo,
@@ -31,93 +32,84 @@ import {
 import { assertRoomTimeout, getRoomConfig } from './common/config.js'
 import { ROOM_GUARD_USAGE } from './common/constants.js'
 
-type Room<M extends RoomMeta = RoomMeta, P extends ParticipantMeta = ParticipantMeta, Pub = unknown> = RoomInstance<
-  M,
-  P,
-  Pub
->
+type Room<
+  M extends RoomMeta = RoomMeta,
+  P extends ParticipantMeta = ParticipantMeta,
+  Pub = unknown,
+  Pres extends PresenceState = PresenceState,
+> = RoomInstance<M, P, Pub, Pres>
 
 type RoomStatic = {
-  create<M extends RoomMeta = RoomMeta, P extends ParticipantMeta = ParticipantMeta, Pub = unknown>(
-    id: string,
-    options?: RoomOptions<M>,
-  ): Promise<Room<M, P, Pub>>
-  get<M extends RoomMeta = RoomMeta, P extends ParticipantMeta = ParticipantMeta, Pub = unknown>(
-    id: string,
-    options?: RoomGetOptions,
-  ): Promise<Room<M, P, Pub>>
-  getOrCreate<M extends RoomMeta = RoomMeta, P extends ParticipantMeta = ParticipantMeta, Pub = unknown>(
-    id: string,
-    options?: RoomOptions<M> & RoomGetOptions,
-  ): Promise<Room<M, P, Pub>>
-  guard<M extends RoomMeta, P extends ParticipantMeta, Pub = unknown>(
-    room: Room<M, P, Pub>,
-    guards: RoomGuards<P>,
-  ): void
-  join<P extends ParticipantMeta = ParticipantMeta, Pub = unknown>(
-    id: string,
-    options?: JoinOptions<P>,
-  ): Promise<LocalParticipant<P, Pub>>
-  list<M extends RoomMeta = RoomMeta>(options?: { prefix?: string }): Promise<RoomInfo<M>[]>
+  create: typeof create
+  get: typeof get
+  getOrCreate: typeof getOrCreate
+  guard: typeof guard
+  join: typeof join
+  list: typeof list
   setMeta(id: string, meta: RoomMeta): Promise<void>
   updateMeta(id: string, meta: RoomMeta): Promise<void>
   close(id: string): Promise<void>
-  removeParticipant(id: string, target: ParticipantRef & { reason?: unknown }): Promise<void>
-  publish(id: string, data: unknown): Promise<RoomSendReceipt>
-  send(id: string, target: { id: string }, data: unknown): Promise<RoomSendReceipt>
-  send(id: string, target: { identity: string }, data: unknown): Promise<RoomSendReceipt[]>
-  getParticipants<P extends ParticipantMeta = ParticipantMeta>(
-    id: string,
-    target?: { identity: string },
-  ): Promise<ParticipantInfo<P>[]>
+  removeParticipant: typeof removeParticipant
+  publish: typeof publish
+  send: typeof send
+  getParticipants: typeof getParticipants
 }
 
 type Statics = RoomServer['roomStatics']
 
-/** Calls one of Room's server statics: at once where Room's server code is loaded, else once it is. */
+/** Calls one of Room's server statics: at once where Room's server code is
+ *  loaded, else once it is. */
 function withStatics<T>(call: (statics: Statics) => Promise<T>): Promise<T> {
   const server = loadedRoomServer()
-  return server === undefined ? loadRoomServer().then(({ roomStatics }) => call(roomStatics)) : call(server.roomStatics)
+  if (server !== undefined) return call(server.roomStatics)
+  return loadRoomServer().then(({ roomStatics }) => call(roomStatics))
 }
 
-// Each static takes its arguments at the call, before Room's server code may load: what the caller changes later
-// changes nothing, and an argument that can't be taken rejects the call. The overloads give a room the M, P and Pub
-// its caller declares, which nothing stored carries: as `Broadcast.subscribe<U>()` gives a parsed payload the `U` its
-// caller declares (core's `ServerBroadcast.ts`).
+// Each static takes its arguments at the call, before Room's server code may load: what
+// the caller changes later changes nothing, and an argument that can't be taken rejects
+// the call. The overloads give a room the M, P and Pub its caller declares, which nothing
+// stored carries: as `Broadcast.subscribe<U>()` gives a parsed payload the `U` its caller
+// declares (core's `ServerBroadcast.ts`).
 
-function create<M extends RoomMeta = RoomMeta, P extends ParticipantMeta = ParticipantMeta, Pub = unknown>(
-  id: string,
-  options?: RoomOptions<M>,
-): Promise<Room<M, P, Pub>>
+function create<
+  M extends RoomMeta = RoomMeta,
+  P extends ParticipantMeta = ParticipantMeta,
+  Pub = unknown,
+  Pres extends PresenceState = PresenceState,
+>(id: string, options?: RoomOptions<M>): Promise<Room<M, P, Pub, Pres>>
 async function create(id: string, options?: RoomOptions): Promise<Room> {
   const normalized = normalizeRoomOptions(options)
   return await withStatics((statics) => statics.create(id, normalized))
 }
 
-function get<M extends RoomMeta = RoomMeta, P extends ParticipantMeta = ParticipantMeta, Pub = unknown>(
-  id: string,
-  options?: RoomGetOptions,
-): Promise<Room<M, P, Pub>>
+function get<
+  M extends RoomMeta = RoomMeta,
+  P extends ParticipantMeta = ParticipantMeta,
+  Pub = unknown,
+  Pres extends PresenceState = PresenceState,
+>(id: string, options?: RoomGetOptions): Promise<Room<M, P, Pub, Pres>>
 async function get(id: string, options?: RoomGetOptions): Promise<Room> {
   assertKnownOptions(options, ['tail'], 'Room.get()')
   const tail = options?.tail === true
   return await withStatics((statics) => statics.get(id, tail))
 }
 
-function getOrCreate<M extends RoomMeta = RoomMeta, P extends ParticipantMeta = ParticipantMeta, Pub = unknown>(
-  id: string,
-  options?: RoomOptions<M> & RoomGetOptions,
-): Promise<Room<M, P, Pub>>
+function getOrCreate<
+  M extends RoomMeta = RoomMeta,
+  P extends ParticipantMeta = ParticipantMeta,
+  Pub = unknown,
+  Pres extends PresenceState = PresenceState,
+>(id: string, options?: RoomOptions<M> & RoomGetOptions): Promise<Room<M, P, Pub, Pres>>
 async function getOrCreate(id: string, options?: RoomOptions & RoomGetOptions): Promise<Room> {
   const { tail, ...roomOptions } = options ?? {}
   const normalized = normalizeRoomOptions(roomOptions)
   return await withStatics((statics) => statics.getOrCreate(id, normalized, tail === true))
 }
 
-function join<P extends ParticipantMeta = ParticipantMeta, Pub = unknown>(
+function join<P extends ParticipantMeta = ParticipantMeta, Pub = unknown, Pres extends PresenceState = PresenceState>(
   id: string,
   options?: JoinOptions<P>,
-): Promise<LocalParticipant<P, Pub>>
+): Promise<LocalParticipant<P, Pub, Pres>>
 async function join(id: string, options?: JoinOptions): Promise<LocalParticipant> {
   const normalized = normalizeJoinOptions(options)
   return await withStatics((statics) => statics.join(id, normalized))
@@ -138,17 +130,21 @@ async function list(options?: { prefix?: string }): Promise<RoomInfo[]> {
 async function removeParticipant(id: string, target: ParticipantRef & { reason?: unknown }): Promise<void> {
   const ref = ownParticipantRef(target)
   const { reason } = target
-  const cause = removedCause(reason === undefined ? undefined : ownMessage(reason))
+  let ownReason: unknown
+  if (reason !== undefined) ownReason = ownMessage(reason)
+  const cause = removedCause(ownReason)
   await withStatics((statics) => statics.removeParticipant(id, ref, cause))
 }
 
 async function publish(id: string, data: unknown): Promise<RoomSendReceipt> {
   // Loaded, the server code encodes the message at the call.
-  const message = loadedRoomServer() === undefined ? ownMessage(data) : data
+  let message = data
+  if (loadedRoomServer() === undefined) message = ownMessage(data)
   return await withStatics((statics) => statics.publish(id, message))
 }
 
-/** One receipt for `{ id }`; for `{ identity }`, one per tab it reached, in the order they were delivered. */
+/** One receipt for `{ id }`; for `{ identity }`, one per tab it reached,
+ *  in the order they were delivered. */
 function send(id: string, target: { id: string }, data: unknown): Promise<RoomSendReceipt>
 function send(id: string, target: { identity: string }, data: unknown): Promise<RoomSendReceipt[]>
 async function send(id: string, target: ParticipantRef, data: unknown): Promise<RoomSendReceipt | RoomSendReceipt[]> {
@@ -170,10 +166,12 @@ async function getParticipants(id: string, target?: { identity: string }): Promi
   return await withStatics((statics) => statics.getParticipants(id, identity))
 }
 
-function guard<M extends RoomMeta, P extends ParticipantMeta, Pub = unknown>(
-  room: Room<M, P, Pub>,
-  guards: RoomGuards<P>,
-): void
+function guard<
+  M extends RoomMeta,
+  P extends ParticipantMeta,
+  Pub = unknown,
+  Pres extends PresenceState = PresenceState,
+>(room: Room<M, P, Pub, Pres>, guards: RoomGuards<P>): void
 function guard(room: Room, guards: RoomGuards): void {
   const server = loadedRoomServer()
   // Only Room's server code makes a room.
@@ -195,8 +193,8 @@ function normalizeRoomOptions(options: RoomOptions | undefined): NormalizedRoomO
   return { meta: ownMetadata(meta), emptyTimeout, departureTimeout }
 }
 
-/** Room's statics, each loading Room's server code on its first call; `guard`, which only a room that code made can
- *  reach, finds it loaded. */
+/** Room's statics, each loading Room's server code on its first call; `guard`, which only
+ *  a room that code made can reach, finds it loaded. */
 const Room: RoomStatic = {
   create,
   get,

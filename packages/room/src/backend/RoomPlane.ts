@@ -18,21 +18,25 @@ type RoomPlaneOptions = { driver: RoomDriver }
 const laneSources: SourceRules<RoomSubscriptionSource> = {
   key: roomSubscriptionSourceKey,
   // A room's lanes on a host reach its replica there, its demand lane the replica's exchange.
-  holder: ({ roomId, inc, lane }) => JSON.stringify(lane.kind === 'demand' ? [roomId, inc, 'demand'] : [roomId, inc]),
+  holder: ({ roomId, inc, lane }) => {
+    if (lane.kind === 'demand') return JSON.stringify([roomId, inc, 'demand'])
+    return JSON.stringify([roomId, inc])
+  },
 }
 
-/** What Room's server code reaches the store by: `call(work)` for a public call, whose writes are counted in its
- *  account, and `direct` for work that tells no answer; and the lane subscriptions, shared by source and host. */
+/** What Room's server code reaches the store by: `call(work)` for a public call, whose
+ *  writes are counted in its account, and `direct` for work that tells no answer; and the
+ *  lane subscriptions, shared by source and host. */
 class RoomPlane {
   private readonly driver: RoomDriver
-  /** The store with no account: background work and its reads, and a call whose only write is its last step. */
+  /** The store with no account: background work and its reads, and a call
+   *  whose only write is its last step. */
   readonly direct: RoomStore
-  private readonly reads: RoomReads
   private readonly subscriptions: SharedSubscriptions<RoomSubscriptionSource>
 
   constructor({ driver }: RoomPlaneOptions) {
     this.driver = driver
-    this.reads = {
+    const reads: RoomReads = {
       readHead: (roomId) => driver.readHead(roomId),
       readCells: (roomId, inc, sel) => driver.readCells(roomId, inc, sel),
       readExpiringCells: (roomId, inc, keys) => driver.readExpiringCells(roomId, inc, keys),
@@ -53,19 +57,24 @@ class RoomPlane {
         return retained
       },
     }
-    this.direct = new RoomStore(driver, this.reads)
+    this.direct = new RoomStore(driver, reads)
     this.subscriptions = new SharedSubscriptions({ driver, sources: laneSources })
   }
 
-  /** The value of `work`, a public call whose steps go through `store`; its answer is read at its close
-   *  (`BackendCall.run`). */
+  /** The value of `work`, a public call whose steps go through `store`; its answer is
+   *  read at its close (`BackendCall.run`). */
   call<T>(work: (store: RoomStore) => Promise<T>): Promise<T> {
-    return BackendCall.run((account) => work(new RoomStore(this.driver, this.reads, account)))
+    return BackendCall.run((account) => work(new RoomStore(this.driver, this.direct.reads, account)))
   }
 
   subscribeLane(source: RoomSubscriptionSource, listener: BackendListener<Uint8Array>): BackendSubscription {
     // A lane carries bytes.
     return this.subscriptions.subscribe({ source, delivers: 'binary', listener })
+  }
+
+  /** `RoomDriver.relay()`: presence, which no store or call account sees. */
+  relay(roomId: string, inc: string, payload: Uint8Array): Promise<void> {
+    return this.driver.relay(roomId, inc, payload)
   }
 
   dispose(): void {

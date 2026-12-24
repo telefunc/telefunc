@@ -5,7 +5,11 @@ const errorPrefix = `[${projectName}]`
 
 function assert(condition: unknown, debugInfo?: unknown): asserts condition {
   if (condition) return
-  const debugStr = debugInfo ? (typeof debugInfo === 'string' ? debugInfo : '`' + JSON.stringify(debugInfo) + '`') : ''
+  let debugStr = ''
+  if (debugInfo) {
+    if (typeof debugInfo === 'string') debugStr = debugInfo
+    else debugStr = '`' + JSON.stringify(debugInfo) + '`'
+  }
   throw new Error(
     [`${errorPrefix}[Bug]`, 'You stumbled upon a bug in the source code of', `${projectName}.`, debugStr]
       .filter(Boolean)

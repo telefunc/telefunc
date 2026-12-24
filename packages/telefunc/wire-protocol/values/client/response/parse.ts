@@ -13,12 +13,12 @@ import type { StreamSource, ClientReviverContext, ReviverType, TypeContract } fr
 import { setAbortController } from '../../../../client/abort.js'
 import type { LazyResponseTypes } from '../../../../client/extensions.js'
 import { setCloseHandlers, addExtraCloseHandlers, type CloseHandler } from '../../../../client/close.js'
-import { throwAbortError } from '../../../../client/remoteTelefunctionCall/errors.js'
 import type { CallAbort } from '../../../../client/remoteTelefunctionCall/CallAbort.js'
 import { ownValue } from '../../ownValue.js'
 import { InlineStreamReader } from './InlineStreamReader.js'
 import { PendingValue, resolvePendingValues } from './PendingValue.js'
-import { ClientChannel, type ConnectionOptions } from '../../../channel/client/ClientChannel.js'
+import { ClientChannel } from '../../../channel/client/ClientChannel.js'
+import type { ClientConnectionOptions } from '../../../channel/client/ClientConnection.js'
 import { ClientBroadcast } from '../../../channel/client/ClientBroadcast.js'
 import { tetherResolved, wrapProxy } from '../../../../utils/wrapProxy.js'
 import { isPendingCall } from '../../../../utils/isAsyncGenerator.js'
@@ -41,6 +41,8 @@ type CallContext = {
   recall: ClientReviverContext['recall']
 }
 
+type HandOut = Parameters<typeof createStreamingReviver>[1]
+
 // ===== Public entry point =====
 
 /** Single entry point for all response transports.
@@ -55,7 +57,7 @@ type CallContext = {
 async function parseResponse(
   response: Response,
   callContext: CallContext,
-  connection: ConnectionOptions,
+  connection: ClientConnectionOptions,
 ): Promise<unknown> {
   const contentType = response.headers.get('content-type') ?? ''
   const isStreaming = contentType.includes('application/octet-stream') || contentType.includes('text/event-stream')
@@ -79,7 +81,7 @@ async function parseResponse(
 async function reviveResponse(
   body: string,
   callContext: CallContext,
-  connection: ConnectionOptions,
+  connection: ClientConnectionOptions,
   bodyStreamReader: InlineStreamReader | null,
 ): Promise<unknown> {
   const closeHandlers = new WeakMap<object, () => void>()
@@ -123,49 +125,43 @@ async function reviveResponse(
   }
 
   const allCloseHandlers = [...callContext.requestCloseHandlers]
+  const handOut: HandOut = (revived) => {
+    const { value, abort, close, closeCall, onEnd } = revived
+    // An adopted value keeps exact identity and shares its tracked owner's lifecycle.
+    if (isObjectOrFunction(value) && closeHandlers.has(value)) return value
+    allCloseHandlers.push(close)
 
-  const extensionResponseTypes = await loadResponseTypes(body, callContext)
-  const reviver = createStreamingReviver(
-    context,
-    function handOut(revived) {
-      const { value, abort, close, closeCall, onEnd } = revived
-      // An adopted value keeps exact identity and shares its tracked owner's lifecycle.
-      if (isObjectOrFunction(value) && closeHandlers.has(value)) return value
-      allCloseHandlers.push(close)
+    if (value instanceof PendingValue) {
+      const forgetAbort = callContext.abort.onAbort(abort)
+      // Settled, it has nothing left to abort. (Handling its rejection also suppresses unhandled-rejection noise if
+      //  `parse()` throws before the pending values are awaited.)
+      value.promise.then(forgetAbort, forgetAbort)
+      pendingValues.push(value)
+      return value
+    }
 
-      if (value instanceof PendingValue) {
-        const forgetAbort = callContext.abort.onAbort(abort)
-        // Settled, it has nothing left to abort. (Handling its rejection also suppresses unhandled-rejection noise if
-        //  `parse()` throws before the pending values are awaited.)
-        value.promise.then(forgetAbort, forgetAbort)
-        pendingValues.push(value)
-        return value
-      }
-
-      assert(isObjectOrFunction(value))
-      const wrapper = wrapProxy(value)
-      // A call's promise may resolve to a generator, which `close()` ends once the wrapper is collected
-      if (isPendingCall(value)) tetherResolved(value, wrapper)
-      ownValue(
-        wrapper,
-        { close, abort, onEnd },
-        { abort: callContext.abort, gcRegistry: connection.session.gcRegistry },
-      )
-      closeHandlers.set(wrapper, closeCall ?? close)
-      // This is what the user gets
-      return wrapper
-    },
-    extensionResponseTypes,
-  )
+    assert(isObjectOrFunction(value))
+    const wrapper = wrapProxy(value)
+    // A call's promise may resolve to a generator, which `close()` ends once the wrapper is collected
+    if (isPendingCall(value)) tetherResolved(value, wrapper)
+    const owner = { abort: callContext.abort, gcRegistry: connection.session.gcRegistry }
+    ownValue(wrapper, { close, abort, onEnd }, owner)
+    closeHandlers.set(wrapper, closeCall ?? close)
+    // This is what the user gets
+    return wrapper
+  }
 
   let parsed: unknown
   try {
+    const extensionResponseTypes = await loadResponseTypes(body, callContext)
+    const reviver = createStreamingReviver(context, handOut, extensionResponseTypes)
     parsed = parse(body, { reviver })
     if (pendingValues.length > 0) {
       parsed = await resolvePendingValues(parsed, pendingValues, (value) => closeHandlers.has(value))
     }
     demuxer?.valuesHandedOut()
   } catch (err) {
+    bodyStreamReader?.cancel()
     for (const close of allCloseHandlers) close()
     throw err
   }
@@ -181,7 +177,8 @@ async function reviveResponse(
   return { ret }
 }
 
-/** The extensions' response types, with those of each lazy extension whose stem the body names, loaded in order. */
+/** The extensions' response types, with those of each lazy extension whose
+ *  stem the body names, loaded in order. */
 async function loadResponseTypes(
   body: string,
   callContext: CallContext,
@@ -189,13 +186,25 @@ async function loadResponseTypes(
   const types = [...callContext.extensionResponseTypes]
   for (const lazy of callContext.extensionLazyResponseTypes) {
     if (!body.includes(lazy.stem)) continue
-    types.push(...(await lazy.load()))
-    // Aborted during the load, before any revived value listens for it.
-    if (callContext.abort.signal.aborted) {
-      throwAbortError(callContext.telefunctionName, callContext.telefuncFilePath, undefined)
-    }
+    types.push(...(await loadUnlessAborted(lazy, callContext.abort)))
   }
   return types
+}
+
+/** The lazy extension's response types, or the call's Abort error as soon as
+ *  the call aborts. */
+async function loadUnlessAborted(
+  lazy: LazyResponseTypes,
+  abort: CallAbort,
+): Promise<ReviverType<TypeContract, ClientReviverContext>[]> {
+  if (abort.signal.aborted) return await abort.rejectCall()
+  try {
+    const types = await abort.race(lazy.load())
+    if (!abort.signal.aborted) return types
+  } catch (err) {
+    if (!abort.signal.aborted) throw err
+  }
+  return await abort.rejectCall()
 }
 
 // ===== Frame demultiplexer =====

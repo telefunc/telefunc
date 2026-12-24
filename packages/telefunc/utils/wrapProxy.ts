@@ -12,9 +12,9 @@ import { isObjectOrFunction } from './isObjectOrFunction.js'
  *  underlying resource while the user is still consuming it.
  *
  *  WeakMap semantics: as long as the derived object (key) is reachable, the
- *  wrapper (value) is held strongly, so FinalizationRegistry won't collect it. */
+ *  wrapper (value) is held strongly, so FinalizationRegistry won't collect it.
+ *  Null once `untether()` let the derived object go for good. */
 const keepWrapperAlive = new WeakMap<object, unknown>()
-const untethered = new WeakSet<object>()
 /** Each wrapped value's wrapper, which only its user's references keep alive. */
 const wrappers = new WeakMap<object, WeakRef<object>>()
 
@@ -35,12 +35,19 @@ function wrapProxy<T extends object>(target: T): T {
     return wrapper as unknown as T
   }
 
-  const forwarders = new Map<PropertyKey, { property: Function; forward: (...args: unknown[]) => unknown }>()
+  const forwarders = new Map<
+    PropertyKey,
+    {
+      property: Function
+      forward: (...args: unknown[]) => unknown
+    }
+  >()
   const wrapper: T = new Proxy({} as T, {
     get(_proxy, prop) {
       const property = Reflect.get(target, prop, target)
       if (typeof property !== 'function') return property
-      // One forwarder per method, so identity holds like on the target; it tethers any returned object to the wrapper.
+      // One forwarder per method, so identity holds like on the target; it
+      // tethers any returned object to the wrapper.
       const cached = forwarders.get(prop)
       if (cached?.property === property) return cached.forward
       const forward = (...args: unknown[]) => {
@@ -76,13 +83,14 @@ function wrapProxy<T extends object>(target: T): T {
 /** Pin `wrapper` to live as long as `derived` does (via WeakMap). */
 function tether(derived: unknown, wrapper: unknown): void {
   if (!isObjectOrFunction(derived)) return
-  if (untethered.has(derived)) return
+  if (keepWrapperAlive.get(derived) === null) return
   keepWrapperAlive.set(derived, wrapper)
   // A synchronous array return, such as `tee()`'s branches, hands out each element.
   if (Array.isArray(derived)) for (const value of derived) tether(value, wrapper)
 }
 
-/** Pin the wrapper over `target`, if it has one, to live as long as `derived` does, as a value a method of it returns. */
+/** Pin the wrapper over `target`, if it has one, to live as long as `derived` does,
+ *  as a value a method of it returns. */
 function tetherTo(derived: object, target: object): void {
   const wrapper = wrappers.get(target)?.deref()
   if (wrapper) tether(derived, wrapper)
@@ -90,8 +98,7 @@ function tetherTo(derived: object, target: object): void {
 
 /** `derived` never pins a wrapper: a terminal child no longer owns its parent's lifetime. */
 function untether(derived: object): void {
-  untethered.add(derived)
-  keepWrapperAlive.delete(derived)
+  keepWrapperAlive.set(derived, null)
 }
 
 /** Pin `wrapper` to live as long as the async generator `promise` may resolve to, which `await` hands out without the

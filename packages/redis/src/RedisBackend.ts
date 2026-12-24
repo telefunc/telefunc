@@ -17,11 +17,9 @@ import { neverReachedSubscription } from './RedisSubscriptions.js'
 import { RedisRoomDriver } from './RedisRoomDriver.js'
 import type { WaitRule } from './NewSubscriptionWait.js'
 
-type RedisBackendOptions = { connection: RedisConnection }
-
-/** The installed backend: Broadcast on `connection`, and Room's driver, built on the same connection. */
+/** The installed backend: Broadcast on `connection`, and Room's driver,
+ *  built on the same connection. */
 class RedisBackend implements BroadcastDriver {
-  readonly connection: RedisConnection
   readonly planes: NonNullable<BroadcastDriver['planes']> = [
     servePlane(
       planeKey<RoomPlaneKey>('telefunc.room.plane'),
@@ -29,14 +27,13 @@ class RedisBackend implements BroadcastDriver {
     ),
   ]
 
-  constructor({ connection }: RedisBackendOptions) {
-    this.connection = connection
-  }
+  constructor(readonly connection: RedisConnection) {}
 
   /** Publishes `payload` as it is at the call. */
   publish(route: BroadcastRoute, payload: BroadcastPayload): Promise<PublishResult> {
     const { sends, prefix } = this.connection
-    const waiting = sends.sendsMayWait ? sends.waitTurn(broadcastWaitRule(prefix, route), payload) : null
+    if (!sends.sendsMayWait) return this.connection.run(REDIS_COMMANDS.publish, { route, payload })
+    const waiting = sends.waitTurn(broadcastWaitRule(prefix, route), payload)
     if (waiting === null) return this.connection.run(REDIS_COMMANDS.publish, { route, payload })
     return waiting.run((owned) => this.connection.run(REDIS_COMMANDS.publish, { route, payload: owned }))
   }
@@ -46,12 +43,14 @@ class RedisBackend implements BroadcastDriver {
     return this.connection.subscriptions.subscribe({
       channel,
       invalidationChannel: null,
-      frames: { fanIn: false, placed: true, text: route.kind === 'text', lanesEndWithMembers: false },
-      laneChannel: null,
-      readStarts: async (on) => {
-        const { authority, read } = await this.connection.run(REDIS_COMMANDS.broadcastStart, route, on)
-        return { authority, starts: read }
+      frames: {
+        fanIn: false,
+        placed: true,
+        text: route.kind === 'text',
+        lanesEndWithMembers: false,
       },
+      laneChannel: null,
+      ordering: (on) => this.connection.run(REDIS_COMMANDS.broadcastStart, route, on),
       receiver,
       reportMissed: (count) =>
         reportBroadcastDeliveryLost(route.key, neverReachedSubscription(count, `${route.kind} message`)),
@@ -60,11 +59,13 @@ class RedisBackend implements BroadcastDriver {
   }
 }
 
-/** A key's two kinds share its order, so a publish of either waits behind the key's waiting ones; only Redis's refusal
- *  of its own kind's subscription fails it, as only that one would miss it. */
+/** A key's two kinds share its order, so a publish of either waits behind the
+ *  key's waiting ones; only Redis's refusal of its own kind's subscription fails
+ *  it, as only that one would miss it. */
 function broadcastWaitRule(prefix: string, { key, kind }: BroadcastRoute): WaitRule {
   const text = broadcastChannel(prefix, { key, kind: 'text' })
   const binary = broadcastChannel(prefix, { key, kind: 'binary' })
-  const own = kind === 'text' ? text : binary
+  let own = binary
+  if (kind === 'text') own = text
   return { queue: text, channels: [text, binary], failsOn: [own], budget: own }
 }

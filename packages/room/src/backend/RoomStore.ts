@@ -19,13 +19,12 @@ import type {
   OperationOf,
   OperationResult,
   OperationValue,
-  RetainedFrame,
   RoomDriver,
 } from './contract.js'
 import { assert } from '../utils/assert.js'
 
-/** The driver's reads, as they are, with the orderings it reports checked. A read counts for nothing in a call's
- *  account: its failure is told at the call's close. */
+/** The driver's reads, as they are, with the orderings it reports checked. A read counts
+ *  for nothing in a call's account: its failure is told at the call's close. */
 type RoomReads = Pick<
   RoomDriver,
   | 'readHead'
@@ -36,15 +35,15 @@ type RoomReads = Pick<
   | 'directoryGet'
   | 'directoryList'
   | 'directoryDue'
-> & {
-  readLaneOrder(roomId: string, inc: string, lane: LaneId): Promise<{ seq: number } | null>
-  readRetained(roomId: string, inc: string, lane: LaneId): Promise<RetainedFrame | null>
-}
+  | 'readLaneOrder'
+  | 'readRetained'
+>
 
-/** The store a Room server step reaches: the driver's writes, with the head writes and the orderings checked, and its
- *  reads. A public call's store (`RoomPlane.call`) counts each write in the call's account as it is handed over; the
- *  store of work that tells no answer (`RoomPlane.direct`) has no account. A helper takes the store it is given: it
- *  can't tell which it has. */
+/** The store a Room server step reaches: the driver's writes, with the head writes and
+ *  the orderings checked, and its reads. A public call's store (`RoomPlane.call`)
+ *  counts each write in the call's account as it is handed over; the store of work that
+ *  tells no answer (`RoomPlane.direct`) has no account. A helper takes the store it is
+ *  given: it can't tell which it has. */
 class RoomStore {
   readonly reads: RoomReads
   private readonly driver: RoomDriver
@@ -74,7 +73,8 @@ class RoomStore {
     })
   }
 
-  /** The commit's size rule, asked before the call writes anything else: it writes nothing, so it counts for nothing. */
+  /** The commit's size rule, asked before the call writes anything else: it writes
+   *  nothing, so it counts for nothing. */
   assertCommittable(lane: LaneId, payload: Uint8Array, kept: CommitKept): void {
     this.driver.assertCommittable(lane, payload, kept)
   }
@@ -110,24 +110,29 @@ class RoomStore {
     return this.write(() => this.driver.directoryDelete(roomId, version))
   }
 
-  /** The value of `work`, which runs on the store `shared` and may be shared with other calls, once it settled. Where
-   *  both stores count for a call, a write of `shared`'s call counts as this call's, and this call's close waits for
-   *  `work`. */
+  /** The value of `work`, which runs on the store `shared` and may be shared with other
+   *  calls, once it settled. Where both stores count for a call, a write of `shared`'s
+   *  call counts as this call's, and this call's close waits for `work`. */
   join<T>(shared: RoomStore, work: Promise<T>): Promise<T> {
-    return this.account !== null && shared.account !== null ? this.account.join(shared.account, work) : work
+    if (this.account === null || shared.account === null) return work
+    return this.account.join(shared.account, work)
   }
 
   /** `step`, counted in the call's account where the store has one. */
   private write<T>(step: () => Promise<T>): Promise<T> {
-    return this.account === null ? step() : this.account.write(step)
+    if (this.account === null) return step()
+    return this.account.write(step)
   }
 }
 
-/** Every cells exchange is checked here: a counted cell is counted once and isn't also written, which a driver's check
- *  of each count before the exchange's first write rests on. */
+/** Every cells exchange is checked here: a counted cell is counted once and
+ *  isn't also written, which a driver's check of each count before the
+ *  exchange's first write rests on. */
 function assertCellsExchangeWellFormed({ mutations, counts = [] }: CellsExchange): void {
   for (const [i, { key }] of counts.entries()) {
-    if (counts.findIndex((other) => other.key === key) < i) assert(false, `cells exchange: ${key} is counted twice`)
+    if (counts.findIndex((other) => other.key === key) < i) {
+      assert(false, `cells exchange: ${key} is counted twice`)
+    }
     if (mutations.some((mutation) => mutation.key === key)) {
       assert(false, `cells exchange: ${key} is both counted and written`)
     }

@@ -1,16 +1,18 @@
 export {
   CONTROL_LANE,
   DEMAND_LANE,
+  PRESENCE_LANE,
   SEMANTIC_LANE,
   acceptedOrThrow,
   commitFitsBeforeWriting,
   commitLane,
   controlLane,
+  deliveredOrThrow,
   inboxOf,
   openConfig,
-  readOpenConfig,
   configFromHead,
   decodeDemandPage,
+  decodePresenceRelay,
   decodeCtrlEnvelope,
   decodeDataEnvelope,
   decodeInboxEnvelope,
@@ -20,6 +22,7 @@ export {
   departureCauseOf,
   decodeRoomText,
   encodeDemandPage,
+  encodePresenceRelay,
   encodeRoomRecord,
   handoffLost,
   lostReason,
@@ -34,10 +37,13 @@ import { raceTimeout, utf8ByteLength } from 'telefunc/__internal'
 import type { RoomStore } from '../../backend/RoomStore.js'
 import type {
   CommitAccepted,
+  DroppedCommit,
   CommitKept,
   CommitOptions,
   CommitTarget,
   LaneId,
+  PresenceLane,
+  ReplacedCommit,
   RoomHead,
   StaleIncarnation,
 } from '../../backend/contract.js'
@@ -60,12 +66,13 @@ import type {
   WhoEntry,
   RoomConfigRecord,
   RoomDataEnvelope,
+  PresenceRelay,
   RoomDemandPage,
   RoomDmAckEnvelope,
-  RoomIncarnation,
   RoomMemberRecord,
 } from '../common/protocol.js'
-import { RoomError, participantGoneError, roomClosedError } from '../../shared/errors.js'
+import { RoomError, messageLostError, participantGoneError, roomClosedError } from '../../shared/errors.js'
+import type { RoomSendReceipt } from '../../types.js'
 import { assert } from '../../utils/assert.js'
 import { ROOM_HORIZON_MS } from '../common/constants.js'
 import { reportDeliveryLost } from '../common/config.js'
@@ -76,6 +83,7 @@ const roomTextDecoder = new TextDecoder()
 const SEMANTIC_LANE = { kind: 'semantic' } as const satisfies LaneId
 const CONTROL_LANE = { kind: 'control' } as const satisfies LaneId
 const DEMAND_LANE = { kind: 'demand' } as const satisfies LaneId
+const PRESENCE_LANE = { kind: 'presence' } as const satisfies PresenceLane
 
 function decodeRoomText(value: Uint8Array): string {
   return roomTextDecoder.decode(value)
@@ -105,6 +113,17 @@ function decodeDemandPage(serialized: string): RoomDemandPage {
   }
 }
 
+/** A presence relay is plain data only servers read, so it skips
+ *  the room record encoding. */
+function encodePresenceRelay(relay: PresenceRelay): Uint8Array {
+  return roomTextEncoder.encode(JSON.stringify(relay))
+}
+
+/** A presence relay as `encodePresenceRelay()` wrote it. */
+function decodePresenceRelay(payload: Uint8Array): PresenceRelay {
+  return JSON.parse(decodeRoomText(payload))
+}
+
 function demandWantOf(value: unknown): RoomDemandPage['wants'][number] {
   const want = fieldsOf(value, 'A demand want')
   const { again, on } = want
@@ -116,12 +135,16 @@ function demandWantOf(value: unknown): RoomDemandPage['wants'][number] {
   return demandEntryOf(on, want)
 }
 
-/** The want of the `DemandEntry` variant the entry's keys make: a page's who, a member's track excepted from its
- *  track's lease, a track's lease, or a member's. */
+/** The want of the `DemandEntry` variant the entry's keys make: a page's who, a member's
+ *  track excepted from its track's lease, a track's lease, or a member's. */
 function demandEntryOf(on: boolean, entry: Record<string | symbol, unknown>): { on: boolean } & DemandEntry {
   const { page, member, track, except } = entry
   if (page !== undefined) {
-    const who: { on: boolean } & WhoEntry = { kind: 'who', on, page: textOf(page, "A who entry's page") }
+    const who: { on: boolean } & WhoEntry = {
+      kind: 'who',
+      on,
+      page: textOf(page, "A who entry's page"),
+    }
     const by = optionalText(entry.by, "A who entry's participant")
     if (by !== undefined) who.by = by
     const whose = optionalText(member, "A who entry's member")
@@ -137,7 +160,8 @@ function demandEntryOf(on: boolean, entry: Record<string | symbol, unknown>): { 
   if (except !== undefined) {
     const members = textListOf(except, "A track lease's exceptions")
     const leased = textOf(track, 'A demand track')
-    const byMember = entry.byMember === true ? true : undefined
+    let byMember: true | undefined
+    if (entry.byMember === true) byMember = true
     return { kind: 'track', on, track: leased, except: members, byMember }
   }
   const of = textOf(member, 'A demand member')
@@ -151,7 +175,8 @@ function decodeCtrlEnvelope(serialized: string): RoomCtrlEnvelope {
   return ctrlEnvelopeOf(parse(serialized))
 }
 
-/** A message of a room's text lane: a member's, stamped by the instance it sent through, or the server's. */
+/** A message of a room's text lane: a member's, stamped by the instance it
+ *  sent through, or the server's. */
 function decodeDataEnvelope(serialized: string): RoomDataEnvelope {
   const fields = fieldsOf(parse(serialized), 'A text message')
   assert(fields.__r === 'data', 'A text message of another kind')
@@ -223,8 +248,9 @@ function memberRecordOf(bytes: Uint8Array): RoomMemberRecord {
   return record
 }
 
-/** The bytes of a commit's payload that its publisher published, serialized as `publish()` serializes a message: a
- *  message's data, or the whole payload of any other commit. */
+/** The bytes of a commit's payload that its publisher published,
+ *  serialized as `publish()` serializes a message: a message's data, or
+ *  the whole payload of any other commit. */
 function publishedBytes(lane: LaneId, payload: Uint8Array): number {
   if (lane.kind === 'binary') {
     const frame = decodeBinaryFrame(payload)
@@ -233,7 +259,8 @@ function publishedBytes(lane: LaneId, payload: Uint8Array): number {
   }
   if (lane.kind !== 'semantic') return payload.byteLength
   const record = fieldsOf(decodeRoomRecord(payload), 'A retained record')
-  return record.__r === 'data' ? utf8ByteLength(stringify(record.data)) : payload.byteLength
+  if (record.__r === 'data') return utf8ByteLength(stringify(record.data))
+  return payload.byteLength
 }
 
 function configFromHead(head: RoomHead): RoomConfigRecord {
@@ -262,21 +289,19 @@ function openConfig(current: RoomHead | null, inc?: string): RoomConfigRecord | 
   return configFromHead(current)
 }
 
-/** The config of `incarnation`, read from the head now; null once the room closed or a later incarnation replaced it. */
-async function readOpenConfig(store: RoomStore, { id, inc }: RoomIncarnation): Promise<RoomConfigRecord | null> {
-  return openConfig(await store.reads.readHead(id), inc)
-}
+/** An accepted commit, with why its handoff was lost if it was an inbox's, or a lossy one
+ *  a newer one replaced. */
+type LaneAccepted = (CommitAccepted | ReplacedCommit) & { lost?: string }
 
-/** An accepted commit, with why its handoff was lost if it was an inbox's. */
-type LaneAccepted = CommitAccepted & { lost?: string }
+/** An accepted commit; a member whose cell the commit required and that left; or the
+ *  incarnation ended. */
+type LaneCommit = LaneAccepted | { kind: 'gone'; member: string } | StaleIncarnation | DroppedCommit
 
-/** An accepted commit; a member whose cell the commit required and that left; or the incarnation ended. */
-type LaneCommit = LaneAccepted | { kind: 'gone'; member: string } | StaleIncarnation
-
-/** Commits `payload` on `target`'s lane. An accepted inbox or control commit waits for its handoff up to the horizon: a
- *  server applies its own joins and leaves as it commits them, so a join's frame must not reach it after the member's
- *  leave. A lost inbox handoff is the sender's to hear: the message is gone. A control commit's state reaches every
- *  view by its reads. */
+/** Commits `payload` on `target`'s lane. An accepted inbox or control commit waits for
+ *  its handoff up to the horizon: a server applies its own joins and leaves as it
+ *  commits them, so a join's frame must not reach it after the member's leave. A lost
+ *  inbox handoff is the sender's to hear: the message is gone. A control commit's
+ *  state reaches every view by its reads. */
 async function commitLane(
   store: RoomStore,
   target: CommitTarget,
@@ -286,12 +311,14 @@ async function commitLane(
   const result = await store.commitLane(target, payload, opts)
   // Required cells are member records, so a missing one names the member that left.
   if (result.kind === 'stale-cell') return { kind: 'gone', member: memberIdOfCellKey(result.key) }
-  if (result.kind === 'stale-incarnation' || result.delivery === undefined) return result
+  if (result.kind !== 'accepted' || result.delivery === undefined) return result
   const lost = await handoffLost(target.roomId, result.delivery)
-  return lost !== null && target.lane.kind === 'inbox' ? { ...result, lost } : result
+  if (lost === null || target.lane.kind !== 'inbox') return result
+  return { ...result, lost }
 }
 
-/** A write a call would make, as its size goes: its lane, its payload, and what the write keeps of it. */
+/** A write a call would make, as its size goes: its lane, its payload, and
+ *  what the write keeps of it. */
 type SizedCommit = { lane: LaneId; payload: Uint8Array; kept: CommitKept }
 
 /** The commits a call would make to `members`, as their size goes. */
@@ -302,15 +329,27 @@ type CommitFitsBeforeWriting = (members: readonly MemberSnapshot[]) => void
 /** Checks that a call's commits fit before a lookup writes. */
 function commitFitsBeforeWriting(store: RoomStore, call: CommitsOf): CommitFitsBeforeWriting {
   return (members) => {
-    for (const { lane, payload, kept } of call.commits(members)) store.assertCommittable(lane, payload, kept)
+    for (const { lane, payload, kept } of call.commits(members)) {
+      store.assertCommittable(lane, payload, kept)
+    }
   }
 }
 
-/** The accepted commit; a member that left or an ended incarnation throws. */
+/** The accepted commit; a refusal or a dropped publish throws its expected Room error. */
 function acceptedOrThrow(roomId: string, commit: LaneCommit): LaneAccepted {
   if (commit.kind === 'gone') throw participantGoneError(commit.member)
   if (commit.kind === 'stale-incarnation') throw roomClosedError(roomId)
+  if (commit.kind === 'dropped') {
+    throw new RoomError('PUBLISH_DROPPED', 'Lossy publish was dropped before the room could commit it')
+  }
   return commit
+}
+
+/** The delivered message's receipt; a member that left, a closed room or a lost handoff throws. */
+function deliveredOrThrow(roomId: string, commit: LaneCommit): RoomSendReceipt {
+  const { lost, seq, timestamp } = acceptedOrThrow(roomId, commit)
+  if (lost !== undefined) throw messageLostError()
+  return { seq, timestamp }
 }
 
 function controlLane(roomId: string, inc: string): CommitTarget {
@@ -321,15 +360,17 @@ function inboxOf(roomId: string, inc: string, member: string): CommitTarget {
   return { roomId, inc, lane: { kind: 'inbox', member } }
 }
 
-/** Why `delivery` was lost, reported, or null once handed off. Delivery is at-most-once: a handoff that rejects or never
- *  settles is lost and never retried, and no bug (an authority a deploy evicts rejects it). */
+/** Why `delivery` was lost, reported, or null once handed off. Delivery is at-most-once:
+ *  a handoff that rejects or never settles is lost and never retried, and no bug (an
+ *  authority a deploy evicts rejects it). */
 async function handoffLost(roomId: string, delivery: Promise<void>): Promise<string | null> {
   const lost = await lostReason(delivery)
   if (lost !== null) reportDeliveryLost(roomId, lost)
   return lost
 }
 
-/** Null once `delivery` was handed off, else why it was lost: a handoff unconfirmed within the horizon is. */
+/** Null once `delivery` was handed off, else why it was lost: a handoff
+ *  unconfirmed within the horizon is. */
 function lostReason(delivery: Promise<void>): Promise<string | null> {
   return raceTimeout(rejectionOf(delivery), ROOM_HORIZON_MS, () => 'unconfirmed within the horizon')
 }

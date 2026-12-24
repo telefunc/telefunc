@@ -58,6 +58,17 @@ function testRedisRoomCrossInstance() {
         const observed = await request('b', { path: '/api/room-cross-instance/received', roomId })
         expect(observed).to.deep.equal({ ok: true, instance: 'B', received: [message] })
       })
+
+      await request('a', { path: '/api/room-cross-instance/presence', roomId, method: 'POST', body: { x: 42 } })
+      await retry(10_000, async () => {
+        const observed = await request('b', { path: '/api/room-cross-instance/presence', roomId })
+        expect(observed).to.deep.equal({ ok: true, instance: 'B', presence: { A: { x: 42 } } })
+      })
+      await request('a', { path: '/api/room-cross-instance/presence', roomId, method: 'POST', body: null })
+      await retry(10_000, async () => {
+        const observed = await request('b', { path: '/api/room-cross-instance/presence', roomId })
+        expect(observed).to.deep.equal({ ok: true, instance: 'B', presence: {} })
+      })
     } finally {
       await Promise.allSettled([
         request('a', { path: '/api/room-cross-instance/leave', roomId, method: 'DELETE' }),

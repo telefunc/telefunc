@@ -251,7 +251,8 @@ async function readBody(
   // Use the Node body where the adapter has one.
   let text: string
   try {
-    text = readable ? await decodeTextChunks(readable) : await request.text()
+    if (readable) text = await decodeTextChunks(readable)
+    else text = await request.text()
   } catch (err) {
     if (runContext.clientGone.aborted) throw new StreamTruncatedError('client', { cause: err })
     throw err

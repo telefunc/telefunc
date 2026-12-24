@@ -196,9 +196,9 @@ describe.runIf(runs)("a broadcast's subscriber connection that is down a moment"
       const key = `outage-broadcast-${i}`
       const channel = new BroadcastChannel<string>({ key })
       // The page the channel is returned to, whose wants a call or its wire applies.
-      const page = channel as unknown as {
-        _onPageSubscription(kind: 'text' | 'binary', on: boolean): Promise<void> | undefined
-      }
+      const page = channel
+      if (!('_onPageSubscription' in page) || typeof page._onPageSubscription !== 'function')
+        throw new Error('the channel takes no page subscription')
       const first = channel.subscribe(() => {})
       await first.opened
       await page._onPageSubscription('binary', true)

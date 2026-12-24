@@ -7,13 +7,14 @@ import { PublishBody } from './channelMemory.js'
 import type { Dropped, ServerReplay } from './ServerReplay.js'
 import type { Urgency } from '../../flowControl/credit.js'
 import type { WireQueue } from '../../flowControl/WireMux.js'
-import type { Ingress } from '../../flowControl/PathEstimate.js'
+import type { Ingress } from '../../flowControl/Ingress.js'
 
 interface PeerSender extends WireQueue {
   send(frame: Uint8Array): void
   sendPublish(index: number, seq: number, body: Uint8Array<ArrayBuffer>): void
-  /** Sends `frame` in the next message the wire sends, where it can carry one (see `SocketSender.carry`). */
-  carry(frame: Uint8Array): void
+  /** In ms, how long a frame that rides waits for the next message down (see
+   *  `CreditOwner.rideMs`). */
+  rideMs(): number
   /** Bytes the wire holds for the peer, not yet written out; `undefined` where the runtime can't tell. */
   bufferedAmount(): number | undefined
   /** What the page owes the sender: its channels' grants ride its RECEIPTs. */
@@ -24,8 +25,8 @@ interface PeerSender extends WireQueue {
   lossyFallsBehind(bytes: number, oldestAt: number, now: number): boolean
   /** Calls `wake` once the path took more. */
   wakeOnRoom(wake: () => void): void
-  /** Channel `ix`'s credit ran out on `axes`: its next RECEIPT_REQ says so. */
-  demand(ix: number, axes: number): void
+  /** Channel `ix`'s credit ran out on the axes `starved` reads: its next RECEIPT_REQ says so. */
+  demand(ix: number, starved: () => number): void
   /** Ends the wire, as a frame that breaks the protocol does. */
   terminate(): void
 }
@@ -103,9 +104,10 @@ class IndexedPeer {
     this.sender.ingress.grant(ix, () => ({ ix, ...limits() }), urgency)
   }
 
-  /** The channel's credit ran out on `axes`: the wire's next RECEIPT_REQ says so. */
-  demand(axes: number): void {
-    this.sender.demand(this.index, axes)
+  /** The channel's credit ran out on the axes `starved` reads: the wire's next RECEIPT_REQ says
+   *  so. */
+  demand(starved: () => number): void {
+    this.sender.demand(this.index, starved)
   }
 
   /** The channel left the wire: it owes no grant on it. */
@@ -145,31 +147,33 @@ class IndexedPeer {
     return this.offWire(this.replay.dropNewestPublishes(this.replay.sinceFrame(this.unhanded())))
   }
 
-  /** As `dropUnhanded`, of those only the lossy ones of `stream` that a newer one of it takes the place of. */
-  dropReplaceableOf(stream: string): Dropped {
-    return this.offWire(this.replay.dropReplaceableOf(stream, this.unhanded()))
+  /** As `dropUnhanded`, of those only the lossy ones of `stream` that a
+   *  newer one of it takes the place of. */
+  dropReplaceableOf(stream: string): void {
+    this.offWire(this.replay.dropReplaceableOf(stream, this.unhanded()))
   }
 
-  /** As `dropReplaceableOf`, those the wire took included: its page reads them there, or skips them on a reconnect. */
-  dropSupersededOf(stream: string): Dropped {
-    return this.offWire(this.replay.dropReplaceableOf(stream, Number.POSITIVE_INFINITY))
+  /** As `dropReplaceableOf`, those the wire took included: its page reads them
+   *  there, or skips them on a reconnect. */
+  dropSupersededOf(stream: string): void {
+    this.offWire(this.replay.dropReplaceableOf(stream, Number.POSITIVE_INFINITY))
   }
 
-  /** As `dropUnhanded`, of those only the lossy ones, of every stream or only of `stream`, that a newer one of their
-   *  stream made stale. */
-  dropStaleLossy(stream?: string): Dropped {
-    return this.offWire(this.replay.dropStaleLossy(this.unhanded(), stream))
+  /** As `dropUnhanded`, of those only the lossy ones, of every stream or only of
+   *  `stream`, that a newer one of their stream made stale. */
+  dropStaleLossy(stream?: string): void {
+    this.offWire(this.replay.dropStaleLossy(this.unhanded(), stream))
   }
 
-  /** As `dropStaleLossy`, of every stream, those the wire took included: its page reads them there, or skips them on a
-   *  reconnect. */
-  dropStale(): Dropped {
-    return this.offWire(this.replay.dropStaleLossy(Number.POSITIVE_INFINITY))
+  /** As `dropStaleLossy`, of every stream, those the wire took included: its page reads
+   *  them there, or skips them on a reconnect. */
+  dropStale(): void {
+    this.offWire(this.replay.dropStaleLossy(Number.POSITIVE_INFINITY))
   }
 
   /** As `dropUnhanded`, of those only the lossy ones its page isn't owed. */
-  dropUnhandedLossy(): Dropped {
-    return this.offWire(this.replay.dropLossy(this.unhanded()))
+  dropUnhandedLossy(): void {
+    this.offWire(this.replay.dropLossy(this.unhanded()))
   }
 
   private offWire(dropped: Dropped): Dropped {

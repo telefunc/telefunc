@@ -27,7 +27,8 @@ function routeSubscribers(subscriberOf: (source: RedisOptions) => Partial<RedisO
   const { duplicate } = Redis.prototype
   vi.spyOn(Redis.prototype, 'duplicate').mockImplementation(function (this: Redis, override) {
     const subscriber = override?.connectionName?.startsWith(SUBSCRIBER_NAME) === true
-    return duplicate.call(this, subscriber && route !== undefined ? { ...override, ...route(this.options) } : override)
+    if (!subscriber || route === undefined) return duplicate.call(this, override)
+    return duplicate.call(this, { ...override, ...route(this.options) })
   })
 }
 
@@ -96,7 +97,11 @@ function standaloneRows(options: RedisOptions = {}) {
 
 /** Which of `proxies`, by their index, carried a request that holds `text`. */
 function carriers(proxies: readonly Forwarder[], text: string): number[] {
-  return proxies.flatMap((proxy, i) => (sent(proxy, 'toStore', text) ? [i] : []))
+  const carried: number[] = []
+  for (const [i, proxy] of proxies.entries()) {
+    if (sent(proxy, 'toStore', text)) carried.push(i)
+  }
+  return carried
 }
 
 /** What a subscription to `channel` received of one publish of 'one', made once it was ready. */

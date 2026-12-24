@@ -1,29 +1,24 @@
 import { describe, expect, it, vi } from 'vitest'
 import { hasNodeSqlite, sqliteStorage } from '../../test/cloudflareSql.js'
-import {
-  HolderGrants,
-  grantHolder,
-  initLeaseSchema,
-  liveLeases,
-  registerLease,
-  removeLease,
-  renewLease,
-  sweepLeases,
-} from './leases.js'
+import { HolderGrants, Leases } from './leases.js'
 
 /** An authority's lease rows on the SQLite stand-in, and a holder `member` granted at time 0. */
 function authority() {
-  const { sql } = sqliteStorage().storage
-  initLeaseSchema(sql)
-  const grant = grantHolder(sql, 'member', 0)
+  const { sql } = sqliteStorage()
+  const leases = new Leases(sql, 0)
+  const grant = leases.grant('member', 0)
   const lease = (id: string) => ({ scope: 'room:test', holder: 'member', lease: id, bucket: 'weur' })
   return {
     sql,
+    leases,
     grant,
     register: (id: string, seq: number, now = 0, order = { grant, seq }) =>
-      registerLease(sql, { lease: lease(id), order, now }),
-    remove: (id: string, seq: number, now = 0) => removeLease(sql, { lease: lease(id), order: { grant, seq }, now }),
-    live: (now = 0) => liveLeases(sql, ['room:test'], now, (holder) => holder),
+      leases.register({ lease: lease(id), order, now }),
+    remove: (id: string, seq: number, now = 0) => {
+      const order = { grant, seq }
+      return leases.remove({ lease: lease(id), order, now })
+    },
+    live: (now = 0) => leases.live(['room:test'], now),
   }
 }
 
@@ -45,20 +40,29 @@ describe.runIf(hasNodeSqlite)("an authority's leases", () => {
   })
 
   it('refuse a write under a grant the authority dropped, once the holder held nothing for 90 s', () => {
-    const { sql, grant, register, remove } = authority()
+    const { leases, grant, register, remove } = authority()
     expect(register('l1', 1)).toBe('registered')
     expect(remove('l1', 2, 1_000)).toBe('removed')
-    sweepLeases(sql, 91_001)
+    leases.sweep(91_001)
     expect(register('l1', 3, 91_001, { grant, seq: 3 })).toBe('regrant')
   })
 
   it('answer a renewal of a lapsed lease lapsed, and keep it lapsed', () => {
+    const { leases, register, live } = authority()
+    expect(register('l1', 1)).toBe('registered')
+    const held = { scope: 'room:test', holder: 'member', lease: 'l1' }
+    expect(leases.renew({ lease: held, now: 90_001 })).toBe('lapsed')
+    expect(live(90_001)).toEqual([])
+  })
+
+  it('keep a lapse it skipped a delivery for after the authority restarts', () => {
     const { sql, register, live } = authority()
     expect(register('l1', 1)).toBe('registered')
-    expect(renewLease(sql, { lease: { scope: 'room:test', holder: 'member', lease: 'l1' }, now: 90_001 })).toBe(
-      'lapsed',
-    )
     expect(live(90_001)).toEqual([])
+    const restarted = new Leases(sql, 100_000)
+    expect(restarted.live(['room:test'], 100_000)).toEqual([])
+    const held = { scope: 'room:test', holder: 'member', lease: 'l1' }
+    expect(restarted.renew({ lease: held, now: 100_000 })).toBe('lapsed')
   })
 })
 

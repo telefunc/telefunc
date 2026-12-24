@@ -23,7 +23,7 @@ import { decodeCellCounter } from '../../backend/semantics.js'
 import { Slice } from '../../shared/Slice.js'
 import { participantGoneError, roomClosedError } from '../../shared/errors.js'
 import { compareMetaEntries, metaEntriesAt } from '../../shared/RoomMetaState.js'
-import { mergeAttributes } from '../../shared/arguments.js'
+import { mergeAttributes } from '../../shared/MemberMeta.js'
 import { freezeMeta } from '../../shared/freezeMeta.js'
 import type { MemberMetaUpdate, RoomCtrlEnvelope, RoomMetaEntry, RoomMetaUpdate } from '../../shared/protocol.js'
 import type { RoomConfigRecord, RoomMemberRecord, RoomIncarnation, RoomIncarnationId } from '../common/protocol.js'
@@ -51,23 +51,27 @@ import { runOperation } from './operations.js'
 import { decodeRoomRecord, encodeRoomRecord, memberRecordOf } from '../lanes/lanes.js'
 import { fieldsOf, numberOf } from '../../shared/readers.js'
 
-// A meta, the room's or a member's, is a cell per top-level key under its generation's prefix, each holding the
-// key's value and place. A replace writes a new generation; a merge writes its keys into the current one.
+// A meta, the room's or a member's, is a cell per top-level key under its generation's
+// prefix, each holding the key's value and place. A replace writes a new generation; a
+// merge writes its keys into the current one.
 
 /** `entries` in key order; `seq` counts the writes that made them, so it orders `update` events. */
 type StoredRoomMeta = { entries: RoomMetaEntry[]; seq: number }
+/** The whole meta, or the keys to merge into it, where an `undefined` value deletes the key. */
 type MetaWrite<Meta> = { replace: Meta } | { merge: Meta }
 type RoomMetaWrite = MetaWrite<RoomMeta>
 type MemberMetaWrite = MetaWrite<ParticipantMeta>
 
 /** A member's meta cells as read, by cell key. */
 type MemberMetaCells = Array<readonly [string, Uint8Array]>
-/** A key's place: the seq the write that added it was placed at, which every later write's is higher than, and its
- *  index in that write. Keys that concurrent writes added tie, and go by key. */
+/** A key's place: the seq the write that added it was placed at, which every
+ *  later write's is higher than, and its index in that write. Keys that
+ *  concurrent writes added tie, and go by key. */
 type MetaKeyCell = { value: unknown; place: [seq: number, index: number] }
 
 function metaWriteOf<Meta>(write: MetaWrite<Meta>): { kind: 'replace' | 'merge'; attrs: Meta } {
-  return hasKey(write, 'replace') ? { kind: 'replace', attrs: write.replace } : { kind: 'merge', attrs: write.merge }
+  if (hasKey(write, 'replace')) return { kind: 'replace', attrs: write.replace }
+  return { kind: 'merge', attrs: write.merge }
 }
 
 /** Paged reads that a write landing in invalidates before the read takes the meta in one call. */
@@ -84,7 +88,8 @@ function metaChanges(tx: OperationTx, attrs: RoomMeta, prefix: string, seq: numb
   return Object.entries(attrs).map(([key, value], index) => {
     const found = tx.cell(metaKeyCellKey(prefix, key))
     if (value === undefined) return [key]
-    const [placeSeq, placeIndex] = found === undefined ? [seq, index] : metaKeyCellOf(found).place
+    if (found === undefined) return [key, value, seq, index]
+    const [placeSeq, placeIndex] = metaKeyCellOf(found).place
     return [key, value, placeSeq, placeIndex]
   })
 }
@@ -94,7 +99,10 @@ function metaKeyCellOf(bytes: Uint8Array): MetaKeyCell {
   const cell = fieldsOf(decodeRoomRecord(bytes), 'A meta key cell')
   const { place } = cell
   assert(Array.isArray(place) && place.length === 2, "A meta key cell's place is not two numbers")
-  return { value: cell.value, place: [numberOf(place[0], 'A meta place'), numberOf(place[1], 'A meta place')] }
+  return {
+    value: cell.value,
+    place: [numberOf(place[0], 'A meta place'), numberOf(place[1], 'A meta place')],
+  }
 }
 
 /** A meta generation, as `genMutation()` and a drop mark write it. */
@@ -103,10 +111,12 @@ function metaGenOf(bytes: Uint8Array): number {
 }
 
 function changeMutation(prefix: string, change: RoomMetaEntry | [key: string]): CellMutation {
-  return change.length === 1 ? { key: metaKeyCellKey(prefix, change[0]), bytes: null } : metaKeyMutation(prefix, change)
+  if (change.length === 1) return { key: metaKeyCellKey(prefix, change[0]), bytes: null }
+  return metaKeyMutation(prefix, change)
 }
 
-/** The keys of `cells` in the generation at `prefix`, sorted; another generation's cells are skipped. */
+/** The keys of `cells` in the generation at `prefix`, sorted; another
+ *  generation's cells are skipped. */
 function metaRun(cells: Iterable<readonly [string, Uint8Array]>, prefix: string): RoomMetaEntry[] {
   const run: RoomMetaEntry[] = []
   for (const [cellKey, raw] of cells) {
@@ -161,9 +171,9 @@ async function mergePair(a: RoomMetaEntry[], b: RoomMetaEntry[], slice: Slice): 
   return out
 }
 
-/** Null once the incarnation is gone. Until its first write, the meta is the one the room was created with. A read
- *  pages its generation's keys between two reads of `meta:seq`, which every write counts, and keeps the pages only
- *  when no write landed between. */
+/** Null once the incarnation is gone. Until its first write, the meta is the one the room
+ *  was created with. A read pages its generation's keys between two reads of `meta:seq`,
+ *  which every write counts, and keeps the pages only when no write landed between. */
 async function readRoomMeta(
   store: RoomStore,
   roomId: string,
@@ -200,7 +210,9 @@ async function readMetaPaged(
   }
   const after = await reads.readCells(roomId, inc, { keys: [META_SEQ_CELL_KEY] })
   if (after.kind === 'stale-incarnation') return null
-  if (after.versions.get(META_SEQ_CELL_KEY) !== before.versions.get(META_SEQ_CELL_KEY)) return 'raced'
+  if (after.versions.get(META_SEQ_CELL_KEY) !== before.versions.get(META_SEQ_CELL_KEY)) {
+    return 'raced'
+  }
   return { entries: await mergeRuns(runs), seq: decodeCellCounter(seq).value }
 }
 
@@ -231,29 +243,36 @@ async function readRoomMetaSeq(store: RoomStore, roomId: string, inc: string): P
   const read = await store.reads.readCells(roomId, inc, { keys: [META_SEQ_CELL_KEY] })
   if (read.kind === 'stale-incarnation') return null
   const seq = read.cells.get(META_SEQ_CELL_KEY)
-  return seq === undefined ? 0 : decodeCellCounter(seq).value
+  if (seq === undefined) return 0
+  return decodeCellCounter(seq).value
 }
 
 type SetRoomMetaArgs = { write: RoomMetaWrite; created: RoomMeta }
 
-/** The room's meta write and its `update` event, at the next `meta:seq`, which every write counts; views apply the
- *  events in seq order. Every write reads `meta:seq`, so of two racing writes one replans on the meta the other left.
- *  - First write (no `meta:seq` yet): stores the whole meta as generation 0, the replace, or the merge applied to
- *    `created`, the meta the room was created with.
- *  - Merge: writes only its keys, in the current generation. A key already there keeps its place; a new one is placed
- *    at the `meta:seq` the merge read.
- *  - Replace: writes the whole meta as a new generation, marks the old one to drop and flags a drop pending.
- *  Returns whether the write leaves a drop: a replace's own, or a pending one a merge read. */
+/** The room's meta write and its `update` event, at the next `meta:seq`, which every
+ *  write counts; views apply the events in seq order. Every write reads `meta:seq`, so of
+ *  two racing writes one replans on the meta the other left.
+ *  - First write (no `meta:seq` yet): stores the whole meta as generation 0, the replace,
+ *    or the merge applied to `created`, the meta the room was created with.
+ *  - Merge: writes only its keys, in the current generation. A key already there keeps
+ *    its place; a new one is placed at the `meta:seq` the merge read.
+ *  - Replace: writes the whole meta as a new generation, marks the old one
+ *    to drop and flags a drop pending.
+ *  Returns whether the write leaves a drop: a replace's own, or a pending
+ *  one a merge read. */
 const SET_ROOM_META: RoomOperation<'setRoomMeta', SetRoomMetaArgs, { drop: boolean }> = {
   name: 'setRoomMeta',
   plan(tx, { write, created }) {
     const { kind, attrs } = metaWriteOf(write)
     const raw = tx.cell(META_SEQ_CELL_KEY)
-    // Read with `meta:seq`, which a first write writes with it, and the flag a replace writes with it.
+    // Read with `meta:seq`, which a first write writes with it, and the
+    // flag a replace writes with it.
     const rawGen = tx.cell(META_GEN_CELL_KEY)
     const dropPending = tx.cell(META_DROP_PENDING_CELL_KEY) !== undefined
     if (raw === undefined) {
-      const meta = metaEntriesAt(kind === 'replace' ? attrs : mergeAttributes(created, attrs), 0)
+      let firstAttrs = attrs
+      if (kind === 'merge') firstAttrs = mergeAttributes(created, attrs)
+      const meta = metaEntriesAt(firstAttrs, 0)
       const prefix = roomMetaGenPrefix(0)
       tx.write(genMutation(0))
       for (const entry of meta) tx.write(metaKeyMutation(prefix, entry))
@@ -270,7 +289,7 @@ const SET_ROOM_META: RoomOperation<'setRoomMeta', SetRoomMetaArgs, { drop: boole
       const prefix = roomMetaGenPrefix(count)
       tx.write(genMutation(count))
       tx.write({ key: metaDropCellKey(gen), bytes: encodeRoomRecord(gen) })
-      tx.write({ key: META_DROP_PENDING_CELL_KEY, bytes: encodeRoomRecord(gen) })
+      tx.write({ key: META_DROP_PENDING_CELL_KEY, bytes: new Uint8Array() })
       for (const entry of meta) tx.write(metaKeyMutation(prefix, entry))
       tx.commit(encodeRoomRecord({ __r: 'update', seq: count + 1, meta } satisfies RoomMetaUpdate))
       return { drop: true }
@@ -283,8 +302,8 @@ const SET_ROOM_META: RoomOperation<'setRoomMeta', SetRoomMetaArgs, { drop: boole
   },
 }
 
-/** Writes the room's meta with its event. Returns whether it left a drop (`SET_ROOM_META`), which `writeMeta()` in
- *  roomStatics.ts runs in a call of its own. */
+/** Writes the room's meta with its event. Returns whether it left a drop
+ *  (`SET_ROOM_META`), which `writeMeta()` in roomStatics.ts runs in a call of its own. */
 async function writeRoomMeta(
   store: RoomStore,
   roomId: string,
@@ -298,10 +317,11 @@ async function writeRoomMeta(
   return value.drop
 }
 
-/** Each generation a replace marked, a page per exchange and a `ROOM_PLAN_SLICE_MS` slice per turn, its mark going with
- *  its last page, and the pending flag with the last mark's, at the version read with the marks. A marked generation
- *  stopped being `meta:gen` in the exchange that marked it, so whoever finishes a mark, a meta write or the heartbeat,
- *  drops no live key. */
+/** Each generation a replace marked, a page per exchange and a `ROOM_PLAN_SLICE_MS`
+ *  slice per turn, its mark going with its last page, and the pending flag with the last
+ *  mark's, at the version read with the marks. A marked generation stopped being
+ *  `meta:gen` in the exchange that marked it, so whoever finishes a mark, a meta write
+ *  or the heartbeat, drops no live key. */
 async function dropReplacedMetaGenerations(store: RoomStore, room: RoomIncarnationId): Promise<void> {
   // A page read that fails after a page's delete fails the drop as the delete may have.
   const read = await store.reads.readCells(room.id, room.inc, { prefix: META_DROP_CELL_PREFIX })
@@ -322,9 +342,10 @@ async function dropReplacedMetaGenerations(store: RoomStore, room: RoomIncarnati
   await retirePendingDrop(store, room, held, read.versions.get(META_DROP_PENDING_CELL_KEY))
 }
 
-/** The drop's last exchange: `keys`, and the pending flag where it is still at `pending`, the version read with the
- *  marks the drop finished. A replace that marked meanwhile wrote the flag again: the exchange conflicts, `keys` go
- *  alone, and the flag stays for that replace's drop or the next meta write. */
+/** The drop's last exchange: `keys`, and the pending flag where it is still at `pending`,
+ *  the version read with the marks the drop finished. A replace that marked meanwhile
+ *  wrote the flag again: the exchange conflicts, `keys` go alone, and the flag stays for
+ *  that replace's drop or the next meta write. */
 async function retirePendingDrop(
   store: RoomStore,
   room: RoomIncarnationId,
@@ -352,11 +373,15 @@ function memberMetaMutations(id: string, meta: ParticipantMeta): CellMutation[] 
 }
 
 type SetMemberMetaArgs = { id: string; write: MemberMetaWrite }
-type MemberMetaWritten = { update: MemberMetaUpdate; event: Extract<RoomCtrlEnvelope, { __r: 'p-meta' }> }
+type MemberMetaWritten = {
+  update: MemberMetaUpdate
+  event: Extract<RoomCtrlEnvelope, { __r: 'p-meta' }>
+}
 
-/** A member's meta write and its event, counted in the record's `metaSeq`; `'gone'` once the member left. A merge
- *  writes its keys, a key already there keeping its place; a replace writes its keys and its mark into a new
- *  generation, which the old one's cells leave with. New keys are placed at the write's own `metaSeq`. */
+/** A member's meta write and its event, counted in the record's `metaSeq`; `'gone'` once
+ *  the member left. A merge writes its keys, a key already there keeping its place; a
+ *  replace writes its keys and its mark into a new generation, which the old one's cells
+ *  leave with. New keys are placed at the write's own `metaSeq`. */
 const SET_MEMBER_META: RoomOperation<'setMemberMeta', SetMemberMetaArgs, MemberMetaWritten | 'gone'> = {
   name: 'setMemberMeta',
   plan(tx, { id, write }) {
@@ -366,7 +391,8 @@ const SET_MEMBER_META: RoomOperation<'setMemberMeta', SetMemberMetaArgs, MemberM
     if (raw === undefined) return 'gone'
     const record = memberRecordOf(raw)
     const seq = record.metaSeq + 1
-    const gen = kind === 'replace' ? seq : record.metaGen
+    let gen = record.metaGen
+    if (kind === 'replace') gen = seq
     const prefix = memberMetaGenPrefix(id, gen)
     let update: MemberMetaUpdate
     if (kind === 'replace') {
@@ -376,7 +402,9 @@ const SET_MEMBER_META: RoomOperation<'setMemberMeta', SetMemberMetaArgs, MemberM
       update = { seq, meta: attrs }
       if (record.disconnected) update.disconnected = true
     } else {
-      for (const change of metaChanges(tx, attrs, prefix, seq)) tx.write(changeMutation(prefix, change))
+      for (const change of metaChanges(tx, attrs, prefix, seq)) {
+        tx.write(changeMutation(prefix, change))
+      }
       update = { seq, attrs }
     }
     tx.write({
@@ -404,12 +432,12 @@ async function setMemberMeta(
 
 type SetMemberConnectionArgs = { id: string; connected: boolean }
 
-/** The connection of the page holding member `id`, at the next `metaSeq`, and its event; null when the record already
- *  has it, `'gone'` once the member left. */
+/** The connection of the page holding member `id`, at the next `metaSeq`, and its event;
+ *  null when the record already has it, `'gone'` once the member left. */
 const SET_MEMBER_CONNECTION: RoomOperation<
   'setMemberConnection',
   SetMemberConnectionArgs,
-  MemberMetaWritten | null | 'gone'
+  MemberMetaWritten['event'] | null | 'gone'
 > = {
   name: 'setMemberConnection',
   plan(tx, { id, connected }) {
@@ -422,52 +450,51 @@ const SET_MEMBER_CONNECTION: RoomOperation<
     const next: RoomMemberRecord = { ...record, metaSeq: seq }
     if (!connected) next.disconnected = true
     tx.write({ key: memberKey, bytes: encodeRoomRecord(next) })
-    const update: MemberMetaUpdate = { seq, connected }
-    const event: MemberMetaWritten['event'] = { __r: 'p-meta', id, ...update }
+    const event: MemberMetaWritten['event'] = { __r: 'p-meta', id, seq, connected }
     if (record.hidden) event.hidden = true
     tx.commit(encodeRoomRecord(event))
-    return { update, event }
+    return event
   },
 }
 
-/** Writes the connection of member `id`'s page with its event; null when the record already has it. */
+/** Writes the connection of member `id`'s page with its event, which it returns; null when
+ *  the record already has it. */
 async function setMemberConnection(
   store: RoomStore,
   room: RoomIncarnation,
   id: string,
   connected: boolean,
-): Promise<MemberMetaWritten | null> {
+): Promise<MemberMetaWritten['event'] | null> {
   const { value } = await runOperation(store, room, SET_MEMBER_CONNECTION, { id, connected })
   if (value === 'gone') throw participantGoneError(id)
   return value
 }
 
-/** The meta cells of every member, or of member `id`, by member, read after their `records` (by cell key). A page is
- *  one read that holds a member's cells together, so a member's cells within a page are as one write left them; the
- *  member a page boundary cuts is settled by `settleMemberMetaCells`. */
+/** The meta cells of every member, or of member `id`, by member, read after their
+ *  `records` (by cell key). A page is one read that holds a member's cells together, so a
+ *  member's cells within a page are as one write left them; the member a page boundary
+ *  cuts is settled by `settleMemberMetaCells`. */
 async function readMembersMetaCells(
   store: RoomStore,
   room: RoomIncarnationId,
   records: ReadonlyMap<string, Uint8Array>,
   id?: string,
 ): Promise<Map<string, MemberMetaCells>> {
-  const { byMember, cut } = await readMetaCellPages(
-    store,
-    room,
-    id === undefined ? MEMBER_META_CELL_PREFIX : memberMetaCellPrefix(id),
-  )
-  // A member is cut once, so only its own settle writes its entry.
+  let prefix = MEMBER_META_CELL_PREFIX
+  if (id !== undefined) prefix = memberMetaCellPrefix(id)
+  const { byMember, cut } = await readMetaCellPages(store, room, prefix)
   await eachInFlight(cut, async (id) => {
     const seq = metaSeqOf(records.get(memberCellKey(id)))
     const cells = byMember.get(id)
     assert(cells !== undefined)
+    // slopzero-ignore stale-async-state-overwrite: a member is cut once, so only its settle writes it
     byMember.set(id, await settleMemberMetaCells(store, room, { id, seq, cells }))
   })
   return byMember
 }
 
-/** The meta cells under `prefix` by member, a page and a `ROOM_PLAN_SLICE_MS` slice at a time, and the members that
- *  held a page's last cell with a page after it. */
+/** The meta cells under `prefix` by member, a page and a `ROOM_PLAN_SLICE_MS` slice at a
+ *  time, and the members that held a page's last cell with a page after it. */
 async function readMetaCellPages(
   store: RoomStore,
   room: RoomIncarnationId,
@@ -492,8 +519,9 @@ async function readMetaCellPages(
 /** Member `id`'s `cells`, which a page boundary cut, read after its record was at `seq`. */
 type CutMember = { id: string; seq: number | undefined; cells: MemberMetaCells }
 
-/** A cut member's cells: kept while its record is still at the `seq` they were read after, as every meta write moves
- *  it, else read again, up to `META_PAGED_READS` times, then in one call. */
+/** A cut member's cells: kept while its record is still at the `seq` they were
+ *  read after, as every meta write moves it, else read again, up to
+ *  `META_PAGED_READS` times, then in one call. */
 async function settleMemberMetaCells(
   store: RoomStore,
   room: RoomIncarnationId,
@@ -517,11 +545,13 @@ async function settleMemberMetaCells(
 }
 
 function metaSeqOf(record: Uint8Array | undefined): number | undefined {
-  return record === undefined ? undefined : memberRecordOf(record).metaSeq
+  if (record === undefined) return undefined
+  return memberRecordOf(record).metaSeq
 }
 
-/** The member's meta from its generation's cells, sorted a run at a time, then merged and built a slice per turn. A
- *  newer generation among the cells is a replace that committed after the record was read, which may have dropped the
+/** The member's meta from its generation's cells, sorted a run at a time, then
+ *  merged and built a slice per turn. A newer generation among the cells is a
+ *  replace that committed after the record was read, which may have dropped the
  *  record's: the meta is read from it. */
 async function memberMetaOf(id: string, recordGen: number, cells: MemberMetaCells): Promise<ParticipantMeta> {
   let gen = recordGen
@@ -536,7 +566,12 @@ async function memberMetaOf(id: string, recordGen: number, cells: MemberMetaCell
   const entries = await mergeRuns(runs)
   const meta: ParticipantMeta = {}
   for (const [i, [key, value]] of entries.entries()) {
-    Object.defineProperty(meta, key, { value, enumerable: true, configurable: true, writable: true })
+    Object.defineProperty(meta, key, {
+      value,
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    })
     if (i % CELL_PAGE_SIZE === 0 && slice.over) await slice.next()
   }
   return freezeMeta(meta)

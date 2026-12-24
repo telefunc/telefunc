@@ -20,7 +20,16 @@ class Listeners<T> {
   }
 
   /** Returns the registration's removal, which reports whether it was still registered. */
-  add(listener: T, { signal, onRemove }: { signal?: AbortSignal; onRemove?: () => void } = {}): () => boolean {
+  add(
+    listener: T,
+    {
+      signal,
+      onRemove,
+    }: {
+      signal?: AbortSignal
+      onRemove?: () => void
+    } = {},
+  ): () => boolean {
     if (signal?.aborted) return () => false
     const registrations = (this.registrations ??= new Set())
     const registration: Entry<T> = { listener }
@@ -47,12 +56,6 @@ class Listeners<T> {
     for (const registration of this.registrations ?? []) registration.listener = null
     this.registrations?.clear()
     this.snapshot = NO_LISTENERS
-  }
-
-  /** The registrations as a dispatch walking them meets them: it reaches the ones added meanwhile too, as a `Set`'s
-   *  iteration does, and skips a removed one by its null `listener`. */
-  live(): Iterable<Registration<T>> {
-    return this.registrations ?? NO_LISTENERS
   }
 
   list(): readonly Registration<T>[] {

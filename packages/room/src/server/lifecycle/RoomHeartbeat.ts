@@ -1,11 +1,11 @@
 export { RoomHeartbeat }
 
 import { getRoomPlane } from '../../backend/plane.js'
+import type { RoomHead } from '../../backend/contract.js'
 import { unrefTimer } from 'telefunc/__internal'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import type { RoomModel } from '../../shared/RoomModel.js'
 import { ROOM_HEARTBEAT_INTERVAL_MS } from '../common/constants.js'
-import type { DemandReport } from '../lanes/DemandReport.js'
 import type { DemandExchange } from '../lanes/DemandExchange.js'
 import { sweepLapsedRoomsSoon } from '../store/directory.js'
 import { reportRoomError } from '../common/reportRoomError.js'
@@ -24,15 +24,15 @@ type RoomHeartbeatOptions = {
   incarnation: RoomIncarnation
   model: RoomModel
   lanePlan: LanePlan
-  outgoingDemand: DemandReport
   /** Renews what this process told of its demand. */
   demandExchange: DemandExchange
   authority: AuthoritySync
 }
 
-/** Graceful departures use events; the heartbeat renews this server's lease and its demand, reaps the lapsed leases
- *  whose servers crashed, and reads the roster again once the control lane is past what the view covers. It runs while
- *  the room is open and this process observes it, owns an inbox, or reports demand. */
+/** Graceful departures use events; the heartbeat renews this server's lease and its
+ *  demand, reaps the lapsed leases whose servers crashed, and reads the roster again once
+ *  the control lane is past what the view covers. It runs while the room is open and this
+ *  process observes it, owns an inbox, or reports demand. */
 class RoomHeartbeat {
   private timer: ReturnType<typeof setInterval> | null = null
   /** A slow backend must not pile up overlapping ticks. */
@@ -43,32 +43,22 @@ class RoomHeartbeat {
   private readonly incarnation: RoomIncarnation
   private readonly model: RoomModel
   private readonly lanePlan: LanePlan
-  private readonly outgoingDemand: DemandReport
   private readonly demandExchange: DemandExchange
   private readonly authority: AuthoritySync
 
-  constructor({
-    hosting,
-    incarnation,
-    model,
-    lanePlan,
-    outgoingDemand,
-    demandExchange,
-    authority,
-  }: RoomHeartbeatOptions) {
+  constructor({ hosting, incarnation, model, lanePlan, demandExchange, authority }: RoomHeartbeatOptions) {
     this.hosting = hosting
     this.incarnation = incarnation
     this.model = model
     this.lanePlan = lanePlan
-    this.outgoingDemand = outgoingDemand
     this.demandExchange = demandExchange
     this.authority = authority
   }
 
   /** Starts or stops the heartbeat by what this process is to the room now. */
   update(): void {
-    const on =
-      !this.model.closed && (this.lanePlan.observing || this.lanePlan.ownsInbox || this.outgoingDemand.reporting)
+    const { reporting } = this.demandExchange.outgoingDemand
+    const on = !this.model.closed && (this.lanePlan.observing || this.lanePlan.ownsInbox || reporting)
     if (on && !this.timer) {
       this.timer = unrefTimer(setInterval(() => void this.tick().catch(reportRoomError), ROOM_HEARTBEAT_INTERVAL_MS))
     } else if (!on && this.timer) {
@@ -81,11 +71,12 @@ class RoomHeartbeat {
     if (this.ticking) return
     this.ticking = true
     try {
-      const [renewal, reconciled] = await Promise.allSettled([
-        Promise.all([this.demandExchange.renew(), this.hosting.maintain()]),
-        this.model.closed ? null : this.authority.reconcileMeta(getRoomPlane().direct),
-      ])
-      const head = reconciled.status === 'fulfilled' ? reconciled.value : null
+      const renewing = Promise.all([this.demandExchange.renew(), this.hosting.maintain()])
+      let reconciling: Promise<RoomHead | null> | null = null
+      if (!this.model.closed) reconciling = this.authority.reconcileMeta(getRoomPlane().direct)
+      const [renewal, reconciled] = await Promise.allSettled([renewing, reconciling])
+      let head: RoomHead | null = null
+      if (reconciled.status === 'fulfilled') head = reconciled.value
       if (head !== null) {
         await Promise.all([
           getRoomPlane().call((store) => dropReplacedMetaGenerations(store, this.incarnation)),
@@ -96,7 +87,9 @@ class RoomHeartbeat {
         await maintainHold(this.incarnation, head)
       }
       sweepLapsedRoomsSoon()
-      for (const result of [renewal, reconciled]) if (result.status === 'rejected') throw result.reason
+      for (const result of [renewal, reconciled]) {
+        if (result.status === 'rejected') throw result.reason
+      }
     } finally {
       this.ticking = false
     }

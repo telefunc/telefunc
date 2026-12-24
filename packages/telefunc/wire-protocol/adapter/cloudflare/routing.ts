@@ -4,7 +4,7 @@ export {
   TELEFUNC_BROADCAST_BUCKET_HEADER,
   TELEFUNC_SHARD_HEADER,
   assertLocationFallbackIsScaled,
-  getBucketCoordinatorScale,
+  relayCount,
   getDeterministicKeyBucketIndex,
   readForwardedTarget,
   readLocationBucket,
@@ -58,7 +58,8 @@ const CLOUDFLARE_CONTINENT_LOCATION_HINT_MAP = {
 const BUCKETS_BY_COLO = new Map<string, LocationBucket>(Object.entries(CLOUDFLARE_COLO_LOCATION_HINT_MAP))
 const BUCKETS_BY_CONTINENT = new Map<string, LocationBucket>(Object.entries(CLOUDFLARE_CONTINENT_LOCATION_HINT_MAP))
 
-/** `bucket` as it was stored or sent, once checked as one of the buckets Broadcast places members in. */
+/** `bucket` as it was stored or sent, once checked as one of the buckets
+ *  Broadcast places members in. */
 function readLocationBucket(bucket: string): LocationBucket {
   const known = BROADCAST_BUCKETS_BY_NAME.get(bucket)
   if (known === undefined) assert(false, `Invalid Broadcast location bucket "${bucket}".`)
@@ -105,9 +106,8 @@ function resolveSessionRoutingTarget(
 function readForwardedTarget(request: Request): SessionRoutingTarget | null {
   const sessionInstanceName = request.headers.get(TELEFUNC_SHARD_HEADER)
   const locationBucket = request.headers.get(TELEFUNC_BROADCAST_BUCKET_HEADER)
-  return sessionInstanceName && locationBucket
-    ? { sessionInstanceName, locationBucket: readLocationBucket(locationBucket) }
-    : null
+  if (!sessionInstanceName || !locationBucket) return null
+  return { sessionInstanceName, locationBucket: readLocationBucket(locationBucket) }
 }
 
 /** Deterministically maps a key, a broadcast's channel key or a session's token, into one bucket index. */
@@ -132,9 +132,11 @@ function resolveCloudflareLocationHint(request: Request, locationFallback: Locat
   return bucketOf(BUCKETS_BY_COLO, cf?.colo) ?? bucketOf(BUCKETS_BY_CONTINENT, cf?.continent) ?? locationFallback
 }
 
-/** The bucket `code`, a colo or a continent as Cloudflare names it on a request, maps to in `buckets`. */
+/** The bucket `code`, a colo or a continent as Cloudflare names it on a
+ *  request, maps to in `buckets`. */
 function bucketOf(buckets: Map<string, LocationBucket>, code: unknown): LocationBucket | undefined {
-  return typeof code === 'string' ? buckets.get(code.trim().toUpperCase()) : undefined
+  if (typeof code !== 'string') return undefined
+  return buckets.get(code.trim().toUpperCase())
 }
 
 /**
@@ -184,15 +186,9 @@ function getScaleCountForBucket(scale: CloudflareScale | undefined, locationBuck
   return 0
 }
 
-/**
- * Derives coordinator count from session count for one location bucket.
- * Coordinators are intentionally fewer than session shards because they aggregate cross-shard fanout work.
- */
-function getBucketCoordinatorScale(scale: CloudflareScale | undefined, locationBucket: LocationBucket): number {
-  const sessionScale = getBucketScale(scale, locationBucket)
-  assert(
-    sessionScale > 0,
-    `Cloudflare bucket coordinator scale does not define any shards for location bucket "${locationBucket}".`,
-  )
-  return Math.ceil(sessionScale / 2)
+/** Relays only aggregate traffic in a bucket that can hold several session DOs. */
+function relayCount(scale: CloudflareScale | undefined, locationBucket: LocationBucket): number {
+  const sessions = getBucketScale(scale, locationBucket)
+  if (sessions <= 1) return 0
+  return Math.ceil(sessions / 2)
 }

@@ -9,7 +9,7 @@ export { isChannelOverflowError } from '../wire-protocol/channel/channelErrors.j
 export type { ClientBroadcast } from '../wire-protocol/channel/client/ClientBroadcast.js'
 
 // Utilities the add-ons share with core.
-export { createDeferred, type Deferred } from '../utils/createDeferred.js'
+export { createDeferred } from '../utils/createDeferred.js'
 export { Fifo } from '../utils/Fifo.js'
 export { soleAnswer, TWO_ANSWERS } from '../wire-protocol/channel/listenerAnswer.js'
 export { getOrCreate } from '../utils/getOrCreate.js'
@@ -17,4 +17,5 @@ export { isObject } from '../utils/isObject.js'
 export { Listeners } from '../utils/Listeners.js'
 export { markHandled } from '../utils/markHandled.js'
 export { nextTurn } from '../wire-protocol/flowControl/macrotaskYield.js'
+export { unrefTimer } from '../utils/unrefTimer.js'
 export { utf8ByteLength } from '../utils/utf8ByteLength.js'

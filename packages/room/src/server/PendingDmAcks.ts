@@ -7,8 +7,8 @@ assertIsNotBrowser()
 
 type PendingDmAck = { from: string; to: string; settle: (reply: RoomResult) => void }
 
-/** In-flight `send(…, { ack: true })`s by `ackId`, indexed by both ends too, so a leave settles only
- *  the ones it strands. */
+/** In-flight `send(…, { ack: true })`s by `ackId`, indexed by both ends too, so a
+ *  leave settles only the ones it strands. */
 class PendingDmAcks {
   private readonly byId = new Map<string, PendingDmAck>()
   private readonly byMember = new Map<string, Set<string>>()
@@ -26,7 +26,9 @@ class PendingDmAcks {
     const pending = this.byId.get(ackId)
     if (!pending) return undefined
     this.byId.delete(ackId)
-    for (const member of [pending.from, pending.to]) toggleEntry(this.byMember, member, ackId, false)
+    for (const member of [pending.from, pending.to]) {
+      toggleEntry(this.byMember, member, ackId, false)
+    }
     return pending
   }
 

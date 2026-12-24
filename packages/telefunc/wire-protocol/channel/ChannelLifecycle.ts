@@ -1,7 +1,7 @@
 export { ChannelLifecycle }
 export type { ChannelLifecycleOwner, EndingFrame, EndingSide }
 
-import type { ChannelCloseCallback, ChannelCloseResult } from './channel.js'
+import { invokeChannelListener, type ChannelCloseCallback, type ChannelCloseResult } from './channel.js'
 import { ChannelClosedError, ChannelCloseUnknownError } from './channelErrors.js'
 import { END_CAUSE } from './endCause.js'
 import { assertProtocol } from '../wire/protocolViolation.js'
@@ -172,7 +172,8 @@ class ChannelLifecycle {
     if (!this.closeFired) this.reconnectListeners.add(callback, options)
   }
 
-  /** Its peer attached: the onOpen callbacks run the first time, the onReconnect ones after a disconnect. */
+  /** Its peer attached: the onOpen callbacks run the first time, the
+   *  onReconnect ones after a disconnect. */
   fireOpen(): void {
     if (this.didFireOpen) {
       this.fireReconnect()
@@ -185,7 +186,8 @@ class ChannelLifecycle {
     this.openListeners.clear()
   }
 
-  /** Its peer attached again, also while closing: the onReconnect callbacks run if it was disconnected. */
+  /** Its peer attached again, also while closing: the onReconnect
+   *  callbacks run if it was disconnected. */
   fireReconnect(): void {
     if (!this.didFireOpen || this.isConnected || this.closeFired) return
     this.isConnected = true
@@ -208,13 +210,7 @@ class ChannelLifecycle {
   }
 
   private invokeCallback(callback: () => void): boolean {
-    try {
-      const result = callback()
-      if (isPromise(result)) result.catch((err: unknown) => this.handleCallbackError(err))
-    } catch (err) {
-      return this.handleCallbackError(err)
-    }
-    return false
+    return invokeChannelListener(callback, [], (err) => this.handleCallbackError(err)) === true
   }
 
   /** A callback's `Abort` aborts the channel: true where `err` is one. A send the callback made after the end raced

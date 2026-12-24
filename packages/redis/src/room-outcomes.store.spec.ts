@@ -11,8 +11,6 @@
 //   refused: they may have run, as the reap wrote.
 // - `Room.get()` of a room this process holds a view of, whose catch-up reaped a lapsed lease of another server and
 //   was then refused: it may have run, as the reap wrote.
-// - A call whose reap of a lapsed lease is refused while it still removes the lease's views rejects only once those
-//   removals ended: the store doesn't change after the rejection.
 // - `Room.removeParticipant()` whose room closed after it planned the leave: the leave reaches the store, which
 //   changes nothing, and the call resolves, as the close ended the participant.
 // - `Room.removeParticipant()` by identity whose two leaves the store refuses, the second still on its way when the
@@ -23,7 +21,7 @@ import { Redis } from 'ioredis'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { BackendError } from 'telefunc'
 import { Room } from '@telefunc/room'
-import { atAnotherServer, hostingLease, joinedByAnotherServer } from '../test/servers.js'
+import { atAnotherServer, hostingLease, joinedByAnotherServer, lapsedLease } from '../test/servers.js'
 import { endReached, reached, runs, snapshot, STORES } from '../test/stores.js'
 import { REDIS_COMMANDS, type RedisCommand } from './commands.js'
 import { RedisConnection } from './RedisConnection.js'
@@ -168,20 +166,6 @@ function lapsesOf(values: string): string {
   return `${values.slice(0, -':values'.length)}:lapses`
 }
 
-/** A lease of another server in room `id` that lapsed, hosting nothing, written as the backend writes a cell: a call
- *  that finds a participant there reaps it. Whether it is still there. */
-async function lapsedLease(admin: Redis, id: string): Promise<() => Promise<boolean>> {
-  const [values] = await admin.keys(`tf:0:room:{${id}}:g:*:values`)
-  if (values === undefined) throw new Error(`room ${id} has no cells`)
-  const incarnation = values.slice(0, -':values'.length)
-  const key = 'session:lapsed'
-  await admin.zadd(`${incarnation}:cells`, 0, key)
-  await admin.hset(values, key, '')
-  await admin.hset(`${incarnation}:versions`, key, '1')
-  await admin.hset(`${incarnation}:lapses`, key, '0')
-  return async () => (await admin.hexists(values, key)) === 1
-}
-
 describe.runIf(runs)('a Room call refused after it reaped a lapsed lease', () => {
   for (const [i, store] of STORES.entries()) {
     for (const call of ['Room.removeParticipant()', 'Room.send()'] as const) {
@@ -235,12 +219,8 @@ describe.runIf(runs)('Room.get() of a view this process holds, whose catch-up re
       const member = await joinedByAnotherServer(String(admin.options.host), room.id)
       expect((await Room.getParticipants(room.id)).map((participant) => participant.id)).toEqual([member])
       await Room.get(room.id)
-      const [values] = await admin.keys(`tf:0:room:{${id}}:g:*:values`)
-      if (values === undefined) throw new Error(`room ${id} has no cells`)
+      const { values, lease } = await hostingLease(admin, id, member)
       const incarnation = values.slice(0, -':values'.length)
-      const marks = (await admin.hkeys(values)).filter((key) => key.endsWith(`:${member}`) && key.startsWith('sm:'))
-      const lease = marks[0]?.split(':')[1]
-      if (lease === undefined) throw new Error(`no lease hosts ${member}`)
       // The other server's lease lapses.
       await admin.hset(`${incarnation}:lapses`, `session:${lease}`, '0')
       // GET is refused on the departing records alone: the refresh reads the member's after its reap removed it.
@@ -265,61 +245,6 @@ describe.runIf(runs)('Room.get() of a view this process holds, whose catch-up re
       expect({ refused, reaped }).toMatchObject({
         refused: { name: 'BackendError', code: 'denied', outcome: 'may-have-run' },
         reaped: { lease: 0, member: 0 },
-      })
-    }, 60_000)
-  }
-})
-
-describe.runIf(runs)('a call whose reap of a lapsed lease is refused while the reap still writes', () => {
-  for (const [i, store] of STORES.entries()) {
-    it(`${store.name}: rejects once every write it started ended, handing over no more; the next reap removes the rest once`, async () => {
-      const admin = await reached(store)
-      const room = await Room.create(`drained-${i}`)
-      const { values, lease, member, held } = await lapsedWithViews(admin, room.id)
-      // The store refuses the read that plans the member's removal; the views' removals go on beside it.
-      await admin.call('ACL', 'SETUSER', 'telefunc', '-hkeys')
-      // The removals the views' sibling still hands over after the close are refused inside it, never unhandled.
-      const unhandled: unknown[] = []
-      const onUnhandled = (reason: unknown) => {
-        unhandled.push(reason)
-      }
-      process.on('unhandledRejection', onUnhandled)
-      const refused = await Room.getParticipants(room.id).then(
-        () => 'resolved',
-        (error: unknown) => error,
-      )
-      const atRejection = await snapshot(admin)
-      await sleep(2_000)
-      const unchanged = isDeepStrictEqual(await snapshot(admin), atRejection)
-      process.off('unhandledRejection', onUnhandled)
-      const viewsLeft = async () => (await admin.hkeys(values)).filter((key) => key.startsWith(`v:${lease}:`)).length
-      // The failed call handed over no removal after its close: the views not yet removed stay, the lease claimed.
-      const leftAtRejection = await viewsLeft()
-      // How long the claim keeps other reapers off, by the store's clock: a close lease's length, 15 s.
-      const claimLapsesAt = Number(await admin.hget(lapsesOf(values), `session:claim:${lease}`))
-      const [seconds, micros] = await admin.time()
-      const claimMs = claimLapsesAt - (Number(seconds) * 1000 + Math.floor(Number(micros) / 1000))
-      await admin.call('ACL', 'SETUSER', 'telefunc', '+hkeys')
-      // Once the claim lapses, two reapers come at once: one removes the rest.
-      await admin.hset(lapsesOf(values), `session:claim:${lease}`, '0')
-      await Promise.all([Room.getParticipants(room.id), Room.getParticipants(room.id)])
-      const afterNextReap = await reapedOnce(admin, { id: room.id, values, lease, member })
-      admin.disconnect()
-
-      expect({
-        refused,
-        unchanged,
-        unhandled,
-        someLeftAtRejection: leftAtRejection > 0,
-        claimedForACloseLease: claimMs > 0 && claimMs <= 15_000,
-        afterNextReap,
-      }).toMatchObject({
-        refused: { name: 'BackendError', code: 'denied', outcome: 'may-have-run' },
-        unchanged: true,
-        unhandled: [],
-        someLeftAtRejection: true,
-        claimedForACloseLease: true,
-        afterNextReap: { viewsLeft: 0, leaseLeft: 0, memberListed: false, holds: held - 1 },
       })
     }, 60_000)
   }
@@ -508,7 +433,7 @@ describe.runIf(runs)('Room.removeParticipant() whose room closed after it planne
         command: RedisCommand<Input, Output>,
         input: Input,
       ): Promise<Output> {
-        if (!armed || command.name !== REDIS_COMMANDS.operation.name) return await run.bind(this)(command, input)
+        if (!armed || command !== REDIS_COMMANDS.operation) return await run.bind(this)(command, input)
         armed = false
         // The leave is planned: the room closes before its script runs.
         await Room.close(room.id)

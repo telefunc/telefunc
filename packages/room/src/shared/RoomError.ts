@@ -1,7 +1,8 @@
 export { RoomError, isRoomError, isRoomErrorCode }
 export type { RoomErrorCode }
 
-/** What a `RoomError` is about, for an app to branch on; its message is for people and may change. */
+/** What a `RoomError` is about, for an app to branch on; its message is
+ *  for people and may change. */
 type RoomErrorCode = (typeof ROOM_ERROR_CODES)[number]
 const ROOM_ERROR_CODES = [
   'ROOM_NOT_FOUND',
@@ -14,6 +15,7 @@ const ROOM_ERROR_CODES = [
   'PARTICIPANT_LEFT',
   'LIMIT_REACHED',
   'MESSAGE_LOST',
+  'PUBLISH_DROPPED',
   'BACKEND_TIMEOUT',
   'MALFORMED',
   'INTERNAL',
@@ -31,7 +33,8 @@ function isRoomErrorCode(thing: unknown): thing is RoomErrorCode {
 
 const roomErrorBrand = Symbol.for('telefunc.RoomError')
 
-/** An expected caller-facing rejection; the global brand survives duplicate module graphs, `instanceof` included. */
+/** An expected caller-facing rejection; the global brand survives duplicate
+ *  module graphs, `instanceof` included. */
 class RoomError extends Error {
   readonly [roomErrorBrand] = true as const
   readonly code: RoomErrorCode
@@ -40,7 +43,6 @@ class RoomError extends Error {
     super(message)
     this.name = 'RoomError'
     this.code = code
-    Object.setPrototypeOf(this, new.target.prototype)
   }
 
   static [Symbol.hasInstance](thing: unknown): boolean {

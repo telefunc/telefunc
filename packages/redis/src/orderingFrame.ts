@@ -6,15 +6,17 @@ import { REDIS_DELIVERY_FENCE_BYTE, REDIS_DELIVERY_FENCE_TOKEN_LENGTH } from './
 import type { LaneFrame, LaneRoute } from './LaneHistory.js'
 import { NO_ID } from './orderRecord.js'
 
-// The ordering frame, as commands.ts's Lua writes it: `[seq_hi][seq_lo][ts_hi][ts_lo]`, u32 big-endian words, then the
-// commit's id and its predecessor's on its lane, 8 bytes each, then the payload.
+// The ordering frame, as commands.ts's Lua writes it:
+// `[seq_hi][seq_lo][ts_hi][ts_lo]`, u32 big-endian words, then the commit's id and its
+// predecessor's on its lane, 8 bytes each, then the payload.
 const ORDERING_FRAME_HEADER_BYTES = 32
 const WORD_RANGE = 0x1_0000_0000
 
 /**
- * A frame as a channel delivers it: its commit's fence token after the fence byte, if armed; its lane key, u16
- * big-endian length first, on a fan-in channel; its place, u64 big-endian, where the source's kinds share one seq;
- * then the ordering frame. Null where it isn't in that form: any Redis client can publish to a channel.
+ * A frame as a channel delivers it: its commit's fence token after the fence byte, if
+ * armed; its lane key, u16 big-endian length first, on a fan-in channel; its place, u64
+ * big-endian, where the source's kinds share one seq; then the ordering frame. Null where
+ * it isn't in that form: any Redis client can publish to a channel.
  */
 function decodeLaneFrame(
   message: Buffer,
@@ -22,9 +24,12 @@ function decodeLaneFrame(
   via: LaneRoute,
 ): LaneFrame | null {
   const { fanIn, placed } = frames
-  const fenced = message[0] === REDIS_DELIVERY_FENCE_BYTE
-  let at = fenced ? 1 + REDIS_DELIVERY_FENCE_TOKEN_LENGTH : 0
-  const token = fenced ? message.toString('latin1', 1, at) : null
+  let at = 0
+  let token: string | null = null
+  if (message[0] === REDIS_DELIVERY_FENCE_BYTE) {
+    at = 1 + REDIS_DELIVERY_FENCE_TOKEN_LENGTH
+    token = message.toString('latin1', 1, at)
+  }
   let lane = ''
   if (fanIn) {
     if (message.byteLength < at + 2) return null
@@ -53,23 +58,26 @@ function decodeLaneFrame(
     info,
     token,
     via,
+    passedBefore: null,
   }
 }
 
-/** A retained frame, the ordering frame a lane's last retained commit wrote, or null where it isn't one. */
+/** A retained frame, the ordering frame a lane's last retained commit
+ *  wrote, or null where it isn't one. */
 function decodeRetainedFrame(frame: Buffer): { payload: Uint8Array; info: OrderingInfo } | null {
   const info = orderingAt(frame, 0)
   if (info === null || frame.readBigUInt64BE(16) === NO_ID) return null
   return { payload: frame.subarray(ORDERING_FRAME_HEADER_BYTES), info }
 }
 
-/** The ordering of the ordering frame at `at`, or null where the frame is too short for one, or its ordering isn't one
- *  Telefunc's scripts write. */
+/** The ordering of the ordering frame at `at`, or null where the frame is too short for
+ *  one, or its ordering isn't one Telefunc's scripts write. */
 function orderingAt(message: Buffer, at: number): OrderingInfo | null {
   if (message.byteLength < at + ORDERING_FRAME_HEADER_BYTES) return null
   const info = {
     seq: message.readUInt32BE(at) * WORD_RANGE + message.readUInt32BE(at + 4),
     timestamp: message.readUInt32BE(at + 8) * WORD_RANGE + message.readUInt32BE(at + 12),
   }
-  return isOrdering(info) ? info : null
+  if (!isOrdering(info)) return null
+  return info
 }

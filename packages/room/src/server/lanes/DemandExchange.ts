@@ -16,12 +16,14 @@ type DemandAsk = Extract<RoomCtrlEnvelope, { __r: 'demand-ask' }>
 
 type DemandExchangeOptions = {
   incarnation: RoomIncarnation
-  /** What the other processes tell of the members this one owns, which this process's own report reaches too. */
+  /** What the other processes tell of the members this one owns, which
+   *  this process's own report reaches too. */
   incomingDemand: RoomDemand
 }
 
-/** A room's demand between processes: this process's report goes out as numbered pages on the demand lane, the other
- *  processes' pages come in, and a process that missed a page asks for everything again on the control lane. */
+/** A room's demand between processes: this process's report goes out as numbered pages on
+ *  the demand lane, the other processes' pages come in, and a process that missed a page
+ *  asks for everything again on the control lane. */
 class DemandExchange implements DemandReportOwner {
   /** What every holder here receives, told to the other processes and to `incomingDemand`. */
   readonly outgoingDemand = new DemandReport({ owner: this })
@@ -38,13 +40,15 @@ class DemandExchange implements DemandReportOwner {
     this.gossip = new GossipOutbox({ room: incarnation, instance: this.outgoingDemand.instance })
   }
 
-  /** `DemandReportOwner`: this process's demand entry, to the other processes and to its own owners. */
+  /** `DemandReportOwner`: this process's demand entry, to the other
+   *  processes and to its own owners. */
   tellDemand(entry: DemandEntry, on: boolean): void {
     this.gossip.push({ on, ...entry })
     this.incomingDemand.take(this.outgoingDemand.instance, entry, on)
   }
 
-  /** Renews this process's demand elsewhere with one page, and drops the reporters that lapsed, a slice at a time. */
+  /** Renews this process's demand elsewhere with one page, and drops the
+   *  reporters that lapsed, a slice at a time. */
   async renew(): Promise<void> {
     if (this.outgoingDemand.reporting) this.gossip.renew()
     const slice = new Slice()
@@ -86,8 +90,9 @@ class DemandExchange implements DemandReportOwner {
     this.gossip.close()
   }
 
-  /** Tells every entry of this process's demand again as all it receives, a slice at a time; once more after it when
-   *  asked again meanwhile, as an asker may not have read what it told before the ask. */
+  /** Tells every entry of this process's demand again as all it receives, a slice
+   *  at a time; once more after it when asked again meanwhile, as an asker may not
+   *  have read what it told before the ask. */
   private async tellAgain(): Promise<void> {
     if (this.tellingAgain) {
       this.askedAgain = true

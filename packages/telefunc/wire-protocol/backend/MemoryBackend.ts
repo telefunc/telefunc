@@ -26,12 +26,14 @@ const MAX_ANSWER_DEPTH = 10_000
 type QueuedPublish = { size: number; depth: number; deliver: () => void }
 
 class MemoryBackend implements BroadcastDriver {
-  /** The order of each key subscribed here; an unsubscribed key's next publish starts above `broadcastHighest`. */
+  /** The order of each key subscribed here; an unsubscribed key's next
+   *  publish starts above `broadcastHighest`. */
   private readonly broadcastOrder = new Map<string, OrderingInfo>()
   /** The highest `seq` and `timestamp` a Broadcast publish was given. */
   private readonly broadcastHighest: OrderingInfo = { seq: 0, timestamp: 0 }
   private readonly broadcastSubs: Record<BroadcastKind, Subscribers> = { text: new Map(), binary: new Map() }
-  /** Publishes from listeners, waiting for the ones before them, in publish order, and what `afterQueued()` queued. */
+  /** Publishes from listeners, waiting for the ones before them, in publish
+   *  order, and what `afterQueued()` queued. */
   private readonly queued = new Fifo<QueuedPublish>()
   /** What `queued` holds: at most `CHANNEL_HOLD_MAX_BYTES`, or one message whatever its size. */
   private queuedBytes = 0
@@ -39,14 +41,17 @@ class MemoryBackend implements BroadcastDriver {
   /** How many answers deep the publish being delivered is: 0 for one from outside a listener. */
   private depth = 0
 
-  /** A publish reaches the subscribers its key has as it is made. One from a listener reaches them after the message it
-   *  answers, within the publish that started the chain. */
+  /** A publish reaches the subscribers its key has as it is made. One from
+   *  a listener reaches them after the message it answers, within the
+   *  publish that started the chain. */
   publish(route: BroadcastRoute, payload: BroadcastPayload): PublishResult | Promise<PublishResult> {
     const targets = this.broadcastSubs[route.kind].get(route.key) ?? []
     if (this.delivering) return this.queue(targets, payload, route.key)
     this.delivering = true
     try {
-      return this.deliverNow(targets, payload, route.key)
+      const mark = this.takeOrdering(route.key)
+      deliverTo(targets, payload, mark)
+      return mark
     } finally {
       this.deliverQueued()
       this.delivering = false
@@ -69,7 +74,8 @@ class MemoryBackend implements BroadcastDriver {
     return true
   }
 
-  /** Delivers what listeners published in answer, and what they publish in answer to that, in order. */
+  /** Delivers what listeners published in answer, and what they publish in
+   *  answer to that, in order. */
   private deliverQueued(): void {
     for (let publish = this.queued.shift(); publish !== undefined; publish = this.queued.shift()) {
       this.queuedBytes -= publish.size
@@ -82,7 +88,10 @@ class MemoryBackend implements BroadcastDriver {
   private queue(targets: readonly BackendReceiver[], payload: BackendPayload, key: string): Promise<PublishResult> {
     if (this.depth === MAX_ANSWER_DEPTH) return Promise.reject(endlessAnswersError())
     const isText = typeof payload === 'string'
-    const size = channelMemory.heldFrameBytes(isText ? utf8ByteLength(payload) : payload.byteLength)
+    let byteLength: number
+    if (isText) byteLength = utf8ByteLength(payload)
+    else byteLength = payload.byteLength
+    const size = channelMemory.heldFrameBytes(byteLength)
     // One message alone goes through whatever its size.
     if (this.queuedBytes > 0 && this.queuedBytes + size > CHANNEL_HOLD_MAX_BYTES) {
       return Promise.reject(
@@ -93,8 +102,11 @@ class MemoryBackend implements BroadcastDriver {
     }
     this.queuedBytes += size
     // The caller may reuse or transfer its buffer once the publish returns.
-    const held = isText ? payload : new Uint8Array(payload)
-    // Its place in the key's order is the publish's, though a subscriber that comes while it waits skips it.
+    let held: BackendPayload
+    if (isText) held = payload
+    else held = new Uint8Array(payload)
+    // Its place in the key's order is the publish's, though a subscriber
+    // that comes while it waits skips it.
     const mark = this.takeOrdering(key)
     return new Promise((resolve) => {
       const deliver = () => {
@@ -105,18 +117,15 @@ class MemoryBackend implements BroadcastDriver {
     })
   }
 
-  private deliverNow(targets: readonly BackendReceiver[], payload: BackendPayload, key: string): OrderingInfo {
-    const mark = this.takeOrdering(key)
-    deliverTo(targets, payload, mark)
-    return mark
-  }
-
+  /** `seq` strictly increases per key; `timestamp` is this process's time,
+   *  clamped so it never goes back. */
   private takeOrdering(key: string): OrderingInfo {
     const order = this.broadcastOrder.get(key)
-    const mark = nextOrdering(order ?? this.broadcastHighest, Date.now())
+    const highest = this.broadcastHighest
+    const previous = order ?? highest
+    const mark = { seq: previous.seq + 1, timestamp: Math.max(Date.now(), previous.timestamp) }
     // Only a subscribed key has an order.
     if (order !== undefined || this.broadcastSubscribed(key)) this.broadcastOrder.set(key, mark)
-    const highest = this.broadcastHighest
     if (mark.seq > highest.seq) highest.seq = mark.seq
     if (mark.timestamp > highest.timestamp) highest.timestamp = mark.timestamp
     return mark
@@ -141,11 +150,6 @@ class MemoryBroadcastAttempt extends DriverAttempt {
     this.transition('closed')
     this.remove()
   }
-}
-
-/** `seq` strictly increases per key; `timestamp` is this process's time, clamped so it never goes back. */
-function nextOrdering(previous: OrderingInfo | undefined, now: number): OrderingInfo {
-  return { seq: (previous?.seq ?? 0) + 1, timestamp: Math.max(now, previous?.timestamp ?? 0) }
 }
 
 function endlessAnswersError(): ChannelOverflowError {

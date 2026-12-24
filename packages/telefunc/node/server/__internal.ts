@@ -41,7 +41,8 @@ export {
   parsePeerText,
 } from '../../wire-protocol/wire/protocolViolation.js'
 
-// A backend: one `installBackend` installs (`@telefunc/redis`, a test's), and the drivers of a plane (Room's).
+// A backend: one `installBackend` installs (`@telefunc/redis`, a test's),
+// and the drivers of a plane (Room's).
 export type {
   BackendListener,
   BackendPayload,
@@ -59,7 +60,7 @@ export { BackendError } from '../../wire-protocol/backend/BackendError.js'
 export { BackendCall } from '../../wire-protocol/backend/BackendCall.js'
 export type { BackendSubscription, SourceRules } from '../../wire-protocol/backend/SharedSubscriptions.js'
 export { SharedSubscriptions } from '../../wire-protocol/backend/SharedSubscriptions.js'
-export { assertDriverOrdering, isOrdering } from '../../wire-protocol/backend/driverOrdering.js'
+export { assertDriverOrdering, isOrdering, nextOrdering } from '../../wire-protocol/backend/driverOrdering.js'
 export { reportBroadcastDeliveryLost } from '../../wire-protocol/backend/reportBroadcastDeliveryLost.js'
 export { MemoryBackend } from '../../wire-protocol/backend/MemoryBackend.js'
 export {
@@ -92,24 +93,20 @@ export type {
   CloudflareRegions,
   TelefuncExtensionNamespace,
 } from '../../wire-protocol/adapter/cloudflare/extensions.js'
-export { OrderedStubs } from '../../wire-protocol/adapter/cloudflare/OrderedStubs.js'
-export type { CallOptions, Invoke } from '../../wire-protocol/adapter/cloudflare/OrderedStubs.js'
+export type {
+  BroadcastDelivery,
+  TelefuncExtensionStub,
+} from '../../wire-protocol/adapter/cloudflare/linkProtocol.js'
+export { viewedInvoke } from '../../wire-protocol/adapter/cloudflare/Links.js'
+export type { CallOptions, Invoke, LinkTarget } from '../../wire-protocol/adapter/cloudflare/Links.js'
 export { TransientRetry } from '../../wire-protocol/adapter/cloudflare/transientRetry.js'
 export {
   HolderGrants,
+  Leases,
   LEASE_CALL_DEADLINE_MS,
   LEASE_RENEW_EVERY_MS,
-  dropLeaseScopes,
   renewsAfterPause,
-  grantHolder,
-  initLeaseSchema,
   leaseRegistered,
-  liveLeases,
-  nextLeaseSweep,
-  registerLease,
-  removeLease,
-  renewLease,
-  sweepLeases,
 } from '../../wire-protocol/adapter/cloudflare/leases.js'
 export type {
   LeaseOrder,
@@ -129,3 +126,4 @@ export type {
   SqlRow,
   SqlStore,
 } from '../../wire-protocol/adapter/cloudflare/sqlStorage.js'
+export { SequenceBlocks } from '../../wire-protocol/adapter/cloudflare/SequenceBlocks.js'

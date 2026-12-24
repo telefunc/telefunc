@@ -39,7 +39,7 @@ Room's state at its authority (the driver's; `backend/contract.ts`):
 | incarnation (`inc`) | one life of a room, from create to close. A room recreated under the same id is a new incarnation, and everything below is scoped to one. |
 | cell | a versioned key-value entry of an incarnation: a member's record, its meta keys, the hold counters, a lease, a view. Read in pages, written by compare-exchange or by an operation. |
 | operation | a whole write (join, leave, a member's or the room's meta write) as one pure plan whose writes the driver applies atomically (`backend/operation.ts`, `server/store/roomOperations.ts`). Memory runs it inline, and Cloudflare in one transaction in the authority. Redis plans it in the process, a round trip per step of cells it reads, then applies it in one Lua script, which checks that the cells read are unchanged. If one changed, the operation is planned again from the start (`RedisRoomDriver.runOperation()`). |
-| lane | an ordered stream of an incarnation's commits, each with a seq: one semantic (messages), one control (membership, meta, close), one demand, one inbox per member (DMs), one binary per (member, track). |
+| lane | an ordered stream of an incarnation's commits, each with a seq: one semantic (messages), one control (membership, meta, close), one demand, one inbox per member (DMs), one binary per (member, track). The presence lane carries relays instead of commits: kept in memory only, in no order. |
 | retained | a lane's last frame, replayed to a holder when it starts wanting that lane (`publish(…, { retain: true })`). |
 | directory | the listing `Room.list()` pages through, and the due-check index that closes lapsed rooms. |
 | fence (Redis) | a token a commit carries so the committer knows when its own subscriptions saw it. |
@@ -55,7 +55,7 @@ A room in one process (`server/`):
 | view | the public room for one adder, the app or a package's field, with the participants it hands out (`RoomView` over `RoomRemotes`). |
 | stub | the server end of a client's room: what the client wants, and the members it joined (`RoomStub`). |
 | holder | anything lanes replay into: a stub, or the handle's own listeners (`LaneHolder`). |
-| wants | the lanes a holder asks for: text, and binary per member and track (`WantsIndex`). |
+| wants | what a holder asks for: text and binary per member and track (`WantsIndex`), and presence (`PresenceExchange`). |
 | tail | the recent messages a handle holds between its serialization and its client's first subscribe (`TailHold`). |
 | admission | a join under way through one handle: its guard, then its inbox, then its record and join event (`Admission`). |
 | lease | a process's claim on the members and views it hosts, a cell that lapses unless its heartbeat renews it. The next process that finds it lapsed claims it, moving it to a claim cell of its own, and reaps its members (`store/lease.ts`). A member hosts while its lease is there and not lapsed, as reads and commits judge it. |
@@ -101,7 +101,9 @@ and returns the refusal its result type names (`conflict`, `stale-incarnation` o
 
 The other calls are each atomic only on their own. A cell read, and each page of `readCellPages()`, is taken at once,
 but nothing holds between two of them. `subscribe()` delivers each lane's commits in seq order from when it confirms;
-a frame retained before that is read with `readRetained()`. `dropIncarnation()` returns quietly for an incarnation
+a frame retained before that is read with `readRetained()`. The presence lane gets relays as they come, unordered:
+`relay()` hands a batch of presence to its subscriptions without committing or retaining it, and rejects when it
+couldn't. Room retries a failed relay once; further failures wait for another change or request. `dropIncarnation()` returns quietly for an incarnation
 already dropped, because a close, a create and the directory's due check can each drop one that was left over. In
 memory the head's exchange ends the incarnation it stops naming. In every store a drop leaves what a live head names,
 as its caller may have read the head before a turn that named it: Redis checks the head in each page's script. An

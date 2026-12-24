@@ -4,8 +4,9 @@ import { handleCallbackBug } from '../../node/server/runTelefunc/validateTelefun
 import { isPromise } from '../../utils/isPromise.js'
 import { config } from '../../node/server/serverConfig.js'
 
-/** Tells the app of messages its backend lost: delivery is at-most-once, so nothing else hears of them. What its
- *  callback throws, or what a promise it returns rejects with, is the app's bug. */
+/** Tells the app of messages its backend lost: delivery is at-most-once, so
+ *  nothing else hears of them. What its callback throws, or what a promise it
+ *  returns rejects with, is the app's bug. */
 function reportBroadcastDeliveryLost(key: string, reason: string): void {
   const { onDeliveryLost = logDeliveryLost } = config.broadcast
   let reporting: unknown

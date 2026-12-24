@@ -36,7 +36,9 @@ function uuidToBytes(uuid: string): Uint8Array {
   assert(isMemberId(uuid), 'room member IDs are UUIDs')
   const hex = uuid.split('-').join('')
   const bytes = new Uint8Array(MEMBER_ID_BYTE_LENGTH)
-  for (let i = 0; i < MEMBER_ID_BYTE_LENGTH; i++) bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16)
+  for (let i = 0; i < MEMBER_ID_BYTE_LENGTH; i++) {
+    bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16)
+  }
   return bytes
 }
 
@@ -46,7 +48,8 @@ function bytesToUuid(bytes: Uint8Array): string {
   for (let i = 0; i < MEMBER_ID_BYTE_LENGTH; i++) {
     if (i === 4 || i === 6 || i === 8 || i === 10) uuid += '-'
     const byte = bytes[i]
-    const hex = byte === undefined ? undefined : BYTE_TO_HEX[byte]
+    let hex: string | undefined
+    if (byte !== undefined) hex = BYTE_TO_HEX[byte]
     assert(hex !== undefined)
     uuid += hex
   }
@@ -61,7 +64,8 @@ const FRAME_FLAG_RETAIN = 0b0000_0100
 const FRAME_FLAG_LOSSY = 0b0000_1000
 /** Set on a message `publish()` sent on a track: the payload is the message, serialized. */
 const FRAME_FLAG_TEXT = 0b0001_0000
-/** The only bits the framer defines. Any other bit set is a malformed or forward-incompatible frame. */
+/** The only bits the framer defines. Any other bit set is a malformed or
+ *  forward-incompatible frame. */
 const FRAME_FLAGS_KNOWN = FRAME_FLAG_META | FRAME_FLAG_TRACK | FRAME_FLAG_RETAIN | FRAME_FLAG_LOSSY | FRAME_FLAG_TEXT
 /** Structural maxima of the one-byte track-length and two-byte metadata-length fields. */
 const TRACK_LENGTH_FIELD_MAX = 0xff
@@ -71,6 +75,14 @@ const frameTextDecoder = /* @__PURE__ */ new TextDecoder('utf-8', { fatal: true,
 
 function encodeBinaryFrame(memberId: string, payload: Uint8Array, opts?: BinaryPublishOptions): Uint8Array {
   assertKnownOptions(opts, ['track', 'meta', 'retain', 'lossy'], 'publishBinary()')
+  assertUsage(
+    opts?.retain === undefined || typeof opts.retain === 'boolean',
+    'publishBinary() options.retain should be a boolean',
+  )
+  assertUsage(
+    opts?.lossy === undefined || typeof opts.lossy === 'boolean',
+    'publishBinary() options.lossy should be a boolean',
+  )
   return encodeFrame(memberId, payload, opts, 0)
 }
 
@@ -85,16 +97,9 @@ function encodeFrame(
   opts: BinaryPublishOptions | undefined,
   kindFlag: number,
 ): Uint8Array {
-  assertUsage(
-    opts?.retain === undefined || typeof opts.retain === 'boolean',
-    'publishBinary() options.retain should be a boolean',
-  )
-  assertUsage(
-    opts?.lossy === undefined || typeof opts.lossy === 'boolean',
-    'publishBinary() options.lossy should be a boolean',
-  )
   const idBytes = uuidToBytes(memberId)
-  let flags = kindFlag | (opts?.retain === true ? FRAME_FLAG_RETAIN : 0)
+  let flags = kindFlag
+  if (opts?.retain === true) flags |= FRAME_FLAG_RETAIN
   if (opts?.lossy === true) flags |= FRAME_FLAG_LOSSY
   let trackBytes: Uint8Array | null = null
   if (opts?.track !== undefined) {
@@ -119,11 +124,9 @@ function encodeFrame(
     )
     flags |= FRAME_FLAG_META
   }
-  const headerLength =
-    MEMBER_ID_BYTE_LENGTH +
-    1 +
-    (trackBytes ? 1 + trackBytes.byteLength : 0) +
-    (metaBytes ? 2 + metaBytes.byteLength : 0)
+  let headerLength = MEMBER_ID_BYTE_LENGTH + 1
+  if (trackBytes) headerLength += 1 + trackBytes.byteLength
+  if (metaBytes) headerLength += 2 + metaBytes.byteLength
   const framed = new Uint8Array(headerLength + payload.byteLength)
   framed.set(idBytes, 0)
   framed[MEMBER_ID_BYTE_LENGTH] = flags
@@ -137,13 +140,13 @@ function encodeFrame(
     framed[offset] = (metaBytes.byteLength >> 8) & 0xff
     framed[offset + 1] = metaBytes.byteLength & 0xff
     framed.set(metaBytes, offset + 2)
-    offset += 2 + metaBytes.byteLength
   }
   framed.set(payload, headerLength)
   return framed
 }
 
-/** The message a text frame carries, of the listener's own; throws on one no client library framed. */
+/** The message a text frame carries, of the listener's own; throws on one
+ *  no client library framed. */
 function decodeFrameMessage(frame: BinaryFrame): unknown {
   return parse(frameTextDecoder.decode(frame.payload))
 }
@@ -160,7 +163,9 @@ function decodeFrameText(bytes: Uint8Array): string | undefined {
 
 function readTrackSection(data: Uint8Array, cursor: FrameCursor): string | undefined {
   const length = data[cursor.offset++]
-  if (length === undefined || length === 0 || data.byteLength < cursor.offset + length) return undefined
+  if (length === undefined || length === 0 || data.byteLength < cursor.offset + length) {
+    return undefined
+  }
   const track = decodeFrameText(data.subarray(cursor.offset, cursor.offset + length))
   if (track === undefined) return undefined
   cursor.offset += length
@@ -203,9 +208,11 @@ function decodeBinaryFrame(data: Uint8Array): BinaryFrame | null {
   if (flags === undefined) return null
   if (flags & ~FRAME_FLAGS_KNOWN) return null
   const cursor = { offset: MEMBER_ID_BYTE_LENGTH + 1 }
-  const track = flags & FRAME_FLAG_TRACK ? readTrackSection(data, cursor) : DEFAULT_TRACK
+  let track: string | undefined = DEFAULT_TRACK
+  if (flags & FRAME_FLAG_TRACK) track = readTrackSection(data, cursor)
   if (track === undefined) return null
-  const meta = flags & FRAME_FLAG_META ? readMetaSection(data, cursor) : null
+  let meta: Record<string, unknown> | null | undefined = null
+  if (flags & FRAME_FLAG_META) meta = readMetaSection(data, cursor)
   if (meta === undefined) return null
   return {
     from: bytesToUuid(data),
@@ -223,7 +230,8 @@ function decodeBinaryFrame(data: Uint8Array): BinaryFrame | null {
 type TrackKey = string
 /** The default track's key; named tracks are non-empty, so `''` is unambiguous. */
 const DEFAULT_TRACK: TrackKey = ''
-/** The default track's name in the public API: what `publishBinary()` without `track` publishes on. */
+/** The default track's name in the public API: what `publishBinary()`
+ *  without `track` publishes on. */
 const MAIN_TRACK = 'main'
 /** Every member, and every track, as a want's target; the wire carries `null`. */
 const EVERY_MEMBER: unique symbol = Symbol.for('telefunc.RoomEveryMember')
@@ -232,19 +240,22 @@ type EveryMember = typeof EVERY_MEMBER
 type EveryTrack = typeof EVERY_TRACK
 
 function publicTrack(track: TrackKey): string {
-  return track === DEFAULT_TRACK ? MAIN_TRACK : track
+  if (track === DEFAULT_TRACK) return MAIN_TRACK
+  return track
 }
 
 /** The track a public name names inside Room. */
 function trackKey(track: string): TrackKey {
-  return track === MAIN_TRACK ? DEFAULT_TRACK : track
+  if (track === MAIN_TRACK) return DEFAULT_TRACK
+  return track
 }
 
-/** One change of a holder's binary wants: `track` (or `EVERY_TRACK`) of `member` (or `EVERY_MEMBER`), on or off. */
+/** One change of a holder's binary wants: `track` (or `EVERY_TRACK`) of
+ *  `member` (or `EVERY_MEMBER`), on or off. */
 type BinaryWantChange = { member: string | EveryMember; track: TrackKey | EveryTrack; on: boolean }
 
-/** Bounded by UTF-8 bytes, the unit of the frame's one-byte track length; a `.length` count could admit a track that
- *  doesn't fit. */
+/** Bounded by UTF-8 bytes, the unit of the frame's one-byte track length; a `.length`
+ *  count could admit a track that doesn't fit. */
 function isRoomTrack(track: unknown): track is string {
   return typeof track === 'string' && track.isWellFormed() && utf8ByteLength(track) <= TRACK_LENGTH_FIELD_MAX
 }

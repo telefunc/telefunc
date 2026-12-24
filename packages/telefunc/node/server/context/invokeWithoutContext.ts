@@ -1,5 +1,5 @@
-// The server-side callbacks that deliver other users' messages, a `BroadcastChannel`'s and Room's: each runs with no
-// context.
+// The server-side callbacks that deliver other users' messages, a `BroadcastChannel`'s
+// and Room's: each runs with no context.
 export { invokeChannelListener, invokeChannelListeners, soleAnswer }
 
 import {
@@ -15,7 +15,7 @@ function invokeChannelListener<Args extends unknown[]>(
   args: Args,
   handleError: (error: unknown) => boolean | void,
 ): boolean | void {
-  return withoutContext(() => invokeListener(listener, args, handleError))
+  return withoutContext(invokeListener<Args>, listener, args, handleError)
 }
 
 /** The walk of a list of them: one context withheld for all of its calls. */
@@ -34,5 +34,5 @@ function soleAnswer<T, A extends unknown[]>(
   data: T,
   ...args: A
 ): Promise<unknown> {
-  return withoutContext(() => answerOf(listeners, data, ...args))
+  return withoutContext(answerOf<T, A>, listeners, data, ...args)
 }

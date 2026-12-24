@@ -27,37 +27,40 @@ export {
   expiringCellKey,
   directoryChecksKey,
 }
-export type { CommitChannels, CommitRoute, FenceTokens }
+export type { CommitChannels, CommitRoute }
 
 // Redis keys. Every per-room key shares `{rid}`, so a room is one Cluster slot.
 
 import type { BroadcastRoute } from 'telefunc/__internal'
 import type { CommitTarget, RoomPlaneKit } from '@telefunc/room/backend'
 
-/** The channels a commit is published on: its lane's, and for a binary commit also the every-track channel of its
- *  member and the every-member channel of its track. */
+/** The channels a commit is published on: its lane's, and for a binary commit also the
+ *  every-track channel of its member and the every-member channel of its track. */
 type CommitChannels = { lane: string; everyTrack: string | null; everyMember: string | null }
 /** A commit's lane key and the channels it is published on. */
 type CommitRoute = { laneKey: string; channels: CommitChannels }
-/** Each commit channel's delivery-fence token, `''` where no local subscription awaits the commit. */
-type FenceTokens = { [Channel in keyof CommitChannels]: string }
 
 const DEFAULT_PREFIX = 'tf:'
 
 /** Builders take the prefix as checked here, once: a `{` would open a hash tag of its own. */
 function assertKeyPrefix(prefix: string): void {
   if (prefix.includes('{')) throw new Error("installRedis(): the prefix must not contain '{'")
-  // The directory's hash tag holds it encoded (`hashTag`), and a string that isn't well formed has no encoding.
-  if (!prefix.isWellFormed()) throw new Error('installRedis(): the prefix must be a well-formed string')
+  // The directory's hash tag holds it encoded (`hashTag`), and a string
+  // that isn't well formed has no encoding.
+  if (!prefix.isWellFormed()) {
+    throw new Error('installRedis(): the prefix must be a well-formed string')
+  }
 }
-/** The hash tag of `text`, encoded: a Redis hash tag ends at the first `}`, so a `}` in a room id, a broadcast key or the
- *  prefix can't end it early, and one logical name can't be split across slots or share another's. */
+/** The hash tag of `text`, encoded: a Redis hash tag ends at the first `}`, so a `}` in a
+ *  room id, a broadcast key or the prefix can't end it early, and one logical name can't
+ *  be split across slots or share another's. */
 function hashTag(text: string): string {
   return `{${encodeURIComponent(text)}}`
 }
 /** An empty tag would hash the whole name instead. */
 function broadcastTag(key: string): string {
-  return key === '' ? '{_}:empty' : hashTag(key)
+  if (key === '') return '{_}:empty'
+  return hashTag(key)
 }
 function broadcastSequenceKey(prefix: string, key: string): string {
   return sequenceKeyOf(prefix, broadcastTag(key))
@@ -65,7 +68,8 @@ function broadcastSequenceKey(prefix: string, key: string): string {
 function broadcastChannel(prefix: string, route: BroadcastRoute): string {
   return channelOf(prefix, route.kind, broadcastTag(route.key))
 }
-/** A publish's keys, its key's order record and its kind's channel, from one encoding of its key. */
+/** A publish's keys, its key's order record and its kind's channel, from
+ *  one encoding of its key. */
 function broadcastPublishKeys(prefix: string, route: BroadcastRoute): [order: string, channel: string] {
   const tag = broadcastTag(route.key)
   return [sequenceKeyOf(prefix, tag), channelOf(prefix, route.kind, tag)]
@@ -74,7 +78,9 @@ function sequenceKeyOf(prefix: string, tag: string): string {
   return `${prefix}seq:${tag}`
 }
 function channelOf(prefix: string, kind: BroadcastRoute['kind'], tag: string): string {
-  return `${prefix}${kind === 'text' ? 't' : 'b'}:${tag}`
+  let kindTag = 'b'
+  if (kind === 'text') kindTag = 't'
+  return `${prefix}${kindTag}:${tag}`
 }
 
 function roomTag(prefix: string, roomId: string): string {
@@ -104,14 +110,15 @@ function cellValuesKey(prefix: string, roomId: string, inc: string): string {
 function cellVersionsKey(prefix: string, roomId: string, inc: string): string {
   return `${incarnationPrefix(prefix, roomId, inc)}:versions`
 }
-/** Each cell's lapse, by its key: the authority time it lapses at, or '' for a cell written with no `lapsesInMs`. A
- *  field for every cell keeps this hash there whenever the values are: a script of a slot that migrates is asked to the
- *  importing node only while it finds all of its keys there. */
+/** Each cell's lapse, by its key: the authority time it lapses at, or '' for a cell
+ *  written with no `lapsesInMs`. A field for every cell keeps this hash there whenever
+ *  the values are: a script of a slot that migrates is asked to the importing node only
+ *  while it finds all of its keys there. */
 function cellLapsesKey(prefix: string, roomId: string, inc: string): string {
   return `${incarnationPrefix(prefix, roomId, inc)}:lapses`
 }
-/** An expiring cell's bytes, under a TTL of its own, so Redis deletes it. It isn't in the incarnation's manifest:
- *  it expires by itself. */
+/** An expiring cell's bytes, under a TTL of its own, so Redis deletes it. It isn't in the
+ *  incarnation's manifest: it expires by itself. */
 function expiringCellKey(prefix: string, roomId: string, inc: string, cellKey: string): string {
   return `${incarnationPrefix(prefix, roomId, inc)}:x:${cellKey}`
 }
@@ -152,14 +159,13 @@ function commitRoute(prefix: string, target: CommitTarget, kit: RoomPlaneKit): C
   const { roomId, inc, lane } = target
   const laneKey = kit.encodeLaneKey(lane)
   const channels = channelsPrefix(prefix, roomId, inc)
-  return {
-    laneKey,
-    channels: {
-      lane: channels + laneKey,
-      everyTrack: lane.kind === 'binary' ? channels + kit.everyTrackLaneKey(lane.member) : null,
-      everyMember: lane.kind === 'binary' ? channels + kit.everyMemberLaneKey(lane.track) : null,
-    },
+  let everyTrack: string | null = null
+  let everyMember: string | null = null
+  if (lane.kind === 'binary') {
+    everyTrack = channels + kit.everyTrackLaneKey(lane.member)
+    everyMember = channels + kit.everyMemberLaneKey(lane.track)
   }
+  return { laneKey, channels: { lane: channels + laneKey, everyTrack, everyMember } }
 }
 /** What every lane channel of an incarnation starts with. */
 function channelsPrefix(prefix: string, roomId: string, inc: string): string {
@@ -168,15 +174,18 @@ function channelsPrefix(prefix: string, roomId: string, inc: string): string {
 function incarnationInvalidationChannel(prefix: string, roomId: string, inc: string): string {
   return `${roomTag(prefix, roomId)}:invalidate:${inc}`
 }
-/** The directory's keys share their own tag so the tag-guarded delete stays one slot under Cluster; two prefixes have
- *  two tags. */
+/** The directory's keys share their own tag so the tag-guarded delete stays one slot
+ *  under Cluster; two prefixes have two tags. */
+function directoryPrefix(prefix: string): string {
+  return `${prefix}room-dir:${hashTag(`${prefix}dir`)}`
+}
 function directoryIndexKey(prefix: string): string {
-  return `${prefix}room-dir:${hashTag(`${prefix}dir`)}:index`
+  return `${directoryPrefix(prefix)}:index`
 }
 function directoryTagsKey(prefix: string): string {
-  return `${prefix}room-dir:${hashTag(`${prefix}dir`)}:tags`
+  return `${directoryPrefix(prefix)}:tags`
 }
 /** Each listed room scored by when it is due, if ever. */
 function directoryChecksKey(prefix: string): string {
-  return `${prefix}room-dir:${hashTag(`${prefix}dir`)}:checks`
+  return `${directoryPrefix(prefix)}:checks`
 }

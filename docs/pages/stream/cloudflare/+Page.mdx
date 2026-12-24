@@ -40,8 +40,6 @@ export default {
 
 Bind its Durable Object in Wrangler:
 
-{/* spellcheck-ignore:on */}
-
 ```jsonc
 // wrangler.jsonc
 {
@@ -62,8 +60,6 @@ Bind its Durable Object in Wrangler:
 ```
 
 If your Worker already uses a KV-backed `TelefuncDurableObject`, bind a new class name on the same Worker or deploy a fresh Worker. Declare the class under `new_sqlite_classes`. Either option ends existing live sessions.
-
-{/* spellcheck-ignore:off */}
 
 > Run `npx wrangler types` to generate `Env`.
 
@@ -154,7 +150,7 @@ Requests from regions you omit use <Link href="#configuration">`locationFallback
 
 Channels hold reliable messages for reconnecting clients within <Link href="/channel-config">`config.channel.maxMemory`</Link> (64 MiB by default on Cloudflare). See <Link href="/channel#reconnection" />.
 
-For broadcasts, await `subscription.opened` before relying on delivery. A publish resolves once it reaches every Durable Object registered for the key. If it rejects, some subscribers may already have received it, so publishing again can deliver it twice.
+For broadcasts, await `subscription.opened` before relying on delivery. A reliable publish waits for each registered Durable Object. If it fails, retrying can deliver duplicates. With `lossy: true`, the publish resolves when accepted for sending and rejects if dropped first.
 
 ## Configuration
 

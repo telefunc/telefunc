@@ -13,9 +13,10 @@ import { newHoldConfig, newRoomHold, scheduleNewRoomClose } from './lifecycle/ho
 import { listRoom, sweepLapsedRoomsSoon } from './store/directory.js'
 import type { NormalizedRoomOptions } from './lazyRoom.js'
 
-// A create reads the head until it may replace it, and replaces it in one compare-exchange, which counts the new
-// incarnation's holds and sets its lapse; a head that changed under the exchange sends it back to the read. Then it
-// lists the room. They run in one async attempt.
+// A create reads the head until it may replace it, and replaces it in one
+// compare-exchange, which counts the new incarnation's holds and sets its lapse; a
+// head that changed under the exchange sends it back to the read. Then it lists
+// the room. They run in one async attempt.
 
 type TryCreateRoomResult = { kind: 'created'; room: ServerRoom } | Refusal
 /** `head`: the open head it found. */
@@ -31,14 +32,10 @@ async function tryCreateRoom(
     // The head a create may replace: a closing one taken over, a closed one cleaned up.
     let current = await store.reads.readHead(id)
     if (current?.state === 'closing') {
-      const closing = current
-      if (!(await takeOverClose(store, id, closing))) return { kind: 'closing' }
+      if (!(await takeOverClose(store, id, current))) return { kind: 'closing' }
       current = await store.reads.readHead(id)
     }
-    if (current?.state === 'closed') {
-      const closed = current
-      await cleanupFinalizedIncarnation(store, id, closed)
-    }
+    if (current?.state === 'closed') await cleanupFinalizedIncarnation(store, id, current)
     if (current !== null && current.state !== 'closed') return refusalOrRetry(current)
     const incarnation: RoomIncarnation = {
       id,
@@ -46,9 +43,12 @@ async function tryCreateRoom(
       hold: newHoldConfig(emptyTimeout, departureTimeout),
     }
     const created: RoomConfigRecord = { meta, inc: incarnation.inc, hold: incarnation.hold }
-    // An incarnation that lapsed is still listed, and its data still stored: dropped as `Room.list()` would.
-    const lapsedInc = current === null ? (await store.reads.directoryGet(id))?.incTag : undefined
-    // A creator that stops past its head leaves a listing the sweep finds: the lapsed incarnation's, or this one.
+    // An incarnation that lapsed is still listed, and its data still
+    // stored: dropped as `Room.list()` would.
+    let lapsedInc: string | undefined
+    if (current === null) lapsedInc = (await store.reads.directoryGet(id))?.incTag
+    // A creator that stops past its head leaves a listing the sweep finds:
+    // the lapsed incarnation's, or this one.
     if (lapsedInc === undefined) await listRoom(store, incarnation, undefined)
     const next = { head: openHead(created), ...newRoomHold(incarnation.hold) }
     const expected = replacing(current)
@@ -63,19 +63,28 @@ async function tryCreateRoom(
   })
 }
 
-/** What the head exchange expects of the head the create read: still absent, or still at its revision. */
+/** What the head exchange expects of the head the create read: still
+ *  absent, or still at its revision. */
 function replacing(current: RoomHead | null): HeadExpectation {
-  return current === null ? { form: 'absent' } : { form: 'rev', rev: current.rev }
+  if (current === null) return { form: 'absent' }
+  return { form: 'rev', rev: current.rev }
 }
 
 function openHead(created: RoomConfigRecord): HeadNext['head'] {
-  return { rev: crypto.randomUUID(), currentInc: created.inc, state: 'open', config: encodeRoomRecord(created) }
+  return {
+    rev: crypto.randomUUID(),
+    currentInc: created.inc,
+    state: 'open',
+    config: encodeRoomRecord(created),
+  }
 }
 
-/** A head that went away (a lapsed tombstone) or closed meanwhile still allows the create: try again. */
+/** A head that went away (a lapsed tombstone) or closed meanwhile still
+ *  allows the create: try again. */
 function refusalOrRetry(conflicting: RoomHead | null): Refusal | typeof EXCHANGE_CONFLICT {
   if (conflicting === null || conflicting.state === 'closed') return EXCHANGE_CONFLICT
-  return conflicting.state === 'closing' ? { kind: 'closing' } : { kind: 'exists', head: conflicting }
+  if (conflicting.state === 'closing') return { kind: 'closing' }
+  return { kind: 'exists', head: conflicting }
 }
 
 /** This process's view of the new incarnation: its meta at seq 0, no members. */

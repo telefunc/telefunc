@@ -5,21 +5,22 @@ import { assertUsage } from '../utils/assert.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { type TrackKey } from '../shared/binary.js'
 import { ownMessage } from '../shared/arguments.js'
+import { HIDDEN_PRESENCE_MESSAGE } from '../shared/errors.js'
 import {
   type MemberMetaUpdate,
+  type ParticipantSeed,
   type ParticipantStubMetadata,
   type InboxMessage,
   type RoomResult,
   type DemandChange,
   type TrackWatch,
 } from '../shared/protocol.js'
-import { ParticipantBase, type ParticipantBaseOptions } from '../shared/ParticipantBase.js'
-import { RoomParticipantStub, type RoomParticipantStubOptions } from './RoomParticipantStub.js'
+import { ParticipantBase } from '../shared/ParticipantBase.js'
+import { RoomParticipantStub } from './RoomParticipantStub.js'
+import type { StubEndpoint } from './pageRequests.js'
 import type { RoomDemand } from './lanes/RoomDemand.js'
-import { reportRoomError } from './common/reportRoomError.js'
 import type { Sender } from '../types.js'
 import type { RoomHandle } from './RoomHandle.js'
-import type { RoomRemotes } from '../shared/RoomView.js'
 assertIsNotBrowser()
 
 const SERVER_PARTICIPANT_BRAND: unique symbol = Symbol.for('telefunc.ServerRoomParticipant')
@@ -29,25 +30,24 @@ type MetaMirror = { accepted(update: MemberMetaUpdate): void; rewound(): void }
 type ServerLocalParticipantOptions = {
   /** Where its acts go, and the room it lists the other participants by. */
   room: RoomHandle
-  participant: ParticipantBaseOptions['participant']
+  participant: ParticipantSeed
   /** Holds who receives the participant's tracks, once for the whole room. */
   incomingDemand: RoomDemand
 }
 
-/** Server-side `LocalParticipant`, returned by `ServerRoom.join()`. Its acts go to its room's writes. */
-class ServerLocalParticipant extends ParticipantBase {
+/** Server-side `LocalParticipant`, returned by `ServerRoom.join()`. Its
+ *  acts go to its room's writes. */
+class ServerLocalParticipant extends ParticipantBase<RoomHandle> {
   readonly [SERVER_PARTICIPANT_BRAND] = true
-  /** @internal */
-  readonly room: RoomHandle
   private metaMirror: MetaMirror | null = null
-  /** The client holding this participant, which its inbox forwards to instead of local listeners. */
+  /** The client holding this participant, which its inbox forwards to
+   *  instead of local listeners. */
   private holder: RoomParticipantStub | null = null
 
   private readonly incomingDemand: RoomDemand
 
   constructor({ room, participant, incomingDemand }: ServerLocalParticipantOptions) {
     super({ participant, rewinds: room.model.metaRewinds, link: room })
-    this.room = room
     this.incomingDemand = incomingDemand
   }
 
@@ -60,12 +60,8 @@ class ServerLocalParticipant extends ParticipantBase {
     return this.incomingDemand.watchesOf(this.id)
   }
 
-  protected get _remotes(): RoomRemotes {
-    return this.room.remotes
-  }
-
   protected _deliverPrivate(field: string, from: string, data: unknown): void {
-    this.room.state.applyPrivate(field, from, data)
+    this.link.state.applyPrivate(field, from, data)
   }
 
   /** @internal Who receives one of its tracks changed, which the client holding it hears too. */
@@ -73,6 +69,13 @@ class ServerLocalParticipant extends ParticipantBase {
     this._demandStale(track)
     this._changed()
     this.holder?.demandChanged(track, change)
+  }
+
+  /** The exchange sends it at its tick, and the client holding it hears it too. */
+  protected _sendPresence(serialized: string | null): void {
+    assertUsage(this.link.model.memberHidden(this.id) !== true, HIDDEN_PRESENCE_MESSAGE)
+    this.link.replica.presenceExchange.set(this.id, serialized)
+    this.holder?.presenceChanged()
   }
 
   /** No wire stands between it and a listener here. */
@@ -86,7 +89,8 @@ class ServerLocalParticipant extends ParticipantBase {
     super._deliverMessage(msg)
   }
 
-  /** @internal An `{ ack: true }` DM: to the client holding it, else its listeners; never rejects. */
+  /** @internal An `{ ack: true }` DM: to the client holding it, else its
+   *    listeners; never rejects. */
   override _deliverMessageAck(msg: InboxMessage): Promise<RoomResult> {
     if (this.holder) return this.holder.deliverAck(msg)
     return super._deliverMessageAck(msg)
@@ -102,31 +106,33 @@ class ServerLocalParticipant extends ParticipantBase {
     return this.holder !== null
   }
 
-  /** @internal A client's hold on this participant, which its inbox forwards to, at the page `page` names
+  /** @internal A client's hold on this participant, which its inbox
+   *    forwards to, at the page `page` names
    *  (`PageIndex.place`). */
-  _openStub({
-    end,
-    publishShield,
-    page,
-  }: Omit<RoomParticipantStubOptions, 'room' | 'participant'> & { page: string }): ParticipantStubMetadata {
-    // A LocalParticipant has one holder; rebinding would overwrite its inbox forwarder and let either close drop it.
+  _openStub({ page, ...endpoint }: StubEndpoint & { page: string }): ParticipantStubMetadata {
+    // A LocalParticipant has one holder; rebinding would overwrite its inbox
+    // forwarder and let either close drop it.
     assertUsage(this.holder === null, 'This participant already belongs to a client: call join() for each client')
-    this.holder = new RoomParticipantStub({ room: this.room, participant: this, end, publishShield })
+    this.holder = new RoomParticipantStub({ ...endpoint, room: this.link, participant: this })
     // It is at the holder's page from now on, not at its server-side room's.
-    this.room.replica.placeAtPage(this.holder, page)
-    this.room.replica.pageEndChanged(this.room.local, this.id)
+    this.link.replica.placeAtPage(this.holder, page)
+    this.link.replica.pageEndChanged(this.link.local, this.id)
     this._flushHeld(this.holder)
-    return {
-      channelId: end.id,
-      roomId: this.room.id,
+    const metadata: ParticipantStubMetadata = {
+      channelId: endpoint.end.id,
+      roomId: this.link.roomId,
       id: this.id,
       meta: this.meta,
       selfDelivery: this.selfDelivery,
       identity: this.identity,
     }
+    if (this.link.model.memberHidden(this.id) === true) metadata.hidden = true
+    if (this._presenceSerialized !== null) metadata.presence = this._presenceSerialized
+    return metadata
   }
 
-  /** @internal Each meta update this participant applies, and each failover rewind of its seq, which a client holding
+  /** @internal Each meta update this participant applies, and each failover
+   *    rewind of its seq, which a client holding
    *  it mirrors. */
   _onMeta(mirror: MetaMirror): () => void {
     this.metaMirror = mirror
@@ -142,7 +148,7 @@ class ServerLocalParticipant extends ParticipantBase {
 
   /** As the room accepted it: always true for one no page holds. */
   get isConnected(): boolean {
-    return this._acceptedConnected
+    return this.memberMeta.connected
   }
 
   override _acceptMeta(update: MemberMetaUpdate): boolean {
@@ -155,18 +161,8 @@ class ServerLocalParticipant extends ParticipantBase {
     return true
   }
 
-  /** @internal The page holding this participant can reach it, or can't. */
-  _setHolderConnected(connected: boolean): void {
-    void this.room.writes.setMemberConnected(this.id, connected).catch(reportRoomError)
-  }
-
-  /** @internal The client holding this participant went away without leaving. */
-  _releaseHolder(): Promise<void> {
-    return this.room.removeDepartedMember(this.id)
-  }
-
   protected override _resolveSender(id: string): Sender | null {
-    return this.room.remotes.get(id) // sync view read (delivery must not wait on I/O)
+    return this.link.remotes.get(id) // sync view read (delivery must not wait on I/O)
   }
 
   protected _reportError(err: unknown): void {

@@ -36,58 +36,27 @@ function viteErrorCleanup(err: unknown, viteDevServer: ViteDevServer | null) {
   if (!viteDevServer) {
     return false
   }
-  try {
-    if (hasProp(err, 'stack')) viteDevServer.ssrFixStacktrace(err as Error)
-  } catch {
-    // Vite's source mapping can read an inaccessible stack.
+  if (hasProp(err, 'stack')) {
+    // Apply source maps
+    viteDevServer.ssrFixStacktrace(err as Error)
   }
 }
 
-/** Its stack, then each of its causes', as Node.js prints an error: a cause often says why, such as the broker's refusal
- *  under a backend subscription that closed. */
+/** Its stack, then each of its causes', as Node.js prints an error: a cause often says
+ *  why, such as the broker's refusal under a backend subscription that closed. */
 function describeError(err: unknown): string {
   const texts: string[] = []
-  const seen = new Set<unknown>()
   let error = err
-  while (error !== undefined && !seen.has(error)) {
-    seen.add(error)
-    let stack: string | undefined
+  while (error !== undefined) {
+    let value = error
+    if (hasProp(error, 'stack') && error.stack) value = error.stack
     try {
-      if (hasProp(error, 'stack')) stack = String(error.stack)
+      texts.push(String(value))
     } catch {
-      // An inaccessible stack still leaves the error and its cause to report.
+      texts.push(Object.prototype.toString.call(value))
     }
-    texts.push(stack || describeValue(error))
-    try {
-      error = hasProp(error, 'cause') ? error.cause : undefined
-    } catch {
-      // A cause can be an accessor. The error itself is still worth reporting.
-      break
-    }
+    if (hasProp(error, 'cause')) error = error.cause
+    else error = undefined
   }
   return texts.join('\n[cause]: ')
-}
-
-/** A value thrown or refused with, which may be no `Error`: a plain object is shown as JSON, and one `String()` throws on
- *  (an object without a prototype) too. */
-function describeValue(value: unknown): string {
-  let text: string
-  try {
-    text = String(value)
-  } catch {
-    try {
-      return toJson(value) ?? Object.prototype.toString.call(value)
-    } catch {
-      return '[unreadable error]'
-    }
-  }
-  return text === '[object Object]' ? (toJson(value) ?? text) : text
-}
-
-function toJson(value: unknown): string | undefined {
-  try {
-    return JSON.stringify(value)
-  } catch {
-    return undefined
-  }
 }

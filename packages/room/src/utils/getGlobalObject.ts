@@ -1,8 +1,9 @@
 export { getGlobalObject }
 export type { GlobalObjects }
 
-/** The state each file keeps on `globalThis`, by the file's name, which must be unique: two module graphs of one process
- *  (a dev server's) share it. A file adds its entry to this interface (`declare module './getGlobalObject.js'`). */
+/** The state each file keeps on `globalThis`, by the file's name, which must be unique:
+ *  two module graphs of one process (a dev server's) share it. A file adds its entry to
+ *  this interface (`declare module './getGlobalObject.js'`). */
 interface GlobalObjects {}
 
 declare global {

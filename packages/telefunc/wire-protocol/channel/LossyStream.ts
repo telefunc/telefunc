@@ -31,19 +31,20 @@ interface LossyHost<U> {
   dropReplaceable(): void
   /** Its page granted no more credit for what it sends. */
   outOfCredit(): boolean
-  /** The bytes `unit` holds. */
+  /** The bytes of `unit`'s frame, which its path carries. */
   bytes(unit: U): number
 }
 
-/** A channel's lossy sends, kept in a mailbox until the path has room for them. A page that keeps up gets every value
- *  in order, a healthy burst too: it empties the mailbox. One whose mailbox stays full past a round trip and its slack,
- *  however fast values go out of it, or that granted no more credit, skips: the mailbox keeps only the newest value,
- *  which goes once the path takes it. A value is committed only as it goes, so until then a newer one can take its
- *  place; once its first bytes went, it goes whole. Where the server needs the room, only the newest waits
- *  (`dropStale`). */
+/** A channel's lossy sends, kept in a mailbox until the path has room for them. A page
+ *  that keeps up gets every value in order, a healthy burst too: it empties the mailbox.
+ *  One whose mailbox stays full past a round trip and its slack, however fast values go
+ *  out of it, or that granted no more credit, skips: the mailbox keeps only the newest
+ *  value, which goes once the path takes it. A value is committed only as it goes, so
+ *  until then a newer one can take its place; once its first bytes went, it goes whole.
+ *  Where the server needs the room, only the newest waits (`dropStale`). */
 class LossyStream<U> {
   private readonly host: LossyHost<U>
-  /** Its values, oldest first, and the bytes each holds. */
+  /** Its values, oldest first, and their frames' bytes. */
   private readonly mailbox = new Fifo<{ unit: U; bytes: number }>()
   private mailboxBytes = 0
   /** Since when the mailbox has held a value without emptying; null while it is empty. */
@@ -58,9 +59,14 @@ class LossyStream<U> {
     return this.mailbox.at(this.mailbox.length - 1)?.unit ?? null
   }
 
-  /** The bytes the sends waiting in the mailbox hold. */
-  get waitingBytes(): number {
+  /** The frame bytes of the sends waiting in the mailbox. */
+  get queuedBytes(): number {
     return this.mailboxBytes
+  }
+
+  /** How many sends wait in the mailbox. */
+  get queuedCount(): number {
+    return this.mailbox.length
   }
 
   /** Whether a send made now takes the place of those waiting: its page is away, granted no more credit, or those
@@ -68,7 +74,7 @@ class LossyStream<U> {
   replaces(now = performance.now()): boolean {
     const path = this.host.path()
     if (path === null || this.host.outOfCredit()) return true
-    return this.busySince !== null && path.fallsBehind(this.waitingBytes, this.busySince, now)
+    return this.busySince !== null && path.fallsBehind(this.mailboxBytes, this.busySince, now)
   }
 
   /** With no path, while the page has no wire or its sends are held back, `unit` goes as the replay's newest. */

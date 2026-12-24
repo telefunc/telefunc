@@ -1,5 +1,5 @@
 export { PageIndex }
-export type { PageEnd }
+export type { PageEnd, PageMembers }
 
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import type { RoomModel } from '../../shared/RoomModel.js'
@@ -11,8 +11,8 @@ import { toggle, toggleEntry } from '../../utils/sets.js'
 import { assert } from '../../utils/assert.js'
 assertIsNotBrowser()
 
-/** A Room end at a page: a view's stub, a participant's stub, or a server-side room's own listeners, which are their
- *  own page. */
+/** A Room end at a page: a view's stub, a participant's stub, or a server-side room's own
+ *  listeners, which are their own page. */
 interface PageEnd {
   /** The participants it holds. */
   heldMembers(): Iterable<string>
@@ -21,17 +21,26 @@ interface PageEnd {
   /** What it receives, where it receives anything. */
   readonly binaryWants?: BinaryWants
   /** The participants it holds that joined with `selfDelivery: false`. */
-  selfSuppressed?(): Iterable<string>
+  selfSuppressed(): Iterable<string>
   /** Whether `member` is one of `selfSuppressed()`. */
-  suppresses?(member: string): boolean
-  /** Its page's members whose own messages it doesn't get back: one set for every end of the page, kept current. */
-  atPage?(suppressed: ReadonlySet<string>): void
+  suppresses(member: string): boolean
+  /** It is at a page with these members from now on. */
+  atPage?(page: PageMembers): void
   /** Its page's last participant of the room was removed, with `cause`. */
   pageRemoved?(cause: LeaveCause): void
 }
 
-/** A page's ends here, the participants they hold, those whose own messages none of them gets back, the token its
- *  who-entries name it by and what they were last reported with. */
+/** A page's members, in live sets kept current. */
+type PageMembers = {
+  /** Those whose own messages none of its ends gets back. */
+  suppressed: ReadonlySet<string>
+  /** All those its ends hold. */
+  held: ReadonlySet<string>
+}
+
+/** A page's ends here, the participants they hold, those whose own
+ *  messages none of them gets back, the token its who-entries name it by
+ *  and what they were last reported with. */
 type Page = {
   /** What names it here (`ServerReplacerContext.page`); none for a server-side room's own page. */
   key: string | undefined
@@ -46,17 +55,19 @@ type Page = {
   scopes: Scope[]
 }
 
-/** Every track of every member, a track of every member, every track of a member, or a track of a member. */
+/** Every track of every member, a track of every member, every track of a
+ *  member, or a track of a member. */
 type Scope = { member?: string; track?: string }
 
 type PageIndexOptions = { model: RoomModel }
 
-/** The pages holding this room here, which decide whose own messages a page gets back, which pages a removal closes,
- *  and whom a watch is told as.
- *  An end is at the page of the response that returned it, from then on: the page its client's session names, whatever
- *  telefunction or connection the end came by. A server-side room is its own page.
- *  A watch is told as that of the participants the page's ends hold, or of the page's token where they hold none it
- *  may name, in the planning pass after the page changed, never as it changes. */
+/** The pages holding this room here, which decide whose own messages a page gets
+ *  back, which pages a removal closes, and whom a watch is told as. An end is at the
+ *  page of the response that returned it, from then on: the page its client's session
+ *  names, whatever telefunction or connection the end came by. A server-side room is
+ *  its own page. A watch is told as that of the participants the page's ends hold, or
+ *  of the page's token where they hold none it may name, in the planning pass after
+ *  the page changed, never as it changes. */
 class PageIndex {
   private readonly pageOf = new Map<PageEnd, Page>()
   private readonly pageOfKey = new Map<string, Page>()
@@ -75,8 +86,9 @@ class PageIndex {
     return this.changedPages.size > 0
   }
 
-  /** The end is at the page `key` names, or at a page of its own without one, until it is removed. Returns the members
-   *  whose own messages some end stopped or started getting back. */
+  /** The end is at the page `key` names, or at a page of its own without
+   *  one, until it is removed. Returns the members whose own messages some
+   *  end stopped or started getting back. */
   place(end: PageEnd, key?: string): Set<string> {
     const suppressed = new Set<string>()
     const was = this.pageOf.get(end)
@@ -84,10 +96,12 @@ class PageIndex {
       assert(was.key === key)
       return suppressed
     }
-    const page = key === undefined ? newPage(key) : getOrCreate(this.pageOfKey, key, () => newPage(key))
+    let page: Page
+    if (key === undefined) page = newPage(key)
+    else page = getOrCreate(this.pageOfKey, key, () => newPage(key))
     this.pageOf.set(end, page)
     page.ends.add(end)
-    end.atPage?.(page.suppressed)
+    end.atPage?.(page)
     for (const member of page.suppressed) suppressed.add(member)
     this.reportAgain(page)
     this.readHolders(page, suppressed)
@@ -104,11 +118,12 @@ class PageIndex {
     return this.pageChanged(page)
   }
 
-  /** What the end holds or receives changed, of `member` alone when given. Returns the members whose own messages its
-   *  page's ends stopped or started getting back. */
+  /** What the end holds or receives changed, of `member` alone when given. Returns the
+   *  members whose own messages its page's ends stopped or started getting back. */
   endChanged(end: PageEnd, member?: string): Set<string> {
     const page = this.pageOf.get(end)
-    return page === undefined ? new Set() : this.pageChanged(page, member)
+    if (page === undefined) return new Set()
+    return this.pageChanged(page, member)
   }
 
   /** The member joined, or left. */
@@ -121,8 +136,8 @@ class PageIndex {
     return [...(this.heldAt.get(member) ?? [])]
   }
 
-  /** Closes the room's views at each of `pages` holding no participant now: the last one it held was removed, with
-   *  `cause`. */
+  /** Closes the room's views at each of `pages` holding no participant now: the last one
+   *  it held was removed, with `cause`. */
   closeRemoved(pages: Page[], cause: LeaveCause): void {
     for (const page of pages) {
       if (page.held.size > 0) continue
@@ -155,18 +170,25 @@ class PageIndex {
     return suppressed
   }
 
-  /** Reads whom the page's ends hold, and keeps its set the members they hold with `selfDelivery: false`, adding each
-   *  member that set gains or loses to `changed`. */
+  /** Reads whom the page's ends hold, and keeps its set the members they hold with
+   *  `selfDelivery: false`, adding each member that set gains or loses to `changed`. */
   private readHolders(page: Page, changed: Set<string>): void {
     const held = new Set<string>()
     const suppressed = new Set<string>()
     for (const end of page.ends) {
       for (const member of end.heldMembers()) held.add(member)
-      for (const member of end.selfSuppressed?.() ?? []) suppressed.add(member)
+      for (const member of end.selfSuppressed()) suppressed.add(member)
     }
-    for (const member of page.held) if (!held.has(member)) toggleEntry(this.heldAt, member, page, false)
-    for (const member of held) toggleEntry(this.heldAt, member, page, true)
-    page.held = held
+    for (const member of page.held) {
+      if (held.has(member)) continue
+      page.held.delete(member)
+      toggleEntry(this.heldAt, member, page, false)
+    }
+    for (const member of held) {
+      if (page.held.has(member)) continue
+      page.held.add(member)
+      toggleEntry(this.heldAt, member, page, true)
+    }
     for (const member of page.suppressed) {
       if (suppressed.has(member)) continue
       page.suppressed.delete(member)
@@ -185,7 +207,7 @@ class PageIndex {
     let suppressed = false
     for (const end of page.ends) {
       held ||= end.holds(member)
-      suppressed ||= end.suppresses?.(member) === true
+      suppressed ||= end.suppresses(member)
     }
     toggleEntry(this.heldAt, member, page, held)
     toggle(page.held, member, held)
@@ -194,25 +216,35 @@ class PageIndex {
     changed.add(member)
   }
 
-  /** Tells the page's who-entries that name `members` as they are now, or with `'all'`, every entry again. */
+  /** Tells the page's who-entries that name `members` as they are now, or
+   *  with `'all'`, every entry again. */
   private reportPage(page: Page, members: Set<string> | 'all', report: DemandReport): void {
-    if (members === 'all') {
-      tellWho(page, report, false)
-      page.scopes = [...page.ends].flatMap((end) => [...scopesOf(end.binaryWants)])
-      page.named = new Set([...page.held].filter((member) => this.names(page, member)))
-      tellWho(page, report, true)
-      return
-    }
+    if (members === 'all') return this.reportWhole(page, report)
     const wasNobody = page.named.size === 0
     for (const member of members) {
       const named = this.names(page, member)
       if (named === page.named.has(member)) continue
       toggle(page.named, member, named)
-      for (const scope of page.scopes) report.setWho({ kind: 'who', page: page.token, by: member, ...scope }, named)
+      for (const scope of page.scopes) {
+        report.setWho({ kind: 'who', page: page.token, by: member, ...scope }, named)
+      }
     }
     const nobody = page.named.size === 0
     if (nobody === wasNobody) return
-    for (const scope of page.scopes) report.setWho({ kind: 'who', page: page.token, ...scope }, nobody)
+    for (const scope of page.scopes) {
+      report.setWho({ kind: 'who', page: page.token, ...scope }, nobody)
+    }
+  }
+
+  private reportWhole(page: Page, report: DemandReport): void {
+    tellWho(page, report, false)
+    page.scopes = []
+    for (const end of page.ends) {
+      for (const scope of scopesOf(end.binaryWants)) page.scopes.push(scope)
+    }
+    page.named = new Set()
+    for (const member of page.held) if (this.names(page, member)) page.named.add(member)
+    tellWho(page, report, true)
   }
 
   /** A hidden participant, and one whose join hasn't applied here yet, is never named. */
@@ -223,14 +255,27 @@ class PageIndex {
 
 function newPage(key: string | undefined): Page {
   const token = crypto.randomUUID()
-  return { key, token, ends: new Set(), suppressed: new Set(), held: new Set(), named: new Set(), scopes: [] }
+  return {
+    key,
+    token,
+    ends: new Set(),
+    suppressed: new Set(),
+    held: new Set(),
+    named: new Set(),
+    scopes: [],
+  }
 }
 
-/** Tells, or untells, each entry the page's who-entries hold: each participant they name, or the page's token where
- *  they name none, in each scope. */
+/** Tells, or untells, each entry the page's who-entries hold: each participant they name,
+ *  or the page's token where they name none, in each scope. */
 function tellWho(page: Page, report: DemandReport, on: boolean): void {
-  const who = page.named.size > 0 ? [...page.named].map((by) => ({ page: page.token, by })) : [{ page: page.token }]
-  for (const scope of page.scopes) for (const each of who) report.setWho({ kind: 'who', ...each, ...scope }, on)
+  if (page.named.size === 0) {
+    for (const scope of page.scopes) report.setWho({ kind: 'who', page: page.token, ...scope }, on)
+    return
+  }
+  for (const scope of page.scopes) {
+    for (const by of page.named) report.setWho({ kind: 'who', page: page.token, by, ...scope }, on)
+  }
 }
 
 /** Each scope the wants cover. */

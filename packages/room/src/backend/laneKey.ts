@@ -4,14 +4,19 @@ export {
   everyTrackLaneKey,
   everyMemberLaneKey,
   binaryLaneKeyPrefix,
+  PRESENCE_LANE_KEY,
   roomSubscriptionSourceKey,
 }
 
 import { assert } from '../utils/assert.js'
-import type { EveryMemberLane, EveryTrackLane, LaneId, RoomSubscriptionSource } from './contract.js'
+import type { LaneId, RoomSubscriptionSource } from './contract.js'
 
-function encodeLaneKey(lane: LaneId | EveryTrackLane | EveryMemberLane): string {
-  if (lane.kind === 'semantic' || lane.kind === 'control' || lane.kind === 'demand') return lane.kind
+const PRESENCE_LANE_KEY = encodeLaneKey({ kind: 'presence' })
+
+function encodeLaneKey(lane: RoomSubscriptionSource['lane']): string {
+  if (lane.kind === 'semantic' || lane.kind === 'control' || lane.kind === 'demand' || lane.kind === 'presence') {
+    return lane.kind
+  }
   if (lane.kind === 'inbox') return `inbox:${encodeURIComponent(lane.member)}`
   if (lane.kind === 'binary-all') return everyTrackLaneKey(lane.member)
   if (lane.kind === 'binary-track') return everyMemberLaneKey(lane.track)
@@ -33,7 +38,8 @@ function everyMemberLaneKey(track: string): string {
   return `binary-track:${encodeURIComponent(track)}`
 }
 
-/** A committed lane's key back to its lane; an every-track or every-member lane holds no commits of its own. */
+/** A committed lane's key back to its lane; an every-track or every-member
+ *  lane holds no commits of its own. */
 function decodeLaneKey(key: string): LaneId {
   if (key === 'semantic' || key === 'control' || key === 'demand') return { kind: key }
   const [kind, member = '', track = ''] = key.split(':')

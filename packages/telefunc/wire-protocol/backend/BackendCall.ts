@@ -3,10 +3,11 @@ export { BackendCall }
 import { isChannelOverflowError } from '../channel/channelErrors.js'
 import { BackendError } from './BackendError.js'
 
-/** One public call of several steps against the backend's store: a failure says the call may have run once a write of
- *  it was handed over without a proof that it didn't run, whatever the failing step proves of itself. The call answers
- *  once, at its close (`run()`), after nothing it started can still write, and joined work under another account
- *  (`join()`) settled. */
+/** One public call of several steps against the backend's store: a failure says the
+ *  call may have run once a write of it was handed over without a proof that it didn't
+ *  run, whatever the failing step proves of itself. The call answers once, at its
+ *  close (`run()`), after nothing it started can still write, and joined work under
+ *  another account (`join()`) settled. */
 class BackendCall {
   /** Writes handed over and not settled yet. */
   private writing = 0
@@ -19,9 +20,10 @@ class BackendCall {
 
   private constructor() {}
 
-  /** The value of `work`, run under a new account. Then the call closes: a write it hands over later is refused, and
-   *  the answer waits until each write already handed over and each work joined settled, so the store no longer
-   *  changes for this call. Its failure is told as the call stands then. The close waits for nothing else. */
+  /** The value of `work`, run under a new account. Then the call closes: a write it hands
+   *  over later is refused, and the answer waits until each write already handed over and
+   *  each work joined settled, so the store no longer changes for this call. Its failure
+   *  is told as the call stands then. The close waits for nothing else. */
   static async run<T>(work: (call: BackendCall) => Promise<T>): Promise<T> {
     const call = new BackendCall()
     let result: { ok: true; value: T } | { ok: false; error: unknown }
@@ -44,14 +46,16 @@ class BackendCall {
     return this.track(this.written(step))
   }
 
-  /** The value of `work`, which runs under the account `shared` and may be shared with other calls, once it settled:
-   *  a write `shared` counted then counts as this call's, so a failure of `work`, or of a later step of this call, is
-   *  told as this call stands with it. */
+  /** The value of `work`, which runs under the account `shared` and may be
+   *  shared with other calls, once it settled: a write `shared` counted then
+   *  counts as this call's, so a failure of `work`, or of a later step of this
+   *  call, is told as this call stands with it. */
   async join<T>(shared: BackendCall, work: Promise<T>): Promise<T> {
-    const [settled] = await Promise.allSettled([this.track(work)])
-    if (shared.wrote || shared.writing > 0) this.wrote = true
-    if (settled.status === 'rejected') throw settled.reason
-    return settled.value
+    try {
+      return await this.track(work)
+    } finally {
+      if (shared.wrote || shared.writing > 0) this.wrote = true
+    }
   }
 
   private async written<T>(step: () => Promise<T>): Promise<T> {
@@ -86,9 +90,10 @@ class BackendCall {
   }
 }
 
-/** A write step that failed with a proof that it wrote nothing: a `not-run` `BackendError`, or a size refusal, which a
- *  store raises only before its step's first write. Redis refuses a commit's payload before it sends the commit, and a
- *  commit waiting for a new subscription before its turn. */
+/** A write step that failed with a proof that it wrote nothing: a `not-run`
+ *  `BackendError`, or a size refusal, which a store raises only before its step's first
+ *  write. Redis refuses a commit's payload before it sends the commit, and a commit
+ *  waiting for a new subscription before its turn. */
 function unwritten(error: unknown): boolean {
   return (error instanceof BackendError && error.outcome === 'not-run') || isChannelOverflowError(error)
 }

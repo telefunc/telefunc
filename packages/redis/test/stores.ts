@@ -54,7 +54,8 @@ async function startServer(
   { port, command, entrypoint }: { port: number; command: string[]; entrypoint?: string },
 ): Promise<{ name: string; host: string; admin: Redis }> {
   const name = `tf-redis-stores-${process.pid}-${started++}`
-  const entry = entrypoint === undefined ? [] : ['--entrypoint', entrypoint]
+  let entry: string[] = []
+  if (entrypoint !== undefined) entry = ['--entrypoint', entrypoint]
   docker(
     'run',
     '--detach',
@@ -150,8 +151,10 @@ function endReached(): void {
 /** Every key under Telefunc's prefix and what it holds as the store's bytes, a hash's fields in their bytes' order. */
 async function snapshot(admin: Redis): Promise<Map<string, unknown>> {
   const keys = (await admin.keys('tf:*')).sort()
-  const held = async (key: string) =>
-    (await admin.type(key)) === 'hash' ? hashFields(admin, key) : admin.dumpBuffer(key)
+  const held = async (key: string) => {
+    if ((await admin.type(key)) === 'hash') return hashFields(admin, key)
+    return admin.dumpBuffer(key)
+  }
   return new Map(await Promise.all(keys.map(async (key) => [key, await held(key)] as const)))
 }
 
@@ -235,7 +238,8 @@ async function oversizeJoin({ room, admin, subscribers }: OversizeJoinRow) {
     )
     const unsubscribing = await raceTimeout(held.reached.promise, 30_000, () => [])
     const inbox = unsubscribing.filter((channel) => channel.includes(':inbox:'))
-    const whileHeld = inbox.length === 0 ? [] : await subscribers(inbox)
+    let whileHeld: number[] = []
+    if (inbox.length > 0) whileHeld = await subscribers(inbox)
     held.release.resolve()
     const gone =
       inbox.length > 0 && (await until(async () => (await subscribers(inbox)).every((count) => count === 0), 5_000))
@@ -250,5 +254,6 @@ async function oversizeJoin({ room, admin, subscribers }: OversizeJoinRow) {
 
 function told(error: unknown) {
   if (!(error instanceof Error)) return { value: typeof error }
-  return { name: error.name, outcome: 'outcome' in error ? String(error.outcome) : 'none' }
+  if (!('outcome' in error)) return { name: error.name, outcome: 'none' }
+  return { name: error.name, outcome: String(error.outcome) }
 }

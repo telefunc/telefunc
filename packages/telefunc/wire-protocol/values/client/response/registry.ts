@@ -54,7 +54,8 @@ function createStreamingReviver(
         return { replacement: handedOut }
       }
     }
-    // The serializer escapes a string the telefunction returned, so only an extension writes this prefix.
+    // The serializer escapes a string the telefunction returned, so only
+    // an extension writes this prefix.
     assertUsage(
       !value.startsWith('!Telefunc'),
       `The response holds a ${value.split(':')[0]} value, which no loaded extension revives: load the client entry ` +

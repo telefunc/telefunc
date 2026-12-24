@@ -13,7 +13,8 @@ declare module '../utils/getGlobalObject.js' {
 }
 const globalObject = getGlobalObject('server/load.ts', () => ({}))
 
-/** Room's server code, imported on first use; until then a server loads only Room's entry and Cloudflare extension. */
+/** Room's server code, imported on first use; until then a server loads only
+ *  Room's entry and Cloudflare extension. */
 function loadRoomServer(): Promise<RoomServer> {
   globalObject.loading ??= importRoomServer()
   return globalObject.loading
@@ -30,7 +31,8 @@ async function importRoomServer(): Promise<RoomServer> {
   }
 }
 
-/** Room's server code once it is loaded; before, no room, participant or remote participant exists. */
+/** Room's server code once it is loaded; before, no room, participant or
+ *  remote participant exists. */
 function loadedRoomServer(): RoomServer | undefined {
   return globalObject.loaded
 }

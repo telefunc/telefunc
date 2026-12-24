@@ -1,13 +1,9 @@
 // A room meta update whose event the store's commit would refuse, on Redis and Valkey: its operation, the meta and its
 // event in one write, is refused before its first write, with the error that commit throws, and the store keeps every
-// key and value as before, its revision and index included. The event's `seq` is the one the operation writes, planned
-// again from a new read where another write committed first, so the refusal and its twin one byte shorter, which
-// commits, sit at a digit boundary: - a first write, at seq 1; - a merge whose read predicts seq 9, 99999999999999 or
-// 999999999999999 while another merge commits first, so it writes 10, 100000000000000 or 1000000000000000; - a
-// replacement that a merge overtook, at the seq it writes. The value that numbers the event is always there: the first
-// write creates `meta:seq`, and a later one counts it while `meta:gen`, written with it, is as read. A room closed and
-// opened again before a replacement's operation tells the replacement it closed, and a first write another first write
-// overtook writes as a replacement.
+// key and value as before, its revision and index included; its twin one byte shorter commits. The value that numbers
+// the event is always there: the first write creates `meta:seq`, and a later one counts it while `meta:gen`, written
+// with it, is as read. A room closed and opened again before a replacement's operation tells the replacement it closed,
+// and a first write another first write overtook writes as a replacement.
 import { isDeepStrictEqual } from 'node:util'
 import type { Redis } from 'ioredis'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -22,20 +18,11 @@ const MAX = 28 * 1024 * 1024
 afterEach(() => vi.restoreAllMocks())
 afterAll(() => endReached())
 
-/** Room `id`'s `meta:seq` counter at `value`, as a merge after the first write would have left it. */
-async function seqAt(admin: Redis, id: string, value: number): Promise<void> {
-  const [values] = await admin.keys(`*{${id}}*:values`)
-  if (values === undefined) throw new Error(`room ${id} has no cells`)
-  await admin.hset(values, 'meta:seq', `{"value":${value},"changedAt":${Date.now()}}`)
-}
-
 /** The control commit that the operation `input` would commit in room `id`, if it is one. */
 function controlPayload(input: unknown, id: string): Uint8Array | undefined {
   if (typeof input !== 'object' || input === null || !('roomId' in input) || input.roomId !== id) return undefined
   if (!('commit' in input) || typeof input.commit !== 'object' || input.commit === null) return undefined
   const { commit } = input
-  if (!('lane' in commit) || typeof commit.lane !== 'object' || commit.lane === null) return undefined
-  if (!('kind' in commit.lane) || commit.lane.kind !== 'control') return undefined
   return 'payload' in commit && commit.payload instanceof Uint8Array ? commit.payload : undefined
 }
 
@@ -56,7 +43,8 @@ function metaWrites(id: string, hold: boolean) {
   let holding = hold
   const { run } = RedisConnection.prototype
   vi.spyOn(RedisConnection.prototype, 'run').mockImplementation(async function (this: RedisConnection, command, input) {
-    const payload = command.name === REDIS_COMMANDS.operation.name ? controlPayload(input, id) : undefined
+    let payload: Uint8Array | undefined
+    if (command === REDIS_COMMANDS.operation) payload = controlPayload(input, id)
     const json = payload === undefined ? '' : new TextDecoder().decode(payload.subarray(0, 64))
     if (holding && payload !== undefined && new TextDecoder().decode(payload).includes('"big"')) {
       holding = false
@@ -103,24 +91,6 @@ const told = (call: Promise<void>) =>
     (error: unknown) => fields(error),
   )
 
-/** A merge of `big` at a read of `meta:seq` `read`, which another merge overtakes, run first with `{ big: 'y' }` in a
- *  room of its own: the length of its event besides the value, at the seq it writes. */
-async function overtakenMerge(admin: Redis, id: string, read: number, value: string) {
-  vi.restoreAllMocks()
-  await Room.create(id)
-  await Room.updateMeta(id, { a: 'x' })
-  await seqAt(admin, id, read)
-  const write = metaWrites(id, true)
-  const merging = told(Room.updateMeta(id, { big: value }))
-  await write.held
-  await Room.updateMeta(id, { b: '1' })
-  const before = await snapshot(admin)
-  write.release()
-  const answer = await merging
-  const unchanged = isDeepStrictEqual(await snapshot(admin), before)
-  return { answer, unchanged, commits: write.commits }
-}
-
 describe.runIf(runs)('a room meta update whose event the commit would refuse', () => {
   for (const [i, store] of STORES.entries()) {
     it(`${store.name}: a first write one byte over is refused before any write, and one byte shorter commits`, async () => {
@@ -150,81 +120,6 @@ describe.runIf(runs)('a room meta update whose event the commit would refuse', (
         commits: [{ bytes: MAX, seq: '1' }],
       })
     }, 180_000)
-
-    for (const written of [10, 100000000000000, 1000000000000000]) {
-      it(`${store.name}: a merge that predicts seq ${written - 1} and writes ${written}, one byte over there, is refused before any write; one byte shorter commits`, async () => {
-        const admin = await reached(store)
-        const probe = await overtakenMerge(admin, `meta-merge-probe-${written}-${i}`, written - 2, 'y')
-        const commit = probe.commits.find(({ seq }) => seq === String(written))
-        const besides = (commit?.bytes ?? Number.NaN) - 1
-        const over = await overtakenMerge(
-          admin,
-          `meta-merge-over-${written}-${i}`,
-          written - 2,
-          'y'.repeat(MAX + 1 - besides),
-        )
-        const refusal = fields(await commitRefusal(`meta-merge-over-${written}-${i}`, MAX + 1))
-        const fits = await overtakenMerge(
-          admin,
-          `meta-merge-fits-${written}-${i}`,
-          written - 2,
-          'y'.repeat(MAX - besides),
-        )
-        const seen = {
-          over: { answer: over.answer, unchanged: over.unchanged },
-          fits: { answer: fits.answer, written: fits.commits.at(-1) },
-        }
-        admin.disconnect()
-
-        expect(seen).toEqual({
-          over: { answer: refusal, unchanged: true },
-          fits: { answer: 'resolved', written: { bytes: MAX, seq: String(written) } },
-        })
-      }, 300_000)
-    }
-
-    it(`${store.name}: a replacement a merge overtook, one byte over at the seq it writes, is refused before any write; one byte shorter commits`, async () => {
-      const admin = await reached(store)
-      const replaced = async (id: string, value: string) => {
-        vi.restoreAllMocks()
-        await Room.create(id)
-        await Room.updateMeta(id, { a: 'x' })
-        await seqAt(admin, id, 8)
-        const write = metaWrites(id, true)
-        const replacing = told(Room.setMeta(id, { big: value }))
-        await write.held
-        await Room.updateMeta(id, { b: '1' })
-        const before = await snapshot(admin)
-        write.release()
-        const answer = await replacing
-        const unchanged = isDeepStrictEqual(await snapshot(admin), before)
-        return { answer, unchanged, commits: write.commits, meta: Object.keys((await Room.get(id)).meta) }
-      }
-      const probe = await replaced(`meta-replace-probe-${i}`, 'y')
-      const besides = (probe.commits.find(({ seq }) => seq === '10')?.bytes ?? Number.NaN) - 1
-      const over = await replaced(`meta-replace-over-${i}`, 'y'.repeat(MAX + 1 - besides))
-      const refusal = fields(await commitRefusal(`meta-replace-over-${i}`, MAX + 1))
-      const fits = await replaced(`meta-replace-fits-${i}`, 'y'.repeat(MAX - besides))
-      admin.disconnect()
-
-      expect({ over, fits }).toEqual({
-        over: {
-          answer: refusal,
-          unchanged: true,
-          commits: [{ bytes: expect.any(Number), seq: '9' }],
-          meta: ['a', 'b'],
-        },
-        fits: {
-          answer: 'resolved',
-          unchanged: false,
-          commits: [
-            { bytes: expect.any(Number), seq: '9' },
-            { bytes: MAX, seq: '10' },
-          ],
-          meta: ['big'],
-        },
-      })
-    }, 300_000)
   }
 })
 

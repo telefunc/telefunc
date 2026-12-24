@@ -1,5 +1,6 @@
-// A reply as the backend reads it: each reader asserts the shape its command or script answers with, so a reply of
-// another shape is a bug told where it is read. They read a reply where it lies, building only the value they return.
+// A reply as the backend reads it: each reader asserts the shape its command or script
+// answers with, so a reply of another shape is a bug told where it is read. They read a
+// reply where it lies, building only the value they return.
 export { bytes, text, number, list, texts, bytesList, twoOf, eachPair, eachTriple, json }
 
 import { assert } from './assert.js'
@@ -14,9 +15,11 @@ function text(reply: unknown): string {
   return reply
 }
 
-/** An integer reply, or one a shared client with ioredis's `stringNumbers` returns as a decimal string. */
+/** An integer reply, or one a shared client with ioredis's `stringNumbers`
+ *  returns as a decimal string. */
 function number(reply: unknown): number {
-  const value = typeof reply === 'string' ? Number(reply) : reply
+  let value = reply
+  if (typeof reply === 'string') value = Number(reply)
   assert(typeof value === 'number' && Number.isFinite(value), 'A Redis reply is not a number')
   return value
 }
@@ -75,6 +78,5 @@ function eachTriple(
 
 /** A script's JSON reply, its shape still to be read. */
 function json(reply: unknown): unknown {
-  const value: unknown = JSON.parse(text(reply))
-  return value
+  return JSON.parse(text(reply))
 }

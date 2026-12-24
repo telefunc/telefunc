@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
-import { OrderedStubs } from './OrderedStubs.js'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Links } from './Links.js'
 import type { HttpResponse } from '../../../node/server/runTelefunc.js'
 
 const mocks = vi.hoisted(() => {
@@ -21,10 +21,15 @@ const mocks = vi.hoisted(() => {
 
   class MockCloudflareBroadcast {
     readonly options: unknown
-    readonly publishToSubscribers = vi.fn()
-    readonly members: Array<{ id: string; locate: Mock; deliver: Mock }> = []
+    readonly links = () =>
+      new Links({
+        peer: () => {
+          throw new Error('Unexpected outgoing link')
+        },
+      })
+    readonly members: Array<{ id: string; bucket: string | null }> = []
     readonly member = vi.fn((id: string) => {
-      const member = { id, locate: vi.fn(), deliver: vi.fn() }
+      const member = { id, bucket: null }
       this.members.push(member)
       return member
     })
@@ -60,6 +65,7 @@ const mocks = vi.hoisted(() => {
 })
 
 vi.mock('cloudflare:workers', () => ({
+  RpcTarget: class {},
   DurableObject: class {
     protected readonly ctx: DurableObjectState
     protected readonly env: Cloudflare.Env
@@ -105,8 +111,6 @@ vi.mock('./CloudflareBroadcast.js', () => ({
 
 import { Telefunc } from '../../../serve/cloudflare.js'
 import { disposeBackend } from '../../backend/install.js'
-import type { BroadcastPublishRequest } from './broadcastRpc.js'
-import type { BroadcastDelivery } from './extensions.js'
 import { assert } from '../../../utils/assert.js'
 import { durableObjectState, webSocket } from '../../test/cloudflareRuntime.js'
 import { GcRegistry } from '../../../utils/GcRegistry.js'
@@ -241,7 +245,7 @@ describe('cloudflare adapter entrypoint', () => {
     expect(() => new Telefunc({ locationFallback: 'enam' })).toThrow('Install one backend per process')
   })
 
-  it('wires the durable object runtime and delegates fetch, websocket, and broadcast methods', async () => {
+  it('wires the durable object runtime and delegates fetch and websocket methods', async () => {
     const { binding, env } = createBinding()
     const tf = new Telefunc({ context: vi.fn(async () => ({ userId: 'user-1' })) })
     const DurableClass = tf.TelefuncDurableObject
@@ -251,8 +255,6 @@ describe('cloudflare adapter entrypoint', () => {
       fetch(request: Request): Promise<Response>
       webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): void
       webSocketClose(ws: WebSocket, code: number, reason: string, wasClean: boolean): void
-      telefuncBroadcastPublish(request: BroadcastPublishRequest): unknown
-      telefuncBroadcastDeliver(delivery: BroadcastDelivery): void
     }
 
     expect(mocks.crosswsAdapter.handleDurableInit).not.toHaveBeenCalled()
@@ -281,7 +283,7 @@ describe('cloudflare adapter entrypoint', () => {
     const [transport] = mocks.transportInstances
     const [member] = transport?.members ?? []
     assert(member !== undefined)
-    expect(member.locate).toHaveBeenCalledWith('weur')
+    expect(member.bucket).toBe('weur')
 
     instance.webSocketMessage(webSocket(vi.fn()), 'payload')
     expect(mocks.crosswsAdapter.handleDurableMessage).toHaveBeenCalledWith(instance, expect.anything(), 'payload')
@@ -296,21 +298,5 @@ describe('cloudflare adapter entrypoint', () => {
       'done',
       true,
     )
-
-    const publish = { key: 'room:test', kind: 'text' as const, payload: '{"text":"hello"}' }
-    instance.telefuncBroadcastPublish(publish)
-    expect(mocks.transportInstances[0]?.publishToSubscribers).toHaveBeenCalledWith(
-      mocks.authorityInstances[0],
-      expect.any(OrderedStubs),
-      publish,
-    )
-
-    const delivery = {
-      routes: [{ key: 'room:test', kind: 'text' as const }],
-      payload: '{"text":"hello"}',
-      info: { seq: 1, timestamp: Date.now() },
-    }
-    instance.telefuncBroadcastDeliver(delivery)
-    expect(member.deliver).toHaveBeenCalledWith(delivery)
   })
 })

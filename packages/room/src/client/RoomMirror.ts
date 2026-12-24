@@ -11,10 +11,11 @@ import {
 } from '../shared/protocol.js'
 import { RoomModel, type RoomModelOwner, type SenderClaim } from '../shared/RoomModel.js'
 import { RosterIntake } from './RosterIntake.js'
-import { heldConnection } from './page.js'
+import { heldConnection, heldPresence } from './page.js'
 import type { LeaveCause, Sender } from '../types.js'
 
-/** The events that change who is in the room and its meta, which a mirror applies as they arrive. */
+/** The events that change who is in the room and its meta, which a mirror
+ *  applies as they arrive. */
 type MirrorEvent = RoomRosterEvent | Extract<RoomCtrlEnvelope, { __r: 'join' | 'leave' | 'p-meta' | 'update' }>
 
 type RoomMirrorOptions = {
@@ -26,17 +27,18 @@ type RoomMirrorOptions = {
   onMemberMeta: (id: string, update: MemberMetaUpdate) => void
 }
 
-/** A room's model as its server streams it to the page: the room the response carried, then its rosters in parts and
- *  its membership and meta events, over a connection that drops. */
+/** A room's model as its server streams it to the page: the room the
+ *  response carried, then its rosters in parts and its membership and meta
+ *  events, over a connection that drops. */
 class RoomMirror implements RoomModelOwner {
   readonly model: RoomModel
   private readonly rosters: RosterIntake
-  private readonly memberLeft: (id: string, cause: LeaveCause) => void
-  private readonly memberMeta: (id: string, update: MemberMetaUpdate) => void
+  readonly onMemberLeft: RoomMirrorOptions['onMemberLeft']
+  readonly onMemberMeta: RoomMirrorOptions['onMemberMeta']
 
   constructor({ snapshot, onMemberLeft, onMemberMeta }: RoomMirrorOptions) {
-    this.memberLeft = onMemberLeft
-    this.memberMeta = onMemberMeta
+    this.onMemberLeft = onMemberLeft
+    this.onMemberMeta = onMemberMeta
     this.model = new RoomModel({
       roomId: snapshot.roomId,
       meta: snapshot.meta,
@@ -45,7 +47,7 @@ class RoomMirror implements RoomModelOwner {
       closed: snapshot.closed,
       owner: this,
     })
-    this.rosters = new RosterIntake({ model: this.model })
+    this.rosters = new RosterIntake(this.model)
   }
 
   apply(event: MirrorEvent): void {
@@ -68,21 +70,13 @@ class RoomMirror implements RoomModelOwner {
     }
   }
 
-  /** The meta and identity of a message's sender: the newer of its stamp and the member's meta here, which a newer
-   *  stamp updates first; for a member this side doesn't hold yet, its stamp or the roster still arriving (see
-   *  `RoomModel.resolveSender`). */
+  /** The meta and identity of a message's sender: the newer of its stamp and the member's
+   *  meta here, which a newer stamp updates first; for a member this side doesn't hold
+   *  yet, its stamp or the roster still arriving (see `RoomModel.resolveSender`). */
   senderOf(stamp: SenderClaim): Pick<Sender, 'meta' | 'identity'> {
     const resolved = this.model.resolveSender(stamp)
     if (resolved.kind === 'snapshot') return resolved.sender
     return { meta: resolved.entry.meta.object, identity: resolved.entry.identity }
-  }
-
-  onMemberLeft(id: string, cause: LeaveCause): void {
-    this.memberLeft(id, cause)
-  }
-
-  onMemberMeta(id: string, update: MemberMetaUpdate): void {
-    this.memberMeta(id, update)
   }
 
   pendingMember(id: string): MemberSnapshot | undefined {
@@ -91,5 +85,9 @@ class RoomMirror implements RoomModelOwner {
 
   heldConnection(id: string): boolean | null {
     return heldConnection(id)
+  }
+
+  heldPresence(id: string): string | null {
+    return heldPresence(id)
   }
 }

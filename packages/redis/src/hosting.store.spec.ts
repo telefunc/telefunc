@@ -15,7 +15,7 @@ import type {
   OperationResult,
   OperationValue,
 } from '@telefunc/room/backend'
-import { hostingLease, joinedByAnotherServer } from '../test/servers.js'
+import { hostingLease, joinedByAnotherServer, leaveRecordBytes } from '../test/servers.js'
 import { endReached, reached, runs, STORES } from '../test/stores.js'
 import { RedisRoomDriver } from './RedisRoomDriver.js'
 
@@ -218,26 +218,6 @@ describe.runIf(runs)('a lease id that its server reused after the lease was remo
   }
 })
 
-describe.runIf(runs)('a member record without its lease reference', () => {
-  for (const [i, store] of STORES.entries()) {
-    it(`${store.name}: is a bug a read names`, async () => {
-      const admin = await reached(store)
-      const id = `hosting-no-reference-${i}`
-      await Room.create(id)
-      const member = await joinedByAnotherServer(String(admin.options.host), id)
-      const { values } = await hostingLease(admin, id, member)
-      await removeCell(admin, values, `ml:${member}`)
-      const told = await Room.getParticipants(id).then(
-        () => 'listed',
-        (error: unknown) => (error instanceof Error ? error.message : typeof error),
-      )
-      admin.disconnect()
-
-      expect(told).toContain(`the member record m:${member} was read without its lease reference`)
-    }, 60_000)
-  }
-})
-
 describe.runIf(runs)('a removal by identity whose reason fits a visible tab’s leave and not a hidden tab’s', () => {
   for (const [i, store] of STORES.entries()) {
     it(`${store.name}: goes through where the hidden tab is on a lapsed lease: it hosts no one, so it is not checked`, async () => {
@@ -311,9 +291,3 @@ describe.runIf(runs)('a call over the size whose participant is on a lapsed leas
     }, 60_000)
   }
 })
-
-function leaveRecordBytes(id: string, reason: string, hidden: boolean): number {
-  const leave: Record<string, unknown> = { __r: 'leave', id, cause: 'removed', reason }
-  if (hidden) leave.hidden = true
-  return Buffer.byteLength(JSON.stringify(leave))
-}

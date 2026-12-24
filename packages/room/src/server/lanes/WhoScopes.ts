@@ -1,14 +1,17 @@
 export { WhoScopes }
+export type { Scope }
 
 import { getOrCreate } from 'telefunc/__internal'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 assertIsNotBrowser()
 
-/** The who-entries of a scope, each by its page and participant, with the reporters that told it. */
+/** The who-entries of a scope, each by its page and participant, with the
+ *  reporters that told it. */
 type Scope<Who> = Map<string, Who>
 
-/** Who-entries by the scope they cover: a track of an owned member, every track of an owned member, a track of every
- *  member, or every track of every member (`undefined` for every one). */
+/** Who-entries by the scope they cover: a track of an owned member, every
+ *  track of an owned member, a track of every member, or every track of every
+ *  member (`undefined` for every one). */
 class WhoScopes<Who> {
   private readonly pairs = new Map<string, Map<string, Scope<Who>>>()
   private readonly members = new Map<string, Scope<Who>>()
@@ -17,7 +20,10 @@ class WhoScopes<Who> {
 
   /** The scope's entries, made where it has none. */
   of(member: string | undefined, track: string | undefined): Scope<Who> {
-    if (member === undefined) return track === undefined ? this.all : getOrCreate(this.tracks, track, () => new Map())
+    if (member === undefined) {
+      if (track === undefined) return this.all
+      return getOrCreate(this.tracks, track, () => new Map())
+    }
     if (track === undefined) return getOrCreate(this.members, member, () => new Map())
     return getOrCreate(
       getOrCreate(this.pairs, member, () => new Map()),
@@ -35,7 +41,9 @@ class WhoScopes<Who> {
 
   /** Each scope, with what it covers. */
   *scopes(): Generator<[member: string | undefined, track: string | undefined, scope: Scope<Who>]> {
-    for (const [member, byTrack] of this.pairs) for (const [track, scope] of byTrack) yield [member, track, scope]
+    for (const [member, byTrack] of this.pairs) {
+      for (const [track, scope] of byTrack) yield [member, track, scope]
+    }
     for (const [member, scope] of this.members) yield [member, undefined, scope]
     for (const [track, scope] of this.tracks) yield [undefined, track, scope]
     yield [undefined, undefined, this.all]

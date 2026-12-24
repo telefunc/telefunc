@@ -20,9 +20,8 @@ import { getOrCreate } from '../../utils/getOrCreate.js'
 
 type Installed = {
   readonly backend: BroadcastDriver
-  readonly key: readonly unknown[]
-  /** The memory backend a process falls back to when it installed none. */
-  readonly fallback: boolean
+  /** Null for the memory backend a process that installed none gets. */
+  readonly key: readonly unknown[] | null
   /** The planes built so far, by extension key. */
   readonly planes: Map<symbol, BackendPlane>
 }
@@ -50,38 +49,44 @@ type BroadcastPlaneFollower = { planeReplaced(): void }
 
 const state = getGlobalObject<{
   installed: Installed | null
-  /** The public broadcast-only override: Broadcast goes through it instead of the installed backend. */
+  /** The public broadcast-only override: Broadcast goes through it instead
+   *  of the installed backend. */
   transport?: BroadcastTransport
-  /** Built on first Broadcast use, from the transport or else the installed backend; `null` again once either
-   *  changes. */
+  /** Built on first Broadcast use, from the transport or else the installed
+   *  backend; `null` again once either changes. */
   broadcast: BroadcastPlane | null
   planeFollowers: Set<BroadcastPlaneFollower>
-}>('wire-protocol/backend/install.ts', () => ({ installed: null, broadcast: null, planeFollowers: new Set() }))
-
-const FALLBACK_KEY = [Symbol.for('telefunc.memoryBackend')]
+}>('wire-protocol/backend/install.ts', () => ({
+  installed: null,
+  broadcast: null,
+  planeFollowers: new Set(),
+}))
 
 onBroadcastTransportChange(configureBroadcastTransport)
 
-/** Installs the process's one backend and returns it. Re-evaluating an entry with the same `key` returns the installed
- *  one; the key names the factory's configuration, so that backend is the one the factory would build. */
+/** Installs the process's one backend and returns it. Re-evaluating an entry with the
+ *  same `key` returns the installed one; the key names the factory's configuration, so
+ *  that backend is the one the factory would build. */
 function installBackend<B extends BroadcastDriver>(factory: () => B, key: readonly unknown[]): B {
   const installed = state.installed
   if (installed === null) {
     const backend = factory()
-    install(backend, key, false)
+    install(backend, key)
     return backend
   }
-  // The same key names the same factory configuration, so the installed backend is the `B` it built.
-  if (sameKey(installed.key, key)) return installed.backend as B
   assertUsage(
-    !installed.fallback,
+    installed.key !== null,
     'Install the backend (for example with installRedis()) before its first use: an earlier use already started ' +
       'the in-memory backend',
   )
+  // The same key names the same factory configuration, so the installed
+  // backend is the `B` it built.
+  if (sameKey(installed.key, key)) return installed.backend as B
   assertUsage(false, 'Install one backend per process: a different backend is already installed')
 }
 
-/** Installs the public broadcast-only override without displacing the full backend's other planes. */
+/** Installs the public broadcast-only override without displacing the full
+ *  backend's other planes. */
 function configureBroadcastTransport(transport: BroadcastTransport): void {
   if (state.transport === transport) return
   state.transport = transport
@@ -92,7 +97,8 @@ function configureBroadcastTransport(transport: BroadcastTransport): void {
   retired?.dispose()
 }
 
-/** Has `follower.planeReplaced()` called, once the new plane is in effect, each time a transport replaces the plane. */
+/** Has `follower.planeReplaced()` called, once the new plane is in effect, each
+ *  time a transport replaces the plane. */
 function followBroadcastPlane(follower: BroadcastPlaneFollower): void {
   state.planeFollowers.add(follower)
 }
@@ -104,8 +110,10 @@ function unfollowBroadcastPlane(follower: BroadcastPlaneFollower): void {
 function getBroadcastPlane(): BroadcastPlane {
   if (state.broadcast) return state.broadcast
   const { transport } = state
-  const driver = transport ? new TransportBroadcastDriver({ transport }) : currentBackend().backend
-  return (state.broadcast = new BroadcastPlane({ driver, isCurrent: (plane) => state.broadcast === plane }))
+  let driver: BroadcastDriver
+  if (transport) driver = new TransportBroadcastDriver(transport)
+  else driver = currentBackend().backend
+  return (state.broadcast = new BroadcastPlane(driver))
 }
 
 /** Broadcast on `transport` alone, apart from the installed one: an add-on's messages on a transport the app gives it. */
@@ -119,14 +127,14 @@ function backendPlane<Kit, Driver extends PlaneDriver, Plane extends BackendPlan
   plane: PlaneDefinition<Kit, Driver, Plane>,
 ): Plane {
   assertUsage(
-    !(state.transport && (state.installed?.fallback ?? true)),
+    !state.transport || state.installed?.key,
     `config.broadcast.transport configures Broadcast only. To use ${plane.name}, install the Redis backend with \`installRedis()\` or use the Cloudflare adapter.`,
   )
   const installed = currentBackend()
   // `planes` holds each plane under its own key, a type a `Map` can't tie to its key.
   return getOrCreate(installed.planes, plane.key, () => {
     let driver: Driver
-    if (installed.fallback) driver = plane.memoryDriver()
+    if (installed.key === null) driver = plane.memoryDriver()
     else {
       const server = installed.backend.planes?.find(({ key }) => key === plane.key)
       assertUsage(
@@ -140,7 +148,8 @@ function backendPlane<Kit, Driver extends PlaneDriver, Plane extends BackendPlan
   }) as Plane
 }
 
-/** For tests: forgets the backend, the transport override and the plane's followers, and stops their subscriptions. */
+/** For tests: forgets the backend, the transport override and the plane's
+ *  followers, and stops their subscriptions. */
 function disposeBackend(): void {
   const installed = state.installed
   const broadcast = state.broadcast
@@ -152,19 +161,14 @@ function disposeBackend(): void {
   for (const plane of installed?.planes.values() ?? []) plane.dispose()
 }
 
-function install(backend: BroadcastDriver, key: readonly unknown[], fallback: boolean): Installed {
-  const installed: Installed = {
-    backend,
-    key,
-    fallback,
-    planes: new Map(),
-  }
+function install(backend: BroadcastDriver, key: readonly unknown[] | null): Installed {
+  const installed: Installed = { backend, key, planes: new Map() }
   state.installed = installed
   return installed
 }
 
 function currentBackend(): Installed {
-  return state.installed ?? install(new MemoryBackend(), FALLBACK_KEY, true)
+  return state.installed ?? install(new MemoryBackend(), null)
 }
 
 function sameKey(a: readonly unknown[], b: readonly unknown[]): boolean {

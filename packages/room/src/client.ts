@@ -5,6 +5,8 @@ export type {
   JoinOptions,
   PublishOptions,
   ParticipantMeta,
+  PresenceState,
+  ParticipantPresence,
   ReadonlyMeta,
   LocalParticipant,
   RemoteParticipant,
@@ -23,7 +25,8 @@ export type { RoomErrorCode } from './shared/RoomError.js'
 import { config } from 'telefunc/client'
 import { SERIALIZER_PREFIX_ROOM_STEM } from './shared/constants.js'
 
-// Keeps Room's client code out of the entry bundle: only a response whose text holds a Room prefix loads it.
+// Keeps Room's client code out of the entry bundle: only a response whose
+// text holds a Room prefix loads it.
 config.extensions.push({
   name: 'room',
   lazyResponseTypes: {

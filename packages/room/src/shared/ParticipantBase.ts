@@ -1,9 +1,8 @@
 export { ParticipantBase }
-export type { ParticipantBaseOptions, MemberLink }
+export type { MemberLink }
 
 import { stringify } from '@brillout/json-serializer/stringify'
 import {
-  invokeChannelListener,
   markHandled,
   type ChannelPublishAck,
   type TELEFUNC_SHIELDS,
@@ -16,19 +15,22 @@ import {
 } from 'telefunc/__internal'
 import { Abort } from 'telefunc/client'
 import { assert, assertUsage } from '../utils/assert.js'
-import { makeDisposer, replayToLateListener, type ListenerOptions } from './disposer.js'
+import { ROOM_PRESENCE_MAX_BYTES } from './constants.js'
+import { fireAll, makeDisposer, replayToLateListener, type ListenerOptions } from './disposer.js'
 import { DM_FAILURE, participantLeftError } from './errors.js'
 import {
   assertKnownOptions,
   assertPublishOptions,
   ownLeaveCause,
   ownDelivered,
+  ownDeliveredCause,
   ownMetaArgument,
   ownMetadata,
   recipientId,
   senderSnapshot,
 } from './arguments.js'
-import { MemberMeta, type MetaRewinds, type MetaWrite } from './MemberMeta.js'
+import { MemberMeta, mergeAttributes, wholeUpdate, type MetaRewinds, type MetaWrite } from './MemberMeta.js'
+import { readPresence } from './readers.js'
 import { localParticipantKey, type LocalBacking } from './participantFields.js'
 import type { RoomRemotes } from './RoomView.js'
 import { DEFAULT_TRACK, encodeBinaryFrame, encodeMessageFrame, publicTrack, trackKey, type TrackKey } from './binary.js'
@@ -38,6 +40,7 @@ import type {
   WholeMemberUpdate,
   RoomResult,
   InboxMessage,
+  ParticipantSeed,
   TrackWatch,
 } from './protocol.js'
 import type {
@@ -45,6 +48,7 @@ import type {
   LeaveCause,
   LocalParticipant,
   ParticipantMeta,
+  PresenceState,
   PublishOptions,
   RoomSendReceipt,
   Sender,
@@ -52,41 +56,54 @@ import type {
   TracksWatchers,
 } from '../types.js'
 
-/** What holding a DM before the first `listen()` retains beyond its serialized bytes (about 55 measured), so many small
- *  ones are bounded by memory too. The inbox is the one lane no want gates, so the only one to bridge. */
+/** What holding a DM before the first `listen()` retains beyond its serialized bytes
+ *  (about 55 measured), so many small ones are bounded by memory too. The inbox is the
+ *  one lane no want gates, so the only one to bridge. */
 const PENDING_INBOX_OVERHEAD_BYTES = 64
 type HeldDm = { msg: InboxMessage; bytes: number; ackResolve?: (reply: RoomResult) => void }
-/** Where the inbox delivers once it attaches: the local listeners, or the client holding the participant. */
-type InboxTarget = { deliver(msg: InboxMessage): void; deliverAck(msg: InboxMessage): Promise<RoomResult> }
+/** Where the inbox delivers once it attaches: the local listeners, or the
+ *  client holding the participant. */
+type InboxTarget = {
+  deliver(msg: InboxMessage): void
+  deliverAck(msg: InboxMessage): Promise<RoomResult>
+}
 
 /** What `onChange` tells a change of; `demand` counts the changes of its entries. */
 type Shown = { meta: ParticipantMeta; connected: boolean; demand: number }
 const NO_DEMAND: readonly TrackDemand[] = Object.freeze([])
 const NO_WATCHES: ReadonlyMap<TrackKey, TrackWatch> = new Map()
 
-/** Where a participant's acts go: on a page, up the channel of the room it joined through or its own; on a server, to
- *  its room's writes. */
+/** Where a participant's acts go: on a page, up the channel of the room it joined through
+ *  or its own; on a server, to its room's writes. */
 interface MemberLink {
   publishText(from: string, data: unknown, retain: boolean | undefined): Promise<ChannelPublishAck>
   /** A frame of `from` on one of its tracks; `stream` and `lossy` pace a page's uplink. */
   publishFrame(framed: Uint8Array, stream: string, lossy: boolean): Promise<ChannelPublishAck>
-  /** Resolves once the room performed it and this side applied what it changed for the member: its accepted meta, or
-   *  its leave, which ends the participant. */
+  /** Resolves once the room performed it and this side applied what it changed for the
+   *  member: its accepted meta, or its leave, which ends the participant. */
   request(from: string, req: MemberRequest): Promise<unknown>
+  /** The participants of the room it lists its watchers by, as this side holds them: it
+   *  shows them in the room's order, reads them again when the room's model changes
+   *  version, and follows the room's changes. */
+  readonly remotes: RoomRemotes
 }
 
+/** Its presence, as the app reads it and as it is sent. */
+type OwnPresence = { state: PresenceState; serialized: string }
+
 type ParticipantBaseOptions<Link extends MemberLink = MemberLink> = {
-  participant: { id: string; meta: ParticipantMeta; selfDelivery: boolean; identity: string | null }
-  /** Shared with its room view's members; a participant a client holds without a room view has its own. */
+  participant: ParticipantSeed
+  /** Shared with its room view's members; a participant a client holds
+   *  without a room view has its own. */
   rewinds: MetaRewinds
   link: Link
 }
 
-/** A `LocalParticipant`'s acts, private-message inbox and leave lifecycle, identical on server and page; each side
- *  supplies its link and what it reads its room through. */
+/** A `LocalParticipant`'s acts, private-message inbox and leave lifecycle, identical on
+ *  server and page; each side supplies its link and what it reads its room through. */
 abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements LocalParticipant {
   /** Phantom: the publish shield rides the type only (see `RoomShield`), never a runtime field. */
-  declare readonly [TELEFUNC_SHIELDS]: { data: unknown }
+  declare readonly [TELEFUNC_SHIELDS]: LocalParticipant[typeof TELEFUNC_SHIELDS]
   readonly id: string
   readonly identity: string | null
   readonly selfDelivery: boolean
@@ -109,20 +126,23 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
   private allTracksStale = true
   /** The version of its room's roster the entries were read at. */
   private demandRosterVersion = -1
-  /** The entries that changed since `shownDemand` was made: each its new entry, `null` for one that went, and whether
-   *  `shownDemand` lists its track. */
-  private readonly listChanges = new Map<TrackKey, { entry: TrackDemand | null; listed: boolean }>()
+  /** The tracks whose entry changed since `shownDemand` was made, and whether it lists each. */
+  private readonly listChanges = new Map<TrackKey, boolean>()
   private demandChanges = 0
   private disconnectListeners: Listeners<() => unknown> | null = null
   private reconnectListeners: Listeners<() => unknown> | null = null
   private listenerCleanups: Set<() => void> | null = null
   private inboxAttached = false
-  /** DMs held until the first `listen()` (`null` once flushed); an ack DM carries the resolver of its reply. */
+  /** DMs held until the first `listen()` (`null` once flushed); an ack DM
+   *  carries the resolver of its reply. */
   private pendingInbox: Fifo<HeldDm> | null = null
   private pendingInboxBytes = 0
   /** Its meta writes the room hasn't answered yet. */
   private metaWrites = 0
+  private _presence: OwnPresence | null = null
   protected readonly link: Link
+  /** `_reportError`, bound once for every listener call. */
+  private readonly reportError = (error: unknown) => this._reportError(error)
 
   constructor({ participant, rewinds, link }: ParticipantBaseOptions<Link>) {
     this.id = participant.id
@@ -130,6 +150,7 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     this.selfDelivery = participant.selfDelivery
     this.identity = participant.identity
     this.link = link
+    if (participant.presence !== undefined) this._acceptPresence(participant.presence)
   }
 
   get meta(): ParticipantMeta {
@@ -138,20 +159,12 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
 
   /** @internal The member's whole meta and its seq, which a client that attaches again is sent. */
   get _acceptedMeta(): WholeMemberUpdate {
-    const update: WholeMemberUpdate = {
-      meta: this.memberMeta.object,
-      seq: this.memberMeta.seq,
-    }
-    if (!this.memberMeta.connected) update.disconnected = true
-    return update
+    const { seq, object, connected } = this.memberMeta
+    return wholeUpdate(seq, object, !connected)
   }
 
-  /** The connection of the page holding this member, as the room accepted it. */
-  protected get _acceptedConnected(): boolean {
-    return this.memberMeta.connected
-  }
-
-  /** @internal A meta update the room accepted, applied in seq order; whether it applied. One past a gap waits for the
+  /** @internal A meta update the room accepted, applied in seq order; whether it
+   *    applied. One past a gap waits for the
    *  whole meta its holder's next attach or roster sends. */
   _acceptMeta(update: MemberMetaUpdate): boolean {
     const applied = this.memberMeta.apply(update)
@@ -163,21 +176,26 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     return this.leftCause !== null
   }
 
-  /** A package's message to this member, for its field's `onPrivate()` on the views of its room here. */
+  /** A package's message to this member, for its field's `onPrivate()` on
+   *  the views of its room here. */
   protected abstract _deliverPrivate(field: string, from: string, data: unknown): void
   abstract get isConnected(): boolean
   /** A user callback threw. Each side reports through its own pipeline. */
   protected abstract _reportError(err: unknown): void
 
-  /** What a message it sends carries of `data`: the value itself, which a page's wire copies on its way. */
+  /** What a message it sends carries of `data`: the value itself, which a
+   *  page's wire copies on its way. */
   protected _ownMessage(data: unknown): unknown {
     return data
   }
 
-  // Messaging is often fire-and-forget: a usage error throws, and a failure is a rejection left handled.
+  // Messaging is often fire-and-forget: a usage error throws, and a
+  // failure is a rejection left handled.
   publish(data: unknown, options?: PublishOptions): Promise<ChannelPublishAck> {
     assertPublishOptions(options)
-    if (options?.track === undefined) return markHandled(this.publishText(this._ownMessage(data), options?.retain))
+    if (options?.track === undefined) {
+      return markHandled(this.publishText(this._ownMessage(data), options?.retain))
+    }
     return markHandled(this.publishFrame(encodeMessageFrame(this.id, data, options), options))
   }
 
@@ -198,13 +216,16 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     return await this.link.publishFrame(framed, this.trackStreamOf(options?.track), options?.lossy === true)
   }
 
-  /** The stream this member's publishes on `track` go up in, in order: a newer lossy one replaces an older one still
-   *  waiting, and a plain one goes after it. */
+  /** The stream this member's publishes on `track` go up in, in order: a newer lossy one
+   *  replaces an older one still waiting, and a plain one goes after it. */
   private trackStreamOf(track: string | undefined): string {
-    return `${this.id}:${track === undefined ? DEFAULT_TRACK : trackKey(track)}`
+    let key: TrackKey = DEFAULT_TRACK
+    if (track !== undefined) key = trackKey(track)
+    return `${this.id}:${key}`
   }
 
-  /** As `LocalParticipant.send()`: an acked DM resolves to its recipient's reply, any other to its receipt. */
+  /** As `LocalParticipant.send()`: an acked DM resolves to its recipient's
+   *  reply, any other to its receipt. */
   send(to: string | Sender, data: unknown): Promise<RoomSendReceipt>
   send(to: string | Sender, data: unknown, options: { ack?: false }): Promise<RoomSendReceipt>
   send(to: string | Sender, data: unknown, options: { ack: true }): Promise<unknown>
@@ -224,8 +245,8 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     return await this.link.request(this.id, request)
   }
 
-  // Concurrent writes can commit out of request order: the participant adopts the sequence-accepted value, as
-  // observers do.
+  // Concurrent writes can commit out of request order: the participant adopts the
+  // sequence-accepted value, as observers do.
   async setMeta(meta: ParticipantMeta): Promise<void> {
     const owned = ownMetaArgument(meta, 'setMeta() meta')
     await this.writeMeta({ __r: 'req-set-meta', meta: owned })
@@ -236,8 +257,8 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     await this.writeMeta({ __r: 'req-update-meta', attrs: owned })
   }
 
-  /** Sends a meta write, unless it leaves the meta as it is and no write of its own is on its way, whose value it
-   *  must still replace. */
+  /** Sends a meta write, unless it leaves the meta as it is and no write of its own is on
+   *  its way, whose value it must still replace. */
   private async writeMeta(req: MetaWrite): Promise<void> {
     this.assertActive()
     if (this.metaWrites === 0 && !this.memberMeta.changedBy(req)) return
@@ -249,6 +270,57 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     }
   }
 
+  get presence(): PresenceState | null {
+    return this._presence?.state ?? null
+  }
+
+  setPresence(presence: PresenceState | null): void {
+    if (presence === null) this.writePresence(null)
+    else this.writePresence(ownMetaArgument(presence, 'setPresence() presence'))
+  }
+
+  updatePresence(presence: PresenceState): void {
+    const current = this.presence ?? {}
+    const changes = ownMetaArgument(presence, 'updatePresence() presence')
+    this.writePresence(mergeAttributes(current, changes))
+  }
+
+  /** A participant that left has no presence to change, and a presence
+   *  equal to its own changes nothing. */
+  private writePresence(state: PresenceState | null): void {
+    if (this._left) return
+    let next: OwnPresence | null = null
+    if (state !== null) next = { state, serialized: stringify(state) }
+    const serialized = next?.serialized ?? null
+    if (serialized === this._presenceSerialized) return
+    const fits = serialized === null || utf8ByteLength(serialized) <= ROOM_PRESENCE_MAX_BYTES
+    const maxKiB = ROOM_PRESENCE_MAX_BYTES / 1024
+    assertUsage(fits, `Presence exceeds ${maxKiB} KiB serialized: send larger values in messages`)
+    this._sendPresence(serialized)
+    this._presence = next
+  }
+
+  /** Sends its own presence write, `serialized` (`null`: none), which may
+   *  throw before the write takes effect. */
+  protected abstract _sendPresence(serialized: string | null): void
+
+  /** @internal Presence applied from the other end (initial handoff,
+   *  server write, or client declaration): updates local state without
+   *  feeding back into `_sendPresence()`. */
+  _acceptPresence(serialized: string | null): void {
+    if (serialized === this._presenceSerialized) return
+    if (serialized === null) {
+      this._presence = null
+      return
+    }
+    this._presence = { state: readPresence(serialized), serialized }
+  }
+
+  /** @internal Its presence as its link sends it. */
+  get _presenceSerialized(): string | null {
+    return this._presence?.serialized ?? null
+  }
+
   async leave(): Promise<void> {
     if (this._left) return
     await this.link.request(this.id, { __r: 'req-leave' })
@@ -256,14 +328,19 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
 
   listen(callback: (data: unknown, info: { from: Sender | null }) => unknown, options?: ListenerOptions): () => void {
     if (options?.signal?.aborted) return makeDisposer()
-    // Each call gets an `info` and value of its own, so a listener writing to or transferring them changes no other's.
+    // Each call gets an `info` and value of its own, so a listener writing to or
+    // transferring them changes no other's.
     const taking = (data: unknown, from: Sender | null) => callback(ownDelivered(data), { from })
     const unlisten = this.register((this.messageListeners ??= new Listeners()), taking, options)
-    this._flushHeld({ deliver: (msg) => this.fireInbox(msg), deliverAck: (msg) => this.fireInboxAck(msg) })
+    this._flushHeld({
+      deliver: (msg) => this.fireInbox(msg),
+      deliverAck: (msg) => this.fireInboxAck(msg),
+    })
     return unlisten
   }
 
-  /** @internal A DM for this member: to its listeners, held until the first `listen()`; a package's to the package. */
+  /** @internal A DM for this member: to its listeners, held until the first
+   *    `listen()`; a package's to the package. */
   _deliverMessage(msg: InboxMessage): void {
     if (msg.field !== undefined) return this._deliverPrivate(msg.field, msg.from, msg.data)
     if (!this.messageListeners?.size) {
@@ -274,7 +351,8 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     this.fireInbox(msg)
   }
 
-  /** @internal An `{ ack: true }` DM, resolved with the recipient's reply (or an error if it leaves first); never
+  /** @internal An `{ ack: true }` DM, resolved with the recipient's reply (or
+   *    an error if it leaves first); never
    *  rejects. */
   _deliverMessageAck(msg: InboxMessage): Promise<RoomResult> {
     if (this.messageListeners?.size) return this.fireInboxAck(msg)
@@ -290,7 +368,7 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     this.pendingInbox = null
     this.pendingInboxBytes = 0
     for (const { msg, ackResolve } of held ?? []) {
-      if (ackResolve) void to.deliverAck(msg).then(ackResolve)
+      if (ackResolve) void forwardAck(to.deliverAck(msg), ackResolve)
       else to.deliver(msg)
     }
   }
@@ -308,21 +386,22 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     }
   }
 
-  /** `from`/`fromMeta` come from the wire envelope; upgrades to the live `RemoteParticipant` when a room view
-   *  exists. An empty `from` is the wire encoding of a room-authored message → `null`. */
+  /** `from`/`fromMeta` come from the wire envelope; upgrades to the live
+   *  `RemoteParticipant` when a room view exists. An empty `from` is the wire encoding
+   *  of a room-authored message → `null`. */
   private inboxSender(msg: InboxMessage): Sender | null {
     const { from, fromMeta, fromIdentity: identity } = msg
-    return from === ''
-      ? null
-      : (this._resolveSender(from) ?? senderSnapshot(from, ownMetadata(fromMeta ?? {}), identity))
+    if (from === '') return null
+    return this._resolveSender(from) ?? senderSnapshot(from, ownMetadata(fromMeta ?? {}), identity)
   }
 
   private fireInbox(msg: InboxMessage): void {
-    this.fireAll(this.messageListeners, msg.data, this.inboxSender(msg))
+    fireAll(this.messageListeners, [msg.data, this.inboxSender(msg)], this.reportError)
   }
 
-  /** Channel's rule (`soleAnswer`) picks the reply. An `Abort()` the handler throws is its sender's rejection; any other
-   *  throw is reported here, and its sender gets only that the handler threw. */
+  /** Channel's rule (`soleAnswer`) picks the reply. An `Abort()` the handler
+   *  throws is its sender's rejection; any other throw is reported here, and its
+   *  sender gets only that the handler threw. */
   private async fireInboxAck(msg: InboxMessage): Promise<RoomResult> {
     let answer: unknown
     try {
@@ -332,16 +411,15 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
       this._reportError(err)
       return DM_FAILURE.handlerThrew
     }
-    return answer === TWO_ANSWERS ? DM_FAILURE.twoReplies : { ok: true, value: answer }
+    if (answer === TWO_ANSWERS) return DM_FAILURE.twoReplies
+    return { ok: true, value: answer }
   }
 
-  /** The live room-backed sender, when this flavor has a room view. */
-  protected _resolveSender(_id: string): Sender | null {
-    return null
-  }
+  /** The live room-backed sender, where its link has a room view. */
+  protected abstract _resolveSender(id: string): Sender | null
 
-  /** Who receives each of its tracks, by track name: each entry the same object until its watchers or count change, and
-   *  the list the same array until an entry does. */
+  /** Who receives each of its tracks, by track name: each entry the same object until its
+   *  watchers or count change, and the list the same array until an entry does. */
   get demand(): readonly TrackDemand[] {
     this.refreshDemand()
     if (this.listChanges.size > 0) {
@@ -351,7 +429,8 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     return this.shownDemand
   }
 
-  /** @internal Who receives `track`, or any of its tracks where none is named, may have changed. Past as many tracks
+  /** @internal Who receives `track`, or any of its tracks where none is named,
+   *    may have changed. Past as many tracks
    *  as it has entries and watches, it reads them all again instead. */
   protected _demandStale(track?: TrackKey): void {
     if (this.allTracksStale) return
@@ -363,25 +442,27 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     }
   }
 
-  /** Reads again the entries of the tracks that may have changed, and only those: every one where its room's roster
-   *  changed since. */
+  /** Reads again the entries of the tracks that may have changed, and only those: every
+   *  one where its room's roster changed since. */
   private refreshDemand(): void {
-    const rosterVersion = this._remotes.state.model.version
+    const rosterVersion = this.link.remotes.state.model.version
     if (rosterVersion !== this.demandRosterVersion) this.allTracksStale = true
     this.demandRosterVersion = rosterVersion
     const watches = this.watchesNow
-    const tracks = this.allTracksStale ? new Set([...this.demandEntries.keys(), ...watches.keys()]) : this.staleTracks
+    let tracks = this.staleTracks
+    if (this.allTracksStale) tracks = new Set([...this.demandEntries.keys(), ...watches.keys()])
     for (const key of tracks) {
       const watch = watches.get(key)
       const was = this.demandEntries.get(key)
-      const entry = watch === undefined ? undefined : this.demandEntry(publicTrack(key), watch, was)
+      let entry: TrackDemand | undefined
+      if (watch !== undefined) entry = this.demandEntry(publicTrack(key), watch, was)
       if (entry === was) continue
       if (entry === undefined) this.demandEntries.delete(key)
       else this.demandEntries.set(key, entry)
       // A track the list doesn't show that went again changes nothing in it.
-      const listed = this.listChanges.get(key)?.listed ?? was !== undefined
+      const listed = this.listChanges.get(key) ?? was !== undefined
       if (entry === undefined && !listed) this.listChanges.delete(key)
-      else this.listChanges.set(key, { entry: entry ?? null, listed })
+      else this.listChanges.set(key, listed)
       this.demandChanges++
     }
     this.allTracksStale = false
@@ -399,15 +480,18 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     this.demandChanges++
   }
 
-  /** `shownDemand` with `listChanges` in it, in track order: the changes, sorted, merged into it in one pass. */
+  /** `shownDemand` with `listChanges` in it, in track order: the changes,
+   *  sorted, merged into it in one pass. */
   private demandList(): TrackDemand[] {
-    const changes = Array.from(this.listChanges, ([key, { entry }]) => ({ track: publicTrack(key), entry })).sort(
-      byTrack,
-    )
+    const changed = Array.from(this.listChanges.keys(), (key) => ({
+      track: publicTrack(key),
+      entry: this.demandEntries.get(key),
+    }))
+    const changes = changed.sort(byTrack)
     const list: TrackDemand[] = []
     let next = 0
     const addChange = ({ entry }: (typeof changes)[number]) => {
-      if (entry !== null) list.push(entry)
+      if (entry !== undefined) list.push(entry)
       next++
     }
     for (const shown of this.shownDemand) {
@@ -437,7 +521,12 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
   private readonly [localParticipantKey]: LocalBacking = {
     sendPrivate: async (to, field, data) => {
       this.assertActive()
-      await this.link.request(this.id, { __r: 'req-private', to, field, data: this._ownMessage(data) })
+      await this.link.request(this.id, {
+        __r: 'req-private',
+        to,
+        field,
+        data: this._ownMessage(data),
+      })
     },
     watchersOf: (tracks) => {
       const union = { watchers: new Set<string>(), pages: new Set<string>() }
@@ -452,7 +541,7 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
 
   /** The participants `watch` names as its room lists them, and how many receive the track. */
   private watchersIn({ watchers, pages }: TrackWatch): TracksWatchers {
-    return { watchers: this._remotes.shownOf(watchers), watcherCount: watchers.size + pages.size }
+    return { watchers: this.link.remotes.shownOf(watchers), watcherCount: watchers.size + pages.size }
   }
 
   /** @internal Who receives each of its tracks, as the room told it. */
@@ -460,18 +549,16 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
 
   /** Who receives each of its tracks: nobody once it left, whatever the room last told it. */
   private get watchesNow(): ReadonlyMap<TrackKey, TrackWatch> {
-    return this._left ? NO_WATCHES : this._watches
+    if (this._left) return NO_WATCHES
+    return this._watches
   }
-  /** The participants of the room it lists its watchers by, as this side holds them: it shows them in the room's
-   *  order, reads them again when the room's model changes version, and follows the room's changes. */
-  protected abstract get _remotes(): RoomRemotes
 
   onChange(callback: () => void, options?: ListenerOptions): () => void {
     if (this._left || options?.signal?.aborted) return makeDisposer()
     const listeners = (this.changeListeners ??= new Listeners())
     if (listeners.size === 0) {
       this.seen = this.shown()
-      this.stopObservingChanges = this._remotes.state.onChange(() => this._changed(), undefined, 'app')
+      this.stopObservingChanges = this.link.remotes.state.onChange(() => this._changed(), undefined, 'app')
     }
     const remove = listeners.add(callback)
     return makeDisposer(
@@ -487,7 +574,8 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     )
   }
 
-  /** @internal What it shows may have changed: if it did, its `onChange` listeners hear it once, when the queued
+  /** @internal What it shows may have changed: if it did, its `onChange`
+   *    listeners hear it once, when the queued
    *  notification runs. */
   _changed(): void {
     if (this.changeDue || !this.changeListeners?.size) return
@@ -501,8 +589,10 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     const now = this.shown()
     const seen = this.seen
     this.seen = now
-    if (seen?.meta === now.meta && seen.connected === now.connected && seen.demand === now.demand) return
-    this.fireAll(this.changeListeners)
+    if (seen?.meta === now.meta && seen.connected === now.connected && seen.demand === now.demand) {
+      return
+    }
+    fireAll(this.changeListeners, [], this.reportError)
   }
 
   private shown(): Shown {
@@ -521,19 +611,19 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
   /** @internal */
   _onDisconnected(): void {
     this._changed()
-    this.fireAll(this.disconnectListeners)
+    fireAll(this.disconnectListeners, [], this.reportError)
   }
 
   /** @internal */
   _onReconnected(): void {
     this._changed()
-    this.fireAll(this.reconnectListeners)
+    fireAll(this.reconnectListeners, [], this.reportError)
   }
 
   onLeave(callback: (cause: LeaveCause) => void, options?: ListenerOptions): () => void {
-    if (this.leftCause)
-      return replayToLateListener(callback, [this.leftCause], options, (err) => this._reportError(err))
-    return this.register((this.leaveListeners ??= new Listeners()), callback, options)
+    const taking = (cause: LeaveCause) => callback(ownDeliveredCause(cause))
+    if (this.leftCause) return replayToLateListener(taking, [this.leftCause], options, this.reportError)
+    return this.register((this.leaveListeners ??= new Listeners()), taking, options)
   }
 
   /** @internal */
@@ -541,13 +631,14 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     if (this.leftCause) return
     const ownedCause = ownLeaveCause(cause)
     this.leftCause = ownedCause
+    this._presence = null
     this.releaseDemand()
     // Held ack DMs will never be handled now, so fail their senders instead of hanging them.
     const held = this.pendingInbox
     this.pendingInbox = null
     this.pendingInboxBytes = 0
     if (held) for (const entry of held) entry.ackResolve?.(DM_FAILURE.left)
-    this.fireAll(this.leaveListeners, ownedCause)
+    fireAll(this.leaveListeners, [ownedCause], this.reportError)
     for (const unlisten of this.listenerCleanups ?? []) unlisten()
   }
 
@@ -558,20 +649,16 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
   private register<T>(list: Listeners<T>, cb: T, options: ListenerOptions | undefined): () => void {
     if (options?.signal?.aborted) return makeDisposer()
     const remove = list.add(cb)
-    return makeDisposer(() => void remove(), (this.listenerCleanups ??= new Set()), options?.signal)
+    return makeDisposer(remove, (this.listenerCleanups ??= new Set()), options?.signal)
   }
+}
 
-  private fireAll<Args extends unknown[]>(
-    listeners: Listeners<(...args: Args) => unknown> | null,
-    ...args: Args
-  ): void {
-    for (const { listener } of listeners?.list() ?? []) {
-      if (listener) invokeChannelListener(listener, args, (err) => this._reportError(err))
-    }
-  }
+async function forwardAck(reply: Promise<RoomResult>, resolve: (reply: RoomResult) => void): Promise<void> {
+  resolve(await reply)
 }
 
 /** In code-unit order, as `sort()` orders strings; no two entries share a track. */
 function byTrack(a: { track: string }, b: { track: string }): number {
-  return a.track < b.track ? -1 : 1
+  if (a.track < b.track) return -1
+  return 1
 }

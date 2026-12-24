@@ -7,7 +7,7 @@ import { encode } from '../../wire/frame.js'
 import { isClosingTag } from '../../wire/tags.js'
 import { PublishQueue } from './PublishQueue.js'
 import { SeqQueue } from '../SeqQueue.js'
-import { EVERY_STREAM } from '../ownStream.js'
+import { EVERY_STREAM } from '../broadcastPayload.js'
 
 /** When a channel's unconfirmed data was dated, at a loss of its page's wire. */
 type Stall = { since: number }
@@ -26,8 +26,8 @@ class ServerReplay {
   /** The seq of an end it sent without keeping it, `maxMemory` having no room for it; 0 once its page has it. */
   private unkeptEnd = 0
   private stallDate: Stall | null = null
-  /** How many lossy publishes of each stream it holds, from its first lossy publish on: until then every publish is
-   *  owed, and nothing below walks. */
+  /** How many lossy publishes of each stream it holds, from its first lossy publish on:
+   *  until then every publish is owed, and nothing below walks. */
   private lossyHeld: Map<string, number> | null = null
 
   constructor(account: MemoryAccount) {
@@ -149,8 +149,9 @@ class ServerReplay {
     return since
   }
 
-  /** Its newest `droppable` publishes go, for a newer one to take their place: the page's `info.seq` shows what it
-   *  skipped. Receipts stay. The older ones are on the wire, which a reconnect may have to send again. */
+  /** Its newest `droppable` publishes go, for a newer one to take their place: the page's
+   *  `info.seq` shows what it skipped. Receipts stay. The older ones are on the wire,
+   *  which a reconnect may have to send again. */
   dropNewestPublishes(droppable: number): Dropped {
     const dropped: Dropped = { seqs: [], bytes: 0 }
     for (let i = Math.min(this.publishes.length, droppable); i > 0; i--) {
@@ -163,8 +164,8 @@ class ServerReplay {
     return dropped
   }
 
-  /** Of its newest `droppable` publishes, the lossy ones of `stream` that a newer one of it takes the place of: those
-   *  its page isn't owed. */
+  /** Of its newest `droppable` publishes, the lossy ones of `stream` that a newer one of
+   *  it takes the place of: those its page isn't owed. */
   dropReplaceableOf(stream: string, droppable: number): Dropped {
     let lossyLeft = this.lossyHeld?.get(stream) ?? 0
     return this.takeNewest(droppable, (body, owed) => {
@@ -177,8 +178,9 @@ class ServerReplay {
     })
   }
 
-  /** A close. Of its newest `droppable`, each stream, or only `stream`, keeps its newest lossy publish and those its
-   *  page is owed; the lossy ones a newer one of their stream made stale go. */
+  /** A close. Of its newest `droppable`, each stream, or only `stream`, keeps
+   *  its newest lossy publish and those its page is owed; the lossy ones a newer
+   *  one of their stream made stale go. */
   dropStaleLossy(droppable: number, only?: string): Dropped {
     const newestKept = new Set<string>()
     return this.takeNewest(droppable, ({ stream }, owed) => {
@@ -192,12 +194,17 @@ class ServerReplay {
   /** An abort. Of its newest `droppable`, the lossy publishes its page isn't owed go. */
   dropLossy(droppable: number): Dropped {
     if (this.lossyHeld === null) return { seqs: [], bytes: 0 }
-    return this.takeNewest(droppable, (_body, owed) => (owed ? 'keep' : 'take'))
+    return this.takeNewest(droppable, (_body, owed) => {
+      if (owed) return 'keep'
+      return 'take'
+    })
   }
 
-  /** For a page that may miss none of what it is owed: where its account holds more than `toBytes`, and one of its
-   *  newest `droppable` publishes would have to go (any at 0; above 0, one its page is owed), the oldest of them goes with
-   *  every frame after it, receipts too, so nothing reaches the page past the gap. Returns how many publishes went. */
+  /** For a page that may miss none of what it is owed: where its account holds
+   *  more than `toBytes`, and one of its newest `droppable` publishes would have
+   *  to go (any at 0; above 0, one its page is owed), the oldest of them goes
+   *  with every frame after it, receipts too, so nothing reaches the page past
+   *  the gap. Returns how many publishes went. */
   dropFromGap(toBytes: number, droppable: number): number {
     const waiting = Math.min(this.publishes.length, droppable)
     if (waiting === 0 || this.account.heldBytes <= toBytes) return 0
@@ -220,8 +227,9 @@ class ServerReplay {
     while (this.publishes.length > 0) this.letPublishGo(this.publishes.pop())
   }
 
-  /** Walks its newest `count` publishes from the newest. `owed`: its page must get it, as a plain one, or as a lossy one
-   *  that a plain one of its stream, or of every stream, followed. `visit` returns false to stop. */
+  /** Walks its newest `count` publishes from the newest. `owed`: its page must get it, as
+   *  a plain one, or as a lossy one that a plain one of its stream, or of every stream,
+   *  followed. `visit` returns false to stop, and may remove the publish it visits. */
   private walkNewest(count: number, visit: (index: number, body: PublishBody, owed: boolean) => boolean | void): void {
     let followed: Set<string> | null = null
     const oldest = Math.max(0, this.publishes.length - count)
@@ -235,8 +243,8 @@ class ServerReplay {
     }
   }
 
-  /** Whether more than one publish its page is owed is among its newest `waiting`, and what it holds without the
-   *  replaceable ones among them is over `toBytes`. */
+  /** Whether more than one publish its page is owed is among its newest `waiting`, and
+   *  what it holds without the replaceable ones among them is over `toBytes`. */
   private owedOver(toBytes: number, waiting: number): boolean {
     if (this.lossyHeld === null) return waiting > 1
     let owedCount = 0
@@ -248,26 +256,18 @@ class ServerReplay {
     return owedCount > 1 && this.account.heldBytes - replaceableBytes > toBytes
   }
 
-  /** Takes those of its newest `count` publishes that `pick` says go, visiting them newest first until it says stop. */
+  /** Takes those of its newest `count` publishes that `pick` says go, visiting
+   *  them newest first until it says stop. */
   private takeNewest(count: number, pick: (body: PublishBody, owed: boolean) => 'take' | 'keep' | 'stop'): Dropped {
-    const goes: number[] = []
+    const dropped: Dropped = { seqs: [], bytes: 0 }
     this.walkNewest(count, (index, body, owed) => {
       const picked = pick(body, owed)
-      if (picked === 'take') goes.push(index)
-      return picked !== 'stop'
-    })
-    return this.take(goes)
-  }
-
-  /** Takes out the publishes at `indices`, newest first. */
-  private take(indices: readonly number[]): Dropped {
-    const dropped: Dropped = { seqs: [], bytes: 0 }
-    for (const index of indices) {
+      if (picked !== 'take') return picked !== 'stop'
       dropped.seqs.push(this.publishes.seqAt(index))
-      const body = this.publishes.removeAt(index)
+      this.publishes.removeAt(index)
       dropped.bytes += body.frame.byteLength
       this.letPublishGo(body)
-    }
+    })
     dropped.seqs.reverse()
     return dropped
   }
