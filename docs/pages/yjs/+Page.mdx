@@ -103,44 +103,24 @@ Pass the returned `doc` and `awareness` directly into [TipTap](https://tiptap.de
 // RichEditor.tsx
 // Environment: client
 
-import { useEffect, useState } from 'react'
+import { useSuspenseQuery } from '@tanstack/react-query'
 import { useEditor, EditorContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Collaboration from '@tiptap/extension-collaboration'
 import CollaborationCaret from '@tiptap/extension-collaboration-caret'
-import { close } from 'telefunc/client'
-import type * as Y from 'yjs'
-import type { Awareness } from 'y-protocols/awareness'
 import { onOpenDoc } from './Editor.telefunc'
 
-export function CollaborativeEditor({ docId }: { docId: string }) {
-  const [session, setSession] = useState<{ doc: Y.Doc; awareness: Awareness }>()
+// Render it inside <Suspense>, with key={docId}
+export function RichEditor({ docId }: { docId: string }) {
+  const {
+    data: { doc, awareness },
+  } = useSuspenseQuery({
+    queryKey: ['doc', docId],
+    queryFn: () => onOpenDoc(docId),
+    staleTime: Infinity,
+    gcTime: 0,
+  })
 
-  useEffect(() => {
-    let active = true
-    let opened: { doc: Y.Doc; awareness: Awareness } | undefined
-    setSession(undefined)
-    async function open() {
-      const res = await onOpenDoc(docId)
-      if (!active) {
-        void close(res)
-        return
-      }
-      opened = res
-      setSession(res)
-    }
-    void open()
-    return () => {
-      active = false
-      if (opened) void close(opened)
-    }
-  }, [docId])
-
-  if (!session) return null
-  return <RichEditor key={docId} doc={session.doc} awareness={session.awareness} />
-}
-
-function RichEditor({ doc, awareness }: { doc: Y.Doc; awareness: Awareness }) {
   const editor = useEditor({
     extensions: [
       StarterKit.configure({ undoRedo: false }),
@@ -151,6 +131,23 @@ function RichEditor({ doc, awareness }: { doc: Y.Doc; awareness: Awareness }) {
 
   return <EditorContent editor={editor} />
 }
+```
+
+Close a document once [TanStack Query](https://tanstack.com/query) drops it, so that whoever leaves the page goes offline right away:
+
+```ts
+// queryClient.ts
+// Environment: client
+
+import { QueryClient } from '@tanstack/react-query'
+import { close } from 'telefunc/client'
+
+export const queryClient = new QueryClient()
+
+queryClient.getQueryCache().subscribe(({ type, query }) => {
+  const { data } = query.state
+  if (type === 'removed' && query.queryKey[0] === 'doc' && data) void close(data)
+})
 ```
 
 
