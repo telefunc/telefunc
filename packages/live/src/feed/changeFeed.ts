@@ -116,7 +116,14 @@ class ChangeFeed {
     const received: Received = { highest: undefined, recent: [] }
     const subscription = this.plane().subscribe({
       route: this.route(table),
-      listener: (payload, { seq }) => this.receive(table, payload, seq, received),
+      listener: (payload, { seq, rewound }) => {
+        // A failover restarted the numbers: an earlier one's names another message now.
+        if (rewound) {
+          received.highest = undefined
+          received.recent = []
+        }
+        this.receive(table, payload, seq, received)
+      },
     })
     // Closed at once, it failed: the next read subscribes again.
     if (subscription.state() === 'closed') return { subscription, holders: 0, stopFollowing: () => {} }
