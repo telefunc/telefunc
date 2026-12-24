@@ -184,8 +184,8 @@ type DueWant = { _declareWant(): void }
 /** The wire that carries a connection's channels, once its code has loaded. */
 type WireState = { tag: 'loading' } | { tag: 'loaded'; wire: WireLifecycle }
 
-/** What a session's channels send through, one connection per set of transports: it encodes each channel's frames and
- *  hands them to its send queue; its wire carries them. */
+/** What a session's channels send through: it encodes their frames and queues them for its wire, which may still be
+ *  loading. */
 class ClientConnection implements MuxConnection, WireLifecycleOwner {
   static getOrCreate(channel: MuxChannel, options: ClientConnectionOptions): ClientConnection {
     // `connectionKey` opts callers out of the shared connection without the server seeing it.
@@ -202,13 +202,14 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
 
   private readonly cacheKey: string
   private readonly session: Session
-  private readonly options: ClientConnectionOptions
-  private readonly channels = new ChannelTable()
-  private readonly sendQueue = new SendQueue(this.channels)
+  readonly channels = new ChannelTable()
+  private readonly sendQueue = new SendQueue(this)
   private nextIndex = 0
   private state: WireState = { tag: 'loading' }
-  /** For what only follows a frame of the server's, which a wire brought. */
-  private get wire(): WireLifecycle {
+  get loading(): boolean {
+    return this.state.tag === 'loading'
+  }
+  get wire(): WireLifecycle {
     assert(this.state.tag === 'loaded')
     return this.state.wire
   }
@@ -216,25 +217,26 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
   private constructor({ options, cacheKey }: { options: ClientConnectionOptions; cacheKey: string }) {
     this.cacheKey = cacheKey
     this.session = options.session
-    this.options = options
-    void this.connect()
+    void this.connect(options)
   }
 
   /** What the channels send meanwhile waits in the send queue. */
-  private async connect(): Promise<void> {
-    let loaded: typeof import('./WireLifecycle.js')
+  private async connect(options: ClientConnectionOptions): Promise<void> {
+    let Wire: typeof WireLifecycle
     try {
-      loaded = await import('./WireLifecycle.js')
+      Wire = (await import('./WireLifecycle.js')).WireLifecycle
     } catch (cause) {
       this.onDisposed()
-      const err = new NetworkError("The code of the channels' connection couldn't be loaded", true, { cause })
+      const err = new NetworkError("Couldn't load the code of the channels' connection, reload the page", true, {
+        cause,
+      })
       for (const { channel } of this.channels.values()) channel._onConnectionLost(err)
       this.sendQueue.clear()
       this.channels.clear()
       return
     }
-    const { options, channels, sendQueue } = this
-    const wire = new loaded.WireLifecycle({ owner: this, options, channels, sendQueue })
+    const { channels, sendQueue } = this
+    const wire = new Wire({ owner: this, options, channels, sendQueue })
     this.state = { tag: 'loaded', wire }
     wire.declareRegistered()
   }
@@ -259,7 +261,7 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
       `Too many channels on one connection (${MAX_CHANNELS_PER_CONNECTION} max) — open another with \`connectionKey\``,
     )
     this.channels.add(this.nextIndex++, channel, new ReplayBuffer(CHANNEL_CLIENT_REPLAY_BUFFER_BYTES))
-    if (this.state.tag === 'loaded') this.state.wire.registered(channel)
+    if (!this.loading) this.wire.registered(channel)
   }
 
   /** The next `getOrCreate` opens a fresh connection; one that already replaced this one stays cached. */
@@ -270,7 +272,7 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
 
   /** How long the page waits for a server that went away: until the pong deadline, then `reconnectTimeout` more. */
   reconnectWindow(): number {
-    if (this.state.tag === 'loading') return CHANNEL_RECONNECT_TIMEOUT_MS
+    if (this.loading) return CHANNEL_RECONNECT_TIMEOUT_MS
     return this.wire.reconnectWindow()
   }
 
@@ -280,7 +282,7 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
     const record = this.channels.of(channel)
     if (record === undefined) return
     this.channels.close(record)
-    if (this.state.tag === 'loaded') this.state.wire.unregistered(record)
+    if (!this.loading) this.wire.unregistered(record)
   }
 
   serverEnded(channel: MuxChannel): void {
@@ -367,15 +369,15 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
 
   demand(channel: MuxChannel, starved: () => number): void {
     const record = this.channels.of(channel)
-    if (record !== undefined && this.state.tag === 'loaded') this.state.wire.demand(record, starved)
+    if (record !== undefined && !this.loading) this.wire.demand(record, starved)
   }
 
   rideMs(): number {
-    return this.wire.rideMs
+    return this.wire.transport.rideMs
   }
 
   batchHoldMs(): number {
-    return this.wire.batchHoldMs
+    return this.wire.transport.batchHoldMs
   }
 
   sendWant(channel: MuxChannel, want: Want): void {

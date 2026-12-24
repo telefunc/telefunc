@@ -1,9 +1,9 @@
 export { SendQueue }
-export type { FrameAt, SendQueueOwner, WireSends }
+export type { FrameAt, WireSends }
 
 import { assert, assertUsage } from '../../../utils/assert.js'
 import type { ChannelRecord, ChannelTable } from './ChannelTable.js'
-import type { ClientChannelTransport, MuxChannel, OutboundFrame, OutboundFrameKind } from './ClientConnection.js'
+import type { ClientConnection, MuxChannel, OutboundFrame, OutboundFrameKind } from './ClientConnection.js'
 import { WIRE_MAX_RAW_FRAME_BYTES } from '../../constants.js'
 import { TAG } from '../../wire/tags.js'
 import { WireMux } from '../../flowControl/WireMux.js'
@@ -27,21 +27,11 @@ type FrameAt = (record: ChannelRecord, seq: number) => Uint8Array<ArrayBuffer>
  *  has (`live`); or none. */
 type WireSends = 'all' | 'live' | 'none'
 
-/** The connection and transport that own the send queue. */
-interface SendQueueOwner {
-  readonly sends: WireSends
-  /** Where `record`'s new frames go now, as `sends` says: to the wire, or held. */
-  sendRoute(record: ChannelRecord): 'wire' | 'hold'
-  /** The connection is between reconnect attempts. */
-  readonly reconnecting: boolean
-  readonly transport: ClientChannelTransport
-}
-
 /** Queues frames until reconciliation and transport capacity allow them to be sent in order. */
 class SendQueue {
-  private wire: SendQueueOwner | null = null
   /** The largest frame the server accepts, from the last RECONCILED. */
   maxFrameBytes = WIRE_MAX_RAW_FRAME_BYTES
+  private readonly connection: ClientConnection
   private readonly channels: ChannelTable
   /** Frames held in order while sends are held back, or till the server attaches their channel (ATTACH_RESULT). */
   private sendBuffer: BufferedFrame[] = []
@@ -56,18 +46,9 @@ class SendQueue {
   /** The channels' lossy values waiting for the wire's path to take more (`LossyStream`). */
   private readonly lossyWakes = new RoomWakes()
 
-  constructor(channels: ChannelTable) {
-    this.channels = channels
-  }
-
-  /** Every frame is held until then. */
-  attach(wire: SendQueueOwner): void {
-    this.wire = wire
-  }
-
-  private get owner(): SendQueueOwner {
-    assert(this.wire !== null)
-    return this.wire
+  constructor(connection: ClientConnection) {
+    this.connection = connection
+    this.channels = connection.channels
   }
 
   /** The largest frame the server accepts from `channel`, on any wire: a runtime's lower limit wins. */
@@ -87,7 +68,7 @@ class SendQueue {
       this.sendBuffer.push({ frame, kind, channelIx: record.ix, seq, waitingSince: performance.now() })
       return
     }
-    const { transport } = this.owner
+    const { transport } = this.connection.wire
     if (this.waiting.lane(record.ix) === undefined && transport.takes(record.ix)) {
       record.replay.push(seq, frame, kind, ++this.handed)
       transport.sendFrame({ kind, frame })
@@ -126,7 +107,7 @@ class SendQueue {
       this.sendBuffer.push({ frame, kind, channelIx: record.ix, waitingSince: performance.now() })
       return
     }
-    this.owner.transport.sendFrame({ kind, frame })
+    this.connection.wire.transport.sendFrame({ kind, frame })
   }
 
   /** Throws where a frame of `bytes` is larger than the server accepts from `channel`, as its send would: for a send
@@ -144,8 +125,7 @@ class SendQueue {
   lossyPath(channel: MuxChannel): LossyPath | null {
     const record = this.channels.of(channel)
     if (record === undefined || !this.canSendImmediately(record)) return null
-    const { transport } = this.owner
-    if (!transport.hasWire()) return null
+    const { transport } = this.connection.wire
     const { ix } = record
     const { path } = transport.link
     return {
@@ -177,7 +157,7 @@ class SendQueue {
     const queued = this.queuedLast(channel, seq)
     if (queued === null) return null
     const { record, forHeadroom } = queued
-    const away = !forHeadroom && (record.state.tag === 'pending' || this.owner.reconnecting)
+    const away = !forHeadroom && (record.state.tag === 'pending' || this.connection.wire.reconnecting)
     // Behind by the channel's own oldest frame waiting: other channels' backlogs hold it up no more.
     const oldest = forHeadroom
       ? this.waiting.lane(record.ix)?.peek()
@@ -219,7 +199,7 @@ class SendQueue {
    *  channel the server awaits, or whose next frame the transport doesn't take, passes its turn. A frame that ends the
    *  wire ends the turns (`requeueWaiting`); one sent meanwhile joins its channel's lane. */
   sendWaiting(): void {
-    const { transport } = this.owner
+    const { transport } = this.connection.wire
     this.waiting.turns((ix, lane) => {
       const record = this.channels.get(ix)
       const held = lane.peek()
@@ -253,7 +233,7 @@ class SendQueue {
   drain(releasable: (ix: number) => boolean): OutboundFrame[] {
     const frames: OutboundFrame[] = []
     const sendBuffer = this.sendBuffer
-    const { transport } = this.owner
+    const { transport } = this.connection.wire
     let ahead = 0
     let writeIx = 0
     let behind = false
@@ -299,7 +279,7 @@ class SendQueue {
       this.awaitedPrefix = 0
     }
     this.waiting.dropFrom(ix, 'start')
-    const { transport } = this.owner
+    const { transport } = this.connection.wire
     transport.dropQueued(ix)
     if (transport.hasWire()) transport.link.demands.delete(ix)
   }
@@ -314,14 +294,16 @@ class SendQueue {
   /** Whether the page is behind by `entry`, the wire's path falling behind it (`PathEstimate.fallsBehind`): a page with
    *  no wire is. */
   private isBehind({ frame, waitingSince }: BufferedFrame): boolean {
-    const { transport } = this.owner
+    const { transport } = this.connection.wire
     return !transport.hasWire() || transport.link.path.fallsBehind(frame.byteLength, waitingSince, performance.now())
   }
 
   /** A live wire takes a channel's frame past only the awaited channels' frames held ahead of it. */
   private canSendImmediately(record: ChannelRecord): boolean {
-    if (this.wire === null || this.wire.sendRoute(record) === 'hold') return false
-    return this.wire.sends === 'all' || !this.scanAwaitedPrefix()
+    if (this.connection.loading) return false
+    const { wire } = this.connection
+    if (wire.sendRoute(record) === 'hold') return false
+    return wire.sends === 'all' || !this.scanAwaitedPrefix()
   }
 
   /** Moves past the awaited channels' frames at the head of the buffer, which block no other channel's; true where
@@ -339,7 +321,7 @@ class SendQueue {
   private readonly isSendable = (ix: number): boolean => !this.recordOf(ix).awaited
 
   /** Whether channel `ix` can send a queued frame. */
-  private readonly isRunnable = (ix: number): boolean => this.owner.sendRoute(this.recordOf(ix)) === 'wire'
+  private readonly isRunnable = (ix: number): boolean => this.connection.wire.sendRoute(this.recordOf(ix)) === 'wire'
 
   /** The record of channel `ix`, which has frames queued: releasing a channel drops what it queued. */
   private recordOf(ix: number): ChannelRecord {
@@ -351,9 +333,9 @@ class SendQueue {
   /** Sends what waits that may go now, in order: at an attachment, once a frame that held the rest back went, and once
    *  headroom returns. */
   sendRunnable(): void {
-    if (this.idle || this.owner.sends === 'none') return
+    if (this.idle || this.connection.wire.sends === 'none') return
     this.sendWaiting()
-    const { transport } = this.owner
+    const { transport } = this.connection.wire
     for (const frame of this.drain(this.isRunnable)) transport.sendFrame(frame)
   }
 
@@ -363,9 +345,9 @@ class SendQueue {
 
   /** Whether a frame blocks later frames during RECONCILE on an active wire. */
   private holdsBack(ix: number): boolean {
-    if (this.owner.sends !== 'live') return false
+    if (this.connection.wire.sends !== 'live') return false
     const record = this.channels.get(ix)
-    return record !== undefined && !record.awaited && this.owner.sendRoute(record) === 'hold'
+    return record !== undefined && !record.awaited && this.connection.wire.sendRoute(record) === 'hold'
   }
 
   /** Moves what waits for the transport back to the front of the buffer, each channel's in order. The lossy values

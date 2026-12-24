@@ -26,7 +26,7 @@ import type { ReconciledPayload } from '../../wire/payloads.js'
 import type { Urgency } from '../../flowControl/credit.js'
 
 import type { ChannelRecord, ChannelTable } from './ChannelTable.js'
-import type { SendQueue, SendQueueOwner, WireSends } from './SendQueue.js'
+import type { SendQueue, WireSends } from './SendQueue.js'
 import { Liveness, type LivenessOwner } from './Liveness.js'
 import { Upgrade, type UpgradeOwner, type UpgradeSource, type UpgradeTarget } from './Upgrade.js'
 import { AttachExchange, type AttachExchangeOwner, type ReconcileBatch } from './AttachExchange.js'
@@ -150,7 +150,7 @@ type WireLifecycleOptions = {
 
 /** The wire a connection's channels ride, from its first open to its idle close: the transports, the reconnects and the
  *  upgrade, the liveness and the attach exchange, and the frames the wire delivers to the channels. */
-class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner, UpgradeOwner, AttachExchangeOwner {
+class WireLifecycle implements SseTransportOwner, LivenessOwner, UpgradeOwner, AttachExchangeOwner {
   private readonly owner: WireLifecycleOwner
   private readonly connectionOptions: ClientConnectionOptions
   transport: ClientChannelTransport
@@ -212,7 +212,6 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.connectionOptions = options
     this.channels = channels
     this.sendQueue = sendQueue
-    sendQueue.attach(this)
     this.exchange = new AttachExchange({ owner: this, channels, sendQueue })
     this.upgrade = new Upgrade({ owner: this })
     this.allowsWebSocket = options.transports.includes(CHANNEL_TRANSPORT.WS)
@@ -307,6 +306,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     return underWay
   }
 
+  /** The connection is between reconnect attempts. */
   get reconnecting(): boolean {
     return this.state.tag === 'reconnecting'
   }
@@ -317,6 +317,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     return this.exchange.liveWire ? 'live' : 'none'
   }
 
+  /** Where `record`'s new frames go now, as `sends` says: to the wire, or held. */
   sendRoute(record: ChannelRecord): 'wire' | 'hold' {
     const { sends } = this
     if (record.awaited || sends === 'none') return 'hold'
@@ -345,7 +346,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.declareRegistered()
   }
 
-  /** Tells the server of the channels registered: in the first wire's RECONCILE, the next one's, or one of their own. */
+  /** The next RECONCILE tells the server of the channels registered. */
   declareRegistered(): void {
     if (!this.transport.hasWire() && !this.transport.isConnecting()) {
       // While a reconnect waits, its attempt's RECONCILE lists this channel: it starts none sooner, nor one past the
@@ -385,14 +386,6 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   demand(record: ChannelRecord, starved: () => number): void {
     if (!this.transport.hasWire()) return
     this.transport.link.demands.add(record.ix, starved, () => record.replay.hasUnhanded)
-  }
-
-  get rideMs(): number {
-    return this.transport.rideMs
-  }
-
-  get batchHoldMs(): number {
-    return this.transport.batchHoldMs
   }
 
   /** The server answered: the attempt under way, where one is, is cut no more, and its RECONCILE's deadline bounds it. */
