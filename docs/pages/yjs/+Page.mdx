@@ -70,7 +70,13 @@ Create a new `Y.Doc` and `Awareness` in each call. The state you set on the serv
 
 > Returning `awareness` also returns its document, as `awareness.doc`. If the user may not edit it, make the document <Link href="#read-only-documents">read-only</Link>.
 
-> `Awareness` is for what belongs to the document: names, carets and text selections. For mouse pointers, use <Link href="/room#show-cursors-and-selections">Room presence</Link>.
+To show mouse pointers over the document, add them to the same `awareness`, as often as they move:
+
+```ts
+awareness.setLocalStateField('pointer', { x: 0.4, y: 120 })
+```
+
+> If the page already has a <Link href="/room">room</Link>, such as a board that shows many documents, use the <Link href="/room#show-cursors-and-selections">presence of that room</Link> for its pointers.
 
 
 ## Load and save documents
