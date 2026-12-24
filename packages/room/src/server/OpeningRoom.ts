@@ -61,16 +61,20 @@ class OpeningRoom {
 
 /** Hands `stub` what its page sends before it is there. */
 function ownerOnceOpen(stub: Promise<RoomStub>): BroadcastEndOwner {
+  async function attach() {
+    let opened: RoomStub
+    try {
+      opened = await stub
+    } catch {
+      return // `_openStub()` ends the page's view
+    }
+    opened._onPageAttach()
+  }
   return {
     _onPagePublish: async (serialized) => await (await stub)._onPagePublish(serialized),
     _onPagePublishBinary: async (data) => await (await stub)._onPagePublishBinary(data),
     _onPageSubscription: async (kind, on) => (await stub)._onPageSubscription(kind, on),
     _onPageWantParts: async (parts) => (await stub)._onPageWantParts(parts),
-    _onPageAttach: () => {
-      stub.then(
-        (stub) => stub._onPageAttach(),
-        () => {},
-      )
-    },
+    _onPageAttach: () => void attach(),
   }
 }

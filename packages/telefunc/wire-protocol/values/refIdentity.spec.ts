@@ -368,7 +368,7 @@ describe('reference identity — duplicates in one payload', () => {
     expect(parsed.room.roomId).toBe('a/b<c>"d"')
   })
 
-  test('a value its own container holds too is written once', () => {
+  test('a value its own containers hold too is written once, and the containers stay distinct', () => {
     const { serverType, clientType } = makeRoomExtension()
     type Box = { room: unknown }
     class TestBox implements Box {
@@ -385,15 +385,17 @@ describe('reference identity — duplicates in one payload', () => {
     }
     const room = new TestServerRoom('the-only-copy')
     for (const value of [
-      { room, box: new TestBox(room) },
-      { box: new TestBox(room), room },
+      { room, box: new TestBox(room), otherBox: new TestBox(room) },
+      { box: new TestBox(room), otherBox: new TestBox(room), room },
     ]) {
       const extensions = [serverType, boxReplacer] as ReplacerType<TypeContract, ServerReplacerContext>[]
       const body = createServerHarness(extensions).serialize(value)
       expect(body.split('the-only-copy').length - 1).toBe(1)
       const client = createClientHarness([clientType, boxReviver] as ReviverType<TypeContract, ClientReviverContext>[])
-      const parsed = client.parseBody(body) as { room: unknown; box: Box }
+      const parsed = client.parseBody(body) as { room: unknown; box: Box; otherBox: Box }
       expect(parsed.box.room).toBe(parsed.room)
+      expect(parsed.otherBox.room).toBe(parsed.room)
+      expect(parsed.otherBox).not.toBe(parsed.box)
     }
   })
 

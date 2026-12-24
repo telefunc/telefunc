@@ -396,8 +396,10 @@ class RoomModel {
   /** Applies updates in `seq` order (see `RoomMetaState.apply`), so every model
    *  converges; returns the ones applied. */
   applyRoomUpdate(update: RoomMetaUpdate): RoomMetaUpdate[] {
+    const wasEmpty = this.metaState.isEmpty
     const applied = this.metaState.apply(update)
-    if (applied.length > 0) this.bumpState()
+    const staysEmpty = wasEmpty && this.metaState.isEmpty
+    if (applied.length > 0 && !staysEmpty) this.bumpState()
     return applied
   }
 

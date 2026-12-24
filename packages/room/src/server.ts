@@ -3,6 +3,7 @@
 import { config, type ReplacerType, type ServerReplacerContext, type TypeContract } from 'telefunc'
 import { OpeningRoom } from './server/OpeningRoom.js'
 import { loadedRoomServer, type RoomServer } from './server/load.js'
+import { stubReplacement } from './server/stubReplacement.js'
 import {
   SERIALIZER_PREFIX_ROOM,
   SERIALIZER_PREFIX_ROOM_PARTICIPANT,
@@ -38,22 +39,7 @@ const openingRoomReplacer: ReplacerType<
 > = {
   prefix: SERIALIZER_PREFIX_ROOM,
   detect: (value): value is OpeningRoom => OpeningRoom.isOpeningRoom(value),
-  replace(room, context) {
-    const { validators, page, maxFrameBytes } = context
-    const end = context.createBroadcastChannel()
-    const metadata = room._openStub({
-      end,
-      publishShield: validators.get('data'),
-      presenceShield: validators.get('presence'),
-      page,
-    })
-    if (maxFrameBytes) metadata.maxFrameBytes = maxFrameBytes
-    return {
-      metadata,
-      close: async () => void (await end.close()),
-      abort: (abortError) => end.abort(abortError.abortValue),
-    }
-  },
+  replace: (room, context) => stubReplacement(context, (endpoint) => room._openStub(endpoint)),
 }
 
 config.extensions.push({

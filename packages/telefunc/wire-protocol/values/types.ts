@@ -95,6 +95,9 @@ type ReviverType<C extends TypeContract = TypeContract, Context = unknown> = {
     context: Context,
   ): {
     value: C['result']
+    /** The page gets `value` itself, for a library that compares its own objects by identity. `close` runs once `value`
+     *  is collected, so nothing that outlives it may hold it: not `close`, `abort` or a listener. */
+    unwrapped?: true
     close: () => Promise<void> | void
     abort: (abortError: AbortError) => void
     /** Takes what runs once nothing is left for `close` to do. */
