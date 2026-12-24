@@ -29,11 +29,6 @@ type Settings = {
 /** The settings a session starts with. */
 const START: Settings = { role: LOGIN, searchPath: 'default', diverged: false }
 
-/** What the sessions of one connection share (`holds()`): the settings committed on it, how many of them hold it, and
- *  whether one of those changed its settings: until they let go, another session's statement may run before or after
- *  a change, or what undoes it. */
-type Committed = { settings: Settings; holders: number; unsettled: boolean }
-
 /** The connections of a pool: how many of them have settings that differ for good from how sessions start, and
  *  whether they all may (`always`): a statement changed how sessions start, or one changed the settings of a connection
  *  the capture can't tell apart from the others. */
@@ -74,8 +69,8 @@ class ConnectionSession {
   /** How far the connection's change log was read (`Engine.changeLog`): the count its rows were read up to, once set
    *  up for the catalog of `generation`. */
   changeLog: { generation: number; upTo: number } | undefined
-  private committed: Committed = { settings: START, holders: 0, unsettled: false }
-  private isHolder = false
+  /** The settings committed on the connection. */
+  private committed: { settings: Settings } = { settings: START }
   private transaction: OpenTransaction | undefined
   private readonly owner: SessionOwner
   /** The pool of the connection: its own, or any of the pool's (postgres.js, which doesn't tell which). */
@@ -89,30 +84,15 @@ class ConnectionSession {
     this.pool = { of: pool, connection }
   }
 
-  /** Has the connection of `session` to itself until `letGo()`: what one commits, the other's statements run with. */
-  holds(session: ConnectionSession): void {
+  /** Both sessions are the same connection's: what one commits, the other's statements run with. */
+  sharesConnection(session: ConnectionSession): void {
     this.committed = session.committed
-    this.committed.holders++
-    this.isHolder = true
-  }
-
-  letGo(): void {
-    if (!this.isHolder) return
-    this.isHolder = false
-    this.committed.holders--
-    if (this.committed.holders === 0) this.committed.unsettled = false
   }
 
   /** The connection closed, and a new one takes its place: its transaction rolled back, its settings are gone. */
   replaced(): void {
     this.rollback()
     this.commitSettings(START)
-    this.committed = { settings: START, holders: 0, unsettled: false }
-  }
-
-  /** Whether a statement's settings are those of a session that holds the connection now, or what it leaves. */
-  private isUnsettled(): boolean {
-    return this.committed.unsettled && !this.isHolder
   }
 
   /** The connection closed: its settings are no longer among its pool's. */
@@ -136,7 +116,6 @@ class ConnectionSession {
 
   /** The role the connection's statements run as now; `null` when unknown. */
   role(): string | null {
-    if (this.isUnsettled()) return null
     const { role } = this.current()
     if (role !== LOGIN) return role
     return this.inherits() ? null : this.owner.login()
@@ -146,7 +125,6 @@ class ConnectionSession {
    *  the one they start as: it may name the role's own schema (`$user`), or schemas only some roles may use; and on a
    *  connection standing for any of its pool's, once a statement changed one's settings for good. */
   searchPath(): SearchPath {
-    if (this.isUnsettled()) return 'unknown'
     const { role, searchPath } = this.current()
     if (searchPath !== 'default') return searchPath
     const asStarted = !this.inherits() && (role === LOGIN || role === this.owner.login())
@@ -168,7 +146,7 @@ class ConnectionSession {
   /** Whether a read on the connection answers as on any connection of the database whose settings no statement
    *  changed. */
   answersAsOthers(): boolean {
-    return this.diverged() === 'no' && !this.pool?.of.always && !this.isUnsettled()
+    return this.diverged() === 'no' && !this.pool?.of.always
   }
 
   record(changes: Change[]): void {
@@ -320,7 +298,6 @@ class ConnectionSession {
 
   /** A setting set for good replaces its value set `LOCAL`. */
   private setForGood(set: Partial<Settings>): void {
-    if (this.isHolder) this.committed.unsettled = true
     const transaction = this.transaction
     if (!transaction) {
       this.commitSettings({ ...this.committed.settings, ...set })
