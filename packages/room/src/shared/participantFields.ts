@@ -94,9 +94,9 @@ function defineParticipantField<T>(name: string, field: ParticipantField<T>): vo
   })
 }
 
-/** `me[name]()`, for a package whose types add it to `LocalParticipant`. */
+/** `me[name]()`, for a package whose types add it to `LocalParticipant`. A second copy of the package keeps the first's. */
 function defineOwnMethod(name: string, method: OwnMethod): void {
-  ownMethods[name] = method
+  ownMethods[name] ??= method
 }
 
 /** As `room.onPresence()`, also for a `me` returned without its room. */
