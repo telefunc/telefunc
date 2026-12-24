@@ -1,11 +1,10 @@
 export { OpeningRoom }
 
-import { type BroadcastEndOwner, markHandled } from 'telefunc/__internal'
+import { markHandled, toError } from 'telefunc/__internal'
 import type { RoomSnapshotMetadata } from '../shared/protocol.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { reportRoomError } from './common/reportRoomError.js'
 import type { RoomHandle } from './RoomHandle.js'
-import type { RoomStub } from './RoomStub.js'
 import type { StubEndpoint } from './pageRequests.js'
 import type { Room } from '../types.js'
 assertIsNotBrowser()
@@ -30,51 +29,36 @@ class OpeningRoom {
     return value !== null && typeof value === 'object' && OPENING_ROOM_BRAND in value
   }
 
-  /** Runs `act` on the room once open, before anything a page sent reaches it. */
+  /** Runs `act` on the room once open, before its page reaches it. */
   _onceOpen(act: (room: Room) => void): void {
-    this.opening = this.opening.then((opened) => {
+    const { opening } = this
+    const acted = async () => {
+      const opened = await opening
       act(opened.room)
       return opened
-    })
-    void markHandled(this.opening)
+    }
+    this.opening = markHandled(acted())
   }
 
-  /** A client's view of the room, empty until it is open. What its page sends before waits for the room, in order, and
-   *  the page then gets the room's meta and members as events. */
+  /** A client's view of the room: an empty one, whose page attaches once the room is open. */
   _openStub(endpoint: StubEndpoint & { page: string }): RoomSnapshotMetadata {
     const { end } = endpoint
-    const stub = this.opening.then(({ handle }) => {
-      stopListening()
-      return handle.openStubLate({ ...endpoint, grantedHidden: new Set() })
-    })
-    end.setOwner(ownerOnceOpen(stub))
-    const stopListening = end.listen(async (message) => await (await stub)._onPageMessage(message))
-    stub.catch((err: Error) => {
-      reportRoomError(err)
-      end.endSubscriptionFailed(err)
-    })
+    end._ready = this.openStub(endpoint)
     // Before every stored meta, the initial one included
     const metaSeq = -1
     return { channelId: end.id, roomId: this.id, meta: [], closed: false, metaSeq, members: [] }
   }
-}
 
-/** Hands `stub` what its page sends before it is there. */
-function ownerOnceOpen(stub: Promise<RoomStub>): BroadcastEndOwner {
-  async function attach() {
-    let opened: RoomStub
+  private async openStub(endpoint: StubEndpoint & { page: string }): Promise<void> {
+    const { end } = endpoint
     try {
-      opened = await stub
-    } catch {
-      return // `_openStub()` ends the page's view
+      const { handle } = await this.opening
+      // Its response failed, or its page left
+      if (end.isClosed) return
+      handle.openStubLate({ ...endpoint, grantedHidden: new Set() })
+    } catch (err) {
+      reportRoomError(err)
+      end.endSubscriptionFailed(toError(err))
     }
-    opened._onPageAttach()
-  }
-  return {
-    _onPagePublish: async (serialized) => await (await stub)._onPagePublish(serialized),
-    _onPagePublishBinary: async (data) => await (await stub)._onPagePublishBinary(data),
-    _onPageSubscription: async (kind, on) => (await stub)._onPageSubscription(kind, on),
-    _onPageWantParts: async (parts) => (await stub)._onPageWantParts(parts),
-    _onPageAttach: () => void attach(),
   }
 }

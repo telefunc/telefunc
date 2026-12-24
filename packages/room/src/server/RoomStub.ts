@@ -130,7 +130,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
     this.grantedHidden = grantedHidden
     this.end = end
     end.setOwner(this)
-    end.listen((message) => this._onPageMessage(message))
+    end.listen((message) => receiveFromPage(end, () => this.receive(message)))
     end.onClose(() => {
       this.dmReplies.drop()
       // Its members leave once the replies are out, so each sender learns that its
@@ -185,10 +185,6 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   }
 
   // Client requests
-
-  _onPageMessage(message: unknown): Promise<RoomResult> | undefined {
-    return receiveFromPage(this.end, () => this.receive(message))
-  }
 
   /** A request, sent with an ack, answers with its result; a declaration,
    *  sent without one, applies at once. */

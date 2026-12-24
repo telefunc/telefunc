@@ -186,8 +186,12 @@ function guard(room: Room | OpeningRoom, guards: RoomGuards): void {
  *  can't do later. Its page gets a `Room`; on the server only `Room.guard()` accepts it. */
 function open(id: string, options?: RoomOptions): OpeningRoom {
   const normalized = normalizeRoomOptions(options)
-  const opening = loadRoomServer().then((server) => server.openRoomHandle(id, normalized))
-  return new OpeningRoom(id, opening)
+  return new OpeningRoom(id, openRoomHandle(id, normalized))
+}
+
+async function openRoomHandle(id: string, options: NormalizedRoomOptions) {
+  const server = await loadRoomServer()
+  return await server.openRoomHandle(id, options)
 }
 
 type NormalizedRoomOptions = { meta: RoomMeta; emptyTimeout: number; departureTimeout: number }

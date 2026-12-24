@@ -171,7 +171,16 @@ class ResponseValues {
       return
     }
     channel._validators = this.validatorsOf(channel)
+    if (channel._ready) void this.carryOnceReady(channel, channel._ready)
+    else carryChannel(channel, requestContext)
+  }
+
+  private async carryOnceReady(channel: ServerChannel<any, any>, ready: Promise<void>): Promise<void> {
+    const { requestContext } = this.run
+    const release = requestContext.trackPending()
+    await ready
     carryChannel(channel, requestContext)
+    release()
   }
 
   private stage(staged: Staged): void {
