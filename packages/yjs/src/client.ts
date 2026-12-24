@@ -57,6 +57,7 @@ const awarenessReviver: ReviverType<AwarenessContract<AwarenessRoom>, ClientRevi
 
     return {
       value: awareness,
+      // Its doc holds the awareness itself, so a page that keeps only the doc stays online
       unwrapped: true,
       close: () => context.closeValue(room),
       abort: destroy,

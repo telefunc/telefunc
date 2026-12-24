@@ -25,16 +25,15 @@ class OtherServers {
   ) {
     this.key = `yjs:${doc.guid}`
     const unsubscribe = Broadcast.subscribeBinary(this.key, (message) => this.receive(message), {
-      onOpen: () => void this.syncWithEveryone(),
+      onOpen: () => void this.send(EVERY_SERVER, stateVectorMessage(doc)),
     })
     this.unsubscribe = unsubscribe
     unsubscribe.opened.catch(onUnreachable)
   }
 
   publish(edits: Uint8Array): void {
-    if (this.known.size === 0) return
     if (this.behind) void this.syncWithEveryone()
-    else void this.send(EVERY_SERVER, edits)
+    else if (this.known.size > 0) void this.send(EVERY_SERVER, edits)
   }
 
   leave(): void {
@@ -53,6 +52,7 @@ class OtherServers {
       return
     }
     this.known.add(from)
+    if (this.behind) void this.syncWithEveryone()
     const answer = readMessage(this.doc, decoder, { origin: Broadcast })
     if (!answer) return
     void this.send(from, answer)
@@ -69,7 +69,7 @@ class OtherServers {
   }
 
   /** Asks everyone for what this server lacks, and they ask back for what they lack. Where that fails too, the next edit
-   *  or the subscription's next opening asks again. */
+   *  here or message from another server asks again, as does the subscription's next opening. */
   private async syncWithEveryone(): Promise<void> {
     try {
       await this.publishFrame(EVERY_SERVER, stateVectorMessage(this.doc))
