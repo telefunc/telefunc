@@ -1,7 +1,8 @@
 export { pumpClientProducerToChannel }
 
 import { textEncoder } from '../../../wire/envelope.js'
-import { ClientChannel, type ConnectionOptions } from '../../../channel/client/ClientChannel.js'
+import { ClientChannel } from '../../../channel/client/ClientChannel.js'
+import type { ClientConnectionOptions } from '../../../channel/client/ClientConnection.js'
 import type { StreamingProducer } from '../../types.js'
 import { randomUuid } from '../../../../utils/randomUuid.js'
 import { pumpToChannel } from '../../sendChunks.js'
@@ -12,7 +13,7 @@ const NO_DETAIL = textEncoder.encode('{}')
 /** Opens a ClientChannel for a producer, pumps its chunks to the server, and returns its metadata and lifetime handles. */
 function pumpClientProducerToChannel(
   createProducer: () => StreamingProducer,
-  connection: ConnectionOptions,
+  connection: ClientConnectionOptions,
   channelId = randomUuid(),
 ) {
   // Opened first: on warm calls, a full connection rejects before locking the stream.

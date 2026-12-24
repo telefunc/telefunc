@@ -2,6 +2,7 @@ export {
   navigate,
   reconnectAtFullDelay,
   withPacedLink,
+  retryOnNetworkChange,
   expectServerError,
   getResult,
   countConnections,
@@ -12,10 +13,15 @@ export {
   holdTelefuncFin,
 }
 
-import { page, getServerUrl, expectLog, sleep } from '@brillout/test-e2e'
-import type { Page, Response, WebSocket } from 'playwright-chromium'
+import { page, getServerUrl, expectLog, sleep, autoRetry } from '@brillout/test-e2e'
+import type { Page, Request, Response, WebSocket } from 'playwright-chromium'
+import { execSync } from 'node:child_process'
+import { dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { startFaultyLink, type FaultyLink } from './faulty-link'
 import { cutWire } from './control'
+
+const playgroundDir = dirname(fileURLToPath(import.meta.url))
 
 declare global {
   interface Window {
@@ -30,16 +36,30 @@ declare global {
 const REDIS_TOOK_REFUSED_KEY =
   "Redis took a subscription its channel permissions should refuse: check the ACL pattern in pages/publish/refuseChannels.ts against the channel names Telefunc's Redis transport subscribes to"
 
-/** The server logged `error`: on its stderr, or under Docker on compose's stdout, each line prefixed with the container's
- *  name. */
-function expectServerError(error: string, inDocker: boolean) {
-  expectLog(error, {
-    filter: (log) =>
-      inDocker
-        ? log.logSource === 'stdout' &&
-          log.logText.split('\n').some((line) => line.includes(error) && /^playground-[a-z]-\d+ +\| /.test(line))
-        : log.logSource === 'stderr',
-  })
+/** The server logged `error` (text it contains, or a pattern over lines in a row), by now or soon. Its output may reach
+ *  the test after the page saw the outcome. Outside Docker it is searched in each write to the server's stderr, one per
+ *  logged error. Under Docker the test gets compose's stdout in chunks that may cut a line or an error, so it is
+ *  searched in each playground container's output as Docker keeps it. */
+async function expectServerError(error: string | RegExp, inDocker: boolean): Promise<void> {
+  if (!inDocker) return autoRetry(() => expectLog(error, { filter: (log) => log.logSource === 'stderr' }))
+  const logged = (output: string) => (typeof error === 'string' ? output.includes(error) : error.test(output))
+  // Not `autoRetry()`: it counts its timeout in tries of 100 ms, and each look here runs `docker compose`.
+  const giveUp = Date.now() + 30_000
+  while (!playgroundOutputs().some(logged)) {
+    if (Date.now() > giveUp) throw new Error(`No playground container logged ${String(error)}`)
+    await sleep(500)
+  }
+}
+
+/** Each playground container's output, stdout and stderr, its lines whole and each stream's in order. */
+function playgroundOutputs(): string[] {
+  // A whole run's output may pass `execSync`'s 1 MiB default.
+  const docker = (args: string) =>
+    execSync(`docker compose ${args}`, { cwd: playgroundDir, encoding: 'utf8', maxBuffer: 64 << 20 })
+  return docker('config --services')
+    .split('\n')
+    .filter((service) => service.startsWith('playground-'))
+    .map((service) => docker(`logs --no-color --no-log-prefix ${service}`))
 }
 
 /** The page's reconnects wait the whole of each delay their random part is drawn from, 500 ms the first, until it
@@ -91,6 +111,30 @@ async function navigate(url: string, options?: Parameters<typeof page.goto>[1], 
 const NAVIGATE_ATTEMPTS = 4
 const HYDRATION_TIMEOUT = 5_000
 const NAVIGATE_RETRY_DELAY = 500
+
+/**
+ * Runs `attempt` again, as `navigate()` does a navigation, if the runner's network changes under one of the page's
+ * requests. Docker's last interfaces settle about two seconds after the stack starts, and Chromium then fails what is in
+ * flight with `ERR_NETWORK_CHANGED`, so a page call made at that moment never answers. `attempt` stops waiting for its
+ * answer once `cut()` is true.
+ */
+async function retryOnNetworkChange(attempt: (cut: () => boolean) => Promise<void>) {
+  for (let left = NAVIGATE_ATTEMPTS; left > 0; left--) {
+    let cut = false
+    const onFailed = (request: Request) => {
+      if (request.failure()?.errorText === 'net::ERR_NETWORK_CHANGED') cut = true
+    }
+    page.on('requestfailed', onFailed)
+    try {
+      await attempt(() => cut)
+    } finally {
+      page.off('requestfailed', onFailed)
+    }
+    if (!cut) return
+    await sleep(NAVIGATE_RETRY_DELAY)
+  }
+  throw new Error(`The network changed under each of ${NAVIGATE_ATTEMPTS} attempts`)
+}
 
 /** Loads the channel page through a proxy that paces its connections as `link`, then runs `run`. */
 async function withPacedLink<T>(link: Parameters<FaultyLink['pace']>[0], run: () => Promise<T>): Promise<T> {

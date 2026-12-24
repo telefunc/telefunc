@@ -311,9 +311,16 @@ function testMaxMemory(lane: LaneView) {
     await page.click('#channel-test-broadcast-away-shared')
     await autoRetry(
       async () => {
-        const { received, closed } = defined((await stateOf()).broadcastAwayShared, 'broadcastAwayShared')
+        const { received, firstBytes, closed } = defined((await stateOf()).broadcastAwayShared, 'broadcastAwayShared')
         expect(closed).deep.equal(['open', 'open'])
-        expect(received).deep.equal([[18], [18]])
+        expect(received).deep.equal([
+          [1, 19, 20],
+          [1, 19, 20],
+        ])
+        expect(firstBytes).deep.equal([
+          [0, 0, 0],
+          [0, 0, 0],
+        ])
       },
       { timeout: 30_000 },
     )
@@ -421,6 +428,23 @@ function testMaxMemory(lane: LaneView) {
     })
   }
 
+  test('channel: an upload skips the cancelled first file, streams the later files, and leaves room for an answer', async () => {
+    await navigate(`${getServerUrl()}/channel`)
+    await page.click('#channel-test-kept-upload')
+    await autoRetry(
+      async () => {
+        const result = defined((await stateOf()).keptUpload, 'keptUpload')
+        expect(result).deep.equal({
+          next: 'hello',
+          answer: `${512 * 1024} bytes`,
+          second: 'bytes match',
+          third: `read ${1536 * 1024} bytes`,
+        })
+      },
+      { timeout: 30_000 },
+    )
+  })
+
   // Each page's link carries 4 KB/s, so of 340 sends of 15 KiB to it next to nothing reaches the page: what the server
   // sends waits in its memory, or is refused.
   test('channel: four pages that read nothing of what the server sends them hold no more than maxMemory together on the server', async () => {
@@ -458,5 +482,7 @@ function testMaxMemory(lane: LaneView) {
       await page.goto('about:blank')
       await proxy.close()
     }
+    // Those pages are gone for good. Release the replay kept for their reconnect window.
+    await runServerAction('unreadSendsGone')
   })
 }

@@ -31,6 +31,7 @@ function createPeer(frames: Uint8Array[]) {
       lossyFallsBehind: () => false,
       wakeOnRoom() {},
       demand() {},
+      terminate() {},
       waitingPublishes: () => 0,
       dropUngiven: () => 0,
       dropWaitingPublishes() {},

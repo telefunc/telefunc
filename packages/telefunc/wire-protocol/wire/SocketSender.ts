@@ -253,8 +253,10 @@ class SocketSender implements WireQueue {
   private handWhole(head: Uint8Array<ArrayBuffer>, body: Uint8Array<ArrayBuffer> | undefined): void {
     this.gather(head, true)
     if (body === undefined) return
-    // Every subscriber's wire sends this same body: it goes alone, so no message copies it.
-    if (isPublishBody(body[0])) {
+    // Every subscriber's wire sends this same body: where the socket sends it uncopied,
+    // it goes alone. Under a copy cap it goes alone too, so its copy is charged before
+    // the next publish takes that room.
+    if (isPublishBody(body[0]) && (!this.copiesOnSend || Number.isFinite(this.owner.copyRoom?.()))) {
       this.flush()
       this.counted(body)
       return this.give(body, false)
@@ -420,8 +422,8 @@ class SocketSender implements WireQueue {
     return this.mux.publishesOf(ix)
   }
 
-  dropWaitingPublishes(ix: number, keep: number, upTo?: number): void {
-    this.mux.dropPublishes(ix, keep, upTo)
+  dropWaitingPublishes(ix: number, seqs: readonly number[]): void {
+    this.mux.dropPublishes(ix, seqs)
   }
 
   dropWaitingFrom(ix: number, from: 'publish' | 'start'): void {

@@ -5,6 +5,7 @@ import { assert, assertUsage } from '../../utils/assert.js'
 import { isObject } from '../../utils/isObject.js'
 import { getRichCode, loadRichCode, type RichClientCode } from '../../wire-protocol/values/client/code.js'
 import type { ReviverType, TypeContract, ClientReviverContext } from '../../wire-protocol/values/types.js'
+import type { LazyResponseTypes } from '../extensions.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../../wire-protocol/wire/requestKind.js'
 import { makeAbortError, throwAbortError, throwBugError } from './errors.js'
 import { getConnectionOptions } from './getConnectionOptions.js'
@@ -43,6 +44,7 @@ type CallContext = {
   requestCloseHandlers: CloseHandler[]
   openPending: (() => Promise<void>) | null
   extensionResponseTypes: ReviverType<TypeContract, ClientReviverContext>[]
+  extensionLazyResponseTypes: LazyResponseTypes[]
   connectionKey?: string
   channelIdleTimeout?: number
 }
@@ -145,7 +147,7 @@ async function parseResult(response: Response, callContext: CallContext): Promis
   }
 
   const body = await response.text()
-  if (mayContainWireType(body, callContext.extensionResponseTypes)) {
+  if (mayContainWireType(body, callContext)) {
     const rich = await loadResultCode(response, callContext)
     return rich.reviveResponse(body, callContext, connection, null)
   }
@@ -167,9 +169,12 @@ async function loadResultCode(response: Response, { abort }: CallContext): Promi
 }
 
 /** Also true for an app string that holds a prefix. */
-function mayContainWireType(body: string, extensionTypes: CallContext['extensionResponseTypes']): boolean {
+function mayContainWireType(body: string, callContext: CallContext): boolean {
   if (body.includes(SERIALIZER_PREFIX_START)) return true
-  for (const { prefix } of extensionTypes) {
+  for (const { stem } of callContext.extensionLazyResponseTypes) {
+    if (body.includes(stem)) return true
+  }
+  for (const { prefix } of callContext.extensionResponseTypes) {
     const literal = prefix.replace(ESCAPABLE_TAIL, '')
     if (body.includes(literal)) return true
   }

@@ -5,17 +5,17 @@ import { onPublish, onSubscribe } from './RefusedPresence.telefunc'
 
 function Page() {
   const [key] = useState(() => `refused-presence:${Math.random()}`)
-  const [state, setState] = useState<{ openedRejected: boolean; published: boolean; received: string[] | null }>({
-    openedRejected: false,
+  const [state, setState] = useState<{ published: boolean; opened: string | null; received: string[] | null }>({
     published: false,
+    opened: null,
     received: null,
   })
   const [hydrated, setHydrated] = useState(false)
   useEffect(() => setHydrated(true), [])
 
   const subscribe = async () => {
-    const { openedRejected, published } = await onSubscribe(key)
-    setState((s) => ({ ...s, openedRejected, published }))
+    const { opened } = await onSubscribe(key)
+    setState((s) => ({ ...s, published: true, opened }))
   }
 
   const publish = async () => {

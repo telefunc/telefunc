@@ -43,6 +43,7 @@ export type {
 
 import type { ServerChannel } from '../channel/server/ServerChannel.js'
 import type { ServerBroadcast } from '../channel/server/ServerBroadcast.js'
+import type { ServerBroadcastEnd } from '../channel/server/ServerBroadcastEnd.js'
 import type { ClientChannel } from '../channel/client/ClientChannel.js'
 import type { ClientBroadcast } from '../channel/client/ClientBroadcast.js'
 import type { AbortError } from '../../shared/Abort.js'
@@ -150,13 +151,10 @@ type ClientReviverContext = {
     ack?: boolean
     maxFrameBytes?: number
   }): ClientChannel<ClientToServer, ServerToClient>
-  createBroadcast<T = unknown>(opts: {
-    channelId: string
-    key: string
-    lossy?: true
-    maxFrameBytes?: number
-  }): ClientBroadcast<T>
+  createBroadcastChannel<T = unknown, Publish = T>(opts: BroadcastContract['metadata']): ClientBroadcast<T, Publish>
   receiveStream(metadata: StreamingMetadata): StreamSource
+  /** Gives a derived value its owner's explicit-close lifetime without changing its identity. */
+  shareLifecycle(child: object, owner: object): void
 }
 
 /** Context for all server-side request revivers (File/Blob + Function + ReadableStream). */
@@ -176,14 +174,14 @@ type ServerReviverContext = {
 
 /** Context for all server-side response replacers (streaming + placeholder). */
 type ServerReplacerContext = {
-  /** The largest wire frame the adapter accepts, where it sets a smaller limit. */
-  maxFrameBytes?: number
   createChannel<ClientToServer = unknown, ServerToClient = unknown>(opts?: {
     ack?: boolean
   }): ServerChannel<ClientToServer, ServerToClient>
   /** Registers a channel with the response lifecycle: the response carries it, with its shield validators, once
    *  serialized. */
   registerChannel(channel: ServerChannel<any, any>): void
+  /** Creates and registers the server end of a page's `ClientBroadcast`. */
+  createBroadcastChannel(): ServerBroadcastEnd
   sendStream(
     createProducer: () => StreamingProducer,
     options?: { eager: true },
@@ -196,6 +194,16 @@ type ServerReplacerContext = {
    *  Replacers pick the names relevant to their data flow. Each returns `true` on success or an error
    *  string — call sites decide the action (throw, drop, ...). */
   validators: ShieldValidators
+  /** One store per response, shared by every replacer in it; `init` runs
+   *  on the first call for `key`. */
+  responseState<T>(key: symbol, init: () => T): T
+  /** The page the response goes to: the session its client names in every call, one per
+   *  tab and `telefuncUrl`. A request that names no session is a page of its own.
+   *  Opaque: compare it, and nothing else. */
+  readonly page: string
+  /** The largest WebSocket message the runtime accepts, where it caps them (Cloudflare);
+   *  a channel's metadata tells the page. */
+  maxFrameBytes: number | undefined
 }
 
 /** How a value sent over a channel ends. */
@@ -276,7 +284,7 @@ type ChannelContract = TypeContract<
 type BroadcastContract = TypeContract<
   ServerBroadcast,
   ClientBroadcast,
-  { channelId: string; key: string; lossy?: true; maxFrameBytes?: number }
+  { channelId: string; key: string; maxFrameBytes?: number }
 >
 
 type FunctionContract = TypeContract<
