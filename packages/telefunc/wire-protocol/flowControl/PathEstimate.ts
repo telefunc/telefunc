@@ -16,6 +16,7 @@ import {
 import { encode, type Demand, type Receipt } from '../wire/frame.js'
 import { SEQ_SPAN } from '../wire/header.js'
 import { assertProtocol } from '../wire/protocolViolation.js'
+import { RecentLeast } from './RecentLeast.js'
 
 /** How a mark goes: a `prompt` that its receiver answers as it reads it, an `ask` of credit or
  *  room run out, which a sender waits on, or one that `ride`s whatever its receiver sends
@@ -618,21 +619,5 @@ class PathEstimate {
     let carried = 0
     if (this.rounds.some((round) => round.pathBound)) carried = bytes / this.capacity
     return now - oldestAt + carried > this.round + this.feedbackGap + LOSSY_CONFIRM_SLACK_MS
-  }
-}
-
-/** The least of the values of the last `LOSSY_RTT_WINDOW_MS`. */
-class RecentLeast {
-  /** The values of the window that no later one undercuts, least first. */
-  private readonly values: { value: number; at: number }[] = []
-
-  get least(): number {
-    return this.values[0]?.value ?? Number.POSITIVE_INFINITY
-  }
-
-  add(value: number, at: number): void {
-    while ((this.values[0]?.at ?? at) < at - LOSSY_RTT_WINDOW_MS) this.values.shift()
-    while ((this.values.at(-1)?.value ?? Number.NEGATIVE_INFINITY) >= value) this.values.pop()
-    this.values.push({ value, at })
   }
 }

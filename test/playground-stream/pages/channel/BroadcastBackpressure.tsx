@@ -3,6 +3,7 @@ export {
   BroadcastOverflow,
   BroadcastBehind,
   LossyKeepsUp,
+  LossyBeforePlain,
   LossyTicker,
   BroadcastBehindCloses,
   BroadcastAwayShared,
@@ -14,6 +15,7 @@ import React from 'react'
 import { onChannelPublishesBehind, onChannelLossyTicker } from './Channel.telefunc'
 import { onBroadcastKeys } from './MaxMemory.telefunc'
 import { openChannel } from './openChannel'
+import { byteAt } from '../../../checked'
 
 type BroadcastBackpressureState = {
   publishesBehind: {
@@ -35,6 +37,7 @@ type BroadcastBackpressureState = {
     reconnected: { receipts: number; last: string }
   } | null
   lossyKeepsUp: { fromServer: number; fromPage: number; last: string } | null
+  lossyBeforePlain: 'listening' | { received: unknown[]; seqsAhead: number[] } | null
   lossyTicker: { received: number; last: number | undefined; worstMs: number; closed: string | null } | null
   broadcastBehindCloses: {
     seqsAhead: number[]
@@ -42,7 +45,7 @@ type BroadcastBackpressureState = {
     pastMemory: { seqsAhead: number[]; closeErr: string }
     across: { publish: string; received: number; closeErr: string }
   } | null
-  broadcastAwayShared: { received: number[][]; closed: string[] } | null
+  broadcastAwayShared: { received: number[][]; firstBytes: number[][]; closed: string[] } | null
   broadcastKeys: { publish: string; firstClosed: string; secondReceived: string[]; secondClosed: boolean } | null
 }
 
@@ -51,6 +54,7 @@ const initialBroadcastBackpressureState: BroadcastBackpressureState = {
   broadcastOverflow: null,
   broadcastBehind: null,
   lossyKeepsUp: null,
+  lossyBeforePlain: null,
   lossyTicker: null,
   broadcastBehindCloses: null,
   broadcastAwayShared: null,
@@ -192,7 +196,9 @@ function BroadcastBehind({ show }: { show: Show }) {
     // The page's own 20 publishes at once, each its ordinal at the same size, and the last the server's subscription got.
     const publishOrdinals = async (from: number) => {
       const receipts = await Promise.all(
-        Array.from({ length: 20 }, (_, n) => broadcast.publish(`${from + n}:`.padEnd(256 * 1024, 'x'))),
+        Array.from({ length: 20 }, (_, n) =>
+          broadcast.publish(`${from + n}:`.padEnd(256 * 1024, 'x'), { lossy: true }),
+        ),
       )
       return {
         receipts: new Set(receipts.map((receipt) => receipt.seq)).size,
@@ -253,7 +259,7 @@ function LossyKeepsUp({ show }: { show: Show }) {
     await control.send(100, { ack: true })
     for (let i = 0; i < 30 && fromServer < 100; i++) await new Promise((resolve) => setTimeout(resolve, 100))
     const receipts = await Promise.all(
-      Array.from({ length: 100 }, (_, n) => broadcast.publish(`${n}:`.padEnd(4096, 'x'))),
+      Array.from({ length: 100 }, (_, n) => broadcast.publish(`${n}:`.padEnd(4096, 'x'), { lossy: true })),
     )
     const fromPage = new Set(receipts.map((receipt) => receipt.seq)).size
     let last = await control.send('last', { ack: true })
@@ -274,6 +280,48 @@ function LossyKeepsUp({ show }: { show: Show }) {
       className="px-3 py-1.5 text-sm rounded bg-sky-700 text-white hover:bg-sky-800"
     >
       Lossy Broadcast On A Link That Keeps Up
+    </button>
+  )
+}
+
+function LossyBeforePlain({ show }: { show: Show }) {
+  async function testLossyBeforePlain() {
+    show({ lossyBeforePlain: null })
+    const { broadcast, control } = await openChannel(() => onChannelPublishesBehind(1024))
+    const received: unknown[] = []
+    const seqsAhead: number[] = []
+    let firstSeq: number | undefined
+    const newestArrived = new Promise<void>((resolve) =>
+      broadcast.subscribe((message, info) => {
+        firstSeq ??= info.seq
+        received.push(message)
+        seqsAhead.push(info.seq - firstSeq)
+        if (message === 20) resolve()
+      }),
+    )
+    // While its connection is down, ten lossy publishes, a plain one and ten more: of each ten, only the newest waits to
+    // go, and the second ten can't take the place of the first.
+    broadcast.onDisconnect(() => {
+      for (let n = 1; n <= 10; n++) void broadcast.publish(n, { lossy: true })
+      void broadcast.publish('plain')
+      for (let n = 11; n <= 20; n++) void broadcast.publish(n, { lossy: true })
+    })
+    // A channel that never opened has no connection to lose: the test takes the page offline once it opened.
+    await broadcast.opened
+    show({ lossyBeforePlain: 'listening' })
+    await newestArrived
+    show({ lossyBeforePlain: { received, seqsAhead } })
+    control.close()
+  }
+
+  return (
+    <button
+      id="channel-test-lossy-before-plain"
+      type="button"
+      onClick={testLossyBeforePlain}
+      className="px-3 py-1.5 text-sm rounded bg-sky-700 text-white hover:bg-sky-800"
+    >
+      Lossy Publishes, Then A Plain One, From A Page That Is Away
     </button>
   )
 }
@@ -339,7 +387,7 @@ function BroadcastBehindCloses({ show }: { show: Show }) {
     const { broadcast, control } = await opened()
     const { seq: before } = await broadcast.publish('before the burst')
     const seqsAhead: number[] = []
-    // It closes, or, as a lossy one does, reads on up to the newest.
+    // It closes, or, where the publishes are lossy, reads on up to the newest.
     const ended = new Promise<string | null>((resolve) => {
       broadcast.onClose((err) => resolve(err?.name ?? 'none'))
       broadcast.subscribeBinary((_, info) => {
@@ -392,35 +440,51 @@ function BroadcastBehindCloses({ show }: { show: Show }) {
 function BroadcastAwayShared({ show }: { show: Show }) {
   async function testBroadcastAwayShared() {
     show({ broadcastAwayShared: null })
-    // Two lossy broadcasts on one key, with bodies of 1200 KiB: one fits the lane's 2 MiB, two don't.
+    // Two broadcasts on one key, with lossy bodies of 1200 KiB: one fits the lane's 2 MiB, two don't.
     const key = `away-shared:${crypto.randomUUID()}`
     const opened = () => openChannel(() => onChannelPublishesBehind(1200 * 1024, true, key))
     const pages = await Promise.all([opened(), opened()])
     const [{ broadcast, control }] = pages
     const { seq: before } = await broadcast.publish('before the disconnect')
     const closed = ['open', 'open']
-    // Its publish (1) is outstanding as its connection drops, and 17 bodies follow while it is away: each receives the
-    // newest (18), or closes.
+    // One shared body while attached, another while resuming and one follow-up once both pages read.
     const watched = pages.map(({ broadcast }, i) => {
       const got: number[] = []
-      const newest = new Promise<void>((resolve) => {
-        broadcast.subscribeBinary((_, info) => {
-          got.push(info.seq - before)
-          if (info.seq === before + 18) resolve()
-        })
-        broadcast.onClose((err) => {
-          closed[i] = err?.name ?? 'none'
-          resolve()
-        })
+      const firstBytes: number[] = []
+      const attached = Promise.withResolvers<void>()
+      const newest = Promise.withResolvers<void>()
+      const followUp = Promise.withResolvers<void>()
+      broadcast.subscribeBinary((bytes, info) => {
+        const ordinal = info.seq - before
+        got.push(ordinal)
+        firstBytes.push(byteAt(bytes))
+        if (i === 0) bytes[0] = 0xff
+        if (ordinal === 1) attached.resolve()
+        if (ordinal === 19) newest.resolve()
+        if (ordinal === 20) followUp.resolve()
       })
-      return { got, newest }
+      broadcast.onClose((err) => {
+        closed[i] = err?.name ?? 'none'
+        attached.resolve()
+        newest.resolve()
+        followUp.resolve()
+      })
+      return { got, firstBytes, attached: attached.promise, newest: newest.promise, followUp: followUp.promise }
     })
-    const received = watched.map(({ got }) => got)
-    const newest = watched.map(({ newest }) => newest)
+    await control.send(1, { ack: true })
+    await Promise.all(watched.map(({ attached }) => attached))
     await control.send('away', { ack: true })
     void broadcast.publish('across the disconnect').catch(() => {})
-    await Promise.all(newest)
-    show({ broadcastAwayShared: { received, closed } })
+    await Promise.all(watched.map(({ newest }) => newest))
+    await control.send(1, { ack: true })
+    await Promise.all(watched.map(({ followUp }) => followUp))
+    show({
+      broadcastAwayShared: {
+        received: watched.map(({ got }) => got),
+        firstBytes: watched.map(({ firstBytes }) => firstBytes),
+        closed,
+      },
+    })
     for (const { control } of pages) control.close()
   }
 

@@ -23,6 +23,8 @@ import { Fifo } from '../../../utils/Fifo.js'
 import { DeadlineTimer } from '../DeadlineTimer.js'
 
 type WireSenderOptions = {
+  /** Ends the wire for good, as a frame that breaks the protocol does. */
+  terminate: () => void
   wire: Wire
   transport: ServerTransport<unknown>
   /** The wire's ping interval, which sizes the frames it sends whole. */
@@ -41,6 +43,7 @@ type WireSenderOptions = {
  *  and once the wire closed it drops what they send. Its `ingress` reads what the page sends on the wire, and its
  *  RECEIPTs go through it. */
 class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
+  readonly terminate: () => void
   private readonly wire: Wire
   private readonly transport: ServerTransport<unknown>
   private readonly pingInterval: number
@@ -87,7 +90,8 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
   /** The channels' ends a close the server decides keeps for the transport, in their order (see `close`). */
   private readonly lastEnds: Uint8Array<ArrayBuffer>[] = []
 
-  constructor({ wire, transport, pingInterval, heldChannels, attaching, onPastBacklog }: WireSenderOptions) {
+  constructor({ terminate, wire, transport, pingInterval, heldChannels, attaching, onPastBacklog }: WireSenderOptions) {
+    this.terminate = terminate
     this.wire = wire
     this.transport = transport
     this.pingInterval = pingInterval
@@ -274,7 +278,8 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     mode.queue.seal(last)
   }
 
-  /** The RECONCILED goes ahead of what was held, and that follows, in order. */
+  /** The RECONCILED goes ahead of what was held, and that follows, in order; then
+   *  the lossy values that waited for it. */
   sendReconciled(reconciled: Uint8Array<ArrayBuffer>): void {
     if (this.admit(reconciled)) this.hand(reconciled)
     for (const frame of this.held.clear()) this.hand(frame)
@@ -286,10 +291,9 @@ class WireSender implements PeerSender, SocketSenderOwner, IngressOwner {
     return this.queue.waitingPublishes(ix) + this.held.publishesOf(ix)
   }
 
-  dropWaitingPublishes(ix: number, keep: number, upTo?: number): void {
-    const queued = this.queue.waitingPublishes(ix)
-    this.queue.dropWaitingPublishes(ix, keep, upTo)
-    this.held.dropPublishes(ix, Math.max(0, keep - queued), upTo === undefined ? undefined : upTo - queued)
+  dropWaitingPublishes(ix: number, seqs: readonly number[]): void {
+    this.queue.dropWaitingPublishes(ix, seqs)
+    this.held.dropPublishes(ix, seqs)
   }
 
   dropWaitingFrom(ix: number, from: 'publish' | 'start'): void {

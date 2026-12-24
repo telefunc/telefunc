@@ -1,7 +1,7 @@
 export { ChannelLifecycle }
 export type { ChannelLifecycleOwner, EndingFrame, EndingSide }
 
-import type { ChannelCloseCallback, ChannelCloseResult } from './channel.js'
+import { invokeChannelListener, type ChannelCloseCallback, type ChannelCloseResult } from './channel.js'
 import { ChannelClosedError, ChannelCloseUnknownError } from './channelErrors.js'
 import { END_CAUSE } from './endCause.js'
 import { assertProtocol } from '../wire/protocolViolation.js'
@@ -83,6 +83,9 @@ class ChannelLifecycle {
   private cleanup: 'idle' | 'running' | 'settled' = 'idle'
   private openListeners = new Listeners<() => void>()
   private didFireOpen = false
+  private disconnectListeners = new Listeners<() => void>()
+  private reconnectListeners = new Listeners<() => void>()
+  private isConnected = false
   private closeListeners = new Listeners<ChannelCloseCallback>()
   /** Counts pending cleanup callbacks and the active dispatch loop. */
   private runningCleanup = 0
@@ -122,6 +125,11 @@ class ChannelLifecycle {
     this.reconnectWindowMs = reconnectWindowMs
   }
 
+  /** It opened, and its peer hasn't gone away since, nor has it closed. */
+  get connected(): boolean {
+    return this.isConnected
+  }
+
   get ended(): boolean {
     return this.ending?.tag === 'ended'
   }
@@ -152,29 +160,57 @@ class ChannelLifecycle {
       if (this.ended) return () => {}
       return this.openListeners.add(callback, options)
     }
-    if (!options?.signal?.aborted) this.invokeOpenCallback(callback)
+    if (!options?.signal?.aborted) this.invokeCallback(callback)
     return () => {}
   }
 
+  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): void {
+    if (!this.closeFired) this.disconnectListeners.add(callback, options)
+  }
+
+  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): void {
+    if (!this.closeFired) this.reconnectListeners.add(callback, options)
+  }
+
+  /** Its peer attached: the onOpen callbacks run the first time, the
+   *  onReconnect ones after a disconnect. */
   fireOpen(): void {
-    if (this.didFireOpen) return
-    this.didFireOpen = true
-    this.openedDeferred?.resolve()
-    for (const { listener } of this.openListeners.list()) {
-      if (!listener) continue
-      if (this.invokeOpenCallback(listener)) break
+    if (this.didFireOpen) {
+      this.fireReconnect()
+      return
     }
+    this.didFireOpen = true
+    this.isConnected = true
+    this.openedDeferred?.resolve()
+    this.invokeAll(this.openListeners)
     this.openListeners.clear()
   }
 
-  private invokeOpenCallback(callback: () => void): boolean {
-    try {
-      const result = callback()
-      if (isPromise(result)) result.catch((err: unknown) => this.handleCallbackError(err))
-    } catch (err) {
-      return this.handleCallbackError(err)
+  /** Its peer attached again, also while closing: the onReconnect
+   *  callbacks run if it was disconnected. */
+  fireReconnect(): void {
+    if (!this.didFireOpen || this.isConnected || this.closeFired) return
+    this.isConnected = true
+    this.invokeAll(this.reconnectListeners)
+  }
+
+  /** Its peer went away, and may come back. */
+  fireDisconnect(): void {
+    if (!this.isConnected) return
+    this.isConnected = false
+    this.invokeAll(this.disconnectListeners)
+  }
+
+  /** Calls each of `listeners`, until one throws `Abort`. */
+  private invokeAll(listeners: Listeners<() => void>): void {
+    for (const { listener } of listeners.list()) {
+      if (!listener) continue
+      if (this.invokeCallback(listener)) return
     }
-    return false
+  }
+
+  private invokeCallback(callback: () => void): boolean {
+    return invokeChannelListener(callback, [], (err) => this.handleCallbackError(err)) === true
   }
 
   /** A callback's `Abort` aborts the channel: true where `err` is one. A send the callback made after the end raced
@@ -339,12 +375,15 @@ class ChannelLifecycle {
   /** Invoke close callbacks and wait for every async cleanup promise within the close deadline. */
   private fireClose(err: Error | undefined): void {
     this.runningCleanup = 1
+    this.isConnected = false
     for (const { listener } of this.closeListeners.list()) {
       if (!listener) continue
       const pending = this.invokeCloseCallback(listener, err ?? null)
       if (pending !== undefined) void this.trackCloseListener(pending)
     }
     this.closeListeners.clear()
+    this.disconnectListeners.clear()
+    this.reconnectListeners.clear()
     this.cleanupStepDone()
   }
 

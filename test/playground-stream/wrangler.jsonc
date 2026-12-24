@@ -4,12 +4,13 @@
   "name": "telefunc_test_playground-stream",
   "compatibility_date": "2026-07-30",
   "compatibility_flags": ["nodejs_compat", "enable_request_signal"],
-  "main": "vike:server-entry",
+  "main": "vike:server",
   "durable_objects": {
     "bindings": [
       { "name": "TelefuncDurableObject", "class_name": "TelefuncDurableObject" }
     ]
   },
-  "kv_namespaces": [{ "binding": "TelefuncKV", "id": "telefunc-kv" }],
-  "migrations": [{ "tag": "v1", "new_classes": ["TelefuncDurableObject"] }]
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["TelefuncDurableObject"] }
+  ]
 }

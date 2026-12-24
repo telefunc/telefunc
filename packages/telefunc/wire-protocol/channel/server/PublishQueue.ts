@@ -61,17 +61,15 @@ class PublishQueue {
     this.head = head
   }
 
-  /** Of the newest `count` records, all but the newest go. Returns the bodies that went. */
-  dropBeforeNewest(count: number): PublishBody[] {
-    const waiting = Math.min(this.length, count)
-    if (waiting < 2) return []
-    const start = this.bodies.length - waiting
-    const dropped: PublishBody[] = []
-    for (let i = 0; i < waiting - 1; i++) dropped.push(this.bodyAt(start - this.head + i))
-    this.bodies.splice(start, waiting - 1)
-    this.seqs.splice(start, waiting - 1)
-    this.indexes.splice(start, waiting - 1)
-    return dropped
+  /** Takes out the record at `i`, from among the newest. */
+  removeAt(i: number): PublishBody {
+    const body = this.bodyAt(i)
+    const at = this.head + i
+    this.bodies.splice(at, 1)
+    this.seqs.splice(at, 1)
+    this.indexes.splice(at, 1)
+    if (this.head >= this.bodies.length) this.clear()
+    return body
   }
 
   pop(): PublishBody {

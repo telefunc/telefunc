@@ -1,6 +1,6 @@
 export { getConnectionOptions }
 
-import type { ConnectionOptions } from '../../wire-protocol/channel/client/ClientChannel.js'
+import type { ClientConnectionOptions } from '../../wire-protocol/channel/client/ClientConnection.js'
 import type { Session } from '../../wire-protocol/channel/client/Session.js'
 import type { ChannelTransports } from '../../wire-protocol/constants.js'
 
@@ -12,7 +12,7 @@ function getConnectionOptions(callContext: {
   headers: Record<string, string> | undefined
   fetch: typeof globalThis.fetch | undefined
   session: Session
-}): ConnectionOptions {
+}): ClientConnectionOptions {
   return {
     transports: callContext.channel.transports,
     connectionKey: callContext.connectionKey,

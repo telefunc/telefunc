@@ -1,5 +1,5 @@
 export { ClientChannel, reportChannelError }
-export type { ClientChannelOptions, ConnectionOptions }
+export type { ClientChannelOptions, LossySend }
 
 import type { ReceivedFrame } from './pairPublishes.js'
 import type {
@@ -40,10 +40,8 @@ import { Listeners } from '../../../utils/Listeners.js'
 import { toError } from '../../../utils/toError.js'
 import { makeAbortError, makeBugError } from '../../../client/remoteTelefunctionCall/errors.js'
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
-import { ChannelOverflowError } from '../channelErrors.js'
 import { ClientConnection } from './ClientConnection.js'
-import type { Session } from './Session.js'
-import { FC_PAGE_YIELD_BYTES, WIRE_MAX_RAW_FRAME_BYTES, type ChannelTransports } from '../../constants.js'
+import { FC_PAGE_YIELD_BYTES, WIRE_MAX_RAW_FRAME_BYTES } from '../../constants.js'
 import { ReceiveCredit } from '../../flowControl/ReceiveCredit.js'
 import { SelfTime } from '../../flowControl/SelfTime.js'
 import { SendCredit } from '../../flowControl/SendCredit.js'
@@ -51,12 +49,12 @@ import { normalizeCloseTimeout } from '../normalizeCloseTimeout.js'
 import { ChannelLifecycle, type ChannelLifecycleOwner, type EndingFrame } from '../ChannelLifecycle.js'
 import { ChannelAttach } from './ChannelAttach.js'
 import type { CreditOwner } from '../../flowControl/credit.js'
-import type { MuxChannel, MuxConnection } from './ClientConnection.js'
-import { ChannelClosedError } from '../channelErrors.js'
+import type { ClientConnectionOptions, MuxChannel, MuxConnection } from './ClientConnection.js'
+import { ChannelClosedError, ChannelOverflowError } from '../channelErrors.js'
 import { channelMessages } from '../channelMessages.js'
 import { forListener, listenerAnswer } from '../listenerAnswer.js'
 import { isPromise } from '../../../utils/isPromise.js'
-import { createDeferred } from '../../../utils/createDeferred.js'
+import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
 import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
 import { HEADER } from '../../wire/header.js'
 import { LossyStream, type LossyHost } from '../LossyStream.js'
@@ -68,22 +66,12 @@ type LossySend = { bytes: number; go: () => void; went: boolean; skipped: () => 
 /** The server ran out of room to hold an acknowledged send or its answer. */
 const ACK_REFUSED_TEXT = 'Send refused: the server holds the most for this channel, or config.channel.maxMemory'
 
-/** Options for the shared connection that carries the channel. */
-type ConnectionOptions = {
-  transports: ChannelTransports
-  connectionKey?: string
-  headers?: Record<string, string>
-  fetchImpl: typeof fetch
-  session: Session
-  idleTimeout?: number
-}
-
 type ClientChannelOptions = {
   channelId: string
   ack?: boolean
-  key?: string
   maxFrameBytes?: number
-  connection: ConnectionOptions
+  /** The shared connection that carries the channel. */
+  connection: ClientConnectionOptions
 }
 
 class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
@@ -97,7 +85,6 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   }
   readonly id: string
   readonly ack: boolean
-  readonly key: string | undefined
   readonly _maxFrameBytes: number
   protected connection: MuxConnection
   private readonly listeners = new Listeners<ChannelListener<ServerToClient>>()
@@ -108,9 +95,10 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     reconnectWindowMs: () => this.connection.reconnectWindow(),
     reportError: reportChannelError,
   })
-  /** The ack requests sent and not yet answered, by seq. `resolve` takes `any`: text, binary and publish sends
-   *  resolve with different types, each with `parse(text)` of the answer. */
-  protected pendingAcks = new Map<number, { resolve: (v: any) => void; reject: (err: Error) => void }>()
+  /** The ack requests sent and not yet answered, by seq. Each takes `any`:
+   *  text, binary and publish sends resolve with different types, each
+   *  with `parse(text)` of the answer. */
+  private readonly pendingAcks = new Map<number, Deferred<any>>()
   protected selfTime = new SelfTime()
   /** Paces fire-and-forget TEXT and BINARY sends to what the server grants; see `constants.ts`. */
   protected sendCredit: SendCredit
@@ -122,16 +110,9 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   /** Its lossy sends, kept in a mailbox until the wire's path has room for them. */
   private readonly lossySends = new LossyStream<LossySend>(this.lossyHost())
 
-  constructor({
-    channelId,
-    ack = false,
-    key,
-    maxFrameBytes = WIRE_MAX_RAW_FRAME_BYTES,
-    connection,
-  }: ClientChannelOptions) {
+  constructor({ channelId, ack = false, maxFrameBytes = WIRE_MAX_RAW_FRAME_BYTES, connection }: ClientChannelOptions) {
     this.id = channelId
     this.ack = ack
-    this.key = key
     this._maxFrameBytes = maxFrameBytes
     // Registration caps the credit windows at what the server's `maxMemory` allows.
     const owner: CreditOwner = {
@@ -146,14 +127,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.sendCredit = new SendCredit({ owner, selfTime: this.selfTime, yieldBytes: FC_PAGE_YIELD_BYTES })
     this.receiveCredit = new ReceiveCredit({ owner, selfTime: this.selfTime })
     this._attach = new ChannelAttach({ sendCredit: this.sendCredit, receiveCredit: this.receiveCredit })
-    this.connection = ClientConnection.getOrCreate(this, {
-      transports: connection.transports,
-      fetchImpl: connection.fetchImpl,
-      session: connection.session,
-      connectionKey: connection.connectionKey,
-      headers: connection.headers,
-      idleTimeout: connection.idleTimeout,
-    })
+    this.connection = ClientConnection.getOrCreate(this, connection)
   }
 
   get opened(): Promise<void> {
@@ -170,6 +144,10 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
 
   get isClosed(): boolean {
     return this.stopped
+  }
+
+  get isConnected(): boolean {
+    return this.lifecycle.connected
   }
 
   /** True as soon as the local or remote side starts closing the channel. */
@@ -286,6 +264,14 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     return this.lifecycle.onOpen(callback, options)
   }
 
+  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): void {
+    this.lifecycle.onDisconnect(callback, options)
+  }
+
+  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): void {
+    this.lifecycle.onReconnect(callback, options)
+  }
+
   close(opts?: ChannelCloseOptions): Promise<ChannelCloseResult> {
     return this.lifecycle.close(normalizeCloseTimeout(opts?.timeout))
   }
@@ -312,6 +298,11 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.lossySends.flush()
   }
 
+  /** Its lossy sends that wait go, unsent: it sends nothing more. */
+  protected disposeLossy(): void {
+    this.lossySends.dispose()
+  }
+
   abort(): void
   abort(abortValue: unknown, message?: string): void
   abort(abortValue?: unknown, message?: string): void {
@@ -326,7 +317,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   private abortWith(reason: AbortReason, message?: string): void {
     this.lifecycle.endWith(createAbortError(reason.value, message), () => {
       // Drop the lossy sends that wait, and the newest that went if it is still queued.
-      this.lossySends.dispose()
+      this.disposeLossy()
       this.connection.sendAbort(this, reason.serialized, this.newestLossySeq)
     })
   }
@@ -334,9 +325,17 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   // ── Called by transport connection ──
 
   _onTransportOpen(): void {
-    if (this.stopped) return
+    if (this.stopped) {
+      this.lifecycle.fireReconnect()
+      return
+    }
     this.receiveCredit.attach()
     this.lifecycle.fireOpen()
+  }
+
+  /** @internal Its wire went away, and the connection reconnects. */
+  _onTransportDisconnect(): void {
+    this.lifecycle.fireDisconnect()
   }
 
   /** @internal */
@@ -466,7 +465,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   }
 
   /** Settle an outstanding ack-bearing send. Mirrors server-side `onPeerAckRes`. */
-  protected onPeerAckRes(ackedSeq: number, text: string, status: AckResultStatus): void {
+  private onPeerAckRes(ackedSeq: number, text: string, status: AckResultStatus): void {
     const pending = this.pendingAcks.get(ackedSeq)
     if (!pending) return
     try {
@@ -484,7 +483,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
           pending.reject(new ShieldValidationError(text))
           return
         case ACK_STATUS.OVERFLOW:
-          pending.reject(new ChannelOverflowError(ACK_REFUSED_TEXT))
+          pending.reject(new ChannelOverflowError(text || ACK_REFUSED_TEXT))
       }
     } catch (err) {
       pending.reject(toError(err))
@@ -536,20 +535,36 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     return seq === undefined ? null : this.connection.replaceWaiting(this, seq, encodeFrame, data)
   }
 
-  /** Sends a lossy value, a frame of `bytes`, once its path takes it (`LossyStream`): `go` sends it, unless a newer one
-   *  takes its place first, which `skipped` is told. `keep` runs where it still waits as this returns: its caller may
-   *  write into its bytes from then on. */
-  protected sendLossy({
-    bytes,
-    go,
-    keep,
-    skipped = () => {},
-  }: { bytes: number; go: () => void; keep?: () => void; skipped?: () => void }): void {
+  /** Sends a lossy value, a frame of `bytes`, once its path takes it
+   *  (`LossyStream`): `go` sends it, unless a newer one takes its place first, which
+   *  `skipped` is told. `keep` runs where it still waits as this returns: its caller
+   *  may write into its bytes from then on. It waits in `mailbox`: the channel's
+   *  own, or one of a stream of its own. */
+  protected sendLossy(
+    {
+      bytes,
+      go,
+      keep,
+      skipped = () => {},
+    }: {
+      bytes: number
+      go: () => void
+      keep?: () => void
+      skipped?: () => void
+    },
+    mailbox: LossyStream<LossySend> = this.lossySends,
+  ): void {
     // A value too large throws before it takes the place of those waiting.
     this.connection.assertFits(this, bytes)
     const send: LossySend = { bytes, go, went: false, skipped }
-    this.lossySends.send(send)
+    mailbox.send(send)
     if (!send.went) keep?.()
+  }
+
+  /** A mailbox for a stream of lossy sends of its own, which takes turns
+   *  with the channel's others on its path. */
+  protected lossyMailbox(): LossyStream<LossySend> {
+    return new LossyStream(this.lossyHost())
   }
 
   private lossyHost(): LossyHost<LossySend> {
@@ -602,7 +617,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
 
   /** @internal */
   _finalize(err: Error | undefined): void {
-    this.lossySends.dispose()
+    this.disposeLossy()
     this.listeners.clear()
     this.binaryListeners.clear()
     this.sendCredit.shutdown(this.lifecycle.waitingSendOutcome)
