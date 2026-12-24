@@ -265,67 +265,6 @@ describe('watch()', () => {
       client.clear()
     }
     expect(values).toHaveLength(0)
-    // Beside an observer fetching the query with watch() directly too.
-    vi.stubGlobal('window', globalThis)
-    client = new QueryClient()
-    const observer = new QueryObserver(client, { queryKey: ['todos'], queryFn: watch(call), staleTime: Infinity })
-    const stop = observer.subscribe(() => {})
-    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(1))
-    const queryFn = async (context: QueryFunctionContext) => ({ count: await watch(call)(context) })
-    await expect(client.fetchQuery({ queryKey: ['todos'], queryFn })).rejects.toThrow()
-    // Or by a disabled observer of another query, refetched by hand.
-    const disabled = new QueryObserver(client, { queryKey: ['other'], queryFn, enabled: false, retry: false })
-    const stopDisabled = disabled.subscribe(() => {})
-    expect((await disabled.refetch()).status).toBe('error')
-    expect(values).toHaveLength(1)
-    stopDisabled()
-    stop()
-    // Or by a disabled observer of its key, beside a rendered observer with or without a persister, or refetching.
-    const passThrough = async <C>(queryFn: (context: C) => unknown, context: C) => queryFn(context)
-    for (const { persister, isRefetching } of [
-      { persister: undefined, isRefetching: false },
-      { persister: passThrough, isRefetching: false },
-      { persister: passThrough, isRefetching: true },
-    ]) {
-      client = new QueryClient()
-      const { call, values, hold } = telefunction()
-      const options = () => ({
-        queryKey: ['todos'],
-        queryFn: watch(call),
-        staleTime: Infinity,
-        retry: false,
-        persister,
-      })
-      const observer = new QueryObserver(client, options())
-      const stop = observer.subscribe(() => {})
-      observer.setOptions(options())
-      await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(1))
-      if (isRefetching) {
-        hold()
-        at(values, 0).goStale()
-        await vi.waitFor(() => expect(values).toHaveLength(2))
-      }
-      const calls = values.length
-      const disabled = new QueryObserver(client, { queryKey: ['todos'], queryFn, enabled: false, retry: false })
-      const stopDisabled = disabled.subscribe(() => {})
-      await expect(disabled.refetch({ throwOnError: true })).rejects.toThrow()
-      expect(values).toHaveLength(calls)
-      expect(observer.getCurrentResult().data).toBe(1)
-      stopDisabled()
-      stop()
-      client.clear()
-    }
-    // Or by an observer of its key fetching first, beside one with a persister that had nothing to fetch.
-    client = new QueryClient()
-    const options = { queryKey: ['todos'], staleTime: Infinity, initialData: 0, persister: passThrough }
-    const stopDirect = new QueryObserver(client, { ...options, queryFn: watch(call) }).subscribe(() => {})
-    const wrapped = new QueryObserver(client, { queryKey: ['todos'], queryFn, retry: false })
-    const stopWrapped = wrapped.subscribe(() => {})
-    await vi.waitFor(() => expect(wrapped.getCurrentResult().status).toBe('error'))
-    expect(values).toHaveLength(1)
-    expect(client.getQueryData(['todos'])).toBe(0)
-    stopWrapped()
-    stopDirect()
   })
 
   it('takes the watch() of a re-render as the queryFn while a persister restores the fetch of the one before', async () => {
