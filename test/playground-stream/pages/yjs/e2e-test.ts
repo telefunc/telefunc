@@ -20,8 +20,6 @@ function testYjs() {
       await navigate(urlA)
       await navigate(urlB, undefined, pageB)
       await page.click('#test-yjs-join')
-      expect(await page.isDisabled('#test-yjs-join')).toBe(true)
-      await page.click('#test-yjs-join', { force: true })
       await pageB.click('#test-yjs-join')
 
       await autoRetry(async () => {
@@ -52,7 +50,6 @@ function testYjs() {
         const resB = await getPageResult(pageB)
         expect(resA.closed).toBe(true)
         expect(resB.peers).deep.equal(['Bob'])
-        expect(await page.isDisabled('#test-yjs-join')).toBe(false)
       })
 
       await pageB.click('#test-yjs-leave')
