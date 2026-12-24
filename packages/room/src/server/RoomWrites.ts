@@ -11,6 +11,7 @@ import {
   handleCallbackBug,
   createDeferred,
   isChannelOverflowError,
+  markHandled,
   unrefTimer,
 } from 'telefunc/__internal'
 import { publicTrack, type BinaryFrame } from '../shared/binary.js'
@@ -34,7 +35,7 @@ import type {
   MemberSnapshot,
 } from '../shared/protocol.js'
 import type { RoomDataEnvelope, RoomDmAckEnvelope, RoomIncarnation } from './common/protocol.js'
-import type { ParticipantMeta, RoomSendReceipt, Sender } from '../types.js'
+import type { ParticipantMeta, PresenceState, RoomSendReceipt, Sender } from '../types.js'
 import { hostedMembers } from './store/cells.js'
 import { reportRoomError } from './common/reportRoomError.js'
 import {
@@ -55,7 +56,7 @@ import { setMemberConnection, setMemberMeta, type MemberMetaWrite } from './stor
 import type { RoomReplica } from './RoomReplica.js'
 import type { PendingDmAcks } from './PendingDmAcks.js'
 import type { RoomGuardHooks } from './roomStatics.js'
-import { assert } from '../utils/assert.js'
+import { assert, assertUsage } from '../utils/assert.js'
 assertIsNotBrowser()
 
 /** The handle the writes go out through: its guards pass them. */
@@ -184,6 +185,22 @@ class RoomWrites {
     } finally {
       turn.resolve()
       if (this.publishTurns.get(key) === turn.promise) this.publishTurns.delete(key)
+    }
+  }
+
+  /** Whether the guard admits a presence a page sent for `from`. */
+  admitsPresence(from: string, presence: PresenceState): boolean {
+    const onBeforePresence = this.owner.guards?.onBeforePresence
+    if (!onBeforePresence) return true
+    try {
+      const returned: unknown = onBeforePresence(this.memberSender(from), presence)
+      if (returned instanceof Promise) void markHandled(returned)
+      assertUsage(!(returned instanceof Promise), 'Room.guard() onBeforePresence() should not be async')
+      return true
+    } catch (err) {
+      // Reports a bug; an `Abort()` is the app refusing it
+      toRoomFailure(err, reportRoomError, ROOM_BUG_MESSAGE)
+      return false
     }
   }
 

@@ -712,10 +712,18 @@ function Room() {
         await me.publish('fine')
         await me.send(peer.id, 'psst')
 
-        await pollUntil(() => ({
-          result: { joinError, unguardedJoinError, publishError, trackError, sendError, received, inbox },
-          done: received.length >= 1 && inbox.length >= 1,
-        }))
+        // The server takes a page's presence in order, so once its watcher shows Peer's, it took Mallory's.
+        await onWatchRoomPresence(roomId)
+        me.setPresence({ name: 'Peer' })
+        peer.setPresence({ name: 'Peer' })
+
+        await pollUntil(async () => {
+          const presence = await onGetWatched(`presence:${roomId}`)
+          return {
+            result: { joinError, unguardedJoinError, publishError, trackError, sendError, received, inbox, presence },
+            done: received.length >= 1 && inbox.length >= 1 && presence.length >= 1,
+          }
+        })
       })}
 
       {scenario('shield', null, 'Shielded publish', async () => {

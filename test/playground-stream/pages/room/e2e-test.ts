@@ -69,6 +69,7 @@ type GuardResult = {
   sendError: string | null
   received: string[]
   inbox: string[]
+  presence: unknown[]
 }
 
 type AdminResult = {
@@ -673,6 +674,7 @@ function testRoom(lane: LaneView) {
       expect(result.sendError).toBe('blocked send from Mallory')
       expect(result.received).deep.equal(['fine'])
       expect(result.inbox).deep.equal(['psst'])
+      expect(result.presence).deep.equal([['Peer', { name: 'Peer' }]])
     },
   )
   testRoomScenario<{

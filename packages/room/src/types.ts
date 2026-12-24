@@ -17,6 +17,7 @@ export type {
   Sender,
   SendGuard,
   PublishGuard,
+  PresenceGuard,
   JoinGuard,
   AfterPublishHook,
   AfterSendHook,
@@ -91,6 +92,13 @@ type PublishGuard<P extends ParticipantMeta = ParticipantMeta> = (
   data: unknown,
   info: { track: string | null },
 ) => void | Promise<void>
+
+/** Runs before a presence a client sent reaches anyone; throw to refuse it, which leaves the participant's last one
+ *  in place. Never async, as clients send presence many times a second. A cleared presence doesn't run it. */
+type PresenceGuard<P extends ParticipantMeta = ParticipantMeta, Pres extends PresenceState = PresenceState> = (
+  from: Sender<P>,
+  presence: Pres,
+) => void
 
 /** Runs before admission; throw to reject before membership is written. */
 type JoinGuard<P extends ParticipantMeta = ParticipantMeta> = (member: Sender<P>) => void | Promise<void>
