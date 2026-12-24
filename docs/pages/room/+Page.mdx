@@ -538,7 +538,7 @@ Properties: `id`, `meta`, `identity`, `joinedAt` (Unix epoch milliseconds), `isC
 | `anyoneCanJoin` | `true`: any client may join. Without it or `onBeforeJoin()`, a client's `room.join()` is refused. |
 | `onBeforeJoin(member)` | Before a join. Throw `Abort()` to reject it. |
 | `onBeforePublish(from, message, { track })` | Before a message or a binary frame to everyone, `track` being `null` for a message on no track. Throw `Abort()` to reject it. |
-| `onBeforePresence(from, presence)` | Before the presence a client sends reaches anyone. Throw `Abort()` to refuse it: others keep seeing the last one. Can't be async. |
+| `onBeforePresence(from, presence)` | Before a client's presence reaches anyone else. Throw `Abort()` to refuse it: others keep seeing the last one. Can't be async, and isn't called when a client clears its presence. |
 | `onBeforeSend(from, to, message)` | Before a private message. Throw `Abort()` to reject it. |
 | `onAfterJoin(member, { joinedAt })` | After a join. |
 | `onAfterPublish(from, message, { seq, timestamp, track })` | After a message or a binary frame to everyone. |

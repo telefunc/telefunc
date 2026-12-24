@@ -93,7 +93,7 @@ type PublishGuard<P extends ParticipantMeta = ParticipantMeta> = (
   info: { track: string | null },
 ) => void | Promise<void>
 
-/** Runs before a presence a client sent reaches anyone; throw to refuse it, which leaves the participant's last one
+/** Runs before a presence a client sent reaches anyone else; throw to refuse it, which leaves the participant's last one
  *  in place. Never async, as clients send presence many times a second. A cleared presence doesn't run it. */
 type PresenceGuard<P extends ParticipantMeta = ParticipantMeta, Pres extends PresenceState = PresenceState> = (
   from: Sender<P>,

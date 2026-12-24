@@ -11,6 +11,7 @@ import {
   handleCallbackBug,
   createDeferred,
   isChannelOverflowError,
+  isPromise,
   markHandled,
   unrefTimer,
 } from 'telefunc/__internal'
@@ -194,9 +195,9 @@ class RoomWrites {
     if (!onBeforePresence) return true
     try {
       const returned: unknown = onBeforePresence(this.memberSender(from), presence)
-      if (returned instanceof Promise) void markHandled(returned)
-      assertUsage(!(returned instanceof Promise), 'Room.guard() onBeforePresence() should not be async')
-      return true
+      if (!isPromise(returned)) return true
+      void markHandled(returned)
+      assertUsage(false, 'Room.guard() onBeforePresence() should not be async')
     } catch (err) {
       // Reports a bug; an `Abort()` is the app refusing it
       toRoomFailure(err, reportRoomError, ROOM_BUG_MESSAGE)
