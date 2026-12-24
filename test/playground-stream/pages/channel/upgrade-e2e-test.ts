@@ -214,8 +214,9 @@ function testUpgrade(lane: LaneView) {
           if (!window.sendAcrossFlip) throw new Error('no sendAcrossFlip')
           return window.sendAcrossFlip()
         })
-        await autoRetry(() => expect(gate.passedBytes()).greaterThan(bytes / 2))
-        if (!bodyHeld) {
+        if (bodyHeld) {
+          await autoRetry(() => expect(gate.heldCount()).greaterThan(0))
+        } else {
           // The whole publish reached the page, which holds it till the FIN.
           await autoRetry(() => expect(gate.passedBytes()).greaterThanOrEqual(bytes))
           await routed.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)))
@@ -253,7 +254,7 @@ async function holdFlip(target: Page, heldPast: number) {
     })
     server.onMessage((message) => {
       const bytes = bytesOf(message)
-      if (counted && passed > heldPast) return void held.push(bytes)
+      if (counted && passed >= heldPast) return void held.push(bytes)
       if (counted) passed += bytes.length
       ws.send(message)
     })
@@ -262,6 +263,7 @@ async function holdFlip(target: Page, heldPast: number) {
     committed,
     countFromHere: () => void (counted = true),
     passedBytes: () => passed,
+    heldCount: () => held.length,
     flip: async () => {
       await target.evaluate(() => window.releaseTelefuncFin?.())
       await tookWireP
