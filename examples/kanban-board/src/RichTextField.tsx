@@ -94,6 +94,8 @@ function RichTextField({
           'aria-label': ariaLabel,
           ...(isTitle ? {} : { 'aria-multiline': 'true' }),
         },
+        // The editor would keep Escape to itself, and the dialog stay open.
+        handleDOMEvents: { keydown: (_view, event) => event.key === 'Escape' },
         handleKeyDown: isTitle
           ? (_view, event) => {
               if (event.key !== 'Enter') return false
