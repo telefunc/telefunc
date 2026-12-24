@@ -16,24 +16,22 @@ const docReviver: ReviverType<DocContract, ClientReviverContext> = {
     const channel = context.createChannel({ channelId })
     Y.applyUpdate(doc, update, channel)
 
-    const onUpdate = (update: Uint8Array, origin: unknown) => {
-      if (origin !== channel) void channel.sendBinary(updateMessage(update))
-    }
-    doc.on('update', onUpdate)
-    const docRef = new WeakRef(doc)
-    channel.listenBinary((message) => {
-      const doc = docRef.deref()
-      if (doc) readMessage(doc, createDecoder(message), { origin: channel })
+    doc.on('update', (update, origin) => {
+      if (origin !== channel && !channel.isClosed) void channel.sendBinary(updateMessage(update))
     })
+    channel.listenBinary(
+      whileHeld(doc, (doc, message) => {
+        readMessage(doc, createDecoder(message), { origin: channel })
+      }),
+    )
     // How Yjs tells the page that nothing syncs the doc any longer
-    channel.onClose(() => docRef.deref()?.destroy())
+    channel.onClose(whileHeld(doc, (doc) => doc.destroy()))
 
     return {
       value: doc,
       // Yjs compares docs by identity, as in `new UndoManager(doc)`
       unwrapped: true,
       async close() {
-        docRef.deref()?.off('update', onUpdate)
         await channel.close()
       },
       abort: (error) => channel.abort(error.abortValue, error.message),
@@ -52,26 +50,32 @@ const awarenessReviver: ReviverType<AwarenessContract<AwarenessRoom>, ClientRevi
     // The room knows who is online, so nobody needs to repeat an unchanged state, nor times out for not doing so
     clearInterval(awareness._checkInterval)
 
-    const awarenessRef = new WeakRef(awareness)
-    room.onPresence((presence) => {
-      const awareness = awarenessRef.deref()
-      if (awareness) applyPresence(awareness, presence)
-    })
-    void shareLocalState(awarenessRef, room)
-    room.onClose(() => awarenessRef.deref()?.destroy())
+    room.onPresence(whileHeld(awareness, showPresence))
+    void sharePresence(awareness, room)
+    const destroy = whileHeld(awareness, (awareness) => awareness.destroy())
+    room.onClose(destroy)
 
     return {
       value: awareness,
       unwrapped: true,
       close: () => context.closeValue(room),
-      abort: () => awarenessRef.deref()?.destroy(),
+      abort: destroy,
       onEnd: (callback) => room.onClose(callback),
     }
   },
 }
 
+/** Calls `act` on `target` until the page dropped it, which a callback that held it would prevent. */
+function whileHeld<T extends object, Args extends unknown[]>(target: T, act: (target: T, ...args: Args) => void) {
+  const ref = new WeakRef(target)
+  return (...args: Args) => {
+    const held = ref.deref()
+    if (held) act(held, ...args)
+  }
+}
+
 /** Shows everyone in the room as online, and nobody else. */
-function applyPresence(awareness: Awareness, presence: readonly { state: AwarenessPresence }[]): void {
+function showPresence(awareness: Awareness, presence: readonly { state: AwarenessPresence }[]): void {
   const online = new Set([awareness.clientID])
   for (const { state } of presence) {
     online.add(state.clientID)
@@ -83,26 +87,20 @@ function applyPresence(awareness: Awareness, presence: readonly { state: Awarene
   for (const id of offline) awareness.meta.delete(id)
 }
 
-/** Joins the room, then shares the local state there and each change of it. */
-async function shareLocalState(awarenessRef: WeakRef<Awareness>, room: AwarenessRoom): Promise<void> {
+/** Joins the room, and keeps the page's own state there as its presence. */
+async function sharePresence(awareness: Awareness, room: AwarenessRoom): Promise<void> {
   let me: Awaited<ReturnType<AwarenessRoom['join']>>
   try {
     me = await room.join()
   } catch {
     return // The room closed first, which `room.onClose` hears
   }
-  const awareness = awarenessRef.deref()
-  if (!awareness) return
   const { clientID } = awareness
-  const share = (awareness: Awareness) =>
-    me.setPresence({ clientID, update: encodeAwarenessUpdate(awareness, [clientID]) })
-  const onChange = (_changes: unknown, origin: unknown) => {
-    const awareness = awarenessRef.deref()
-    if (awareness && origin === 'local') share(awareness)
-  }
-  awareness.on('change', onChange)
-  me.onLeave(() => awarenessRef.deref()?.off('change', onChange))
-  share(awareness)
+  const share = () => me.setPresence({ clientID, update: encodeAwarenessUpdate(awareness, [clientID]) })
+  awareness.on('change', (_changes: unknown, origin: unknown) => {
+    if (origin === 'local') share()
+  })
+  share()
 }
 
 config.extensions.push({

@@ -1,6 +1,7 @@
 export { OtherServers }
 
 import { Broadcast } from 'telefunc'
+import { markHandled } from 'telefunc/__internal'
 import type * as Y from 'yjs'
 import * as decoding from 'lib0/decoding'
 import * as encoding from 'lib0/encoding'
@@ -37,7 +38,8 @@ class OtherServers {
   }
 
   leave(): void {
-    if (this.known.size > 0) void this.sayLeft()
+    // Where it fails, the others only keep publishing their edits for this server
+    if (this.known.size > 0) void markHandled(this.publishFrame(EVERY_SERVER, LEFT))
     this.unsubscribe()
   }
 
@@ -75,12 +77,6 @@ class OtherServers {
     } catch {
       this.behind = true
     }
-  }
-
-  private async sayLeft(): Promise<void> {
-    try {
-      await this.publishFrame(EVERY_SERVER, LEFT)
-    } catch {} // The others then keep publishing their edits for it, which nobody notices
   }
 
   private async publishFrame(to: number, message: Uint8Array): Promise<void> {
