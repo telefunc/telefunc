@@ -181,8 +181,9 @@ type ClientChannelTransport = {
 /** A channel whose want changed in this task, which it declares once. */
 type DueWant = { _declareWant(): void }
 
-/** The wire that carries a connection's channels, once its code has loaded. */
-type WireState = { tag: 'loading' } | { tag: 'loaded'; wire: WireLifecycle }
+/** The lifecycle that carries a connection's channels, once its code has loaded: a failed load ends the channels and
+ *  stays `loading`. */
+type LifecycleState = { tag: 'loading' } | { tag: 'loaded'; lifecycle: WireLifecycle }
 
 /** What a session's channels send through: it encodes their frames and queues them for its wire, which may still be
  *  loading. */
@@ -205,13 +206,13 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
   readonly channels = new ChannelTable()
   private readonly sendQueue = new SendQueue(this)
   private nextIndex = 0
-  private state: WireState = { tag: 'loading' }
+  private state: LifecycleState = { tag: 'loading' }
   get loading(): boolean {
     return this.state.tag === 'loading'
   }
-  get wire(): WireLifecycle {
+  get lifecycle(): WireLifecycle {
     assert(this.state.tag === 'loaded')
-    return this.state.wire
+    return this.state.lifecycle
   }
 
   private constructor({ options, cacheKey }: { options: ClientConnectionOptions; cacheKey: string }) {
@@ -222,9 +223,9 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
 
   /** What the channels send meanwhile waits in the send queue. */
   private async connect(options: ClientConnectionOptions): Promise<void> {
-    let Wire: typeof WireLifecycle
+    let Lifecycle: typeof WireLifecycle
     try {
-      Wire = (await import('./WireLifecycle.js')).WireLifecycle
+      Lifecycle = (await import('./WireLifecycle.js')).WireLifecycle
     } catch (cause) {
       this.onDisposed()
       const err = new NetworkError("Couldn't load the code of the channels' connection, reload the page", true, {
@@ -236,9 +237,9 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
       return
     }
     const { channels, sendQueue } = this
-    const wire = new Wire({ owner: this, options, channels, sendQueue })
-    this.state = { tag: 'loaded', wire }
-    wire.declareRegistered()
+    const lifecycle = new Lifecycle({ owner: this, options, channels, sendQueue })
+    this.state = { tag: 'loaded', lifecycle }
+    lifecycle.declareRegistered()
   }
 
   /** Wire indexes are u16 and never reused, so once they run out a new channel needs a fresh connection. */
@@ -261,7 +262,7 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
       `Too many channels on one connection (${MAX_CHANNELS_PER_CONNECTION} max) — open another with \`connectionKey\``,
     )
     this.channels.add(this.nextIndex++, channel, new ReplayBuffer(CHANNEL_CLIENT_REPLAY_BUFFER_BYTES))
-    if (!this.loading) this.wire.registered(channel)
+    if (!this.loading) this.lifecycle.registered(channel)
   }
 
   /** The next `getOrCreate` opens a fresh connection; one that already replaced this one stays cached. */
@@ -273,7 +274,7 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
   /** How long the page waits for a server that went away: until the pong deadline, then `reconnectTimeout` more. */
   reconnectWindow(): number {
     if (this.loading) return CHANNEL_RECONNECT_TIMEOUT_MS
-    return this.wire.reconnectWindow()
+    return this.lifecycle.reconnectWindow()
   }
 
   /** Called once the channel sends nothing more. */
@@ -282,11 +283,11 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
     const record = this.channels.of(channel)
     if (record === undefined) return
     this.channels.close(record)
-    if (!this.loading) this.wire.unregistered(record)
+    if (!this.loading) this.lifecycle.unregistered(record)
   }
 
   serverEnded(channel: MuxChannel): void {
-    this.wire.serverEnded(channel)
+    this.lifecycle.serverEnded(channel)
   }
 
   /** Encodes `data` with `encodeFrame` at the next seq and only then takes the seq, so a refused frame uses none.
@@ -364,20 +365,20 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
   grant(channel: MuxChannel, limits: () => { byteLimit: number; msgLimit: number }, urgency: Urgency): void {
     const record = this.channels.of(channel)
     assert(record !== undefined)
-    this.wire.grant(record, limits, urgency)
+    this.lifecycle.grant(record, limits, urgency)
   }
 
   demand(channel: MuxChannel, starved: () => number): void {
     const record = this.channels.of(channel)
-    if (record !== undefined && !this.loading) this.wire.demand(record, starved)
+    if (record !== undefined && !this.loading) this.lifecycle.demand(record, starved)
   }
 
   rideMs(): number {
-    return this.wire.transport.rideMs
+    return this.lifecycle.transport.rideMs
   }
 
   batchHoldMs(): number {
-    return this.wire.transport.batchHoldMs
+    return this.lifecycle.transport.batchHoldMs
   }
 
   sendWant(channel: MuxChannel, want: Want): void {
