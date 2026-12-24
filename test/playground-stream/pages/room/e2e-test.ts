@@ -1,5 +1,6 @@
 export {
   testRoom,
+  testRoomGuard,
   testRoomFailingBackend,
   testRoomMetaReads,
   testRoomAckTimeout,
@@ -238,6 +239,24 @@ async function openChat(chatId: string, name: string, how: 'join' | 'sign-in' | 
   /** What the chat shows the others typing. */
   const typing = () => tab.locator('#chat-typing li').allTextContents()
   return { context, tab, sees, activity, typing, presenceFrames: () => presenceFrames }
+}
+
+function testRoomGuard() {
+  testRoomScenario<GuardResult>(
+    'guard',
+    "room: guards reject over the wire, a room returned unguarded refuses a page's join, and allowed messages flow",
+    (result) => {
+      expect(result.joinError).toBe('blocked join of Banned')
+      // A room returned without Room.guard() refuses a page's join, and says how to allow it
+      expect(result.unguardedJoinError).toContain('Room.guard(room, { anyoneCanJoin: true })')
+      expect(result.publishError).toBe('blocked publish from Mallory')
+      expect(result.trackError).toBe('blocked publish from Mallory')
+      expect(result.sendError).toBe('blocked send from Mallory')
+      expect(result.received).deep.equal(['fine'])
+      expect(result.inbox).deep.equal(['psst'])
+      expect(result.presence).deep.equal([['Peer', { name: 'Peer' }]])
+    },
+  )
 }
 
 function testRoom(lane: LaneView) {
@@ -662,21 +681,7 @@ function testRoom(lane: LaneView) {
       expect(r.revived).deep.equal({ sameObject: true, name: 'C' })
     },
   )
-  testRoomScenario<GuardResult>(
-    'guard',
-    "room: guards reject over the wire, a room returned unguarded refuses a page's join, and allowed messages flow",
-    (result) => {
-      expect(result.joinError).toBe('blocked join of Banned')
-      // A room returned without Room.guard() refuses a page's join, and says how to allow it
-      expect(result.unguardedJoinError).toContain('Room.guard(room, { anyoneCanJoin: true })')
-      expect(result.publishError).toBe('blocked publish from Mallory')
-      expect(result.trackError).toBe('blocked publish from Mallory')
-      expect(result.sendError).toBe('blocked send from Mallory')
-      expect(result.received).deep.equal(['fine'])
-      expect(result.inbox).deep.equal(['psst'])
-      expect(result.presence).deep.equal([['Peer', { name: 'Peer' }]])
-    },
-  )
+  testRoomGuard()
   testRoomScenario<{
     okAck: boolean
     badError: string | null
