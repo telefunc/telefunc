@@ -93,7 +93,7 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
       onMemberMeta: (id, update) => this.localParticipants.get(id)?._acceptMeta(update),
     })
     this.presence = new PresenceWant({
-      model: this.mirror.model,
+      mirror: this.mirror,
       holdsOnPage: holdsMember,
     })
     this.state = new RoomState({
@@ -327,7 +327,8 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
         this.localParticipants.get(event.member)?._applyDemandState(event.tracks)
         return
       case 'presence':
-        return this.presence.apply(event)
+        void this.presence.apply(event)
+        return
       case 'dm': {
         // Relayed from this member's private inbox: only its own stub ever receives it.
         const local = this.localParticipants.get(event.to)

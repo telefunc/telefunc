@@ -100,12 +100,12 @@ function defineOwnMethod(name: string, method: OwnMethod): void {
 }
 
 /** As `room.onPresence()`, also for a `me` returned without its room. */
-function onPresence(
-  me: LocalParticipant,
-  callback: (presence: readonly ParticipantPresence[]) => void,
+function onPresence<P extends ParticipantMeta, Pub, Pres extends PresenceState>(
+  me: LocalParticipant<P, Pub, Pres>,
+  callback: (presence: readonly ParticipantPresence<P, Pub, Pres>[]) => void,
   options?: ListenerOptions,
 ): () => void {
-  return backingOf(me).onPresence(callback, options)
+  return backingOf(me).onPresence(callback as (presence: readonly ParticipantPresence[]) => void, options)
 }
 
 /** A package's message to `to`, which `to`'s side hands to the field `field`'s

@@ -30,7 +30,6 @@ import {
   watchStates,
   type DemandChange,
   type ReliableStubNotice,
-  type MemberWants,
   type ParticipantStubRequest,
   type InboxMessage,
   type MemberSnapshot,
@@ -58,8 +57,8 @@ type RoomParticipantStubOptions = StubEndpoint & {
 }
 
 /** One client's hold on a server participant: its requests act as that participant, whose
- *  inbox, demand, meta and leave flow back to the client, with the presence of the people
- *  receiving its tracks that the client wants. */
+ *  inbox, demand, meta and leave flow back to the client, with the presence of the
+ *  people it listens to. */
 class RoomParticipantStub implements BroadcastEndOwner {
   /** Its channel to its client. */
   private readonly end: ServerBroadcastEnd
@@ -75,9 +74,6 @@ class RoomParticipantStub implements BroadcastEndOwner {
   /** Whether the latest presence came from server code rather than the holding
    *  page, so a reconnect re-syncs it. */
   private serverOriginatedPresence = false
-  private presenceWants: MemberWants | null = null
-  /** Settles once its client was sent the roster. */
-  private rosterFollowed: Promise<void> | null = null
   /** Whether its participant left, which its page then holds no more. */
   private left = false
 
@@ -112,21 +108,17 @@ class RoomParticipantStub implements BroadcastEndOwner {
     return await this.room.writes.publishBinaryFrame(publish)
   }
 
-  /** Whose presence its client wants, of the people its roster names: everyone's follows the roster. */
+  /** Whose presence its client wants, of the people its roster names. */
   _onPageWantParts(parts: unknown): void {
-    this.presenceWants = decodeParticipantWantParts(parts)
-    if (this.presenceWants?.all) void this.followRoster().then(() => this.applyPresenceWants())
-    else this.applyPresenceWants()
-  }
-
-  private applyPresenceWants(): void {
-    if (!this.end.isClosed) this.room.replica.presenceWanted(this, this.presenceWants)
+    const wants = decodeParticipantWantParts(parts)
+    if (wants?.all) this.followRoster()
+    this.room.replica.presenceWanted(this, wants)
   }
 
   _onPageAttach(): void {
     const participant = this.participant
     this.notify({ __r: 'p-meta', id: participant.id, ...participant._acceptedMeta })
-    if (participant._watches.size > 0) void this.followRoster()
+    if (participant._watches.size > 0) this.followRoster()
     this.notify({ __r: 'demand-state', tracks: watchStates(participant._watches) })
     if (this.serverOriginatedPresence) this.presenceChanged()
     this.room.replica.presenceExchange.attached(this)
@@ -212,7 +204,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
 
   /** Who receives one of its participant's tracks changed. */
   demandChanged(track: TrackKey, change: DemandChange): void {
-    void this.followRoster()
+    this.followRoster()
     this.notify({ __r: 'demand', track, ...change })
   }
 
@@ -236,10 +228,8 @@ class RoomParticipantStub implements BroadcastEndOwner {
   }
 
   /** Its client names the room's people from its roster from now on. */
-  private async followRoster(): Promise<void> {
-    if (this.end.isClosed) return
-    this.rosterFollowed ??= this.room.replica.followRoster(this).catch(reportRoomError)
-    await this.rosterFollowed
+  private followRoster(): void {
+    if (!this.end.isClosed) void this.room.replica.followRoster(this).catch(reportRoomError)
   }
 
   /** Its participant, who is at its page until it leaves. */
@@ -292,9 +282,10 @@ class RoomParticipantStub implements BroadcastEndOwner {
     return visible
   }
 
-  /** `RosterClient`: a standalone holder asks only about watchers it already
-   *  knows, so it waits for no roster. */
-  rosterSettled(): void {}
+  /** `RosterClient`: the presence of people its client didn't know yet goes again. */
+  rosterSettled(): void {
+    this.room.replica.presenceExchange.attached(this)
+  }
 
   /** `BroadcastEndOwner`: no presence body waits for its client any more. */
   _onLossyDrained(stream: string): void {
@@ -302,8 +293,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
   }
 
   /** Whether its client takes a presence body now: it is attached and took the last
-   *  one. A standalone holder asks only about watchers it already knows, so it never
-   *  waits for the rest of the roster. */
+   *  one. It doesn't wait for the roster: `rosterSettled()` sends again what came before. */
   takesPresence(): boolean {
     return this.end.isAttached && !this.end.holdsLossy(PRESENCE_STREAM)
   }
