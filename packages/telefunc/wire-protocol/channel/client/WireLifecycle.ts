@@ -5,6 +5,7 @@ import type { ReceivedFrame } from './pairPublishes.js'
 import { parse } from '@brillout/json-serializer/parse'
 import { makeAbortError } from '../../../client/remoteTelefunctionCall/errors.js'
 import { assert } from '../../../utils/assert.js'
+import { getGcRegistry } from '../../../utils/GcRegistry.js'
 import { reportUncaught } from '../../../utils/reportUncaught.js'
 import { assertProtocol } from '../../wire/protocolViolation.js'
 import { endCauseOf } from '../endCause.js'
@@ -217,6 +218,7 @@ class WireLifecycle implements SseTransportOwner, LivenessOwner, UpgradeOwner, A
     this.allowsWebSocket = options.transports.includes(CHANNEL_TRANSPORT.WS)
     this.idleTimeoutMs = options.idleTimeout ?? CHANNEL_IDLE_TIMEOUT_MS
     this.transport = TRANSPORT_REGISTRY[options.transports[0]!](options, this)
+    getGcRegistry().onPageLeave.add(this.leave)
   }
 
   private enterOpen(): void {
@@ -978,7 +980,7 @@ class WireLifecycle implements SseTransportOwner, LivenessOwner, UpgradeOwner, A
   }
 
   /** The page left for good: the server ends its session at once, whatever wire it holds or lost. */
-  leave(): void {
+  private readonly leave = (): void => {
     const { lastAttempt } = this.exchange
     if (lastAttempt !== null) {
       const { session, fetchImpl, headers } = this.connectionOptions
@@ -989,6 +991,7 @@ class WireLifecycle implements SseTransportOwner, LivenessOwner, UpgradeOwner, A
 
   private dispose(reason?: 'pageLeft'): void {
     if (this.closed) return
+    getGcRegistry().onPageLeave.delete(this.leave)
     this.stopIdle()
     this.exchange.cancelRegisterReconcile()
     this.clearReconnectTimer()
