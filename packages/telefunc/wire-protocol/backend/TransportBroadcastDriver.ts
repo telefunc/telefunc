@@ -61,7 +61,8 @@ class TransportBroadcastDriver implements BroadcastDriver {
     const deliver = (payload: BroadcastPayload, info: TransportReceipt) => {
       const ordering = checkOrdering(info)
       if (last && !follows(ordering, last)) attempt?.missed()
-      last = ordering
+      // A copy, as the receipt keeps its message's encoded frame alive.
+      last = { seq: ordering.seq, timestamp: ordering.timestamp }
       receiver.deliver(payload, ordering)
     }
     let listening: BroadcastUnsubscribe

@@ -50,6 +50,7 @@ class MemberRoute {
 
   /** Its key's authority recorded the hold that went out last: no longer lapsed. */
   presenceRecorded(): void {
+    if (this.lapsed) this.attempt?.missed()
     this.lapsed = false
     this.confirmed(this.heldAt)
   }
@@ -99,7 +100,7 @@ class MemberAttempt extends DriverAttempt {
     this.transition('lost')
   }
 
-  /** Its route's presence lapsed, which its member reports: it may have missed messages. */
+  /** Its route's presence is recorded again after a lapse, which its member reported: messages may be missing. */
   missed(): void {
     if (this.state() === 'ready') this.transition('lost')
   }
@@ -268,7 +269,6 @@ class CloudflareBroadcastMember {
         memberRoute.lapsed = true
         const reason = 'the subscription expired, so messages may have been missed'
         reportBroadcastDeliveryLost(memberRoute.route.key, reason)
-        memberRoute.attempt?.missed()
       }
       // A hold that isn't registered was overtaken by a later write of
       // this DO's on the route: its release.
