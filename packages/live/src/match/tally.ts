@@ -119,7 +119,8 @@ class Tally {
       // Counted where it was.
       if (surely && before && after && samePlace(before, after)) {
         this.countAt(before)
-        if (this.countAt(after).varied || (rule.kind === 'groups' && rule.otherColumns)) touched.push(before.group)
+        const { varied } = this.countAt(after)
+        if ((varied || (rule.kind === 'groups' && rule.otherColumns)) && this.mayShowOther(before.group)) return true
         continue
       }
       if (before) {
@@ -133,11 +134,7 @@ class Tally {
       }
     }
     if (this.counts > this.maxCounts) return true
-    return touched.some((key) => {
-      const group = this.groups.get(key)
-      assert(group)
-      return this.mayDiffer(group)
-    })
+    return touched.some((key) => this.mayDiffer(key))
   }
 
   /** Every count of `source` whose values `row` may have can be down to 0; returns the groups `row` may be in. */
@@ -155,22 +152,35 @@ class Tally {
     return touched
   }
 
-  private mayDiffer({ counts: byEntry, shown }: Group): boolean {
-    const counts = [...byEntry.values()]
+  /** After rows may have entered or left the group `key`. */
+  private mayDiffer(key: string): boolean {
+    const { counts, shown } = this.countsIn(key)
     const { rule } = this.shape
     const differs = (present: Truth) => (shown ? !isTrue(present) : mayBeTrue(present))
     if (rule.kind === 'set') return differs(member(rule.tree, counts))
     let present = rule.grouped ? presence(total(counts)) : TRUE
     for (const test of rule.having) present = and(present, this.holds(test, counts))
     if (differs(present)) return true
-    if (!shown) return false
-    if (rule.otherAggregates || rule.otherColumns) return true
-    if (rule.groupHidden.some((i) => isVaried(counts, i))) return true
+    return shown !== undefined && (rule.otherAggregates || this.mayShowOther(key))
+  }
+
+  /** Whether the result may show another value for the group `key`, or the same one as another text. */
+  private mayShowOther(key: string): boolean {
+    const { counts, shown } = this.countsIn(key)
+    const { rule } = this.shape
+    if (rule.kind === 'set' || !shown) return false
+    if (rule.otherColumns || rule.groupHidden.some((i) => isVaried(counts, i))) return true
     return rule.outputs.some(({ aggregate, hidden }) => {
       const value = shown[hidden]
       assert(value !== undefined)
       return !this.surelyEquals(aggregate, counts, value)
     })
+  }
+
+  private countsIn(key: string): { counts: Count[]; shown: HiddenValue[] | undefined } {
+    const group = this.groups.get(key)
+    assert(group)
+    return { counts: [...group.counts.values()], shown: group.shown }
   }
 
   private holds(test: Comparison, counts: Count[]): Truth {
