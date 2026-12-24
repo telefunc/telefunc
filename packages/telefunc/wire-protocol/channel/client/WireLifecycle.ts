@@ -5,7 +5,6 @@ import type { ReceivedFrame } from './pairPublishes.js'
 import { parse } from '@brillout/json-serializer/parse'
 import { makeAbortError } from '../../../client/remoteTelefunctionCall/errors.js'
 import { assert } from '../../../utils/assert.js'
-import { getGcRegistry } from '../../../utils/GcRegistry.js'
 import { reportUncaught } from '../../../utils/reportUncaught.js'
 import { assertProtocol } from '../../wire/protocolViolation.js'
 import { endCauseOf } from '../endCause.js'
@@ -218,7 +217,13 @@ class WireLifecycle implements SseTransportOwner, LivenessOwner, UpgradeOwner, A
     this.allowsWebSocket = options.transports.includes(CHANNEL_TRANSPORT.WS)
     this.idleTimeoutMs = options.idleTimeout ?? CHANNEL_IDLE_TIMEOUT_MS
     this.transport = TRANSPORT_REGISTRY[options.transports[0]!](options, this)
-    getGcRegistry().onPageLeave.add(this.leave)
+    // React Native has a `window` without `addEventListener`.
+    globalThis.addEventListener?.('pagehide', this.onPageHide)
+  }
+
+  /** A page that leaves for good ends its connection; one kept in the back/forward cache keeps it. */
+  private readonly onPageHide = (event: PageTransitionEvent): void => {
+    if (!event.persisted) this.leave()
   }
 
   private enterOpen(): void {
@@ -828,7 +833,8 @@ class WireLifecycle implements SseTransportOwner, LivenessOwner, UpgradeOwner, A
     this.releaseConfirmed(now)
     this.endStalled(now, lost ?? new NetworkError('Connection dropped', true))
     if (this.channels.size === 0) {
-      this.dispose()
+      // Also a page being left: its cut response can be read before its `pagehide` listener runs.
+      this.leave()
       return
     }
     recovery.tries = tries + 1
@@ -979,8 +985,8 @@ class WireLifecycle implements SseTransportOwner, LivenessOwner, UpgradeOwner, A
     this.idle = null
   }
 
-  /** The page left for good: the server ends its session at once, whatever wire it holds or lost. */
-  private readonly leave = (): void => {
+  /** The page never comes back to its session: the server ends it at once, whatever wire it holds or lost. */
+  private leave(): void {
     const { lastAttempt } = this.exchange
     if (lastAttempt !== null) {
       const { session, fetchImpl, headers } = this.connectionOptions
@@ -991,7 +997,7 @@ class WireLifecycle implements SseTransportOwner, LivenessOwner, UpgradeOwner, A
 
   private dispose(reason?: 'pageLeft'): void {
     if (this.closed) return
-    getGcRegistry().onPageLeave.delete(this.leave)
+    globalThis.removeEventListener?.('pagehide', this.onPageHide)
     this.stopIdle()
     this.exchange.cancelRegisterReconcile()
     this.clearReconnectTimer()

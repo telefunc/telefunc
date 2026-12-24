@@ -32,8 +32,6 @@ type Entry = {
 class GcRegistry {
   private finalReg: FinalizationRegistry<Entry> | null
   private entries = new Set<Entry>()
-  /** Called as the page leaves for good, not where the back/forward cache keeps it. */
-  readonly onPageLeave = new Set<() => void>()
   private scanTimer: ReturnType<typeof setInterval> | null = null
 
   constructor(private readonly periodicScanMs = 5000) {
@@ -97,9 +95,7 @@ function getGcRegistry(): GcRegistry {
     const gcRegistry = new GcRegistry()
     // Unregister finalizers on unload: Chromium can run them after navigation, where clearTimeout() hits the next page's timers.
     globalThis.addEventListener?.('pagehide', (event) => {
-      if (event.persisted) return
-      for (const leave of gcRegistry.onPageLeave) leave()
-      gcRegistry.forgetAll()
+      if (!event.persisted) gcRegistry.forgetAll()
     })
     return { gcRegistry }
   }).gcRegistry
