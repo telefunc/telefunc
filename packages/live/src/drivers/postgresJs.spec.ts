@@ -336,27 +336,27 @@ it("loads the schema another client changed on the connection a one-connection p
   await server.start()
   const url = `postgres://postgres@${server.getServerConn()}/postgres`
   const [sql, other] = [postgres(url, { max: 1, onnotice: () => {} }), postgres(url, { max: 1, onnotice: () => {} })]
-  // What happens before a connection is reserved.
-  let reserving = async () => {}
-  const reserve = sql.reserve.bind(sql)
-  sql.reserve = async () => {
-    await reserving()
-    return reserve()
-  }
   for (const client of [sql, other]) livePostgresOf(client, {})
-  // The app made the connection's settings its own: a read asks its role.
-  await sql`set search_path to public`
-  await sql`reset role`
-  let changed = 0
-  reserving = async () => {
-    changed++
-    await other`create table q (id int)`
-  }
-  const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
+  await other`select 1`
+  // The app holds the pool's one connection, whose settings it made its own: a read waits for it to ask its role.
+  const held = await sql.reserve()
+  await held`set search_path to public`
+  await held`reset role`
+  const reserve = sql.reserve.bind(sql)
+  const reserving = new Promise<void>((resolve) => {
+    sql.reserve = () => {
+      resolve()
+      return reserve()
+    }
+  })
+  const reading = requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
     readLive(() => sql`select v from public.p where id = ${1}`, 'the spec'),
   )
-  expect(changed).toBe(1)
-  expect([...(cell.send() as unknown[])]).toEqual([{ v: 2 }])
+  await reserving
+  // Its role, once asked, answers for a schema that changed.
+  await other`create table q (id int)`
+  held.release()
+  expect([...((await reading).send() as unknown[])]).toEqual([{ v: 2 }])
   expect([...(await sql`select 42 as x`)]).toEqual([{ x: 42 }])
   await Promise.all([sql.end(), other.end()])
   await server.stop()
