@@ -17,13 +17,13 @@ import {
   CHANNEL_TRANSPORT,
   RECONCILE_FLOOR_BYTES_PER_MS,
   type ChannelTransport,
-  WIRE_MAX_RAW_FRAME_BYTES,
 } from '../../constants.js'
 import { isSequencedFrame, tellsLastRead } from '../../wire/frame.js'
 import { SEQ_OFFSET, readU16, readU32 } from '../../wire/header.js'
 import { TAG, isSequencedTag } from '../../wire/tags.js'
 import type { ChannelFrame } from '../../wire/frame.js'
 import type { ReconciledPayload } from '../../wire/payloads.js'
+import type { Urgency } from '../../flowControl/credit.js'
 
 import type { ChannelRecord, ChannelTable } from './ChannelTable.js'
 import type { SendQueue, SendQueueOwner, WireSends } from './SendQueue.js'
@@ -207,8 +207,6 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   private idleTimeoutMs: number
   /** The largest credit window, each way, from the last RECONCILED. */
   private creditWindow: number | null = null
-  /** The largest frame the server accepts, from the last RECONCILED. */
-  private maxFrameBytes = WIRE_MAX_RAW_FRAME_BYTES
   constructor({ owner, options, channels, sendQueue }: WireLifecycleOptions) {
     this.owner = owner
     this.connectionOptions = options
@@ -220,11 +218,13 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.allowsWebSocket = options.transports.includes(CHANNEL_TRANSPORT.WS)
     this.idleTimeoutMs = options.idleTimeout ?? CHANNEL_IDLE_TIMEOUT_MS
     this.transport = TRANSPORT_REGISTRY[options.transports[0]!](options, this)
+    // React Native has a `window` without `addEventListener`.
+    globalThis.addEventListener?.('pagehide', this.onPageHide, { capture: true })
   }
 
-  /** The largest frame the server accepts from `channel`, on any wire: a runtime's lower limit wins. */
-  maxFrameBytesOf(channel: MuxChannel): number {
-    return Math.min(channel._maxFrameBytes, this.maxFrameBytes)
+  /** A page that leaves for good ends its connection; one kept in the back/forward cache keeps it. */
+  private readonly onPageHide = (event: PageTransitionEvent): void => {
+    if (!event.persisted) this.leave()
   }
 
   private enterOpen(): void {
@@ -369,11 +369,30 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     return reconnectWindowOf(this.liveness.pingInterval, this.reconnectTimeoutMs, this.transport.type)
   }
 
-  private unregister(channel: MuxChannel): void {
-    const record = this.channels.of(channel)
-    if (record === undefined) return
-    this.channels.close(record)
+  /** `record`'s channel sends nothing more, and left the table's open ones. */
+  unregistered(record: ChannelRecord): void {
+    if (this.transport.hasWire()) this.transport.link.ingress.forget(record.ix)
     this.startTtlIfIdle()
+  }
+
+  /** A wire's RECEIPTs carry its channels' grants; with none, the next wire's attach grants anew. */
+  grant(record: ChannelRecord, limits: () => { byteLimit: number; msgLimit: number }, urgency: Urgency): void {
+    if (!this.transport.hasWire()) return
+    const row = () => ({ ix: record.ix, lastSeq: record.lastSeq >>> 0, ...limits() })
+    this.transport.link.ingress.grant(record.ix, row, urgency)
+  }
+
+  demand(record: ChannelRecord, starved: () => number): void {
+    if (!this.transport.hasWire()) return
+    this.transport.link.demands.add(record.ix, starved, () => record.replay.hasUnhanded)
+  }
+
+  get rideMs(): number {
+    return this.transport.rideMs
+  }
+
+  get batchHoldMs(): number {
+    return this.transport.batchHoldMs
   }
 
   /** The server answered: the attempt under way, where one is, is cut no more, and its RECONCILE's deadline bounds it. */
@@ -943,7 +962,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   }
 
   /** Starts the idle timer on a live wire with no channel open and nothing queued; the transport drains first. */
-  startTtlIfIdle(): void {
+  private startTtlIfIdle(): void {
     // The expired timer whose mark asked for them holds till the server let go of them all.
     if (this.idle?.confirming && this.channels.delivered) return this.dispose()
     if (!this.connected || this.idle) return
@@ -973,7 +992,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   }
 
   /** The page left for good: the server ends its session at once, whatever wire it holds or lost. */
-  leave(): void {
+  private leave(): void {
     const { lastAttempt } = this.exchange
     if (lastAttempt !== null) {
       const { session, fetchImpl, headers } = this.connectionOptions
@@ -984,6 +1003,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
 
   private dispose(reason?: 'pageLeft'): void {
     if (this.closed) return
+    globalThis.removeEventListener?.('pagehide', this.onPageHide, { capture: true })
     this.stopIdle()
     this.exchange.cancelRegisterReconcile()
     this.clearReconnectTimer()
@@ -1007,7 +1027,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
    *  initial window fits any server's. */
   private takeServerSettings(ctrl: ReconciledPayload): void {
     this.reconnectTimeoutMs = ctrl.reconnectTimeout
-    this.maxFrameBytes = ctrl.maxFrameBytes
+    this.sendQueue.maxFrameBytes = ctrl.maxFrameBytes
     // A per-call `idleTimeout` (withContext) is kept over the server's.
     if (this.connectionOptions.idleTimeout === undefined) this.idleTimeoutMs = ctrl.idleTimeout
     if (this.creditWindow === ctrl.creditWindow) return
@@ -1033,8 +1053,10 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
 
   /** The page owes nothing more on a channel the server ended: nothing of it is replayed or sent. */
   private endedByServer(record: ChannelRecord): void {
-    this.unregister(record.channel)
-    assert(record.state.tag === 'closed')
+    if (record.state.tag !== 'closed') {
+      this.channels.close(record)
+      this.startTtlIfIdle()
+    }
     // The server hears riding that the page let go too; with no wire, the next RECONCILE leaves
     // it out, which ends it.
     if (this.transport.hasWire()) this.transport.link.ingress.release(record.ix)

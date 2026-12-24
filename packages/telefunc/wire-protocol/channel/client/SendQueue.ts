@@ -4,6 +4,7 @@ export type { FrameAt, SendQueueOwner, WireSends }
 import { assert, assertUsage } from '../../../utils/assert.js'
 import type { ChannelRecord, ChannelTable } from './ChannelTable.js'
 import type { ClientChannelTransport, MuxChannel, OutboundFrame, OutboundFrameKind } from './ClientConnection.js'
+import { WIRE_MAX_RAW_FRAME_BYTES } from '../../constants.js'
 import { TAG } from '../../wire/tags.js'
 import { WireMux } from '../../flowControl/WireMux.js'
 import { RoomWakes, type LossyPath } from '../LossyStream.js'
@@ -34,14 +35,13 @@ interface SendQueueOwner {
   /** The connection is between reconnect attempts. */
   readonly reconnecting: boolean
   readonly transport: ClientChannelTransport
-  /** The largest frame the server accepts from `channel`. */
-  maxFrameBytesOf(channel: MuxChannel): number
 }
 
 /** Queues frames until reconciliation and transport capacity allow them to be sent in order. */
 class SendQueue {
-  /** Null until the wire's code has loaded: every frame is held. */
   private wire: SendQueueOwner | null = null
+  /** The largest frame the server accepts, from the last RECONCILED. */
+  maxFrameBytes = WIRE_MAX_RAW_FRAME_BYTES
   private readonly channels: ChannelTable
   /** Frames held in order while sends are held back, or till the server attaches their channel (ATTACH_RESULT). */
   private sendBuffer: BufferedFrame[] = []
@@ -60,7 +60,7 @@ class SendQueue {
     this.channels = channels
   }
 
-  /** From here on, `wire` says what may go. */
+  /** Every frame is held until then. */
   attach(wire: SendQueueOwner): void {
     this.wire = wire
   }
@@ -70,14 +70,9 @@ class SendQueue {
     return this.wire
   }
 
-  /** The largest frame the server accepts from `channel`. */
+  /** The largest frame the server accepts from `channel`, on any wire: a runtime's lower limit wins. */
   maxFrameBytesOf(channel: MuxChannel): number {
-    return this.wire?.maxFrameBytesOf(channel) ?? channel._maxFrameBytes
-  }
-
-  /** Bytes of the frames waiting for the transport to take them. */
-  get waitingBytes(): number {
-    return this.waiting.bytes
+    return Math.min(channel._maxFrameBytes, this.maxFrameBytes)
   }
 
   /** Nothing waits to go. */
