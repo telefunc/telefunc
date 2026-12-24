@@ -72,16 +72,17 @@ async function parseResponse(
   }
 
   // Text response: plain or channel-pump streaming (each streaming value owns its own channel).
-  const body = await readText(response, callContext.abort)
+  const body = await readText(response, callContext)
   return reviveResponse(body, callContext, connection, null)
 }
 
-async function readText(response: Response, abort: CallAbort): Promise<string> {
+async function readText(response: Response, { abort, requestCloseHandlers }: CallContext): Promise<string> {
   try {
     return await response.text()
   } catch {
     if (abort.signal.aborted) return await abort.rejectCall()
     // The connection was lost during the download.
+    for (const close of requestCloseHandlers) close()
     throw new ConnectionError()
   }
 }
