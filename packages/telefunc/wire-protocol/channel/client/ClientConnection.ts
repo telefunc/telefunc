@@ -11,8 +11,17 @@ export type {
 
 import type { ReceivedFrame } from './pairPublishes.js'
 import type { Session } from './Session.js'
-import { assert } from '../../../utils/assert.js'
-import { type ChannelTransport, type ChannelTransports } from '../../constants.js'
+import { assert, assertUsage } from '../../../utils/assert.js'
+import { NetworkError } from '../../../shared/NetworkError.js'
+import { reconnectWindowOf } from '../../wire/pingDeadline.js'
+import {
+  CHANNEL_CLIENT_REPLAY_BUFFER_BYTES,
+  CHANNEL_PING_INTERVAL_MS,
+  CHANNEL_RECONNECT_TIMEOUT_MS,
+  MAX_CHANNELS_PER_CONNECTION,
+  type ChannelTransport,
+  type ChannelTransports,
+} from '../../constants.js'
 import type { SentUrgency, Urgency } from '../../flowControl/credit.js'
 import { ACK_STATUS, encode } from '../../wire/frame.js'
 import type { AckResultStatus, ChannelFrame, GrantRow, SequencedEncoder } from '../../wire/frame.js'
@@ -22,11 +31,13 @@ import type { AbortReasonLimit } from '../channel.js'
 import { WIRE_ERROR_CODE } from '../../wire/tags.js'
 import { HEADER } from '../../wire/header.js'
 import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
-import type { FrameAt, SendQueue } from './SendQueue.js'
+import { ChannelTable } from './ChannelTable.js'
+import { ReplayBuffer } from './ReplayBuffer.js'
+import { SendQueue, type FrameAt } from './SendQueue.js'
 import type { ChannelAttach } from './ChannelAttach.js'
 import type { WireLink } from './WireLink.js'
 import type { LossyPath } from '../LossyStream.js'
-import { WireLifecycle, type WireLifecycleOwner } from './WireLifecycle.js'
+import type { WireLifecycle, WireLifecycleOwner } from './WireLifecycle.js'
 
 type OutboundFrameKind = 'reconcile' | 'control' | SentUrgency | 'ack' | 'data' | 'heartbeat'
 
@@ -177,57 +188,114 @@ type ClientChannelTransport = {
 type DueWant = { _declareWant(): void }
 
 /** What a session's channels send through, one connection per set of transports: it encodes each channel's frames and
- *  hands them to its send queue; the wire lifecycle carries them. */
+ *  hands them to its send queue; the wire lifecycle, whose code loads with the first connection, carries them. */
 class ClientConnection implements MuxConnection, WireLifecycleOwner {
   static getOrCreate(channel: MuxChannel, options: ClientConnectionOptions): ClientConnection {
     // `connectionKey` opts callers out of the shared connection without the server seeing it.
     const key = `${options.transports.join(',')}|${options.connectionKey ?? ''}`
     const { connections } = options.session
     let connection = connections.get(key)
-    if (!connection || !connection.lifecycle.takesChannels) {
+    if (!connection || !connection.takesChannels) {
       connection = new ClientConnection({ options, cacheKey: key })
       connections.set(key, connection)
     }
-    connection.lifecycle.register(channel)
+    connection.register(channel)
     return connection
   }
 
   private readonly cacheKey: string
   private readonly session: Session
-  private readonly lifecycle: WireLifecycle
-  private readonly sendQueue: SendQueue
+  private readonly options: ClientConnectionOptions
+  private readonly channels = new ChannelTable()
+  private readonly sendQueue = new SendQueue(this.channels)
+  private nextIndex = 0
+  /** Null until its code has loaded. */
+  private lifecycle: WireLifecycle | null = null
   /** The transport its wire runs on now: the lifecycle replaces it on an upgrade, or a fallback to SSE. */
-  private get transport(): ClientChannelTransport {
-    return this.lifecycle.transport
+  private get transport(): ClientChannelTransport | undefined {
+    return this.lifecycle?.transport
   }
 
   private constructor({ options, cacheKey }: { options: ClientConnectionOptions; cacheKey: string }) {
     this.cacheKey = cacheKey
     this.session = options.session
-    this.lifecycle = new WireLifecycle({ owner: this, options })
-    this.sendQueue = this.lifecycle.sendQueue
+    this.options = options
+    // React Native has a `window` without `addEventListener`.
+    globalThis.addEventListener?.('pagehide', this.onPageHide)
+    void this.connect()
+  }
+
+  /** What the channels send meanwhile waits in the send queue. */
+  private async connect(): Promise<void> {
+    let wire: typeof import('./WireLifecycle.js')
+    try {
+      wire = await import('./WireLifecycle.js')
+    } catch (cause) {
+      this.onDisposed()
+      const err = new NetworkError("The code of the channels' connection couldn't be loaded", true, { cause })
+      for (const { channel } of this.channels.values()) channel._onConnectionLost(err)
+      return
+    }
+    const { options, channels, sendQueue } = this
+    this.lifecycle = new wire.WireLifecycle({ owner: this, options, channels, sendQueue })
+    this.lifecycle.declareRegistered()
+  }
+
+  /** A page that leaves for good ends its connection; one kept in the back/forward cache keeps it. */
+  private readonly onPageHide = (event: PageTransitionEvent): void => {
+    if (!event.persisted) this.lifecycle?.leave()
+  }
+
+  /** Wire indexes are u16 and never reused, so once they run out a new channel needs a fresh connection. */
+  private get takesChannels(): boolean {
+    return !this.lifecycle?.closed && this.nextIndex <= 0xffff
+  }
+
+  private register(channel: MuxChannel): void {
+    // A new wire's RECONCILE lists closed channels too, so at the limit the oldest closed one the server has in full
+    // makes way.
+    if (this.channels.size === MAX_CHANNELS_PER_CONNECTION) {
+      for (const record of this.channels.values()) {
+        if (record.state.tag !== 'closed' || !record.state.delivered) continue
+        this.sendQueue.release(record)
+        break
+      }
+    }
+    assertUsage(
+      this.channels.size < MAX_CHANNELS_PER_CONNECTION,
+      `Too many channels on one connection (${MAX_CHANNELS_PER_CONNECTION} max) — open another with \`connectionKey\``,
+    )
+    this.channels.add(this.nextIndex++, channel, new ReplayBuffer(CHANNEL_CLIENT_REPLAY_BUFFER_BYTES))
+    this.lifecycle?.registered(channel)
   }
 
   /** The next `getOrCreate` opens a fresh connection; one that already replaced this one stays cached. */
   onDisposed(): void {
+    globalThis.removeEventListener?.('pagehide', this.onPageHide)
     const { connections } = this.session
     if (connections.get(this.cacheKey) === this) connections.delete(this.cacheKey)
   }
 
   /** How long the page waits for a server that went away: until the pong deadline, then `reconnectTimeout` more. */
   reconnectWindow(): number {
-    return this.lifecycle.reconnectWindow()
+    if (this.lifecycle !== null) return this.lifecycle.reconnectWindow()
+    const [transport] = this.options.transports
+    assert(transport !== undefined)
+    return reconnectWindowOf(CHANNEL_PING_INTERVAL_MS, CHANNEL_RECONNECT_TIMEOUT_MS, transport)
   }
 
   /** Called once the channel sends nothing more. */
   unregister(channel: MuxChannel): void {
     this.wantSettled(channel)
-    const record = this.lifecycle.channels.of(channel)
-    if (record !== undefined && this.transport.hasWire()) this.transport.link.ingress.forget(record.ix)
-    this.lifecycle.unregister(channel)
+    const record = this.channels.of(channel)
+    if (record === undefined) return
+    if (this.transport?.hasWire()) this.transport.link.ingress.forget(record.ix)
+    this.channels.close(record)
+    this.lifecycle?.startTtlIfIdle()
   }
 
   serverEnded(channel: MuxChannel): void {
+    assert(this.lifecycle !== null)
     this.lifecycle.serverEnded(channel)
   }
 
@@ -258,10 +326,10 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
   }
 
   sendAckRes(channel: MuxChannel, ackedSeq: number, result: string, status: AckResultStatus = ACK_STATUS.OK): void {
-    const lastSeq = this.lifecycle.channels.of(channel)?.lastSeq
+    const lastSeq = this.channels.of(channel)?.lastSeq
     const sent = this.sendQueue.sendSequenced(channel, 'ack', ({ ix }, seq) => {
       const frame = encode.ackRes(ix, seq, ackedSeq, result, status)
-      const maxFrameBytes = this.lifecycle.maxFrameBytesOf(channel)
+      const maxFrameBytes = this.sendQueue.maxFrameBytesOf(channel)
       if (frame.byteLength <= maxFrameBytes) return frame
       // The server ends any wire a larger frame arrives on, so the awaiting send gets an error answer instead.
       const error = `Channel ack answer too large: ${frame.byteLength} bytes encoded, the server accepts ${maxFrameBytes} at most`
@@ -272,7 +340,7 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
 
   abortReasonLimit(channel: MuxChannel): AbortReasonLimit {
     return {
-      max: this.lifecycle.maxFrameBytesOf(channel),
+      max: this.sendQueue.maxFrameBytesOf(channel),
       bytesOf: (serialized) => HEADER + utf8ByteLength(serialized),
       what: 'the server accepts in one frame',
     }
@@ -305,29 +373,29 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
 
   /** A wire's RECEIPTs carry its channels' grants; with none, the next wire's attach grants anew. */
   grant(channel: MuxChannel, limits: () => { byteLimit: number; msgLimit: number }, urgency: Urgency): void {
-    const record = this.lifecycle.channels.of(channel)
+    const record = this.channels.of(channel)
     assert(record !== undefined)
-    if (!this.transport.hasWire()) return
+    if (!this.transport?.hasWire()) return
     const row = () => ({ ix: record.ix, lastSeq: record.lastSeq >>> 0, ...limits() })
     this.transport.link.ingress.grant(record.ix, row, urgency)
   }
 
   demand(channel: MuxChannel, starved: () => number): void {
-    const record = this.lifecycle.channels.of(channel)
-    if (record === undefined || !this.transport.hasWire()) return
+    const record = this.channels.of(channel)
+    if (record === undefined || !this.transport?.hasWire()) return
     this.transport.link.demands.add(record.ix, starved, () => record.replay.hasUnhanded)
   }
 
   rideMs(): number {
-    return this.transport.rideMs
+    return this.transport?.rideMs ?? 0
   }
 
   batchHoldMs(): number {
-    return this.transport.batchHoldMs
+    return this.transport?.batchHoldMs ?? 0
   }
 
   bufferedAmount(): number {
-    return this.transport.bufferedAmount() + this.sendQueue.waitingBytes
+    return (this.transport?.bufferedAmount() ?? 0) + this.sendQueue.waitingBytes
   }
 
   sendWant(channel: MuxChannel, want: Want): void {

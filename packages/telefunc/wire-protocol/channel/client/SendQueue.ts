@@ -38,14 +38,10 @@ interface SendQueueOwner {
   maxFrameBytesOf(channel: MuxChannel): number
 }
 
-type SendQueueOptions = {
-  owner: SendQueueOwner
-  channels: ChannelTable
-}
-
 /** Queues frames until reconciliation and transport capacity allow them to be sent in order. */
 class SendQueue {
-  private readonly owner: SendQueueOwner
+  /** Null until the wire's code has loaded: every frame is held. */
+  private wire: SendQueueOwner | null = null
   private readonly channels: ChannelTable
   /** Frames held in order while sends are held back, or till the server attaches their channel (ATTACH_RESULT). */
   private sendBuffer: BufferedFrame[] = []
@@ -60,9 +56,23 @@ class SendQueue {
   /** The channels' lossy values waiting for the wire's path to take more (`LossyStream`). */
   private readonly lossyWakes = new RoomWakes()
 
-  constructor({ owner, channels }: SendQueueOptions) {
-    this.owner = owner
+  constructor(channels: ChannelTable) {
     this.channels = channels
+  }
+
+  /** From here on, `wire` says what may go. */
+  attach(wire: SendQueueOwner): void {
+    this.wire = wire
+  }
+
+  private get owner(): SendQueueOwner {
+    assert(this.wire !== null)
+    return this.wire
+  }
+
+  /** The largest frame the server accepts from `channel`. */
+  maxFrameBytesOf(channel: MuxChannel): number {
+    return this.wire?.maxFrameBytesOf(channel) ?? channel._maxFrameBytes
   }
 
   /** Bytes of the frames waiting for the transport to take them. */
@@ -127,7 +137,7 @@ class SendQueue {
   /** Throws where a frame of `bytes` is larger than the server accepts from `channel`, as its send would: for a send
    *  held before it takes a seq. */
   assertFits(channel: MuxChannel, bytes: number): void {
-    const maxFrameBytes = this.owner.maxFrameBytesOf(channel)
+    const maxFrameBytes = this.maxFrameBytesOf(channel)
     assertUsage(
       bytes <= maxFrameBytes,
       `Channel message too large: ${bytes} bytes encoded, the server accepts ${maxFrameBytes} at most`,
@@ -138,8 +148,9 @@ class SendQueue {
    *  held back, or till the server attaches the channel. */
   lossyPath(channel: MuxChannel): LossyPath | null {
     const record = this.channels.of(channel)
+    if (record === undefined || !this.canSendImmediately(record)) return null
     const { transport } = this.owner
-    if (record === undefined || !transport.hasWire() || !this.canSendImmediately(record)) return null
+    if (!transport.hasWire()) return null
     const { ix } = record
     const { path } = transport.link
     return {
@@ -171,7 +182,7 @@ class SendQueue {
     const queued = this.queuedLast(channel, seq)
     if (queued === null) return null
     const { record, forHeadroom } = queued
-    const away = !forHeadroom && (this.owner.reconnecting || record.state.tag === 'pending')
+    const away = !forHeadroom && (record.state.tag === 'pending' || this.owner.reconnecting)
     // Behind by the channel's own oldest frame waiting: other channels' backlogs hold it up no more.
     const oldest = forHeadroom
       ? this.waiting.lane(record.ix)?.peek()
@@ -314,8 +325,8 @@ class SendQueue {
 
   /** A live wire takes a channel's frame past only the awaited channels' frames held ahead of it. */
   private canSendImmediately(record: ChannelRecord): boolean {
-    if (this.owner.sendRoute(record) === 'hold') return false
-    return this.owner.sends === 'all' || !this.scanAwaitedPrefix()
+    if (this.wire === null || this.wire.sendRoute(record) === 'hold') return false
+    return this.wire.sends === 'all' || !this.scanAwaitedPrefix()
   }
 
   /** Moves past the awaited channels' frames at the head of the buffer, which block no other channel's; true where

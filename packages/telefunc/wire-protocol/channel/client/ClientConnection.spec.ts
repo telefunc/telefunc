@@ -8,6 +8,8 @@ import { assert } from '../../../utils/assert.js'
 import { ClientConnection } from './ClientConnection.js'
 import { Session } from './Session.js'
 import { SseTransport } from './SseTransport.js'
+// Loaded ahead: fake timers don't wait for an import.
+import './WireLifecycle.js'
 import type { SseTransportOwner } from './WireLifecycle.js'
 import { fakeMuxChannel } from './fakeMuxChannel.fixture.js'
 

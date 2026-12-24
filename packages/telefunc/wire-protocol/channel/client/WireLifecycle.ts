@@ -4,32 +4,29 @@ export type { TransportOwner, SseTransportOwner, TransportEnd, WireLifecycleOwne
 import type { ReceivedFrame } from './pairPublishes.js'
 import { parse } from '@brillout/json-serializer/parse'
 import { makeAbortError } from '../../../client/remoteTelefunctionCall/errors.js'
-import { assert, assertUsage } from '../../../utils/assert.js'
+import { assert } from '../../../utils/assert.js'
 import { reportUncaught } from '../../../utils/reportUncaught.js'
 import { assertProtocol } from '../../wire/protocolViolation.js'
 import { endCauseOf } from '../endCause.js'
 import { NetworkError } from '../../../shared/NetworkError.js'
 import {
-  CHANNEL_CLIENT_REPLAY_BUFFER_BYTES,
   CHANNEL_IDLE_TIMEOUT_MS,
   CHANNEL_RECONNECT_INITIAL_DELAY_MS,
   CHANNEL_RECONNECT_MAX_DELAY_MS,
   CHANNEL_RECONNECT_TIMEOUT_MS,
   CHANNEL_TRANSPORT,
-  MAX_CHANNELS_PER_CONNECTION,
   RECONCILE_FLOOR_BYTES_PER_MS,
   type ChannelTransport,
   WIRE_MAX_RAW_FRAME_BYTES,
 } from '../../constants.js'
-import { ReplayBuffer } from './ReplayBuffer.js'
 import { isSequencedFrame, tellsLastRead } from '../../wire/frame.js'
 import { SEQ_OFFSET, readU16, readU32 } from '../../wire/header.js'
 import { TAG, isSequencedTag } from '../../wire/tags.js'
 import type { ChannelFrame } from '../../wire/frame.js'
 import type { ReconciledPayload } from '../../wire/payloads.js'
 
-import { ChannelTable, type ChannelRecord } from './ChannelTable.js'
-import { SendQueue, type SendQueueOwner, type WireSends } from './SendQueue.js'
+import type { ChannelRecord, ChannelTable } from './ChannelTable.js'
+import type { SendQueue, SendQueueOwner, WireSends } from './SendQueue.js'
 import { Liveness, type LivenessOwner } from './Liveness.js'
 import { Upgrade, type UpgradeOwner, type UpgradeSource, type UpgradeTarget } from './Upgrade.js'
 import { AttachExchange, type AttachExchangeOwner, type ReconcileBatch } from './AttachExchange.js'
@@ -147,6 +144,8 @@ interface WireLifecycleOwner {
 type WireLifecycleOptions = {
   owner: WireLifecycleOwner
   options: ClientConnectionOptions
+  channels: ChannelTable
+  sendQueue: SendQueue
 }
 
 /** The wire a connection's channels ride, from its first open to its idle close: the transports, the reconnects and the
@@ -191,11 +190,10 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   /** Increments each time the connection moves to another wire: what went out on the previous one may not have
    *  arrived. */
   wire = 0
-  private nextIndex = 0
-  readonly channels = new ChannelTable()
-  readonly sendQueue = new SendQueue({ owner: this, channels: this.channels })
+  private readonly channels: ChannelTable
+  private readonly sendQueue: SendQueue
   private readonly liveness = new Liveness(this)
-  private readonly exchange = new AttachExchange({ owner: this, channels: this.channels, sendQueue: this.sendQueue })
+  private readonly exchange: AttachExchange
   private readonly upgrade: Upgrade
   /** The page's transports include a WebSocket. */
   private readonly allowsWebSocket: boolean
@@ -211,20 +209,17 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   private creditWindow: number | null = null
   /** The largest frame the server accepts, from the last RECONCILED. */
   private maxFrameBytes = WIRE_MAX_RAW_FRAME_BYTES
-  constructor({ owner, options }: WireLifecycleOptions) {
+  constructor({ owner, options, channels, sendQueue }: WireLifecycleOptions) {
     this.owner = owner
     this.connectionOptions = options
+    this.channels = channels
+    this.sendQueue = sendQueue
+    sendQueue.attach(this)
+    this.exchange = new AttachExchange({ owner: this, channels, sendQueue })
     this.upgrade = new Upgrade({ owner: this })
     this.allowsWebSocket = options.transports.includes(CHANNEL_TRANSPORT.WS)
     this.idleTimeoutMs = options.idleTimeout ?? CHANNEL_IDLE_TIMEOUT_MS
     this.transport = TRANSPORT_REGISTRY[options.transports[0]!](options, this)
-    // React Native has a `window` without `addEventListener`.
-    globalThis.addEventListener?.('pagehide', this.onPageHide)
-  }
-
-  /** A page that leaves for good ends its connection; one kept in the back/forward cache keeps it. */
-  private readonly onPageHide = (event: PageTransitionEvent): void => {
-    if (!event.persisted) this.leave()
   }
 
   /** The largest frame the server accepts from `channel`, on any wire: a runtime's lower limit wins. */
@@ -343,29 +338,15 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.exchange.sendReconcileBatch(this.exchange.stageReconcileBatch())
   }
 
-  /** Wire indexes are u16 and never reused, so once they run out a new channel needs a fresh connection. */
-  get takesChannels(): boolean {
-    return !this.closed && this.nextIndex <= 0xffff
+  /** `channel` joined the table. */
+  registered(channel: MuxChannel): void {
+    this.stopIdle()
+    if (this.creditWindow !== null) channel._attach.capWindows(this.creditWindow)
+    this.declareRegistered()
   }
 
-  register(channel: MuxChannel): void {
-    // A new wire's RECONCILE lists closed channels too, so at the limit the oldest closed one the server has in full
-    // makes way.
-    if (this.channels.size === MAX_CHANNELS_PER_CONNECTION) {
-      for (const record of this.channels.values()) {
-        if (record.state.tag !== 'closed' || !record.state.delivered) continue
-        this.sendQueue.release(record)
-        break
-      }
-    }
-    assertUsage(
-      this.channels.size < MAX_CHANNELS_PER_CONNECTION,
-      `Too many channels on one connection (${MAX_CHANNELS_PER_CONNECTION} max) — open another with \`connectionKey\``,
-    )
-    this.stopIdle()
-    this.channels.add(this.nextIndex++, channel, new ReplayBuffer(CHANNEL_CLIENT_REPLAY_BUFFER_BYTES))
-    if (this.creditWindow !== null) channel._attach.capWindows(this.creditWindow)
-
+  /** Tells the server of the channels registered: in the first wire's RECONCILE, the next one's, or one of their own. */
+  declareRegistered(): void {
     if (!this.transport.hasWire() && !this.transport.isConnecting()) {
       // While a reconnect waits, its attempt's RECONCILE lists this channel: it starts none sooner, nor one past the
       // recovery's deadline.
@@ -388,8 +369,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     return reconnectWindowOf(this.liveness.pingInterval, this.reconnectTimeoutMs, this.transport.type)
   }
 
-  /** Called once the channel sends nothing more. */
-  unregister(channel: MuxChannel): void {
+  private unregister(channel: MuxChannel): void {
     const record = this.channels.of(channel)
     if (record === undefined) return
     this.channels.close(record)
@@ -963,7 +943,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   }
 
   /** Starts the idle timer on a live wire with no channel open and nothing queued; the transport drains first. */
-  private startTtlIfIdle(): void {
+  startTtlIfIdle(): void {
     // The expired timer whose mark asked for them holds till the server let go of them all.
     if (this.idle?.confirming && this.channels.delivered) return this.dispose()
     if (!this.connected || this.idle) return
@@ -993,7 +973,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   }
 
   /** The page left for good: the server ends its session at once, whatever wire it holds or lost. */
-  private leave(): void {
+  leave(): void {
     const { lastAttempt } = this.exchange
     if (lastAttempt !== null) {
       const { session, fetchImpl, headers } = this.connectionOptions
@@ -1004,7 +984,6 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
 
   private dispose(reason?: 'pageLeft'): void {
     if (this.closed) return
-    globalThis.removeEventListener?.('pagehide', this.onPageHide)
     this.stopIdle()
     this.exchange.cancelRegisterReconcile()
     this.clearReconnectTimer()
