@@ -56,8 +56,16 @@ class TransportBroadcastDriver implements BroadcastDriver {
   }
 
   subscribe(route: BroadcastRoute, receiver: BackendReceiver): DriverAttempt {
-    const deliver = (payload: BroadcastPayload, info: TransportReceipt) =>
-      receiver.deliver(payload, checkOrdering(info))
+    let attempt: ListenAttempt | undefined
+    let last: number | undefined
+    const deliver = (payload: BroadcastPayload, info: TransportReceipt) => {
+      const ordering = checkOrdering(info)
+      const { seq } = ordering
+      // Neither the next message nor a repeat of the last: the broker may have dropped some.
+      if (last !== undefined && seq !== last + 1 && seq !== last) attempt?.missed()
+      last = seq
+      receiver.deliver(payload, ordering)
+    }
     let listening: BroadcastUnsubscribe
     try {
       if (route.kind === 'text') listening = this.transport.listen(route.key, deliver)
@@ -65,7 +73,8 @@ class TransportBroadcastDriver implements BroadcastDriver {
     } catch (err) {
       throw refusal(err)
     }
-    return new ListenAttempt(listening)
+    attempt = new ListenAttempt(listening)
+    return attempt
   }
 }
 
@@ -98,6 +107,13 @@ class ListenAttempt extends DriverAttempt {
       return
     }
     confirming.attempt?.transition('ready')
+  }
+
+  /** `lost` tells its consumers they may have missed messages. */
+  missed(): void {
+    if (this.state() !== 'ready') return
+    this.transition('lost')
+    this.transition('ready')
   }
 
   unsubscribe(): Promise<void> {
