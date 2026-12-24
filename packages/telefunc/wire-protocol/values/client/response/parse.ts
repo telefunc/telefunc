@@ -11,6 +11,7 @@ import { unrefTimer } from '../../../../utils/unrefTimer.js'
 import { createStreamingReviver } from './registry.js'
 import type { StreamSource, ClientReviverContext, ReviverType, TypeContract } from '../../types.js'
 import { setAbortController } from '../../../../client/abort.js'
+import { ConnectionError } from '../../../../client/ConnectionError.js'
 import type { LazyResponseTypes } from '../../../../client/extensions.js'
 import { setCloseHandlers, addExtraCloseHandlers, type CloseHandler } from '../../../../client/close.js'
 import type { CallAbort } from '../../../../client/remoteTelefunctionCall/CallAbort.js'
@@ -71,8 +72,18 @@ async function parseResponse(
   }
 
   // Text response: plain or channel-pump streaming (each streaming value owns its own channel).
-  const body = await response.text()
+  const body = await readText(response, callContext.abort)
   return reviveResponse(body, callContext, connection, null)
+}
+
+async function readText(response: Response, abort: CallAbort): Promise<string> {
+  try {
+    return await response.text()
+  } catch {
+    if (abort.signal.aborted) return await abort.rejectCall()
+    // The connection was lost during the download.
+    throw new ConnectionError()
+  }
 }
 
 // ===== Response revival =====
