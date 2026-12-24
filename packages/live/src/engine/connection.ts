@@ -26,6 +26,9 @@ type Settings = {
   readonly diverged: boolean
 }
 
+/** The settings a session starts with. */
+const START: Settings = { role: LOGIN, searchPath: 'default', diverged: false }
+
 /** The connections of a pool: how many of them have settings that differ for good from how sessions start, and
  *  whether they all may (`always`): a statement changed how sessions start, or one changed the settings of a connection
  *  the capture can't tell apart from the others. */
@@ -67,7 +70,7 @@ class ConnectionSession {
    *  up for the catalog of `generation`. */
   changeLog: { generation: number; upTo: number } | undefined
   /** The settings committed on the connection. */
-  private committed: { settings: Settings } = { settings: { role: LOGIN, searchPath: 'default', diverged: false } }
+  private committed: { settings: Settings } = { settings: START }
   private transaction: OpenTransaction | undefined
   private readonly owner: SessionOwner
   /** The pool of the connection: its own, or any of the pool's (postgres.js, which doesn't tell which). */
@@ -90,6 +93,12 @@ class ConnectionSession {
   ended(): void {
     if (this.pool?.connection === 'own' && this.committed.settings.diverged) this.pool.of.diverged--
     this.pool = undefined
+  }
+
+  /** The connection closed, and a new one takes its place: its transaction rolled back, its settings are gone. */
+  replaced(): void {
+    this.rollback()
+    this.commitSettings(START)
   }
 
   isOpen(): boolean {
