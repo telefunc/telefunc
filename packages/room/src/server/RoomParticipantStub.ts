@@ -8,6 +8,7 @@ import {
   type ChannelPublishAck,
   type PublishBody,
   type ServerBroadcastEnd,
+  Tick,
 } from 'telefunc/__internal'
 import type { ShieldValidator } from 'telefunc'
 import type { RoomHandle } from './RoomHandle.js'
@@ -36,7 +37,6 @@ import {
   type RoomResult,
 } from '../shared/protocol.js'
 import { PRESENCE_STREAM, presenceBody, unorderedEventBody } from './common/publishBodies.js'
-import { PresenceTick } from '../shared/PresenceTick.js'
 import { reportRoomError } from './common/reportRoomError.js'
 import {
   PendingDmReplies,
@@ -67,7 +67,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
   private readonly publishShield: ShieldValidator | undefined
   private readonly presenceShield: ShieldValidator | undefined
   private readonly dmReplies = new PendingDmReplies()
-  private readonly presenceTick = new PresenceTick(() => this.flushPresence())
+  private readonly presenceTick = new Tick(() => this.flushPresence())
   /** Highest client presence `seq` received from the holding page, stamped
    *  on server notices as `after`. */
   private acceptedPresenceSeq = 0

@@ -1,14 +1,14 @@
-export { PresenceTick }
+export { Tick }
 
-import { unrefTimer } from 'telefunc/__internal'
+import { unrefTimer } from './unrefTimer.js'
 
-/** About 30 times a second: a pointer moves faster than people follow it. */
-const ROOM_PRESENCE_INTERVAL_MS = 33
+/** About 30 times a second: people don't follow anything faster. */
+const TICK_INTERVAL_MS = 33
 
-/** Presence's clock: once something is `due()`, `flush` runs, at the end of the current
+/** The clock of what goes out in batches: once something is `due()`, `flush` runs, at the end of the current
  *  turn where it last ran an interval ago or more, else once the interval since then is
  *  over. Nothing is armed while nothing is due. */
-class PresenceTick {
+class Tick {
   private flushedAt = Number.NEGATIVE_INFINITY
   private armed = false
   private timer: ReturnType<typeof setTimeout> | null = null
@@ -18,7 +18,7 @@ class PresenceTick {
   due(): void {
     if (this.armed) return
     this.armed = true
-    const wait = this.flushedAt + ROOM_PRESENCE_INTERVAL_MS - Date.now()
+    const wait = this.flushedAt + TICK_INTERVAL_MS - Date.now()
     if (wait <= 0) queueMicrotask(this.fire)
     else this.timer = unrefTimer(setTimeout(this.fire, wait))
   }

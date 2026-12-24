@@ -66,8 +66,7 @@ type TypeContract<V = unknown, R = unknown, M extends Record<string, unknown> = 
  *  `close` runs once the value it sent is let go.
  *
  *  Duplicated references run `replace` once and revive as one client object (see
- *  createStreamingReplacer), so metadata must identify the value uniquely within the
- *  payload: mint a fresh id per `replace` call, the way every built-in does. */
+ *  createStreamingReplacer). */
 type ReplacerType<C extends TypeContract = TypeContract, Context = unknown> = {
   prefix: string
   detect(value: unknown): value is C['value']
@@ -87,7 +86,7 @@ type StreamingReplacerType<C extends TypeContract = TypeContract, Context = unkn
  *  perform side effects (create channels, start readers, attach validators). Mirrors `replace`
  *  on the Replacer side.
  *
- *  Duplicated references (equal wire strings) run `revive` once and resolve to the object the
+ *  Duplicated references run `revive` once and resolve to the object the
  *  first occurrence revived — server-side `===` holds on the client (see createStreamingReviver). */
 type ReviverType<C extends TypeContract = TypeContract, Context = unknown> = {
   prefix: string
@@ -154,6 +153,8 @@ type ClientReviverContext = {
   receiveStream(metadata: StreamingMetadata): StreamSource
   /** Gives a derived value its owner's explicit-close lifetime without changing its identity. */
   shareLifecycle(child: object, owner: object): void
+  /** Closes a returned value that the metadata of the value being revived holds. */
+  closeValue(value: object): Promise<void>
 }
 
 /** Context for all server-side request revivers (File/Blob + Function + ReadableStream). */

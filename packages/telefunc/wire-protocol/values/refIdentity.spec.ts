@@ -88,6 +88,7 @@ function createClientHarness(extensionTypes: ReviverType<TypeContract, ClientRev
     []
   const context: ClientReviverContext = {
     shareLifecycle() {},
+    async closeValue() {},
     createChannel(opts) {
       mintedChannels.push(opts)
       return { kind: 'client-channel', ...opts, close: async () => {}, abort: () => {} } as never
@@ -227,8 +228,8 @@ describe('reference identity — duplicates in one payload', () => {
     // One registration, one lifecycle — not four.
     expect(server.registeredChannels).toEqual([channel])
     expect(server.lifecycles).toHaveLength(1)
-    // One channelId on the wire, everywhere.
-    expect(body.match(new RegExp(channel.id, 'g'))).toHaveLength(4)
+    // Written once: the others name it.
+    expect(body.match(new RegExp(channel.id, 'g'))).toHaveLength(1)
 
     const client = createClientHarness()
     const parsed = client.parseBody(body) as {
@@ -315,9 +316,7 @@ describe('reference identity — duplicates in one payload', () => {
     const body = server.serialize({ gen, genDupe: gen })
     expect(server.producers).toHaveLength(1)
 
-    // Both keys carry the same __index.
-    const parsed = JSON.parse(body) as { gen: string; genDupe: string }
-    expect(parsed.gen).toBe(parsed.genDupe)
+    expect(JSON.parse(body)).toEqual({ gen: '!TelefuncGenerator:{"__index":0}', genDupe: '!TelefuncRepeated:0' })
   })
 
   test('distinct values of the same type stay distinct', () => {
@@ -369,24 +368,33 @@ describe('reference identity — duplicates in one payload', () => {
     expect(parsed.room.roomId).toBe('a/b<c>"d"')
   })
 
-  test('two distinct values with identical metadata fail loudly (identity contract)', () => {
-    const constantMetadataType: ReplacerType<
-      TypeContract<TestServerRoom, unknown, { constant: true }>,
-      ServerReplacerContext
-    > = {
-      prefix: '!TestConstant:',
-      detect: (value): value is TestServerRoom => value instanceof TestServerRoom,
-      replace() {
-        return { metadata: { constant: true }, close() {}, abort() {} }
-      },
+  test('a value its own container holds too is written once', () => {
+    const { serverType, clientType } = makeRoomExtension()
+    type Box = { room: unknown }
+    class TestBox implements Box {
+      constructor(readonly room: unknown) {}
     }
-    const server = createServerHarness([constantMetadataType as ReplacerType<TypeContract, ServerReplacerContext>])
-    const a = new TestServerRoom('a')
-    const b = new TestServerRoom('b')
-    // Same reference: deduplicated, no complaint.
-    expect(() => server.serialize({ a, aDupe: a })).not.toThrow()
-    // Distinct references, identical wire strings: the client could not tell them apart.
-    expect(() => server.serialize({ a, b })).toThrow(/same wire representation/)
+    const boxReplacer: ReplacerType<TypeContract<TestBox, Box, { room: unknown }>, ServerReplacerContext> = {
+      prefix: '!TestBox:',
+      detect: (value): value is TestBox => value instanceof TestBox,
+      replace: ({ room }) => ({ metadata: { room }, close() {}, abort() {} }),
+    }
+    const boxReviver: ReviverType<TypeContract<TestBox, Box, { room: unknown }>, ClientReviverContext> = {
+      prefix: '!TestBox:',
+      revive: ({ room }) => ({ value: { room }, close() {}, abort() {} }),
+    }
+    const room = new TestServerRoom('the-only-copy')
+    for (const value of [
+      { room, box: new TestBox(room) },
+      { box: new TestBox(room), room },
+    ]) {
+      const extensions = [serverType, boxReplacer] as ReplacerType<TypeContract, ServerReplacerContext>[]
+      const body = createServerHarness(extensions).serialize(value)
+      expect(body.split('the-only-copy').length - 1).toBe(1)
+      const client = createClientHarness([clientType, boxReviver] as ReviverType<TypeContract, ClientReviverContext>[])
+      const parsed = client.parseBody(body) as { room: unknown; box: Box }
+      expect(parsed.box.room).toBe(parsed.room)
+    }
   })
 
   test('primitive special values bypass identity (no reference to preserve)', () => {
