@@ -11,7 +11,7 @@ const BOARD_ID = /^[a-z0-9][a-z0-9-]{2,39}$/
 type Theme = 'light' | 'dark'
 
 const queryClient = new QueryClient()
-// Leaving a task takes the visitor off its list of editors.
+// Leaving a task takes the visitor's caret off it.
 queryClient.getQueryCache().subscribe(({ type, query }) => {
   const { data } = query.state
   if (type === 'removed' && query.queryKey[0] === 'task-doc' && data) void close(data)

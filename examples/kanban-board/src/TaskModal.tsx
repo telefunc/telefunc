@@ -12,6 +12,7 @@ import {
   STATUS_LABELS,
   initials,
   linkHost,
+  type Peer,
   type Priority,
   type Status,
   type Task,
@@ -30,6 +31,7 @@ function TaskModal({
   task,
   status,
   joined,
+  editors = [],
   onSave,
   onDelete,
   onDismissedError,
@@ -38,6 +40,8 @@ function TaskModal({
   task: Task | undefined
   status: Status
   joined: Joined | undefined
+  /** The others who have this task open. */
+  editors: readonly Peer[] | undefined
   onSave: (input: TaskEditInput | TaskInput) => Promise<void>
   onDelete: (() => Promise<void>) | undefined
   onDismissedError: (message: string) => void
@@ -46,7 +50,7 @@ function TaskModal({
   const dialog = useRef<HTMLDialogElement>(null)
   const formRef = useRef<HTMLFormElement>(null)
   const taskId = task?.id
-  const { doc, awareness, user, loadError, peers, retry } = useTaskSession(taskId, joined)
+  const { doc, awareness, user, loadError, retry } = useTaskSession(taskId, joined)
   const [title, setTitle] = useState(task?.title ?? '')
   const [description, setDescription] = useState(task?.description ?? '')
   const [edited, setEdited] = useState<EditedFields>({})
@@ -170,11 +174,11 @@ function TaskModal({
               </a>
             )}
           </div>
-          {peers.length > 0 && (
-            <div className="modal__collaborators" aria-label={`Editing with ${peers.map((p) => p.name).join(', ')}`}>
+          {editors.length > 0 && (
+            <div className="modal__collaborators" aria-label={`Editing with ${editors.map((e) => e.name).join(', ')}`}>
               <span className="modal__collab-label">Editing live</span>
               <div className="avatars">
-                {peers.slice(0, 4).map(({ id, name, color, ink }) => (
+                {editors.slice(0, 4).map(({ id, name, color, ink }) => (
                   <span key={id} className="avatar avatar--sm" style={{ background: color, color: ink }} title={name}>
                     {initials(name)}
                   </span>

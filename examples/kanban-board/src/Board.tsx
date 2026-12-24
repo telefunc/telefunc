@@ -171,6 +171,7 @@ function Board({
           task={editingTask}
           status={editing.status}
           joined={joined}
+          editors={editingTask && editingByTask.get(editingTask.id)}
           onSave={(input) => (editingTask ? board.editTask(editingTask, input) : board.createTask(input as TaskInput))}
           onDelete={editingTask && (() => board.deleteTask(editingTask))}
           onDismissedError={setNotice}
