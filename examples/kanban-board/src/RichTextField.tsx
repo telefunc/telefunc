@@ -36,11 +36,12 @@ const TOOLS: Array<{ label: string; title: string; mark: string; run: (editor: E
   },
 ]
 
-/** Collaborative TipTap editor bound to one fragment of a `@telefunc/yjs` `Y.Doc` and shared `Awareness`. */
+/** Collaborative TipTap editor bound to one fragment of a `@telefunc/yjs` `Y.Doc` and the tab's `Awareness` of it, once it has one. */
 function RichTextField({
   doc,
   field,
   awareness,
+  user,
   placeholder,
   autoFocus,
   disabled,
@@ -49,7 +50,8 @@ function RichTextField({
 }: {
   doc: Y.Doc
   field: 'title' | 'description'
-  awareness: Awareness
+  awareness: Awareness | undefined
+  user: CaretUser | undefined
   placeholder?: string
   autoFocus?: boolean
   disabled?: boolean
@@ -80,11 +82,9 @@ function RichTextField({
               }),
             ]),
         Collaboration.configure({ document: doc, field }),
-        CollaborationCaret.configure({
-          provider: { awareness },
-          user: awareness.getLocalState()?.user,
-          render: renderCaret,
-        }),
+        ...(awareness && user
+          ? [CollaborationCaret.configure({ provider: { awareness }, user, render: renderCaret })]
+          : []),
         ...(placeholder ? [Placeholder.configure({ placeholder })] : []),
       ],
       editorProps: {

@@ -16,6 +16,8 @@ export {
 }
 export type { Status, Priority, Task, TaskInput, TaskEditInput, Cursor, BoardPresence, Peer }
 
+import type { AwarenessPresence } from '@telefunc/yjs/awareness'
+
 const STATUSES = ['backlog', 'in_progress', 'in_review', 'done'] as const
 const PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const
 const MAX_TASKS = 40
@@ -69,8 +71,13 @@ type Task = Omit<TaskInput, 'yjsState'> & {
 /** Pointer position: `x` encodes column index plus 0..1 width fraction, `y` is CSS pixels from the column top. */
 type Cursor = { x: number; y: number }
 
-/** Ephemeral room presence shared per participant: live cursor, dragged card, and active issue editor. */
-type BoardPresence = { cursor?: Cursor; draggingId?: string; editing?: { taskId: string } }
+/** Ephemeral room presence shared per participant: live cursor, dragged card, active issue editor, and text carets. */
+type BoardPresence = {
+  cursor?: Cursor
+  draggingId?: string
+  editing?: { taskId: string }
+  awareness?: AwarenessPresence
+}
 
 /** One connected participant with its display colors. */
 type Peer = { id: string; name: string; color: string; ink: string }

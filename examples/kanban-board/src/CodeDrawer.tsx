@@ -16,7 +16,6 @@ import '@telefunc/yjs/server'
 import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/d1'
 import * as Y from 'yjs'
-import { Awareness } from 'y-protocols/awareness'
 import { z } from 'zod'
 import { tasks } from './schema'
 
@@ -36,13 +35,10 @@ const telefunctions = {
     return { room, me }
   }),
 
-  // Collaborative rich-text editor: return a native Y.Doc + Awareness directly.
-  openTask: shield({ id: z.string() }, async ({ id }) => {
+  // Collaborative rich-text editor: return a native Y.Doc directly.
+  openTask: shield(z.string(), async (id) => {
     const [row] = await db().select().from(tasks).where(eq(tasks.id, id))
-    const doc = new Y.Doc({ guid: \`kanban:\${row.boardId}:\${row.id}\` })
-    const awareness = new Awareness(doc)
-    awareness.setLocalStateField('user', { name: randomAnimal(), color: '#4f46e5' })
-    return { doc, awareness }
+    return new Y.Doc({ guid: \`kanban:\${row.boardId}:\${row.id}\` })
   }),
 
   createTask: shield({ boardId: z.string(), id: z.string().uuid(), task }, async ({ boardId, id, task }) => {
@@ -71,7 +67,9 @@ import { watch } from '@telefunc/live/tanstack-query'
 import '@telefunc/live/wire'
 import '@telefunc/room/client'
 import '@telefunc/yjs/client'
+import '@telefunc/yjs/awareness'
 import { createClient } from 'telefunc/client'
+import type { LocalParticipant } from '@telefunc/room'
 import { EditorContent, useEditor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Collaboration from '@tiptap/extension-collaboration'
@@ -105,11 +103,11 @@ function Board({ boardId }: { boardId: string }) {
   const onDragEnd = () => me.updatePresence({ draggingId: undefined })
 }
 
-function TaskEditor({ taskId }: { taskId: string }) {
-  // Receive the server's native Y.Doc + Awareness — synced live across tabs and DOs.
-  const { data: { doc, awareness } } = useSuspenseQuery({
+function TaskEditor({ taskId, me }: { taskId: string; me: LocalParticipant }) {
+  // Receive the server's native Y.Doc — synced live across tabs and DOs.
+  const { data: doc } = useSuspenseQuery({
     queryKey: ['task-doc', taskId],
-    queryFn: () => api.openTask({ id: taskId }),
+    queryFn: () => api.openTask(taskId),
     staleTime: 'static',
     gcTime: 0,
   })
@@ -118,7 +116,8 @@ function TaskEditor({ taskId }: { taskId: string }) {
     extensions: [
       StarterKit.configure({ undoRedo: false }),
       Collaboration.configure({ document: doc, field: 'description' }),
-      CollaborationCaret.configure({ provider: { awareness }, user: awareness.getLocalState()?.user }),
+      // Everyone's caret, through the board's room.
+      CollaborationCaret.configure({ provider: { awareness: me.awareness(doc) }, user: { name: me.identity } }),
     ],
   })
 

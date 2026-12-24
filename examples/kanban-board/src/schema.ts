@@ -152,8 +152,8 @@ function starterTasks(boardId: string): Task[] {
     ],
     [
       '#546',
-      'Native Y.Doc & Awareness return values (@telefunc/yjs)',
-      'Return a native Y.Doc + Awareness from a telefunction for collaborative rich-text editing with TipTap (open any card here).',
+      'Native Y.Doc return values (@telefunc/yjs)',
+      'Return a native Y.Doc from a telefunction for collaborative rich-text editing with TipTap (open any card here).',
       'in_progress',
       'high',
       'nitedani',

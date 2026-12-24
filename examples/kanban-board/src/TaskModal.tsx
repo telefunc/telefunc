@@ -46,14 +46,14 @@ function TaskModal({
   const dialog = useRef<HTMLDialogElement>(null)
   const formRef = useRef<HTMLFormElement>(null)
   const taskId = task?.id
-  const { session, loadError, peers, retry } = useTaskSession(taskId, joined)
+  const { doc, awareness, user, loadError, peers, retry } = useTaskSession(taskId, joined)
   const [title, setTitle] = useState(task?.title ?? '')
   const [description, setDescription] = useState(task?.description ?? '')
   const [edited, setEdited] = useState<EditedFields>({})
   const [error, setError] = useState<string>()
   const [isBusy, setIsBusy] = useState(false)
 
-  const isLoading = Boolean(taskId) && !session
+  const isLoading = Boolean(taskId) && !doc
   const isDisabled = isLoading || isBusy
   const displayStatus = edited.status ?? task?.status ?? status
   const displayPriority = edited.priority ?? task?.priority ?? 'medium'
@@ -95,7 +95,7 @@ function TaskModal({
   function submit(event: FormEvent) {
     event.preventDefault()
     if (isDisabled) return
-    const text = session ? readTaskText(session.doc) : { title: title.trim(), description: description.trim() }
+    const text = doc ? readTaskText(doc) : { title: title.trim(), description: description.trim() }
     const trimmedAssignee = displayAssignee.trim()
     const trimmedUrl = displayUrl.trim()
     if (!text.title) return setError('Give the task a title.')
@@ -120,7 +120,7 @@ function TaskModal({
       return setError(`Each tag must be at most ${LIMITS.tag} characters ("${longTag}" is ${longTag.length}).`)
     }
 
-    const input: TaskEditInput | TaskInput = session
+    const input: TaskEditInput | TaskInput = doc
       ? {
           ...text,
           ...(edited.status !== undefined && { status: edited.status }),
@@ -128,7 +128,7 @@ function TaskModal({
           ...(edited.assignee !== undefined && { assignee: trimmedAssignee }),
           ...(edited.tagsText !== undefined && { tags }),
           ...(edited.url !== undefined && { url: trimmedUrl }),
-          yjsState: encodeTaskDoc(session.doc),
+          yjsState: encodeTaskDoc(doc),
         }
       : {
           ...text,
@@ -205,11 +205,12 @@ function TaskModal({
           <>
             <div className="modal__field">
               <span className="modal__label">Title</span>
-              {session ? (
+              {doc ? (
                 <RichTextField
-                  doc={session.doc}
+                  doc={doc}
                   field="title"
-                  awareness={session.awareness}
+                  awareness={awareness}
+                  user={user}
                   placeholder="Short summary of the task"
                   autoFocus
                   disabled={isBusy}
@@ -222,11 +223,12 @@ function TaskModal({
             </div>
             <div className="modal__field">
               <span className="modal__label">Description</span>
-              {session ? (
+              {doc ? (
                 <RichTextField
-                  doc={session.doc}
+                  doc={doc}
                   field="description"
-                  awareness={session.awareness}
+                  awareness={awareness}
+                  user={user}
                   placeholder="Add notes, links, or a checklist…"
                   disabled={isBusy}
                   ariaLabel="Description"

@@ -4,43 +4,40 @@ import { useEffect, useState } from 'react'
 import { skipToken, useQuery } from '@tanstack/react-query'
 import { Abort } from 'telefunc/client'
 import '@telefunc/yjs/client'
+import '@telefunc/yjs/awareness'
 import type { Awareness } from 'y-protocols/awareness'
 import { animalColors, type Peer } from '../board'
 import type { Joined } from '../Presence'
 import { api } from '../useBoard'
 
-/** Opens a task's `@telefunc/yjs` `Y.Doc` + `Awareness`, tracks active peers, and sets the board's editing badge. */
+/** Opens a task's `@telefunc/yjs` `Y.Doc`, shows this tab in it, tracks active peers, and sets the board's editing badge. */
 function useTaskSession(taskId: string | undefined, joined: Joined | undefined) {
-  const name = joined?.me.identity ?? undefined
-  // `main.tsx` closes the session once the query cache drops it.
+  const me = joined?.me
+  // `main.tsx` closes the document once the query cache drops it.
   const {
-    data: session,
+    data: doc,
     error,
     refetch,
   } = useQuery({
     queryKey: ['task-doc', taskId],
-    queryFn: taskId ? () => api.openTask({ id: taskId, user: name }) : skipToken,
+    queryFn: taskId ? () => api.openTask(taskId) : skipToken,
     staleTime: 'static',
     gcTime: 0,
     retry: false,
   })
-  const awareness = session?.awareness
+  // The task opens before the board's room is joined, or without it.
+  const awareness = doc && me?.awareness(doc)
 
   useEffect(() => {
-    if (!taskId || !joined) return
-    joined.me.updatePresence({ editing: { taskId } })
-    return () => joined.me.updatePresence({ editing: undefined })
-  }, [taskId, joined])
-
-  // The board's room may connect after the task has opened.
-  useEffect(() => {
-    if (awareness && name && awareness.getLocalState()?.user?.name !== name) {
-      awareness.setLocalStateField('user', { name, ...animalColors(name) })
-    }
-  }, [awareness, name])
+    if (!taskId || !me) return
+    me.updatePresence({ editing: { taskId } })
+    return () => me.updatePresence({ editing: undefined })
+  }, [taskId, me])
 
   return {
-    session,
+    doc,
+    awareness,
+    user: me?.identity ? { name: me.identity, ...animalColors(me.identity) } : undefined,
     loadError: error ? loadErrorMessage(error) : undefined,
     peers: usePeers(awareness),
     retry: () => void refetch(),
@@ -50,7 +47,7 @@ function useTaskSession(taskId: string | undefined, joined: Joined | undefined) 
 function usePeers(awareness: Awareness | undefined): Peer[] {
   const [peers, setPeers] = useState<Peer[]>([])
   useEffect(() => {
-    if (!awareness) return
+    if (!awareness) return setPeers([])
     const update = () => setPeers(readPeers(awareness))
     update()
     awareness.on('change', update)

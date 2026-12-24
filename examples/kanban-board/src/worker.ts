@@ -10,9 +10,8 @@ import '@telefunc/yjs/server'
 import { eq, getTableColumns } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/d1'
 import * as Y from 'yjs'
-import { Awareness } from 'y-protocols/awareness'
 import { z } from 'zod'
-import { ANIMALS, HTTP_URL, LIMITS, MAX_TAGS, PRIORITIES, STATUSES, animalColors, type BoardPresence } from './board'
+import { ANIMALS, HTTP_URL, LIMITS, MAX_TAGS, PRIORITIES, STATUSES, type BoardPresence } from './board'
 import { assertCanWrite, assertClean } from './utils/guardrails'
 import { starterTasks, tasks } from './schema'
 import { applyTaskDoc, encodeTaskDoc, readTaskText, seedTaskDoc } from './utils/taskDoc'
@@ -60,20 +59,14 @@ const telefunctions = {
     return { room, me }
   }),
 
-  // Collaborative rich-text editor: return a native Y.Doc + Awareness and @telefunc/yjs syncs them across tabs and DOs.
-  openTask: shield(
-    { id: z.string().max(64), user: z.enum(ANIMALS as [string, ...string[]]).optional() },
-    async ({ id, user }) => {
-      const [row] = await db().select().from(tasks).where(eq(tasks.id, id))
-      if (!row) throw Abort('This task was deleted or reset.')
-      const doc = new Y.Doc({ guid: `kanban:${row.boardId}:${row.id}` })
-      seedTaskDoc(doc, row)
-      const name = user ?? randomAnimal()
-      const awareness = new Awareness(doc)
-      awareness.setLocalStateField('user', { name, ...animalColors(name) })
-      return { doc, awareness }
-    },
-  ),
+  // Collaborative rich-text editor: return a native Y.Doc and @telefunc/yjs syncs it across tabs and DOs.
+  openTask: shield(z.string().max(64), async (id) => {
+    const [row] = await db().select().from(tasks).where(eq(tasks.id, id))
+    if (!row) throw Abort('This task was deleted or reset.')
+    const doc = new Y.Doc({ guid: `kanban:${row.boardId}:${row.id}` })
+    seedTaskDoc(doc, row)
+    return doc
+  }),
 
   createTask: shield(
     { boardId: z.string().min(1).max(40), id: z.string().uuid(), task },

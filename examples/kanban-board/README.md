@@ -2,7 +2,7 @@ A collaborative Kanban board on [Cloudflare Workers](https://workers.cloudflare.
 
 - **Live SQL queries with [`@telefunc/live`](https://telefunc.com/live):** One Drizzle query ends with `.live()`. When someone creates, edits, moves, or deletes a card, every open tab viewing that board refetches automatically.
 - **Presence and live cursors with [`@telefunc/room`](https://telefunc.com/room):** Each tab joins a room with a server-picked name and color and shares its cursor, drag preview, and active-editor badge via `me.updatePresence()`.
-- **Collaborative rich-text editing with `@telefunc/yjs` + TipTap:** `openTask` returns a native `Y.Doc` and `Awareness` directly from the Worker. `@telefunc/yjs` syncs updates over Telefunc binary channels and across Cloudflare Durable Objects via `Broadcast`, powering TipTap with live colored selections and labeled carets.
+- **Collaborative rich-text editing with `@telefunc/yjs` + TipTap:** `openTask` returns a native `Y.Doc` directly from the Worker. `@telefunc/yjs` syncs updates over Telefunc binary channels and across Cloudflare Durable Objects via `Broadcast`, and `me.awareness(doc)` gives TipTap live colored selections and labeled carets through the board's room.
 - **Explicit typed RPC with [`createClient()`](https://telefunc.com/createClient) and `new Telefunc({ telefunctions })`:** Call server functions defined in `src/worker.ts` directly with full TypeScript inference and no codegen or REST routes.
 - **Runtime input validation with [`shield()`](https://telefunc.com/shield) and Zod:** RPC arguments are validated at the server boundary before any telefunction runs, and collaborative `Y.Doc` saves are merged and re-validated from their canonical plain projection before writing to D1.
 
@@ -10,7 +10,7 @@ A collaborative Kanban board on [Cloudflare Workers](https://workers.cloudflare.
 
 | File | Role |
 |---|---|
-| [`src/worker.ts`](src/worker.ts) | Worker entry point: live D1 read (`.live()`), Room join (`Room.getOrCreate`), collaborative `openTask` returning `{ doc, awareness }`, and `shield()`-validated Drizzle CRUD. |
+| [`src/worker.ts`](src/worker.ts) | Worker entry point: live D1 read (`.live()`), Room join (`Room.getOrCreate`), collaborative `openTask` returning a `Y.Doc`, and `shield()`-validated Drizzle CRUD. |
 | [`src/useBoard.ts`](src/useBoard.ts) | Browser data hook wiring TanStack Query + `@telefunc/live` + optimistic updates. |
 | [`src/Presence.tsx`](src/Presence.tsx) | Room join, online avatar stack, remote cursors interpolated at display refresh rate, drag previews, and active-editor badges. |
 | [`src/Board.tsx`](src/Board.tsx), [`src/TaskModal.tsx`](src/TaskModal.tsx), [`src/TaskCard.tsx`](src/TaskCard.tsx), [`src/RichTextField.tsx`](src/RichTextField.tsx), [`src/CodeDrawer.tsx`](src/CodeDrawer.tsx) | React board, collaborative TipTap issue editor modal, card, and in-app code viewer. |
