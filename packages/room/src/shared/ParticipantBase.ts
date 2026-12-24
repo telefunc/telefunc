@@ -31,7 +31,7 @@ import {
 } from './arguments.js'
 import { MemberMeta, mergeAttributes, wholeUpdate, type MetaRewinds, type MetaWrite } from './MemberMeta.js'
 import { readPresence } from './readers.js'
-import { localParticipantKey, type LocalBacking } from './participantFields.js'
+import { localParticipantKey, ownMethods, type LocalBacking } from './participantFields.js'
 import type { RoomRemotes } from './RoomView.js'
 import { DEFAULT_TRACK, encodeBinaryFrame, encodeMessageFrame, publicTrack, trackKey, type TrackKey } from './binary.js'
 import type {
@@ -537,6 +537,7 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
       }
       return this.watchersIn(union)
     },
+    onPresence: (callback, options) => this.link.remotes.onPresence(callback, options),
   }
 
   /** The participants `watch` names as its room lists them, and how many receive the track. */
@@ -662,3 +663,4 @@ function byTrack(a: { track: string }, b: { track: string }): number {
   if (a.track < b.track) return -1
   return 1
 }
+Object.setPrototypeOf(ParticipantBase.prototype, ownMethods)

@@ -53,10 +53,6 @@ class RoomMetaState {
     return this._seq
   }
 
-  get isEmpty(): boolean {
-    return this._entries.size === 0
-  }
-
   get waiting(): boolean {
     return this.pendingUpdates.size > 0
   }

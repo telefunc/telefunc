@@ -30,6 +30,7 @@ import {
   watchStates,
   type DemandChange,
   type ReliableStubNotice,
+  type MemberWants,
   type ParticipantStubRequest,
   type InboxMessage,
   type MemberSnapshot,
@@ -74,6 +75,9 @@ class RoomParticipantStub implements BroadcastEndOwner {
   /** Whether the latest presence came from server code rather than the holding
    *  page, so a reconnect re-syncs it. */
   private serverOriginatedPresence = false
+  private presenceWants: MemberWants | null = null
+  /** Settles once its client was sent the roster. */
+  private rosterFollowed: Promise<void> | null = null
   /** Whether its participant left, which its page then holds no more. */
   private left = false
 
@@ -108,15 +112,21 @@ class RoomParticipantStub implements BroadcastEndOwner {
     return await this.room.writes.publishBinaryFrame(publish)
   }
 
-  /** Whose presence its client wants, of the people its roster names. */
+  /** Whose presence its client wants, of the people its roster names: everyone's follows the roster. */
   _onPageWantParts(parts: unknown): void {
-    this.room.replica.presenceWanted(this, decodeParticipantWantParts(parts))
+    this.presenceWants = decodeParticipantWantParts(parts)
+    if (this.presenceWants?.all) void this.followRoster().then(() => this.applyPresenceWants())
+    else this.applyPresenceWants()
+  }
+
+  private applyPresenceWants(): void {
+    if (!this.end.isClosed) this.room.replica.presenceWanted(this, this.presenceWants)
   }
 
   _onPageAttach(): void {
     const participant = this.participant
     this.notify({ __r: 'p-meta', id: participant.id, ...participant._acceptedMeta })
-    if (participant._watches.size > 0) this.followRoster()
+    if (participant._watches.size > 0) void this.followRoster()
     this.notify({ __r: 'demand-state', tracks: watchStates(participant._watches) })
     if (this.serverOriginatedPresence) this.presenceChanged()
     this.room.replica.presenceExchange.attached(this)
@@ -202,7 +212,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
 
   /** Who receives one of its participant's tracks changed. */
   demandChanged(track: TrackKey, change: DemandChange): void {
-    this.followRoster()
+    void this.followRoster()
     this.notify({ __r: 'demand', track, ...change })
   }
 
@@ -225,9 +235,11 @@ class RoomParticipantStub implements BroadcastEndOwner {
     )
   }
 
-  /** Its client names who receives its participant's tracks from the room's roster from now on. */
-  private followRoster(): void {
-    if (!this.end.isClosed) void this.room.replica.followRoster(this).catch(reportRoomError)
+  /** Its client names the room's people from its roster from now on. */
+  private async followRoster(): Promise<void> {
+    if (this.end.isClosed) return
+    this.rosterFollowed ??= this.room.replica.followRoster(this).catch(reportRoomError)
+    await this.rosterFollowed
   }
 
   /** Its participant, who is at its page until it leaves. */

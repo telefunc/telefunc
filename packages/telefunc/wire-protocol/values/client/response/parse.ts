@@ -83,7 +83,7 @@ async function reviveResponse(
   connection: ClientConnectionOptions,
   bodyStreamReader: InlineStreamReader | null,
 ): Promise<unknown> {
-  const closeHandlers = new WeakMap<object, CloseHandler>()
+  const closeHandlers = new WeakMap<object, () => void>()
 
   const pendingValues: PendingValue<unknown>[] = []
   let demuxer: FrameDemuxer | undefined
@@ -92,11 +92,6 @@ async function reviveResponse(
       const close = closeHandlers.get(owner)
       assert(close)
       closeHandlers.set(child, close)
-    },
-    async closeValue(value) {
-      const close = closeHandlers.get(value)
-      assert(close)
-      await close()
     },
     createChannel(opts) {
       return new ClientChannel({
