@@ -114,7 +114,9 @@ function capturePostgresJs(sql: PostgresJs, live: LiveDatabase): void {
     const callback = args.pop() as (scope: Scope) => unknown
     return begin(...args, (scope: Scope) => {
       const transaction = {}
-      live.session(transaction).begin()
+      const session = live.session(transaction)
+      if (target.connection) session.sharesConnection(live.session(target.connection))
+      session.begin()
       captureScope(scope, transaction, target, targets)
       return callback(scope)
     })
@@ -122,6 +124,7 @@ function capturePostgresJs(sql: PostgresJs, live: LiveDatabase): void {
   const reserve = sql.reserve.bind(sql)
   sql.reserve = async () => {
     const reserved = await reserve()
+    if (target.connection) live.session(reserved).sharesConnection(live.session(target.connection))
     targets.set(handlerOf(reserved), { ...target, sql: reserved, connection: reserved, shared: false })
     return reserved
   }
