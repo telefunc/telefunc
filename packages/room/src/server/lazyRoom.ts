@@ -183,7 +183,8 @@ function guard(room: Room | OpeningRoom, guards: RoomGuards): void {
 }
 
 /** Like `getOrCreate()`, without waiting: for an extension that sends a room along with a value it replaces, which it
- *  can't do later. Its page gets a `Room`; on the server only `Room.guard()` accepts it. */
+ *  can't do later. Its page gets a `Room`, whose subscriptions take effect once the room is open. On the server only
+ *  `Room.guard()` accepts it. */
 function open(id: string, options?: RoomOptions): OpeningRoom {
   const normalized = normalizeRoomOptions(options)
   return new OpeningRoom(id, openRoomHandle(id, normalized))

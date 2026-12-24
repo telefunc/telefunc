@@ -254,7 +254,8 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
    *  Each returns `true` on success or an error string — callers decide the action (drop, throw). */
   _validators: ShieldValidators = new Map()
 
-  /** @internal The response that carries it registers it once this settles, which its page waits for. */
+  /** @internal Settles once the server can handle what the page sends. The response goes out before that, and the
+   *  channel is registered then: the page's connection waits for it. */
   _ready: Promise<void> | null = null
 
   constructor({ ack = false, id }: ChannelOptions = {}) {
