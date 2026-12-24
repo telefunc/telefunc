@@ -120,13 +120,20 @@ class LoneMember implements PageLink, RoomStateOwner {
   private sendPresence(): void {
     if (this.end.isClosed) return
     const { id, _presenceSerialized: presence } = this.participant
-    heldPresenceChanged(this.mirror.model.roomId, id, presence)
+    this.showOwnPresence(presence)
     const declaration: PresenceDeclaration = {
       __r: 'presence',
       entries: [[id, presence]],
       seq: this.presenceSeq,
     }
     this.end.send(declaration, { lossy: true })
+  }
+
+  /** To its own presence listeners, and to the page's rooms of its room. */
+  private showOwnPresence(presence: string | null): void {
+    const { model } = this.mirror
+    model.setPresence(this.participant.id, presence)
+    heldPresenceChanged(model.roomId, this.participant.id, presence)
   }
 
   resolveSender(): Sender | null {
@@ -174,7 +181,7 @@ class LoneMember implements PageLink, RoomStateOwner {
       case 'p-presence':
         if (msg.after < this.presenceSeq) return
         participant._acceptPresence(msg.presence)
-        heldPresenceChanged(this.mirror.model.roomId, participant.id, msg.presence)
+        this.showOwnPresence(msg.presence)
         return
       case 'presence':
         return this.presence.apply(msg)
