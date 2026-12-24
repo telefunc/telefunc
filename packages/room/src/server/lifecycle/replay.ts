@@ -6,7 +6,7 @@ import { getOrCreate } from 'telefunc/__internal'
 import type { ChannelPublishInfo, OrderingInfo } from 'telefunc/__internal'
 import { EVERY_MEMBER, EVERY_TRACK, type BinaryFrame, type BinaryWantChange } from '../../shared/binary.js'
 import { applyBinaryWantChange, binaryWantsCovers, emptyBinaryWants, type BinaryWants } from '../lanes/binaryWants.js'
-import type { PageEnd } from '../lanes/PageIndex.js'
+import type { PageEnd, PageMembers } from '../lanes/PageIndex.js'
 import type { MemberWants } from '../../shared/protocol.js'
 import type { RoomDataEnvelope } from '../common/protocol.js'
 import type { RoomState } from '../../shared/RoomState.js'
@@ -282,7 +282,7 @@ class LocalHolder implements LaneHolder {
     return this.participants.get(member)?.selfDelivery === false
   }
 
-  atPage(suppressed: ReadonlySet<string>): void {
+  atPage({ suppressed }: PageMembers): void {
     this.suppressed = suppressed
   }
 

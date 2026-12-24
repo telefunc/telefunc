@@ -10,11 +10,14 @@ import {
   leaveCauseFromWire,
   type MemberRequest,
   type RoomDemandEvent,
-  type RoomCtrlEnvelope,
+  type RoomChangeEvent,
   type RoomDataEvent,
   type RoomDataPublish,
   type RoomDmEnvelope,
   type RoomJoinedEvent,
+  type PresenceDeclaration,
+  type PresenceEntry,
+  type RoomPresenceEvent,
   type RoomRosterEvent,
   type RoomSnapshotMetadata,
   type RoomWantParts,
@@ -23,23 +26,25 @@ import { departureCause } from '../shared/RoomModel.js'
 import { RoomState, type RoomStateOwner, type WantChange } from '../shared/RoomState.js'
 import { RoomRemotes } from '../shared/RoomView.js'
 import { ROOM_TRACK_WANTS_MAX } from '../shared/constants.js'
+import { PresenceTick } from '../shared/PresenceTick.js'
 import { publishAck, roomResultValue } from '../shared/errors.js'
 import { RoomMirror } from './RoomMirror.js'
+import { PresenceWant } from './PresenceWant.js'
 import { ClientParticipant, reportClientCallbackError, type PageLink } from './ClientParticipant.js'
 import { deliverDm, request, sendFrame } from './stubChannel.js'
-import { addRoom, holdMember } from './page.js'
+import { addRoom, heldPresenceChanged, holdMember, holdsMember } from './page.js'
 import { toggle } from '../utils/sets.js'
 import type { JoinOptions, LeaveCause, Sender } from '../types.js'
 
-/** What a room's stub relays to its client on the text lane: none of the room's own
- *  demand asks, which pass only between its server instances. */
+/** What a room's stub relays to its client on the text lane. */
 type ClientRoomEvent =
-  | Exclude<RoomCtrlEnvelope, { __r: 'demand-ask' }>
+  | RoomChangeEvent
   | RoomDataEvent
   | RoomDmEnvelope
   | RoomRosterEvent
   | RoomJoinedEvent
   | RoomDemandEvent
+  | RoomPresenceEvent
 
 /** A change of a want declared to the server. */
 type NamedWant = Exclude<WantChange, { kind: 'listeners' }>
@@ -68,6 +73,10 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
    *  wants, by `wantKey`: its want's parts. */
   private readonly memberTexts = new Set<string>()
   private readonly tracks = new Map<string, TrackPair>()
+  /** Whose presence it wants: the last part of its want. */
+  private readonly presence: PresenceWant
+  /** Sends its members' presence at most once per interval, each member's newest. */
+  private readonly presenceTick = new PresenceTick(() => this.sendPresence())
 
   constructor({ end, snapshot }: ClientRoomHandleOptions) {
     this.end = end
@@ -82,6 +91,10 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
         local._onLeft(cause)
       },
       onMemberMeta: (id, update) => this.localParticipants.get(id)?._acceptMeta(update),
+    })
+    this.presence = new PresenceWant({
+      model: this.mirror.model,
+      holdsOnPage: holdsMember,
     })
     this.state = new RoomState({
       model: this.mirror.model,
@@ -181,6 +194,25 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
     return sendFrame(this.end, framed, stream, lossy)
   }
 
+  presenceChanged(): void {
+    this.presenceTick.due()
+  }
+
+  /** Its members' presence, applied here, then sent whole: a newer send takes
+   *  the place of one still waiting. */
+  private sendPresence(): void {
+    if (this.end.isClosed) return
+    const entries: PresenceEntry[] = []
+    for (const local of this.localParticipants.values()) {
+      const presence = local._presenceSerialized
+      heldPresenceChanged(this.id, local.id, presence)
+      entries.push([local.id, presence])
+    }
+    if (entries.length === 0) return
+    const declaration: PresenceDeclaration = { __r: 'presence', entries }
+    this.end.send(declaration, { lossy: true })
+  }
+
   get isConnected(): boolean {
     return this.end.isConnected
   }
@@ -208,8 +240,8 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
     }
     const key = wantKey(change)
     let on: boolean
-    if (change.kind === 'text') on = change.on
-    else on = change.change.on
+    if (change.kind === 'track') on = change.change.on
+    else on = change.on
     if (on) {
       if (!this.offsDue.delete(key)) this.declare(key, change)
       return
@@ -242,16 +274,22 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
         if (change.change.on) this.tracks.set(key, trackPairOnWire(change.change))
         else this.tracks.delete(key)
         return this.declareParts()
+      case 'presence':
+        this.presence.change(change.member, change.on)
+        return this.declareParts()
     }
   }
 
   private declareParts(): void {
-    this.end._setWantParts(
-      (): RoomWantParts => ({
+    this.end._setWantParts((): RoomWantParts => {
+      const parts: RoomWantParts = {
         members: [...this.memberTexts],
         tracks: [...this.tracks.values()],
-      }),
-    )
+      }
+      const presence = this.presence.declare()
+      if (presence !== undefined) parts.presence = presence
+      return parts
+    })
   }
 
   /** Plain DM fires local listeners; ack DM returns their reply through the
@@ -288,6 +326,8 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
       case 'demand-state':
         this.localParticipants.get(event.member)?._applyDemandState(event.tracks)
         return
+      case 'presence':
+        return this.presence.apply(event)
       case 'dm': {
         // Relayed from this member's private inbox: only its own stub ever receives it.
         const local = this.localParticipants.get(event.to)
@@ -371,10 +411,11 @@ class PendingJoins {
   }
 }
 
-/** The one want a change turns on or off: the room's text, a member's text, or a track. */
+/** The one want a change turns on or off: the room's text or presence, a
+ *  member's text or presence, or a track. */
 function wantKey(change: NamedWant): string {
-  if (change.kind === 'text') return JSON.stringify(['text', change.member])
-  return JSON.stringify(['track', ...trackPairOnWire(change.change)])
+  if (change.kind === 'track') return JSON.stringify(['track', ...trackPairOnWire(change.change)])
+  return JSON.stringify([change.kind, change.member])
 }
 
 /** The wire names every member and every track `null`. */

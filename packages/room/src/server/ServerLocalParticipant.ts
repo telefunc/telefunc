@@ -5,16 +5,19 @@ import { assertUsage } from '../utils/assert.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { type TrackKey } from '../shared/binary.js'
 import { ownMessage } from '../shared/arguments.js'
+import { HIDDEN_PRESENCE_MESSAGE } from '../shared/errors.js'
 import {
   type MemberMetaUpdate,
+  type ParticipantSeed,
   type ParticipantStubMetadata,
   type InboxMessage,
   type RoomResult,
   type DemandChange,
   type TrackWatch,
 } from '../shared/protocol.js'
-import { ParticipantBase, type ParticipantBaseOptions } from '../shared/ParticipantBase.js'
-import { RoomParticipantStub, type RoomParticipantStubOptions } from './RoomParticipantStub.js'
+import { ParticipantBase } from '../shared/ParticipantBase.js'
+import { RoomParticipantStub } from './RoomParticipantStub.js'
+import type { StubEndpoint } from './pageRequests.js'
 import type { RoomDemand } from './lanes/RoomDemand.js'
 import type { Sender } from '../types.js'
 import type { RoomHandle } from './RoomHandle.js'
@@ -27,7 +30,7 @@ type MetaMirror = { accepted(update: MemberMetaUpdate): void; rewound(): void }
 type ServerLocalParticipantOptions = {
   /** Where its acts go, and the room it lists the other participants by. */
   room: RoomHandle
-  participant: ParticipantBaseOptions['participant']
+  participant: ParticipantSeed
   /** Holds who receives the participant's tracks, once for the whole room. */
   incomingDemand: RoomDemand
 }
@@ -68,6 +71,13 @@ class ServerLocalParticipant extends ParticipantBase<RoomHandle> {
     this.holder?.demandChanged(track, change)
   }
 
+  /** The exchange sends it at its tick, and the client holding it hears it too. */
+  protected _sendPresence(serialized: string | null): void {
+    assertUsage(this.link.model.memberHidden(this.id) !== true, HIDDEN_PRESENCE_MESSAGE)
+    this.link.replica.presenceExchange.set(this.id, serialized)
+    this.holder?.presenceChanged()
+  }
+
   /** No wire stands between it and a listener here. */
   protected override _ownMessage(data: unknown): unknown {
     return ownMessage(data)
@@ -99,32 +109,26 @@ class ServerLocalParticipant extends ParticipantBase<RoomHandle> {
   /** @internal A client's hold on this participant, which its inbox
    *    forwards to, at the page `page` names
    *  (`PageIndex.place`). */
-  _openStub({
-    end,
-    publishShield,
-    page,
-  }: Omit<RoomParticipantStubOptions, 'room' | 'participant'> & { page: string }): ParticipantStubMetadata {
+  _openStub({ page, ...endpoint }: StubEndpoint & { page: string }): ParticipantStubMetadata {
     // A LocalParticipant has one holder; rebinding would overwrite its inbox
     // forwarder and let either close drop it.
     assertUsage(this.holder === null, 'This participant already belongs to a client: call join() for each client')
-    this.holder = new RoomParticipantStub({
-      room: this.link,
-      participant: this,
-      end,
-      publishShield,
-    })
+    this.holder = new RoomParticipantStub({ ...endpoint, room: this.link, participant: this })
     // It is at the holder's page from now on, not at its server-side room's.
     this.link.replica.placeAtPage(this.holder, page)
     this.link.replica.pageEndChanged(this.link.local, this.id)
     this._flushHeld(this.holder)
-    return {
-      channelId: end.id,
+    const metadata: ParticipantStubMetadata = {
+      channelId: endpoint.end.id,
       roomId: this.link.roomId,
       id: this.id,
       meta: this.meta,
       selfDelivery: this.selfDelivery,
       identity: this.identity,
     }
+    if (this.link.model.memberHidden(this.id) === true) metadata.hidden = true
+    if (this._presenceSerialized !== null) metadata.presence = this._presenceSerialized
+    return metadata
   }
 
   /** @internal Each meta update this participant applies, and each failover

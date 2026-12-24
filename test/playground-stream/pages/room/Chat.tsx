@@ -7,16 +7,21 @@ import { present } from '../../../checked'
 type ChatRoom = Awaited<ReturnType<typeof onGetChat>>
 type Me = Awaited<ReturnType<ChatRoom['join']>>
 type Profile = Awaited<ReturnType<typeof onGetChatMember>>
+type Presence = Parameters<Parameters<ChatRoom['onPresence']>[0]>[0]
 
 /** A chat at `?chat=<id>&as=<name>`: join as a guest, join as a member, sign in, or watch unseen. */
 function Chat() {
-  const [joined, setJoined] = useState<{ chat: ChatRoom; me: Me } | null>(null)
+  const [joined, setJoined] = useState<{ chat: ChatRoom; me: Me; watching?: true } | null>(null)
   const [params, setParams] = useState<URLSearchParams | null>(null)
   useEffect(() => setParams(new URLSearchParams(location.search)), [])
   const chatId = params?.get('chat')
   if (!chatId) return null
   const name = present(params?.get('as'), "the URL's as")
-  if (joined) return <ChatView chat={joined.chat} me={joined.me} />
+  if (joined) return <ChatView {...joined} />
+  const watch = async () => {
+    const watched = await onWatchChat(chatId)
+    setJoined({ ...watched, watching: true })
+  }
   const joinAsGuest = async () => {
     const chat = await onGetChat(chatId)
     setJoined({ chat, me: await chat.join({ meta: { name } }) })
@@ -37,15 +42,18 @@ function Chat() {
       <button id="chat-sign-in" onClick={async () => setJoined(await onSignIn(chatId, name))}>
         Sign in
       </button>
-      <button id="chat-watch" onClick={async () => setJoined(await onWatchChat(chatId))}>
+      <button id="chat-watch" onClick={watch}>
         Watch
       </button>
     </div>
   )
 }
 
-function ChatView({ chat, me }: { chat: ChatRoom; me: Me }) {
+/** A watcher is hidden, so it has no draft to share. */
+function ChatView({ chat, me, watching }: { chat: ChatRoom; me: Me; watching?: true }) {
   const { participants, count } = useSyncExternalStore(chat.onChange, chat.snapshot)
+  const [typing, setTyping] = useState<Presence>([])
+  const [draft, setDraft] = useState('')
   const [isConnected, setIsConnected] = useState(me.isConnected)
   const [activity, setActivity] = useState<string[]>([])
   const [online, setOnline] = useState<string[] | null>(null)
@@ -56,10 +64,19 @@ function ChatView({ chat, me }: { chat: ChatRoom; me: Me }) {
       me.onDisconnect(() => setIsConnected(me.isConnected)),
       me.onReconnect(() => setIsConnected(me.isConnected)),
       chat.subscribe((text) => log(String(text))),
+      chat.onPresence(setTyping),
       chat.onLeave((member) => log(`${member.meta.name} left`)),
     ]
     return () => unlisten.forEach((off) => off())
   }, [chat, me])
+  const drafts = typing.filter(({ state }) => state.draft)
+  const changeDraft = (text: string) => {
+    setDraft(text)
+    // A presence is at most 4 KiB: the others see the start of a long
+    // draft, the message carries all of it.
+    if (text === '') me.setPresence(null)
+    else me.setPresence({ draft: text.slice(0, 100) })
+  }
   return (
     <div>
       <h2>Chat</h2>
@@ -90,6 +107,22 @@ function ChatView({ chat, me }: { chat: ChatRoom; me: Me }) {
           <li key={i}>{line}</li>
         ))}
       </ul>
+      <ul id="chat-typing">
+        {drafts.map((entry) => (
+          <li key={entry.participant.id}>{draftLine(entry)}</li>
+        ))}
+      </ul>
+      {!watching && (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault()
+            void me.publish(draft)
+            changeDraft('')
+          }}
+        >
+          <input id="chat-draft" value={draft} onChange={(event) => changeDraft(event.target.value)} />
+        </form>
+      )}
     </div>
   )
 }
@@ -112,6 +145,12 @@ function MemberActivity({
     }
   }, [chat, id])
   return null
+}
+
+function draftLine({ participant, state }: Presence[number]) {
+  const line = `${participant.meta.name}: ${state.draft}`
+  if (participant.isConnected) return line
+  return `${line} (reconnecting…)`
 }
 
 function ProfileCard({ profile: { chat, member } }: { profile: Profile }) {

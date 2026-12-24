@@ -19,6 +19,8 @@ interface PageLink extends MemberLink {
   resolveSender(id: string): Sender | null
   /** A package's message to the participant, for its field on the page's rooms of its room. */
   deliverPrivate(field: string, from: string, data: unknown): void
+  /** The participant's presence changed, which the link reads and sends at its tick. */
+  presenceChanged(): void
 }
 
 /** A page's `LocalParticipant`: joined through a room the page holds, or
@@ -103,6 +105,10 @@ class ClientParticipant extends ParticipantBase<PageLink> {
 
   protected _deliverPrivate(field: string, from: string, data: unknown): void {
     this.link.deliverPrivate(field, from, data)
+  }
+
+  protected _sendPresence(): void {
+    this.link.presenceChanged()
   }
 
   protected _reportError(err: unknown): void {

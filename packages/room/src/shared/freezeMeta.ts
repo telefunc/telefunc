@@ -51,5 +51,5 @@ function refuseWrites(target: object, methods: string[]): void {
 }
 
 function refuseWrite(): never {
-  throw new TypeError('A Room meta is read-only: build a new value to change it')
+  throw new TypeError('This value is read-only: create a new value to change it')
 }

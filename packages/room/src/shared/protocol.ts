@@ -3,6 +3,7 @@ export { joinedMember, inboxMessageFromWire, dmNotice, leaveCauseFromWire, leave
 export type {
   MemberSnapshot,
   RoomSnapshotMetadata,
+  ParticipantSeed,
   ParticipantStubMetadata,
   RemoteParticipantMetadata,
   RoomRosterEvent,
@@ -11,6 +12,7 @@ export type {
   DemandChange,
   TrackWatch,
   TrackWatchState,
+  RoomChangeEvent,
   RoomCtrlEnvelope,
   RoomMetaEntry,
   RoomMetaUpdate,
@@ -24,9 +26,15 @@ export type {
   RoomResult,
   RoomStubRequest,
   RoomWantParts,
+  ParticipantStubWantParts,
+  PresenceEntry,
+  RoomPresenceEvent,
+  PresenceDeclaration,
   ParticipantStubRequest,
   MemberMutationRequest,
   MemberRequest,
+  ReliableStubNotice,
+  OwnPresenceNotice,
   ParticipantStubNotice,
   MemberWants,
   InboxMessage,
@@ -68,21 +76,27 @@ type RoomSnapshotMetadata = {
  *  revived first, and the member snapshot. */
 type RemoteParticipantMetadata = MemberSnapshot & { room: unknown; identity: string | null }
 
-/** Serializer metadata of a `LocalParticipant` crossing the wire. */
-type ParticipantStubMetadata = {
-  channelId: string
-  roomId: string
+/** What a `LocalParticipant` starts with, `presence` serialized. */
+type ParticipantSeed = {
   id: string
   meta: ParticipantMeta
   selfDelivery: boolean
   identity: string | null
+  presence?: string
+}
+
+/** Serializer metadata of a `LocalParticipant` crossing the wire. */
+type ParticipantStubMetadata = ParticipantSeed & {
+  channelId: string
+  roomId: string
+  hidden?: boolean
   maxFrameBytes?: number
 }
 
-/** Control-lane events. The origin applies its own event and later absorbs the
- *  echo: `join`/`leave`/`closed` are idempotent, `p-meta` and `update` order by
- *  `seq`, so every instance converges. */
-type RoomCtrlEnvelope =
+/** A change of the room, which its control lane carries. The origin applies its own event
+ *  and later absorbs the echo: `join`/`leave`/`closed` are idempotent, `p-meta` and
+ *  `update` order by `seq`, so every instance converges. */
+type RoomChangeEvent =
   | {
       __r: 'join'
       id: string
@@ -94,11 +108,19 @@ type RoomCtrlEnvelope =
   | ({ __r: 'leave'; id: string; hidden?: boolean } & WireLeaveCause)
   | ({ __r: 'p-meta'; id: string; hidden?: boolean } & MemberMetaUpdate)
   | RoomMetaUpdate
+  // The room closed, or, with `cause: 'removed'`, the page's last participant of it was removed.
+  | ({ __r: 'closed' } & WireLeaveCause)
+
+/** What the control lane carries: the room's changes, and what its instances ask each
+ *  other, which no client gets. */
+type RoomCtrlEnvelope =
+  | RoomChangeEvent
   // An instance whose demand lane delivers, from now on or again, asks every other one
   // for its demand; one that missed a page of another's asks that one (`of`).
   | { __r: 'demand-ask'; instance: string; of?: string }
-  // The room closed, or, with `cause: 'removed'`, the page's last participant of it was removed.
-  | ({ __r: 'closed' } & WireLeaveCause)
+  // An instance whose presence lane delivers, from now on or again, asks every
+  // other one for its members' presence.
+  | { __r: 'presence-ask'; instance: string }
 
 /** A room meta key with its place: the `meta:seq` the write that added it
  *  read, and its index in that write. */
@@ -215,15 +237,37 @@ type RoomStubRequest =
   | { __r: 'req-join'; reqId: number; meta: ParticipantMeta; selfDelivery: boolean }
   | (MemberRequest & { id: string })
   | { __r: 'dm-reply'; ackId: string; reply: RoomResult }
+  | PresenceDeclaration
 
 /** What a page wants of its room besides the room-wide messages: the members whose
- *  messages it wants, and the member and track pairs whose bytes it wants, `null`
- *  naming every member or every track. The parts of its broadcast's want, which
- *  carries the room-wide one as its text. */
-type RoomWantParts = {
+ *  messages it wants, the member and track pairs whose bytes it wants (`null` naming
+ *  every member or every track), and whose presence it wants. The parts of its
+ *  broadcast's want, which carries the room-wide one as its text. */
+type RoomWantParts = ParticipantStubWantParts & {
   members: string[]
   tracks: Array<[member: string | null, track: string | null]>
 }
+
+/** What a participant stub's page wants besides its notices: whose presence it
+ *  wants, of the people its notices name. */
+type ParticipantStubWantParts = {
+  /** Every member's while the page has a room-level `onPresence()` listener, else the
+   *  members with one of their own. */
+  presence?: true | string[]
+}
+
+/** A member's presence, serialized, or `null` for none. */
+type PresenceEntry = [id: string, presence: string | null]
+
+/** The presence that changed since the page's last one, or, with `all`,
+ *  every member's that has one. */
+type RoomPresenceEvent = { __r: 'presence'; entries: PresenceEntry[]; all?: true }
+
+/** A page's presence, sent without an ack at its tick: the presence of each member it
+ *  holds on the channel, so the newest replaces one still waiting without losing another
+ *  member's. `seq` orders a participant stub's server-originated presence notices against
+ *  the holding client's own writes. */
+type PresenceDeclaration = { __r: 'presence'; entries: PresenceEntry[]; seq?: number }
 
 /** Client→server requests on a participant stub; an ack DM's reply is a
  *  `dm-reply`, as on a room stub. */
@@ -235,10 +279,10 @@ type ParticipantStubRequest =
     }
   | MemberRequest
 
-/** Server→client notices on a participant stub. Its participant's own meta is a `p-meta`
+/** What a participant stub's page never misses. Its participant's own meta is a `p-meta`
  *  with its id, as on a room's channel. Once someone receives one of its tracks, the
- *  room's roster and presence events follow, which name them. */
-type ParticipantStubNotice =
+ *  room's roster and its events follow, which name them. */
+type ReliableStubNotice =
   | ({ __r: 'left' } & WireLeaveCause)
   | RoomRosterEvent
   | Extract<RoomCtrlEnvelope, { __r: 'join' | 'leave' | 'p-meta' | 'update' }>
@@ -253,6 +297,12 @@ type ParticipantStubNotice =
     }
   | ({ __r: 'demand'; track: TrackKey } & DemandChange)
   | { __r: 'demand-state'; tracks: TrackWatchState[] }
+
+/** A participant stub's own participant's presence, as server code set it. */
+type OwnPresenceNotice = { __r: 'p-presence'; presence: string | null; after: number }
+
+/** Server→client notices on a participant stub, with the presence its page wants. */
+type ParticipantStubNotice = ReliableStubNotice | OwnPresenceNotice | RoomPresenceEvent
 
 /** Which members' streams a holder wants on the text lane: `all` for room-level
  *  listeners, or a specific member set for participant-scoped ones. */
@@ -293,8 +343,8 @@ function watchStates(watches: ReadonlyMap<TrackKey, TrackWatch>): TrackWatchStat
   }))
 }
 
-function dmNotice(msg: InboxMessage): Extract<ParticipantStubNotice, { __r: 'dm' }> {
-  const notice: Extract<ParticipantStubNotice, { __r: 'dm' }> = {
+function dmNotice(msg: InboxMessage): Extract<ReliableStubNotice, { __r: 'dm' }> {
+  const notice: Extract<ReliableStubNotice, { __r: 'dm' }> = {
     __r: 'dm',
     from: msg.from,
     fromMeta: msg.fromMeta,

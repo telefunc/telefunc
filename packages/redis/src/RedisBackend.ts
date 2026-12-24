@@ -50,7 +50,7 @@ class RedisBackend implements BroadcastDriver {
         lanesEndWithMembers: false,
       },
       laneChannel: null,
-      readStarts: (on) => this.connection.run(REDIS_COMMANDS.broadcastStart, route, on),
+      ordering: (on) => this.connection.run(REDIS_COMMANDS.broadcastStart, route, on),
       receiver,
       reportMissed: (count) =>
         reportBroadcastDeliveryLost(route.key, neverReachedSubscription(count, `${route.kind} message`)),

@@ -8,6 +8,7 @@ export {
   toRoomFailure,
   ROOM_BUG_MESSAGE,
   CLIENT_ROOM_BUG_MESSAGE,
+  HIDDEN_PRESENCE_MESSAGE,
   roomFailureError,
   roomResultValue,
   publishAck,
@@ -47,6 +48,7 @@ function messageLostError(): RoomError {
 
 const ROOM_BUG_MESSAGE = 'Internal Server Error — see server logs'
 const CLIENT_ROOM_BUG_MESSAGE = "Internal client room error — see the recipient's client logs"
+const HIDDEN_PRESENCE_MESSAGE = 'A hidden participant has no presence: use a track to share its updates'
 
 /** An error as a Room answer carries it: an Abort with its value, a
  *  shield's or an overflow's message, a RoomError's code and message, a bug

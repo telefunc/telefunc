@@ -60,7 +60,7 @@ import { LANE_PAGE_SIZE, REDIS_COMMANDS, assertCommittable } from './commands.js
 import { decodeLaneOrder, laneWhere, type LaneStart, type StartRead, type Starts } from './orderRecord.js'
 import { assert } from './assert.js'
 import type { RedisConnection } from './RedisConnection.js'
-import { neverReachedSubscription, type DeliveryFence } from './RedisSubscriptions.js'
+import { neverReachedSubscription, type DeliveryFence, type Ordering } from './RedisSubscriptions.js'
 import { RAW_COMMANDS } from './rawCommands.js'
 import type { WaitRule } from './NewSubscriptionWait.js'
 
@@ -318,6 +318,13 @@ class RedisRoomDriver implements RoomDriver {
     assertCommittable({ lane, payload, kit: this.kit })
   }
 
+  /** A plain PUBLISH on the presence lane's channel: no script, no key. */
+  async relay(roomId: string, inc: string, payload: Uint8Array): Promise<void> {
+    const laneKey = this.kit.encodeLaneKey({ kind: 'presence' })
+    const channel = channelKey(this.connection.prefix, roomId, inc, laneKey)
+    await this.connection.send(RAW_COMMANDS.publish, channel, Buffer.from(payload))
+  }
+
   subscribe(source: RoomSubscriptionSource, receiver: BackendReceiver, holder: string): DriverAttempt {
     const { prefix } = this.connection
     const { kind } = source.lane
@@ -325,6 +332,8 @@ class RedisRoomDriver implements RoomDriver {
     const { roomId, inc } = source
     let laneChannel: ((laneKey: string) => string) | null = null
     if (fanIn) laneChannel = (laneKey) => channelKey(prefix, roomId, inc, laneKey)
+    let ordering: Ordering = (on) => this.readStarts(source, on)
+    if (kind === 'presence') ordering = 'relay'
     return this.connection.subscriptions.subscribe({
       channel: channelKey(prefix, source.roomId, source.inc, this.kit.encodeLaneKey(source.lane)),
       invalidationChannel: incarnationInvalidationChannel(prefix, source.roomId, source.inc),
@@ -335,7 +344,7 @@ class RedisRoomDriver implements RoomDriver {
         lanesEndWithMembers: fanIn || kind === 'inbox' || kind === 'binary',
       },
       laneChannel,
-      readStarts: (on) => this.readStarts(source, on),
+      ordering,
       receiver,
       reportMissed: (count) =>
         this.kit.reportLaneLost(source.roomId, source.lane, neverReachedSubscription(count, 'commit')),

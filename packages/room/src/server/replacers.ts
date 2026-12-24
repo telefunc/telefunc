@@ -1,13 +1,14 @@
 export { roomReplacer, roomParticipantReplacer, roomRemoteReplacer }
 
 import type { ReplacerType, ServerReplacerContext, TypeContract } from 'telefunc'
-import { getOrCreate, type ServerBroadcastEnd } from 'telefunc/__internal'
+import { getOrCreate } from 'telefunc/__internal'
 import {
   SERIALIZER_PREFIX_ROOM,
   SERIALIZER_PREFIX_ROOM_PARTICIPANT,
   SERIALIZER_PREFIX_ROOM_REMOTE,
 } from '../shared/constants.js'
 import { ServerRoom, roomOf } from './room.js'
+import type { StubEndpoint } from './pageRequests.js'
 import { ServerLocalParticipant } from './ServerLocalParticipant.js'
 import type { RemoteParticipant } from '../types.js'
 import type { ParticipantStubMetadata, RemoteParticipantMetadata, RoomSnapshotMetadata } from '../shared/protocol.js'
@@ -29,13 +30,18 @@ function responseHidden(context: ServerReplacerContext, roomId: string): Set<str
   return getOrCreate(byRoom, roomId, () => new Set())
 }
 
-/** A stub's value as its response carries it: its metadata, with the frame limit where
- *  there is one, and its channel, which ends with the response's use of it. */
+/** A stub's value as its response carries it: the metadata of the stub `open` opens, with
+ *  the frame limit where there is one, and its channel, which ends with the response's
+ *  use of it. */
 function stubReplacement<M extends RoomSnapshotMetadata | ParticipantStubMetadata>(
-  end: ServerBroadcastEnd,
-  metadata: M,
-  { maxFrameBytes }: ServerReplacerContext,
+  context: ServerReplacerContext,
+  open: (endpoint: StubEndpoint & { page: string }) => M,
 ) {
+  const { validators, page, maxFrameBytes } = context
+  const end = context.createBroadcastChannel()
+  const publishShield = validators.get('data')
+  const presenceShield = validators.get('presence')
+  const metadata = open({ end, publishShield, presenceShield, page })
   if (maxFrameBytes) metadata.maxFrameBytes = maxFrameBytes
   return {
     metadata,
@@ -54,14 +60,9 @@ const roomReplacer: ReplacerType<RoomReplacerContract, ServerReplacerContext> = 
     return ServerRoom.isServerRoom(value)
   },
   replace(serverRoom, context) {
-    const end = context.createBroadcastChannel()
-    const metadata = ServerRoom.handleOf(serverRoom).openStub({
-      end,
-      publishShield: context.validators.get('data'),
-      grantedHidden: responseHidden(context, serverRoom.id),
-      page: context.page,
-    })
-    return stubReplacement(end, metadata, context)
+    const handle = ServerRoom.handleOf(serverRoom)
+    const grantedHidden = responseHidden(context, serverRoom.id)
+    return stubReplacement(context, (endpoint) => handle.openStub({ ...endpoint, grantedHidden }))
   },
 }
 
@@ -109,12 +110,6 @@ const roomParticipantReplacer: ReplacerType<RoomParticipantReplacerContract, Ser
     return ServerLocalParticipant.isServerLocalParticipant(value)
   },
   replace(participant, context) {
-    const end = context.createBroadcastChannel()
-    const metadata = participant._openStub({
-      end,
-      publishShield: context.validators.get('data'),
-      page: context.page,
-    })
-    return stubReplacement(end, metadata, context)
+    return stubReplacement(context, (endpoint) => participant._openStub(endpoint))
   },
 }

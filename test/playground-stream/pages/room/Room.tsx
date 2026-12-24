@@ -43,6 +43,10 @@ import {
   onWatchRoom,
   onWatchRoomAsSelf,
   onGetWatched,
+  onWatchRoomPresence,
+  onJoinPresenceActors,
+  onSetActorPresence,
+  onLeavePresenceActors,
   onWatchRoomTrack,
   onGetWatchedTrack,
   onHoldRetainedReads,
@@ -142,6 +146,7 @@ import {
   onJoinHiddenHeld,
   onWatchAsServer,
   onRenameWatcher,
+  onSetWatcherPresence,
   onWatcherLeaves,
 } from './Room.telefunc'
 import {
@@ -174,15 +179,23 @@ async function createRoom(label: string) {
   return [roomId, await onGetRoom(roomId)] as const
 }
 
+/** Each participant's name and presence, as a room's `onPresence()` listener got them. */
+function named(presence: Presence) {
+  return presence.map(({ participant, state }) => [participant.meta.name, state])
+}
+
 let selfCloseBase = ''
 
 type RoomView = Awaited<ReturnType<typeof onGetRoom>>
+type Presence = Parameters<Parameters<RoomView['onPresence']>[0]>[0]
 type ServerJoined = Awaited<ReturnType<typeof onJoinAsServerSelf>>
 
 /** The join the `away-join` card starts when its second button is clicked. */
 let startAwayJoin: (() => void) | null = null
 /** The status the `join-only` card's member sets when its second button is clicked. */
 let goAway: (() => void) | null = null
+/** The listener the `presence-unused` card adds when its second button is clicked. */
+let listenToPresence: (() => void) | null = null
 /** The check the `member-keeps-room` card runs when its second button is clicked. */
 let checkKeptMember: (() => void) | null = null
 /** The removal the `removed-identity` card makes when its second button is clicked. */
@@ -731,8 +744,162 @@ function Room() {
             (err: Error) => err.name,
           )
 
-        await pollUntil(() => ({ result: { okAck, badError, trackBadError, received }, done: received.length >= 1 }))
+        // Presence too: a value over 4 KiB never leaves, and the shield drops what a
+        // hostile page sends past the type. The server takes a page's presence in order,
+        // so once the server watcher shows B's, it took A's.
+        const other = await room.join({ meta: { name: 'B' } })
+        await onWatchRoomPresence(roomId)
+        let tooLarge = false
+        try {
+          // @ts-expect-error The presence has no `note`.
+          me.setPresence({ x: 1, note: 'x'.repeat(5000) })
+        } catch {
+          tooLarge = true
+        }
+        // @ts-expect-error The presence has no number `x`.
+        me.setPresence({ x: 'left' })
+        other.setPresence({ x: 1 })
+
+        await pollUntil(async () => {
+          const presence = await onGetWatched(`presence:${roomId}`)
+          return {
+            result: { okAck, badError, trackBadError, received, presence, tooLarge },
+            done: received.length >= 1 && presence.length >= 1,
+          }
+        })
       })}
+
+      {scenario('presence-burst', 'Presence', 'A participant updates its presence 120 times at once', async () => {
+        const [roomId, room] = await createRoom('presence-burst')
+        const watcher = await onGetRoom(roomId)
+        const me = await room.join({ meta: { name: 'Mover' } })
+        await pollUntil(() => ({ done: watcher.count === 1 }))
+        let calls = 0
+        let changes = 0
+        let latest: Presence = []
+        watcher.onPresence((presence) => {
+          calls++
+          latest = presence
+        })
+        watcher.onChange(() => changes++)
+        for (let x = 1; x <= 120; x++) me.updatePresence({ x })
+        await pollUntil(() => ({ done: latest[0]?.state.x === 120 }))
+        setResult(JSON.stringify({ shown: named(latest), calls, changes }))
+      })}
+
+      {scenario(
+        'presence-member',
+        null,
+        "One participant's presence, by listeners added early, late and again",
+        async () => {
+          const [roomId] = await createRoom('presence-member')
+          const watcher = await onGetRoom(roomId)
+          const snapshots: boolean[] = []
+          watcher.onChange((snapshot) => snapshots.push(snapshot === watcher.snapshot()))
+          const actors = await onJoinPresenceActors(roomId, ['Ann', 'Ben', 'Cy'])
+          const annThere = await getParticipantWhenJoined(watcher, present(actors.Ann, 'Ann'))
+          const benThere = await getParticipantWhenJoined(watcher, present(actors.Ben, 'Ben'))
+          const heard: unknown[] = []
+          const late: unknown[] = []
+          const benHeard: unknown[] = []
+          const rebound: unknown[] = []
+          const stopHeard = annThere.onPresence((state) => heard.push(state))
+          // Cy's presence rides the same tick as Ann's: a page that
+          // follows Ann alone never gets it.
+          await onSetActorPresence(roomId, [
+            ['Cy', { x: 0 }],
+            ['Ann', { x: 1 }],
+          ])
+          await pollUntil(() => ({ done: heard.length === 2 }))
+          // Ann's only listener replaced a microtask after it stopped, as a React effect
+          // that runs again replaces it, gets Ann's presence without another move.
+          stopHeard()
+          await Promise.resolve()
+          const stops = [annThere.onPresence((state) => rebound.push(state))]
+          // Following Cy now gets its last presence without another move.
+          const cyThere = await getParticipantWhenJoined(watcher, present(actors.Cy, 'Cy'))
+          const cyHeard: unknown[] = []
+          const stopCy = cyThere.onPresence((state) => cyHeard.push(state))
+          await pollUntil(() => ({ done: cyHeard.length === 2 }))
+          stopCy()
+          stops.push(benThere.onPresence((state) => benHeard.push(state)))
+          await onSetActorPresence(roomId, [['Ben', { x: 2 }]])
+          await pollUntil(() => ({ done: benHeard.length === 2 }))
+          stops.push(annThere.onPresence((state) => late.push(state)))
+          await pollUntil(() => ({ done: late.length === 1 }))
+          // While the watcher doesn't listen, both change: a view that
+          // gets Ben's change got Ann's.
+          for (const stop of stops) stop()
+          const other = await onGetRoom(roomId)
+          let shown: Presence = []
+          other.onPresence((presence) => {
+            shown = presence
+          })
+          await onSetActorPresence(roomId, [
+            ['Ann', null],
+            ['Ben', { x: 3 }],
+          ])
+          await pollUntil(() => ({ done: shown.some(({ state }) => state.x === 3) }))
+          const again: unknown[] = []
+          const benAgain: unknown[] = []
+          annThere.onPresence((state) => again.push(state))
+          benThere.onPresence((state) => benAgain.push(state))
+          await pollUntil(() => ({ done: benAgain.length === 2 }))
+          const sameSnapshot = snapshots.length > 0 && snapshots.every(Boolean)
+          await onLeavePresenceActors(roomId)
+          const got = { heard, rebound, cyHeard, late, benHeard, again, benAgain }
+          setResult(JSON.stringify({ ...got, sameSnapshot, ann: actors.Ann, cy: actors.Cy }))
+        },
+      )}
+
+      {scenario(
+        'presence-self',
+        null,
+        'Presence of selfDelivery: false, of a participant returned alone, and a leave',
+        async () => {
+          const [roomId, room] = await createRoom('presence-self')
+          const watcher = await onGetRoom(roomId)
+          const me = await room.join({ meta: { name: 'Quiet' }, selfDelivery: false })
+          const lone = await onJoinAsServer(roomId, 'Lone')
+          let own: Presence = []
+          let watched: Presence = []
+          const stopOwn = room.onPresence((presence) => {
+            own = presence
+          })
+          watcher.onPresence((presence) => {
+            watched = presence
+          })
+          me.setPresence({ at: 1 })
+          lone.setPresence({ at: 2 })
+          await pollUntil(() => ({ done: watched.length === 2 && own.length === 2 }))
+          const before = { watcher: named(watched), own: named(own), mine: me.presence }
+          // Stopping the room's only listener turns its presence want off, as the
+          // task ends: a new listener still gets the page's own presence.
+          stopOwn()
+          await new Promise((next) => setTimeout(next))
+          const first = await new Promise<Presence>((resolve) => room.onPresence(resolve))
+          const afterUnfollow = { own: named(first), mine: me.presence }
+          await me.leave()
+          await pollUntil(() => ({ done: watched.length === 1 }))
+          const after = { afterLeave: named(watched), mineAfterLeave: me.presence }
+          setResult(JSON.stringify({ ...before, afterUnfollow, ...after }))
+        },
+      )}
+
+      {scenario('presence-unused', null, 'A room nobody listens to presence in', async () => {
+        const [roomId, room] = await createRoom('presence-unused')
+        const me = await room.join({ meta: { name: 'Talker' } })
+        room.subscribe(() => {})
+        await me.publish('hi')
+        listenToPresence = () => {
+          room.onPresence(() => {})
+          setResult(JSON.stringify({ roomId, listening: true }))
+        }
+        setResult(JSON.stringify({ roomId, listening: false }))
+      })}
+      <button id="test-room-presence-unused-listen" onClick={() => listenToPresence?.()}>
+        Listen to presence
+      </button>
 
       {scenario('own-bytes', 'Bytes of its own', 'Listeners that write into or transfer their bytes', async () => {
         const roomId = await createRoomId('own-bytes')
@@ -1919,10 +2086,21 @@ function Room() {
         await me.publishBinary(new Uint8Array([1]), { track: 'cam' })
         await onWatchAsServer(roomId, ['Sam'], ['cam'])
         await pollUntil(() => ({ result: { reads }, done: readsAt(reads, [cam(['Sam'], 1)]) }))
+        // Its watcher's presence, each value apart, with no room of it
+        // on the page to read it from.
+        const presence: unknown[] = []
+        present(me.demand[0]?.watchers[0], 'Sam').onPresence((state) => presence.push(state))
+        for (const x of [23, 24, 25]) {
+          await onSetWatcherPresence(roomId, 'Sam', { x })
+          const set = JSON.stringify({ x })
+          await pollUntil(() => ({ done: JSON.stringify(presence.at(-1)) === set }))
+        }
+        const watcherPresence = [...presence]
         await onRenameWatcher(roomId, 'Sam', 'Samuel')
-        await pollUntil(() => ({ result: { reads }, done: readsAt(reads, [cam(['Samuel'], 1)]) }))
+        const result = { reads, watcherPresence }
+        await pollUntil(() => ({ result, done: readsAt(reads, [cam(['Samuel'], 1)]) }))
         await onWatcherLeaves(roomId, 'Sam')
-        await pollUntil(() => ({ result: { reads }, done: readsAt(reads, [cam([], 1)]) }))
+        await pollUntil(() => ({ result, done: readsAt(reads, [cam([], 1)]) }))
         releaseMe()
       })}
 

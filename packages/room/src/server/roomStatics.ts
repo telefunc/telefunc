@@ -31,7 +31,7 @@ import { tryCreateRoom } from './createRoom.js'
 import { allSettledOrThrow, eachInFlight } from './store/inFlight.js'
 import { evictMember, leaveCommits } from './store/members.js'
 import {
-  reapAndCountPresence,
+  reapAndCountRoster,
   reapAndReadMembersById,
   reapAndReadRoster,
   reapAndResolveIdentity,
@@ -275,7 +275,7 @@ async function openRoomInfo(store: RoomStore, roomId: string, head: RoomHead | n
 /** Null once the room began closing after its head read, as it is then no longer listed. */
 async function countListedRoom(store: RoomStore, room: RoomIncarnation): Promise<number | null> {
   try {
-    return await reapAndCountPresence(store, room)
+    return await reapAndCountRoster(store, room)
   } catch (error) {
     if (isRoomError(error) && openConfig(await store.reads.readHead(room.id), room.inc) === null) {
       return null

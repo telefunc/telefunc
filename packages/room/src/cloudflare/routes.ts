@@ -1,4 +1,4 @@
-export { isLossyCommit, laneRoute, laneSlot, routeLease, routeScope, incarnationScopes }
+export { isLossyCommit, laneRoute, laneSlot, routeLease, routeScope, incarnationScopes, encodeRelays, decodeRelays }
 export type { RouteInstallation }
 
 import type { BroadcastRoute } from 'telefunc/__internal'
@@ -55,4 +55,31 @@ function laneSlot(inc: string, lane: LaneId, opts?: CommitOptions): LaneSlot {
  *  isn't retained. */
 function isLossyCommit(lane: LaneId, opts?: CommitOptions): boolean {
   return lane.kind === 'binary' && opts?.lossy === true && opts.retain !== true
+}
+
+/** A presence route's frame: the relays of one tick, each led by its
+ *  byte length (u32, big-endian). */
+function encodeRelays(relays: readonly Uint8Array[]): Uint8Array {
+  let size = 0
+  for (const relay of relays) size += 4 + relay.byteLength
+  const frame = new Uint8Array(size)
+  const view = new DataView(frame.buffer)
+  let at = 0
+  for (const relay of relays) {
+    view.setUint32(at, relay.byteLength)
+    frame.set(relay, at + 4)
+    at += 4 + relay.byteLength
+  }
+  return frame
+}
+
+/** The relays an `encodeRelays()` frame holds, each a view of it. */
+function* decodeRelays(frame: Uint8Array): Generator<Uint8Array> {
+  const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength)
+  let at = 0
+  while (at < frame.byteLength) {
+    const end = at + 4 + view.getUint32(at)
+    yield frame.subarray(at + 4, end)
+    at = end
+  }
 }

@@ -1,5 +1,5 @@
 export { PageIndex }
-export type { PageEnd }
+export type { PageEnd, PageMembers }
 
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import type { RoomModel } from '../../shared/RoomModel.js'
@@ -24,11 +24,18 @@ interface PageEnd {
   selfSuppressed(): Iterable<string>
   /** Whether `member` is one of `selfSuppressed()`. */
   suppresses(member: string): boolean
-  /** Its page's members whose own messages it doesn't get back: one set for
-   *  every end of the page, kept current. */
-  atPage?(suppressed: ReadonlySet<string>): void
+  /** It is at a page with these members from now on. */
+  atPage?(page: PageMembers): void
   /** Its page's last participant of the room was removed, with `cause`. */
   pageRemoved?(cause: LeaveCause): void
+}
+
+/** A page's members, in live sets kept current. */
+type PageMembers = {
+  /** Those whose own messages none of its ends gets back. */
+  suppressed: ReadonlySet<string>
+  /** All those its ends hold. */
+  held: ReadonlySet<string>
 }
 
 /** A page's ends here, the participants they hold, those whose own
@@ -94,7 +101,7 @@ class PageIndex {
     else page = getOrCreate(this.pageOfKey, key, () => newPage(key))
     this.pageOf.set(end, page)
     page.ends.add(end)
-    end.atPage?.(page.suppressed)
+    end.atPage?.(page)
     for (const member of page.suppressed) suppressed.add(member)
     this.reportAgain(page)
     this.readHolders(page, suppressed)
@@ -173,10 +180,15 @@ class PageIndex {
       for (const member of end.selfSuppressed()) suppressed.add(member)
     }
     for (const member of page.held) {
-      if (!held.has(member)) toggleEntry(this.heldAt, member, page, false)
+      if (held.has(member)) continue
+      page.held.delete(member)
+      toggleEntry(this.heldAt, member, page, false)
     }
-    for (const member of held) toggleEntry(this.heldAt, member, page, true)
-    page.held = held
+    for (const member of held) {
+      if (page.held.has(member)) continue
+      page.held.add(member)
+      toggleEntry(this.heldAt, member, page, true)
+    }
     for (const member of page.suppressed) {
       if (suppressed.has(member)) continue
       page.suppressed.delete(member)

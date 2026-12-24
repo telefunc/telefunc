@@ -49,6 +49,7 @@ const ROOM_AUTHORITY_METHODS = [
   'readCellPage',
   'compareExchangeCells',
   'commitLane',
+  'relayPresence',
   'runOperation',
   'runJoinWithInbox',
   'readLaneOrder',

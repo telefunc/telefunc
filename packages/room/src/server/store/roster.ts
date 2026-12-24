@@ -1,4 +1,4 @@
-export { reapAndReadRoster, readLeaveCauses, reapAndReadMembersById, reapAndCountPresence, reapAndResolveIdentity }
+export { reapAndReadRoster, readLeaveCauses, reapAndReadMembersById, reapAndCountRoster, reapAndResolveIdentity }
 
 import { assert } from '../../utils/assert.js'
 import type { MemberSnapshot } from '../../shared/protocol.js'
@@ -160,12 +160,12 @@ function memberSnapshot(id: string, record: RoomMemberRecord, meta: ParticipantM
 }
 
 /** Read again after a lapsed lease's members were removed. */
-async function reapAndCountPresence(store: RoomStore, room: RoomIncarnation): Promise<number> {
-  return await reapAndRead(store, room, () => countPresence(store, room))
+async function reapAndCountRoster(store: RoomStore, room: RoomIncarnation): Promise<number> {
+  return await reapAndRead(store, room, () => countRoster(store, room))
 }
 
 /** The members that host and aren't hidden, from their records alone: a count reads no meta. */
-async function countPresence(store: RoomStore, room: RoomIncarnation): Promise<number> {
+async function countRoster(store: RoomStore, room: RoomIncarnation): Promise<number> {
   const { cells } = await readPrefixAt(store, room, MEMBER_CELL_PREFIX, HOSTED_MEMBERS)
   let count = 0
   for (const raw of cells.values()) {

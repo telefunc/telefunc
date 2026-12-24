@@ -1,5 +1,5 @@
 export { RedisSubscriptions, neverReachedSubscription }
-export type { DeliveryFence }
+export type { DeliveryFence, Ordering }
 
 import type { BackendReceiver } from 'telefunc/__internal'
 import {
@@ -38,8 +38,19 @@ type FrameShape = {
   lanesEndWithMembers: boolean
 }
 
-/** Where an attempt's frames arrive, what they carry, where its lanes
- *  start, and whom it delivers to. */
+/** Each of an attempt's lanes' last commit, by the lane key its frames carry on a fan-in
+ *  channel and `''` on another, and the history that says so. For a Room source: `'ended'`
+ *  once its room's stored head says its incarnation ended, null once no stored head says
+ *  so. `on`: a former master (`followMoves`) to read them from. */
+type ReadStarts = (on?: RedisClient) => Promise<Starts | 'ended' | null>
+
+/** How an attempt orders its frames: each a commit, placed on its lane from where
+ *  `ReadStarts` reads the lane starts, or, for `'relay'`, a payload alone, published in
+ *  no order, so the attempt is ready once subscribed. */
+type Ordering = ReadStarts | 'relay'
+
+/** Where an attempt's frames arrive, what they carry, how it orders
+ *  them, and whom it delivers to. */
 type RedisAttemptOptions = {
   channel: string
   /** A Room lane's incarnation channel: a message on it means the incarnation was dropped. */
@@ -48,11 +59,7 @@ type RedisAttemptOptions = {
   /** On a fan-in channel, the channel of the lane a frame's lane key names: a lane is one
    *  across the channels that carry it. */
   laneChannel: ((laneKey: string) => string) | null
-  /** Each of its lanes' last commit, by the lane key its frames carry on a fan-in channel
-   *  and `''` on another, and the history that says so. For a Room source: `'ended'` once
-   *  its room's stored head says its incarnation ended, null once no stored head says so.
-   *  `on`: a former master (`followMoves`) to read them from. */
-  readStarts: (on?: RedisClient) => Promise<Starts | 'ended' | null>
+  ordering: Ordering
   receiver: BackendReceiver
   /** Pub/sub keeps no log, so what a drop or the reorder wait passed by is
    *  gone. `null`: how many isn't known. */
@@ -339,6 +346,9 @@ class RedisSubscriptions {
   async followMoves(moved: Map<number, string>, former: (node: string) => Promise<FormerMaster | null>): Promise<void> {
     const nodes = new Map<string, Promise<FormerMaster | null>>()
     const follow = async (attempt: RedisAttempt) => {
+      const { ordering } = attempt
+      // A relay follows no history.
+      if (ordering === 'relay') return
       const before = moved.get(slotOf(attempt.channel))
       if (before === undefined) return
       const history = attempt.history
@@ -346,7 +356,7 @@ class RedisSubscriptions {
       const old = await getOrCreate(nodes, before, () => former(before))
       let starts: Starts | null = null
       try {
-        starts = await lostNothing(attempt, old, history)
+        starts = await lostNothing({ attempt, readStarts: ordering, old, history })
       } catch {
         // An answer it can't read proves nothing.
       }
@@ -522,9 +532,11 @@ class RedisSubscriptions {
   /** Its channels are subscribed on a live connection: ready from where each lane stands
    *  now, unless its incarnation is no longer open. */
   private async confirm(attempt: RedisAttempt, { id, socket }: ConnectedSocket): Promise<void> {
+    const { ordering } = attempt
+    if (ordering === 'relay') return attempt.confirmRelays()
     let starts: Starts | 'ended' | null
     try {
-      starts = await attempt.readStarts()
+      starts = await ordering()
       // A resume delivers what the starts count that reached this connection. A frame
       // published just before the read can still be on its way, and the acknowledgment
       // of a repeated SUBSCRIBE comes after it.
@@ -590,7 +602,7 @@ class RedisSubscriptions {
 class RedisAttempt extends DriverAttempt implements LaneRoute {
   readonly channel: string
   readonly invalidationChannel: string | null
-  readonly readStarts: RedisAttemptOptions['readStarts']
+  readonly ordering: Ordering
   readonly channels: readonly string[]
   readonly holder: Holder
   readonly reportMissed: RedisAttemptOptions['reportMissed']
@@ -614,6 +626,8 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
   /** Sends that waited for its first ready went out before it: that ready
    *  tells it may have missed some. */
   private passedBySend = false
+  /** The relays it delivered, which number them. */
+  private relays = 0
   private readonly firstReadiness = createDeferred()
   /** Settles on its first ready or its end. Rejects if it fails before
    *  either, for the sends waiting on it. */
@@ -626,7 +640,7 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
     invalidationChannel,
     frames,
     laneChannel,
-    readStarts,
+    ordering,
     receiver,
     reportMissed,
     holder,
@@ -637,7 +651,7 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
     this.invalidationChannel = invalidationChannel
     this.frames = frames
     this.laneChannel = laneChannel
-    this.readStarts = readStarts
+    this.ordering = ordering
     this.receiver = receiver
     this.reportMissed = reportMissed
     this.holder = holder
@@ -751,6 +765,12 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
     }
   }
 
+  /** A relay channel is subscribed: ready, which after a loss tells its consumers it may
+   *  have missed some. */
+  confirmRelays(): void {
+    if (this.awaitsConfirmation()) this.transition('ready')
+  }
+
   /** The lanes it had before it was lost that `lanes` misses. Where lanes end with their
    *  members, such a lane left with its member and goes; otherwise its order went with
    *  Redis's data, and it joins `lanes`. */
@@ -804,12 +824,26 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
 
   receive(channel: string, message: Buffer): void {
     if (channel === this.invalidationChannel) return this.end()
+    if (this.ordering === 'relay') return this.relay(message)
     if (this.state() === 'closed') return
     const frame = decodeLaneFrame(message, this.frames, this)
     if (frame === null) return this.dropForeign()
     if (this.state() !== 'ready') return this.holdEarly(frame)
     const lane = this.laneOf(frame.lane)
     lane.history.offer(frame, this.pass(lane, frame))
+  }
+
+  /** A relay goes on as it arrives while ready: no start orders it, and
+   *  its seq only counts the relays. */
+  private relay(message: Buffer): void {
+    if (this.state() !== 'ready') return
+    this.relays++
+    const info = { seq: this.relays, timestamp: Date.now() }
+    try {
+      this.receiver.deliver(Uint8Array.from(message), info)
+    } catch (error) {
+      console.error(error)
+    }
   }
 
   private holdEarly(frame: LaneFrame): void {
@@ -942,15 +976,23 @@ async function closeFormerMaster(node: Promise<FormerMaster | null>): Promise<vo
   former?.close()
 }
 
-/** The starts of `attempt`'s key's master now, where the attempt follows that master's
- *  history already, or `old`, the master its slot had, shows that it lost nothing of
- *  `history`, its own, in the move; else null. It lost nothing where `old` gave the slot
- *  away by resharding, as master of that history (the slot took its keys, and the bus
- *  delivers); where it rejoined the new master by a partial resync, which Redis grants
- *  only to a node with nothing the new master lacks; and where, not yet resynced, each
- *  lane got all its record holds there. */
-async function lostNothing(attempt: RedisAttempt, old: FormerMaster | null, history: string): Promise<Starts | null> {
-  const here = await attempt.readStarts()
+/** An attempt whose slot moved from the master `old`, null where that one isn't reached. */
+type MasterMove = {
+  attempt: RedisAttempt
+  readStarts: ReadStarts
+  old: FormerMaster | null
+  history: string
+}
+
+/** The starts of `attempt`'s key's master now (`readStarts`), where the attempt follows
+ *  that master's history already, or `old`, the master its slot had, shows that it lost
+ *  nothing of `history`, its own, in the move; else null. It lost nothing where `old`
+ *  gave the slot away by resharding, as master of that history (the slot took its keys,
+ *  and the bus delivers); where it rejoined the new master by a partial resync, which
+ *  Redis grants only to a node with nothing the new master lacks; and where, not yet
+ *  resynced, each lane got all its record holds there. */
+async function lostNothing({ attempt, readStarts, old, history }: MasterMove): Promise<Starts | null> {
+  const here = await readStarts()
   if (here === null || here === 'ended') return null
   if (historyOf(here.authority) === history) return here
   if (old === null) return null
@@ -963,7 +1005,7 @@ async function lostNothing(attempt: RedisAttempt, old: FormerMaster | null, hist
   if (old.history !== history) return null
   const replica = await old.replicaReader()
   if (replica === null) return null
-  const there = await attempt.readStarts(replica)
+  const there = await readStarts(replica)
   if (there === null || there === 'ended' || historyOf(there.authority) !== history) return null
   if (!attempt.holds(there.starts, here.starts)) return null
   return here

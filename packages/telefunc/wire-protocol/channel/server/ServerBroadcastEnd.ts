@@ -47,6 +47,9 @@ type BroadcastEndOwner = {
   /** Whether its page reads the publishes of `stream`; without one, whether it
    *  reads any. Left out, it reads them all. */
   _pageReads?(stream?: string): boolean
+  /** No lossy publish of `stream` waits for its page any more: its wire
+   *  took them, or they were let go. */
+  _onLossyDrained?(stream: string): void
 }
 
 /** The server end of a page's `ClientBroadcast`: a channel to that page, which also takes
@@ -83,6 +86,11 @@ class ServerBroadcastEnd extends ServerChannel {
 
   get isAttached(): boolean {
     return this.peer !== null
+  }
+
+  /** Whether a lossy publish of `stream` waits for its page's path. */
+  holdsLossy(stream: string): boolean {
+    return (this.lossyStreams.get(stream)?.held ?? null) !== null
   }
 
   /** Ends its page's wire, as a frame that breaks the protocol does. */
@@ -211,7 +219,10 @@ class ServerBroadcastEnd extends ServerChannel {
           path: () => this.lossyPath(),
           hand: (body) => this.forward(body),
           hold: (body) => this._memory.hold(body),
-          letGo: (body) => this._memory.letGo(body),
+          letGo: (body) => {
+            this._memory.letGo(body)
+            if (this.lossyStreams.get(stream)?.held === null) this.owner?._onLossyDrained?.(stream)
+          },
           dropReplaceable: () => this.dropReplaceableOf(stream),
           // A publish counts against no credit.
           outOfCredit: () => false,

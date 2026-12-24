@@ -1,14 +1,24 @@
-export { PendingDmReplies, roomResult, receiveFromPage, assertPublishShield, closeAfterReconnectWindow }
+export { PendingDmReplies, roomResult, receiveFromPage, assertPublishShield, admitsPresence, closeAfterReconnectWindow }
+export type { StubEndpoint }
 
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { ROOM_DM_ACK_TIMEOUT_MS } from './common/constants.js'
-import { ProtocolViolationError, reconnectWindow, type ServerBroadcastEnd } from 'telefunc/__internal'
+import { ProtocolViolationError, parsePeerText, reconnectWindow, type ServerBroadcastEnd } from 'telefunc/__internal'
 import { ShieldValidationError, type ShieldValidator } from 'telefunc'
 import { reportRoomError } from './common/reportRoomError.js'
-import { decodeRoomDeclaration } from './requests.js'
+import { isRecord } from '../shared/arguments.js'
 import { DM_FAILURE, ROOM_BUG_MESSAGE, toRoomFailure } from '../shared/errors.js'
-import type { RoomFailure, RoomResult } from '../shared/protocol.js'
+import type { RoomFailure, RoomResult, RoomStubRequest } from '../shared/protocol.js'
 assertIsNotBrowser()
+
+/** A stub's channel to its page, and the shields of what the page sends on it. */
+type StubEndpoint = {
+  end: ServerBroadcastEnd
+  publishShield?: ShieldValidator
+  presenceShield?: ShieldValidator
+}
+
+type DmReply = Extract<RoomStubRequest, { __r: 'dm-reply' }>
 
 /** A stub's ack DMs awaiting their `dm-reply`: null at the next `await()` once
  *  its sender timed out; on `drop()`, as its page went away, that the recipient
@@ -41,8 +51,7 @@ class PendingDmReplies {
   }
 
   /** A page's `dm-reply`, which it sends without an ack. */
-  receive(message: unknown): void {
-    const { ackId, reply } = decodeRoomDeclaration(message)
+  settle({ ackId, reply }: DmReply): void {
     const entry = this.pending.get(ackId)
     // The sender drops a reply after its timeout.
     if (entry === undefined) return
@@ -87,4 +96,13 @@ function assertPublishShield(validate: ShieldValidator | undefined, data: unknow
   if (!validate) return
   const result = validate(data)
   if (result !== true) throw new ShieldValidationError(result)
+}
+
+/** Whether the presence shield admits a page's presence, `null` for none; one no client
+ *  library sends ends the page's wire. */
+function admitsPresence(validate: ShieldValidator | undefined, presence: string | null): boolean {
+  if (presence === null) return true
+  const state = parsePeerText(presence)
+  if (!isRecord(state)) throw new ProtocolViolationError('malformed Room presence')
+  return validate === undefined || validate(state) === true
 }

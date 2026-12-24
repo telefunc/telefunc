@@ -40,7 +40,7 @@ import type {
   DirectoryPage,
 } from './contract.js'
 import { CELL_PAGE_SIZE, DIRECTORY_PAGE_SIZE, cellSelection, retainedSelection } from './contract.js'
-import { encodeLaneKey } from './laneKey.js'
+import { PRESENCE_LANE_KEY, encodeLaneKey } from './laneKey.js'
 import { OPERATION_COMMIT_LANE, beforeOperation, recordOperation } from './operation.js'
 import {
   commitPreconditionHolds,
@@ -98,7 +98,7 @@ type Incarnation = {
   /** Cell keys by each of their prefixes ending in ':', the separator of cell
    *  keys, so a prefix read lists its own. */
   cellsByPrefix: Map<string, Set<string>>
-  /** The room-wide lanes' order, by lane key. */
+  /** The room-wide lanes' order, by lane key, and its presence relays'. */
   order: Map<string, OrderingInfo>
   /** Each member's lanes' order, by lane key, so its leave drops them together. */
   memberOrders: Map<string, Map<string, OrderingInfo>>
@@ -608,6 +608,18 @@ class MemoryRoomDriver implements RoomDriver {
       timestamp: mark.timestamp,
       delivery: delivered.promise,
     }
+  }
+
+  /** Delivered in turn with the commits, as a commit is. */
+  async relay(roomId: string, inc: string, payload: Uint8Array): Promise<void> {
+    const room = this.rooms.get(roomId)
+    if (room === undefined || !isOpenIncarnation(this.liveHead(roomId, room), inc)) return
+    const incarnation = this.incarnation(room, inc)
+    const mark = nextOrdering(incarnation.order.get(PRESENCE_LANE_KEY), Date.now())
+    incarnation.order.set(PRESENCE_LANE_KEY, mark)
+    const targets = incarnation.subs.get(PRESENCE_LANE_KEY) ?? NO_TARGETS
+    const frame = copyBytes(payload)
+    void this.commits.deliverSoon(() => deliverTo(targets, frame, mark))
   }
 
   async readLaneOrder(roomId: string, inc: string, lane: LaneId): Promise<OrderingInfo | null> {
