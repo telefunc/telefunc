@@ -87,6 +87,8 @@ function shareLocalState(me: Me, awareness: Awareness): void {
 function share(me: Me, guid: string, clientID: number, state: AwarenessState | null): void {
   const awareness: AwarenessPresence = { ...me.presence?.awareness }
   const states = { ...awareness[guid] }
+  // Gone already where the app replaced its whole presence
+  if (!state && !states[clientID]) return
   // As JSON, which Yjs sends too: an editor's caret position is a class instance
   if (state) states[clientID] = JSON.parse(JSON.stringify(state))
   else delete states[clientID]
