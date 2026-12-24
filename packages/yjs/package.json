@@ -1,0 +1,64 @@
+{
+  "name": "@telefunc/yjs",
+  "version": "0.1.0",
+  "description": "Yjs for Telefunc: return a Y.Doc and Awareness from a telefunction and share them between browsers and servers.",
+  "homepage": "https://github.com/telefunc/telefunc/tree/main/packages/yjs#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/telefunc/telefunc.git",
+    "directory": "packages/yjs"
+  },
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "telefunc": {
+    "server": "@telefunc/yjs/server",
+    "client": "@telefunc/yjs/client"
+  },
+  "type": "module",
+  "sideEffects": [
+    "./dist/server.js",
+    "./dist/client.js"
+  ],
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "worker": "./dist/server.js",
+      "default": "./dist/server.js"
+    },
+    "./client": {
+      "types": "./dist/client.d.ts",
+      "browser": "./dist/client.js",
+      "default": "./dist/client.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch"
+  },
+  "dependencies": {
+    "lib0": "^0.2.85"
+  },
+  "peerDependencies": {
+    "@telefunc/room": ">=0.1.0",
+    "telefunc": ">=0.4.3",
+    "y-protocols": ">=1.0.6",
+    "yjs": ">=13.6.0"
+  },
+  "devDependencies": {
+    "@telefunc/room": "workspace:*",
+    "telefunc": "workspace:*",
+    "typescript": "^7.0.2",
+    "y-protocols": "^1.0.7",
+    "yjs": "^13.6.33"
+  }
+}

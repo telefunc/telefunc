@@ -14,6 +14,9 @@ import * as internal from 'telefunc/__internal'
 import * as redis from '@telefunc/redis'
 import * as room from '@telefunc/room'
 import * as roomClient from '@telefunc/room/client'
+import * as yjs from '@telefunc/yjs'
+import * as yjsServer from '@telefunc/yjs/server'
+import * as yjsClient from '@telefunc/yjs/client'
 
 void [telefunc, client, react, reactStreaming, reactStreamingServer, vite, webpackLoader]
-void [next, nuxt, babel, node, internal, redis, room, roomClient]
+void [next, nuxt, babel, node, internal, redis, room, roomClient, yjs, yjsServer, yjsClient]

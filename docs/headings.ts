@@ -170,6 +170,11 @@ const headings = [
     url: '/rxjs',
   },
   {
+    level: 2,
+    title: '`@telefunc/yjs`',
+    url: '/yjs',
+  },
+  {
     level: 4,
     title: 'Files',
   },
