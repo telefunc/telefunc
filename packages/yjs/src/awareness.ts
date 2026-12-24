@@ -9,8 +9,9 @@ import { whileHeld } from './whileHeld.js'
 
 type AwarenessState = Record<string, unknown>
 
-/** What a participant shows in each document, by its `guid`: the `awareness` field of their presence. */
-type AwarenessPresence = Record<string, { clientID: number; state: AwarenessState }>
+/** What a participant shows in each document they have open, by its `guid` and `clientID`: the `awareness` field of
+ *  their presence. */
+type AwarenessPresence = Record<string, Record<string, AwarenessState>>
 
 /** A room whose own presence type has no `awareness: AwarenessPresence` would refuse it. */
 type SharesAwareness = { updatePresence: (presence: { awareness: AwarenessPresence }) => void }
@@ -54,21 +55,24 @@ function createAwareness(me: Me, doc: Y.Doc): Awareness {
       const inDoc = new Map<number, AwarenessState>()
       for (const { participant, state } of presence) {
         if (participant.id === meId) continue
-        const entry = (state as { awareness?: AwarenessPresence }).awareness?.[guid]
-        if (entry) inDoc.set(entry.clientID, entry.state)
+        const states = (state as { awareness?: AwarenessPresence }).awareness?.[guid] ?? {}
+        for (const [id, shownState] of Object.entries(states)) inDoc.set(Number(id), shownState)
       }
+      // Left there by an earlier `me` of this page, for as long as the room keeps it
+      inDoc.delete(clientID)
       show(awareness, shown, inDoc)
     }),
   )
   const stopOnLeave = me.onLeave(whileHeld(awareness, (awareness) => awareness.destroy()))
   // Holds no awareness, which would otherwise never be collected
   const stop = () => {
+    dropped.unregister(stop)
     stopFollowing()
     stopOnLeave()
     share(me, guid, clientID, null)
   }
   awareness.on('destroy', stop)
-  dropped.register(awareness, stop)
+  dropped.register(awareness, stop, stop)
   return awareness
 }
 
@@ -81,11 +85,14 @@ function shareLocalState(me: Me, awareness: Awareness): void {
 }
 
 function share(me: Me, guid: string, clientID: number, state: AwarenessState | null): void {
-  const { [guid]: current, ...others } = me.presence?.awareness ?? {}
+  const awareness: AwarenessPresence = { ...me.presence?.awareness }
+  const states = { ...awareness[guid] }
   // As JSON, which Yjs sends too: an editor's caret position is a class instance
-  if (state)
-    me.updatePresence({ awareness: { ...others, [guid]: { clientID, state: JSON.parse(JSON.stringify(state)) } } })
-  else if (current?.clientID === clientID) me.updatePresence({ awareness: others })
+  if (state) states[clientID] = JSON.parse(JSON.stringify(state))
+  else delete states[clientID]
+  if (Object.keys(states).length > 0) awareness[guid] = states
+  else delete awareness[guid]
+  me.updatePresence({ awareness })
 }
 
 /** Makes `awareness` show `states` and nobody else, `shown` being what it showed. */

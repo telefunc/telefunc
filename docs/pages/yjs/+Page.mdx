@@ -100,7 +100,7 @@ awareness.on('change', () => renderPeople(awareness.getStates()))
 
 One room can serve many documents: on a board, join the board's room once and call `me.awareness(doc)` for each card that is open.
 
-> If you <Link href="/room#create-and-join-a-room">type the room's presence</Link>, add `awareness?: AwarenessPresence` to it, imported from `@telefunc/yjs/awareness`. What a user shows in all their open documents counts toward the 4 KiB of their presence.
+> If you <Link href="/room#create-and-join-a-room">type the room's presence</Link>, add `awareness?: AwarenessPresence` to it, imported from `@telefunc/yjs/awareness`, and make its other fields optional. What a user shows in all their open documents counts toward the 4 KiB of their presence.
 
 
 ## Load and save documents
