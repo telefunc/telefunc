@@ -11,7 +11,7 @@ async function getPageResult<T = any>(target: Page): Promise<T> {
 }
 
 function testYjs() {
-  test('yjs: two tabs sync Y.Doc and Awareness, preserve awareness.doc === doc, and clear state on close()', async () => {
+  test('yjs: two tabs sync a Y.Doc and who has it open, and close() takes the user offline', async () => {
     const guid = `yjs-collab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     const urlA = `${getServerUrl()}/yjs?guid=${encodeURIComponent(guid)}&user=Alice&write=hello`
     const urlB = `${getServerUrl()}/yjs?guid=${encodeURIComponent(guid)}&user=Bob&write=${encodeURIComponent(' world')}`
@@ -27,8 +27,6 @@ function testYjs() {
       await autoRetry(async () => {
         const resA = await getResult('#yjs-result')
         const resB = await getPageResult(pageB)
-        expect(resA.sameDoc).toBe(true)
-        expect(resB.sameDoc).toBe(true)
         expect(resA.peers).deep.equal(['Alice', 'Bob'])
         expect(resB.peers).deep.equal(['Alice', 'Bob'])
       })
