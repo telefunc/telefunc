@@ -123,7 +123,7 @@ class ConnectionSession {
 
   /** The `search_path` the connection's statements run with. One as sessions start is unknown under another role than
    *  the one they start as: it may name the role's own schema (`$user`), or schemas only some roles may use; and on a
-   *  connection standing for any of its pool's, once a statement changed one's settings for good. */
+   *  connection of a pool whose connections all may have other settings (`Pool.always`). */
   searchPath(): SearchPath {
     const { role, searchPath } = this.current()
     if (searchPath !== 'default') return searchPath
@@ -137,10 +137,10 @@ class ConnectionSession {
     return this.transaction && this.current().diverged ? 'transaction' : 'no'
   }
 
-  /** Whether the connection stands for any of its pool's, one of which a statement changed the settings of for good:
-   *  what its own statements didn't set may be what that one did. */
+  /** Whether what the connection's own statements didn't set may differ from how the catalog's connection started
+   *  (`Pool.always`). */
   private inherits(): boolean {
-    return this.pool?.connection === 'any' && this.pool.of.always
+    return this.pool !== undefined && this.pool.of.always
   }
 
   /** Whether a read on the connection answers as on any connection of the database whose settings no statement

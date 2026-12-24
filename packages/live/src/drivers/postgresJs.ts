@@ -182,9 +182,9 @@ function captureQueries(query: Query): WeakMap<object, Target> {
 /** `planned` is told each statement it queues on its connection. */
 async function run(query: Query, target: Target, planned: (statement: AppStatement) => void = () => {}): Promise<void> {
   const { live, sql, pool, client, connection = {}, shared } = target
-  // Which of the pool's connections a statement runs on isn't told: the same one after a transaction or a reserved
+  // Which connection of a larger pool a statement runs on isn't told: the same one after a transaction or a reserved
   // connection ends, or another one.
-  live.pooled(connection, pool, 'any')
+  live.pooled(connection, pool, pool.options.max === 1 ? 'own' : 'any')
   // As postgres.js does: `.values()` and the like are called before it runs.
   await Promise.resolve()
   // The connection of the pool the statement runs on once it needs one: the one its role is asked on, or the one of its
