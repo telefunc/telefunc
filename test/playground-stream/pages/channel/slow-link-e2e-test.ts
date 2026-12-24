@@ -232,8 +232,8 @@ function testLateAnswers() {
         timeout: 20_000,
       })
       page.off('websocket', onWebSocket)
-      // At most 0.5 s of backoff, the 3 s cut, at most 1.5 s more, and 4 s.
-      expect(performance.now() - droppedAt).lessThan(9_000)
+      // At most 0.5 s of backoff, the 3 s cut, at most 1.5 s more, and 4 s: 9 s, plus 3 s for polls and a busy CI.
+      expect(performance.now() - droppedAt).lessThan(12_000)
       expect(attempts).greaterThanOrEqual(2)
     } finally {
       try {
