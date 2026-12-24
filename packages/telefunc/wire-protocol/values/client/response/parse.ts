@@ -39,7 +39,6 @@ type CallContext = {
   requestCloseHandlers: CloseHandler[]
   extensionResponseTypes: ReviverType<TypeContract, ClientReviverContext>[]
   extensionLazyResponseTypes: LazyResponseTypes[]
-  recall: ClientReviverContext['recall']
 }
 
 type HandOut = Parameters<typeof createStreamingReviver>[1]
@@ -73,16 +72,17 @@ async function parseResponse(
   }
 
   // Text response: plain or channel-pump streaming (each streaming value owns its own channel).
-  const body = await readText(response, callContext.abort)
+  const body = await readText(response, callContext)
   return reviveResponse(body, callContext, connection, null)
 }
 
-async function readText(response: Response, abort: CallAbort): Promise<string> {
+async function readText(response: Response, { abort, requestCloseHandlers }: CallContext): Promise<string> {
   try {
     return await response.text()
   } catch {
     if (abort.signal.aborted) return await abort.rejectCall()
     // The connection was lost during the download.
+    for (const close of requestCloseHandlers) close()
     throw new ConnectionError()
   }
 }
@@ -132,7 +132,6 @@ async function reviveResponse(
       demuxer ??= new FrameDemuxer(bodyStreamReader, callContext.telefunctionName)
       return demuxer.create(metadata.__index)
     },
-    recall: callContext.recall,
   }
 
   const allCloseHandlers = [...callContext.requestCloseHandlers]
