@@ -169,6 +169,11 @@ class ConnectionSession {
     if (this.transaction) this.transaction.failed = true
   }
 
+  /** Whether a statement failed in the open transaction, with no `ROLLBACK TO SAVEPOINT` since. */
+  hasFailed(): boolean {
+    return this.transaction?.failed ?? false
+  }
+
   /** Whether the transaction, about to commit, holds changes to tables the catalog can't name. */
   hasUnnamed(): boolean {
     const transaction = this.transaction
@@ -194,8 +199,10 @@ class ConnectionSession {
     this.transaction ??= this.opened(undefined)
   }
 
-  /** `chain`: the next transaction begins at once. A transaction a statement failed in rolls back. */
-  commit(chain = false): void {
+  /** `chain`: the next transaction begins at once. A transaction a statement failed in rolls back, unless the database
+   *  answered that it committed (`answered`): the statement failed before it was sent. */
+  commit(chain = false, answered = false): void {
+    if (answered && this.transaction) this.transaction.failed = false
     this.end('commit', chain)
   }
 

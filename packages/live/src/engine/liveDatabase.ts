@@ -174,7 +174,9 @@ type Host = {
   feed: ChangeFeed | undefined
   /** The catalog it loads, the catalog generation it started in, and whether the connection loading it had the
    *  settings sessions start with. */
-  loadingCatalog: { generation: number; catalog: Promise<Catalog>; asSessionsStart: boolean } | undefined
+  loadingCatalog:
+    | { generation: number; catalog: Promise<Catalog>; asSessionsStart: boolean; awaitsPool: boolean }
+    | undefined
 }
 
 /** Everything one wrapped database shares between its connections: what it knows of the schema, the live reads,
@@ -182,6 +184,8 @@ type Host = {
 class LiveDatabase {
   private readonly engine: Engine
   private catalog: Catalog | undefined
+  /** The schema changed since `catalog` loaded. */
+  private catalogOutdated = false
   /** How many times the catalog was forgotten: what was learned of a forgotten one is dropped. */
   private generation = 0
   private plans = new Map<string, Plan>()
@@ -217,24 +221,28 @@ class LiveDatabase {
 
   /** Whether `statementFor()` can run: the schema is loaded. */
   isReady(): boolean {
-    return this.catalog !== undefined
+    return this.catalog !== undefined && !this.catalogOutdated
   }
 
-  /** Loads what `statementFor()` needs; `query` runs our catalog query on `connection`, about to be used. */
-  async ready(connection: object, query: (text: string) => Promise<string>): Promise<void> {
-    while (!this.catalog) {
+  /** Loads what `statementFor()` needs; `query` runs our catalog query on `connection`, about to be used, or, with
+   *  `awaitsPool`, on the first connection its pool gives. */
+  async ready(connection: object, query: (text: string) => Promise<string>, awaitsPool = false): Promise<void> {
+    // Postgres runs no query after a statement that failed: what ends the transaction is planned with the catalog it has.
+    while (!this.isReady() && !(this.catalog && this.session(connection).hasFailed())) {
       const host = this.host()
       const { generation } = this
-      if (host.loadingCatalog?.generation !== generation) {
+      let loading = host.loadingCatalog
+      // One waiting for a connection of its pool may wait for this one's.
+      if (loading?.generation !== generation || (loading.awaitsPool && !awaitsPool)) {
         const asSessionsStart = this.session(connection).answersAsOthers()
         const catalog = withoutCurrentQuery(() => this.engine.loadCatalog(query))
-        host.loadingCatalog = { generation, catalog, asSessionsStart }
+        loading = { generation, catalog, asSessionsStart, awaitsPool }
+        host.loadingCatalog = loading
       }
-      const loading = host.loadingCatalog
       try {
         const catalog = await loading.catalog
         // Unless the schema changed while it loaded: it may be from before the change, and loads again.
-        if (generation === this.generation) this.loaded(catalog, loading.asSessionsStart)
+        if (generation === this.generation && !this.isReady()) this.loaded(catalog, loading.asSessionsStart)
       } finally {
         // A failure fails the statement waiting for it; the next one tries again.
         if (host.loadingCatalog === loading) host.loadingCatalog = undefined
@@ -248,7 +256,7 @@ class LiveDatabase {
     connection: object,
     { query, exec }: { query: (text: string) => string; exec: (text: string) => void },
   ): void {
-    if (!this.catalog) {
+    if (!this.isReady()) {
       // An engine answering at once loads its catalog at once.
       assert(this.engine.loadCatalogSync)
       this.loaded(this.engine.loadCatalogSync(query), true)
@@ -483,7 +491,7 @@ class LiveDatabase {
       succeeded: (_, command) => {
         if (locked) session.name(locked)
         if (command === 'ROLLBACK') session.rollback(chain)
-        else session.commit(chain)
+        else session.commit(chain, command === 'COMMIT')
         return []
       },
       // On Postgres, the transaction is over: rolled back. SQLite keeps it open (a deferred foreign key failed).
@@ -839,7 +847,7 @@ class LiveDatabase {
     return this.engine.session
   }
 
-  /** The catalog, which `ready()` loads before any statement is planned. */
+  /** The catalog, which `ready()` loads before a statement is planned: an earlier one, when the schema changed since. */
   private loadedCatalog(): Catalog {
     assert(this.catalog)
     return this.catalog
@@ -908,6 +916,9 @@ class LiveDatabase {
   /** `asSessionsStart`: it was loaded on a connection with the settings sessions start with, its `search_path` theirs. */
   private loaded(catalog: Catalog, asSessionsStart: boolean): void {
     this.catalog = catalog
+    this.catalogOutdated = false
+    this.plans = new Map()
+    this.knownOperands = new Map()
     this.defaultSearchPath = asSessionsStart ? catalog.defaultSearchPath : undefined
     this.login ??= this.catalog.role
     this.access.set(this.catalog.role, { tables: this.catalog.access, schemas: this.catalog.schemas })
@@ -918,10 +929,8 @@ class LiveDatabase {
   }
 
   private forgetSchema(): void {
-    this.catalog = undefined
+    this.catalogOutdated = true
     this.generation++
-    this.plans = new Map()
-    this.knownOperands = new Map()
     // The tables may be others: each role's access is learned again.
     this.access = new Map()
   }
