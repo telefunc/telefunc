@@ -142,7 +142,8 @@ async function onTelefuncRequest(c: Context): Promise<Response | Request | null>
   const metadata = JSON.parse(new TextDecoder().decode(body.subarray(4, 4 + metadataLength)))
   const opens = nextSsePost === 'hold-stream' || nextSsePost === 'hold-open'
   const passesPing = nextSsePost === 'hold' && isPing(body.subarray(4 + metadataLength))
-  const action = !passesPing && opens === Boolean(metadata.streamResponse) ? nextSsePost : null
+  let action: TestControl['nextSsePost'] = null
+  if (!passesPing && opens === Boolean(metadata.streamResponse)) action = nextSsePost
   if (action) control.nextSsePost = null
   if (action === 'refuse') return c.text('', 400)
   if (action === 'hold' || action === 'hold-open')
