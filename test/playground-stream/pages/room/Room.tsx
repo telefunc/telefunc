@@ -709,6 +709,11 @@ function Room() {
           () => null,
           (err: Error) => err.message,
         )
+        await me.updateMeta({ status: 'here' })
+        const metaError = await me.updateMeta({ status: 'forbidden' }).then(
+          () => null,
+          (err: Error) => err.message,
+        )
         await me.publish('fine')
         await me.send(peer.id, 'psst')
 
@@ -720,7 +725,18 @@ function Room() {
         await pollUntil(async () => {
           const presence = await onGetWatched(`presence:${roomId}`)
           return {
-            result: { joinError, unguardedJoinError, publishError, trackError, sendError, received, inbox, presence },
+            result: {
+              joinError,
+              unguardedJoinError,
+              publishError,
+              trackError,
+              sendError,
+              metaError,
+              meta: me.meta,
+              received,
+              inbox,
+              presence,
+            },
             done: received.length >= 1 && inbox.length >= 1 && presence.length >= 1,
           }
         })

@@ -19,6 +19,7 @@ import type {
   LocalParticipant,
   ParticipantMeta,
   PublishGuard,
+  MetaGuard,
   PresenceGuard,
   PresenceState,
   RemoteParticipant,
@@ -181,6 +182,7 @@ type RoomGuardHooks<P extends ParticipantMeta = ParticipantMeta, Pres extends Pr
   onAfterSend: AfterSendHook<P>
   onBeforePublish: PublishGuard<P>
   onAfterPublish: AfterPublishHook<P>
+  onBeforeMeta: MetaGuard<P>
   onBeforePresence: PresenceGuard<P, Pres>
 }
 
@@ -198,6 +200,7 @@ const ROOM_GUARD_HOOKS: Record<keyof RoomGuardHooks, true> = {
   onAfterSend: true,
   onBeforePublish: true,
   onAfterPublish: true,
+  onBeforeMeta: true,
   onBeforePresence: true,
 }
 const ROOM_GUARD_KEYS = Object.keys(ROOM_GUARD_HOOKS).filter(isGuardKey)

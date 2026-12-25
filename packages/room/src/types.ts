@@ -17,6 +17,7 @@ export type {
   Sender,
   SendGuard,
   PublishGuard,
+  MetaGuard,
   PresenceGuard,
   JoinGuard,
   AfterPublishHook,
@@ -99,6 +100,13 @@ type PresenceGuard<P extends ParticipantMeta = ParticipantMeta, Pres extends Pre
   from: Sender<P>,
   presence: Pres,
 ) => void
+
+/** Runs before a participant's `setMeta()` or `updateMeta()` is stored; throw to reject it. `meta` is the whole meta they
+ *  would have, and `from.meta` the one they have. */
+type MetaGuard<P extends ParticipantMeta = ParticipantMeta> = (
+  from: Sender<P>,
+  meta: ReadonlyMeta<P>,
+) => void | Promise<void>
 
 /** Runs before admission; throw to reject before membership is written. */
 type JoinGuard<P extends ParticipantMeta = ParticipantMeta> = (member: Sender<P>) => void | Promise<void>

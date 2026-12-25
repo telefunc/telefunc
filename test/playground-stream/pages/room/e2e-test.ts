@@ -68,6 +68,8 @@ type GuardResult = {
   publishError: string | null
   trackError: string | null
   sendError: string | null
+  metaError: string | null
+  meta: unknown
   received: string[]
   inbox: string[]
   presence: unknown[]
@@ -252,6 +254,8 @@ function testRoomGuard() {
       expect(result.publishError).toBe('blocked publish from Mallory')
       expect(result.trackError).toBe('blocked publish from Mallory')
       expect(result.sendError).toBe('blocked send from Mallory')
+      expect(result.metaError).toBe('blocked meta of Mallory, here')
+      expect(result.meta).deep.equal({ name: 'Mallory', status: 'here' })
       expect(result.received).deep.equal(['fine'])
       expect(result.inbox).deep.equal(['psst'])
       expect(result.presence).deep.equal([['Peer', { status: 'here' }]])

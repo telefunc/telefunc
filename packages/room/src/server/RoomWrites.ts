@@ -27,6 +27,8 @@ import {
   ROOM_BUG_MESSAGE,
 } from '../shared/errors.js'
 import { senderSnapshot } from '../shared/arguments.js'
+import { freezeMeta } from '../shared/freezeMeta.js'
+import { mergeAttributes } from '../shared/MemberMeta.js'
 import type {
   MemberMetaUpdate,
   WholeMemberUpdate,
@@ -126,7 +128,10 @@ class RoomWrites {
    *  seq order. */
   async writeMetaInOrder(id: string, write: MemberMetaWrite): Promise<MemberMetaUpdate> {
     return await this.inCallOrder(`meta:${id}`, async () => {
-      const { update, event } = await getRoomPlane().call((store) => setMemberMeta(store, this.incarnation, id, write))
+      const { update, event } = await getRoomPlane().call(async (store) => {
+        await this.admitMeta(id, write)
+        return await setMemberMeta(store, this.incarnation, id, write)
+      })
       this.replica.applyControl(event)
       return update
     })
@@ -187,6 +192,16 @@ class RoomWrites {
       turn.resolve()
       if (this.publishTurns.get(key) === turn.promise) this.publishTurns.delete(key)
     }
+  }
+
+  /** The guard sees the meta `write` would leave the member. */
+  private async admitMeta(from: string, write: MemberMetaWrite): Promise<void> {
+    const onBeforeMeta = this.owner.guards?.onBeforeMeta
+    if (!onBeforeMeta) return
+    if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
+    const sender = this.memberSender(from)
+    if ('replace' in write) await onBeforeMeta(sender, freezeMeta(write.replace))
+    else await onBeforeMeta(sender, mergeAttributes(sender.meta, write.merge))
   }
 
   /** Whether the guard admits a presence a page sent for `from`. */
