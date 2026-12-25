@@ -653,9 +653,8 @@ class RouteSubscription<Kind extends BroadcastKind> {
         onFailed(subscription.failure)
       }
     }
-    const state = subscription.state()
-    onState(state)
-    if (state !== 'closed') subscription.onStateChange(onState)
+    subscription.onStateChange(onState)
+    onState(subscription.state())
   }
 }
 

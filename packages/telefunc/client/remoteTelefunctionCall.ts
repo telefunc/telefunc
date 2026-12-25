@@ -83,9 +83,9 @@ function startCall(call: Call, client: ClientState | null): Promise<unknown> {
     extensions: options?.extensions,
     abort,
   }
-  const { httpRequestBody, requestCloseHandlers, sent } = serializeTelefunctionArguments(callContext, args)
+  const { sent, ...serialized } = serializeTelefunctionArguments(callContext, args)
   const recall = recallOf(id, client, options, sent)
-  return makeHttpRequest({ ...callContext, httpRequestBody, requestCloseHandlers, recall })
+  return makeHttpRequest({ ...callContext, ...serialized, recall })
 }
 
 /** Calls the telefunction again with the arguments as the call sent them (`sent`), which the caller may have changed

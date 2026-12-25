@@ -171,7 +171,7 @@ function guard<
   P extends ParticipantMeta,
   Pub = unknown,
   Pres extends PresenceState = PresenceState,
->(room: Room<M, P, Pub, Pres>, guards: RoomGuards<P>): void
+>(room: Room<M, P, Pub, Pres>, guards: RoomGuards<P, Pres>): void
 function guard(room: Room, guards: RoomGuards): void {
   const server = loadedRoomServer()
   // Only Room's server code makes a room.

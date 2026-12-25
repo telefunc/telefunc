@@ -1181,16 +1181,6 @@ class SseTransport implements UpgradeSource {
     this.owner.onTransportClosed(this, endOf(answer))
   }
 
-  /** Not the control frames waiting for the next POST: a channel out of credit with only those waiting was starved. */
-  bufferedAmount(): number {
-    const { streamRequest } = this
-    if (streamRequest.tag === 'active')
-      return streamRequest.upload.body.bufferedAmount + streamRequest.upload.sender.waiting.bytes
-    let bytes = 0
-    for (const { frame } of this.outbox) if (isSequencedTag(readTag(frame))) bytes += frame.byteLength
-    return bytes
-  }
-
   private scheduleFlush(): void {
     if (this.outbox.length === 0 || !this.hasWire()) return
     let earliest = Infinity
