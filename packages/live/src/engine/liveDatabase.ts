@@ -2,10 +2,10 @@ export { LiveDatabase }
 export type { AppStatement, FollowUp, Positional, LiveOptions, Sharing, Reservation, Engine }
 
 import type { BroadcastTransport } from 'telefunc'
-import { getOrCreate, hostLocal } from 'telefunc/__internal'
-import { accessAnswered, type Catalog, type RoleAccess, type Table } from '../core/catalog.js'
+import { hostLocal } from 'telefunc/__internal'
+import { accessAnswered, type Catalog, type RoleAccess } from '../core/catalog.js'
 import { tablesChangedBy, type Cascade } from '../core/effects.js'
-import { coarsen, HIDDEN_PREFIX, PRECISION_BUDGET, rowOf, type Change, type Row } from '../core/vocabulary.js'
+import { coarsen, PRECISION_BUDGET, type Change } from '../core/vocabulary.js'
 import { ChangeFeed, type Watching } from '../feed/changeFeed.js'
 import { operandValues, type OperandValue } from '../match/operands.js'
 import type { ReadShape } from '../match/readShape.js'
@@ -35,6 +35,14 @@ import {
   type WritePlan,
 } from './plan.js'
 import { keyOfValues, SharedReads, WatchedRead, type Joined } from './sharedReads.js'
+import {
+  cascadeChanges,
+  cascadedDeletes,
+  cascadesFirst,
+  pairedChanges,
+  returnedChanges,
+  withColumns,
+} from './writeChanges.js'
 import { assert } from '../util/assert.js'
 
 type LiveOptions = {
@@ -811,7 +819,7 @@ class LiveDatabase {
     if (!rows || rows.length > PRECISION_BUDGET || (before?.length ?? 0) > PRECISION_BUDGET) return whole()
     // An upsert's `RETURNING` doesn't tell an inserted row from an updated one: the rows it conflicted with do.
     if (plan.readsFirst && plan.statement === 'insert' && !before) return whole()
-    const changes = before ? pairedChanges(plan, rows, before) : this.returnedChanges(plan, rows)
+    const changes = before ? pairedChanges(plan, rows, before) : returnedChanges(plan, rows)
     // A write that changed no row fired no row trigger and no foreign key action.
     if (plan.alsoWritesPerRow && rows.length === 0) return changes
     const read = cascaded && cascaded.rows.flat().length <= PRECISION_BUDGET ? cascaded : undefined
@@ -819,30 +827,6 @@ class LiveDatabase {
     // Only a plan with cascades reads them.
     assert(plan.cascades)
     return [...changes, ...cascadeChanges(plan.cascades, read), ...cascadedDeletes(plan, changes, read.of)]
-  }
-
-  /** The changes of a write whose `RETURNING` gives all it knows of its rows. */
-  private returnedChanges(plan: WritePlan, rows: Rows): Change[] {
-    const changes: Change[] = []
-    for (const row of rows) {
-      const image = (which: WritePlan['images'][number]) => row[plan.images.indexOf(which)]
-      const now = imageOf(image('new'), plan.table)
-      const old = imageOf(image('old'), plan.table)
-      // An upsert's `old` is all `NULL` when it inserted.
-      const [key] = plan.table.primaryKey
-      const inserted = image('inserted') === 'true' || (old !== undefined && key !== undefined && old[key] === null)
-      // A delete returns its rows' old images, an insert or an update their new ones.
-      if (plan.statement === 'delete') {
-        assert(old)
-        changes.push({ table: plan.table.id, kind: 'delete', old })
-        continue
-      }
-      assert(now)
-      if ((plan.statement === 'insert' && plan.assigned.length === 0) || inserted)
-        changes.push({ table: plan.table.id, kind: 'insert', new: now })
-      else changes.push({ table: plan.table.id, kind: 'update', old: old ?? assumedOld(now, plan), new: now })
-    }
-    return changes
   }
 
   private announce(changes: Change[]): void {
@@ -985,95 +969,6 @@ function route(router: Router, changes: Change[]): void {
   for (const change of changes) router.route(change)
 }
 
-/** The rows a foreign key's `ON DELETE CASCADE` deletes, found by the key of each deleted parent (what deleting them
- *  changes in turn is in `WritePlan.alsoWrites`), but those of the cascades `read`. */
-function cascadedDeletes(plan: WritePlan, changes: Change[], read: Cascade[] = []): Change[] {
-  const keys =
-    plan.statement === 'delete'
-      ? plan.table.referencedBy.filter((k) => k.onDelete === 'c' && k.column && !read.some((c) => c.key === k))
-      : []
-  const deletes: Change[] = []
-  for (const { table, column, parentColumn } of keys) {
-    // A key of one column names both.
-    assert(column !== undefined)
-    assert(parentColumn !== undefined)
-    for (const change of changes) {
-      if (change.kind !== 'delete') continue
-      const old = { [column]: change.old[parentColumn] ?? null }
-      deletes.push({ table, kind: 'delete', old, several: true })
-    }
-  }
-  return deletes
-}
-
-/** The changes of the cascades `read`, from the images of their rows: each deleted, or its key set to `NULL` or to its
- *  default (unknown); and what the delete changes besides, as a whole: what their rows' triggers write, and the
- *  cascades not read. */
-function cascadeChanges(
-  cascades: NonNullable<WritePlan['cascades']>,
-  read: { of: Cascade[]; rows: unknown[][][] },
-): Change[] {
-  const changes: Change[] = []
-  const also = new Set(cascades.alsoWrites)
-  const add = (tables: ReadonlySet<string>) => tables.forEach((table) => also.add(table))
-  const walk = (of: Cascade[]) => {
-    for (const cascade of of) {
-      const at = read.of.indexOf(cascade)
-      if (at === -1) {
-        add(cascade.whole)
-        continue
-      }
-      add(cascade.alsoWrites)
-      walk(cascade.next)
-      const { table, key, write } = cascade
-      const images = read.rows[at]
-      assert(images)
-      // A cascade read is found by its key's one column.
-      const { column } = key
-      assert(column !== undefined)
-      for (const image of images) {
-        const old = rowOf(table.columns.map((c, i) => [c.name, (image as unknown[])[i] ?? null]))
-        if (write === 'delete') changes.push({ table: table.id, kind: 'delete', old })
-        else {
-          const { [column]: _, ...kept } = old
-          changes.push({
-            table: table.id,
-            kind: 'update',
-            old,
-            new: key.onDelete === 'n' ? { ...kept, [column]: null } : kept,
-          })
-        }
-      }
-    }
-  }
-  walk(cascades.of)
-  return [...changes, ...unknownChanges(also)]
-}
-
-/** `plan`'s text with a column of each of `cascades` after its images (Postgres: `WritePlan.cascades`). */
-function withColumns(plan: WritePlan, cascades: Cascade[]): string {
-  if (cascades.length === 0) return plan.text
-  const at = plan.cascades?.at
-  assert(at !== undefined)
-  const columns = cascades.map((c, i) => `, ${c.read.text} AS "${HIDDEN_PREFIX}${plan.images.length + i}"`)
-  return plan.text.slice(0, at) + columns.join('') + plan.text.slice(at)
-}
-
-/** A query of ours reading the rows of `cascades` (SQLite: `WritePlan.cascades`), each with its cascade's index:
- *  `done` gets the images of each one's. */
-function cascadesFirst(
-  cascades: Cascade[],
-  values: readonly unknown[],
-  done: (images: unknown[][][] | undefined) => void,
-): FollowUp {
-  return {
-    text: cascades.map((c, i) => `SELECT ${i} AS "${HIDDEN_PREFIX}c", ${c.read.text}`).join(' UNION ALL '),
-    values: cascades.flatMap((c) => c.read.params.map((i) => values[i])),
-    done: (rows) =>
-      done(rows && cascades.map((_, i) => rows.filter((r) => Number(r[0]) === i).map((r) => JSON.parse(String(r[1]))))),
-  }
-}
-
 /** `positional` with the app's `values` its texts take. */
 function bound(positional: PositionalWrite | undefined, values: readonly unknown[]): Positional | undefined {
   if (!positional) return undefined
@@ -1114,42 +1009,4 @@ function namingQueries(session: NonNullable<Engine['session']>, named: (tables: 
     { text: session.immediate, values: [], done: () => {} },
     { text: session.locked, values: [], done: (rows) => rows && named(rows.map(lockedTable)) },
   ]
-}
-
-function imageOf(text: string | null | undefined, table: Table): Row | undefined {
-  if (typeof text !== 'string') return undefined
-  const values = JSON.parse(text) as unknown[]
-  return rowOf(table.columns.map((c, i) => [c.name, values[i] ?? null]))
-}
-
-/** The changes of a write whose rows `before` it are known (`WritePlan.readsFirst`): each new row is an update of the
- *  old row with its key (an upsert's conflict target, else the primary key), or an insert. An old row no new row has
- *  the key of had its key changed, or an upsert's `WHERE` skipped it: it counts as deleted. */
-function pairedChanges(plan: WritePlan, rows: Rows, before: Rows): Change[] {
-  const { table } = plan
-  const key = plan.conflictTarget ?? table.primaryKey
-  const keyOf = (row: Row) => JSON.stringify(key.map((c) => row[c]))
-  const olds = new Map<string, Row[]>()
-  for (const [image] of before) {
-    const old = imageOf(image, table)
-    assert(old)
-    getOrCreate(olds, keyOf(old), () => []).push(old)
-  }
-  const changes: Change[] = rows.map((row): Change => {
-    const now = imageOf(row[plan.images.indexOf('new')], table)
-    assert(now)
-    const old = key.length > 0 ? olds.get(keyOf(now))?.pop() : undefined
-    return old ? { table: table.id, kind: 'update', old, new: now } : { table: table.id, kind: 'insert', new: now }
-  })
-  for (const remaining of olds.values())
-    for (const old of remaining) changes.push({ table: table.id, kind: 'delete', old })
-  return changes
-}
-
-/** The row before an `UPDATE`, as far as Postgres < 18 tells: the columns it didn't assign kept their value, but for
- *  generated ones; none did when a trigger may change any. */
-function assumedOld(now: Row, { table, assigned }: WritePlan): Row {
-  if (table.updateChangesOtherColumns) return {}
-  const kept = table.columns.filter((c) => !c.generated && !assigned.includes(c.name))
-  return rowOf(kept.map((c) => [c.name, now[c.name]]))
 }
