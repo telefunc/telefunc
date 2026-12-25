@@ -340,6 +340,9 @@ importers:
         specifier: 18.2.4
         version: 18.2.4
     devDependencies:
+      '@cloudflare/workers-types':
+        specifier: ^5.20260730.1
+        version: 5.20261217.1
       '@electric-sql/pglite':
         specifier: 0.5.16
         version: 0.5.16

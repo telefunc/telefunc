@@ -1,5 +1,5 @@
 export { capturePostgresJs, isPostgresJs, postgresJsConnectionTarget }
-export type { PostgresJs }
+export type { PostgresJsClient }
 
 import { HIDDEN_PREFIX } from '../core/vocabulary.js'
 import { runFollowUps, settleUnavailable } from '../engine/followUps.js'
@@ -29,6 +29,13 @@ type PostgresJs = {
     /** Called when one of its connections closed, before another one opens in its place. */
     onclose?: (connection: number) => void
   }
+}
+/** A postgres.js `sql` as the app types it: postgres.js's own types leave out the parts of a query used here. */
+type PostgresJsClient = {
+  unsafe(text: string): PromiseLike<unknown>
+  begin(...args: any[]): Promise<unknown>
+  reserve(): Promise<unknown>
+  options: PostgresJs['options']
 }
 /** A connection `reserve()` took from the pool. */
 type Reserved = Awaited<ReturnType<PostgresJs['reserve']>>

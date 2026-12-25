@@ -111,6 +111,7 @@
     "telefunc": ">=0.4.3"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20260730.1",
     "@electric-sql/pglite": "0.5.16",
     "@electric-sql/pglite-socket": "0.2.19",
     "@libsql/client": "0.18.0",

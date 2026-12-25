@@ -6,10 +6,10 @@ import type { LiveDatabase, LiveOptions } from '../engine/liveDatabase.js'
 import { driver, isClientOf, liveDatabaseOf } from './database.js'
 import { capturePg, pgConnectionTarget, type PgClient, type PgPool } from './pg.js'
 import { capturePglite, isPglite, type Pglite } from './pglite.js'
-import { capturePostgresJs, isPostgresJs, postgresJsConnectionTarget, type PostgresJs } from './postgresJs.js'
+import { capturePostgresJs, isPostgresJs, postgresJsConnectionTarget, type PostgresJsClient } from './postgresJs.js'
 
 /** What an ORM sends its SQL through on Postgres: a `pg.Pool` or `pg.Client`, a postgres.js `sql`, a PGlite instance. */
-type PostgresClient = PgPool | PgClient | Pglite | PostgresJs
+type PostgresClient = PgPool | PgClient | Pglite | PostgresJsClient
 
 /** The kinds of Postgres clients, each told apart from those before it. */
 const DRIVERS = [

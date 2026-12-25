@@ -8,7 +8,7 @@ import { batchCommitted, batched, batchFailed } from './batch.js'
 import { hiddenNames, takeHiddenValues } from './hiddenColumns.js'
 
 // The parts of a D1 binding used here, so that `@cloudflare/workers-types` stays the app's dependency.
-type D1Result = { results: unknown[]; [key: string]: unknown }
+type D1Result = { results: unknown[] }
 type D1Statement = {
   bind(...values: unknown[]): D1Statement
   first(column?: string): Promise<unknown>

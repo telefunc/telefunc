@@ -1,6 +1,7 @@
 // Type checks of the public API, run by `pnpm run test:types`: each `.live()` is typed by its ORM's own rows, and
 // forgetting it is a compile error where the client consumes the telefunction.
 
+import type { D1Database } from '@cloudflare/workers-types'
 import { defineContract } from '@prisma/orm-postgres/contract-builder'
 import type { Collection } from '@prisma/orm-postgres/orm-client'
 import postgres from '@prisma/orm-postgres/runtime'
@@ -15,10 +16,12 @@ import { boolean, integer, pgTable, serial, text } from 'drizzle-orm/pg-core'
 import * as sqliteCore from 'drizzle-orm/sqlite-core'
 import { Kysely, PostgresDialect } from 'kysely'
 import pg from 'pg'
+import postgresJs from 'postgres'
 import { derived, type Live } from '../src/index.js'
 import { liveDrizzle } from '../src/orm/drizzlePostgres.js'
 import * as drizzleOnSqlite from '../src/orm/drizzleSqlite.js'
 import { liveKysely } from '../src/orm/kyselyPostgres.js'
+import * as kyselyOnSqlite from '../src/orm/kyselySqlite.js'
 import { livePrisma } from '../src/orm/prismaPostgres.js'
 import * as onSqlite from '../src/orm/prismaSqlite.js'
 import { watch } from '../src/integrations/tanstack-query.js'
@@ -121,6 +124,9 @@ async function drizzleSqliteReads() {
 type DB = { todos: Todo }
 const unwrappedKdb = new Kysely<DB>({ dialect: new PostgresDialect({ pool }) })
 const kdb = liveKysely(unwrappedKdb, pool)
+liveKysely(unwrappedKdb, postgresJs('postgres://localhost/app'))
+declare const d1: D1Database
+kyselyOnSqlite.liveKysely(unwrappedKdb, d1)
 async function kyselyReads() {
   const rows = await kdb.selectFrom('todos').select(['id', 'text']).where('userId', '=', 1).orderBy('id').live()
   same<typeof rows, Live<{ id: number; text: string }[]>>(true)
