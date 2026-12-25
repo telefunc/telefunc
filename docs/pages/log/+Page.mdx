@@ -14,10 +14,10 @@ In development, the log lists the arguments passed. In production, it leaves out
 import { config } from 'telefunc'
 
 config.log = { shieldErrors: false }
-// Or only in production
+// Or turn it off only in production
 config.log = { shieldErrors: { prod: false } }
 ```
 
-> With a <Link href="/shield">Standard Schema</Link> library, the log includes the library's error messages, also in production. If they can quote what the client sent, set `config.log = { shieldErrors: { prod: false } }`.
+> With a <Link href="/shield">Standard Schema</Link> library, the log includes the library's error messages and the path of the refused field, also in production. If either can hold what the client sent, set `config.log = { shieldErrors: { prod: false } }`.
 
 <ConfigWhereServer />
