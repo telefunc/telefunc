@@ -83,6 +83,9 @@ type Table = {
   /** An `UPDATE` can change any column, its `SET` list names it or not: a `BEFORE` row trigger may. Generated columns
    *  (`Column.generated`) change with those they're computed from. */
   updateChangesOtherColumns: boolean
+  /** Postgres: a `BEFORE INSERT` row trigger may change any column, which it does to a row an `UPDATE` moves to another
+   *  partition too. */
+  insertChangesOtherColumns?: true
   /** SQLite: a constraint's conflict clause is `REPLACE`, so a write may delete the rows it conflicts with. */
   conflictReplace?: boolean
   /** SQLite: the tables its triggers may write with `REPLACE`, which deletes rows without firing their triggers (while

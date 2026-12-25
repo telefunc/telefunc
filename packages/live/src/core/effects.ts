@@ -3,7 +3,7 @@ export type { Cascade }
 
 // What a write changes besides its own rows: what its table's triggers, rules and foreign key actions change, in turn.
 
-import type { ForeignKey, Table, Write, Written, Catalog } from './catalog.js'
+import { union, type ForeignKey, type Table, type Write, type Written, type Catalog } from './catalog.js'
 import { assert } from '../util/assert.js'
 import { quote } from './tree.js'
 import { HIDDEN_PREFIX, type TableSet } from './vocabulary.js'
@@ -33,7 +33,7 @@ const WRITES_OF_ANY_KIND: Write[] = ['insert', 'update', 'delete', 'truncate']
 function sideEffects(table: Table, write: Write | undefined): Written[] | 'all' {
   const effects: Written[] = []
   for (const kind of write ? [write] : WRITES_OF_ANY_KIND) {
-    const also = table.alsoWrites[kind]
+    const also = firedBy(table, kind)
     if (also === 'all') return 'all'
     for (const id of also) effects.push([id, undefined])
     for (const key of table.referencedBy) {
@@ -42,6 +42,15 @@ function sideEffects(table: Table, write: Write | undefined): Written[] | 'all' 
     }
   }
   return effects
+}
+
+/** What the triggers and rules `write` fires write (`assigned`: the columns an update assigns, when known): an update
+ *  moving a row to another partition fires those of a delete and an insert too. */
+function firedBy(table: Table, write: Write, assigned?: string[]): TableSet {
+  const { alsoWrites, partitionKey } = table
+  const mayMove = write === 'update' && [...partitionKey].some((column) => !assigned || assigned.includes(column))
+  if (!mayMove) return alsoWrites[write]
+  return union([alsoWrites.update, alsoWrites.delete, alsoWrites.insert])
 }
 
 /** What a foreign key's action does to the referencing rows when their parent gets `write` (`assigned`: the columns
@@ -87,7 +96,7 @@ function alsoWrites(
   // A trigger or a generated column may change a key the `SET` list doesn't name.
   const keyMayChange = table.updateChangesOtherColumns || table.columns.some((c) => c.generated)
   for (const write of writes) {
-    const also = table.alsoWrites[write]
+    const also = firedBy(table, write, keyMayChange ? undefined : assigned)
     if (also === 'all') return 'all'
     for (const id of also) written.push([id, undefined])
     const byKeys = keyActions(table, write, keyMayChange ? undefined : assigned, catalog)

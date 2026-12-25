@@ -1062,6 +1062,20 @@ describe('a live read of a partitioned table or one of its partitions', () => {
       'insert into p values (5, 0)',
       1,
     ],
+    [
+      'a table a trigger of a partition writes',
+      'the partitioned table, moving a row into the partition',
+      'select n from audit',
+      'update p set id = 5 where id = 150',
+      1,
+    ],
+    [
+      'a table a trigger of a partition writes',
+      'the partitioned table, of a row staying in the partition',
+      'select n from audit',
+      'update p set x = 1 where id = 1',
+      0,
+    ],
   ])('of %s gets a write to %s', async (_, __, text, write, stale) => {
     const pglite = await emptyPGlite()
     await pglite.exec(`create table p (id int, x int) partition by range (id);

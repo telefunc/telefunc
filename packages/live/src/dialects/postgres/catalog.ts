@@ -192,9 +192,10 @@ select json_build_object(
 // `pg_trigger.tgtype` bits
 const TRIGGER_ROW = 1
 const TRIGGER_BEFORE = 2
+const TRIGGER_INSERT = 4
 const TRIGGER_UPDATE = 16
 const TRIGGER_EVENTS: [bit: number, write: Write][] = [
-  [4, 'insert'],
+  [TRIGGER_INSERT, 'insert'],
   [8, 'delete'],
   [TRIGGER_UPDATE, 'update'],
   [32, 'truncate'],
@@ -405,7 +406,11 @@ function tableOf(t: CatalogRow['tables'][number], cOrdering: boolean): Table {
       ...(generated ? { generated: true as const } : {}),
     }),
   )
-  const triggers = t.triggers ?? []
+  /** Whether a `BEFORE` row trigger on `event` may change the row. */
+  const changesRow = (event: number) =>
+    (t.triggers ?? []).some(
+      ([type]) => (type & TRIGGER_ROW) !== 0 && (type & TRIGGER_BEFORE) !== 0 && (type & event) !== 0,
+    )
   return {
     id: `${t.schema}.${t.name}`,
     sqlName: `${quote(t.schema)}.${quote(t.name)}`,
@@ -425,9 +430,8 @@ function tableOf(t: CatalogRow['tables'][number], cOrdering: boolean): Table {
     ancestors: [],
     descendants: [],
     partitionKey: new Set(t.partitionKey ?? []),
-    updateChangesOtherColumns: triggers.some(
-      ([type]) => (type & TRIGGER_ROW) !== 0 && (type & TRIGGER_BEFORE) !== 0 && (type & TRIGGER_UPDATE) !== 0,
-    ),
+    updateChangesOtherColumns: changesRow(TRIGGER_UPDATE),
+    ...(changesRow(TRIGGER_INSERT) ? { insertChangesOtherColumns: true as const } : {}),
   }
 }
 
@@ -521,6 +525,7 @@ function inherit(rows: CatalogRow['tables'], tables: Map<string, Table>): void {
         table.alsoWrites[write] = union([table.alsoWrites[write], descendant.alsoWrites[write]])
       for (const key of descendant.referencedBy) keys.set(JSON.stringify(key), key)
       if (descendant.updateChangesOtherColumns) table.updateChangesOtherColumns = true
+      if (descendant.insertChangesOtherColumns) table.insertChangesOtherColumns = true
       for (const column of descendant.partitionKey) table.partitionKey.add(column)
     }
     table.referencedBy = [...keys.values()]
