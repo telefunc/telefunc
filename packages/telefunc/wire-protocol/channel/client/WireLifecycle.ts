@@ -1051,6 +1051,7 @@ class WireLifecycle implements SseTransportOwner, LivenessOwner, UpgradeOwner, A
       this.channels.close(record)
       this.startTtlIfIdle()
     }
+    assert(record.state.tag === 'closed')
     // The server hears riding that the page let go too; with no wire, the next RECONCILE leaves
     // it out, which ends it.
     if (this.transport.hasWire()) this.transport.link.ingress.release(record.ix)
