@@ -35,6 +35,8 @@ it('gives identical live reads of two postgres.js clients each its own rows, and
   }
   expect(await rowsOf([plain, camel])).toEqual(expected)
   expect(sent.filter((text) => text.includes('from t'))).toHaveLength(2)
+  // Until the first read learned what its value means, identical reads come one after the other.
+  await new Promise((resolve) => setTimeout(resolve, 50))
   expect(await rowsOf([camel, camel])).toEqual([expected[1], expected[1]])
   expect(sent.filter((text) => text.includes('from t'))).toHaveLength(1)
   await Promise.all([plain.end(), camel.end()])
@@ -325,6 +327,38 @@ it.each(['a reserved connection', 'a one-connection pool'])(
     expect([...(await read())]).toEqual([{ id: 1, v: 2 }])
     expect(stale()).toBe(1)
     reserved?.release()
+    await sql.end()
+    await stop()
+  },
+)
+
+// `sql.batch()` is postgres.js 4's own.
+it.runIf('batch' in postgres())(
+  'tells the rows a batch writes, gives its results, and undoes it whole when a query fails',
+  async () => {
+    const { url, stop } = await servedPGlite(
+      "create table t (id int primary key, x text); insert into t values (1, 'a'), (2, 'a')",
+    )
+    const sql = postgres(url, { max: 1, onnotice: () => {} })
+    livePostgresOf(sql, {})
+    const [written, other] = [
+      await liveRead(() => sql`select x from t where id = 1`),
+      await liveRead(() => sql`select x from t where id = 2`),
+    ]
+    const update = sql`update t set x = 'b' where id = ${1}`
+    const results = await sql.batch([update, sql`select x from t order by id`])
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect([written.stale(), other.stale()]).toEqual([1, 0])
+    expect(results.map((rows) => [...rows])).toEqual([[], [{ x: 'b' }, { x: 'a' }]])
+    expect((await update).count).toBe(1)
+
+    const undone = sql`update t set x = 'c' where id = 2`
+    const failing = sql.batch([undone, sql`insert into t values (1, 'dup')`])
+    await expect(failing).rejects.toMatchObject({ code: '23505', index: 1 })
+    await expect(undone).rejects.toMatchObject({ code: '23505', index: 1, skipped: true })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(other.stale()).toBe(0)
+    expect([...(await sql`select x from t where id = 2`)]).toEqual([{ x: 'a' }])
     await sql.end()
     await stop()
   },

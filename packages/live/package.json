@@ -125,7 +125,8 @@
     "kysely": "0.29.8",
     "pg": "^8.23.1",
     "pg-cursor": "2.22.1",
-    "postgres": "3.4.7",
+    "postgres": "4.3.0",
+    "postgres3": "npm:postgres@3.4.9",
     "telefunc": "workspace:*",
     "typescript": "^7.0.2"
   },

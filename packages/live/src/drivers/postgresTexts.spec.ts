@@ -4,7 +4,6 @@
 import assert from 'node:assert'
 import type { PGlite } from '@electric-sql/pglite'
 import pg from 'pg'
-import postgres from 'postgres'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { isPostgresClient, livePostgresOf } from './postgres.js'
 import { liveRead } from '../test/liveRead.js'
@@ -48,6 +47,7 @@ async function database(driver: string, live: boolean): Promise<Driver> {
     const read = async (id: number) => (await client.query('select * from t where id = $1', [id])).rows
     return { text: (text) => client.query(text), read, pglite, close: () => close(client) }
   }
+  const { default: postgres } = await import(driver === 'postgres.js 3' ? 'postgres3' : 'postgres')
   // One connection: the server runs every connection on PGlite's one session, which a pool's would share.
   const sql = wrapped(postgres(url, { max: 1, onnotice: () => {} }))
   const read = async (id: number) => [...(await sql`select * from t where id = ${id}`)]
@@ -71,7 +71,7 @@ async function signals(db: Driver, id: number): Promise<() => number> {
   return stale
 }
 
-describe.each(['PGlite', 'pg', 'postgres.js'])('a text of several statements on %s', (driver) => {
+describe.each(['PGlite', 'pg', 'postgres.js', 'postgres.js 3'])('a text of several statements on %s', (driver) => {
   let captured: Driver
   let native: Driver
   beforeAll(async () => {

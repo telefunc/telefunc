@@ -32,11 +32,11 @@ async function sendWithBeforeCommit<R>(
 /** Sends the statements of a text of several (`LiveDatabase.split()`) one by one through `send`, which
  *  captures each as on its own: in a transaction of ours unless `connection` is in one, as Postgres runs the text in
  *  one. Gives each statement's result; when one fails, rolls ours back and throws its error. */
-async function inOneTransaction<R>(
+async function inOneTransaction<S, R>(
   live: LiveDatabase,
   connection: object,
-  steps: string[],
-  send: (text: string) => Promise<R>,
+  steps: S[],
+  send: (step: S | string) => Promise<R>,
 ): Promise<R[]> {
   const own = !live.session(connection).isOpen()
   const results: R[] = []

@@ -13,10 +13,12 @@ import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import * as libsql from 'drizzle-orm/libsql'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { boolean, integer, pgTable, serial, text } from 'drizzle-orm/pg-core'
+import { drizzle as drizzlePostgresJs, type PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import * as sqliteCore from 'drizzle-orm/sqlite-core'
 import { Kysely, PostgresDialect } from 'kysely'
 import pg from 'pg'
 import postgresJs from 'postgres'
+import postgresJs3 from 'postgres3'
 import { derived, type Live } from '../src/index.js'
 import { liveDrizzle } from '../src/orm/drizzlePostgres.js'
 import * as drizzleOnSqlite from '../src/orm/drizzleSqlite.js'
@@ -41,6 +43,9 @@ const users = pgTable('users', { id: serial('id').primaryKey(), name: text('name
 
 // ── Drizzle: `.live()` stays on every step, with Drizzle's own rows ──
 const db = liveDrizzle(drizzle({ client: pool }))
+liveDrizzle(drizzlePostgresJs({ client: postgresJs('postgres://localhost/app') }))
+declare const onPostgresJs3: PostgresJsDatabase & { $client: postgresJs3.Sql }
+liveDrizzle(onPostgresJs3)
 async function drizzleReads() {
   const all = await db.select().from(todos).live()
   same<typeof all, Live<Todo[]>>(true)
@@ -125,6 +130,7 @@ type DB = { todos: Todo }
 const unwrappedKdb = new Kysely<DB>({ dialect: new PostgresDialect({ pool }) })
 const kdb = liveKysely(unwrappedKdb, pool)
 liveKysely(unwrappedKdb, postgresJs('postgres://localhost/app'))
+liveKysely(unwrappedKdb, postgresJs3('postgres://localhost/app'))
 declare const d1: D1Database
 kyselyOnSqlite.liveKysely(unwrappedKdb, d1)
 async function kyselyReads() {
