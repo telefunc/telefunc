@@ -420,12 +420,13 @@ class LiveDatabase {
     { plan, readsLog, asksRole }: Decision & { kind: 'asWritten' },
   ): AppStatement {
     const catalog = this.loadedCatalog()
+    const { generation } = this
     const logRead = (): FollowUp[] => (readsLog ? [this.logRead(session, plan, catalog)] : [])
     return {
       text,
       ...AS_SENT,
       succeeded: () => {
-        this.applied(session, plan, catalog)
+        this.applied(session, plan, catalog, generation)
         // Once a transaction ended, its connection may be another caller's.
         if (plan.kind === 'transaction') return logRead()
         return [...logRead(), ...this.accessToLearn(session)]
@@ -745,11 +746,14 @@ class LiveDatabase {
   }
 
   /** Applies to `session` what `plan`'s statements did, in order, and records what they changed, once they succeeded.
-   *  `catalog`: the one they were planned with. */
-  private applied(session: ConnectionSession, plan: Plan, catalog: Catalog): void {
+   *  `catalog`: the one they were planned with, of `generation`. */
+  private applied(session: ConnectionSession, plan: Plan, catalog: Catalog, generation = this.generation): void {
+    const outdated = generation !== this.generation
     for (const each of plansOf(plan)) {
       for (const event of eventsOf(each)) apply(event, session, this.owner)
-      this.record(session, changesOf(each, catalog), catalog)
+      const changes = changesOf(each, catalog)
+      if (outdated && changes.length > 0) session.record(OF_ANOTHER_SCHEMA)
+      else this.record(session, changes, catalog)
     }
   }
 
@@ -781,9 +785,8 @@ class LiveDatabase {
     let before: Rows | undefined
     let cascaded: unknown[][][] | undefined
     const done = (rows: Rows | undefined) => {
-      // The schema changed while it ran: its tables may be others now, which the reads made since watch.
       if (generation !== this.generation) {
-        session.record([{ table: '*', kind: 'unknown' }])
+        session.record(OF_ANOTHER_SCHEMA)
         return
       }
       // An array of images for each row deleted, in the columns past the write's own images.
@@ -1024,6 +1027,9 @@ function lockedTable([table]: (string | null)[]): string {
   assert(typeof table === 'string')
   return table
 }
+
+/** What a write planned before the schema changed did: its tables may be others now, which the reads made since watch. */
+const OF_ANOTHER_SCHEMA: Change[] = [{ table: '*', kind: 'unknown' }]
 
 /** Queries naming the tables a transaction changed, for `AppStatement.beforeCommit`: `named` gets them. */
 function namingQueries(session: NonNullable<Engine['session']>, named: (tables: string[]) => void): FollowUp[] {
