@@ -50,7 +50,7 @@ const me = await room.join({ meta: { name: 'Alice' } })
 await me.publish({ text: 'hello' })
 ```
 
-Call `join()` to participate, or just subscribe to watch. `Room.allow()` says what the page may do: also allow `meta` to <Link href="#update-your-name-or-status">update it</Link>, `presence` to <Link href="#show-cursors-and-selections">share cursors</Link>, and `send` to <Link href="#send-a-private-message">send private messages</Link>. For a working app, see <RepoLink path="/examples/room" />.
+Call `join()` to participate, or just subscribe to watch. `Room.allow()` <Link href="#control-who-can-join-and-post">says what the page may do</Link>: here, join and publish. For a working app, see <RepoLink path="/examples/room" />.
 
 > Use <Link href="/install">Telefunc's server setup</Link> on a server that keeps connections open.
 
@@ -92,6 +92,8 @@ await me.setMeta({ name: 'Alice', status: 'online' })
 
 Use `updateMeta()` to change selected fields (`undefined` removes a field) and `setMeta()` to replace them. Set the room's own metadata with `Room.setMeta()` or `Room.updateMeta()` on the server, and read it with `room.meta`.
 
+Let a page change its metadata with `meta: true` in `Room.allow()`.
+
 ## Send a message to everyone
 
 Subscribe on the room to see everyone's messages, or on a participant to see their messages:
@@ -125,7 +127,7 @@ For cursors and selections, use <Link href="#show-cursors-and-selections">presen
 
 ## Show cursors and selections
 
-Share fast-changing state, such as your cursor, selection or typing status, with `me.updatePresence()`. Call it as often as you like: the room sends the latest value about 30 times a second.
+Share fast-changing state, such as your cursor, selection or typing status, with `me.updatePresence()`. Call it as often as you like: the room sends the latest value about 30 times a second. Let a page share it with `presence: true` in `Room.allow()`.
 
 ```js
 // Board.js
@@ -171,7 +173,7 @@ Pass your types to `Room.get()`, `Room.create()` or `Room.getOrCreate()`, as in 
 
 ## Send a private message
 
-Use `me.send()` with a participant or its ID. The recipient reads it with `me.listen()`:
+Use `me.send()` with a participant or its ID, and let a page send with `send: true` in `Room.allow()`. The recipient reads it with `me.listen()`:
 
 ```js
 // Lobby.js
