@@ -2,6 +2,7 @@ export { capturePostgresJs, isPostgresJs, postgresJsConnectionTarget }
 export type { PostgresJsClient }
 
 import { AsyncLocalStorage } from 'node:async_hooks'
+import type { Writable } from 'node:stream'
 import { HIDDEN_PREFIX, type Rows } from '../core/vocabulary.js'
 import { runFollowUps, settleUnavailable } from '../engine/followUps.js'
 import type { LiveDatabase, AppStatement } from '../engine/liveDatabase.js'
@@ -16,6 +17,7 @@ import { Turns } from './turns.js'
 // The parts of postgres.js used here, so that `postgres` stays the app's dependency.
 type PostgresJs = {
   unsafe(text: string, args?: unknown[]): Query
+  file(...args: unknown[]): Query
   begin(...args: unknown[]): Promise<unknown>
   reserve(): Promise<PostgresJs & { release(): void }>
   /** As postgres.js resolved them: the connection string, else its options, `PG*` variables, defaults. `connection`:
@@ -125,7 +127,7 @@ function capturePostgresJs(sql: PostgresJs, live: LiveDatabase): void {
     connection: sql.options.max === 1 ? sql : undefined,
     shared: true,
   }
-  targets.set(handlerOf(sql), target)
+  captureOn(sql, target, targets)
   const { onclose } = sql.options
   sql.options.onclose = (id, error) => {
     if (target.connection) live.session(target.connection).replaced()
@@ -153,11 +155,23 @@ function capturePostgresJs(sql: PostgresJs, live: LiveDatabase): void {
     reserving.then(
       (reserved) => {
         if (target.connection) live.session(reserved).sharesConnection(live.session(target.connection))
-        targets.set(handlerOf(reserved), { ...target, sql: reserved, connection: reserved, shared: false })
+        captureOn(reserved, { ...target, sql: reserved, connection: reserved, shared: false }, targets)
       },
       () => {},
     )
     return reserving
+  }
+}
+
+/** Captures the statements sent through `sql`: a client, a scope, or a reserved connection. */
+function captureOn(sql: PostgresJs, target: Target, targets: WeakMap<object, Target>): void {
+  targets.set(handlerOf(sql), target)
+  // Each file's query has a handler of its own, which reads it.
+  const file = sql.file.bind(sql)
+  sql.file = (...args) => {
+    const query = file(...args)
+    targets.set(query.handler, target)
+    return query
   }
 }
 
@@ -172,7 +186,7 @@ async function runScope(
   targets: WeakMap<object, Target>,
 ): Promise<unknown> {
   const { live, connection } = transaction
-  targets.set(handlerOf(scope), { ...transaction, sql: scope })
+  captureOn(scope, { ...transaction, sql: scope }, targets)
   for (const method of ['savepoint', 'begin'] as const) {
     const nest = scope[method]?.bind(scope)
     if (!nest) continue
@@ -222,10 +236,10 @@ function captureQueries(query: Query): WeakMap<object, Target> {
 
 /** The target of a `BEGIN`, `COMMIT`, `ROLLBACK` or `SAVEPOINT` of postgres.js 4's own: it sends each through a handler
  *  of its own, which takes our queries too, as the scopes refuse any by then. */
-function transactionTarget({ handler, strings }: Query): Target | undefined {
+function transactionTarget({ handler }: Query): Target | undefined {
   const transaction = transactions.getStore()
-  // Another client's, or a `sql.file()`, whose text isn't read yet.
-  if (!transaction || handler.options !== transaction.pool.options || strings.length === 0) return undefined
+  // Another client's.
+  if (!transaction || handler.options !== transaction.pool.options) return undefined
   const { pool } = transaction
   const unsafe: PostgresJs['unsafe'] = (text, args) => Object.assign(pool.unsafe(text, args), { handler })
   return { ...transaction, sql: { ...pool, unsafe } }
@@ -271,7 +285,8 @@ async function run(query: Query, target: Target, planned: (statement: AppStateme
     reserved?.release()
   }
 
-  /** Sends the statement, with our queries before and after it; a template with helpers (no `statement`) once built. */
+  /** Sends the statement, with our queries before and after it; a template with helpers or a file (no `statement`) once
+   *  its text is known. */
   async function send(statement: AppStatement | undefined): Promise<void> {
     const opaque = known ? undefined : live.statementWithTextLater(connection)
     const sent = () => {
@@ -308,6 +323,12 @@ async function run(query: Query, target: Target, planned: (statement: AppStateme
       return reject(err as Error)
     }
     const done = sent()
+    if (isCopyIn(result)) {
+      const copied = copyEnd(result, done, oursOn(reserved ?? sql))
+      resolve(result)
+      if (reserved) await copied
+      return
+    }
     const followUps = runFollowUps(
       done.succeeded(takeHidden(query, result, done), result.command),
       oursOn(reserved ?? sql),
@@ -318,6 +339,22 @@ async function run(query: Query, target: Target, planned: (statement: AppStateme
     resolve(result)
     if (reserved) await followUps
   }
+}
+
+/** The stream a `copy … from stdin` answers with, which takes its rows. */
+function isCopyIn(result: Result | Writable): result is Result & Writable {
+  return 'writableFinished' in result
+}
+
+/** Tells `statement` how its copy ended: its rows are written once `stream` finishes. */
+function copyEnd(stream: Writable, statement: AppStatement, rows: ReturnType<typeof oursOn>): Promise<void> {
+  return new Promise((ended) => {
+    stream.once('finish', () => ended(runFollowUps(statement.succeeded(undefined), rows)))
+    stream.once('close', () => {
+      if (!stream.writableFinished) settleUnavailable(statement.failed())
+      ended()
+    })
+  })
 }
 
 /** Loads what capturing needs, through a query of ours on `sql`, the client of `connection`, unless loaded. */
@@ -353,8 +390,9 @@ function rewritten(
   return statement
 }
 
-/** The text of a query and its parameters, unless a template's helpers build part of it. */
+/** The text of a query and its parameters, unless a template's helpers build part of it, or a file has it. */
 function textOf(query: Query): { text: string; args: unknown[] } | undefined {
+  if (query.strings.length === 0) return undefined
   if (!query.tagged) {
     const [text] = query.strings
     assert(text !== undefined)
