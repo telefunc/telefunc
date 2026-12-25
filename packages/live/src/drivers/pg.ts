@@ -1,6 +1,7 @@
 export { capturePg, pgConnectionTarget }
 export type { PgPool, PgClient }
 
+// slopzero-ignore edge-top-level-node-import: Workers have it with `nodejs_compat`, which Postgres drivers need
 import { AsyncResource } from 'node:async_hooks'
 import { HIDDEN_PREFIX, type Rows } from '../core/vocabulary.js'
 import { runFollowUps, sendOrFail, settleUnavailable } from '../engine/followUps.js'

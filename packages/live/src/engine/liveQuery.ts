@@ -3,6 +3,7 @@ export type { LiveQuery, QueryWatch }
 
 // The `Live` it resolves to can be sent.
 import '../wire/server.js'
+// slopzero-ignore edge-top-level-node-import: Workers have it, and Telefunc core imports it too
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { getRawContext, REQUEST_CONTEXT } from 'telefunc'
 import { assertUsage } from '../util/assert.js'

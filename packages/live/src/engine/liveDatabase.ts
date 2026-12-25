@@ -237,8 +237,9 @@ class LiveDatabase {
   ): Promise<void> {
     const query = async (text: string) => {
       const [row] = await rows(text, [])
-      assert(typeof row?.[0] === 'string')
-      return row[0]
+      const value = row?.[0]
+      assert(typeof value === 'string')
+      return value
     }
     // A transaction loads none (`outsideCatalog()`).
     while (!this.isReady() && !(this.engine.session && this.session(connection).isOpen())) {

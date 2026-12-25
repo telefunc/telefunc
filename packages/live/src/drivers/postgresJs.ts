@@ -1,6 +1,7 @@
 export { capturePostgresJs, isPostgresJs, postgresJsConnectionTarget }
 export type { PostgresJsClient }
 
+// slopzero-ignore edge-top-level-node-import: Workers have it with `nodejs_compat`, which Postgres drivers need
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Writable } from 'node:stream'
 import { raceTimeout } from 'telefunc/__internal'
