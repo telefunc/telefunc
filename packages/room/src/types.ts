@@ -343,12 +343,13 @@ type Room<
   ): () => void
 } & RoomShield<Pub, Pres>
 
-/** Your returnable participant handle, returned by `join()`. */
-type LocalParticipant<
+/** Your returnable participant handle, returned by `join()`. An interface,
+ *  so a package can add the methods it defines. */
+interface LocalParticipant<
   P extends ParticipantMeta = ParticipantMeta,
   Pub = unknown,
   Pres extends PresenceState = PresenceState,
-> = {
+> extends RoomShield<Pub, Pres> {
   readonly id: string
   readonly meta: ReadonlyMeta<P>
   /** The app identity this membership was joined with (`null` when none was set). */
@@ -406,7 +407,7 @@ type LocalParticipant<
   onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
   /** The page holding you reaches the room again. */
   onReconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
-} & RoomShield<Pub, Pres>
+}
 
 /** Who receives some of your tracks: each person, and each page or
  *  server-side room with nobody to name, once. */

@@ -12,6 +12,8 @@ import { defined } from '../../defined.fixture.js'
 
 import { ClientConnection, type MuxChannel } from './ClientConnection.js'
 import { ClientChannel } from './ClientChannel.js'
+// Loaded ahead: the steps below don't wait for an import.
+import './WireLifecycle.js'
 import type { ReceivedFrame } from './pairPublishes.js'
 import { Upgrade, type ProbeOwner, type UpgradeSource, type UpgradeTarget } from './Upgrade.js'
 import { Session } from './Session.js'

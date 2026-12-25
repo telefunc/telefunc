@@ -1,8 +1,11 @@
 export {
   defineParticipantField,
+  defineOwnMethod,
   sendPrivate,
   watchersOf,
+  onPresence,
   participantFields,
+  ownMethods,
   fieldValue,
   ownFieldValue,
   localParticipantKey,
@@ -13,7 +16,16 @@ import { assert } from '../utils/assert.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { freezeMeta } from './freezeMeta.js'
 import { ownMessage, recipientId } from './arguments.js'
-import type { LocalParticipant, ParticipantMeta, PresenceState, Room, Sender, TracksWatchers } from '../types.js'
+import type { ListenerOptions } from './disposer.js'
+import type {
+  LocalParticipant,
+  ParticipantMeta,
+  ParticipantPresence,
+  PresenceState,
+  Room,
+  Sender,
+  TracksWatchers,
+} from '../types.js'
 
 /** What a package's field gets on each view of a room: the room, how to set a member's
  *  value there, and the package's messages. */
@@ -37,10 +49,13 @@ type ParticipantField<T> = {
   attach(view: ParticipantFieldView<T>): () => void
 }
 
+type OwnMethod = (this: LocalParticipant, ...args: any[]) => unknown
+
 const localParticipantKey: unique symbol = Symbol.for('telefunc.room.localParticipantKey')
 type LocalBacking = {
   watchersOf(tracks: readonly string[]): TracksWatchers
   sendPrivate(to: string, field: string, data: unknown): Promise<void>
+  onPresence(callback: (presence: readonly ParticipantPresence[]) => void, options?: ListenerOptions): () => void
 }
 
 /** The key also reads through the tether proxy over a participant returned
@@ -56,6 +71,8 @@ function backingOf(me: LocalParticipant): LocalBacking {
 function createGlobalObject() {
   return {
     fields: new Map<string, ParticipantField<unknown>>(),
+    /** What every `me` inherits, so that one made before a package was loaded gets its methods too. */
+    ownMethods: {} as Record<string, OwnMethod>,
   }
 }
 declare module '../utils/getGlobalObject.js' {
@@ -63,7 +80,7 @@ declare module '../utils/getGlobalObject.js' {
     'shared/participantFields.ts': ReturnType<typeof createGlobalObject>
   }
 }
-const { fields } = getGlobalObject('shared/participantFields.ts', createGlobalObject)
+const { fields, ownMethods } = getGlobalObject('shared/participantFields.ts', createGlobalObject)
 const participantFields: ReadonlyMap<string, ParticipantField<unknown>> = fields
 
 /** `name` on every participant, and on every participant of `room.snapshot()`, as the
@@ -75,6 +92,20 @@ function defineParticipantField<T>(name: string, field: ParticipantField<T>): vo
     initial: ownFieldValue(field.initial),
     attach: (view) => field.attach(view),
   })
+}
+
+/** `me[name]()`, for a package whose types add it to `LocalParticipant`. A second copy of the package keeps the first's. */
+function defineOwnMethod(name: string, method: OwnMethod): void {
+  ownMethods[name] ??= method
+}
+
+/** As `room.onPresence()`, also for a `me` returned without its room. */
+function onPresence<P extends ParticipantMeta, Pub, Pres extends PresenceState>(
+  me: LocalParticipant<P, Pub, Pres>,
+  callback: (presence: readonly ParticipantPresence<P, Pub, Pres>[]) => void,
+  options?: ListenerOptions,
+): () => void {
+  return backingOf(me).onPresence(callback as (presence: readonly ParticipantPresence[]) => void, options)
 }
 
 /** A package's message to `to`, which `to`'s side hands to the field `field`'s
