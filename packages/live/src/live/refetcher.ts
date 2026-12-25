@@ -1,4 +1,4 @@
-export { Refetcher, REFETCH_WINDOW }
+export { Refetcher, REFETCH_WINDOW, RETRY_MAX_MS }
 
 /** The least time between the starts of two refetches of one value, in ms, when it keeps going stale. */
 const REFETCH_WINDOW = 100

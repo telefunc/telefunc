@@ -8,7 +8,7 @@ import type { ClientReviverContext, ReviverType, TypeContract } from 'telefunc/c
 import { isObject, Listeners } from 'telefunc/__internal'
 import { assertUsage, usageError } from '../util/assert.js'
 import { callOnce, Closing, runCallback, type Live, type LiveCloseCallback } from '../live/live.js'
-import { Refetcher } from '../live/refetcher.js'
+import { Refetcher, RETRY_MAX_MS } from '../live/refetcher.js'
 import { EXTENSION_NAME, LIVE_PREFIX } from './shared.js'
 
 type LiveContract = TypeContract<unknown, unknown, { data: unknown; channelId: string }>
@@ -144,7 +144,14 @@ class ClientLive<T> implements Live<T> {
     const listening = new AbortController()
     const { signal } = listening
     channel.listen(() => this.stale(), { signal })
-    channel.onClose((err) => this.onChannelClose(err), { signal })
+    let opened = false
+    channel.onOpen(
+      () => {
+        opened = true
+      },
+      { signal },
+    )
+    channel.onClose((err) => this.onChannelClose(err, opened, signal), { signal })
     channel.onReconnect(() => this.refetcher.reconnected(), { signal })
     return listening
   }
@@ -159,9 +166,15 @@ class ClientLive<T> implements Live<T> {
   }
 
   /** The server closed the channel, or the page lost it: calling the telefunction again opens a new one. */
-  private onChannelClose(err: Error | null): void {
-    if (err instanceof Abort) void this.end(err, (channel) => channel.close())
-    else this.stale()
+  private onChannelClose(err: Error | null, opened: boolean, listening: AbortSignal): void {
+    if (err instanceof Abort) {
+      void this.end(err, (channel) => channel.close())
+      return
+    }
+    if (opened) return this.stale()
+    // Where only channels fail, as once a deploy removed their code, the next one would likely end at once too.
+    const waiting = setTimeout(() => this.stale(), RETRY_MAX_MS)
+    listening.addEventListener('abort', () => clearTimeout(waiting), { once: true })
   }
 
   private async refetch(): Promise<void> {

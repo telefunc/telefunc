@@ -61,6 +61,8 @@ class MemoryChannel {
   listen = (listener: () => void, opts?: { signal?: AbortSignal }) => add(this.listeners, listener, opts?.signal)
   onClose = (callback: (err?: Error) => void, opts?: { signal?: AbortSignal }) =>
     add(this.closeCallbacks, callback, opts?.signal)
+  /** Open from the start. */
+  onOpen = (callback: () => void) => callback()
   onReconnect = (callback: () => void, opts?: { signal?: AbortSignal }) =>
     void add(this.reconnectCallbacks, callback, opts?.signal)
   close = async () => this.end()
