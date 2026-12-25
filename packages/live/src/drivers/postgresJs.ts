@@ -60,7 +60,7 @@ type Query = Promise<Result> & {
   /** `onexecute`: set on the `BEGIN` of `sql.begin()`, which gives its transaction the connection it runs on.
    *  `simple`: sent by the simple protocol, which takes several statements. */
   options: { onexecute?: unknown; simple?: boolean }
-  /** Set by the promise's executor, and replaced by the capture: a function, not a method. */
+  /** Set by the promise's executor, and replaced by the capture while the statement runs: a function, not a method. */
   resolve: (result: Result) => void
   reject: (err: Error) => void
   handle(): Promise<void>
@@ -189,7 +189,7 @@ function captureQueries(query: Query): WeakMap<object, Target> {
 /** `planned` is told each statement it queues on its connection. */
 async function run(query: Query, target: Target, planned: (statement: AppStatement) => void = () => {}): Promise<void> {
   const { live, sql, pool, client, connection = {}, shared } = target
-  const { resolve, reject } = query
+  let { resolve, reject } = query
   // Which connection of a larger pool a statement runs on isn't told: the same one after a transaction or a reserved
   // connection ends, or another one.
   live.pooled(connection, pool, pool.options.max === 1 ? 'own' : 'any')
@@ -235,8 +235,12 @@ async function run(query: Query, target: Target, planned: (statement: AppStateme
       return opaque.sent(query.string ?? '', query.parameters ?? [])
     }
     const ownAnswer = new Promise<Result>((resolveAnswered, rejectAnswered) => {
-      query.resolve = (result) => resolveAnswered(withoutHoles(result))
-      query.reject = rejectAnswered
+      const answer = (result: Result) => resolveAnswered(withoutHoles(result))
+      // A cursor's iterator sets its own for each batch: the last ones get the answer.
+      Object.defineProperties(query, {
+        resolve: { configurable: true, get: () => answer, set: (next: typeof resolve) => (resolve = next) },
+        reject: { configurable: true, get: () => rejectAnswered, set: (next: typeof reject) => (reject = next) },
+      })
     })
     let result: Result
     try {
