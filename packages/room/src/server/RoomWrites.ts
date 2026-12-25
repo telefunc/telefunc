@@ -11,6 +11,8 @@ import {
   handleCallbackBug,
   createDeferred,
   isChannelOverflowError,
+  isPromise,
+  markHandled,
   unrefTimer,
 } from 'telefunc/__internal'
 import { publicTrack, type BinaryFrame } from '../shared/binary.js'
@@ -25,6 +27,9 @@ import {
   ROOM_BUG_MESSAGE,
 } from '../shared/errors.js'
 import { senderSnapshot } from '../shared/arguments.js'
+import { freezeMeta } from '../shared/freezeMeta.js'
+import { hasKey } from '../shared/hasKey.js'
+import { mergeAttributes } from '../shared/MemberMeta.js'
 import type {
   MemberMetaUpdate,
   WholeMemberUpdate,
@@ -34,7 +39,7 @@ import type {
   MemberSnapshot,
 } from '../shared/protocol.js'
 import type { RoomDataEnvelope, RoomDmAckEnvelope, RoomIncarnation } from './common/protocol.js'
-import type { ParticipantMeta, RoomSendReceipt, Sender } from '../types.js'
+import type { ParticipantMeta, PresenceState, RoomSendReceipt, Sender } from '../types.js'
 import { hostedMembers } from './store/cells.js'
 import { reportRoomError } from './common/reportRoomError.js'
 import {
@@ -55,7 +60,7 @@ import { setMemberConnection, setMemberMeta, type MemberMetaWrite } from './stor
 import type { RoomReplica } from './RoomReplica.js'
 import type { PendingDmAcks } from './PendingDmAcks.js'
 import type { RoomGuardHooks } from './roomStatics.js'
-import { assert } from '../utils/assert.js'
+import { assert, assertUsage } from '../utils/assert.js'
 assertIsNotBrowser()
 
 /** The handle the writes go out through: its guards pass them. */
@@ -124,7 +129,10 @@ class RoomWrites {
    *  seq order. */
   async writeMetaInOrder(id: string, write: MemberMetaWrite): Promise<MemberMetaUpdate> {
     return await this.inCallOrder(`meta:${id}`, async () => {
-      const { update, event } = await getRoomPlane().call((store) => setMemberMeta(store, this.incarnation, id, write))
+      const { update, event } = await getRoomPlane().call(async (store) => {
+        await this.admitMeta(id, write)
+        return await setMemberMeta(store, this.incarnation, id, write)
+      })
       this.replica.applyControl(event)
       return update
     })
@@ -184,6 +192,32 @@ class RoomWrites {
     } finally {
       turn.resolve()
       if (this.publishTurns.get(key) === turn.promise) this.publishTurns.delete(key)
+    }
+  }
+
+  /** The guard sees the meta `write` would leave the member. */
+  private async admitMeta(from: string, write: MemberMetaWrite): Promise<void> {
+    const onBeforeMeta = this.owner.guards?.onBeforeMeta
+    if (!onBeforeMeta) return
+    if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
+    const sender = this.memberSender(from)
+    if (hasKey(write, 'replace')) await onBeforeMeta(sender, freezeMeta(write.replace))
+    else await onBeforeMeta(sender, mergeAttributes(sender.meta, write.merge))
+  }
+
+  /** Whether the guard admits a presence a page sent for `from`. */
+  passesPresenceGuard(from: string, presence: PresenceState): boolean {
+    const onBeforePresence = this.owner.guards?.onBeforePresence
+    if (!onBeforePresence) return true
+    try {
+      const returned: unknown = onBeforePresence(this.memberSender(from), presence)
+      if (!isPromise(returned)) return true
+      void markHandled(returned)
+      assertUsage(false, 'Room.guard() onBeforePresence() should not be async')
+    } catch (err) {
+      // Reports a bug; an `Abort()` is the app refusing it
+      toRoomFailure(err, reportRoomError, ROOM_BUG_MESSAGE)
+      return false
     }
   }
 
