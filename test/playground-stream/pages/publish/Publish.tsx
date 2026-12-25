@@ -1046,11 +1046,20 @@ async function holdNextSsePost() {
   await fetch('/api/wire/next-sse-post?action=hold', { method: 'POST' })
 }
 
-/** How many SSE POSTs the server held. */
+/** How many SSE POSTs the server held. A telefunction call can overtake the page's POST, so this waits for it. */
 async function releaseHeldSsePosts(): Promise<number> {
+  for (let i = 0; i < 25 && (await heldSsePosts()) === 0; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 200))
+  }
   const response = await fetch('/api/wire/release', { method: 'POST' })
   const body: { released: number } = await response.json()
   return body.released
+}
+
+async function heldSsePosts(): Promise<number> {
+  const response = await fetch('/api/wire/held')
+  const body: { held: number } = await response.json()
+  return body.held
 }
 
 async function settledWithin(promise: Promise<unknown>, ms: number): Promise<'resolved' | 'rejected' | 'pending'> {
