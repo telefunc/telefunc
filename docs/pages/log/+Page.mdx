@@ -6,7 +6,7 @@ import { ConfigWhereServer } from '../../components'
 
 Whether to log shield validation errors.
 
-In production, the logged error names the telefunction, where it is defined, and why it failed, and leaves out the argument list and (for built-in types) the values and client keys sent. In development, when the arguments of a telefunction call fail the shield, the error also lists the arguments passed when Telefunc can serialize them.
+In development, the log lists the arguments passed. In production, it leaves out what the client sent, because that can hold secrets such as passwords.
 
 ```ts
 // Environment: server
@@ -14,10 +14,10 @@ In production, the logged error names the telefunction, where it is defined, and
 import { config } from 'telefunc'
 
 config.log = { shieldErrors: false }
-// Or disable only in production
+// Or only in production
 config.log = { shieldErrors: { prod: false } }
 ```
 
-> With a <Link href="/shield">Standard Schema</Link> library, Telefunc includes the library's issue messages and paths in the log. Set `config.log = { shieldErrors: { prod: false } }` if a schema can include sensitive input in its issue messages or paths.
+> With a <Link href="/shield">Standard Schema</Link> library, the log includes the library's error messages, also in production. If they can quote what the client sent, set `config.log = { shieldErrors: { prod: false } }`.
 
 <ConfigWhereServer />
