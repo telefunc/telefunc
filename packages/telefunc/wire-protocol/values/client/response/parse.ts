@@ -201,25 +201,9 @@ async function loadResponseTypes(
   const types = [...callContext.extensionResponseTypes]
   for (const lazy of callContext.extensionLazyResponseTypes) {
     if (!body.includes(lazy.stem)) continue
-    types.push(...(await loadUnlessAborted(lazy, callContext.abort)))
+    types.push(...(await callContext.abort.race(lazy.load())))
   }
   return types
-}
-
-/** The lazy extension's response types, or the call's Abort error as soon as
- *  the call aborts. */
-async function loadUnlessAborted(
-  lazy: LazyResponseTypes,
-  abort: CallAbort,
-): Promise<ReviverType<TypeContract, ClientReviverContext>[]> {
-  if (abort.signal.aborted) return await abort.rejectCall()
-  try {
-    const types = await abort.race(lazy.load())
-    if (!abort.signal.aborted) return types
-  } catch (err) {
-    if (!abort.signal.aborted) throw err
-  }
-  return await abort.rejectCall()
 }
 
 // ===== Frame demultiplexer =====
