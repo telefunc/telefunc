@@ -12,6 +12,7 @@ export {
 }
 export type {
   ReconcileOpenEntry,
+  BroadcastKind,
   AttachState,
   Want,
   CallWant,
@@ -32,9 +33,11 @@ import { utf8ByteLength } from '../../utils/utf8ByteLength.js'
 
 // ===== Reconcile payloads (JSON-encoded after the header) =====
 
-/** What a page wants to hear on a broadcast: `version` counts the changes the page made to it, so the server applies a
- *  want only over an older one, whichever way each came. */
-type Want = { version: number; text: boolean; binary: boolean }
+/** What a page wants to hear on a broadcast: `version` counts the changes the page made
+ *  to it, so the server applies a want only over an older one, whichever way each came.
+ *  `parts` is what an add-on built on the broadcast lets the page want beyond its two
+ *  kinds, such as Room's members and tracks, as JSON the add-on reads. */
+type Want = { version: number; text: boolean; binary: boolean; parts?: unknown }
 
 /** A want a telefunction call carries, for the broadcast `channel` names. */
 type CallWant = Want & { channel: string }
@@ -48,6 +51,8 @@ type ReconcileOpenEntry = {
   /** A broadcast's want as of this (re)attach, applied before its `onOpen` fires. */
   want?: Want
 }
+
+type BroadcastKind = 'text' | 'binary'
 
 /** What a channel adds to its own RECONCILE entry. */
 type AttachState = Pick<ReconcileOpenEntry, 'want'>
@@ -118,7 +123,8 @@ type LeavePayload = {
 const LEAVE_MAX_BYTES = JSON.stringify({ sessionId: WIDEST_ISSUED_ID, attempt: MAX_U32 } satisfies LeavePayload).length
 
 type ReadyPayload = {
-  /** What the probe may send before its upgrade commits: the bytes its receiver counts (`countsFrontier`). */
+  /** What the probe may send before its upgrade commits: the bytes its receiver counts
+   *  (`countsEarly`). */
   earlyBytes: number
 }
 

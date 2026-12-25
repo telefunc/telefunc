@@ -5,13 +5,14 @@
 // all of it but less than the slack. A failed check is void where every stall of the slack or more was the machine's,
 // and runs again, three runs at most: then the card is "Not run". Any other failed check fails the card. A passed check
 // passes, unless a stop could make it pass and the machine stopped for the slack or more: that run is void too. Its page
-// is the playground's `/channel` (`withPacedLink`), and its server serves `/api/stalls/start` and `/api/stalls/stop`.
+// is the playground's `/channel`, straight from the server where the card states no link, and its server serves
+// `/api/stalls/start` and `/api/stalls/stop`.
 export { onSlowLink }
 
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
-import { page } from '@brillout/test-e2e'
-import { withPacedLink } from './e2e-utils'
+import { page, getServerUrl } from '@brillout/test-e2e'
+import { navigate, withPacedLink } from './e2e-utils'
 import { callServer } from './control'
 import {
   StallClock,
@@ -36,10 +37,13 @@ declare global {
 const STALL_MIN_MS = 50
 const RUNS_MAX = 3
 
-/** Runs `run` over `card.link`, then `check` on what it got, by the rule above. Each void or failed run logs its stalls
- *  and the sleeper's stops as JSON (`[slow-link] stalls`), and the card logs its outcome (`[slow-link] outcome`). */
+type PacedLink = Parameters<typeof withPacedLink>[0]
+
+/** Runs `run` over `card.link`, if any, then `check` on what it got, by the rule above. Each void or failed run logs
+ *  its stalls and the sleeper's stops as JSON (`[slow-link] stalls`), and the card logs its outcome
+ *  (`[slow-link] outcome`). */
 async function onSlowLink<T>(
-  card: { link: Parameters<typeof withPacedLink>[0]; slackMs: number; aStopCouldPassIt: boolean },
+  card: { link?: PacedLink; slackMs: number; aStopCouldPassIt: boolean },
   run: () => Promise<T>,
   check: (result: T, stalls: Stall[]) => void,
 ): Promise<void> {
@@ -48,7 +52,7 @@ async function onSlowLink<T>(
   const outcome = (verdict: 'pass' | 'fail' | 'not run', runs: number) =>
     console.log(`[slow-link] outcome ${JSON.stringify({ verdict, runs, slackMs, aStopCouldPassIt, voided })}`)
   for (let runs = 1; runs <= RUNS_MAX; runs++) {
-    const { result, stalls, stops } = await withPacedLink(link, () => whileClockingStalls(run))
+    const { result, stalls, stops } = await onChannelPage(link, () => whileClockingStalls(run))
     const got = `The page got ${JSON.stringify(result)}; the stalls of ${STALL_MIN_MS} ms or more: ${formatStalls(stalls)}; the sleeper's stops: ${formatStalls(stops)}`
     let failure: unknown = null
     try {
@@ -69,6 +73,13 @@ async function onSlowLink<T>(
   throw new Error(
     `Not run: ${RUNS_MAX} runs were void, the machine stopped for ${slackMs} ms or more in each. ${voided.join('; ')}`,
   )
+}
+
+/** Loads the channel page, over `link` if any, then runs `run`. */
+async function onChannelPage<T>(link: PacedLink | undefined, run: () => Promise<T>): Promise<T> {
+  if (link !== undefined) return withPacedLink(link, run)
+  await navigate(`${getServerUrl()}/channel`)
+  return run()
 }
 
 /** Runs `run` while the page, the server, this test process and the sleeper clock their stalls of `STALL_MIN_MS` or

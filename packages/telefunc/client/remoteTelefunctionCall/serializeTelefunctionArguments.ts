@@ -41,6 +41,8 @@ type Replaced = { value: unknown; close: () => Promise<void> | void; abort: (abo
 type SerializeResult = {
   httpRequestBody: string | Blob
   requestCloseHandlers: CloseHandler[]
+  /** An argument, such as a callback or a stream, sends or receives through a channel. */
+  usesChannels: boolean
 }
 
 /** `telefunctionArgs` stay out of `callContext`, which what the call returns may keep long after the call. */
@@ -71,6 +73,7 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
   const files: Blob[] = []
   const requestCloseHandlers: CloseHandler[] = []
   const replacedValues: Replaced[] = []
+  let usesChannels = false
 
   const replacer = createRequestReplacer(
     {
@@ -80,9 +83,11 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
         return index
       },
       createChannel(opts) {
+        usesChannels = true
         return new ClientChannel({ channelId: randomUuid(), ack: opts?.ack, connection })
       },
       sendStream(createProducer) {
+        usesChannels = true
         return pumpClientProducerToChannel(createProducer, connection)
       },
     },
@@ -106,7 +111,7 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
     requestCloseHandlers.push(close)
   }
   const httpRequestBody = files.length > 0 ? encodeRequestEnvelope(dataMainSerialized, files) : dataMainSerialized
-  return { httpRequestBody, requestCloseHandlers }
+  return { httpRequestBody, requestCloseHandlers, usesChannels }
 }
 
 type Replacer = Parameters<typeof stringify>[1] extends infer O ? (O extends { replacer?: infer R } ? R : never) : never

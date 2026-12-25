@@ -1,7 +1,6 @@
 export { handleSseChannelRequest }
 
 import type { Readable } from 'node:stream'
-import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
 import { getServerConfig } from '../../../node/server/serverConfig.js'
 import { handleCallbackBug } from '../../../node/server/runTelefunc/validateTelefunctionError.js'
@@ -9,7 +8,7 @@ import { CHANNEL_TRANSPORT, SSE_METADATA_MAX_BYTES, STATUS_CODE_WIRE_VERSION } f
 import { namesWireVersion } from '../../wire/requestKind.js'
 import { parseSseRequestMetadata, textDecoder, type SseRequestMetadata } from '../../wire/envelope.js'
 import { FrameReader, OversizeFrameError, StreamTruncatedError } from '../../wire/FrameReader.js'
-import { getChannelMux } from './ChannelMux.js'
+import { getChannelMux, hostLocal } from './ChannelMux.js'
 import { EventStream } from './EventStream.js'
 import type { Fault, ReconcileOutcome, ServerTransport } from './ChannelMux.js'
 import { channelOf, encode } from '../../wire/frame.js'
@@ -36,10 +35,9 @@ type SseWire = {
   bodies: Set<FrameReader>
 }
 
-const globalObject = getGlobalObject('wire-protocol/channel/server/sse.ts', {
-  sseTransport: null as SseServerTransport | null,
-})
+const SSE_TRANSPORT = Symbol.for('telefunc.sseTransport')
 
+/** A host's SSE wires, all of its one mux. */
 class SseServerTransport {
   /** Resolvers for data POSTs that arrived before the stream-response POST registered the
    *  wire — covers the same-instance race where the long-lived stream-request POST
@@ -106,7 +104,7 @@ class SseServerTransport {
     try {
       switch (kind) {
         case 'streamResponse':
-          return await this.handleStreamResponsePost(connId, reader, useNodeStream, request)
+          return await this.handleStreamResponsePost(connId, reader, useNodeStream)
         case 'streamRequest':
           return await this.handleStreamRequestPost(connId, reader, request.signal)
         case 'batch':
@@ -126,7 +124,6 @@ class SseServerTransport {
     connId: string,
     reader: FrameReader,
     useNodeStream: boolean,
-    request: Request,
   ): Promise<ChannelHttpResponse> {
     if (this.mux.getWireByConnId(connId) || this.closedWires.has(connId)) return refuse(REFUSED.connIdUsed)
 
@@ -147,7 +144,7 @@ class SseServerTransport {
       pendingDispatches: new Set(),
       bodies: new Set([reader]),
     }
-    this.mux.onWireOpen(wire, this.transport, request)
+    this.mux.onWireOpen(wire, this.transport)
     this.resolvePendingWires(connId, wire)
     void this.runStreamResponse(wire, reader)
 
@@ -181,12 +178,15 @@ class SseServerTransport {
     return this.answerAfterBody(wire, reader, this.readUpload(wire, reader))
   }
 
-  /** Dispatches the upload's frames as they come, to the body's end; after its wire's end, what the page writes is read
-   *  off and not run, until the server lets go of the body (`endStream`). */
+  /** Dispatches the upload's frames as they come, to the body's end; after its wire's end, what
+   *  the page writes is read off and not run, until the server lets go of the body
+   *  (`endStream`). The page's receipts ride it meanwhile, each as it is written. */
   private async readUpload(wire: SseWire, reader: FrameReader): Promise<void> {
+    wire.events.path.setFeedbackFloor(0)
     try {
       await this.drain(wire, reader, null)
     } finally {
+      wire.events.path.setFeedbackFloor(this.mux.batchedFeedbackFloor)
       await this.settlePendingDispatches(wire)
     }
   }
@@ -287,7 +287,8 @@ class SseServerTransport {
     reader: FrameReader,
     onReconciled: ((outcome: ReconcileOutcome) => void | Promise<void>) | null,
   ): Promise<void> {
-    reader.onBytes = () => this.mux.onWireBytes(wire)
+    if (onReconciled === null) reader.onBytes = () => this.mux.onUploadBytes(wire)
+    else reader.onBytes = () => this.mux.onWireBytes(wire)
     while (true) {
       if (wire.closed) return reader.discardRest('server')
       const raw = await this.nextFrame(wire, reader)
@@ -456,6 +457,5 @@ const REFUSED = {
 } as const satisfies Record<string, Refusal>
 
 async function handleSseChannelRequest(request: Request, readable: Readable | undefined): Promise<ChannelHttpResponse> {
-  globalObject.sseTransport ??= new SseServerTransport()
-  return globalObject.sseTransport.handleRequest(request, readable)
+  return hostLocal(SSE_TRANSPORT, () => new SseServerTransport()).handleRequest(request, readable)
 }

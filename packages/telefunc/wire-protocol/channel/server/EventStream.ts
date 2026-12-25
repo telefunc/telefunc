@@ -7,8 +7,9 @@ import type { Receipt } from '../../wire/frame.js'
 import { encodeSseEvent, sseEvent } from '../../wire/SseEvents.js'
 import { StreamSender } from '../../wire/StreamSender.js'
 import { TAG } from '../../wire/tags.js'
-import { lossyOf, type BufferedWireQueue } from '../../flowControl/WireMux.js'
-import { PathEstimate, eventBytes, eventFrameBytes } from '../../flowControl/PathEstimate.js'
+import { lossyOf, type BufferedWireQueue, type WireQueueOwner } from '../../flowControl/WireMux.js'
+import { PathEstimate } from '../../flowControl/PathEstimate.js'
+import { eventBytes, eventFrameBytes } from '../../wire/carrierBytes.js'
 import { assert } from '../../../utils/assert.js'
 
 /** The events a pass hands go to the stream in chunks of whole events of at most a slice of their frames' bytes, a
@@ -19,7 +20,7 @@ const SSE_EVENT_SLICE_BYTES = 48 * 1024
 type EventStreamOptions = {
   useNodeStream: boolean
   onCancel: () => void
-  /** The page's receipts' feedback floor till one says what it is (`PathEstimate`). */
+  /** The page's receipts' feedback floor till its upload carries them (`PathEstimate`). */
   feedbackFloor: number
   pingInterval: number
 }
@@ -36,8 +37,11 @@ class EventStream implements BufferedWireQueue {
   private readonly events: Uint8Array<ArrayBuffer>[] = []
   private offset = 0
   private eventsBytes = 0
-  /** Runs once the stream took all that waited for it. */
-  private onTaken: (() => void) | null = null
+  /** When the stream last took a chunk of events, or opened. */
+  private pushedAt = performance.now()
+  /** The wire's sender, which binds itself as the stream opens, before the stream can take
+   *  anything. */
+  private owner: WireQueueOwner | null = null
   /** Until `letGo`: the callback to run then, and, once closed, the timer that calls `letGo` after the page had time to
    *  read what is left. Null after `letGo`. */
   private beforeLetGo: BeforeLetGo | null = { onLetGo: null, timer: undefined }
@@ -67,13 +71,15 @@ class EventStream implements BufferedWireQueue {
       unitBytes: eventBytes,
       frameBytes: eventFrameBytes,
       pingInterval: () => pingInterval,
+      rider: () => this.bound().rider(),
       asking: this.stream.push(textEncoder.encode(': open\n\n')),
-      onTaken: () => {
-        // The mux's wire sender registers it as the stream opens, before the stream can take anything.
-        assert(this.onTaken !== null)
-        this.onTaken()
-      },
+      onTaken: () => this.bound().onTaken(),
+      touchTaskEnd: () => this.bound().touchTaskEnd(),
     })
+  }
+
+  get lastSentAt(): number {
+    return this.pushedAt
   }
 
   /** The bytes buffered in the stream: encoded copies of their frames, which nothing else accounts for. */
@@ -88,9 +94,18 @@ class EventStream implements BufferedWireQueue {
     this.beforeLetGo.onLetGo = onLetGo
   }
 
-  /** `onTaken` runs each time the stream took all that waited for it and asks for more. */
-  whenTaken(onTaken: () => void): void {
-    this.onTaken = onTaken
+  bind(owner: WireQueueOwner): void {
+    assert(this.owner === null)
+    this.owner = owner
+  }
+
+  private bound(): WireQueueOwner {
+    assert(this.owner !== null)
+    return this.owner
+  }
+
+  endTask(): void {
+    this.sender.endTask()
   }
 
   /** Aborts the stream, dropping what the page hasn't read, which also ends the response body it backs. */
@@ -116,9 +131,9 @@ class EventStream implements BufferedWireQueue {
     this.sender.seal(last)
   }
 
-  /** Takes the page's RECEIPT, which arrived at `at` on a carrier of `feedbackFloor`: what it read frees room. */
-  receipt(receipt: Receipt, at: number, feedbackFloor: number): void {
-    this.path.receipt(receipt, at, feedbackFloor)
+  /** Takes the page's RECEIPT, which arrived at `at`: what it read frees room. */
+  receipt(receipt: Receipt, at: number): void {
+    this.path.receipt(receipt, at)
     this.sender.release()
   }
 
@@ -133,12 +148,16 @@ class EventStream implements BufferedWireQueue {
     this.sender.send(frame)
   }
 
+  dataWaits(ix: number): boolean {
+    return this.sender.waiting.hasWaiting(ix)
+  }
+
   waitingPublishes(ix: number): number {
     return this.sender.waiting.publishesOf(ix)
   }
 
-  dropWaitingPublishes(ix: number, keep: number, upTo?: number): void {
-    this.sender.waiting.dropPublishes(ix, keep, upTo)
+  dropWaitingPublishes(ix: number, seqs: readonly number[]): void {
+    this.sender.waiting.dropPublishes(ix, seqs)
   }
 
   dropWaitingFrom(ix: number, from: 'publish' | 'start'): void {
@@ -160,7 +179,7 @@ class EventStream implements BufferedWireQueue {
    *  server channel settled with it. What the stream then holds goes `letGoAfter` ms later, unless its page left
    *  before: a page that lives took it by then. */
   close(last: Uint8Array<ArrayBuffer> | null, letGoAfter: number): void {
-    const waiting = this.sender.waiting.clear()
+    const waiting = this.sender.close()
     if (last !== null) {
       while (this.events.length > 0) this.pushEvents()
       for (const frame of waiting) if (frame[0] === TAG.ERROR) this.stream.push(encodeSseEvent(frame))
@@ -194,6 +213,7 @@ class EventStream implements BufferedWireQueue {
       }
       events.splice(0, taken)
       this.eventsBytes -= bytes
+      this.pushedAt = performance.now()
       if (!this.stream.push(textEncoder.encode(chunk))) return false
     }
     return true

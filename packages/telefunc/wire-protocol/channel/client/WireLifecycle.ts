@@ -4,31 +4,29 @@ export type { TransportOwner, SseTransportOwner, TransportEnd, WireLifecycleOwne
 import type { ReceivedFrame } from './pairPublishes.js'
 import { parse } from '@brillout/json-serializer/parse'
 import { makeAbortError } from '../../../client/remoteTelefunctionCall/errors.js'
-import { assert, assertUsage } from '../../../utils/assert.js'
+import { assert } from '../../../utils/assert.js'
+import { reportUncaught } from '../../../utils/reportUncaught.js'
 import { assertProtocol } from '../../wire/protocolViolation.js'
 import { endCauseOf } from '../endCause.js'
 import { NetworkError } from '../../../shared/NetworkError.js'
 import {
-  CHANNEL_CLIENT_REPLAY_BUFFER_BYTES,
   CHANNEL_IDLE_TIMEOUT_MS,
   CHANNEL_RECONNECT_INITIAL_DELAY_MS,
   CHANNEL_RECONNECT_MAX_DELAY_MS,
   CHANNEL_RECONNECT_TIMEOUT_MS,
   CHANNEL_TRANSPORT,
-  MAX_CHANNELS_PER_CONNECTION,
   RECONCILE_FLOOR_BYTES_PER_MS,
   type ChannelTransport,
-  WIRE_MAX_RAW_FRAME_BYTES,
 } from '../../constants.js'
-import { ReplayBuffer } from './ReplayBuffer.js'
 import { isSequencedFrame, tellsLastRead } from '../../wire/frame.js'
 import { SEQ_OFFSET, readU16, readU32 } from '../../wire/header.js'
 import { TAG, isSequencedTag } from '../../wire/tags.js'
-import type { ChannelFrame, PongEntry } from '../../wire/frame.js'
+import type { ChannelFrame } from '../../wire/frame.js'
 import type { ReconciledPayload } from '../../wire/payloads.js'
+import type { Urgency } from '../../flowControl/credit.js'
 
-import { ChannelTable, type ChannelRecord } from './ChannelTable.js'
-import { SendQueue, type SendQueueOwner, type WireSends } from './SendQueue.js'
+import type { ChannelRecord, ChannelTable } from './ChannelTable.js'
+import type { SendQueue, WireSends } from './SendQueue.js'
 import { Liveness, type LivenessOwner } from './Liveness.js'
 import { Upgrade, type UpgradeOwner, type UpgradeSource, type UpgradeTarget } from './Upgrade.js'
 import { AttachExchange, type AttachExchangeOwner, type ReconcileBatch } from './AttachExchange.js'
@@ -75,7 +73,7 @@ interface TransportOwner {
   onTransportAnswered(transport: ClientChannelTransport): void
   onTransportClosed(transport: ClientChannelTransport, end?: TransportEnd): void
   onTransportFrame(frame: ReceivedFrame, source: ClientChannelTransport, abandoned: boolean): void
-  onTransportPong(ended: PongEntry[]): void
+  onTransportPong(): void
   /** A piece of a RECONCILED came on a WebSocket, the RECONCILED not yet whole. */
   onTransportReconciledPiece(transport: ClientChannelTransport): void
   /** The transport may have headroom again, so the frames waiting for it are sent. */
@@ -117,8 +115,9 @@ type ConnectionState =
 
 type Recovery = { tries: number; deadline: number; lost: Error | null; timer: ReturnType<typeof setTimeout> }
 
-/** The idle timer, from when no channel is open and nothing is queued. `confirming`: it expired, and its PING asked the
- *  server for what the closed channels sent (`disposeOnceDrained`). */
+/** The idle timer, from when no channel is open and nothing is queued. `confirming`: it
+ *  expired, and its prompt mark asked the server for the closed channels it let go
+ *  (`disposeOnceDrained`). */
 type IdleTimer = { timer: ReturnType<typeof setTimeout>; confirming: boolean }
 
 /** The attempt under way, from its start till its RECONCILED or its loss. */
@@ -145,11 +144,13 @@ interface WireLifecycleOwner {
 type WireLifecycleOptions = {
   owner: WireLifecycleOwner
   options: ClientConnectionOptions
+  channels: ChannelTable
+  sendQueue: SendQueue
 }
 
 /** The wire a connection's channels ride, from its first open to its idle close: the transports, the reconnects and the
  *  upgrade, the liveness and the attach exchange, and the frames the wire delivers to the channels. */
-class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner, UpgradeOwner, AttachExchangeOwner {
+class WireLifecycle implements SseTransportOwner, LivenessOwner, UpgradeOwner, AttachExchangeOwner {
   private readonly owner: WireLifecycleOwner
   private readonly connectionOptions: ClientConnectionOptions
   transport: ClientChannelTransport
@@ -189,11 +190,10 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   /** Increments each time the connection moves to another wire: what went out on the previous one may not have
    *  arrived. */
   wire = 0
-  private nextIndex = 0
-  readonly channels = new ChannelTable()
-  readonly sendQueue = new SendQueue({ owner: this, channels: this.channels })
-  private readonly liveness = new Liveness({ owner: this, channels: this.channels, sendQueue: this.sendQueue })
-  private readonly exchange = new AttachExchange({ owner: this, channels: this.channels, sendQueue: this.sendQueue })
+  private readonly channels: ChannelTable
+  private readonly sendQueue: SendQueue
+  private readonly liveness = new Liveness(this)
+  private readonly exchange: AttachExchange
   private readonly upgrade: Upgrade
   /** The page's transports include a WebSocket. */
   private readonly allowsWebSocket: boolean
@@ -207,11 +207,12 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   private idleTimeoutMs: number
   /** The largest credit window, each way, from the last RECONCILED. */
   private creditWindow: number | null = null
-  /** The largest frame the server accepts, from the last RECONCILED. */
-  private maxFrameBytes = WIRE_MAX_RAW_FRAME_BYTES
-  constructor({ owner, options }: WireLifecycleOptions) {
+  constructor({ owner, options, channels, sendQueue }: WireLifecycleOptions) {
     this.owner = owner
     this.connectionOptions = options
+    this.channels = channels
+    this.sendQueue = sendQueue
+    this.exchange = new AttachExchange({ owner: this, channels, sendQueue })
     this.upgrade = new Upgrade({ owner: this })
     this.allowsWebSocket = options.transports.includes(CHANNEL_TRANSPORT.WS)
     this.idleTimeoutMs = options.idleTimeout ?? CHANNEL_IDLE_TIMEOUT_MS
@@ -223,11 +224,6 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
   /** A page that leaves for good ends its connection; one kept in the back/forward cache keeps it. */
   private readonly onPageHide = (event: PageTransitionEvent): void => {
     if (!event.persisted) this.leave()
-  }
-
-  /** The largest frame the server accepts from `channel`, on any wire: a runtime's lower limit wins. */
-  maxFrameBytesOf(channel: MuxChannel): number {
-    return Math.min(channel._maxFrameBytes, this.maxFrameBytes)
   }
 
   private enterOpen(): void {
@@ -310,6 +306,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     return underWay
   }
 
+  /** The connection is between reconnect attempts. */
   get reconnecting(): boolean {
     return this.state.tag === 'reconnecting'
   }
@@ -320,6 +317,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     return this.exchange.liveWire ? 'live' : 'none'
   }
 
+  /** Where `record`'s new frames go now, as `sends` says: to the wire, or held. */
   sendRoute(record: ChannelRecord): 'wire' | 'hold' {
     const { sends } = this
     if (record.awaited || sends === 'none') return 'hold'
@@ -341,29 +339,15 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.exchange.sendReconcileBatch(this.exchange.stageReconcileBatch())
   }
 
-  /** Wire indexes are u16 and never reused, so once they run out a new channel needs a fresh connection. */
-  get takesChannels(): boolean {
-    return !this.closed && this.nextIndex <= 0xffff
+  /** `channel` joined the table. */
+  registered(channel: MuxChannel): void {
+    this.stopIdle()
+    if (this.creditWindow !== null) channel._attach.capWindows(this.creditWindow)
+    this.declareRegistered()
   }
 
-  register(channel: MuxChannel): void {
-    // A new wire's RECONCILE lists closed channels too, so at the limit the oldest closed one the server has in full
-    // makes way.
-    if (this.channels.size === MAX_CHANNELS_PER_CONNECTION) {
-      for (const record of this.channels.values()) {
-        if (record.state.tag !== 'closed' || !record.state.delivered) continue
-        this.sendQueue.release(record)
-        break
-      }
-    }
-    assertUsage(
-      this.channels.size < MAX_CHANNELS_PER_CONNECTION,
-      `Too many channels on one connection (${MAX_CHANNELS_PER_CONNECTION} max) — open another with \`connectionKey\``,
-    )
-    this.stopIdle()
-    this.channels.add(this.nextIndex++, channel, new ReplayBuffer(CHANNEL_CLIENT_REPLAY_BUFFER_BYTES))
-    if (this.creditWindow !== null) channel._attach.capWindows(this.creditWindow)
-
+  /** The next RECONCILE tells the server of the channels registered. */
+  declareRegistered(): void {
     if (!this.transport.hasWire() && !this.transport.isConnecting()) {
       // While a reconnect waits, its attempt's RECONCILE lists this channel: it starts none sooner, nor one past the
       // recovery's deadline.
@@ -386,12 +370,22 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     return reconnectWindowOf(this.liveness.pingInterval, this.reconnectTimeoutMs, this.transport.type)
   }
 
-  /** Called once the channel sends nothing more. */
-  unregister(channel: MuxChannel): void {
-    const record = this.channels.of(channel)
-    if (record === undefined) return
-    this.channels.close(record)
+  /** `record`'s channel sends nothing more, and left the table's open ones. */
+  unregistered(record: ChannelRecord): void {
+    if (this.transport.hasWire()) this.transport.link.ingress.forget(record.ix)
     this.startTtlIfIdle()
+  }
+
+  /** A wire's RECEIPTs carry its channels' grants; with none, the next wire's attach grants anew. */
+  grant(record: ChannelRecord, limits: () => { byteLimit: number; msgLimit: number }, urgency: Urgency): void {
+    if (!this.transport.hasWire()) return
+    const row = () => ({ ix: record.ix, lastSeq: record.lastSeq >>> 0, ...limits() })
+    this.transport.link.ingress.grant(record.ix, row, urgency)
+  }
+
+  demand(record: ChannelRecord, starved: () => number): void {
+    if (!this.transport.hasWire()) return
+    this.transport.link.demands.add(record.ix, starved, () => record.replay.hasUnhanded)
   }
 
   /** The server answered: the attempt under way, where one is, is cut no more, and its RECONCILE's deadline bounds it. */
@@ -477,6 +471,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
           this.channels.serverHasThrough(row.ix, this.channels.sentThrough(row.ix, row.lastSeq))
           this.openChannel(row.ix)?._onGrant(row)
         }
+        if (frame.released.length > 0) this.serverLetGo(frame.released)
         return
       case TAG.RECEIPT_REQ: {
         if (frame.demand === null) return
@@ -498,6 +493,17 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     // own receive paths. Everything that lands here is per-channel and carries `index`.
     const channelFrame = frame as ReceivedFrame<ChannelFrame>
     this.openChannel(channelFrame.index)?._dispatchFrame(channelFrame)
+  }
+
+  /** The server let go of these channels: each closed one goes, nothing of it needed again. */
+  private serverLetGo(released: number[]): void {
+    for (const ix of released) {
+      const record = this.channels.get(ix)
+      if (record?.state.tag === 'closed') this.sendQueue.release(record)
+    }
+    // What the frames of one let go held back may go.
+    this.sendQueue.sendRunnable()
+    if (this.idle?.confirming) this.startTtlIfIdle()
   }
 
   /** Channel `ix`, unless closed: a closed channel stays listed only for what it still has to tell the server. */
@@ -527,11 +533,9 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.postLimit = Math.min(this.postLimit, Math.floor(bodyBytes / 2))
   }
 
-  onTransportPong(ended: PongEntry[]): void {
+  onTransportPong(): void {
     this.readAt = performance.now()
     this.ownFramesRefusedOn = null
-    this.liveness.onPong(ended)
-    if (this.idle?.confirming) this.startTtlIfIdle()
   }
 
   onTransportReconciledPiece(transport: ClientChannelTransport): void {
@@ -552,11 +556,17 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.onTransportClosed(transport)
   }
 
-  /** Its PONG came late. Until a wire's first RECONCILED, a RECONCILE deadline that runs from the start bounds it: the
-   *  wait may outlast the pong deadline. */
+  /** It delivered nothing past its deadline. Until a wire's first RECONCILED, a RECONCILE
+   *  deadline that runs from the start bounds it: the wait may outlast that deadline. */
   onWireLate(transport: ClientChannelTransport): void {
     if (this.exchange.timesWire) return
     this.dropWire(transport)
+  }
+
+  /** Each open channel acknowledges what arrived since its last grant, which rides. */
+  onBeat(): void {
+    for (const { channel, state } of this.channels.values())
+      if (state.tag !== 'closed') channel._attach.receiveCredit.acknowledge()
   }
 
   onTransportClosed(transport: ClientChannelTransport, end: TransportEnd = { kind: 'lost' }): void {
@@ -820,14 +830,11 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     const tries = recovery.tries
     if (lost !== null) recovery.lost = lost
     if (rejected && tries === 0) return this.giveUp()
-    // Release closed channels whose frames the server has confirmed.
-    for (const record of this.channels.values()) {
-      if (record.state.tag === 'closed' && record.state.delivered) this.sendQueue.release(record)
-      else record.replay.dateStall(now)
-    }
+    this.releaseConfirmed(now)
     this.endStalled(now, lost ?? new NetworkError('Connection dropped', true))
     if (this.channels.size === 0) {
-      this.dispose()
+      // Also a page being left: its cut response can be read before its `pagehide` listener runs.
+      this.leave()
       return
     }
     recovery.tries = tries + 1
@@ -838,6 +845,24 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     const delay = Math.max(ended?.nextDelay ?? reconnectDelay(attempt, stalled), retryAfterMs)
     const at = Math.min(now, ended?.cutAt ?? Infinity)
     this.enterReconnecting(at <= this.latestEnd(delay, recovery.deadline, this.handshakeMs ?? 0) ? delay : null)
+    // Told once the wire is reconnecting, so what an `onDisconnect` callback sends
+    // (a `close()`) waits for the next wire.
+    if (tries === 0) this.tellDisconnected()
+  }
+
+  /** Releases the closed channels whose frames the server confirmed; the
+   *  others' stalls are dated `now`. */
+  private releaseConfirmed(now: number): void {
+    for (const record of this.channels.values()) {
+      if (record.state.tag === 'closed' && record.state.delivered) this.sendQueue.release(record)
+      else record.replay.dateStall(now)
+    }
+  }
+
+  private tellDisconnected(): void {
+    for (const { channel, state } of this.channels.values()) {
+      if (state.tag === 'open') channel._onTransportDisconnect()
+    }
   }
 
   /** The latest moment an attempt can end and the next, `delay` later, still reconcile by `deadline` if it takes
@@ -932,7 +957,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
 
   /** Starts the idle timer on a live wire with no channel open and nothing queued; the transport drains first. */
   private startTtlIfIdle(): void {
-    // The expired timer whose PING asked for the closed channels' frames holds till the server has them all.
+    // The expired timer whose mark asked for them holds till the server let go of them all.
     if (this.idle?.confirming && this.channels.delivered) return this.dispose()
     if (!this.connected || this.idle) return
     if (!this.sendQueue.idle || !this.channels.idle) return
@@ -943,13 +968,15 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.idle = idle
   }
 
-  /** Waits for queued frames to go. If the server still owes confirmation, keep the expired timer and ask with a PING. */
+  /** Waits for queued frames to go. If the server still owes confirmation, keep the expired
+   *  timer and ask with a prompt mark, whose receipt names the closed channels the server let
+   *  go. */
   private async disposeOnceDrained(idle: IdleTimer): Promise<void> {
     await this.transport.drained()
     if (this.idle !== idle || !this.channels.idle) return
     if (this.channels.delivered) return this.dispose()
     idle.confirming = true
-    this.liveness.pingNow(this.transport)
+    if (this.transport.hasWire()) this.transport.link.askReceipt()
   }
 
   private stopIdle(): void {
@@ -958,7 +985,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
     this.idle = null
   }
 
-  /** The page left for good: the server ends its session at once, whatever wire it holds or lost. */
+  /** The page never comes back to its session: the server ends it at once, whatever wire it holds or lost. */
   private leave(): void {
     const { lastAttempt } = this.exchange
     if (lastAttempt !== null) {
@@ -994,7 +1021,7 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
    *  initial window fits any server's. */
   private takeServerSettings(ctrl: ReconciledPayload): void {
     this.reconnectTimeoutMs = ctrl.reconnectTimeout
-    this.maxFrameBytes = ctrl.maxFrameBytes
+    this.sendQueue.maxFrameBytes = ctrl.maxFrameBytes
     // A per-call `idleTimeout` (withContext) is kept over the server's.
     if (this.connectionOptions.idleTimeout === undefined) this.idleTimeoutMs = ctrl.idleTimeout
     if (this.creditWindow === ctrl.creditWindow) return
@@ -1020,10 +1047,15 @@ class WireLifecycle implements SseTransportOwner, SendQueueOwner, LivenessOwner,
 
   /** The page owes nothing more on a channel the server ended: nothing of it is replayed or sent. */
   private endedByServer(record: ChannelRecord): void {
-    this.unregister(record.channel)
+    if (record.state.tag !== 'closed') {
+      this.channels.close(record)
+      this.startTtlIfIdle()
+    }
     assert(record.state.tag === 'closed')
-    this.channels.serverEnded(record, record.state)
-    this.sendQueue.dropQueue(record.ix)
+    // The server hears riding that the page let go too; with no wire, the next RECONCILE leaves
+    // it out, which ends it.
+    if (this.transport.hasWire()) this.transport.link.ingress.release(record.ix)
+    this.sendQueue.release(record)
     // Send frames that this channel was blocking.
     this.sendQueue.sendRunnable()
   }
@@ -1061,13 +1093,6 @@ const TRANSPORT_REGISTRY: Record<
   [CHANNEL_TRANSPORT.WS]: ({ session }, owner) => new WsTransport({ session, owner }),
   [CHANNEL_TRANSPORT.SSE]: ({ session, fetchImpl, headers }, owner) =>
     new SseTransport({ session, fetchImpl, userHeaders: headers, owner }),
-}
-
-/** The page reports `err` as uncaught, on its own, and goes on. */
-function reportUncaught(err: unknown): void {
-  queueMicrotask(() => {
-    throw err
-  })
 }
 
 /** Convert a wire error code into the channel close error. */

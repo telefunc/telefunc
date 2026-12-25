@@ -15,7 +15,8 @@ type TestControl = {
   stallClock: StallClock | null
   // 'hold-stream': the next POST that opens an SSE wire gets its answer, and its first batch, which rides on it, is held.
   // 'hold-open': the next POST that opens an SSE wire is held whole.
-  // The others: the next batch POST.
+  // 'hold': the next batch POST, but not one of the page's pings, which come every 1.5 s or so whatever the page does.
+  // 'refuse': the next batch POST.
   nextSsePost: 'hold' | 'refuse' | 'hold-stream' | 'hold-open' | null
   // 'drop': the server drops the page's next WebSocket upgrade before it opens. 'swallow': it opens it, and nothing it
   // writes on it reaches the page.
@@ -118,6 +119,11 @@ function gcTrackedAnswer(gcRegistryOwner: object | undefined) {
   return { ok: true, tracked: gcTracked(gcRegistryOwner), serverId: (control.serverId ??= crypto.randomUUID()) }
 }
 
+/** Whether a batch is one PING frame: its u32 length, then a frame of 7 bytes that starts with the tag 1. */
+function isPing(batch: Uint8Array): boolean {
+  return batch.byteLength === 11 && batch[4] === 1
+}
+
 /** Tracks the connection of the page's SSE wire, and holds or refuses the SSE POST a test asked for: then returns its
  *  answer, or the request to hand to Telefunc once it is let through. */
 async function onTelefuncRequest(c: Context): Promise<Response | Request | null> {
@@ -135,7 +141,9 @@ async function onTelefuncRequest(c: Context): Promise<Response | Request | null>
   const metadataLength = new DataView(body.buffer).getUint32(0)
   const metadata = JSON.parse(new TextDecoder().decode(body.subarray(4, 4 + metadataLength)))
   const opens = nextSsePost === 'hold-stream' || nextSsePost === 'hold-open'
-  const action = opens === Boolean(metadata.streamResponse) ? nextSsePost : null
+  const passesPing = nextSsePost === 'hold' && isPing(body.subarray(4 + metadataLength))
+  let action: TestControl['nextSsePost'] = null
+  if (!passesPing && opens === Boolean(metadata.streamResponse)) action = nextSsePost
   if (action) control.nextSsePost = null
   if (action === 'refuse') return c.text('', 400)
   if (action === 'hold' || action === 'hold-open')

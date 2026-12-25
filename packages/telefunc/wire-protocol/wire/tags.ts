@@ -1,5 +1,6 @@
 export {
   TAG,
+  COUNTS_FRONTIER,
   WIRE_ERROR_CODE,
   isWireCtrlTag,
   isChannelCtrlTag,
@@ -17,7 +18,7 @@ import { assert } from '../../utils/assert.js'
 // Tag layout — sparse ranges so range checks classify:
 //   0x01–0x0f  wire-level control (no ix; seq 0 except on a LENGTH, a PIECE, a RECEIPT, a RECEIPT_REQ and a BARRIER)
 //   0x10–0x2f  data plane (carries seq, payload varies)
-//   0x30–      per-channel control (carries ix; seq 0 except on the four closing frames)
+//   0x30–      per-channel control (carries ix; seq 0 except on the closing frames)
 
 const DATA_TAG_MIN = 0x10
 
@@ -25,9 +26,9 @@ const CHANNEL_CTRL_TAG_MIN = 0x30
 
 const TAG = {
   // ─── Wire-level control (no ix) ───
-  /** Client → server heartbeat: a `PingEntry` per closed attached channel. */
+  /** Client → server heartbeat. No payload. */
   PING: 0x01 as const,
-  /** Server → client heartbeat: a `PongEntry` per channel the PING names. */
+  /** Server → client reply to each PING. No payload. */
   PONG: 0x02 as const,
   /** Server → page on the wire an upgrade moved the session off, its last frame: everything the server sent on it is
    *  ahead of it, and everything it sends on the new wire behind it. */
@@ -52,12 +53,15 @@ const TAG = {
   /** A piece of a frame too large for one write turn (`fragments.ts`). Its index and seq: the route of a routed frame,
    *  else 0. Payload: u32 the frame's kind and bytes, then at least one byte of it. */
   PIECE: 0x0a as const,
-  /** What this side read of the wire, its timing and its channels' grants (`flowControl/PathEstimate.ts`). Its seq: the
-   *  bytes read (mod 2^32). Payload: u8 flags, a timing echo if flag bit 0, a rate span if bit 1, then grant rows. */
+  /** What this side read of the wire, its timing and its channels' grants
+   *  (`flowControl/Ingress.ts`). Its seq: the bytes read (mod 2^32). Payload: u8 flags, a
+   *  timing echo if flag bit 0, a rate span if bit 1, if bit 2 u16 n and the n u16 indexes of
+   *  the channels its sender let go, then grant rows. */
   RECEIPT: 0x0b as const,
-  /** A mark: say in a RECEIPT when this arrived. Its seq: the mark, never 0. Payload: none, or u32 the sender's base
-   *  round trip plus how late receipts came back lately, in µs (0 where unmeasured), and a row per channel its peer's
-   *  credit holds back. */
+  /** A mark: say in a RECEIPT when this arrived. Its seq: the mark, never 0. Its index: 1 where
+   *  it rides, with u32 the sender's ms as it went for payload, else 0. Payload: none, or u32
+   *  the sender's base round trip plus how late receipts came back lately, in µs (0 where
+   *  unmeasured), and a row per channel its peer's credit holds back. */
   RECEIPT_REQ: 0x0c as const,
   /** Goes ahead of a frame of no fixed size that another follows in its message. Its seq: that frame's bytes (see
    *  `messageFrames`). */
@@ -98,7 +102,8 @@ const TAG = {
   ABORT: 0x32 as const,
   /** Channel closed with an error, either way; a page's is `LOST`. Payload: u8 `WIRE_ERROR_CODE`. Sequenced, as CLOSE. */
   ERROR: 0x33 as const,
-  /** Page → server: a broadcast's want. Payload: u32 its version, u8 bit 0 text, bit 1 binary. */
+  /** Page → server: a broadcast's want. Payload: u32 its version, u8 bit 0 text, bit 1 binary, then an add-on's
+   *  `parts` as JSON, where it has any. */
   WANT: 0x35 as const,
   /** Server → page: the broadcast's want at this version is in effect. Payload: u32 the version. */
   WANTED: 0x36 as const,
@@ -111,11 +116,23 @@ const TAG = {
   ATTACH_RESULT: 0x3b as const,
 }
 
+/** Per tag, whether its frames count toward the bytes a receipt says were read
+ *  (`carrierBytes.ts`); a tag not listed counts. Feedback on what arrived doesn't, as it would
+ *  otherwise count itself forever, nor does the heartbeat: it takes its time on the wire, but
+ *  nothing waits for a receipt of it. */
+const COUNTS_FRONTIER: { readonly [tag: number]: boolean } = {
+  [TAG.PING]: false,
+  [TAG.PONG]: false,
+  [TAG.RECEIPT]: false,
+  [TAG.RECEIPT_REQ]: false,
+}
+
 /** Why a channel ended, as its ERROR frame or a refusal carries it. */
 const WIRE_ERROR_CODE = {
   OVERFLOW: 0x01,
   LOST: 0x02,
   NOT_IN_EFFECT: 0x03,
+  ENDED: 0x0c,
   CLOSE_TIMED_OUT: 0x04,
   FRAME_OVER_LIMIT: 0x05,
   FRAME_REFUSED: 0x06,

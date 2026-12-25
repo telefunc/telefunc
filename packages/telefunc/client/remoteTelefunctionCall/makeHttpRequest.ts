@@ -5,6 +5,7 @@ import { assert, assertUsage } from '../../utils/assert.js'
 import { isObject } from '../../utils/isObject.js'
 import { parseResponse } from '../../wire-protocol/values/client/response/parse.js'
 import type { ReviverType, TypeContract, ClientReviverContext } from '../../wire-protocol/values/types.js'
+import type { LazyResponseTypes } from '../extensions.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../../wire-protocol/wire/requestKind.js'
 import { throwAbortError, throwBugError } from './errors.js'
 import { getConnectionOptions } from './getConnectionOptions.js'
@@ -12,6 +13,7 @@ import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
 import type { CloseHandler } from '../close.js'
 import type { CallAbort } from './CallAbort.js'
 import { ConnectionError } from '../ConnectionError.js'
+import { ClientConnection } from '../../wire-protocol/channel/client/ClientConnection.js'
 import type { Session } from '../../wire-protocol/channel/client/Session.js'
 import { SESSION_HOME_HEADER, type ChannelTransports } from '../../wire-protocol/constants.js'
 import {
@@ -38,10 +40,16 @@ async function makeHttpRequest(callContext: {
   abort: CallAbort
   channel: { transports: ChannelTransports }
   requestCloseHandlers: CloseHandler[]
+  usesChannels: boolean
   extensionResponseTypes: ReviverType<TypeContract, ClientReviverContext>[]
+  extensionLazyResponseTypes: LazyResponseTypes[]
   connectionKey?: string
   channelIdleTimeout?: number
 }): Promise<unknown> {
+  if (callContext.usesChannels && !ClientConnection.codeLoaded) {
+    // Long calls sent first could hold all the browser's sockets to the host, which the download then waits for.
+    await callContext.abort.race(callContext.session.connectionsLoaded())
+  }
   const isBinaryFrame = typeof callContext.httpRequestBody !== 'string'
   const requestKind = isBinaryFrame ? REQUEST_KIND.BINARY : REQUEST_KIND.TEXT
   const requestUrl = callContext.session.requestUrl(requestKind)

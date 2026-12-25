@@ -121,6 +121,7 @@ function resolveClientConfig(): Endpoint {
 function getClientExtensionTypes() {
   return {
     extensionResponseTypes: configState.extensions.flatMap((ext) => ext.responseTypes ?? []),
+    extensionLazyResponseTypes: configState.extensions.flatMap((ext) => ext.lazyResponseTypes ?? []),
     extensionRequestTypes: configState.extensions.flatMap((ext) => ext.requestTypes ?? []),
   }
 }
