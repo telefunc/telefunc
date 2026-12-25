@@ -19,6 +19,9 @@ import type {
   LocalParticipant,
   ParticipantMeta,
   PublishGuard,
+  MetaGuard,
+  PresenceGuard,
+  PresenceState,
   RemoteParticipant,
   Room,
   RoomInfo,
@@ -171,19 +174,23 @@ async function getOrCreateRoom(id: string, options: NormalizedRoomOptions, tail:
   })
 }
 
-/** A room's guards and after-hooks, typed by its participants' meta. */
-type RoomGuardHooks<P extends ParticipantMeta = ParticipantMeta> = {
+/** A room's guards and after-hooks, typed by its participants' meta and presence. */
+type RoomGuardHooks<P extends ParticipantMeta = ParticipantMeta, Pres extends PresenceState = PresenceState> = {
   onBeforeJoin: JoinGuard<P>
   onAfterJoin: AfterJoinHook<P>
   onBeforeSend: SendGuard<P>
   onAfterSend: AfterSendHook<P>
   onBeforePublish: PublishGuard<P>
   onAfterPublish: AfterPublishHook<P>
+  onBeforeMeta: MetaGuard<P>
+  onBeforePresence: PresenceGuard<P, Pres>
 }
 
 /** What `Room.guard()` takes: the hooks, and `anyoneCanJoin`, which lets any
  *  page join without an `onBeforeJoin`. */
-type RoomGuards<P extends ParticipantMeta = ParticipantMeta> = Partial<RoomGuardHooks<P>> & { anyoneCanJoin?: boolean }
+type RoomGuards<P extends ParticipantMeta = ParticipantMeta, Pres extends PresenceState = PresenceState> = Partial<
+  RoomGuardHooks<P, Pres>
+> & { anyoneCanJoin?: boolean }
 
 /** Each hook `Room.guard()` takes: its type lists every one. */
 const ROOM_GUARD_HOOKS: Record<keyof RoomGuardHooks, true> = {
@@ -193,6 +200,8 @@ const ROOM_GUARD_HOOKS: Record<keyof RoomGuardHooks, true> = {
   onAfterSend: true,
   onBeforePublish: true,
   onAfterPublish: true,
+  onBeforeMeta: true,
+  onBeforePresence: true,
 }
 const ROOM_GUARD_KEYS = Object.keys(ROOM_GUARD_HOOKS).filter(isGuardKey)
 

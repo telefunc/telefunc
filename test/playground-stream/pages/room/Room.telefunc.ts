@@ -297,6 +297,12 @@ async function onOpenGuardedRoom(roomId: string) {
     onBeforeSend: (from, _to, data) => {
       if (data === 'forbidden') throw Abort(`blocked send from ${from.meta.name}`)
     },
+    onBeforeMeta: async (from, meta) => {
+      if (meta.status === 'forbidden') throw Abort(`blocked meta of ${meta.name}, ${from.meta.status}`)
+    },
+    onBeforePresence: (_from, presence) => {
+      if (presence.status === 'forbidden') throw Abort()
+    },
   })
   return room
 }

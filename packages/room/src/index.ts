@@ -23,6 +23,8 @@ export type {
   Sender,
   SendGuard,
   PublishGuard,
+  MetaGuard,
+  PresenceGuard,
   JoinGuard,
   AfterPublishHook,
   AfterSendHook,
