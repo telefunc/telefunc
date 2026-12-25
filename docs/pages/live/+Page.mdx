@@ -240,6 +240,8 @@ On <Link href="/stream/cloudflare">Cloudflare Workers</Link>, cross-instance upd
 
 Only writes through your wrapped database refetch: a write from another app, a migration or `psql` isn't seen.
 
+With Drizzle, `.live()` ends `db.select()` reads, not `db.query` ones.
+
 ## See also
 
 - <Link href="/tanstack-query" />
