@@ -18,9 +18,9 @@ async function sendOrFail<T>(statement: AppStatement, send: () => Promise<T>): P
   }
 }
 
-/** Runs the queries of ours a statement needs next (`AppStatement.succeeded()`, `AppStatement.failed()`) through `rows`, which
- *  gets each at once, in order: a driver that queues them runs them before anything sent after. Each `done` then gets,
- *  in order, its rows as arrays of text, or `undefined` when it failed. */
+/** Runs the queries of ours a statement needs next (`AppStatement.succeeded()`, `AppStatement.failed()`) through
+ *  `rows`, which gets each at once, in order: a driver that queues them runs them before anything sent after. Each
+ *  `done` then gets, in order, its rows as arrays of text, or `undefined` when it failed. */
 async function runFollowUps(
   followUps: readonly FollowUp[],
   rows: (text: string, values: unknown[]) => Promise<Rows>,
@@ -29,8 +29,8 @@ async function runFollowUps(
   for (const [i, { done }] of followUps.entries()) done(await answers[i])
 }
 
-/** Settles the queries of ours a driver doesn't send: each `done` gets `undefined`, as when it failed, so that what waits
- *  for them goes on: a live read then counts as reading every row of its tables, a write as changing them. */
+/** Settles the queries of ours a driver doesn't send: each `done` gets `undefined`, as when it failed, so that what
+ *  waits for them goes on: a live read then counts as reading every row of its tables, a write as changing them. */
 function settleUnavailable(followUps: readonly FollowUp[]): void {
   for (const { done } of followUps) done(undefined)
 }

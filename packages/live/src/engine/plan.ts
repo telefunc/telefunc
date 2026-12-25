@@ -113,7 +113,7 @@ type WritePlan = {
 
 /** What a statement may have changed: rows of these tables, or anything (`'all'`, schema changes included).
  *  `'unnamed'`: rows only, of tables the catalog can't name (what a rule or a function of the app's writes); the locks
- *  its transaction holds name them (`isUnnamed()`). */
+ *  its transaction holds name them (`namingQueries()`). */
 type ChangedTables = TableSet | 'unnamed'
 
 type Plan =

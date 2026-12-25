@@ -93,8 +93,8 @@ type AppStatement = {
     | { kind: 'leads'; answered<R>(result: R, copy: (result: R) => R | undefined): void }
   /** What the statement does that a driver runs it by.
    *  - `read`: `keepsSession`, outside a transaction, setting no role, and no query of ours after it: what is planned
-   *    after it on its connection may be planned before it ran; `unwatched`, outside `.live()`: sent as written, and `succeeded()` may come before its
-   *    rows (as an iterator gives them).
+   *    after it on its connection may be planned before it ran; `unwatched`, outside `.live()`: sent as written, and
+   *    `succeeded()` may come before its rows (as an iterator gives them).
    *  - `loggedWrite`: it may change rows, on a connection with a change log (SQLite). */
   effect?: { kind: 'read'; keepsSession: boolean; unwatched: boolean } | { kind: 'loggedWrite' }
   /** Queries of ours naming the tables a transaction changed without the catalog naming them, sent on the same
