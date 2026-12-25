@@ -28,6 +28,7 @@ const queryFinalizer = processWide(
  *  when a committed write changes that. `wrapper` names the function that makes a database's reads recordable. */
 async function readLive<T>(query: () => Promise<T>, wrapper: string): Promise<Live<T>> {
   const request = getRawContext()?.[REQUEST_CONTEXT] as RequestContext | undefined
+  // TODO: drop the Deno case once https://github.com/denoland/deno/pull/37204 is released.
   // Outside a telefunction call made by a client (SSR, a script), nobody can watch the result: sending it fails. But
   // Deno loses telefunc's context after a telefunction's first `await`: there, such a call records its reads too.
   if (!request && typeof (globalThis as { Deno?: unknown }).Deno !== 'object')

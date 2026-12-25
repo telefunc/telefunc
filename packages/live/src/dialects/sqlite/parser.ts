@@ -46,6 +46,7 @@ function parseWith(parser: Parser, text: string): Ast[] | null {
   }
 }
 
+// TODO: remove once https://github.com/apache/datafusion-sqlparser-rs/issues/3174 is released.
 /**
  * `text` with the columns of each upsert's conflict target unqualified, at the same offsets, or `null` when it has
  * none to unqualify. sqlparser-rs takes bare names only there, while Drizzle writes `ON CONFLICT ("todos"."id")`,
