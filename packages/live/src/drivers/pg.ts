@@ -3,7 +3,7 @@ export type { PgPool, PgClient }
 
 import { AsyncResource } from 'node:async_hooks'
 import { HIDDEN_PREFIX, type Rows } from '../core/vocabulary.js'
-import { runFollowUps, settleUnavailable } from '../engine/followUps.js'
+import { runFollowUps, sendOrFail, settleUnavailable } from '../engine/followUps.js'
 import type { FollowUp, LiveDatabase, Reservation, AppStatement } from '../engine/liveDatabase.js'
 import { assert, assertUsage } from '../util/assert.js'
 import { processWide } from '../util/processWide.js'
@@ -308,13 +308,9 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
       planned(statement)
       return sending
     }
-    let result: PgResult | PgResult[]
-    try {
-      result = await sendWithBeforeCommit(statement, send, arrays)
-    } catch (err) {
-      settleUnavailable(statement.failed())
-      throw err
-    }
+    const result: PgResult | PgResult[] = await sendOrFail(statement, () =>
+      sendWithBeforeCommit(statement, send, arrays),
+    )
     // Several statements in one text: nothing was rewritten.
     if (Array.isArray(result)) {
       settleUnavailable(statement.succeeded([]))

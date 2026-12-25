@@ -3,7 +3,7 @@ export type { Pglite }
 
 import type { Rows } from '../core/vocabulary.js'
 import type { LiveDatabase, AppStatement } from '../engine/liveDatabase.js'
-import { runFollowUps, settleUnavailable } from '../engine/followUps.js'
+import { runFollowUps, sendOrFail, settleUnavailable } from '../engine/followUps.js'
 import { copyRows } from '../engine/sharedReads.js'
 import { inOneTransaction, runInOrder, sendWithBeforeCommit } from './beforeCommit.js'
 import { takeHiddenFields, takeHiddenValues } from './hiddenColumns.js'
@@ -133,7 +133,7 @@ function captureExecutor(executor: Executor, isStarting: () => boolean, captured
     const toSend = await plannedToSend(plan, arrays, ready)
     if (toSend.kind === 'joined') return toSend.result as Results
     const sent = toSend.statement
-    const result = await run(sent, () => withBeforeCommit(sent, (send) => send(sent.text, params, options)))
+    const result = await sendOrFail(sent, () => withBeforeCommit(sent, (send) => send(sent.text, params, options)))
     const hidden = takeHiddenFields(result.fields, sent)
     void runFollowUps(sent.succeeded(takeHiddenValues(result.rows, hidden, options?.rowMode === 'array')), arrays)
     if (!sent.returnsRows) result.rows.length = 0
@@ -154,7 +154,7 @@ function captureExecutor(executor: Executor, isStarting: () => boolean, captured
       return inOneTransaction(live, connection, steps, (step) => runQuery(step, [], options as QueryOptions, () => {}))
     // Several statements, possibly: run as written, and count every write as a change to its whole table.
     const statement = live.statementFor(connection, text, [], { rewrite: false })
-    const results = await run(statement, () => exec(text, options))
+    const results = await sendOrFail(statement, () => exec(text, options))
     settleUnavailable(statement.succeeded([]))
     return results
   }
@@ -180,15 +180,6 @@ function captureExecutor(executor: Executor, isStarting: () => boolean, captured
 /** Sends a query of ours through `query`: its rows, as arrays of text. */
 function oursThrough(query: Executor['query']): (text: string) => Promise<Rows> {
   return async (text) => (await query(text, [], ARRAYS)).rows as Rows
-}
-
-async function run<T>(statement: AppStatement, send: () => Promise<T>): Promise<T> {
-  try {
-    return await send()
-  } catch (err) {
-    settleUnavailable(statement.failed())
-    throw err
-  }
 }
 
 function firstValue(result: Results): string {

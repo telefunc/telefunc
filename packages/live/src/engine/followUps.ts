@@ -1,4 +1,4 @@
-export { readsFirst, runFollowUps, settleUnavailable }
+export { readsFirst, sendOrFail, runFollowUps, settleUnavailable }
 
 import type { Rows } from '../core/vocabulary.js'
 import type { FollowUp, AppStatement } from './liveDatabase.js'
@@ -6,6 +6,16 @@ import type { FollowUp, AppStatement } from './liveDatabase.js'
 /** The query of ours to send right before `statement`, reading what it will write (`AppStatement.first`). */
 function readsFirst(statement: AppStatement): FollowUp | undefined {
   return statement.first?.kind === 'reads' ? statement.first.query : undefined
+}
+
+/** Sends `statement` through `send` and gives its answer; when it failed, records that and throws its error. */
+async function sendOrFail<T>(statement: AppStatement, send: () => Promise<T>): Promise<T> {
+  try {
+    return await send()
+  } catch (err) {
+    settleUnavailable(statement.failed())
+    throw err
+  }
 }
 
 /** Runs the queries of ours a statement needs next (`AppStatement.succeeded()`, `AppStatement.failed()`) through `rows`, which

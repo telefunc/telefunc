@@ -3,7 +3,7 @@ export type { D1 }
 
 import type { Rows } from '../core/vocabulary.js'
 import { assert, assertUsage } from '../util/assert.js'
-import { readsFirst, runFollowUps, settleUnavailable } from '../engine/followUps.js'
+import { readsFirst, runFollowUps, sendOrFail, settleUnavailable } from '../engine/followUps.js'
 import type { FollowUp, LiveDatabase, AppStatement, Positional } from '../engine/liveDatabase.js'
 import { batchCommitted, batched, batchFailed } from './batch.js'
 import { hiddenNames, takeHiddenValues } from './hiddenColumns.js'
@@ -39,13 +39,7 @@ function captureD1(db: D1, live: LiveDatabase): void {
     await ready()
     // Several statements, possibly: run as written, and count every write as a change to its whole table.
     const statement = live.statementFor(db, text, [], { rewrite: false })
-    let result: unknown
-    try {
-      result = await exec(text)
-    } catch (err) {
-      settleUnavailable(statement.failed())
-      throw err
-    }
+    const result = await sendOrFail(statement, () => exec(text))
     settleUnavailable(statement.succeeded([]))
     return result
   }
@@ -104,20 +98,12 @@ function captureSession(session: D1Session, db: D1, live: LiveDatabase): () => P
     const rows = result.results.map((row) => keys.map((key) => (row as Record<string, unknown>)[key]))
     return { rows: [hiddenNames(planned), ...rows], ...(positional?.names && { names: positional.names }) }
   }
-  const send = async <T>(planned: AppStatement, request: () => Promise<T>): Promise<T> => {
-    try {
-      return await request()
-    } catch (err) {
-      settleUnavailable(planned.failed())
-      throw err
-    }
-  }
   /** Runs `text` as `live` plans it, through `all()`; the caller's rows are objects. A query of ours it reads first
    *  goes in one `batch()` with it: a transaction. */
   const all = async (text: string, values: unknown[]): Promise<D1Result> => {
     await ready()
     const planned = live.statementFor(db, text, values)
-    const result = await send(planned, async () => {
+    const result = await sendOrFail(planned, async () => {
       const query = readsFirst(planned)
       if (!query) return await sent(planned, values).all()
       const [first, result] = await batch([ours(query), sent(planned, values)])
@@ -146,7 +132,7 @@ function captureSession(session: D1Session, db: D1, live: LiveDatabase): () => P
       raw: async (options) => {
         await ready()
         const planned = live.statementFor(db, text, values)
-        const { rows: answer, names: named } = await send(planned, () => rawRows(planned, values))
+        const { rows: answer, names: named } = await sendOrFail(planned, () => rawRows(planned, values))
         const [returned = [], ...rows] = answer
         const hiddenRows = takeHiddenValues(rows, hiddenNames(planned), true)
         await runFollowUps(planned.succeeded(hiddenRows), arrays)

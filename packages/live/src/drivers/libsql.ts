@@ -3,7 +3,7 @@ export type { Libsql }
 
 import type { Rows } from '../core/vocabulary.js'
 import { assert, assertUsage } from '../util/assert.js'
-import { readsFirst, runFollowUps, settleUnavailable } from '../engine/followUps.js'
+import { readsFirst, runFollowUps, sendOrFail, settleUnavailable } from '../engine/followUps.js'
 import type { FollowUp, LiveDatabase, AppStatement } from '../engine/liveDatabase.js'
 import { paramValues } from '../dialects/sqlite/dialect.js'
 import { batchCommitted, batched, batchFailed } from './batch.js'
@@ -83,26 +83,23 @@ function captureLibsql(client: Libsql, live: LiveDatabase): void {
     // A write whose old rows, or whose answer, take a query of ours runs with them in a transaction of ours.
     const first = readsFirst(planned)
     if (!first && planned.returnsRows) return await runOn(planned, app, execute, execute)
-    let result: Answer
     let before: Rows | undefined
-    try {
+    const result = await sendOrFail(planned, async () => {
       const tx = await transaction('write')
       try {
         before = first && (await readRows(tx.execute.bind(tx), first))
-        result = await sent(planned, app, tx.execute.bind(tx)).catch(async (err) => {
+        const result = await sent(planned, app, tx.execute.bind(tx)).catch(async (err) => {
           // What SQLite kept of a statement that failed (`OR FAIL`) commits, as without a transaction of ours; one
           // that rolled the transaction back (`OR ROLLBACK`) left nothing to commit.
           await tx.commit().catch(() => {})
           throw err
         })
         await tx.commit()
+        return result
       } finally {
         tx.close()
       }
-    } catch (err) {
-      settleUnavailable(planned.failed())
-      throw err
-    }
+    })
     first?.done(before)
     await runFollowUps(planned.succeeded(result.hiddenRows), arraysThrough(execute))
     return result.answer
@@ -144,19 +141,17 @@ function captureLibsql(client: Libsql, live: LiveDatabase): void {
     await ready()
     const planned = statements.map((statement) => {
       const { sql } = inStatement(statement)
-      return live.statementFor(client, sql, [], { rewrite: false })
+      return { statement: live.statementFor(client, sql, [], { rewrite: false }) }
     })
     let results: ResultSet[]
     try {
       results = await migrate(statements)
     } catch (err) {
-      session.begin()
-      for (const statement of planned) settleUnavailable(statement.failed())
-      session.rollback()
+      batchFailed(session, planned)
       throw err
     }
     session.begin()
-    for (const statement of planned) settleUnavailable(statement.succeeded([]))
+    for (const { statement } of planned) settleUnavailable(statement.succeeded([]))
     session.commit()
     return results
   }
@@ -289,13 +284,7 @@ async function runOn(
 ): Promise<ResultSet> {
   const first = readsFirst(planned)
   if (first) first.done(await readRows(execute, first))
-  let result: Answer
-  try {
-    result = await sent(planned, app, send, execute)
-  } catch (err) {
-    settleUnavailable(planned.failed())
-    throw err
-  }
+  const result = await sendOrFail(planned, () => sent(planned, app, send, execute))
   await runFollowUps(planned.succeeded(result.hiddenRows), arraysThrough(execute))
   return result.answer
 }
@@ -312,12 +301,7 @@ async function sent(
 }
 
 async function sendAsWritten(statement: AppStatement, send: () => Promise<void>): Promise<void> {
-  try {
-    await send()
-  } catch (err) {
-    settleUnavailable(statement.failed())
-    throw err
-  }
+  await sendOrFail(statement, send)
   settleUnavailable(statement.succeeded([]))
 }
 
