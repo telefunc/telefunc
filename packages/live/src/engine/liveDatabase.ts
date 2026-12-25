@@ -283,15 +283,19 @@ class LiveDatabase {
   }
 
   /** The statements of `text`, once `isReady()`, when running them one by one does what `text` does: `independent`,
-   *  each on any connection (they read or write rows only); `transaction`, writes among transaction statements, each
-   *  write's changes going to the savepoint it was made in; `oneTransaction`, writes Postgres runs as one transaction
-   *  (none begins or ends one, or changes the schema). */
+   *  each on any connection (they read or write rows only, and leave the role and `search_path`); `transaction`, writes
+   *  among transaction statements, each write's changes going to the savepoint it was made in; `oneTransaction`, writes
+   *  Postgres runs as one transaction (none begins or ends one, or changes the schema). */
   split(text: string, as: 'independent' | 'transaction' | 'oneTransaction'): string[] | undefined {
     const path = this.defaultSearchPath
     if (as !== 'independent') return splits(this.planOf(text, path), as) ? this.engine.split?.(text) : undefined
     // Each planned alone, as it is then sent.
     const statements = this.engine.split?.(text)
-    return statements?.every((statement) => readsOrWritesRows(this.planOf(statement, path))) ? statements : undefined
+    const independent = statements?.every((statement) => {
+      const plan = this.planOf(statement, path)
+      return readsOrWritesRows(plan) && !changesPath(withSessionSet(plan, []))
+    })
+    return independent ? statements : undefined
   }
 
   /** `connection`'s session, as its statements told: its transaction, and the transaction statements a driver runs
