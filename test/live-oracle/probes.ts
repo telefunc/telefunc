@@ -331,12 +331,9 @@ const probes: Record<string, () => void> = {
    *  a function of the app's wrote goes unannounced. */
   'unnamed-flag'() {
     const record = database.record
-    database.record = function (onSession: unknown, changes: unknown[]) {
-      return record.call(
-        this,
-        onSession,
-        changes.filter((change) => change !== UNNAMED),
-      )
+    database.record = function (onSession: unknown, changes: unknown[], ...rest: unknown[]) {
+      const named = changes.filter((change) => change !== UNNAMED)
+      return record.call(this, onSession, named, ...rest)
     }
     // A statement outside a transaction runs in one of ours, which reads no locks either.
     locksReadAsNone()
@@ -374,7 +371,7 @@ const probes: Record<string, () => void> = {
     session.end = function (action: string, ...rest: unknown[]) {
       const { transaction } = this
       if (action === 'rollback' && transaction)
-        this.owner.announce([transaction, ...transaction.savepoints].flatMap((part: any) => part.changes))
+        for (const part of [transaction, ...transaction.savepoints]) this.owner.announce(part.changes, part.generation)
       return end.call(this, action, ...rest)
     }
   },
