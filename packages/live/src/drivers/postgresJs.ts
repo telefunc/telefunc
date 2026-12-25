@@ -189,6 +189,7 @@ function captureQueries(query: Query): WeakMap<object, Target> {
 /** `planned` is told each statement it queues on its connection. */
 async function run(query: Query, target: Target, planned: (statement: AppStatement) => void = () => {}): Promise<void> {
   const { live, sql, pool, client, connection = {}, shared } = target
+  const { resolve, reject } = query
   // Which connection of a larger pool a statement runs on isn't told: the same one after a transaction or a reserved
   // connection ends, or another one.
   live.pooled(connection, pool, pool.options.max === 1 ? 'own' : 'any')
@@ -201,7 +202,7 @@ async function run(query: Query, target: Target, planned: (statement: AppStateme
   try {
     await ready()
   } catch (err) {
-    return query.reject(err as Error)
+    return reject(err as Error)
   }
   const known = textOf(query)
   const steps = known && query.options.simple && live.split(known.text, 'oneTransaction')
@@ -217,10 +218,10 @@ async function run(query: Query, target: Target, planned: (statement: AppStateme
   try {
     const plan = known && (() => rewritten(query, known, { live, connection, client }))
     const toSend = plan && (await plannedToSend(plan, asks, ready))
-    if (toSend?.kind === 'joined') return query.resolve(toSend.result as Result)
+    if (toSend?.kind === 'joined') return resolve(toSend.result as Result)
     await send(toSend?.statement)
   } catch (err) {
-    query.reject(err as Error)
+    reject(err as Error)
   } finally {
     reserved?.release()
   }
@@ -233,9 +234,8 @@ async function run(query: Query, target: Target, planned: (statement: AppStateme
       assert(opaque)
       return opaque.sent(query.string ?? '', query.parameters ?? [])
     }
-    const { resolve, reject } = query
     const ownAnswer = new Promise<Result>((resolveAnswered, rejectAnswered) => {
-      query.resolve = resolveAnswered
+      query.resolve = (result) => resolveAnswered(withoutHoles(result))
       query.reject = rejectAnswered
     })
     let result: Result
@@ -384,7 +384,18 @@ function copyResult(result: Result): Result | undefined {
 
 /** Sends a query of ours on `sql`: its rows, as arrays of text. */
 function oursOn(sql: PostgresJs): (text: string, values?: unknown[]) => Promise<Rows> {
-  return async (text, values) => (await ours(sql, text, values)) as unknown[] as Rows
+  return async (text, values) => withoutHoles(await ours(sql, text, values)) as unknown[] as Rows
+}
+
+// TODO: remove once postgres.js 3 is no longer supported (https://github.com/porsager/postgres/issues/1181).
+/** After a statement that failed among its rows, postgres.js 3 gives the next one on its connection a result that
+ *  starts with as many holes. */
+function withoutHoles(result: Result): Result {
+  // A `COPY` gives a stream.
+  if (!Array.isArray(result)) return result
+  const first = result.findIndex((_, i) => i in result)
+  if (first > 0) result.splice(0, first)
+  return result
 }
 
 function ours(sql: PostgresJs, text: string, values: unknown[] = []): Query {
