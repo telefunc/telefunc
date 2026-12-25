@@ -1,4 +1,4 @@
-export { sqliteSeed }
+export { sqliteSeed, NICKS }
 
 import { USERS } from './schema.ts'
 
@@ -28,11 +28,13 @@ end;
 create table settings (id integer primary key, name text not null unique, value int not null);
 `
 
-const NICKS = ['ann', 'Ann', 'BOB', 'bob', 'Cy', null]
+const SEEDED_NICKS = ['ann', 'Ann', 'BOB', 'bob', 'Cy', null]
+/** What writes set `users.nick` to and reads compare it with. */
+const NICKS = ['ann', 'ANN', 'Bob', 'bob', 'cy', 'Dee']
 
 function sqliteSeed(random: () => number): string {
   const users = Array.from({ length: USERS }, (_, i) => {
-    const nick = NICKS[i % NICKS.length]
+    const nick = SEEDED_NICKS[i % SEEDED_NICKS.length]
     return `('user ${i + 1}', ${(i % 3) + 1}, ${nick === null ? 'null' : `'${nick}'`})`
   })
   const todos = Array.from({ length: 40 }, (_, i) => {

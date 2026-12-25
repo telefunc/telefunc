@@ -5,7 +5,7 @@ import { Kysely, PostgresDialect, sql } from 'kysely'
 import { jsonArrayFrom } from 'kysely/helpers/postgres'
 import { liveKysely } from '@telefunc/live/kysely/postgres'
 import type { BroadcastTransport } from 'telefunc'
-import { POSTGRES_RAW_READS, RAW_READS, rawReads } from '../rawReads.ts'
+import { insertOrphanTag, insertTaggedUser, POSTGRES_RAW_READS, RAW_READS, rawReads } from '../rawReads.ts'
 import { arrayOf, CODES, COLUMN_TYPES, METRICS, REFS, spelledPair, type Spelling } from '../spellings.ts'
 import { EVENT_TAG, eventQuery } from './eventQuery.ts'
 import { exclaim } from './exclaim.ts'
@@ -455,17 +455,8 @@ function createKysely(client: any, kind: 'pg' | 'pglite', transport?: BroadcastT
           .insertInto('users')
           .values({ name: text, team: (value % 3) + 1 })
           .execute(),
-      // A todo with an id neither sequence reaches, so no user has it, and a tag on it; a new user owns it, as a racing
-      // delete may have left none. `insertTaggedUser` then inserts a user with that id.
-      insertOrphanTag: ({ text }) =>
-        sql`with owner as (insert into users (name, team) values (${text}, 1) returning id), todo as (insert into todos (id, user_id, text) select 1000000, id, ${text} from owner returning id) insert into tags (todo_id, name) select id, ${text} from todo`.execute(
-          db,
-        ),
-      // A user with the id some tags' `todo_id` holds: it joins rows of `usersByTagTodo` as it's inserted.
-      insertTaggedUser: ({ text }) =>
-        sql`insert into users (id, name, team) select g.todo_id, ${text}, 1 from tags g where not exists (select 1 from users u where u.id = g.todo_id) order by g.todo_id desc limit 1`.execute(
-          db,
-        ),
+      insertOrphanTag: ({ text }) => insertOrphanTag(sql, text).execute(db),
+      insertTaggedUser: ({ text }) => insertTaggedUser(sql, text).execute(db),
       setPath: ({ value }) => sql.raw(`set search_path to ${schemaOf(value)}, public`).execute(db),
       bumpNote: ({ value }) => sql`update notes set n = n + 1 where id = ${1 + (value % 5)}`.execute(db),
       addEvent: ({ text }) => sql`insert into events (kind) values (${text.slice(0, 1)})`.execute(db),

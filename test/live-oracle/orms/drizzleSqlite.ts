@@ -26,6 +26,7 @@ import { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
 import { RAW_READS, rawReads, SQLITE_RAW_READS } from '../rawReads.ts'
 import { failsNotNull, ranAnyway, refusedNotNull, rolledBack, SKIPPED } from './rollBack.ts'
 import type { OrmDriver } from './types.ts'
+import { NICKS } from '../sqliteSchema.ts'
 
 /** Drizzle's `tx.rollback()` throws it. */
 const isRollback = (err: unknown) => err instanceof TransactionRollbackError
@@ -66,8 +67,6 @@ const todosRelations = relations(todos, ({ one }) => ({
   user: one(users, { fields: [todos.userId], references: [users.id] }),
 }))
 const schema = { users, todos, tags, usersRelations, todosRelations }
-
-const NICKS = ['ann', 'ANN', 'Bob', 'bob', 'cy', 'Dee']
 
 /** Whether user `id` exists: a rollback's first statement writes a todo of theirs, which fails without them, and the
  *  rollback is then `SKIPPED`. */

@@ -1,4 +1,4 @@
-export { rawReads, RAW_READS, POSTGRES_RAW_READS, SQLITE_RAW_READS }
+export { rawReads, RAW_READS, POSTGRES_RAW_READS, SQLITE_RAW_READS, insertOrphanTag, insertTaggedUser }
 
 import type { ReadArgs } from './orms/types.ts'
 
@@ -84,4 +84,15 @@ function rawReads<Query>(
   const driverReads: Record<string, (args: ReadArgs) => Promise<unknown>> = {}
   for (const [name, read] of Object.entries(reads)) driverReads[name] = (args) => run(read(sql, args))
   return driverReads
+}
+
+/** In Postgres's SQL: a todo with an id neither sequence reaches, so no user has it, and a tag on it; a new user owns it,
+ *  as a racing delete may have left none. `insertTaggedUser()` then inserts a user with that id. */
+function insertOrphanTag<Query>(sql: Tag<Query>, text: string): Query {
+  return sql`with owner as (insert into users (name, team) values (${text}, 1) returning id), todo as (insert into todos (id, user_id, text) select 1000000, id, ${text} from owner returning id) insert into tags (todo_id, name) select id, ${text} from todo`
+}
+
+/** In Postgres's SQL: a user with the id some tags' `todo_id` holds, which joins them as it's inserted. */
+function insertTaggedUser<Query>(sql: Tag<Query>, text: string): Query {
+  return sql`insert into users (id, name, team) select g.todo_id, ${text}, 1 from tags g where not exists (select 1 from users u where u.id = g.todo_id) order by g.todo_id desc limit 1`
 }

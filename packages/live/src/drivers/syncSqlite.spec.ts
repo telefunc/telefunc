@@ -6,9 +6,15 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import Database from 'better-sqlite3'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import type { BroadcastTransport } from 'telefunc'
 import { afterAll, describe, expect, it } from 'vitest'
+import { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
 import { liveDatabaseOfFile } from './nodeSqlite.js'
-import { liveRead } from '../test/liveRead.js'
+import { liveRead, sendLive } from '../test/liveRead.js'
 
 /** The texts node:sqlite prepared, and those it refused, ours among them: the capture prepares through
  *  `DatabaseSync.prototype`, as it was before the first file was wrapped. */
@@ -802,5 +808,48 @@ describe('SQLite capture', () => {
     }
     other.exec("update t set x = 'd' where id = 1")
     expect(await stale()).toBe(1)
+  })
+})
+
+describe('a better-sqlite3 database', () => {
+  it('announces nothing when pragma() reads a setting, and a write row by row after it set temp_store, however spelled', async () => {
+    const sqlite = new Database(':memory:')
+    sqlite.exec("create table t (id integer primary key, x text); insert into t values (1, 'a'), (2, 'b')")
+    let published = 0
+    const transport: BroadcastTransport = {
+      listen: () => () => {},
+      listenBinary: () => () => {},
+      send: () => ({ seq: ++published, timestamp: 0 }),
+      sendBinary: () => ({ seq: 0, timestamp: 0 }),
+    }
+    const db = liveDrizzle(drizzle({ client: sqlite }), { transport })
+    const t = sqliteTable('t', { id: integer('id').primaryKey(), x: text('x') })
+    /** Sends a live read of row 1 and one of row 2: how many stale signals each got. */
+    const watched = async () => {
+      const read = (id: number) => sendLive(() => db.select().from(t).where(eq(t.id, id)).live())
+      const [one, two] = [await read(1), await read(2)]
+      return () => [one.stale(), two.stale()]
+    }
+    const settled = () => new Promise((resolve) => setTimeout(resolve, 50))
+    const unchanged = await watched()
+    expect(sqlite.pragma('user_version', { simple: true })).toBe(0)
+    expect(sqlite.pragma('data_version', { simple: true })).toBe(1)
+    await settled()
+    expect([published, unchanged()]).toEqual([0, [0, 0]])
+    // Each changes the setting: SQLite deletes the TEMP schema only then.
+    for (const [setting, value] of [
+      ['temp_store = MEMORY', 2],
+      ['"temp_store" = FILE', 1],
+      ['main."TEMP_STORE"(MEMORY)', 2],
+      ["'temp_store' = FILE", 1],
+    ] as const) {
+      const stale = await watched()
+      expect(sqlite.pragma(setting)).toEqual([])
+      expect(sqlite.pragma('temp_store', { simple: true })).toBe(value)
+      db.update(t).set({ x: setting }).where(eq(t.id, 1)).run()
+      await settled()
+      expect(stale()).toEqual([1, 0])
+    }
+    sqlite.close()
   })
 })

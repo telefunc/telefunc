@@ -6,8 +6,7 @@ import contractJson from './prisma-sqlite-contract.json' with { type: 'json' }
 import { livePrisma } from '@telefunc/live/prisma/sqlite'
 import { ROLL_BACK, rolledBack } from './rollBack.ts'
 import type { OrmDriver } from './types.ts'
-
-const NICKS = ['ann', 'ANN', 'Bob', 'bob', 'cy', 'Dee']
+import { NICKS } from '../sqliteSchema.ts'
 
 /** Prisma 8 on SQLite opens its own node:sqlite connections on `path`, one more per transaction. Shapes its API can't
  *  express are left out. */

@@ -6,8 +6,7 @@ import { jsonArrayFrom } from 'kysely/helpers/sqlite'
 import { liveKysely } from '@telefunc/live/kysely/sqlite'
 import { ROLL_BACK, rolledBack } from './rollBack.ts'
 import type { OrmDriver } from './types.ts'
-
-const NICKS = ['ann', 'ANN', 'Bob', 'bob', 'cy', 'Dee']
+import { NICKS } from '../sqliteSchema.ts'
 
 function createKyselySqlite(client: BetterSqlite3.Database): OrmDriver {
   const db = liveKysely(new Kysely<any>({ dialect: new SqliteDialect({ database: client }) }), client)
