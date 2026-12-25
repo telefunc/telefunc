@@ -38,6 +38,12 @@ class Session {
     return (this.registry ??= this.perCall ? getRequestGcRegistry() : getGcRegistry())
   }
 
+  /** Settles once its connections have loaded their code. */
+  async connectionsLoaded(): Promise<void> {
+    const connections = [...this.connections.values()]
+    await Promise.all(connections.map((connection) => connection.loaded))
+  }
+
   /** The URL of a request of `kind` to its server. */
   requestUrl(kind: RequestKind): string {
     const params: Record<string, string> = { [REQUEST_KIND_PARAM]: kind, session: this.token }

@@ -202,6 +202,8 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
     return connection
   }
 
+  /** Rejects with the `NetworkError` its channels end with where its code can't be loaded. */
+  readonly loaded: Promise<void>
   private readonly cacheKey: string
   private readonly session: Session
   readonly channels = new ChannelTable()
@@ -219,7 +221,9 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
   private constructor({ options, cacheKey }: { options: ClientConnectionOptions; cacheKey: string }) {
     this.cacheKey = cacheKey
     this.session = options.session
-    void this.connect(options)
+    this.loaded = this.connect(options)
+    // Without a call waiting for it, the channels alone report the failure.
+    this.loaded.catch(() => {})
   }
 
   /** What the channels send meanwhile waits in the send queue. */
@@ -235,7 +239,7 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
       for (const { channel } of this.channels.values()) channel._onConnectionLost(err)
       this.sendQueue.clear()
       this.channels.clear()
-      return
+      throw err
     }
     const { channels, sendQueue } = this
     const lifecycle = new Lifecycle({ owner: this, options, channels, sendQueue })

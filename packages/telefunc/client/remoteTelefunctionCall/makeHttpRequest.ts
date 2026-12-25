@@ -39,11 +39,16 @@ async function makeHttpRequest(callContext: {
   abort: CallAbort
   channel: { transports: ChannelTransports }
   requestCloseHandlers: CloseHandler[]
+  usesChannels: boolean
   extensionResponseTypes: ReviverType<TypeContract, ClientReviverContext>[]
   extensionLazyResponseTypes: LazyResponseTypes[]
   connectionKey?: string
   channelIdleTimeout?: number
 }): Promise<unknown> {
+  if (callContext.usesChannels) {
+    // Long calls sent first could hold all the browser's sockets to the host, which the download then waits for.
+    await callContext.abort.race(callContext.session.connectionsLoaded())
+  }
   const isBinaryFrame = typeof callContext.httpRequestBody !== 'string'
   const requestKind = isBinaryFrame ? REQUEST_KIND.BINARY : REQUEST_KIND.TEXT
   const requestUrl = callContext.session.requestUrl(requestKind)
