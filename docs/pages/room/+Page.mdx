@@ -249,7 +249,7 @@ Allow an action with `true`, or with a function that returns `true` for what you
 
 <Warning>Use the server-set `identity` to check permissions. Clients choose their `meta` when you allow `join`, and edit it when you allow `meta`.</Warning>
 
-To change what someone may do while they're connected, look it up in the function: `publish: (from) => speakers.has(from.identity)`. Use `onAfterJoin()`, `onAfterPublish()` and `onAfterSend()` to act on completed operations.
+To change what someone may do while they're connected, look it up in the function: `publish: () => speakers.has(user.id)`. Use `onAfterJoin()`, `onAfterPublish()` and `onAfterSend()` to act on completed operations.
 
 ## Remove a participant
 
