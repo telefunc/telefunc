@@ -240,15 +240,18 @@ export async function onJoinChat(roomId: string) {
     onBeforeSend: async (from, to) => {
       if (!from.identity || !to.identity || !(await areFriends(from.identity, to.identity))) throw Abort()
     },
+    onBeforeMeta: (from, meta) => {
+      if (meta.name !== user.name) throw Abort()
+    },
   })
   const me = await room.join({ identity: user.id, meta: { name: user.name } })
   return { room, me }
 }
 ```
 
-<Warning>Use the server-set `identity` to check permissions. Clients can edit their own `meta`.</Warning>
+<Warning>Use the server-set `identity` to check permissions. Clients can edit their own `meta`, unless `onBeforeMeta()` refuses the change.</Warning>
 
-Set `anyoneCanJoin: true` for open rooms, or check access in `onBeforeJoin()`. Use `onAfterJoin()`, `onAfterPublish()` and `onAfterSend()` to act on completed operations.
+Set `anyoneCanJoin: true` for open rooms, or check access in `onBeforeJoin()`. To let someone watch a board without showing their cursor, refuse their presence in `onBeforePresence()`. Use `onAfterJoin()`, `onAfterPublish()` and `onAfterSend()` to act on completed operations.
 
 ## Remove a participant
 
@@ -538,6 +541,8 @@ Properties: `id`, `meta`, `identity`, `joinedAt` (Unix epoch milliseconds), `isC
 | `anyoneCanJoin` | `true`: any client may join. Without it or `onBeforeJoin()`, a client's `room.join()` is refused. |
 | `onBeforeJoin(member)` | Before a join. Throw `Abort()` to reject it. |
 | `onBeforePublish(from, message, { track })` | Before a message or a binary frame to everyone, `track` being `null` for a message on no track. Throw `Abort()` to reject it. |
+| `onBeforeMeta(from, meta)` | Before a participant's `setMeta()` or `updateMeta()`, `meta` being all they would have after it. Throw `Abort()` to reject it. |
+| `onBeforePresence(from, presence)` | Before a client's presence reaches anyone else. Throw `Abort()` to refuse it: others keep seeing the last one. Can't be async, and isn't called when a client clears its presence. |
 | `onBeforeSend(from, to, message)` | Before a private message. Throw `Abort()` to reject it. |
 | `onAfterJoin(member, { joinedAt })` | After a join. |
 | `onAfterPublish(from, message, { seq, timestamp, track })` | After a message or a binary frame to everyone. |

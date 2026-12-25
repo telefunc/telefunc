@@ -197,10 +197,11 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   }
 
   /** The presence of the members its client joined: one of a member that left since, or
-   *  that the presence shield refuses, is dropped. */
+   *  that the presence shield or guard refuses, is dropped. */
   private takePresence(entries: PresenceEntry[]): void {
     for (const [id, presence] of entries) {
-      if (!this.members.has(id) || !admitsPresence(this.presenceShield, presence)) continue
+      if (!this.members.has(id)) continue
+      if (!admitsPresence({ writes: this.room.writes, id, presence, shield: this.presenceShield })) continue
       this.room.replica.presenceExchange.set(id, presence)
     }
   }
