@@ -1,6 +1,7 @@
 export { captureSyncSqlite }
 export type { RowsKind, TransactionFunction }
 
+import type { Rows } from '../core/vocabulary.js'
 import { assert, assertUsage } from '../util/assert.js'
 import type { FollowUp, LiveDatabase, AppStatement } from '../engine/liveDatabase.js'
 import { paramValues } from '../dialects/sqlite/dialect.js'
@@ -11,7 +12,7 @@ type SyncSqlite = {
   readonly db: object
   readonly inTransaction: () => boolean
   /** Runs our statement and returns its rows as arrays of text. */
-  readonly rows: (text: string, values: unknown[]) => (string | null)[][]
+  readonly rows: (text: string, values: unknown[]) => Rows
   readonly exec: (text: string) => void
 }
 
@@ -49,7 +50,7 @@ function captureSyncSqlite(driver: SyncSqlite, live: LiveDatabase) {
   }
   const ready = () => live.readySync(db, { query: valueOf, exec: driver.exec })
   const runFollowUp = ({ text, values, done }: FollowUp) => {
-    let rows: (string | null)[][] | undefined
+    let rows: Rows | undefined
     try {
       rows = driver.rows(text, values)
     } catch {
@@ -67,11 +68,7 @@ function captureSyncSqlite(driver: SyncSqlite, live: LiveDatabase) {
     }
   }
   /** Runs a statement of the app's through `send` once `statement` planned it, then what it needs next. */
-  const run = <T>(
-    statement: AppStatement,
-    send: () => T,
-    hiddenRows: (result: T) => (string | null)[][] = () => [],
-  ) => {
+  const run = <T>(statement: AppStatement, send: () => T, hiddenRows: (result: T) => Rows = () => []) => {
     const result = sent(statement, send)
     settle(statement.succeeded(hiddenRows(result)), 'commit')
     return result
@@ -103,8 +100,7 @@ function captureSyncSqlite(driver: SyncSqlite, live: LiveDatabase) {
       /** Takes the hidden columns off `list`'s rows. */
       takeHidden: (list: unknown[]) => takeHiddenValues(list, hidden, rows === 'arrays'),
       /** The same, for rows read one at a time (`keepHiddenValues()`). */
-      keepHidden: (list: unknown[], kept: (string | null)[][] | undefined) =>
-        keepHiddenValues(list, hidden, rows === 'arrays', kept),
+      keepHidden: (list: unknown[], kept: Rows | undefined) => keepHiddenValues(list, hidden, rows === 'arrays', kept),
     }
   }
   /** Text of the app's that may hold several statements, run as written with its `params` through `send`. One that holds
@@ -150,7 +146,7 @@ function captureSyncSqlite(driver: SyncSqlite, live: LiveDatabase) {
         const rows = sent(planned, () =>
           planned.text === statement.text ? native(...params) : (sendOurs('iterate') as Iterator<unknown>),
         )
-        let hiddenRows: (string | null)[][] | undefined = []
+        let hiddenRows: Rows | undefined = []
         const row = (row: unknown) => {
           hiddenRows = keepHidden([row], hiddenRows)
         }

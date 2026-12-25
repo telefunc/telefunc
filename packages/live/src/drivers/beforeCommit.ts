@@ -1,8 +1,7 @@
 export { sendWithBeforeCommit, runInOrder, inOneTransaction }
 
+import type { Rows } from '../core/vocabulary.js'
 import type { FollowUp, LiveDatabase, AppStatement } from '../engine/liveDatabase.js'
-
-type Rows = (string | null)[][]
 
 /**
  * Sends `statement` with the queries of ours its commit needs (`AppStatement.beforeCommit`), one after the other on its

@@ -1,12 +1,11 @@
 export { batched, batchFailed, batchCommitted }
 export type { Batch }
 
+import type { Rows } from '../core/vocabulary.js'
 import type { ConnectionSession } from '../engine/connection.js'
 import { readsFirst, runFollowUps, settleUnavailable } from '../engine/followUps.js'
 import type { FollowUp, AppStatement } from '../engine/liveDatabase.js'
 import { assert } from '../util/assert.js'
-
-type Rows = (string | null)[][]
 
 /** The app's statements of a native batch (D1's and libSQL's `batch()`, one transaction), as sent: `sent`, each
  *  statement's query of ours right before it, and `appIndex`, the index of the app's statement each sent one is for. */

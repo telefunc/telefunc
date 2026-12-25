@@ -1,6 +1,7 @@
 export { captureBunSqlite, isBunSqlite }
 export type { BunSqlite }
 
+import type { Rows } from '../core/vocabulary.js'
 import type { LiveDatabase } from '../engine/liveDatabase.js'
 import { assert } from '../util/assert.js'
 import { captureSyncSqlite, type RowsKind, type TransactionFunction } from './syncSqlite.js'
@@ -43,7 +44,7 @@ function captureBunSqlite(db: BunSqlite, live: LiveDatabase): void {
     {
       db,
       inTransaction: () => db.inTransaction,
-      rows: (text, values) => prepare(text).values(...values) as (string | null)[][],
+      rows: (text, values) => prepare(text).values(...values) as Rows,
       exec: (text) => run(text),
     },
     live,

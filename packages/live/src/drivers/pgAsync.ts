@@ -1,5 +1,6 @@
 export { answered, plannedToSend }
 
+import type { Rows } from '../core/vocabulary.js'
 import { runFollowUps } from '../engine/followUps.js'
 import type { AppStatement } from '../engine/liveDatabase.js'
 
@@ -9,7 +10,7 @@ import type { AppStatement } from '../engine/liveDatabase.js'
  *  statement of another connection may have changed it while this one waited. */
 async function plannedToSend(
   plan: () => AppStatement,
-  rows: (text: string, values: unknown[]) => Promise<(string | null)[][]>,
+  rows: (text: string, values: unknown[]) => Promise<Rows>,
   ensureReady: () => Promise<void>,
 ): Promise<{ kind: 'joined'; result: unknown } | { kind: 'send'; statement: AppStatement }> {
   let askedRole = false

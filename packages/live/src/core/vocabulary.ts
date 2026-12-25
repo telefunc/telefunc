@@ -1,11 +1,14 @@
 export { rowOf, coarsen, HIDDEN_PREFIX, PRECISION_BUDGET, SCHEMA_CHANGE, UNNAMED }
-export type { Change, Row, TableSet }
+export type { Change, Row, Rows, TableSet }
 
 // The words every layer exchanges: rows, the changes a write makes to them, and sets of tables.
 
 /** A row image: each column's value in Postgres's text form, `null` for SQL `NULL`. A column absent from the object
  *  has an unknown value. */
 type Row = Readonly<Record<string, string | null>>
+
+/** The rows of a query of ours, or a statement's hidden columns: each value in the database's text form. */
+type Rows = (string | null)[][]
 
 /** A committed change to a table, with the images of the rows it wrote. `old` may lack columns: an `UPDATE` on
  *  Postgres < 18 only tells which columns it assigned. */

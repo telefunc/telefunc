@@ -1,6 +1,6 @@
 export { hiddenNames, takeHiddenFields, takeHiddenValues, keepHiddenValues }
 
-import { HIDDEN_PREFIX, PRECISION_BUDGET } from '../core/vocabulary.js'
+import { HIDDEN_PREFIX, PRECISION_BUDGET, type Rows } from '../core/vocabulary.js'
 import type { AppStatement } from '../engine/liveDatabase.js'
 
 /** The names of the statement's hidden columns, in order. */
@@ -16,7 +16,7 @@ function takeHiddenFields(fields: { name: string }[], statement: AppStatement): 
 }
 
 /** Removes the hidden columns from each row (in place), returning their values. */
-function takeHiddenValues(rows: unknown[], hidden: string[], arrayRows: boolean): (string | null)[][] {
+function takeHiddenValues(rows: unknown[], hidden: string[], arrayRows: boolean): Rows {
   if (hidden.length === 0) return []
   return rows.map((row) => takeHidden(row, hidden, arrayRows))
 }
@@ -27,8 +27,8 @@ function keepHiddenValues(
   rows: unknown[],
   hidden: string[],
   arrayRows: boolean,
-  kept: (string | null)[][] | undefined,
-): (string | null)[][] | undefined {
+  kept: Rows | undefined,
+): Rows | undefined {
   if (hidden.length === 0) return kept
   for (const row of rows) {
     const values = takeHidden(row, hidden, arrayRows)

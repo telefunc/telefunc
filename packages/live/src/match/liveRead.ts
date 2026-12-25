@@ -2,7 +2,7 @@ export { LiveRead }
 
 import type { Column } from '../core/catalog.js'
 import { compareValues, paramText, tupleKey, valueKey, type HiddenValue } from '../core/types.js'
-import { PRECISION_BUDGET, type Change, type Row } from '../core/vocabulary.js'
+import { PRECISION_BUDGET, type Change, type Row, type Rows } from '../core/vocabulary.js'
 import { assert } from '../util/assert.js'
 import { isTrue, mayBeTrue } from './condition.js'
 import { SEED_LIMIT } from './instrument.js'
@@ -82,7 +82,7 @@ class LiveRead {
   /** The statement's result: its rows' hidden columns as text, one array per row (another value is unknown:
    *  `Dialect.text()`); the rows of the shape's `state` query, when it ran; and its operands' values, when they weren't
    *  known. */
-  resolve(hiddenRows: unknown[][] | undefined, state?: (string | null)[][], operands?: readonly OperandValue[]): void {
+  resolve(hiddenRows: unknown[][] | undefined, state?: Rows, operands?: readonly OperandValue[]): void {
     this.operands ??= operands
     const { tally } = this.shape
     const rows = hiddenRows?.map((row) => row.map(textOf))

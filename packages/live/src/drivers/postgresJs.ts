@@ -1,7 +1,7 @@
 export { capturePostgresJs, isPostgresJs, postgresJsConnectionTarget }
 export type { PostgresJsClient }
 
-import { HIDDEN_PREFIX } from '../core/vocabulary.js'
+import { HIDDEN_PREFIX, type Rows } from '../core/vocabulary.js'
 import { runFollowUps, settleUnavailable } from '../engine/followUps.js'
 import type { LiveDatabase, AppStatement } from '../engine/liveDatabase.js'
 import { copyRows } from '../engine/sharedReads.js'
@@ -355,7 +355,7 @@ function asOneText(results: Result[]): Result {
   return (merged.length === 1 ? merged[0] : merged) as Result
 }
 
-function takeHidden(query: Query, result: Result, statement: AppStatement): (string | null)[][] {
+function takeHidden(query: Query, result: Result, statement: AppStatement): Rows {
   if (statement.hiddenColumns === 0 || !Array.isArray(result)) return []
   // The columns array is the prepared statement's own: the next run parses rows by it.
   const columns = [...(result.columns ?? [])]
@@ -383,8 +383,8 @@ function copyResult(result: Result): Result | undefined {
 }
 
 /** Sends a query of ours on `sql`: its rows, as arrays of text. */
-function oursOn(sql: PostgresJs): (text: string, values?: unknown[]) => Promise<(string | null)[][]> {
-  return async (text, values) => (await ours(sql, text, values)) as unknown[] as (string | null)[][]
+function oursOn(sql: PostgresJs): (text: string, values?: unknown[]) => Promise<Rows> {
+  return async (text, values) => (await ours(sql, text, values)) as unknown[] as Rows
 }
 
 function ours(sql: PostgresJs, text: string, values: unknown[] = []): Query {

@@ -5,7 +5,7 @@ import type { BroadcastTransport } from 'telefunc'
 import { hostLocal } from 'telefunc/__internal'
 import { accessAnswered, type Catalog, type RoleAccess } from '../core/catalog.js'
 import { tablesChangedBy, type Cascade } from '../core/effects.js'
-import { coarsen, PRECISION_BUDGET, type Change } from '../core/vocabulary.js'
+import { coarsen, PRECISION_BUDGET, type Change, type Rows } from '../core/vocabulary.js'
 import { ChangeFeed, type Watching } from '../feed/changeFeed.js'
 import { operandValues, type OperandValue } from '../match/operands.js'
 import type { ReadShape } from '../match/readShape.js'
@@ -72,7 +72,7 @@ type AppStatement = {
    *  them a batch at a time past `PRECISION_BUDGET` (`keepHiddenValues()`): a write then changed what it may have
    *  changed. `command`: the command tag Postgres answered, when the driver tells (a
    *  `COMMIT` that rolled back answers `ROLLBACK`). */
-  succeeded(hiddenRows: (string | null)[][] | undefined, command?: string): FollowUp[]
+  succeeded(hiddenRows: Rows | undefined, command?: string): FollowUp[]
   failed(): FollowUp[]
   /** A query of ours to send on the connection first.
    *  - `reads`: right before `text`, in the same transaction with nothing between: its rows go to `done` before
@@ -118,9 +118,7 @@ type Sharing = { rowForm: string; reservation?: Reservation }
 type Reservation = { read: WatchedRead; lead: ReturnType<SharedReads['lead']>; generation: number; failed(): void }
 
 /** A query whose rows (each value as text, in an array) go to `done`; `undefined` when it failed. */
-type FollowUp = { text: string; values: unknown[]; done(rows: (string | null)[][] | undefined): void }
-
-type Rows = (string | null)[][]
+type FollowUp = { text: string; values: unknown[]; done(rows: Rows | undefined): void }
 
 /** A statement of the app's as it was called: its text, and the values of its parameters. */
 type Sql = { text: string; values: readonly unknown[] }

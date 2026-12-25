@@ -1,6 +1,7 @@
 export { capturePglite, isPglite }
 export type { Pglite }
 
+import type { Rows } from '../core/vocabulary.js'
 import type { LiveDatabase, AppStatement } from '../engine/liveDatabase.js'
 import { runFollowUps, settleUnavailable } from '../engine/followUps.js'
 import { copyRows } from '../engine/sharedReads.js'
@@ -109,8 +110,7 @@ function captureExecutor(executor: Executor, isStarting: () => boolean, captured
     await live.ready(connection, async (text) => firstValue(await query(text)))
   }
   /** Queued on the database now: it runs before anything the caller sends next. */
-  const arrays = async (text: string, values: unknown[]) =>
-    (await query(text, values, ARRAYS)).rows as (string | null)[][]
+  const arrays = async (text: string, values: unknown[]) => (await query(text, values, ARRAYS)).rows as Rows
   executor.query = (text, params = [], options) => {
     if (isStarting()) return query(text, params, options)
     return turns.take(executor, (planned) => runQuery(text, params, options, planned))
@@ -178,8 +178,8 @@ function captureExecutor(executor: Executor, isStarting: () => boolean, captured
 }
 
 /** Sends a query of ours through `query`: its rows, as arrays of text. */
-function oursThrough(query: Executor['query']): (text: string) => Promise<(string | null)[][]> {
-  return async (text) => (await query(text, [], ARRAYS)).rows as (string | null)[][]
+function oursThrough(query: Executor['query']): (text: string) => Promise<Rows> {
+  return async (text) => (await query(text, [], ARRAYS)).rows as Rows
 }
 
 async function run<T>(statement: AppStatement, send: () => Promise<T>): Promise<T> {

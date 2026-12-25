@@ -1,6 +1,7 @@
 export { WatchedRead, SharedReads, keyOfValues, copyRows }
 export type { Joined }
 
+import type { Rows } from '../core/vocabulary.js'
 import type { LiveQuery, QueryWatch } from './liveQuery.js'
 import type { Watching } from '../feed/changeFeed.js'
 import { LiveRead } from '../match/liveRead.js'
@@ -43,11 +44,7 @@ class WatchedRead {
   }
 
   /** The statement's result (`LiveRead.resolve()`); with its operands' values, the read is filed by them. */
-  resolve(
-    hiddenRows: (string | null)[][] | undefined,
-    state?: (string | null)[][],
-    operands?: readonly OperandValue[],
-  ): void {
+  resolve(hiddenRows: Rows | undefined, state?: Rows, operands?: readonly OperandValue[]): void {
     const known = this.read.operands !== undefined
     this.read.resolve(hiddenRows, state, operands)
     if (!known && operands) this.router.refile(this.read)

@@ -5,13 +5,11 @@ export { returnedChanges, pairedChanges, cascadedDeletes, cascadeChanges, withCo
 import { getOrCreate } from 'telefunc/__internal'
 import type { Table } from '../core/catalog.js'
 import type { Cascade } from '../core/effects.js'
-import { HIDDEN_PREFIX, rowOf, type Change, type Row } from '../core/vocabulary.js'
+import { HIDDEN_PREFIX, rowOf, type Change, type Row, type Rows } from '../core/vocabulary.js'
 import { assert } from '../util/assert.js'
 import { unknownChanges } from './decide.js'
 import type { FollowUp } from './liveDatabase.js'
 import type { WritePlan } from './plan.js'
-
-type Rows = (string | null)[][]
 
 /** The changes of a write whose `RETURNING` gives all it knows of its rows. */
 function returnedChanges(plan: WritePlan, rows: Rows): Change[] {

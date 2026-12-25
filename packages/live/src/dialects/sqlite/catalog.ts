@@ -5,7 +5,7 @@ import { callsVolatile, union } from '../../core/catalog.js'
 import { tablesChangedBy } from '../../core/effects.js'
 import { names, quote, sqlString, tablesIn, walk, type Node } from '../../core/tree.js'
 import { foldAscii } from '../../core/types.js'
-import { rowOf, type Change, type TableSet } from '../../core/vocabulary.js'
+import { rowOf, type Change, type Rows, type TableSet } from '../../core/vocabulary.js'
 import { assert } from '../../util/assert.js'
 import { SQLITE, tokensOf } from './dialect.js'
 import { AGGREGATES, CannotLower, identifier, Lowering, objectName, variant, writeTarget } from './lower.js'
@@ -425,7 +425,7 @@ function changeLogSetup(catalog: Catalog, ours: string[]): string[] {
 
 /** The changes `READ_CHANGES` gave after the count `after`; `undefined` past `LOGGED_ROWS`, or when the log may no
  *  longer hold some of them. */
-function changesOfLog(rows: (string | null)[][], after: number, catalog: Catalog): Change[] | undefined {
+function changesOfLog(rows: Rows, after: number, catalog: Catalog): Change[] | undefined {
   const last = rows.at(-1)
   if (rows.length > LOGGED_ROWS || (last && Number(last[0]) - after > LOGGED_CHANGES)) return undefined
   return rows.map(([, table, kind, old, now]): Change => {

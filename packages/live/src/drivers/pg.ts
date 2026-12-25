@@ -2,7 +2,7 @@ export { capturePg, pgConnectionTarget }
 export type { PgPool, PgClient }
 
 import { AsyncResource } from 'node:async_hooks'
-import { HIDDEN_PREFIX } from '../core/vocabulary.js'
+import { HIDDEN_PREFIX, type Rows } from '../core/vocabulary.js'
 import { runFollowUps, settleUnavailable } from '../engine/followUps.js'
 import type { FollowUp, LiveDatabase, Reservation, AppStatement } from '../engine/liveDatabase.js'
 import { assert, assertUsage } from '../util/assert.js'
@@ -348,8 +348,8 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
   }
 
   /** Sends a query of ours: its rows, as arrays of text. */
-  async function arrays(text: string, values: unknown[] = []): Promise<(string | null)[][]> {
-    return ((await query({ text, values, rowMode: 'array' })) as PgResult).rows as (string | null)[][]
+  async function arrays(text: string, values: unknown[] = []): Promise<Rows> {
+    return ((await query({ text, values, rowMode: 'array' })) as PgResult).rows as Rows
   }
 
   function submit(submittable: Submittable): Submittable {
@@ -417,7 +417,7 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
     const commandComplete = cursor.handleCommandComplete.bind(cursor)
     let statement: AppStatement | undefined
     let hidden: string[] = []
-    let hiddenRows: (string | null)[][] | undefined = []
+    let hiddenRows: Rows | undefined = []
     let visible: (result: PgResult) => PgResult = (result) => result
     /** Postgres runs a write to its end on the first read, and gives its rows a batch at a time: closed before its
      *  last ones, the rows it changed are unknown. */

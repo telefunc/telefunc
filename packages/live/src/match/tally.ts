@@ -2,7 +2,7 @@ export { Tally }
 
 import type { Column } from '../core/catalog.js'
 import { compareValues, tupleKey, valueKey, type HiddenValue } from '../core/types.js'
-import { PRECISION_BUDGET, type Row } from '../core/vocabulary.js'
+import { PRECISION_BUDGET, type Row, type Rows } from '../core/vocabulary.js'
 import { assert } from '../util/assert.js'
 import { and, FALSE, isTrue, mayBeTrue, not, NULL, or, satisfies, TRUE, type Truth } from './condition.js'
 import type { OperandValue } from './operands.js'
@@ -51,7 +51,7 @@ class Tally {
     shape: TallyShape,
     operands: readonly OperandValue[],
     hiddenRows: HiddenValue[][],
-    countRows: (string | null)[][],
+    countRows: Rows,
   ): Tally | undefined {
     if (countRows.length > PRECISION_BUDGET) return undefined
     const tally = new Tally(shape, operands)

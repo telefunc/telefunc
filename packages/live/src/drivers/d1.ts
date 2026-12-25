@@ -1,6 +1,7 @@
 export { captureD1, isD1 }
 export type { D1 }
 
+import type { Rows } from '../core/vocabulary.js'
 import { assert, assertUsage } from '../util/assert.js'
 import { readsFirst, runFollowUps, settleUnavailable } from '../engine/followUps.js'
 import type { FollowUp, LiveDatabase, AppStatement, Positional } from '../engine/liveDatabase.js'
@@ -78,7 +79,7 @@ function captureSession(session: D1Session, db: D1, live: LiveDatabase): () => P
   const arrays = async (text: string, values: unknown[]) =>
     (await prepare(text)
       .bind(...values)
-      .raw()) as (string | null)[][]
+      .raw()) as Rows
   const ours = ({ text, values }: FollowUp) => prepare(text).bind(...values)
   /** The statement `planned` as sent: our text, with the values it takes. */
   const sent = (planned: AppStatement, values: unknown[]) => prepare(planned.text).bind(...(planned.values ?? values))
@@ -197,6 +198,6 @@ function captureSession(session: D1Session, db: D1, live: LiveDatabase): () => P
 }
 
 /** A result's rows as arrays of their values (a query of ours names each of its columns once). */
-function rowsOf(result: D1Result): (string | null)[][] {
+function rowsOf(result: D1Result): Rows {
   return result.results.map((row) => Object.values(row as object))
 }

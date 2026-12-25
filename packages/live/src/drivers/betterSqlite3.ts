@@ -1,6 +1,7 @@
 export { captureBetterSqlite3, isBetterSqlite3 }
 export type { BetterSqlite3 }
 
+import type { Rows } from '../core/vocabulary.js'
 import { planPragma } from '../dialects/sqlite/plan.js'
 import type { LiveDatabase } from '../engine/liveDatabase.js'
 import { captureSyncSqlite, type RowsKind, type TransactionFunction } from './syncSqlite.js'
@@ -50,7 +51,7 @@ function captureBetterSqlite3(db: BetterSqlite3, live: LiveDatabase): void {
       rows: (text, values) =>
         prepare(text)
           .raw()
-          .all(...values) as (string | null)[][],
+          .all(...values) as Rows,
       exec,
     },
     live,

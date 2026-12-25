@@ -1,6 +1,7 @@
 export { captureLibsql, isLibsql }
 export type { Libsql }
 
+import type { Rows } from '../core/vocabulary.js'
 import { assert, assertUsage } from '../util/assert.js'
 import { readsFirst, runFollowUps, settleUnavailable } from '../engine/followUps.js'
 import type { FollowUp, LiveDatabase, AppStatement } from '../engine/liveDatabase.js'
@@ -248,8 +249,6 @@ function captureTransaction(tx: Transaction, live: LiveDatabase): void {
     }
   }
 }
-
-type Rows = (string | null)[][]
 
 /** How to load what capturing needs, through `execute` on `connection`. */
 function readyThrough(live: LiveDatabase, connection: object, execute: (statement: InStatement) => Promise<ResultSet>) {

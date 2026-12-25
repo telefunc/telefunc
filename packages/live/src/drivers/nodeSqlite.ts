@@ -1,5 +1,6 @@
 export { liveDatabaseOfFile }
 
+import type { Rows } from '../core/vocabulary.js'
 import { LOGGED_SQLITE_ENGINE } from '../dialects/sqlite/engine.js'
 import { builtin } from '../util/builtin.js'
 import { LiveDatabase, type LiveOptions } from '../engine/liveDatabase.js'
@@ -108,7 +109,7 @@ function captureConnection(
       rows: (text, values) => {
         const prepared = ours(text)
         prepared.setReturnArrays(true)
-        return prepared.all(...values) as (string | null)[][]
+        return prepared.all(...values) as Rows
       },
       exec: (text) => exec.call(db, text),
     },
