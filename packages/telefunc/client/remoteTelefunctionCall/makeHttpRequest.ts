@@ -45,7 +45,7 @@ async function makeHttpRequest(callContext: {
   connectionKey?: string
   channelIdleTimeout?: number
 }): Promise<unknown> {
-  if (callContext.usesChannels) {
+  if (callContext.usesChannels && callContext.session.loading) {
     // Long calls sent first could hold all the browser's sockets to the host, which the download then waits for.
     await callContext.abort.race(callContext.session.connectionsLoaded())
   }

@@ -38,7 +38,12 @@ class Session {
     return (this.registry ??= this.perCall ? getRequestGcRegistry() : getGcRegistry())
   }
 
-  /** Settles once its connections have loaded their code. */
+  /** A connection's code is still loading. */
+  get loading(): boolean {
+    return [...this.connections.values()].some((connection) => connection.loading)
+  }
+
+  /** Settles once its connections have loaded their code, and rejects where one can't. */
   async connectionsLoaded(): Promise<void> {
     const connections = [...this.connections.values()]
     await Promise.all(connections.map((connection) => connection.loaded))
