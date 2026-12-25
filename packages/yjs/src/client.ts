@@ -15,7 +15,14 @@ const docReviver: ReviverType<DocContract, ClientReviverContext> = {
     Y.applyUpdate(doc, update, channel)
 
     doc.on('update', (update, origin) => {
-      if (origin !== channel && !channel.isClosed) void channel.sendBinary(updateMessage(update))
+      if (origin === channel || channel.isClosed) return
+      try {
+        void channel.sendBinary(updateMessage(update))
+      } catch (err) {
+        // Too large to send: the page's later edits build on this one, so none would arrive
+        channel.abort()
+        throw err
+      }
     })
     channel.listenBinary(
       whileHeld(doc, (doc, message) => {
