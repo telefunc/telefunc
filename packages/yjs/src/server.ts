@@ -14,8 +14,14 @@ const docReplacer: ReplacerType<DocContract, ServerReplacerContext> = {
     const channel = context.createChannel()
     const serverDoc = ServerDoc.of(doc)
     serverDoc.connect(channel, { readOnly: isReadOnly(doc) })
+    const metadata: DocContract['metadata'] = {
+      channelId: channel.id,
+      guid: doc.guid,
+      update: Y.encodeStateAsUpdate(serverDoc.doc),
+    }
+    if (context.maxFrameBytes) metadata.maxFrameBytes = context.maxFrameBytes
     return {
-      metadata: { channelId: channel.id, guid: doc.guid, update: Y.encodeStateAsUpdate(serverDoc.doc) },
+      metadata,
       async close() {
         await channel.close()
       },

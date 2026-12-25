@@ -9,9 +9,9 @@ import { whileHeld } from './whileHeld.js'
 
 const docReviver: ReviverType<DocContract, ClientReviverContext> = {
   prefix: DOC_PREFIX,
-  revive({ channelId, guid, update }, context) {
+  revive({ channelId, guid, update, maxFrameBytes }, context) {
     const doc = new Y.Doc({ guid })
-    const channel = context.createChannel({ channelId })
+    const channel = context.createChannel({ channelId, maxFrameBytes })
     Y.applyUpdate(doc, update, channel)
 
     doc.on('update', (update, origin) => {
