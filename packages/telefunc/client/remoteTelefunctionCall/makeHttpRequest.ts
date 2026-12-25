@@ -13,6 +13,7 @@ import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
 import type { CloseHandler } from '../close.js'
 import type { CallAbort } from './CallAbort.js'
 import { ConnectionError } from '../ConnectionError.js'
+import { ClientConnection } from '../../wire-protocol/channel/client/ClientConnection.js'
 import type { Session } from '../../wire-protocol/channel/client/Session.js'
 import { SESSION_HOME_HEADER, type ChannelTransports } from '../../wire-protocol/constants.js'
 import {
@@ -45,7 +46,7 @@ async function makeHttpRequest(callContext: {
   connectionKey?: string
   channelIdleTimeout?: number
 }): Promise<unknown> {
-  if (callContext.usesChannels && callContext.session.loading) {
+  if (callContext.usesChannels && !ClientConnection.codeLoaded) {
     // Long calls sent first could hold all the browser's sockets to the host, which the download then waits for.
     await callContext.abort.race(callContext.session.connectionsLoaded())
   }

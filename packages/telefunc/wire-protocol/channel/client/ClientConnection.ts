@@ -188,6 +188,9 @@ type LifecycleState = { tag: 'loading' } | { tag: 'loaded'; lifecycle: WireLifec
 /** What a session's channels send through: it encodes their frames and queues them for its wire, which may still be
  *  loading. */
 class ClientConnection implements MuxConnection, WireLifecycleOwner {
+  /** `WireLifecycle.js` has loaded: a connection opened from then on downloads nothing. */
+  static codeLoaded = false
+
   static getOrCreate(channel: MuxChannel, options: ClientConnectionOptions): ClientConnection {
     // `connectionKey` opts callers out of the shared connection without the server seeing it.
     const key = `${options.transports.join(',')}|${options.connectionKey ?? ''}`
@@ -230,6 +233,7 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
     let Lifecycle: typeof WireLifecycle
     try {
       Lifecycle = (await import('./WireLifecycle.js')).WireLifecycle
+      ClientConnection.codeLoaded = true
     } catch (cause) {
       this.onDisposed()
       const err = new NetworkError("Couldn't load the code of the channels' connection, reload the page", true, {
