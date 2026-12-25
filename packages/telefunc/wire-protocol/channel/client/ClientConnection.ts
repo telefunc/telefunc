@@ -28,7 +28,6 @@ import type { Heartbeat } from './Heartbeat.js'
 import type { AbortReasonLimit } from '../channel.js'
 import { WIRE_ERROR_CODE } from '../../wire/tags.js'
 import { HEADER } from '../../wire/header.js'
-import { raceTimeout } from '../../../utils/raceTimeout.js'
 import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
 import { ChannelTable } from './ChannelTable.js'
 import { ReplayBuffer } from './ReplayBuffer.js'
@@ -230,7 +229,7 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
   private async connect(options: ClientConnectionOptions): Promise<void> {
     let Lifecycle: typeof WireLifecycle
     try {
-      Lifecycle = await loadLifecycle()
+      Lifecycle = (await import('./WireLifecycle.js')).WireLifecycle
     } catch (cause) {
       this.onDisposed()
       const err = new NetworkError("Couldn't load the code of the channels' connection, reload the page", true, {
@@ -398,12 +397,4 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
   wantSettled(channel: MuxChannel): void {
     this.session.wanting.delete(channel)
   }
-}
-
-/** A download that hangs fails like one the server refuses. */
-async function loadLifecycle(): Promise<typeof WireLifecycle> {
-  const module = await raceTimeout(import('./WireLifecycle.js'), CHANNEL_RECONNECT_TIMEOUT_MS, () => {
-    throw new Error('Timed out')
-  })
-  return module.WireLifecycle
 }
