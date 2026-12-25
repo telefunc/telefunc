@@ -6,6 +6,7 @@ import { throwAbortError } from '../../../../client/remoteTelefunctionCall/error
 import { throwStreamError } from '../../streamError.js'
 import { SseEvents } from '../../../wire/SseEvents.js'
 import { assert } from '../../../../utils/assert.js'
+import { ConnectionError } from '../../../../client/ConnectionError.js'
 import type { CallAbort } from '../../../../client/remoteTelefunctionCall/CallAbort.js'
 
 const EMPTY = new Uint8Array(0)
@@ -104,24 +105,16 @@ class InlineStreamReader {
 
   /** The body's next chunk. Throws when the body fails or ends before the frame. */
   private async readNextChunk(): Promise<OrCancelled<Uint8Array<ArrayBuffer>>> {
-    let readError: unknown
     try {
       const { done, value } = await this.reader.read()
       if (!done) return value
-    } catch (err) {
-      readError = err
+    } catch {
+      // The connection was lost: thrown below, unless the call was aborted or cancelled.
     }
     if (this.callContext.abort.signal.aborted) {
       throwAbortError(this.callContext.telefunctionName, this.callContext.telefuncFilePath, undefined)
     }
     if (this.cancelled) return CANCELLED
-    throw (
-      readError ??
-      new Error(
-        this.sse === null
-          ? 'Connection lost — the server closed the stream before all data was received.'
-          : 'Connection lost — server closed the SSE stream before all data was received.',
-      )
-    )
+    throw new ConnectionError('Connection lost before all data was received.')
   }
 }
