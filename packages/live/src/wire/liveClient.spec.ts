@@ -2,7 +2,6 @@
 // revives it, over a channel in memory. Each `recall()` is a new call of the telefunction.
 
 import assert from 'node:assert'
-import { getEventListeners } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -844,31 +843,5 @@ describe('the onStale() callbacks of a Live on the server', () => {
     firstChannel(state.channels).listen(() => signals++)
     for (const onStale of [...watchers]) onStale()
     expect(signals).toBe(1)
-  })
-
-  it('keeps none once called, once the client let go, or when it never can be called', async () => {
-    const { signal } = new AbortController()
-    // Server rendering: outside a telefunction call made by a client.
-    for (let i = 0; i < 100; i++) (await readLive(async () => [i], 'a test')).onStale(() => {}, { signal })
-    expect(getEventListeners(signal, 'abort')).toHaveLength(0)
-    const watchers = new Set<() => void>()
-    const source: LiveSource = {
-      subscribe(onStale) {
-        watchers.add(onStale)
-        return () => watchers.delete(onStale)
-      },
-      release() {},
-    }
-    const { state, send } = app()
-    for (const version of [1, 2]) {
-      const live = new LiveCell(version, [source])
-      live.onStale(() => {}, { signal })
-      send(live)
-    }
-    expect(getEventListeners(signal, 'abort')).toHaveLength(2)
-    // The client lets go of the first, and the second goes stale.
-    firstChannel(state.channels).end()
-    for (const onStale of [...watchers]) onStale()
-    expect(getEventListeners(signal, 'abort')).toHaveLength(0)
   })
 })

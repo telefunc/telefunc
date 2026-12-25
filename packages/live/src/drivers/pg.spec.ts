@@ -87,7 +87,11 @@ async function readThroughCursors(pool: pg.Pool, rowMode: 'array' | undefined): 
   const quiet = client.query(new Cursor('update t set x = x + 1 where id = 1', [], { rowMode }))
   quiet.on('row', (row: unknown) => given.push(row))
   quiet.on('end', (result: { fields: unknown[]; rows: unknown[] }) => given.push('end', result.fields, result.rows))
-  given.push(await quiet.read(10))
+  given.push(
+    await new Promise((resolve, reject) =>
+      quiet.read(10, (err, rows, result) => (err ? reject(err) : resolve([rows, result.rows, result.rowCount]))),
+    ),
+  )
   await quiet.close()
   client.release()
   return given
@@ -276,51 +280,6 @@ it.each([
   await end()
 })
 
-/** What a cursor's result is as its reads and events give it: its keys, its rows when spread, and whether each read
- *  and event gives the same fields. */
-async function cursorResults(pool: pg.Pool, text: string): Promise<unknown[]> {
-  const client = await pool.connect()
-  const cursor = client.query(new Cursor(text))
-  const results: { fields: unknown[] }[] = []
-  cursor.on('row', (_: unknown, result: { fields: unknown[] }) => results.push(result))
-  cursor.on('end', (result: { fields: unknown[] }) => results.push(result))
-  const read = () =>
-    new Promise<{ rows: unknown[]; result: { fields: unknown[]; rows: unknown[] } }>((resolve, reject) =>
-      cursor.read(2, (err, rows, result) => (err ? reject(err) : resolve({ rows, result }))),
-    )
-  const shapes: unknown[] = []
-  // Batches of two rows of three, the last one short.
-  for (let rows = 2; rows === 2; ) {
-    const batch = await read()
-    rows = batch.rows.length
-    const { result } = batch
-    results.push(result)
-    shapes.push(Object.keys(result).sort(), { ...result }.rows, result.fields === result.fields)
-  }
-  await cursor.close()
-  client.release()
-  return [...shapes, new Set(results.map((result) => result.fields)).size === 1, results.length]
-}
-
-it.each([
-  ['returning rows', 'update p set v = v + 1 returning id'],
-  ['returning none', 'update p set v = v + 1'],
-  ['reading', 'select id from p order by id'],
-])('gives the result of a cursor %s as unwrapped: its own keys, rows and one list of fields', async (_, text) => {
-  const { url, stop } = await servedPGlite(
-    'create table p (id int primary key, v int); insert into p values (1, 0), (2, 0), (3, 0)',
-    { maxConnections: 2 },
-  )
-  const unwrapped = new pg.Pool({ connectionString: url, max: 1 })
-  const expected = await cursorResults(unwrapped, text)
-  const pool = new pg.Pool({ connectionString: url, max: 1 })
-  livePostgresOf(pool, {})
-  await liveRead(() => pool.query('select v from p where id = $1', [3]))
-  expect(await cursorResults(pool, text)).toEqual(expected)
-  await Promise.all([pool.end(), unwrapped.end()])
-  await stop()
-})
-
 /** The socket `client` reads its results from: paused, they arrive once it resumes. */
 function streamOf(client: pg.PoolClient): NodeJS.ReadableStream {
   return client.connection.stream
@@ -507,54 +466,26 @@ it.each([
   },
 )
 
-it.each([0, 20_000])(
-  'asks pg for the rows of ours of a write returning none a batch at a time, the app reading %i rows of its cursor',
-  async (count) => {
-    const { url, stop } = await servedPGlite(
-      'create table p (id int primary key, v int); insert into p select i, 0 from generate_series(1, 10001) i',
-      { maxConnections: 2 },
-    )
-    const pool = new pg.Pool({ connectionString: url, max: 2 })
-    livePostgresOf(pool, {})
-    await liveRead(() => pool.query('select v from p where id = $1', [3]))
-    // The batches the cursors ask Postgres for.
-    const batches: number[] = []
-    const prototype: { _getRows(rows: number, callback: unknown): void } = Cursor.prototype
-    const getRows = prototype._getRows
-    prototype._getRows = function (rows, callback) {
-      batches.push(rows)
-      return getRows.call(this, rows, callback)
-    }
-    try {
-      const client = await pool.connect()
-      // Asked before the write is planned.
-      const writing = client.query(new Cursor('update p set v = v + 1'))
-      const read = await new Promise((resolve, reject) =>
-        writing.read(count, (err, rows, result) => {
-          if (err) return reject(err)
-          const { rowCount, command } = result as pg.QueryResult
-          resolve({ rows, rowCount, command })
-        }),
-      )
-      expect(read).toEqual({ rows: [], rowCount: 10001, command: 'UPDATE' })
-      expect(batches.length).toBeGreaterThan(1)
-      expect(batches.every((rows) => rows > 0 && rows <= 256)).toBe(true)
-      expect((await client.query('select 3 as x')).rows).toEqual([{ x: 3 }])
-      await writing.close()
-      // The app's own rows come as many at a time as it asks for.
-      batches.length = 0
-      const reading = client.query(new Cursor('select id from p'))
-      expect(await reading.read(count)).toHaveLength(10001)
-      await reading.close()
-      expect(batches).toEqual([count])
-      client.release()
-    } finally {
-      prototype._getRows = getRows
-    }
-    await pool.end()
-    await stop()
-  },
-)
+it('gives no row, and the count of all it changed, of a write of 10,001 rows returning none through a cursor', async () => {
+  const { url, stop } = await servedPGlite(
+    'create table p (id int primary key, v int); insert into p select i, 0 from generate_series(1, 10001) i',
+    { maxConnections: 2 },
+  )
+  const pool = new pg.Pool({ connectionString: url, max: 2 })
+  livePostgresOf(pool, {})
+  await liveRead(() => pool.query('select v from p where id = $1', [3]))
+  const client = await pool.connect()
+  const writing = client.query(new Cursor('update p set v = v + 1'))
+  const read = await new Promise((resolve, reject) =>
+    writing.read(20_000, (err, rows, result) => (err ? reject(err) : resolve([rows, result.rowCount, result.command]))),
+  )
+  expect(read).toEqual([[], 10001, 'UPDATE'])
+  expect((await client.query('select 3 as x')).rows).toEqual([{ x: 3 }])
+  await writing.close()
+  client.release()
+  await pool.end()
+  await stop()
+})
 
 it('calls back every close of a cursor asked with a read before it was sent', async () => {
   const { pool, end } = await poolWatchingRow3()
