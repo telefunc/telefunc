@@ -60,8 +60,8 @@ class ServerDoc {
     const senders = new Set(edits.map(({ origin }) => origin))
     const everyEdit = mergedMessage(edits)
     for (const page of this.pages) {
-      if (!senders.has(page)) send(page, everyEdit)
-      else if (senders.size > 1) send(page, mergedMessage(edits.filter(({ origin }) => origin !== page)))
+      if (!senders.has(page)) void send(page, everyEdit)
+      else if (senders.size > 1) void send(page, mergedMessage(edits.filter(({ origin }) => origin !== page)))
     }
     const local = edits.filter(({ origin }) => origin !== Broadcast)
     if (local.length > 0) this.otherServers.publish(mergedMessage(local))
@@ -116,6 +116,10 @@ function mergedMessage(edits: Edit[]): Uint8Array {
 }
 
 /** A page that can't be sent an edit would miss it for good, so it is told that the doc ended. */
-function send(page: Channel, message: Uint8Array): void {
-  page.sendBinary(message).catch(() => page.abort())
+async function send(page: Channel, message: Uint8Array): Promise<void> {
+  try {
+    await page.sendBinary(message)
+  } catch {
+    page.abort()
+  }
 }

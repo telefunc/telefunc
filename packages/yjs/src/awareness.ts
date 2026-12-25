@@ -54,7 +54,11 @@ function createAwareness(me: Me, doc: Y.Doc): Awareness {
       const inDoc = new Map<number, AwarenessState>()
       for (const { participant, state } of presence) {
         if (participant.id === me.id) continue
-        for (const [id, shownState] of Object.entries(state.awareness?.[guid] ?? {})) inDoc.set(Number(id), shownState)
+        for (const [key, shownState] of Object.entries(state.awareness?.[guid] ?? {})) {
+          const id = Number(key)
+          // A page can send any key, and lib0 never finishes writing `Infinity`
+          if (Number.isSafeInteger(id)) inDoc.set(id, shownState)
+        }
       }
       // Left there by an earlier `me` of this page, for as long as the room keeps it
       inDoc.delete(clientID)
