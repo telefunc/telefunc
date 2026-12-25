@@ -6,6 +6,7 @@ import contractJson from './prisma-sqlite-contract.json' with { type: 'json' }
 import { livePrisma } from '@telefunc/live/prisma/sqlite'
 import { ROLL_BACK, rolledBack } from './rollBack.ts'
 import type { OrmDriver } from './types.ts'
+import { insertTaggedUser } from '../rawReads.ts'
 import { NICKS } from '../sqliteSchema.ts'
 
 /** Prisma 8 on SQLite opens its own node:sqlite connections on `path`, one more per transaction. Shapes its API can't
@@ -152,11 +153,7 @@ function createPrismaSqlite(path: string): OrmDriver {
           await tx.orm.Tag.create({ todoId: 1000000, name: text })
         }),
       // A user with the id some tags' `todo_id` holds: it joins rows of `usersByTagTodo` as it's inserted.
-      insertTaggedUser: ({ text }) =>
-        raw(
-          db.raw
-            .sql`insert into users (id, name, team) select g.todo_id, ${text}, 1 from tags g where not exists (select 1 from users u where u.id = g.todo_id) order by g.todo_id desc limit 1`,
-        ),
+      insertTaggedUser: ({ text }) => raw(insertTaggedUser(db.raw.sql, text)),
       insertUser: ({ text, value }) =>
         User.create({ name: text, team: (value % 3) + 1, nick: NICKS[value % NICKS.length] }),
       txCommit: ({ todo, user, text }) =>

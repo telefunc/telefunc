@@ -6,6 +6,7 @@ import { jsonArrayFrom } from 'kysely/helpers/sqlite'
 import { liveKysely } from '@telefunc/live/kysely/sqlite'
 import { ROLL_BACK, rolledBack } from './rollBack.ts'
 import type { OrmDriver } from './types.ts'
+import { insertTaggedUser } from '../rawReads.ts'
 import { NICKS } from '../sqliteSchema.ts'
 
 function createKyselySqlite(client: BetterSqlite3.Database): OrmDriver {
@@ -258,10 +259,7 @@ function createKyselySqlite(client: BetterSqlite3.Database): OrmDriver {
           await tx.insertInto('tags').values({ todo_id: 1000000, name: text }).execute()
         }),
       // A user with the id some tags' `todo_id` holds: it joins rows of `usersByTagTodo` as it's inserted.
-      insertTaggedUser: ({ text }) =>
-        sql`insert into users (id, name, team) select g.todo_id, ${text}, 1 from tags g where not exists (select 1 from users u where u.id = g.todo_id) order by g.todo_id desc limit 1`.execute(
-          db,
-        ),
+      insertTaggedUser: ({ text }) => insertTaggedUser(sql, text).execute(db),
       insertUser: ({ text, value }) =>
         db
           .insertInto('users')

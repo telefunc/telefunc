@@ -23,7 +23,7 @@ import {
 } from 'drizzle-orm'
 import { except, integer, real, sqliteTable, text, union } from 'drizzle-orm/sqlite-core'
 import { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
-import { RAW_READS, rawReads, SQLITE_RAW_READS } from '../rawReads.ts'
+import { insertTaggedUser, RAW_READS, rawReads, SQLITE_RAW_READS } from '../rawReads.ts'
 import { failsNotNull, ranAnyway, refusedNotNull, rolledBack, SKIPPED } from './rollBack.ts'
 import type { OrmDriver } from './types.ts'
 import { NICKS } from '../sqliteSchema.ts'
@@ -350,10 +350,7 @@ function createDrizzleSqlite(
           for (const insert of orphanTag(tx, text)) insert.run()
         }),
       // A user with the id some tags' `todo_id` holds: it joins rows of `usersByTagTodo` as it's inserted.
-      insertTaggedUser: ({ text }) =>
-        db.run(
-          sql`insert into users (id, name, team) select g.todo_id, ${text}, 1 from tags g where not exists (select 1 from users u where u.id = g.todo_id) order by g.todo_id desc limit 1`,
-        ),
+      insertTaggedUser: ({ text }) => db.run(insertTaggedUser(sql, text)),
       // Two statements in one text: run as written.
       deleteUserRaw: ({ user }) => exec(`delete from users where id = ${Number(user)}; select 1`),
       insertUser: ({ text, value }) =>

@@ -131,7 +131,7 @@ describe('a live read on a transport confirming its listeners later', () => {
 })
 
 describe('two in-memory PGlite databases', () => {
-  it("announce a write to one to the other's reads", async () => {
+  it("don't announce a write to one to the other's reads", async () => {
     const [one, other] = await Promise.all([emptyPGlite(), emptyPGlite()])
     for (const pglite of [one, other]) {
       await pglite.exec("create table t (id int primary key, x text); insert into t values (1, 'a')")
