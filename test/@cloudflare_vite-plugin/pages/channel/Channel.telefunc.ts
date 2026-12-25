@@ -9,9 +9,11 @@ type ServerToClient = (msg: ServerMessage) => void
 
 async function onChannelInit() {
   const chat = new Channel<ClientToServer, ServerToClient>()
+  // Names this channel in its close, apart from another page's.
+  let lastEcho = ''
   chat.onClose(() => {
     clearInterval(intervalId)
-    console.log('[server] channel closed')
+    console.log('[server] channel closed after:', lastEcho)
   })
   chat.onOpen(() => {
     console.log('[server] channel opened')
@@ -30,6 +32,7 @@ async function onChannelInit() {
     }
     console.log('[server] received:', msg)
     if (msg.type === 'echo') {
+      lastEcho = msg.text.slice(0, 40)
       chat.send({ type: 'echo', text: msg.text })
     }
     if (msg.type === 'ping') {

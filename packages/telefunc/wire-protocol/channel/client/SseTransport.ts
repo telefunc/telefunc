@@ -24,11 +24,12 @@ import {
   encodeSseRequest,
   encodeSseRequestMetadata,
 } from '../../wire/envelope.js'
-import { createPushReadableStream, type PushReadableStream } from '../../../utils/pushReadableStream.js'
+import type { PushReadableStream } from '../../../utils/pushReadableStream.js'
 import { PathEstimate } from '../../flowControl/PathEstimate.js'
 import { countsFrontier, eventBytes, recordBytes } from '../../wire/carrierBytes.js'
-import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../../wire/requestKind.js'
+import { REQUEST_KIND } from '../../wire/requestKind.js'
 import type { Session } from './Session.js'
+import { answerOf, openStreamUpload, postAndRead, postWire, type StreamUpload, type WireRequests } from './postWire.js'
 import { decode, encode, isOneFrame, messageFrames, type DecodedFrame } from '../../wire/frame.js'
 import { Fragments } from '../../wire/fragments.js'
 import { StreamSender } from '../../wire/StreamSender.js'
@@ -43,10 +44,10 @@ import { Fifo } from '../../../utils/Fifo.js'
 import { randomUuid } from '../../../utils/randomUuid.js'
 import { reportUncaught } from '../../../utils/reportUncaught.js'
 import type { OutboundFrame, OutboundFrameKind } from './ClientConnection.js'
-import type { SseTransportOwner, TransportEnd } from './WireLifecycle.js'
+import type { SseTransportOwner } from './WireLifecycle.js'
 import type { UpgradeSource } from './Upgrade.js'
 import type { Heartbeat } from './Heartbeat.js'
-import { asksLater, endOfWire, readAnswer, telefuncEndOf, type HttpAnswer } from './readAnswer.js'
+import { asksLater, endOfWire, readAnswer, telefuncEndOf, type HttpAnswer, type TransportEnd } from './readAnswer.js'
 
 type OutboxEntry = { frame: Uint8Array<ArrayBuffer>; deadline: number }
 
@@ -58,14 +59,9 @@ type SseInitialBatchStage = {
   movedBufferedFrames: OutboundFrame[]
 }
 
-/** A wire's streaming upload POST: its body, what aborts it alone, and its end: its answer, null where none came. */
-type StreamUpload = {
-  body: PushReadableStream<Uint8Array<ArrayBuffer>>
-  abort: AbortController
-  ended: Promise<HttpAnswer | null>
-  /** What sends the wire's frames on it, as the request reads them and the path's room allows. */
-  sender: StreamSender
-}
+/** A wire's streaming upload POST, and what sends the wire's frames on it, as the request
+ *  reads them and the path's room allows. */
+type SseStreamUpload = StreamUpload & { sender: StreamSender }
 
 type SseEventStreamReader = ReturnType<typeof createSseEventStreamReader>
 
@@ -105,9 +101,8 @@ type SseTransportOptions = {
 
 /** The SSE transport: an event stream down, batch POSTs or one streaming POST up. */
 class SseTransport implements UpgradeSource {
-  private readonly session: Session
   private readonly fetchImpl: typeof fetch
-  private readonly userHeaders: Record<string, string> | undefined
+  private readonly requests: WireRequests
   private readonly owner: SseTransportOwner
   readonly type = CHANNEL_TRANSPORT.SSE
   readonly carriesReconcileInOpen = true
@@ -188,15 +183,15 @@ class SseTransport implements UpgradeSource {
   /** Use batch POSTs until the upload is acknowledged and any outstanding batch finishes. */
   private streamRequest:
     | { tag: 'idle' }
-    | { tag: 'probing'; upload: StreamUpload }
-    | { tag: 'acknowledged'; upload: StreamUpload }
-    | { tag: 'active'; upload: StreamUpload }
+    | { tag: 'probing'; upload: SseStreamUpload }
+    | { tag: 'acknowledged'; upload: SseStreamUpload }
+    | { tag: 'active'; upload: SseStreamUpload }
     | { tag: 'failed' } = { tag: 'idle' }
 
   constructor({ session, fetchImpl, userHeaders, owner }: SseTransportOptions) {
-    this.session = session
     this.fetchImpl = fetchImpl
-    this.userHeaders = userHeaders
+    const url = () => session.requestUrl(REQUEST_KIND.SSE)
+    this.requests = { url, fetchImpl: this.fetchAndNoteSent, userHeaders }
     this.owner = owner
   }
 
@@ -401,7 +396,8 @@ class SseTransport implements UpgradeSource {
 
     // The event stream and the upload's probe go together; frames go in batch POSTs until the server acknowledges it.
     const openBody = encodeSseRequest({ connId: this.connId, streamResponse: true }, stage.initialFrames.map(frameOf))
-    const ssePromise = this.post(openBody, abortController.signal, { accept: 'text/event-stream' })
+    const { signal } = abortController
+    const ssePromise = postWire(this.requests, openBody, signal, { accept: 'text/event-stream' })
     const upload = this.streamRequest.tag === 'failed' ? null : this.openUpload(abortController)
     this.owner.onTransportReconcileSent(this, openBody.size)
 
@@ -477,29 +473,27 @@ class SseTransport implements UpgradeSource {
   }
 
   /** The streaming upload POST, its metadata alone, aborted with the wire's `abortController` or alone: the probe. */
-  private openUpload(abortController: AbortController): StreamUpload {
+  private openUpload(abortController: AbortController): SseStreamUpload {
     const { link } = this
     const abort = new AbortController()
     abortController.signal.addEventListener('abort', () => abort.abort(), { once: true })
+    // `streamRequest: true` has the server acknowledge the upload with a
+    // STREAM_REQUEST_OPEN_ACK on the event stream.
+    const metadata = { connId: this.connId, streamRequest: true } as const
     // As the request reads what it was handed, what it read left, and what waits for it goes;
     // out of the stream's own call, as it may be in the middle of a send.
-    const body = createPushReadableStream<Uint8Array<ArrayBuffer>>(undefined, () => {
+    const onRead = () => {
       if (abortController === this.transportAbort) this.heartbeat?.noteSent()
       queueMicrotask(() => this.onUploadRead(upload))
-    })
-    // Its metadata first, which the server classifies the POST by: `streamRequest: true` has it
-    // acknowledge the upload with a STREAM_REQUEST_OPEN_ACK on the event stream.
-    const asking = body.push(encodeSseRequestMetadata({ connId: this.connId, streamRequest: true }))
-    const fetch = this.postAndRead(body.readable, abort.signal, { duplex: 'half' })
+    }
+    const { upload: posted, asking } = openStreamUpload(this.requests, metadata, { abort, onRead })
     // The POST ends with its body or when cut on the way; `ended` handles its rejection if openStream exits. Its records
     // count toward what the server's receipts say it read, a batch POST's don't, as a POST tried again would count twice.
-    const upload: StreamUpload = {
-      body,
-      abort,
-      ended: answerOf(fetch),
+    const upload: SseStreamUpload = {
+      ...posted,
       sender: new StreamSender({
         path: link.path,
-        ...recordWriter(body),
+        ...recordWriter(posted.body),
         unitBytes: recordBytes,
         frameBytes: (size) => size - recordBytes(0),
         pingInterval: () => this.heartbeat?.intervalMs ?? CHANNEL_PING_INTERVAL_MS,
@@ -518,7 +512,7 @@ class SseTransport implements UpgradeSource {
   }
 
   /** The request read what `upload` was handed: what waits for it goes, then what waits for room above it. */
-  private onUploadRead(upload: StreamUpload): void {
+  private onUploadRead(upload: SseStreamUpload): void {
     this.uplinkMovedAt = performance.now()
     // A read that took a record's length asks before the rest of the record is in.
     if (upload.body.bufferedAmount > 0) return
@@ -528,7 +522,7 @@ class SseTransport implements UpgradeSource {
 
   /** The server acknowledged `upload`, the probe of the wire `abortController` aborts: what it reads from it reaches the
    *  server as it is sent. An acknowledgement on a wire the page left, or of a probe dropped, moves nothing. */
-  private acknowledgeUpload(upload: StreamUpload, abortController: AbortController): void {
+  private acknowledgeUpload(upload: SseStreamUpload, abortController: AbortController): void {
     const probing = this.streamRequest
     if (this.transportAbort !== abortController || probing.tag !== 'probing') return
     // A wire opens one probe.
@@ -556,7 +550,7 @@ class SseTransport implements UpgradeSource {
   }
 
   /** Fall back to batch POSTs when the upload ends before carrying frames, unless its answer requires a new wire. */
-  private async readUploadEnd(upload: StreamUpload, abortController: AbortController): Promise<void> {
+  private async readUploadEnd(upload: SseStreamUpload, abortController: AbortController): Promise<void> {
     const answer = await upload.ended
     const state = this.streamRequest
     if (this.transportAbort !== abortController || state.tag === 'idle' || state.tag === 'failed') return
@@ -1083,7 +1077,7 @@ class SseTransport implements UpgradeSource {
     const deadline = setTimeout(abort, SSE_POST_FLOOR_MS + (body.size * 1000) / SSE_POST_MIN_BYTES_PER_S)
     wireSignal.addEventListener('abort', abort, { once: true })
     try {
-      return await this.postAndRead(body, post.signal)
+      return await postAndRead(this.requests, body, post.signal)
     } finally {
       clearTimeout(deadline)
       wireSignal.removeEventListener('abort', abort)
@@ -1117,30 +1111,12 @@ class SseTransport implements UpgradeSource {
     this.pingHolds.add(timer)
   }
 
-  /** Every request this transport makes. Its senders differ only in what they send and what
-   *  a failure means to them, so that is all they say. */
-  private async post(
-    body: BodyInit,
-    signal: AbortSignal | undefined,
-    extra?: { accept?: string; duplex?: 'half' },
-  ): Promise<Response> {
-    const headers: Record<string, string> = {
-      ...this.userHeaders,
-      'Content-Type': 'application/octet-stream',
-      [REQUEST_KIND_HEADER]: REQUEST_KIND.SSE,
-    }
-    if (extra?.accept) headers.Accept = extra.accept
+  /** The page's fetch, for every request of this transport. The POST left once its answer came:
+   *  one stuck behind the browser's connection cap, or one that failed, sent nothing. One on a
+   *  wire the page left says nothing of the wire after it. */
+  private readonly fetchAndNoteSent: typeof fetch = async (input, init) => {
     const wire = this.transportAbort
-    const response = await this.fetchImpl(this.session.requestUrl(REQUEST_KIND.SSE), {
-      method: 'POST',
-      headers,
-      body,
-      signal,
-      // @ts-ignore duplex is not yet in TypeScript's RequestInit
-      duplex: extra?.duplex,
-    })
-    // The POST left once its answer came: one stuck behind the browser's connection cap, or one
-    // that failed, sent nothing. One on a wire the page left says nothing of the wire after it.
+    const response = await this.fetchImpl(input, init)
     if (wire === this.transportAbort) this.heartbeat?.noteSent()
     return response
   }
@@ -1153,13 +1129,6 @@ class SseTransport implements UpgradeSource {
     return wire === this.transportAbort ? answer : 'left'
   }
 
-  /** Chrome reports a POST whose response is left unread as canceled. */
-  private async postAndRead(body: BodyInit, signal: AbortSignal, extra?: { duplex: 'half' }): Promise<Response> {
-    const response = await this.post(body, signal, extra)
-    await response.arrayBuffer()
-    return response
-  }
-
   /** A PING that passes the POST out, alone. Its answer goes to the decision every POST's goes to: a refusal is counted
    *  (`onTransportRefused`), and ends the wire as a refused POST does. Only for the wire it went on, till its last frame
    *  went: from then, the wire's FIN tells whether it still delivers. A network failure is the heartbeat's deadline to
@@ -1169,7 +1138,7 @@ class SseTransport implements UpgradeSource {
     if (wire === null) return
     const sentAt = performance.now()
     const answer = await this.answerOn(
-      this.postAndRead(encodeSseRequest({ connId: this.connId }, [frame]), wire.signal),
+      postAndRead(this.requests, encodeSseRequest({ connId: this.connId }, [frame]), wire.signal),
       wire,
     )
     if (answer === 'left' || answer === null) return
@@ -1295,7 +1264,7 @@ class SseTransport implements UpgradeSource {
     for (const cb of this.drainCallbacks.splice(0)) cb()
   }
 
-  dispose(): void {
+  dispose(): boolean {
     const abortController = this.transportAbort
     this.resetOpenState()
     this.flushScheduler.cancel()
@@ -1309,6 +1278,7 @@ class SseTransport implements UpgradeSource {
     abortController?.abort()
     this.closeAbandonedTransport()
     this.settleDrained()
+    return false
   }
 
   // ── Persistent client→server stream-request POST (half-duplex streaming body) ──
@@ -1407,15 +1377,6 @@ function createSseEventStreamReader(
   }
 
   return { cancel, readNextEntry }
-}
-
-/** The answer to `request`, read; null where none came. */
-async function answerOf(request: Promise<Response>): Promise<HttpAnswer | null> {
-  try {
-    return readAnswer(await request, 'ok')
-  } catch {
-    return null
-  }
 }
 
 /** Why a wire ends whose batch POST got `answer`: null where none came, a dropped connection. */

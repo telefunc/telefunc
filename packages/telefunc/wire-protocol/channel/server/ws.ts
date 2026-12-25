@@ -23,17 +23,19 @@ function getTelefuncChannelOptions({
   terminate = (peer) => peer.terminate(),
   bufferedAmount = (peer) => peer.bufferedAmount,
   copiesOnSend,
+  uploadHome,
 }: {
   upgrade?: Hooks['upgrade']
   send?: (peer: Peer, frame: Uint8Array<ArrayBuffer>) => void
   terminate?: (peer: Peer) => void
   bufferedAmount?: (peer: Peer) => number | undefined
   copiesOnSend?: boolean
+  /** Set where a WebSocket's uplink can move to streaming POSTs: the home they go to. */
+  uploadHome?: (peer: Peer) => string | undefined
 } = {}) {
   enableWebSocket()
   const transport: ServerTransport<Peer> = {
-    /** Persistent bidirectional WebSocket: no out-of-band POSTs to route, so no need for a
-     *  connId-based reverse lookup. */
+    // The mux indexes SSE wires by connId. A WebSocket's uploads have their own index.
     getConnId: () => null,
     sendNow: send,
     type: CHANNEL_TRANSPORT.WS,
@@ -48,6 +50,7 @@ function getTelefuncChannelOptions({
       if (refusal === null) terminate(peer)
       else peer.close(WS_CLOSE_REFUSED, wireEnd(refusal))
     },
+    uploadHome,
   }
   // A hook's throw `ends` its peer where it isn't ending already: the mux's peer goes as
   // a loss, through the mux's one close, so that it can't cut an end already going. The
@@ -84,7 +87,7 @@ function getTelefuncChannelOptions({
     close: guardCrosswsHook(
       (peer, details: Parameters<Hooks['close']>[1]) => {
         if (details.code === WS_CLOSE_PAGE_LEFT) {
-          return getChannelMux().onWireClosed(peer, 'pageLeft')
+          return getChannelMux().onWirePageLeft(peer, details.reason)
         }
         return getChannelMux().onWireClosed(peer, 'transient')
       },

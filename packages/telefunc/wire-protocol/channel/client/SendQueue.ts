@@ -273,6 +273,15 @@ class SendQueue {
     return frames
   }
 
+  /** Appends to `frames` the sequenced frames it hasn't handed to the transport, each
+   *  channel's in order: what waits for the transport, then what it holds. */
+  appendUnhanded(frames: Uint8Array<ArrayBuffer>[]): void {
+    for (const { frame } of this.waiting) frames.push(frame)
+    for (const { frame, seq } of this.sendBuffer) {
+      if (seq !== undefined) frames.push(frame)
+    }
+  }
+
   /** Drop queued WANT frames already represented in RECONCILE. */
   dropWantFrames(wanting: Set<number>): void {
     this.awaitedPrefix = 0

@@ -1,7 +1,7 @@
 export { ChannelTable }
 export type { ChannelRecord, ClosedState }
 
-import type { ReplayBuffer } from './ReplayBuffer.js'
+import type { ReplayBuffer, ReplayEntry } from './ReplayBuffer.js'
 import type { MuxChannel } from './ClientConnection.js'
 import { assert } from '../../../utils/assert.js'
 import { seqNear, seqThrough } from '../../wire/seq.js'
@@ -131,6 +131,17 @@ class ChannelTable {
   /** The server has what the page sent on channel `ix` through `lastSeq`, which its replay lets go. */
   serverHasThrough(ix: number, lastSeq: number): void {
     this.records.get(ix)?.replay.acknowledge(lastSeq)
+  }
+
+  /** What the page sent that the server hasn't acknowledged, in the order the page handed
+   *  it. A channel the server ended, or whose replay let some go, adds none. */
+  unacknowledged(): Uint8Array<ArrayBuffer>[] {
+    const entries: ReplayEntry[] = []
+    for (const { replay } of this.records.values()) {
+      const unacknowledged = replay.getAfter(replay.acknowledged, replay.seq) ?? []
+      for (const entry of unacknowledged) entries.push(entry)
+    }
+    return entries.sort((a, b) => a.handed - b.handed).map(({ frame }) => frame)
   }
 
   /** Whether a RECONCILE lists it as `initial`: the server hasn't attached it yet. */

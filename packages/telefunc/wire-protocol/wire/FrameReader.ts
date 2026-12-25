@@ -1,9 +1,10 @@
-export { FrameReader, OversizeFrameError, ReadableChunks, StreamTruncatedError }
+export { FrameReader, OversizeFrameError, StreamTruncatedError, letGoAfter }
 export type { ChunkSource }
 
 import type { Readable } from 'node:stream'
 import { markErrorClass } from '../../shared/markErrorClass.js'
 import { assert } from '../../utils/assert.js'
+import { unrefTimer } from '../../utils/unrefTimer.js'
 import { concatAll, decodeU32 } from './envelope.js'
 import { releaseOrCancel } from '../../workarounds/workerdReaderReleaseLock.js'
 
@@ -238,6 +239,17 @@ class FrameReader {
     }
     return this.readExact(n)
   }
+}
+
+type UnreadBody = { discardRest(by: 'server'): Promise<void>; letGo(): void }
+
+/** Reads the rest of `bodies` off, for `ms` at most. */
+function letGoAfter(bodies: Iterable<UnreadBody>, ms: number): void {
+  for (const body of bodies) body.discardRest('server').catch(() => {})
+  const letGo = () => {
+    for (const body of bodies) body.letGo()
+  }
+  unrefTimer(setTimeout(letGo, ms))
 }
 
 const DONE: IteratorReturnResult<undefined> = { done: true, value: undefined }

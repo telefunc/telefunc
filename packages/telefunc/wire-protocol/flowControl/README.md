@@ -42,7 +42,7 @@ The capacity is the fastest of the last ten delivery rates sampled since the pat
 
 ```
                 client                                    server
-  WS up         SocketSender ── messages ──────────────▶  Fragments, Ingress
+  WS up         SocketSender ── messages / CF upload POSTs ▶  Fragments, Ingress
   WS down       Fragments, Ingress ◀──────── messages ──  SocketSender
   SSE down      Fragments, Ingress ◀────────── events ──  StreamSender
   SSE up stream StreamSender ── upload records ────────▶  Fragments, Ingress

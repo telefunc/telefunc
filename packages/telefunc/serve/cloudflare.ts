@@ -119,7 +119,12 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
   const crosswsAdapter = crossws({
     bindingName,
     instanceName: baseInstanceName,
-    ...getTelefuncChannelOptions({ bufferedAmount: () => undefined, copiesOnSend: true }),
+    ...getTelefuncChannelOptions({
+      bufferedAmount: () => undefined,
+      copiesOnSend: true,
+      // A Durable Object bills each incoming WebSocket message as a twentieth of a request.
+      uploadHome: ({ request }) => readForwardedTarget(request)?.locationBucket,
+    }),
   })
   function telefuncNamespace(env: Cloudflare.Env): TelefuncDurableObjectNamespace {
     // The binding is named at runtime, by `bindingName`, and the app's `Env` has
