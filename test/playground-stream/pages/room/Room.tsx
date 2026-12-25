@@ -1805,10 +1805,11 @@ function Room() {
           const listed = room.getParticipants().length
           const me = await room.join({ meta: { name: 'Page' } })
           const serverCount = await onStopChurn(roomId)
-          await pollUntil(() => ({
-            result: { listed, serverCount, count: room.count, emptied, joined: me.id !== '' },
-            done: room.count === serverCount,
-          }))
+          await pollUntil(() => ({ done: room.count === serverCount }))
+          const result = { listed, serverCount, count: room.count, emptied, joined: me.id !== '' }
+          // Left open, its 2,000 members slow down each later test that drops the connections to Redis.
+          await onCloseRoom(roomId)
+          setResult(JSON.stringify(result))
         },
       )}
 
