@@ -5,7 +5,7 @@ import assert from 'node:assert'
 import postgres from 'postgres'
 import { expect, it } from 'vitest'
 import { livePostgresOf } from './postgres.js'
-import { liveRead } from '../test/liveRead.js'
+import { liveRead, settled } from '../test/liveRead.js'
 import { servedPGlite } from '../test/pglite.js'
 
 it('gives identical live reads of two postgres.js clients each its own rows, and shares those of one client', async () => {
@@ -36,7 +36,7 @@ it('gives identical live reads of two postgres.js clients each its own rows, and
   expect(await rowsOf([plain, camel])).toEqual(expected)
   expect(sent.filter((text) => text.includes('from t'))).toHaveLength(2)
   // Until the first read learned what its value means, identical reads come one after the other.
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  await settled()
   expect(await rowsOf([camel, camel])).toEqual([expected[1], expected[1]])
   expect(sent.filter((text) => text.includes('from t'))).toHaveLength(1)
   await Promise.all([plain.end(), camel.end()])
@@ -109,7 +109,7 @@ it('gives identical live reads of one postgres.js client by bytes each its own b
   const watched = (id: Uint8Array) => liveRead(() => sql<{ bytes: Buffer }[]>`select bytes from t where id = ${id}`)
   // A read asking what its value means holds the connection until answered: identical reads then come after it.
   await watched(Buffer.from([1]))
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  await settled()
   sent.length = 0
   const buffers = (await Promise.all([watched(Buffer.from([1])), watched(new Uint8Array([1]))])).flatMap(({ sent }) =>
     sent.map((row) => row.bytes),
@@ -178,7 +178,7 @@ it.each([
   expect([...sent]).toEqual([{ v: 1 }])
   await second`update tenant.p set v = 5 where id = 1`
   second.release()
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  await settled()
   expect(stale()).toBe(1)
   await sql.end()
   await stop()
@@ -207,7 +207,7 @@ it.each([
   const ofPublic = await liveRead(() => sql`select v from public.p where id = 1`)
   const ofTenant = await liveRead(() => sql`select v from tenant.p where id = 1`)
   await sql`update p set v = 5 where id = 1`
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  await settled()
   expect([ofPublic.stale(), ofTenant.stale()]).toEqual([0, 1])
   await sql.end()
   await stop()
@@ -224,7 +224,7 @@ it('asks the role of a transaction of a pool one of whose connections set its se
   const { sent, stale } = await liveRead(transaction)
   expect(sent.map((rows) => [...rows])).toEqual([[{ v: 2 }], [{ one: 1 }]])
   await sql`update p set v = 5 where id = 1`
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  await settled()
   expect(stale()).toBe(1)
   await sql.end()
   await stop()
@@ -240,7 +240,7 @@ it('ends the queries of ours after a live read on a reserved connection before t
   reserved.release()
   // The pool's one connection, which ran the read.
   await sql`update p set v = 5 where id = 1`
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  await settled()
   expect(stale()).toBe(1)
   await sql.end()
   await stop()
@@ -258,7 +258,7 @@ it("asks the role of a one-connection pool's diverged connection on it, and give
   expect([...sent]).toEqual([{ v: 2 }])
   // Its tables unnamed, the write runs in a transaction of ours, on the connection the read gave back.
   await sql`select bump()`
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  await settled()
   expect(stale()).toBe(1)
   await sql.end()
   await stop()
@@ -323,7 +323,7 @@ it.each(['a reserved connection', 'a one-connection pool'])(
     expect([...sent]).toEqual([{ id: 1, v: 1 }])
     await connection`set time zone 'UTC'`
     await connection`update tz set v = 2 where id = 1`
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     expect([...(await read())]).toEqual([{ id: 1, v: 2 }])
     expect(stale()).toBe(1)
     reserved?.release()
@@ -347,7 +347,7 @@ it.runIf('batch' in postgres())(
     ]
     const update = sql`update t set x = 'b' where id = ${1}`
     const results = await sql.batch([update, sql`select x from t order by id`])
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     expect([written.stale(), other.stale()]).toEqual([1, 0])
     expect(results.map((rows) => [...rows])).toEqual([[], [{ x: 'b' }, { x: 'a' }]])
     expect((await update).count).toBe(1)
@@ -356,7 +356,7 @@ it.runIf('batch' in postgres())(
     const failing = sql.batch([undone, sql`insert into t values (1, 'dup')`])
     await expect(failing).rejects.toMatchObject({ code: '23505', index: 1 })
     await expect(undone).rejects.toMatchObject({ code: '23505', index: 1, skipped: true })
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     expect(other.stale()).toBe(0)
     expect([...(await sql`select x from t where id = 2`)]).toEqual([{ x: 'a' }])
     await sql.end()

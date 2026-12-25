@@ -8,7 +8,7 @@ import { drizzle, type DrizzleD1Database } from 'drizzle-orm/d1'
 import { integer, sqliteTable } from 'drizzle-orm/sqlite-core'
 import { describe, expect, it } from 'vitest'
 import { liveSqliteOf } from './sqlite.js'
-import { liveRead } from '../test/liveRead.js'
+import { liveRead, settled } from '../test/liveRead.js'
 
 /** A stand-in for a Worker's D1 binding (`env.DB`), on a node:sqlite database in memory: the parts `@telefunc/live`
  *  calls. */
@@ -62,8 +62,6 @@ async function staleSignals(read: () => Promise<unknown>): Promise<() => number>
   const { stale } = await liveRead(read)
   return stale
 }
-
-const settled = () => new Promise((resolve) => setTimeout(resolve, 50))
 
 describe('two D1 databases with the same tables', () => {
   it.each([

@@ -5,7 +5,7 @@ import pg from 'pg'
 import Cursor from 'pg-cursor'
 import { expect, it } from 'vitest'
 import { livePostgresOf } from './postgres.js'
-import { liveRead } from '../test/liveRead.js'
+import { liveRead, settled } from '../test/liveRead.js'
 import { servedPGlite } from '../test/pglite.js'
 
 /** The `amount` that the live read of each of `pools`, made for one database, gets when they run at once. */
@@ -59,7 +59,7 @@ it('announces every row of a write through a cursor closed before its last rows'
   expect(await cursor.read(1)).toHaveLength(1)
   await cursor.close()
   client.release()
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  await settled()
   expect(reads.map(({ stale }) => stale())).toEqual([1, 1])
   await pool.end()
   await stop()
@@ -117,7 +117,7 @@ it.each([
     const { stale } = await liveRead(() => pool.query('select x from t where id = $1', [3]))
     expect(await readThroughCursors(pool, rowMode)).toEqual(expected)
     expect(expected).toContainEqual([rest, ['id']])
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     expect(stale()).toBe(1)
     await Promise.all([pool.end(), unwrapped.end()])
     await stop()
@@ -142,7 +142,7 @@ it('watches the table a read waiting for a connection, and one joining it, read 
   const reads = await Promise.all(reading)
   for (const { sent } of reads) expect(sent.rows).toEqual([{ id: 1, v: 5 }])
   await pool.query('update tenant.p set v = 7 where id = 1')
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  await settled()
   expect(reads.map(({ stale }) => stale())).toEqual([1, 1])
   await pool.end()
   await stop()
@@ -174,7 +174,7 @@ it.each(['a connect listener', 'onConnect'] as const)(
     const { sent, stale } = await liveRead(() => pool.query('select * from p where id = $1', [1]))
     expect(sent.rows).toEqual([{ id: 1, v: 5 }])
     await pool.query('update tenant.p set v = 7 where id = 1')
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     expect(stale()).toBe(1)
     await pool.end()
     await stop()
@@ -202,7 +202,7 @@ it.each([
     asking.release()
     const read = () => liveRead(() => pool.query('select v from p where id = $1', [1]))
     const reading = Promise.all([read(), read()])
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     await other.query('create table q (id int)')
     if (reload) await other.query('select 1')
     stream.resume()
@@ -210,7 +210,7 @@ it.each([
     const reads = await reading
     for (const { sent } of reads) expect(sent.rows).toEqual([{ v: 2 }])
     await pool.query('update p set v = 3 where id = 1')
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     expect(reads.map(({ stale }) => stale())).toEqual([1, 1])
     await pool.end()
     await stop()
@@ -263,7 +263,7 @@ it.each([
   [
     'right after a read was asked, once sent',
     async (cursor: Cursor) => {
-      await new Promise((resolve) => setTimeout(resolve, 50))
+      await settled()
       const reading = cursor.read(1)
       await cursor.close()
       expect(await reading).toEqual([{ id: 1 }])
@@ -275,7 +275,7 @@ it.each([
   await readAndClose(client.query(new Cursor('update p set v = 77 returning id')))
   client.release()
   expect((await pool.query('select v from p where id = 3')).rows).toEqual([{ v: 77 }])
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  await settled()
   expect(stale()).toBe(1)
   await end()
 })
@@ -328,11 +328,11 @@ it.each([
     streamOf(writing).resume()
     await closing
     writing.release()
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     expect(madeSince?.()).toBe(reload ? 1 : undefined)
     const after = await watchRow3()
     await pool.query('update p set v = 9 where id = 3')
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     expect(after()).toBe(1)
     expect((await pool.query('select v from p where id = 3')).rows).toEqual([{ v: 9 }])
     await end()
@@ -348,7 +348,7 @@ it.each(['commit', 'rollback'] as const)(
     // The schema changes first; the client changing it hears so once the write was planned.
     streamOf(other).pause()
     const changing = other.query('create table q (id int)')
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     await writing.query('begin')
     const cursor = writing.query(new Cursor('update p set v = v + 1 returning id'))
     expect(await cursor.read(1)).toHaveLength(1)
@@ -361,7 +361,7 @@ it.each(['commit', 'rollback'] as const)(
     expect((await pool.query('select v from p where id = 3')).rows).toEqual([{ v: end === 'commit' ? 1 : 0 }])
     const after = await watchRow3()
     await pool.query('update p set v = 9 where id = 3')
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     expect(after()).toBe(1)
     await endPool()
   },
@@ -396,7 +396,7 @@ it("asks what a live read's literal means before a SET the app sends after it on
   expect(sent.rows).toEqual([{ id: 1, v: 1 }])
   await client.query("set time zone 'UTC'")
   await client.query('update tz set v = 2 where id = 1')
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  await settled()
   expect((await client.query(read)).rows).toEqual([{ id: 1, v: 2 }])
   expect(stale()).toBe(1)
   client.release()
@@ -415,7 +415,7 @@ async function writeThroughCursor(
 ): Promise<unknown[]> {
   const [client, other] = [await pool.connect(), await pool.connect()]
   const cursor = client.query(new Cursor(text))
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  await settled()
   const reading = new Promise((resolve, reject) =>
     cursor.read(count, (err, rows, result) => {
       if (err) return reject(err)
@@ -459,7 +459,7 @@ it.each([
     livePostgresOf(pool, {})
     const { stale } = await liveRead(() => pool.query('select v from p where id = $1', [3]))
     expect(await writeThroughCursor(pool, text, count, closesAtOnce)).toEqual(expected)
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     expect(stale()).toBe(changed === 0 ? 0 : 1)
     await Promise.all([pool.end(), unwrapped.end()])
     await stop()

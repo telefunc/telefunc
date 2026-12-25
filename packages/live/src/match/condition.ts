@@ -49,7 +49,7 @@ type ValueSource =
  *  and constants become operands in `registry`. */
 function compileCondition(node: Node, resolve: (columnRef: Node) => Column | undefined, registry: Operands): Condition {
   const scalar = (n: Node, comparison: Comparison = {}) => valueSource(n, resolve, registry, comparison)
-  if (n(node, 'BoolExpr')) {
+  if (node.BoolExpr) {
     const { boolop, args } = node.BoolExpr
     const parts = (args as Node[]).map((a) => compileCondition(a, resolve, registry))
     if (boolop === 'NOT_EXPR') {
@@ -57,16 +57,15 @@ function compileCondition(node: Node, resolve: (columnRef: Node) => Column | und
       assert(part)
       return (row, operands) => not(part(row, operands))
     }
-    const combine = boolop === 'AND_EXPR' ? and : or
-    return (row, operands) =>
-      parts.reduce((acc, part) => combine(acc, part(row, operands)), boolop === 'AND_EXPR' ? TRUE : FALSE)
+    if (boolop === 'AND_EXPR') return allOf(parts)
+    return (row, operands) => parts.reduce((acc, part) => or(acc, part(row, operands)), FALSE)
   }
-  if (n(node, 'A_Const')) {
+  if (node.A_Const) {
     const constant = node.A_Const
     if (constant.boolval !== undefined) return () => (constant.boolval.boolval ? TRUE : FALSE)
     return ALWAYS
   }
-  if (n(node, 'NullTest')) {
+  if (node.NullTest) {
     const source = scalar(node.NullTest.arg, { form: 'nullness' })
     const isNull = node.NullTest.nulltesttype === 'IS_NULL'
     return (row, operands) => {
@@ -75,12 +74,12 @@ function compileCondition(node: Node, resolve: (columnRef: Node) => Column | und
       return (value === null) === isNull ? TRUE : FALSE
     }
   }
-  if (n(node, 'BooleanTest')) {
+  if (node.BooleanTest) {
     const inner = compileCondition(node.BooleanTest.arg, resolve, registry)
     const test = booleanTest(node.BooleanTest.booltesttype)
     return (row, operands) => mapTruth(inner(row, operands), test)
   }
-  if (n(node, 'ColumnRef')) {
+  if (node.ColumnRef) {
     const column = resolve(node)
     if (column?.category !== 'B') return ALWAYS
     return (row) => {
@@ -90,7 +89,7 @@ function compileCondition(node: Node, resolve: (columnRef: Node) => Column | und
       return compareValues(value, 'true', column) === 0 ? TRUE : FALSE
     }
   }
-  if (n(node, 'A_Expr')) return compileExpression(node.A_Expr, scalar, registry.dialect.likeEscape)
+  if (node.A_Expr) return compileExpression(node.A_Expr, scalar, registry.dialect.likeEscape)
   return ALWAYS
 }
 
@@ -237,7 +236,7 @@ function valueSource(
   registry: Operands,
   comparison: Comparison,
 ): ValueSource {
-  if (n(node, 'ColumnRef')) {
+  if (node.ColumnRef) {
     const column = resolve(node)
     return column ? { kind: 'column', column } : { kind: 'unknown' }
   }
@@ -247,7 +246,7 @@ function valueSource(
     if (column && isJson(column)) return { kind: 'member', column, key: member.rexpr.A_Const.sval.sval }
   }
   // A cast of a column changes how it compares.
-  if (n(node, 'TypeCast') && !isOperand(node)) return { kind: 'unknown' }
+  if (node.TypeCast && !isOperand(node)) return { kind: 'unknown' }
   const index = registry.of(node, comparison)
   return index === undefined ? { kind: 'unknown' } : { kind: 'operand', index }
 }
@@ -410,8 +409,4 @@ function booleanTest(kind: string): (x: number) => number {
     default:
       return is(NULL, true)
   }
-}
-
-function n(node: unknown, kind: string): boolean {
-  return node !== null && typeof node === 'object' && kind in node
 }

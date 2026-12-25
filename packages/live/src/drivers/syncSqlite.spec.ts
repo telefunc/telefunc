@@ -14,7 +14,7 @@ import type { BroadcastTransport } from 'telefunc'
 import { afterAll, describe, expect, it } from 'vitest'
 import { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
 import { liveDatabaseOfFile } from './nodeSqlite.js'
-import { liveRead, sendLive } from '../test/liveRead.js'
+import { liveRead, sendLive, settled } from '../test/liveRead.js'
 
 /** The texts node:sqlite prepared, and those it refused, ours among them: the capture prepares through
  *  `DatabaseSync.prototype`, as it was before the first file was wrapped. */
@@ -72,7 +72,7 @@ function connect(path: string): DatabaseSync {
 async function watch(db: DatabaseSync, text: string, ...params: string[]): Promise<() => Promise<number>> {
   const { stale } = await liveRead(async () => db.prepare(text).all(...params))
   return async () => {
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     return stale()
   }
 }
@@ -375,10 +375,10 @@ describe('SQLite capture', () => {
     const { sent, stale } = await liveRead(async () => [...db.prepare('select * from t order by id limit 1').iterate()])
     expect(sent).toEqual([{ id: 1, x: 'a' }])
     db.prepare("update t set x = 'c' where id = 2").run()
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     expect(stale()).toBe(0)
     db.prepare("update t set x = 'd' where id = 1").run()
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     expect(stale()).toBe(1)
   })
 
@@ -518,7 +518,7 @@ describe('SQLite capture', () => {
     const { sent, stale } = await liveRead(async () => db.prepare(text).all())
     expect(sent).toEqual(db.prepare(text).all())
     db.prepare("insert into t (v) values ('cc')").run()
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     expect(stale()).toBe(1)
   })
 
@@ -788,10 +788,10 @@ describe('SQLite capture', () => {
     const { sent, stale } = await liveRead(async () => db.prepare(text).all())
     expect(sent).toEqual(unwrapped)
     db.exec(quiet)
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     expect(stale()).toBe(0)
     db.exec(write)
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     expect(db.prepare(text).all()).not.toEqual(unwrapped)
     expect(stale()).toBe(1)
   })
@@ -830,7 +830,6 @@ describe('a better-sqlite3 database', () => {
       const [one, two] = [await read(1), await read(2)]
       return () => [one.stale(), two.stale()]
     }
-    const settled = () => new Promise((resolve) => setTimeout(resolve, 50))
     const unchanged = await watched()
     expect(sqlite.pragma('user_version', { simple: true })).toBe(0)
     expect(sqlite.pragma('data_version', { simple: true })).toBe(1)

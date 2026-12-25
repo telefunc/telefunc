@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import * as drizzlePostgres from '@telefunc/live/drizzle/postgres'
 import * as drizzleSqlite from '@telefunc/live/drizzle/sqlite'
 import { isPostgresClient, livePostgresOf } from './postgres.js'
-import { sendLive } from '../test/liveRead.js'
+import { sendLive, settled } from '../test/liveRead.js'
 
 // Nothing connects: a client's database is what its configuration names.
 const pool = (url: string, options?: string) => livePostgresOf(new pg.Pool({ connectionString: url, options }), {})
@@ -59,7 +59,7 @@ describe('a SQLite database passed as a Postgres client', () => {
     const { sent, stale } = await sendLive(() => db.select().from(t).live())
     expect(sent).toEqual([{ id: 1, x: 'a' }])
     db.update(t).set({ x: 'b' }).where(eq(t.id, 1)).run()
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     expect(stale()).toBe(1)
     sqlite.close()
   })

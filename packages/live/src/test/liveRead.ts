@@ -27,6 +27,11 @@ export async function sendLive<T>(telefunction: () => Promise<Live<T>>): Promise
   return { sent: live.send(), stale: () => stale, release: () => live.release() }
 }
 
+/** Waits for the stale signals of the writes before it. */
+export function settled(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 50))
+}
+
 /** A `Live` of any copy of this package: an ORM's entry, imported by its name, is the built one. */
 function isCell<T>(live: Live<T>): live is LiveCell<T> {
   return LIVE in live

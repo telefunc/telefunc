@@ -8,7 +8,7 @@ import type { BroadcastTransport } from 'telefunc'
 import { describe, expect, it, vi } from 'vitest'
 import { liveDrizzle } from '@telefunc/live/drizzle/postgres'
 import { livePostgresOf } from './postgres.js'
-import { liveRead, sendLive } from '../test/liveRead.js'
+import { liveRead, sendLive, settled } from '../test/liveRead.js'
 import { emptyPGlite } from '../test/pglite.js'
 
 /** A live read of `text`, as a telefunction runs one: its rows, and how many stale signals it got since. */
@@ -21,7 +21,7 @@ async function watched(pglite: PGlite, text: string) {
  *  that may make it stale. */
 async function written(pglite: PGlite, text: string): Promise<void> {
   await pglite.query(text)
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  await settled()
 }
 
 describe('PGlite capture', () => {
@@ -61,7 +61,7 @@ describe('PGlite capture', () => {
     // Two statements: one changing more than 10,000 rows changes its table whole on its own.
     const updates = ['update t set x = 1 where id between 2 and 5002', 'update t set x = 1 where id > 5002']
     for (const text of ['begin', 'savepoint s', ...updates, 'rollback to s', 'commit']) await pglite.query(text)
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     expect(stale()).toBe(0)
     await pglite.close()
   })
@@ -124,7 +124,7 @@ describe('a live read on a transport confirming its listeners later', () => {
     // The run once confirmed listens on the subscriptions the first run started.
     expect(listens.map((key) => key.split(':').at(-1))).toEqual(['*', 'public.p'])
     release()
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     expect([...listening].map((key) => key.split(':').at(-1))).toEqual(['*'])
     await pglite.close()
   })
@@ -138,7 +138,6 @@ describe('two in-memory PGlite databases', () => {
       livePostgresOf(pglite, {})
     }
     const { stale } = await liveRead(() => one.query('select * from t where id = 1'))
-    const settled = () => new Promise((resolve) => setTimeout(resolve, 50))
     await other.query("update t set x = 'b' where id = 1")
     await settled()
     expect(stale()).toBe(0)
@@ -192,7 +191,6 @@ describe('a transaction setting its search_path LOCAL, as an app with a schema p
     const qualified = await watched(pglite, 'select * from tenant_a.items where id = 1')
     const unqualified = await watched(pglite, 'select * from items where id = 1')
     expect(unqualified.rows).toEqual([{ id: 1, x: 'p' }])
-    const settled = () => new Promise((resolve) => setTimeout(resolve, 50))
     // A first read of a table goes stale once the other servers' changes to it can reach this one.
     await settled()
     const sinceNow = [inTransaction.stale, qualified.stale, unqualified.stale].map((count) => {
@@ -381,7 +379,7 @@ describe('a delete cascading two levels on PGlite', () => {
       'select * from tags where id = 200',
     ])
     await pglite.query('delete from users where id = $1', [1])
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     expect(stale()).toEqual([1, 0])
     await pglite.close()
   })
@@ -879,7 +877,7 @@ describe('a transaction writing through a rule, a default and a trigger of the a
       await tx.query(`update t set x = 'b' where id = 1`)
       await tx.query(`insert into audit (what) values ('app')`)
     })
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     expect(reads.map((stale) => stale())).toEqual([1, 0, 1, 1, 1])
     await pglite.close()
   })
@@ -947,7 +945,7 @@ describe("a transaction writing a table the catalog can't name and changing more
       for (let id = 1; id <= 10001; id += 5000)
         await tx.query('update t set x = 1 where id between $1 and $1 + 4999', [id])
     })
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     expect(reads.map((read) => read.stale())).toEqual([1, 0, 1])
     await pglite.close()
   })
@@ -964,8 +962,9 @@ describe('an update on Postgres 17 of a table whose BEFORE UPDATE trigger change
     const query = pglite.query.bind(pglite)
     pglite.query = (async (...args: Parameters<typeof query>) => {
       const result = await query(...args)
-      const row = result.rows[0] as { catalog?: string } | undefined
-      if (row?.catalog) row.catalog = row.catalog.replace(/"serverVersion" : \d+/, '"serverVersion" : 170000')
+      const row = result.rows[0]
+      if (Array.isArray(row) && typeof row[0] === 'string')
+        row[0] = row[0].replace(/"serverVersion" : \d+/, '"serverVersion" : 170000')
       return result
     }) as typeof query
     livePostgresOf(pglite, {})

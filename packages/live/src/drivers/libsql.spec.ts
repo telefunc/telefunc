@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { createClient, type InArgs, type InStatement, type TransactionMode } from '@libsql/client'
 import { afterEach, describe, expect, it } from 'vitest'
 import { liveSqliteOf } from './sqlite.js'
-import { liveRead } from '../test/liveRead.js'
+import { liveRead, settled } from '../test/liveRead.js'
 
 const folders: string[] = []
 afterEach(() => {
@@ -68,7 +68,7 @@ describe('a libSQL delete cascading two levels', () => {
       await read('select * from tags where id = ?', 200),
     ]
     await client.execute({ sql: 'delete from users where id = ?', args: [1] })
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     expect((await client.execute('select id from tags')).rows.map((row) => row.id)).toEqual([200])
     expect([deleted(), kept()]).toEqual([1, 0])
     client.close()
@@ -110,7 +110,7 @@ describe('numbers libSQL writes with 15 digits', () => {
       const stale = await staleSignals(async () => (await client.execute({ sql: text, args: [arg] })).rows)
       const column = where.split(' ')[0]
       await client.execute(`insert into m (${column}) values (${insert})`)
-      await new Promise((resolve) => setTimeout(resolve, 50))
+      await settled()
       expect((await client.execute({ sql: text, args: [arg] })).rows).toHaveLength(signals)
       expect(stale()).toBe(signals)
       client.close()
@@ -132,10 +132,10 @@ describe('libSQL bytes that are no UTF-8 text', () => {
       await read('select id from t where data = ?', [bytes(0xfe)]),
     ]
     await client.execute({ sql: 'update t set data = ? where id = 1', args: [bytes(0xff)] })
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     expect(stale.map((signals) => signals())).toEqual([0, 0])
     await client.execute({ sql: 'update t set data = ? where id = 1', args: [bytes(0xfe)] })
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     expect((await client.execute('select hex(data) as data from t')).rows).toMatchObject([{ data: 'FE0001' }])
     expect(stale.map((signals) => signals())).toEqual([1, 1])
     client.close()
@@ -181,7 +181,7 @@ describe('a libSQL upsert updating the row it conflicts with', () => {
       sql: `insert into t (email, status) values (?, 'open') on conflict (email) do update set ${assigned}`,
       args: ['e'],
     })
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     expect((await client.execute('select status from t')).rows.map((row) => row.status)).toEqual(['closed'])
     expect(stale()).toBe(1)
     client.close()
@@ -200,7 +200,7 @@ describe('a libSQL update of a table with a generated column', () => {
     const stale = await staleSignals(async () => (await client.execute(text)).rows)
     // Its rows can't be read first: the old row is told by what the update doesn't assign.
     await client.execute('update t set x = 5 from (select 1 as k) s where t.id = s.k')
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     expect((await client.execute('select g from t order by id')).rows.map((row) => row.g)).toEqual([6, 3])
     expect(stale()).toBe(expected)
     client.close()
@@ -214,7 +214,7 @@ describe('a libSQL write after a WITH clause', () => {
     liveSqliteOf(client, {})
     const stale = await staleSignals(async () => (await client.execute('select x from t where id = 2')).rows)
     await client.execute("with c (id, x) as (select 2, 'b') insert into t select * from c")
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     expect((await client.execute('select x from t where id = 2')).rows).toMatchObject([{ x: 'b' }])
     expect(stale()).toBe(1)
     client.close()
@@ -233,7 +233,7 @@ describe('a libSQL delete cascading once foreign keys were turned off and on aga
     await client.execute('pragma foreign_keys = on')
     const stale = await staleSignals(async () => (await client.execute('select id from todos where id = 10')).rows)
     await client.execute('delete from users where id = 1')
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     expect((await client.execute('select count(*) as n from todos')).rows).toMatchObject([{ n: 0 }])
     expect(stale()).toBe(1)
     client.close()

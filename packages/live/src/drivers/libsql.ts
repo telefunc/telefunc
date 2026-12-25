@@ -83,11 +83,10 @@ function captureLibsql(client: Libsql, live: LiveDatabase): void {
     // A write whose old rows, or whose answer, take a query of ours runs with them in a transaction of ours.
     const first = readsFirst(planned)
     if (!first && planned.returnsRows) return await runOn(planned, app, execute, execute)
-    let before: Rows | undefined
     const result = await sendOrFail(planned, async () => {
       const tx = await transaction('write')
       try {
-        before = first && (await readRows(tx.execute.bind(tx), first))
+        if (first) await runFollowUps([first], arraysThrough(tx.execute.bind(tx)))
         const result = await sent(planned, app, tx.execute.bind(tx)).catch(async (err) => {
           // What SQLite kept of a statement that failed (`OR FAIL`) commits, as without a transaction of ours; one
           // that rolled the transaction back (`OR ROLLBACK`) left nothing to commit.
@@ -100,7 +99,6 @@ function captureLibsql(client: Libsql, live: LiveDatabase): void {
         tx.close()
       }
     })
-    first?.done(before)
     await runFollowUps(planned.succeeded(result.hiddenRows), arraysThrough(execute))
     return result.answer
   }
@@ -247,14 +245,7 @@ function captureTransaction(tx: Transaction, live: LiveDatabase): void {
 
 /** How to load what capturing needs, through `execute` on `connection`. */
 function readyThrough(live: LiveDatabase, connection: object, execute: (statement: InStatement) => Promise<ResultSet>) {
-  return async () => {
-    if (live.isReady()) return
-    await live.ready(connection, async (text) => {
-      const [row] = (await execute(text)).rows
-      assert(row)
-      return row[0] as string
-    })
-  }
+  return () => live.ready(connection, arraysThrough(execute))
 }
 
 /** Plans the app's statements on `connection`; named parameters (an object) by the number SQLite gives each. */
@@ -283,7 +274,7 @@ async function runOn(
   execute: (statement: InStatement) => Promise<ResultSet>,
 ): Promise<ResultSet> {
   const first = readsFirst(planned)
-  if (first) first.done(await readRows(execute, first))
+  if (first) await runFollowUps([first], arraysThrough(execute))
   const result = await sendOrFail(planned, () => sent(planned, app, send, execute))
   await runFollowUps(planned.succeeded(result.hiddenRows), arraysThrough(execute))
   return result.answer
@@ -355,18 +346,6 @@ function rowOf(row: Row, columns: string[], length: number): Row {
       Object.defineProperty(kept, column, { value: row[i], enumerable: true, configurable: true, writable: true })
   }
   return kept
-}
-
-/** Runs a query of ours: its rows, or `undefined` when it failed. */
-async function readRows(
-  execute: (statement: InStatement) => Promise<ResultSet>,
-  { text, values }: FollowUp,
-): Promise<Rows | undefined> {
-  try {
-    return rowsOf(await execute({ sql: text, args: values }))
-  } catch {
-    return undefined
-  }
 }
 
 /** Sends queries of ours through `execute`: their rows, as arrays. */

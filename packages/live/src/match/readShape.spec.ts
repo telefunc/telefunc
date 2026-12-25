@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import type { Live } from '@telefunc/live'
 import { liveDrizzle } from '@telefunc/live/drizzle/postgres'
 import { emptyPGlite } from '../test/pglite.js'
-import { sendLive } from '../test/liveRead.js'
+import { sendLive, settled } from '../test/liveRead.js'
 
 // Only the SQL names these: each test creates `v` with the types it compares.
 const a = pgTable('a', { id: integer('id').primaryKey(), v: text('v') })
@@ -98,7 +98,7 @@ async function liveAfter(schema: string, read: (db: ReturnType<typeof liveDb>) =
   const { sent, stale, release } = await sendLive(() => read(db).live())
   const before = await read(db)
   if (write) await db.execute(sql.raw(write))
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  await settled()
   const after = await read(db)
   release()
   await pglite.close()

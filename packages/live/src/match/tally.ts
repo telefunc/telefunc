@@ -103,18 +103,14 @@ class Tally {
         touched.push(...this.dropAll(source, old))
         continue
       }
-      const before =
-        old &&
+      const placed = (row: Row | undefined) =>
+        row &&
         this.placeOf(
           source,
-          columns.map((c) => old[c.name]),
+          columns.map((c) => row[c.name]),
         )
-      const after =
-        now &&
-        this.placeOf(
-          source,
-          columns.map((c) => now[c.name]),
-        )
+      const before = placed(old)
+      const after = placed(now)
       if ((old && !before) || (now && !after)) return true
       // Counted where it was.
       if (surely && before && after && samePlace(before, after)) {

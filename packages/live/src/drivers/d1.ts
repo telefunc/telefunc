@@ -61,19 +61,12 @@ function captureSession(session: D1Session, db: D1, live: LiveDatabase): () => P
   const batch = session.batch.bind(session)
   const prepared = new WeakMap<D1Statement, Prepared>()
   const database = live.session(db)
-  const ready = async () => {
-    if (live.isReady()) return
-    await live.ready(db, async (text) => {
-      const [row] = await prepare(text).raw()
-      assert(row)
-      return row[0] as string
-    })
-  }
   /** Sends a query of ours: its rows, as arrays. */
   const arrays = async (text: string, values: unknown[]) =>
     (await prepare(text)
       .bind(...values)
       .raw()) as Rows
+  const ready = () => live.ready(db, arrays)
   const ours = ({ text, values }: FollowUp) => prepare(text).bind(...values)
   /** The statement `planned` as sent: our text, with the values it takes. */
   const sent = (planned: AppStatement, values: unknown[]) => prepare(planned.text).bind(...(planned.values ?? values))

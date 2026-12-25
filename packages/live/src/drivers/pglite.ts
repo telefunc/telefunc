@@ -107,7 +107,7 @@ function captureExecutor(executor: Executor, isStarting: () => boolean, captured
     if (live.isReady()) return
     // A database just created starts first; once its database runs, its `query()` doesn't wait for the rest.
     if (!connection.ready) await connection.waitReady
-    await live.ready(connection, async (text) => firstValue(await query(text)))
+    await live.ready(connection, arrays)
   }
   /** Queued on the database now: it runs before anything the caller sends next. */
   const arrays = async (text: string, values: unknown[]) => (await query(text, values, ARRAYS)).rows as Rows
@@ -180,8 +180,4 @@ function captureExecutor(executor: Executor, isStarting: () => boolean, captured
 /** Sends a query of ours through `query`: its rows, as arrays of text. */
 function oursThrough(query: Executor['query']): (text: string) => Promise<Rows> {
   return async (text) => (await query(text, [], ARRAYS)).rows as Rows
-}
-
-function firstValue(result: Results): string {
-  return (result.rows[0] as { catalog: string }).catalog
 }

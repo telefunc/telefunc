@@ -6,7 +6,7 @@ import type { PGlite } from '@electric-sql/pglite'
 import pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { isPostgresClient, livePostgresOf } from './postgres.js'
-import { liveRead } from '../test/liveRead.js'
+import { liveRead, settled } from '../test/liveRead.js'
 import { emptyPGlite, servedPGlite } from '../test/pglite.js'
 
 type Driver = {
@@ -89,7 +89,7 @@ describe.each(['PGlite', 'pg', 'postgres.js', 'postgres.js 3'])('a text of sever
   ])('stales only the reads of the rows it writes, and gives the result the driver gives: %s', async (text) => {
     const stale = await Promise.all([1, 2].map((id) => signals(captured, id)))
     const [result, expected] = [await captured.text(text), await native.text(text)]
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     expect(stale.map((count) => count())).toEqual([1, 0])
     expect(shapeOf(result)).toEqual(shapeOf(expected))
     expect(await captured.read(1)).toMatchObject([{ id: 1, x: 'b' }])

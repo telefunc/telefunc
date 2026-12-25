@@ -150,7 +150,7 @@ function capturePostgresJs(sql: PostgresJs, live: LiveDatabase): void {
   }
   // `await using sql`, on postgres.js 4.
   if (Symbol.asyncDispose in sql) Object.assign(sql, { [Symbol.asyncDispose]: () => sql.end() })
-  keepHiddenValues(sql.options)
+  exemptHiddenColumns(sql.options)
   const { onclose } = sql.options
   sql.options.onclose = (id, error) => {
     if (target.connection) live.session(target.connection).replaced()
@@ -199,7 +199,7 @@ function captureOn(sql: PostgresJs, target: Target, targets: WeakMap<object, Tar
 }
 
 /** The client's `transform` is for the app's columns: ours keep their names, and their values as Postgres sent them. */
-function keepHiddenValues({ transform: { column, value } }: PostgresJs['options']): void {
+function exemptHiddenColumns({ transform: { column, value } }: PostgresJs['options']): void {
   const { from: fromName } = column
   const { from: fromValue } = value
   if (fromName) column.from = (name) => (name.startsWith(HIDDEN_PREFIX) ? name : fromName(name))
@@ -253,7 +253,7 @@ function captureQueries(query: Query): WeakMap<object, Target> {
     if (this.options.onexecute)
       return tracked(
         target,
-        whenReady(target, target.sql).then(
+        target.live.ready(target.connection ?? {}, oursOn(target.sql), target.shared).then(
           () => handle.call(this),
           (err) => this.reject(err),
         ),
@@ -304,7 +304,8 @@ async function run(query: Query, target: Target, planned: (statement: AppStateme
     if (closedConnection(err)) reserved = undefined
     reject(err)
   }
-  const ready = () => whenReady({ live, connection, shared: shared && !reserved }, reserved ?? sql)
+  /** Loads what capturing needs, unless loaded. */
+  const ready = () => live.ready(connection, oursOn(reserved ?? sql), shared && !reserved)
   try {
     await ready()
   } catch (err) {
@@ -465,22 +466,6 @@ function throwIfCancelled({ cancelled }: Query): void {
   if (cancelled) throw Object.assign(new Error('canceling statement due to user request'), { code: '57014' })
 }
 
-/** Loads what capturing needs, through a query of ours on `sql`, the client of `connection`, unless loaded. */
-async function whenReady(
-  { live, connection = {}, shared }: Pick<Target, 'live' | 'connection' | 'shared'>,
-  sql: PostgresJs,
-): Promise<void> {
-  if (live.isReady()) return
-  const query = async (text: string) => {
-    const [row] = await oursOn(sql)(text)
-    assert(row)
-    const [catalog] = row
-    assert(typeof catalog === 'string')
-    return catalog
-  }
-  await live.ready(connection, query, shared)
-}
-
 function rewritten(
   query: Query,
   known: { text: string; args: unknown[] },
@@ -545,7 +530,7 @@ async function runSteps(query: Query, steps: string[], { live, sql, connection, 
     // Stopped between two statements, a transaction of the app's would keep the first ones.
     let stoppable = true
     const inApps = live.session(target).isOpen()
-    const results = await inOneTransaction<string, Result>(live, target, steps, (step) => {
+    const results = await inOneTransaction(live, target, steps, (step) => {
       if (stoppable && step !== 'ROLLBACK') throwIfCancelled(query)
       if (inApps) stoppable = false
       const sent = on.unsafe(step)

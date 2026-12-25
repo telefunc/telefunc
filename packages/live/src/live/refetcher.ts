@@ -7,7 +7,8 @@ const REFETCH_WINDOW = 100
 const RETRY_MIN_MS = 500
 const RETRY_MAX_MS = 10_000
 
-/** A write during a refresh needs one more fetch after the pacing and retry delays. */
+/** Runs `refetch` for the stale signals of one value: one at a time, `window` ms apart or more, and once more for those
+ *  that arrive while one runs. */
 class Refetcher {
   private readonly refetch: () => Promise<unknown>
   private readonly window: number

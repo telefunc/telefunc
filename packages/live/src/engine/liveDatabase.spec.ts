@@ -12,6 +12,7 @@ import { config, REQUEST_CONTEXT, serve, type BroadcastTransport } from 'telefun
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { catalogOf, catalogQuery } from '../dialects/sqlite/catalog.js'
 import { liveDatabaseOfFile } from '../drivers/nodeSqlite.js'
+import type { Rows } from '../core/vocabulary.js'
 import { derived, type LiveCell } from '../live/live.js'
 import { Router } from '../match/router.js'
 import { EXTENSION_NAME } from '../wire/shared.js'
@@ -19,6 +20,7 @@ import { type Engine, LiveDatabase, type LiveOptions } from './liveDatabase.js'
 import { readLive } from './liveQuery.js'
 import { refusingContext } from '../test/replacerContext.js'
 import { requestStore } from '../test/requestStore.js'
+import { settled } from '../test/liveRead.js'
 
 function onHost<T>(id: string, call: () => T): T {
   return requestStore.run({ [Symbol.for('telefunc.channelMux')]: { hostId: id, hostLocals: new Map() } }, call)
@@ -38,9 +40,9 @@ describe('a catalog load', () => {
       },
     } as Engine
     const live = new LiveDatabase({}, engine)
-    const neverAnswered = () => new Promise<string>(() => {})
+    const neverAnswered = () => new Promise<Rows>(() => {})
     void onHost('reset', () => live.ready({}, neverAnswered))
-    await onHost('other', () => live.ready({}, async () => ''))
+    await onHost('other', () => live.ready({}, async () => [['']]))
     expect(live.isReady()).toBe(true)
   })
 })
@@ -99,8 +101,6 @@ function gatedTransport() {
   return { transport, gate }
 }
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 50))
-
 describe('a `.live()` query on Deno, after an `await`', () => {
   /** Reads `t` live with no telefunc context, as a telefunction on Deno does after its first `await`, or as SSR does. */
   async function readOnDeno(db: DatabaseSync, onSelect?: () => void): Promise<LiveCell<unknown[]>> {
@@ -140,7 +140,7 @@ describe('a `.live()` query on Deno, after an `await`', () => {
     const stale = await sendDerived(db)
     await collectGarbage()
     db.prepare("update t set x = 'b' where id = 1").run()
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     expect(stale()).toBe(1)
   })
 
@@ -162,7 +162,7 @@ describe('a `.live()` query on Deno, after an `await`', () => {
     rows.onStale(() => stale++)
     rows.send()
     gate.open()
-    await settle()
+    await settled()
     expect([stale, selects]).toEqual([1, 1])
   })
 
@@ -173,7 +173,7 @@ describe('a `.live()` query on Deno, after an `await`', () => {
     rows.onStale(() => stale++)
     rows.send()
     gate.refuse(new Error('broker offline'))
-    await settle()
+    await settled()
     expect(stale).toBe(1)
   })
 
@@ -183,7 +183,7 @@ describe('a `.live()` query on Deno, after an `await`', () => {
     const rows = await readOnDeno(open('offline', { transport }))
     const count = derived(() => rows.data.length) as LiveCell<number>
     expect([rows.data, count.data]).toEqual([[{ id: 1, x: 'a' }], 1])
-    await settle()
+    await settled()
     expect(routed.size).toBe(0)
     const extension = config.extensions.find((extension) => extension.name === EXTENSION_NAME)
     const [replacer] = extension?.responseTypes ?? []
@@ -217,7 +217,7 @@ describe('a `.live()` query whose `Live` a call drops', () => {
     await collectGarbage()
     expect(routed.size).toBe(1)
     db.prepare("update t set x = 'b' where id = 1").run()
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settled()
     expect(stale).toBe(1)
     // The response ends once the client lets go of the `Live` it sent.
     for (const close of closing) close()
@@ -238,13 +238,13 @@ describe('a `.live()` query waiting for its listener to be confirmed', () => {
   it("stops once its client leaves, and doesn't run again once the listener is confirmed", async () => {
     const { transport, gate } = gatedTransport()
     const call = readInCall(open('left', { transport }))
-    await settle()
+    await settled()
     expect([call.selects, call.settled]).toEqual([1, false])
     call.abort()
-    await settle()
+    await settled()
     expect([call.settled, routed.size, gate.unsubscribed]).toEqual([true, 0, 1])
     gate.open()
-    await settle()
+    await settled()
     expect(call.selects).toBe(1)
   })
 
@@ -253,9 +253,9 @@ describe('a `.live()` query waiting for its listener to be confirmed', () => {
     const db = open('stayed', { transport })
     const left = readInCall(db)
     const stayed = readInCall(db)
-    await settle()
+    await settled()
     left.abort()
-    await settle()
+    await settled()
     expect([left.settled, stayed.settled, gate.unsubscribed]).toEqual([true, false, 0])
     gate.open()
     const rows = await stayed.reading

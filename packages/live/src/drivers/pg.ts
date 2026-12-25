@@ -247,12 +247,8 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
   Object.defineProperty(client, CAPTURED, { value: true, configurable: true })
   const query = client.query.bind(client)
   const turns = new Turns()
-  const runOurs = async (text: string) =>
-    ((await query(text)) as PgResult).rows.map((row: any) => row.catalog)[0] as string
   /** Loads the schema unless known, through this client. */
-  const ready = async () => {
-    if (!live.isReady()) await live.ready(client, runOurs)
-  }
+  const ready = () => live.ready(client, arrays)
   /** Once our follow-up queries ended and the schema is known: what the caller sends next comes after both. */
   const free = async () => {
     await followingUp.get(client)

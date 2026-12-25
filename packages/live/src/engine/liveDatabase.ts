@@ -228,9 +228,18 @@ class LiveDatabase {
     return this.catalog !== undefined && !this.catalogOutdated
   }
 
-  /** Loads what `statementFor()` needs; `query` runs our catalog query on `connection`, about to be used, or, with
-   *  `awaitsPool`, on the first connection its pool gives. */
-  async ready(connection: object, query: (text: string) => Promise<string>, awaitsPool = false): Promise<void> {
+  /** Loads what `statementFor()` needs, unless loaded; `rows` runs our catalog query on `connection`, about to be used,
+   *  or, with `awaitsPool`, on the first connection its pool gives. */
+  async ready(
+    connection: object,
+    rows: (text: string, values: unknown[]) => Promise<Rows>,
+    awaitsPool = false,
+  ): Promise<void> {
+    const query = async (text: string) => {
+      const [row] = await rows(text, [])
+      assert(typeof row?.[0] === 'string')
+      return row[0]
+    }
     // A transaction loads none (`outsideCatalog()`).
     while (!this.isReady() && !(this.engine.session && this.session(connection).isOpen())) {
       const host = this.host()
