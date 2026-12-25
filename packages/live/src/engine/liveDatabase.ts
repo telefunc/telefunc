@@ -3,7 +3,7 @@ export type { AppStatement, FollowUp, Positional, LiveOptions, Sharing, Reservat
 
 import type { BroadcastTransport } from 'telefunc'
 import { hostLocal } from 'telefunc/__internal'
-import { accessAnswered, type Catalog, type RoleAccess } from '../core/catalog.js'
+import { accessAnswered, type Catalog, type RoleAccess, type Table } from '../core/catalog.js'
 import { tablesChangedBy, type Cascade } from '../core/effects.js'
 import { coarsen, PRECISION_BUDGET, type Change, type Rows } from '../core/vocabulary.js'
 import { ChangeFeed, type Watching } from '../feed/changeFeed.js'
@@ -997,10 +997,28 @@ function withRelatives(changes: Change[], catalog: Catalog, budget = Number.POSI
     const table = catalog.tables.get(change.table)
     if (!table) continue
     for (const id of table.ancestors) recorded.push({ ...change, table: id })
-    for (const id of table.descendants) recorded.push({ ...change, table: id })
+    const inDescendants = mayMove(change, table) ? asMoved(change) : [change]
+    for (const id of table.descendants) for (const each of inDescendants) recorded.push({ ...each, table: id })
     if (recorded.length > budget) return undefined
   }
   return recorded
+}
+
+type Update = Change & { kind: 'update' }
+
+/** Whether `change` may move its row from one of `table`'s partitions to another. */
+function mayMove(change: Change, table: Table): change is Update {
+  if (change.kind !== 'update') return false
+  const { old, new: now } = change
+  return [...table.partitionKey].some((column) => old[column] === undefined || old[column] !== now[column])
+}
+
+/** A row moved between two partitions: it leaves one and enters the other. */
+function asMoved({ table, old, new: now }: Update): Change[] {
+  return [
+    { table, kind: 'delete', old },
+    { table, kind: 'insert', new: now },
+  ]
 }
 
 function route(router: Router, changes: Change[]): void {

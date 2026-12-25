@@ -74,6 +74,9 @@ type Table = {
   /** Postgres: the tables inheriting from it, theirs too: a write to it may change their rows, and fire their triggers
    *  and their foreign keys' actions (`alsoWrites` and `referencedBy` hold theirs). */
   descendants: string[]
+  /** Postgres: the columns choosing a row's partition, those of its partitions' own partitions too: an `UPDATE` changing
+   *  one may move the row to another partition. */
+  partitionKey: Set<string>
   /** Single-column foreign keys checked at the end of each statement: every non-`NULL` `column` value is the
    *  `parentColumn` of a row of `parent`. */
   references: { column: string; parent: string; parentColumn: string }[]

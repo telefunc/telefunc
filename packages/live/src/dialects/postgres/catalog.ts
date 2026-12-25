@@ -68,6 +68,8 @@ type CatalogRow = {
     references: [column: string, parent: string, parentColumn: string][] | null
     /** The tables it inherits from (`pg_inherits`). */
     parents: string[] | null
+    /** The columns its partition key names, in expressions too. */
+    partitionKey: string[] | null
   }[]
 }
 
@@ -178,7 +180,11 @@ select json_build_object(
       join pg_attribute pa on pa.attrelid = f.confrelid and pa.attnum = f.confkey[1]
       where f.conrelid = c.oid and f.contype = 'f' and not f.condeferrable and cardinality(f.conkey) = 1),
     'parents', (select json_agg(ps.nspname || '.' || p.relname) from pg_inherits i
-      join pg_class p on p.oid = i.inhparent join pg_namespace ps on ps.oid = p.relnamespace where i.inhrelid = c.oid)
+      join pg_class p on p.oid = i.inhparent join pg_namespace ps on ps.oid = p.relnamespace where i.inhrelid = c.oid),
+    'partitionKey', (select json_agg(distinct a.attname) from pg_depend d
+      join pg_attribute a on a.attrelid = d.objid and a.attnum = d.objsubid
+      where c.relkind = 'p' and d.classid = 'pg_class'::regclass and d.objid = c.oid and d.objsubid > 0
+        and d.refclassid = 'pg_class'::regclass and d.refobjid = c.oid and d.refobjsubid = 0)
   )), '[]') from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where c.relkind in ('r', 'p', 'v', 'm', 'f') and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname !~ '^pg_toast')
 )::text as catalog`
@@ -418,6 +424,7 @@ function tableOf(t: CatalogRow['tables'][number], cOrdering: boolean): Table {
     references: (t.references ?? []).map(([column, parent, parentColumn]) => ({ column, parent, parentColumn })),
     ancestors: [],
     descendants: [],
+    partitionKey: new Set(t.partitionKey ?? []),
     updateChangesOtherColumns: triggers.some(
       ([type]) => (type & TRIGGER_ROW) !== 0 && (type & TRIGGER_BEFORE) !== 0 && (type & TRIGGER_UPDATE) !== 0,
     ),
@@ -514,6 +521,7 @@ function inherit(rows: CatalogRow['tables'], tables: Map<string, Table>): void {
         table.alsoWrites[write] = union([table.alsoWrites[write], descendant.alsoWrites[write]])
       for (const key of descendant.referencedBy) keys.set(JSON.stringify(key), key)
       if (descendant.updateChangesOtherColumns) table.updateChangesOtherColumns = true
+      for (const column of descendant.partitionKey) table.partitionKey.add(column)
     }
     table.referencedBy = [...keys.values()]
   }

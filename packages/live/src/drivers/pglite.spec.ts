@@ -1035,6 +1035,27 @@ describe('a live read of a partitioned table or one of its partitions', () => {
       0,
     ],
     [
+      'the row count of a partition',
+      'the partitioned table, moving a row into it',
+      'select count(*) from p1',
+      'update p set id = 5 where id = 150',
+      1,
+    ],
+    [
+      'the row count of a partition',
+      'the partitioned table, moving a row out of it',
+      'select count(*) from p1',
+      'update p set id = 160 where id = 1',
+      1,
+    ],
+    [
+      'the row count of a partition',
+      'the partitioned table, of a row staying in it',
+      'select count(*) from p1',
+      'update p set x = 1 where id = 1',
+      0,
+    ],
+    [
       'a table a trigger of a partition writes',
       'the partitioned table',
       'select n from audit',

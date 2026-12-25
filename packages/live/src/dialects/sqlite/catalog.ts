@@ -250,6 +250,7 @@ function tableOf(t: CatalogRow['tables'][number], definition: Definition | undef
     referencedBy: [],
     ancestors: [],
     descendants: [],
+    partitionKey: new Set(),
     references: [],
     updateChangesOtherColumns: false,
     conflictReplace: definition?.conflictReplace !== false,
