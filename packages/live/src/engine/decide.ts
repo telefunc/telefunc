@@ -1,5 +1,6 @@
 export {
   decide,
+  ofUnknownSchema,
   eventsOf,
   apply,
   changesOf,
@@ -94,6 +95,27 @@ function decide(plan: Plan, session: ConnectionSession, facts: Facts): Decision 
     case 'several':
     case 'logged':
       return asWritten(plan, session, facts)
+  }
+}
+
+/** `plan` for a transaction that may see another schema than the one it was planned with (Postgres): what it reads isn't
+ *  known, nor what it writes, which the transaction's locks name. */
+function ofUnknownSchema(plan: Plan): Plan {
+  switch (plan.kind) {
+    case 'read':
+      return { ...sessionChangeOf(plan), kind: 'unknownWrite', tables: 'unnamed', schemaChange: false, unread: true }
+    case 'write':
+      return { kind: 'unknownWrite', tables: 'unnamed', schemaChange: false }
+    case 'unknownWrite':
+      return plan.schemaChange ? plan : { ...plan, tables: 'unnamed' }
+    case 'several':
+      return { ...plan, plans: plan.plans.map(ofUnknownSchema) }
+    case 'transaction':
+    case 'session':
+    case 'none':
+    case 'tempDropped':
+    case 'logged':
+      return plan
   }
 }
 

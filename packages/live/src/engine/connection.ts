@@ -9,7 +9,7 @@ import type { RoleChange, SearchPath, SettingsChange } from './plan.js'
 type SessionOwner = {
   /** Changes that committed. */
   announce(changes: Change[]): void
-  /** A transaction that changed the schema rolled back: the catalog loaded since is wrong. */
+  /** The connection's statements changed the schema, or rolled a change of it back. */
   forgetSchema(): void
   /** The role the catalog was loaded as, which every connection starts as; `null` before it loaded. */
   login(): string | null
@@ -169,11 +169,6 @@ class ConnectionSession {
     if (this.transaction) this.transaction.failed = true
   }
 
-  /** Whether a statement failed in the open transaction, with no `ROLLBACK TO SAVEPOINT` since. */
-  hasFailed(): boolean {
-    return this.transaction?.failed ?? false
-  }
-
   /** Whether the transaction, about to commit, holds changes to tables the catalog can't name. */
   hasUnnamed(): boolean {
     const transaction = this.transaction
@@ -187,6 +182,10 @@ class ConnectionSession {
   /** Names the tables the transaction changed without the catalog naming them: `locked`, right before it commits. */
   name(locked: string[]): void {
     if (this.transaction) for (const part of partsOf(this.transaction)) part.changes = named(part.changes, locked)
+  }
+
+  hasChangedSchema(): boolean {
+    return this.transaction?.changedSchema ?? false
   }
 
   /** A statement in the transaction changed the schema. */

@@ -24,6 +24,7 @@ import {
   unloggedChanges,
   withSessionSet,
   type Decision,
+  ofUnknownSchema,
 } from './decide.js'
 import {
   ofRows,
@@ -193,7 +194,10 @@ class LiveDatabase {
   private readonly sessions = new WeakMap<object, ConnectionSession>()
   private readonly owner: SessionOwner = {
     announce: (changes) => this.announce(changes),
-    forgetSchema: () => this.forgetSchema(),
+    // On Postgres, only its own transaction sees the change until it commits (`announce()`).
+    forgetSchema: () => {
+      if (!this.engine.session) this.forgetSchema()
+    },
     login: () => this.login ?? null,
   }
   /** The role the catalog was first loaded as, which every connection starts as. */
@@ -227,8 +231,8 @@ class LiveDatabase {
   /** Loads what `statementFor()` needs; `query` runs our catalog query on `connection`, about to be used, or, with
    *  `awaitsPool`, on the first connection its pool gives. */
   async ready(connection: object, query: (text: string) => Promise<string>, awaitsPool = false): Promise<void> {
-    // Postgres runs no query after a statement that failed: what ends the transaction is planned with the catalog it has.
-    while (!this.isReady() && !(this.catalog && this.session(connection).hasFailed())) {
+    // A transaction loads none (`outsideCatalog()`).
+    while (!this.isReady() && !(this.engine.session && this.session(connection).isOpen())) {
       const host = this.host()
       const { generation } = this
       let loading = host.loadingCatalog
@@ -364,6 +368,13 @@ class LiveDatabase {
     }
   }
 
+  /** Whether the open transaction of `session` may see another schema than the catalog's (Postgres): it changed the
+   *  schema, or the schema changed since. Loading a catalog in it could deadlock with what waits for its locks, fail
+   *  after a statement that failed, or tell the others of a schema only it sees. */
+  private outsideCatalog(session: ConnectionSession): boolean {
+    return this.engine.session !== undefined && session.isOpen() && (!this.isReady() || session.hasChangedSchema())
+  }
+
   private planned(connection: object, sql: Sql, planning: Planning): AppStatement {
     const { text, values } = sql
     const { rewrite, live, sharing } = planning
@@ -374,6 +385,7 @@ class LiveDatabase {
     if (plan.kind !== 'read' || plan.role) this.host().shared.stopJoining(connection)
     // The text's other statements may name tables by a `search_path` it changes.
     if (searchPath !== undefined && changesPath(plan)) plan = withSessionSet(this.planOf(text, undefined), values)
+    if (this.outsideCatalog(session)) plan = ofUnknownSchema(plan)
     const facts = {
       rewrite,
       live,
@@ -414,6 +426,8 @@ class LiveDatabase {
       ...AS_SENT,
       succeeded: () => {
         this.applied(session, plan, catalog)
+        // Once a transaction ended, its connection may be another caller's.
+        if (plan.kind === 'transaction') return logRead()
         return [...logRead(), ...this.accessToLearn(session)]
       },
       failed: () => {
@@ -837,6 +851,7 @@ class LiveDatabase {
 
   private announce(changes: Change[]): void {
     const host = this.host()
+    if (changes.some((change) => change.kind === 'schema')) this.forgetSchema()
     route(host.router, changes)
     this.feedOf(host).publish(changes)
   }
@@ -847,7 +862,8 @@ class LiveDatabase {
     return this.engine.session
   }
 
-  /** The catalog, which `ready()` loads before a statement is planned: an earlier one, when the schema changed since. */
+  /** The catalog, which `ready()` loads before a statement is planned: an outdated one in a transaction, or for a
+   *  statement whose text came later. */
   private loadedCatalog(): Catalog {
     assert(this.catalog)
     return this.catalog
