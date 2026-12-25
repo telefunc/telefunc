@@ -33,17 +33,21 @@ class CallAbort {
     return () => signal.removeEventListener('abort', onAbort)
   }
 
-  /** `value`, or the call's Abort error if the call aborts first. */
+  /** `value`, unless the call aborts first: it then fails as `rejectCall()` does. */
   async race<T>(value: T | PromiseLike<T>): Promise<T> {
     let forgetAbort = () => {}
     const aborted = new Promise<never>((_, reject) => {
       forgetAbort = this.onAbort(reject)
     })
     try {
-      return await Promise.race([aborted, value])
+      const result = await Promise.race([aborted, value])
+      if (!this.signal.aborted) return result
+    } catch (err) {
+      if (!this.signal.aborted) throw err
     } finally {
       forgetAbort()
     }
+    return await this.rejectCall()
   }
 
   /** Fails the call as `makeHttpRequest()` fails one its abort cut. */

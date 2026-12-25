@@ -81,6 +81,6 @@ function startCall(call: Call, client: ClientState | null): Promise<unknown> {
     extensions: options?.extensions,
     abort,
   }
-  const { httpRequestBody, requestCloseHandlers } = serializeTelefunctionArguments(callContext, args)
-  return makeHttpRequest({ ...callContext, httpRequestBody, requestCloseHandlers })
+  const serialized = serializeTelefunctionArguments(callContext, args)
+  return makeHttpRequest({ ...callContext, ...serialized })
 }

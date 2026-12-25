@@ -35,8 +35,13 @@ class Session {
 
   /** Where its values are tracked till the app lets them go. */
   get gcRegistry(): GcRegistry {
-    // Looked up at the first value: a channel's transports must hear `pagehide` before the page's registry does.
     return (this.registry ??= this.perCall ? getRequestGcRegistry() : getGcRegistry())
+  }
+
+  /** Settles once its connections have loaded their code, and rejects where one can't. */
+  async connectionsLoaded(): Promise<void> {
+    const connections = [...this.connections.values()]
+    await Promise.all(connections.map((connection) => connection.loaded))
   }
 
   /** The URL of a request of `kind` to its server. */
