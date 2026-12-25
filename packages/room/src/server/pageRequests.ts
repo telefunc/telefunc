@@ -9,7 +9,7 @@ import { reportRoomError } from './common/reportRoomError.js'
 import { isRecord } from '../shared/arguments.js'
 import { DM_FAILURE, ROOM_BUG_MESSAGE, toRoomFailure } from '../shared/errors.js'
 import type { RoomFailure, RoomResult, RoomStubRequest } from '../shared/protocol.js'
-import type { PresenceState } from '../types.js'
+import type { RoomWrites } from './RoomWrites.js'
 assertIsNotBrowser()
 
 /** A stub's channel to its page, and the shields of what the page sends on it. */
@@ -99,16 +99,15 @@ function assertPublishShield(validate: ShieldValidator | undefined, data: unknow
   if (result !== true) throw new ShieldValidationError(result)
 }
 
-/** Whether the presence shield and then the app's guard admit a page's presence, `null` for
- *  none; one no client library sends ends the page's wire. */
-function admitsPresence(
-  presence: string | null,
-  validate: ShieldValidator | undefined,
-  guard: (state: PresenceState) => boolean,
-): boolean {
+/** The presence a page sent for its member `id`, `null` for none. */
+type PagePresence = { writes: RoomWrites; id: string; presence: string | null; shield: ShieldValidator | undefined }
+
+/** Whether the presence shield and then the app's guard admit a page's presence; one no
+ *  client library sends ends the page's wire. */
+function admitsPresence({ writes, id, presence, shield }: PagePresence): boolean {
   if (presence === null) return true
   const state = parsePeerText(presence)
   if (!isRecord(state)) throw new ProtocolViolationError('malformed Room presence')
-  if (validate !== undefined && validate(state) !== true) return false
-  return guard(state)
+  if (shield !== undefined && shield(state) !== true) return false
+  return writes.passesPresenceGuard(id, state)
 }

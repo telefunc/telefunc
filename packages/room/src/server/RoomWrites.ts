@@ -28,6 +28,7 @@ import {
 } from '../shared/errors.js'
 import { senderSnapshot } from '../shared/arguments.js'
 import { freezeMeta } from '../shared/freezeMeta.js'
+import { hasKey } from '../shared/hasKey.js'
 import { mergeAttributes } from '../shared/MemberMeta.js'
 import type {
   MemberMetaUpdate,
@@ -200,12 +201,12 @@ class RoomWrites {
     if (!onBeforeMeta) return
     if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
     const sender = this.memberSender(from)
-    if ('replace' in write) await onBeforeMeta(sender, freezeMeta(write.replace))
+    if (hasKey(write, 'replace')) await onBeforeMeta(sender, freezeMeta(write.replace))
     else await onBeforeMeta(sender, mergeAttributes(sender.meta, write.merge))
   }
 
   /** Whether the guard admits a presence a page sent for `from`. */
-  admitsPresence(from: string, presence: PresenceState): boolean {
+  passesPresenceGuard(from: string, presence: PresenceState): boolean {
     const onBeforePresence = this.owner.guards?.onBeforePresence
     if (!onBeforePresence) return true
     try {

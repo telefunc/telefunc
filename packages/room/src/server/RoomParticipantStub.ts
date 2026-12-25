@@ -142,8 +142,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
     for (const [member, presence] of entries) {
       if (member !== id) continue
       if (seq !== undefined && seq > this.acceptedPresenceSeq) this.acceptedPresenceSeq = seq
-      if (!admitsPresence(presence, this.presenceShield, (state) => this.room.writes.admitsPresence(id, state)))
-        continue
+      if (!admitsPresence({ writes: this.room.writes, id, presence, shield: this.presenceShield })) continue
       this.serverOriginatedPresence = false
       this.presenceTick.stop()
       this.participant._acceptPresence(presence)

@@ -251,7 +251,7 @@ export async function onJoinChat(roomId: string) {
 
 <Warning>Use the server-set `identity` to check permissions. Clients can edit their own `meta`, unless `onBeforeMeta()` refuses the change.</Warning>
 
-Set `anyoneCanJoin: true` for open rooms, or check access in `onBeforeJoin()`. To let someone watch a board without showing their pointer, refuse their presence in `onBeforePresence()`. Use `onAfterJoin()`, `onAfterPublish()` and `onAfterSend()` to act on completed operations.
+Set `anyoneCanJoin: true` for open rooms, or check access in `onBeforeJoin()`. To let someone watch a board without showing their cursor, refuse their presence in `onBeforePresence()`. Use `onAfterJoin()`, `onAfterPublish()` and `onAfterSend()` to act on completed operations.
 
 ## Remove a participant
 
