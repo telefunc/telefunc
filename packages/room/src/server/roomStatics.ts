@@ -1,5 +1,5 @@
 export { roomStatics }
-export type { ParticipantInfo, RoomGuardHooks, RoomGuards }
+export type { ParticipantInfo }
 
 import { assert, assertUsage } from '../utils/assert.js'
 import { isObject } from 'telefunc/__internal'
@@ -11,23 +11,15 @@ import { assertKnownOptions, type NormalizedJoinOptions, type OwnedParticipantRe
 import type { MemberSnapshot } from '../shared/protocol.js'
 import type { RoomConfigRecord, RoomDataEnvelope, RoomIncarnation, RoomIncarnationId } from './common/protocol.js'
 import type {
-  AfterJoinHook,
-  AfterPublishHook,
-  AfterSendHook,
-  JoinGuard,
   LeaveCause,
   LocalParticipant,
   ParticipantMeta,
-  PublishGuard,
-  MetaGuard,
-  PresenceGuard,
-  PresenceState,
   RemoteParticipant,
   Room,
   RoomInfo,
   RoomMeta,
+  RoomPermissions,
   RoomSendReceipt,
-  SendGuard,
 } from '../types.js'
 import { hostedMembers } from './store/cells.js'
 import { tryCreateRoom } from './createRoom.js'
@@ -68,7 +60,8 @@ import { metaObject } from '../shared/RoomMetaState.js'
 import { closeIncarnation } from './lifecycle/close.js'
 import { cancelClose } from './lifecycle/hold.js'
 import { repairRoomIndex } from './store/directory.js'
-import { ROOM_GUARD_USAGE } from './common/constants.js'
+import { ROOM_ALLOW_USAGE } from './common/constants.js'
+import { PAGE_ACTIONS } from './PageRules.js'
 import type { NormalizedRoomOptions } from './lazyRoom.js'
 
 /** A participant as `Room.getParticipants(id)` reads it from the store: its
@@ -83,7 +76,7 @@ const roomStatics = {
   create: createRoom,
   get: getRoom,
   getOrCreate: getOrCreateRoom,
-  guard: guardRoom,
+  allow: allowRoom,
   join: joinRoom,
   list: listRooms,
   setMeta: (id: string, meta: RoomMeta) => writeMeta(id, { replace: meta }),
@@ -174,61 +167,32 @@ async function getOrCreateRoom(id: string, options: NormalizedRoomOptions, tail:
   })
 }
 
-/** A room's guards and after-hooks, typed by its participants' meta and presence. */
-type RoomGuardHooks<P extends ParticipantMeta = ParticipantMeta, Pres extends PresenceState = PresenceState> = {
-  onBeforeJoin: JoinGuard<P>
-  onAfterJoin: AfterJoinHook<P>
-  onBeforeSend: SendGuard<P>
-  onAfterSend: AfterSendHook<P>
-  onBeforePublish: PublishGuard<P>
-  onAfterPublish: AfterPublishHook<P>
-  onBeforeMeta: MetaGuard<P>
-  onBeforePresence: PresenceGuard<P, Pres>
-}
+const AFTER_HOOKS = [
+  'onAfterJoin',
+  'onAfterPublish',
+  'onAfterSend',
+] as const satisfies readonly (keyof RoomPermissions)[]
 
-/** What `Room.guard()` takes: the hooks, and `anyoneCanJoin`, which lets any
- *  page join without an `onBeforeJoin`. */
-type RoomGuards<P extends ParticipantMeta = ParticipantMeta, Pres extends PresenceState = PresenceState> = Partial<
-  RoomGuardHooks<P, Pres>
-> & { anyoneCanJoin?: boolean }
-
-/** Each hook `Room.guard()` takes: its type lists every one. */
-const ROOM_GUARD_HOOKS: Record<keyof RoomGuardHooks, true> = {
-  onBeforeJoin: true,
-  onAfterJoin: true,
-  onBeforeSend: true,
-  onAfterSend: true,
-  onBeforePublish: true,
-  onAfterPublish: true,
-  onBeforeMeta: true,
-  onBeforePresence: true,
-}
-const ROOM_GUARD_KEYS = Object.keys(ROOM_GUARD_HOOKS).filter(isGuardKey)
-
-function isGuardKey(key: string): key is keyof RoomGuardHooks {
-  return key in ROOM_GUARD_HOOKS
-}
-
-function guardRoom(room: Room, guards: RoomGuards): void {
-  assertUsage(ServerRoom.isServerRoom(room), ROOM_GUARD_USAGE)
-  assertUsage(isObject(guards), 'Room.guard() guards should be an object')
-  assertKnownOptions(guards, [...ROOM_GUARD_KEYS, 'anyoneCanJoin'], 'Room.guard()')
-  const { anyoneCanJoin, ...hooks } = guards
-  assertUsage(
-    anyoneCanJoin === undefined || typeof anyoneCanJoin === 'boolean',
-    'Room.guard() anyoneCanJoin should be a boolean',
-  )
-  for (const key of ROOM_GUARD_KEYS) {
+function allowRoom(room: Room, permissions: RoomPermissions): void {
+  assertUsage(ServerRoom.isServerRoom(room), ROOM_ALLOW_USAGE)
+  assertUsage(isObject(permissions), 'Room.allow() permissions should be an object')
+  assertKnownOptions(permissions, [...PAGE_ACTIONS, ...AFTER_HOOKS], 'Room.allow()')
+  for (const action of PAGE_ACTIONS) {
+    const type = typeof permissions[action]
     assertUsage(
-      guards[key] === undefined || typeof guards[key] === 'function',
-      `Room.guard() ${key} should be a function`,
+      type === 'undefined' || type === 'boolean' || type === 'function',
+      `Room.allow() ${action} should be a boolean or a function`,
     )
   }
-  ServerRoom.handleOf(room).setGuards({ ...hooks, anyoneCanJoin: anyoneCanJoin === true })
+  for (const hook of AFTER_HOOKS) {
+    const type = typeof permissions[hook]
+    assertUsage(type === 'undefined' || type === 'function', `Room.allow() ${hook} should be a function`)
+  }
+  ServerRoom.handleOf(room).allow({ ...permissions })
 }
 
 async function joinRoom(id: string, options: NormalizedJoinOptions): Promise<LocalParticipant> {
-  // One call: the room's reads, then the join's, its guard among them.
+  // One call: the room's reads, then the join's.
   const { handle, joining } = await getRoomPlane().call(async (store) => {
     const config = await requireRoom(store, id)
     // A view made for a join alone counts no member until a handle reads its roster.

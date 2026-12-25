@@ -130,7 +130,6 @@ async function record(store: Store): Promise<void> {
   await Broadcast.publish('TFNOTRUN WRONGTYPE k', 'TFNOTRUN ERR two')
   const roomId = 'r-TFNOTRUN WRONGTYPE'
   const room = await Room.create(roomId, {})
-  Room.guard(room, { anyoneCanJoin: true })
   await Room.setMeta(roomId, { a: '1' })
   await Room.updateMeta(roomId, { b: '2' })
   // A replace after the first write, whose drop of the generation it replaced deletes its cells.

@@ -68,7 +68,7 @@ function ownMetadata(meta: RoomMeta | ParticipantMeta): Record<string, unknown> 
 function ownLeaveCause(cause: LeaveCause): LeaveCause {
   return Object.freeze({ ...cause })
 }
-/** A detached snapshot of a member, for guards and for senders a view doesn't know. */
+/** A detached snapshot of a member, for rules and for senders a view doesn't know. */
 function senderSnapshot(id: string, meta: ParticipantMeta, identity: string | null): Sender {
   return Object.freeze({ id, meta: freezeMeta(meta), identity })
 }

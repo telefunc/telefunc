@@ -98,7 +98,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
   _onPagePublishBinary(framed: Uint8Array): Promise<RoomResult> {
     return receiveFromPage(this.end, () => {
       const frame = decodeParticipantFrame(framed, this.participant.id)
-      return roomResult(this.publishFrame({ frame, framed, message: pageFrameMessage(frame) }))
+      return roomResult(this.publishFrame({ actor: 'page', frame, framed, message: pageFrameMessage(frame) }))
     })
   }
 
@@ -159,13 +159,13 @@ class RoomParticipantStub implements BroadcastEndOwner {
       case 'req-publish':
         assertPublishShield(this.publishShield, req.data)
         this.assertActive()
-        return await this.room.writes.publishText(id, req.data, req.retain)
+        return await this.room.writes.publishText({ actor: 'page', from: id, data: req.data, retain: req.retain })
       case 'req-leave':
-        if (!this.left) await this.room.request(id, req)
+        if (!this.left) await this.room.perform(id, req, 'page')
         return undefined
       default:
         this.assertActive()
-        return await this.room.request(id, req)
+        return await this.room.perform(id, req, 'page')
     }
   }
 

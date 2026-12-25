@@ -12,9 +12,10 @@ import type {
   RoomInfo,
   RoomMeta,
   RoomOptions,
+  RoomPermissions,
   RoomSendReceipt,
 } from '../types.js'
-import type { ParticipantInfo, RoomGuards } from './roomStatics.js'
+import type { ParticipantInfo } from './roomStatics.js'
 import { loadRoomServer, loadedRoomServer, type RoomServer } from './load.js'
 import { assertUsage } from '../utils/assert.js'
 import { isObject } from 'telefunc/__internal'
@@ -30,7 +31,7 @@ import {
   removedCause,
 } from '../shared/arguments.js'
 import { assertRoomTimeout, getRoomConfig } from './common/config.js'
-import { ROOM_GUARD_USAGE } from './common/constants.js'
+import { ROOM_ALLOW_USAGE } from './common/constants.js'
 
 type Room<
   M extends RoomMeta = RoomMeta,
@@ -43,7 +44,7 @@ type RoomStatic = {
   create: typeof create
   get: typeof get
   getOrCreate: typeof getOrCreate
-  guard: typeof guard
+  allow: typeof allow
   join: typeof join
   list: typeof list
   setMeta(id: string, meta: RoomMeta): Promise<void>
@@ -166,17 +167,17 @@ async function getParticipants(id: string, target?: { identity: string }): Promi
   return await withStatics((statics) => statics.getParticipants(id, identity))
 }
 
-function guard<
+function allow<
   M extends RoomMeta,
   P extends ParticipantMeta,
   Pub = unknown,
   Pres extends PresenceState = PresenceState,
->(room: Room<M, P, Pub, Pres>, guards: RoomGuards<P, Pres>): void
-function guard(room: Room, guards: RoomGuards): void {
+>(room: Room<M, P, Pub, Pres>, permissions: RoomPermissions<P, Pres>): void
+function allow(room: Room, permissions: RoomPermissions): void {
   const server = loadedRoomServer()
   // Only Room's server code makes a room.
-  assertUsage(server !== undefined, ROOM_GUARD_USAGE)
-  server.roomStatics.guard(room, guards)
+  assertUsage(server !== undefined, ROOM_ALLOW_USAGE)
+  server.roomStatics.allow(room, permissions)
 }
 
 type NormalizedRoomOptions = { meta: RoomMeta; emptyTimeout: number; departureTimeout: number }
@@ -193,7 +194,7 @@ function normalizeRoomOptions(options: RoomOptions | undefined): NormalizedRoomO
   return { meta: ownMetadata(meta), emptyTimeout, departureTimeout }
 }
 
-/** Room's statics, each loading Room's server code on its first call; `guard`, which only
+/** Room's statics, each loading Room's server code on its first call; `allow`, which only
  *  a room that code made can reach, finds it loaded. */
 const Room: RoomStatic = {
   create,
@@ -214,5 +215,5 @@ const Room: RoomStatic = {
   publish,
   send,
   getParticipants,
-  guard,
+  allow,
 }

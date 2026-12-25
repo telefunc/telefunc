@@ -5,7 +5,7 @@ import { type ChannelPublishAck, handleCallbackBug, MemoryAccount, type Ordering
 import { assert, assertUsage } from '../utils/assert.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { decodeBinaryFrame, decodeFrameMessage, type BinaryWantChange } from '../shared/binary.js'
-import { RoomError, roomClosedError } from '../shared/errors.js'
+import { roomClosedError } from '../shared/errors.js'
 import { normalizeJoinOptions, ownMetadata, type NormalizedJoinOptions } from '../shared/arguments.js'
 import {
   inboxMessageFromWire,
@@ -40,8 +40,8 @@ import { Admission, Admissions, type AdmissionsOwner } from './Admissions.js'
 import { evictMember } from './store/members.js'
 import { getRoomPlane } from '../backend/plane.js'
 import type { RoomStore } from '../backend/RoomStore.js'
-import type { JoinOptions, LeaveCause, LocalParticipant } from '../types.js'
-import type { RoomGuards } from './roomStatics.js'
+import type { JoinOptions, LeaveCause, LocalParticipant, RoomPermissions } from '../types.js'
+import type { Actor } from './PageRules.js'
 import { ServerLocalParticipant } from './ServerLocalParticipant.js'
 assertIsNotBrowser()
 
@@ -63,7 +63,7 @@ type RoomHandleOptions = {
   hosting: RoomHosting
 }
 
-/** One `Room.get()`'s handle on a room: its guards, its tail, the stubs it opened, its
+/** One `Room.get()`'s handle on a room: its permissions, its tail, the stubs it opened, its
  *  participants and its listeners, over this process's one view of the room, which every
  *  handle to it shares. Each serialization opens a fresh stub. */
 class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, AdmissionsOwner {
@@ -74,7 +74,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
   // replica derives the lanes from it.
   /** `Room.get({ tail: true })`'s hold until a stub attaches and takes it. */
   private tail: TailHold | null = null
-  private declaredGuards: RoomGuards | null = null
+  private declaredPermissions: RoomPermissions | null = null
   /** This handle's listeners over the replica's model. */
   readonly state: RoomState
   /** The app's participants of the room, which the user's `Room` and the
@@ -100,7 +100,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     this.state = new RoomState({ model: replica.model, owner: this })
     this.remotes = new RoomRemotes({ state: this.state, adder: 'app' })
     this.local = new LocalHolder({ state: this.state, participants: this.localParticipants })
-    this.admissions = new Admissions({ owner: this, replica, lanePlan, hosting })
+    this.admissions = new Admissions({ owner: this, replica, hosting })
     this.writes = new RoomWrites({
       owner: this,
       replica,
@@ -121,17 +121,17 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     return this.replica.incarnation.id
   }
 
-  get guards(): RoomGuards | null {
-    return this.declaredGuards
+  get permissions(): RoomPermissions | null {
+    return this.declaredPermissions
   }
 
-  /** See `Room.guard()`. One declaration per instance keeps the grant declarative. */
-  setGuards(guards: RoomGuards): void {
+  /** See `Room.allow()`. One declaration per instance keeps the grant declarative. */
+  allow(permissions: RoomPermissions): void {
     assertUsage(
-      this.declaredGuards === null,
-      'Room.guard() was already called for this room instance: declare all guards in one call',
+      this.declaredPermissions === null,
+      'Room.allow() was already called for this room instance: declare all permissions in one call',
     )
-    this.declaredGuards = guards
+    this.declaredPermissions = permissions
   }
 
   async join(options?: JoinOptions): Promise<LocalParticipant> {
@@ -147,7 +147,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     { meta, selfDelivery, identity, hidden }: NormalizedJoinOptions,
   ): Promise<ServerJoin> {
     this.assertNotKnownClosed()
-    const admission = new Admission({ meta, identity, hidden })
+    const admission = new Admission({ actor: 'server', meta, identity, hidden })
     const participant = new ServerLocalParticipant({
       room: this,
       participant: { id: admission.id, meta, selfDelivery, identity },
@@ -167,25 +167,30 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     return participant
   }
 
+  /** A request of a participant here, which server code made. */
+  async request(id: string, req: MemberRequest): Promise<unknown> {
+    return await this.perform(id, req, 'server')
+  }
+
   /** A member's request: from its participant here, from a page that joined through a
    *  stub, or from a page holding its participant. */
-  async request(id: string, req: MemberRequest): Promise<unknown> {
+  async perform(id: string, req: MemberRequest, actor: Actor): Promise<unknown> {
     switch (req.__r) {
       case 'req-leave':
         return await this.removeMember(id, { type: 'left' })
       case 'req-set-meta':
-        return await this.writes.writeMetaInOrder(id, { replace: req.meta })
+        return await this.writes.writeMetaInOrder(id, { replace: req.meta }, actor)
       case 'req-update-meta':
-        return await this.writes.writeMetaInOrder(id, { merge: req.attrs })
+        return await this.writes.writeMetaInOrder(id, { merge: req.attrs }, actor)
       case 'req-dm':
-        return await this.writes.sendDm(id, req.to, req.data, req.ack === true)
+        return await this.writes.sendDm({ actor, from: id, to: req.to, data: req.data }, req.ack === true)
       case 'req-private':
-        return await this.writes.sendPrivate(id, req.to, req.field, req.data)
+        return await this.writes.sendPrivate({ actor, from: id, to: req.to, data: req.data, field: req.field })
     }
   }
 
   publishText(from: string, data: unknown, retain: boolean | undefined): Promise<ChannelPublishAck> {
-    return this.writes.publishText(from, data, retain)
+    return this.writes.publishText({ actor: 'server', from, data, retain })
   }
 
   /** A frame of a participant here, decoded as a holder elsewhere decodes it. */
@@ -195,7 +200,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     let message: unknown
     if (frame.text) message = decodeFrameMessage(frame)
     else message = frame.payload
-    return this.writes.publishBinaryFrame({ frame, framed, message })
+    return this.writes.publishBinaryFrame({ actor: 'server', frame, framed, message })
   }
 
   async removeMember(id: string, cause: LeaveCause): Promise<void> {
@@ -364,17 +369,8 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     stub: RoomStub,
     req: Extract<RoomRequest, { __r: 'req-join' }>,
   ): Promise<{ id: string; joinedAt: number }> {
-    // A page joins only where the telefunction that gave it the room decided who may.
-    if (this.guards?.onBeforeJoin === undefined && this.guards?.anyoneCanJoin !== true) {
-      throw new RoomError(
-        'JOIN_NOT_GUARDED',
-        `A page called join() on room ${this.roomId}, but the telefunction that returned the room doesn't say who may ` +
-          'join: call Room.guard(room, { onBeforeJoin }) there to admit whom you choose, or ' +
-          'Room.guard(room, { anyoneCanJoin: true }) to admit anyone',
-      )
-    }
     this.assertNotKnownClosed()
-    const admission = new Admission({ meta: ownMetadata(req.meta), identity: null, hidden: false })
+    const admission = new Admission({ actor: 'page', meta: ownMetadata(req.meta), identity: null, hidden: false })
     await getRoomPlane().call((store) =>
       this.admissions.admit(store, admission, () => {
         stub.addMember(req.reqId, admission.id, req.selfDelivery)
@@ -451,7 +447,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     return this.localParticipants.get(id) ?? this.stubOf.get(id)
   }
 
-  /** A holder that detached during the guard took nothing. */
+  /** A holder that detached during the rule took nothing. */
   holds(id: string): boolean {
     return this.holderOf(id) !== undefined
   }
