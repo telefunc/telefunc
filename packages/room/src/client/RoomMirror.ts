@@ -83,6 +83,10 @@ class RoomMirror implements RoomModelOwner {
     return this.rosters.pending(id)
   }
 
+  get rosterApplied(): Promise<void> | undefined {
+    return this.rosters.applied
+  }
+
   heldConnection(id: string): boolean | null {
     return heldConnection(id)
   }

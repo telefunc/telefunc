@@ -41,6 +41,7 @@ import {
   type LeaseRemoved,
   type OrderingInfo,
   SequenceBlocks,
+  Tick,
 } from 'telefunc/__internal'
 import { assert } from '../utils/assert.js'
 import { OPERATION_COMMIT_LANE, type OperationWrites } from '../backend/operation.js'
@@ -71,7 +72,6 @@ import {
   type OperationCall,
 } from './objects.js'
 import { deleteRetained, installRetained, listRetained, readRetained, retainedOwner } from './retained.js'
-import { PresenceTick } from '../shared/PresenceTick.js'
 import {
   encodeRelays,
   incarnationScopes,
@@ -238,7 +238,7 @@ class RoomAuthority {
   /** The presence each incarnation's sessions relayed since the last tick,
    *  which forwards it as one batch. */
   private relays = new Map<string, Uint8Array[]>()
-  private readonly relayTick = new PresenceTick(() => this.forwardRelays())
+  private readonly relayTick = new Tick(() => this.forwardRelays())
   /** The batches forwarded, which number them. */
   private relayBatches = 0
 

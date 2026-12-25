@@ -1,5 +1,6 @@
 export { LoneMember }
 
+import { Tick } from 'telefunc/__internal'
 import type { ChannelPublishAck, ClientBroadcast } from 'telefunc/__internal'
 import {
   inboxMessageFromWire,
@@ -19,7 +20,6 @@ import { deliverDm, request, sendFrame } from './stubChannel.js'
 import { RoomMirror } from './RoomMirror.js'
 import { PresenceWant } from './PresenceWant.js'
 import { heldPresenceChanged, holdMember, ownMember, roomsOf } from './page.js'
-import { PresenceTick } from '../shared/PresenceTick.js'
 import { assertUsage } from '../utils/assert.js'
 import type { LeaveCause, Sender } from '../types.js'
 
@@ -31,8 +31,8 @@ type LoneMemberOptions = { end: LoneMemberChannel; metadata: ParticipantStubMeta
 /** A server's `LocalParticipant` that a telefunction returned alone: the page's
  *  participant, on a channel of its own to the participant's stub, and the room it lists
  *  its watchers by. That room has the roster and its events the stub sends once someone
- *  receives one of the participant's tracks, and the presence of those of them it
- *  listens to; it knows nobody before. */
+ *  receives one of the participant's tracks or it listens to everyone's presence, and the
+ *  presence it listens to; it knows nobody before. */
 class LoneMember implements PageLink, RoomStateOwner {
   readonly participant: ClientParticipant
   readonly remotes: RoomRemotes
@@ -42,7 +42,7 @@ class LoneMember implements PageLink, RoomStateOwner {
   /** Whose presence it wants: its channel's want. */
   private readonly presence: PresenceWant
   /** Sends its participant's presence at most once per interval, the newest. */
-  private readonly presenceTick = new PresenceTick(() => this.sendPresence())
+  private readonly presenceTick = new Tick(() => this.sendPresence())
   /** Monotonic counter of client-side presence writes, used to discard
    *  stale server presence notices. */
   private presenceSeq = 0
@@ -58,7 +58,7 @@ class LoneMember implements PageLink, RoomStateOwner {
     const { model } = this.mirror
     // Its stub's notices carry its own participant's presence.
     this.presence = new PresenceWant({
-      model,
+      mirror: this.mirror,
       holdsOnPage: (member) => member === metadata.id,
     })
     const state = new RoomState({ model, owner: this })
@@ -120,13 +120,20 @@ class LoneMember implements PageLink, RoomStateOwner {
   private sendPresence(): void {
     if (this.end.isClosed) return
     const { id, _presenceSerialized: presence } = this.participant
-    heldPresenceChanged(this.mirror.model.roomId, id, presence)
+    this.showOwnPresence(presence)
     const declaration: PresenceDeclaration = {
       __r: 'presence',
       entries: [[id, presence]],
       seq: this.presenceSeq,
     }
     this.end.send(declaration, { lossy: true })
+  }
+
+  /** To its own presence listeners, and to the page's rooms of its room. */
+  private showOwnPresence(presence: string | null): void {
+    const { model } = this.mirror
+    model.setPresence(this.participant.id, presence)
+    heldPresenceChanged(model.roomId, this.participant.id, presence)
   }
 
   resolveSender(): Sender | null {
@@ -174,10 +181,11 @@ class LoneMember implements PageLink, RoomStateOwner {
       case 'p-presence':
         if (msg.after < this.presenceSeq) return
         participant._acceptPresence(msg.presence)
-        heldPresenceChanged(this.mirror.model.roomId, participant.id, msg.presence)
+        this.showOwnPresence(msg.presence)
         return
       case 'presence':
-        return this.presence.apply(msg)
+        void this.presence.apply(msg)
+        return
       case 'dm':
         return deliverDm(this.end, participant, inboxMessageFromWire(msg))
       case 'left':

@@ -1,9 +1,9 @@
 export { PresenceExchange }
 
+import { Tick } from 'telefunc/__internal'
 import type { PublishBody } from 'telefunc/__internal'
 import { getRoomPlane } from '../../backend/plane.js'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
-import { PresenceTick } from '../../shared/PresenceTick.js'
 import type { RoomModel } from '../../shared/RoomModel.js'
 import type { MemberWants, PresenceEntry, RoomCtrlEnvelope } from '../../shared/protocol.js'
 import type { PresenceRelay, RoomIncarnationId } from '../common/protocol.js'
@@ -39,7 +39,7 @@ type PresenceExchangeOptions = {
  *  the member's next change. Nothing is stored: presence lives in the memory of
  *  the processes that follow the room. */
 class PresenceExchange {
-  private readonly tick = new PresenceTick(() => this.flush())
+  private readonly tick = new Tick(() => this.flush())
   /** The presence of each member this process owns that has one:
    *  what an ask relays again. */
   private readonly owned = new Map<string, string>()
