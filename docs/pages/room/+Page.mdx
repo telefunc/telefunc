@@ -32,7 +32,7 @@ type Presence = { cursor?: { x: number; y: number } }
 
 export async function onGetLobby() {
   const room = await Room.getOrCreate<RoomMeta, MemberMeta, Message, Presence>('lobby')
-  Room.guard(room, { anyoneCanJoin: true })
+  Room.allow(room, { join: true, publish: true })
   return room
 }
 ```
@@ -50,7 +50,7 @@ const me = await room.join({ meta: { name: 'Alice' } })
 await me.publish({ text: 'hello' })
 ```
 
-Call `join()` to participate, or just subscribe to watch. For a working app, see <RepoLink path="/examples/room" />.
+Call `join()` to participate, or just subscribe to watch. `Room.allow()` says what the page may do: also allow `meta` to <Link href="#update-your-name-or-status">update it</Link>, `presence` to <Link href="#show-cursors-and-selections">share cursors</Link>, and `send` to <Link href="#send-a-private-message">send private messages</Link>. For a working app, see <RepoLink path="/examples/room" />.
 
 > Use <Link href="/install">Telefunc's server setup</Link> on a server that keeps connections open.
 
@@ -220,7 +220,7 @@ The client receives these through `room.subscribe()` and `me.listen()` respectiv
 
 ## Control who can join and post
 
-Check who can see the room in the telefunction that returns it. Add hooks to the returned room handle with `Room.guard()`. To set a trusted `identity`, join on the server and return both the room and the participant:
+Check who can see the room in the telefunction that returns it, and say what its page may do with `Room.allow()`. What you leave out is refused. To set a trusted `identity`, join on the server and return both the room and the participant:
 
 ```ts
 // Chat.telefunc.ts
@@ -233,25 +233,23 @@ export async function onJoinChat(roomId: string) {
   const { user } = getContext()
   if (!(await canRead(user, roomId))) throw Abort()
   const room = await Room.getOrCreate(roomId)
-  Room.guard(room, {
-    onBeforePublish: (from, message) => {
-      if (isSpam(message)) throw Abort('spam')
-    },
-    onBeforeSend: async (from, to) => {
-      if (!from.identity || !to.identity || !(await areFriends(from.identity, to.identity))) throw Abort()
-    },
-    onBeforeMeta: (from, meta) => {
-      if (meta.name !== user.name) throw Abort()
-    },
+  Room.allow(room, {
+    presence: true,
+    publish: (from, message) => !isSpam(message),
+    send: async (from, to) => to.identity !== null && (await areFriends(user.id, to.identity)),
   })
   const me = await room.join({ identity: user.id, meta: { name: user.name } })
   return { room, me }
 }
 ```
 
-<Warning>Use the server-set `identity` to check permissions. Clients can edit their own `meta`, unless `onBeforeMeta()` refuses the change.</Warning>
+Allow an action with `true`, or with a function that returns `true` for what you allow. Here, the page can't join under another name or change its own, because `join` and `meta` are left out. To tell the client why you refuse, `throw Abort(reason)`.
 
-Set `anyoneCanJoin: true` for open rooms, or check access in `onBeforeJoin()`. To let someone watch a board without showing their cursor, refuse their presence in `onBeforePresence()`. Use `onAfterJoin()`, `onAfterPublish()` and `onAfterSend()` to act on completed operations.
+> Permissions are for pages. Your server code needs none: it can always call `room.join()`, `Room.publish()` and `Room.send()`, and act as a participant it joined.
+
+<Warning>Use the server-set `identity` to check permissions. Clients choose their `meta` when you allow `join`, and edit it when you allow `meta`.</Warning>
+
+To change what someone may do while they're connected, look it up in the function: `publish: (from) => speakers.has(from.identity)`. Use `onAfterJoin()`, `onAfterPublish()` and `onAfterSend()` to act on completed operations.
 
 ## Remove a participant
 
@@ -313,12 +311,12 @@ export async function onJoinMatch(matchId: string) {
   const room = await Room.get(matchId)
   const [host] = room.getParticipants({ hidden: true })
   if (!host) throw Abort()
-  Room.guard(room, { anyoneCanJoin: true })
+  Room.allow(room, { join: true, send: (from, to) => to.id === host.id })
   return { room, host }
 }
 ```
 
-Players get `{ room, host }` from `onJoinMatch(matchId)`, join with `const me = await room.join()`, and call `await me.send(host, command)`. The host stays hidden from the participant list.
+Players get `{ room, host }` from `onJoinMatch(matchId)`, join with `const me = await room.join()`, and call `await me.send(host, command)`. They can message only the host, which needs no permission as your server runs it. The host stays hidden from the participant list.
 
 ## Stream audio or video
 
@@ -369,7 +367,7 @@ The room keeps its last retained room-wide message and each participant's last r
 
 ## Load chat history
 
-Save each message in `onBeforePublish()`, and return the history with the room:
+Save each message before you allow it, and return the history with the room:
 
 ```ts
 // Chat.telefunc.ts
@@ -395,10 +393,11 @@ export async function onJoinChat(roomId: string) {
   const { user } = getContext()
   if (!(await canRead(user, roomId))) throw Abort()
   const room = await Room.getOrCreate<RoomMeta, ParticipantMeta, ChatMessage>(roomId, { tail: true })
-  Room.guard(room, {
-    onBeforePublish: async (from, message, { track }) => {
-      if (track !== null || !isChatMessage(message)) return
+  Room.allow(room, {
+    publish: async (from, message, { track }) => {
+      if (track !== null || !isChatMessage(message)) return false
       await db.messages.insert({ ...message, roomId, authorId: from.identity })
+      return true
     },
   })
   const history = await db.messages.latest(roomId, 50) // oldest first
@@ -425,7 +424,7 @@ room.subscribe((message) => {
 await me.publish({ id: crypto.randomUUID(), text: 'hello' })
 ```
 
-With `tail: true`, the room holds new messages while history loads (up to 60 seconds). If the telefunction returns within that window, the client gets another 60 seconds to call `room.subscribe()`, within the <Link href="/channel-config">channel memory budget</Link>. Give messages stable IDs so the client displays each one once, even if it is also in the history.
+With `tail: true`, the room holds new messages while history loads (up to 60 seconds). If the telefunction returns within that window, the client gets another 60 seconds to call `room.subscribe()`, within the <Link href="/channel-config">channel memory budget</Link>. Give messages stable IDs so the client displays each one once, even if it is also in the history. Messages your server publishes don't go through `publish`: save them where you publish them.
 
 ## Leave a room
 
@@ -463,8 +462,8 @@ Server-side.
 | `Room.create(id, options?)` | Create a room. Throws if it exists. |
 | `Room.get(id, { tail? }?)` | Get a room by ID or throw if it doesn't exist. |
 | `Room.getOrCreate(id, { ...options, tail? }?)` | Get a room, or create it. `tail` as for `Room.get()`. |
-| `Room.guard(room, hooks)` | Set `onBefore*()` and `onAfter*()` hooks and client join permissions once per returned room handle. |
-| `Room.join(id, { meta?, selfDelivery?, identity?, hidden? }?)` | Join a room from the server, without getting the room first. |
+| `Room.allow(room, permissions)` | Set <Link href="#room-allow-permissions">what the page may do</Link> and `onAfter*()` hooks, once per returned room handle. |
+| `Room.join(id, { meta?, selfDelivery?, identity?, hidden? }?)` | Join a room from the server, without getting the room first. A page you return the participant to can listen, reply and leave. |
 | `Room.list({ prefix? }?)` | List open rooms as `{ id, meta, count, isEmpty }`. |
 | `Room.setMeta(id, meta)` / `Room.updateMeta(id, meta)` | Replace / update the room's `meta`. |
 | `Room.getParticipants(id, { identity }?)` | List the participants, or one user's: each `{ id, identity, meta, joinedAt, isConnected }`, with no methods. |
@@ -534,16 +533,24 @@ Properties: `id`, `meta`, `identity`, `selfDelivery`, `isConnected`, `presence`,
 
 Properties: `id`, `meta`, `identity`, `joinedAt` (Unix epoch milliseconds), `isConnected`.
 
-### `Room.guard()` hooks
+### `Room.allow()` permissions
+
+Each permission is `true`, or the function below, which returns `true` to allow the call. A refused call rejects with `RoomError` code `NOT_ALLOWED`, or with your `Abort()` if the function throws one.
+
+| Permission | Description |
+|---|---|
+| `join(member)` | `room.join()`, `member` having the `meta` the client chose. |
+| `publish(from, message, { track })` | `me.publish()` and `me.publishBinary()`, `track` being `null` for a message on no track. |
+| `send(from, to, message)` | `me.send()`. |
+| `meta(from, meta)` | `me.setMeta()` and `me.updateMeta()`, `meta` being all they would have after it. |
+| `presence(from, presence)` | `me.setPresence()` and `me.updatePresence()`. Can't be async. A refused presence doesn't throw: others keep seeing the last one. |
+
+Listening, replying to a private message, clearing your presence and leaving need no permission.
+
+The hooks run for your server's participants too:
 
 | Hook | Description |
 |---|---|
-| `anyoneCanJoin` | `true`: any client may join. Without it or `onBeforeJoin()`, a client's `room.join()` is refused. |
-| `onBeforeJoin(member)` | Before a join. Throw `Abort()` to reject it. |
-| `onBeforePublish(from, message, { track })` | Before a message or a binary frame to everyone, `track` being `null` for a message on no track. Throw `Abort()` to reject it. |
-| `onBeforeMeta(from, meta)` | Before a participant's `setMeta()` or `updateMeta()`, `meta` being all they would have after it. Throw `Abort()` to reject it. |
-| `onBeforePresence(from, presence)` | Before a client's presence reaches anyone else. Throw `Abort()` to refuse it: others keep seeing the last one. Can't be async, and isn't called when a client clears its presence. |
-| `onBeforeSend(from, to, message)` | Before a private message. Throw `Abort()` to reject it. |
 | `onAfterJoin(member, { joinedAt })` | After a join. |
 | `onAfterPublish(from, message, { seq, timestamp, track })` | After a message or a binary frame to everyone. |
 | `onAfterSend(from, to, message, { seq, timestamp })` | After a private message. |
@@ -556,7 +563,7 @@ Catch `RoomError` and check its `code`. Import it from `@telefunc/room` on the s
 |---|---|
 | `ROOM_NOT_FOUND` / `ROOM_EXISTS` | The room is missing / already exists. |
 | `ROOM_CLOSING` / `ROOM_CLOSED` | The room is closing / closed. |
-| `JOIN_NOT_GUARDED` | The room hasn't allowed client joins. |
+| `NOT_ALLOWED` | The telefunction that returned the room doesn't <Link href="#control-who-can-join-and-post">allow the call</Link>. |
 | `NOT_A_PARTICIPANT` | The participant didn't join through this connection. |
 | `PARTICIPANT_NOT_FOUND` / `PARTICIPANT_LEFT` | The participant is missing / left. |
 | `LIMIT_REACHED` | The page joined too many participants or a participant published on too many tracks. |
