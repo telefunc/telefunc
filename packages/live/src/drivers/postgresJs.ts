@@ -31,16 +31,18 @@ type PostgresJs = {
     port: number[]
     database: string | null
     connection: Record<string, unknown>
+    transform: { column: { from?: (name: string) => string }; value: { from?: FromValue } }
     /** Called when one of its connections closed, before another one opens in its place. */
     onclose?: (connection: number, error: Error) => void
   }
 }
+type FromValue = (value: unknown, column: { name: string }) => unknown
 /** A postgres.js `sql` as the app types it: postgres.js's own types leave out the parts of a query used here. */
 type PostgresJsClient = {
   unsafe(text: string): PromiseLike<unknown>
   begin(...args: any[]): Promise<unknown>
   reserve(): Promise<unknown>
-  options: PostgresJs['options']
+  options: Omit<PostgresJs['options'], 'transform'>
 }
 /** A connection `reserve()` took from the pool. */
 type Reserved = Awaited<ReturnType<PostgresJs['reserve']>>
@@ -79,7 +81,7 @@ type Query = Promise<Result> & {
   /** postgres.js 4: calls `handler`, traced. */
   run?(): void
   cancel(): unknown
-  values(): Query
+  raw(): Query
 }
 
 /** How the queries of one handler are captured: the database, the client (`clients`) and its pool (`pool`), and the
@@ -104,7 +106,7 @@ const turns = processWide('postgresJsTurns', () => new Turns())
 /** The transaction whose `sql.begin()` is running. */
 const transactions = processWide('postgresJsTransactions', () => new AsyncLocalStorage<Target>())
 const TARGETS = Symbol.for('@telefunc/live/postgresJsTargets')
-/** A statement of a text of several or of a batch, run in its turn (`runSteps()`). */
+/** A statement of a text of several, run in its turn (`runSteps()`). */
 const STEP = Symbol('step')
 /** A query of ours: it runs as written. */
 const OURS = Symbol.for('@telefunc/live/ours')
@@ -146,6 +148,9 @@ function capturePostgresJs(sql: PostgresJs, live: LiveDatabase): void {
     await raceTimeout(ran, timeout * 1000, () => [])
     return end({ timeout: Math.max(0, timeout - (Date.now() - started) / 1000) })
   }
+  // `await using sql`, on postgres.js 4.
+  if (Symbol.asyncDispose in sql) Object.assign(sql, { [Symbol.asyncDispose]: () => sql.end() })
+  keepHiddenValues(sql.options)
   const { onclose } = sql.options
   sql.options.onclose = (id, error) => {
     if (target.connection) live.session(target.connection).replaced()
@@ -191,6 +196,14 @@ function captureOn(sql: PostgresJs, target: Target, targets: WeakMap<object, Tar
     targets.set(query.handler, target)
     return query
   }
+}
+
+/** The client's `transform` is for the app's columns: ours keep their names, and their values as Postgres sent them. */
+function keepHiddenValues({ transform: { column, value } }: PostgresJs['options']): void {
+  const { from: fromName } = column
+  const { from: fromValue } = value
+  if (fromName) column.from = (name) => (name.startsWith(HIDDEN_PREFIX) ? name : fromName(name))
+  if (fromValue) value.from = (v, of) => (of.name.startsWith(HIDDEN_PREFIX) ? v : fromValue(v, of))
 }
 
 type ScopeCallback = (scope: Scope) => unknown
@@ -277,7 +290,7 @@ function tracked({ running }: Target, statement: Promise<void>): Promise<void> {
 /** `planned` is told each statement it queues on its connection. */
 async function run(query: Query, target: Target, planned: (statement: AppStatement) => void = () => {}): Promise<void> {
   const { live, sql, pool, client, connection = {}, shared } = target
-  let [resolve, reject] = [query.resolve.bind(query), query.reject.bind(query)]
+  const { resolve, reject, send: sendHeld } = held(query)
   // Which connection of a larger pool a statement runs on isn't told: the same one after a transaction or a reserved
   // connection ends, or another one.
   live.pooled(connection, pool, pool.options.max === 1 ? 'own' : 'any')
@@ -289,16 +302,18 @@ async function run(query: Query, target: Target, planned: (statement: AppStateme
   let reserved: Reserved | undefined
   const failed = (err: unknown) => {
     if (closedConnection(err)) reserved = undefined
-    reject(err as Error)
+    reject(err)
   }
   const ready = () => whenReady({ live, connection, shared: shared && !reserved }, reserved ?? sql)
   try {
     await ready()
   } catch (err) {
-    return reject(err as Error)
+    return reject(err)
   }
+  const batch = batchOf(query, live)
+  if (batch) return sendBatch(batch)
   const known = query.parts ? undefined : textOf(query)
-  const steps = query.parts ?? (known && query.options.simple && live.split(known.text, 'oneTransaction'))
+  const steps = known && query.options.simple && live.split(known.text, 'oneTransaction')
   if (steps) return runSteps(query, steps, target)
   const reserve = async () => {
     reserved ??= await sql.reserve()
@@ -329,27 +344,17 @@ async function run(query: Query, target: Target, planned: (statement: AppStateme
       const { text, values } = builtOf(query)
       return opaque.sent(text, values)
     }
-    const ownAnswer = new Promise<Result>((resolveAnswered, rejectAnswered) => {
-      const answer = (result: Result) => resolveAnswered(withoutHoles(result))
-      // On postgres.js 3 and 4.0, a cursor's iterator sets its own for each batch: the last ones get the answer.
-      Object.defineProperties(query, {
-        resolve: { configurable: true, get: () => answer, set: (next: typeof resolve) => (resolve = next) },
-        reject: { configurable: true, get: () => rejectAnswered, set: (next: typeof reject) => (reject = next) },
-      })
-    })
     let result: Result
     try {
       if (statement?.beforeCommit?.ownTransaction && shared) await reserve()
-      throwIfCancelled(query)
       const on = reserved ?? sql
       result = await sendWithBeforeCommit(
         statement || {},
         () => {
-          if (query.run) query.run()
-          else query.handler(query)
+          const answer = sendHeld(withoutHoles)
           // Queued on its connection: what the caller sends next may be queued after it.
           if (statement) planned(statement)
-          return ownAnswer
+          return answer
         },
         oursOn(on),
       )
@@ -374,6 +379,69 @@ async function run(query: Query, target: Target, planned: (statement: AppStateme
     resolve(result)
     if (reserved) await followUps
   }
+
+  /** Sends a `sql.batch()` as postgres.js does, in one round trip. */
+  async function sendBatch(parts: Batch): Promise<void> {
+    const statements = parts.map(({ part, known }) => rewritten(part, known, { live, connection }))
+    let results: Result[] = []
+    let hidden: Rows[]
+    try {
+      hidden = await sendHeld((answer: Result[]) => {
+        results = answer
+        // At once: its queries' own promises already have the same results.
+        return parts.map(({ part }, i) => {
+          const [result, statement] = [answer[i], statements[i]]
+          assert(result && statement)
+          return takeHidden(part, result, statement)
+        })
+      })
+    } catch (err) {
+      for (const statement of statements) settleUnavailable(statement.failed())
+      return reject(err)
+    }
+    const next = statements.flatMap((statement, i) => statement.succeeded(hidden[i], results[i]?.command))
+    const followUps = runFollowUps(next, oursOn(sql))
+    if (!shared) await followUps
+    resolve(results)
+  }
+}
+
+/** The app's `query`, from when it ran until it is given to postgres.js by `send()`: the answer comes to us, as `taken`
+ *  makes it, and `resolve()` and `reject()` give the app its own. */
+function held(query: Query) {
+  let [resolve, reject] = [query.resolve.bind(query), query.reject.bind(query)]
+  return {
+    resolve: (result: Result | Result[]) => resolve(result),
+    reject: (err: unknown) => reject(err as Error),
+    send<A extends Result | Result[], T>(taken: (answer: A) => T): Promise<T> {
+      throwIfCancelled(query)
+      const answer = new Promise<T>((resolveTaken, rejectTaken) => {
+        const take = (result: A) => resolveTaken(taken(result))
+        // On postgres.js 3 and 4.0, a cursor's iterator sets its own for each batch: the last ones get the answer.
+        Object.defineProperties(query, {
+          resolve: { configurable: true, get: () => take, set: (next: typeof resolve) => (resolve = next) },
+          reject: { configurable: true, get: () => rejectTaken, set: (next: typeof reject) => (reject = next) },
+        })
+      })
+      if (query.run) query.run()
+      else query.handler(query)
+      return answer
+    },
+  }
+}
+
+type Batch = { part: Query; known: { text: string; args: unknown[] } }[]
+
+/** The queries of a `sql.batch()` when each only reads or writes rows, so that all can be planned before it is sent. */
+function batchOf({ parts }: Query, live: LiveDatabase): Batch | undefined {
+  if (!parts) return undefined
+  const batch: Batch = []
+  for (const part of parts) {
+    const known = textOf(part)
+    if (!known || !live.split(known.text, 'independent')) return undefined
+    batch.push({ part, known })
+  }
+  return batch
 }
 
 /** The stream a `copy … from stdin` answers with, which takes its rows. */
@@ -416,7 +484,7 @@ async function whenReady(
 function rewritten(
   query: Query,
   known: { text: string; args: unknown[] },
-  { live, connection, client }: { live: LiveDatabase; connection: object; client: number },
+  { live, connection, client }: { live: LiveDatabase; connection: object; client?: number },
 ) {
   // Rows reach the caller other than as the result, or parsed its own way: can't strip what the statement would add.
   const asWritten = Boolean(
@@ -424,7 +492,7 @@ function rewritten(
   )
   // A client's rows come as its `transform` and `types` make them.
   const form = `${query.isRaw || 'object'}${query.untransformed ? ':untransformed' : ''}`
-  const sharing = asWritten ? undefined : { rowForm: `postgres.js:${client}:${form}` }
+  const sharing = asWritten || client === undefined ? undefined : { rowForm: `postgres.js:${client}:${form}` }
   const statement = live.statementFor(connection, known.text, known.args, { rewrite: !asWritten, sharing })
   if (statement.text !== known.text) {
     query.strings = [statement.text]
@@ -446,8 +514,9 @@ function textOf(query: Query): { text: string; args: unknown[] } | undefined {
   return { text: query.strings.reduce((text, part, i) => `${text}$${i}${part}`), args: query.args }
 }
 
-/** The text sent and its parameters; none when it couldn't be built. */
+/** The text sent and its parameters; none when it couldn't be built. A batch's is that of its queries. */
 function builtOf(query: Query): { text: string; values: unknown[] } {
+  if (query.parts) return { text: query.parts.map((part) => builtOf(part).text).join(';\n'), values: [] }
   if (query.built) return query.built
   // On postgres.js 4, reading `parameters` builds it.
   return query.string === undefined ? { text: '', values: [] } : { text: query.string, values: query.parameters ?? [] }
@@ -459,52 +528,36 @@ function isFragment(value: unknown): boolean {
   return typeof first === 'object' && first !== null && 'then' in first && !('type' in first)
 }
 
-/** A text of several statements, or a `sql.batch()`, run one by one (`inOneTransaction()`) on one connection: one
- *  reserved from the pool when it's shared. */
-async function runSteps(
-  query: Query,
-  steps: (string | Query)[],
-  { live, sql, connection, shared }: Target,
-): Promise<void> {
+/** A text of several statements, run one by one (`inOneTransaction()`) on one connection: one reserved from the pool
+ *  when it's shared. */
+async function runSteps(query: Query, steps: string[], { live, sql, connection, shared }: Target): Promise<void> {
   let reserved: Reserved | undefined
-  let sentParts = 0
+  let running: Query | undefined
+  query.cancel = async () => {
+    query.cancelled = true
+    await running?.cancel()
+  }
   try {
     if (shared) reserved = await sql.reserve()
-    throwIfCancelled(query)
     const on = reserved ?? sql
     const target = shared ? on : connection
     assert(target)
-    const results = await inOneTransaction<string | Query, Result>(live, target, steps, (step) => {
-      const sent = typeof step === 'string' ? on.unsafe(step) : copyQuery(step, on)
-      if (typeof step !== 'string') sentParts++
+    const results = await inOneTransaction<string, Result>(live, target, steps, (step) => {
+      if (step !== 'ROLLBACK') throwIfCancelled(query)
+      const sent = on.unsafe(step)
       Object.defineProperty(sent, STEP, { value: true })
-      query.cancel = () => sent.cancel()
+      running = sent
+      const ended = () => (running = undefined)
+      sent.then(ended, ended)
       return sent
     })
-    for (const [i, result] of results.entries()) query.parts?.[i]?.resolve(result)
-    query.resolve(query.parts || query.built !== undefined ? results : asOneText(results))
+    // On postgres.js 4, one result for each statement.
+    query.resolve(query.built === undefined ? asOneText(results) : results)
   } catch (err) {
     if (closedConnection(err)) reserved = undefined
-    if (query.parts) rejectParts(query.parts, err as Error, Math.max(sentParts - 1, 0))
     query.reject(err as Error)
   } finally {
     reserved?.release()
-  }
-}
-
-/** A query of a `sql.batch()`, whose promise settles with the batch, as one to send on `on`. */
-function copyQuery({ strings, args, tagged, options, isRaw, untransformed, ownParsers }: Query, on: PostgresJs): Query {
-  return Object.assign(on.unsafe(''), { strings, args, tagged, options, isRaw, untransformed, ownParsers })
-}
-
-/** As postgres.js does: the query that failed gets the error, the others a copy of it marked `skipped`. */
-function rejectParts(parts: Query[], err: Error, index: number): void {
-  Object.assign(err, { index })
-  for (const [i, part] of parts.entries()) {
-    const copy = Object.create(Object.getPrototypeOf(err), Object.getOwnPropertyDescriptors(err))
-    part.reject(i === index ? err : Object.assign(copy, { skipped: true }))
-    // The batch's own promise tells.
-    part.catch(() => {})
   }
 }
 
@@ -533,8 +586,12 @@ function takeHidden(query: Query, result: Result, statement: AppStatement): Rows
   result.columns = columns
   const values = takeHiddenValues(result, hidden, Boolean(query.isRaw))
   if (!statement.returnsRows) result.length = 0
-  // `.raw()` rows hold buffers.
-  return values.map((row) => row.map((v) => (v === null || typeof v === 'string' ? v : String(v))))
+  return asText(values)
+}
+
+/** Rows with each value as text: `.raw()` ones hold buffers. */
+function asText(rows: unknown[][]): Rows {
+  return rows.map((row) => row.map((v) => (v === null || typeof v === 'string' ? v : String(v))))
 }
 
 /** A copy of a result for a read that joined this one: postgres.js's own array, with its `count`, `columns`, …;
@@ -551,7 +608,7 @@ function copyResult(result: Result): Result | undefined {
 
 /** Sends a query of ours on `sql`: its rows, as arrays of text. */
 function oursOn(sql: PostgresJs): (text: string, values?: unknown[]) => Promise<Rows> {
-  return async (text, values) => withoutHoles(await ours(sql, text, values)) as unknown[] as Rows
+  return async (text, values) => asText(withoutHoles(await ours(sql, text, values)) as unknown[][])
 }
 
 // TODO: remove once postgres.js 3 is no longer supported (https://github.com/porsager/postgres/issues/1181).
@@ -566,7 +623,8 @@ function withoutHoles(result: Result): Result {
 }
 
 function ours(sql: PostgresJs, text: string, values: unknown[] = []): Query {
-  const query = sql.unsafe(text, values).values()
+  // The client's `types` and `transform.value` don't apply to raw rows.
+  const query = sql.unsafe(text, values).raw()
   Object.defineProperty(query, OURS, { value: true })
   return query
 }
