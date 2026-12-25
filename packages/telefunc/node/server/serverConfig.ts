@@ -1,48 +1,60 @@
 export { configUser as config }
 export { getServerConfig }
+export { getManifestConfig }
+export { applyManifestConfig }
 export { getServerExtensionTypes }
-export { enableChannelTransports }
+export { setAdapterLimits }
+export { getAdapterMaxFrameBytes }
 export { setRootFromVite }
-export type {
-  ConfigUser,
-  ConfigResolved,
-  StreamConfigUser,
-  ChannelConfigUser,
-  ChannelConfigResolved,
-  BroadcastConfigUser,
-}
+export { getChannelConfig, enableWebSocket, isWebSocketEnabled, onBroadcastTransportChange }
+export { getAllowedOrigins }
+export { reconnectWindow }
+export type { ConfigUser, ConfigResolved }
 
-import { assertUsage } from '../../utils/assert.js'
+import { assert, assertUsage, assertWarning } from '../../utils/assert.js'
+import { assertDuration } from '../../utils/assertDuration.js'
 import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import { hasProp } from '../../utils/hasProp.js'
 import { isObject } from '../../utils/isObject.js'
+import { isPlainObject } from '../../utils/isPlainObject.js'
 import type { TelefuncServerExtension } from './extensions.js'
 import { registerShieldType } from './shield.js'
 import { isTelefuncFilePath } from '../../utils/isTelefuncFilePath.js'
 import { toPosixPath, pathIsAbsolute, assertPosixPath } from '../../utils/path.js'
+import type { BroadcastTransport } from '../../wire-protocol/backend/TransportBroadcastDriver.js'
 import {
-  installBroadcastAdapter,
-  DefaultBroadcastAdapter,
-  type BroadcastTransport,
-} from '../../wire-protocol/server/broadcast.js'
-import {
-  CHANNEL_BUFFER_LIMIT_BYTES,
-  CHANNEL_BUFFER_LIMIT_BINARY_BYTES,
-  CHANNEL_CLIENT_REPLAY_BUFFER_BYTES,
-  CHANNEL_CLIENT_REPLAY_BUFFER_BINARY_BYTES,
   CHANNEL_CONNECT_TTL_MS,
+  CHANNEL_HOLD_MAX_BYTES,
   CHANNEL_IDLE_TIMEOUT_MS,
+  CHANNEL_PING_INTERVAL_MIN_MS,
   CHANNEL_PING_INTERVAL_MS,
+  CHANNEL_RECONNECT_INITIAL_DELAY_MS,
   CHANNEL_RECONNECT_TIMEOUT_MS,
-  CHANNEL_SERVER_REPLAY_BUFFER_BYTES,
-  CHANNEL_SERVER_REPLAY_BUFFER_BINARY_BYTES,
+  CREDIT_WINDOW_INITIAL_BYTES,
   DEFAULT_SERVER_CHANNEL_TRANSPORTS,
   DEFAULT_STREAM_TRANSPORT,
+  parseStreamConfig,
+  validateChannelTransports,
   SSE_FLUSH_THROTTLE_MS,
   SSE_POST_IDLE_FLUSH_DELAY_MS,
   type ChannelTransports,
   type StreamTransport,
+  TIMER_DELAY_MAX_MS,
+  CHANNEL_TRANSPORT,
 } from '../../wire-protocol/constants.js'
+import {
+  NOT_AN_ORIGIN,
+  parseAllowedOrigin,
+  type AllowedOrigin,
+} from '../../wire-protocol/channel/server/allowedOrigin.js'
+import { PING_INTERVAL_MAX_MS, reconnectWindowOf } from '../../wire-protocol/wire/pingDeadline.js'
+
+/** Past the first retry, `CHANNEL_RECONNECT_INITIAL_DELAY_MS`, and a handshake. */
+const CHANNEL_RECONNECT_TIMEOUT_MIN_MS = 1_000
+
+/** A memory size such as `'512m'` or `'1.5g'`: an amount, then its unit in either case. */
+const MEMORY_SIZE = /^(\d+(?:\.\d+)?)([kmg])$/i
+const UNIT_MULTIPLIER = { k: 1024, m: 1024 ** 2, g: 1024 ** 3 }
 
 type StreamConfigUser = {
   /**
@@ -58,76 +70,60 @@ type StreamConfigUser = {
 type BroadcastConfigUser = {
   /** Transport for cross-node `Broadcast` delivery. */
   transport?: BroadcastTransport
+  /**
+   * Called when messages published to a key never reached a server subscribed to it,
+   * though `publish()` resolved. They aren't sent again.
+   *
+   * @default ({ key, reason }) =>
+   *   console.error(`Broadcast delivery of '${key}' lost: ${reason}`)
+   */
+  onDeliveryLost?: (lost: { key: string; reason: string }) => void
 }
 
 type ChannelConfigUser = {
   /**
-   * Transports enabled on this server for Telefunc channels.
-   * Determines which transport(s) clients may connect with or upgrade to.
-   *
-   * - `['sse']` (default): SSE only
-   * - `['sse', 'ws']`: SSE and WebSocket — clients may upgrade to WS
-   * - `['ws']`: WebSocket only
-   *
-   * Connections arriving on a transport not listed here are immediately rejected.
+   * Transports enabled for Telefunc channels.
+   * @default ['sse', 'ws']
    */
   transports?: ChannelTransports
+  /**
+   * Additional origins allowed to open WebSockets. A leading `*.` matches one subdomain level.
+   * https://telefunc.com/transport#websocket
+   * @default []
+   */
+  allowedOrigins?: readonly string[]
   /**
    * How long, in milliseconds, the server keeps channel state after a client
    * disconnects while waiting for a reconnect.
    */
   reconnectTimeout?: number
-  /**
-   * How long, in milliseconds, to keep the shared channel connection alive
-   * after the last channel closes.
-   */
+  /** Milliseconds to keep the shared connection alive after its last channel closes. */
   idleTimeout?: number
-  /**
-   * How often, in milliseconds, the client sends a ping for channel health
-   * checks. The server considers the client dead after 2x this interval.
-   */
+  /** How often, in milliseconds, the client sends a ping for channel health checks. */
   pingInterval?: number
   /**
-   * Per-channel replay buffer size, in bytes, kept on the server for
-   * reconnect recovery.
+   * The maximum memory all channels on this server can use for buffered data.
+   *
+   * https://telefunc.com/channel-config
+   *
+   * @default 25% of available process memory (1 GiB fallback, 64 MiB on Cloudflare)
    */
-  serverReplayBuffer?: number
-  /** Per-channel replay buffer size for binary frames, in bytes, kept on the server. */
-  serverReplayBufferBinary?: number
+  maxMemory?: number | string
   /**
-   * Per-channel replay buffer size, in bytes, advertised to the client so it
-   * can replay recent client-to-server frames after reconnect.
+   * Per-channel budget for sending and buffering data, within `maxMemory`. In-flight messages can exceed it until confirmed.
+   *
+   * https://telefunc.com/channel-config
+   *
+   * @default '320m'
    */
-  clientReplayBuffer?: number
-  /** Per-channel replay buffer size for binary frames, in bytes, advertised to the client. */
-  clientReplayBufferBinary?: number
+  maxChannelMemory?: number | string
   /**
-   * How long, in milliseconds, a newly created channel waits for the client to
-   * connect before it is closed automatically.
+   * How long, in milliseconds, a newly created channel waits for the client to connect before closing automatically.
    */
   connectTtl?: number
-  /**
-   * Maximum number of bytes buffered per channel for text messages
-   * while no client peer is currently attached.
-   */
-  bufferLimit?: number
-  /** Maximum number of bytes buffered per channel for binary messages while no client peer is attached. */
-  bufferLimitBinary?: number
-  /**
-   * When using SSE channels, upstream client-to-server frames are batched for at
-   * most this many milliseconds before Telefunc sends a POST.
-   *
-   * This value also defines the idle window used to detect the first POST after
-   * an idle period.
-   */
+  /** Minimum interval between regular upstream SSE batch POSTs, in milliseconds. */
   sseFlushThrottle?: number
-  /**
-   * When using SSE channels, the first upstream batch POST after an idle period
-   * waits at most this many milliseconds before Telefunc flushes it.
-   *
-   * Idle means no upstream SSE batch POST has started within the current
-   * `sseFlushThrottle` window.
-   */
+  /** Delay in milliseconds before sending the first upstream SSE batch after an idle period. */
   ssePostIdleFlushDelay?: number
 }
 
@@ -136,30 +132,18 @@ type ChannelConfigResolved = {
   reconnectTimeout: number
   idleTimeout: number
   pingInterval: number
-  serverReplayBuffer: number
-  serverReplayBufferBinary: number
-  clientReplayBuffer: number
-  clientReplayBufferBinary: number
+  maxMemory: number
+  maxChannelMemory: number
   connectTtl: number
-  bufferLimit: number
-  bufferLimitBinary: number
   sseFlushThrottle: number
   ssePostIdleFlushDelay: number
 }
 
 /** Telefunc Server Configuration */
 type ConfigUser = {
-  /**
-   * The Telefunc HTTP endpoint URL, e.g. `/api/_telefunc`.
-   *
-   * @default /_telefunc
-   *
-   * https://telefunc.com/telefuncUrl
-   */
-  telefuncUrl?: string
   /** See https://telefunc.com/event-based#naming-convention */
   disableNamingConvention?: boolean
-  /** Your `.telefunc.js` files */
+  /** @deprecated `config.telefuncFiles` is deprecated, use `new Telefunc({ telefunctions })` or `serve({ telefunctions })` instead, see https://telefunc.com/install#without-transformer */
   telefuncFiles?: string[]
   /** Your project root directory, e.g. `/home/alice/code/my-app/` */
   root?: string
@@ -201,7 +185,6 @@ type ConfigUser = {
 }
 
 type ConfigResolved = {
-  telefuncUrl: string
   root: string | null
   disableEtag: boolean
   telefuncFiles: string[] | null
@@ -217,12 +200,37 @@ type ConfigResolved = {
   extensions: TelefuncServerExtension[]
 }
 
-const configState: ConfigUser = getGlobalObject('serverConfig.ts', {
-  stream: {},
-  channel: {},
-  broadcast: {},
-  extensions: [],
+type ServerConfigState = {
+  config: ConfigUser
+  manifestConfig: Record<string, unknown>
+  adapterMaxFrameBytes: number | undefined
+  adapterMaxMemory: number | undefined
+  defaultMaxMemory: number | undefined
+  channelConfigInUse: boolean
+  rootFromVite: string | null
+  broadcastTransportChange?: (transport: BroadcastTransport) => void
+  webSocketEnabled: boolean
+  allowedOrigins: readonly AllowedOrigin[]
+}
+
+const globalObject = getGlobalObject<ServerConfigState>('node/server/serverConfig.ts', {
+  config: { stream: {}, channel: {}, broadcast: {}, extensions: [] } as ConfigUser,
+  /** Production manifest settings supply defaults for the app's server config. */
+  manifestConfig: {} as Record<string, unknown>,
+  /** The largest frame the adapter's runtime takes, where that is less than the server reads. */
+  adapterMaxFrameBytes: undefined as number | undefined,
+  /** The default of `maxMemory` where the adapter's runtime can't tell what the process may use. */
+  adapterMaxMemory: undefined,
+  /** The default of `maxMemory` elsewhere: a request reads the config, and this process's memory doesn't change. */
+  defaultMaxMemory: undefined,
+  /** The first channel has read the config and depends on its resolved values. */
+  channelConfigInUse: false,
+  rootFromVite: null,
+  webSocketEnabled: false,
+  /** The entries of `config.channel.allowedOrigins`, parsed when it was assigned. */
+  allowedOrigins: [],
 })
+const configState = globalObject.config
 
 const configUser: ConfigUser = new Proxy({} as ConfigUser, {
   get(_target, prop) {
@@ -258,7 +266,7 @@ const configUser: ConfigUser = new Proxy({} as ConfigUser, {
         },
         set(_t, subProp, val) {
           if (typeof subProp !== 'string') return true
-          applyStreamConfig({ ...configState.stream, [subProp]: val })
+          configState.stream = parseStreamConfig({ ...configState.stream, [subProp]: val })
           return true
         },
       })
@@ -291,6 +299,7 @@ const configUser: ConfigUser = new Proxy({} as ConfigUser, {
   },
   set(_target, prop, val) {
     applyUserConfig(prop, val)
+    fillFromManifest()
     return true
   },
 })
@@ -313,7 +322,6 @@ function getServerConfig(): ConfigResolved {
         }
       })(),
     },
-    telefuncUrl: configState.telefuncUrl || '/_telefunc',
     telefuncFiles: (() => {
       if (configState.telefuncFiles) {
         return configState.telefuncFiles.map(toPosixPath)
@@ -324,7 +332,8 @@ function getServerConfig(): ConfigResolved {
       if (configState.root) {
         return toPosixPath(configState.root)
       }
-      // Doesn't work for Cloudflare Workers — but we can make it work if we want to, see reverted commits at https://github.com/telefunc/telefunc/pull/262
+      // Cloudflare Workers does not expose a project directory.
+      const { rootFromVite } = globalObject
       if (rootFromVite) {
         assertPosixPath(rootFromVite)
         return rootFromVite
@@ -335,25 +344,95 @@ function getServerConfig(): ConfigResolved {
     stream: {
       transport: configState.stream.transport || DEFAULT_STREAM_TRANSPORT,
     },
-    channel: {
-      transports: configState.channel.transports ?? [...DEFAULT_SERVER_CHANNEL_TRANSPORTS],
-      reconnectTimeout: configState.channel.reconnectTimeout ?? CHANNEL_RECONNECT_TIMEOUT_MS,
-      idleTimeout: configState.channel.idleTimeout ?? CHANNEL_IDLE_TIMEOUT_MS,
-      pingInterval: configState.channel.pingInterval ?? CHANNEL_PING_INTERVAL_MS,
-      serverReplayBuffer: configState.channel.serverReplayBuffer ?? CHANNEL_SERVER_REPLAY_BUFFER_BYTES,
-      serverReplayBufferBinary:
-        configState.channel.serverReplayBufferBinary ?? CHANNEL_SERVER_REPLAY_BUFFER_BINARY_BYTES,
-      clientReplayBuffer: configState.channel.clientReplayBuffer ?? CHANNEL_CLIENT_REPLAY_BUFFER_BYTES,
-      clientReplayBufferBinary:
-        configState.channel.clientReplayBufferBinary ?? CHANNEL_CLIENT_REPLAY_BUFFER_BINARY_BYTES,
-      connectTtl: configState.channel.connectTtl ?? CHANNEL_CONNECT_TTL_MS,
-      bufferLimit: configState.channel.bufferLimit ?? CHANNEL_BUFFER_LIMIT_BYTES,
-      bufferLimitBinary: configState.channel.bufferLimitBinary ?? CHANNEL_BUFFER_LIMIT_BINARY_BYTES,
-      sseFlushThrottle: configState.channel.sseFlushThrottle ?? SSE_FLUSH_THROTTLE_MS,
-      ssePostIdleFlushDelay: configState.channel.ssePostIdleFlushDelay ?? SSE_POST_IDLE_FLUSH_DELAY_MS,
-    },
+    channel: resolveChannelConfig(configState.channel),
     extensions: configState.extensions,
   }
+}
+
+function resolveChannelConfig(channel: ChannelConfigUser): ChannelConfigResolved {
+  const reconnectTimeout = channel.reconnectTimeout ?? CHANNEL_RECONNECT_TIMEOUT_MS
+  return {
+    transports: channel.transports ?? [...DEFAULT_SERVER_CHANNEL_TRANSPORTS],
+    reconnectTimeout,
+    // Reuse an idle wire for at most the reconnect window.
+    idleTimeout: channel.idleTimeout ?? Math.min(reconnectTimeout, CHANNEL_IDLE_TIMEOUT_MS),
+    pingInterval: channel.pingInterval ?? CHANNEL_PING_INTERVAL_MS,
+    connectTtl: channel.connectTtl ?? CHANNEL_CONNECT_TTL_MS,
+    maxMemory:
+      parseMemorySize(channel.maxMemory) ??
+      globalObject.adapterMaxMemory ??
+      (globalObject.defaultMaxMemory ??= defaultMaxMemory()),
+    maxChannelMemory: parseMemorySize(channel.maxChannelMemory) ?? CHANNEL_HOLD_MAX_BYTES,
+    sseFlushThrottle: channel.sseFlushThrottle ?? SSE_FLUSH_THROTTLE_MS,
+    ssePostIdleFlushDelay: channel.ssePostIdleFlushDelay ?? SSE_POST_IDLE_FLUSH_DELAY_MS,
+  }
+}
+
+/** What a process may use where the runtime can't tell. */
+const DEFAULT_PROCESS_MEMORY_BYTES = 4 * 1024 * 1024 * 1024
+
+/** A quarter of what the process may use: channels hold bytes outside the JS heap, which the rest of the process needs too. */
+function defaultMaxMemory(): number {
+  const process = globalThis.process
+  try {
+    const total = process?.getBuiltinModule?.('node:os')?.totalmem() ?? DEFAULT_PROCESS_MEMORY_BYTES
+    return Math.floor(Math.min(process?.constrainedMemory?.() || total, total) / 4)
+  } catch {
+    // Deno may deny access to system memory information.
+    return DEFAULT_PROCESS_MEMORY_BYTES / 4
+  }
+}
+
+/** The settings a channel runs by, which can't change from here on. */
+function getChannelConfig(): ChannelConfigResolved {
+  globalObject.channelConfigInUse = true
+  return resolveChannelConfig(configState.channel)
+}
+
+function enableWebSocket(): void {
+  globalObject.webSocketEnabled = true
+}
+
+function isWebSocketEnabled(): boolean {
+  return globalObject.webSocketEnabled
+}
+
+/** Reads the parsed origin rules without locking channel settings on a refused WebSocket upgrade. */
+function getAllowedOrigins(): readonly AllowedOrigin[] {
+  return globalObject.allowedOrigins
+}
+
+/** The user's settings as plain data, for the production manifest. (`extensions` and `broadcast` are runtime objects; `root` and `telefuncFiles` are paths on the build machine.) */
+function getManifestConfig(): Record<string, unknown> {
+  const { extensions, broadcast, root, telefuncFiles, ...manifestConfig } = configState
+  return manifestConfig
+}
+
+/** The app's server code wins: the manifest fills only the settings it leaves unset, whichever of the two runs first. */
+function applyManifestConfig(manifestConfig: Record<string, unknown>): void {
+  globalObject.manifestConfig = manifestConfig
+  fillFromManifest()
+}
+
+function fillFromManifest(): void {
+  for (const [prop, val] of Object.entries(globalObject.manifestConfig)) {
+    applyUserConfig(prop, fillUnset(configState[prop as keyof ConfigUser], val))
+  }
+}
+
+function fillUnset(current: unknown, val: unknown): unknown {
+  if (current === undefined) return val
+  if (!isPlainObject(val) || !isPlainObject(current)) return current
+  const filled = { ...current }
+  for (const [key, valNested] of Object.entries(val)) filled[key] = fillUnset(current[key], valNested)
+  return filled
+}
+
+/** How long a gone client is still held: until its drop is noticed at the ping deadline, then for `reconnectTimeout`.
+ *  The longest, a page's over SSE: the client's transport isn't known where this is read. */
+function reconnectWindow(): number {
+  const c = getChannelConfig()
+  return reconnectWindowOf(c.pingInterval, c.reconnectTimeout, CHANNEL_TRANSPORT.SSE)
 }
 
 /** Extension wire types are consumed after user modules may have registered more extensions.
@@ -365,13 +444,15 @@ function getServerExtensionTypes() {
   }
 }
 
-/** @internal Push additional transports into the default only if the user hasn't set one. */
-function enableChannelTransports(transports: ChannelTransports): void {
-  if (!configState.channel.transports) {
-    configState.channel.transports = [
-      ...new Set([...DEFAULT_SERVER_CHANNEL_TRANSPORTS, ...transports]),
-    ] as ChannelTransports
-  }
+/** @internal The runtime's limits. It ends a WebSocket on a message past `maxFrameBytes`: the page refuses one, told by each
+ *  channel the server makes and by each RECONCILED. */
+function setAdapterLimits({ maxFrameBytes, maxMemory }: { maxFrameBytes: number; maxMemory: number }): void {
+  globalObject.adapterMaxFrameBytes = maxFrameBytes
+  globalObject.adapterMaxMemory = maxMemory
+}
+
+function getAdapterMaxFrameBytes(): number | undefined {
+  return globalObject.adapterMaxFrameBytes
 }
 
 function applyUserConfig(prop: string | symbol, val: unknown) {
@@ -382,23 +463,27 @@ function applyUserConfig(prop: string | symbol, val: unknown) {
     assertUsage(pathIsAbsolute(val), 'config.root should be an absolute path')
     configState.root = val
   } else if (prop === 'telefuncUrl') {
-    assertUsage(typeof val === 'string', 'config.telefuncUrl should be a string')
     assertUsage(
-      val.startsWith('/'),
-      `config.telefuncUrl (server-side) is '${val}' but it should start with '/' (it should be a URL pathname such as '/_telefunc'), see https://telefunc.com/telefuncUrl`,
+      false,
+      "config.telefuncUrl is a client setting: set it on the client only (`import { config } from 'telefunc/client'`), as the server answers Telefunc's requests at any URL, see https://telefunc.com/telefuncUrl",
     )
-    configState.telefuncUrl = val
   } else if (prop === 'telefuncFiles') {
+    // TO-DO/next-major-release: remove
+    assertWarning(
+      false,
+      '`config.telefuncFiles` is deprecated, use `new Telefunc({ telefunctions })` or `serve({ telefunctions })` instead, see https://telefunc.com/install#without-transformer',
+      { onlyOnce: true },
+    )
     const wrongType = 'config.telefuncFiles should be a list of paths'
     assertUsage(Array.isArray(val), wrongType)
-    val.forEach((item: unknown) => {
+    for (const item of val) {
       assertUsage(typeof item === 'string', wrongType)
       assertUsage(pathIsAbsolute(item), `[config.telefuncFiles] ${item} should be an absolute path`)
       assertUsage(
         isTelefuncFilePath(toPosixPath(item)),
         `[config.telefuncFiles] ${item} doesn't contain \`.telefunc.\``,
       )
-    })
+    }
     configState.telefuncFiles = val
   } else if (prop === 'disableEtag') {
     assertUsage(typeof val === 'boolean', 'config.disableEtag should be a boolean')
@@ -407,46 +492,28 @@ function applyUserConfig(prop: string | symbol, val: unknown) {
     assertUsage(typeof val === 'boolean', 'config.disableNamingConvention should be a boolean')
     configState.disableNamingConvention = val
   } else if (prop === 'shield') {
-    assertUsage(
-      typeof val === 'boolean' || (typeof val === 'object' && val !== null),
-      'config.shield should be a boolean or object',
-    )
-    if (typeof val === 'object' && val !== null && 'dev' in val) {
-      assertUsage(typeof (val as { dev: unknown }).dev === 'boolean', 'config.shield.dev should be a boolean')
-    }
-    if (typeof val === 'object' && val !== null && 'prod' in val) {
-      assertUsage(typeof (val as { prod: unknown }).prod === 'boolean', 'config.shield.prod should be a boolean')
-    }
+    assertUsage(typeof val === 'boolean' || isObject(val), 'config.shield should be a boolean or object')
+    if (hasProp(val, 'dev')) assertUsage(hasProp(val, 'dev', 'boolean'), 'config.shield.dev should be a boolean')
+    if (hasProp(val, 'prod')) assertUsage(hasProp(val, 'prod', 'boolean'), 'config.shield.prod should be a boolean')
     configState.shield = val as ConfigUser['shield']
   } else if (prop === 'log') {
-    assertUsage(typeof val === 'object' && val !== null, 'config.log should be an object')
-    if ('shieldErrors' in val) {
-      const shieldErrors = (val as { shieldErrors: unknown }).shieldErrors
-      if (typeof shieldErrors === 'boolean') {
-        // Boolean is valid
-      } else if (isObject(shieldErrors)) {
-        if ('dev' in shieldErrors) {
-          assertUsage(
-            typeof (shieldErrors as { dev: unknown }).dev === 'boolean',
-            'config.log.shieldErrors.dev should be a boolean',
-          )
-        }
-        if ('prod' in shieldErrors) {
-          assertUsage(
-            typeof (shieldErrors as { prod: unknown }).prod === 'boolean',
-            'config.log.shieldErrors.prod should be a boolean',
-          )
-        }
-      } else {
-        assertUsage(
-          false,
-          'config.log.shieldErrors should be either a boolean or an object with dev and prod boolean properties',
-        )
+    assertUsage(isObject(val), 'config.log should be an object')
+    if (hasProp(val, 'shieldErrors')) {
+      const { shieldErrors } = val
+      assertUsage(
+        typeof shieldErrors === 'boolean' || isObject(shieldErrors),
+        'config.log.shieldErrors should be either a boolean or an object with dev and prod boolean properties',
+      )
+      if (hasProp(shieldErrors, 'dev')) {
+        assertUsage(hasProp(shieldErrors, 'dev', 'boolean'), 'config.log.shieldErrors.dev should be a boolean')
+      }
+      if (hasProp(shieldErrors, 'prod')) {
+        assertUsage(hasProp(shieldErrors, 'prod', 'boolean'), 'config.log.shieldErrors.prod should be a boolean')
       }
     }
     configState.log = val as ConfigUser['log']
   } else if (prop === 'stream') {
-    applyStreamConfig(val)
+    configState.stream = parseStreamConfig(val)
   } else if (prop === 'channel') {
     applyChannelConfig(val)
   } else if (prop === 'broadcast') {
@@ -459,84 +526,127 @@ function applyUserConfig(prop: string | symbol, val: unknown) {
   }
 }
 
-function applyStreamConfig(val: unknown): void {
-  assertUsage(isObject(val), 'config.stream should be an object')
-  const next: StreamConfigUser = {}
-  for (const [key, value] of Object.entries(val)) {
-    if (key === 'transport') {
-      next.transport = validateStreamTransport(value, 'config.stream.transport')
-    } else {
-      assertUsage(false, `Unknown config.stream.${key}`)
-    }
-  }
-  configState.stream = next
-}
-
 function applyChannelConfig(val: unknown): void {
   assertUsage(isObject(val), 'config.channel should be an object')
   const next: ChannelConfigUser = {}
+  const allowedOrigins: AllowedOrigin[] = []
   for (const [key, value] of Object.entries(val)) {
     const configPath = `config.channel.${key}`
     switch (key) {
       case 'transports':
-        next.transports = validateChannelTransports(value, configPath)
+        next.transports = validateChannelTransports(value, configPath, "['sse'] or ['ws']")
         break
-      case 'reconnectTimeout':
-      case 'idleTimeout':
+      case 'allowedOrigins': {
+        assertUsage(Array.isArray(value), `\`${configPath}\` should be an array of origins`)
+        // `for…of` reads a hole as `undefined`, which is no origin.
+        for (const entry of value) {
+          const allowed = typeof entry === 'string' ? parseAllowedOrigin(entry) : NOT_AN_ORIGIN
+          assertUsage(typeof allowed !== 'string', `\`${configPath}\` lists ${JSON.stringify(entry)}: ${allowed}`)
+          allowedOrigins.push(allowed)
+        }
+        // Its own copy: a later change of the caller's array changes nothing, and reading it back can't change it.
+        next[key] = Object.freeze(value.slice())
+        break
+      }
       case 'pingInterval':
-      case 'serverReplayBuffer':
-      case 'serverReplayBufferBinary':
-      case 'clientReplayBuffer':
-      case 'clientReplayBufferBinary':
+        assertDuration(
+          value,
+          configPath,
+          PING_INTERVAL_MAX_MS,
+          'as its deadline, up to two and a half times it, is at most the longest a timer waits',
+        )
+        assertUsage(
+          value >= CHANNEL_PING_INTERVAL_MIN_MS,
+          `\`${configPath}\` should be at least ${CHANNEL_PING_INTERVAL_MIN_MS}: more pings than that flood the wire`,
+        )
+        next[key] = value
+        break
       case 'connectTtl':
-      case 'bufferLimit':
-      case 'bufferLimitBinary':
+      case 'idleTimeout':
       case 'sseFlushThrottle':
       case 'ssePostIdleFlushDelay':
-        assertUsage(typeof value === 'number', `\`${configPath}\` should be a number`)
-        assertUsage(value >= 0, `\`${configPath}\` should be a non-negative number`)
-        ;(next as Record<string, unknown>)[key] = value
+        assertDuration(value, configPath, TIMER_DELAY_MAX_MS, 'the longest a timer waits')
+        next[key] = value
         break
+      case 'reconnectTimeout':
+        assertDuration(value, configPath, TIMER_DELAY_MAX_MS, 'the longest a timer waits')
+        assertUsage(
+          value >= CHANNEL_RECONNECT_TIMEOUT_MIN_MS,
+          `\`${configPath}\` should be at least ${CHANNEL_RECONNECT_TIMEOUT_MIN_MS}: a client that lost its connection retries within ${CHANNEL_RECONNECT_INITIAL_DELAY_MS} ms, so in less its channels may close before it is back`,
+        )
+        next[key] = value
+        break
+      case 'maxMemory':
+      case 'maxChannelMemory': {
+        const bytes = parseMemorySize(value)
+        assertUsage(
+          bytes !== null && bytes >= CREDIT_WINDOW_INITIAL_BYTES,
+          `\`${configPath}\` should be a number of bytes, or a size such as '4g' or '512m', of at least ${CREDIT_WINDOW_INITIAL_BYTES}: a channel's credit window starts at that`,
+        )
+        next[key] = bytes
+        break
+      }
       default:
         assertUsage(false, `Unknown ${configPath}`)
     }
   }
+  assertUsage(
+    !globalObject.channelConfigInUse ||
+      (JSON.stringify(resolveChannelConfig(next)) === JSON.stringify(resolveChannelConfig(configState.channel)) &&
+        JSON.stringify(allowedOrigins) === JSON.stringify(globalObject.allowedOrigins)),
+    "`config.channel` can't change once the server has used it, from its first channel or page connection on, as those already open would keep the old values: set it before the server handles a request",
+  )
   configState.channel = next
+  globalObject.allowedOrigins = allowedOrigins
+}
+
+/** Parses whole bytes or a size such as `'4g'`. */
+function parseMemorySize(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isSafeInteger(value) ? value : null
+  if (typeof value !== 'string') return null
+  const match = MEMORY_SIZE.exec(value)
+  if (match === null) return null
+  const [, amount, unit] = match
+  assert(amount !== undefined && unit !== undefined)
+  const multiplier = UNIT_MULTIPLIER[unit.toLowerCase() as keyof typeof UNIT_MULTIPLIER]
+  return Math.floor(Number(amount) * multiplier)
 }
 
 function applyBroadcastConfig(val: unknown): void {
   assertUsage(isObject(val), 'config.broadcast should be an object')
+  const next: BroadcastConfigUser = {}
+  // A transport in effect stays without `transport`: the running Broadcast
+  // can't return to the installed backend.
+  if (configState.broadcast.transport) next.transport = configState.broadcast.transport
   for (const [key, value] of Object.entries(val)) {
     if (key === 'transport') {
       assertUsage(
-        isObject(value) && typeof (value as any).send === 'function' && typeof (value as any).listen === 'function',
-        'config.broadcast.transport must be a BroadcastTransport with send() and listen() methods',
+        hasProp(value, 'send', 'function') &&
+          hasProp(value, 'listen', 'function') &&
+          hasProp(value, 'sendBinary', 'function') &&
+          hasProp(value, 'listenBinary', 'function'),
+        'config.broadcast.transport must be a BroadcastTransport with send(), listen(), sendBinary() and ' +
+          'listenBinary() methods',
       )
-      configState.broadcast.transport = value as BroadcastTransport
-      installBroadcastAdapter(() => new DefaultBroadcastAdapter(value as BroadcastTransport))
+      // A runtime check proves each method is a function, never its signature.
+      next.transport = value as BroadcastTransport
+    } else if (key === 'onDeliveryLost') {
+      assertUsage(typeof value === 'function', 'config.broadcast.onDeliveryLost should be a function')
+      // `typeof` narrows to `Function`, never to the listener's signature.
+      next.onDeliveryLost = value as BroadcastConfigUser['onDeliveryLost']
     } else {
       assertUsage(false, `Unknown config.broadcast.${key}`)
     }
   }
+  configState.broadcast = next
+  if (next.transport) globalObject.broadcastTransportChange?.(next.transport)
 }
 
-function validateStreamTransport(val: unknown, configPath: string): StreamTransport {
-  assertUsage(
-    val === 'binary-inline' || val === 'sse-inline' || val === 'channel',
-    `\`${configPath}\` should be 'binary-inline', 'sse-inline', or 'channel'`,
-  )
-  return val
+function onBroadcastTransportChange(listener: (transport: BroadcastTransport) => void): void {
+  globalObject.broadcastTransportChange = listener
+  if (configState.broadcast.transport) listener(configState.broadcast.transport)
 }
 
-function validateChannelTransports(val: unknown, configPath: string): ChannelTransports {
-  assertUsage(
-    Array.isArray(val) && val.length > 0 && val.every((v) => v === 'sse' || v === 'ws'),
-    `\`${configPath}\` should be an array of transports, e.g. ['sse'] or ['ws']`,
-  )
-  return val as ChannelTransports
-}
-
-let rootFromVite: string | null = null
 function setRootFromVite(root: string) {
-  rootFromVite = root
+  globalObject.rootFromVite = root
 }

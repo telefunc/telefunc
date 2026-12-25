@@ -1,3 +1,73 @@
+## [0.4.2](https://github.com/telefunc/telefunc/compare/v0.4.1...v0.4.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* prevent prototype pollution in request wire-protocol decoder ([7984213](https://github.com/telefunc/telefunc/commit/79842133883e61d5cd0a2e6cafab5bf31904a5cb))
+* reject nested request wire types inside request metadata on the client ([99231e0](https://github.com/telefunc/telefunc/commit/99231e08886c5ef85065515e68c287f8d97f0bdf))
+* replace prototype-key blocklist with own-property defineProperty and preserve composed response extensions ([844a02a](https://github.com/telefunc/telefunc/commit/844a02a98482b2d4ffd6855496ae7a74c8f58a62))
+
+
+
+## [0.4.1](https://github.com/telefunc/telefunc/compare/v0.4.0...v0.4.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* improve warning upon missing Cloudflare Worker's `enable_request_signal` ([#533](https://github.com/telefunc/telefunc/issues/533)) ([aa6d42d](https://github.com/telefunc/telefunc/commit/aa6d42d939a1f26f0d612334ed9e04f1579200ee))
+
+
+
+# [0.4.0](https://github.com/telefunc/telefunc/compare/v0.3.1...v0.4.0) (2026-11-25)
+
+
+### Bug Fixes
+
+* `getContext()` never returns another request's context ([#520](https://github.com/telefunc/telefunc/issues/520)) ([a899717](https://github.com/telefunc/telefunc/commit/a899717c51c3c6ba2f5750590c47963e9f9c169c))
+* channels and streams survive reconnects, slow links and large messages ([#479](https://github.com/telefunc/telefunc/issues/479)) ([54464f9](https://github.com/telefunc/telefunc/commit/54464f99b258e7a8bdd0abb87bc6bb2691eacd55))
+* keep the Vite plugin's Telefunc config in production builds ([#511](https://github.com/telefunc/telefunc/issues/511)) ([e47d0ee](https://github.com/telefunc/telefunc/commit/e47d0eeae9971084015085c784058777ccb7d502))
+* load telefunc in `vite dev` of Vike + `@cloudflare/vite-plugin` apps ([#509](https://github.com/telefunc/telefunc/issues/509)) ([f376d2b](https://github.com/telefunc/telefunc/commit/f376d2bbc8a3580788d12435e14b51898cf6f687))
+* run telefunctions in a Vite-bundled server without Vike (`@cloudflare/vite-plugin`, standaloner) ([#506](https://github.com/telefunc/telefunc/issues/506)) ([3e05989](https://github.com/telefunc/telefunc/commit/3e05989e574cbc299cb4cffd2b3fe6aabe505b12))
+
+
+### BREAKING CHANGES
+
+* When using `provideTelefuncContext()`, you must now call your telefunction inside the `provideTelefuncContext()` callback — see https://telefunc.com/migration/provideTelefuncContext
+
+
+
+## [0.3.1](https://github.com/telefunc/telefunc/compare/v0.3.0...v0.3.1) (2026-10-27)
+
+
+### Bug Fixes
+
+* accept a full URL and a `Headers` object in `serve({ url, headers })` ([#505](https://github.com/telefunc/telefunc/issues/505)) ([25597bb](https://github.com/telefunc/telefunc/commit/25597bbe2a303af0feff5c6d8cb1b294bf763e1d))
+
+
+
+# [0.3.0](https://github.com/telefunc/telefunc/compare/v0.2.24...v0.3.0) (2026-10-23)
+
+
+### Bug Fixes
+
+* abort context.signal when the client disconnects from a Node adapter ([#478](https://github.com/telefunc/telefunc/issues/478)) ([f841b24](https://github.com/telefunc/telefunc/commit/f841b244b7731dbd4e39d6cad586bdadd3f3897b)), closes [#473](https://github.com/telefunc/telefunc/issues/473)
+* accept channel messages up to 64 MiB over WebSocket on Bun ([#490](https://github.com/telefunc/telefunc/issues/490)) ([d577356](https://github.com/telefunc/telefunc/commit/d5773561079327bc10cb6cddf667a411da90c852))
+* nested File/Blob in a telefunction result arrive as File/Blob, not Promise ([#474](https://github.com/telefunc/telefunc/issues/474)) ([686fb3e](https://github.com/telefunc/telefunc/commit/686fb3e21f4ee9c1c626265d4b9d2dbcb41a486f)), closes [#472](https://github.com/telefunc/telefunc/issues/472)
+* reject telefunction calls that lack the `x-telefunc-request` header ([#502](https://github.com/telefunc/telefunc/issues/502)) ([297db13](https://github.com/telefunc/telefunc/commit/297db134cef1a1fc8f742c7a23f24f636bf4a4c2))
+* release idle inline generators on cancellation ([#465](https://github.com/telefunc/telefunc/issues/465)) ([c088d24](https://github.com/telefunc/telefunc/commit/c088d24fbdd316a3a230697a75629aa69350f5fe))
+* stop error responses from accumulating `Content-Type` headers ([#501](https://github.com/telefunc/telefunc/issues/501)) ([9bbc8bb](https://github.com/telefunc/telefunc/commit/9bbc8bb0acdffd4d6514c48e90c78f106c1eb5a0))
+
+
+### BREAKING CHANGES
+
+* Telefunc now rejects any telefunction call that lacks the `x-telefunc-request` header, answering `400 Malformed Telefunc Request`. This protects telefunctions against cross-site request forgery ([#500](https://github.com/telefunc/telefunc/issues/500)).  
+  **Migration.** The Telefunc client always sends this header, so most apps need no change. To migrate, apply each rule that matches your code:
+  - If you call `serve({ url, method, body })`, pass the request headers as well: `serve({ url, method, body, headers: req.headers })`. Without them, `serve()` throws "`serve({ headers })`: argument `headers` is missing.". `serve({ request })` and `serve({ url, method, readable, headers })` need no change.
+  - If you call telefunctions without the Telefunc client (a custom `fetch()`, curl, an end-to-end test), add the header `x-telefunc-request: txt` to the POST request.
+  - If a proxy or middleware in front of your server forwards only some request headers, make it forward `x-telefunc-request` too.
+
+
+
 ## [0.2.24](https://github.com/telefunc/telefunc/compare/v0.2.23...v0.2.24) (2026-08-21)
 
 

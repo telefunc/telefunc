@@ -2,8 +2,11 @@ export { testStreamToServer }
 
 import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
 import { navigate, getResult } from '../../e2e-utils'
+import { serverState } from '../../control'
+import type { LaneView } from '../../lane'
 
-function testStreamToServer() {
+function testStreamToServer(lane: LaneView) {
+  const { isDev, inDocker } = lane
   test('stream-to-server: echo', async () => {
     await navigate(`${getServerUrl()}/stream-to-server`)
     await page.click('#test-echo')
@@ -113,4 +116,76 @@ function testStreamToServer() {
       expect(result.aborted || result.cancelled).toBe(true)
     })
   })
+
+  // A channel message holds 64 MiB at most, 32 MiB on Cloudflare, where a channel holds 64 MiB.
+  const largeChunkMib = lane.runtime === 'cloudflare' ? 40 : 65
+  test('stream-to-server: a chunk larger than a channel message arrives whole', async () => {
+    await navigate(`${getServerUrl()}/stream-to-server`)
+    await page.click(`#test-one-large-chunk-${largeChunkMib}`)
+    await autoRetry(async () => {
+      expect(await getResult('#stream-result')).deep.equal({ totalBytes: largeChunkMib * 1024 * 1024, chunkCount: 1 })
+    })
+  })
+
+  test('stream-to-server: an upload whose source fails after a chunk errors on the server instead of completing', async () => {
+    await navigate(`${getServerUrl()}/stream-to-server`)
+    await page.click('#test-ingest-failing-source')
+    const { key } = await getResult('#stream-result')
+    await autoRetry(async () => {
+      expect((await serverState())[`ingest_${key}`]).match(/^errored:/)
+    })
+  })
+
+  if (lane.stream === 'channel' && lane.transports.at(-1) === 'ws') {
+    test('stream-to-server: an upload whose page closes mid-upload errors on the server instead of completing short', async () => {
+      const otherContext = await page.context().browser()!.newContext()
+      const other = await otherContext.newPage()
+      await navigate(`${getServerUrl()}/stream-to-server`, undefined, other)
+      await other.click('#test-ingest-endless')
+      const { key } = JSON.parse((await other.textContent('#stream-result'))!)
+      await autoRetry(async () => {
+        expect((await serverState())[`ingest_${key}`]).match(/^reading:[1-9]/)
+      })
+      await other.close()
+      await autoRetry(async () => {
+        expect((await serverState())[`ingest_${key}`]).match(/^errored:/)
+      })
+      await otherContext.close()
+    })
+  }
+
+  if (lane.canCutWire && lane.stream === 'channel') {
+    test('stream-to-server: an upload of small chunks whose connection drops halfway, its window grown, resumes and arrives whole', async () => {
+      await navigate(`${getServerUrl()}/stream-to-server`)
+      await page.click('#test-ingest-many-small')
+      const { key } = await getResult('#stream-result')
+      await autoRetry(async () => {
+        expect((await serverState())[`ingest_${key}`]).toBe(`completed:${20_000 * 1024}`)
+      })
+      // The drop happened: the server cut at least one of the page's connections.
+      expect(Number((await serverState())[`ingest_${key}_cut`])).greaterThan(0)
+    })
+  }
+
+  // Preview only: Vite HMR reloads an offline page.
+  if (!isDev && !inDocker) {
+    test('stream-to-server: an upload that ends while the page is offline longer than a close waits arrives whole once the page is back', async () => {
+      await navigate(`${getServerUrl()}/stream-to-server`)
+      await page.click('#test-ingest-until-finish')
+      const { key } = await getResult('#stream-result')
+      await autoRetry(async () => {
+        expect((await serverState())[`ingest_${key}`]).toBe('reading:1')
+      })
+
+      await page.context().setOffline(true)
+      await page.click('#test-ingest-finish')
+      // Away longer than close()'s 5 s default.
+      await page.waitForTimeout(7000)
+      await page.context().setOffline(false)
+
+      await autoRetry(async () => {
+        expect((await serverState())[`ingest_${key}`]).toBe('completed:2')
+      })
+    })
+  }
 }

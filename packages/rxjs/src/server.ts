@@ -6,8 +6,8 @@ import type {
   ServerReplacerContext,
   ServerReviverContext,
 } from 'telefunc'
-import type { TELEFUNC_SHIELDS } from 'telefunc/__internal'
-import { Observable, Subject, config as rxjsConfig } from 'rxjs'
+import { isPeerGone, type TELEFUNC_SHIELDS } from 'telefunc/__internal'
+import { Observable, Subject, isObservable, config as rxjsConfig } from 'rxjs'
 
 import {
   SERIALIZER_PREFIX_OBSERVABLE,
@@ -15,6 +15,7 @@ import {
   wireSubject,
   wireSourceObservable,
   wireProxyObservable,
+  isRxSubject,
   type ObservableContract,
   type SubjectContract,
   type ObservableMessage,
@@ -38,9 +39,9 @@ declare module 'rxjs' {
 }
 
 // Server-side: swallow ALL unhandled rxjs errors to prevent process crash.
-// Still log them so bugs are visible in server logs.
+// Still log them so bugs are visible in server logs: all but a peer that left, which Telefunc doesn't log either.
 rxjsConfig.onUnhandledError = (err) => {
-  console.error('[telefunc:rxjs] Unhandled rxjs error:', err)
+  if (!isPeerGone(err)) console.error('[telefunc:rxjs] Unhandled rxjs error:', err)
 }
 
 // === Server→client replacers ===
@@ -49,7 +50,7 @@ rxjsConfig.onUnhandledError = (err) => {
 const subjectReplacer: ReplacerType<SubjectContract, ServerReplacerContext> = {
   prefix: SERIALIZER_PREFIX_SUBJECT,
   detect(value): value is Subject<unknown> {
-    return value instanceof Subject
+    return isRxSubject(value)
   },
   replace(subject, context) {
     const channel = context.createChannel<SubjectMessage, SubjectMessage>({ ack: false })
@@ -61,12 +62,8 @@ const subjectReplacer: ReplacerType<SubjectContract, ServerReplacerContext> = {
 
     return {
       metadata,
-      async close() {
-        await wire.close()
-      },
-      abort(abortError) {
-        wire.abort(abortError.abortValue)
-      },
+      close: wire.close,
+      abort: wire.abort,
     }
   },
 }
@@ -74,7 +71,7 @@ const subjectReplacer: ReplacerType<SubjectContract, ServerReplacerContext> = {
 const observableReplacer: ReplacerType<ObservableContract, ServerReplacerContext> = {
   prefix: SERIALIZER_PREFIX_OBSERVABLE,
   detect(value): value is Observable<unknown> {
-    return value instanceof Observable
+    return isObservable(value)
   },
   replace(observable, context) {
     const channel = context.createChannel<ObservableMessage, ObservableMessage>({ ack: false })
@@ -83,12 +80,8 @@ const observableReplacer: ReplacerType<ObservableContract, ServerReplacerContext
     const metadata: ObservableMetadata = { channelId: channel.id }
     return {
       metadata,
-      async close() {
-        await wire.close()
-      },
-      abort(abortError) {
-        wire.abort(abortError.abortValue)
-      },
+      close: wire.close,
+      abort: wire.abort,
     }
   },
 }
@@ -113,12 +106,8 @@ const subjectReviver: ReviverType<SubjectContract, ServerReviverContext> = {
 
     return {
       value: subject,
-      async close() {
-        await wire.close()
-      },
-      abort(abortError) {
-        wire.abort(abortError.abortValue)
-      },
+      close: wire.close,
+      abort: wire.abort,
     }
   },
 }
@@ -133,12 +122,8 @@ const observableReviver: ReviverType<ObservableContract, ServerReviverContext> =
 
     return {
       value: wire.observable,
-      async close() {
-        await wire.close()
-      },
-      abort(abortError) {
-        wire.abort(abortError.abortValue)
-      },
+      close: wire.close,
+      abort: wire.abort,
     }
   },
 }
@@ -157,8 +142,8 @@ export const rxjsExtension = {
   responseTypes: [subjectReplacer, observableReplacer],
   requestTypes: [subjectReviver, observableReviver],
   shieldTypes: {
-    observable: (input: unknown) => input instanceof Observable,
-    subject: (input: unknown) => input instanceof Subject,
+    observable: isObservable,
+    subject: isRxSubject,
   },
 } satisfies TelefuncServerExtension
 

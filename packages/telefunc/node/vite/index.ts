@@ -2,6 +2,7 @@ export { plugin as telefunc }
 export default plugin
 
 import { pluginTransformTelefuncFiles } from './plugins/pluginTransformTelefuncFiles.js'
+import { pluginExtensions } from './plugins/pluginExtensions.js'
 import { pluginDev } from './plugins/pluginDev.js'
 import { pluginRetrieveDevServer } from './plugins/pluginRetrieveDevServer.js'
 import { pluginDistPackageJsonFile } from './plugins/pluginDistPackageJsonFile.js'
@@ -9,6 +10,7 @@ import { pluginBuildEntry } from './plugins/pluginBuildEntry.js'
 import { pluginPreview } from './plugins/pluginPreview.js'
 import { pluginPrintShieldResult } from './plugins/pluginPrintShieldResult.js'
 import { pluginVirtualFileEntry } from './plugins/pluginVirtualFileEntry.js'
+import { pluginBundledEntry } from './plugins/pluginBundledEntry.js'
 import { config } from '../server/serverConfig.js'
 import type { Plugin } from 'vite'
 import type { ConfigUser } from '../server/serverConfig.js'
@@ -27,7 +29,9 @@ function plugin(
 
   const plugins: Plugin[] = [
     ...pluginVirtualFileEntry(),
+    ...pluginBundledEntry(),
     ...pluginTransformTelefuncFiles(),
+    ...pluginExtensions(),
     ...pluginDev(),
     ...pluginRetrieveDevServer(),
     ...pluginDistPackageJsonFile(),

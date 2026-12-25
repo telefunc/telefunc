@@ -24,8 +24,8 @@ config.channel.transports = ['sse', 'ws'] // default
 ```
 
 > These are **client-side** configs — separate from the following **server-side** settings:
-> - <Link href="/channel-config">`config.channel`</Link>: reconnect/idle timeouts and per-peer buffer limits
-> - <Link href="/stream/scale#broadcast">`config.broadcast.transport`</Link>: cross-instance broadcast for multi-server deployments
+> - <Link href="/channel-config">`config.channel`</Link>: reconnect timeout, memory limit and allowed WebSocket origins
+> - <Link href="/broadcast-config">`config.broadcast.transport`</Link>: connect Broadcast to your own broker
 
 <ConfigWhereClient />
 
@@ -86,6 +86,22 @@ All channels share a single multiplexed connection per server URL, so opening ma
 
 - **Start with `'sse'`** — it works everywhere out-of-the-box.
 - **Use `'ws'`** for high-frequency, real-time traffic that benefits from a full-duplex connection.
+
+### WebSocket
+
+By default, the server accepts WebSocket connections only from same-origin pages (cross-origin pages with HTTP CORS configured still work over SSE). To allow WebSocket connections from another origin, list it in `config.channel.allowedOrigins`:
+
+```ts
+// server.ts
+// Environment: server
+
+import { config } from 'telefunc'
+
+// Pages are served from app.example.com, telefunctions from api.example.com
+config.channel.allowedOrigins = ['https://app.example.com']
+```
+
+> A leading `*.` matches one subdomain level, e.g. `'https://*.example.com'`.
 
 
 
