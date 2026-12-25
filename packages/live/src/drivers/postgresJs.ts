@@ -3,13 +3,14 @@ export type { PostgresJsClient }
 
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Writable } from 'node:stream'
+import { raceTimeout } from 'telefunc/__internal'
 import { HIDDEN_PREFIX, type Rows } from '../core/vocabulary.js'
 import { runFollowUps, settleUnavailable } from '../engine/followUps.js'
 import type { LiveDatabase, AppStatement } from '../engine/liveDatabase.js'
 import { copyRows } from '../engine/sharedReads.js'
 import { assert } from '../util/assert.js'
 import { processWide } from '../util/processWide.js'
-import { inOneTransaction, sendWithBeforeCommit } from './beforeCommit.js'
+import { closedConnection, inOneTransaction, sendWithBeforeCommit } from './beforeCommit.js'
 import { takeHiddenFields, takeHiddenValues } from './hiddenColumns.js'
 import { answered, plannedToSend } from './pgAsync.js'
 import { Turns } from './turns.js'
@@ -20,6 +21,7 @@ type PostgresJs = {
   file(...args: unknown[]): Query
   begin(...args: unknown[]): Promise<unknown>
   reserve(): Promise<PostgresJs & { release(): void }>
+  end(options?: { timeout?: number | null }): Promise<void>
   /** As postgres.js resolved them: the connection string, else its options, `PG*` variables, defaults. `connection`:
    *  the settings its sessions start with besides user and database (`search_path`, `application_name`, …). */
   options: {
@@ -57,6 +59,7 @@ type Query = Promise<Result> & {
   parameters?: unknown[]
   built?: { text: string; values: unknown[] } | null
   executed: boolean
+  cancelled?: unknown
   isRaw?: boolean | 'values'
   cursorFn?: unknown
   forEachFn?: unknown
@@ -90,6 +93,8 @@ type Target = {
   client: number
   connection: object | undefined
   shared: boolean
+  /** The statements of the client still running, with our queries after them. */
+  running: Set<Promise<void>>
 }
 
 /** How many postgres.js clients were captured: each is numbered, its transactions and reserved connections with it. Two
@@ -126,8 +131,21 @@ function capturePostgresJs(sql: PostgresJs, live: LiveDatabase): void {
     client: clients.count++,
     connection: sql.options.max === 1 ? sql : undefined,
     shared: true,
+    running: new Set(),
   }
   captureOn(sql, target, targets)
+  const end = sql.end.bind(sql)
+  sql.end = async ({ timeout = null } = {}) => {
+    // postgres.js runs what was sent before: ours may not have reached it yet.
+    const ran = Promise.all(target.running)
+    if (timeout === null) {
+      await ran
+      return end()
+    }
+    const started = Date.now()
+    await raceTimeout(ran, timeout * 1000, () => [])
+    return end({ timeout: Math.max(0, timeout - (Date.now() - started) / 1000) })
+  }
   const { onclose } = sql.options
   sql.options.onclose = (id, error) => {
     if (target.connection) live.session(target.connection).replaced()
@@ -220,15 +238,21 @@ function captureQueries(query: Query): WeakMap<object, Target> {
     // postgres.js 3 sends the `BEGIN` of `sql.begin()` through `sql`, before its transaction has a connection: the
     // transaction records it, and its statements load no catalog.
     if (this.options.onexecute)
-      return whenReady(target.live, target.sql, target.connection ?? {}).then(
-        () => handle.call(this),
-        (err) => this.reject(err),
+      return tracked(
+        target,
+        whenReady(target, target.sql).then(
+          () => handle.call(this),
+          (err) => this.reject(err),
+        ),
       )
     this.executed = true
     const { connection } = target
-    return connection && !(STEP in this)
-      ? turns.take(connection, (planned) => run(this, target, planned))
-      : run(this, target)
+    return tracked(
+      target,
+      connection && !(STEP in this)
+        ? turns.take(connection, (planned) => run(this, target, planned))
+        : run(this, target),
+    )
   }
   Object.defineProperty(query, TARGETS, { value: targets })
   return targets
@@ -245,6 +269,11 @@ function transactionTarget({ handler }: Query): Target | undefined {
   return { ...transaction, sql: { ...pool, unsafe } }
 }
 
+function tracked({ running }: Target, statement: Promise<void>): Promise<void> {
+  running.add(statement)
+  return statement.finally(() => running.delete(statement))
+}
+
 /** `planned` is told each statement it queues on its connection. */
 async function run(query: Query, target: Target, planned: (statement: AppStatement) => void = () => {}): Promise<void> {
   const { live, sql, pool, client, connection = {}, shared } = target
@@ -255,9 +284,14 @@ async function run(query: Query, target: Target, planned: (statement: AppStateme
   // As postgres.js does: `.values()` and the like are called before it runs.
   await Promise.resolve()
   // The connection of the pool the statement runs on once it needs one: the one its role is asked on, or the one of its
-  // transaction of ours. It goes back to the pool once our queries after the statement ended.
+  // transaction of ours. It goes back to the pool once our queries after the statement ended, unless it closed:
+  // postgres.js 3 would take it for an open one.
   let reserved: Reserved | undefined
-  const ready = () => whenReady(live, reserved ?? sql, connection)
+  const failed = (err: unknown) => {
+    if (closedConnection(err)) reserved = undefined
+    reject(err as Error)
+  }
+  const ready = () => whenReady({ live, connection, shared: shared && !reserved }, reserved ?? sql)
   try {
     await ready()
   } catch (err) {
@@ -265,7 +299,7 @@ async function run(query: Query, target: Target, planned: (statement: AppStateme
   }
   const known = query.parts ? undefined : textOf(query)
   const steps = query.parts ?? (known && query.options.simple && live.split(known.text, 'oneTransaction'))
-  if (steps) return runSteps(query, steps, { live, sql, pool, client, connection, shared })
+  if (steps) return runSteps(query, steps, target)
   const reserve = async () => {
     reserved ??= await sql.reserve()
     query.handler = handlerOf(reserved)
@@ -280,7 +314,7 @@ async function run(query: Query, target: Target, planned: (statement: AppStateme
     if (toSend?.kind === 'joined') return resolve(toSend.result as Result)
     await send(toSend?.statement)
   } catch (err) {
-    reject(err as Error)
+    failed(err)
   } finally {
     reserved?.release()
   }
@@ -306,6 +340,7 @@ async function run(query: Query, target: Target, planned: (statement: AppStateme
     let result: Result
     try {
       if (statement?.beforeCommit?.ownTransaction && shared) await reserve()
+      throwIfCancelled(query)
       const on = reserved ?? sql
       result = await sendWithBeforeCommit(
         statement || {},
@@ -320,7 +355,7 @@ async function run(query: Query, target: Target, planned: (statement: AppStateme
       )
     } catch (err) {
       settleUnavailable(sent().failed())
-      return reject(err as Error)
+      return failed(err)
     }
     const done = sent()
     if (isCopyIn(result)) {
@@ -357,16 +392,25 @@ function copyEnd(stream: Writable, statement: AppStatement, rows: ReturnType<typ
   })
 }
 
+/** postgres.js looks for a cancel once a statement reaches it. */
+function throwIfCancelled({ cancelled }: Query): void {
+  if (cancelled) throw Object.assign(new Error('canceling statement due to user request'), { code: '57014' })
+}
+
 /** Loads what capturing needs, through a query of ours on `sql`, the client of `connection`, unless loaded. */
-async function whenReady(live: LiveDatabase, sql: PostgresJs, connection: object): Promise<void> {
+async function whenReady(
+  { live, connection = {}, shared }: Pick<Target, 'live' | 'connection' | 'shared'>,
+  sql: PostgresJs,
+): Promise<void> {
   if (live.isReady()) return
-  await live.ready(connection, async (text) => {
+  const query = async (text: string) => {
     const [row] = await oursOn(sql)(text)
     assert(row)
     const [catalog] = row
     assert(typeof catalog === 'string')
     return catalog
-  })
+  }
+  await live.ready(connection, query, shared)
 }
 
 function rewritten(
@@ -426,6 +470,7 @@ async function runSteps(
   let sentParts = 0
   try {
     if (shared) reserved = await sql.reserve()
+    throwIfCancelled(query)
     const on = reserved ?? sql
     const target = shared ? on : connection
     assert(target)
@@ -439,6 +484,7 @@ async function runSteps(
     for (const [i, result] of results.entries()) query.parts?.[i]?.resolve(result)
     query.resolve(query.parts || query.built !== undefined ? results : asOneText(results))
   } catch (err) {
+    if (closedConnection(err)) reserved = undefined
     if (query.parts) rejectParts(query.parts, err as Error, Math.max(sentParts - 1, 0))
     query.reject(err as Error)
   } finally {

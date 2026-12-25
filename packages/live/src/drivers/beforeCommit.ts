@@ -1,4 +1,4 @@
-export { sendWithBeforeCommit, runInOrder, inOneTransaction }
+export { sendWithBeforeCommit, runInOrder, inOneTransaction, closedConnection }
 
 import type { Rows } from '../core/vocabulary.js'
 import type { FollowUp, LiveDatabase, AppStatement } from '../engine/liveDatabase.js'
@@ -45,8 +45,7 @@ async function inOneTransaction<S, R>(
     for (const step of steps) results.push(await send(step))
     if (own) await send('COMMIT')
   } catch (err) {
-    // A connection that broke ended the transaction already.
-    if (own) await send('ROLLBACK').catch(() => {})
+    if (own && !closedConnection(err)) await send('ROLLBACK').catch(() => {})
     throw err
   }
   return results
@@ -61,8 +60,15 @@ async function rollingBackOnFailure<T>(run: () => Promise<T>, sendOurs: (text: s
   try {
     return await run()
   } catch (err) {
-    // A connection that broke ended the transaction already.
-    await sendOurs('ROLLBACK').catch(() => {})
+    if (!closedConnection(err)) await sendOurs('ROLLBACK').catch(() => {})
     throw err
   }
+}
+
+/** Whether a statement failed as its connection closed, which ended the transaction: postgres.js 3 crashes on one sent
+ *  after. */
+function closedConnection(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null) return false
+  const { severity, code, syscall } = err as { severity?: unknown; code?: unknown; syscall?: unknown }
+  return severity === 'FATAL' || syscall !== undefined || (typeof code === 'string' && code.startsWith('CONNECTION_'))
 }
