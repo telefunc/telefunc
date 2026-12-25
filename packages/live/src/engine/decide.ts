@@ -287,6 +287,9 @@ function withSessionSet(plan: Plan, values: readonly unknown[]): Plan {
   return { ...(role && { role }), ...plan, settings: plan.settings ?? settings }
 }
 
+/** Whether a statement only reads or writes rows, so that those after it mean the same without it: it changes no
+ *  schema, role or `search_path`. */
 function readsOrWritesRows(plan: Plan): boolean {
+  if (changesPath(withSessionSet(plan, []))) return false
   return plan.kind === 'read' || plan.kind === 'write' || (plan.kind === 'unknownWrite' && !plan.schemaChange)
 }

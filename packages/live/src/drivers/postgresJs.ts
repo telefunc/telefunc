@@ -542,8 +542,12 @@ async function runSteps(query: Query, steps: string[], { live, sql, connection, 
     const on = reserved ?? sql
     const target = shared ? on : connection
     assert(target)
+    // Stopped between two statements, a transaction of the app's would keep the first ones.
+    let stoppable = true
+    const inApps = live.session(target).isOpen()
     const results = await inOneTransaction<string, Result>(live, target, steps, (step) => {
-      if (step !== 'ROLLBACK') throwIfCancelled(query)
+      if (stoppable && step !== 'ROLLBACK') throwIfCancelled(query)
+      if (inApps) stoppable = false
       const sent = on.unsafe(step)
       Object.defineProperty(sent, STEP, { value: true })
       running = sent
