@@ -6,6 +6,8 @@
 // `derived()` value of their rows: at the end, no rows they read may still be held (exit 1). The twins derive it with a
 // second copy of the package, as an app with two versions installed does.
 //
+// Run by hand (no CI job does), in this folder, once `pnpm run build` ran at the root:
+//
 //   ORM=drizzle|kysely|prisma DB=pglite|pg|sqlite PG=17|18 PG_PORT=<port> PG_DATABASE=postgres SEED=1 STEPS=300
 //   CHURN=1 SERVERS=2 ROLES=1 SHAPES=byUser,recent DRIVER=pg|postgres-js node --expose-gc oracle.ts
 //

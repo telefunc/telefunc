@@ -635,24 +635,6 @@ importers:
         specifier: ^4.157.0
         version: 4.176.0(@types/node@26.1.2)(encoding@0.1.13)(vitest@3.2.4(@types/debug@4.1.12)(@types/node@26.1.2)(jiti@2.7.0)(lightningcss@1.32.0))
 
-  test/live-bench:
-    dependencies:
-      '@electric-sql/pglite':
-        specifier: 0.5.16
-        version: 0.5.16
-      '@telefunc/live':
-        specifier: workspace:*
-        version: link:../../packages/live
-      drizzle-orm:
-        specifier: 0.45.4
-        version: 0.45.4(@cloudflare/workers-types@5.20261217.1)(@electric-sql/pglite@0.5.16)(@libsql/client@0.18.0)(@types/better-sqlite3@9.6.0)(@types/pg@8.20.4)(better-sqlite3@13.0.3)(kysely@0.29.8)(pg@8.23.1)(postgres@3.4.7)
-      pg:
-        specifier: ^8.23.1
-        version: 8.23.1
-      telefunc:
-        specifier: link:../../packages/telefunc
-        version: link:../../packages/telefunc
-
   test/live-oracle:
     dependencies:
       '@electric-sql/pglite':
