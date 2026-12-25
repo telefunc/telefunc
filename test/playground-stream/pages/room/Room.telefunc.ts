@@ -1741,7 +1741,7 @@ async function onSeedAndChurn(roomId: string) {
   const churn: (Promise<unknown> | undefined)[] = []
   const timer = setInterval(() => {
     tick++
-    void present(members[tick % members.length], 'a churning member').updateMeta({ n: tick })
+    churn.push(present(members[tick % members.length], 'a churning member').updateMeta({ n: tick }))
     if (tick % 2 === 0) {
       churn.push(Room.join(roomId, { meta: { name: `p${tick}` } }).then((member) => passing.push(member)))
     } else {
@@ -1750,7 +1750,7 @@ async function onSeedAndChurn(roomId: string) {
   }, 5)
   churning.set(roomId, async () => {
     clearInterval(timer)
-    // A join or leave still in flight lands after the count otherwise.
+    // A write still in flight lands after the count, or once the page has closed the room, otherwise.
     await Promise.all(churn)
     await Promise.all(passing.map((member) => member.leave()))
     return (await Room.get(roomId)).count

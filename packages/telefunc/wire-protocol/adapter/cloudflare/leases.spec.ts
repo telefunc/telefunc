@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { hasNodeSqlite, sqliteStorage } from '../../test/cloudflareSql.js'
 import { HolderGrants, Leases } from './leases.js'
+import type { SqlBinding } from './sqlStorage.js'
 
 /** An authority's lease rows on the SQLite stand-in, and a holder `member` granted at time 0. */
 function authority() {
@@ -63,6 +64,34 @@ describe.runIf(hasNodeSqlite)("an authority's leases", () => {
     expect(restarted.live(['room:test'], 100_000)).toEqual([])
     const held = { scope: 'room:test', holder: 'member', lease: 'l1' }
     expect(restarted.renew({ lease: held, now: 100_000 })).toBe('lapsed')
+  })
+
+  it('write nothing for a renewal that wakes the authority', () => {
+    const { sql, register } = authority()
+    expect(register('l1', 1)).toBe('registered')
+    const held = { scope: 'room:test', holder: 'member', lease: 'l1' }
+    const writes: string[] = []
+    const counted = {
+      exec: (query: string, ...bindings: SqlBinding[]) => {
+        const cursor = sql.exec(query, ...bindings)
+        if (cursor.rowsWritten > 0) writes.push(query)
+        return cursor
+      },
+    }
+    for (let now = 30_000; now <= 300_000; now += 30_000) {
+      expect(new Leases(counted, now).renew({ lease: held, now })).toBe('renewed')
+    }
+    expect(writes).toEqual([])
+  })
+
+  it('lapse 90 s after the first delivery to a holder that is gone, however often the authority restarts', () => {
+    const { sql, register } = authority()
+    expect(register('l1', 1)).toBe('registered')
+    const member = [{ member: 'member', bucket: 'weur' }]
+    const deliverAfterRestart = (now: number) => new Leases(sql, now).live(['room:test'], now)
+    expect(deliverAfterRestart(600_000)).toEqual(member)
+    expect(deliverAfterRestart(660_000)).toEqual(member)
+    expect(deliverAfterRestart(690_000)).toEqual([])
   })
 })
 
