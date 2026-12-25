@@ -193,7 +193,7 @@ class LiveDatabase {
   /** Each connection's session, as its statements told. */
   private readonly sessions = new WeakMap<object, ConnectionSession>()
   private readonly owner: SessionOwner = {
-    announce: (changes) => this.announce(changes),
+    announce: (changes, generation) => this.announce(changes, generation),
     // On Postgres, only its own transaction sees the change until it commits (`announce()`).
     forgetSchema: () => {
       if (!this.engine.session) this.forgetSchema()
@@ -757,20 +757,19 @@ class LiveDatabase {
   /** Applies to `session` what `plan`'s statements did, in order, and records what they changed, once they succeeded.
    *  `catalog`: the one they were planned with, of `generation`. */
   private applied(session: ConnectionSession, plan: Plan, catalog: Catalog, generation = this.generation): void {
-    const outdated = generation !== this.generation
     for (const each of plansOf(plan)) {
       for (const event of eventsOf(each)) apply(event, session, this.owner)
-      const changes = changesOf(each, catalog)
-      if (outdated && changes.length > 0) session.record(OF_ANOTHER_SCHEMA)
-      else this.record(session, changes, catalog)
+      this.record(session, changesOf(each, catalog), catalog, generation)
     }
   }
 
   /** Records `changes` on `session`, each also as a change to the tables its table's rows are rows of too
    *  (`Table.ancestors`), or may be (`Table.descendants`), by the columns of the same names, in `catalog`, the one
-   *  the statement was planned with. Past `PRECISION_BUDGET` of those, as changes to any row of their tables. */
-  private record(session: ConnectionSession, changes: Change[], catalog: Catalog): void {
-    session.record(withRelatives(changes, catalog, PRECISION_BUDGET) ?? withRelatives(coarsen(changes), catalog))
+   *  the statement was planned with, of `generation`. Past `PRECISION_BUDGET` of those, as changes to any row of their
+   *  tables. */
+  private record(session: ConnectionSession, changes: Change[], catalog: Catalog, generation = this.generation): void {
+    const told = withRelatives(changes, catalog, PRECISION_BUDGET) ?? withRelatives(coarsen(changes), catalog)
+    session.record(told, generation)
   }
 
   /** A statement failed: on Postgres, its transaction rolls back; on SQLite, it did what the statements `kept` do. */
@@ -794,10 +793,6 @@ class LiveDatabase {
     let before: Rows | undefined
     let cascaded: unknown[][][] | undefined
     const done = (rows: Rows | undefined) => {
-      if (generation !== this.generation) {
-        session.record(OF_ANOTHER_SCHEMA)
-        return
-      }
       // An array of images for each row deleted, in the columns past the write's own images.
       if (rows && inReturning.length > 0)
         cascaded = inReturning.map((_, i) => rows.flatMap((row) => JSON.parse(row[plan.images.length + i] ?? '[]')))
@@ -805,7 +800,7 @@ class LiveDatabase {
         before,
         cascaded: cascaded && { of: cascades, rows: cascaded },
       })
-      this.record(session, changes, catalog)
+      this.record(session, changes, catalog, generation)
     }
     const sent = {
       ...this.sent(session, withColumns(plan, inReturning), { done, kept: keptPlans(plan) }),
@@ -861,8 +856,12 @@ class LiveDatabase {
     return [...changes, ...cascadeChanges(plan.cascades, read), ...cascadedDeletes(plan, changes, read.of)]
   }
 
-  private announce(changes: Change[]): void {
+  private announce(committed: Change[], generation: number): void {
     const host = this.host()
+    let changes = committed
+    // The schema changed before they committed: their tables may be others now, which the reads made since watch.
+    if (committed.length > 0 && generation !== this.generation)
+      changes = [{ table: '*', kind: 'unknown' }, ...committed.filter((change) => change.kind === 'schema')]
     if (changes.some((change) => change.kind === 'schema')) this.forgetSchema()
     route(host.router, changes)
     this.feedOf(host).publish(changes)
@@ -1036,9 +1035,6 @@ function lockedTable([table]: (string | null)[]): string {
   assert(typeof table === 'string')
   return table
 }
-
-/** What a write planned before the schema changed did: its tables may be others now, which the reads made since watch. */
-const OF_ANOTHER_SCHEMA: Change[] = [{ table: '*', kind: 'unknown' }]
 
 /** Queries naming the tables a transaction changed, for `AppStatement.beforeCommit`: `named` gets them. */
 function namingQueries(session: NonNullable<Engine['session']>, named: (tables: string[]) => void): FollowUp[] {

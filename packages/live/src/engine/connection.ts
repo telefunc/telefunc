@@ -7,8 +7,8 @@ import type { RoleChange, SearchPath, SettingsChange } from './plan.js'
 
 /** What a session tells the database it belongs to. */
 type SessionOwner = {
-  /** Changes that committed. */
-  announce(changes: Change[]): void
+  /** Changes that committed; `generation`: of the oldest schema one was planned with. */
+  announce(changes: Change[], generation: number): void
   /** The connection's statements changed the schema, or rolled a change of it back. */
   forgetSchema(): void
   /** The role the catalog was loaded as, which every connection starts as; `null` before it loaded. */
@@ -35,8 +35,8 @@ const START: Settings = { role: LOGIN, searchPath: 'default', diverged: false }
 type Pool = { diverged: number; always: boolean }
 
 /** A part of a transaction: the changes made before its first savepoint, or after a savepoint and before the next
- *  one, and what to call when they're undone (`readMade()`). */
-type Part = { changes: Change[]; undone: (() => void)[] }
+ *  one, `generation` of the oldest schema one was planned with, and what to call when they're undone (`readMade()`). */
+type Part = { changes: Change[]; generation: number; undone: (() => void)[] }
 
 /** A savepoint: the changes made after it, and the settings as they were when it was set, which a `ROLLBACK TO
  *  SAVEPOINT` restores. A `RELEASE` keeps both the changes and the settings. */
@@ -149,16 +149,18 @@ class ConnectionSession {
     return this.diverged() === 'no' && !this.pool?.of.always
   }
 
-  record(changes: Change[]): void {
+  /** `generation`: of the schema the statement was planned with. */
+  record(changes: Change[], generation: number): void {
     if (changes.length === 0) return
     const transaction = this.transaction
     if (!transaction) {
-      this.owner.announce(changes.length > PRECISION_BUDGET ? coarsen(changes) : changes)
+      this.owner.announce(changes.length > PRECISION_BUDGET ? coarsen(changes) : changes, generation)
       return
     }
     const parts = partsOf(transaction)
     const latest = parts.at(-1)
     assert(latest)
+    latest.generation = Math.min(latest.generation, generation)
     if (parts.reduce((count, part) => count + part.changes.length, changes.length) > PRECISION_BUDGET)
       latest.changes = coarsen(latest.changes.concat(changes))
     else for (const change of changes) latest.changes.push(change)
@@ -216,7 +218,7 @@ class ConnectionSession {
       return
     }
     const { settings, local } = transaction
-    transaction.savepoints.push({ name, changes: [], undone: [], settings, local })
+    transaction.savepoints.push({ name, ...emptyPart(), settings, local })
   }
 
   /** Keeps what was done since the savepoint, with what was done before it. */
@@ -232,6 +234,7 @@ class ConnectionSession {
     const before = transaction.savepoints[index - 1] ?? transaction
     for (const part of released) {
       before.changes = before.changes.concat(part.changes)
+      before.generation = Math.min(before.generation, part.generation)
       for (const undone of part.undone) before.undone.push(undone)
     }
   }
@@ -245,7 +248,7 @@ class ConnectionSession {
     const savepoint = transaction.savepoints[index]
     assert(savepoint)
     undo(savepoint)
-    savepoint.changes = []
+    Object.assign(savepoint, emptyPart())
     transaction.settings = savepoint.settings
     transaction.local = savepoint.local
     transaction.failed = false
@@ -338,7 +341,12 @@ class ConnectionSession {
       if (transaction.changedSchema && ended === 'rollback') this.owner.forgetSchema()
       if (ended === 'commit') {
         this.commitSettings(transaction.settings)
-        this.owner.announce(partsOf(transaction).flatMap((part) => part.changes))
+        const parts = partsOf(transaction)
+        const generation = Math.min(...parts.map((part) => part.generation))
+        this.owner.announce(
+          parts.flatMap((part) => part.changes),
+          generation,
+        )
       } else for (const part of partsOf(transaction)) undo(part)
     }
     if (chain) this.begin()
@@ -347,11 +355,9 @@ class ConnectionSession {
   /** A transaction begun by `BEGIN`, or by a `SAVEPOINT` named `savepoint`. */
   private opened(savepoint: string | undefined): OpenTransaction {
     const { settings } = this.committed
-    const savepoints =
-      savepoint === undefined ? [] : [{ name: savepoint, changes: [], undone: [], settings, local: {} }]
+    const savepoints = savepoint === undefined ? [] : [{ name: savepoint, ...emptyPart(), settings, local: {} }]
     return {
-      changes: [],
-      undone: [],
+      ...emptyPart(),
       savepoints,
       failed: false,
       savepointBegan: savepoint !== undefined,
@@ -360,6 +366,10 @@ class ConnectionSession {
       changedSchema: false,
     }
   }
+}
+
+function emptyPart(): Part {
+  return { changes: [], generation: Number.POSITIVE_INFINITY, undone: [] }
 }
 
 /** What `part` did is undone: the reads made in it are told (`ConnectionSession.readMade()`). */
