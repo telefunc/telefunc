@@ -22,8 +22,11 @@ import { CallNotSent, CallTimedOut, CLOUDFLARE_RETRY_WINDOW_MS, isOverloaded, is
 // sequence number. Writes under an expired grant or before the row's latest order leave
 // the lease alone. A register with the exact order of its row repeats the original
 // answer. Delivery lapses after 90 seconds without activity in this run, and a lapse is
-// stored once seen, so a later run keeps it. The holder and its rows can be reclaimed
-// when its grant and every durable checkpoint have expired.
+// stored once seen, so a later run keeps it. A run gives each lease 90 seconds from its
+// start, which it stores once it delivers to a holder it hasn't heard from: a holder that
+// is gone lapses however often the authority hibernates, and a renewal that wakes it writes
+// at most its checkpoint. The holder and its rows can be reclaimed when its grant and every
+// durable checkpoint have expired.
 
 const LEASE_TTL_MS = 90_000
 const LEASE_RENEW_EVERY_MS = LEASE_TTL_MS / 3
@@ -80,16 +83,11 @@ class Leases {
   private readonly heardAt = new Map<string, number>()
   private readonly recipients = new Map<string, { until: number; values: MemberPlacement[] }>()
 
-  private readonly initialBound: number
-
   constructor(
     private readonly sql: SqlStore,
-    now = Date.now(),
+    private readonly startedAt = Date.now(),
   ) {
     sql.exec(LEASE_SCHEMA)
-    const until = now + LEASE_TTL_MS
-    this.initialBound = until
-    sql.exec('UPDATE telefunc_lease SET expires_at = ? WHERE expires_at > ?', until, until)
   }
 
   /** A new grant ends the holder's earlier one. Called inside a transaction. */
@@ -144,7 +142,7 @@ class Leases {
     const checkpoint = integerColumn(row, 'expires_at')
     const expiresAt = this.expiresAt(lease, checkpoint)
     if (now >= expiresAt) {
-      if (checkpoint > expiresAt) this.storeLapse(scope, holder, lease, expiresAt)
+      if (checkpoint > expiresAt) this.storeDeadline(scope, holder, lease, expiresAt)
       return 'lapsed'
     }
     if (checkpoint - now < CHECKPOINT_MS / 2) {
@@ -209,11 +207,13 @@ class Leases {
     for (const row of rows) {
       const lease = textColumn(row, 'lease')
       const holder = textColumn(row, 'holder')
-      const expiresAt = this.expiresAt(lease, integerColumn(row, 'expires_at'))
-      if (now >= expiresAt) {
-        this.storeLapse(textColumn(row, 'scope'), holder, lease, expiresAt)
-        continue
+      const checkpoint = integerColumn(row, 'expires_at')
+      const expiresAt = this.expiresAt(lease, checkpoint)
+      const lapsed = now >= expiresAt
+      if (lapsed || (expiresAt < checkpoint && this.lastHeardAt(lease, checkpoint) < this.startedAt)) {
+        this.storeDeadline(textColumn(row, 'scope'), holder, lease, expiresAt)
       }
+      if (lapsed) continue
       until = Math.min(until, expiresAt)
       values.push({ member: holder, bucket: textColumn(row, 'bucket') })
     }
@@ -262,9 +262,9 @@ class Leases {
     this.recipients.clear()
   }
 
-  /** A lapse this run saw, and maybe skipped a delivery for, outlasts it: the next run
-   *  reads the exact deadline. */
-  private storeLapse(scope: string, holder: string, lease: string, expiresAt: number): void {
+  /** A lapse this run saw, and maybe skipped a delivery for, outlasts it, and so does the
+   *  deadline of a holder it delivered to unheard: the next run reads the exact one. */
+  private storeDeadline(scope: string, holder: string, lease: string, expiresAt: number): void {
     this.sql.exec(
       'UPDATE telefunc_lease SET expires_at = ? WHERE scope = ? AND holder = ? AND lease = ?',
       expiresAt,
@@ -275,11 +275,13 @@ class Leases {
   }
 
   private expiresAt(lease: string, checkpoint: number): number {
-    // Clamped deadlines are exact. Higher checkpoints also record the time of a
-    // transactional register.
-    if (checkpoint <= this.initialBound) return checkpoint
-    const heard = Math.max(this.heardAt.get(lease) ?? -Infinity, checkpoint - CHECKPOINT_MS)
-    return Math.min(checkpoint, heard + LEASE_TTL_MS)
+    const activeAt = Math.max(this.lastHeardAt(lease, checkpoint), this.startedAt)
+    return Math.min(checkpoint, activeAt + LEASE_TTL_MS)
+  }
+
+  /** The holder's latest activity known here: a checkpoint also records when it was written. */
+  private lastHeardAt(lease: string, checkpoint: number): number {
+    return Math.max(this.heardAt.get(lease) ?? -Infinity, checkpoint - CHECKPOINT_MS)
   }
 
   /** A fenced write can count as activity while its holder or any of its checkpoints

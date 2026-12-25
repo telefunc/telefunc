@@ -56,8 +56,15 @@ class TransportBroadcastDriver implements BroadcastDriver {
   }
 
   subscribe(route: BroadcastRoute, receiver: BackendReceiver): DriverAttempt {
-    const deliver = (payload: BroadcastPayload, info: TransportReceipt) =>
-      receiver.deliver(payload, checkOrdering(info))
+    let attempt: ListenAttempt | undefined
+    let last: TransportReceipt | undefined
+    const deliver = (payload: BroadcastPayload, info: TransportReceipt) => {
+      const ordering = checkOrdering(info)
+      if (last && !follows(ordering, last)) attempt?.missed()
+      // A copy, as the receipt keeps its message's encoded frame alive.
+      last = { seq: ordering.seq, timestamp: ordering.timestamp }
+      receiver.deliver(payload, ordering)
+    }
     let listening: BroadcastUnsubscribe
     try {
       if (route.kind === 'text') listening = this.transport.listen(route.key, deliver)
@@ -65,7 +72,8 @@ class TransportBroadcastDriver implements BroadcastDriver {
     } catch (err) {
       throw refusal(err)
     }
-    return new ListenAttempt(listening)
+    attempt = new ListenAttempt(listening)
+    return attempt
   }
 }
 
@@ -100,6 +108,13 @@ class ListenAttempt extends DriverAttempt {
     confirming.attempt?.transition('ready')
   }
 
+  /** `lost` tells its consumers they may have missed messages. */
+  missed(): void {
+    if (this.state() !== 'ready') return
+    this.transition('lost')
+    this.transition('ready')
+  }
+
   unsubscribe(): Promise<void> {
     this.confirming.attempt = null
     this.transition('closed')
@@ -127,6 +142,12 @@ type Confirming = { attempt: ListenAttempt | null }
  *  purpose, which isn't reported, while a refusal always is. */
 function refusal(err: unknown): unknown {
   return err ?? new Error('config.broadcast.transport refused the listener with no error')
+}
+
+/** Whether `next` is the message after `last`, or `last` again: otherwise the broker may have dropped some. */
+function follows(next: TransportReceipt, last: TransportReceipt): boolean {
+  if (next.seq === last.seq) return next.timestamp === last.timestamp
+  return next.seq === last.seq + 1
 }
 
 function checkOrdering<Receipt extends TransportReceipt>(ordering: Receipt): Receipt {
