@@ -714,8 +714,8 @@ function Room() {
 
         // The server takes a page's presence in order, so once its watcher shows Peer's, it took Mallory's.
         await onWatchRoomPresence(roomId)
-        me.setPresence({ name: 'Peer' })
-        peer.setPresence({ name: 'Peer' })
+        me.setPresence({ status: 'forbidden' })
+        peer.setPresence({ status: 'here' })
 
         await pollUntil(async () => {
           const presence = await onGetWatched(`presence:${roomId}`)

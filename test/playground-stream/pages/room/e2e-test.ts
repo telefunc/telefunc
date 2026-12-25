@@ -254,7 +254,7 @@ function testRoomGuard() {
       expect(result.sendError).toBe('blocked send from Mallory')
       expect(result.received).deep.equal(['fine'])
       expect(result.inbox).deep.equal(['psst'])
-      expect(result.presence).deep.equal([['Peer', { name: 'Peer' }]])
+      expect(result.presence).deep.equal([['Peer', { status: 'here' }]])
     },
   )
 }
