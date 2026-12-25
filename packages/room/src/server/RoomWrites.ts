@@ -88,9 +88,11 @@ type FramedPublish = { actor: Actor; frame: BinaryFrame; framed: Uint8Array; mes
  *  with `field`, a package's message. */
 type DmInput = { actor: Actor; from: string; to: string; data: unknown; ackId?: string; field?: string }
 
+type MetaInput = { actor: Actor; id: string; write: MemberMetaWrite }
+
 type PublishInput = ({ kind: 'text' } & TextPublish) | ({ kind: 'framed' } & FramedPublish)
 
-/** A member's writes through one handle: each passes the page's rule, carries its sender's
+/** A member's writes through one handle: a page's passes its rule, then each carries its sender's
  *  stamp, commits its cells with its event in one exchange, then runs its after-hook. */
 class RoomWrites {
   /** The last publish in call order, by key: a member's id for its text, `meta:<id>` for
@@ -123,10 +125,11 @@ class RoomWrites {
   /** `setMeta` or `updateMeta`, of a meta owned already. The member's writes, from its
    *  single owner here, each start once the one before it committed, so they publish in
    *  seq order. */
-  async writeMetaInOrder(id: string, write: MemberMetaWrite, actor: Actor): Promise<MemberMetaUpdate> {
+  async writeMetaInOrder(input: MetaInput): Promise<MemberMetaUpdate> {
+    const { id, write } = input
     return await this.inCallOrder(`meta:${id}`, async () => {
       const { update, event } = await getRoomPlane().call(async (store) => {
-        await this.admitMeta(id, write, actor)
+        await this.admitMeta(input)
         return await setMemberMeta(store, this.incarnation, id, write)
       })
       this.replica.applyControl(event)
@@ -192,15 +195,15 @@ class RoomWrites {
   }
 
   /** The rule sees the meta `write` would leave the member. */
-  private async admitMeta(from: string, write: MemberMetaWrite, actor: Actor): Promise<void> {
+  private async admitMeta({ actor, id, write }: MetaInput): Promise<void> {
     const rule = pageRule(this.owner, 'meta', actor)
     if (rule === null) return
     if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
-    const sender = this.memberSender(from)
+    const sender = this.memberSender(id)
     let meta: ParticipantMeta
     if (hasKey(write, 'replace')) meta = freezeMeta(write.replace)
     else meta = mergeAttributes(sender.meta, write.merge)
-    assertAllowed(this.owner, 'meta', await rule(sender, meta))
+    await rule(sender, meta)
   }
 
   /** Whether the room allows a presence a page sent for `from`. */
@@ -234,7 +237,7 @@ class RoomWrites {
     const rule = pageRule(this.owner, 'publish', actor)
     const sender = this.memberSender(from)
     const stamp = this.stampedSender(from, sender)
-    if (rule !== null) assertAllowed(this.owner, 'publish', await rule(sender, payload, { track }))
+    if (rule !== null) await rule(sender, payload, { track })
     return { sender, stamp }
   }
 
@@ -340,7 +343,7 @@ class RoomWrites {
     let payload = dm.checked(store)
     const sender = this.memberSender(from)
     if (rule !== null) {
-      assertAllowed(this.owner, 'send', await rule(sender, target, data))
+      await rule(sender, target, data)
       payload = dm.encode()
     }
     const committed = await commitLane(store, inbox, payload, { required: hostedMembers(from, to) })

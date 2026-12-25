@@ -18,15 +18,16 @@ type PermissionsOwner = {
   readonly permissions: RoomPermissions | null
 }
 
-type PageRules = {
-  join: JoinRule
-  publish: PublishRule
-  send: SendRule
-  meta: MetaRule
-  presence: PresenceRule
+/** What the rule of each action is handed. */
+type RuleArguments = {
+  join: Parameters<JoinRule>
+  publish: Parameters<PublishRule>
+  send: Parameters<SendRule>
+  meta: Parameters<MetaRule>
+  presence: Parameters<PresenceRule>
 }
-type PageAction = keyof PageRules
-type Allowed = { [Action in PageAction]?: boolean | PageRules[Action] }
+type PageAction = keyof RuleArguments
+type Allowed = { [Action in PageAction]?: boolean | ((...args: RuleArguments[Action]) => unknown) }
 
 const PAGE_ACTIONS = ['join', 'publish', 'send', 'meta', 'presence'] as const satisfies readonly PageAction[]
 
@@ -39,19 +40,21 @@ const CALLS: Record<PageAction, string> = {
   presence: 'me.setPresence() or me.updatePresence()',
 }
 
-/** The rule to ask before `actor`'s `action`, null where it is allowed without one. Throws where it isn't allowed. */
+/** What asks the rule of `actor`'s `action` and throws unless it answers `true`, null where the action is allowed
+ *  without one. Throws where it isn't allowed. */
 function pageRule<Action extends PageAction>(
-  { roomId, permissions }: PermissionsOwner,
+  owner: PermissionsOwner,
   action: Action,
   actor: Actor,
-): PageRules[Action] | null {
+): ((...args: RuleArguments[Action]) => Promise<void>) | null {
   if (actor === 'server') return null
+  const { roomId, permissions } = owner
   const declared: Allowed = permissions ?? {}
-  const allowed: boolean | PageRules[Action] | undefined = declared[action]
+  const allowed = declared[action]
   if (allowed === true) return null
   if (allowed === undefined) throw new RoomError('NOT_ALLOWED', notDeclared(roomId, action))
   if (allowed === false) throw refused(roomId, action)
-  return allowed
+  return async (...args) => assertAllowed(owner, action, await allowed(...args))
 }
 
 /** Refuses unless `answer`, what the rule of `action` answered, is `true`. */
@@ -74,8 +77,8 @@ function refused(roomId: string, action: PageAction): RoomError {
 function notDeclared(roomId: string, action: PageAction): string {
   return (
     `A page called ${CALLS[action]} in room ${roomId}, but the telefunction that returned the room or its participant ` +
-    `doesn't allow it: call Room.allow(room, { ${action}: true }) there, or give ${action} a function that returns ` +
-    'true for what you allow'
+    `doesn't allow it: call Room.allow(room, { ${action}: true }) there, on the room it returned or called join() on, ` +
+    `or give ${action} a function that returns true for what you allow`
   )
 }
 

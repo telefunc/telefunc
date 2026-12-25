@@ -161,11 +161,11 @@ class RoomParticipantStub implements BroadcastEndOwner {
         this.assertActive()
         return await this.room.writes.publishText({ actor: 'page', from: id, data: req.data, retain: req.retain })
       case 'req-leave':
-        if (!this.left) await this.room.perform(id, req, 'page')
+        if (!this.left) await this.room.perform({ actor: 'page', id, req })
         return undefined
       default:
         this.assertActive()
-        return await this.room.perform(id, req, 'page')
+        return await this.room.perform({ actor: 'page', id, req })
     }
   }
 

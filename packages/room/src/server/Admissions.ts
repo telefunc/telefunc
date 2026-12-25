@@ -10,7 +10,7 @@ import type { RoomModel } from '../shared/RoomModel.js'
 import type { RoomReplica } from './RoomReplica.js'
 import type { RoomHosting } from './lifecycle/RoomHosting.js'
 import { runAfterHook } from './RoomWrites.js'
-import { assertAllowed, pageRule, type Actor, type PermissionsOwner } from './PageRules.js'
+import { pageRule, type Actor, type PermissionsOwner } from './PageRules.js'
 import { reportRoomError } from './common/reportRoomError.js'
 import { evictMember, joinMember } from './store/members.js'
 import type { RoomStore } from '../backend/RoomStore.js'
@@ -115,7 +115,7 @@ class Admissions {
   async admit(store: RoomStore, admission: Admission, hold: () => void): Promise<void> {
     const { actor, id, meta, identity } = admission
     const rule = pageRule(this.owner, 'join', actor)
-    if (rule !== null) assertAllowed(this.owner, 'join', await rule({ id, meta, identity }))
+    if (rule !== null) await rule({ id, meta, identity })
     hold()
     await this.commitAdmission(store, admission)
   }

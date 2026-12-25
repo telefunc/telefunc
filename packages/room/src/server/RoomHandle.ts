@@ -169,19 +169,19 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
 
   /** A request of a participant here, which server code made. */
   async request(id: string, req: MemberRequest): Promise<unknown> {
-    return await this.perform(id, req, 'server')
+    return await this.perform({ actor: 'server', id, req })
   }
 
   /** A member's request: from its participant here, from a page that joined through a
    *  stub, or from a page holding its participant. */
-  async perform(id: string, req: MemberRequest, actor: Actor): Promise<unknown> {
+  async perform({ actor, id, req }: { actor: Actor; id: string; req: MemberRequest }): Promise<unknown> {
     switch (req.__r) {
       case 'req-leave':
         return await this.removeMember(id, { type: 'left' })
       case 'req-set-meta':
-        return await this.writes.writeMetaInOrder(id, { replace: req.meta }, actor)
+        return await this.writes.writeMetaInOrder({ actor, id, write: { replace: req.meta } })
       case 'req-update-meta':
-        return await this.writes.writeMetaInOrder(id, { merge: req.attrs }, actor)
+        return await this.writes.writeMetaInOrder({ actor, id, write: { merge: req.attrs } })
       case 'req-dm':
         return await this.writes.sendDm({ actor, from: id, to: req.to, data: req.data }, req.ack === true)
       case 'req-private':

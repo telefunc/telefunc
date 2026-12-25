@@ -208,7 +208,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
 
   private async handleRequest(req: RoomRequest): Promise<unknown> {
     if (req.__r === 'req-join') return await this.room.joinStubMember(this, req)
-    return await this.room.perform(this.requireMember(req.id), req, 'page')
+    return await this.room.perform({ actor: 'page', id: this.requireMember(req.id), req })
   }
 
   /** The client library names at most `ROOM_TRACK_WANTS_MAX` tracks, so
