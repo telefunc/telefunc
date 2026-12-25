@@ -2,6 +2,7 @@ export { parseSqlite, splitSqlite, offsetOf }
 export type { Ast, Span }
 
 import { loadParser } from '#sqlparser'
+import { assert } from '../../util/assert.js'
 import { processWide } from '../../util/processWide.js'
 import { tokensOf } from './dialect.js'
 
@@ -53,16 +54,19 @@ function parseWith(parser: Parser, text: string): Ast[] | null {
 function bareConflictTargets(text: string): string | null {
   const tokens = tokensOf(text)
   let bare = text
-  for (let i = 0; i + 2 < tokens.length; i++) {
-    if (tokens[i]!.word !== 'on' || tokens[i + 1]!.word !== 'conflict' || tokens[i + 2]!.text !== '(') continue
-    for (let j = i + 3, depth = 1; j < tokens.length && depth > 0; j++) {
-      const { text: token, end } = tokens[j]!
-      if (token === '(') depth++
-      if (token === ')') depth--
-      if (token !== '.') continue
-      const start = tokens[j - 1]!.start
-      bare = bare.slice(0, start) + ' '.repeat(end - start) + bare.slice(end)
+  // The parentheses open, a conflict target's own and those in it: `0` outside one.
+  let depth = 0
+  for (const [i, { text: token, end }] of tokens.entries()) {
+    const previous = tokens[i - 1]
+    if (depth === 0) {
+      if (token === '(' && previous?.word === 'conflict' && tokens[i - 2]?.word === 'on') depth = 1
+      continue
     }
+    if (token === '(') depth++
+    if (token === ')') depth--
+    if (token !== '.') continue
+    assert(previous)
+    bare = bare.slice(0, previous.start) + ' '.repeat(end - previous.start) + bare.slice(end)
   }
   return bare === text ? null : bare
 }
