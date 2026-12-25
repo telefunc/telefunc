@@ -20,11 +20,13 @@ class OtherServers {
   private behind = false
   private readonly key: string
   private readonly unsubscribe: () => void
+  private readonly onUnreachable: () => void
 
   constructor(
     private readonly doc: Y.Doc,
     { onUnreachable }: { onUnreachable: () => void },
   ) {
+    this.onUnreachable = onUnreachable
     this.key = `yjs:${doc.guid}`
     const unsubscribe = Broadcast.subscribeBinary(this.key, (message) => this.receive(message), {
       onOpen: () => this.askEveryone(),
@@ -78,7 +80,9 @@ class OtherServers {
     try {
       await this.publishFrame(to, message)
     } catch {
-      this.behind = true
+      // Servers that have never heard from this one publish no edits for it, so none would make it ask again
+      if (this.known.size === 0) this.onUnreachable()
+      else this.behind = true
     }
   }
 
