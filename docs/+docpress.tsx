@@ -14,7 +14,6 @@ const config: Config = {
   name: 'Telefunc',
   darkMode: true,
   tocProgress: true,
-  categoryTabs: true,
   version: PROJECT_VERSION,
   url: 'https://telefunc.com',
   tagline: 'Remote Functions.',

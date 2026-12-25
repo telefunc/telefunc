@@ -182,7 +182,6 @@ const headings = [
     title: 'API',
     titleIcon: iconGear,
     color: '#80c1db',
-    menuModalFullWidth: true,
   },
   {
     level: 4,
