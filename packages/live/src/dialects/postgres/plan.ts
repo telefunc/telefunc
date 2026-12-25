@@ -126,7 +126,9 @@ function writeThroughCalls(kind: string, node: Node, functions: string[], names:
   // calling a writing function may write any table.
   const read = kind === 'SelectStmt' && !node.intoClause && !writingCte
   const anyWriter = functions.some((name) => catalog.writingFunctions.has(name))
-  const written: TableSet = read ? writesOfCalls(node, catalog) : anyWriter ? 'all' : new Set()
+  let written: TableSet = new Set()
+  if (read) written = writesOfCalls(node, catalog)
+  else if (anyWriter) written = 'all'
   const writing = written === 'all' || written.size > 0
   const setConfigs = setConfigsOf(node)
   if (!writing && !writingCte && setConfigs.length === 0) return undefined
@@ -181,9 +183,9 @@ function planWrite(kind: string, node: Node, text: string | undefined, names: Na
   const table = catalog.find(node.relation, names.searchPath)
   const statement = kind === 'InsertStmt' ? 'insert' : kind === 'UpdateStmt' ? 'update' : 'delete'
   const upsert = node.onConflictClause?.action === 'ONCONFLICT_UPDATE'
-  const assignments = (statement === 'update' ? node.targetList : upsert ? node.onConflictClause.targetList : []) as
-    | Node[]
-    | undefined
+  let assignments: Node[] | undefined
+  if (statement === 'update') assignments = node.targetList
+  else if (upsert) assignments = node.onConflictClause.targetList
   const assigned = (assignments ?? []).map((t) => t.ResTarget.name as string)
   const also = table ? alsoWrites(table, upsert ? ['insert', 'update'] : [statement], assigned, catalog) : 'all'
   // Sent as written when the catalog can't name what else it changes: the locks naming that name its table too.

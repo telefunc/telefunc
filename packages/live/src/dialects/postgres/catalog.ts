@@ -460,7 +460,9 @@ function addViewAndPolicyReads(
   catalog: Catalog,
   tables: Map<string, Table>,
 ): void {
-  const reads = [...(t.view ? [t.view] : []), ...(t.rls ? (t.policies ?? []).map((p) => `select 1 where ${p}`) : [])]
+  const reads: string[] = []
+  if (t.view) reads.push(t.view)
+  if (t.rls) for (const policy of t.policies ?? []) reads.push(`select 1 where ${policy}`)
   // Printed for the loading session: its `search_path` resolves them.
   const parsed = reads.map((sql) => parseStatements(sql))
   const named = (t: RangeVar) => catalog.named(t, catalog.defaultSearchPath)
@@ -535,8 +537,9 @@ function effectsOfFunctions(
   const known: Known = { reads: new Map(), writes: new Map(), named, catalog, unreadDefaults }
   // Parsed once: each pass walks them again.
   const bodies = functions.map(([name, writing, , , , , , definition, support, plpgsql]): Parsed => {
-    const body =
-      definition !== null ? bodyOf(definition) : plpgsql !== null ? statementsOfBody('plpgsql', plpgsql) : null
+    let body: Body | null = null
+    if (definition !== null) body = bodyOf(definition)
+    else if (plpgsql !== null) body = statementsOfBody('plpgsql', plpgsql)
     return { name, writing, body, support }
   })
   for (const { name } of bodies) {
@@ -603,11 +606,10 @@ function functionsSettingSession(
   /** The functions each of the others calls, by name. */
   const calls = new Map<string, string[]>()
   for (const { name, writing, body, support } of bodies) {
-    const called = support
-      ? support.flatMap(([called, ownC]) => (ownC ? [] : [called]))
-      : writing && body && !unreadDefaults.has(name) && !setsSettings(body.statements)
-        ? catalog.calls(body.statements)
-        : undefined
+    let called: string[] | undefined
+    if (support) called = support.flatMap(([called, ownC]) => (ownC ? [] : [called]))
+    else if (writing && body && !unreadDefaults.has(name) && !setsSettings(body.statements))
+      called = catalog.calls(body.statements)
     if (called) {
       const bucket = getOrCreate(calls, name, () => [])
       for (const each of called) bucket.push(each)

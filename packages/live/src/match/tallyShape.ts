@@ -175,9 +175,10 @@ function aggregateOf(node: Node, counted: Counted): { kind: 'count' } | ColumnAg
   const name = names(call.funcname).at(-1)
   if (name === 'count' && call.agg_star) return { kind: 'count' }
   const c = onlyColumnOf(call, counted)
-  const kind = name === 'min' || name === 'max' ? name : name === 'count' && call.agg_distinct ? 'countDistinct' : ''
-  if (!c || !kind) return undefined
-  return { kind, column: countedIndex(c, counted) }
+  if (!c) return undefined
+  if (name === 'min' || name === 'max') return { kind: name, column: countedIndex(c, counted) }
+  if (name === 'count' && call.agg_distinct) return { kind: 'countDistinct', column: countedIndex(c, counted) }
+  return undefined
 }
 
 /** A `sum` of an integer column, which joins the counted columns. */

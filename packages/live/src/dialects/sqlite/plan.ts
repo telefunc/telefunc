@@ -184,12 +184,9 @@ function widenedWrite(statement: Ast, text: string, table: Table, catalog: Catal
   if (also === 'all') return undefined
   // `UPDATE t AS a … RETURNING a.x` fails: the image names its columns bare.
   const image = `json_array(${table.columns.map((c) => SQLITE.text(quote(c.name), c)).join(', ')}) AS "${HIDDEN_PREFIX}0"`
-  const where =
-    written !== 'insert'
-      ? writtenRows(statement, text, table, catalog)
-      : update
-        ? conflictingRows(write, table)
-        : undefined
+  let where: string | undefined
+  if (written !== 'insert') where = writtenRows(statement, text, table, catalog)
+  else if (update) where = conflictingRows(write, table)
   if (update && where === undefined) return undefined
   // A delete's cascades, read first: SQLite runs its `RETURNING` subqueries after them.
   const cascades = written === 'delete' && where !== undefined ? cascadesFrom(where, table, catalog) : undefined

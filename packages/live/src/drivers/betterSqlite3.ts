@@ -73,7 +73,10 @@ function captureBetterSqlite3(db: BetterSqlite3, live: LiveDatabase): void {
       prepare: (ours: string) => prepare(ours).raw(modes.raw).safeIntegers(modes.safeIntegers),
     }
     // Rows come back one column (`pluck`) or nested (`expand`): no hidden columns.
-    const rows = (): RowsKind => (modes.pluck || modes.expand ? 'other' : modes.raw ? 'arrays' : 'objects')
+    const rows = (): RowsKind => {
+      if (modes.pluck || modes.expand) return 'other'
+      return modes.raw ? 'arrays' : 'objects'
+    }
     prepared.all = capture.method(statement, prepared.all.bind(prepared), 'all', rows) as Prepared['all']
     prepared.get = capture.method(statement, prepared.get.bind(prepared), 'get', rows)
     prepared.run = capture.method(statement, prepared.run.bind(prepared), 'run', () => 'other')

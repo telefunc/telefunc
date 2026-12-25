@@ -333,12 +333,11 @@ async function connect(): Promise<{
       },
     }
   }
-  const create = (pool: pg.Pool) =>
-    ORM === 'prisma'
-      ? createPrisma(pool, transport)
-      : ORM === 'kysely'
-        ? createKysely(pool, 'pg', transport)
-        : createDrizzle(pool, transport)
+  const create = (pool: pg.Pool) => {
+    if (ORM === 'prisma') return createPrisma(pool, transport)
+    if (ORM === 'kysely') return createKysely(pool, 'pg', transport)
+    return createDrizzle(pool, transport)
+  }
   const pool = new pg.Pool({ connectionString: url, max: 8 })
   const writerPool = SERVERS === 2 ? new pg.Pool({ connectionString: writerUrl, max: 8 }) : pool
   const driver = create(pool)
