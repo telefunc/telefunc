@@ -120,6 +120,7 @@
     "@tanstack/query-core": "^5.66.0",
     "@types/node": "^24.0.4",
     "@types/pg": "8.20.4",
+    "@types/pg-cursor": "2.7.2",
     "drizzle-orm": "0.45.4",
     "kysely": "0.29.8",
     "pg": "^8.23.1",

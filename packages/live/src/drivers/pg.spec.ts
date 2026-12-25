@@ -419,8 +419,8 @@ async function writeThroughCursor(
   const reading = new Promise((resolve, reject) =>
     cursor.read(count, (err, rows, result) => {
       if (err) return reject(err)
-      const { rowCount, command, fields } = result as pg.QueryResult
-      resolve({ rows, rowCount, command, fields, state: cursor.state })
+      const { rowCount, command, fields } = result
+      resolve({ rows, rowCount, command, fields, state: 'state' in cursor && cursor.state })
     }),
   )
   const closing = closesAtOnce ? cursor.close() : undefined

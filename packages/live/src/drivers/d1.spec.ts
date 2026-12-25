@@ -15,7 +15,7 @@ import { liveRead } from '../test/liveRead.js'
 function d1Database(schema = "create table t (id integer primary key, x text); insert into t values (1, 'a')") {
   const db = new DatabaseSync(':memory:')
   db.exec(schema)
-  const statements = new WeakMap<object, (arrays: boolean) => { names: string[]; rows: unknown[] }>()
+  const statements = new WeakMap<object, (arrays: boolean) => { names: string[]; rows: object[] }>()
   const statementOf = (text: string, values: unknown[]) => {
     const rowsOf = (arrays: boolean) => {
       const prepared: StatementSync = db.prepare(text)
@@ -29,7 +29,8 @@ function d1Database(schema = "create table t (id integer primary key, x text); i
       first: async () => rowsOf(false).rows[0] ?? null,
       raw: async (options?: { columnNames?: boolean }) => {
         const { names, rows } = rowsOf(true)
-        return options?.columnNames ? [names, ...rows] : rows
+        const arrays = rows.map((row) => Object.values(row))
+        return options?.columnNames ? [names, ...arrays] : arrays
       },
     }
     statements.set(statement, rowsOf)

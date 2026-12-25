@@ -312,7 +312,8 @@ it.each(['a reserved connection', 'a one-connection pool'])(
       insert into tz values (1, '2026-01-01 12:00Z', 1)`)
     const sql = postgres(url, { max: 1, onnotice: () => {} })
     livePostgresOf(sql, {})
-    const connection = on === 'a reserved connection' ? await sql.reserve() : sql
+    const reserved = on === 'a reserved connection' ? await sql.reserve() : undefined
+    const connection = reserved ?? sql
     const read = () => connection`select id, v from tz where at = '2026-01-01 12:00'`
     const reading = liveRead(read)
     const setting = connection`set time zone 'America/New_York'`
@@ -323,7 +324,7 @@ it.each(['a reserved connection', 'a one-connection pool'])(
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect([...(await read())]).toEqual([{ id: 1, v: 2 }])
     expect(stale()).toBe(1)
-    if (connection !== sql) connection.release()
+    reserved?.release()
     await sql.end()
     await stop()
   },

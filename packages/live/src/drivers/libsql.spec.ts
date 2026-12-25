@@ -4,7 +4,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createClient } from '@libsql/client'
+import { createClient, type InArgs, type InStatement, type TransactionMode } from '@libsql/client'
 import { afterEach, describe, expect, it } from 'vitest'
 import { liveSqliteOf } from './sqlite.js'
 import { liveRead } from '../test/liveRead.js'
@@ -40,12 +40,13 @@ describe('a libSQL delete cascading two levels', () => {
     await client.executeMultiple(SCHEMA)
     const sent: string[] = []
     const execute = client.execute.bind(client)
-    client.execute = ((statement: Parameters<typeof execute>[0], args?: never) => {
-      sent.push(typeof statement === 'string' ? statement : statement.sql)
-      return execute(statement, args)
-    }) as typeof execute
+    client.execute = (textOrStatement: InStatement, args?: InArgs) => {
+      const statement = typeof textOrStatement === 'string' ? { sql: textOrStatement, args } : textOrStatement
+      sent.push(statement.sql)
+      return execute(statement)
+    }
     const transaction = client.transaction.bind(client)
-    client.transaction = async (mode) => {
+    client.transaction = async (mode?: TransactionMode) => {
       const tx = await transaction(mode)
       const txExecute = tx.execute.bind(tx)
       tx.execute = (statement) => {

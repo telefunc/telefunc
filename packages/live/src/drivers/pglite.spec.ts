@@ -636,13 +636,13 @@ describe('a read calling a function of the app that writes a table with side eff
   const bodies = [
     ['a BEGIN ATOMIC body', 'begin atomic update a set n = n + 1 where id = 1; select 1; end'],
     ['an AS text', 'as $f$ update a set n = n + 1 where id = 1; select 1 $f$'],
-  ]
+  ] as const
   const calls = [
     ['in the statement', 'select bump()'],
     ['through a STABLE function', 'select bump_stably()'],
     ['through a view', 'select * from bumped'],
-  ]
-  it.each(bodies.flatMap(([bodyName, body]) => calls.map(([call, text]) => [bodyName, call, body, text])))(
+  ] as const
+  it.each(bodies.flatMap(([bodyName, body]) => calls.map(([call, text]) => [bodyName, call, body, text] as const)))(
     "announces what the table's trigger writes, with %s, called %s",
     async (_, __, body, text) => {
       const pglite = await emptyPGlite()

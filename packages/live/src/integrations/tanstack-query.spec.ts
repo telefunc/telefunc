@@ -294,7 +294,8 @@ describe('watch()', () => {
 
   it('closes the previous value of a query that another copy of the package fetched', async () => {
     client = new QueryClient()
-    const { watch: watchOfCopy } = await import('./tanstack-query.js?copy')
+    vi.resetModules()
+    const { watch: watchOfCopy } = await import('./tanstack-query.js')
     const { call, values } = telefunction()
     const subscribe = vi.spyOn(client.getQueryCache(), 'subscribe')
     await client.fetchQuery({ queryKey: ['todos'], queryFn: watch(call) })
@@ -362,7 +363,7 @@ describe('watch()', () => {
     const queryKeyHashFn = (key: unknown) => JSON.stringify(key, (_, v) => (typeof v === 'bigint' ? String(v) : v))
     client = new QueryClient({ defaultOptions: { queries: { queryKeyHashFn } } })
     const { call, values } = telefunction()
-    expect(await client.fetchQuery({ queryKey: ['todo', 1n], queryFn: watch(call) })).toBe(1)
+    expect(await client.fetchQuery({ queryKey: ['todo', BigInt(1)], queryFn: watch(call) })).toBe(1)
     client.clear()
     expect(at(values, 0).isClosed).toBe(true)
   })
