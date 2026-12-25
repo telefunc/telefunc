@@ -5,11 +5,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createClient } from '@libsql/client'
-import { REQUEST_CONTEXT } from 'telefunc'
 import { afterEach, describe, expect, it } from 'vitest'
 import { liveSqliteOf } from './sqlite.js'
-import { readLive } from '../engine/liveQuery.js'
-import { requestStore } from '../test/requestStore.js'
+import { liveRead } from '../test/liveRead.js'
 
 const folders: string[] = []
 afterEach(() => {
@@ -24,11 +22,8 @@ function fileClient(options: { intMode?: 'bigint' } = {}) {
 
 /** How many stale signals `read`, run in `.live()`, gets from now on. */
 async function staleSignals(read: () => Promise<unknown>): Promise<() => number> {
-  const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => readLive(read, 'the spec'))
-  let stale = 0
-  cell.onStale(() => stale++)
-  cell.send()
-  return () => stale
+  const { stale } = await liveRead(read)
+  return stale
 }
 
 describe('a libSQL delete cascading two levels', () => {

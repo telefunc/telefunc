@@ -6,11 +6,9 @@ import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import { eq, sql } from 'drizzle-orm'
 import { drizzle, type DrizzleD1Database } from 'drizzle-orm/d1'
 import { integer, sqliteTable } from 'drizzle-orm/sqlite-core'
-import { REQUEST_CONTEXT } from 'telefunc'
 import { describe, expect, it } from 'vitest'
 import { liveSqliteOf } from './sqlite.js'
-import { readLive } from '../engine/liveQuery.js'
-import { requestStore } from '../test/requestStore.js'
+import { liveRead } from '../test/liveRead.js'
 
 /** A stand-in for a Worker's D1 binding (`env.DB`), on a node:sqlite database in memory: the parts `@telefunc/live`
  *  calls. */
@@ -60,11 +58,8 @@ function d1Database(schema = "create table t (id integer primary key, x text); i
 
 /** How many stale signals `read`, run in `.live()`, gets from now on. */
 async function staleSignals(read: () => Promise<unknown>): Promise<() => number> {
-  const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => readLive(read, 'the spec'))
-  let stale = 0
-  cell.onStale(() => stale++)
-  cell.send()
-  return () => stale
+  const { stale } = await liveRead(read)
+  return stale
 }
 
 const settled = () => new Promise((resolve) => setTimeout(resolve, 50))

@@ -12,7 +12,7 @@ import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { integer, sqliteTable } from 'drizzle-orm/sqlite-core'
 import { afterAll, describe, expect, it, vi } from 'vitest'
-import { config as serverConfig, REQUEST_CONTEXT } from 'telefunc'
+import { config as serverConfig } from 'telefunc'
 import type { BroadcastTransport, ServerReplacerContext } from 'telefunc'
 import { Abort, ConnectionError, config as clientConfig } from 'telefunc/client'
 import type { ClientReviverContext } from 'telefunc/client'
@@ -22,7 +22,7 @@ import { readLive } from '../engine/liveQuery.js'
 import { liveDrizzle } from '../orm/drizzleSqlite.js'
 import { EXTENSION_NAME } from './shared.js'
 import { refusingContext } from '../test/replacerContext.js'
-import { requestStore } from '../test/requestStore.js'
+import { inRequest } from '../test/requestStore.js'
 
 // The page's config: in Node, `telefunc/client` has none.
 vi.mock('telefunc/client', async (importOriginal) => ({
@@ -668,7 +668,7 @@ describe('a Live read while the broker opens each listener later', () => {
     async function call(): Promise<Live<unknown[]>> {
       state.calls++
       let rows: unknown
-      if (runtime === 'node') rows = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, read)
+      if (runtime === 'node') rows = await inRequest(read)
       else {
         const global = globalThis as { Deno?: unknown }
         global.Deno = {}
@@ -795,7 +795,7 @@ describe('the onStale() callbacks of a Live on the server', () => {
       const rejected = new Error('save failed')
       const cancelling = new AbortController()
       let cancelled = 0
-      const live = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, async () => {
+      const live = await inRequest(async () => {
         const rows = await db.select().from(t).where(eq(t.id, 1)).live()
         rows.onStale(() => {
           void rows.close()

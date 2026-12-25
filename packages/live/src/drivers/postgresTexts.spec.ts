@@ -2,16 +2,13 @@
 // a time in one, each captured as on its own, and gives the driver's own result.
 
 import assert from 'node:assert'
-import { PGlite } from '@electric-sql/pglite'
-import { PGLiteSocketServer } from '@electric-sql/pglite-socket'
+import type { PGlite } from '@electric-sql/pglite'
 import pg from 'pg'
 import postgres from 'postgres'
-import { REQUEST_CONTEXT } from 'telefunc'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { isPostgresClient, livePostgresOf } from './postgres.js'
-import { readLive } from '../engine/liveQuery.js'
-import { emptyPGlite } from '../test/pglite.js'
-import { requestStore } from '../test/requestStore.js'
+import { liveRead } from '../test/liveRead.js'
+import { emptyPGlite, servedPGlite } from '../test/pglite.js'
 
 type Driver = {
   /** Runs a text of several statements: the driver's result. */
@@ -23,10 +20,10 @@ type Driver = {
   close(): Promise<void>
 }
 
+const SETUP = 'create table t (id int primary key, x text)'
+
 /** A PGlite holding `t`, through `driver`; `live`: wrapped by `livePostgresOf()`. */
 async function database(driver: string, live: boolean): Promise<Driver> {
-  const pglite = await emptyPGlite()
-  await pglite.exec('create table t (id int primary key, x text)')
   const wrapped = <T extends object>(client: T): T => {
     if (!live) return client
     assert(isPostgresClient(client))
@@ -34,17 +31,16 @@ async function database(driver: string, live: boolean): Promise<Driver> {
     return client
   }
   if (driver === 'PGlite') {
+    const pglite = await emptyPGlite()
+    await pglite.exec(SETUP)
     const db = wrapped(pglite)
     const read = async (id: number) => (await db.query('select * from t where id = $1', [id])).rows
     return { text: (text) => db.exec(text), read, pglite, close: () => pglite.close() }
   }
-  const server = new PGLiteSocketServer({ db: pglite, port: 0 })
-  await server.start()
-  const url = `postgres://postgres@${server.getServerConn()}/postgres`
+  const { pglite, url, stop } = await servedPGlite(SETUP)
   const close = async (client: { end(): Promise<unknown> }) => {
     await client.end()
-    await server.stop()
-    await pglite.close()
+    await stop()
   }
   if (driver === 'pg') {
     const client = wrapped(new pg.Client(url))
@@ -71,13 +67,8 @@ function shapeOf(result: unknown): unknown {
 
 /** How many stale signals a live read of `t`'s row `id` gets from now on. */
 async function signals(db: Driver, id: number): Promise<() => number> {
-  const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
-    readLive(() => db.read(id), 'the spec'),
-  )
-  let stale = 0
-  cell.onStale(() => stale++)
-  cell.send()
-  return () => stale
+  const { stale } = await liveRead(() => db.read(id))
+  return stale
 }
 
 describe.each(['PGlite', 'pg', 'postgres.js'])('a text of several statements on %s', (driver) => {

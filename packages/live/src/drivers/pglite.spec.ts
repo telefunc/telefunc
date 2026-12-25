@@ -1,26 +1,20 @@
 import assert from 'node:assert'
-import { PGlite, type Results } from '@electric-sql/pglite'
+import { PGlite } from '@electric-sql/pglite'
 import { citext } from '@electric-sql/pglite/contrib/citext'
 import { eq, isNull, sql } from 'drizzle-orm'
 import { integer, pgTable } from 'drizzle-orm/pg-core'
 import { drizzle } from 'drizzle-orm/pglite'
-import { REQUEST_CONTEXT, type BroadcastTransport } from 'telefunc'
+import type { BroadcastTransport } from 'telefunc'
 import { describe, expect, it, vi } from 'vitest'
 import { liveDrizzle } from '@telefunc/live/drizzle/postgres'
 import { livePostgresOf } from './postgres.js'
-import { readLive } from '../engine/liveQuery.js'
-import type { LiveCell } from '../live/live.js'
+import { liveRead, sendLive } from '../test/liveRead.js'
 import { emptyPGlite } from '../test/pglite.js'
-import { requestStore } from '../test/requestStore.js'
 
 /** A live read of `text`, as a telefunction runs one: its rows, and how many stale signals it got since. */
 async function watched(pglite: PGlite, text: string) {
-  const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
-    readLive(() => pglite.query(text), 'the spec'),
-  )
-  let stale = 0
-  cell.onStale(() => stale++)
-  return { rows: cell.send().rows as unknown[], stale: () => stale }
+  const { sent, stale } = await liveRead(() => pglite.query(text))
+  return { rows: sent.rows, stale }
 }
 
 /** Runs `text`, then waits for the stale signals it sends. A read goes stale once: count its signals after each write
@@ -63,17 +57,12 @@ describe('PGlite capture', () => {
       'create table t (id int primary key, x int); insert into t select i, 0 from generate_series(1, 10002) i',
     )
     livePostgresOf(pglite, {})
-    const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
-      readLive(() => pglite.query('select * from t where id = 1'), 'the spec'),
-    )
-    let stale = 0
-    cell.onStale(() => stale++)
-    cell.send()
+    const { stale } = await liveRead(() => pglite.query('select * from t where id = 1'))
     // Two statements: one changing more than 10,000 rows changes its table whole on its own.
     const updates = ['update t set x = 1 where id between 2 and 5002', 'update t set x = 1 where id > 5002']
     for (const text of ['begin', 'savepoint s', ...updates, 'rollback to s', 'commit']) await pglite.query(text)
     await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(stale).toBe(0)
+    expect(stale()).toBe(0)
     await pglite.close()
   })
 })
@@ -127,16 +116,14 @@ describe('a live read on a transport confirming its listeners later', () => {
       sendBinary: () => ({ seq: 0, timestamp: 0 }),
     }
     livePostgresOf(pglite, { transport })
-    const reading = requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
-      readLive(() => pglite.query('select * from p where id = 1'), 'the spec'),
-    )
+    const reading = liveRead(() => pglite.query('select * from p where id = 1'))
     await vi.waitFor(() => expect(confirmations).toHaveLength(2))
     for (const confirm of confirmations) confirm()
-    const cell = (await reading) as LiveCell<Results<unknown>>
-    expect(cell.send().rows).toEqual([{ id: 1, v: 2 }])
+    const { sent, release } = await reading
+    expect(sent.rows).toEqual([{ id: 1, v: 2 }])
     // The run once confirmed listens on the subscriptions the first run started.
     expect(listens.map((key) => key.split(':').at(-1))).toEqual(['*', 'public.p'])
-    cell.release()
+    release()
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect([...listening].map((key) => key.split(':').at(-1))).toEqual(['*'])
     await pglite.close()
@@ -150,19 +137,14 @@ describe('two in-memory PGlite databases', () => {
       await pglite.exec("create table t (id int primary key, x text); insert into t values (1, 'a')")
       livePostgresOf(pglite, {})
     }
-    const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
-      readLive(() => one.query('select * from t where id = 1'), 'the spec'),
-    )
-    let stale = 0
-    cell.onStale(() => stale++)
-    cell.send()
+    const { stale } = await liveRead(() => one.query('select * from t where id = 1'))
     const settled = () => new Promise((resolve) => setTimeout(resolve, 50))
     await other.query("update t set x = 'b' where id = 1")
     await settled()
-    expect(stale).toBe(0)
+    expect(stale()).toBe(0)
     await one.query("update t set x = 'b' where id = 1")
     await settled()
-    expect(stale).toBe(1)
+    expect(stale()).toBe(1)
     await Promise.all([one.close(), other.close()])
   })
 })
@@ -205,19 +187,15 @@ describe('a transaction setting its search_path LOCAL, as an app with a schema p
         await tx.query(`set local search_path to ${tenant}`)
         return await tx.query(text, values)
       })
-    const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
-      readLive(() => inTenant('tenant_a', 'select * from items where id = $1', [1]), 'the spec'),
-    )
-    let inTransaction = 0
-    cell.onStale(() => inTransaction++)
-    expect(cell.send().rows).toEqual([{ id: 1, x: 'a' }])
+    const inTransaction = await liveRead(() => inTenant('tenant_a', 'select * from items where id = $1', [1]))
+    expect(inTransaction.sent.rows).toEqual([{ id: 1, x: 'a' }])
     const qualified = await watched(pglite, 'select * from tenant_a.items where id = 1')
     const unqualified = await watched(pglite, 'select * from items where id = 1')
     expect(unqualified.rows).toEqual([{ id: 1, x: 'p' }])
     const settled = () => new Promise((resolve) => setTimeout(resolve, 50))
     // A first read of a table goes stale once the other servers' changes to it can reach this one.
     await settled()
-    const sinceNow = [() => inTransaction, qualified.stale, unqualified.stale].map((count) => {
+    const sinceNow = [inTransaction.stale, qualified.stale, unqualified.stale].map((count) => {
       const before = count()
       return () => count() - before
     })
@@ -333,9 +311,7 @@ describe('identical live reads on one PGlite', () => {
       return result
     }) as typeof query
     livePostgresOf(pglite, {})
-    // A telefunction call, as telefunc's server runs one: the response sends the `Live`.
-    const live = (text = READ) =>
-      requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => readLive(() => pglite.query(text), 'the spec'))
+    const live = (text = READ) => liveRead(() => pglite.query(text))
     return { pglite, live, reads: () => reads, hold: (until: Promise<void> | undefined) => (held = until) }
   }
 
@@ -346,7 +322,7 @@ describe('identical live reads on one PGlite', () => {
     const { pglite, live, reads } = await counting()
     const lives = await Promise.all(Array.from({ length: 10 }, () => live(text)))
     expect(reads()).toBe(1)
-    for (const each of lives) expect(each.send().rows).toEqual([{ id: 1, done: false }])
+    for (const each of lives) expect(each.sent.rows).toEqual([{ id: 1, done: false }])
     await pglite.close()
   })
 
@@ -369,9 +345,9 @@ describe('identical live reads on one PGlite', () => {
     const next = live()
     // Joined, it would wait for the first one's result.
     setTimeout(released.resolve, 50)
-    expect((await next).send().rows).toEqual([{ id: 1, done: true }])
+    expect((await next).sent.rows).toEqual([{ id: 1, done: true }])
     expect(reads()).toBe(2)
-    expect((await first).send().rows).toEqual([{ id: 1, done: false }])
+    expect((await first).sent.rows).toEqual([{ id: 1, done: false }])
     await pglite.close()
   })
 })
@@ -889,15 +865,7 @@ describe('a transaction writing through a rule, a default and a trigger of the a
       create function settled_event() returns trigger language plpgsql as 'begin perform settle(); return null; end';
       create trigger settles after insert on events for each row execute function settled_event();`)
     livePostgresOf(pglite, {})
-    const live = async (text: string) => {
-      const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
-        readLive(() => pglite.query(text), 'the spec'),
-      )
-      let stale = 0
-      cell.onStale(() => stale++)
-      cell.send()
-      return () => stale
-    }
+    const live = async (text: string) => (await liveRead(() => pglite.query(text))).stale
     const reads = await Promise.all([
       live('select x from t where id = 1'),
       live('select x from t where id = 2'),
@@ -950,16 +918,13 @@ describe('a live read filtering with an operator the matcher reads and one it do
     const pglite = await emptyPGlite()
     await pglite.exec('create table t (id int primary key, user_id int, data jsonb)')
     livePostgresOf(pglite, {})
-    const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
-      readLive(() => pglite.query('select id from t where user_id = $1 and data ? $2', [1, 'key']), 'the spec'),
+    const { stale } = await liveRead(() =>
+      pglite.query('select id from t where user_id = $1 and data ? $2', [1, 'key']),
     )
-    let stale = 0
-    cell.onStale(() => stale++)
-    cell.send()
     await written(pglite, `insert into t values (2, 2, '{"key": 1}')`)
-    expect(stale).toBe(0)
+    expect(stale()).toBe(0)
     await written(pglite, `insert into t values (1, 1, '{"key": 1}')`)
-    expect(stale).toBe(1)
+    expect(stale()).toBe(1)
     await pglite.close()
   })
 })
@@ -1382,14 +1347,11 @@ describe('a live read of a table and a child table of it', () => {
     const c = pgTable('c', { id: integer('id').primaryKey(), pid: integer('pid'), v: integer('v') })
     const db = liveDrizzle(drizzle(pglite))
     const read = () => db.select({ id: p.id }).from(p).leftJoin(c, eq(p.id, c.pid)).where(isNull(c.id)).orderBy(p.id)
-    const context = { [REQUEST_CONTEXT]: { onClose() {} } }
-    const live = (await requestStore.run(context, () => read().live())) as LiveCell<{ id: number }[]>
-    let stale = 0
-    live.onStale(() => stale++)
-    expect(live.send()).toEqual(await read())
+    const { sent, stale } = await sendLive(() => read().live())
+    expect(sent).toEqual(await read())
     await written(pglite, 'delete from c where id = 10')
     expect(await read()).toEqual([{ id: 1 }, { id: 3 }, { id: 4 }])
-    expect(stale).toBe(1)
+    expect(stale()).toBe(1)
     await pglite.close()
   })
 })

@@ -6,11 +6,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { REQUEST_CONTEXT } from 'telefunc'
 import { afterAll, describe, expect, it } from 'vitest'
 import { liveDatabaseOfFile } from './nodeSqlite.js'
-import { readLive } from '../engine/liveQuery.js'
-import { requestStore } from '../test/requestStore.js'
+import { liveRead } from '../test/liveRead.js'
 
 /** The texts node:sqlite prepared, and those it refused, ours among them: the capture prepares through
  *  `DatabaseSync.prototype`, as it was before the first file was wrapped. */
@@ -66,15 +64,10 @@ function connect(path: string): DatabaseSync {
 
 /** Reads `text` live, as a telefunction does, and counts the stale signals its result gets. */
 async function watch(db: DatabaseSync, text: string, ...params: string[]): Promise<() => Promise<number>> {
-  const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
-    readLive(async () => db.prepare(text).all(...params), 'liveDatabaseOfFile()'),
-  )
-  let stale = 0
-  cell.onStale(() => stale++)
-  cell.send()
+  const { stale } = await liveRead(async () => db.prepare(text).all(...params))
   return async () => {
     await new Promise((resolve) => setTimeout(resolve, 50))
-    return stale
+    return stale()
   }
 }
 
@@ -373,18 +366,14 @@ describe('SQLite capture', () => {
   // The page's last row, a hidden column, tells that row 2 sorts after it.
   it('reads a live query through an iterator row by row, without its hidden columns', async () => {
     const { db } = open(TWO_ROWS)
-    const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
-      readLive(async () => [...db.prepare('select * from t order by id limit 1').iterate()], 'liveDatabaseOfFile()'),
-    )
-    let stale = 0
-    cell.onStale(() => stale++)
-    expect(cell.send()).toEqual([{ id: 1, x: 'a' }])
+    const { sent, stale } = await liveRead(async () => [...db.prepare('select * from t order by id limit 1').iterate()])
+    expect(sent).toEqual([{ id: 1, x: 'a' }])
     db.prepare("update t set x = 'c' where id = 2").run()
     await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(stale).toBe(0)
+    expect(stale()).toBe(0)
     db.prepare("update t set x = 'd' where id = 1").run()
     await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(stale).toBe(1)
+    expect(stale()).toBe(1)
   })
 
   it.each(['read to its end', 'closed'])(
@@ -520,24 +509,18 @@ describe('SQLite capture', () => {
       "create table t (id integer primary key, v text collate nocase); insert into t (v) values ('bb'), ('BB')",
     )
     const text = 'select distinct v from t'
-    const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
-      readLive(async () => db.prepare(text).all(), 'liveDatabaseOfFile()'),
-    )
-    let stale = 0
-    cell.onStale(() => stale++)
-    expect(cell.send()).toEqual(db.prepare(text).all())
+    const { sent, stale } = await liveRead(async () => db.prepare(text).all())
+    expect(sent).toEqual(db.prepare(text).all())
     db.prepare("insert into t (v) values ('cc')").run()
     await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(stale).toBe(1)
+    expect(stale()).toBe(1)
   })
 
   it('reads a column named as a hidden one as an ordinary read does', async () => {
     const { db } = open(TWO_ROWS)
     const text = 'select x as "__live_0" from t where id = 1'
-    const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
-      readLive(async () => db.prepare(text).all(), 'liveDatabaseOfFile()'),
-    )
-    expect(cell.send()).toEqual(db.prepare(text).all())
+    const { sent } = await liveRead(async () => db.prepare(text).all())
+    expect(sent).toEqual(db.prepare(text).all())
   })
 
   it('reads and writes a table as it is again once ROLLBACK TO undid a change of its columns', async () => {
@@ -625,14 +608,12 @@ describe('SQLite capture', () => {
 
   it('reads a live row through get() returning it as an array, without its hidden columns', async () => {
     const { db } = open(TWO_ROWS)
-    const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
-      readLive(async () => {
-        const statement = db.prepare('select x from t order by x limit 1')
-        statement.setReturnArrays(true)
-        return statement.get()
-      }, 'liveDatabaseOfFile()'),
-    )
-    expect(cell.send()).toEqual(['a'])
+    const { sent } = await liveRead(async () => {
+      const statement = db.prepare('select x from t order by x limit 1')
+      statement.setReturnArrays(true)
+      return statement.get()
+    })
+    expect(sent).toEqual(['a'])
   })
 
   it.each([
@@ -798,19 +779,15 @@ describe('SQLite capture', () => {
     )
     const unwrapped = db.prepare(text).all()
     liveDatabaseOfFile(path, {})
-    const cell = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
-      readLive(async () => db.prepare(text).all(), 'liveDatabaseOfFile()'),
-    )
-    let stale = 0
-    cell.onStale(() => stale++)
-    expect(cell.send()).toEqual(unwrapped)
+    const { sent, stale } = await liveRead(async () => db.prepare(text).all())
+    expect(sent).toEqual(unwrapped)
     db.exec(quiet)
     await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(stale).toBe(0)
+    expect(stale()).toBe(0)
     db.exec(write)
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(db.prepare(text).all()).not.toEqual(unwrapped)
-    expect(stale).toBe(1)
+    expect(stale()).toBe(1)
   })
 
   it("logs a connection's writes once its change log was set up, after a setup that failed", async () => {

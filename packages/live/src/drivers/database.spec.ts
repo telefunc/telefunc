@@ -3,13 +3,12 @@ import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 import pg from 'pg'
-import { REQUEST_CONTEXT, type BroadcastTransport } from 'telefunc'
+import type { BroadcastTransport } from 'telefunc'
 import { describe, expect, it } from 'vitest'
 import * as drizzlePostgres from '@telefunc/live/drizzle/postgres'
 import * as drizzleSqlite from '@telefunc/live/drizzle/sqlite'
-import type { LiveCell } from '../live/live.js'
 import { isPostgresClient, livePostgresOf } from './postgres.js'
-import { requestStore } from '../test/requestStore.js'
+import { sendLive } from '../test/liveRead.js'
 
 // Nothing connects: a client's database is what its configuration names.
 const pool = (url: string, options?: string) => livePostgresOf(new pg.Pool({ connectionString: url, options }), {})
@@ -58,15 +57,11 @@ describe('a SQLite database passed as a Postgres client', () => {
     sqlite.exec("create table t (id integer primary key, x text); insert into t values (1, 'a')")
     expect(() => wrapAsPostgres(drizzle({ client: sqlite }))).toThrow()
     const db = drizzleSqlite.liveDrizzle(drizzle({ client: sqlite }))
-    const rows = (await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
-      db.select().from(t).live(),
-    )) as LiveCell<unknown[]>
-    let stale = 0
-    rows.onStale(() => stale++)
-    expect(rows.send()).toEqual([{ id: 1, x: 'a' }])
+    const { sent, stale } = await sendLive(() => db.select().from(t).live())
+    expect(sent).toEqual([{ id: 1, x: 'a' }])
     db.update(t).set({ x: 'b' }).where(eq(t.id, 1)).run()
     await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(stale).toBe(1)
+    expect(stale()).toBe(1)
     sqlite.close()
   })
 })
@@ -84,25 +79,18 @@ describe('a better-sqlite3 database', () => {
     }
     const db = drizzleSqlite.liveDrizzle(drizzle({ client: sqlite }), { transport })
     const t = sqliteTable('t', { id: integer('id').primaryKey(), x: text('x') })
-    /** Sends a live read of row 1 and one of row 2, and counts each one's stale signals. */
+    /** Sends a live read of row 1 and one of row 2: how many stale signals each got. */
     const watched = async () => {
-      // The ids whose read went stale.
-      const stale: number[] = []
-      for (const id of [1, 2]) {
-        const rows = (await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () =>
-          db.select().from(t).where(eq(t.id, id)).live(),
-        )) as LiveCell<unknown[]>
-        rows.onStale(() => stale.push(id))
-        rows.send()
-      }
-      return stale
+      const read = (id: number) => sendLive(() => db.select().from(t).where(eq(t.id, id)).live())
+      const [one, two] = [await read(1), await read(2)]
+      return () => [one.stale(), two.stale()]
     }
     const settled = () => new Promise((resolve) => setTimeout(resolve, 50))
     const unchanged = await watched()
     expect(sqlite.pragma('user_version', { simple: true })).toBe(0)
     expect(sqlite.pragma('data_version', { simple: true })).toBe(1)
     await settled()
-    expect([published, unchanged]).toEqual([0, []])
+    expect([published, unchanged()]).toEqual([0, [0, 0]])
     // Each changes the setting: SQLite deletes the TEMP schema only then.
     for (const [setting, value] of [
       ['temp_store = MEMORY', 2],
@@ -115,7 +103,7 @@ describe('a better-sqlite3 database', () => {
       expect(sqlite.pragma('temp_store', { simple: true })).toBe(value)
       db.update(t).set({ x: setting }).where(eq(t.id, 1)).run()
       await settled()
-      expect(stale).toEqual([1])
+      expect(stale()).toEqual([1, 0])
     }
     sqlite.close()
   })

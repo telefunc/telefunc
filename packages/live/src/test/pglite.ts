@@ -1,4 +1,5 @@
 import { PGlite, type PGliteOptions } from '@electric-sql/pglite'
+import { PGLiteSocketServer } from '@electric-sql/pglite-socket'
 
 // Booting a PGlite runs initdb, most of the second a `new PGlite()` takes: a spec file boots one as it imports this
 // module, before its tests run, and each test starts its own from that one's data.
@@ -9,6 +10,22 @@ export async function emptyPGlite(options: Pick<PGliteOptions, 'extensions'> = {
   const pglite = new PGlite({ ...options, loadDataDir: empty })
   await pglite.waitReady
   return pglite
+}
+
+/** A new PGlite holding what `setup` creates, served at `url` to the drivers that connect to a Postgres server. */
+export async function servedPGlite(
+  setup: string,
+  { maxConnections = 1 } = {},
+): Promise<{ pglite: PGlite; url: string; stop: () => Promise<void> }> {
+  const pglite = await emptyPGlite()
+  await pglite.exec(setup)
+  const server = new PGLiteSocketServer({ db: pglite, port: 0, maxConnections })
+  await server.start()
+  const stop = async () => {
+    await server.stop()
+    await pglite.close()
+  }
+  return { pglite, url: `postgres://postgres@${server.getServerConn()}/postgres`, stop }
 }
 
 async function dataOfEmpty(): Promise<File | Blob> {

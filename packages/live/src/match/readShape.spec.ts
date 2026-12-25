@@ -1,11 +1,11 @@
 import { sql, type SQL } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/pglite'
 import { integer, pgTable, text } from 'drizzle-orm/pg-core'
-import { REQUEST_CONTEXT } from 'telefunc'
 import { describe, expect, it } from 'vitest'
+import type { Live } from '@telefunc/live'
 import { liveDrizzle } from '@telefunc/live/drizzle/postgres'
 import { emptyPGlite } from '../test/pglite.js'
-import { requestStore } from '../test/requestStore.js'
+import { sendLive } from '../test/liveRead.js'
 
 // Only the SQL names these: each test creates `v` with the types it compares.
 const a = pgTable('a', { id: integer('id').primaryKey(), v: text('v') })
@@ -87,8 +87,7 @@ const days = pgTable('days', { id: integer('id').primaryKey(), v: text('v') })
 const stamps = pgTable('stamps', { id: integer('id').primaryKey(), v: text('v') })
 
 const liveDb = (pglite: Awaited<ReturnType<typeof emptyPGlite>>) => liveDrizzle(drizzle(pglite))
-type LiveCell = { send(): unknown; onStale(onStale: () => void): void; release(): void }
-type Read = PromiseLike<unknown> & { live(): Promise<LiveCell> }
+type Read = PromiseLike<unknown> & { live(): Promise<Live<unknown>> }
 
 /** A live read of `read` on a PGlite holding `schema`: the rows it sends and the database's own, whether `write` makes
  *  it stale, and its rows after. */
@@ -96,17 +95,14 @@ async function liveAfter(schema: string, read: (db: ReturnType<typeof liveDb>) =
   const pglite = await emptyPGlite()
   await pglite.exec(schema)
   const db = liveDb(pglite)
-  // A telefunction call, as telefunc's server runs one: the response sends the `Live`.
-  const live = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, () => read(db).live())
-  const [sent, before] = [live.send(), await read(db)]
-  let stale = false
-  live.onStale(() => (stale = true))
+  const { sent, stale, release } = await sendLive(() => read(db).live())
+  const before = await read(db)
   if (write) await db.execute(sql.raw(write))
   await new Promise((resolve) => setTimeout(resolve, 50))
   const after = await read(db)
-  live.release()
+  release()
   await pglite.close()
-  return { sent, before, stale, after }
+  return { sent, before, stale: stale() > 0, after }
 }
 
 describe('a page of a read', () => {
