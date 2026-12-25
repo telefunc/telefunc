@@ -46,7 +46,7 @@ const probes: Record<string, () => void> = {
   },
   /** A row past the last row of a full page is taken as unable to enter it. */
   boundary() {
-    live.sortsBefore = () => false
+    live.maySortBefore = () => false
   },
   /** Changes arriving while the read runs are dropped instead of judged against its result. */
   fence() {
@@ -62,11 +62,11 @@ const probes: Record<string, () => void> = {
       for (const table of catalog.tables.values()) for (const column of table.columns) column.orderableText = true
     })
   },
-  /** An update changes only the columns its `SET` list names, as if no trigger or generated column changed others: a
-   *  key referenced `ON UPDATE CASCADE` among them. */
+  /** An update changes only the columns its `SET` list names, as if no generated column changed: a key referenced
+   *  `ON UPDATE CASCADE` among them. */
   'other-columns'() {
     loadedCatalog((catalog) => {
-      for (const table of catalog.tables.values()) table.updateChangesOtherColumns = false
+      for (const table of catalog.tables.values()) for (const column of table.columns) column.generated = false
     })
   },
   /** Reads are told apart by their parameters' JSON, which writes `NaN` and the infinities as `null`. */
@@ -165,11 +165,7 @@ const probes: Record<string, () => void> = {
    *  as computing a value. */
   'write-volatility'() {
     catalogRow((row) => {
-      row.functions = row.functions.map(([name, writing, ...rest]: any[]) => [
-        name,
-        writing && row.volatileFunctions.includes(name),
-        ...rest,
-      ])
+      for (const f of row.functions) f.writing &&= row.volatileFunctions.includes(f.name)
     })
   },
   /** A read is judged by the volatility of the functions it calls: what a `STABLE` function's callees write goes
@@ -183,7 +179,7 @@ const probes: Record<string, () => void> = {
   /** A function's default arguments are taken to call nothing. */
   'default-calls'() {
     catalogRow((row) => {
-      row.functions = row.functions.map(([name, writing, , ...rest]: any[]) => [name, writing, null, ...rest])
+      for (const f of row.functions) f.defaults = null
     })
   },
   /** A typed operand, a cast or a number, is compared with a column whatever its type, as if Postgres compared both
@@ -382,15 +378,6 @@ const probes: Record<string, () => void> = {
       return end.call(this, action, ...rest)
     }
   },
-  /** A tally keeps every count, however many changes add: it never re-anchors. */
-  'tally-anchor'() {
-    const of = Tally.of
-    Tally.of = function (...args: Parameters<typeof of>) {
-      const counted: any = of.apply(this, args)
-      if (counted) counted.maxCounts = Number.POSITIVE_INFINITY
-      return counted
-    }
-  },
   /** A cascade only reaches the groups the counts have. It bites on `SERVERS=2` only: a delete reads the rows it
    *  cascades to for the live reads of its own server, and only the other server's get a cascade as a whole. */
   'tally-cascade'() {
@@ -413,14 +400,14 @@ function loadedCatalog(change: (catalog: any) => void) {
 /** Changes the catalog as its query returns it (`CatalogRow`), before it's read. */
 function catalogRow(change: (row: any) => void) {
   const ready = database.ready
-  database.ready = function (connection: object, query: (text: string) => Promise<string>) {
-    return ready.call(this, connection, async (text: string) => {
-      const answer = await query(text)
+  database.ready = function (connection: object, rows: (text: string, values: unknown[]) => Promise<string[][]>) {
+    return ready.call(this, connection, async (text: string, values: unknown[]) => {
+      const answer = await rows(text, values)
       // The catalog's answer, told by its shape: the query's text changes with what it reads.
-      const row = answer.startsWith('{') ? JSON.parse(answer) : undefined
+      const row = answer[0]?.[0]?.startsWith('{') ? JSON.parse(answer[0][0]) : undefined
       if (!Array.isArray(row?.functions)) return answer
       change(row)
-      return JSON.stringify(row)
+      return [[JSON.stringify(row)]]
     })
   }
 }

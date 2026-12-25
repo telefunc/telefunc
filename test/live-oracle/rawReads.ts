@@ -1,13 +1,14 @@
-export { rawReads, RAW_READS, POSTGRES_RAW_READS, SQLITE_RAW_READS, insertOrphanTag, insertTaggedUser }
+export { raw, RAW_READS, POSTGRES_RAW_READS, POSTGRES_RAW_WRITES, SQLITE_RAW_READS, insertOrphanTag, insertTaggedUser }
 
-import type { ReadArgs } from './orms/types.ts'
+import type { ReadArgs, WriteArgs } from './orms/types.ts'
+import { METRICS } from './spellings.ts'
 
 /** An ORM's `sql` template tag: Drizzle's and Kysely's take the same template. */
 type Tag<Query> = (strings: TemplateStringsArray, ...values: any[]) => Query
-type RawRead = <Query>(sql: Tag<Query>, args: ReadArgs) => Query
+type Raw<Args> = Record<string, <Query>(sql: Tag<Query>, args: Args) => Query>
 
 /** Reads written in SQL, the same through any ORM, of the tables both lanes have. */
-const RAW_READS: Record<string, RawRead> = {
+const RAW_READS: Raw<ReadArgs> = {
   priorityNotDistinct: (sql, { low }) =>
     sql`select id from todos where priority is not distinct from ${low} order by id`,
   // Each side of the `OR` needs a row of both tables: a todo neither done nor of priority `high` is in no result.
@@ -57,7 +58,7 @@ const RAW_READS: Record<string, RawRead> = {
 }
 
 /** Reads in Postgres's SQL only. */
-const POSTGRES_RAW_READS: Record<string, RawRead> = {
+const POSTGRES_RAW_READS: Raw<ReadArgs> = {
   prioritySymmetric: (sql, { low, high }) =>
     sql`select id from todos where priority between symmetric ${high} and ${low} order by id`,
   priorityArray: (sql, { low, high }) =>
@@ -66,24 +67,59 @@ const POSTGRES_RAW_READS: Record<string, RawRead> = {
     sql`select id from todos tablesample bernoulli (100) repeatable (0) where user_id = ${user} order by id`,
   usersAnyPriority: (sql, { high }) =>
     sql`select id from users where id = any (select user_id from todos where priority = ${high}) order by id`,
+  tagLog: (sql, { low, high }) =>
+    sql`select todo_id from tag_log where todo_id between ${low * 8} and ${high * 8 + 7} order by id`,
+  noteLog: (sql) => sql`select note, count(*)::int as n from note_log group by note order by note`,
+  publicNotes: (sql) => sql`select id, n from public.notes order by id`,
+  tenantNotes: (sql) => sql`select id, n from tenant.notes order by id`,
+  eventLog: (sql) => sql`select kind, count(*)::int as n from event_log group by kind order by kind`,
+  counters: (sql) => sql`select id, n from counters order by id`,
+  settled: (sql) => sql`select n from settled`,
+  chained: (sql) => sql`select n from chained`,
+  metricIs: (sql, { low }) => sql`select id from metrics where metric is not distinct from ${METRICS[low]}::float8`,
+  products: (sql) => sql`select id, brand from products order by id`,
+  ticket: (sql) => sql`select nextval('tickets') as n`,
+  measuresAtFloat: (sql) => sql`select id from measures where value = ${String(2 ** 53)}::float8 order by id`,
+  measuresOffFloat: (sql) => sql`select id from measures where value <> ${String(2 ** 53)}::float8 order by id`,
+  gaugesAtFloat: (sql) => sql`select id from gauges where value = ${String(2 ** 53)}::float8 order by id`,
+  gaugesOffFloat: (sql) => sql`select id from gauges where value <> ${String(2 ** 53)}::float8 order by id`,
+}
+
+/** Writes in Postgres's SQL. */
+const POSTGRES_RAW_WRITES: Raw<WriteArgs> = {
+  rawBump: (sql, { user }) => sql`update todos set priority = priority + 1 where user_id = ${user}`,
+  // 2^53, 2^53 + 1 or 2^53 + 2: the first two are one float8.
+  setMeasure: (sql, { value }) =>
+    sql`update measures set value = ${String(2 ** 53)}::numeric + ${value % 3} where id = ${(value % 2) + 1}`,
+  setGauge: (sql, { value }) =>
+    sql`update gauges set value = ${String(2 ** 53)}::numeric + ${value % 3} where id = ${(value % 2) + 1}`,
+  bumpNote: (sql, { value }) => sql`update notes set n = n + 1 where id = ${1 + (value % 5)}`,
+  addEvent: (sql, { text }) => sql`insert into events (kind) values (${text.slice(0, 1)})`,
+  resetEvents: (sql) => sql`insert into resets default values`,
+  // `settle_stably()` is `STABLE`, and calls a function writing `settled`.
+  stampRead: (sql) => sql`select stamp(), settle_stably()`,
+  // The brand's slug follows its name, and its products' references the slug.
+  renameBrand: (sql, { text, value }) =>
+    sql`update brands set name = ${`${text.slice(0, 3)}${value % 4}`} where id = ${1 + (value % 3)}`,
 }
 
 /** Reads in SQLite's SQL only: `due` holds `NULL`s, `nick` ignores case. */
-const SQLITE_RAW_READS: Record<string, RawRead> = {
+const SQLITE_RAW_READS: Raw<ReadArgs> = {
   // Nicks equal but for their case are one group, shown as one of them.
   nickGroups: (sql) => sql`select nick from users where id > 0 group by nick order by max(id)`,
   dueDistinct: (sql, { low }) => sql`select id from todos where due is distinct from ${low} order by id`,
 }
 
-/** `reads` as an `OrmDriver`'s reads, each run by `run`. */
-function rawReads<Query>(
-  reads: Record<string, RawRead>,
+/** `statements` as an `OrmDriver`'s reads or writes, each run by `run`. */
+function raw<Query, Args>(
+  statements: Raw<Args>,
   sql: Tag<Query>,
   run: (query: Query) => Promise<unknown>,
-): Record<string, (args: ReadArgs) => Promise<unknown>> {
-  const driverReads: Record<string, (args: ReadArgs) => Promise<unknown>> = {}
-  for (const [name, read] of Object.entries(reads)) driverReads[name] = (args) => run(read(sql, args))
-  return driverReads
+): Record<string, (args: Args) => Promise<unknown>> {
+  const driverStatements: Record<string, (args: Args) => Promise<unknown>> = {}
+  for (const [name, statement] of Object.entries(statements))
+    driverStatements[name] = (args) => run(statement(sql, args))
+  return driverStatements
 }
 
 /** In Postgres's SQL: a todo with an id neither sequence reaches, so no user has it, and a tag on it; a new user owns it,

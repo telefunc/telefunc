@@ -5,8 +5,15 @@ import { Kysely, PostgresDialect, sql } from 'kysely'
 import { jsonArrayFrom } from 'kysely/helpers/postgres'
 import { liveKysely } from '@telefunc/live/kysely/postgres'
 import type { BroadcastTransport } from 'telefunc'
-import { insertOrphanTag, insertTaggedUser, POSTGRES_RAW_READS, RAW_READS, rawReads } from '../rawReads.ts'
-import { arrayOf, CODES, COLUMN_TYPES, METRICS, REFS, spelledPair, type Spelling } from '../spellings.ts'
+import {
+  insertOrphanTag,
+  insertTaggedUser,
+  POSTGRES_RAW_READS,
+  POSTGRES_RAW_WRITES,
+  RAW_READS,
+  raw,
+} from '../rawReads.ts'
+import { arrayOf, CODES, COLUMN_TYPES, REFS, spelledPair, type Spelling } from '../spellings.ts'
 import { EVENT_TAG, eventQuery } from './eventQuery.ts'
 import { exclaim } from './exclaim.ts'
 import { ROLL_BACK, rolledBack } from './rollBack.ts'
@@ -206,28 +213,10 @@ function createKysely(client: any, kind: 'pg' | 'pglite', transport?: BroadcastT
           .orderBy('todos.id')
           .orderBy('tags.id')
           .execute(),
-      tagLog: async ({ low, high }) =>
-        (
-          await sql`select todo_id from tag_log where todo_id between ${low * 8} and ${high * 8 + 7} order by id`.execute(
-            db,
-          )
-        ).rows,
-      noteLog: async () =>
-        (await sql`select note, count(*)::int as n from note_log group by note order by note`.execute(db)).rows,
-      publicNotes: async () => (await sql`select id, n from public.notes order by id`.execute(db)).rows,
-      tenantNotes: async () => (await sql`select id, n from tenant.notes order by id`.execute(db)).rows,
-      eventLog: async () =>
-        (await sql`select kind, count(*)::int as n from event_log group by kind order by kind`.execute(db)).rows,
-      counters: async () => (await sql`select id, n from counters order by id`.execute(db)).rows,
-      chained: async () => (await sql`select n from chained`.execute(db)).rows,
-      ...rawReads(RAW_READS, sql, async (query) => (await query.execute(db)).rows),
-      ...rawReads(POSTGRES_RAW_READS, sql, async (query) => (await query.execute(db)).rows),
+      ...raw(RAW_READS, sql, async (query) => (await query.execute(db)).rows),
+      ...raw(POSTGRES_RAW_READS, sql, async (query) => (await query.execute(db)).rows),
       exclaimed: ({ user }) =>
         db.selectFrom('todos').select(['id', 'text']).where('user_id', '=', user).orderBy('id').execute().then(exclaim),
-      metricIs: async ({ low }) =>
-        (await sql`select id from metrics where metric is not distinct from ${METRICS[low]}::float8`.execute(db)).rows,
-      products: async () => (await sql`select id, brand from products order by id`.execute(db)).rows,
-      ticket: async () => (await sql`select nextval('tickets') as n`.execute(db)).rows,
       labelled: () =>
         db.selectFrom('todos').select('id').where(sql<boolean>`label_of(text) like 'A%'`).orderBy('id').execute(),
       tagCounts: ({ user }) =>
@@ -237,15 +226,6 @@ function createKysely(client: any, kind: 'pg' | 'pglite', transport?: BroadcastT
           .where('user_id', '=', user)
           .orderBy('id')
           .execute(),
-      measuresAtFloat: async () =>
-        (await sql`select id from measures where value = ${String(2 ** 53)}::float8 order by id`.execute(db)).rows,
-      measuresOffFloat: async () =>
-        (await sql`select id from measures where value <> ${String(2 ** 53)}::float8 order by id`.execute(db)).rows,
-      gaugesAtFloat: async () =>
-        (await sql`select id from gauges where value = ${String(2 ** 53)}::float8 order by id`.execute(db)).rows,
-      gaugesOffFloat: async () =>
-        (await sql`select id from gauges where value <> ${String(2 ** 53)}::float8 order by id`.execute(db)).rows,
-      settled: async () => (await sql`select n from settled`.execute(db)).rows,
       spelled: ({ spellings }) => {
         const [a] = spelledPair(spellings)
         return db
@@ -340,16 +320,6 @@ function createKysely(client: any, kind: 'pg' | 'pglite', transport?: BroadcastT
           .values({ id: todo, user_id: user, text })
           .onConflict((oc) => oc.column('id').doUpdateSet({ text }))
           .execute(),
-      rawBump: ({ user }) => sql`update todos set priority = priority + 1 where user_id = ${user}`.execute(db),
-      // 2^53, 2^53 + 1 or 2^53 + 2: the first two are one float8.
-      setMeasure: ({ value }) =>
-        sql`update measures set value = ${String(2 ** 53)}::numeric + ${value % 3} where id = ${(value % 2) + 1}`.execute(
-          db,
-        ),
-      setGauge: ({ value }) =>
-        sql`update gauges set value = ${String(2 ** 53)}::numeric + ${value % 3} where id = ${(value % 2) + 1}`.execute(
-          db,
-        ),
       // The update runs in the transaction `COMMIT AND CHAIN` starts: it's announced when that one commits. A refetch
       // in the pause would see the row as it was.
       chainCommit: () =>
@@ -434,6 +404,7 @@ function createKysely(client: any, kind: 'pg' | 'pglite', transport?: BroadcastT
           .catch((err: unknown) => {
             throw new Error(`renamed old row refused: ${err}`)
           }),
+      ...raw(POSTGRES_RAW_WRITES, sql, (query) => query.execute(db)),
       insertSelect: ({ user }) =>
         db
           .insertInto('tags')
@@ -458,8 +429,6 @@ function createKysely(client: any, kind: 'pg' | 'pglite', transport?: BroadcastT
       insertOrphanTag: ({ text }) => insertOrphanTag(sql, text).execute(db),
       insertTaggedUser: ({ text }) => insertTaggedUser(sql, text).execute(db),
       setPath: ({ value }) => sql.raw(`set search_path to ${schemaOf(value)}, public`).execute(db),
-      bumpNote: ({ value }) => sql`update notes set n = n + 1 where id = ${1 + (value % 5)}`.execute(db),
-      addEvent: ({ text }) => sql`insert into events (kind) values (${text.slice(0, 1)})`.execute(db),
       eventInTx: ({ todo, text, value }) =>
         db.transaction().execute(async (tx) => {
           await sql`insert into events (kind) values (${text.slice(0, 1)})`.execute(tx)
@@ -469,12 +438,6 @@ function createKysely(client: any, kind: 'pg' | 'pglite', transport?: BroadcastT
             .where('id', '=', todo)
             .execute()
         }),
-      resetEvents: () => sql`insert into resets default values`.execute(db),
-      // `settle_stably()` is `STABLE`, and calls a function writing `settled`.
-      stampRead: () => sql`select stamp(), settle_stably()`.execute(db),
-      // The brand's slug follows its name, and its products' references the slug.
-      renameBrand: ({ text, value }) =>
-        sql`update brands set name = ${`${text.slice(0, 3)}${value % 4}`} where id = ${1 + (value % 3)}`.execute(db),
       // Per tenant, for its transaction only: the update names the table by that search_path.
       notesLocalPath: ({ value }) =>
         db.transaction().execute(async (tx) => {

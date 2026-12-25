@@ -14,7 +14,7 @@ import { NICKS } from '../sqliteSchema.ts'
 function createPrismaSqlite(path: string): OrmDriver {
   const db = livePrisma(sqlite({ contract: contractFromJson(contractJson), path }), path) as any
   const { Todo, User, Tag, Setting, DeletedTodo } = db.orm
-  const raw = (query: unknown) => db.execute(query.affectedCount().build())
+  const raw = (query: any) => db.execute(query.affectedCount().build())
   return {
     reads: {
       byUser: ({ user }) =>

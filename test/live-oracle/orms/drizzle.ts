@@ -43,8 +43,15 @@ import pg from 'pg'
 import type { Sql } from 'postgres'
 import { liveDrizzle } from '@telefunc/live/drizzle/postgres'
 import type { BroadcastTransport } from 'telefunc'
-import { insertOrphanTag, insertTaggedUser, POSTGRES_RAW_READS, RAW_READS, rawReads } from '../rawReads.ts'
-import { arrayOf, CODES, COLUMN_TYPES, METRICS, REFS, spelledPair, type Spelling } from '../spellings.ts'
+import {
+  insertOrphanTag,
+  insertTaggedUser,
+  POSTGRES_RAW_READS,
+  POSTGRES_RAW_WRITES,
+  RAW_READS,
+  raw,
+} from '../rawReads.ts'
+import { arrayOf, CODES, COLUMN_TYPES, REFS, spelledPair, type Spelling } from '../spellings.ts'
 import { cursorRead } from './cursorRead.ts'
 import { EVENT_TAG, eventQuery } from './eventQuery.ts'
 import { exclaim } from './exclaim.ts'
@@ -258,26 +265,10 @@ function createDrizzle(client: pg.Pool | PGlite | Sql, transport?: BroadcastTran
           .leftJoin(tags, eq(tags.todoId, todos.id))
           .where(eq(tags.name, `tag ${low}`))
           .orderBy(todos.id, tags.id),
-      tagLog: ({ low, high }) =>
-        db
-          .execute(sql`select todo_id from tag_log where todo_id between ${low * 8} and ${high * 8 + 7} order by id`)
-          .then(rowsOf),
-      noteLog: () =>
-        db.execute(sql`select note, count(*)::int as n from note_log group by note order by note`).then(rowsOf),
-      publicNotes: () => db.execute(sql`select id, n from public.notes order by id`).then(rowsOf),
-      tenantNotes: () => db.execute(sql`select id, n from tenant.notes order by id`).then(rowsOf),
-      eventLog: () =>
-        db.execute(sql`select kind, count(*)::int as n from event_log group by kind order by kind`).then(rowsOf),
-      counters: () => db.execute(sql`select id, n from counters order by id`).then(rowsOf),
-      chained: () => db.execute(sql`select n from chained`).then(rowsOf),
-      ...rawReads(RAW_READS, sql, (query) => db.execute(query).then(rowsOf)),
-      ...rawReads(POSTGRES_RAW_READS, sql, (query) => db.execute(query).then(rowsOf)),
+      ...raw(RAW_READS, sql, (query) => db.execute(query).then(rowsOf)),
+      ...raw(POSTGRES_RAW_READS, sql, (query) => db.execute(query).then(rowsOf)),
       exclaimed: ({ user }) =>
         db.execute(sql`select id, text from todos where user_id = ${user} order by id`).then(rowsOf).then(exclaim),
-      metricIs: ({ low }) =>
-        db.execute(sql`select id from metrics where metric is not distinct from ${METRICS[low]}::float8`).then(rowsOf),
-      products: () => db.execute(sql`select id, brand from products order by id`).then(rowsOf),
-      ticket: () => db.execute(sql`select nextval('tickets') as n`).then(rowsOf),
       ...(client instanceof pg.Pool && {
         cursorTexts: ({ user }) =>
           cursorRead(client, 'select id, text from todos where user_id = $1 order by id', [user]),
@@ -290,15 +281,6 @@ function createDrizzle(client: pg.Pool | PGlite | Sql, transport?: BroadcastTran
           .from(todos)
           .where(eq(todos.userId, user))
           .orderBy(todos.id),
-      measuresAtFloat: () =>
-        db.execute(sql`select id from measures where value = ${String(2 ** 53)}::float8 order by id`).then(rowsOf),
-      measuresOffFloat: () =>
-        db.execute(sql`select id from measures where value <> ${String(2 ** 53)}::float8 order by id`).then(rowsOf),
-      gaugesAtFloat: () =>
-        db.execute(sql`select id from gauges where value = ${String(2 ** 53)}::float8 order by id`).then(rowsOf),
-      gaugesOffFloat: () =>
-        db.execute(sql`select id from gauges where value <> ${String(2 ** 53)}::float8 order by id`).then(rowsOf),
-      settled: () => db.execute(sql`select n from settled`).then(rowsOf),
       spelled: ({ spellings }) => {
         const [a] = spelledPair(spellings)
         return db
@@ -385,16 +367,6 @@ function createDrizzle(client: pg.Pool | PGlite | Sql, transport?: BroadcastTran
           .insert(todos)
           .values({ id: todo, userId: user, text, updatedAt: new Date() })
           .onConflictDoUpdate({ target: todos.id, set: { text } }),
-      rawBump: ({ user }) => db.execute(sql`update todos set priority = priority + 1 where user_id = ${user}`),
-      // 2^53, 2^53 + 1 or 2^53 + 2: the first two are one float8.
-      setMeasure: ({ value }) =>
-        db.execute(
-          sql`update measures set value = ${String(2 ** 53)}::numeric + ${value % 3} where id = ${(value % 2) + 1}`,
-        ),
-      setGauge: ({ value }) =>
-        db.execute(
-          sql`update gauges set value = ${String(2 ** 53)}::numeric + ${value % 3} where id = ${(value % 2) + 1}`,
-        ),
       // The update runs in the transaction `COMMIT AND CHAIN` starts: it's announced when that one commits. A refetch
       // in the pause would see the row as it was.
       chainCommit: () =>
@@ -469,6 +441,7 @@ function createDrizzle(client: pg.Pool | PGlite | Sql, transport?: BroadcastTran
           .catch((err: unknown) => {
             throw new Error(`renamed old row refused: ${err}`)
           }),
+      ...raw(POSTGRES_RAW_WRITES, sql, (query) => db.execute(query)),
       insertSelect: ({ user }) =>
         db.execute(
           sql`insert into tags (todo_id, name) select id, 'copied' from todos where user_id = ${user} order by id limit 1`,
@@ -480,8 +453,6 @@ function createDrizzle(client: pg.Pool | PGlite | Sql, transport?: BroadcastTran
       insertOrphanTag: ({ text }) => db.execute(insertOrphanTag(sql, text)),
       insertTaggedUser: ({ text }) => db.execute(insertTaggedUser(sql, text)),
       setPath: ({ value }) => db.execute(sql.raw(`set search_path to ${schemaOf(value)}, public`)),
-      bumpNote: ({ value }) => db.execute(sql`update notes set n = n + 1 where id = ${1 + (value % 5)}`),
-      addEvent: ({ text }) => db.execute(sql`insert into events (kind) values (${text.slice(0, 1)})`),
       eventInTx: ({ todo, text, value }) =>
         db.transaction(async (tx: any) => {
           await tx.execute(sql`insert into events (kind) values (${text.slice(0, 1)})`)
@@ -490,12 +461,6 @@ function createDrizzle(client: pg.Pool | PGlite | Sql, transport?: BroadcastTran
             .set({ priority: value % 5 })
             .where(eq(todos.id, todo))
         }),
-      resetEvents: () => db.execute(sql`insert into resets default values`),
-      // `settle_stably()` is `STABLE`, and calls a function writing `settled`.
-      stampRead: () => db.execute(sql`select stamp(), settle_stably()`),
-      // The brand's slug follows its name, and its products' references the slug.
-      renameBrand: ({ text, value }) =>
-        db.execute(sql`update brands set name = ${`${text.slice(0, 3)}${value % 4}`} where id = ${1 + (value % 3)}`),
       // Per tenant, for its transaction only: the update names the table by that search_path.
       notesLocalPath: ({ value }) =>
         db.transaction(async (tx: any) => {
