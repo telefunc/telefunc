@@ -38,7 +38,7 @@ function useTeammate(ref: RefObject<Element | null>, act: Act, onEnd: () => void
       element.addEventListener(event, touch, { signal: events.signal })
     }
     const play = async () => {
-      await wait(1200)
+      await wait(650)
       while (!events.signal.aborted) {
         if (isWatching()) {
           const result = await latest.current.act()
@@ -46,7 +46,7 @@ function useTeammate(ref: RefObject<Element | null>, act: Act, onEnd: () => void
           while (!isWatching()) await wait(500)
           if (!events.signal.aborted) latest.current.onEnd()
         }
-        await wait(500)
+        await wait(300)
       }
     }
     play()

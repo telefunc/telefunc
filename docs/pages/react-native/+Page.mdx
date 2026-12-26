@@ -6,10 +6,16 @@ Your functions run on a server, and your app calls them with `createClient()`. N
 
 ## 1. Install Telefunc
 
-Install it in your app and on your server:
+In your app:
 
 ```bash
 npm install telefunc
+```
+
+On your server, which uses [Hono](https://hono.dev) here:
+
+```bash
+npm install telefunc hono @hono/node-server zod
 ```
 
 ## 2. Write your functions

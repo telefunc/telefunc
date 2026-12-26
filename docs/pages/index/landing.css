@@ -6,7 +6,7 @@
     rgb(20 20 12 / 10%);
   --card-shadow-lifted: 0 0 0 1px rgb(20 20 12 / 14%), 0 14px 28px -6px
     rgb(20 20 12 / 28%);
-  --wash: rgb(255 214 64 / 26%);
+  --wash: rgb(255 255 255 / 90%);
   --spring: linear(
     0,
     0.009,
@@ -46,7 +46,7 @@
     rgb(0 0 0 / 40%);
   --card-shadow-lifted: 0 0 0 1px rgb(255 255 255 / 16%), 0 16px 32px -6px
     rgb(0 0 0 / 80%);
-  --wash: rgb(255 176 60 / 9%);
+  --wash: rgb(150 170 255 / 6%);
 }
 
 .landing-page {
@@ -74,7 +74,6 @@
   height: 100lvh;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 900ms;
 }
 .signal-field[data-started] {
   opacity: 1;
@@ -261,6 +260,7 @@
 }
 
 .features li {
+  position: relative;
   border-top: 1px solid var(--line-strong);
 }
 .features li:last-child {
@@ -273,7 +273,9 @@
   gap: 8px 32px;
   padding: 30px 0;
 }
+
 .features strong {
+  position: relative;
   justify-self: start;
   font-size: clamp(24px, 2.7vw, 36px);
   font-weight: 600;
@@ -293,6 +295,71 @@
   transition: transform 260ms var(--dp-ease-out);
 }
 @media (hover: hover) {
+  /* The row under the mouse steps forward, and the others step back */
+  .features a {
+    transition: opacity 260ms;
+  }
+  .features:hover a:not(:hover) {
+    opacity: 0.38;
+  }
+  .features strong {
+    transition: transform 420ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .features strong::before {
+    content: '';
+    position: absolute;
+    top: calc(50% - 0.26em);
+    right: calc(100% + 0.3em);
+    width: 1.02em;
+    height: 0.52em;
+    background: var(--brand-strong);
+    clip-path: polygon(
+      0 0,
+      16% 0,
+      34% 50%,
+      16% 100%,
+      0 100%,
+      18% 50%,
+      0 0,
+      33% 0,
+      49% 0,
+      67% 50%,
+      49% 100%,
+      33% 100%,
+      51% 50%,
+      33% 0,
+      66% 0,
+      82% 0,
+      100% 50%,
+      82% 100%,
+      66% 100%,
+      84% 50%,
+      66% 0
+    );
+    opacity: 0;
+    transform: translateX(-1.2em);
+    transition: transform 420ms cubic-bezier(0.32, 0.72, 0, 1), opacity 200ms;
+  }
+  .features li::after {
+    content: '';
+    position: absolute;
+    inset: auto 0 -1px;
+    height: 1px;
+    background: var(--brand-strong);
+    transform: scaleX(0);
+    transform-origin: 0 50%;
+    transition: transform 620ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .features li:hover::after {
+    transform: none;
+  }
+  .features a:hover strong {
+    transform: translateX(1.32em);
+  }
+  .features a:hover strong::before {
+    opacity: 1;
+    transform: none;
+  }
   .features a:hover .feature-arrow {
     transform: translateX(8px) rotate(45deg);
   }
@@ -383,4 +450,81 @@
 .landing-footer nav {
   display: flex;
   gap: 24px;
+}
+
+/* The page opens with a wave of light, and the demo rises into place */
+@media (prefers-reduced-motion: no-preference) {
+  .hero > *,
+  .stage > .tabs,
+  .stage > .windows > .window {
+    animation: rise 900ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  }
+  .hero > p {
+    animation-delay: 90ms;
+  }
+  .hero > .actions {
+    animation-delay: 170ms;
+  }
+  .stage > .tabs {
+    animation-delay: 240ms;
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(28px);
+    }
+  }
+  /* Only when the page opens, not when another demo comes */
+  .stage[data-opened='true'] > .windows > .window {
+    animation: none;
+  }
+  .stage > .windows {
+    perspective: 1600px;
+  }
+  .stage > .windows > .window {
+    animation: 1200ms 300ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+    animation-name: turn-in-left;
+    transform-origin: 100% 50%;
+  }
+  .stage > .windows > .window + .window {
+    animation-name: turn-in-right;
+    transform-origin: 0 50%;
+  }
+  @keyframes turn-in-left {
+    from {
+      opacity: 0;
+      transform: translateY(90px) rotateY(24deg) rotateX(10deg);
+    }
+  }
+  @keyframes turn-in-right {
+    from {
+      opacity: 0;
+      transform: translateY(90px) rotateY(-24deg) rotateX(10deg);
+    }
+  }
+
+  /* Further down, everything comes in as far as the visitor scrolls */
+  @supports (animation-timeline: view()) {
+    .section h2,
+    .features li,
+    .code-demo > .code-panel,
+    .points li,
+    .stack ul {
+      animation: scroll-in linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 90%;
+    }
+    .code-demo > .code-panel {
+      --from-x: -70px;
+    }
+    .code-demo > .code-panel + .code-panel {
+      --from-x: 70px;
+    }
+    @keyframes scroll-in {
+      from {
+        opacity: 0;
+        transform: translate(var(--from-x, 0), 60px);
+      }
+    }
+  }
 }

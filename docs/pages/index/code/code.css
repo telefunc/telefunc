@@ -8,7 +8,7 @@
 .code-panel {
   display: flex;
   flex-direction: column;
-  min-height: 380px;
+  min-height: 420px;
   overflow: hidden;
   border-radius: 14px;
   background: var(--panel);
@@ -48,8 +48,8 @@
 .code-try {
   display: flex;
   gap: 10px;
-  margin-top: auto;
-  padding: 0 20px 20px;
+  padding: 16px 20px 20px;
+  border-top: 1px solid var(--line);
 }
 .landing .code-try input {
   flex: 1;
@@ -91,15 +91,18 @@
 .landing .code-rows {
   display: flex;
   flex-direction: column;
-  height: 88px;
+  justify-content: flex-end;
+  overflow: hidden;
+  height: 120px;
   border-top: 1px solid var(--line);
 }
 .code-rows li {
+  flex-shrink: 0;
   overflow: hidden;
-  height: 44px;
+  height: 40px;
   padding: 0 20px;
   font-size: 15px;
-  line-height: 44px;
+  line-height: 40px;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--dp-color-heading);
@@ -111,9 +114,15 @@
   animation: new-row 1400ms var(--dp-ease-out);
 }
 @keyframes new-row {
-  from {
-    background: var(--brand);
-    color: #17160c;
+  0% {
+    height: 0;
+    background: color-mix(in srgb, var(--brand) 38%, transparent);
+  }
+  20% {
+    height: 40px;
+  }
+  45% {
+    background: color-mix(in srgb, var(--brand) 38%, transparent);
   }
 }
 .landing .chat-label {
@@ -300,7 +309,7 @@
     padding-inline: 16px;
   }
   .code-try {
-    padding: 0 16px 16px;
+    padding: 14px 16px 16px;
   }
   .code-rows li {
     padding: 0 16px;

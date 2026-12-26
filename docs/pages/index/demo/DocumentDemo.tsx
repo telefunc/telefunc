@@ -11,11 +11,11 @@ type State = { text: string; selection: Selection }
 type Step = { pause: number; run: (state: State) => State }
 
 const teammateSteps: Step[] = [
-  { pause: 1100, run: select('Thursday') },
+  { pause: 450, run: select('Thursday') },
   ...type('Friday'),
-  { pause: 700, run: goToEnd },
+  { pause: 260, run: goToEnd },
   ...type('\nI’ll tell the customers.'),
-  { pause: 2500, run: select('customers') },
+  { pause: 1300, run: select('customers') },
 ]
 
 function DocumentDemo({ cardId, isFocused, onEnd }: DemoProps) {
@@ -71,7 +71,7 @@ function DocumentDemo({ cardId, isFocused, onEnd }: DemoProps) {
 
 function type(text: string): Step[] {
   return text.split('').map((letter) => ({
-    pause: 85,
+    pause: 42,
     run: ({ text, selection: { from, to } }) => ({
       text: text.slice(0, from) + letter + text.slice(to),
       selection: { from: from + 1, to: from + 1 },

@@ -22,8 +22,8 @@ type Props = {
   openedId: string
   /** Whether the teammate presses this card */
   isPressed?: boolean
-  /** The card that the teammate is moving */
-  carried?: string | null
+  /** The cards that move by themselves */
+  carried: (string | null)[]
   ownCursor?: CursorPosition | null
   otherCursor: CursorPosition | null
   otherPerson: string
@@ -143,7 +143,7 @@ const BoardWindow = forwardRef<HTMLDivElement, Props>(function BoardWindow(props
               style={style as React.CSSProperties}
               data-crowded={board[column].length > 3}
               data-dragged={isOwnDrag || isOtherDrag}
-              data-carried={carried === id}
+              data-carried={carried.includes(id)}
               data-opened={openedId === id}
               data-pressed={isPressed && openedId === id}
               aria-describedby={hintId}

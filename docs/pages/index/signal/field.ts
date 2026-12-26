@@ -7,6 +7,7 @@ const MAX_PIXELS = 8_300_000
 const CELL = 26
 /** A signal that follows this soon after another on the same path joins it */
 const REPEAT_TIME = 450
+const INTRO_TIME = 1500
 const reducedMotion = '(prefers-reduced-motion: reduce)'
 
 type Color = [red: number, green: number, blue: number, alpha: number]
@@ -24,6 +25,7 @@ function startField(canvas: HTMLCanvasElement) {
   const uniforms = {
     size: uniform('uSize'),
     time: uniform('uTime'),
+    intro: uniform('uIntro'),
     scroll: uniform('uScroll'),
     pointer: uniform('uPointer'),
     paths: uniform('uPaths'),
@@ -44,6 +46,7 @@ function startField(canvas: HTMLCanvasElement) {
   const paths = new Float32Array(MAX_SIGNALS * 4)
   const progress = new Float32Array(MAX_SIGNALS)
   const reach = new Float32Array(MAX_SIGNALS)
+  const opened = performance.now()
   let chevrons = 0
   let frame = 0
 
@@ -82,12 +85,17 @@ function startField(canvas: HTMLCanvasElement) {
     let colors = lightTheme
     if (document.documentElement.classList.contains('dark')) colors = darkTheme
     let time = now / 1000
-    if (still.matches) time = 0
+    let intro = Math.min(1, (now - opened) / INTRO_TIME)
+    if (still.matches) {
+      time = 0
+      intro = 1
+    }
     pointer.x += (target.x - pointer.x) * 0.12
     pointer.y += (target.y - pointer.y) * 0.12
     pointer.strength += (target.strength - pointer.strength) * 0.08
     setSignals(now)
     gl.uniform1f(uniforms.time, time)
+    gl.uniform1f(uniforms.intro, Math.max(0, intro))
     gl.uniform1f(uniforms.scroll, scrollY)
     gl.uniform3f(uniforms.pointer, pointer.x, pointer.y, pointer.strength)
     gl.uniform4fv(uniforms.paths, paths)

@@ -14,7 +14,11 @@ import LiveServer from './samples/LiveServer.mdx'
 
 type Page = { name: string; href: string; browser: Code; server: Code }
 type CallExample = Page & {
-  call: { value: string; result: string; rows: string[] }
+  call: {
+    rows: string[]
+    /** What gets added by itself. Others add to the database without this browser calling anything. */
+    script: { text: string; isFromOthers?: boolean }[]
+  }
 }
 type ChatExample = Page & {
   chat: {
@@ -34,9 +38,8 @@ const examples: Example[] = [
     browser: { file: 'Todos.tsx', Code: FunctionBrowser },
     server: { file: 'todos.telefunc.ts', Code: FunctionServer },
     call: {
-      value: 'Send the invoice',
-      result: 'Todos in your database',
-      rows: ['Update the pricing page', 'Reply to the new customer'],
+      rows: ['Update the pricing page', 'Reply to Maria', 'Order new chairs'],
+      script: [{ text: 'Send the invoice' }, { text: 'Book the train' }, { text: 'Call the printer' }],
     },
   },
   {
@@ -45,9 +48,13 @@ const examples: Example[] = [
     browser: { file: 'Todos.tsx', Code: LiveBrowser },
     server: { file: 'todos.telefunc.ts', Code: LiveServer },
     call: {
-      value: 'Book the meeting room',
-      result: 'What everyone sees',
-      rows: ['Reply to the new customer', 'Send the invoice'],
+      rows: ['Reply to Maria', 'Order new chairs', 'Send the invoice'],
+      script: [
+        { text: 'Book the train', isFromOthers: true },
+        { text: 'Water the plants', isFromOthers: true },
+        { text: 'Call the printer' },
+        { text: 'Pay the rent', isFromOthers: true },
+      ],
     },
   },
   {

@@ -1,7 +1,0 @@
-```ts ts-only hide-menu
-export async function onDelete(id: number) {
-  const { user } = getContext()
-  if (!user.isAdmin) throw Abort()
-  await deleteTodo(id)
-}
-```

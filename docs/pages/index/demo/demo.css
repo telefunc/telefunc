@@ -24,6 +24,7 @@
   gap: 130px;
 }
 .window {
+  position: relative;
   --card-height: 84px;
   --rows: 3;
   --board-height: calc(40px + var(--rows) * (var(--card-height) + 8px) + 4px);
@@ -72,100 +73,20 @@
 .window-body {
   height: var(--board-height);
 }
-:root[data-morphing] .window-body {
-  view-transition-name: var(--body-name);
+/* What lies on a window while its demo changes */
+.landing .window > .window-layer {
+  position: absolute;
+  margin: 0;
 }
-:root[data-morphing] .window [data-opened='true'] {
-  view-transition-name: var(--card-name);
-  view-transition-class: surface closing;
-}
-:root[data-morphing] .window .document[data-opened='true'] {
-  view-transition-class: surface opening;
-}
-:root[data-morphing] .window [data-opened='true'] :is(.card-title, strong) {
-  width: fit-content;
-  view-transition-name: var(--title-name);
-  view-transition-class: moving;
-}
-:root[data-morphing] .window [data-opened='true'] .card-tag {
-  width: fit-content;
-  view-transition-name: var(--tag-name);
-  view-transition-class: moving;
-}
-.window {
-  --body-name: body-you;
-  --card-name: card-you;
-  --title-name: title-you;
-  --tag-name: tag-you;
-}
-.window + .window {
-  --body-name: body-teammate;
-  --card-name: card-teammate;
-  --title-name: title-teammate;
-  --tag-name: tag-teammate;
-}
-/* An opened card grows into its document. Everything else on the page stays live. */
-:root[data-morphing] {
-  view-transition-name: none;
-}
-:root[data-morphing]::view-transition {
-  pointer-events: none;
-}
-:root[data-morphing]::view-transition-group(*) {
-  animation-duration: 480ms;
-  animation-timing-function: cubic-bezier(0.3, 0.9, 0.25, 1);
-}
-:root[data-morphing]::view-transition-group(.surface) {
+.window-surface {
   z-index: 1;
 }
-:root[data-morphing]::view-transition-group(.moving) {
+.window-sheet {
+  position: relative;
   z-index: 2;
 }
-/* What leaves is gone before what comes is readable */
-:root[data-morphing]::view-transition-old(*) {
-  animation-duration: 160ms;
-}
-:root[data-morphing]::view-transition-new(*) {
-  animation-duration: 360ms;
-  animation-delay: 100ms;
-}
-/* One surface goes from the card to the document and back, and what the document adds fades on it */
-:root[data-morphing]::view-transition-image-pair(.surface) {
-  overflow: clip;
-  border-radius: 9px;
-  background: var(--panel);
-  animation: 480ms cubic-bezier(0.3, 0.9, 0.25, 1) both;
-}
-:root[data-morphing]::view-transition-image-pair(.opening) {
-  animation-name: leave-card;
-}
-:root[data-morphing]::view-transition-image-pair(.closing) {
-  animation-name: become-card;
-}
-@keyframes leave-card {
-  from {
-    background: var(--card);
-    box-shadow: var(--card-shadow);
-  }
-}
-@keyframes become-card {
-  to {
-    background: var(--card);
-    box-shadow: var(--card-shadow);
-  }
-}
-:root[data-morphing]::view-transition-old(.surface),
-:root[data-morphing]::view-transition-new(.surface) {
-  width: auto;
-  height: auto;
-}
-:root[data-morphing]::view-transition-old(.moving),
-:root[data-morphing]::view-transition-old(.opening),
-:root[data-morphing]::view-transition-new(.closing) {
-  display: none;
-}
-:root[data-morphing]::view-transition-new(.moving) {
-  animation: none;
+.window-sheet > :is(strong, .card-tag) {
+  transform-origin: 0 0;
 }
 .board {
   --gap: 8px;
@@ -242,7 +163,7 @@
   box-shadow: var(--card-shadow-lifted);
 }
 .landing .card[data-carried='true'] {
-  transition-duration: 760ms, 200ms;
+  transition-duration: 460ms, 200ms;
   transition-timing-function: var(--glide);
 }
 @media (hover: hover) {
@@ -258,8 +179,9 @@
 }
 .card-title {
   font-size: 13.5px;
-  font-weight: 500;
+  font-weight: 600;
   line-height: 1.3;
+  letter-spacing: -0.01em;
 }
 .card-tag {
   --tag: #8d8d86;
@@ -303,7 +225,7 @@
   transition: transform 40ms linear;
 }
 .cursor[data-scripted='true'] {
-  transition: transform 760ms var(--glide);
+  transition: transform 460ms var(--glide);
 }
 .cursor[data-person='you'] {
   --person: var(--brand);
@@ -360,8 +282,7 @@
   opacity: 0.45;
 }
 .document,
-.shop,
-.dashboard,
+.poll,
 .answer {
   box-sizing: content-box;
   padding: 12px 24px;
@@ -371,7 +292,7 @@
   padding-top: 10px;
 }
 .document strong {
-  display: block;
+  align-self: flex-start;
   padding-top: 12px;
   font-size: 24px;
   letter-spacing: -0.02em;
@@ -471,188 +392,116 @@
   }
 }
 
-.shop {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-}
-.shop-product {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  padding: 14px 16px 14px 14px;
-  margin: 10px -4px 0;
-  border-radius: 12px;
-  background: var(--card);
-  box-shadow: var(--card-shadow);
-}
-.shop-product p {
-  flex: 1;
-  font-size: 14px;
-  color: var(--dp-color-muted);
-}
-.shop-product strong {
-  display: block;
-  font-size: 18px;
-  font-weight: 600;
-  letter-spacing: -0.015em;
-  color: var(--dp-color-heading);
-}
-.shop-lamp {
-  width: 92px;
-  height: 92px;
-  border-radius: 10px;
-  background: var(--panel-sunken);
-}
-.shop-light {
-  fill: var(--brand);
-  opacity: 0.28;
-}
-.shop-shade {
-  fill: var(--brand);
-}
-.shop-arm {
-  fill: none;
-  stroke: var(--dp-color-heading);
-  stroke-width: 3;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.shop-order {
-  padding-bottom: 20px;
-  font-size: 14px;
-  color: var(--dp-color-muted);
-  animation: arrive 380ms var(--dp-ease-out);
-}
-.shop-order p {
-  display: flex;
-  justify-content: space-between;
-}
-.shop-order p span {
-  font-weight: 600;
-  color: var(--dp-color-heading);
-}
-/* The way of an order, which fills up to where it is */
-.landing .shop-order ol {
-  position: relative;
-  list-style: none;
-  display: flex;
-  justify-content: space-between;
-  margin-top: 20px;
-  padding: 22px 0 0;
-  font-size: 13px;
-}
-.shop-order ol::before,
-.shop-order ol::after {
-  content: '';
-  position: absolute;
-  top: 5px;
-  left: 0;
-  width: 100%;
-  height: 4px;
-  border-radius: 2px;
-  background: var(--line-strong);
-}
-.shop-order ol::after {
-  background: var(--brand);
-  transform: scaleX(var(--progress));
-  transform-origin: 0 50%;
-  transition: transform 520ms var(--dp-ease-out);
-}
-.shop-order li::before {
-  content: '';
-  position: absolute;
-  z-index: 1;
-  top: 0;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: var(--panel);
-  box-shadow: inset 0 0 0 3px var(--line-strong);
-  transition: background 200ms 300ms, box-shadow 200ms 300ms;
-}
-.shop-order li:nth-child(2)::before {
-  left: calc(50% - 7px);
-}
-.shop-order li:last-child::before {
-  right: 0;
-}
-.shop-order li[data-reached='true'] {
-  color: var(--dp-color-heading);
-}
-.shop-order li[data-reached='true']::before {
-  background: var(--brand);
-  box-shadow: 0 0 0 4px var(--panel);
-}
-.dashboard {
+.poll {
   display: flex;
   flex-direction: column;
 }
-.dashboard ul {
-  flex: 1;
-}
-.landing .dashboard-title {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  padding: 8px 0 14px;
-  font-size: 14px;
-  color: var(--dp-color-muted);
-}
-.dashboard-title strong {
-  font-size: 32px;
+.landing .poll-question {
+  padding: 8px 0 18px;
+  font-size: 24px;
   font-weight: 600;
-  line-height: 1.2;
-  letter-spacing: -0.03em;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
   color: var(--dp-color-heading);
-  animation: arrive 380ms var(--dp-ease-out);
 }
-@keyframes arrive {
-  from {
-    opacity: 0.3;
-    transform: translateY(8px);
-  }
+.ballot {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
 }
-.dashboard li {
+.landing .ballot button {
+  flex: 1;
   display: flex;
   align-items: center;
   gap: 14px;
-  height: calc(100% / 3);
-  font-size: 15px;
+  margin: 0 -24px;
+  padding: 0 24px;
+  border: 0;
   border-top: 1px solid var(--line);
+  font: inherit;
+  font-size: 16px;
+  text-align: left;
+  color: var(--dp-color-heading);
+  background: none;
+  cursor: pointer;
+  transition: background 160ms;
 }
-.dashboard li[data-new='true'] {
-  animation: new-order 520ms var(--dp-ease-out);
+.ballot button::before {
+  content: '';
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--dp-color-muted);
+  border-radius: 50%;
+  transition: border 180ms var(--dp-ease-out);
 }
-@keyframes new-order {
-  from {
-    height: 0;
-    opacity: 0;
+.ballot button[aria-pressed='true']::before {
+  border: 5.5px solid var(--dp-color-heading);
+}
+.landing .ballot button[aria-pressed='true'] {
+  font-weight: 600;
+}
+@media (hover: hover) {
+  .landing .ballot button:hover {
+    background: var(--panel-sunken);
   }
 }
-.dashboard-order {
+.landing .poll-total {
+  margin: 0 -24px;
+  padding: 11px 24px 0;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dp-color-muted);
+  border-top: 1px solid var(--line);
+}
+/* The rows change places when one gets ahead of another */
+.landing .results {
+  position: relative;
   flex: 1;
-  color: var(--dp-color-muted);
 }
-.dashboard-order strong {
-  margin-right: 8px;
+.results li {
+  position: absolute;
+  z-index: calc(4 - var(--rank));
+  inset: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: calc(25% - 6px);
+  padding: 0 14px;
+  font-size: 16px;
+  color: var(--dp-color-heading);
+  transform: translateY(calc(var(--rank) * (100% + 8px)));
+  transition: transform 460ms var(--spring), color 200ms;
+}
+.results li::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: 5px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--line);
+  transform: scaleX(var(--share));
+  transform-origin: 0 50%;
+  transition: transform 420ms var(--dp-ease-out), background 200ms;
+}
+.results li[data-first='true'] {
+  color: #17160c;
+}
+.results li[data-first='true']::before {
+  background: var(--brand);
+}
+.results strong {
+  font-size: 20px;
   font-weight: 600;
-  color: var(--dp-color-heading);
+  font-variant-numeric: tabular-nums;
+  animation: count 260ms var(--dp-ease-out);
 }
-.dashboard-step {
-  padding: 3px 10px;
-  border-radius: 20px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--dp-color-heading);
-  box-shadow: inset 0 0 0 1px var(--line-strong);
-  animation: arrive 300ms var(--dp-ease-out);
-}
-.dashboard-step[data-step='Shipped'] {
-  color: var(--dp-color-muted);
-}
-.landing .dashboard .demo-button {
-  min-width: 68px;
+@keyframes count {
+  from {
+    transform: translateY(-7px);
+    opacity: 0;
+  }
 }
 
 .answer {
@@ -724,8 +573,7 @@
     display: none;
   }
   .document,
-  .shop,
-  .dashboard,
+  .poll,
   .answer {
     padding: 8px 16px;
   }
@@ -744,20 +592,13 @@
     font-size: 16px;
     line-height: 28px;
   }
-  .shop-lamp {
-    width: 68px;
-    height: 68px;
+  .landing .poll-question {
+    padding: 4px 0 12px;
+    font-size: 20px;
   }
-  .shop-product {
-    gap: 14px;
-    margin-top: 4px;
-    padding: 10px 12px 10px 10px;
-  }
-  .landing .dashboard-title {
-    padding: 0 0 8px;
-  }
-  .dashboard-title strong {
-    font-size: 26px;
+  .landing :is(.ballot button, .poll-total) {
+    margin-inline: -16px;
+    padding-inline: 16px;
   }
   .answer {
     gap: 8px;
@@ -773,15 +614,12 @@
 @media (prefers-reduced-motion: reduce) {
   .landing .card,
   .landing .cursor,
-  .shop-order ol::after,
-  .shop-order li::before {
+  .landing .results li,
+  .results li::before {
     transition: none;
   }
   .stage-hint,
-  .shop-order,
-  .dashboard-title strong,
-  .dashboard-step,
-  .dashboard li {
+  .results strong {
     animation: none;
   }
 }

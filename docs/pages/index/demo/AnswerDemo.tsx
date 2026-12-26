@@ -29,7 +29,7 @@ function AnswerDemo({ onEnd }: DemoProps) {
     setIsAnswering(true)
     send(person, 'question')
     for (const _ of words) {
-      await wait(130)
+      await wait(55)
       send(person, 'word')
     }
     setIsAnswering(false)
@@ -40,7 +40,7 @@ function AnswerDemo({ onEnd }: DemoProps) {
     if (asked.current > 0) return 'end'
     await press()
     await ask(TEAMMATE)
-    await wait(3000)
+    await wait(1700)
   }
   useTeammate(ref, askOnce, onEnd)
 

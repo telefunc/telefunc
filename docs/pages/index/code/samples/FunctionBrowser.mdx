@@ -1,7 +1,7 @@
 ```tsx ts-only hide-menu
 import { onAdd } from './todos.telefunc'
 
-<button onClick={() => onAdd(text)}>
-  Add
-</button>
+async function add(text: string) {
+  setTodos(await onAdd(text))
+}
 ```

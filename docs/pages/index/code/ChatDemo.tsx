@@ -43,10 +43,10 @@ function ChatDemo({ example }: { example: ChatExample }) {
     const setDraft = [setYourDraft, setOtherDraft][from]
     for (let length = 1; length <= text.length; length++) {
       setDraft(text.slice(0, length))
-      await wait(32)
+      await wait(20)
       if (signal.aborted) return
     }
-    await wait(260)
+    await wait(160)
     if (signal.aborted) return
     setDraft('')
     post(from, text)
@@ -54,11 +54,11 @@ function ChatDemo({ example }: { example: ChatExample }) {
   }
 
   const play = async (signal: AbortSignal) => {
-    await wait(700)
+    await wait(400)
     while (!signal.aborted && playedCount.current < chat.turns.length) {
       const { from, text } = chat.turns[playedCount.current]
       await write(from, text, signal)
-      await wait(900)
+      await wait(520)
     }
   }
 
@@ -84,7 +84,7 @@ function ChatDemo({ example }: { example: ChatExample }) {
     post(YOU, text)
     if (isReplying.current) return
     isReplying.current = true
-    await wait(500)
+    await wait(350)
     const reply = chat.replies[replyCount.current % chat.replies.length]
     replyCount.current++
     await write(TEAMMATE, reply, new AbortController().signal)

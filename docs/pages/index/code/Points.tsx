@@ -1,28 +1,28 @@
 export { Points }
 
 import React from 'react'
-import DatabasePoint from './samples/DatabasePoint.mdx'
-import PermissionsPoint from './samples/PermissionsPoint.mdx'
-import ValidationPoint from './samples/ValidationPoint.mdx'
+import PermissionPoint from './samples/PermissionPoint.mdx'
+import ReturnPoint from './samples/ReturnPoint.mdx'
+import TypesPoint from './samples/TypesPoint.mdx'
 
 const points = [
   {
-    title: 'Use your database directly',
-    text: 'Run any SQL or ORM query. The browser gets the rows, with their types.',
-    href: '/start',
-    Code: DatabasePoint,
+    title: 'Return everything at once',
+    text: 'A chat, a shared document and an AI answer, all from one call to your own server.',
+    href: '/realtime',
+    Code: ReturnPoint,
   },
   {
-    title: 'Write permissions as code',
-    text: 'Check who’s calling inside the function, in plain TypeScript.',
+    title: 'One check, also for live data',
+    text: 'The same line guards the first load and every update after it.',
     href: '/permissions',
-    Code: PermissionsPoint,
+    Code: PermissionPoint,
   },
   {
-    title: 'Refuse bad input',
-    text: 'Your types are checked on the server. Add your own rules with Zod.',
+    title: 'Your types are the validation',
+    text: 'Your build turns them into checks. Any other role is refused, and you never wrote a schema.',
     href: '/validation',
-    Code: ValidationPoint,
+    Code: TypesPoint,
   },
 ]
 
