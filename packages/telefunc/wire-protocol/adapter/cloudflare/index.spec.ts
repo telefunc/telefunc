@@ -66,6 +66,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock('cloudflare:workers', () => ({
   RpcTarget: class {},
+  exports: {},
   DurableObject: class {
     protected readonly ctx: DurableObjectState
     protected readonly env: Cloudflare.Env
@@ -197,7 +198,7 @@ describe('cloudflare adapter entrypoint', () => {
         request: new Request('https://telefunc.test/_telefunc', { headers: { 'x-telefunc-request': 'txt' } }),
         env: {},
       }),
-    ).rejects.toThrow('Missing Cloudflare Durable Object binding')
+    ).rejects.toThrow('Cloudflare doesn\'t know the Durable Object "TelefuncDurableObject"')
   })
 
   it('returns 400 for websocket upgrades when websocket transport is disabled', async () => {

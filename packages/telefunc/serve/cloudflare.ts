@@ -4,6 +4,8 @@ export { Telefunc }
 export type { CloudflareOptions }
 
 import { DurableObject, env as workerEnv } from 'cloudflare:workers'
+// Not `import { exports }`: an older workerd has no such export, and refuses to start the Worker
+import * as workers from 'cloudflare:workers'
 import crossws from 'crossws/adapters/cloudflare'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import type { ChannelMux } from '../wire-protocol/channel/server/ChannelMux.js'
@@ -122,10 +124,14 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
     ...getTelefuncChannelOptions({ bufferedAmount: () => undefined, copiesOnSend: true }),
   })
   function telefuncNamespace(env: Cloudflare.Env): TelefuncDurableObjectNamespace {
-    // The binding is named at runtime, by `bindingName`, and the app's `Env` has
-    // no index signature: no type reaches it.
-    const namespace = (env as Record<string, TelefuncDurableObjectNamespace | undefined>)[bindingName]
-    assertUsage(namespace, `Missing Cloudflare Durable Object binding "${bindingName}". Add it to your wrangler.jsonc.`)
+    // `bindingName` is a runtime value: no type of the app's bindings or exports reaches it.
+    const bindings = env as Partial<Record<string, TelefuncDurableObjectNamespace>>
+    const exported = workers.exports as Partial<Record<string, TelefuncDurableObjectNamespace>> | undefined
+    const namespace = bindings[bindingName] ?? exported?.[bindingName]
+    assertUsage(
+      namespace?.idFromName,
+      `Cloudflare doesn't know the Durable Object "${bindingName}": export it from your Worker, and declare it in your Worker's settings. See https://telefunc.com/stream/cloudflare`,
+    )
     if (!jurisdiction) return namespace
     return namespace.jurisdiction(jurisdiction)
   }
