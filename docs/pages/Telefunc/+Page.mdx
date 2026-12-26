@@ -6,6 +6,8 @@ Use `new Telefunc()` to embed Telefunc into your server (Hono, Cloudflare, Expre
 
 > Lower-level alternative: <Link href="/serve" />
 
+> To serve telefunctions without `.telefunc.js` files, pass them as `new Telefunc({ telefunctions })`, see <Link href="/install#without-transformer" />. To call them directly during server-side rendering, also pass your client as `new Telefunc({ telefunctions, client })`, see <Link href="/createClient#server-side-rendering" />.
+
 
 ## Setup
 
@@ -99,9 +101,9 @@ Bun.serve({
       request,
       server,
       // Provide context, accessed via getContext()
-      context: {
+      context: async () => ({
         user: await getUser(request)
-      }
+      })
     })
     if (response) return response
 
@@ -125,15 +127,17 @@ Deno.serve({ port: 3000 }, async (request, info) => {
     request,
     info,
     // Provide context, accessed via getContext()
-    context: {
+    context: async () => ({
       user: await getUser(request)
-    }
+    })
   })
   if (response) return response
 
   return new Response('Not found', { status: 404 })
 })
 ```
+
+> On Deno, add `"unstable": ["no-legacy-abort"]` to your `deno.json`, otherwise Deno logs a warning — see [Deno's docs](https://docs.deno.com/runtime/reference/deno_serve_legacy_abort/).
 :::
 
 :::Choice{#Cloudflare}
@@ -154,8 +158,8 @@ const telefunc = new Telefunc({
 export const TelefuncDurableObject = telefunc.TelefuncDurableObject
 
 export default {
-  async fetch(request: Request, env: Env, ctx: ExecutionContext) {
-    const response = await telefunc.serve({ request, env, ctx })
+  async fetch(request: Request, env: Env) {
+    const response = await telefunc.serve({ request, env })
     if (response) return response
 
     return new Response('Not found', { status: 404 })
@@ -165,30 +169,12 @@ export default {
 
 > On Cloudflare the `context` is set in a separate function from the request handler. (Because the `context` function runs in a Durable Object, whereas the request handler doesn't.)
 
-> On Cloudflare `new Telefunc` also takes `bindingName`, `kvBindingName`, `scale`, `locationFallback`, `jurisdiction`, and more — see <Link href="/stream/cloudflare#configuration" />.
-
-Add the Durable Object and KV bindings to your `wrangler.jsonc`:
-
-```jsonc
-{
-  "durable_objects": {
-    "bindings": [
-      { "name": "TelefuncDurableObject", "class_name": "TelefuncDurableObject" }
-    ]
-  },
-  "kv_namespaces": [
-    { "binding": "TelefuncKV", "id": "your-kv-namespace-id" }
-  ],
-  "migrations": [
-    { "tag": "v1", "new_classes": ["TelefuncDurableObject"] }
-  ]
-}
-```
-
-> See <Link href="/stream/cloudflare" /> for scaling, distributed broadcast, delivery guarantees, and Durable Object configuration.
+In `wrangler.jsonc`, set `compatibility_date` to `2026-11-17` or later and add the compatibility flags and the Durable Object binding. See <Link href="/stream/cloudflare" /> for the setup and `new Telefunc` options.
 
 
 :::
+
+> Telefunc calls the `context` function only for Telefunc requests, never for other routes. On Node.js, Bun and Deno you can also pass a plain `context` object.
 
 > See also:
 > - <Link href="/getContext"/>
@@ -198,8 +184,8 @@ Add the Durable Object and KV bindings to your `wrangler.jsonc`:
 
 | Method | Runtime | Description |
 |---|---|---|
-| `serve(input)` | all | Process a request and return the response. The input shape (`{ request }`, `{ req, res }`, `{ request, env, ctx }`, …) and return type vary by runtime — see <Link href="#return" />. |
-| `installWebSocket(server)` | Node | Enable WebSocket channels on your HTTP server. Idempotent (calling it multiple times is safe). (The Node.js adapter auto-detects your HTTP server from the request socket.)|
+| `serve(input)` | all | Process a request and return the response. The input shape (`{ request }`, `{ req, res }`, `{ request, env }`, …) and return type vary by runtime — see <Link href="#return" />. |
+| `installWebSocket(server)` | Node | Enable WebSocket channels on your HTTP server (auto-detected with `{ req, res }`; call explicitly with `{ request }`). Idempotent. |
 | `websocket` | Bun | The WebSocket handler — pass it to `Bun.serve({ websocket })`. |
 | `TelefuncDurableObject` | Cloudflare | The Durable Object class to export — see <Link href="/stream/cloudflare" />. |
 

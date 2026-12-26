@@ -120,11 +120,36 @@ type ArrayLike<T extends any[], Acc extends any[] = []> = T extends [...infer U]
     : never
   : never
 
+// prettier-ignore
+// biome-ignore format:
+type Letter = 'a' | 'b' | 'c' | 'd' | 'e' | 'f' | 'g' | 'h' | 'i' | 'j' | 'k' | 'l' | 'm' | 'n' | 'o' | 'p' | 'q' | 'r' | 's' | 't' | 'u' | 'v' | 'w' | 'x' | 'y' | 'z'
+type IdentifierStart = Letter | Uppercase<Letter> | '_' | '$'
+type Digit = '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9'
+type IsIdentifierRest<S extends string> = S extends ''
+  ? true
+  : S extends `${IdentifierStart | Digit}${infer Rest}`
+    ? IsIdentifierRest<Rest>
+    : false
+type IsIdentifier<S extends string> = S extends `${IdentifierStart}${infer Rest}` ? IsIdentifierRest<Rest> : false
+type EscapeString<S extends string> = ReplaceAll<
+  ReplaceAll<ReplaceAll<ReplaceAll<S, '\\', '\\\\'>, '"', '\\"'>, '\n', '\\n'>,
+  '\r',
+  '\\r'
+>
+// An object literal's `__proto__:` key sets the prototype, only the computed `["__proto__"]:` key is a property
+// prettier-ignore
+// biome-ignore format:
+type RecordKey<K extends string> = K extends '__proto__'
+  ? '["__proto__"]'
+  : IsIdentifier<K> extends true
+  ? K
+  : `"${EscapeString<K>}"`
+
 type JoinRecord<T extends Record<string, ShieldRes<any, any>>, Acc extends any[]> = ShieldRes<
   JoinStrings<
     UnionToTuple<
       {
-        [K in Extract<keyof T, string>]: `${K}: ${WrapShieldRes<T[K]>}`
+        [K in Extract<keyof T, string>]: `${RecordKey<K>}: ${WrapShieldRes<T[K]>}`
       }[Extract<keyof T, string>]
     >
   >,
@@ -238,7 +263,7 @@ export type TypeToShield<T> = T extends (...args: any) => any
   : // export isn't a function => do nothing
     'NON_FUNCTION_EXPORT'
 
-import type { TELEFUNC_SHIELDS } from './shield-key.js'
+import type { TELEFUNC_SHIELDS } from './shieldKey.js'
 
 /** Pull a named field out of a type's `[TELEFUNC_SHIELDS]` slot. Identity-matches on the
  *  symbol so unrelated symbol-keyed members can't accidentally satisfy the extraction. */

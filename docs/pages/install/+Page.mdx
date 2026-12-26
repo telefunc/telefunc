@@ -1,0 +1,102 @@
+import { Link } from '@brillout/docpress'
+
+Telefunc can be used in any JavaScript environment without using a transformer but, for improved convenience, we recommend using a transformer plugin if possible.
+
+> Telefunc plugins transform `*.telefunc.js` browser-side imports into a thin HTTP client.
+
+## Without transformer
+
+You pass your telefunctions to <Link href="/Telefunc">`new Telefunc()`</Link>, and the client calls them with `createClient()`:
+
+```ts
+// server/telefunctions.ts
+// Environment: server
+
+import { shield } from 'telefunc'
+
+export const telefunctions = {
+  onNewTodo: shield(shield.type.string, async (text) => {
+    await Todo.create({ text })
+  })
+}
+
+export type Telefunctions = typeof telefunctions
+```
+
+```ts
+// server/index.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/node'
+import { telefunctions } from './telefunctions'
+
+const telefunc = new Telefunc({ telefunctions })
+```
+
+```ts
+// TodoList.ts
+// Environment: client
+
+import { createClient } from 'telefunc/client'
+import type { Telefunctions } from './server/telefunctions'
+
+const server = createClient<Telefunctions>()
+
+async function onClick(form) {
+  const text = form.input.value
+  // Exactly as usual, including TypeScript support
+  await server.onNewTodo(text)
+}
+```
+
+For the client's options, server-side rendering, calls from other servers, and multiple clients, see <Link href="/createClient" />.
+
+Example: <Link href="/nestjs" />.
+
+## Vite plugin
+
+Telefunc's [Vite](https://vitejs.dev) plugin automatically adds Telefunc to Vite apps.
+
+If you use Vite, you can transform `*.telefunc.js` files by using Telefunc's Vite plugin.
+
+The plugin:
+ - Transforms your `.telefunc.js` files, see <Link href="/how-it-works" />.
+ - Automatically adds the <Link href="/Telefunc">Telefunc Server Middleware</Link> to Vite's development server as well as Vite's preview server.
+ - Lazy-loads your `.telefunc.js` files for optimal development speed (aka on-demand compilation).
+
+You can pass Telefunc server configurations to the Vite plugin:
+
+```ts
+// vite.config.ts
+
+import { telefunc } from 'telefunc/vite'
+import { UserConfig } from 'vite'
+
+export default {
+  plugins: [telefunc()]
+} satisfies UserConfig
+```
+
+## Webpack plugin
+
+The [webpack](https://webpack.js.org) plugin adds the <Link href="/how-it-works">Telefunc Transformer</Link> to webpack apps, such as:
+ - <Link href="/next" />
+ - <Link href="/nuxt" />
+
+If you use webpack, you can transform `*.telefunc.js` files by using the Telefunc's webpack plugin:
+
+```js
+// webpack.config.js
+
+module.exports = {
+  module: {
+    rules: [
+     { test: /\.telefunc\./, use: 'telefunc/webpack/loader' }
+    ]
+  }
+}
+```
+
+## Babel plugin
+
+Telefunc's Babel plugin is deprecated. See <Link href="/install#without-transformer" />.

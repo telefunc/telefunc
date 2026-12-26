@@ -87,12 +87,10 @@ pnpm exec test-e2e
 
 Or:
 
-<!-- spellcheck-ignore:on -->
 ```shell
 # Filter
 pnpm exec test-e2e ome-exampl # At the monorepo root
 ```
-<!-- spellcheck-ignore:off -->
 
 <br/>
 
@@ -124,7 +122,7 @@ pnpm run dev
 
 ## System requirements
 
-- Node.js `>=20.0.0`
+- Node.js `>=22.12.0`
 - [pnpm](https://pnpm.io)
 
 > [!NOTE]

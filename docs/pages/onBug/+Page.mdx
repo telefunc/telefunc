@@ -20,7 +20,15 @@ onBug((error) => {
 })
 ```
 
-### Next:
+`onBug()` is called:
+ - When a telefunction throws an error **that is not `Abort()`**. (The telefunction has a bug.)
+ - When Telefunc throws an error. (Telefunc has a bug.)
+ - When the broadcast backend rejects a server subscription. (See <Link href="/channel#broadcast">`Broadcast`</Link>.)
+
+> A client that disconnects mid-upload or mid-channel does *not* trigger `onBug()`.
+
+### Next
+
 <Link href="/onAbort" />
 
 ## See also

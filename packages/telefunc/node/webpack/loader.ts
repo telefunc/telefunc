@@ -1,32 +1,34 @@
 import { toPosixPath } from '../../utils/path.js'
+import { assert } from '../../utils/assert.js'
 import { transformTelefuncFileClientSide } from '../shared/transformer/transformTelefuncFileClientSide.js'
 import { transformTelefuncFileServerSide } from '../shared/transformer/transformTelefuncFileServerSide.js'
-import { getExtensionImports } from '../shared/discoverExtensions.js'
-import type { Loader } from './types.js'
+import { addExtensionImports, getExtensions, type Extensions } from '../shared/extensionImports.js'
+import type { Loader, SourceMap } from './types.js'
 import { getInfo } from './getInfo.js'
 
-// Compute extension imports once per side, lazily on first use, then reuse.
-let serverExtensionImports: string[] | undefined
-let clientExtensionImports: string[] | undefined
+// Computed once per root, lazily on first use, then reused.
+const extensionsByRoot = new Map<string, Extensions>()
 
-export default async function (this: Loader, input: string): Promise<void> {
+export default async function (this: Loader, input: string, inputMap?: SourceMap): Promise<void> {
   this.async()
-  const { id, root, isClientSide, isDev } = getInfo(this)
+  const { id, root, isClientSide, isServerSide, isDev } = getInfo(this)
+  const posixId = toPosixPath(id)
+  const isTelefuncFile = posixId.includes('.telefunc.')
   const posixRoot = toPosixPath(root)
+  const extensions = extensionsByRoot.get(posixRoot) ?? getExtensions(posixRoot)
+  extensionsByRoot.set(posixRoot, extensions)
 
-  if (isClientSide) {
-    clientExtensionImports ??= getExtensionImports(posixRoot, 'client')
-    const { code, map } = await transformTelefuncFileClientSide(
-      input,
-      toPosixPath(id),
-      posixRoot,
-      clientExtensionImports,
-    )
-    this.callback(null, code, map)
-  } else {
-    serverExtensionImports ??= getExtensionImports(posixRoot, 'server')
-    const res = await transformTelefuncFileServerSide(input, toPosixPath(id), posixRoot, isDev, serverExtensionImports)
-    if (!res) return
-    this.callback(null, res.code, res.map)
+  let res: { code: string; map?: SourceMap } = { code: input, map: inputMap }
+  if (isTelefuncFile) {
+    // Refuse an unknown compiler name rather than risk emitting server code into a browser bundle
+    assert(isClientSide || isServerSide)
+    const transformed = isClientSide
+      ? await transformTelefuncFileClientSide(input, posixId, posixRoot)
+      : await transformTelefuncFileServerSide(input, posixId, posixRoot, isDev)
+    assert(transformed)
+    res = transformed
   }
+  // The extension imports go on the first line of code, so the source map's lines stay valid
+  const withExtensions = await addExtensionImports(res.code, posixId, extensions, isServerSide)
+  this.callback(null, withExtensions?.code ?? res.code, res.map)
 }

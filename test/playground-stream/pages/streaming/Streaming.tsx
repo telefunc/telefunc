@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import {
   onReturnReadableStream,
   onReturnAsyncGenerator,
+  onReadRequestUser,
   onReturnGeneratorWithMeta,
   onReturnEmptyGenerator,
   onReturnDelayedStream,
@@ -19,11 +20,33 @@ import {
   onGeneratorAbortMidStream,
   onGeneratorAbortWithValue,
   onGeneratorBugMidStream,
+  onGeneratorThrowsNonObject,
   onAbortOneOfManyStreamingValues,
   onChannelAbortAbortsSiblingStreamingValues,
   onUploadWithProgress,
+  onReturnTwoLargeStreams,
+  onReturnFileBesideLargeStream,
+  onReturnManyTinyChunks,
+  onReturnTwoStreamsOfSmallChunks,
+  onReturnOneLargeChunk,
+  onReturnFinishedAndEndlessStreams,
+  onReturnFailingStream,
+  onGeneratorFinallyThrows,
+  onYieldLargeString,
+  onReturnPromiseOfLargeString,
+  onReturnStreamWithEmptyChunk,
+  onStreamThenCircular,
+  onReadUpload,
+  onReturnAsyncGenerator as onNextCall,
 } from './Streaming.telefunc'
-import { Abort as TelefuncAbort, abort } from 'telefunc/client'
+import { Abort as TelefuncAbort, abort, withContext } from 'telefunc/client'
+
+async function readRequestUser(user: string) {
+  const read = withContext(onReadRequestUser, { headers: { 'x-test-user': user } })
+  const users: (string | null)[] = []
+  for await (const value of read()) users.push(value)
+  return users
+}
 
 function Streaming() {
   const [result, setResult] = useState<string>('')
@@ -32,6 +55,8 @@ function Streaming() {
     reader: ReadableStreamDefaultReader<Uint8Array>
     promiseDone: Promise<unknown>
   } | null>(null)
+  // The page keeps what a call returned, as an app holding its result does.
+  const returnedRef = useRef<unknown>(null)
   useEffect(() => setHydrated(true), [])
 
   return (
@@ -116,6 +141,17 @@ function Streaming() {
         }}
       >
         Empty generator
+      </button>
+
+      <button
+        id="test-request-context"
+        onClick={async () => {
+          setResult('')
+          const users = await Promise.all([readRequestUser('alice'), readRequestUser('bob')])
+          setResult(JSON.stringify(users))
+        }}
+      >
+        Concurrent request context
       </button>
 
       <pre id="streaming-result">{result}</pre>
@@ -463,6 +499,22 @@ function Streaming() {
       </button>
 
       <button
+        id="test-generator-throws-non-object"
+        onClick={async () => {
+          setResult('')
+          const values: string[] = []
+          try {
+            for await (const v of onGeneratorThrowsNonObject()) values.push(v)
+            setResult(JSON.stringify({ error: false, values }))
+          } catch (e) {
+            setResult(JSON.stringify({ error: true, isBug: !(e instanceof TelefuncAbort), values }))
+          }
+        }}
+      >
+        Generator throws a non-object
+      </button>
+
+      <button
         id="test-abort-one-of-many-streaming-values"
         onClick={async () => {
           setResult('')
@@ -640,7 +692,7 @@ function Streaming() {
               }
             })(),
             (async () => {
-              await new Promise<void>((resolve) => res.channel.onOpen(resolve))
+              await res.channel.opened
               try {
                 await res.channel.send('trigger', { ack: true })
               } catch (e: any) {
@@ -687,6 +739,284 @@ function Streaming() {
       >
         Upload with progress
       </button>
+      <h2>Streams read one after the other, cancelled, or failing</h2>
+
+      <button
+        id="test-unread-stream-stops-the-other"
+        onClick={async () => {
+          setResult('')
+          const { first, second } = await onReturnTwoLargeStreams()
+          let firstBytesRead = 0
+          const firstDone = byteCount(first, (bytes) => {
+            firstBytesRead = bytes
+          })
+          await new Promise((resolve) => setTimeout(resolve, 1000))
+          const firstBytesWhileSecondUnread = firstBytesRead
+          const [firstBytes, secondBytes] = await Promise.all([firstDone, byteCount(second)])
+          setResult(JSON.stringify({ firstBytesWhileSecondUnread, firstBytes, secondBytes }))
+        }}
+      >
+        Two large streams: read the first, then the second too
+      </button>
+
+      {(
+        [
+          ['test-unread-stream-cancelled', 1000],
+          ['test-stall-warning', 6000],
+        ] as const
+      ).map(([id, wait]) => (
+        <button
+          key={id}
+          id={id}
+          onClick={async () => {
+            setResult('')
+            const { first, second } = await onReturnTwoLargeStreams()
+            const firstDone = byteCount(first)
+            await new Promise((resolve) => setTimeout(resolve, wait))
+            second.cancel()
+            setResult(JSON.stringify({ firstBytes: await firstDone }))
+          }}
+        >
+          Two large streams: read the first, then cancel the second after {wait} ms
+        </button>
+      ))}
+
+      <button
+        id="test-stalled-call-aborted"
+        onClick={async () => {
+          setResult('')
+          const returned = await onReturnTwoLargeStreams()
+          const firstDone = byteCount(returned.first)
+          await new Promise((resolve) => setTimeout(resolve, 1000))
+          abort(returned)
+          try {
+            setResult(JSON.stringify({ firstBytes: await firstDone }))
+          } catch (err) {
+            setResult(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }))
+          }
+        }}
+      >
+        Two large streams: read the first, then abort the call
+      </button>
+
+      <button
+        id="test-second-stream-read-slowly"
+        onClick={async () => {
+          setResult('')
+          const { first, second } = await onReturnTwoLargeStreams()
+          const firstDone = byteCount(first)
+          const reader = second.getReader()
+          let secondBytes = 0
+          for (let i = 0; i < 7; i++) {
+            await new Promise((resolve) => setTimeout(resolve, 1000))
+            const read = await reader.read()
+            if (read.done) throw new Error('The second stream ended early')
+            secondBytes += read.value.byteLength
+          }
+          reader.releaseLock()
+          secondBytes += await byteCount(second)
+          setResult(JSON.stringify({ firstBytes: await firstDone, secondBytes }))
+        }}
+      >
+        Two large streams: read the first, and the second one chunk a second
+      </button>
+
+      <button
+        id="test-file-beside-large-stream"
+        onClick={async () => {
+          setResult('')
+          const { file, stream } = await onReturnFileBesideLargeStream()
+          const fileBytes = Array.from(new Uint8Array(await file.arrayBuffer()))
+          setResult(JSON.stringify({ fileBytes, streamBytes: await byteCount(stream) }))
+        }}
+      >
+        A slow file beside a large stream
+      </button>
+
+      <button
+        id="test-many-tiny-chunks"
+        onClick={async () => {
+          setResult('')
+          const chunks = 200_000
+          const reader = (await onReturnManyTinyChunks(chunks)).getReader()
+          returnedRef.current = reader
+          let read = 0
+          while (read < chunks && (await reader.read()).value?.byteLength === 8) read++
+          setResult(JSON.stringify({ chunks: read }))
+        }}
+      >
+        Read many tiny chunks of a stream that stays open
+      </button>
+      <button
+        id="test-many-tiny-chunks-cancel"
+        onClick={() => {
+          const reader = returnedRef.current
+          if (!(reader instanceof ReadableStreamDefaultReader)) throw new Error('No stream of tiny chunks is read')
+          return reader.cancel()
+        }}
+      >
+        Cancel the stream of tiny chunks
+      </button>
+
+      <button
+        id="test-two-streams-to-worker"
+        onClick={async () => {
+          setResult('')
+          const worker = new Worker(new URL('./sumWorker.ts', import.meta.url), { type: 'module' })
+          try {
+            const { first, second } = await onReturnTwoStreamsOfSmallChunks()
+            await Promise.all([transferToWorker(worker, 'first', first), transferToWorker(worker, 'second', second)])
+            const sums = await new Promise((resolve) => {
+              worker.onmessage = (event) => resolve(event.data)
+              worker.postMessage('sums')
+            })
+            setResult(JSON.stringify({ sums }))
+          } catch (err: any) {
+            setResult(JSON.stringify({ error: err.message }))
+          } finally {
+            worker.terminate()
+          }
+        }}
+      >
+        Two streams, each chunk transferred to a Web Worker
+      </button>
+
+      <button
+        id="test-one-large-returned-chunk"
+        onClick={async () => {
+          setResult('')
+          const bytes = await byteCount(await onReturnOneLargeChunk())
+          setResult(JSON.stringify({ bytes }))
+        }}
+      >
+        One 256 MiB chunk
+      </button>
+
+      <button
+        id="test-values-larger-than-a-part"
+        onClick={async () => {
+          setResult('')
+          const yielded: string[] = []
+          for await (const value of onYieldLargeString()) yielded.push(value)
+          const { promise } = await onReturnPromiseOfLargeString()
+          const resolved = await promise
+          const chunks: number[][] = []
+          for await (const chunk of await onReturnStreamWithEmptyChunk()) chunks.push(Array.from(chunk))
+          setResult(
+            JSON.stringify({
+              yielded: yielded.map((value) => (value === 'x'.repeat(3_000_000) ? 'x * 3e6' : value)),
+              resolved: resolved === 'y'.repeat(3_000_000) ? 'y * 3e6' : resolved.length,
+              chunks,
+            }),
+          )
+        }}
+      >
+        Values larger than a channel part
+      </button>
+
+      <button
+        id="test-stream-then-circular"
+        onClick={async () => {
+          setResult('')
+          try {
+            await onStreamThenCircular()
+            setResult(JSON.stringify({ error: 'none' }))
+          } catch (err) {
+            setResult(JSON.stringify({ error: (err as Error).message }))
+          }
+        }}
+      >
+        Stream beside a value that can't be serialized
+      </button>
+
+      <button
+        id="test-upload-chunk-not-bytes"
+        onClick={async () => {
+          setResult('')
+          const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              // A string, as a JavaScript app enqueues one.
+              controller.enqueue('str' as unknown as Uint8Array)
+              controller.close()
+            },
+          })
+          let call = 'resolved'
+          let read = ''
+          try {
+            read = await onReadUpload(stream)
+          } catch (err) {
+            call = (err as Error).message
+          }
+          setResult(JSON.stringify({ call, read }))
+        }}
+      >
+        Upload a chunk that isn't a Uint8Array
+      </button>
+
+      {(['finish-first', 'cancel-first'] as const).map((order) => (
+        <button
+          key={order}
+          id={`test-finished-and-cancelled-streams-${order}`}
+          onClick={async () => {
+            setResult('')
+            const returned = await onReturnFinishedAndEndlessStreams()
+            returnedRef.current = returned
+            const { key, finished, endless } = returned
+            if (order === 'finish-first') {
+              await byteCount(finished)
+              await endless.cancel()
+            } else {
+              await endless.cancel()
+              await byteCount(finished)
+            }
+            setResult(JSON.stringify({ key }))
+          }}
+        >
+          One stream finished, the other cancelled ({order})
+        </button>
+      ))}
+
+      <button
+        id="test-cancel-failed-streams"
+        onClick={async () => {
+          setResult('')
+          const errors: string[] = []
+          for (const chunksBeforeFailure of [0, 1]) {
+            try {
+              await byteCount(await onReturnFailingStream(chunksBeforeFailure))
+              errors.push('none')
+            } catch (err: any) {
+              errors.push(err?.name ?? 'unknown')
+            }
+          }
+          for await (const _ of onGeneratorFinallyThrows()) break
+          const nextCall: number[] = []
+          for await (const n of onNextCall()) nextCall.push(n)
+          setResult(JSON.stringify({ errors, nextCall }))
+        }}
+      >
+        Cancel failed streams, then call again
+      </button>
     </div>
   )
+}
+
+async function transferToWorker(worker: Worker, name: string, stream: ReadableStream<Uint8Array>) {
+  const reader = stream.getReader()
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) return
+    worker.postMessage({ name, chunk: value }, [value.buffer])
+  }
+}
+
+async function byteCount(stream: ReadableStream<Uint8Array>, onBytes?: (bytes: number) => void): Promise<number> {
+  let bytes = 0
+  const reader = stream.getReader()
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) return bytes
+    bytes += value.byteLength
+    onBytes?.(bytes)
+  }
 }

@@ -1,4 +1,5 @@
-import { assert } from '../utils/assert.js'
+import { assertUsage } from '../utils/assert.js'
+import { isObject } from '../utils/isObject.js'
 
 export const SERIALIZER_PREFIX_FILE = '!TelefuncFile:'
 export const SERIALIZER_PREFIX_BLOB = '!TelefuncBlob:'
@@ -16,37 +17,10 @@ export const SERIALIZER_PREFIX_BROADCAST = '!TelefuncBroadcast:'
  *  caller's side — keeps the channel oblivious to shield semantics. */
 export const FN_SHIELD_ERROR_KEY = '__telefunc_fn_shield_error'
 
-// ===== Channel pump frame tags =====
-
-/** 1-byte tag prefixed to every binary send in per-channel streaming pumps. */
-export const CHANNEL_PUMP_TAG_DATA = 0x00
-export const CHANNEL_PUMP_TAG_ERROR = 0x01
-
 // ===== Streaming error frames =====
 
 /** Marker u32 value used as frame length in streaming responses to signal an error frame. */
 export const STREAMING_ERROR_FRAME_MARKER = 0xffffffff
-
-/** Error types used in streaming error frame payloads. */
-export const STREAMING_ERROR_TYPE = {
-  ABORT: 'abort',
-  BUG: 'bug',
-} as const
-export type StreamingErrorType = (typeof STREAMING_ERROR_TYPE)[keyof typeof STREAMING_ERROR_TYPE]
-
-/** Streaming error frame payload: abort with value. */
-export type StreamingErrorFrameAbort = {
-  type: typeof STREAMING_ERROR_TYPE.ABORT
-  abortValue: unknown
-}
-
-/** Streaming error frame payload: unhandled bug (no details sent to client). */
-export type StreamingErrorFrameBug = {
-  type: typeof STREAMING_ERROR_TYPE.BUG
-}
-
-/** Union of all streaming error frame payloads. */
-export type StreamingErrorFramePayload = StreamingErrorFrameAbort | StreamingErrorFrameBug
 
 // ===== Transport =====
 
@@ -63,88 +37,114 @@ export const CHANNEL_TRANSPORT = {
 
 /** Transport for streamed values returned by telefunctions. */
 export type StreamTransport = (typeof STREAM_TRANSPORT)[keyof typeof STREAM_TRANSPORT]
+
+const STREAM_TRANSPORTS: readonly unknown[] = Object.values(STREAM_TRANSPORT)
+/** Whether `value` names a stream transport. */
+export function isStreamTransport(value: unknown): value is StreamTransport {
+  return STREAM_TRANSPORTS.includes(value)
+}
+
+/** `config.stream` as the user set it, validated. */
+export function parseStreamConfig(val: unknown): { transport?: StreamTransport } {
+  assertUsage(isObject(val), 'config.stream should be an object')
+  const next: { transport?: StreamTransport } = {}
+  for (const [key, value] of Object.entries(val)) {
+    assertUsage(key === 'transport', `Unknown config.stream.${key}`)
+    assertUsage(
+      isStreamTransport(value),
+      "`config.stream.transport` should be 'binary-inline', 'sse-inline', or 'channel'",
+    )
+    next.transport = value
+  }
+  return next
+}
 export const DEFAULT_STREAM_TRANSPORT: StreamTransport = STREAM_TRANSPORT.BINARY_INLINE
 
 /** Transport for persistent channels created with `new Channel()`. */
 export type ChannelTransport = (typeof CHANNEL_TRANSPORT)[keyof typeof CHANNEL_TRANSPORT]
 /** Ordered list of transports to use for channels. `['sse', 'ws']` starts on SSE and upgrades to WebSocket. */
 export type ChannelTransports = ChannelTransport[]
+
+/** `configPath`'s value as the transports it lists, validated; `example` is what its message suggests. */
+export function validateChannelTransports(val: unknown, configPath: string, example: string): ChannelTransports {
+  assertUsage(
+    Array.isArray(val) && val.length > 0 && val.every((v) => v === 'sse' || v === 'ws'),
+    `\`${configPath}\` should be an array of transports, e.g. ${example}`,
+  )
+  return val as ChannelTransports
+}
+
 /** Default transports the client tries, in order. Starts on SSE and upgrades to WS if available. */
 export const DEFAULT_CLIENT_CHANNEL_TRANSPORTS: ChannelTransports = [CHANNEL_TRANSPORT.SSE, CHANNEL_TRANSPORT.WS]
-/** Default transports enabled on the server. SSE only until a WS adapter calls enableChannelTransports. */
-export const DEFAULT_SERVER_CHANNEL_TRANSPORTS: ChannelTransports = [CHANNEL_TRANSPORT.SSE]
+/** Default transports the server allows. A page is offered `'ws'` only where its server takes upgrades. */
+export const DEFAULT_SERVER_CHANNEL_TRANSPORTS: ChannelTransports = [CHANNEL_TRANSPORT.SSE, CHANNEL_TRANSPORT.WS]
 
-/** How long to wait for a WebSocket probe ping/pong before giving up on the upgrade. */
-export const WS_PROBE_TIMEOUT_MS = 3_000
+/** The close code of a WebSocket its page closes for good, sent with the leave request, which Firefox drops as a tab
+ *  closes. Not 1000 or 1001: a proxy that restarts closes its sockets with 1001, as a browser does for a page that
+ *  unloads, and the page will come back. */
+export const WS_CLOSE_PAGE_LEFT = 4000
 
-/** How long to wait for the stream-request POST handshake ack on the SSE downstream
- *  before declaring the upstream wire dead and falling back to outbox+batch POSTs. */
-export const STREAM_REQUEST_HANDSHAKE_TIMEOUT_MS = 3_000
+/** The version of the channel wire, which each channel request names in its URL. A server on another version refuses
+ *  the page's channels with `WS_CLOSE_WIRE_VERSION` or `STATUS_CODE_WIRE_VERSION`, which the page reports as a page to
+ *  reload: those two never change. */
+export const WIRE_VERSION = 9
+export const WS_CLOSE_WIRE_VERSION = 4001
+export const STATUS_CODE_WIRE_VERSION = 409
+
+/** The close code of a WebSocket the server ended with a refusal, which its reason carries (`refusal.ts`'s `wireEnd`):
+ *  the channel it names ends with its cause, or every channel of the page's session where it names none. */
+export const WS_CLOSE_REFUSED = 4002
+
+/** A response header naming where the page's session lives (Cloudflare: its Durable Object's region). The page then
+ *  names it in its session URL, so its requests reach that session from wherever they come. */
+export const SESSION_HOME_HEADER = 'x-telefunc-home'
 
 // ===== SSE -> WS upgrade =====
 
-/** Batch mode only: how long the barrier waits for a natural outbox drain before flushing it
- *  itself. On a duplex upstream the barrier is just the last frame pushed onto the open body. */
-export const UPGRADE_DRAIN_TIMEOUT_MS = 2_000
+/** The least and most an upgrade's step waits (`Upgrade`'s patience): a step of `n` round trips waits three times as
+ *  many, the loss margin of RFC 9000 §8.2.4, within these. */
+export const UPGRADE_PATIENCE_MIN_MS = 3_000
+export const UPGRADE_PATIENCE_MAX_MS = 30_000
 
-/** Post-flip wait for both join limbs — FIN on the old wire, RECONCILED on the new one. */
-export const UPGRADE_HANDOFF_JOIN_TIMEOUT_MS = 2_000
+/** The longest wait before an upgrade is tried again after a failed one: each failure in a row doubles it. */
+export const UPGRADE_RETRY_MAX_MS = 300_000
 
-/** Past either bound the upgrade is abandoned rather than letting a stalled join buffer forever. */
-export const UPGRADE_HANDOFF_BUFFER_BYTES = 8 * 1024 * 1024
-export const UPGRADE_HANDOFF_BUFFER_FRAMES = 4_096
+/** How long a staged, uncommitted upgrade may hold its session before the probe is dropped: twice the longest step the
+ *  page waits. A batch POST out longer than that holds the BARRIER back past it: the page then reconnects. */
+export const UPGRADE_STAGE_TTL_MS = 2 * UPGRADE_PATIENCE_MAX_MS
 
-/** Wall-clock bound on one attempt, PREPARE to COMMITTED (see the assertion below). */
-export const UPGRADE_ATTEMPT_TIMEOUT_MS = 10_000
+/** The most upgrades staged at once, one per session: each holds a probe WebSocket no session vouches for yet. */
+export const UPGRADE_MAX_STAGES = 1_024
 
-/** How long a staged, uncommitted upgrade may hold its session before the probe is dropped. */
-export const UPGRADE_STAGE_TTL_MS = 10_000
-
-/** Longest channel id the wire will carry. */
-export const UPGRADE_MAX_ID_BYTES = 256
-
-/** Worst case for one open entry beyond its id: the key names, `"ix":65535`,
- *  `"lastSeq":4294967295`, `"initial":true` and the separator. */
-const RECONCILE_ENTRY_ENVELOPE_BYTES = 96
-
-/** Bounds what unauthenticated PREPARE frames can pin in memory before any of them commits. */
-export const UPGRADE_MAX_STAGED_RECORDS = 1_024
-export const UPGRADE_MAX_STAGED_BYTES = 64 * 1024 * 1024
+/** What a probe may send before its upgrade commits, reserved for it as it stages, and what every stage reserves at
+ *  once. A stage past the pool is granted what is left of it, down to nothing, rather than refused (what caps the stages
+ *  is their count, `UPGRADE_MAX_STAGES`): its page then waits for the commit to send. */
+export const UPGRADE_EARLY_BYTES = 256 * 1024
+export const UPGRADE_EARLY_POOL_BYTES = 64 * 1024 * 1024
 
 // ===== Server ingress bounds =====
+
+/** Longest channel id, in bytes (`isChannelId`, wire/payloads.ts). */
+export const MAX_CHANNEL_ID_BYTES = 256
 
 /** Largest data-plane frame. Generous because it carries user payloads. */
 export const WIRE_MAX_RAW_FRAME_BYTES = 64 * 1024 * 1024
 
-/** The single channels-per-connection limit: the client refuses to open past it, a barrier may
- *  list no more, and the control-frame byte cap below is derived from it. Every reconcile lists
- *  every channel, so this is also what a peer can make the server parse. (The wire could address
- *  65 536 — a u16 index — but that is exhaustion, not a working limit.) */
+/** Maximum channels per connection and entries per RECONCILE. Also bounds receipt releases and
+ *  control-frame sizing. */
 export const MAX_CHANNELS_PER_CONNECTION = 4_096
 
-/** Largest control frame the server will decode, checked on the raw bytes. Derived, never picked:
- *  the biggest legitimate one lists every channel at the id cap, and a cap that refuses a legal
- *  frame is worse than no cap. */
-export const WIRE_MAX_CONN_CTRL_FRAME_BYTES =
-  MAX_CHANNELS_PER_CONNECTION * (UPGRADE_MAX_ID_BYTES + RECONCILE_ENTRY_ENVELOPE_BYTES) + 1_024
-
-/** Per-connection ceiling on accepted-but-unprocessed frames: a peer that outruns its recv chain
- *  is terminated rather than allowed to queue without bound. */
-export const WIRE_MAX_RECV_BACKLOG_BYTES = 64 * 1024 * 1024
-export const WIRE_MAX_RECV_BACKLOG_FRAMES = 50_000
+/** A peer past its wire's allowance of unprocessed frames is terminated: this base, plus a window per channel. */
+export const WIRE_RECV_BACKLOG_BASE_BYTES = WIRE_MAX_RAW_FRAME_BYTES
 
 /** Largest SSE request metadata header the server will read off a POST body. */
 export const SSE_METADATA_MAX_BYTES = 64 * 1024
 
-/** How long the client waits for RECONCILED after sending a RECONCILE before declaring the
- *  wire dead and reconnecting. A downstream that stalls without erroring (bytes stop, no FIN)
- *  otherwise wedges the connection: the upstream keeps sending pings but `handlePongTimeout`
- *  is suppressed while reconciling, so nothing notices the dead wire and every call buffered
- *  behind the un-acked RECONCILE hangs. */
+/** How long a RECONCILE waits for RECONCILED, and the wire for any frame where tracked, before the page reconnects. */
 export const RECONCILE_TIMEOUT_MS = 10_000
 
-// An attempt outliving the reconcile watchdog would let the watchdog drop the wire mid-commit.
-assert(UPGRADE_ATTEMPT_TIMEOUT_MS <= RECONCILE_TIMEOUT_MS)
+/** The slowest link a page's reconnect is kept working on, Slow 3G's 400 kbit/s, in bytes per ms. */
+export const RECONCILE_FLOOR_BYTES_PER_MS = 50
 
 // ===== Multiplexed SSE transport =====
 
@@ -153,6 +153,15 @@ export const SSE_POST_IDLE_FLUSH_DELAY_MS = 50
 
 /** Idle window used to decide whether the next upstream SSE batch is post-idle. */
 export const SSE_FLUSH_THROTTLE_MS = 300
+
+/** A POST out past this plus its bytes at `SSE_POST_MIN_BYTES_PER_S` is lost; generous, as a proxy may hold bodies. */
+export const SSE_POST_FLOOR_MS = 30_000
+export const SSE_POST_MIN_BYTES_PER_S = 16 * 1024
+
+/** A batch POST is sized to take about this long, so what waits behind it, a window refresh or a RECONCILE, waits as long. */
+export const SSE_POST_TARGET_MS = 1500
+/** The smallest a batch POST's allowance gets, however slow the uplink. */
+export const SSE_POST_MIN_BYTES = 64 * 1024
 
 /** Latest-send deadline for SSE reconcile batches so immediate channel activity can coalesce into one POST. */
 export const SSE_RECONCILE_DEADLINE_MS = 10
@@ -164,52 +173,74 @@ export const CHANNEL_IDLE_TIMEOUT_MS = 60_000
 export const CHANNEL_PING_INTERVAL_MS = 5_000
 export const CHANNEL_PING_INTERVAL_MIN_MS = 1_000
 export const CHANNEL_CLOSE_TIMEOUT_MS = 5_000
-/** Per-channel replay buffer for text frames kept on the server for reconnect recovery. */
-export const CHANNEL_SERVER_REPLAY_BUFFER_BYTES = 256 * 1024
-/** Per-channel replay buffer for binary frames kept on the server for reconnect recovery. */
-export const CHANNEL_SERVER_REPLAY_BUFFER_BINARY_BYTES = 2 * 1024 * 1024
-/** Per-channel replay buffer for text frames advertised to the client for reconnect replay. */
-export const CHANNEL_CLIENT_REPLAY_BUFFER_BYTES = 1024 * 1024
-/** Per-channel replay buffer for binary frames advertised to the client for reconnect replay. */
-export const CHANNEL_CLIENT_REPLAY_BUFFER_BINARY_BYTES = 2 * 1024 * 1024
-/**
- * Maximum bytes buffered per channel for text messages sent before a peer connects.
- * When the budget is exceeded the oldest entries are evicted (FIFO) so the
- * channel stays alive and memory stays bounded.
- */
-export const CHANNEL_BUFFER_LIMIT_BYTES = 512 * 1024
-/** Maximum bytes buffered per channel for binary messages sent before a peer connects. */
-export const CHANNEL_BUFFER_LIMIT_BINARY_BYTES = 2 * 1024 * 1024
+/** The longest delay a timer takes: past it, setTimeout fires at once. Bounds every duration a channel waits out. */
+export const TIMER_DELAY_MAX_MS = 2 ** 31 - 1
 
-/** How long a channel waits for a peer to connect after the server→client
- *  HTTP response carrying `channel.client` has been serialized. */
-export const CHANNEL_CONNECT_TTL_MS = 5_000
+// ===== Frames in pieces, and the path (see `wire/fragments.ts`, `flowControl/PathEstimate.ts`) =====
+
+/** The most bytes of the small frames one task sends that go in one WebSocket message: a frame
+ *  this size or larger goes alone. On a page's upload, the bytes at which a pass stops writing
+ *  records into its chunk, the record that reaches them the last. */
+export const WIRE_GATHER_BYTES = 16 * 1024
+/** Maximum payload bytes per PIECE across all carriers. */
+export const WIRE_PIECE_MAX_BYTES = 256 * 1024
+/** The least a PIECE carries but for a frame's last: a smaller one costs more in headers and turns than its wait. */
+export const WIRE_PIECE_MIN_BYTES = 1024
+/** What a turn hands one lane at most on a measured path: this many ms of its rate, so another lane's frame waits no
+ *  longer behind it. */
+export const WIRE_TURN_MS = 20
+/** A sender marks its data for a prompt receipt once half its send-ahead went unmarked, and
+ *  this much at least... */
+export const WIRE_MARK_MIN_BYTES = 16 * 1024
+/** ...at most this often, but for the second mark of a busy run before a rate is measured. */
+export const WIRE_MARK_GAP_MS = 50
+/** How soon a sender looks again while its data waits for copy room another wire frees. */
+export const WIRE_COPY_RETRY_MS = 50
+/** The least data a sender with a measured path keeps in flight. */
+export const WIRE_SEND_AHEAD_MIN_BYTES = 64 * 1024
+/** A sender keeps in flight what the path drains in this many base round trips, or in two `WIRE_TURN_MS` turns where
+ *  that is more, and at least `WIRE_SEND_AHEAD_MIN_BYTES`: reliable data needs no room for newer values to replace it. */
+export const WIRE_SEND_AHEAD_ROUND_TRIPS = 4
+/** What a lossy sender allows past its wire's own wait and its least round trip: their variation, a confirmation's wait. */
+export const LOSSY_CONFIRM_SLACK_MS = 300
+/** How long a path's least round trip stands: one that slowed, or a queue that formed before it was timed, shows within
+ *  it. */
+export const LOSSY_RTT_WINDOW_MS = 10_000
+/** The most a broadcast's or a Room's `messages()` loop holds behind, and a participant
+ *  holds before its first `listen()`: publishes don't wait for their listeners. */
+export const PUBLISH_HOLD_BYTES = 2 * 1024 * 1024
+/** The most one server channel holds for its page, however large `config.channel.maxMemory`: a sender that awaits each
+ *  send holds one, so only sends nobody awaits reach it. */
+export const CHANNEL_HOLD_MAX_BYTES = 320 * 1024 * 1024
 
 // Client-side channel reconnect defaults
 export const CHANNEL_RECONNECT_INITIAL_DELAY_MS = 500
 export const CHANNEL_RECONNECT_MAX_DELAY_MS = 5_000
+
+/** How long a channel waits for its peer to connect: it outlasts a page's noticing its wire died, and a reconnect. */
+export const CHANNEL_CONNECT_TTL_MS = RECONCILE_TIMEOUT_MS + CHANNEL_RECONNECT_MAX_DELAY_MS
 
 // ===== Credit-based flow control =====
 //
 // Peak throughput across a credit-based wire is `W / RTT` — once a sender exhausts `W`
 // it must wait one round-trip for the receiver's credit refresh. Sizing `W` to the
 // link's BDP is the only way to avoid this stall (no algorithm beats W/RTT). Rather
-// than picking a single fixed `W`, the receiver maintains a gRPC-style BDP estimator
-// (see `bdp-estimator.ts`) that probes the in-flight byte count once per RTT and
-// doubles `W` whenever the sample saturates ≥ 2/3 of the current window. Idle channels
-// stay at the small initial cost; fat-pipe channels climb to the cap within a handful
-// of RTTs.
+// than picking a single fixed `W`, a sender whose credit ran out says so in its next
+// RECEIPT_REQ, with its path's round, and the receiver sizes `W` to what it consumes in
+// three of the sender's rounds: that round, plus how long a grant that rides waits for its
+// request (see `ReceiveCredit.grow`). Idle channels stay at the small
+// initial cost; fat-pipe channels reach the cap in a few asks.
 //
 // Scope — which frames credit governs:
 //
-//   TEXT, BINARY (no-ack)     credit-counted on send, BDP-tracked on receive
+//   TEXT, BINARY (no-ack)     credit-counted on send and on receive
 //   *_ACK_REQ variants        NOT credit-counted — kept out of scope to avoid
 //                             overloading `await send({ack:true})`. If credit gated
 //                             the ack Promise too, the caller's await would block on
 //                             ack arrival AND credit refresh, which is confusing for
 //                             users. `await` is already the natural backpressure
 //                             signal here. Revisit if real workloads need it.
-//                             Also NOT tracked via `FlowControl.onConsumed` on
+//                             Also NOT tracked via `ReceiveCredit.onConsumed` on
 //                             receive — those bytes were never in the sender's
 //                             credit budget, so counting them would advertise
 //                             free buffer the receiver doesn't actually have.
@@ -217,54 +248,52 @@ export const CHANNEL_RECONNECT_MAX_DELAY_MS = 5_000
 //                             deadlocks (server with depleted credit could otherwise
 //                             never reply to a client that's waiting for that reply
 //                             to free credit).
-//   PUBLISH, PUBLISH_BINARY   broadcast fan-out, separate flow control entirely.
+//   PUBLISH, PUBLISH_BINARY   a BroadcastChannel's or an extension's fan-out: nothing waits
+//                             on them, so the server counts no credit for them. The page
+//                             counts them in bytes only, taking no message credit, against
+//                             the largest byte window from the start.
 //
-// Window semantics — `WINDOW` frame advertises an absolute value (not additive like
-// HTTP/2). Sender resets `_peerWindow` to `CREDIT_WINDOW_INITIAL_BYTES` on transport
-// reattach; receiver preserves its grown `W` across reconnect (BDP is a property of
-// the path, not of any single wire instance — slight divergence from gRPC's
-// per-connection reset, acceptable for typical transport hiccups).
+// Window semantics: a RECEIPT's grant row advertises cumulative limits, as QUIC's MAX_DATA does.
+//
+// Replay: each end keeps what it sent on a channel until a grant row acknowledges it, to replay after a reconnect.
 
 /** Initial credit window — sized so a typical ~MB-scale burst doesn't stall on
- *  the BDP ramp-up. Grows further via the estimator up to `CREDIT_WINDOW_MAX_BYTES`. */
+ *  the ramp-up. Grows on its sender's demand up to `CREDIT_WINDOW_MAX_BYTES`. */
 export const CREDIT_WINDOW_INITIAL_BYTES = 2 * 1024 * 1024
-
-/** Initial window when SSE upstream has fallen back to per-frame POSTs — each
- *  POST has its own RTT, so a small window would spend it on flow-control alone. */
-export const CREDIT_WINDOW_INITIAL_BYTES_BATCH = 8 * 1024 * 1024
 
 /** Hard cap on the adaptive credit window — bounds per-channel buffering worst case.
  *  Covers ~5 Gbit/s × 100 ms RTT or ~500 Mbit/s × 1 s RTT. */
 export const CREDIT_WINDOW_MAX_BYTES = 64 * 1024 * 1024
 
+/** The most a batch POST is sized to carry (see `SSE_POST_TARGET_MS`). */
+export const SSE_POST_MAX_BYTES = CREDIT_WINDOW_MAX_BYTES / 2
+
+/** Each queue of a page's replay buffer: past what it may have in flight, as a frame enters only as it leaves. */
+export const CHANNEL_CLIENT_REPLAY_BUFFER_BYTES = 2 * CREDIT_WINDOW_MAX_BYTES
+
 /** Initial per-channel message-count credit. Independent of the byte budget:
  *  many tiny frames within a normal byte window can still bury the receive loop
- *  in dispatch work. Grows alongside the byte window from the same BDP probe —
- *  the receiver derives bytes-in-flight and msgs-in-flight samples per RTT,
- *  each saturating its own window independently. */
+ *  in dispatch work. Grows on the sender's demand as the byte window does, each
+ *  axis saturating its own window independently. */
 export const CREDIT_MSG_WINDOW_INITIAL = 100
 
 /** Hard cap on the adaptive message-count window. The self-utilisation gate in
- *  `FlowControl.onPingAck` stops growth long before this on hosts that can't
+ *  `ReceiveCredit.onDemand` stops growth long before this on hosts that can't
  *  sustain the dispatch rate. */
 export const CREDIT_MSG_WINDOW_MAX = 50_000
+/** See `WIRE_RECV_BACKLOG_BASE_BYTES`: a peer may have a whole window's frames unprocessed on top. */
+export const WIRE_RECV_BACKLOG_BASE_FRAMES = CREDIT_MSG_WINDOW_MAX
 
-/** Floor on the gap between consecutive BDP probes. On a fat-pipe-long-latency link
- *  RTT alone paces the probes; on loopback (RTT ≈ 1 ms) this prevents thousands of
- *  ping round-trips per second of event-loop churn for no estimator benefit. */
-export const BDP_PING_MIN_INTERVAL_MS = 50
-
-/** Ceiling for the adaptive probe interval — keeps a converged link's BDP probes
- *  rare without ever freezing them, so a rate change is rediscovered within this. */
-export const BDP_PING_MAX_INTERVAL_MS = 10_000
-
-/** Rolling window over which `FlowControl` measures its own contribution to the
+/** Rolling window over which `SelfTime` measures telefunc's own contribution to the
  *  event loop (telefunc-side self-time vs wall-clock). 1 s captures recent
  *  pressure without lingering on stale history. */
 export const FC_SELF_TIME_WINDOW_MS = 1000
 
+/** How much a page's channel sends between macrotask yields, so its browser keeps the wire fed (see `SendCredit`). */
+export const FC_PAGE_YIELD_BYTES = 64 * 1024
+
 /** Self-utilisation threshold above which the flow-control sender yields a
- *  macrotask before its next send, and above which the receiver-side BDP gate
+ *  macrotask before its next send, and above which the receiver
  *  refuses to grow either window. Half the loop reserved for everything else
  *  (UI, other channels, GC). Higher = throughput-first; lower = realtime-first.
  *
@@ -272,8 +301,3 @@ export const FC_SELF_TIME_WINDOW_MS = 1000
  *  hogging the loop doesn't affect this value, so we don't falsely throttle
  *  telefunc when the choke is elsewhere. */
 export const FC_SELF_UTIL_THRESHOLD = 0.5
-
-// ===== Session routing =====
-
-/** User-facing header for sticky session routing (opaque token). */
-export const TELEFUNC_SESSION_HEADER = 'x-telefunc-session'

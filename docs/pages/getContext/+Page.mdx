@@ -24,9 +24,36 @@ export async function onLoad() {
 
 ## Provide
 
-You can add `context` properties when calling `telefunc.serve()` — see <Link href="/Telefunc" />.
+You can pass `context` properties to `serve({ context })` — see <Link href="/Telefunc" />.
 
-> You can also provide `context` outside the server middleware (e.g. when <Link href="/testing">testing</Link>) via <Link href="/provideTelefuncContext"><code>provideTelefuncContext()</code></Link>.
+> You can also provide `context` in a middleware, during SSR, or when <Link href="/testing">testing</Link> via <Link href="/provideTelefuncContext"><code>provideTelefuncContext()</code></Link>.
+
+## Access
+
+On Node.js, Bun, and Cloudflare Workers, you can call `getContext()` anywhere in a telefunction, and in any function it calls, including after `await`:
+
+```ts
+// TodoList.telefunc.ts
+// Environment: server
+
+import { getContext } from 'telefunc'
+
+export async function onLoad() {
+  await something()
+  // ✅ The context is still available after `await`
+  const { user } = getContext()
+}
+```
+
+> On Deno, Telefunc doesn't use `AsyncLocalStorage` because of [denoland/deno#37184](https://github.com/denoland/deno/issues/37184), so call `getContext()` before any `await`.
+
+Calling `getContext()` outside of `serve()` or <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link> throws:
+
+<CodeBlockTransformer lineBreak="break-word">
+```
+[telefunc][Wrong Usage][getContext()] Make sure to call provideTelefuncContext() or pass context to serve() before calling getContext(), see https://telefunc.com/getContext#access
+```
+</CodeBlockTransformer>
 
 ## Type safety{#typescript}
 
@@ -75,40 +102,6 @@ export async function someTelefunction() {
   const { userId } = getContext() // [!code ++]
 }
 ```
-
-## Call order{#access}
-
-Make sure to call `getContext()` before any `await` operators:
-
-```ts
-// TodoList.telefunc.ts
-
-export async function myTelefunction() {
-  // ✅ Good: getContext() is called before `await`
-  const context = getContext()
-  await something()
-}
-```
-
-If you call `getContext()` after an `await` operator...
-
-```ts
-// TodoList.telefunc.ts
-
-export async function myTelefunction() {
-  await something()
-  // ❌ Wrong: getContext() must be called before `await something()`
-  const context = getContext()
-}
-```
-
-...you will see this error:
-
-<CodeBlockTransformer lineBreak="break-word">
-```
-[telefunc][Wrong Usage][getContext()] Cannot access context object, see https://telefunc.com/getContext#access
-```
-</CodeBlockTransformer>
 
 ## `onClose()`
 

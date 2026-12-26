@@ -1,49 +1,60 @@
 export { serializeTelefunctionArguments }
 
 import { stringify } from '@brillout/json-serializer/stringify'
+import { formatTelefuncId } from '../../shared/TelefuncId.js'
 import { assert, assertUsage } from '../../utils/assert.js'
 import { hasProp } from '../../utils/hasProp.js'
 import { lowercaseFirstLetter } from '../../utils/lowercaseFirstLetter.js'
-import { createRequestReplacer } from '../../wire-protocol/client/request/registry.js'
-import { encodeRequestEnvelope } from '../../wire-protocol/frame.js'
-import { pumpClientProducerToChannel } from '../../wire-protocol/client/request/pumpToChannel.js'
-import { ClientChannel } from '../../wire-protocol/client/channel.js'
+import { createRequestReplacer } from '../../wire-protocol/values/client/request/registry.js'
+import { encodeRequestEnvelope } from '../../wire-protocol/wire/envelope.js'
+import { pumpClientProducerToChannel } from '../../wire-protocol/values/client/request/pumpToChannel.js'
+import { ClientChannel } from '../../wire-protocol/channel/client/ClientChannel.js'
+import { getConnectionOptions } from './getConnectionOptions.js'
 import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
 import { makeAbortError } from './errors.js'
+import type { CallAbort } from './CallAbort.js'
+import { ownValue } from '../../wire-protocol/values/ownValue.js'
 import type { ChannelTransports, StreamTransport } from '../../wire-protocol/constants.js'
-import type { ReplacerType, TypeContract, ClientReplacerContext } from '../../wire-protocol/types.js'
+import type { ReplacerType, TypeContract, ClientReplacerContext } from '../../wire-protocol/values/types.js'
 import { CloseHandler } from '../close.js'
-import { getGlobalObject } from '../../utils/getGlobalObject.js'
-import { GcRegistry } from '../../wire-protocol/gcRegistry.js'
-
-const globalObject = getGlobalObject('client/remoteTelefunctionCall/serializeTelefunctionArguments.ts', {
-  gcRegistry: new GcRegistry(),
-})
+import type { Session } from '../../wire-protocol/channel/client/Session.js'
+import { randomUuid } from '../../utils/randomUuid.js'
+import type { AbortError } from '../../shared/Abort.js'
 
 type CallContext = {
-  telefuncFilePath: string
+  telefuncFilePath?: string
   telefunctionName: string
-  telefunctionArgs: unknown[]
   stream?: { transport?: StreamTransport }
   channel: { transports: ChannelTransports }
-  abortController: AbortController
+  abort: CallAbort
   extensions?: Record<string, unknown>
   extensionRequestTypes: ReplacerType<TypeContract, ClientReplacerContext>[]
   connectionKey?: string
-  headers?: Record<string, string> | null
-  telefuncUrl: string
+  channelIdleTimeout?: number
+  headers: Record<string, string> | undefined
+  fetch: typeof globalThis.fetch | undefined
+  session: Session
 }
+
+type Replaced = { value: unknown; close: () => Promise<void> | void; abort: (abortError: AbortError) => void }
 
 type SerializeResult = {
   httpRequestBody: string | Blob
   requestCloseHandlers: CloseHandler[]
+  /** An argument, such as a callback or a stream, sends or receives through a channel. */
+  usesChannels: boolean
 }
 
-function serializeTelefunctionArguments(callContext: CallContext): SerializeResult {
+/** `telefunctionArgs` stay out of `callContext`, which what the call returns may keep long after the call. */
+function serializeTelefunctionArguments(callContext: CallContext, telefunctionArgs: unknown[]): SerializeResult {
   const dataMain: Record<string, unknown> = {
-    file: callContext.telefuncFilePath,
     name: callContext.telefunctionName,
-    args: callContext.telefunctionArgs,
+    args: telefunctionArgs,
+  }
+
+  // A `createClient()` call names no file.
+  if (callContext.telefuncFilePath !== undefined) {
+    dataMain.file = callContext.telefuncFilePath
   }
 
   if (callContext.stream?.transport) {
@@ -55,13 +66,14 @@ function serializeTelefunctionArguments(callContext: CallContext): SerializeResu
     dataMain.extensions = callContext.extensions
   }
 
-  const channelTransports = callContext.channel.transports
-  const connectionKey = callContext.connectionKey
-  const headers = callContext.headers ?? undefined
-  const telefuncUrl = callContext.telefuncUrl
-  const abortSignal = callContext.abortController.signal
+  const wants = callContext.session.unconfirmedWants()
+  if (wants) dataMain.wants = wants
+
+  const connection = getConnectionOptions(callContext)
   const files: Blob[] = []
   const requestCloseHandlers: CloseHandler[] = []
+  const replacedValues: Replaced[] = []
+  let usesChannels = false
 
   const replacer = createRequestReplacer(
     {
@@ -71,50 +83,39 @@ function serializeTelefunctionArguments(callContext: CallContext): SerializeResu
         return index
       },
       createChannel(opts) {
-        return new ClientChannel({
-          channelId: crypto.randomUUID(),
-          ack: opts?.ack,
-          transports: channelTransports,
-          connectionKey,
-          headers,
-          telefuncUrl,
-        })
+        usesChannels = true
+        return new ClientChannel({ channelId: randomUuid(), ack: opts?.ack, connection })
       },
       sendStream(createProducer) {
-        return pumpClientProducerToChannel(createProducer, channelTransports, telefuncUrl, connectionKey, headers)
+        usesChannels = true
+        return pumpClientProducerToChannel(createProducer, connection)
       },
     },
-    function onReplaced(replaced) {
-      {
-        // Track the user's actual value — when they drop all references to it, close.
-        // (Unlike the response side, we don't create a value here; the user already
-        //  holds the original, so it serves as its own GC anchor.)
-        const { value, close } = replaced
-        assert(isObjectOrFunction(value))
-        globalObject.gcRegistry.register(value, close)
-      }
-
-      {
-        const { close, abort } = replaced
-        abortSignal.addEventListener(
-          'abort',
-          () => {
-            abort(makeAbortError(undefined, callContext))
-          },
-          { once: true },
-        )
-        requestCloseHandlers.push(close)
-      }
-    },
+    (replaced) => replacedValues.push(replaced),
     callContext.extensionRequestTypes,
   )
-  const dataMainSerialized = serialize(dataMain, callContext, replacer)
+  let dataMainSerialized: string
+  try {
+    dataMainSerialized = serialize(dataMain, callContext, replacer)
+  } catch (err) {
+    // The call won't be made: abort channels created for arguments serialized before the failure.
+    for (const { abort } of replacedValues) abort(makeAbortError(undefined, callContext))
+    throw err
+  }
+  for (const { value, close, abort } of replacedValues) {
+    // Track the user's actual value — when they drop all references to it, close.
+    // (Unlike the response side, we don't create a value here; the user already
+    //  holds the original, so it serves as its own GC anchor.)
+    assert(isObjectOrFunction(value))
+    ownValue(value, { close, abort }, { abort: callContext.abort, gcRegistry: callContext.session.gcRegistry })
+    requestCloseHandlers.push(close)
+  }
   const httpRequestBody = files.length > 0 ? encodeRequestEnvelope(dataMainSerialized, files) : dataMainSerialized
-  return { httpRequestBody, requestCloseHandlers }
+  return { httpRequestBody, requestCloseHandlers, usesChannels }
 }
 
 type Replacer = Parameters<typeof stringify>[1] extends infer O ? (O extends { replacer?: infer R } ? R : never) : never
-function serialize(dataMain: Record<string, unknown>, callContext: CallContext, replacer?: Replacer): string {
+function serialize(dataMain: Record<string, unknown>, callContext: CallContext, replacer: Replacer): string {
   let serialized: string
   try {
     serialized = stringify(dataMain, { forbidReactElements: true, replacer })
@@ -123,7 +124,7 @@ function serialize(dataMain: Record<string, unknown>, callContext: CallContext, 
     assertUsage(
       false,
       [
-        `Cannot serialize arguments for telefunction ${callContext.telefunctionName}() (${callContext.telefuncFilePath}).`,
+        `Cannot serialize arguments for telefunction ${formatTelefuncId(callContext)}.`,
         'Make sure that the arguments passed to telefunction calls are always serializable.',
         `Serialization error: ${lowercaseFirstLetter(err.message)}`,
       ].join(' '),

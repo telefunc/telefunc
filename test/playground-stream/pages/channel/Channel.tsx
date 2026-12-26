@@ -1,16 +1,40 @@
 export { ChannelDemo }
+export type { ChannelState }
+
+import { prepareIteratorAck, sendIteratorAck, type IteratorAckOptions } from './iteratorAckProbe'
+import { sendOwnBytes, listenOwnBytesAlone, listenOwnBytesBeside } from './ownBytesProbe'
+import { openChannel } from './openChannel'
+import {
+  PublishesBehind,
+  BroadcastOverflow,
+  BroadcastBehind,
+  LossyKeepsUp,
+  LossyBeforePlain,
+  LossyTicker,
+  BroadcastBehindCloses,
+  BroadcastAwayShared,
+  initialBroadcastBackpressureState,
+  type BroadcastBackpressureState,
+} from './BroadcastBackpressure'
+import { LossySends, LossyFromPage, initialLossySendsState, type LossySendsState } from './LossySends'
+import { ChannelsQueued, AcksWaiting, initialSendsPastMemoryState, type SendsPastMemoryState } from './SendsPastMemory'
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Abort as TelefuncAbort, abort, ConnectionError } from 'telefunc/client'
+import { Abort as TelefuncAbort, abort, ChannelOverflowError, close, createClient, withContext } from 'telefunc/client'
 import {
   onChannelInit,
   onChannelAbortTest,
+  onChannelAbortUnsendable,
+  onChannelCounted,
   onChannelPerSendAck,
   onChannelHookInstrument,
   onChannelBinary,
   onChannelClientAbortInstrument,
   onChannelMulti,
   onChannelAckListenerAbort,
+  onChannelListenerAbortHolds,
+  onChannelLateAnswerHolds,
+  onChannelHeldBytes,
   onChannelAckListenerBug,
   onChannelClientAckListenerBug,
   onChannelServerPendingAckAbort,
@@ -19,43 +43,81 @@ import {
   onChannelClientAbortThenSend,
   onChannelClientPendingAckCloseReconnect,
   onChannelClientPendingAckClose,
+  onChannelPeerShorterClose,
+  onChannelLongerCloseAfterPeer,
   onChannelServerPendingAckCloseReconnectOpen,
   onChannelUpstreamReconnect,
   onChannelNoListenerAckServer,
   onChannelNoListenerAckClient,
   onChannelShieldClient,
   onChannelShieldServerAck,
+  onChannelSelfRemovingListener,
+  onChannelSendOrder,
+  onChannelUnserializableAnswer,
+  onChannelOversize,
+  onChannelHeldBinary,
+  onChannelUnattachedFlood,
+  onChannelEndedValues,
+  onChannelSlowLink,
+  onChannelBinaryBurst,
+  onChannelPaced,
+  onChannelTextBurst,
+  onChannelOpenBurst,
+  onChannelSmallPush,
+  onChannelManyListeners,
+  onChannelLinkShare,
+  onChannelSlowUplink,
+  onChannelAcrossFlip,
+  onPublishAcrossFlip,
+  onChannelOpenAnswer,
+  onChannelOpenHello,
+  onChannelConfigChecks,
+  onChannelBudgets,
+  onChannelAwaitedFromOffline,
+  onChannelAtLimit,
+  onChannelOwnBytes,
+  onChannelOfflineBudgets,
+  onChannelCreditFailure,
+  onChannelAckOwnership,
+  onChannelApiProbe,
+  onChannelIteratorAck,
+  onChannelLateCallbacks,
+  onChannelOpenAbort,
+  onChannelLateOpenAbort,
 } from './Channel.telefunc'
 
-/**
- * Establishes a channel, retrying if the handshake's HTTP round-trip is dropped.
- *
- * Opening a channel is a one-shot telefunc call. In the Docker e2e environment, Chromium's
- * NetworkChangeNotifier aborts in-flight requests with a transient `ConnectionError` when the Docker
- * bridge interface shifts — most notably right after a reconnect test restarts the proxy container.
- * If that abort lands on a channel handshake the channel never comes back, so retry until it does.
- *
- * This is the channel-handshake half of the suite's Docker-resilience story; the navigation half
- * lives in `navigate()` (../../e2e-utils.ts). Steady-state message delivery needs no such retry —
- * telefunc's own reconnect/replay covers it. Retrying the handshake is safe: each attempt opens an
- * independent channel, so a superseded half-open one merely gets reaped server-side after its grace
- * period.
- */
-async function openChannel<T>(open: () => Promise<T>): Promise<T> {
-  let lastErr: unknown
-  for (let attempt = 1; attempt <= OPEN_CHANNEL_ATTEMPTS; attempt++) {
-    try {
-      return await open()
-    } catch (err) {
-      if (!(err instanceof ConnectionError)) throw err
-      lastErr = err
-      await new Promise((resolve) => setTimeout(resolve, OPEN_CHANNEL_RETRY_DELAY_MS))
-    }
+declare global {
+  interface Window {
+    /** The across-flip row's publish of `bytes`, and its send once the page took the new wire. */
+    publishAcrossFlip?: (bytes: number) => Promise<unknown>
+    sendAcrossFlip?: () => Promise<unknown>
+    /** Lets the send-order row go on. */
+    sendOrderGo?: (value: unknown) => void
+    /** Opens a channel the server keeps open (`onChannelPerSendAck`): 'opened', or the message it ended with. */
+    openAckChannel?: () => Promise<string>
+    /** Opens a channel the server aborts with a reason it can't send (`onChannelAbortUnsendable`), and how it ended. */
+    abortWithUnsendable?: (
+      reason: 'circular' | 'oversize',
+      beforeOpen: boolean,
+    ) => Promise<{ id: string; isAbort: boolean; abortValue: unknown }>
+    /** Opens a channel the server counts the messages of (`onChannelCounted`), over `transports` when given, as `name`,
+     *  on the connection of `connectionKey`, else on one of its own, through `client` when set: its id once it opened, or
+     *  the message it ended with. */
+    openCounted?: (
+      transports?: ('sse' | 'ws')[],
+      slot?: { name?: string; connectionKey?: string; client?: boolean },
+    ) => Promise<{ id: string } | { ended: string }>
+    /** Sends `msg` on the channel `openCounted()` opened as `name`: its answer, or the message the send failed with. */
+    sendCounted?: (msg: string, name?: string) => Promise<string>
+    /** How the channel `openCounted()` opened as `name` ended: the message it ended with. */
+    countedEnd?: (name?: string) => Promise<string>
+    /** How many messages of the binary burst row arrived so far. */
+    burstReceived?: number
   }
-  throw lastErr
 }
-const OPEN_CHANNEL_ATTEMPTS = 4
-const OPEN_CHANNEL_RETRY_DELAY_MS = 500
+
+/** The page's own client of the server's `telefunctions` (`+server.ts`), at the relative URL `/_telefunc`. */
+const api = createClient<{ onChannelCounted: typeof onChannelCounted }>()
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -96,9 +158,11 @@ type ChannelState = {
   /** ch2 values are strictly +100 each time. */
   multiCh2IsMonotonic: boolean | null
   clientAbortServerChannelId: string | null
-  clientAbortServerOnOpenFired: boolean | null
   earlyCloseChannelId: string | null
   ackListenerAbortErr: { isAbort: boolean; abortValue: unknown } | null
+  heldBytes: number | null
+  lateAnswerAsked: boolean
+  listenerAborted: boolean
   ackListenerBugErr: string | null
   ackListenerBugRecoveryAck: string | null
   clientAckListenerBugChannelId: string | null
@@ -107,6 +171,8 @@ type ChannelState = {
   pendingAckAbortChannelId: string | null
   clientAbortThenSendErr: string | null
   clientPendingAckCloseErr: string | null
+  peerShorterCloseChannelId: string | null
+  longerCloseAfterPeerMs: number | null
   clientPendingAckCloseReconnectChannelId: string | null
   clientPendingAckCloseReconnectOnOpenFired: boolean | null
   clientPendingAckCloseReconnectErr: string | null
@@ -131,7 +197,42 @@ type ChannelState = {
   shieldServerAckValid: { ok: boolean; value?: string; error?: string } | null
   /** C2: server.send(valid, {ack:true}), client listener returns invalid → rejects. */
   shieldServerAckInvalid: { ok: boolean; value?: string; error?: string } | null
-}
+  selfRemovingListener: { pageSeen: string[]; serverSeen: string[] } | null
+  sendOrder: { id: string; sent: boolean } | null
+  unserializableAnswer: { channelId: string; pageSend: string; pageFollowUp: string; isClosed: boolean } | null
+  leftOpen: boolean
+  oversize: {
+    channelId: string
+    thrown: string[]
+    followUp: string
+    isClosed: boolean
+    broadcastIsClosed: boolean
+  } | null
+  heldBinary: number[][] | null
+  unattachedFlood: Record<'text' | 'binary', Record<string, number>> | null
+  durationLimits: { withContext: string; close: string; ack: string } | null
+  endedValuesReady: boolean
+  endedValuesCollected: boolean[] | null
+  slowLinkReceived: number | null
+  binaryBurst: { channelId: string; received: number; inOrder: boolean; closeErr: string | null } | null
+  paced: { channelId: string; receivedBytes: number; closeErr: string | null; ended: boolean } | null
+  textBurst: { channelId: string; received: number; inOrder: boolean; closeErr: string | null } | null
+  /** Where the page's text burst got to: what it received and how often its channel reconnected. */
+  textBurstProgress: { received: number; reconnects: number } | null
+  awaitedFromOffline: { channelId: string; received: number; closeErr: string | null } | null
+  openBurstReceived: number | null
+  freshBinaryEchoed: number | null
+  helloBesideBurst: boolean
+  smallPushReceived: number[] | null
+  manyListenersMs: { page: number; server: number | null } | null
+  linkShare: { pingMs: number[]; downloaded: number } | null
+  slowUplink: { uploaded: number; opened: string; longestTickGapMs: number } | null
+  acrossFlip: { received: number[] } | null
+  lateCallbacks: { channelId: string; onOpen: boolean; onCloseAbortValue: unknown } | null
+  openAbort: { channelId: string; abortValue: unknown } | null
+} & BroadcastBackpressureState &
+  LossySendsState &
+  SendsPastMemoryState
 
 const initialState: ChannelState = {
   connected: false,
@@ -159,9 +260,11 @@ const initialState: ChannelState = {
   multiCh1IsMonotonic: null,
   multiCh2IsMonotonic: null,
   clientAbortServerChannelId: null,
-  clientAbortServerOnOpenFired: null,
   earlyCloseChannelId: null,
   ackListenerAbortErr: null,
+  heldBytes: null,
+  lateAnswerAsked: false,
+  listenerAborted: false,
   ackListenerBugErr: null,
   ackListenerBugRecoveryAck: null,
   clientAckListenerBugChannelId: null,
@@ -170,6 +273,8 @@ const initialState: ChannelState = {
   pendingAckAbortChannelId: null,
   clientAbortThenSendErr: null,
   clientPendingAckCloseErr: null,
+  peerShorterCloseChannelId: null,
+  longerCloseAfterPeerMs: null,
   clientPendingAckCloseReconnectChannelId: null,
   clientPendingAckCloseReconnectOnOpenFired: null,
   clientPendingAckCloseReconnectErr: null,
@@ -187,6 +292,71 @@ const initialState: ChannelState = {
   shieldClientSendAckInvalidError: null,
   shieldServerAckValid: null,
   shieldServerAckInvalid: null,
+  selfRemovingListener: null,
+  sendOrder: null,
+  unserializableAnswer: null,
+  oversize: null,
+  leftOpen: false,
+  heldBinary: null,
+  unattachedFlood: null,
+  durationLimits: null,
+  endedValuesReady: false,
+  endedValuesCollected: null,
+  slowLinkReceived: null,
+  binaryBurst: null,
+  paced: null,
+  textBurst: null,
+  textBurstProgress: null,
+  awaitedFromOffline: null,
+  openBurstReceived: null,
+  freshBinaryEchoed: null,
+  helloBesideBurst: false,
+  smallPushReceived: null,
+  manyListenersMs: null,
+  linkShare: null,
+  slowUplink: null,
+  acrossFlip: null,
+  lateCallbacks: null,
+  openAbort: null,
+  ...initialBroadcastBackpressureState,
+  ...initialLossySendsState,
+  ...initialSendsPastMemoryState,
+}
+
+/** One case of a cancelled iterator: `direction` is the side whose iterator is cancelled. */
+async function runIteratorAck(iteratorCase: IteratorAckOptions & { direction: 'server' | 'client' }) {
+  const { direction, ...options } = iteratorCase
+  const { binary } = options
+  const remote = await onChannelIteratorAck()
+  const { channel } = remote
+  if (direction === 'server') await remote.prepare(options)
+  const receiver = direction === 'server' ? remote : prepareIteratorAck(channel, options)
+  const send = (prime: boolean) =>
+    direction === 'client' ? remote.send({ binary, prime }) : sendIteratorAck(channel, { binary, prime })
+  if (options.mode === 'return') {
+    await send(true)
+    await receiver.primed()
+  }
+  const pending = send(false)
+  await receiver.cancel()
+  const control = await send(false)
+  const result = {
+    ...iteratorCase,
+    ack: String(await pending),
+    control: String(control),
+    answers: await receiver.answers(),
+    open: !channel.isClosed,
+  }
+  await channel.close()
+  close(remote)
+  return result
+}
+
+/** Shows `text` in the page's element at `selector`. */
+function showResult(selector: string, text: string) {
+  const output = document.querySelector(selector)
+  if (!output) throw new Error(`Expected ${selector} on the page`)
+  output.textContent = text
 }
 
 function timestamp() {
@@ -202,6 +372,8 @@ function ChannelDemo() {
   const [disconnecting, setDisconnecting] = useState(false)
   const [echoInput, setEchoInput] = useState('')
   const [channelState, setChannelState] = useState<ChannelState>(initialState)
+  // The scenarios in files of their own show their state here too: the e2e tests read all of it from `#channel-state`.
+  const showState = useCallback((state: Partial<ChannelState>) => setChannelState((s) => ({ ...s, ...state })), [])
 
   const idRef = useRef(0)
   const bottomRef = useRef<HTMLDivElement>(null)
@@ -215,9 +387,6 @@ function ChannelDemo() {
   const binaryChannelRef = useRef<Awaited<ReturnType<typeof onChannelBinary>>['channel'] | null>(null)
   const multiCh1Ref = useRef<Awaited<ReturnType<typeof onChannelMulti>>['channel1'] | null>(null)
   const multiCh2Ref = useRef<Awaited<ReturnType<typeof onChannelMulti>>['channel2'] | null>(null)
-  const clientAbortServerChannelRef = useRef<
-    Awaited<ReturnType<typeof onChannelClientAbortInstrument>>['channel'] | null
-  >(null)
   const ackListenerAbortChannelRef = useRef<Awaited<ReturnType<typeof onChannelAckListenerAbort>>['channel'] | null>(
     null,
   )
@@ -229,6 +398,7 @@ function ChannelDemo() {
     Awaited<ReturnType<typeof onChannelServerPendingAckAbort>>['channel'] | null
   >(null)
   const abortThenSendChannelRef = useRef<Awaited<ReturnType<typeof onChannelAbortThenSend>>['channel'] | null>(null)
+  const pacedChannelRef = useRef<Awaited<ReturnType<typeof onChannelPaced>>['channel'] | null>(null)
   const pendingAckAbortChannelRef = useRef<Awaited<ReturnType<typeof onChannelPendingAckAbort>>['channel'] | null>(null)
   const clientAbortThenSendChannelRef = useRef<
     Awaited<ReturnType<typeof onChannelClientAbortThenSend>>['channel'] | null
@@ -246,6 +416,10 @@ function ChannelDemo() {
     null,
   )
   const upstreamReconnectSeqRef = useRef(0)
+  const noListenerAckServerChannelRef = useRef<
+    Awaited<ReturnType<typeof onChannelNoListenerAckServer>>['channel'] | null
+  >(null)
+  const endedValuesRef = useRef<WeakRef<object>[]>([])
 
   useEffect(() => setHydrated(true), [])
 
@@ -262,7 +436,6 @@ function ChannelDemo() {
       binaryChannelRef.current?.close()
       multiCh1Ref.current?.close()
       multiCh2Ref.current?.close()
-      clientAbortServerChannelRef.current?.close()
       ackListenerAbortChannelRef.current?.close()
       ackListenerBugChannelRef.current?.close()
       clientAckListenerBugChannelRef.current?.close()
@@ -299,7 +472,7 @@ function ChannelDemo() {
     })
     channel.onClose((err) => {
       addLog('system', `onClose fired — err=${err ? err.message : 'none'}`)
-      setChannelState((s) => ({ ...s, mainChannelOnCloseFiredClean: err === undefined }))
+      setChannelState((s) => ({ ...s, mainChannelOnCloseFiredClean: err === null }))
     })
     channel.listen((msg) => {
       addLog('in', JSON.stringify(msg))
@@ -377,6 +550,47 @@ function ChannelDemo() {
     addLog('system', 'abort(result) called')
   }, [addLog])
 
+  useEffect(() => {
+    window.openAckChannel = async () => {
+      const { channel } = await openChannel(onChannelPerSendAck)
+      return new Promise<string>((resolve) => {
+        channel.onOpen(() => resolve('opened'))
+        channel.onClose((err) => resolve(err instanceof Error ? err.message : String(err)))
+      })
+    }
+    const counted = new Map<
+      string,
+      { channel: { send(msg: string, options: { ack: true }): Promise<string> }; end: Promise<string> }
+    >()
+    window.openCounted = async (
+      transports,
+      { name = '', connectionKey = crypto.randomUUID(), client = false } = {},
+    ) => {
+      const context = { connectionKey, ...(transports ? { transports } : {}) }
+      const open = client ? api.onChannelCounted : onChannelCounted
+      const { id, channel } = await openChannel(withContext(open, { channel: context }))
+      const end = new Promise<string>((resolve) =>
+        channel.onClose((err) => resolve(err instanceof Error ? err.message : String(err))),
+      )
+      counted.set(name, { channel, end })
+      return Promise.race([
+        new Promise<{ id: string }>((resolve) => channel.onOpen(() => resolve({ id }))),
+        end.then((ended) => ({ ended })),
+      ])
+    }
+    window.sendCounted = (msg, name = '') =>
+      counted
+        .get(name)!
+        .channel.send(msg, { ack: true })
+        .catch((err: unknown) => (err instanceof Error ? err.message : String(err)))
+    window.countedEnd = (name = '') => counted.get(name)!.end
+    window.abortWithUnsendable = async (reason, beforeOpen) => {
+      const { id, channel } = await openChannel(() => onChannelAbortUnsendable(reason, beforeOpen))
+      const err = await new Promise<unknown>((resolve) => channel.onClose(resolve))
+      return { id, isAbort: err instanceof TelefuncAbort, abortValue: (err as { abortValue?: unknown }).abortValue }
+    }
+  }, [])
+
   const testServerAbort = useCallback(async () => {
     addLog('system', 'Starting server-abort test...')
     const { channel } = await openChannel(onChannelAbortTest)
@@ -398,10 +612,15 @@ function ChannelDemo() {
     addLog('system', 'Starting per-send ack test...')
     const { channel } = await openChannel(onChannelPerSendAck)
     perSendChannelRef.current = channel
-    const ack = await channel.send('per-send-test', { ack: true })
-    addLog('system', `per-send ack: ${JSON.stringify(ack)}`)
-    setChannelState((s) => ({ ...s, perSendAck: ack as string }))
-    channel.close()
+    try {
+      const ack = await channel.send('per-send-test', { ack: true })
+      addLog('system', `per-send ack: ${JSON.stringify(ack)}`)
+      setChannelState((s) => ({ ...s, perSendAck: ack as string }))
+    } catch (err) {
+      setChannelState((s) => ({ ...s, perSendAck: (err as Error).name }))
+    } finally {
+      await channel.close()
+    }
   }, [addLog])
 
   const testHookInstrument = useCallback(async () => {
@@ -411,7 +630,7 @@ function ChannelDemo() {
     setChannelState((s) => ({ ...s, hookChannelId: channelId }))
     channel.onClose((err) => {
       addLog('system', `hook-channel onClose fired — err=${err ? err.message : 'none'}`)
-      setChannelState((s) => ({ ...s, hookClientOnCloseClean: err === undefined }))
+      setChannelState((s) => ({ ...s, hookClientOnCloseClean: err === null }))
       hookChannelRef.current = null
     })
     channel.listen((msg) => {
@@ -459,33 +678,11 @@ function ChannelDemo() {
   }, [addLog])
 
   const testClientAbortServer = useCallback(async () => {
-    if (clientAbortServerChannelRef.current && !clientAbortServerChannelRef.current.isClosed) {
-      const channelId = channelState.clientAbortServerChannelId
-      clientAbortServerChannelRef.current.abort()
-      clientAbortServerChannelRef.current = null
-      addLog('system', `client abort() sent for channel ${channelId}`)
-      return
-    }
-
     addLog('system', 'Starting client-abort-server test...')
     const { channel, channelId } = await openChannel(onChannelClientAbortInstrument)
-    clientAbortServerChannelRef.current = channel
     setChannelState((s) => ({ ...s, clientAbortServerChannelId: channelId }))
-    channel.abort()
-    clientAbortServerChannelRef.current = null
+    channel.abort({ reason: 'client-abort' })
     addLog('system', `client abort() sent for channel ${channelId}`)
-  }, [addLog, channelState.clientAbortServerChannelId])
-
-  const openClientAbortServerChannel = useCallback(async () => {
-    addLog('system', 'Starting client-abort-server test...')
-    const { channel, channelId } = await openChannel(onChannelClientAbortInstrument)
-    channel.onOpen(() => {
-      addLog('system', `client-abort-server channel acknowledged: ${channelId}`)
-      setChannelState((s) => ({ ...s, clientAbortServerOnOpenFired: true }))
-    })
-    clientAbortServerChannelRef.current = channel
-    setChannelState((s) => ({ ...s, clientAbortServerChannelId: channelId, clientAbortServerOnOpenFired: false }))
-    addLog('system', `client-abort-server channel opened: ${channelId}`)
   }, [addLog])
 
   const testEarlyClose = useCallback(async () => {
@@ -545,6 +742,26 @@ function ChannelDemo() {
       ackListenerAbortChannelRef.current = null
     }
   }, [addLog])
+
+  const readHeldBytes = useCallback(async () => {
+    const heldBytes = await onChannelHeldBytes()
+    setChannelState((s) => ({ ...s, heldBytes }))
+  }, [])
+
+  const testListenerAbortHolds = useCallback(async () => {
+    const { channel } = await openChannel(onChannelListenerAbortHolds)
+    const closed = new Promise((resolve) => channel.onClose(resolve))
+    void channel.send('stop')
+    await closed
+    setChannelState((s) => ({ ...s, listenerAborted: true }))
+  }, [])
+
+  const testLateAnswerHolds = useCallback(async () => {
+    const { channel } = await openChannel(onChannelLateAnswerHolds)
+    channel.send('late', { ack: true }).catch(() => {})
+    await channel.send('arrived', { ack: true })
+    setChannelState((s) => ({ ...s, lateAnswerAsked: true }))
+  }, [])
 
   const testAckListenerBug = useCallback(async () => {
     addLog('system', 'Starting ack-listener-bug test...')
@@ -644,6 +861,29 @@ function ChannelDemo() {
     })
   }, [addLog])
 
+  const testPeerShorterClose = useCallback(async () => {
+    const { channel, channelId } = await openChannel(onChannelPeerShorterClose)
+    channel.listen(() => {
+      void channel.close({ timeout: 1_000 })
+    })
+    channel.onOpen(() => {
+      channel.send('hold', { ack: true }).catch(() => {})
+    })
+    setChannelState((s) => ({ ...s, peerShorterCloseChannelId: channelId }))
+  }, [])
+
+  const testLongerCloseAfterPeer = useCallback(async () => {
+    const { channel } = await openChannel(onChannelLongerCloseAfterPeer)
+    channel.onClose(() => new Promise(() => {}))
+    channel.onOpen(async () => {
+      void channel.send('close')
+      while (!channel.isClosed) await new Promise((resolve) => setTimeout(resolve, 10))
+      const start = performance.now()
+      await channel.close({ timeout: 60_000 })
+      setChannelState((s) => ({ ...s, longerCloseAfterPeerMs: Math.round(performance.now() - start) }))
+    })
+  }, [])
+
   const openClientPendingAckCloseReconnectChannel = useCallback(async () => {
     addLog('system', 'Starting client pending-ack-close reconnect test...')
     const { channel, channelId } = await openChannel(onChannelClientPendingAckCloseReconnect)
@@ -667,7 +907,9 @@ function ChannelDemo() {
     if (!channel || channel.isClosed) return
     addLog('system', `queueing send({ ack: true }) + close() for channel ${channelId}`)
     const ackPromise = channel.send('offline-close', { ack: true })
-    const closePromise = channel.close({ timeout: 10_000 })
+    // Made offline, the close waits for the page to be back: its timeout is past any test's, so it doesn't count how
+    // long the page stays offline, which in Docker includes the proxy's restart.
+    const closePromise = channel.close({ timeout: 300_000 })
     void closePromise.finally(() => {
       clientPendingAckCloseReconnectChannelRef.current = null
     })
@@ -690,7 +932,7 @@ function ChannelDemo() {
     channel.listen((msg) => `ack:${msg}`)
     channel.onClose((err) => {
       serverPendingAckCloseReconnectChannelRef.current = null
-      setChannelState((s) => ({ ...s, serverPendingAckCloseReconnectClientOnCloseClean: err === undefined }))
+      setChannelState((s) => ({ ...s, serverPendingAckCloseReconnectClientOnCloseClean: err === null }))
       addLog('system', `server-pending-ack-close reconnect channel closed — err=${err ? err.message : 'none'}`)
     })
     serverPendingAckCloseReconnectChannelRef.current = channel
@@ -723,6 +965,7 @@ function ChannelDemo() {
   const testNoListenerAckServer = useCallback(async () => {
     addLog('system', 'Starting no-listener-ack-server test...')
     const { channel, channelId } = await openChannel(onChannelNoListenerAckServer)
+    noListenerAckServerChannelRef.current = channel
     setChannelState((s) => ({ ...s, noListenerAckServerChannelId: channelId }))
     // No listener — server's send({ ack: true }) should reject
     channel.onClose(() => {
@@ -748,7 +991,7 @@ function ChannelDemo() {
     // ── A1/A2/B1/B2 — client sends, server validates incoming data ────────────
     {
       const { channel, getReceived } = await openChannel(onChannelShieldClient)
-      await new Promise<void>((resolve) => channel.onOpen(resolve))
+      await channel.opened
 
       // A1: valid no-ack — server listener should receive.
       await channel.send('hello')
@@ -790,6 +1033,8 @@ function ChannelDemo() {
       await trigger()
       const outcome = await getOutcome()
       setChannelState((s) => ({ ...s, shieldServerAckValid: outcome }))
+      // The channel stays reachable until the server's send is answered: a GC pass would close it.
+      void channel
     }
 
     // ── C2 — server sends, client listener returns invalid (wrong type) ───────
@@ -799,15 +1044,528 @@ function ChannelDemo() {
       await trigger()
       const outcome = await getOutcome()
       setChannelState((s) => ({ ...s, shieldServerAckInvalid: outcome }))
+      void channel
     }
 
     addLog('system', 'Shield tests complete.')
   }, [addLog])
 
+  // Once the test says go, two more channels; the second comes while the RECONCILE naming the first is out, and the
+  // page sends on it, then on the channel it had.
+  const testSendOrder = useCallback(async () => {
+    const id = crypto.randomUUID()
+    const first = await openChannel(() => onChannelSendOrder(id))
+    await first.opened
+    await new Promise((go) => {
+      window.sendOrderGo = go
+      setChannelState((s) => ({ ...s, sendOrder: { id, sent: false } }))
+    })
+    await onChannelSendOrder(id)
+    const newest = await onChannelSendOrder(id)
+    void newest.send('c1')
+    void first.send('a2')
+    setChannelState((s) => ({ ...s, sendOrder: { id, sent: true } }))
+  }, [])
+
+  const testSelfRemovingListener = useCallback(async () => {
+    const { channel, getServerSeen } = await openChannel(onChannelSelfRemovingListener)
+    const pageSeen: string[] = []
+    const unlisten = channel.listen((msg) => {
+      pageSeen.push(`once:${msg}`)
+      unlisten()
+    })
+    channel.listen((msg) => {
+      pageSeen.push(`other:${msg}`)
+    })
+    await channel.opened
+    await channel.send('one')
+    await channel.send('two')
+    for (let poll = 0; poll < 50; poll++) {
+      const serverSeen = await getServerSeen()
+      setChannelState((s) => ({ ...s, selfRemovingListener: { pageSeen: [...pageSeen], serverSeen } }))
+      if (pageSeen.length >= 3 && serverSeen.length >= 3) break
+      await new Promise((r) => setTimeout(r, 200))
+    }
+    channel.close()
+  }, [])
+
+  const testUnserializableAnswer = useCallback(async () => {
+    const { channel, channelId } = await openChannel(onChannelUnserializableAnswer)
+    channel.listen((msg) => {
+      if (msg !== 'cyclic') return `client-ack:${msg}`
+      const cyclic: { self?: unknown } = {}
+      cyclic.self = cyclic
+      return cyclic
+    })
+    const settle = (promise: Promise<unknown>) =>
+      promise.then(
+        (value) => `ok:${String(value)}`,
+        (err: any) => `error:${err?.message}`,
+      )
+    const pageSend = await settle(channel.send('cyclic', { ack: true }))
+    const pageFollowUp = await settle(channel.send('ok', { ack: true }))
+    setChannelState((s) => ({
+      ...s,
+      unserializableAnswer: { channelId, pageSend, pageFollowUp, isClosed: channel.isClosed },
+    }))
+  }, [])
+
+  const testOversize = useCallback(async () => {
+    const { channel, channelId, limit, broadcast } = await openChannel(onChannelOversize)
+    channel.listen((msg) => (msg === 'big' ? 'x'.repeat(limit + 1) : `client-ack:${msg}`))
+    // The sends below take the page seconds on a busy machine: it attaches first, within the server's `connectTtl`.
+    await channel.opened
+    const thrown: string[] = []
+    for (const send of [
+      () => channel.sendBinary(new Uint8Array(limit + 1)),
+      () => channel.send('x'.repeat(limit + 1)),
+      () => broadcast.publishBinary(new Uint8Array(limit + 1)),
+      () => broadcast.publish('x'.repeat(limit + 1)),
+    ]) {
+      try {
+        void send()
+        thrown.push('none')
+      } catch (err: any) {
+        thrown.push(err?.message ?? 'unknown')
+      }
+    }
+    const followUp = String(await channel.send('ok', { ack: true }))
+    const oversize = { channelId, thrown, followUp, isClosed: channel.isClosed, broadcastIsClosed: broadcast.isClosed }
+    setChannelState((s) => ({ ...s, oversize }))
+  }, [])
+
+  const testLeftOpen = useCallback(async () => {
+    const { channel } = await openChannel(onChannelOpenAnswer)
+    await channel.opened
+    setChannelState((s) => ({ ...s, leftOpen: true }))
+  }, [])
+
+  const testHeldBinary = useCallback(async () => {
+    const { channel } = await openChannel(onChannelHeldBinary)
+    const received: number[][] = []
+    channel.listenBinary((data) => {
+      received.push([...data])
+      if (received.length === 4) {
+        setChannelState((s) => ({ ...s, heldBinary: received }))
+        channel.close()
+      }
+    })
+  }, [])
+
+  const testUnattachedFlood = useCallback(async () => {
+    const unattachedFlood = await onChannelUnattachedFlood()
+    setChannelState((s) => ({ ...s, unattachedFlood }))
+  }, [])
+
+  const testDurationLimits = useCallback(async () => {
+    const thrown = (run: () => unknown) =>
+      Promise.resolve()
+        .then(run)
+        .then(
+          () => 'none',
+          (err: any) => err?.name ?? 'unknown',
+        )
+    const longest = 2 ** 31 - 1
+    const withContextThrown = await thrown(() =>
+      withContext(onChannelPerSendAck, { channel: { idleTimeout: longest + 1 } }),
+    )
+    const { channel } = await openChannel(onChannelPerSendAck)
+    const closeThrown = await thrown(() => channel.close({ timeout: longest + 1 }))
+    const ack = String(await channel.send('still-open', { ack: true }))
+    setChannelState((s) => ({ ...s, durationLimits: { withContext: withContextThrown, close: closeThrown, ack } }))
+    channel.close()
+  }, [])
+
+  const testEndedValues = useCallback(async () => {
+    const { channel, broadcast, generator } = await openChannel(onChannelEndedValues)
+    await Promise.all([channel.close(), broadcast.close()])
+    for await (const _ of generator);
+    endedValuesRef.current = [new WeakRef(channel), new WeakRef(broadcast), new WeakRef(generator)]
+    setChannelState((s) => ({ ...s, endedValuesReady: true }))
+  }, [])
+
+  const checkEndedValues = useCallback(() => {
+    const endedValuesCollected = endedValuesRef.current.map((ref) => ref.deref() === undefined)
+    setChannelState((s) => ({ ...s, endedValuesCollected }))
+  }, [])
+
+  const testSlowLink = useCallback(async () => {
+    const { channel } = await openChannel(onChannelSlowLink)
+    channel.listenBinary((data) => {
+      setChannelState((s) => ({ ...s, slowLinkReceived: data.byteLength }))
+      channel.close()
+    })
+    await channel.send(1_000_000)
+  }, [])
+
+  const testBinaryBurst = useCallback(async (count: number, awaited: boolean) => {
+    setChannelState((s) => ({ ...s, binaryBurst: null }))
+    const { channel, channelId } = await openChannel(onChannelBinaryBurst)
+    const received: number[] = []
+    const ended = new Promise<string | null>((resolve) => {
+      channel.listenBinary((data) => {
+        received.push(new DataView(data.buffer, data.byteOffset).getUint32(0))
+        window.burstReceived = received.length
+      })
+      channel.listen(() => resolve(null))
+      channel.onClose((err) => resolve(err?.name ?? 'none'))
+    })
+    void channel.send({ count, awaited })
+    const closeErr = await ended
+    const inOrder = received.every((index, i) => index === i)
+    setChannelState((s) => ({ ...s, binaryBurst: { channelId, received: received.length, inOrder, closeErr } }))
+    channel.close()
+  }, [])
+
+  const testPaced = useCallback(async (run: { burst: number; tick: number; everyMs: number; ticks: number }) => {
+    setChannelState((s) => ({ ...s, paced: null }))
+    const { channel, channelId } = await openChannel(onChannelPaced)
+    pacedChannelRef.current = channel
+    setChannelState((s) => ({ ...s, paced: { channelId, receivedBytes: 0, closeErr: null, ended: false } }))
+    const expected = run.burst * 1024 * 1024 + run.ticks * run.tick
+    let receivedBytes = 0
+    const ended = new Promise<string | null>((resolve) => {
+      channel.listenBinary((data) => {
+        receivedBytes += data.byteLength
+        if (receivedBytes === expected) resolve(null)
+      })
+      channel.onClose((err) => resolve(err?.name ?? 'none'))
+    })
+    void channel.send(run)
+    const closeErr = await ended
+    setChannelState((s) => ({ ...s, paced: { channelId, receivedBytes, closeErr, ended: true } }))
+    channel.close()
+  }, [])
+
+  const testTextBurst = useCallback(async (mode: 'unawaited' | 'awaited' | 'acks', count: number) => {
+    setChannelState((s) => ({ ...s, textBurst: null, textBurstProgress: null }))
+    const { channel, channelId } = await openChannel(onChannelTextBurst)
+    const received: number[] = []
+    let reconnects = 0
+    const progressed = () =>
+      setChannelState((s) => ({ ...s, textBurstProgress: { received: received.length, reconnects } }))
+    channel.onReconnect(() => {
+      reconnects++
+      progressed()
+    })
+    const ended = new Promise<string | null>((resolve) => {
+      channel.listen((message) => {
+        if (message === 'end') return resolve(null)
+        received.push(Number.parseInt(message))
+        if (received.length % 50 === 0) progressed()
+        if (received.length === count) resolve(null)
+      })
+      channel.onClose((err) => resolve(err?.name ?? 'none'))
+    })
+    void channel.send({ count, mode })
+    const closeErr = await ended
+    const inOrder = received.every((index, i) => index === i)
+    setChannelState((s) => ({ ...s, textBurst: { channelId, received: received.length, inOrder, closeErr } }))
+    channel.close()
+  }, [])
+
+  const testAwaitedFromOffline = useCallback(async () => {
+    setChannelState((s) => ({ ...s, awaitedFromOffline: null }))
+    const { channel, channelId } = await openChannel(onChannelAwaitedFromOffline)
+    let received = 0
+    const closeErr = await new Promise<string | null>((resolve) => {
+      channel.listenBinary(() => {
+        if (++received === 2) resolve(null)
+      })
+      channel.onClose((err) => resolve(err?.name ?? 'none'))
+    })
+    setChannelState((s) => ({ ...s, awaitedFromOffline: { channelId, received, closeErr } }))
+    channel.close()
+  }, [])
+
+  const testOpenBurst = useCallback(async () => {
+    setChannelState((s) => ({ ...s, openBurstReceived: null }))
+    const { channel } = await openChannel(onChannelOpenBurst)
+    let received = 0
+    channel.listen(() => {
+      if (++received < 2000) return
+      setChannelState((s) => ({ ...s, openBurstReceived: received }))
+      channel.close()
+    })
+  }, [])
+
+  const testFreshBinary = useCallback(async () => {
+    setChannelState((s) => ({ ...s, freshBinaryEchoed: null }))
+    const { channel } = await openChannel(onChannelBinary)
+    channel.listenBinary((received) => {
+      setChannelState((s) => ({ ...s, freshBinaryEchoed: received.length }))
+      channel.close()
+    })
+    channel.sendBinary(new Uint8Array(32 * 1024))
+  }, [])
+
+  const testHelloBesideBurst = useCallback(async () => {
+    setChannelState((s) => ({ ...s, helloBesideBurst: false }))
+    const { channel: burst } = await openChannel(onChannelBinaryBurst)
+    const firstChunk = new Promise<void>((resolve) => burst.listenBinary(() => resolve()))
+    void burst.send({ count: 4, awaited: false })
+    await firstChunk
+    const { channel } = await openChannel(onChannelOpenHello)
+    channel.listen(() => {
+      setChannelState((s) => ({ ...s, helloBesideBurst: true }))
+      channel.close()
+      burst.close()
+    })
+  }, [])
+
+  const testLateOpenAbort = useCallback(async () => {
+    const { channel } = await openChannel(onChannelLateOpenAbort)
+    const outcome = await channel.closed
+    showResult(
+      '#channel-late-abort-result',
+      outcome instanceof TelefuncAbort ? String(outcome.abortValue) : String(outcome),
+    )
+  }, [])
+
+  const testBudgets = useCallback(async () => {
+    const { bytes } = await openChannel(onChannelBudgets)
+    showResult('#channel-budgets-result', JSON.stringify({ bytes: bytes.id }))
+  }, [])
+
+  const testAtLimit = useCallback(async () => {
+    for (const kind of ['twoBytes', 'threeBytes', 'fourBytes'] as const) {
+      for (const over of [false, true]) {
+        const { channel } = await openChannel(() => onChannelAtLimit(kind, over))
+        await channel.closed
+      }
+    }
+  }, [])
+
+  const testOwnBytes = useCallback(async () => {
+    const { alone, beside } = await openChannel(onChannelOwnBytes)
+    const notOwnBytes: Record<string, number> = {}
+    const report = (notOwn: Record<string, number>) => {
+      Object.assign(notOwnBytes, notOwn)
+      showResult('#channel-own-bytes-result', JSON.stringify(notOwnBytes))
+    }
+    listenOwnBytesAlone(alone, (notOwn) => report({ alone: notOwn }))
+    listenOwnBytesBeside(beside, (notOwn) => report({ beside: notOwn }))
+    await Promise.all([sendOwnBytes(alone), sendOwnBytes(beside)])
+  }, [])
+
+  const testOfflineBudgets = useCallback(async () => {
+    const { channel } = await openChannel(onChannelOfflineBudgets)
+    channel.listen(() => new Promise<void>((done) => setTimeout(done, 1000)))
+    // The page's own: one more than the server holds for a channel is refused, and the next is answered.
+    const refused = await channel.send('x'.repeat(3 * 1024 * 1024), { ack: true }).then(
+      () => 'answered',
+      (err: Error) => (err instanceof ChannelOverflowError ? 'ChannelOverflowError' : `${err.name}: ${err.message}`),
+    )
+    const next = await channel.send('next', { ack: true })
+    const result = { id: channel.id, refused, next, isClosed: channel.isClosed }
+    showResult('#channel-offline-budgets-result', JSON.stringify(result))
+  }, [])
+
+  const testCreditFailure = useCallback(async () => {
+    const { channel } = await openChannel(onChannelCreditFailure)
+    const sends = Array.from({ length: 300 }, () => channel.send('x'))
+    channel.abort('capacity-failure')
+    const results = await Promise.allSettled(sends)
+    showResult(
+      '#channel-credit-result',
+      JSON.stringify({ id: channel.id, resolved: results.every((r) => r.status === 'fulfilled') }),
+    )
+  }, [])
+
+  const testAckOwnership = useCallback(async () => {
+    const { channel } = await openChannel(onChannelAckOwnership)
+    const answer = await channel.send('one', { ack: true })
+    const conflict = await channel.send('conflict', { ack: true }).then(
+      () => false,
+      () => true,
+    )
+    await channel.close()
+    showResult('#channel-ack-ownership-result', JSON.stringify({ answer, conflict }))
+  }, [])
+
+  const testIteratorAck = useCallback(async () => {
+    const results = []
+    try {
+      for (const direction of ['server', 'client'] as const) {
+        for (const binary of [false, true]) {
+          for (const mode of ['abort', 'return'] as const) {
+            for (const answer of [false, true]) results.push(await runIteratorAck({ direction, binary, mode, answer }))
+          }
+        }
+      }
+      showResult('#channel-iterator-ack-result', JSON.stringify(results))
+    } catch (err) {
+      showResult('#channel-iterator-ack-result', String(err))
+    }
+  }, [])
+
+  const testApi = useCallback(async () => {
+    try {
+      const { channel } = await openChannel(onChannelApiProbe)
+      await channel.opened
+      const controller = new AbortController()
+      let removedHeard = false
+      const hear = () => {
+        removedHeard = true
+      }
+      channel.listen(hear, { signal: controller.signal })
+      channel.listenBinary(hear, { signal: controller.signal })
+      channel.onClose(hear, { signal: controller.signal })
+      controller.abort()
+      channel.onOpen(hear, { signal: controller.signal })
+      const iterator = channel.messages({ signal: controller.signal })
+      const aborted = await iterator.next().then(
+        () => false,
+        () => true,
+      )
+      const messages = channel.messages()
+      const first = messages.next()
+      await channel.send('hello')
+      const text = (await first).value
+      const second = messages.next()
+      await channel.sendBinary(new Uint8Array([1, 2, 3]))
+      const binary = (await second).value
+      await messages.return?.()
+      await channel.close()
+      await channel.closed
+      showResult(
+        '#channel-api-result',
+        JSON.stringify({ text, binary: { type: binary.type, data: Array.from(binary.data) }, aborted, removedHeard }),
+      )
+    } catch (err) {
+      showResult('#channel-api-result', String(err))
+    }
+  }, [])
+
+  // Once the channel opened, an onOpen runs at once; once it closed, an onClose runs at once with the Abort it ended with.
+  const testLateCallbacks = useCallback(async () => {
+    setChannelState((s) => ({ ...s, lateCallbacks: null }))
+    const { channel, channelId } = await openChannel(onChannelLateCallbacks)
+    channel.listen(() => {
+      let onOpen = false
+      channel.onOpen(() => {
+        onOpen = true
+      })
+      channel.onClose(() => {
+        setTimeout(() => {
+          let onCloseAbortValue: unknown = 'not run'
+          channel.onClose((err) => {
+            onCloseAbortValue = err instanceof TelefuncAbort ? err.abortValue : (err?.message ?? 'none')
+          })
+          setChannelState((s) => ({ ...s, lateCallbacks: { channelId, onOpen, onCloseAbortValue } }))
+        })
+      })
+      channel.abort('bye')
+    })
+  }, [])
+
+  const testOpenAbort = useCallback(async () => {
+    setChannelState((s) => ({ ...s, openAbort: null }))
+    const { channel, channelId } = await openChannel(onChannelOpenAbort)
+    channel.onClose((err) => {
+      const abortValue = err instanceof TelefuncAbort ? err.abortValue : (err?.message ?? 'none')
+      setChannelState((s) => ({ ...s, openAbort: { channelId, abortValue } }))
+    })
+  }, [])
+
+  const testSmallPush = useCallback(async () => {
+    setChannelState((s) => ({ ...s, smallPushReceived: null }))
+    const { channel } = await openChannel(onChannelSmallPush)
+    const received: number[] = []
+    channel.listen((seq) => {
+      received.push(seq)
+      if (received.length < 60) return
+      setChannelState((s) => ({ ...s, smallPushReceived: received }))
+      channel.close()
+    })
+    await channel.send(60)
+  }, [])
+
+  const testManyListeners = useCallback(async () => {
+    setChannelState((s) => ({ ...s, manyListenersMs: null }))
+    const { channel } = await openChannel(onChannelManyListeners)
+    const start = performance.now()
+    const removes = Array.from({ length: 100_000 }, () => channel.listen(() => {}))
+    for (const remove of removes) remove()
+    const page = Math.round(performance.now() - start)
+    setChannelState((s) => ({ ...s, manyListenersMs: { page, server: null } }))
+    const server = await channel.send(100_000, { ack: true })
+    setChannelState((s) => ({ ...s, manyListenersMs: { page, server } }))
+    channel.close()
+  }, [])
+
+  const testLinkShare = useCallback(async () => {
+    setChannelState((s) => ({ ...s, linkShare: null }))
+    const { download, ping } = await openChannel(onChannelLinkShare)
+    let downloaded = 0
+    let resolveStarted!: () => void
+    const started = new Promise<void>((resolve) => (resolveStarted = resolve))
+    download.listenBinary((data) => {
+      downloaded += data.byteLength
+      if (downloaded >= 2_000_000) resolveStarted()
+    })
+    void download.send(100_000_000)
+    await started
+    const pingMs: number[] = []
+    for (let i = 0; i < 3; i++) {
+      const start = performance.now()
+      await ping.send('ping', { ack: true })
+      pingMs.push(Math.round(performance.now() - start))
+    }
+    setChannelState((s) => ({ ...s, linkShare: { pingMs, downloaded } }))
+    download.close()
+    ping.close()
+  }, [])
+
+  const testAcrossFlip = useCallback(async () => {
+    const { key, broadcast, control } = await openChannel(onChannelAcrossFlip)
+    const received: number[] = []
+    broadcast.subscribe((body) => {
+      received.push(body.length)
+      setChannelState((s) => ({ ...s, acrossFlip: { received: [...received] } }))
+    })
+    window.publishAcrossFlip = (bytes) => onPublishAcrossFlip(key, bytes)
+    window.sendAcrossFlip = () => control.send('after-flip')
+    setChannelState((s) => ({ ...s, acrossFlip: { received } }))
+  }, [])
+
+  const testSlowUplink = useCallback(async () => {
+    setChannelState((s) => ({ ...s, slowUplink: null }))
+    const { upload, ticks } = await openChannel(onChannelSlowUplink)
+    let lastTick = performance.now()
+    let longestTickGapMs = 0
+    ticks.listen(() => {
+      const now = performance.now()
+      longestTickGapMs = Math.max(longestTickGapMs, now - lastTick)
+      lastTick = now
+    })
+    let midUpload!: () => void
+    const answered = (async () => {
+      await new Promise<void>((resolve) => {
+        midUpload = resolve
+      })
+      const { channel } = await openChannel(onChannelOpenAnswer)
+      const answer = await channel.send('hi', { ack: true })
+      channel.close()
+      return answer
+    })()
+    const chunk = new Uint8Array(16 * 1024)
+    for (let sent = 0; sent < 2 * 1024 * 1024; sent += chunk.byteLength) {
+      // The second channel opens while 1.75 MiB is still to send.
+      if (sent === 256 * 1024) midUpload()
+      await upload.sendBinary(chunk)
+    }
+    const uploaded = await upload.send('received', { ack: true })
+    const slowUplink = { uploaded, opened: await answered, longestTickGapMs: Math.round(longestTickGapMs) }
+    setChannelState((s) => ({ ...s, slowUplink }))
+    upload.close()
+    ticks.close()
+  }, [])
+
   // ── Render ───────────────────────────────────────────────────────────────
 
   return (
-    <div className="flex flex-col h-full">
+    <div>
       {hydrated && <span id="hydrated" />}
       <pre id="channel-state">{JSON.stringify(channelState)}</pre>
 
@@ -894,14 +1652,6 @@ function ChannelDemo() {
             Test Multi Channel
           </button>
           <button
-            id="channel-test-client-abort-server-open"
-            type="button"
-            onClick={openClientAbortServerChannel}
-            className="px-3 py-1.5 text-sm rounded bg-rose-500 text-white hover:bg-rose-600"
-          >
-            Open Client Abort → Server
-          </button>
-          <button
             id="channel-test-client-abort-server"
             type="button"
             onClick={testClientAbortServer}
@@ -924,6 +1674,15 @@ function ChannelDemo() {
             className="px-3 py-1.5 text-sm rounded bg-fuchsia-600 text-white hover:bg-fuchsia-700"
           >
             Test Ack Listener Abort
+          </button>
+          <button id="channel-test-listener-abort-holds" type="button" onClick={testListenerAbortHolds}>
+            Test Listener Abort Holds
+          </button>
+          <button id="channel-test-late-answer-holds" type="button" onClick={testLateAnswerHolds}>
+            Test Late Answer Holds
+          </button>
+          <button id="channel-read-held-bytes" type="button" onClick={readHeldBytes}>
+            Read Held Bytes
           </button>
           <button
             id="channel-test-ack-listener-bug"
@@ -980,6 +1739,22 @@ function ChannelDemo() {
             className="px-3 py-1.5 text-sm rounded bg-sky-600 text-white hover:bg-sky-700"
           >
             Test Client Pending Ack Close
+          </button>
+          <button
+            id="channel-test-peer-shorter-close"
+            type="button"
+            onClick={testPeerShorterClose}
+            className="px-3 py-1.5 text-sm rounded bg-sky-600 text-white hover:bg-sky-700"
+          >
+            Test Peer Shorter Close
+          </button>
+          <button
+            id="channel-test-longer-close-after-peer"
+            type="button"
+            onClick={testLongerCloseAfterPeer}
+            className="px-3 py-1.5 text-sm rounded bg-sky-600 text-white hover:bg-sky-700"
+          >
+            Test Longer Close After Peer
           </button>
           <button
             id="channel-test-client-pending-ack-close-reconnect-open"
@@ -1045,6 +1820,298 @@ function ChannelDemo() {
           >
             Shield Validation
           </button>
+          <button
+            id="channel-test-self-removing-listener"
+            type="button"
+            onClick={testSelfRemovingListener}
+            className="px-3 py-1.5 text-sm rounded bg-emerald-700 text-white hover:bg-emerald-800"
+          >
+            Self-removing Listener
+          </button>
+          <button
+            id="channel-test-send-order"
+            type="button"
+            onClick={testSendOrder}
+            className="px-3 py-1.5 text-sm rounded bg-emerald-700 text-white hover:bg-emerald-800"
+          >
+            Send Order
+          </button>
+          <button
+            id="channel-test-unserializable-answer"
+            type="button"
+            onClick={testUnserializableAnswer}
+            className="px-3 py-1.5 text-sm rounded bg-red-700 text-white hover:bg-red-800"
+          >
+            Unserializable Ack Answer
+          </button>
+          <button
+            id="channel-test-left-open"
+            type="button"
+            onClick={testLeftOpen}
+            className="px-3 py-1.5 text-sm rounded bg-cyan-800 text-white hover:bg-cyan-900"
+          >
+            Open a Channel, Keep No Reference
+          </button>
+          <button
+            id="channel-test-oversize"
+            type="button"
+            onClick={testOversize}
+            className="px-3 py-1.5 text-sm rounded bg-orange-700 text-white hover:bg-orange-800"
+          >
+            Send Over 64 MiB
+          </button>
+          <button
+            id="channel-test-held-binary"
+            type="button"
+            onClick={testHeldBinary}
+            className="px-3 py-1.5 text-sm rounded bg-cyan-800 text-white hover:bg-cyan-900"
+          >
+            Binary Sent Before Attach
+          </button>
+          <button
+            id="channel-test-duration-limits"
+            type="button"
+            onClick={testDurationLimits}
+            className="px-3 py-1.5 text-sm rounded bg-stone-700 text-white hover:bg-stone-800"
+          >
+            Durations Past 2^31 ms
+          </button>
+          <button
+            id="channel-test-ended-values"
+            type="button"
+            onClick={testEndedValues}
+            className="px-3 py-1.5 text-sm rounded bg-neutral-600 text-white hover:bg-neutral-700"
+          >
+            End a Channel, Broadcast and Generator
+          </button>
+          <button
+            id="channel-test-ended-values-check"
+            type="button"
+            onClick={checkEndedValues}
+            className="px-3 py-1.5 text-sm rounded bg-neutral-700 text-white hover:bg-neutral-800"
+          >
+            Check They Were Collected
+          </button>
+          <button
+            id="channel-test-slow-link"
+            type="button"
+            onClick={testSlowLink}
+            className="px-3 py-1.5 text-sm rounded bg-sky-800 text-white hover:bg-sky-900"
+          >
+            1 MB Download
+          </button>
+          {(
+            [
+              ['unawaited', 32],
+              ['unawaited', 200],
+              ['unawaited', 400],
+              ['awaited', 300],
+            ] as const
+          ).map(([mode, count]) => (
+            <button
+              key={`${mode}-${count}`}
+              id={`channel-test-binary-burst-${mode}-${count}`}
+              type="button"
+              onClick={() => testBinaryBurst(count, mode === 'awaited')}
+              className="px-3 py-1.5 text-sm rounded bg-sky-700 text-white hover:bg-sky-800"
+            >
+              Server Bursts {count} MiB ({mode})
+            </button>
+          ))}
+          <BroadcastOverflow show={showState} />
+          <BroadcastBehind show={showState} />
+          <LossyKeepsUp show={showState} />
+          <LossyBeforePlain show={showState} />
+          <LossySends show={showState} />
+          <LossyFromPage show={showState} />
+          <LossyTicker show={showState} />
+          <BroadcastBehindCloses show={showState} />
+          <ChannelsQueued show={showState} />
+          <AcksWaiting show={showState} />
+          <BroadcastAwayShared show={showState} />
+          <button
+            id="channel-test-across-flip"
+            type="button"
+            onClick={testAcrossFlip}
+            className="px-3 py-1.5 text-sm rounded bg-sky-700 text-white hover:bg-sky-800"
+          >
+            Broadcast Across The Upgrade's Flip
+          </button>
+          <button
+            id="channel-test-awaited-from-offline"
+            type="button"
+            onClick={testAwaitedFromOffline}
+            className="px-3 py-1.5 text-sm rounded bg-sky-700 text-white hover:bg-sky-800"
+          >
+            Server Awaits 3 Large Messages From Before The Page Attaches
+          </button>
+          {(
+            [
+              ['outrun', { burst: 0, tick: 1024 * 1024, everyMs: 50, ticks: 1000 }],
+              ['drains', { burst: 8, tick: 16 * 1024, everyMs: 100, ticks: 30 }],
+            ] as const
+          ).map(([name, run]) => (
+            <button
+              key={name}
+              id={`channel-test-paced-${name}`}
+              type="button"
+              onClick={() => testPaced(run)}
+              className="px-3 py-1.5 text-sm rounded bg-sky-700 text-white hover:bg-sky-800"
+            >
+              Server Sends Paced ({name})
+            </button>
+          ))}
+          <button
+            id="channel-test-paced-close"
+            type="button"
+            onClick={() => pacedChannelRef.current?.close()}
+            className="px-3 py-1.5 text-sm rounded bg-sky-700 text-white hover:bg-sky-800"
+          >
+            Close The Paced Channel
+          </button>
+          {(
+            [
+              ['unawaited', 6000],
+              ['unawaited', 3000],
+              ['awaited', 6000],
+              ['acks', 18000],
+            ] as const
+          ).map(([mode, count]) => (
+            <button
+              key={`${mode}-${count}`}
+              id={`channel-test-text-burst-${mode}-${count}`}
+              type="button"
+              onClick={() => testTextBurst(mode, count)}
+              className="px-3 py-1.5 text-sm rounded bg-sky-700 text-white hover:bg-sky-800"
+            >
+              Server Bursts {count} × {mode === 'acks' ? 64 : 16} KiB ({mode})
+            </button>
+          ))}
+          <button
+            id="channel-test-open-burst"
+            type="button"
+            onClick={testOpenBurst}
+            className="px-3 py-1.5 text-sm rounded bg-sky-700 text-white hover:bg-sky-800"
+          >
+            Server Sends 2,000 Small Messages as It Opens
+          </button>
+          <button
+            id="channel-test-fresh-binary"
+            type="button"
+            onClick={testFreshBinary}
+            className="px-3 py-1.5 text-sm rounded bg-sky-700 text-white hover:bg-sky-800"
+          >
+            Page Sends 32 KiB First
+          </button>
+          <button
+            id="channel-test-hello-beside-burst"
+            type="button"
+            onClick={testHelloBesideBurst}
+            className="px-3 py-1.5 text-sm rounded bg-sky-700 text-white hover:bg-sky-800"
+          >
+            Server Says Hello as a Channel Opens Beside a 4 MiB Burst
+          </button>
+          <button id="channel-test-ack-ownership" onClick={testAckOwnership}>
+            Test acknowledgement ownership
+          </button>
+          <output id="channel-ack-ownership-result" />
+          <button
+            id="channel-test-config-checks"
+            onClick={async () => {
+              showResult('#channel-config-checks-result', JSON.stringify(await onChannelConfigChecks()))
+            }}
+          >
+            Test what config.channel refuses
+          </button>
+          <output id="channel-config-checks-result" />
+          <button id="channel-test-budgets" onClick={testBudgets}>
+            Test send budgets
+          </button>
+          <output id="channel-budgets-result" />
+          <button id="channel-test-at-limit" onClick={testAtLimit}>
+            Test a send of multi-byte text at the byte budget
+          </button>
+          <button id="channel-test-own-bytes" onClick={testOwnBytes}>
+            Test that each binary listener gets bytes of its own
+          </button>
+          <output id="channel-own-bytes-result" />
+          <button id="channel-test-offline-budgets" onClick={testOfflineBudgets}>
+            Test send budgets on sends made before the page attaches
+          </button>
+          <output id="channel-offline-budgets-result" />
+          <button id="channel-test-credit" onClick={testCreditFailure}>
+            Test failed credit waits
+          </button>
+          <output id="channel-credit-result" />
+          <button id="channel-test-late-open-abort" onClick={testLateOpenAbort}>
+            Test late open abort
+          </button>
+          <output id="channel-late-abort-result" />
+          <button id="channel-test-iterator-ack" onClick={testIteratorAck}>
+            Cancel iteration during acknowledgement
+          </button>
+          <output id="channel-iterator-ack-result" />
+          <button id="channel-test-api" onClick={testApi}>
+            Test channel API
+          </button>
+          <output id="channel-api-result" />
+          <button
+            id="channel-test-late-callbacks"
+            type="button"
+            onClick={testLateCallbacks}
+            className="px-3 py-1.5 text-sm rounded bg-sky-700 text-white hover:bg-sky-800"
+          >
+            Callbacks Registered Late
+          </button>
+          <button
+            id="channel-test-open-abort"
+            type="button"
+            onClick={testOpenAbort}
+            className="px-3 py-1.5 text-sm rounded bg-sky-700 text-white hover:bg-sky-800"
+          >
+            onOpen Throws Abort
+          </button>
+          <button
+            id="channel-test-small-push"
+            type="button"
+            onClick={testSmallPush}
+            className="px-3 py-1.5 text-sm rounded bg-sky-700 text-white hover:bg-sky-800"
+          >
+            Server Pushes 60 Small Messages
+          </button>
+          <button
+            id="channel-test-link-share"
+            type="button"
+            onClick={testLinkShare}
+            className="px-3 py-1.5 text-sm rounded bg-sky-700 text-white hover:bg-sky-800"
+          >
+            Ping Beside a Download
+          </button>
+          <PublishesBehind show={showState} />
+          <button
+            id="channel-test-slow-uplink"
+            type="button"
+            onClick={testSlowUplink}
+            className="px-3 py-1.5 text-sm rounded bg-sky-700 text-white hover:bg-sky-800"
+          >
+            Upload 2 MiB Beside Ticks
+          </button>
+          <button
+            id="channel-test-many-listeners"
+            type="button"
+            onClick={testManyListeners}
+            className="px-3 py-1.5 text-sm rounded bg-sky-700 text-white hover:bg-sky-800"
+          >
+            100k Listeners Added and Removed
+          </button>
+          <button
+            id="channel-test-unattached-flood"
+            type="button"
+            onClick={testUnattachedFlood}
+            className="px-3 py-1.5 text-sm rounded bg-stone-600 text-white hover:bg-stone-700"
+          >
+            Flood Unattached Channel
+          </button>
         </div>
       </div>
 
@@ -1072,7 +2139,7 @@ function ChannelDemo() {
         </div>
       )}
 
-      <div className="flex-1 overflow-y-auto p-4 font-mono text-xs">
+      <div className="h-64 overflow-y-auto p-4 font-mono text-xs">
         {logs.map((log) => (
           <div key={log.id} className="mb-1 flex gap-2">
             <span className="text-zinc-400 shrink-0">{log.time}</span>

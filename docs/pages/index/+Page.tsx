@@ -13,7 +13,6 @@ function Page() {
     <>
       <div
         style={{
-          background: 'var(--color-bg-gray)',
           paddingTop: 50,
           paddingBottom: 40,
         }}
@@ -32,10 +31,8 @@ function Page() {
       </div>
       <div
         style={{
-          background: 'var(--color-bg-gray)',
-          marginTop: 'var(--block-margin)',
-          paddingTop: 20,
-          paddingBottom: 20,
+          paddingTop: 60,
+          paddingBottom: 120,
         }}
       >
         <Features />

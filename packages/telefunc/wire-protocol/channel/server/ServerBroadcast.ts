@@ -1,0 +1,663 @@
+export { Broadcast, BroadcastChannel, ServerBroadcast }
+
+import type {
+  ChannelData,
+  ChannelPublishAck,
+  BroadcastBinaryListener,
+  BroadcastListener,
+  BroadcastListenerByKind,
+  BroadcastListeners,
+  BroadcastPublishOptions,
+  ChannelCloseCallback,
+  ChannelCloseOptions,
+  ChannelCloseResult,
+  ChannelPublishInfo,
+} from '../channel.js'
+import type { TELEFUNC_SHIELDS } from '../../../node/shared/transformer/generateShield/shieldKey.js'
+import { Outcome, neverOpened, stringifyValue, unsubscribeOf, type Unsubscribe } from '../channel.js'
+import { handleCallbackBug } from '../../../node/server/runTelefunc/validateTelefunctionError.js'
+import { broadcastMessages } from '../channelMessages.js'
+import { EVERY_STREAM, binaryData, binaryPayload, isLossy, textPayload } from '../broadcastPayload.js'
+import { ServerBroadcastEnd, type BroadcastEndOwner } from './ServerBroadcastEnd.js'
+import { assertFitsPage, passesPage } from './ServerChannel.js'
+import type { ShieldValidator } from '../../../node/server/shield.js'
+import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
+import type { AttemptState, BackendListener, BroadcastPayload, BroadcastRoute } from '../../backend/driver.js'
+import { followBroadcastPlane, getBroadcastPlane, unfollowBroadcastPlane } from '../../backend/install.js'
+import type { BackendSubscription } from '../../backend/SharedSubscriptions.js'
+import { parse } from '@brillout/json-serializer/parse'
+import { hasProp } from '../../../utils/hasProp.js'
+import { assertUsage } from '../../../utils/assert.js'
+import { getGlobalObject } from '../../../utils/getGlobalObject.js'
+import { MemoryAccount, PublishBody } from './channelMemory.js'
+import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
+import { markHandled } from '../../../utils/markHandled.js'
+import { Listeners } from '../../../utils/Listeners.js'
+import type { WirePublishInfo } from '../../wire/publishInfo.js'
+import { PUBLISH_BINARY_FRAME_OVERHEAD_BYTES, PUBLISH_FRAME_OVERHEAD_MAX_BYTES } from '../../wire/frame.js'
+
+import type { BroadcastKind } from '../../wire/payloads.js'
+import { assertIsNotBrowser } from '../../../utils/assertIsNotBrowser.js'
+import { Abort } from '../../../node/server/Abort.js'
+import { invokeChannelListener, invokeChannelListeners } from '../../../node/server/context/invokeWithoutContext.js'
+assertIsNotBrowser()
+
+const SERVER_BROADCAST_BRAND: unique symbol = Symbol.for('ServerBroadcast')
+
+class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
+  readonly [SERVER_BROADCAST_BRAND] = true
+  /** @see ChannelShield in ../channel/channel.ts — broadcast only validates incoming
+   *  publishes from clients (the `data` direction). The `ack` slot is unused: publish
+   *  receipts are server-generated, not client-supplied. */
+  declare readonly [TELEFUNC_SHIELDS]: {
+    data: ChannelData<T>
+    ack: unknown
+  }
+  readonly key: string
+  /** @internal Its channel to the page it is returned to. */
+  readonly _end: ServerBroadcastEnd
+  /** @internal The `data` shield each publish from its page passes; set by
+   *    values/server/response/broadcast.ts. */
+  _publishShield: ShieldValidator | undefined
+
+  private readonly subscribers: BroadcastListeners<T> = {
+    text: new Listeners(),
+    binary: new Listeners(),
+  }
+  private readonly routes: { [Kind in BroadcastKind]: RouteSubscription<Kind> }
+  private readonly peerSubscriptions: Record<BroadcastKind, boolean> = { text: false, binary: false }
+  /** Local subscribers waiting for each kind to take effect. */
+  private readonly waiting: Record<BroadcastKind, Set<Outcome>> = { text: new Set(), binary: new Set() }
+  /** The stream of each kind's lossy publishes: a text message doesn't
+   *  take a binary one's place. */
+  private readonly streams: Record<BroadcastKind, string>
+
+  constructor(opts: BroadcastChannelOptions) {
+    const { key } = opts
+    assertBroadcastKey(key)
+    this.key = key
+    this.streams = { text: `text:${key}`, binary: `binary:${key}` }
+    this._end = new ServerBroadcastEnd()
+    this._end.setOwner(this)
+    this.routes = {
+      text: this.createRoute('text', (payload, info) => this.deliverBroadcastMessage(payload, info)),
+      binary: this.createRoute('binary', (payload, info) => this.deliverBroadcastBinaryMessage(payload, info)),
+    }
+    this._end.onClose(() => {
+      void this.failAfterClose()
+      for (const route of Object.values(this.routes)) route.close()
+      this.subscribers.text.clear()
+      this.subscribers.binary.clear()
+    })
+  }
+
+  /** What waits gets the end the close ends with, once that is decided: one its close callbacks removed too. */
+  private async failAfterClose(): Promise<void> {
+    const ended = await this._end.closed
+    this.failWaiting(ended ?? this._end._endError())
+  }
+
+  static isServerBroadcast(value: unknown): value is ServerBroadcast {
+    return hasProp(value, SERVER_BROADCAST_BRAND)
+  }
+
+  get id(): string {
+    return this._end.id
+  }
+
+  get isClosed(): boolean {
+    return this._end.isClosed
+  }
+
+  get isConnected(): boolean {
+    return this._end.isConnected
+  }
+
+  get opened(): Promise<void> {
+    return this._end.opened
+  }
+
+  get closed(): Promise<ChannelCloseResult> {
+    return this._end.closed
+  }
+
+  messages(options?: { signal?: AbortSignal }) {
+    return broadcastMessages<ChannelData<T>>(this, options, new MemoryAccount())
+  }
+
+  // Channel methods that don't apply to broadcast: throw at runtime.
+  send(): never {
+    assertUsage(false, '`send()` is not available on a `BroadcastChannel` — use `publish()`.')
+  }
+  sendBinary(): never {
+    assertUsage(false, '`sendBinary()` is not available on a `BroadcastChannel` — use `publishBinary()`.')
+  }
+  listen(): never {
+    assertUsage(false, '`listen()` is not available on a `BroadcastChannel` — use `subscribe()`.')
+  }
+  listenBinary(): never {
+    assertUsage(false, '`listenBinary()` is not available on a `BroadcastChannel` — use `subscribeBinary()`.')
+  }
+
+  publish(data: ChannelData<T>, options?: BroadcastPublishOptions): Promise<ChannelPublishAck> {
+    return this.publishTracked('text', textPayload(stringifyValue(data, 'publish'), options?.lossy))
+  }
+
+  /** In effect once its backend delivers what any server publishes to the key. */
+  subscribe(callback: BroadcastListener<T>, options: { signal?: AbortSignal } = {}): Unsubscribe {
+    return this.subscribeKind('text', callback, options)
+  }
+
+  publishBinary(data: Uint8Array, options?: BroadcastPublishOptions): Promise<ChannelPublishAck> {
+    return this.publishTracked('binary', binaryPayload(data, options?.lossy))
+  }
+
+  subscribeBinary(callback: BroadcastBinaryListener, options: { signal?: AbortSignal } = {}): Unsubscribe {
+    return this.subscribeKind('binary', callback, options)
+  }
+
+  onClose(callback: ChannelCloseCallback, options?: { signal?: AbortSignal }): () => void {
+    return this._end.onClose(callback, options)
+  }
+
+  onOpen(callback: () => void, options?: { signal?: AbortSignal }): () => void {
+    return this._end.onOpen(callback, options)
+  }
+
+  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): void {
+    this._end.onDisconnect(callback, options)
+  }
+
+  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): void {
+    this._end.onReconnect(callback, options)
+  }
+
+  close(opts?: ChannelCloseOptions): Promise<ChannelCloseResult> {
+    return this._end.close(opts)
+  }
+
+  abort(): void
+  abort(abortValue: unknown, message?: string): void
+  abort(abortValue?: unknown, message?: string): void {
+    this._end.abort(abortValue, message)
+  }
+
+  private deliverBroadcastMessage(payload: string, rawInfo: WirePublishInfo): void {
+    // Decoded only for a server listener: the page is sent the wire body as it came.
+    const listeners = this.subscribers.text
+    if (listeners.size > 0) {
+      const info = { key: this.key, seq: rawInfo.seq, timestamp: rawInfo.timestamp }
+      const publish = { data: decodePublish<T>(payload), info }
+      if (invokeChannelListeners(listeners.list(), callWithPublish, publish, this._end._handleCallbackError)) {
+        return
+      }
+    }
+    // Asked before a body is made, which admits it against the budget: a
+    // page that began to close costs nothing.
+    if (!this.peerSubscriptions.text || this._end.isClosed)
+      return this._end._passOver(this.streams.text, isLossy(payload), payload.length)
+    this._end.deliver(bodyOf(payload, rawInfo, this.streams.text))
+  }
+
+  private deliverBroadcastBinaryMessage(payload: Uint8Array, rawInfo: WirePublishInfo): void {
+    const listeners = this.subscribers.binary
+    if (listeners.size > 0) {
+      const info = { key: this.key, seq: rawInfo.seq, timestamp: rawInfo.timestamp }
+      const publish = { data: payload, info }
+      if (invokeChannelListeners(listeners.list(), callWithOwnBytes, publish, this._end._handleCallbackError)) {
+        return
+      }
+    }
+    if (!this.peerSubscriptions.binary || this._end.isClosed)
+      return this._end._passOver(this.streams.binary, isLossy(payload), payload.byteLength)
+    this._end.deliver(bodyOf(payload, rawInfo, this.streams.binary))
+  }
+
+  // --- Internal broadcast helpers ---
+
+  private createRoute<Kind extends BroadcastKind>(
+    kind: Kind,
+    listener: BackendListener<BroadcastPayload<Kind>>,
+  ): RouteSubscription<Kind> {
+    return new RouteSubscription({
+      route: { key: this.key, kind },
+      listener,
+      onReady: () => settleAll(this.waiting[kind], true),
+      // It ends once the page's want that may have refused it is applied: whether that want
+      // took effect decides what the page reads.
+      onFailed: (err) => queueMicrotask(() => this._end.endSubscriptionFailed(err)),
+    })
+  }
+
+  /** Its `opened` settles as a page's does: once the backend delivers to it what
+   *  any server publishes to the key, or once it is removed, and it rejects
+   *  where the broadcast ends first. One added to a closed broadcast whose kind
+   *  isn't in effect never takes effect. */
+  private subscribeKind<K extends BroadcastKind>(
+    kind: K,
+    callback: BroadcastListenerByKind<T>[K],
+    { signal }: { signal?: AbortSignal },
+  ): Unsubscribe {
+    if (signal?.aborted) return unsubscribeOf(() => {})
+    const route = this.routes[kind]
+    if (this._end.isClosed && !route.inEffect) return neverOpened(this._end._endError())
+    // Both before its backend starts: it may deliver a message before its subscribe
+    // returns, which the listener hears, and to which a listener may end the broadcast,
+    // which settles what waits with that end.
+    const outcome = new Outcome()
+    if (route.inEffect) outcome.settle(true)
+    else this.waiting[kind].add(outcome)
+    // Its route may be subscribed already, and get what the in-memory backend holds from before.
+    const remove = this.subscribers[kind].add(getBroadcastPlane().fromNow(callback), {
+      signal,
+      onRemove: () => {
+        // Removed, it can no longer take effect: once its close callbacks were
+        // called, it gets the end its close comes to.
+        if (!this._end._closeFired) {
+          this.waiting[kind].delete(outcome)
+          outcome.settle(true)
+        }
+        this.syncSubscription(kind)
+      },
+    })
+    try {
+      if (!this._end.isClosed) route.open()
+    } catch (err) {
+      // Outside a Cloudflare session: the call that throws leaves no subscriber.
+      remove()
+      throw err
+    }
+    return unsubscribeOf(remove, outcome)
+  }
+
+  /** Its local subscribers waiting for their subscription to take effect get its end. */
+  private failWaiting(endError: Error): void {
+    settleAll(this.waiting.text, endError)
+    settleAll(this.waiting.binary, endError)
+  }
+
+  /** A closing broadcast keeps its subscription while a subscriber is left, and opens none. */
+  private syncSubscription(kind: BroadcastKind): void {
+    if (this.subscribers[kind].size === 0 && (this._end.isClosed || !this.peerSubscriptions[kind])) {
+      this.routes[kind].close()
+    } else if (!this._end.isClosed) {
+      this.routes[kind].open()
+    }
+  }
+
+  private publishTracked<Kind extends BroadcastKind>(
+    kind: Kind,
+    payload: BroadcastPayload<Kind>,
+  ): Promise<ChannelPublishAck> {
+    const receipt = publishOnPlane({ key: this.key, kind }, payload)
+    return markHandled(this._end.trackAck(Promise.resolve(receipt)))
+  }
+
+  /** @internal Without a shield, the page's payload is never parsed here. */
+  _onPagePublish(serialized: string): ChannelPublishAck | Promise<ChannelPublishAck> {
+    if (this._publishShield) {
+      const result = this._publishShield(parse(serialized))
+      if (result !== true) throw new ShieldValidationError(result)
+    }
+    return publishOnPlane({ key: this.key, kind: 'text' }, serialized)
+  }
+
+  /** @internal */
+  _onPagePublishBinary(data: Uint8Array): ChannelPublishAck | Promise<ChannelPublishAck> {
+    return publishOnPlane({ key: this.key, kind: 'binary' }, data)
+  }
+
+  /** @internal `BroadcastEndOwner`: in effect once its kind's backend
+   *    subscription is, at once to leave it or to keep
+   *  wanting a kind that took effect for it. One its backend refuses at once
+   *  fails as one it gives up later does. */
+  _onPageSubscription(kind: BroadcastKind, on: boolean): Promise<void> | undefined {
+    const kept = on && this.peerSubscriptions[kind]
+    this.peerSubscriptions[kind] = on
+    if (!on) this._end._dropHeldOf(kind)
+    try {
+      this.syncSubscription(kind)
+    } catch (err) {
+      if (!on) throw err
+      handleCallbackBug(err)
+      return Promise.reject(err)
+    }
+    if (!on) return undefined
+    return this.routes[kind].pageReady(kept)
+  }
+
+  /** @internal `BroadcastEndOwner`: the kind `stream` is of, or either kind without one. */
+  _pageReads(stream?: string): boolean {
+    const { text, binary } = this.peerSubscriptions
+    if (stream === undefined) return text || binary
+    if (stream === this.streams.text) return text
+    return stream === this.streams.binary && binary
+  }
+}
+
+/** Public surface of a `BroadcastChannel` instance — same shape `Channel` uses to
+ *  hide internal `_methods` from autocomplete on user-facing `chat.` etc. The
+ *  underlying class is `ServerBroadcast`. */
+type BroadcastChannel<T = unknown> = {
+  readonly key: string
+  readonly id: string
+  readonly isClosed: boolean
+  readonly isConnected: boolean
+  readonly opened: Promise<void>
+  readonly closed: Promise<ChannelCloseResult>
+  messages(options?: { signal?: AbortSignal }): AsyncIterableIterator<
+    ({ type: 'text'; data: ChannelData<T> } | { type: 'binary'; data: Uint8Array }) & { info: ChannelPublishInfo }
+  >
+  readonly [TELEFUNC_SHIELDS]: {
+    data: ChannelData<T>
+    ack: unknown
+  }
+  /** Serializes `data` as JSON: bytes go through `publishBinary()`. */
+  publish(data: ChannelData<T>, options?: BroadcastPublishOptions): Promise<ChannelPublishAck>
+  /** Receive `(data, info)` for each publish to the key. The subscription is in effect
+   *  once it gets what any server publishes to the key (`opened`): while the broadcast
+   *  backend is unreachable, that waits, and where the backend gives it up, the broadcast
+   *  ends: with its error on the server, and on its page with a `ChannelClosedError` that
+   *  says its subscription didn't take effect. A telefunction the page calls after
+   *  `subscribe()` runs once the subscription is in effect, or once the broadcast ended.
+   *
+   *  https://telefunc.com/channel#chat-example */
+  subscribe(callback: BroadcastListener<T>, options?: { signal?: AbortSignal }): Unsubscribe
+  publishBinary(data: Uint8Array, options?: BroadcastPublishOptions): Promise<ChannelPublishAck>
+  /** As `subscribe()`, for binary publishes. */
+  subscribeBinary(callback: BroadcastBinaryListener, options?: { signal?: AbortSignal }): Unsubscribe
+  onClose(callback: ChannelCloseCallback, options?: { signal?: AbortSignal }): () => void
+  onOpen(callback: () => void, options?: { signal?: AbortSignal }): () => void
+  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): void
+  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): void
+  close(opts?: ChannelCloseOptions): Promise<ChannelCloseResult>
+  abort(): void
+  abort(abortValue: unknown, message?: string): void
+}
+
+/** Throws where the publish is too large for a page. One that fails after that rejects,
+ *  also when the backend or its transport throws, so a caller's `.catch()` sees it. */
+function publishOnPlane<Kind extends BroadcastKind>(
+  route: BroadcastRoute<Kind>,
+  payload: BroadcastPayload<Kind>,
+): ChannelPublishAck | Promise<ChannelPublishAck> {
+  assertPublishFitsPage(payload)
+  try {
+    return markHandled(getBroadcastPlane().publish(route, payload))
+  } catch (err) {
+    return markHandled(Promise.reject(err))
+  }
+}
+
+/** Throws where a publish makes a frame larger than a page reads, before a
+ *  backend or a subscriber takes it. */
+function assertPublishFitsPage(payload: string | Uint8Array): void {
+  if (typeof payload !== 'string') {
+    return assertFitsPage(payload.byteLength, PUBLISH_BINARY_FRAME_OVERHEAD_BYTES)
+  }
+  if (passesPage(payload, PUBLISH_FRAME_OVERHEAD_MAX_BYTES)) {
+    assertFitsPage(utf8ByteLength(payload), PUBLISH_FRAME_OVERHEAD_MAX_BYTES)
+  }
+}
+
+type BroadcastChannelOptions = {
+  key: string
+}
+
+const BroadcastChannel = ServerBroadcast as {
+  new <T = unknown>(opts: BroadcastChannelOptions): BroadcastChannel<T>
+}
+
+const globalObject = getGlobalObject('wire-protocol/channel/server/ServerBroadcast.ts', {
+  /** One delivery hands every subscriber on this server the same `info`, so they
+   *  share the body the first one makes. */
+  publishBodies: new WeakMap<WirePublishInfo, PublishBody>(),
+})
+
+/** A lossy publish waits in its kind's `stream`, and a plain one goes after
+ *  those of both: its key orders them all. */
+function bodyOf(payload: string | Uint8Array, info: WirePublishInfo, stream: string): PublishBody {
+  let body = globalObject.publishBodies.get(info)
+  if (!body) {
+    const lossy = isLossy(payload)
+    let bodyStream: string | null = EVERY_STREAM
+    if (lossy) bodyStream = stream
+    body = PublishBody.from({ payload, info, stream: bodyStream, lossy })
+    globalObject.publishBodies.set(info, body)
+  }
+  return body
+}
+
+type SubscribeOptions = {
+  signal?: AbortSignal
+  /** Called each time the subscription takes effect: at first, and again after its backend lost it. What was published
+   *  in between is missing. */
+  onOpen?: () => void
+}
+
+const Broadcast = {
+  /** Serializes `data` as JSON: bytes go through `publishBinary()`. */
+  publish<U = unknown>(
+    key: string,
+    data: ChannelData<U>,
+    options?: BroadcastPublishOptions,
+  ): ChannelPublishAck | Promise<ChannelPublishAck> {
+    assertBroadcastKey(key)
+    const payload = textPayload(stringifyValue(data, 'publish'), options?.lossy)
+    return publishOnPlane({ key, kind: 'text' }, payload)
+  },
+  /** Receive `(data, info)` for each publish to `key`, in effect once it gets
+   *  what any server publishes to `key`. */
+  subscribe<U = unknown>(key: string, callback: BroadcastListener<U>, options?: SubscribeOptions): Unsubscribe {
+    return subscribeRoute({ key, kind: 'text' }, decodePublish<U>, callback, options)
+  },
+  publishBinary(
+    key: string,
+    data: Uint8Array,
+    options?: BroadcastPublishOptions,
+  ): ChannelPublishAck | Promise<ChannelPublishAck> {
+    assertBroadcastKey(key)
+    const payload = binaryPayload(data, options?.lossy)
+    return publishOnPlane({ key, kind: 'binary' }, payload)
+  },
+  /** As `subscribe()`, for binary publishes. */
+  subscribeBinary(key: string, callback: BroadcastBinaryListener, options?: SubscribeOptions): Unsubscribe {
+    return subscribeRoute({ key, kind: 'binary' }, ownBytes, callback, options)
+  },
+}
+
+/** A static subscriber, removed once its backend ends its subscription for good, once
+ *  `signal` aborts (never added if it already aborted), or when the returned function
+ *  runs. Its `opened` resolves once the subscription is in effect or removed, and rejects
+ *  where its backend failed it first. */
+function subscribeRoute<Kind extends BroadcastKind, Data>(
+  route: BroadcastRoute<Kind>,
+  decode: (payload: BroadcastPayload<Kind>) => Data,
+  callback: (data: Data, info: ChannelPublishInfo) => unknown,
+  { signal, onOpen }: SubscribeOptions = {},
+): Unsubscribe {
+  if (signal?.aborted) return unsubscribeOf(() => {})
+  assertBroadcastKey(route.key)
+  const outcome = new Outcome()
+  const subscription = new RouteSubscription({
+    route,
+    listener: (payload, { seq, timestamp }) => {
+      const info = { key: route.key, seq, timestamp }
+      invokeChannelListener(callback, [decode(payload), info], reportStaticListenerError)
+    },
+    onReady: () => {
+      outcome.settle(true)
+      if (onOpen) invokeChannelListener(onOpen, [], reportStaticListenerError)
+    },
+    // An `opened` that resolved stays resolved.
+    onFailed: (err) => {
+      outcome.settle(err)
+      remove()
+    },
+  })
+  const remove = () => {
+    signal?.removeEventListener('abort', remove)
+    outcome.settle(true)
+    subscription.close()
+  }
+  signal?.addEventListener('abort', remove, { once: true })
+  subscription.open()
+  return unsubscribeOf(remove, outcome)
+}
+
+/** A text publish's data, as its publisher's `stringifyValue()` gave it:
+ *  typed by the key's subscriber. */
+function decodePublish<T>(payload: string): ChannelData<T> {
+  return parse(payload) as ChannelData<T>
+}
+
+/** A publish as a channel's listeners get it. */
+type Publish<D> = { data: D; info: ChannelPublishInfo }
+
+function callWithPublish<D>(
+  listener: (data: D, info: ChannelPublishInfo) => unknown,
+  { data, info }: Publish<D>,
+): unknown {
+  return listener(data, info)
+}
+
+function callWithOwnBytes(listener: BroadcastBinaryListener, { data, info }: Publish<Uint8Array>): unknown {
+  return listener(ownBytes(data), info)
+}
+
+/** A copy of its own, which a Node.js Buffer's slice() isn't: a listener may
+ *  write into it or transfer its buffer. */
+function ownBytes(payload: Uint8Array): Uint8Array {
+  return new Uint8Array(binaryData(payload))
+}
+
+/** Reports a static subscriber's error, but an `Abort`: there is no channel to close. */
+function reportStaticListenerError(err: unknown): void {
+  if (!(err instanceof Abort)) handleCallbackBug(err)
+}
+
+function settleAll(waiting: Set<Outcome>, outcome: true | Error): void {
+  for (const opened of waiting) opened.settle(outcome)
+  waiting.clear()
+}
+
+type RouteSubscriptionOptions<Kind extends BroadcastKind> = {
+  route: BroadcastRoute<Kind>
+  listener: BackendListener<BroadcastPayload<Kind>>
+  /** A subscription it opened takes effect: its backend delivers to it what
+   *  any server publishes to the route. */
+  onReady: () => void
+  /** A subscription it opened ended for good with `err`, told as it closes: its owner closes it. */
+  onFailed: (err: Error) => void
+}
+
+/** Where a route's subscription is: none; inside its backend's subscribe, or the
+ *  unsubscribe of the one a new plane replaces, which may deliver a message
+ *  whose listener closes or opens it again (`wanted`); or subscribed, its
+ *  subscription in effect or not yet. */
+type RouteState = { tag: 'idle' } | RouteStarting | RouteSubscribed
+type RouteStarting = { tag: 'starting'; wanted: boolean }
+type RouteSubscribed = { tag: 'subscribed'; subscription: BackendSubscription }
+
+/** A route's subscription while wanted, until its backend ends it for good; a
+ *  transport that replaces the plane gets it. */
+class RouteSubscription<Kind extends BroadcastKind> {
+  private state: RouteState = { tag: 'idle' }
+  /** The page's wait for it to take effect: resolved by the first subscription that takes
+   *  effect, on whichever plane is in effect by then; dropped unsettled where it closes
+   *  first. A wait that comes once it took effect gets its own. */
+  private establishing: Outcome | null = null
+
+  constructor(private readonly options: RouteSubscriptionOptions<Kind>) {}
+
+  /** Whether a subscription it opened is in effect now: not while its backend lost it. */
+  get inEffect(): boolean {
+    return this.state.tag === 'subscribed' && this.state.subscription.state() === 'ready'
+  }
+
+  /** What a page's want of it waits for: nothing while in effect, or where the page
+   *  keeps wanting it (`kept`) once it took effect for the page; else its subscription
+   *  on the plane in effect taking effect. */
+  pageReady(kept: boolean): Promise<void> | undefined {
+    if (this.inEffect || (kept && this.establishing === null)) return undefined
+    return (this.establishing ??= new Outcome()).promise
+  }
+
+  /** Subscribes unless a subscription is live; throws outside a Cloudflare session. */
+  open(): void {
+    if (this.state.tag === 'starting') this.state.wanted = true
+    else if (this.state.tag === 'idle') this.subscribe()
+  }
+
+  /** Drops the page's pending wait unsettled, stops following the plane,
+   *  and stops its subscription. */
+  close(): void {
+    this.establishing = null
+    unfollowBroadcastPlane(this)
+    const state = this.state
+    if (state.tag === 'starting') {
+      state.wanted = false
+      return
+    }
+    this.state = { tag: 'idle' }
+    if (state.tag === 'subscribed') state.subscription.unsubscribe()
+  }
+
+  /** Subscribes on the plane that replaced this subscription's. One starting
+   *  checks the plane once it subscribed. */
+  planeReplaced(): void {
+    if (this.state.tag === 'subscribed') this.resubscribe(this.state.subscription)
+  }
+
+  /** Ends `previous` and subscribes on the plane in effect now, unless a
+   *  close came while `previous` ended. */
+  private resubscribe(previous: BackendSubscription): void {
+    const starting: RouteStarting = { tag: 'starting', wanted: true }
+    this.state = starting
+    try {
+      previous.unsubscribe()
+    } finally {
+      this.state = { tag: 'idle' }
+    }
+    if (starting.wanted) this.subscribe()
+  }
+
+  /** On the plane in effect now, which it follows once subscribed there; the
+   *  subscription keeps its own handle. */
+  private subscribe(): void {
+    const { route, listener, onReady, onFailed } = this.options
+    const plane = getBroadcastPlane()
+    const starting: RouteStarting = { tag: 'starting', wanted: true }
+    this.state = starting
+    let subscription: BackendSubscription
+    try {
+      subscription = plane.subscribe({ route, listener })
+    } finally {
+      this.state = { tag: 'idle' }
+    }
+    // A listener of a message its subscribe delivered closed it.
+    if (!starting.wanted) return subscription.unsubscribe()
+    // Or a transport replaced the plane.
+    if (plane !== getBroadcastPlane()) return this.resubscribe(subscription)
+    followBroadcastPlane(this)
+    this.state = { tag: 'subscribed', subscription }
+    const onState = (state: AttemptState) => {
+      if (state === 'ready') {
+        // A wait that comes later gets its own.
+        this.establishing?.settle(true)
+        this.establishing = null
+        onReady()
+      } else if (state === 'closed' && subscription.failure !== undefined) {
+        // A backend renews a subscription it lost, so one it closed with a failure is
+        // over: one its plane or its own close stopped has none.
+        onFailed(subscription.failure)
+      }
+    }
+    subscription.onStateChange(onState)
+    onState(subscription.state())
+  }
+}
+
+function assertBroadcastKey(key: unknown): void {
+  assertUsage(typeof key === 'string' && key.isWellFormed(), 'The broadcast key should be a well-formed string')
+}

@@ -1,13 +1,13 @@
 export { getRawContext }
 export { restoreContext }
-export { provideContext }
-export { installAsyncMode }
-export { isAsyncMode }
 export type { Context }
 
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
-import { restoreContext_sync, provideTelefuncContext_sync, getSyncContext } from './sync.js'
-import type { Telefunc } from './TelefuncNamespace.js'
+import { assert } from '../../../utils/assert.js'
+import { isObject } from '../../../utils/isObject.js'
+import { createDenoSyncStore } from '../../../workarounds/denoSyncContext.js'
+import type { ContextStore } from '../../../workarounds/denoSyncContext.js'
 
 /** Unified context object. Symbol-keyed — each concern owns its own key. */
 type Context = {
@@ -16,57 +16,20 @@ type Context = {
 
 // ── Storage ────────────────────────────────────────────────────────
 
-type ContextGetter = () => Context | null
-type RestoreContext = <T>(context: Context, fn: () => T) => T
-type ProvideTelefuncContext = (context: Telefunc.Context) => void
-
-const globalObject = getGlobalObject<{
-  getContext: ContextGetter
-  restoreContext: RestoreContext
-  provideTelefuncContext: ProvideTelefuncContext
-  neverRestored: boolean
-  isAsyncMode: boolean
-}>('context.ts', {
-  getContext: getSyncContext,
-  restoreContext: restoreContext_sync,
-  provideTelefuncContext: provideTelefuncContext_sync,
-  neverRestored: true,
-  isAsyncMode: false,
+const globalObject = getGlobalObject<{ asyncStore: ContextStore }>('context/context.ts', {
+  asyncStore: createDenoSyncStore() ?? new AsyncLocalStorage<Context | null>(),
 })
 
 // ── Public accessors ───────────────────────────────────────────────
 
 /** Get the unified context object. Extensions use this to read/write their own symbol keys. */
 function getRawContext(): Context | null {
-  return globalObject.getContext()
+  return globalObject.asyncStore.getStore() ?? null
 }
 
-function restoreContext<T>(context: Context, fn: () => T): T {
-  globalObject.neverRestored = false
-  return globalObject.restoreContext(context, fn)
-}
-
-function provideContext(context: Telefunc.Context): void {
-  globalObject.provideTelefuncContext(context)
-}
-
-// ── Async mode ─────────────────────────────────────────────────────
-
-function installAsyncMode({
-  provideTelefuncContext_async,
-  restoreContext_async,
-  getContextStore,
-}: {
-  provideTelefuncContext_async: ProvideTelefuncContext
-  restoreContext_async: RestoreContext
-  getContextStore: ContextGetter
-}): void {
-  globalObject.getContext = getContextStore
-  globalObject.restoreContext = restoreContext_async
-  globalObject.provideTelefuncContext = provideTelefuncContext_async
-  globalObject.isAsyncMode = true
-}
-
-function isAsyncMode(): boolean {
-  return globalObject.isAsyncMode
+/** Runs `fn` with `context`: with `null`, with none. */
+function restoreContext<T>(context: Context | null, fn: () => T): T {
+  assert(context === null || isObject(context))
+  if ((globalObject.asyncStore.getStore() ?? null) === context) return fn()
+  return globalObject.asyncStore.run(context, fn)
 }

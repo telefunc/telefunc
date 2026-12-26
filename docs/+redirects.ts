@@ -15,7 +15,6 @@ const redirects = {
   '/telefunc': '/serve',
   '/server': '/Telefunc',
   '/initial-page-data': '/initial-data',
-  '/install': '/bundler',
   '/transformer': '/how-it-works',
   '/RPC': '/schemaless#rpc',
   '/RPC-vs-GraphQL-REST': '/schemaless#rpc-vs-graphql-rest',

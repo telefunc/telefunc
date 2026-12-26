@@ -2,83 +2,112 @@ import { Link } from '@brillout/docpress'
 
 **Environment**: server.
 
-Use `shield()` to guarantee the type of telefunction arguments at **compile- and run-time**.
+Use `shield()` to guarantee the type of telefunction arguments at runtime.
+
+You can use any [Standard Schema](https://standardschema.dev) library ([Zod](https://zod.dev), [Valibot](https://valibot.dev), [ArkType](https://arktype.io), etc.) or Telefunc's <Link href="#built-in-types">built-in types</Link>:
+
+```js
+// CreateTodo.telefunc.js
+// Environment: server
+
+import { shield } from 'telefunc'
+import { z } from 'zod'
+
+export const onNewTodo = shield(z.string().trim(), async (text) => {
+  // `text` is guaranteed to be a trimmed `string`
+})
+```
+
+The telefunction receives the parsed output of each schema (such as trimmed strings or default values).
+
+> If you use TypeScript with Telefunc's Vite or Webpack plugin, then Telefunc automatically generates `shield()`, see <Link href="#typescript-automatic" />.
+
+
+## Built-in types
+
+Without a schema library, use `shield.type`:
+
+```js
+// CreateTodo.telefunc.js
+// Environment: server
+
+import { shield } from 'telefunc'
+const t = shield.type
+
+export const onNewTodo = shield(t.string, async (text) => {
+  // `text` is guaranteed to be a `string`
+})
+```
+
+Mix schemas and built-in types in a plain `{ field: schema }` object, and use `shield.infer` to extract its TypeScript type:
 
 ```ts ts-only
 // CreateTodo.telefunc.ts
 // Environment: server
 
 import { shield } from 'telefunc'
-const t = shield.type
+import { z } from 'zod'
 
-// Shield will `throw Abort` if `text` is not type `string`
-shield(onNewTodo, [t.string])
-export async function onNewTodo(text: string) {
-  // ...
-}
+const Todo = { title: z.string(), image: shield.type.file }
+type Todo = shield.infer<typeof Todo> // { title: string; image: File }
+
+export const onNewTodo = shield(Todo, async (todo) => {
+  // `todo` is guaranteed to be a `Todo`
+})
 ```
 
-Under the hood, `shield()` uses <Link href="/Abort" /> to reject invalid telefunction calls, and pass an error message to the client.
+Plain `{ field: schema }` objects and built-in containers drop undeclared fields; whole third-party schemas apply their own object policy, and automatic TypeScript shields reject undeclared fields.
 
-```js
-async function onSubmit(text) {
-  try {
-    const todos = await onNewTodo(text)
-    // ...
-  } catch (error) {
-    console.error(error)
-  }
-}
-```
+> Uploaded files arrive as Telefunc's own `File`, so use `shield.type.file` for them rather than Zod's `z.file()`.
 
-## Automatic (from TypeScript){#typescript-automatic}
 
-If you use TypeScript, Telefunc automatically generates `shield()` for each telefunction.
+## TypeScript - Automatic
 
-> Automatic `shield()` generation only works for stacks that transpile server-side code (Next.js, Vite, Vike, SvelteKit, Nuxt, etc.).
+If you use TypeScript with Telefunc's Vite or Webpack plugin, then Telefunc automatically generates `shield()` for each telefunction.
 
 ```ts ts-only
-// CreateTodo.telefunc.ts
-// Environment: server
+// hello.telefunc.ts
 
-import { shield } from 'telefunc' // [!code --]
-const t = shield.type // [!code --]
-
-shield(onNewTodo, [t.string]) // [!code --]
-export async function onNewTodo(text: string) {
-  // `text` is guaranteed to be a `string`
+// No need to define a shield() when using TypeScript: Telefunc automatically generates
+// it. For example here, Telefunc rejects `hello({ name: 42 })` before `hello` runs
+// (the client receives `ShieldValidationError`; field details appear in server logs).
+export async function hello({ name }: { name: string }) {
+  return `Welcome to Telefunc, ${name}.`
 }
 ```
 
-By default, Telefunc only generates `shield()` guards when you build for production. This improves local development speed. You can opt-in to `shield()` generation in development, see <Link href="/shield-config" />.
+With Telefunc, not only can you seamlessly re-use types across your frontend and backend code, but you also get automatic type-safety at runtime. If you use a TypeScript ORM (e.g. [Prisma](https://www.prisma.io/)) or SQL builder (e.g. [Kysely](https://github.com/koskimas/kysely) and [others](https://github.com/stars/brillout/lists/sql)), then you get end-to-end type safety all the way from database to frontend.
 
 > Telefunc guarantees that **every** value arriving at the server is validated — not just a telefunction's top-level arguments, but also every value the client sends through a <Link href="/stream">streaming primitive</Link> (callbacks, channels, streams).
 
-## Manual{#typescript-manual}
+> For a faster development, Telefunc doesn't generate `shield()` and your telefunction arguments aren't validated during development.
+> Telefunc only generates `shield()` upon building your app for production.
+> You can enable the generation of `shield()` for development by setting <Link href="/shield-config">`config.shield.dev`</Link> to `true`.
 
-You need to define `shield()` manually when using stacks that don't transpile server-side code (e.g. React Native or Parcel).
+> Telefunc's automatic `shield()` generation only works when Telefunc's Vite or Webpack plugin transpiles your server-side code (Next.js, Vite, Vike, SvelteKit, Nuxt, etc.).
+>
+> Without it (e.g. telefunctions passed to <Link href="/Telefunc">`new Telefunc({ telefunctions })`</Link>, React Native, and Parcel), you need to define `shield()` manually: see <Link href="#typescript-manual" />.
 
-In this case, wrap your telefunction to avoid defining type arguments twice:
 
-```js
-// TodoList.telefunc.js
+## TypeScript - Manual
+
+If you define `shield()` manually (instead of using Telefunc's automatic `shield()` generator as described in <Link href="#typescript-automatic" />), then note that you don't need to define the arguments type twice:
+
+```ts ts-only
+// CreateTodo.telefunc.ts
 // Environment: server
-import { shield } from 'telefunc'
 
-export const onNewTodo = shield(
-  [shield.type.string],
-  async function (text) {
-    // ✅ TypeScript knows that `text` is type `string`
-  }
-)
+import { shield } from 'telefunc'
+import { z } from 'zod'
+
+export const onNewTodo = shield(z.string(), async (text) => {
+  // ✅ TypeScript knows that `text` is of type `string`
+})
 ```
 
-### Next:
-<Link href="/onBug" />
+## Common types
 
-## Type examples
-
-Examples showcasing the most common `shield()` types:
+Examples showcasing the most common built-in types:
 
 ```js
 // TodoList.telefunc.js
@@ -87,48 +116,38 @@ Examples showcasing the most common `shield()` types:
 import { shield } from 'telefunc'
 const t = shield.type
 
-shield(onTextChange, [t.number, t.string])
-async function onTextChange(id, text) {
+export const onTextChange = shield(t.number, t.string, async (id, text) => {
   // typeof id === 'number'
   // typeof text === 'string'
-}
+})
 
-shield(onCompletedToggle, [{ id: t.number, isCompleted: t.boolean }])
-async function onCompletedToggle({ id, isCompleted }) {
+export const onCompletedToggle = shield({ id: t.number, isCompleted: t.boolean }, async ({ id, isCompleted }) => {
   // typeof id === 'number'
   // typeof isCompleted === 'boolean'
-}
+})
 
-shield(onTagListChange, [t.array(t.string)])
-async function onTagListChange(tagList) {
+export const onTagListChange = shield(t.array(t.string), async (tagList) => {
   // tagList.every(tagName => typeof tagName === 'string')
-}
+})
 
-shield(onNewMilestone, [{
-  name: t.string,
-  deadline: t.nullable(t.date),
-  ownerId: t.optional(t.number)
-}])
-async function onNewMilestone({ name, deadline, ownerId }) {
-  // typeof name === 'string'
-  // deadline === null || deadline.constructor === Date
-  // ownerId === undefined || typeof ownerId === 'number'
-}
+export const onNewMilestone = shield(
+  { name: t.string, deadline: t.nullable(t.date), ownerId: t.optional(t.number) },
+  async ({ name, deadline, ownerId }) => {
+    // typeof name === 'string'
+    // deadline === null || deadline.constructor === Date
+    // ownerId === undefined || typeof ownerId === 'number'
+  }
+)
 
-shield(onStatusChange, [t.or(
-  t.const('DONE'),
-  t.const('PROGRESS'),
-  t.const('POSTPONED')
-)])
-async function onStatusChange(status) {
+export const onStatusChange = shield(t.or(t.const('DONE'), t.const('PROGRESS'), t.const('POSTPONED')), async (status) => {
   // status === 'DONE' || status === 'PROGRESS' || status === 'POSTPONED'
-}
+})
 ```
 
 
 ## All types
 
-List of `shield()` types:
+List of the built-in types:
 
 `const t = shield.type` | TypeScript | JavaScript
 -|-|-
@@ -136,6 +155,8 @@ List of `shield()` types:
 `t.number` | `number` | `typeof value === 'number'`
 `t.boolean` | `boolean` | <code>value === true &#x7c;&#x7c; value === false</code>
 `t.date` | `Date` | `value.constructor === Date`
+`t.file` | `File` | A native or uploaded `File`
+`t.blob` | `Blob` | A native or uploaded `Blob` (including `File`)
 `t.array(T)` | `T[]` | `value.every(element => isT(element))`
 `t.object(T)` | `Record<string, T>` | `Object.values(value).every(v => isT(v))`
 `{ k1: T1, k2: T2, ... }` | <code>{'{ k1: T1, k2: T2, ... }'}</code> | <code>isT1(value.k1) && isT2(value.k2) && ...</code>
@@ -146,8 +167,9 @@ List of `shield()` types:
 `t.nullable(T)` | <code>T &#x7c; null</code> | <code>isT(value) &#x7c;&#x7c; value === null</code>
 `t.any` | `any` | `true`
 
+
 ## See also
 
-- <Link href="/Abort" />
+- <Link href="/validation" />
 - <Link href="/permissions" />
 - <Link href="/error-handling" />

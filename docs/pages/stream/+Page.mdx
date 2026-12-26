@@ -57,7 +57,7 @@ import { TelefuncStreamBeta } from '../../components'
    // Compress.telefunc.ts
    // Environment: server
 
-   export function onCompress(data: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
+   export async function onCompress(data: ReadableStream<Uint8Array>): Promise<ReadableStream<Uint8Array>> {
      // A stream flows in, a transformed stream flows back out
      return data.pipeThrough(new CompressionStream('gzip'))
    }
@@ -65,12 +65,15 @@ import { TelefuncStreamBeta } from '../../components'
 
 1. <Link href="#channel"><code>Channel</code></Link>: API for advanced real-time use cases.
 
+1. <Link href="#room"><code>Room</code></Link>: API for presence, messages, and media tracks.
+
 > A single telefunction can [mix primitives](https://gist.github.com/brillout/155c8eb4cbaa043bc52e96c0c2ed7086) (generators, channels, promises, ...) side by side, each resolving independently.
 
 #### Integrations
 
 <Link href="/tanstack-query"><code>@telefunc/tanstack-query</code></Link>: automatically synced TanStack queries.  
 <Link href="/rxjs"><code>@telefunc/rxjs</code></Link>: reactive streams and operators.  
+<Link href="/yjs"><code>@telefunc/yjs</code></Link>: collaborative Yjs documents and awareness.  
 
 > Integrations provide an even more seamless DX: they handle more for you. They're powered by the primitives listed on this page.
 
@@ -279,7 +282,7 @@ Return a `ReadableStream`:
 import fs from 'node:fs'
 import { Readable } from 'node:stream'
 
-export function onDownload(fileName: string): ReadableStream<Uint8Array> {
+export async function onDownload(fileName: string): Promise<ReadableStream<Uint8Array>> {
   return Readable.toWeb(fs.createReadStream(`./files/${fileName}`)) as ReadableStream<Uint8Array>
 }
 ```
@@ -300,6 +303,8 @@ while (true) {
 ```
 
 > You can also return a `File` or `Blob` instead, see: <Link href="/file-download" />.
+
+> If a call returns several streams, read them concurrently, or cancel the ones you don't need: by default they share one HTTP response, and a stream left unread past 1 MiB pauses the others until you read or cancel it.
 
 
 #### Client → server
@@ -346,7 +351,7 @@ A simple example transform with gzip compression:
 // Compress.telefunc.ts
 // Environment: server
 
-export function onCompress(data: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
+export async function onCompress(data: ReadableStream<Uint8Array>): Promise<ReadableStream<Uint8Array>> {
   return data.pipeThrough(new CompressionStream('gzip'))
 }
 ```
@@ -371,7 +376,7 @@ import { getContext } from 'telefunc'
 import { spawn } from 'node:child_process'
 import { Readable, Writable } from 'node:stream'
 
-export function onCompressVideo(video: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
+export async function onCompressVideo(video: ReadableStream<Uint8Array>): Promise<ReadableStream<Uint8Array>> {
   const { onClose } = getContext()
 
   // Re-encode to a smaller H.264/MP4, on the fly
@@ -380,7 +385,8 @@ export function onCompressVideo(video: ReadableStream<Uint8Array>): ReadableStre
   // Kill the encoder if the client disconnects mid-stream — otherwise the process leaks
   onClose(() => ffmpeg.kill())
 
-  video.pipeTo(Writable.toWeb(ffmpeg.stdin))
+  // A client that drops mid-upload rejects the pipe: stop the encoder rather than leave the rejection unhandled
+  video.pipeTo(Writable.toWeb(ffmpeg.stdin)).catch(() => ffmpeg.kill())
   return Readable.toWeb(ffmpeg.stdout) as ReadableStream<Uint8Array>
 }
 ```
@@ -428,6 +434,10 @@ const channel = await onDashboard()
 channel.listen((metrics) => updateCharts(metrics))
 ```
 
+
+## Primitive: `Room` {#room}
+
+Use <Link href="/room">`Room`</Link> for chat, game lobbies, and other shared spaces with a participant list.
 
 ## Cleanup
 
@@ -504,7 +514,7 @@ await onTeamFeed('acme', (text) => showMessage(text))
 **Environment**: server & client.
 
 ```ts
-onClose((err) => {
+channel.onClose((err) => {
   if (!err) {
     // Graceful close
   } else if (err instanceof Abort) {
@@ -568,22 +578,19 @@ export async function* onSearch(query: string) {
 
 ## Scaling
 
-You can scale Telefunc horizontally (multiple server instances across multiple processes, containers, or machines) by adding sticky sessions and a cross-instance broadcast transport.
-
-See: <Link href="/stream/scale" />.
+Use <Link href="/stream/scale">sticky sessions</Link> to run channels on multiple servers. To share broadcasts and rooms across servers, install <Link href="/redis" />.
 
 
 ## Cloudflare
 
-On Cloudflare Workers, Telefunc routes channels through Durable Objects and fans out broadcasts across regions automatically — so neither a sticky load balancer nor a broadcast transport is needed.
-
-See: <Link href="/stream/cloudflare" />.
+Use the <Link href="/stream/cloudflare">Cloudflare adapter</Link> to run channels, broadcasts, and rooms on Workers.
 
 
 ## See also
 
 - <Link href="/tanstack-query" />
 - <Link href="/rxjs" />
+- <Link href="/yjs" />
 - <Link href="/stream/cloudflare" />
 - <Link href="/channel" />
 - <Link href="/close" />
