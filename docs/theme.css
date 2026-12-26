@@ -1,6 +1,7 @@
 /* The landing page's look for the docs: DocPress' tokens, and a few details on top */
 html:root {
   --brand: #f7e018;
+  --brand-line: #d9bd00;
   --panel: #fdfdfb;
   --panel-shadow: 0 0 0 1px rgb(20 20 12 / 9%), 0 2px 4px rgb(20 20 12 / 4%), 0
     24px 60px -20px rgb(20 20 12 / 22%);
@@ -96,7 +97,7 @@ html:root.dark {
   a[href]:not(.page-pagination-link, .edit-link, .docs-overview-link) {
   font-weight: 500;
   color: var(--dp-color-heading);
-  text-decoration-color: #d9bd00;
+  text-decoration-color: var(--brand-line);
   text-decoration-thickness: 1.5px;
 }
 .doc-page

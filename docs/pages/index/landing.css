@@ -42,7 +42,7 @@
 }
 :root.dark .landing-page {
   --brand-strong: var(--brand);
-  --teammate: #8068dd;
+  --teammate: #7860d8;
   --panel-sunken: rgb(255 255 255 / 4%);
   --card: #26282c;
   --card-shadow: 0 0 0 1px rgb(255 255 255 / 7%), 0 1px 2px rgb(0 0 0 / 40%);

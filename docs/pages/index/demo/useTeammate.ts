@@ -43,7 +43,8 @@ function useTeammate(ref: RefObject<Element | null>, act: Act, onEnd: () => void
         if (isWatching()) {
           const result = await latest.current.act()
           if (result !== 'end') continue
-          if (isWatching() && !events.signal.aborted) latest.current.onEnd()
+          while (!isWatching()) await wait(500)
+          if (!events.signal.aborted) latest.current.onEnd()
         }
         await wait(500)
       }

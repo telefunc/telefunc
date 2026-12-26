@@ -36,7 +36,7 @@ function AnswerDemo({ onEnd }: DemoProps) {
   }
   const { isPressed, press } = usePress()
   const askOnce = async () => {
-    if (isAnswering) return wait(500)
+    if (isAnswering) return wait(3000)
     if (asked.current > 0) return 'end'
     await press()
     await ask(TEAMMATE)

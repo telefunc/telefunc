@@ -42,7 +42,7 @@ function Stage() {
   }
   return (
     // Not `onPointerDown`: it also fires when a finger scrolls the page
-    <section className="stage" onPointerUp={stopTour} onClick={stopTour} onKeyDown={stopTour}>
+    <section className="stage" onPointerUp={stopTour} onClick={stopTour} onKeyDown={stopTour} onFocus={stopTour}>
       <Tabs
         names={demos.map((demo) => demo.name)}
         current={name}

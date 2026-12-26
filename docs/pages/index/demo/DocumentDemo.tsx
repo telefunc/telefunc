@@ -10,9 +10,9 @@ import { type DemoProps, useTeammate, wait } from './useTeammate'
 type State = { text: string; selection: Selection }
 type Step = { pause: number; run: (state: State) => State }
 
-const dayChange: Step[] = [{ pause: 1100, run: select('Thursday') }, ...type('Friday')]
 const teammateSteps: Step[] = [
-  ...dayChange,
+  { pause: 1100, run: select('Thursday') },
+  ...type('Friday'),
   { pause: 700, run: goToEnd },
   ...type('\nI’ll tell the customers.'),
   { pause: 2500, run: select('customers') },
@@ -30,7 +30,6 @@ function DocumentDemo({ cardId, isFocused, onEnd }: DemoProps) {
   const step = useRef(0)
   const act = async () => {
     const { text, selections } = documents[TEAMMATE]
-    if (step.current === 0 && !text.includes('Thursday')) step.current = dayChange.length
     const next = teammateSteps[step.current]
     if (!next) return 'end'
     step.current++
@@ -48,7 +47,11 @@ function DocumentDemo({ cardId, isFocused, onEnd }: DemoProps) {
         person={YOU}
         document={documents[YOU]}
         isFocused={isFocused}
-        onChange={(text, selection) => change(YOU, { text, selection })}
+        onChange={(text, selection) => {
+          // What the teammate was about to change may be gone
+          if (text.length < documents[YOU].text.length) step.current = teammateSteps.length
+          change(YOU, { text, selection })
+        }}
       />
       <DocumentWindow
         ref={windows[TEAMMATE]}

@@ -67,7 +67,7 @@ const examples: Example[] = [
     button: 'Join',
     result: 'Who’s online',
     rows: ['Your teammate'],
-    run: (value, rows) => [[[...rows, value].join(', ')]],
+    run: (value, rows) => [[[value, ...rows].join(', ')]],
   },
   {
     name: 'Shared documents',

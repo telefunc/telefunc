@@ -46,6 +46,12 @@ function ExampleDemo({ example }: { example: Example }) {
     setIsRunning(false)
   }
 
+  // A changed row flashes, but not at each word of an answer
+  const getKey = (row: string, i: number) => {
+    if (example.isFixed) return i
+    return `${i}-${row}`
+  }
+
   return (
     <div className="code-demo">
       <div ref={browser} className="code-panel">
@@ -82,7 +88,7 @@ function ExampleDemo({ example }: { example: Example }) {
             .map((row, i) => ({ row, i }))
             .slice(-VISIBLE_ROWS)
             .map(({ row, i }) => (
-              <li key={i} data-new={row !== example.rows[i]}>
+              <li key={getKey(row, i)} data-new={row !== example.rows[i]}>
                 {row}
               </li>
             ))}
