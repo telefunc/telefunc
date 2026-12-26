@@ -1,0 +1,11 @@
+```ts ts-only hide-menu
+import { db, groceries } from './database'
+
+export async function onGetGroceries() {
+  return db.select().from(groceries).live() // [!code highlight]
+}
+
+export async function onAddGrocery(name: string) {
+  await db.insert(groceries).values({ name })
+}
+```

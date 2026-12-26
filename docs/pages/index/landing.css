@@ -1,0 +1,215 @@
+/*
+ * The landing page's system. One rule about color: yellow is the server. Code that runs there sits on yellow, the line
+ * that crosses to the browser is white, and everything else is neutral.
+ */
+.landing-page {
+  --server: #f7e018;
+  --server-ink: #17160c;
+  --server-ink-soft: #5b5204;
+  --crossing: #fffdf0;
+  --night: #131310;
+  --night-text: #f4f3ec;
+  --night-muted: #aaa89b;
+  --night-border: #34342e;
+
+  --gutter: clamp(20px, 4vw, 40px);
+  --section: clamp(72px, 9vw, 128px);
+
+  --text-sm: 14px;
+  --text-md: 16px;
+  --text-lg: clamp(18px, 1.6vw, 20px);
+  --text-xl: clamp(20px, 1.9vw, 24px);
+  --text-heading: clamp(32px, 4.2vw, 52px);
+  --text-code: clamp(12.5px, 3.3vw, 15px);
+  --text-display: clamp(42px, 5.7vw, 80px);
+}
+
+.landing {
+  font-size: var(--text-md);
+  line-height: 1.6;
+  color: var(--dp-color-text);
+  overflow-x: clip;
+}
+.landing :is(h1, h2, h3, p, ul, ol, dl, dd, figure, fieldset) {
+  margin: 0;
+  padding: 0;
+}
+.landing :is(ul, ol) {
+  list-style: none;
+}
+.landing fieldset {
+  min-width: 0;
+  border: 0;
+}
+.landing :is(h1, h2, h3) {
+  font-weight: 600;
+  color: var(--dp-color-heading);
+  text-wrap: balance;
+  overflow-wrap: break-word;
+}
+.landing p {
+  text-wrap: pretty;
+}
+.landing .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.landing :focus-visible,
+.landing input:focus-visible + span {
+  outline: 2px solid var(--dp-color-heading);
+  outline-offset: 2px;
+}
+
+.landing-container {
+  width: 100%;
+  max-width: calc(1280px + 2 * var(--gutter));
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+}
+.landing-section {
+  padding-block: var(--section);
+}
+.landing-head {
+  max-width: 720px;
+  margin-bottom: clamp(32px, 4vw, 56px);
+}
+.landing-head h2 {
+  font-size: var(--text-heading);
+  line-height: 1.08;
+  letter-spacing: -0.03em;
+}
+.landing-head p {
+  margin-top: 16px;
+  max-width: 56ch;
+  font-size: var(--text-lg);
+  line-height: 1.5;
+  color: var(--dp-color-muted);
+}
+
+/* Hero */
+.hero {
+  padding-top: clamp(32px, 4.5vw, 56px);
+}
+.hero-head {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  column-gap: 48px;
+  align-items: end;
+  margin-bottom: clamp(32px, 3.6vw, 48px);
+}
+.hero h1 {
+  font-size: var(--text-display);
+  line-height: 0.98;
+  letter-spacing: -0.045em;
+}
+.hero-head p {
+  font-size: var(--text-lg);
+  line-height: 1.45;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 24px;
+}
+.action {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: var(--dp-radius-md);
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--dp-color-heading);
+  box-shadow: inset 0 0 0 1px var(--dp-color-border-strong);
+  transition: background-color var(--dp-duration), transform
+    var(--dp-duration-press) var(--dp-ease-out);
+}
+.action:active {
+  transform: scale(0.98);
+}
+.action-main {
+  color: var(--dp-color-bg);
+  background: var(--dp-color-heading);
+  box-shadow: none;
+}
+@media (hover: hover) {
+  .action:hover {
+    background: var(--dp-color-surface);
+  }
+  .action-main:hover {
+    background: color-mix(
+      in srgb,
+      var(--dp-color-heading) 86%,
+      var(--dp-color-bg)
+    );
+  }
+}
+
+/* Code: on the server, black on yellow */
+.landing pre > code[data-language] {
+  font-family: var(--dp-font-mono);
+  font-size: min(var(--text-code), 13.5px);
+  line-height: 1.7;
+}
+.landing .server-code pre > code[data-language] {
+  font-size: var(--text-code);
+}
+.landing-page .landing code:not(pre > code) {
+  font-family: var(--dp-font-mono);
+  font-size: min(var(--text-code), 14px);
+}
+.server-code {
+  color: var(--server-ink);
+  background: var(--server);
+}
+.server-code pre {
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+.server-code pre [data-line] span {
+  color: inherit !important;
+}
+/* The code starts on the page's left edge */
+.server-code pre [data-line] {
+  padding-left: 0;
+}
+.server-code pre [data-line].highlighted {
+  background: none;
+}
+.server-code pre [data-line].highlighted > span,
+.server-code mark {
+  background: var(--crossing);
+}
+.side-title {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  color: var(--dp-color-muted);
+}
+.side-title strong {
+  font-weight: 600;
+  color: var(--dp-color-heading);
+}
+.server-code .side-title {
+  padding-right: 24px;
+  color: var(--server-ink-soft);
+}
+.server-code .side-title strong {
+  color: var(--server-ink);
+}
+/* Stacked: the server's block is as wide as the window, its code still starts on the page's left edge */
+@media (max-width: 1000px) {
+  .landing .server-code {
+    margin-inline: calc(-1 * var(--gutter));
+    padding-inline: var(--gutter);
+  }
+  .landing .server-code .side-title {
+    padding-right: 0;
+  }
+}

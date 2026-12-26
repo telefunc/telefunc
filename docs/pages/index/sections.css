@@ -1,0 +1,269 @@
+.landing-section-ruled {
+  position: relative;
+}
+.landing-section-ruled::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: min(1280px, 100% - 2 * var(--gutter));
+  height: 1px;
+  background: var(--dp-color-border);
+  transform: translateX(-50%);
+}
+
+/* You don't write the plumbing */
+.plumbing {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  column-gap: 48px;
+  align-items: start;
+}
+.plumbing .landing-head {
+  position: sticky;
+  top: 48px;
+  margin-bottom: 0;
+}
+.plumbing dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 4fr);
+  column-gap: 24px;
+  padding: 20px 0;
+  border-top: 1px solid var(--dp-color-border);
+}
+.plumbing dl > div:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.plumbing dt {
+  font-size: var(--text-lg);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--dp-color-heading);
+}
+.plumbing dd {
+  font-size: var(--text-lg);
+  line-height: 1.5;
+}
+
+/* The demo */
+.night {
+  color: var(--night-text);
+  background: var(--night);
+}
+.night .landing-head h2 {
+  color: var(--night-text);
+}
+.night .landing-head p {
+  color: var(--night-muted);
+}
+
+.landing .board-functions {
+  --dp-color-code-inline-bg: var(--server);
+  --dp-radius-sm: 0;
+  display: grid;
+  margin-top: clamp(40px, 5vw, 64px);
+}
+.landing .board-functions > div {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  align-items: center;
+  column-gap: 32px;
+  padding-block: 16px;
+  border-top: 1px solid var(--night-border);
+}
+.board-functions dt {
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+.board-functions dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 24px;
+  font-family: var(--dp-font-mono);
+  font-size: var(--text-sm);
+}
+.board-functions dd > span {
+  flex: 0 0 110px;
+  color: var(--night-muted);
+}
+.landing .board-functions code {
+  padding: 6px 10px;
+  color: var(--server-ink);
+}
+
+/* What do you want to keep in sync? */
+.choices li {
+  border-top: 1px solid var(--dp-color-border);
+}
+.choices li:last-child {
+  border-bottom: 1px solid var(--dp-color-border);
+}
+.landing .choices a {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 32px;
+  padding: 22px 0;
+  color: inherit;
+}
+.choices-need {
+  font-size: var(--text-xl);
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  color: var(--dp-color-heading);
+}
+.choices-answer {
+  font-weight: 600;
+  color: var(--dp-color-heading);
+  text-decoration: underline 1px var(--dp-color-border-strong);
+  text-underline-offset: 5px;
+  transition: text-decoration-color var(--dp-duration);
+}
+@media (hover: hover) {
+  .choices a:hover .choices-answer {
+    text-decoration-color: currentColor;
+  }
+}
+
+/* It joins the app you have */
+.stack {
+  display: grid;
+  gap: 32px;
+}
+.stack > div {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr);
+  align-items: baseline;
+}
+.stack dt {
+  color: var(--dp-color-muted);
+}
+.stack dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 32px;
+}
+.landing .stack a {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--text-xl);
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--dp-color-heading);
+}
+@media (hover: hover) {
+  .stack a:hover {
+    text-decoration: underline 1px;
+    text-underline-offset: 5px;
+  }
+}
+.landing .fit-limit {
+  max-width: 68ch;
+  margin-top: clamp(40px, 5vw, 64px);
+}
+.fit-limit strong {
+  color: var(--dp-color-heading);
+}
+.landing .fit-limit a {
+  color: var(--dp-color-heading);
+  text-decoration: underline 1px;
+  text-underline-offset: 3px;
+}
+
+/* Start with one function */
+.start-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 6fr);
+}
+.start-code {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding-block: clamp(48px, 7vw, 96px);
+}
+.start-code::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  right: 100%;
+  width: 50vw;
+  background: var(--server);
+}
+.start {
+  background: var(--dp-color-surface);
+}
+.start-text {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding-left: 48px;
+}
+.start-text h2 {
+  font-size: var(--text-heading);
+  line-height: 1.08;
+  letter-spacing: -0.03em;
+}
+
+.landing-footer {
+  padding-block: 32px;
+  font-size: var(--text-sm);
+  color: var(--dp-color-muted);
+}
+.landing-footer .landing-container {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px 32px;
+}
+.landing-footer nav {
+  display: flex;
+  gap: 24px;
+}
+.landing .landing-footer a {
+  color: var(--dp-color-heading);
+}
+
+@media (max-width: 1000px) {
+  .hero-head {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 20px;
+  }
+  .hero-head p {
+    max-width: 48ch;
+  }
+  .plumbing {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 40px;
+  }
+  .plumbing .landing-head {
+    position: static;
+  }
+  .start-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .start-text {
+    padding: 48px 0;
+  }
+}
+@media (max-width: 620px) {
+  .plumbing dl > div,
+  .landing .board-functions > div,
+  .stack > div {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 6px;
+  }
+  .landing .choices a {
+    flex-direction: column;
+  }
+  .board-functions dd > span {
+    flex-basis: 100%;
+  }
+  .action {
+    flex: 1 1 100%;
+    justify-content: center;
+  }
+}

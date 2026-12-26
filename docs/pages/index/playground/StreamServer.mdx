@@ -1,0 +1,8 @@
+```ts ts-only hide-menu
+export async function* onSuggestDinner() {
+  const { textStream } = streamText({ model, prompt: 'A quick dinner idea' })
+  for await (const text of textStream) {
+    yield text // [!code highlight]
+  }
+}
+```

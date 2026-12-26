@@ -10,13 +10,34 @@ import iconCloudflare from './icons/runtime/cloudflare.svg'
 import { categories, headings, headingsDetached } from './headings'
 import { PROJECT_VERSION } from './utils/PROJECT_VERSION.js'
 
+const headHtml = `<link rel="preload" href="/fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face {
+  font-family: 'Instrument Sans';
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('/fonts/instrument-sans.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('/fonts/jetbrains-mono.woff2') format('woff2');
+}
+html:root {
+  --dp-font-sans: 'Instrument Sans', 'Inter Fallback', sans-serif;
+  --dp-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+</style>`
+
 const config: Config = {
+  headHtml,
   name: 'Telefunc',
   darkMode: true,
   tocProgress: true,
   version: PROJECT_VERSION,
   url: 'https://telefunc.com',
-  tagline: 'Remote Functions.',
+  tagline: 'Realtime apps from simple functions.',
   logo,
 
   github: 'https://github.com/telefunc/telefunc',

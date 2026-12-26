@@ -1,0 +1,113 @@
+.bench {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 6fr);
+  align-items: stretch;
+}
+.bench-code {
+  position: relative;
+  display: flex;
+  align-items: center;
+  color: var(--server-ink);
+  background: var(--server);
+}
+.bench-code::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  right: 100%;
+  width: 50vw;
+  background: var(--server);
+}
+/* The line that stops the call: `id: number`, or the `if` */
+.bench-code [data-line] > span {
+  transition: background-color var(--dp-duration-reveal);
+}
+.bench[data-outcome='shield'] .bench-code [data-line]:nth-child(5) > span,
+.bench[data-outcome='abort'] .bench-code [data-line]:nth-child(7) > span,
+.bench[data-outcome='allowed'] .bench-code [data-line]:nth-child(8) > span {
+  background: var(--crossing);
+}
+
+.landing .bench-calls {
+  --dp-color-code-inline-bg: transparent;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding-left: 32px;
+}
+.bench-calls legend {
+  padding: 0;
+  margin-bottom: 8px;
+  font-weight: 600;
+  color: var(--dp-color-heading);
+}
+.bench-calls label {
+  position: relative;
+  border-top: 1px solid var(--dp-color-border);
+  cursor: pointer;
+}
+.bench-calls label:last-child {
+  border-bottom: 1px solid var(--dp-color-border);
+}
+.bench-calls input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.bench-call {
+  position: relative;
+  display: grid;
+  gap: 2px;
+  padding: 16px 0 16px 32px;
+}
+/* The radio button */
+.bench-call::before {
+  content: '';
+  position: absolute;
+  top: 20px;
+  left: 1px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px var(--dp-color-border-strong);
+  transition: box-shadow var(--dp-duration);
+}
+.bench-calls input:checked + .bench-call::before {
+  box-shadow: inset 0 0 0 5px var(--dp-color-heading);
+}
+.bench-who {
+  color: var(--dp-color-muted);
+}
+.landing .bench-call code {
+  margin-left: -6px;
+  color: var(--dp-color-heading);
+}
+.bench-result {
+  display: grid;
+  max-height: 0;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity var(--dp-duration-reveal);
+}
+.bench-result strong {
+  color: var(--dp-color-heading);
+}
+.bench-calls input:checked + .bench-call .bench-result {
+  max-height: none;
+  padding-top: 4px;
+  opacity: 1;
+}
+.bench-calls input:checked + .bench-call .bench-who {
+  color: var(--dp-color-heading);
+  font-weight: 600;
+}
+@media (max-width: 1000px) {
+  .bench {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 32px;
+  }
+  .landing .bench-calls {
+    padding-left: 0;
+  }
+}

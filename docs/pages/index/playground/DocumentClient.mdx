@@ -1,0 +1,5 @@
+```ts ts-only hide-menu
+const doc = await onOpenNote()
+const text = doc.getText('note')
+text.observe(() => render(text.toString()))
+```
