@@ -121,7 +121,7 @@ function cascadeChanges(
       const { column } = key
       assert(column !== undefined)
       for (const image of images) {
-        const old = rowOf(table.columns.map((c, i) => [c.name, (image as unknown[])[i] ?? null]))
+        const old = rowOf(table.columns.map((c, i) => [c.name, image[i] ?? null]))
         if (write === 'delete') changes.push({ table: table.id, kind: 'delete', old })
         else {
           const { [column]: _, ...kept } = old

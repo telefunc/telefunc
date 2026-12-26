@@ -175,6 +175,7 @@ const MEMBER_TEXT: Column = {
   base: ['pg_catalog', 'text'],
   orderableText: false,
   deterministic: true,
+  generated: false,
 }
 
 /** The text Postgres receives for a bound parameter, or `undefined` when it isn't a plain scalar. */

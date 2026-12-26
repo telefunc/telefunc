@@ -403,7 +403,7 @@ function tableOf(t: CatalogRow['tables'][number], cOrdering: boolean): Table {
       ...(baseName === 'bpchar' && typmod >= 4 ? { charLength: typmod - 4 } : {}),
       deterministic,
       orderableText: ['C', 'POSIX', 'ucs_basic'].includes(collation) || (collation === 'default' && cOrdering),
-      ...(generated ? { generated: true as const } : {}),
+      generated,
     }),
   )
   /** Whether a `BEFORE` row trigger on `event` may change the row. */
@@ -431,7 +431,7 @@ function tableOf(t: CatalogRow['tables'][number], cOrdering: boolean): Table {
     descendants: [],
     partitionKey: new Set(t.partitionKey ?? []),
     updateChangesOtherColumns: changesRow(TRIGGER_UPDATE),
-    ...(changesRow(TRIGGER_INSERT) ? { insertChangesOtherColumns: true as const } : {}),
+    insertChangesOtherColumns: changesRow(TRIGGER_INSERT),
   }
 }
 
@@ -449,10 +449,10 @@ function triggerAndRuleWrites(
     for (const [bit, write] of TRIGGER_EVENTS) if (type & bit) writes.push([write, written])
   }
   for (const [event, definition] of t.rules ?? []) {
-    // Printed for the loading session: its `search_path` resolves them.
     // The query leaves out `SELECT` rules, a view's.
     const write = RULE_EVENTS[event]
     assert(write)
+    // Printed for the loading session: its `search_path` resolves them.
     writes.push([write, tablesWrittenByRule(definition, catalog)])
   }
   return writes

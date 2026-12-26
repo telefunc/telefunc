@@ -1,5 +1,6 @@
 export { Tally }
 
+import { getOrCreate } from 'telefunc/__internal'
 import type { Column } from '../core/catalog.js'
 import { compareValues, tupleKey, valueKey, type HiddenValue } from '../core/types.js'
 import { PRECISION_BUDGET, type Row, type Rows } from '../core/vocabulary.js'
@@ -293,12 +294,7 @@ class Tally {
   }
 
   private groupAt(key: string, texts: (string | null)[]): Group {
-    let group = this.groups.get(key)
-    if (!group) {
-      group = { texts, counts: new Map() }
-      this.groups.set(key, group)
-    }
-    return group
+    return getOrCreate(this.groups, key, () => ({ texts, counts: new Map() }))
   }
 
   private countAt({ group, entry, source, texts }: Place): Count {

@@ -1,5 +1,6 @@
 export { LiveRead }
 
+import { getOrCreate } from 'telefunc/__internal'
 import type { Column } from '../core/catalog.js'
 import { compareValues, paramText, tupleKey, valueKey, type HiddenValue } from '../core/types.js'
 import { PRECISION_BUDGET, type Change, type Row, type Rows } from '../core/vocabulary.js'
@@ -281,11 +282,8 @@ class LiveRead {
   private resultOf(rows: HiddenValue[][], seedRow: (string | null)[] | undefined): Result {
     const { sort, aliases, hiddenColumns, distinct } = this.shape
     const keyed = new Map<number, Set<string | null | undefined>>()
-    const values = (hidden: number) => {
-      let keys = keyed.get(hidden)
-      if (!keys) keyed.set(hidden, (keys = keysOf(rows, hidden, hiddenColumns[hidden]?.column)))
-      return keys
-    }
+    const values = (hidden: number) =>
+      getOrCreate(keyed, hidden, () => keysOf(rows, hidden, hiddenColumns[hidden]?.column))
     const sortTexts = (row: HiddenValue[] | undefined) => (row && sort ? sort.map((k) => row[k.hidden]) : undefined)
     return {
       ...this.pageOf(rows.length),

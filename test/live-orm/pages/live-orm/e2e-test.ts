@@ -120,11 +120,9 @@ async function readFetches(p: Page): Promise<Fetches> {
 }
 
 /** Waits until each list has completed at least the given number of fetches. */
-async function waitForFetches(p: Page, atLeast: Partial<Fetches>): Promise<Fetches> {
-  let fetches = {} as Fetches
+async function waitForFetches(p: Page, atLeast: Partial<Fetches>): Promise<void> {
   await autoRetry(async () => {
-    fetches = await readFetches(p)
+    const fetches = await readFetches(p)
     for (const [list, count] of Object.entries(atLeast)) expect(fetches[list as List]).greaterThanOrEqual(count)
   })
-  return fetches
 }

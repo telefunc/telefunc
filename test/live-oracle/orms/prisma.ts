@@ -111,8 +111,7 @@ function createPrisma(pool: pg.Pool, transport?: BroadcastTransport): OrmDriver 
           updatedAt: date,
         }),
       updateText: ({ todo, text }) => Todo.where({ id: todo }).updateAll({ text }),
-      toggleDone: ({ todo }) =>
-        db.execute(db.raw.sql`update todos set done = not done where id = ${todo}`.affectedCount().build()),
+      toggleDone: ({ todo }) => raw(db.raw.sql`update todos set done = not done where id = ${todo}`),
       updatePriority: ({ todo, value, date }) =>
         Todo.where({ id: todo }).updateAll({ priority: value % 5, updatedAt: date }),
       moveTodo: ({ todo, otherUser }) => Todo.where({ id: todo }).updateAll({ userId: otherUser }),
@@ -121,16 +120,12 @@ function createPrisma(pool: pg.Pool, transport?: BroadcastTransport): OrmDriver 
       deleteTag: ({ tag }) => Tag.where({ id: tag }).deleteAll(),
       renameUser: ({ user, text, value }) => User.where({ id: user }).updateAll({ name: text, team: (value % 3) + 1 }),
       upsertTodo: ({ todo, user, text }) => Todo.upsert({ create: { id: todo, userId: user, text }, update: { text } }),
-      rawBump: ({ user }) =>
-        db.execute(
-          db.raw.sql`update todos set priority = priority + 1 where user_id = ${user}`.affectedCount().build(),
-        ),
+      rawBump: ({ user }) => raw(db.raw.sql`update todos set priority = priority + 1 where user_id = ${user}`),
       // 2^53, 2^53 + 1 or 2^53 + 2: the first two are one float8.
       setGauge: ({ value }) =>
-        db.execute(
-          db.raw.sql`update gauges set value = ${String(2 ** 53)}::numeric + ${value % 3} where id = ${(value % 2) + 1}`
-            .affectedCount()
-            .build(),
+        raw(
+          db.raw
+            .sql`update gauges set value = ${String(2 ** 53)}::numeric + ${value % 3} where id = ${(value % 2) + 1}`,
         ),
       txCommit: ({ todo, user, text }) =>
         db.transaction(async (tx: any) => {
@@ -145,11 +140,9 @@ function createPrisma(pool: pg.Pool, transport?: BroadcastTransport): OrmDriver 
           })
           .catch((err: unknown) => rolledBack(err)),
       insertSelect: ({ user }) =>
-        db.execute(
+        raw(
           db.raw
-            .sql`insert into tags (todo_id, name) select id, 'copied' from todos where user_id = ${user} order by id limit 1`
-            .affectedCount()
-            .build(),
+            .sql`insert into tags (todo_id, name) select id, 'copied' from todos where user_id = ${user} order by id limit 1`,
         ),
       deleteUser: ({ user }) => User.where({ id: user }).deleteAll(),
       insertUser: ({ text, value }) => User.create({ name: text, team: (value % 3) + 1 }),

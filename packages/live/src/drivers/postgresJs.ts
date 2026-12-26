@@ -176,14 +176,18 @@ function capturePostgresJs(sql: PostgresJs, live: LiveDatabase): void {
   sql.reserve = () => {
     const reserving = reserve()
     // Before the caller gets it.
-    reserving.then(
-      (reserved) => {
-        if (target.connection) live.session(reserved).sharesConnection(live.session(target.connection))
-        captureOn(reserved, { ...target, sql: reserved, connection: reserved, shared: false }, targets)
-      },
-      () => {},
-    )
+    void captureReserved(reserving)
     return reserving
+  }
+  async function captureReserved(reserving: Promise<Reserved>): Promise<void> {
+    let reserved: Reserved
+    try {
+      reserved = await reserving
+    } catch {
+      return
+    }
+    if (target.connection) live.session(reserved).sharesConnection(live.session(target.connection))
+    captureOn(reserved, { ...target, sql: reserved, connection: reserved, shared: false }, targets)
   }
 }
 
@@ -251,14 +255,7 @@ function captureQueries(query: Query): WeakMap<object, Target> {
     if (!target || this.executed || OURS in this) return handle.call(this)
     // postgres.js 3 sends the `BEGIN` of `sql.begin()` through `sql`, before its transaction has a connection: the
     // transaction records it, and its statements load no catalog.
-    if (this.options.onexecute)
-      return tracked(
-        target,
-        target.live.ready(target.connection ?? {}, oursOn(target.sql), target.shared).then(
-          () => handle.call(this),
-          (err) => this.reject(err),
-        ),
-      )
+    if (this.options.onexecute) return tracked(target, beginOnceReady(this, target))
     this.executed = true
     const { connection } = target
     return tracked(
@@ -267,6 +264,14 @@ function captureQueries(query: Query): WeakMap<object, Target> {
         ? turns.take(connection, (planned) => run(this, target, planned))
         : run(this, target),
     )
+  }
+  async function beginOnceReady(begin: Query, { live, connection = {}, sql, shared }: Target): Promise<void> {
+    try {
+      await live.ready(connection, oursOn(sql), shared)
+    } catch (err) {
+      return begin.reject(err as Error)
+    }
+    return handle.call(begin)
   }
   Object.defineProperty(query, TARGETS, { value: targets })
   return targets
@@ -531,14 +536,16 @@ async function runSteps(query: Query, steps: string[], { live, sql, connection, 
     throwIfCancelled(query)
     // Stopped between two statements, a transaction of the app's would keep the first ones.
     const stoppable = !live.session(target).isOpen()
-    const results = await inOneTransaction(live, target, steps, (step) => {
+    const results = await inOneTransaction(live, target, steps, async (step) => {
       if (stoppable && step !== 'ROLLBACK') throwIfCancelled(query)
       const sent = on.unsafe(step)
       Object.defineProperty(sent, STEP, { value: true })
       running = sent
-      const ended = () => (running = undefined)
-      sent.then(ended, ended)
-      return sent
+      try {
+        return await sent
+      } finally {
+        running = undefined
+      }
     })
     // On postgres.js 4, one result for each statement.
     query.resolve(query.built === undefined ? asOneText(results) : results)

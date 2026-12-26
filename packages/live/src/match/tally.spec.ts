@@ -13,6 +13,7 @@ const userId: Column = {
   base: ['pg_catalog', 'int4'],
   orderableText: true,
   deterministic: true,
+  generated: false,
 }
 const priority: Column = { ...userId, name: 'priority' }
 const todos = { name: 'todos' } as Alias

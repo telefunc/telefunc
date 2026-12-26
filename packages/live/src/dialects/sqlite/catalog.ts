@@ -128,7 +128,7 @@ function columnOf(
     // `RTRIM` and collations of the app's call different strings equal in ways the matcher doesn't reproduce.
     deterministic: !text || collation === undefined || collation === 'binary' || nocase,
     ...(nocase && text ? { fold: 'ascii' as const } : {}),
-    ...(generated ? { generated: true as const } : {}),
+    generated,
   }
 }
 
@@ -253,6 +253,7 @@ function tableOf(t: CatalogRow['tables'][number], definition: Definition | undef
     partitionKey: new Set(),
     references: [],
     updateChangesOtherColumns: false,
+    insertChangesOtherColumns: false,
     conflictReplace: definition?.conflictReplace !== false,
     failKeepsChanges: definition?.conflictFail !== false,
     virtual: definition?.kind === 'virtual',

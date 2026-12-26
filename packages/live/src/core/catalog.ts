@@ -40,7 +40,7 @@ type Column = {
   /** Text compares as if its ASCII letters were lower case (SQLite's `NOCASE`). */
   fold?: 'ascii'
   /** Computed from the row's other columns (`GENERATED ALWAYS AS`): an `UPDATE` changes it without assigning it. */
-  generated?: true
+  generated: boolean
 }
 
 type Table = {
@@ -85,7 +85,7 @@ type Table = {
   updateChangesOtherColumns: boolean
   /** Postgres: a `BEFORE INSERT` row trigger may change any column, which it does to a row an `UPDATE` moves to another
    *  partition too. */
-  insertChangesOtherColumns?: true
+  insertChangesOtherColumns: boolean
   /** SQLite: a constraint's conflict clause is `REPLACE`, so a write may delete the rows it conflicts with. */
   conflictReplace?: boolean
   /** SQLite: the tables its triggers may write with `REPLACE`, which deletes rows without firing their triggers (while
