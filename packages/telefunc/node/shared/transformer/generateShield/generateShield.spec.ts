@@ -159,11 +159,12 @@ describe('main shield — scalar & leaf types', () => {
   it('primitives & built-in special types (boolean, Date, File, Blob, ReadableStream, any, unknown)', async () => {
     const code = `export function onLeaf(
   a: boolean, b: Date, c: File, d: Blob, e: ReadableStream, f: any, g: unknown,
+  h: ReadableStream<Uint8Array<ArrayBuffer>>,
 ) {}`
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
-      __applyShield(onLeaf, [__telefunc_t.boolean, __telefunc_t.date, __telefunc_t.file, __telefunc_t.blob, __telefunc_t.readableStream, __telefunc_t.any, __telefunc_t.any]);
+      __applyShield(onLeaf, [__telefunc_t.boolean, __telefunc_t.date, __telefunc_t.file, __telefunc_t.blob, __telefunc_t.readableStream, __telefunc_t.any, __telefunc_t.any, __telefunc_t.readableStream]);
       "
     `)
   })

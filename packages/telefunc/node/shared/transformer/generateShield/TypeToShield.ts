@@ -78,6 +78,8 @@ type SimpleType<T, Acc extends any[] = []> = [T] extends [never]
   ? ShieldRes<'__telefunc_t.blob', Acc>
   : Equals<T, ReadableStream<Uint8Array>> extends true
   ? ShieldRes<'__telefunc_t.readableStream', Acc>
+  : Equals<T, ReadableStream<Uint8Array<ArrayBuffer>>> extends true
+  ? ShieldRes<'__telefunc_t.readableStream', Acc>
   : Equals<T, ReadableStream> extends true
   ? ShieldRes<'__telefunc_t.readableStream', Acc>
   : T extends (...args: any[]) => any
