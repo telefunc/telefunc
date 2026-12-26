@@ -911,6 +911,24 @@ describe('a live read filtering a column of an extension string type', () => {
   })
 })
 
+describe('a live read joining through a nullable uuid column', () => {
+  it('goes stale on the first partner of a row, beside a row whose uuid is NULL', async () => {
+    const pglite = await emptyPGlite()
+    await pglite.exec(`create table projects (id uuid primary key, name text);
+      create table tasks (id int primary key, owner int, project_id uuid);
+      insert into tasks values (1, 1, null), (2, 1, 'a0000000-0000-0000-0000-000000000000')`)
+    livePostgresOf(pglite, {})
+    const read = await watched(
+      pglite,
+      'select t.id, p.name from tasks t join projects p on p.id = t.project_id where t.owner = 1',
+    )
+    expect(read.rows).toEqual([])
+    await written(pglite, "insert into projects values ('A0000000-0000-0000-0000-000000000000', 'one')")
+    expect(read.stale()).toBe(1)
+    await pglite.close()
+  })
+})
+
 describe('a live read of a table without columns', () => {
   it('goes stale on each row written to it', async () => {
     const pglite = await emptyPGlite()

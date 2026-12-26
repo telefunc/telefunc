@@ -393,10 +393,16 @@ function textOf(value: unknown): HiddenValue {
 /** A seed column's JSON array as keys; `undefined` when there was no row to carry it, or too many values. */
 function seedKeys(text: string | null | undefined, column: Column): Set<string | undefined> | undefined {
   if (typeof text !== 'string') return undefined
-  const values = JSON.parse(text) as (string | number)[]
+  const values = JSON.parse(text) as (string | number | null)[]
   if (values.length > SEED_LIMIT) return undefined
-  // A number is a value of another class than the column's (`Dialect.text()`): no value known as text equals it.
-  return new Set(values.map((v) => (typeof v === 'number' ? undefined : valueKey(v, column))))
+  const keys = new Set<string | undefined>()
+  for (const value of values) {
+    // `NULL` joins nothing.
+    if (value === null) continue
+    // A number is a value of another class than the column's (`Dialect.text()`): no value known as text equals it.
+    keys.add(typeof value === 'number' ? undefined : valueKey(value, column))
+  }
+  return keys
 }
 
 /** Nothing the statement uses changed. */
