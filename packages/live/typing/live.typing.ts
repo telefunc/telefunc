@@ -1,5 +1,6 @@
-// Type checks of the public API, run by `pnpm run test:types`: each `.live()` is typed by its ORM's own rows, and
-// forgetting it is a compile error where the client consumes the telefunction.
+// Type checks of the public API, run by `pnpm run test:types`, and on TypeScript 6 by `pnpm run test:released-api`: each
+// `.live()` is typed by its ORM's own rows, and forgetting it is a compile error where the client consumes the
+// telefunction.
 
 import type { D1Database } from '@cloudflare/workers-types'
 import { defineContract, postgres17, postgresDriver } from '@prisma/orm-postgres/contract-builder'

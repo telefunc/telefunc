@@ -93,7 +93,7 @@ interface LiveSelectHKT extends PgSelectHKTBase {
   >
 }
 
-type LiveSelect<
+interface LiveSelect<
   TTableName extends string | undefined,
   TSelection extends ColumnsSelection,
   TSelectMode extends SelectMode,
@@ -104,17 +104,30 @@ type LiveSelect<
   TExcludedMethods extends string = never,
   TResult extends any[] = SelectResult<TSelection, TSelectMode, TNullabilityMap>[],
   TSelectedFields extends ColumnsSelection = BuildSubquerySelection<TSelection, TNullabilityMap>,
-> = PgSelectBase<
-  TTableName,
-  TSelection,
-  TSelectMode,
-  TNullabilityMap,
-  TDynamic,
-  TExcludedMethods,
-  TResult,
-  TSelectedFields
-> & {
-  readonly _: { readonly hkt: LiveSelectHKT }
+> extends PgSelectBase<
+    TTableName,
+    TSelection,
+    TSelectMode,
+    TNullabilityMap,
+    TDynamic,
+    TExcludedMethods,
+    TResult,
+    TSelectedFields
+  > {
+  // Without Drizzle's own `hkt`: with both, TypeScript 6 and older find a chain "excessively deep".
+  readonly _: Omit<
+    PgSelectBase<
+      TTableName,
+      TSelection,
+      TSelectMode,
+      TNullabilityMap,
+      TDynamic,
+      TExcludedMethods,
+      TResult,
+      TSelectedFields
+    >['_'],
+    'hkt'
+  > & { readonly hkt: LiveSelectHKT }
   /** Runs the query like `await` does, and also makes its result live: the client fetches it again when a committed
    *  write changes what it read. */
   live(): Promise<Live<TResult>>
@@ -180,7 +193,7 @@ interface LiveSqliteSelectHKT extends SQLiteSelectHKTBase {
   >
 }
 
-type LiveSqliteSelect<
+interface LiveSqliteSelect<
   TTableName extends string | undefined,
   Kind extends 'sync' | 'async',
   RunResult,
@@ -193,19 +206,34 @@ type LiveSqliteSelect<
   TExcludedMethods extends string = never,
   TResult extends any[] = SelectResult<TSelection, TSelectMode, TNullabilityMap>[],
   TSelectedFields extends ColumnsSelection = BuildSubquerySelection<TSelection, TNullabilityMap>,
-> = SQLiteSelectBase<
-  TTableName,
-  Kind,
-  RunResult,
-  TSelection,
-  TSelectMode,
-  TNullabilityMap,
-  TDynamic,
-  TExcludedMethods,
-  TResult,
-  TSelectedFields
-> & {
-  readonly _: { readonly hkt: LiveSqliteSelectHKT }
+> extends SQLiteSelectBase<
+    TTableName,
+    Kind,
+    RunResult,
+    TSelection,
+    TSelectMode,
+    TNullabilityMap,
+    TDynamic,
+    TExcludedMethods,
+    TResult,
+    TSelectedFields
+  > {
+  // Without Drizzle's own `hkt`, as above.
+  readonly _: Omit<
+    SQLiteSelectBase<
+      TTableName,
+      Kind,
+      RunResult,
+      TSelection,
+      TSelectMode,
+      TNullabilityMap,
+      TDynamic,
+      TExcludedMethods,
+      TResult,
+      TSelectedFields
+    >['_'],
+    'hkt'
+  > & { readonly hkt: LiveSqliteSelectHKT }
   /** Runs the query like `await` does, and also makes its result live: the client fetches it again when a committed
    *  write changes what it read. */
   live(): Promise<Live<TResult>>
