@@ -8,9 +8,10 @@
 //
 // Run by hand (no CI job does), in this folder, once `pnpm run build` ran at the root:
 //
-//   ORM=drizzle|kysely|prisma DB=pglite|pg|sqlite PG=17|18 PG_PORT=<port> PG_DATABASE=postgres SEED=1 STEPS=300
+//   ORM=drizzle|kysely|prisma DB=pglite|pg PG=17|18 PG_PORT=<port> PG_DATABASE=postgres SEED=1 STEPS=300
 //   CHURN=1 SERVERS=2 ROLES=1 SHAPES=byUser,recent DRIVER=pg|postgres-js|postgres-js-3 node --expose-gc oracle.ts
 //
+// ORM=prisma runs on DB=pg and DB=node.
 // DB=sqlite (ORM=drizzle or kysely): better-sqlite3, in memory, with the SQLite lane's own tables (sqliteSchema.ts).
 // DB=bun (ORM=drizzle, run by `bun oracle.ts`): bun:sqlite instead. DB=d1 (ORM=drizzle): miniflare's D1.
 // DB=node (ORM=prisma): Prisma 8 on node:sqlite, which opens its own connections on a file.
@@ -56,6 +57,16 @@ import { staleSignals } from '../../packages/live/dist/live/staleSignals.js'
 const ORM = process.env.ORM ?? 'drizzle'
 const DB = process.env.DB ?? 'pglite'
 const DRIVER = process.env.DRIVER ?? 'pg'
+const ORMS: Record<string, string[]> = {
+  pg: ['drizzle', 'kysely', 'prisma'],
+  pglite: ['drizzle', 'kysely'],
+  sqlite: ['drizzle', 'kysely'],
+  bun: ['drizzle'],
+  d1: ['drizzle'],
+  libsql: ['drizzle'],
+  node: ['prisma'],
+}
+assert(ORMS[DB]?.includes(ORM), `ORM=${ORM} doesn't run on DB=${DB}. Its ORMs: ${ORMS[DB]?.join(', ')}.`)
 const SEED = Number(process.env.SEED ?? 1)
 const STEPS = Number(process.env.STEPS ?? 300)
 /** SQLite, which runs each statement as it's called. */
