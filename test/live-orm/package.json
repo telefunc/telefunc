@@ -9,7 +9,11 @@
   "dependencies": {
     "@electric-sql/pglite": "0.5.16",
     "@electric-sql/pglite-socket": "0.2.19",
-    "@prisma/orm-postgres": "8.0.0-rc.23",
+    "@prisma/orm-family-sql": "8.0.1",
+    "@prisma/orm-framework": "8.0.1",
+    "@prisma/orm-postgres": "8.0.1",
+    "@prisma/orm-target-postgres": "8.0.1",
+    "@prisma/orm-toolchain": "8.0.1",
     "@tanstack/react-query": "^5.95.2",
     "@telefunc/live": "workspace:*",
     "@types/better-sqlite3": "^9.6.0",

@@ -136,7 +136,7 @@ function createPrismaSqlite(path: string): OrmDriver {
           update: { text },
         }),
       upsertSetting: ({ value }) =>
-        Setting.upsert({ create: { name: `s${value % 5}`, value }, update: { value }, conflictOn: { name: true } }),
+        Setting.upsert({ create: { name: `s${value % 5}`, value }, update: { value }, conflictOn: ['name'] }),
       rawBump: ({ user }) => raw(db.raw.sql`update todos set priority = priority + 1 where user_id = ${user}`),
       insertSelect: ({ user }) =>
         raw(

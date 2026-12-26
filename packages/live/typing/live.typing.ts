@@ -2,11 +2,11 @@
 // forgetting it is a compile error where the client consumes the telefunction.
 
 import type { D1Database } from '@cloudflare/workers-types'
-import { defineContract } from '@prisma/orm-postgres/contract-builder'
+import { defineContract, postgres17, postgresDriver } from '@prisma/orm-postgres/contract-builder'
 import type { Collection } from '@prisma/orm-postgres/orm-client'
 import postgres from '@prisma/orm-postgres/runtime'
 import { contractFromJson } from '@prisma/orm-postgres/static'
-import { defineContract as defineSqliteContract } from '@prisma/orm-sqlite/contract-builder'
+import { defineContract as defineSqliteContract, sqlite3_39, sqliteDriver } from '@prisma/orm-sqlite/contract-builder'
 import sqlite from '@prisma/orm-sqlite/runtime'
 import { eq } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
@@ -182,22 +182,25 @@ async function prismaSteps() {
   same<typeof inTransaction, Live<Todo[]>>(true)
 }
 // A real contract: `select()` keeps what the steps before it typed, an included relation and an order.
-const notesContract = defineContract({}, ({ field, model, type, rel }) => ({
-  models: {
-    Todo: model('Todo', {
-      fields: { id: field.column(type.Int()).id(), text: field.column(type.String()) },
-      relations: { notes: rel.hasMany('Note', { by: 'todoId' }) },
-    }).sql({ table: 'todos' }),
-    Note: model('Note', {
-      fields: {
-        id: field.column(type.Int()).id(),
-        todoId: field.column(type.Int()),
-        text: field.column(type.String()),
-      },
-      relations: { todo: rel.belongsTo('Todo', { from: 'todoId', to: 'id' }) },
-    }).sql({ table: 'notes' }),
-  },
-}))
+const notesContract = defineContract(
+  { requiredCapabilities: [...postgres17, ...postgresDriver] },
+  ({ field, model, type, rel }) => ({
+    models: {
+      Todo: model('Todo', {
+        fields: { id: field.column(type.Int()).id(), text: field.column(type.String()) },
+        relations: { notes: rel.hasMany('Note', { by: 'todoId' }) },
+      }).sql({ table: 'todos' }),
+      Note: model('Note', {
+        fields: {
+          id: field.column(type.Int()).id(),
+          todoId: field.column(type.Int()),
+          text: field.column(type.String()),
+        },
+        relations: { todo: rel.belongsTo('Todo', { from: 'todoId', to: 'id' }) },
+      }).sql({ table: 'notes' }),
+    },
+  }),
+)
 const rawNotes = postgres({ contract: notesContract, pg: pool })
 const liveNotes = livePrisma(rawNotes, pool)
 async function prismaSelectKeepsSteps() {
@@ -233,22 +236,25 @@ async function prismaScope() {
   if (unwrappedTodos) await unwrappedTodos.where({}).live()
 }
 // On SQLite, `db.orm` holds the models, typed by `@prisma/orm-sqlite`'s own types.
-const sqliteNotes = defineSqliteContract({}, ({ field, model, type, rel }) => ({
-  models: {
-    Todo: model('Todo', {
-      fields: { id: field.column(type.Int()).id(), text: field.column(type.String()) },
-      relations: { notes: rel.hasMany('Note', { by: 'todoId' }) },
-    }).sql({ table: 'todos' }),
-    Note: model('Note', {
-      fields: {
-        id: field.column(type.Int()).id(),
-        todoId: field.column(type.Int()),
-        text: field.column(type.String()),
-      },
-      relations: { todo: rel.belongsTo('Todo', { from: 'todoId', to: 'id' }) },
-    }).sql({ table: 'notes' }),
-  },
-}))
+const sqliteNotes = defineSqliteContract(
+  { requiredCapabilities: [...sqlite3_39, ...sqliteDriver] },
+  ({ field, model, type, rel }) => ({
+    models: {
+      Todo: model('Todo', {
+        fields: { id: field.column(type.Int()).id(), text: field.column(type.String()) },
+        relations: { notes: rel.hasMany('Note', { by: 'todoId' }) },
+      }).sql({ table: 'todos' }),
+      Note: model('Note', {
+        fields: {
+          id: field.column(type.Int()).id(),
+          todoId: field.column(type.Int()),
+          text: field.column(type.String()),
+        },
+        relations: { todo: rel.belongsTo('Todo', { from: 'todoId', to: 'id' }) },
+      }).sql({ table: 'notes' }),
+    },
+  }),
+)
 const rawSqlite = sqlite({ contract: sqliteNotes, path: 'app.db' })
 const liveSqlite = onSqlite.livePrisma(rawSqlite, 'app.db')
 // @ts-expect-error On SQLite, `livePrisma()` comes from `@telefunc/live/prisma/sqlite`.
