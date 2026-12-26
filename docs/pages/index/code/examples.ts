@@ -24,9 +24,13 @@ type Example = {
   button: string
   result: string
   rows: string[]
-  /** The new row, or what it shows over time */
-  getRow: (value: string) => string | string[]
+  /** The answer doesn't depend on the value, so the visitor can't change it */
+  isFixed?: true
+  /** The rows after the call, and again each time the server sends more */
+  run: (value: string, rows: string[]) => string[][]
 }
+
+const addRow: Example['run'] = (value, rows) => [[...rows, value]]
 
 const examples: Example[] = [
   {
@@ -39,7 +43,7 @@ const examples: Example[] = [
     button: 'Add',
     result: 'Todos in your database',
     rows: ['Update the pricing page', 'Reply to the new customer'],
-    getRow: (value) => value,
+    run: addRow,
   },
   {
     name: 'Live data',
@@ -51,7 +55,7 @@ const examples: Example[] = [
     button: 'Add',
     result: 'What everyone sees',
     rows: ['Reply to the new customer', 'Send the invoice'],
-    getRow: (value) => value,
+    run: addRow,
   },
   {
     name: 'Presence',
@@ -63,7 +67,7 @@ const examples: Example[] = [
     button: 'Join',
     result: 'Who’s online',
     rows: ['Your teammate'],
-    getRow: (value) => value,
+    run: (value, rows) => [[[...rows, value].join(', ')]],
   },
   {
     name: 'Shared documents',
@@ -75,7 +79,7 @@ const examples: Example[] = [
     button: 'Write',
     result: 'The document on every screen',
     rows: ['The new version goes out on Friday.'],
-    getRow: (value) => value,
+    run: addRow,
   },
   {
     name: 'AI answers',
@@ -87,9 +91,10 @@ const examples: Example[] = [
     button: 'Ask',
     result: 'The answer, word by word',
     rows: [],
-    getRow: () => {
+    isFixed: true,
+    run: () => {
       const words = 'The invoice export. Most customers asked for it.'.split(' ')
-      return words.map((_, i) => words.slice(0, i + 1).join(' '))
+      return words.map((_, i) => [words.slice(0, i + 1).join(' ')])
     },
   },
   {
@@ -102,6 +107,6 @@ const examples: Example[] = [
     button: 'Send',
     result: 'What the server sends back',
     rows: [],
-    getRow: (value) => `Got “${value}”`,
+    run: (value, rows) => addRow(`Got “${value}”`, rows),
   },
 ]

@@ -86,5 +86,5 @@ function BoardDemo({ cardId, isTour, onOpenCard }: DemoProps) {
 }
 
 function getCursorOnCard(column: number, row: number): CursorPosition {
-  return { x: (column + 0.62) / columns.length, y: 0.2 + row * 0.235, isScripted: true }
+  return { x: (column + 0.62) / columns.length, y: 0.2 + row * 0.2875, isScripted: true }
 }

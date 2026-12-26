@@ -260,7 +260,7 @@
 }
 
 .cursor {
-  --person: #6e56cf;
+  --person: var(--teammate);
   position: absolute;
   z-index: 11;
   top: 0;
@@ -386,12 +386,14 @@
   outline: 1px solid var(--dp-color-muted);
 }
 .document-selection {
-  --person: #8a73ea;
+  --person: var(--teammate);
+  --caret: var(--teammate);
   --person-text: #fff;
   color: transparent;
 }
-.document-selection[data-person='0'] {
+.document-selection[data-person='you'] {
   --person: var(--brand);
+  --caret: var(--brand-strong);
   --person-text: #17160c;
 }
 .document-selection mark {
@@ -415,7 +417,7 @@
   width: 2px;
   height: 24px;
   border-radius: 1px;
-  background: var(--person);
+  background: var(--caret);
 }
 .document-caret span {
   position: absolute;

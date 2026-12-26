@@ -2,4 +2,8 @@
 export async function onGetTodos() {
   return await db.select().from(todos).live()
 }
+
+export async function onAddTodo(text: string) {
+  await db.insert(todos).values({ text })
+}
 ```

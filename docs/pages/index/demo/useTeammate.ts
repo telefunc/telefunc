@@ -11,7 +11,9 @@ const IDLE_TIME = 6000
 type DemoProps = {
   cardId: string
   isTour: boolean
-  onOpenCard: (id: string) => void
+  /** Whether the document takes the focus, which the card had */
+  isFocused: boolean
+  onOpenCard: (id: string, isKeyboard?: boolean) => void
   /** Called when the teammate has shown everything */
   onEnd: () => void
 }
@@ -30,6 +32,7 @@ function useTeammate(ref: RefObject<Element | null>, act: Act, onEnd: () => void
     const touch = () => {
       lastTouched = Date.now()
     }
+    const isWatching = () => Date.now() - lastTouched > IDLE_TIME
     const events = new AbortController()
     for (const event of ['pointermove', 'pointerdown', 'keydown']) {
       element.addEventListener(event, touch, { signal: events.signal })
@@ -37,9 +40,11 @@ function useTeammate(ref: RefObject<Element | null>, act: Act, onEnd: () => void
     const play = async () => {
       await wait(1200)
       while (!events.signal.aborted) {
-        const isWatching = Date.now() - lastTouched > IDLE_TIME
-        if (isWatching && (await latest.current.act()) !== 'end') continue
-        if (isWatching && !events.signal.aborted) latest.current.onEnd()
+        if (isWatching()) {
+          const result = await latest.current.act()
+          if (result !== 'end') continue
+          if (isWatching() && !events.signal.aborted) latest.current.onEnd()
+        }
         await wait(500)
       }
     }

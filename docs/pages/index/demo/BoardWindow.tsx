@@ -1,7 +1,7 @@
 export { BoardWindow }
 export type { CursorPosition }
 
-import React, { forwardRef, useRef, useState } from 'react'
+import React, { forwardRef, useId, useRef, useState } from 'react'
 import { Cursor } from './Cursor'
 import { type Board, type Move, cards, columns, find } from './board'
 import { Window } from './Window'
@@ -25,13 +25,14 @@ type Props = {
   otherCursor: CursorPosition | null
   otherPerson: string
   onMove: (move: Move) => void
-  onOpen: (id: string) => void
+  onOpen: (id: string, isKeyboard?: boolean) => void
   onCursor: (cursor: CursorPosition | null) => void
 }
 
 const BoardWindow = forwardRef<HTMLDivElement, Props>(function BoardWindow(props, ref) {
   const { name, board, openedId, isPressed, carried, ownCursor, otherCursor, otherPerson, onMove, onOpen, onCursor } =
     props
+  const hintId = useId()
   const boardRef = useRef<HTMLDivElement>(null)
   const [drag, setDrag] = useState<Drag | null>(null)
 
@@ -67,7 +68,7 @@ const BoardWindow = forwardRef<HTMLDivElement, Props>(function BoardWindow(props
   }
   const onKeyboardClick = (event: React.MouseEvent, id: string) => {
     // `endDrag()` handles the mouse and touch
-    if (event.detail === 0) onOpen(id)
+    if (event.detail === 0) onOpen(id, true)
   }
 
   return (
@@ -111,18 +112,22 @@ const BoardWindow = forwardRef<HTMLDivElement, Props>(function BoardWindow(props
               data-carried={carried === id}
               data-opened={openedId === id}
               data-pressed={isPressed && openedId === id}
+              aria-describedby={hintId}
               onPointerDown={(event) => startDrag(event, id)}
               onClick={(event) => onKeyboardClick(event, id)}
               onKeyDown={(event) => onKeyDown(event, id)}
             >
               <span className="card-title">{title}</span>
-              <span className="sr-only">, in {columns[column]}, the left and right keys move it</span>
+              <span className="sr-only">, in {columns[column]}</span>
               <span className="card-tag" data-tag={tag}>
                 {tag}
               </span>
             </button>
           )
         })}
+        <span id={hintId} hidden>
+          The left and right keys move the card
+        </span>
         {otherCursor && <Cursor person={otherPerson} position={otherCursor} />}
         {ownCursor?.isScripted && <Cursor person="self" position={ownCursor} />}
       </div>

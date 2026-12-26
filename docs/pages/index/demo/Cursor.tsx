@@ -1,10 +1,10 @@
 export { Cursor }
 
 import React from 'react'
-
-const labels: Record<string, string> = { you: 'You', teammate: 'Teammate' }
+import { people } from './people'
 
 function Cursor({ person, position }: { person: string; position: { x: number; y: number; isScripted: boolean } }) {
+  const label = people.find(({ id }) => id === person)?.label
   const style = { '--x': position.x, '--y': position.y } as React.CSSProperties
   return (
     <span
@@ -18,7 +18,7 @@ function Cursor({ person, position }: { person: string; position: { x: number; y
       <svg viewBox="0 0 18 18" width="18" height="18">
         <path d="M2 1.6 15.6 7.4 9.7 9.5 7.2 15.6Z" />
       </svg>
-      {labels[person] && <span>{labels[person]}</span>}
+      {label && <span>{label}</span>}
     </span>
   )
 }

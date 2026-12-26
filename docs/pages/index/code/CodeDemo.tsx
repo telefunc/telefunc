@@ -36,10 +36,10 @@ function ExampleDemo({ example }: { example: Example }) {
     event.preventDefault()
     if (isRunning || !browser.current || !server.current || !value.trim()) return
     setIsRunning(true)
-    setValue('')
+    if (!example.isFixed) setValue('')
     await sendSignal(browser.current, server.current)
-    for (const row of [example.getRow(value)].flat()) {
-      setRows([...rows, row])
+    for (const newRows of example.run(value, rows)) {
+      setRows(newRows)
       if (server.current && browser.current) sendSignal(server.current, browser.current)
       await wait(130)
     }
@@ -61,6 +61,7 @@ function ExampleDemo({ example }: { example: Example }) {
             id={fieldId}
             value={value}
             maxLength={40}
+            readOnly={example.isFixed}
             autoComplete="off"
             placeholder={example.field}
             onChange={(event) => setValue(event.target.value)}
@@ -81,7 +82,7 @@ function ExampleDemo({ example }: { example: Example }) {
             .map((row, i) => ({ row, i }))
             .slice(-VISIBLE_ROWS)
             .map(({ row, i }) => (
-              <li key={i} data-new={i >= example.rows.length}>
+              <li key={i} data-new={row !== example.rows[i]}>
                 {row}
               </li>
             ))}

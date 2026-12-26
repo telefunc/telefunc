@@ -63,6 +63,10 @@
   background: var(--card);
   box-shadow: 0 0 0 1px var(--line-strong);
 }
+.landing .code-try input::placeholder {
+  opacity: 1;
+  color: var(--dp-color-muted);
+}
 .landing .code-try button {
   height: 44px;
   padding: 0 20px;
@@ -117,6 +121,7 @@
   margin-top: 20px;
   font-size: 15px;
   font-weight: 500;
+  text-decoration: underline 1.5px #d9bd00;
   text-underline-offset: 4px;
 }
 @media (max-width: 1180px) {

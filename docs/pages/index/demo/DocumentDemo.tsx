@@ -10,15 +10,15 @@ import { type DemoProps, useTeammate, wait } from './useTeammate'
 type State = { text: string; selection: Selection }
 type Step = { pause: number; run: (state: State) => State }
 
+const dayChange: Step[] = [{ pause: 1100, run: select('Thursday') }, ...type('Friday')]
 const teammateSteps: Step[] = [
-  { pause: 1100, run: select('Thursday') },
-  ...type('Friday'),
+  ...dayChange,
   { pause: 700, run: goToEnd },
   ...type('\nI’ll tell the customers.'),
   { pause: 2500, run: select('customers') },
 ]
 
-function DocumentDemo({ cardId, onEnd }: DemoProps) {
+function DocumentDemo({ cardId, isFocused, onEnd }: DemoProps) {
   const ref = useRef<HTMLDivElement>(null)
   const { windows, send, getVisible } = useSync<Edit>()
   const card = cards.find(({ id }) => id === cardId) ?? cards[0]
@@ -29,10 +29,11 @@ function DocumentDemo({ cardId, onEnd }: DemoProps) {
 
   const step = useRef(0)
   const act = async () => {
+    const { text, selections } = documents[TEAMMATE]
+    if (step.current === 0 && !text.includes('Thursday')) step.current = dayChange.length
     const next = teammateSteps[step.current]
     if (!next) return 'end'
     step.current++
-    const { text, selections } = documents[TEAMMATE]
     change(TEAMMATE, next.run({ text, selection: selections[TEAMMATE] ?? { from: 0, to: 0 } }))
     await wait(next.pause)
   }
@@ -46,6 +47,7 @@ function DocumentDemo({ cardId, onEnd }: DemoProps) {
         card={card}
         person={YOU}
         document={documents[YOU]}
+        isFocused={isFocused}
         onChange={(text, selection) => change(YOU, { text, selection })}
       />
       <DocumentWindow

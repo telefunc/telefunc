@@ -46,6 +46,14 @@ html:root.dark {
   font-weight: 500;
   color: var(--dp-color-text);
 }
+@media (max-width: 359px) {
+  .nav-head .nav-head-logo {
+    font-size: 18px;
+  }
+  .nav-head .nav-head-menu-toggle {
+    font-size: 0;
+  }
+}
 .doc-page .category-tab.is-current::after {
   background: var(--brand);
 }

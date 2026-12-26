@@ -1,4 +1,6 @@
 .landing-page {
+  --brand-strong: #a88f00;
+  --teammate: #6e56cf;
   --panel-sunken: rgb(20 20 12 / 4.5%);
   --card: #fff;
   --card-shadow: 0 0 0 1px rgb(20 20 12 / 8%), 0 1px 2px rgb(20 20 12 / 7%);
@@ -39,6 +41,8 @@
   --gutter: clamp(20px, 4vw, 48px);
 }
 :root.dark .landing-page {
+  --brand-strong: var(--brand);
+  --teammate: #8068dd;
   --panel-sunken: rgb(255 255 255 / 4%);
   --card: #26282c;
   --card-shadow: 0 0 0 1px rgb(255 255 255 / 7%), 0 1px 2px rgb(0 0 0 / 40%);
