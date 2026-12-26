@@ -8,9 +8,11 @@ import type { SqliteDrizzle, WithLiveSqliteSelects } from './drizzle.types.js'
 import { withLiveSelects } from './drizzleLive.js'
 
 /** The database `liveDrizzle()` returns: the same, with `.live()` at the end of its select chains. */
-type LiveDrizzle<TDb extends SqliteDrizzle> = TDb extends SqliteDrizzle<infer Kind, infer RunResult>
-  ? WithLiveSqliteSelects<TDb, Kind, RunResult>
-  : never
+type LiveDrizzle<TDb extends SqliteDrizzle> = WithLiveSqliteSelects<
+  TDb,
+  TDb extends SqliteDrizzle<infer Kind> ? Kind : never,
+  TDb extends SqliteDrizzle<any, infer RunResult> ? RunResult : never
+>
 
 /**
  * Lets a read of `db` end with `.live()`: the client fetches it again when a committed write changes what it read.
