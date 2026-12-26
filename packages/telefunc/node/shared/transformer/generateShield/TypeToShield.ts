@@ -1,3 +1,6 @@
+// Without `Map` and `Set` in the user's `lib`, every object would match `ReadonlyMap`
+/// <reference lib="es2015.collection" preserve="true" />
+
 type Equals<X, Y> = (<T>() => T extends X ? 1 : 2) extends <T>() => T extends Y ? 1 : 2 ? true : false
 
 type UnionToIntersection<T> = (T extends T ? (params: T) => any : never) extends (params: infer P) => any ? P : never
@@ -70,13 +73,23 @@ type SimpleType<T, Acc extends any[] = []> = [T] extends [never]
   ? ShieldRes<'__telefunc_t.const(undefined)', Acc>
   : Equals<T, undefined> extends true
   ? ShieldRes<'__telefunc_t.const(undefined)', Acc>
+  : Equals<T, bigint> extends true
+  ? ShieldRes<'__telefunc_t.bigint', Acc>
   : Equals<T, Date> extends true
   ? ShieldRes<'__telefunc_t.date', Acc>
+  : Equals<T, RegExp> extends true
+  ? ShieldRes<'__telefunc_t.regExp', Acc>
+  : Equals<T, Uint8Array> extends true
+  ? ShieldRes<'__telefunc_t.uint8Array', Acc>
+  : Equals<T, Uint8Array<ArrayBuffer>> extends true
+  ? ShieldRes<'__telefunc_t.uint8Array', Acc>
   : Equals<T, File> extends true
   ? ShieldRes<'__telefunc_t.file', Acc>
   : Equals<T, Blob> extends true
   ? ShieldRes<'__telefunc_t.blob', Acc>
   : Equals<T, ReadableStream<Uint8Array>> extends true
+  ? ShieldRes<'__telefunc_t.readableStream', Acc>
+  : Equals<T, ReadableStream<Uint8Array<ArrayBuffer>>> extends true
   ? ShieldRes<'__telefunc_t.readableStream', Acc>
   : Equals<T, ReadableStream> extends true
   ? ShieldRes<'__telefunc_t.readableStream', Acc>
@@ -110,14 +123,20 @@ type Joined<T extends any[], Acc extends any[], List = ShieldList<T>, J = JoinSh
 
 // prettier-ignore
 // biome-ignore format:
-type ArrayLike<T extends any[], Acc extends any[] = []> = T extends [...infer U]
+type ArrayLike<T extends readonly any[], Acc extends any[] = []> = T extends readonly [...infer U]
   ? Equals<U['length'], number> extends true
-    ? T extends (infer V)[]
+    ? T extends readonly (infer V)[]
       ? Shield<V, ['array', ...Acc]>
       : never
     : ShieldList<U> extends ShieldRes<any, any>[]
     ? Joined<U, ['tuple', ...Acc]>
     : never
+  : never
+
+// prettier-ignore
+// biome-ignore format:
+type MapLike<K, V, Acc extends any[]> = ShieldList<[K, V]> extends ShieldRes<any, any>[]
+  ? Joined<[K, V], ['map', ...Acc]>
   : never
 
 // prettier-ignore
@@ -184,8 +203,12 @@ type Shield<T, Acc extends any[] = []> = SimpleType<T> extends ShieldRes<any>
   ? Shield<Exclude<T, null>, ['nullable', ...Acc]>
   : IsUnion<T> extends true
   ? ShieldUnion<T, Acc>
-  : T extends any[]
+  : T extends readonly any[]
   ? ArrayLike<T, Acc>
+  : T extends ReadonlyMap<infer K, infer V>
+  ? MapLike<K, V, Acc>
+  : T extends ReadonlySet<infer V>
+  ? Shield<V, ['set', ...Acc]>
   : T extends Record<any, any>
   ? KeyValueOrObjectShield<T, Acc>
   : [Literal<T, Acc>] extends [ShieldRes<any, any>]
@@ -210,6 +233,10 @@ type Wrap<T extends string, Keyword> = Keyword extends 'nullable'
   ? `__telefunc_t.tuple(${T})`
   : Keyword extends 'array'
   ? `__telefunc_t.array(${T})`
+  : Keyword extends 'map'
+  ? `__telefunc_t.map(${T})`
+  : Keyword extends 'set'
+  ? `__telefunc_t.set(${T})`
   : Keyword extends '{}'
   ? `{ ${T} }`
   : Keyword extends 'union'

@@ -74,6 +74,8 @@ describe('shield', () => {
       [t.or(S, t.number), { name: 'a', extra: 1 }, { name: 'a' }],
       [t.tuple(S), [{ name: 'a', extra: 1 }], [{ name: 'a' }]],
       [t.object(S), { k: { name: 'a', extra: 1 } }, { k: { name: 'a' } }],
+      [t.map(t.string, S), new Map([['k', { name: 'a', extra: 1 }]]), new Map([['k', { name: 'a' }]])],
+      [t.set(S), new Set([{ name: 'a', extra: 1 }]), new Set([{ name: 'a' }])],
     ] as const
     for (const [shieldArg, input, parsed] of cases) {
       const inputCopy = structuredClone(input)

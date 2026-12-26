@@ -502,6 +502,35 @@ const shieldType = (() => {
     return verifier as any
   }
 
+  /** The `entries` verifier checks what iterating the collection yields */
+  const collection = <T>(
+    name: 'map' | 'set',
+    Collection: new (entries: any) => Iterable<unknown>,
+    entries: BuiltinArg,
+  ): BuiltinShield<T> => {
+    const verifier: Verifier = (input: unknown, breadcrumbs: string) => {
+      if (!(input instanceof Collection)) return errorMessage(breadcrumbs, getTypeName(input), name)
+      return verifyRecursive(entries, [...input], breadcrumbs)
+    }
+    verifier.parse = (input, breadcrumbs) => {
+      if (!(input instanceof Collection)) return verifier(input, breadcrumbs)
+      const parsed = parseRecursive(entries, [...input], breadcrumbs)
+      if (parsed === true || typeof parsed === 'string') return parsed
+      return { value: new Collection(parsed.value), exact: parsed.exact }
+    }
+    verifier.toString = () => `${name}<${StringBetter(entries)}>`
+    return markVerifier<T>(verifier)
+  }
+  const map = <K extends BuiltinArg, V extends BuiltinArg>(keyType: K, valueType: V) => {
+    assertBuiltinArg(keyType, 'map', 'argument 0')
+    assertBuiltinArg(valueType, 'map', 'argument 1')
+    return collection<Map<UnwrapBuiltin<K>, UnwrapBuiltin<V>>>('map', Map, array(tuple(keyType, valueType)))
+  }
+  const set = <T extends BuiltinArg>(valueType: T) => {
+    assertBuiltinArg(valueType, 'set', 'argument')
+    return collection<Set<UnwrapBuiltin<T>>>('set', Set, array(valueType))
+  }
+
   const const_ = <T extends Readonly<number> | Readonly<string> | Readonly<boolean> | undefined | null>(
     val: T,
   ): BuiltinShield<T> => {
@@ -525,10 +554,13 @@ const shieldType = (() => {
   const string = leafShield<string>('string', (input) => typeof input === 'string')
   const number = leafShield<number>('number', (input) => typeof input === 'number')
   const boolean = leafShield<boolean>('boolean', (input) => input === true || input === false)
+  const bigint = leafShield<bigint>('bigint', (input) => typeof input === 'bigint')
   const date = leafShield<Date>(
     'date',
     (input) => typeof input === 'object' && input !== null && input.constructor === Date,
   )
+  const regExp = leafShield<RegExp>('regExp', (input) => input instanceof RegExp)
+  const uint8Array = leafShield<Uint8Array>('uint8Array', (input) => input instanceof Uint8Array)
   const file = leafShield<File>('file', (input) => input instanceof File || isLazyFile(input))
   const blob = leafShield<Blob>('blob', (input) => input instanceof Blob || isLazyBlob(input))
   const readableStream = leafShield<ReadableStream>('readableStream', (input) => input instanceof ReadableStream)
@@ -544,12 +576,17 @@ const shieldType = (() => {
     string,
     number,
     boolean,
+    bigint,
     date,
+    regExp,
+    uint8Array,
     file,
     blob,
     readableStream,
     function: function_,
     array,
+    map,
+    set,
     object,
     or,
     tuple,
@@ -650,6 +687,18 @@ function getTypeName(thing: unknown): string {
     }
     if (Array.isArray(thing)) {
       return 'array'
+    }
+    if (thing instanceof Map) {
+      return 'map'
+    }
+    if (thing instanceof Set) {
+      return 'set'
+    }
+    if (thing instanceof RegExp) {
+      return 'regExp'
+    }
+    if (thing instanceof Uint8Array) {
+      return 'uint8Array'
     }
   }
 

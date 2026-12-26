@@ -155,10 +155,15 @@ List of the built-in types:
 `t.string` | `string` | `typeof value === 'string'`
 `t.number` | `number` | `typeof value === 'number'`
 `t.boolean` | `boolean` | <code>value === true &#x7c;&#x7c; value === false</code>
+`t.bigint` | `bigint` | `typeof value === 'bigint'`
 `t.date` | `Date` | `value.constructor === Date`
+`t.regExp` | `RegExp` | `value instanceof RegExp`
+`t.uint8Array` | `Uint8Array` | `value instanceof Uint8Array`
 `t.file` | `File` | A native or uploaded `File`
 `t.blob` | `Blob` | A native or uploaded `Blob` (including `File`)
 `t.array(T)` | `T[]` | `value.every(element => isT(element))`
+`t.map(K, V)` | `Map<K, V>` | `[...value].every(([key, val]) => isK(key) && isV(val))`
+`t.set(T)` | `Set<T>` | `[...value].every(element => isT(element))`
 `t.object(T)` | `Record<string, T>` | `Object.values(value).every(v => isT(v))`
 `{ k1: T1, k2: T2, ... }` | <code>{'{ k1: T1, k2: T2, ... }'}</code> | <code>isT1(value.k1) && isT2(value.k2) && ...</code>
 `t.or(T1, T2, ...)` | <code>T1 &#x7c; T2 &#x7c; ...</code> | <code>isT1(value) &#x7c;&#x7c; isT2(value) &#x7c;&#x7c; ...</code>
