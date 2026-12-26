@@ -82,8 +82,6 @@ type Query = Promise<Result> & {
   /** postgres.js 4: calls `handler`, traced. */
   run?(): void
   cancel(): unknown
-  /** postgres.js 3: what `cancel()` calls. */
-  canceller?: ((query: Query) => Promise<void>) | null
   raw(): Query
 }
 
@@ -526,11 +524,9 @@ function isFragment(value: unknown): boolean {
 async function runSteps(query: Query, steps: string[], { live, sql, connection, shared }: Target): Promise<void> {
   let reserved: Reserved | undefined
   let running: Query | undefined
-  let cancelling: unknown
   query.cancel = async () => {
     query.cancelled = true
-    cancelling ??= running && cancelSent(running)
-    await cancelling
+    await running?.cancel()
   }
   try {
     if (shared) reserved = await sql.reserve()
@@ -542,8 +538,6 @@ async function runSteps(query: Query, steps: string[], { live, sql, connection, 
     const stoppable = !live.session(target).isOpen()
     const results = await inOneTransaction(live, target, steps, async (step) => {
       if (stoppable && step !== 'ROLLBACK') throwIfCancelled(query)
-      // postgres.js 3 cancels over another connection: arriving late, it would stop the `ROLLBACK`.
-      if (step === 'ROLLBACK') await Promise.allSettled([cancelling])
       const sent = on.unsafe(step)
       Object.defineProperty(sent, STEP, { value: true })
       running = sent
@@ -561,12 +555,6 @@ async function runSteps(query: Query, steps: string[], { live, sql, connection, 
   } finally {
     reserved?.release()
   }
-}
-
-/** Resolves once the cancel reached the server: postgres.js 3's own `cancel()` doesn't tell. */
-function cancelSent(query: Query): unknown {
-  if (query.canceller) return query.canceller(query)
-  return query.cancel()
 }
 
 /** The results of a text's statements as postgres.js 3 gives them: a new result for each statement with rows after

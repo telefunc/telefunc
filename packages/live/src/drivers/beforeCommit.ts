@@ -45,7 +45,7 @@ async function inOneTransaction<R>(
     for (const step of steps) results.push(await send(step))
     if (own) await send('COMMIT')
   } catch (err) {
-    if (own && !closedConnection(err)) await send('ROLLBACK').catch(() => {})
+    if (own && !closedConnection(err)) await rollBack(send)
     throw err
   }
   return results
@@ -60,8 +60,17 @@ async function rollingBackOnFailure<T>(run: () => Promise<T>, sendOurs: (text: s
   try {
     return await run()
   } catch (err) {
-    if (!closedConnection(err)) await sendOurs('ROLLBACK').catch(() => {})
+    if (!closedConnection(err)) await rollBack(sendOurs)
     throw err
+  }
+}
+
+/** Tries twice: a cancel may arrive once the statement it was for has ended, and stops the first `ROLLBACK`. */
+async function rollBack(send: (text: string) => Promise<unknown>): Promise<void> {
+  try {
+    await send('ROLLBACK')
+  } catch (err) {
+    if (!closedConnection(err)) await send('ROLLBACK').catch(() => {})
   }
 }
 
