@@ -156,15 +156,28 @@ export function onDogArg(d: { __brand_animal: true; __brand_dog: true }) {}
 // ===========================================================================
 
 describe('main shield — scalar & leaf types', () => {
-  it('primitives & built-in special types (boolean, Date, File, Blob, ReadableStream, any, unknown)', async () => {
+  it('primitives & built-in special types', async () => {
     const code = `export function onLeaf(
   a: boolean, b: Date, c: File, d: Blob, e: ReadableStream, f: any, g: unknown,
-  h: ReadableStream<Uint8Array<ArrayBuffer>>,
+  h: ReadableStream<Uint8Array<ArrayBuffer>>, i: Uint8Array, j: Uint8Array<ArrayBuffer>, k: bigint, l: RegExp,
 ) {}`
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
-      __applyShield(onLeaf, [__telefunc_t.boolean, __telefunc_t.date, __telefunc_t.file, __telefunc_t.blob, __telefunc_t.readableStream, __telefunc_t.any, __telefunc_t.any, __telefunc_t.readableStream]);
+      __applyShield(onLeaf, [__telefunc_t.boolean, __telefunc_t.date, __telefunc_t.file, __telefunc_t.blob, __telefunc_t.readableStream, __telefunc_t.any, __telefunc_t.any, __telefunc_t.readableStream, __telefunc_t.uint8Array, __telefunc_t.uint8Array, __telefunc_t.bigint, __telefunc_t.regExp]);
+      "
+    `)
+  })
+
+  it('Map → map(), Set → set(), and their read-only forms, as a read-only array → array()', async () => {
+    const code = `export function onCollections(
+  a: Map<string, { id: number }>, b: ReadonlyMap<'x', number | null>, c: Set<string>, d: ReadonlySet<bigint>,
+  e: readonly string[], f: readonly [string, number], g: Map<string, number> | Set<string>,
+) {}`
+    expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
+      "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
+      const __telefunc_t = __telefunc_shield.type;
+      __applyShield(onCollections, [__telefunc_t.map(__telefunc_t.string, { id: __telefunc_t.number }), __telefunc_t.map(__telefunc_t.const('x'), __telefunc_t.nullable(__telefunc_t.number)), __telefunc_t.set(__telefunc_t.string), __telefunc_t.set(__telefunc_t.bigint), __telefunc_t.array(__telefunc_t.string), __telefunc_t.tuple(__telefunc_t.string, __telefunc_t.number), __telefunc_t.or(__telefunc_t.set(__telefunc_t.string), __telefunc_t.map(__telefunc_t.string, __telefunc_t.number))]);
       "
     `)
   })
