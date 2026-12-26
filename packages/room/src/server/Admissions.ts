@@ -8,30 +8,31 @@ import { participantLeftError, roomClosedError } from '../shared/errors.js'
 import type { RoomCtrlEnvelope } from '../shared/protocol.js'
 import type { RoomModel } from '../shared/RoomModel.js'
 import type { RoomReplica } from './RoomReplica.js'
-import type { LanePlan } from './lanes/LanePlan.js'
 import type { RoomHosting } from './lifecycle/RoomHosting.js'
-import { runAfterHook, type RoomWritesOwner } from './RoomWrites.js'
-import { openConfig } from './lanes/lanes.js'
+import { runAfterHook } from './RoomWrites.js'
+import { pageRule, type Actor, type PermissionsOwner } from './PageRules.js'
 import { reportRoomError } from './common/reportRoomError.js'
 import { evictMember, joinMember } from './store/members.js'
 import type { RoomStore } from '../backend/RoomStore.js'
 import type { LeaveCause, ParticipantMeta } from '../types.js'
 assertIsNotBrowser()
 
-type AdmissionOptions = { meta: ParticipantMeta; identity: string | null; hidden: boolean }
+type AdmissionOptions = { actor: Actor; meta: ParticipantMeta; identity: string | null; hidden: boolean }
 
-/** A join through one handle: a guard running, then under way once its holder took the
+/** A join through one handle: the page's rule running, then under way once its holder took the
  *  member, until its join applies or it is given up, as the member left, its holder
  *  detached or the room closed (`abandoned`). */
 class Admission {
   readonly id = crypto.randomUUID()
   readonly joinedAt = Date.now()
+  readonly actor: Actor
   readonly meta: ParticipantMeta
   readonly identity: string | null
   readonly hidden: boolean
   private _abandoned = false
 
-  constructor({ meta, identity, hidden }: AdmissionOptions) {
+  constructor({ actor, meta, identity, hidden }: AdmissionOptions) {
+    this.actor = actor
     this.meta = meta
     this.identity = identity
     this.hidden = hidden
@@ -57,7 +58,7 @@ class Admission {
 }
 
 /** What a handle's joins ask of it. */
-interface AdmissionsOwner extends RoomWritesOwner {
+interface AdmissionsOwner extends PermissionsOwner {
   /** Whether a holder here holds member `id`. */
   holds(id: string): boolean
   /** Member `id`'s join applied. */
@@ -67,27 +68,24 @@ interface AdmissionsOwner extends RoomWritesOwner {
 type AdmissionsOptions = {
   owner: AdmissionsOwner
   replica: RoomReplica
-  lanePlan: LanePlan
   /** Hosts the members the handle admits, and evicts again one whose eviction failed. */
   hosting: RoomHosting
 }
 
-/** One handle's joins, from its guard to a committed member, and each one's rollback. A
+/** One handle's joins, from the page's rule to a committed member, and each one's rollback. A
  *  join is three awaits against a store that can stall or lose a reply, during which the
  *  holder can detach and the room can close. */
 class Admissions {
   private readonly owner: AdmissionsOwner
   private readonly replica: RoomReplica
-  private readonly lanePlan: LanePlan
   private readonly hosting: RoomHosting
   /** The admissions under way, whose members the heartbeat leaves alone, and their
    *  holder's detach doesn't evict. */
   private readonly underWay = new Map<string, Admission>()
 
-  constructor({ owner, replica, lanePlan, hosting }: AdmissionsOptions) {
+  constructor({ owner, replica, hosting }: AdmissionsOptions) {
     this.owner = owner
     this.replica = replica
-    this.lanePlan = lanePlan
     this.hosting = hosting
   }
 
@@ -111,21 +109,13 @@ class Admissions {
     for (const admission of this.underWay.values()) admission.abandon()
   }
 
-  /** Both join paths, as steps of the call `store` is of: the guard passes, the
+  /** Both join paths, as steps of the call `store` is of: a page's passes its rule, the
    *  holder takes the member, then the member commits. Its after-join hook runs once
    *  that call answered (`afterJoin()`). */
   async admit(store: RoomStore, admission: Admission, hold: () => void): Promise<void> {
-    const { id, meta, identity, hidden } = admission
-    const { incarnation } = this.replica
-    const onBeforeJoin = this.owner.guards?.onBeforeJoin
-    if (!hidden && onBeforeJoin) {
-      // With no control lane, this handle hears of no close, however old it is: a
-      // closed room doesn't get its guard run.
-      const { id: roomId, inc } = incarnation
-      const closed = !this.lanePlan.observing && openConfig(await store.reads.readHead(roomId), inc) === null
-      if (closed) throw roomClosedError(roomId)
-      await onBeforeJoin({ id, meta, identity })
-    }
+    const { actor, id, meta, identity } = admission
+    const rule = pageRule(this.owner, 'join', actor)
+    if (rule !== null) await rule({ id, meta, identity })
     hold()
     await this.commitAdmission(store, admission)
   }
@@ -133,7 +123,7 @@ class Admissions {
   /** The after-join hook of `admission`, which committed: app code after its call answered. */
   async afterJoin({ id, meta, identity, joinedAt, hidden }: Admission): Promise<void> {
     if (hidden) return // a hidden participant has no post-join hook
-    const onAfterJoin = this.owner.guards?.onAfterJoin
+    const onAfterJoin = this.owner.permissions?.onAfterJoin
     if (onAfterJoin) await runAfterHook(() => onAfterJoin({ id, meta, identity }, { joinedAt }))
   }
 
@@ -145,7 +135,7 @@ class Admissions {
     if (identity !== null) join.identity = identity
     if (hidden) join.hidden = true
     this.underWay.set(id, admission)
-    // A holder that detached during the guard took nothing, and a room
+    // A holder that detached during the rule took nothing, and a room
     // that closed meanwhile takes no one.
     if (!this.owner.holds(id) || this.model.closed) admission.abandon()
     try {

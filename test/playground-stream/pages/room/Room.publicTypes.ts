@@ -41,7 +41,7 @@ type _ServerSurface = AssertAll<
       Awaited<ReturnType<typeof Server.Room.getParticipants<MemberMeta>>>[number],
       Server.ParticipantInfo<MemberMeta>
     >,
-    Exactly<Parameters<typeof Server.Room.guard<RoomMeta, MemberMeta, ChatMsg>>[1], Server.RoomGuards<MemberMeta>>,
+    Exactly<Parameters<typeof Server.Room.allow<RoomMeta, MemberMeta, ChatMsg>>[1], Server.RoomPermissions<MemberMeta>>,
   ]
 >
 

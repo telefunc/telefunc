@@ -336,7 +336,7 @@ class RoomModel {
     this.recording?.push({ kind: 'join', member })
     if (this.closed) return false
     // A known member's join echo has nothing new: its meta is the
-    // admission meta, frozen before any guard.
+    // admission meta, frozen before any rule.
     if (this.members.has(member.id)) return false
     const entry = this.createEntry(member)
     // A hidden participant is no join event (no count, no `onJoin`), but
