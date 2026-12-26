@@ -204,6 +204,9 @@ function planWrite(kind: string, node: Node, text: string | undefined, names: Na
     // A row an upsert inserted has no deleting transaction yet.
     if (which === 'inserted') return `(${target}.xmax::text = '0')::text AS "${HIDDEN_PREFIX}${i}"`
     const source = which === 'old' && statement !== 'delete' ? old : target
+    // `NULL` for a row an upsert inserted: no row, which `IS NULL` can't tell from a row of `NULL`s.
+    if (which === 'old' && upsert)
+      return `CASE WHEN ${old}.* IS DISTINCT FROM NULL THEN ${image(old)} END AS "${HIDDEN_PREFIX}${i}"`
     return `${image(source)} AS "${HIDDEN_PREFIX}${i}"`
   })
   const returning = node.returningClause?.exprs ?? node.returningList

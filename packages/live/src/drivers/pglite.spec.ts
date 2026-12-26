@@ -1039,6 +1039,16 @@ describe('an upsert into a table without a primary key', () => {
     expect(read.stale()).toBe(1)
     await pglite.close()
   })
+
+  it('stales a read of the row it updates, whose every column was NULL', async () => {
+    const pglite = await emptyPGlite()
+    await pglite.exec('create table t (id int unique nulls not distinct, x int); insert into t default values')
+    livePostgresOf(pglite, {})
+    const read = await watched(pglite, 'select id from t where x is null')
+    await written(pglite, 'insert into t values (null, 1) on conflict (id) do update set x = excluded.x')
+    expect(read.stale()).toBe(1)
+    await pglite.close()
+  })
 })
 
 describe('a live read of a UNION', () => {
