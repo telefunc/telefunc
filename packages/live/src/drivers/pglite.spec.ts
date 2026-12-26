@@ -24,6 +24,18 @@ async function written(pglite: PGlite, text: string): Promise<void> {
   await settled()
 }
 
+/** Gives `pglite` the catalog of Postgres 17, whose `RETURNING` has no `OLD`. */
+function asPostgres17(pglite: PGlite): void {
+  const query = pglite.query.bind(pglite)
+  pglite.query = (async (...args: Parameters<typeof query>) => {
+    const result = await query(...args)
+    const row = result.rows[0]
+    if (Array.isArray(row) && typeof row[0] === 'string')
+      row[0] = row[0].replace(/"serverVersion" : \d+/, '"serverVersion" : 170000')
+    return result
+  }) as typeof query
+}
+
 describe('PGlite capture', () => {
   // The tenant sees only row 1, so a write captured with a widened `RETURNING` would update row 1 only.
   it('plans a write after the role change queued before it', async () => {
@@ -992,19 +1004,26 @@ describe('an update on Postgres 17 of a table whose BEFORE UPDATE trigger change
       insert into t values (1, 0);
       create function moved() returns trigger language plpgsql as 'begin new.id := new.id + 10; return new; end';
       create trigger moves before update on t for each row execute function moved();`)
-    // Postgres 17's catalog: its `RETURNING` has no `OLD`.
-    const query = pglite.query.bind(pglite)
-    pglite.query = (async (...args: Parameters<typeof query>) => {
-      const result = await query(...args)
-      const row = result.rows[0]
-      if (Array.isArray(row) && typeof row[0] === 'string')
-        row[0] = row[0].replace(/"serverVersion" : \d+/, '"serverVersion" : 170000')
-      return result
-    }) as typeof query
+    asPostgres17(pglite)
     livePostgresOf(pglite, {})
     const read = await watched(pglite, 'select x from t where id = 1')
     await written(pglite, 'update t set x = 1 where id = 1')
     expect((await pglite.query('select id from t')).rows).toEqual([{ id: 11 }])
+    expect(read.stale()).toBe(1)
+    await pglite.close()
+  })
+})
+
+describe('an upsert on Postgres 17 into a partitioned table', () => {
+  it('writes its row and stales the reads of it', async () => {
+    const pglite = await emptyPGlite()
+    await pglite.exec(`create table t (id int primary key, x int) partition by range (id);
+      create table t1 partition of t for values from (0) to (10)`)
+    asPostgres17(pglite)
+    livePostgresOf(pglite, {})
+    const read = await watched(pglite, 'select x from t')
+    await written(pglite, 'insert into t values (1, 1) on conflict (id) do update set x = 2')
+    expect((await pglite.query('select x from t')).rows).toEqual([{ x: 1 }])
     expect(read.stale()).toBe(1)
     await pglite.close()
   })

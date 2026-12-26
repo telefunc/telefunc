@@ -188,12 +188,15 @@ function planWrite(kind: string, node: Node, text: string | undefined, names: Na
   else if (upsert) assignments = node.onConflictClause.targetList
   const assigned = (assignments ?? []).map((t) => t.ResTarget.name as string)
   const also = table ? alsoWrites(table, upsert ? ['insert', 'update'] : [statement], assigned, catalog) : 'all'
+  const hasOld = catalog.serverVersion >= 180000
+  // Before Postgres 18, `xmax` tells whether an upsert inserted, which it can't return for a row it routes to a partition.
+  const routesUpsert = upsert && !hasOld && table !== undefined && table.partitionKey.size > 0
   // Sent as written when the catalog can't name what else it changes: the locks naming that name its table too.
-  if (!table || !text || also === 'all' || namesHiddenColumns(text, [table]))
+  if (!table || !text || also === 'all' || routesUpsert || namesHiddenColumns(text, [table]))
     return { kind: 'unknownWrite', tables: ofRows(writtenTables({ [kind]: node }, names)), schemaChange: false }
   const target = quote(node.relation.alias?.aliasname ?? node.relation.relname)
   const old = quote(oldNameOf(node))
-  const images = imagesOf(statement, upsert, catalog.serverVersion >= 180000)
+  const images = imagesOf(statement, upsert, hasOld)
   // Typed: a table without columns gives an empty array.
   const image = (source: string) =>
     `to_json(ARRAY[${table.columns.map((c) => `${source}.${quote(c.name)}::text`).join(', ')}]::text[])::text`
