@@ -66,18 +66,18 @@ function getProject(telefuncFilePath: string, telefuncFileCode: string, appRootD
   const tsConfigFilePath = isTest ? null : findTsConfig(telefuncFilePath, appRootDir)
   const key = tsConfigFilePath ?? '__no_tsconfig'
   const typeToShieldFilePath = getTypeToShieldPath()
-  // When shield() generation fails, avoid showing unrelated errors in TypeScript diagnostics
-  const tsConfigAddendum = { skipLibCheck: true }
+  const compilerOptions = {
+    // When shield() generation fails, avoid showing unrelated errors in TypeScript diagnostics
+    skipLibCheck: true,
+    // Avoid `TS2589: Type instantiation is excessively deep and possibly infinite.`
+    strict: true,
+  }
 
   if (!projects[key]) {
     let project: Project
     if (!tsConfigFilePath) {
       project = projects[key] = new Project({
-        compilerOptions: {
-          ...tsConfigAddendum,
-          // See assertUsage() comment
-          strict: true,
-        },
+        compilerOptions,
       })
     } else {
       project = projects[key] = new Project({
@@ -85,15 +85,13 @@ function getProject(telefuncFilePath: string, telefuncFileCode: string, appRootD
         // Add all project files, which is needed for picking up the Telefunc.Context value
         //  - What `Telefunc.Context` is, is explained at https://telefunc.com/getContext#typescript
         skipAddingFilesFromTsConfig: false,
-        compilerOptions: {
-          ...tsConfigAddendum,
-        },
+        compilerOptions,
       })
 
       const compilerOptionsUser = getCompilerOptionsFromTsConfig(tsConfigFilePath)
-      // We need `compilerOptions.strict` to avoid `TS2589: Type instantiation is excessively deep and possibly infinite.`
+      // Since TypeScript 6, a missing `strict` means `true`
       assertUsage(
-        compilerOptionsUser.options.strict === true,
+        compilerOptionsUser.options.strict !== false,
         `Set \`compilerOptions.strict\` to \`true\` in ${tsConfigFilePath} (needed for shield() generation)`,
       )
     }
