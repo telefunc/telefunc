@@ -42,7 +42,7 @@
   },
   "devDependencies": {
     "telefunc": "workspace:*",
-    "@tanstack/query-core": "^5.0.0",
-    "typescript": "^7.0.2"
+    "@tanstack/query-core": "^5.108.10",
+    "typescript": "^7.1.2"
   }
 }

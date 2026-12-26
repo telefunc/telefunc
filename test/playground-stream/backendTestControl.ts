@@ -6,7 +6,7 @@ import type { Hono } from 'hono'
 import IORedis, { type Redis } from 'ioredis'
 import { installRedis } from '@telefunc/redis'
 import { Broadcast, BroadcastChannel } from 'telefunc'
-import { Room, type LocalParticipant } from '@telefunc/room'
+import { Room, type LocalParticipant, type RoomMeta } from '@telefunc/room'
 import { addBackendFault } from './failing-backend'
 import { fieldOf, listOf, numberAt, optionalFieldOf, present, textAt, textListOf } from '../checked'
 
@@ -312,7 +312,7 @@ function mountBackendControl(
     const roomId = c.req.query('roomId')
     const fixture = roomId ? crossInstanceRooms.get(roomId) : undefined
     if (!roomId || !fixture) return c.json({ ok: false, reason: 'room fixture not joined on this instance' }, 404)
-    const attributes = await c.req.json()
+    const attributes = await c.req.json<RoomMeta>()
     if (c.req.query('target') === 'room') await Room.updateMeta(roomId, attributes)
     else await fixture.participant.updateMeta(attributes)
     return c.json({ ok: true, instance: INST })
@@ -410,7 +410,7 @@ function mountBackendControl(
   app.post('/api/broadcast-cross-instance/publish', async (c) => {
     const key = c.req.query('key')
     if (!key) return c.json({ ok: false, reason: 'missing key' }, 400)
-    const body = await c.req.json()
+    const body = await c.req.json<number>()
     // `kind=binary`: a one-byte frame, the body's number.
     const receipt =
       c.req.query('kind') === 'binary'

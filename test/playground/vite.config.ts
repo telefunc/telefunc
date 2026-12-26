@@ -6,6 +6,6 @@ import type { UserConfig } from 'vite'
 export default {
   plugins: [react(), vike(), telefunc()],
   build: {
-    outDir: `${__dirname}/../../test/playground/dist/nested`,
+    outDir: `${import.meta.dirname}/dist/nested`,
   },
 } satisfies UserConfig

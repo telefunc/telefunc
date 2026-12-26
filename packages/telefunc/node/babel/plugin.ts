@@ -5,7 +5,7 @@ import { transformTelefuncFileClientSideSync } from '../shared/transformer/trans
 import { getExtensions, getMissingExtensionImports, type Extensions } from '../shared/extensionImports.js'
 import { toPosixPath } from '../../utils/path.js'
 import { assertWarning } from '../../utils/assert.js'
-import type { PluginObj, NodePath } from '@babel/core'
+import type { NodePath, PluginPass } from '@babel/core'
 import type { types as BabelTypes } from '@babel/core'
 
 function getExportsFromBabelAST(programNodePath: NodePath<BabelTypes.Program>, types: typeof BabelTypes) {
@@ -63,7 +63,7 @@ function getExportsFromBabelAST(programNodePath: NodePath<BabelTypes.Program>, t
 const extensionsByRoot = new Map<string, Extensions>()
 
 /** @deprecated `telefunc/babel` is deprecated, use `createClient()` with `new Telefunc({ telefunctions })` instead, see https://telefunc.com/install#without-transformer */
-function BabelPluginTelefunc(babel: { types: typeof BabelTypes }): PluginObj {
+function BabelPluginTelefunc(babel: { types: typeof BabelTypes }) {
   // TO-DO/next-major-release: remove
   assertWarning(
     false,
@@ -72,7 +72,7 @@ function BabelPluginTelefunc(babel: { types: typeof BabelTypes }): PluginObj {
   )
   return {
     visitor: {
-      Program(path, context) {
+      Program(path: NodePath<BabelTypes.Program>, context: PluginPass) {
         const filename: string = context.filename!
         const root: string = context.file.opts.root!
 

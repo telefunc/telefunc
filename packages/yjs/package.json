@@ -67,7 +67,7 @@
   "devDependencies": {
     "@telefunc/room": "workspace:*",
     "telefunc": "workspace:*",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "y-protocols": "^1.0.7",
     "yjs": "^13.6.33"
   }

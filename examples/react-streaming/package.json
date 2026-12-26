@@ -1,23 +1,22 @@
 {
   "scripts": {
-    "dev": "pnpm run server",
-    "prod": "pnpm run build && pnpm run server:prod",
+    "dev": "vike dev",
     "build": "vike build",
-    "server": "node ./server",
-    "server:prod": "cross-env NODE_ENV=production node ./server"
+    "prod": "vike build && node dist/server/index.mjs"
   },
   "dependencies": {
-    "@types/react": "^19.2.14",
-    "@types/react-dom": "^19.2.3",
-    "@vitejs/plugin-react": "^6.0.2",
-    "cross-env": "^7.0.3",
-    "express": "^4.17.2",
-    "react": "^19.2.4",
-    "react-dom": "^19.2.4",
-    "react-streaming": "^0.4.17",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vikejs/hono": "^0.4.1",
+    "@vitejs/plugin-react": "^6.4.0",
+    "hono": "^5.0.6",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-streaming": "^0.4.29",
     "telefunc": "0.4.2",
-    "typescript": "^7.0.2",
-    "vike": "^0.4.268",
-    "vite": "^8.0.16"
-  }
+    "typescript": "^7.1.2",
+    "vike": "^0.5.1",
+    "vite": "^8.4.6"
+  },
+  "type": "module"
 }

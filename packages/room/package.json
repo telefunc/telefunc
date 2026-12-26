@@ -68,9 +68,9 @@
     "telefunc": ">=0.4.3"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^4.20260305.1",
+    "@cloudflare/workers-types": "^5.20261223.1",
     "@types/node": "^24.0.4",
     "telefunc": "workspace:*",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   }
 }

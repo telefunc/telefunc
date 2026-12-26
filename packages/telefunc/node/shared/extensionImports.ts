@@ -66,8 +66,8 @@ async function addExtensionImports(code: string, id: string, extensions: Extensi
   if ((extensions.client.length === 0 && extensions.server.length === 0) || !code.includes('telefunc')) {
     return undefined
   }
-  await init
-  const imported = parse(code)[0].map((i) => i.n)
+  await init()
+  const imported = parse(code)[0].flatMap((i) => i.specifier ?? [])
   const missing = getMissingExtensionImports(id, imported, extensions, isServerCompile)
   if (missing.length === 0) return undefined
   const { magicString, getMagicStringResult } = getMagicString(code, id)

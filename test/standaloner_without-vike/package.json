@@ -9,10 +9,10 @@
     "telefunc": "0.4.2"
   },
   "devDependencies": {
-    "cross-env": "^7.0.3",
+    "cross-env": "^10.1.0",
     "standaloner": "^0.3.3",
-    "typescript": "^7.0.2",
-    "vite": "^8.0.16"
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
   },
   "type": "module"
 }
