@@ -1,0 +1,134 @@
+import { Link, RepoLink } from '@brillout/docpress'
+import { LiveDemo } from '../../../components/LiveDemo/LiveDemo'
+
+Drag a card on the left, and watch it move on the right. These are two visitors on one real board.
+
+<LiveDemo name="Kanban board" url="https://telefunc-kanban-board.nitedani.workers.dev/" />
+
+Now move your mouse over one board: your cursor shows up on the other. Then open the same card on both sides, and type.
+
+## How it's made
+
+Each thing you see comes from one function on the server:
+
+| What you see | What the function returns | Package |
+|---|---|---|
+| Cards that move for everyone | A database query, ending with `.live()` | <Link href="/live">`@telefunc/live`</Link> |
+| Names, cursors and dragged cards | A room | <Link href="/room">`@telefunc/room`</Link> |
+| Text that two people write together | A Yjs document | <Link href="/yjs">`@telefunc/yjs`</Link> |
+| Adding, moving and deleting a card | Nothing: it's a database write | `telefunc` |
+
+### The board
+
+End the query with `.live()`:
+
+```ts ts-only
+// worker.ts
+// Environment: server
+
+getTasks: shield(z.string(), (boardId) =>
+  db().select(boardColumns).from(tasks).where(eq(tasks.boardId, boardId)).live(), // [!code highlight]
+),
+```
+
+Read it with TanStack Query:
+
+```ts ts-only
+// useBoard.ts
+// Environment: client
+
+const { data } = useQuery({
+  queryKey: ['tasks', boardId],
+  queryFn: watch(api.getTasks, boardId),
+})
+```
+
+That's it. Moving a card is an ordinary write, with nothing about realtime in it, and every open board still updates:
+
+```ts ts-only
+// worker.ts
+// Environment: server
+
+moveTask: shield(
+  { id: z.string(), status: z.enum(STATUSES), position: z.number() },
+  async ({ id, status, position }) => {
+    await db().update(tasks).set({ status, position }).where(eq(tasks.id, id))
+  },
+),
+```
+
+### The people
+
+Join a room on the server, and return it:
+
+```ts ts-only
+// worker.ts
+// Environment: server
+
+joinBoard: shield(z.string(), async (boardId) => {
+  const room = await Room.getOrCreate(`kanban:${boardId}`)
+  Room.allow(room, { presence: true })
+  const me = await room.join({ identity: randomAnimal() })
+  return { room, me } // [!code highlight]
+}),
+```
+
+In the browser, share your cursor and draw everyone's:
+
+```ts ts-only
+// Presence.tsx
+// Environment: client
+
+const { room, me } = await api.joinBoard(boardId)
+board.addEventListener('pointermove', (e) => me.updatePresence({ cursor: toBoardPosition(e) }))
+room.onPresence((people) => drawCursors(people))
+```
+
+### The text
+
+Return a Yjs document. Everyone who opens the same card gets the same one:
+
+```ts ts-only
+// worker.ts
+// Environment: server
+
+openTask: shield(z.string(), async (id) => {
+  const [row] = await db().select().from(tasks).where(eq(tasks.id, id))
+  if (!row) throw Abort('This task was deleted or reset.')
+  const doc = new Y.Doc({ guid: `kanban:${row.boardId}:${row.id}` })
+  seedTaskDoc(doc, row)
+  return doc // [!code highlight]
+}),
+```
+
+Pass it to your editor, for example <Link href="/yjs#example-tiptap">TipTap</Link>.
+
+> The snippets are shortened. The full code is in <RepoLink path="/examples/kanban-board" />.
+
+## Run it yourself
+
+```shellscript
+git clone https://github.com/telefunc/telefunc
+cd telefunc/
+pnpm install
+pnpm run build
+cd examples/kanban-board/
+pnpm run dev
+```
+
+Open `http://localhost:3000` in two tabs. The database and its first cards are set up for you, and you don't need a Cloudflare account.
+
+## Make it yours
+
+1. Replace the `tasks` table with your own data.
+2. Change the query in `getTasks`, and keep `.live()` at the end.
+3. Say who's signed in with <Link href="/Telefunc">`context`</Link>, and check it at the top of each function.
+4. Keep `joinBoard` for the cursors and `openTask` for the shared text, or leave them out. Each works without the others.
+
+When it's ready, <RepoLink path="/examples/kanban-board" text="the example’s readme" /> shows how to put it online.
+
+## See also
+
+- <Link href="/live" />
+- <Link href="/room" />
+- <Link href="/yjs" />
