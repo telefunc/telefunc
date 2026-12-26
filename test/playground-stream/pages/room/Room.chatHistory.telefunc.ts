@@ -25,21 +25,17 @@ const db = {
 
 async function onJoinChat(roomId: string, user: { id: string; name: string }) {
   const room = await Room.getOrCreate<Record<string, never>, { name: string }, ChatMessage>(roomId, { tail: true })
-  saveMessages(room)
+  Room.allow(room, {
+    // Saved before it is sent, so that a history loaded once it was sent has it.
+    publish: async (from, message, { track }) => {
+      if (track !== null || !isChatMessage(message)) return false
+      await db.messages.insert({ ...message, roomId, authorId: from.identity })
+      return true
+    },
+  })
   const history = await db.messages.latest(roomId, 50) // oldest first
   const me = await room.join({ meta: { name: user.name }, identity: user.id })
   return { room, me, history }
-}
-
-function saveMessages(room: Room<Record<string, never>, { name: string }, ChatMessage>) {
-  Room.guard(room, {
-    anyoneCanJoin: true,
-    // Saved before it is sent, so that a history loaded once it was sent has it.
-    onBeforePublish: async (from, message, { track }) => {
-      if (track !== null || !isChatMessage(message)) return
-      await db.messages.insert({ ...message, roomId: room.id, authorId: from.identity })
-    },
-  })
 }
 
 function isChatMessage(data: unknown): data is ChatMessage {
@@ -53,12 +49,11 @@ function isChatMessage(data: unknown): data is ChatMessage {
   )
 }
 
-/** A server member whose messages are saved as a page's are, in a room without a tail, as no page subscribes to it. */
+/** A server member, which saves its own messages, in a room without a tail, as no page subscribes to it. */
 const writers = new Map<string, LocalParticipant<{ name: string }, ChatMessage>>()
 
 async function onJoinChatWriter(roomId: string) {
   const room = await Room.getOrCreate<Record<string, never>, { name: string }, ChatMessage>(roomId)
-  saveMessages(room)
   writers.set(roomId, await room.join({ meta: { name: 'Writer' }, identity: 'writer' }))
 }
 
@@ -67,10 +62,16 @@ async function onWriterPublishes(roomId: string, texts: string[]) {
   const writer = writers.get(roomId)
   if (!writer) throw new Error(`No writer joined chat ${roomId}`)
   for (const text of texts) {
-    const sent = writer.publish({ id: crypto.randomUUID(), text })
+    const sent = saveAndPublish(roomId, writer, text)
     if (heldSaves.has(text)) void sent.catch((err) => console.error('chat-history: a held message failed to send', err))
     else await sent
   }
+}
+
+async function saveAndPublish(roomId: string, writer: LocalParticipant<{ name: string }, ChatMessage>, text: string) {
+  const message = { id: crypto.randomUUID(), text }
+  await db.messages.insert({ ...message, roomId, authorId: writer.identity })
+  await writer.publish(message)
 }
 
 async function onHoldSave(text: string) {

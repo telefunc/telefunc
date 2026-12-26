@@ -255,7 +255,9 @@ describe('shield', () => {
       __applyShield(telefunction, [t.or(t.string, t.number)])
       expect(shieldApply(telefunction, ['a'])).toBe(true)
       expect(shieldApply(telefunction, [1])).toBe(true)
-      expect(shieldApply(telefunction, [1, 1])).toBe('[root] > [tuple: element 1] is `1` but should be `undefined`.')
+      expect(shieldApply(telefunction, [1, 1])).toBe(
+        '[root] > [tuple: element 1] is `number` but should be `undefined`.',
+      )
     }
 
     {
@@ -271,14 +273,14 @@ describe('shield', () => {
       const telefunction = (_a: unknown) => {}
       __applyShield(telefunction, [t.object(t.number)])
       expect(shieldApply(telefunction, [{ k: 'some string' }])).toBe(
-        '[root] > [tuple: element 0] > [object: value of key `k`] is `string` but should be `number`.',
+        '[root] > [tuple: element 0] > [object: value of a key] is `string` but should be `number`.',
       )
     }
     {
       const telefunction = (_a: unknown) => {}
       __applyShield(telefunction, [{ a: { b: { c: t.const(42) } } }])
       expect(shieldApply(telefunction, [{ a: { b: { c: 'some string' } } }])).toBe(
-        '[root] > [tuple: element 0] > [object: value of key `a`] > [object: value of key `b`] > [object: value of key `c`] is `some string` but should be `42`.',
+        '[root] > [tuple: element 0] > [object: value of key `a`] > [object: value of key `b`] > [object: value of key `c`] is `string` but should be `42`.',
       )
     }
     {
@@ -292,10 +294,10 @@ describe('shield', () => {
       const telefunction = (_a: unknown) => {}
       __applyShield(telefunction, [{ a: { b: { c: t.const(42) } } }])
       expect(shieldApply(telefunction, [{ a: { b: { c: 42, d: 42 } } }])).toBe(
-        '[root] > [tuple: element 0] > [object: value of key `a`] > [object: value of key `b`] > [object: value of key `d`] is `42` but should be `undefined`.',
+        '[root] > [tuple: element 0] > [object: value of key `a`] > [object: value of key `b`] > [object: value of a key] is `number` but should be `undefined`.',
       )
       expect(shieldApply(telefunction, [{ a: { b: { c: 42, d: undefined } } }])).toBe(
-        '[root] > [tuple: element 0] > [object: value of key `a`] > [object: value of key `b`] > [object: value of key `d`] is `undefined` but should be missing.',
+        '[root] > [tuple: element 0] > [object: value of key `a`] > [object: value of key `b`] > [object: value of a key] is `undefined` but should be missing.',
       )
     }
     {

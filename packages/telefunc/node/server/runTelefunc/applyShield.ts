@@ -65,13 +65,16 @@ function applyShield(runContext: ApplyShieldContext): ApplyShieldResult | Promis
 }
 
 function logArgumentsError(runContext: ApplyShieldContext, wrongType: string) {
+  let extra: string | undefined
+  // Arguments can hold secrets such as passwords.
+  if (!isProduction()) extra = `Arguments: \`${formatArgumentsForLog(runContext.telefunctionArgs)}\`.`
   logShieldError(
     {
       telefunctionName: runContext.telefunctionName,
       telefuncFilePath: runContext.telefuncFilePath,
       subject: 'the arguments passed',
       wrongType,
-      extra: `Arguments: \`${formatArgumentsForLog(runContext.telefunctionArgs)}\`.`,
+      extra,
     },
     runContext.serverConfig.log.shieldErrors,
   )

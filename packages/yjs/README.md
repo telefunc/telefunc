@@ -49,7 +49,7 @@ export async function mountEditor(docId: string) {
 }
 ```
 
-To show carets, join a [room](https://telefunc.com/room) (`@telefunc/room`), return `me` with the document, and give your editor `me.awareness(doc)`:
+To show carets, join a [room](https://telefunc.com/room) (`@telefunc/room`) that allows the page's presence (`Room.allow(room, { presence: true })`), return `me` with the document, and give your editor `me.awareness(doc)`:
 
 ```ts
 import '@telefunc/yjs/awareness'

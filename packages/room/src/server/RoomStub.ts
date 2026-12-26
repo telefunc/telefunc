@@ -151,7 +151,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   _onPagePublishBinary(framed: Uint8Array): Promise<RoomResult> {
     return receiveFromPage(this.end, () => {
       const frame = decodeStubBinaryFrame(framed)
-      return roomResult(this.publishBinary({ frame, framed, message: pageFrameMessage(frame) }))
+      return roomResult(this.publishBinary({ actor: 'page', frame, framed, message: pageFrameMessage(frame) }))
     })
   }
 
@@ -197,7 +197,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   }
 
   /** The presence of the members its client joined: one of a member that left since, or
-   *  that the presence shield or guard refuses, is dropped. */
+   *  that the presence shield or rule refuses, is dropped. */
   private takePresence(entries: PresenceEntry[]): void {
     for (const [id, presence] of entries) {
       if (!this.members.has(id)) continue
@@ -208,7 +208,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
 
   private async handleRequest(req: RoomRequest): Promise<unknown> {
     if (req.__r === 'req-join') return await this.room.joinStubMember(this, req)
-    return await this.room.request(this.requireMember(req.id), req)
+    return await this.room.perform({ actor: 'page', id: this.requireMember(req.id), req })
   }
 
   /** The client library names at most `ROOM_TRACK_WANTS_MAX` tracks, so
@@ -247,9 +247,10 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   }
 
   private async publishText(publish: RoomDataPublish): Promise<ChannelPublishAck> {
-    this.requireMember(publish.from)
-    assertPublishShield(this.publishShield, publish.data)
-    return await this.room.writes.publishText(publish.from, publish.data, publish.retain)
+    const { from, data, retain } = publish
+    this.requireMember(from)
+    assertPublishShield(this.publishShield, data)
+    return await this.room.writes.publishText({ actor: 'page', from, data, retain })
   }
 
   private async publishBinary(publish: FramedPublish): Promise<ChannelPublishAck> {

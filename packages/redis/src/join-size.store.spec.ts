@@ -23,7 +23,6 @@ describe.runIf(runs)('a join whose meta is past the size the store commits', () 
     it(`${store.name}: refused with nothing stored, and its inbox subscribed until its UNSUBSCRIBE, then gone`, async () => {
       const admin = await reached(store)
       const room = await Room.create(`join-${i}`)
-      Room.guard(room, { anyoneCanJoin: true })
       try {
         expect(await oversizeJoin({ room, admin, subscribers: (channels) => subscribers(admin, channels) })).toEqual({
           answer: { name: 'ChannelOverflowError', outcome: 'none' },

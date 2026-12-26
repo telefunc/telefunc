@@ -31,6 +31,7 @@ const telefunctions = {
   // Realtime room on Durable Objects: avatars, live cursors, and drag previews.
   joinBoard: shield(z.string(), async (boardId) => {
     const room = await Room.getOrCreate<{}, {}, never, BoardPresence>(\`kanban:\${boardId}\`)
+    Room.allow(room, { presence: true })
     const me = await room.join({ identity: randomAnimal() })
     return { room, me }
   }),

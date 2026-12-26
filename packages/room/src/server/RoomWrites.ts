@@ -1,5 +1,5 @@
 export { RoomWrites, runAfterHook }
-export type { RoomWritesOwner, FramedPublish }
+export type { FramedPublish }
 
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import type { LaneId } from '../backend/contract.js'
@@ -59,17 +59,13 @@ import { dropDmReply, readDmReply, storeDmReply, type DmReplyKey } from './store
 import { setMemberConnection, setMemberMeta, type MemberMetaWrite } from './store/meta.js'
 import type { RoomReplica } from './RoomReplica.js'
 import type { PendingDmAcks } from './PendingDmAcks.js'
-import type { RoomGuardHooks } from './roomStatics.js'
+import { assertAllowed, pageRule, warnPresenceNotDeclared, type Actor, type PermissionsOwner } from './PageRules.js'
 import { assert, assertUsage } from '../utils/assert.js'
 assertIsNotBrowser()
 
-/** The handle the writes go out through: its guards pass them. */
-interface RoomWritesOwner {
-  readonly guards: Partial<RoomGuardHooks> | null
-}
-
 type RoomWritesOptions = {
-  owner: RoomWritesOwner
+  /** The handle the writes go out through: its permissions pass a page's. */
+  owner: PermissionsOwner
   /** The view the writes commit through: it applies a member's committed meta or
    *  connection event at once, and admits a binary publish's track. */
   replica: RoomReplica
@@ -82,26 +78,28 @@ type RoomWritesOptions = {
   >
 }
 
-/** A binary frame to publish: `frame` is `framed` decoded, and `message` what its guards
- *  see, its bytes or a text frame's message. */
-type FramedPublish = { frame: BinaryFrame; framed: Uint8Array; message: unknown }
+type TextPublish = { actor: Actor; from: string; data: unknown; retain: boolean | undefined }
+
+/** A binary frame to publish: `frame` is `framed` decoded, and `message` what its rule
+ *  sees, its bytes or a text frame's message. */
+type FramedPublish = { actor: Actor; frame: BinaryFrame; framed: Uint8Array; message: unknown }
 
 /** A DM from `from` to `to`: with `ackId`, one its recipient replies to;
  *  with `field`, a package's message. */
-type DmInput = { from: string; to: string; data: unknown; ackId?: string; field?: string }
+type DmInput = { actor: Actor; from: string; to: string; data: unknown; ackId?: string; field?: string }
 
-type PublishInput =
-  | { kind: 'text'; from: string; data: unknown; retain: boolean }
-  | ({ kind: 'framed' } & FramedPublish)
+type MetaInput = { actor: Actor; id: string; write: MemberMetaWrite }
 
-/** A member's writes through one handle: each passes its guard, carries its sender's
+type PublishInput = ({ kind: 'text' } & TextPublish) | ({ kind: 'framed' } & FramedPublish)
+
+/** A member's writes through one handle: a page's passes its rule, then each carries its sender's
  *  stamp, commits its cells with its event in one exchange, then runs its after-hook. */
 class RoomWrites {
   /** The last publish in call order, by key: a member's id for its text, `meta:<id>` for
    *  its meta writes, and its lane key for a binary lane. */
   private readonly publishTurns = new Map<string, Promise<void>>()
 
-  private readonly owner: RoomWritesOwner
+  private readonly owner: PermissionsOwner
   private readonly incarnation: RoomIncarnation
   private readonly replica: RoomReplica
   private readonly acks: PendingDmAcks
@@ -127,10 +125,11 @@ class RoomWrites {
   /** `setMeta` or `updateMeta`, of a meta owned already. The member's writes, from its
    *  single owner here, each start once the one before it committed, so they publish in
    *  seq order. */
-  async writeMetaInOrder(id: string, write: MemberMetaWrite): Promise<MemberMetaUpdate> {
+  async writeMetaInOrder(input: MetaInput): Promise<MemberMetaUpdate> {
+    const { id, write } = input
     return await this.inCallOrder(`meta:${id}`, async () => {
       const { update, event } = await getRoomPlane().call(async (store) => {
-        await this.admitMeta(id, write)
+        await this.admitMeta(input)
         return await setMemberMeta(store, this.incarnation, id, write)
       })
       this.replica.applyControl(event)
@@ -138,8 +137,8 @@ class RoomWrites {
     })
   }
 
-  async publishText(from: string, data: unknown, retain = false): Promise<ChannelPublishAck> {
-    return await this.publish({ kind: 'text', from, data, retain })
+  async publishText(publish: TextPublish): Promise<ChannelPublishAck> {
+    return await this.publish({ kind: 'text', ...publish })
   }
 
   /** Receivers trust the frame's sender id, which every caller checked is the publisher's. */
@@ -147,13 +146,13 @@ class RoomWrites {
     return await this.publish({ kind: 'framed', ...publish })
   }
 
-  /** One call: the guard, a binary track's admission, then the commit; the
+  /** One call: the page's rule, a binary track's admission, then the commit; the
    *  after-hook runs once it answered. */
   private async publish(input: PublishInput): Promise<ChannelPublishAck> {
     const { from, message, retain, lossy, lane, key, track } = publishedAs(input)
     const { sender, commit } = await this.inCallOrder(key, (sent) =>
       getRoomPlane().call(async (store) => {
-        const { sender, stamp } = await this.admitPublish(from, message, track)
+        const { sender, stamp } = await this.admitPublish(input.actor, from, message, track)
         let payload: Uint8Array
         if (input.kind === 'text') {
           const envelope: RoomDataEnvelope = { __r: 'data', from, data: message, ...stamp }
@@ -171,7 +170,7 @@ class RoomWrites {
       }),
     )
     const receipt: Omit<ChannelPublishAck, 'key'> = { seq: commit.seq, timestamp: commit.timestamp }
-    const onAfterPublish = this.owner.guards?.onAfterPublish
+    const onAfterPublish = this.owner.permissions?.onAfterPublish
     // A replaced publish never committed: the receipt is the newer one's, whose own hook runs.
     if (onAfterPublish && commit.kind === 'accepted') {
       await runAfterHook(() => onAfterPublish(sender, message, { ...receipt, track }))
@@ -180,7 +179,7 @@ class RoomWrites {
   }
 
   /** A member's publishes on one lane leave in call order: each starts once the one
-   *  before it was sent to the backend (its guard ran and its commit went out) or failed,
+   *  before it was sent to the backend (its rule ran and its commit went out) or failed,
    *  never waiting on that commit's answer, which the backend keeps in sending order. */
   private async inCallOrder<T>(key: string, publish: (sent: () => void) => Promise<T>): Promise<T> {
     const previous = this.publishTurns.get(key)
@@ -195,47 +194,54 @@ class RoomWrites {
     }
   }
 
-  /** The guard sees the meta `write` would leave the member. */
-  private async admitMeta(from: string, write: MemberMetaWrite): Promise<void> {
-    const onBeforeMeta = this.owner.guards?.onBeforeMeta
-    if (!onBeforeMeta) return
+  /** The rule sees the meta `write` would leave the member. */
+  private async admitMeta({ actor, id, write }: MetaInput): Promise<void> {
+    const rule = pageRule(this.owner, 'meta', actor)
+    if (rule === null) return
     if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
-    const sender = this.memberSender(from)
-    if (hasKey(write, 'replace')) await onBeforeMeta(sender, freezeMeta(write.replace))
-    else await onBeforeMeta(sender, mergeAttributes(sender.meta, write.merge))
+    const sender = this.memberSender(id)
+    let meta: ParticipantMeta
+    if (hasKey(write, 'replace')) meta = freezeMeta(write.replace)
+    else meta = mergeAttributes(sender.meta, write.merge)
+    await rule(sender, meta)
   }
 
-  /** Whether the guard admits a presence a page sent for `from`. */
-  passesPresenceGuard(from: string, presence: PresenceState): boolean {
-    const onBeforePresence = this.owner.guards?.onBeforePresence
-    if (!onBeforePresence) return true
+  /** Whether the room allows a presence a page sent for `from`. */
+  allowsPresence(from: string, presence: PresenceState): boolean {
+    const allowed = this.owner.permissions?.presence
+    if (allowed === undefined) warnPresenceNotDeclared(this.owner.roomId)
+    if (typeof allowed !== 'function') return allowed === true
     try {
-      const returned: unknown = onBeforePresence(this.memberSender(from), presence)
-      if (!isPromise(returned)) return true
-      void markHandled(returned)
-      assertUsage(false, 'Room.guard() onBeforePresence() should not be async')
+      const answer: unknown = allowed(this.memberSender(from), presence)
+      if (isPromise(answer)) {
+        void markHandled(answer)
+        assertUsage(false, 'Room.allow() presence() should not be async')
+      }
+      assertAllowed(this.owner, 'presence', answer)
+      return true
     } catch (err) {
-      // Reports a bug; an `Abort()` is the app refusing it
+      // Reports a bug; `false` or an `Abort()` is the app refusing it
       toRoomFailure(err, reportRoomError, ROOM_BUG_MESSAGE)
       return false
     }
   }
 
-  /** The sender as its guard sees it, with its stamp. */
+  /** The sender as its rule sees it, with its stamp. */
   private async admitPublish(
+    actor: Actor,
     from: string,
     payload: unknown,
     track: string | null,
   ): Promise<{ sender: Sender; stamp: SenderStamp }> {
     if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
+    const rule = pageRule(this.owner, 'publish', actor)
     const sender = this.memberSender(from)
     const stamp = this.stampedSender(from, sender)
-    const onBeforePublish = this.owner.guards?.onBeforePublish
-    if (onBeforePublish) await onBeforePublish(sender, payload, { track })
+    if (rule !== null) await rule(sender, payload, { track })
     return { sender, stamp }
   }
 
-  /** `sender` with the meta seq it reflects, read before a guard waits: a meta
+  /** `sender` with the meta seq it reflects, read before a rule waits: a meta
    *  write meanwhile takes the next seq. */
   private stampedSender(from: string, sender: Sender): SenderStamp {
     const accepted = this.replica.model.acceptedMeta(from) ?? this.localParticipants.get(from)?._acceptedMeta
@@ -246,7 +252,7 @@ class RoomWrites {
     return stamp
   }
 
-  /** A member that left while its call waited has no sender to show a guard. */
+  /** A member that left while its call waited has no sender to show a rule. */
   private memberSender(from: string): Sender {
     const entry = this.replica.model.entry(from)
     if (entry) return senderSnapshot(from, entry.meta.object, entry.identity)
@@ -256,19 +262,20 @@ class RoomWrites {
   }
 
   /** The receipt, or with `ack` the recipient's reply. */
-  async sendDm(from: string, to: string, data: unknown, ack: boolean): Promise<unknown> {
-    if (ack) return await this.sendDmAck(from, to, data)
-    return await this.publishDm({ from, to, data })
+  async sendDm(dm: DmInput, ack: boolean): Promise<unknown> {
+    if (ack) return await this.sendDmAck(dm)
+    return await this.publishDm(dm)
   }
 
-  /** A package's message, through the app's send guards as any DM. */
-  async sendPrivate(from: string, to: string, field: string, data: unknown): Promise<void> {
-    await this.publishDm({ from, to, data, field })
+  /** A package's message, through the app's `send` rule as any DM. */
+  async sendPrivate(dm: DmInput & { field: string }): Promise<void> {
+    await this.publishDm(dm)
   }
 
   /** One call: the DM, its wait for the recipient's reply, and at the
    *  wait's timeout the reply's read. */
-  private async sendDmAck(from: string, to: string, data: unknown): Promise<unknown> {
+  private async sendDmAck(dm: DmInput): Promise<unknown> {
+    const { from, to } = dm
     const ackId = crypto.randomUUID()
     const acks = this.acks
     const reply = new Promise<RoomResult>((settle) => acks.add(ackId, { from, to, settle }))
@@ -278,7 +285,7 @@ class RoomWrites {
       const key = { sender: from, ackId }
       const timer = unrefTimer(setTimeout(() => void this.settleTimedOut(store, key), ROOM_DM_ACK_TIMEOUT_MS))
       try {
-        await this.publishDmIn(store, { from, to, data, ackId })
+        await this.publishDmIn(store, { ...dm, ackId })
       } catch (err) {
         acks.delete(ackId)
         clearTimeout(timer)
@@ -312,9 +319,11 @@ class RoomWrites {
   }
 
   /** The DM as steps of the call `store` is of: the reap that finding the recipient may
-   *  do, its send guard, the send, and its after-send hook. */
-  private async publishDmIn(store: RoomStore, { from, to, data, ackId, field }: DmInput): Promise<RoomSendReceipt> {
+   *  do, its `send` rule, the send, and its after-send hook. */
+  private async publishDmIn(store: RoomStore, input: DmInput): Promise<RoomSendReceipt> {
+    const { actor, from, to, data, ackId, field } = input
     if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
+    const rule = pageRule(this.owner, 'send', actor)
     const inbox = inboxOf(this.incarnation.id, this.incarnation.inc, to)
     const dm = new ParticipantDm(inbox.lane, () => {
       const envelope: RoomDmEnvelope = {
@@ -330,17 +339,16 @@ class RoomWrites {
     })
     const target = await this.resolveMember(to, store, commitFitsBeforeWriting(store, dm))
     if (!target) throw participantGoneError(to)
-    // Its size is checked before the guard, whether the view or the store listed the recipient.
+    // Its size is checked before the rule, whether the view or the store listed the recipient.
     let payload = dm.checked(store)
     const sender = this.memberSender(from)
-    const onBeforeSend = this.owner.guards?.onBeforeSend
-    if (onBeforeSend) {
-      await onBeforeSend(sender, target, data)
+    if (rule !== null) {
+      await rule(sender, target, data)
       payload = dm.encode()
     }
     const committed = await commitLane(store, inbox, payload, { required: hostedMembers(from, to) })
     const info = deliveredOrThrow(this.incarnation.id, committed)
-    const onAfterSend = this.owner.guards?.onAfterSend
+    const onAfterSend = this.owner.permissions?.onAfterSend
     if (onAfterSend) await runAfterHook(() => onAfterSend(sender, target, data, info))
     return info
   }
@@ -369,9 +377,9 @@ class RoomWrites {
   }
 }
 
-/** A participant's DM to one member, checked for its size before the send guard runs: by
+/** A participant's DM to one member, checked for its size before the `send` rule runs: by
  *  the lookup that finds the member in the store, before that lookup's reap, or else by
- *  `checked()` once the view lists it. A guard may change the message it is given, so
+ *  `checked()` once the view lists it. A rule may change the message it is given, so
  *  where one ran, the message it let through is encoded again, and its commit applies the
  *  store's size rule to it; else the bytes checked are the bytes committed. */
 class ParticipantDm implements CommitsOf {
@@ -379,7 +387,7 @@ class ParticipantDm implements CommitsOf {
   /** The bytes the lookup checked, where it found the member. */
   private encoded: Uint8Array | null = null
 
-  /** `envelope` is made once, with the sender as it is before the guard waits. */
+  /** `envelope` is made once, with the sender as it is before the rule waits. */
   constructor(
     private readonly lane: LaneId,
     private readonly envelope: () => RoomDmEnvelope,
@@ -410,7 +418,7 @@ class ParticipantDm implements CommitsOf {
 function publishedAs(input: PublishInput) {
   if (input.kind === 'text') {
     const { from, data, retain } = input
-    return { from, message: data, retain, lossy: false, lane: SEMANTIC_LANE, key: from, track: null }
+    return { from, message: data, retain: retain === true, lossy: false, lane: SEMANTIC_LANE, key: from, track: null }
   }
   const { frame, message } = input
   const lane = { kind: 'binary', member: frame.from, track: frame.track } as const

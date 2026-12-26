@@ -22,7 +22,7 @@ export {
   ROOM_DEPARTING_RECORD_MS,
   ROOM_CLOSE_LEASE_MS,
   ROOM_LAPSE_AFTER_CLOSE_MS,
-  ROOM_GUARD_USAGE,
+  ROOM_ALLOW_USAGE,
 }
 
 const ROOM_HEARTBEAT_INTERVAL_MS = 30_000
@@ -82,5 +82,5 @@ const ROOM_DIRECTORY_CLOUDFLARE_EXTENSION = 'room-directory'
  *  Broadcast, and Broadcast's routes with its keys, so each of its Durable
  *  Object names and route keys starts with this. */
 const ROOM_CLOUDFLARE_PREFIX = '__telefunc_room__:'
-/** What `Room.guard()` says of a room Room's server code didn't make. */
-const ROOM_GUARD_USAGE = 'Room.guard() expects a room obtained from Room.get()/Room.create()'
+/** What `Room.allow()` says of a room Room's server code didn't make. */
+const ROOM_ALLOW_USAGE = 'Room.allow() expects a room obtained from Room.get()/Room.create()'

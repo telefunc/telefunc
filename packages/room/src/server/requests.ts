@@ -229,7 +229,7 @@ function decodeStubBinaryFrame(framed: Uint8Array): BinaryFrame {
   return decodeBinaryFrame(framed) ?? malformed('binary frame')
 }
 
-/** What a frame from a page shows its guards: its bytes, or a text frame's message. */
+/** What a frame from a page shows its rule: its bytes, or a text frame's message. */
 function pageFrameMessage(frame: BinaryFrame): unknown {
   if (!frame.text) return frame.payload
   try {

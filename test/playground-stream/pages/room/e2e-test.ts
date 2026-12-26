@@ -64,12 +64,15 @@ type BinaryResult = {
 
 type GuardResult = {
   joinError: string | null
-  unguardedJoinError: string | null
   publishError: string | null
   trackError: string | null
   sendError: string | null
   metaError: string | null
+  falseError: string | null
+  unansweredError: string | null
+  leftOut: Record<'join' | 'publish' | 'publishBinary' | 'send' | 'meta', string | null>
   meta: unknown
+  viewerMeta: unknown
   received: string[]
   inbox: string[]
   presence: unknown[]
@@ -246,19 +249,31 @@ async function openChat(chatId: string, name: string, how: 'join' | 'sign-in' | 
 function testRoomGuard() {
   testRoomScenario<GuardResult>(
     'guard',
-    "room: guards reject over the wire, a room returned unguarded refuses a page's join, and allowed messages flow",
+    'room: a page may do what the telefunction that returned the room allows, each caller its own, and server code acts without a permission',
     (result) => {
       expect(result.joinError).toBe('blocked join of Banned')
-      // A room returned without Room.guard() refuses a page's join, and says how to allow it
-      expect(result.unguardedJoinError).toContain('Room.guard(room, { anyoneCanJoin: true })')
       expect(result.publishError).toBe('blocked publish from Mallory')
       expect(result.trackError).toBe('blocked publish from Mallory')
       expect(result.sendError).toBe('blocked send from Mallory')
       expect(result.metaError).toBe('blocked meta of Mallory, here')
+      expect(result.falseError).toContain('NOT_ALLOWED: ')
+      expect(result.falseError).not.toContain('Room.allow(')
+      expect(result.unansweredError).toContain('INTERNAL: ')
+      expectLog('Room.allow() send() should return true or false')
+      // Each names what to write.
+      const { join, publish, publishBinary, send, meta } = result.leftOut
+      for (const error of Object.values(result.leftOut)) expect(error).toContain('NOT_ALLOWED: ')
+      expect(join).toContain('Room.allow(room, { join: true })')
+      expect(publish).toContain('Room.allow(room, { publish: true })')
+      expect(publishBinary).toContain('Room.allow(room, { publish: true })')
+      expect(send).toContain('Room.allow(room, { send: true })')
+      expect(meta).toContain('Room.allow(room, { meta: true })')
       expect(result.meta).deep.equal({ name: 'Mallory', status: 'here' })
-      expect(result.received).deep.equal(['fine'])
+      expect(result.viewerMeta).deep.equal({ name: 'Viewer', status: 'set by the server' })
+      expect(result.received).deep.equal(['from the server', 'fine'])
       expect(result.inbox).deep.equal(['psst'])
       expect(result.presence).deep.equal([['Peer', { status: 'here' }]])
+      expectLog('Room.allow(room, { presence: true })')
     },
   )
 }
@@ -400,7 +415,7 @@ function testRoom(lane: LaneView) {
   )
   testRoomScenario<{ texts: number[]; frames: number[] }>(
     'call-order',
-    "room: a member's publishes arrive in the order it called them, though the guard takes longer for the earlier ones",
+    "room: a member's publishes arrive in the order it called them, though the rule takes longer for the earlier ones",
     (r) => {
       const numbers = Array.from({ length: 20 }, (_, i) => i)
       expect(r.texts).deep.equal(numbers)
@@ -450,7 +465,7 @@ function testRoom(lane: LaneView) {
   testRoomLimits()
   testRoomScenario<{ names: unknown[]; otherNames: unknown[]; viewName: unknown; otherViewName: unknown }>(
     'sender',
-    'room: a meta write made while a publish waits on its guard applies on every view, and the publish arrives once',
+    'room: a meta write made while a publish waits on its rule applies on every view, and the publish arrives once',
     (r) => {
       expect(r.names.length).toBe(1)
       expect(r.otherNames.length).toBe(1)
@@ -464,7 +479,7 @@ function testRoom(lane: LaneView) {
     calls: Array<{ hook: string; name: unknown; frozen: boolean; track?: string | null }>
   }>(
     'guard-calls',
-    "room: guards get a frozen sender and never a stand-in for a member that left; a binary publish a guard refuses rejects with the guard's Abort; an after-hook that throws keeps the publish; both hooks get a message's track",
+    "room: rules get a frozen sender and never a stand-in for a member that left; a binary publish a rule refuses rejects with the rule's Abort; an after-hook that throws keeps the publish; both hooks get a message's track",
     (r) => {
       const tracks = (hook: string) => r.calls.filter((call) => call.hook === hook).map((call) => call.track)
       expect(tracks('publish')).include('cursor')
@@ -561,19 +576,12 @@ function testRoom(lane: LaneView) {
       expect(r).deep.equal(twoRoutesHeard(0))
     },
   )
-  testRoomScenario<{
-    unguardedError: string | null
-    guardedError: string | null
-    guardRuns: number
-    duringGuardError: string | null
-  }>(
+  testRoomScenario<{ onServer: string | null; duringRule: string | null }>(
     'join-closed',
-    "room: a join through a handle that hasn't heard of its room's close fails as closed, without running the guard or logging anything; so does one whose guard closes the room",
+    "room: a join through a handle that hasn't heard of its room's close fails as closed, without logging anything; so does a page's whose rule closes the room",
     (r) => {
-      expect(r.unguardedError).toBe('Room is closed: <id>:unguarded')
-      expect(r.guardedError).toBe('Room is closed: <id>:guarded')
-      expect(r.guardRuns).toBe(0)
-      expect(r.duringGuardError).toBe('Room is closed: <id>:during-guard')
+      expect(r.onServer).toBe('Room is closed: <id>:server')
+      expect(r.duringRule).toBe('ROOM_CLOSED: Room is closed: <id>:rule')
     },
   )
   testRoomScenario<{
@@ -796,7 +804,7 @@ function testRoom(lane: LaneView) {
       await page.goto('about:blank')
     }
   })
-  test('room: a GC pass after the page lets go of a member and its room makes the member leave and closes the room, a member the page keeps after it left or after Room.close() holds no room open, and a join a guard refuses rejects without an unhandled rejection', async () => {
+  test('room: a GC pass after the page lets go of a member and its room makes the member leave and closes the room, a member the page keeps after it left or after Room.close() holds no room open, and a join a rule refuses rejects without an unhandled rejection', async () => {
     await navigate(`${getServerUrl()}/room`)
     await page.click('#test-room-members-let-go')
     await autoRetry(async () => {
@@ -1360,7 +1368,7 @@ function testRoom(lane: LaneView) {
         await viewer.context.close()
       }
     })
-  test('room: a join whose tab closes while its guard waits leaves no member behind', async () => {
+  test('room: a join whose tab closes while its rule waits leaves no member behind', async () => {
     await navigate(`${getServerUrl()}/room`)
     await page.click('#test-room-join-races')
     const { roomId } = await autoRetry(() => getResult<{ roomId: string }>('#room-result'), { timeout: 10_000 })

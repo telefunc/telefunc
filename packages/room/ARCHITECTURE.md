@@ -9,7 +9,7 @@ the private nouns mean.
 user code ──► Room (ServerRoom, the user's facade)              client: ClientRoom ◄── its stub's channel
                 ▼                                                                       ▲
               handle (RoomHandle, one per Room.get())                                   │
-                │  guards, tail, stubs, participants, listeners                         │
+                │  permissions, tail, stubs, participants, listeners                    │
                 ▼                                                                       │
               replica (RoomReplica, one per room per process) ── model (RoomModel) ── states (RoomState)
                 │  lease, heartbeat, demand, authority sync
@@ -27,6 +27,9 @@ user code ──► Room (ServerRoom, the user's facade)              client: Cl
 A write goes down the same path: the handle's `RoomWrites` runs a store function (`server/store/`), which runs an
 operation or a cell exchange on the driver, then commits an event on a lane. Every process with the lane subscribed,
 this one too, applies the event to its model, and its views tell their listeners.
+
+Each write names its actor, a page or server code. Before a page's, `RoomWrites` or `Admissions` asks what `Room.allow()`
+was given (`server/PageRules.ts`); server code's is never asked.
 
 ## Glossary
 
@@ -48,7 +51,7 @@ A room in one process (`server/`):
 
 | Term | Meaning |
 | --- | --- |
-| handle | one `Room.get()`'s `RoomHandle`: its guards, tail, stubs, participants and listeners. The user gets `ServerRoom`, a facade over it; Room's own code gets the handle (`handleOf(room)`). |
+| handle | one `Room.get()`'s `RoomHandle`: its permissions, tail, stubs, participants and listeners. The user gets `ServerRoom`, a facade over it; Room's own code gets the handle (`handleOf(room)`). |
 | replica | the one `RoomReplica` per room per process that every handle shares: the model, the lane plan, the lease, the heartbeat and the demand. It keeps the handles it serves, and what they are to the room (observed, listened, a tail held, the members owned), in the methods each change of a handle goes through; the lane plan reads those roles as data. |
 | model | a room's members, meta and closure as one side knows them (`RoomModel`). |
 | state | one side's listeners on a model, the app's and the package fields', and the wants they amount to (`RoomState`). |
@@ -57,7 +60,7 @@ A room in one process (`server/`):
 | holder | anything lanes replay into: a stub, or the handle's own listeners (`LaneHolder`). |
 | wants | what a holder asks for: text and binary per member and track (`WantsIndex`), and presence (`PresenceExchange`). |
 | tail | the recent messages a handle holds between its serialization and its client's first subscribe (`TailHold`). |
-| admission | a join under way through one handle: its guard, then its inbox, then its record and join event (`Admission`). |
+| admission | a join under way through one handle: a page's rule, then its inbox, then its record and join event (`Admission`). |
 | lease | a process's claim on the members and views it hosts, a cell that lapses unless its heartbeat renews it. The next process that finds it lapsed claims it, moving it to a claim cell of its own, and reaps its members (`store/lease.ts`). A member hosts while its lease is there and not lapsed, as reads and commits judge it. |
 | hold | what keeps a room open: its holders and members are counted, and once nothing holds it, it closes after its timeout (`lifecycle/hold.ts`). |
 | roster | the members as the authority lists them, read to correct a view that drifted (`store/roster.ts`, `RosterStream`). |
