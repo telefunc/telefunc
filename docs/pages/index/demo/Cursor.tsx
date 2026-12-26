@@ -2,7 +2,7 @@ export { Cursor }
 
 import React from 'react'
 
-const labels: Record<string, string> = { you: 'You', teammate: 'Teammate', client: 'Client' }
+const labels: Record<string, string> = { you: 'You', teammate: 'Teammate' }
 
 function Cursor({ person, position }: { person: string; position: { x: number; y: number; isScripted: boolean } }) {
   const style = { '--x': position.x, '--y': position.y } as React.CSSProperties

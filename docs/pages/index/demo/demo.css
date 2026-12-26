@@ -33,7 +33,6 @@
   text-align: center;
   text-wrap: balance;
   color: var(--dp-color-text);
-  background: radial-gradient(closest-side, var(--dp-color-bg) 60%, transparent);
 }
 .windows {
   display: grid;
@@ -275,7 +274,7 @@
 .landing .demo-button:active {
   transform: scale(0.96);
 }
-.landing .demo-button:disabled {
+.landing .demo-button[aria-disabled='true'] {
   opacity: 0.45;
 }
 .document,
@@ -298,11 +297,12 @@
   margin-top: 14px;
   font-size: 17px;
   line-height: 28px;
+  overflow-wrap: anywhere;
 }
 .landing .document textarea {
   display: block;
   width: calc(100% + 20px);
-  height: 72px;
+  height: calc(3lh + 16px);
   margin: 0 -10px;
   padding: 8px 10px;
   border: 0;
@@ -468,6 +468,10 @@
   }
 }
 @media (max-width: 480px) {
+  .landing .stage-hint {
+    padding: 0;
+    font-size: 14px;
+  }
   .landing .stage-tabs button {
     padding: 0 min(2.4vw, 12px);
     font-size: min(3.9vw, 14px);

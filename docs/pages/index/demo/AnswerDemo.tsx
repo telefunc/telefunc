@@ -16,6 +16,7 @@ function AnswerDemo() {
   const wasAsked = useRef(false)
 
   const ask = async (person: number) => {
+    if (isAnswering) return
     wasAsked.current = true
     setIsAnswering(true)
     send(person, 'question')
@@ -67,7 +68,7 @@ const AnswerWindow = React.forwardRef<HTMLDivElement, Props>(function AnswerWind
         )}
         <div className="answer-ask">
           <span>{question}</span>
-          <button type="button" className="demo-button" disabled={isAnswering} onClick={onAsk}>
+          <button type="button" className="demo-button" aria-disabled={isAnswering} onClick={onAsk}>
             Ask
           </button>
         </div>

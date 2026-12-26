@@ -79,10 +79,10 @@ function Editor({ text, onWrite }: { text: string; onWrite: (text: string) => vo
       <span className="sr-only">Your paragraph</span>
       <textarea
         rows={2}
-        maxLength={90}
+        maxLength={75}
         placeholder="Write something"
         value={text}
-        onChange={(event) => onWrite(event.target.value)}
+        onChange={(event) => onWrite(event.target.value.replaceAll('\n', ' '))}
       />
     </label>
   )

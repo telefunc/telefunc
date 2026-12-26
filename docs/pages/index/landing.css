@@ -187,6 +187,12 @@
 }
 
 /* The background is quieter behind text */
+.stage-hint,
+.feature-text,
+.landing-footer {
+  text-shadow: 0 0 5px var(--dp-color-bg), 0 0 5px var(--dp-color-bg), 0 0 8px
+    var(--dp-color-bg), 0 0 12px var(--dp-color-bg), 0 0 12px var(--dp-color-bg);
+}
 .hero,
 .section h2,
 .closing {
@@ -226,15 +232,7 @@
   color: var(--dp-color-heading);
 }
 .feature-text {
-  margin-inline: -16px;
-  padding-inline: 16px;
   font-size: 18px;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    var(--dp-color-bg) 16px calc(100% - 16px),
-    transparent
-  );
 }
 .feature-arrow {
   width: 12px;

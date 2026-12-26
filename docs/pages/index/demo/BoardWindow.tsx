@@ -63,7 +63,6 @@ const BoardWindow = forwardRef<HTMLDivElement, Props>(function BoardWindow(props
       <div
         ref={boardRef}
         className="window-body board"
-        data-dragging={drag !== null}
         onPointerMove={onPointerMove}
         onPointerLeave={() => onCursor(null)}
         onPointerUp={endDrag}

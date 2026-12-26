@@ -19,7 +19,7 @@ function CodeDemo() {
 
   const add = async (event: React.FormEvent) => {
     event.preventDefault()
-    if (!browser.current || !server.current || !text.trim()) return
+    if (isRunning || !browser.current || !server.current || !text.trim()) return
     setIsRunning(true)
     setText('')
     await sendSignal(browser.current, server.current)
@@ -47,7 +47,7 @@ function CodeDemo() {
             placeholder="New todo"
             onChange={(event) => setText(event.target.value)}
           />
-          <button type="submit" disabled={isRunning}>
+          <button type="submit" aria-disabled={isRunning}>
             Add
           </button>
         </form>

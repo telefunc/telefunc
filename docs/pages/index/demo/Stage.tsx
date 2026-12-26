@@ -11,7 +11,7 @@ const demos = [
   { name: 'Board', hint: 'Drag a card. It moves on both screens.', Demo: BoardDemo },
   { name: 'Document', hint: 'Write something. Both screens show it.', Demo: DocumentDemo },
   { name: 'Live data', hint: 'Place an order. Both screens count it.', Demo: OrdersDemo },
-  { name: 'AI answer', hint: 'Ask the question. Both screens show the answer.', Demo: AnswerDemo },
+  { name: 'AI answer', hint: 'Press Ask. Both screens show the answer.', Demo: AnswerDemo },
 ]
 
 /** Two windows of one app. A change in one reaches the other through the page's background. */
