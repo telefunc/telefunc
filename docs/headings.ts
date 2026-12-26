@@ -8,7 +8,9 @@ import type {
   HeadingDefinition,
   HeadingDetachedDefinition as HeadingDetachedDefinition_,
 } from '@brillout/docpress'
-import { iconGear, iconPlug, iconSeedling } from '@brillout/docpress' with { type: 'vike:pointer' }
+import { iconEyes, iconGear, iconPlug, iconScroll, iconSeedling } from '@brillout/docpress' with {
+  type: 'vike:pointer',
+}
 type HeadingDetachedDefinition = Omit<HeadingDetachedDefinition_, 'category'> & {
   category: CategoryNames | 'Miscellaneous'
 }
@@ -19,20 +21,21 @@ type ExtractCategoryName<C> = C extends { name: infer N extends string } ? N : C
 type CategoryNames = ExtractCategoryName<(typeof categories)[number]>
 
 const categories = [
+  'Learn',
   'Guides',
-  'Guides (more)',
+  'Demos',
   'Integrations',
   'API',
   'Miscellaneous',
 ] as const satisfies Config['categories']
 
-const headingsDetached = [...migrations(), ...misc(), ...guidesMore()] satisfies HeadingDetachedDefinition[]
+const headingsDetached = [...migrations(), ...misc()] satisfies HeadingDetachedDefinition[]
 
 const headings = [
-  // #region Onboarding
+  // #region Learn
   {
     level: 1,
-    title: 'Guides',
+    title: 'Learn',
     titleIcon: iconSeedling,
     color: '#74d717',
   },
@@ -44,19 +47,14 @@ const headings = [
   },
   {
     level: 2,
-    title: 'Get Started',
+    title: 'Get started',
     url: '/start',
-    sectionTitles: ['My first telefunction'],
+    sectionTitles: ['Your first function'],
   },
   {
     level: 2,
-    title: 'Server Integration',
-    url: '/server-integration',
-  },
-  {
-    level: 2,
-    title: 'Initial Data',
-    url: '/initial-data',
+    title: 'How it works',
+    url: '/how-it-works',
   },
   {
     level: 2,
@@ -64,21 +62,14 @@ const headings = [
     url: '/why-telefunc',
   },
   {
-    level: 2,
-    title: 'Best Practices',
-    url: '/best-practices',
-  },
-
-  // #region Guides
-  {
     level: 4,
-    title: 'Basics',
+    title: 'The basics',
   },
   {
     level: 2,
     title: 'Permissions',
     url: '/permissions',
-    sectionTitles: ['DRY Permissions'],
+    sectionTitles: ['Write a check once'],
   },
   {
     level: 2,
@@ -92,21 +83,49 @@ const headings = [
   },
   {
     level: 2,
+    title: 'Initial data',
+    url: '/initial-data',
+  },
+  {
+    level: 2,
     title: 'Testing',
     url: '/testing',
   },
   {
     level: 4,
-    title: 'Streaming & real-time',
+    title: 'Go deeper',
   },
   {
     level: 2,
-    title: 'Stream',
-    url: '/stream',
+    title: 'Best practices',
+    url: '/best-practices',
   },
   {
     level: 2,
-    title: '`Room`',
+    title: 'RPC, REST or GraphQL?',
+    url: '/schemaless',
+  },
+  // #endregion
+
+  // #region Guides
+  {
+    level: 1,
+    title: 'Guides',
+    titleIcon: iconScroll,
+    color: '#ffd511',
+  },
+  {
+    level: 4,
+    title: 'Keep it in sync',
+  },
+  {
+    level: 2,
+    title: 'Live queries',
+    url: '/live',
+  },
+  {
+    level: 2,
+    title: 'Rooms',
     url: '/room',
     sectionTitles: [
       'Create and join a room',
@@ -122,22 +141,27 @@ const headings = [
   },
   {
     level: 2,
-    title: '`@telefunc/tanstack-query`',
+    title: 'Shared documents',
+    url: '/yjs',
+  },
+  {
+    level: 2,
+    title: 'TanStack Query',
     url: '/tanstack-query',
   },
   {
     level: 2,
-    title: '`@telefunc/rxjs`',
+    title: 'RxJS',
     url: '/rxjs',
   },
   {
-    level: 2,
-    title: '`@telefunc/yjs`',
-    url: '/yjs',
+    level: 4,
+    title: 'Stream it',
   },
   {
-    level: 4,
-    title: 'Files',
+    level: 2,
+    title: 'Stream',
+    url: '/stream',
   },
   {
     level: 2,
@@ -149,23 +173,39 @@ const headings = [
     title: 'File download',
     url: '/file-download',
   },
-  // #endregion
-
   {
     level: 4,
-    title: 'Learn More',
+    title: 'Put it online',
   },
   {
     level: 2,
-    title: 'Why Schemaless?',
-    url: '/schemaless',
-    sectionTitles: ['Schemaless vs schema-full', 'RPC vs GraphQL/REST'],
+    title: 'Several servers',
+    url: '/stream/scale',
   },
   {
     level: 2,
-    title: 'How it works',
-    url: '/how-it-works',
-    sectionTitles: ['Telefunction lifecycle'],
+    title: 'Redis',
+    url: '/redis',
+  },
+  {
+    level: 2,
+    title: 'Cloudflare Workers',
+    url: '/stream/cloudflare',
+  },
+  // #endregion
+
+  // #region Demos
+  {
+    level: 1,
+    title: 'Demos',
+    titleIcon: iconEyes,
+    color: '#bd55dd',
+  },
+  {
+    level: 2,
+    title: 'Kanban board',
+    url: '/demos/kanban',
+    pageDesign: { hideMenuLeft: true, contentMaxWidth: 1120 },
   },
   // #endregion
 
@@ -174,11 +214,16 @@ const headings = [
     level: 1,
     title: 'Integrations',
     titleIcon: iconPlug,
-    color: '#ffd511',
+    color: '#ff9d2e',
+  },
+  {
+    level: 2,
+    title: 'Server',
+    url: '/server-integration',
   },
   {
     level: 4,
-    title: 'Metaframeworks',
+    title: 'Frameworks',
   },
   {
     level: 2,
@@ -211,10 +256,6 @@ const headings = [
     url: '/nestjs',
   },
   {
-    level: 4,
-    title: 'Native',
-  },
-  {
     level: 2,
     title: 'React Native',
     url: '/react-native',
@@ -222,11 +263,6 @@ const headings = [
   {
     level: 4,
     title: 'Bundlers',
-  },
-  {
-    level: 2,
-    title: 'Custom bundler',
-    url: '/install',
   },
   {
     level: 2,
@@ -242,6 +278,12 @@ const headings = [
     level: 2,
     title: 'Babel',
     url: '/babel-plugin',
+  },
+  {
+    level: 2,
+    title: 'Any other bundler',
+    url: '/install',
+    sectionTitles: ['Without transformer', 'Add-on packages'],
   },
   // #endregion
 
@@ -438,23 +480,4 @@ function misc() {
       },
     ] as const
   ).map((h) => ({ ...h, category: 'Miscellaneous' as const })) satisfies HeadingDetachedDefinition[]
-}
-
-function guidesMore() {
-  return (
-    [
-      {
-        title: 'Stream at Scale',
-        url: '/stream/scale',
-      },
-      {
-        title: 'Stream on Cloudflare',
-        url: '/stream/cloudflare',
-      },
-      {
-        title: '`@telefunc/redis`',
-        url: '/redis',
-      },
-    ] as const
-  ).map((h) => ({ ...h, category: 'Guides (more)' as const })) satisfies HeadingDetachedDefinition[]
 }
