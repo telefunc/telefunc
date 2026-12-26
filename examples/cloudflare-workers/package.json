@@ -1,15 +1,19 @@
 {
+  "type": "module",
   "scripts": {
-    "dev": "node ./devServer",
-    "build": "vite build && vite build --ssr --emptyOutDir false",
-    "preview": "npm run build && wrangler dev",
-    "deploy": "npm run build && wrangler publish"
+    "dev": "vite dev --port 3000",
+    "build": "vite build",
+    "preview": "vite build && vite preview --port 3000",
+    "deploy": "cf deploy"
   },
   "dependencies": {
-    "@cloudflare/kv-asset-handler": "^0.4.0",
-    "express": "^4.17.2",
-    "telefunc": "0.4.2",
-    "vite": "6.3.0",
-    "wrangler": "^4.28.0"
+    "telefunc": "0.4.2"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.2.3",
+    "@cloudflare/workers-types": "^5.20261223.1",
+    "cf": "^1.4.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
   }
 }

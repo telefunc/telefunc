@@ -1,10 +1,13 @@
-<html>
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Telefunc on Cloudflare Workers</title>
+  </head>
   <body>
-    <div id="view">Loading...</div>
-    <script type="module">
-      import { hello } from './hello.telefunc.js'
-      const { message } = await hello({ name: 'Eva' })
-      document.querySelector('#view').textContent = message
-    </script>
+    <h1 id="welcome">Loading...</h1>
+    <p>The time on the server: <time id="clock"></time></p>
+    <script type="module" src="./main.ts"></script>
   </body>
 </html>
