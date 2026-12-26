@@ -81,7 +81,6 @@ type SimplifyDeep<T> = T extends readonly (infer Element)[]
 
 /** Gives the collections of `db`'s models `live()`. */
 function withLiveCollections(db: PrismaClient): void {
-  // The class isn't exported: any model's collection gives its prototype.
   const [root] = Object.values(db.contract.roots)
   assertUsage(root, 'livePrisma() needs a contract with at least one model.')
   const orm = db.orm as Record<string, Record<string, object>>
@@ -89,7 +88,9 @@ function withLiveCollections(db: PrismaClient): void {
   const models = orm[root.namespace] ?? orm
   const model = models[root.model]
   assert(model)
-  const collection = Object.getPrototypeOf(model)
+  // An app's own collection class extends Prisma's, which every model's collection inherits from.
+  let collection = Object.getPrototypeOf(model)
+  while (Object.getPrototypeOf(collection) !== Object.prototype) collection = Object.getPrototypeOf(collection)
   if (!('live' in collection))
     Object.defineProperty(collection, 'live', {
       value: function live(this: { all(): PromiseLike<unknown[]> }) {
