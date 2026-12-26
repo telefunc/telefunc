@@ -79,12 +79,13 @@ export async function onOpenDoc(docId: string) {
 
   const doc = new Y.Doc({ guid: `doc:${docId}` })
   const room = await Room.getOrCreate(`doc:${docId}`)
+  Room.allow(room, { presence: true })
   const me = await room.join({ identity: user.id, meta: { name: user.name, color: user.color } })
   return { doc, me }
 }
 ```
 
-`me.awareness(doc)` is the document's Yjs `Awareness`, which editors use to show carets. Use it for mouse pointers too, as often as they move:
+`me.awareness(doc)` is the document's Yjs `Awareness`, which editors use to show carets. The page shares it as its presence, which needs `presence: true` in <Link href="/room#control-who-can-join-and-post">`Room.allow()`</Link>. Use it for mouse pointers too, as often as they move:
 
 ```ts
 // Editor.ts
