@@ -65,13 +65,13 @@ Import both functions into a component, and call them:
 
 :::Choice{#React}
 ```tsx ts-only
-// src/App.tsx
+// src/TodoList.tsx
 // Environment: client
 
 import { useEffect, useState } from 'react'
 import { onLoad, onNewTodo } from './TodoList.telefunc'
 
-export default function App() {
+export default function TodoList() {
   const [todos, setTodos] = useState<string[]>([])
   useEffect(() => {
     onLoad().then(setTodos)
@@ -97,7 +97,7 @@ export default function App() {
 
 :::Choice{#Vue}
 ```html
-<!-- src/App.vue -->
+<!-- src/TodoList.vue -->
 <!-- Environment: client -->
 
 <script setup lang="ts">
@@ -128,13 +128,13 @@ async function add() {
 
 :::Choice{#Solid}
 ```tsx ts-only
-// src/App.tsx
+// src/TodoList.tsx
 // Environment: client
 
 import { createSignal, For } from 'solid-js'
 import { onLoad, onNewTodo } from './TodoList.telefunc'
 
-export default function App() {
+export default function TodoList() {
   const [text, setText] = createSignal('')
   const [todos, setTodos] = createSignal<string[]>([])
   onLoad().then((loaded) => setTodos(loaded))
@@ -160,7 +160,7 @@ export default function App() {
 
 :::Choice{#Svelte}
 ```html
-<!-- src/App.svelte -->
+<!-- src/TodoList.svelte -->
 <!-- Environment: client -->
 
 <script lang="ts">
@@ -189,6 +189,15 @@ async function add(event: SubmitEvent) {
 ```
 :::
 
+Then show the component in your app. In the new app from step 1, this is all of `App.tsx`:
+
+```tsx
+// src/App.tsx
+// Environment: client
+
+export { default } from './TodoList'
+```
+
 `onNewTodo()` looks like a local function, and your editor knows its types. When you call it, Telefunc sends the text to your server, runs the function there, and gives you what it returns. A function like this is called a *telefunction*.
 
 ## 5. Try it
@@ -204,6 +213,10 @@ Now change `text: string` to `text: number` in `TodoList.telefunc.ts`. Your edit
 ## Without a build plugin
 
 This works in every JavaScript app, whatever framework or bundler it uses. You put your functions in an object and hand it to your server:
+
+```shell
+npm install telefunc hono @hono/node-server zod
+```
 
 ```ts ts-only
 // server.ts
@@ -248,5 +261,7 @@ export const api = createClient<Telefunctions>()
 
 const todos = await api.onNewTodo('Send the invoice')
 ```
+
+While you develop, your pages often come from another port than your server. Then let your dev server forward `/_telefunc` to it, which most call a proxy.
 
 Everything else in these docs works the same way with both. The one difference: without the plugin, you describe the arguments with <Link href="/shield">`shield()`</Link>, as `onNewTodo` does here.

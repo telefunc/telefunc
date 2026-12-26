@@ -22,6 +22,18 @@ nextConfig = withTelefunc(nextConfig)
 export default nextConfig
 ```
 
+The plugin needs webpack. Since Next.js 16, you ask for it in your scripts:
+
+```json
+// package.json
+{
+  "scripts": {
+    "dev": "next dev --webpack",
+    "build": "next build --webpack"
+  }
+}
+```
+
 ## 3. Add the route
 
 This route receives the calls from the browser and runs your functions. To tell them who is calling, see <Link href="/server-integration" />.
@@ -77,9 +89,27 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 }
 ```
 
-### Next
+## 5. Write your first function
 
-<Link href="/start#your-first-function" />
+Go on with <Link href="/start#your-first-function" />, and put the files into `app/`. Next.js needs one more line in two places. In your route, import each file that has telefunctions:
+
+```ts
+// app/api/telefunc/route.ts
+// Environment: server
+
+import '../../TodoList.telefunc' // [!code ++]
+```
+
+And start the file of the component that calls them with `'use client'`:
+
+```tsx
+// app/TodoList.tsx
+// Environment: client
+
+'use client' // [!code ++]
+```
+
+While you develop, Next.js starts the array of that example again when you reload the page. A database keeps your data.
 
 ## Example
 

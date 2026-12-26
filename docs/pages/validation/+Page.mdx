@@ -15,7 +15,9 @@ export async function onNewTodo(text: string) {
 }
 ```
 
-A call with a number is refused before your function runs. You don't write anything for this, and it covers objects, arrays, dates, files and unions too.
+A call with a number is refused before your function runs. You don't write anything for this, and it covers objects, arrays, dates, files and unions too. An object with a field that its type doesn't have is refused as well.
+
+To have the same checks while you develop, turn on <Link href="/config#shield">`config.shield`</Link>.
 
 ## Add rules with a schema
 
@@ -30,11 +32,13 @@ A type can't say "at most 200 characters". A schema can. Wrap your function with
 
 import { shield } from 'telefunc'
 import { z } from 'zod'
+import { getSignedInUser } from './getSignedInUser'
 
 const Text = z.string().trim().min(1).max(200)
 
 export const onNewTodo = shield(Text, async (text) => { // [!code highlight]
-  await db.insert(todos).values({ text })
+  const user = getSignedInUser()
+  await db.insert(todos).values({ text, userId: user.id })
 })
 ```
 :::
@@ -46,11 +50,13 @@ export const onNewTodo = shield(Text, async (text) => { // [!code highlight]
 
 import { shield } from 'telefunc'
 import * as v from 'valibot'
+import { getSignedInUser } from './getSignedInUser'
 
 const Text = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(200))
 
 export const onNewTodo = shield(Text, async (text) => { // [!code highlight]
-  await db.insert(todos).values({ text })
+  const user = getSignedInUser()
+  await db.insert(todos).values({ text, userId: user.id })
 })
 ```
 :::
@@ -62,11 +68,13 @@ export const onNewTodo = shield(Text, async (text) => { // [!code highlight]
 
 import { type } from 'arktype'
 import { shield } from 'telefunc'
+import { getSignedInUser } from './getSignedInUser'
 
 const Text = type('string.trim').to('1 <= string <= 200')
 
 export const onNewTodo = shield(Text, async (text) => { // [!code highlight]
-  await db.insert(todos).values({ text })
+  const user = getSignedInUser()
+  await db.insert(todos).values({ text, userId: user.id })
 })
 ```
 :::
@@ -121,7 +129,7 @@ export const Text = z.string().trim().min(1, 'Write something first.').max(200, 
 ```
 
 ```tsx ts-only
-// src/App.tsx
+// src/TodoList.tsx
 // Environment: client
 
 import { Text } from './Todo'
@@ -129,7 +137,8 @@ import { Text } from './Todo'
 async function add(form: FormData) {
   const result = Text.safeParse(form.get('text'))
   if (!result.success) return setError(result.error.issues[0].message)
-  setTodos(await onNewTodo(result.data))
+  await onNewTodo(result.data)
+  setTodos(await onLoad())
 }
 ```
 

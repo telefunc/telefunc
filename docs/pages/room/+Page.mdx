@@ -10,6 +10,8 @@ You can see one running in the <Link href="/demos/kanban">Kanban demo</Link>.
 npm install @telefunc/room
 ```
 
+If you use Telefunc without a plugin, as with Angular or React Native, also <Link href="/install#add-on-packages">import the package yourself</Link>.
+
 ## Create and join a room
 
 Open the room on the server, say what the page can do in it, and return it:
@@ -105,7 +107,7 @@ import { Room } from '@telefunc/room'
 
 export async function onJoinChat(roomId: string) {
   const { user } = getContext()
-  if (!(await canRead(user, roomId))) throw Abort()
+  if (!user || !(await canRead(user, roomId))) throw Abort()
 
   const room = await Room.getOrCreate(roomId)
   Room.allow(room, {
@@ -123,7 +125,7 @@ The browser gets `room` and `me`, and can use them right away. Each permission i
 
 ## Send a private message
 
-Allow it with `send`, then pass the participant you want to reach:
+Add `send: true` to `Room.allow()`, then pick someone from the people in the room:
 
 ```js
 // Lobby.js
@@ -131,6 +133,7 @@ Allow it with `send`, then pass the participant you want to reach:
 
 me.listen((message, { from }) => showPrivateMessage(from?.meta.name, message))
 
+const [participant] = room.getParticipants().filter((p) => p.id !== me.id)
 await me.send(participant, 'Shall we start?')
 ```
 
@@ -156,14 +159,14 @@ const answer = await me.send(opponent, { move: 'e4' }, { ack: true })
 import { Abort, getContext } from 'telefunc'
 import { Room } from '@telefunc/room'
 
-export async function onAnnounceWinner(userId: string) {
+export async function onAnnounceWinner(roomId: string, userId: string) {
   if (!getContext().user?.isModerator) throw Abort()
-  await Room.publish('lobby', { text: 'The match is over.' })
-  await Room.send('lobby', { identity: userId }, { text: 'You won!' })
+  await Room.publish(roomId, { text: 'The match is over.' })
+  await Room.send(roomId, { identity: userId }, { text: 'You won!' })
 }
 ```
 
-The browser gets them in `room.subscribe()` and `me.listen()`, with `from` set to `null`.
+`identity` is the one your server gave to `room.join()`. The browser gets the messages in `room.subscribe()` and `me.listen()`, with `from` set to `null`.
 
 ## Keep the chat history
 
@@ -182,7 +185,7 @@ type ChatMessage = z.infer<typeof ChatMessage>
 
 export async function onJoinChat(roomId: string) {
   const { user } = getContext()
-  if (!(await canRead(user, roomId))) throw Abort()
+  if (!user || !(await canRead(user, roomId))) throw Abort()
 
   const room = await Room.getOrCreate<RoomMeta, ParticipantMeta, ChatMessage>(roomId, { tail: true })
   Room.allow(room, {

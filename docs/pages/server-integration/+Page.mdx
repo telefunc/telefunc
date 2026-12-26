@@ -50,11 +50,11 @@ What you put in `context` is available in all your functions. Most apps put the 
 // src/auth.ts
 // Environment: server
 
-type User = { id: number; name: string }
+type User = { id: string; name: string }
 
 export async function getUser(_request: Request): Promise<User | null> {
   // Ask your auth library who sent the request. Until then, everyone is Eva.
-  return { id: 1, name: 'Eva' }
+  return { id: '1', name: 'Eva' }
 }
 
 // The type of `context`, for all your functions
@@ -101,11 +101,13 @@ export default defineConfig({
 
 `npm run dev` works as before, and calls now go through your server.
 
+With Express or another server, run Vite inside it instead, in [middleware mode](https://vite.dev/guide/ssr#setting-up-the-dev-server), and put the `/_telefunc` route before Vite.
+
 ## 4. Run it as in production
 
 ```shell
 npm run build
-node dist/server/server.js
+NODE_ENV=production node dist/server/server.js
 ```
 
-Open `http://localhost:3000`. This is the app you deploy: one Node.js process that serves the page and answers its calls.
+Open `http://localhost:3000`. This is the app you deploy: one Node.js process that serves the page and answers its calls. Set `NODE_ENV=production` on your host too.

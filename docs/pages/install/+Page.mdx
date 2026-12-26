@@ -31,8 +31,6 @@ If your framework has a Vite plugin of its own, such as `sveltekit()`, `reactRou
 
 The plugin turns each import from a `.telefunc.ts` file into an HTTP call, and answers those calls while you develop. For production, add <Link href="/server-integration">your server</Link>.
 
-It also takes the <Link href="/config#on-your-server">server settings</Link>, such as `telefunc({ shield: { dev: true } })`.
-
 ## SvelteKit
 
 SvelteKit brings its own server. Add the <Link href="#vite-plugin">Vite plugin</Link>, and this route, which runs your functions:
@@ -152,7 +150,7 @@ const server = createClient<Telefunctions>()
 await server.onNewTodo('Buy milk')
 ```
 
-Your editor knows the types, as with a plugin. The checks at runtime are yours to add: wrap each function that takes arguments with <Link href="/shield">`shield()`</Link>.
+Your editor knows the types, as with a plugin. Wrap each function that takes arguments with <Link href="/shield">`shield()`</Link>: without it, Telefunc refuses the call.
 
 ## Add-on packages
 

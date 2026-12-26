@@ -63,8 +63,6 @@ import { installRedis } from '@telefunc/redis'
 installRedis(new IORedis({ sentinels: [{ host: '127.0.0.1', port: 26379 }], name: 'mymaster' }))
 ```
 
-Set `name` to the primary group Sentinel monitors. Set `password` for Redis authentication and `sentinelPassword` for Sentinel authentication.
-
 `name` is the group that Sentinel watches. If they ask for a password, `password` is the one for Redis, and `sentinelPassword` the one for Sentinel.
 
 Use Cluster or Sentinel if Redis should keep working when one of its servers fails.

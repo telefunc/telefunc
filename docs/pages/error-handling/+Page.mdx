@@ -4,7 +4,7 @@ A call can go wrong for four reasons: the user can fix something, the call isn't
 
 ## The user can fix it: return it
 
-A taken name or a full event is a normal answer. Return it, and TypeScript makes sure your component handles it:
+A taken name or a full event is a normal answer. Return it, and your component gets it with its type:
 
 ```ts ts-only
 // src/Event.telefunc.ts
@@ -52,13 +52,13 @@ onBug((err) => {
 In the browser, every failed call throws. Catch it where you can tell the user what to do:
 
 ```tsx ts-only
-// src/App.tsx
+// src/TodoList.tsx
 // Environment: client
 
 import { NetworkError } from 'telefunc/client'
 
 try {
-  setTodos(await onNewTodo(text))
+  await onNewTodo(text)
 } catch (err) {
   if (err instanceof NetworkError) setMessage('You’re offline. Try again when you’re back.')
   else setMessage('Something went wrong on our side.')

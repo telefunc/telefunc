@@ -2,6 +2,8 @@ import { Link } from '@brillout/docpress'
 
 Anyone who finds your site can call your functions, even without opening your page. So each function decides who may use it. In this chapter, people can only see and delete their own to-dos.
 
+From here on, the to-dos are in a database, which the examples call `db`. They use [Drizzle](https://orm.drizzle.team), and any other library works the same way.
+
 ## Check who's calling
 
 <Link href="/getContext">`getContext()`</Link> returns the `context` you passed to your server. <Link href="/Abort">`throw Abort()`</Link> refuses the call:

@@ -13,6 +13,8 @@ test('starts with one to-do', async () => {
 })
 ```
 
+A telefunction runs on the server, so its test does too. If your tests use `jsdom`, put `// @vitest-environment node` at the top of this file.
+
 ## Test as a signed-in user
 
 If your function calls <Link href="/getContext">`getContext()`</Link>, run it inside <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>:

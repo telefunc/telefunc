@@ -111,7 +111,7 @@ For an uploaded file, use `shield.type.file` rather than Zod's `z.file()`.
 `t.any` | `any` | `true`
 
 
-`{ field: T }` leaves out the fields you didn't declare. A schema library follows its own rule for them.
+`{ field: T }` leaves out the fields you didn't declare. A schema library follows its own rule. The checks made from your TypeScript types refuse the call.
 
 ## See also
 

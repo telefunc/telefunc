@@ -2,7 +2,11 @@ import { Link } from '@brillout/docpress'
 
 Open your to-do list in two tabs. Add something in one, and the other doesn't know. In this chapter you fix that by changing what a function returns.
 
-## 1. Make the list live
+## 1. Prepare your database
+
+Install `@telefunc/live`, and wrap your database with it once. <Link href="/live#1-install-it" /> has the lines for yours.
+
+## 2. Make the list live
 
 Your list comes from a database query. End it with `.live()`:
 
@@ -23,19 +27,19 @@ export const onNewTodo = shield(Text, async (text) => {
 
 `onNewTodo` writes to the database as before, and says nothing about realtime.
 
-## 2. Watch it in the browser
+## 3. Watch it in the browser
 
-Read the list with [TanStack Query](https://tanstack.com/query), and wrap your function with `watch()`:
+Read the list with [TanStack Query](https://tanstack.com/query), and wrap your function with `watch()`. If TanStack Query is new to your app, follow its [short setup](https://tanstack.com/query/latest/docs/framework/react/quick-start) first.
 
 ```tsx ts-only
-// src/App.tsx
+// src/TodoList.tsx
 // Environment: client
 
 import { useQuery } from '@tanstack/react-query'
 import { watch } from '@telefunc/live/tanstack-query'
 import { onLoad, onNewTodo } from './TodoList.telefunc'
 
-export default function App() {
+export default function TodoList() {
   const { data: todos } = useQuery({
     queryKey: ['todos'],
     queryFn: watch(onLoad), // [!code highlight]
@@ -45,8 +49,6 @@ export default function App() {
 ```
 
 Add a to-do in one tab, and it appears in the other. Your permission check still runs each time the list is read, so people only ever see their own to-dos.
-
-To install `@telefunc/live` and connect it to your database, follow <Link href="/live#1-install-it" />.
 
 ## Return something else
 

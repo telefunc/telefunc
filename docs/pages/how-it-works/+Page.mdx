@@ -29,4 +29,6 @@ Your types become checks when you build for production. A call with a wrong argu
 
 ## When data keeps coming
 
-Some functions return something that stays alive, such as a <Link href="/live">live query</Link>, a <Link href="/room">room</Link> or a <Link href="/stream">stream</Link>. Telefunc keeps one connection open for all of them, and connects again after a short network drop. You write the same kind of function, and call it the same way.
+A function can return something that stays alive, such as a <Link href="/live">live query</Link> or a <Link href="/room">room</Link>. Telefunc keeps one connection open for all of them, and connects again after a short network drop. A <Link href="/stream">stream</Link>, such as an AI's answer, arrives in the response of its own call.
+
+You write the same kind of function for each, and call it the same way.

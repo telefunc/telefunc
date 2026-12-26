@@ -4,6 +4,8 @@ End a database query with `.live()`, and every screen that shows it stays up to 
 
 It works with Drizzle, Kysely and Prisma 8. Your database can be Postgres 17 or later (`pg`, `postgres.js`, PGlite), or SQLite (`better-sqlite3`, `bun:sqlite`, a local `@libsql/client`, Cloudflare D1).
 
+With another database, tell the open pages yourself: return a <Link href="/channel#new-broadcastchannel">`BroadcastChannel`</Link>, publish to it after each write, and load the list again when a message arrives.
+
 ## 1. Install it
 
 ```bash
@@ -83,7 +85,8 @@ await db.orm.Todo.where({ userId: user.id }).live()
 
 ## 4. Show it
 
-With [TanStack Query](https://tanstack.com/query), wrap your function with `watch()`. This is React, and it's the same in Vue, Solid, Svelte and Angular:
+With [TanStack Query](https://tanstack.com/query), wrap your function with `watch()`. This is React, and it's the same in Vue, Solid, Svelte and Angular. If TanStack Query is new to your app, follow its [short setup](https://tanstack.com/query/latest/docs/framework/react/quick-start) first.
+
 
 ```tsx
 // TodoList.tsx
@@ -93,7 +96,7 @@ import { useQuery } from '@tanstack/react-query'
 import { watch } from '@telefunc/live/tanstack-query'
 import { onGetTodos } from './TodoList.telefunc'
 
-function TodoList({ userId }: { userId: number }) {
+function TodoList({ userId }: { userId: string }) {
   const { data: todos } = useQuery({
     queryKey: ['todos', userId],
     queryFn: watch(onGetTodos), // [!code highlight]

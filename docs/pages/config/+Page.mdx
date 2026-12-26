@@ -40,7 +40,13 @@ Your server answers at any URL. If it routes requests by path, send the new one 
 
 ### `headers`
 
-Most often, an authentication token. If you sign people in with a cookie, you don't need it: the browser sends cookies by itself.
+Most often, an authentication token. If you sign people in with a cookie, you don't need it: the browser sends cookies by itself. Only if your server is on another domain, ask for it, and allow credentials in your CORS settings:
+
+```ts
+// Environment: client
+
+config.fetch = (url, options) => fetch(url, { ...options, credentials: 'include' })
+```
 
 ### `fetch`
 
@@ -74,8 +80,6 @@ config.shield = { dev: true }
 | <Link href="#disablenamingconvention">`disableNamingConvention`</Link> | Names that don't start with `on` |
 | <Link href="/channel-config">`channel`</Link> | Memory and timeouts of live connections |
 | <Link href="/broadcast-config">`broadcast`</Link> | Your own message broker |
-
-With the <Link href="/install">Vite plugin</Link>, you can also pass them to it: `telefunc({ shield: { dev: true } })`.
 
 ### `shield`
 
