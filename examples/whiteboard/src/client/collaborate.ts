@@ -121,8 +121,14 @@ function sharePeople(editor: ExcalidrawImperativeAPI, { room, me }: Session) {
     for (const { participant, state } of people) {
       const { id, meta } = participant
       const person = { id, username: meta.name, isCurrentUser: id === me.id }
+      // By name, as another page could add a field that Excalidraw shows, such as `avatarUrl`
+      const shown = {
+        pointer: state?.pointer,
+        button: state?.button,
+        selectedElementIds: state?.selectedElementIds,
+      }
       if (person.isCurrentUser) collaborators.set(id as SocketId, person)
-      else collaborators.set(id as SocketId, { ...state, ...person })
+      else collaborators.set(id as SocketId, { ...shown, ...person })
     }
     pointers.moveTo(collaborators)
   }
