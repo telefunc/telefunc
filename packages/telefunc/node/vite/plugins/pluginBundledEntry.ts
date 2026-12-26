@@ -40,7 +40,7 @@ function pluginBundledEntry(): Plugin[] {
         order: 'post',
         handler(name, config) {
           if (name === 'client' || config.consumer === 'client') return
-          if (config.resolve?.noExternal !== true || specifiers.length === 0) return
+          if (config.resolve?.noExternal !== true) return
           // In the Worker's first optimizer run: a dependency found later reloads the
           // Worker, which runs the entries again. A linked package isn't pre-bundled, as
           // Vite does for those it finds, else it'd load twice.
