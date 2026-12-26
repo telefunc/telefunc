@@ -1,51 +1,45 @@
 export { Stack }
 
 import React from 'react'
-import iconBun from '../../icons/runtime/bun.svg'
-import iconCloudflare from '../../icons/runtime/cloudflare.svg'
-import iconDeno from '../../icons/runtime/deno.svg'
-import iconNode from '../../icons/runtime/node.svg'
+import iconBun from './stack/bun.svg'
+import iconCloudflare from './stack/cloudflareworkers.svg'
+import iconDeno from './stack/deno.svg'
+import iconNest from './stack/nestjs.svg'
+import iconNext from './stack/nextdotjs.svg'
+import iconNode from './stack/nodedotjs.svg'
+import iconNuxt from './stack/nuxt.svg'
+import iconReact from './stack/react.svg'
+import iconReactRouter from './stack/reactrouter.svg'
+import iconSvelte from './stack/svelte.svg'
+import iconVike from './stack/vike.svg'
+import iconVite from './stack/vite.svg'
 
-const frameworks = [
-  { name: 'Next.js', href: '/next' },
-  { name: 'SvelteKit', href: '/svelte-kit' },
-  { name: 'Vike', href: '/vike' },
-  { name: 'Nuxt', href: '/nuxt' },
-  { name: 'React Router', href: '/react-router' },
-  { name: 'NestJS', href: '/nestjs' },
-  { name: 'React Native', href: '/react-native' },
-]
-const runtimes = [
-  { name: 'Node.js', icon: iconNode },
-  { name: 'Bun', icon: iconBun },
-  { name: 'Deno', icon: iconDeno, className: 'dp-icon-mono' },
-  { name: 'Cloudflare Workers', icon: iconCloudflare },
+const tools = [
+  { name: 'Next.js', href: '/next', icon: iconNext },
+  { name: 'Vike', href: '/vike', icon: iconVike },
+  { name: 'SvelteKit', href: '/svelte-kit', icon: iconSvelte },
+  { name: 'Nuxt', href: '/nuxt', icon: iconNuxt },
+  { name: 'React Router', href: '/react-router', icon: iconReactRouter },
+  { name: 'React Native', href: '/react-native', icon: iconReact },
+  { name: 'NestJS', href: '/nestjs', icon: iconNest },
+  { name: 'Node.js', href: '/Telefunc', icon: iconNode },
+  { name: 'Bun', href: '/Telefunc', icon: iconBun },
+  { name: 'Deno', href: '/Telefunc', icon: iconDeno },
+  { name: 'Cloudflare', href: '/stream/cloudflare', icon: iconCloudflare },
+  { name: 'Vite', href: '/vite-plugin', icon: iconVite },
 ]
 
 function Stack() {
   return (
-    <dl className="stack">
-      <div>
-        <dt>Frameworks</dt>
-        <dd>
-          {frameworks.map(({ name, href }) => (
-            <a key={href} href={href}>
-              {name}
-            </a>
-          ))}
-        </dd>
-      </div>
-      <div>
-        <dt>Servers</dt>
-        <dd>
-          {runtimes.map(({ name, icon, className }) => (
-            <a key={name} href="/Telefunc">
-              <img src={icon} alt="" width={20} height={20} className={className} />
-              {name}
-            </a>
-          ))}
-        </dd>
-      </div>
-    </dl>
+    <ul className="stack">
+      {tools.map(({ name, href, icon }) => (
+        <li key={name}>
+          <a href={href}>
+            <span className="stack-icon" style={{ maskImage: `url("${icon}")` }} />
+            {name}
+          </a>
+        </li>
+      ))}
+    </ul>
   )
 }

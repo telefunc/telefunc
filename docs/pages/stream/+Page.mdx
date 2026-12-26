@@ -77,7 +77,7 @@ Some answers aren't ready all at once: an AI writes word by word, a report takes
 
 - **Checks:** in production, every value the browser sends is checked <Link href="/shield#typescript-automatic">against your types</Link>.
 - **The connection:** Telefunc picks <Link href="/transport">HTTP, SSE or WebSocket</Link>, and <Link href="/channel#reconnection">reconnects</Link> channels, callbacks and rooms when the network is back.
-- **Waiting:** a fast server <Link href="/channel#backpressure">waits for a slow phone</Link>.
+- **Waiting:** a fast server <Link href="/channel#backpressure">slows down for a slow connection</Link>.
 
 
 ## Primitive: `AsyncGenerator` (`function*`) {#async-generator}

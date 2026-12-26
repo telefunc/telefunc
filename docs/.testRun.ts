@@ -3,18 +3,27 @@ export { testRun }
 import { test, expect, run, fetchHtml, page, getServerUrl, autoRetry } from '@brillout/test-e2e'
 
 function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
-  run(cmd)
+  run(cmd, {
+    // Chrome logs this for the landing page's canvas when it has no GPU
+    tolerateError: ({ logText }) => logText.includes('GPU stall due to ReadPixels'),
+  })
 
   test('HTML', async () => {
     const html = await fetchHtml('/')
-    expect(html).toContain('<meta name="description" content="Realtime apps from simple functions." />')
-    expect(html).toContain('<h1>Realtime apps from simple functions</h1>')
+    expect(html).toContain('<meta name="description" content="Build realtime apps with simple functions." />')
+    expect(html).toContain('<h1>Build realtime apps with simple functions</h1>')
   })
   test('DOM', async () => {
     await page.goto(getServerUrl() + '/')
+    // A card moved in one window also moves in the other
+    const card = page.locator('.window').first().getByRole('button', { name: 'Export invoices' })
+    const copy = page.locator('.window').last().getByRole('button', { name: 'Export invoices' })
     await autoRetry(async () => {
-      await page.getByRole('radio', { name: 'A room' }).check({ force: true, timeout: 1000 })
-      expect(await page.getByText('Kitchen.telefunc.ts').isVisible()).toBe(true)
+      await card.click({ timeout: 1000 })
+      expect(await card.textContent()).toContain('In progress')
+    })
+    await autoRetry(async () => {
+      expect(await copy.textContent()).toContain('In progress')
     })
   })
 }

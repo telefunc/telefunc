@@ -1,0 +1,125 @@
+.code-demo {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  gap: clamp(56px, 9vw, 132px);
+}
+.code-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 300px;
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: var(--panel-shadow);
+  transition: box-shadow 300ms;
+}
+.code-title {
+  height: 44px;
+  padding: 0 20px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 44px;
+  color: var(--dp-color-heading);
+  border-bottom: 1px solid var(--line);
+}
+.landing .code-panel pre {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+.landing .code-panel pre > code[data-language] {
+  padding: 20px;
+  font-family: var(--dp-font-mono);
+  font-size: clamp(12.5px, 1.1vw, 15px);
+  line-height: 1.7;
+}
+.landing .code-panel pre [data-line] {
+  padding: 0;
+}
+.code-try {
+  display: flex;
+  gap: 10px;
+  margin-top: auto;
+  padding: 0 20px 20px;
+}
+.landing .code-try input {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 9px;
+  font: inherit;
+  color: var(--dp-color-heading);
+  background: var(--card);
+  box-shadow: 0 0 0 1px var(--line-strong);
+}
+.landing .code-try button {
+  height: 44px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 9px;
+  font: inherit;
+  font-weight: 600;
+  color: #17160c;
+  background: var(--brand);
+  cursor: pointer;
+  transition: transform 160ms var(--dp-ease-out);
+}
+.landing .code-try button:active {
+  transform: scale(0.97);
+}
+.landing .code-rows {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  height: 88px;
+  border-top: 1px solid var(--line);
+}
+.code-rows li {
+  overflow: hidden;
+  height: 44px;
+  padding: 0 20px;
+  font-size: 15px;
+  line-height: 44px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dp-color-heading);
+}
+.code-rows li + li {
+  border-top: 1px solid var(--line);
+}
+.code-rows li[data-new='true'] {
+  animation: new-row 1400ms var(--dp-ease-out);
+}
+@keyframes new-row {
+  from {
+    background: var(--brand);
+    color: #17160c;
+  }
+}
+@media (max-width: 860px) {
+  .code-demo {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 72px;
+  }
+  .code-panel {
+    min-height: 0;
+  }
+  .landing .code-panel pre > code[data-language] {
+    padding: 16px;
+    font-size: min(2.85vw, 14px);
+  }
+  .code-title {
+    padding: 0 16px;
+  }
+  .code-try {
+    padding: 0 16px 16px;
+  }
+  .code-rows li {
+    padding: 0 16px;
+  }
+}
