@@ -2,20 +2,9 @@ import { Link } from '@brillout/docpress'
 
 **Environment**: server.
 
-Low-level function that turns a telefunction HTTP request into an HTTP response. It's a pure function: stateless and side-effect-free. It runs in any runtime, with no adapter required.
-
-> **Most apps should use <Link href="/Telefunc"><code>new Telefunc()</code></Link> instead** — it's the standard server integration.
->
-> `new Telefunc()` has full-fledged support for <Link href="/stream">Telefunc Stream</Link>, whereas `serve()` doesn't support the following:
-> - <Link href="/transport#channel-transport">WebSocket</Link>
->   > You can still use <Link href="/stream">Telefunc Stream</Link>, but not over the WebSocket transport — Telefunc falls back to another transport instead.
-> - <Link href="/channel">Channels</Link> on Cloudflare
->   > You won't be able to use channels on Cloudflare at all. (Because channels need <Link href="/stream/cloudflare">Durable Objects</Link>.)
-
+Turn an HTTP request into an HTTP response, and send it yourself. You need `serve()` only where <Link href="/Telefunc">`new Telefunc()`</Link> doesn't fit, such as a platform it doesn't support. It works in any runtime, and it does everything but WebSocket.
 
 ## Web `Request`
-
-You can pass the web-standard [`Request`](https://developer.mozilla.org/en-US/docs/Web/API/Request) object, and build a web-standard [`Response`](https://developer.mozilla.org/en-US/docs/Web/API/Response) object from the result:
 
 ```ts
 // Environment: server
@@ -34,12 +23,7 @@ async function handler(request: Request): Promise<Response> {
 }
 ```
 
-
 ## Node.js `req`
-
-You can pass the Node.js [`req` readable stream](https://nodejs.org/api/http.html#class-httpincomingmessage), and apply the result to the Node.js [`res` object](https://nodejs.org/api/http.html#class-httpserverresponse).
-
-For example when using [Express](https://expressjs.com):
 
 ```ts
 // Environment: server
@@ -67,24 +51,12 @@ app.all('/_telefunc', async (req, res) => {
 app.listen(3000)
 ```
 
+## Options
 
-## With context
-
-Pass a `context` object to make request-scoped data available inside telefunctions via <Link href="/getContext">`getContext()`</Link>:
-
-```ts
-const httpResponse = await serve({
-  // ...
-  context: {
-    user: await getUser(request)
-  }
-})
-```
-
-> The `context` parameter is optional — only needed if you use `getContext()`. See <Link href="/getContext#provide" />.
-
-> To serve telefunctions without `.telefunc.js` files, pass them as `serve({ telefunctions })`, see <Link href="/install#without-transformer" />.
-
+| Option | What it's for |
+|---|---|
+| `context` | What <Link href="/getContext">`getContext()`</Link> returns |
+| `telefunctions` | Your functions, if you use Telefunc <Link href="/install#without-transformer">without a plugin</Link> |
 
 ## Response object
 
@@ -97,8 +69,7 @@ const httpResponse = await serve({
 | `getReadableWebStream()` | `ReadableStream` | Web-standard stream (Hono, Cloudflare, Deno, etc.) |
 | `pipe(writable)` | `Promise<void>` | Pipe to Node.js writable (Express, Fastify) |
 | `getBody()` | `Promise<string>` | Full body as string (awaits streaming if needed) |
-| `err` | `unknown` | The error thrown by your telefunction, if any (otherwise `undefined`) — see <Link href="/error-handling" /> |
-
+| `err` | `unknown` | The error thrown by your telefunction, if any (otherwise `undefined`). See <Link href="/error-handling" />. |
 
 ## See also
 

@@ -1,0 +1,10 @@
+```tsx ts-only hide-menu
+import { onJoinChat } from './chat.telefunc'
+
+const { room, me } = await onJoinChat()
+room.subscribe((text, { from }) => show(text, from))
+room.onPresence((people) => showTyping(people))
+
+me.updatePresence({ isTyping: true })
+me.publish(text)
+```

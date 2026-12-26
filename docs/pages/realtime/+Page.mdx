@@ -1,0 +1,73 @@
+import { Link } from '@brillout/docpress'
+
+Open your to-do list in two tabs. Add something in one, and the other doesn't know. In this chapter you fix that by changing what a function returns.
+
+## 1. Prepare your database
+
+Install `@telefunc/live`, and wrap your database with it once. <Link href="/live#1-install-it" /> has the lines for yours.
+
+## 2. Make the list live
+
+Your list comes from a database query. End it with `.live()`:
+
+```ts ts-only
+// src/TodoList.telefunc.ts
+// Environment: server
+
+export async function onLoad() {
+  const user = getSignedInUser()
+  return await db.select().from(todos).where(eq(todos.userId, user.id)).live() // [!code highlight]
+}
+
+export const onNewTodo = shield(Text, async (text) => {
+  const user = getSignedInUser()
+  await db.insert(todos).values({ text, userId: user.id })
+})
+```
+
+`onNewTodo` writes to the database as before, and says nothing about realtime.
+
+## 3. Watch it in the browser
+
+Read the list with [TanStack Query](https://tanstack.com/query), and wrap your function with `watch()`. If TanStack Query is new to your app, follow its [short setup](https://tanstack.com/query/latest/docs/framework/react/quick-start) first.
+
+```tsx ts-only
+// src/TodoList.tsx
+// Environment: client
+
+import { useQuery } from '@tanstack/react-query'
+import { watch } from '@telefunc/live/tanstack-query'
+import { onLoad, onNewTodo } from './TodoList.telefunc'
+
+export default function TodoList() {
+  const { data: todos } = useQuery({
+    queryKey: ['todos'],
+    queryFn: watch(onLoad), // [!code highlight]
+  })
+  // ...
+}
+```
+
+Add a to-do in one tab, and it appears in the other. Your permission check still runs each time the list is read, so people only ever see their own to-dos.
+
+## Return something else
+
+Live queries are one of the things a function can return. The others work the same way: return it on the server, use it in the browser.
+
+| Your users want to | Return | Read |
+|---|---|---|
+| See data change by itself | A query ending with `.live()` | <Link href="/live" /> |
+| See who's here, chat, follow cursors | A room | <Link href="/room" /> |
+| Write a text together | A Yjs document | <Link href="/yjs" /> |
+| Read an answer while it's being written | An `async function*` | <Link href="/stream" /> |
+| Send and receive messages at any time | A channel | <Link href="/channel" /> |
+
+The <Link href="/demos/kanban">Kanban board</Link> uses the first three in one small app. Its page shows the function behind each part.
+
+## What you can build now
+
+You have an app with typed calls, permissions, validation, and data that stays current on every screen. When you need more, the guides pick up from here.
+
+### Next
+
+<Link href="/demos/kanban" />

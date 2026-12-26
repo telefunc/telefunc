@@ -1,90 +1,382 @@
-import { Link } from '@brillout/docpress'
+import { Link, Tabs } from '@brillout/docpress'
 
-Telefunc can be used in any JavaScript environment without using a transformer but, for improved convenience, we recommend using a transformer plugin if possible.
+There are two ways to use Telefunc. Pick the one that fits your app:
 
-> Telefunc plugins transform `*.telefunc.js` browser-side imports into a thin HTTP client.
+- **<Link href="#vite-plugin">In your app</Link>:** your functions live next to your components, and the browser imports them. This is for apps built with Vite, and for <Link href="/next">Next.js</Link>.
+- **<Link href="#without-transformer">On your own server</Link>:** any frontend calls your functions. This works with every framework, and without a build tool. <Link href="/angular">Angular</Link>, <Link href="/nestjs">NestJS</Link> and <Link href="/react-native">React Native</Link> have a guide for it.
 
+Is your app new? <Link href="/start" /> builds one with you.
 
-## Without transformer
+## In your app {#vite-plugin}
 
-You pass your telefunctions to <Link href="/Telefunc">`new Telefunc()`</Link>, and the client calls them with `createClient()`:
+```bash
+npm install telefunc
+```
 
-```ts
-// server/telefunctions.ts
-// Environment: server
+<Tabs choice={'apps'} />
 
-import { shield } from 'telefunc'
+:::Choice{id="Vite"}
+Add Telefunc's plugin, and [Nitro](https://nitro.build) for your server:
 
-export const telefunctions = {
-  onNewTodo: shield(shield.type.string, async (text) => {
-    await Todo.create({ text })
-  })
-}
-
-export type Telefunctions = typeof telefunctions
+```bash
+npm install nitro
 ```
 
 ```ts
-// server/index.ts
+// vite.config.ts
+
+import { nitro } from 'nitro/vite'
+import { telefunc } from 'telefunc/vite'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [/* React, Vue, ... */ telefunc(), nitro()],
+})
+```
+
+```ts
+// server.ts
 // Environment: server
 
 import { Telefunc } from 'telefunc/node'
-import { telefunctions } from './telefunctions'
 
-const telefunc = new Telefunc({ telefunctions })
-```
+const telefunc = new Telefunc()
 
-```ts
-// TodoList.ts
-// Environment: client
-
-import { createClient } from 'telefunc/client'
-import type { Telefunctions } from './server/telefunctions'
-
-const server = createClient<Telefunctions>()
-
-async function onClick(form) {
-  const text = form.input.value
-  // Exactly as usual, including TypeScript support
-  await server.onNewTodo(text)
+export default {
+  fetch: (request: Request) => telefunc.serve({ request }),
 }
 ```
 
-For the client's options, server-side rendering, calls from other servers, and multiple clients, see <Link href="/createClient" />.
+`npm run dev` and `npm run build` now include your server. Start what you built with `node .output/server/index.mjs`.
+:::
 
-Example: <Link href="/nestjs" />.
+:::Choice{id="SvelteKit"}
+Add Telefunc's plugin after SvelteKit's, and a route that runs your functions:
 
-## Vite plugin
+```ts
+// vite.config.ts
 
-If you use Vite, you can transform `*.telefunc.js` files by using the Telefunc's Vite plugin:
+import { sveltekit } from '@sveltejs/kit/vite'
+import { telefunc } from 'telefunc/vite'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [sveltekit(), telefunc()],
+})
+```
+
+```ts
+// src/routes/_telefunc/+server.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/node'
+import type { RequestHandler } from './$types'
+
+const telefunc = new Telefunc()
+
+const handler: RequestHandler = async ({ request }) => {
+  const response = await telefunc.serve({ request })
+  return response ?? new Response('Not found', { status: 404 })
+}
+
+export { handler as GET, handler as POST }
+```
+:::
+
+:::Choice{id="React Router"}
+Add Telefunc's plugin after React Router's:
+
+```ts
+// vite.config.ts
+
+import { reactRouter } from '@react-router/dev/vite'
+import { telefunc } from 'telefunc/vite'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [reactRouter(), telefunc()],
+})
+```
+
+Add a route that runs your functions:
+
+```ts
+// app/routes/_telefunc.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/node'
+import type { Route } from './+types/_telefunc'
+
+const telefunc = new Telefunc()
+
+async function handler({ request }: Route.LoaderArgs | Route.ActionArgs) {
+  const response = await telefunc.serve({ request })
+  return response ?? new Response('Not found', { status: 404 })
+}
+
+export { handler as loader, handler as action }
+```
+
+```ts
+// app/routes.ts
+
+import { type RouteConfig, index, route } from '@react-router/dev/routes'
+
+export default [
+  index('routes/home.tsx'),
+  route('_telefunc', 'routes/_telefunc.ts'),
+] satisfies RouteConfig
+```
+:::
+
+:::Choice{id="Vike"}
+For a new app, [vike.dev/new](https://vike.dev/new) sets up Vike and Telefunc for you. In an app you already have, add Telefunc's plugin, and a route to your [`+server.ts`](https://vike.dev/server):
+
+```bash
+npm install hono @vikejs/hono
+```
 
 ```ts
 // vite.config.ts
 
 import { telefunc } from 'telefunc/vite'
-import { UserConfig } from 'vite'
+import vike from 'vike/plugin'
+import { defineConfig } from 'vite'
 
-export default {
-  plugins: [telefunc()]
-} satisfies UserConfig
+export default defineConfig({
+  plugins: [/* React, Vue, ... */ vike(), telefunc()],
+})
 ```
 
-## Webpack plugin
+```ts
+// +server.ts
+// Environment: server
 
-If you use webpack, you can transform `*.telefunc.js` files by using the Telefunc's webpack plugin:
+import vike from '@vikejs/hono'
+import { Hono } from 'hono'
+import { Telefunc } from 'telefunc/node'
 
-```js
-// webpack.config.js
+const app = new Hono()
+const telefunc = new Telefunc()
 
-module.exports = {
-  module: {
-    rules: [
-     { test: /\.telefunc\./, use: 'telefunc/webpack/loader' }
-    ]
-  }
+vike(app)
+app.all('/_telefunc', async (c) => {
+  const response = await telefunc.serve({ request: c.req.raw })
+  return response ?? c.notFound()
+})
+
+export default { fetch: app.fetch }
+```
+:::
+
+That's the whole setup. Go on with <Link href="/start#your-first-function" />.
+
+## On your own server {#without-transformer}
+
+### 1. Write your functions
+
+Put them in an object. <Link href="/shield">`shield()`</Link> checks the arguments that people send:
+
+```bash
+npm install telefunc zod
+```
+
+```ts ts-only
+// server/telefunctions.ts
+// Environment: server
+
+import { shield } from 'telefunc'
+import { z } from 'zod'
+
+const todos = ['Buy milk']
+
+export const telefunctions = {
+  onLoad: async () => todos,
+  onNewTodo: shield(z.string(), async (text) => {
+    todos.push(text)
+    return todos
+  }),
+}
+
+export type Telefunctions = typeof telefunctions
+```
+
+### 2. Add them to your server
+
+<Tabs choice={'runtime'} />
+
+:::Choice{#Node}
+```bash
+npm install hono @hono/node-server
+```
+
+```ts ts-only
+// server/index.ts
+// Environment: server
+
+import { serve } from '@hono/node-server'
+import { Hono } from 'hono'
+import { Telefunc } from 'telefunc/node'
+import { telefunctions } from './telefunctions.ts'
+
+const app = new Hono()
+const telefunc = new Telefunc({ telefunctions })
+
+app.all('/_telefunc', async (c) => {
+  const response = await telefunc.serve({ request: c.req.raw })
+  return response ?? c.notFound()
+})
+
+const server = serve({ fetch: app.fetch, port: 3000 })
+telefunc.installWebSocket(server)
+```
+:::
+
+:::Choice{#Express}
+```bash
+npm install express
+```
+
+```ts ts-only
+// server/index.ts
+// Environment: server
+
+import express from 'express'
+import { Telefunc } from 'telefunc/node'
+import { telefunctions } from './telefunctions.ts'
+
+const app = express()
+const telefunc = new Telefunc({ telefunctions })
+
+app.all('/_telefunc', async (req, res, next) => {
+  const isHandled = await telefunc.serve({ req, res })
+  if (!isHandled) next()
+})
+
+const server = app.listen(3000)
+telefunc.installWebSocket(server)
+```
+:::
+
+:::Choice{#Bun}
+```ts ts-only
+// server/index.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/bun'
+import { telefunctions } from './telefunctions.ts'
+
+const telefunc = new Telefunc({ telefunctions })
+
+Bun.serve({
+  port: 3000,
+  websocket: telefunc.websocket,
+  async fetch(request, server) {
+    const response = await telefunc.serve({ request, server })
+    return response ?? new Response('Not found', { status: 404 })
+  },
+})
+```
+:::
+
+:::Choice{#Deno}
+```ts ts-only
+// server/index.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/deno'
+import { telefunctions } from './telefunctions.ts'
+
+const telefunc = new Telefunc({ telefunctions })
+
+Deno.serve({ port: 3000 }, async (request, info) => {
+  const response = await telefunc.serve({ request, info })
+  return response ?? new Response('Not found', { status: 404 })
+})
+```
+
+Add `"unstable": ["no-legacy-abort"]` to your `deno.json`, so that Deno doesn't log [a warning](https://docs.deno.com/runtime/reference/deno_serve_legacy_abort/).
+:::
+
+:::Choice{#Cloudflare}
+```ts ts-only
+// server/index.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/cloudflare'
+import { telefunctions } from './telefunctions.ts'
+
+const telefunc = new Telefunc({ telefunctions })
+
+export const TelefuncDurableObject = telefunc.TelefuncDurableObject
+
+export default {
+  async fetch(request: Request, env: Env) {
+    const response = await telefunc.serve({ request, env })
+    return response ?? new Response('Not found', { status: 404 })
+  },
 }
 ```
 
-## Babel plugin
+The settings of the Worker are in <Link href="/stream/cloudflare" />.
+:::
 
-Telefunc's Babel plugin is deprecated. See <Link href="/install#without-transformer" />.
+### 3. Call them
+
+In your frontend, <Link href="/createClient">`createClient()`</Link> gives you the same functions, with their types:
+
+```bash
+npm install telefunc
+```
+
+```ts ts-only
+// src/api.ts
+// Environment: client
+
+import { createClient } from 'telefunc/client'
+import type { Telefunctions } from '../server/telefunctions'
+
+export const api = createClient<Telefunctions>()
+```
+
+```ts ts-only
+// Environment: client
+
+const todos = await api.onNewTodo('Send the invoice')
+```
+
+If your frontend has a dev server of its own, let it forward the calls to your server. With Vite:
+
+```ts
+// vite.config.ts
+
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  server: { proxy: { '/_telefunc': 'http://localhost:3000' } },
+})
+```
+
+Everything else in these docs works the same way. Go on with <Link href="/permissions" />.
+
+## Add-on packages
+
+`@telefunc/room`, `@telefunc/yjs` and the others work as soon as you install them, because the plugin finds them in your `package.json`.
+
+On your own server there's no plugin, so import them once on each side:
+
+```ts
+// server/index.ts
+// Environment: server
+
+import '@telefunc/room/server'
+```
+
+```ts
+// src/api.ts
+// Environment: client
+
+import '@telefunc/room/client'
+```
+
+Do the same in a monorepo, if the package is a dependency of another package than your app.

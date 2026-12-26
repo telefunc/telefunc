@@ -1,0 +1,128 @@
+/* The landing page's look for the docs: DocPress' tokens, and a few details on top */
+html:root {
+  --brand: #f7e018;
+  --brand-line: #d9bd00;
+  --panel: #fdfdfb;
+  --card: #fff;
+  --card-shadow: 0 0 0 1px rgb(20 20 12 / 8%), 0 1px 2px rgb(20 20 12 / 7%);
+  --panel-shadow: 0 0 0 1px rgb(20 20 12 / 9%), 0 2px 4px rgb(20 20 12 / 4%), 0
+    24px 60px -20px rgb(20 20 12 / 22%);
+  --line: rgb(20 20 12 / 8%);
+  --line-strong: rgb(20 20 12 / 16%);
+
+  --dp-color-primary: #6d5600;
+  --dp-color-info: #7b7666;
+  --dp-color-code-bg: var(--panel);
+  --dp-color-code-ring: rgb(20 20 12 / 9%);
+  --dp-color-code-tray: #f3f3ef;
+  --dp-radius-md: 8px;
+  --dp-radius-lg: 12px;
+  --dp-font-size-h1: clamp(2.25rem, 1.7rem + 1.8vw, 3rem);
+  --dp-font-size-h2: 1.75rem;
+}
+html:root.dark {
+  --panel: #17181b;
+  --card: #26282c;
+  --card-shadow: 0 0 0 1px rgb(255 255 255 / 7%), 0 1px 2px rgb(0 0 0 / 40%);
+  --panel-shadow: 0 0 0 1px rgb(255 255 255 / 9%), inset 0 1px 0
+    rgb(255 255 255 / 6%), 0 32px 80px -24px rgb(0 0 0 / 80%);
+  --line: rgb(255 255 255 / 7%);
+  --line-strong: rgb(255 255 255 / 15%);
+
+  --dp-color-bg: #0b0b0c;
+  --dp-color-surface: #17181b;
+  --dp-color-surface-elevated: #1c1d21;
+  --dp-color-border: #222327;
+  --dp-color-border-strong: #45474d;
+  --dp-color-primary: #f2dc2e;
+  --dp-color-info: #a9a493;
+  --dp-color-code-ring: rgb(255 255 255 / 9%);
+  --dp-color-code-tray: #1e2024;
+}
+
+/* The top bar */
+.nav-head .nav-head-logo {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  color: var(--dp-color-heading);
+}
+.nav-head :is(.nav-head-docs-link, .menu-toggle) {
+  font-weight: 500;
+  color: var(--dp-color-text);
+}
+@media (max-width: 359px) {
+  .nav-head .nav-head-logo {
+    font-size: 18px;
+  }
+  .nav-head .nav-head-menu-toggle {
+    font-size: 0;
+  }
+}
+.doc-page .category-tab.is-current::after {
+  background: var(--brand);
+}
+
+/* The page's title, on the landing page's chevrons */
+.doc-page .page-header {
+  position: relative;
+  margin-bottom: 32px;
+}
+.doc-page .page-header::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -40px -20px -48px 20%;
+  background: linear-gradient(100deg, var(--dp-color-heading), var(--brand));
+  opacity: 0.32;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10.7 8.8 15.3 13l-4.6 4.2'/%3E%3C/svg%3E"),
+    radial-gradient(ellipse 60% 75% at 72% 42%, black, transparent);
+  mask-composite: intersect;
+  pointer-events: none;
+}
+.doc-page .page-content {
+  isolation: isolate;
+}
+.doc-page h1:not(.docs-overview-hero h1) {
+  line-height: 1.08;
+  letter-spacing: -0.04em;
+}
+.doc-page h2:not(.docs-overview-heading) {
+  line-height: 1.2;
+  letter-spacing: -0.032em;
+}
+.doc-page h3 {
+  letter-spacing: -0.02em;
+}
+
+/* Links in ink, underlined in the brand's color */
+.doc-page
+  .page-content
+  a[href]:not(.page-pagination-link, .edit-link, .docs-overview-link) {
+  font-weight: 500;
+  color: var(--dp-color-heading);
+  text-decoration-color: var(--brand-line);
+  text-decoration-thickness: 1.5px;
+}
+.doc-page
+  .page-content
+  a[href]:hover:not(.page-pagination-link, .edit-link, .docs-overview-link) {
+  text-decoration-thickness: 2.5px;
+}
+
+/* Panels */
+.doc-page pre {
+  box-shadow: 0 18px 40px -28px rgb(20 20 12 / 35%);
+}
+:root.dark .doc-page pre {
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 4%), 0 24px 48px -28px
+    rgb(0 0 0 / 80%);
+}
+.doc-page .page-pagination-link {
+  padding: 16px 20px;
+  color: var(--dp-color-heading);
+  transition: box-shadow var(--dp-duration) ease;
+}
+.doc-page .page-pagination-link:hover {
+  box-shadow: inset 0 0 0 1.5px var(--brand);
+}

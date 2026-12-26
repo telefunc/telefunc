@@ -1,0 +1,125 @@
+import { Link } from '@brillout/docpress'
+
+The defaults suit most apps. When one doesn't, change it here.
+
+## In the browser
+
+Set these where your app starts, in code that runs on every page:
+
+```ts
+// Environment: client
+
+import { config } from 'telefunc/client'
+
+config.telefuncUrl = '/api/_telefunc'
+config.headers = { Authorization: `Bearer ${token}` }
+```
+
+| Setting | What it's for |
+|---|---|
+| <Link href="#telefuncurl">`telefuncUrl`</Link> | Where your server answers |
+| <Link href="#headers">`headers`</Link> | HTTP headers to send with each call |
+| <Link href="#fetch">`fetch`</Link> | Your own function to send the requests |
+| <Link href="/transport">`stream.transport`, `channel.transports`</Link> | How streams and channels travel |
+
+To set one for a single call, use <Link href="/withContext">`withContext()`</Link>. A <Link href="/createClient">`createClient()`</Link> client has its own `url`, `headers` and `fetch`.
+
+### `telefuncUrl`
+
+**Default**: `'/_telefunc'{:ts}`
+
+A path, or a full URL if your server is on another domain:
+
+```ts
+// Environment: client
+
+config.telefuncUrl = 'https://api.example.com/_telefunc'
+```
+
+Your server answers at any URL. If it routes requests by path, send the new one to <Link href="/Telefunc">`telefunc.serve()`</Link>. With another domain, your server also has to allow your pages with [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS), and for WebSocket, with <Link href="/transport#websocket">`allowedOrigins`</Link>.
+
+### `headers`
+
+Most often, an authentication token. If you sign people in with a cookie, you don't need it: the browser sends cookies by itself. Only if your server is on another domain, ask for it, and allow credentials in your CORS settings:
+
+```ts
+// Environment: client
+
+config.fetch = (url, options) => fetch(url, { ...options, credentials: 'include' })
+```
+
+### `fetch`
+
+```ts
+// Environment: client
+
+config.fetch = async (url, options) => {
+  const response = await fetch(url, options)
+  if (response.status === 503) showMaintenancePage()
+  return response
+}
+```
+
+## On your server
+
+Set these in your server entry:
+
+```ts
+// server/index.ts
+// Environment: server
+
+import { config } from 'telefunc'
+
+config.shield = { dev: true }
+```
+
+| Setting | What it's for |
+|---|---|
+| <Link href="#shield">`shield`</Link> | When argument types are checked |
+| <Link href="#log">`log`</Link> | Whether refused arguments are logged |
+| <Link href="#disablenamingconvention">`disableNamingConvention`</Link> | Names that don't start with `on` |
+| <Link href="/channel-config">`channel`</Link> | Memory and timeouts of live connections |
+| <Link href="/broadcast-config">`broadcast`</Link> | Your own message broker |
+
+### `shield`
+
+**Default**: `{ dev: false, prod: true }{:ts}`
+
+Telefunc turns your TypeScript types into <Link href="/validation">checks</Link> when you build for production. With `{ dev: true }`, you also have them while you develop. In a large app, that can make development slower.
+
+### `log`
+
+**Default**: `{ shieldErrors: { dev: true, prod: true } }{:ts}`
+
+Your server logs each call whose arguments don't fit. While you develop, the log shows the arguments. In production it leaves them out, because they can hold passwords.
+
+A schema's own error messages are logged in production too. If yours repeat what the user typed, turn it off there:
+
+```ts
+// Environment: server
+
+config.log = { shieldErrors: { prod: false } }
+```
+
+### `disableNamingConvention`
+
+**Default**: `false{:ts}`
+
+Telefunc reminds you when a telefunction's name doesn't start with `on`. The name helps you keep <Link href="/best-practices#naming-convention">one function for each event</Link>. To turn the reminder off:
+
+```ts
+// Environment: server
+
+config.disableNamingConvention = true
+```
+
+### `root` and `telefuncFiles`
+
+`config.telefuncFiles` is deprecated: pass your functions to <Link href="/install#without-transformer">`new Telefunc({ telefunctions })`</Link>. If you still use it, set `config.root` to the folder of your frontend (the one with your `vite.config.ts`):
+
+```ts
+// Environment: server
+
+config.telefuncFiles = [require.resolve('./hello.telefunc.mjs')]
+config.root = __dirname
+```

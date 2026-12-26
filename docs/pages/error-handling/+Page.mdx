@@ -1,115 +1,40 @@
 import { Link } from '@brillout/docpress'
 
-> This page is about handling: bugs, expected errors, and network errors.
->
-> - To block unauthorized access, see: <Link href="/permissions" />
-> - To handle invalid `<form>` values, see: <Link href="/form-validation" />
-> - To install error tracking, see: <Link href="/onBug" />
+A call can go wrong for four reasons: the user can fix something, the call isn't allowed, your code has a bug, or the network is gone. This chapter handles each one.
 
+## The user can fix it: return it
 
-## Bugs
+A taken name or a full event is a normal answer. Return it, and your component gets it with its type:
 
-If a telefunction has a bug:
-
-```ts
-// hello.telefunc.ts
+```ts ts-only
+// src/Event.telefunc.ts
 // Environment: server
 
-export { hello }
-
-async function hello(name: string) {
-  // Typo => syntax error => it should be `name` instead of `namee`
-  return 'Hello ' + namee
-}
-```
-
-Then a telefunction call throws an error:
-
-```html
-<!-- index.html -->
-<!-- Environment: client -->
-
-<html>
-  <body>
-    <script type="module">
-      import { hello } from './hello.telefunc.js'
-
-      try {
-        await hello('Eva')
-        console.log("I'm never printed")
-      } catch(err) {
-        console.log(err.message) // Prints 'Internal Server Error'
-        // E.g. show a popup "Something went wrong. Try again (later)."
-        // ...
-      }
-    </script>
-  </body>
-</html>
-```
-
-> To avoid leaking sensitive information, Telefunc doesn't send the original `Error` object to the frontend.
-
-
-## Expected Errors
-
-An error thrown by a telefunction doesn't have to be a bug — it can be expected.
-
-For example:
- - An authentication library throwing an error if the user isn't logged in.
- - A validation library throwing an error upon invalid data.
-
-In this situation, you can:
- 1. Propagate the error to the frontend, or
- 2. handle the error on the server-side.
-
-<br/>
-
-**1. Propagate the error to the frontend.**
-
-You can propagate error information to the frontend like this:
-
-```ts
-import { validate } from 'some-library'
-
-function onFormSubmit(data) {
-  try {
-    validate(data)
-  } catch (err) {
-    return {
-      errorMessage: `Data is invalid: ${err.message}. Please enter valid data.`
-    }
+export async function onBook(eventId: number) {
+  const event = await getEvent(eventId)
+  if (event.seatsLeft === 0) {
+    return { error: 'This event is sold out.' } // [!code highlight]
   }
+  await book(event)
+  return { error: null }
 }
 ```
 
-You can also use `throw Abort(someValue)`:
+```tsx ts-only
+// src/Event.tsx
+// Environment: client
 
-```ts
-import { validate } from 'some-library'
-import { Abort } from 'telefunc'
-
-function onFormSubmit(data) {
-  try {
-    validate(data)
-  } catch (err) {
-    throw Abort({
-      errorMessage: `Data is invalid: ${err.message}. Please enter valid data.`
-    })
-  }
-}
+const { error } = await onBook(event.id)
+if (error) setMessage(error)
 ```
 
-In general, we recommend using `return { someValue }` instead of `throw Abort(someValue)`, see explanation at <Link href="/form-validation#throw-abort-somevalue" doNotInferSectionTitle={true} />.
+## The call isn't allowed: throw `Abort()`
 
-> You must catch the error and use `throw Abort(someValue)` because Telefunc doesn't send the original `Error` object to the frontend (in order to avoid leaking sensitive information).
+Your page never makes these calls, or only when someone's session ended. <Link href="/Abort">`throw Abort()`</Link> stops the function, and `onAbort()` handles it in the browser. You did this in <Link href="/permissions" />.
 
-See also: <Link href="/permissions#getcontext-wrapping" doNotInferSectionTitle={true} />.
+## Your code has a bug: Telefunc reports it
 
-<br/>
-
-**2. Handle the error on the server-side.**
-
-Register an <Link href="/onBug"><code>onBug()</code></Link> hook — it's called whenever a telefunction throws a bug (any error that isn't `Abort()`):
+When a function throws anything else, the browser only learns that something failed. The message and the stack stay on your server, where <Link href="/onBug">`onBug()`</Link> gets them:
 
 ```ts
 // server.ts
@@ -118,44 +43,40 @@ Register an <Link href="/onBug"><code>onBug()</code></Link> hook — it's called
 import { onBug } from 'telefunc'
 
 onBug((err) => {
-  // Error handling (e.g. report to Sentry, Bugsnag, ...)
+  Sentry.captureException(err)
 })
 ```
 
-> With the low-level <Link href="/serve">`serve()`</Link>, the error is also exposed at `httpResponse.err`.
+## The network is gone: catch it
 
+In the browser, every failed call throws. Catch it where you can tell the user what to do:
 
-## Network Errors
+```tsx ts-only
+// src/TodoList.tsx
+// Environment: client
 
-If the user's browser can't connect to your server:
+import { NetworkError } from 'telefunc/client'
 
-```html
-<!-- index.html -->
-<!-- Environment: client -->
-
-<html>
-  <body>
-    <script type="module">
-      import { hello } from './hello.telefunc.js'
-      import { NetworkError } from 'telefunc/client'
-
-      try {
-        await hello('Eva')
-      } catch(err) {
-        if (err instanceof NetworkError) {
-          // There is a network problem:
-          //  - the user isn't connected to the internet, or
-          //  - your server is down.
-          console.log(err.message) // Prints 'No Server Connection'
-        }
-      }
-    </script>
-  </body>
-</html>
+try {
+  await onNewTodo(text)
+} catch (err) {
+  if (err instanceof NetworkError) setMessage('You’re offline. Try again when you’re back.')
+  else setMessage('Something went wrong on our side.')
+}
 ```
 
+## Which is which {#error-flows}
+
+| What happened | On your server | In the browser |
+|---|---|---|
+| The user can fix it | `return { error }` | The value you returned |
+| Not allowed | `throw Abort(value)` | Throws an `Abort`, with `err.abortValue` |
+| The arguments don't fit | Nothing, <Link href="/validation">Telefunc refuses them</Link> | Throws a `ShieldValidationError` |
+| A bug | Any other error, reported to `onBug()` | Throws, without details |
+| No connection | Nothing | Throws a `NetworkError` |
 
 ## See also
 
+- <Link href="/Abort" />
+- <Link href="/onAbort" />
 - <Link href="/onBug" />
-- <Link href="/abort-vs-error" />

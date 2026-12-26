@@ -1,0 +1,9 @@
+```ts ts-only hide-menu
+import * as Y from 'yjs'
+
+export async function onOpenNotes(id: string) {
+  const { user } = getContext()
+  if (!user) throw Abort()
+  return new Y.Doc({ guid: id })
+}
+```

@@ -1,123 +1,58 @@
-import { Link, Warning } from '@brillout/docpress'
+import { Link } from '@brillout/docpress'
 
 **Environment**: server & client.
 
-You can listen when <Link href="/stream">Telefunc streams</Link> close to:
-- <Link href="/stream#cleanup">Clear resources</Link>
-  <Warning>
-  Make sure you **always clear long-lived resources** (`setInterval`, an event subscription, a DB cursor, an upstream stream, ...).
-  </Warning>
-- <Link href="/stream#error-handling">Handle errors</Link>
-- Cancel in-flight work
+Know when a <Link href="/stream">stream</Link> is over, to stop what you started for it. It's called however the stream ended: it was done, the visitor left, you closed it, or something failed.
 
-
-| API | Side | Fires when|
+| API | Side | Called when |
 |---|---|---|
-| <Link href="#context-onclose" >`context.onClose(cb)`</Link> | server | *all* stream closes |
-| <Link href="#channel-onclose">`channel.onClose(cb)`</Link> | client & server | *the one* `channel` closes |
-| <Link href="#context-signal" >`context.signal` (`AbortSignal`)</Link> | server | *all* stream closes |
-
-> The listeners fire regardless of why the stream closed — whether all streams finished, the client stopped using the streams, you closed them manually, the client disconnected, or an error occurred.
-
-> Every stream eventually ends — at the latest when the client disconnects (e.g. the user navigates away from your website), but usually sooner: when the client stops using the stream, you close it manually, the network connection is permanently lost (and couldn't be recovered), or an error occurs.
-
-> See <Link href="/close" /> to manually close streams.
-
+| <Link href="#context-onclose">`context.onClose(cb)`</Link> | Server | Every stream of the call has closed |
+| <Link href="#context-signal">`context.signal`</Link> | Server | At the same moment, as an `AbortSignal` |
+| <Link href="#channel-onclose">`channel.onClose(cb)`</Link> | Both | That one channel has closed |
 
 ## `context.onClose()`
 
-**Environment**: server.
-
-The `onClose()` hook (defined on <Link href="/getContext">`context`</Link>) is called once *all* the streams opened by a telefunction call have closed.
-
-> To listen for a single channel to close, use <Link href="#channel-onclose" /> instead.
-
 ```ts
-// AiChat.telefunc.ts
+// Ticker.telefunc.ts
 // Environment: server
 
 import { getContext } from 'telefunc'
 
-export async function* onAiPrompt(prompt: string) {
+export async function onWatchPrice(symbol: string, onPrice: (price: number) => void) {
   const { onClose } = getContext()
-  onClose(() => {
-    // Release resources and cancel upstream work.
-  })
-  for await (const message of ai.streamText({ prompt })) {
-    yield message
-  }
+  const unsubscribe = priceFeed.subscribe(symbol, onPrice)
+  onClose(unsubscribe)
 }
 ```
-
-```ts
-// AiChat.telefunc.ts
-// Environment: server
-
-import { getContext } from 'telefunc'
-
-export async function* onAiPrompt(prompt: string): AsyncGenerator<string> {
-  const { onClose } = getContext()
-
-  // Stop the upstream AI request when the client disconnects or stops reading
-  const controller = new AbortController()
-  onClose(() => controller.abort())
-
-  const stream = await ai.streamText({ prompt, signal: controller.signal })
-  for await (const message of stream) {
-    yield message
-  }
-}
-```
-
-
-## `channel.onClose()`
-
-**Environment**: server & client.
-
-The `onClose()` hook defined on a `new Channel()` instance is called when that channel closes.
-
-> To listen for all streams to close, use <Link href="#context-onclose" /> instead.
-
-```ts
-channel.onClose((err) => {
-  // ...
-})
-```
-
-> The `channel.onClose()` hook can be used on both the server- and client-side.
-
 
 ## `context.signal`
 
-**Environment**: server.
-
-The <Link href="/getContext">`context` object</Link> includes a `signal` ([`AbortSignal`](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal)) that aborts when the telefunction call closes.
-
-> The `signal` fires at the same time as `onClose()`.
-
-Pass it to any API that accepts an [`AbortSignal`](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal) (`fetch()`, database clients, etc.) to cancel in-flight work:
+Pass it to anything that takes an [`AbortSignal`](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal), such as `fetch()`, a database client or an AI library. The work stops when nobody waits for it:
 
 ```ts
-// SomeComponent.telefunc.ts
+// Report.telefunc.ts
 // Environment: server
 
 import { getContext } from 'telefunc'
 
-export async function onLoad() {
+export async function onLoadReport() {
   const { signal } = getContext()
-  const response = await fetch(
-    'https://api.example.com/data',
-    // Cancel the request, e.g. when the client disconnects
-    { signal }
-  )
-  return response.json()
+  const response = await fetch('https://api.example.com/report', { signal })
+  return await response.json()
 }
 ```
 
+## `channel.onClose()`
+
+```ts
+channel.onClose((err) => {
+  if (err) showMessage('The connection was lost.')
+})
+```
+
+`err` is `null` after a normal `close()`. See <Link href="/channel#errors" />.
 
 ## See also
 
 - <Link href="/close" />
 - <Link href="/stream" />
-- <Link href="/channel" />
-- <Link href="/getContext" />

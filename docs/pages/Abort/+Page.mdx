@@ -2,13 +2,44 @@ import { Link } from '@brillout/docpress'
 
 **Environment**: server.
 
-Use `throw Abort()` to implement permissions and other guards, see <Link href="/permissions" />.
+Refuse a call. The caller gets nothing back but the value you choose to send:
 
-> `Abort` is Telefunc's way of identifying expected errors, and passing error data to the client. Other errors (e.g., `throw new Error()`) are treated as unexpected (bugs), see <Link href="/abort-vs-error" />.
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
 
-You can also call `throw Abort(someValue)` for implementing `getContext()` wrappers, see <Link href="/permissions#getcontext-wrapping" doNotInferSectionTitle={true} />.
+import { Abort, getContext } from 'telefunc'
+
+export async function onDeleteTodo(id: number) {
+  const { user } = getContext()
+  if (!user) throw Abort('signed-out')
+  await Todo.delete({ id, userId: user.id })
+}
+```
+
+The response has the status code `403`. Refusing a call isn't a bug, so Telefunc doesn't log it or call <Link href="/onBug">`onBug()`</Link>.
+
+To tell the user something they can fix, such as "This name is taken", return it instead. See <Link href="/error-handling" />.
+
+## Read the value in the browser
+
+`throw Abort()` works without a value. With one, you find it on the error:
+
+```ts
+// Environment: client
+
+import { Abort } from 'telefunc/client'
+
+try {
+  await onDeleteTodo(id)
+} catch (err) {
+  if (!(err instanceof Abort)) throw err
+  console.log(err.abortValue) // 'signed-out'
+}
+```
+
+To handle every refused call in one place, use <Link href="/onAbort">`onAbort()`</Link>.
 
 ## See also
 
- - <Link href="/permissions" />
- - <Link href="/onAbort" />
+- <Link href="/permissions" />

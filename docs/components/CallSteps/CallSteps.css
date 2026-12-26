@@ -1,0 +1,57 @@
+.doc-page .call-steps {
+  --indent: clamp(0px, 14%, 110px);
+  display: grid;
+  gap: 14px;
+  margin: 28px 0 36px;
+  padding: 0;
+  list-style: none;
+}
+.doc-page .call-steps li {
+  position: relative;
+  margin: 0 var(--indent) 0 0;
+  padding: 14px 18px 16px;
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--line-strong);
+}
+.doc-page .call-steps li[data-server='true'] {
+  margin: 0 0 0 var(--indent);
+  box-shadow: 0 0 0 1px var(--brand-line);
+}
+/* The way from one step to the next */
+.call-steps li + li::before {
+  content: '';
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  width: 2px;
+  height: 14px;
+  background: var(--brand-line);
+}
+.call-steps-side {
+  float: right;
+  font-size: 13px;
+  color: var(--dp-color-muted);
+}
+.doc-page .call-steps p {
+  margin: 0 0 8px;
+  font-weight: 600;
+  color: var(--dp-color-heading);
+}
+.doc-page .call-steps code {
+  padding: 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  background: none;
+  box-shadow: none;
+}
+@media (max-width: 600px) {
+  .doc-page .call-steps {
+    --indent: 14px;
+  }
+  .call-steps-side {
+    float: none;
+    display: block;
+    margin-bottom: 2px;
+  }
+}

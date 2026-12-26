@@ -1,0 +1,44 @@
+import { Link } from '@brillout/docpress'
+
+Say you add a "Complete all" button. With an HTTP API you write a route, a `fetch()` call, and a type for each side, and you keep the three in step. With Telefunc you write the function and the button:
+
+```ts ts-only
+// src/TodoList.telefunc.ts
+// Environment: server
+
+import { getSignedInUser } from './getSignedInUser'
+
+export async function onCompleteAll() {
+  const user = getSignedInUser()
+  await db.update(todos).set({ isDone: true }).where(eq(todos.userId, user.id))
+}
+```
+
+```tsx ts-only
+// src/TodoList.tsx
+// Environment: client
+
+import { onCompleteAll } from './TodoList.telefunc'
+
+<button onClick={() => onCompleteAll()}>Complete all</button>
+```
+
+## One function per thing your UI does
+
+`onCompleteAll` exists for one button. It does its work in one request, and has one permission to check. When the button goes, you delete the function with it.
+
+## Types from your table to your component
+
+The function's return type is the type your component gets. With a query builder such as [Drizzle](https://orm.drizzle.team) or [Kysely](https://kysely.dev), rename a column and your editor shows every component that used it.
+
+## Your server's own tools
+
+The function runs next to your database. A join is a join, and any npm package that works on your server works here.
+
+## Realtime in the same function
+
+End a query with `.live()`, or return a <Link href="/room">room</Link> or a <Link href="/yjs">shared document</Link>, and the page stays current. There's no second system to host or to learn, and the permission check stays where it was.
+
+## When to use something else
+
+If people outside your team build on your API, give them REST or GraphQL. They need an API that stays the same for years. Telefunc is for a frontend and a backend that change together. Many apps have both: see <Link href="/schemaless" />.

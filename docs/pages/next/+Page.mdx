@@ -1,31 +1,49 @@
-import { Link, RepoLink } from '@brillout/docpress'
-import { MostlyMutations } from '../../components'
+import { Link } from '@brillout/docpress'
 
-Using Telefunc with [Next.js](https://nextjs.org).
+Using Telefunc with [Next.js](https://nextjs.org) and its App Router.
 
-## 1. Install
+## 1. Install Telefunc
 
-```shell
+```bash
 npm install telefunc
 ```
 
-## 2. Next.js config
-
-```ts
+```ts ts-only
 // next.config.ts
 
 import type { NextConfig } from 'next'
 import withTelefunc from 'telefunc/next'
 
-let nextConfig: NextConfig = {}
-nextConfig = withTelefunc(nextConfig)
+const nextConfig: NextConfig = {}
 
-export default nextConfig
+export default withTelefunc(nextConfig)
 ```
 
-## 3. Server integration
+## 2. Write your functions
 
-```ts
+Create a file whose name ends with `.telefunc.ts`. Everything in it runs on your server:
+
+```ts ts-only
+// app/TodoList.telefunc.ts
+// Environment: server
+
+const todos = ['Buy milk']
+
+export async function onLoad() {
+  return todos
+}
+
+export async function onNewTodo(text: string) {
+  todos.push(text)
+  return todos
+}
+```
+
+In your real app, this is where you use your database. The array keeps the example short, and starts over when Next.js reloads the file.
+
+## 3. Add the route that runs them
+
+```ts ts-only
 // app/api/telefunc/route.ts
 // Environment: server
 
@@ -37,92 +55,105 @@ async function handler(request: Request) {
   const response = await telefunc.serve({ request })
   return response ?? new Response('Not found', { status: 404 })
 }
+
 export { handler as GET, handler as POST }
 ```
 
-## 4. Client config
+Tell the browser where the route is, in a component around your app:
 
-Since the route handler is at `/api/telefunc` instead of the default `/_telefunc`, set the client-side URL using a `'use client'` provider:
-
-```tsx
-// app/client-providers.tsx
+```tsx ts-only
+// app/providers.tsx
 // Environment: client
 
 'use client'
 
+import type { ReactNode } from 'react'
 import { config } from 'telefunc/client'
 
 config.telefuncUrl = '/api/telefunc'
 
-export function ClientProviders({ children }: { children: React.ReactNode }) {
-  return <>{children}</>
+export function Providers({ children }: { children: ReactNode }) {
+  return children
 }
 ```
 
-```tsx
+```tsx ts-only
 // app/layout.tsx
 
-import { ClientProviders } from './client-providers'
+import type { ReactNode } from 'react'
+import { Providers } from './providers'
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html>
+    <html lang="en">
       <body>
-        <ClientProviders>{children}</ClientProviders>
+        <Providers>{children}</Providers>
       </body>
     </html>
   )
 }
 ```
 
-## 5. Create a telefunction
+## 4. Call them from a component
 
-Create your first telefunction, for example:
+```tsx ts-only
+// app/TodoList.tsx
+// Environment: client
 
-```ts
-// components/TodoList.telefunc.ts
+'use client'
+
+import { useEffect, useState } from 'react'
+import { onLoad, onNewTodo } from './TodoList.telefunc'
+
+export function TodoList() {
+  const [todos, setTodos] = useState<string[]>([])
+  useEffect(() => {
+    onLoad().then(setTodos)
+  }, [])
+
+  async function add(form: FormData) {
+    const text = String(form.get('text'))
+    setTodos(await onNewTodo(text)) // [!code highlight]
+  }
+
+  return (
+    <form action={add}>
+      <input name="text" placeholder="What needs doing?" />
+      <button>Add</button>
+      <ul>
+        {todos.map((todo, i) => <li key={i}>{todo}</li>)}
+      </ul>
+    </form>
+  )
+}
+```
+
+```tsx ts-only
+// app/page.tsx
+
+import { TodoList } from './TodoList'
+
+export default function Page() {
+  return <TodoList />
+}
+```
+
+`npm run dev`, and add a to-do.
+
+## 5. Say who's signed in
+
+Pass what your server knows about the request as `context`:
+
+```ts ts-only
+// app/api/telefunc/route.ts
 // Environment: server
 
-export async function onNewTodo({ text }: { text: string }) {
-  await db.todo.create({ data: { text } })
-  return db.todo.findMany()
-}
+const context = { user: await getUser(request) } // [!code highlight]
+const response = await telefunc.serve({ request, context })
 ```
 
-Call it from the client:
+`getUser()` is your own function, which asks your auth library. Your telefunctions read the user with <Link href="/getContext">`getContext()`</Link>.
 
-```tsx
-// components/TodoList.tsx
-// Environment: client & server
+### Next
 
-import { onNewTodo } from './TodoList.telefunc'
-
-function TodoList() {
-  const onSubmit = async (text: string) => {
-    const todos = await onNewTodo({ text })
-    // ...
-  }
-}
-```
-
-> To pass contextual information (e.g. the logged-in user) to your telefunctions, see <Link href="/getContext" />.
-
-## Example
-
-<RepoLink path="/examples/next" />
-
-## Initial Data
-
-<MostlyMutations
-  toolName="Next.js"
-  builtInMechanism={
-    <p>
-      For example, you can use Next.js Server Components to fetch initial data directly from a database,
-      see{' '}
-      <a href="https://nextjs.org/docs/app/building-your-application/data-fetching">
-        Next.js Docs &gt; Data Fetching
-      </a>
-      {'.'}
-    </p>
-  }
-/>
+<Link href="/permissions" />

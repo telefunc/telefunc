@@ -1,12 +1,6 @@
 import { Link } from '@brillout/docpress'
-import { TelefuncStreamBeta, PoweredByTelefuncStream } from '../../components'
 
-<TelefuncStreamBeta />
-
-The `@telefunc/yjs` integration lets you return a native [Yjs](https://yjs.dev) `Y.Doc` from a telefunction and sync it across browsers and servers — with no separate WebSocket server or custom client provider.
-
-<PoweredByTelefuncStream pkg="yjs" />
-
+Two people type in the same sentence at the same moment, and nothing gets lost. [Yjs](https://yjs.dev) merges the text, and Telefunc carries it: return a `Y.Doc` from a telefunction, and everyone who opened it edits the same document.
 
 ## Install
 
@@ -14,14 +8,11 @@ The `@telefunc/yjs` integration lets you return a native [Yjs](https://yjs.dev) 
 npm install @telefunc/yjs yjs y-protocols
 ```
 
-That's it.
+If you use Telefunc without a plugin, as with Angular or React Native, also <Link href="/install#add-on-packages">import the package yourself</Link>.
 
-> The Telefunc bundler plugin (Vite, webpack, Next.js; client-only for Babel) detects `@telefunc/yjs` in your dependencies and registers it automatically. On each side the plugin doesn't compile (e.g. a <Link href="/nestjs">NestJS</Link> server), add the corresponding import — `import '@telefunc/yjs/server'` in your server entry and `import '@telefunc/yjs/client'` in your client entry.
+## Open a document together
 
-
-## Example: collaborative editor
-
-Use `doc.guid` to identify the shared document. Every client that opens the same `guid` stays in sync.
+Return a new `Y.Doc` with the `guid` of the document. Everyone who gets the same `guid` edits the same text:
 
 ```ts
 // Editor.telefunc.ts
@@ -58,12 +49,9 @@ export async function mountEditor(docId: string) {
 }
 ```
 
-Create a new `Y.Doc` in each call.
+## Show who's writing
 
-
-## Show carets and pointers
-
-To show who has the document open, install <Link href="/room">`@telefunc/room`</Link>, join a room and return `me` with the document:
+To show everyone's caret and name, install <Link href="/room">`@telefunc/room`</Link>, join a room, and return it with the document:
 
 ```ts
 // Editor.telefunc.ts
@@ -80,29 +68,46 @@ export async function onOpenDoc(docId: string) {
   const doc = new Y.Doc({ guid: `doc:${docId}` })
   const room = await Room.getOrCreate(`doc:${docId}`)
   Room.allow(room, { presence: true })
-  const me = await room.join({ identity: user.id, meta: { name: user.name, color: user.color } })
-  return { doc, me }
+  const me = await room.join({
+    identity: user.id,
+    meta: { name: user.name, color: user.color }
+  })
+  return { doc, room, me }
 }
 ```
 
-`me.awareness(doc)` is the document's Yjs `Awareness`, which editors use to show carets. The page shares it as its presence, which needs `presence: true` in <Link href="/room#control-who-can-join-and-post">`Room.allow()`</Link>. Use it for mouse pointers too, as often as they move:
+In the browser, connect the two with `me.awareness()`, and pass the result to your editor, as in the <Link href="#use-it-with-tiptap">TipTap example</Link>:
 
 ```ts
 // Editor.ts
 // Environment: client
 
 import '@telefunc/yjs/awareness' // Adds me.awareness()
+import { onOpenDoc } from './Editor.telefunc'
 
-const awareness = me.awareness(doc)
-awareness.setLocalStateField('user', me.meta)
-awareness.setLocalStateField('pointer', { x: 0.4, y: 120 })
-awareness.on('change', () => renderPeople(awareness.getStates()))
+const { doc, room, me } = await onOpenDoc(docId)
+const awareness = me.awareness(doc) // [!code highlight]
 ```
 
-One room can serve many documents: on a board, join the board's room once and call `me.awareness(doc)` for each card that is open.
+`me.awareness()` is the only link between the room and the document. The rest is an ordinary room: for a chat next to the text, for example, add `publish: true` to `Room.allow()`, and use `me.publish()` and `room.subscribe()`. See <Link href="/room" />.
 
-> If you <Link href="/room#create-and-join-a-room">type the room's presence</Link>, add `awareness?: AwarenessPresence` to it, imported from `@telefunc/yjs/awareness`, and make its other fields optional. What a user shows in all their open documents counts toward the 4 KiB of their presence.
+### Many documents in one room
 
+On a board where each card has its own text, join one room for the board, and call `me.awareness(doc)` for each card you open.
+
+If you gave that room a `Presence` type, as in <Link href="/room#create-and-join-a-room" />, add the carets to it:
+
+```ts ts-only
+// Board.telefunc.ts
+// Environment: server
+
+import type { AwarenessPresence } from '@telefunc/yjs/awareness'
+
+type Presence = {
+  cursor?: { x: number; y: number }
+  awareness?: AwarenessPresence // [!code highlight]
+}
+```
 
 ## Load and save documents
 
@@ -126,71 +131,61 @@ export async function onOpenDoc(docId: string) {
 }
 ```
 
-> The same edit may be saved more than once. Yjs ignores the copies when you load them.
+An edit can be saved twice, when several people have the document open. That does no harm: Yjs ignores the copy.
 
+## Use it with TipTap
 
-## Example: TipTap
-
-Pass `doc` and `me.awareness(doc)` directly into [TipTap](https://tiptap.dev)'s collaboration extensions (`@tiptap/react`, `@tiptap/starter-kit`, `@tiptap/extension-collaboration`, `@tiptap/extension-collaboration-caret`):
+[TipTap](https://tiptap.dev) is a ready-made text editor. Give it the document and `me.awareness(doc)`:
 
 ```tsx
 // RichEditor.tsx
 // Environment: client
 
-import { useSuspenseQuery } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
 import { useEditor, EditorContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Collaboration from '@tiptap/extension-collaboration'
 import CollaborationCaret from '@tiptap/extension-collaboration-caret'
 import '@telefunc/yjs/awareness'
+import { close } from 'telefunc/client'
 import { onOpenDoc } from './Editor.telefunc'
 
-// Render it inside <Suspense>, with key={docId}
-export function RichEditor({ docId }: { docId: string }) {
-  const {
-    data: { doc, me },
-  } = useSuspenseQuery({
-    queryKey: ['doc', docId],
-    queryFn: () => onOpenDoc(docId),
-    staleTime: 'static', // Never refetch: it would open the document again
-    gcTime: 0,
-  })
+type Opened = Awaited<ReturnType<typeof onOpenDoc>>
 
+// Render it with key={docId}
+export function RichEditor({ docId }: { docId: string }) {
+  const [opened, setOpened] = useState<Opened | null>(null)
+  useEffect(() => {
+    let isCurrent = true
+    const opening = onOpenDoc(docId)
+    opening.then((result) => {
+      if (isCurrent) setOpened(result)
+    })
+    return () => {
+      isCurrent = false
+      opening.then(close)
+    }
+  }, [docId])
+
+  if (!opened) return <p>Opening…</p>
+  return <Editor {...opened} />
+}
+
+function Editor({ doc, me }: Opened) {
   const editor = useEditor({
     extensions: [
-      StarterKit.configure({ undoRedo: false }),
+      StarterKit.configure({ undoRedo: false }), // Yjs brings its own
       Collaboration.configure({ document: doc }),
       CollaborationCaret.configure({ provider: { awareness: me.awareness(doc) }, user: me.meta }),
     ],
   })
-
   return <EditorContent editor={editor} />
 }
 ```
 
-[TanStack Query](https://tanstack.com/query) drops the document about a second after the editor unmounts. Close it then, so that the user goes offline:
+## Let someone read, but not write
 
-```ts
-// queryClient.ts
-// Environment: client
-
-import { QueryClient } from '@tanstack/react-query'
-import { close } from 'telefunc/client'
-
-export const queryClient = new QueryClient()
-
-queryClient.getQueryCache().subscribe(({ type, query }) => {
-  const { data } = query.state
-  if (type === 'removed' && query.queryKey[0] === 'doc' && data) void close(data)
-})
-```
-
-
-## Read-only documents
-
-Wrap a `Y.Doc` with `readOnly()` on the server when a user may view live updates without modifying the document. The server ignores any updates sent from that client.
-
-> `readOnly(doc)` marks that instance for future calls too. For different permissions, return separate instances with the same `guid`.
+Wrap the document with `readOnly()`. That person sees every change as it happens, and your server ignores what they send:
 
 ```ts
 // Editor.telefunc.ts
@@ -205,25 +200,22 @@ export async function onOpenDoc(docId: string) {
   if (!user || !(await canOpen(user, docId))) throw Abort()
 
   const doc = new Y.Doc({ guid: `doc:${docId}` })
-  return { doc: user.canEdit ? doc : readOnly(doc), canEdit: user.canEdit }
+  if (!user.canEdit) return { doc: readOnly(doc), canEdit: false }
+  return { doc, canEdit: true }
 }
 ```
 
+## Close a document
 
-## Run on multiple servers
+Call <Link href="/close">`close()`</Link> with what your function returned, as in the first example. It sends the last edits, and the others see that the person left.
 
-On a single server, documents with the same `guid` synchronize automatically across connected clients. On multiple Node servers, install <Link href="/redis">the Redis backend</Link> and configure <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>. On Cloudflare, follow the <Link href="/stream/cloudflare">Workers setup</Link>.
+The document emits `destroy` when it's no longer in sync: after `close()`, or after more than a minute without a connection. Call your function again to open it.
 
+## Put it online
 
-## Lifecycle
-
-Call <Link href="/close">`close()`</Link> on the returned value when leaving a document to flush pending edits and take the user offline.
-
-The document emits `destroy` once it no longer syncs: after `close()`, or after the user was offline for longer than <Link href="/channel-config">`reconnectTimeout`</Link>. Call the telefunction again to reopen it.
-
+On one server, there's nothing to set up. With several, add <Link href="/redis">Redis</Link> and <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>. On Cloudflare, follow the <Link href="/stream/cloudflare">Workers page</Link>.
 
 ## See also
 
-- <Link href="/stream" />
 - <Link href="/room" />
-- <Link href="/stream/scale" />
+- <Link href="/demos/kanban" />

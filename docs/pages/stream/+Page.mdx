@@ -1,133 +1,22 @@
-import { Link, Warning } from '@brillout/docpress'
-import { TelefuncStreamBeta } from '../../components'
+import { Link } from '@brillout/docpress'
 
-<TelefuncStreamBeta noLink />
+Some answers aren't ready all at once: an AI writes word by word, a report takes a minute, a price keeps changing. Return them as they come, with the JavaScript you know.
 
-*Telefunc Stream* enables streaming and real-time UIs via:
-- Primitives
-- Integrations
-- Seamless DX
+| You want to send | Use |
+|---|---|
+| Values one after the other, until they're all there | <Link href="#async-generator">`async function*`</Link> |
+| Updates while a call runs, or after it | <Link href="#callback">A callback</Link> |
+| The fast part of an answer first, and the slow part later | <Link href="#multiple-promise">Promises</Link> |
+| Bytes | <Link href="#readable-stream">`ReadableStream`</Link>, or <Link href="/file-upload">a file</Link> |
+| Messages both ways, at any time | <Link href="/channel">`Channel`</Link> |
+| Data that follows your database | <Link href="/live">Live queries</Link> |
+| What several people do together | <Link href="/room">Rooms</Link> and <Link href="/yjs">shared documents</Link> |
 
-#### Primitives
+You can return several of them from one function, for example `{ room, history, answer }`. Telefunc Stream is in beta, so an update can change its API.
 
-1. <Link href="#async-generator"><><code>AsyncGenerator</code> (<code>function*</code>)</></Link>:
-   ```ts
-   // AiChat.telefunc.ts
-   // Environment: server
+## Values one after the other {#async-generator}
 
-   export async function* onAiPrompt(prompt: string): AsyncGenerator<string> {
-     const stream = await ai.streamText({ prompt })
-     // The messages from the AI reach the client over time as a stream of messages
-     for await (const message of stream) {
-       yield message
-     }
-   }
-   ```
-
-1. <Link href="#callback"><>Callback (<code>function</code> passing)</></Link>:
-   ```ts
-   // Notifications.telefunc.ts
-   // Environment: server
-
-   export async function onSubscribe(onNotification: (text: string) => void) {
-     // Client → server: the server calls the client's callback as events arrive
-     const unsubscribe = notifications.subscribe((text) => onNotification(text))
-     // Server → client: the client calls the returned function to stop listening
-     return unsubscribe
-   }
-   ```
-
-1. <Link href="#multiple-promise"><>Multiple <code>Promise</code></></Link>:
-   ```ts ts-only
-   // Dashboard.telefunc.ts
-   // Environment: server
-
-   export async function onLoadDashboard() {
-     // The client receives each property at three different times
-     return {
-       title: 'Dashboard',             // Delivered immediately
-       summary: fetchSummary(),        // Delivered quickly, but later
-       report: fetchExtensiveReport()  // Delivered much later
-     }
-   }
-   ```
-
-1. <Link href="#readable-stream"><code>ReadableStream</code></Link>:
-   ```ts
-   // Compress.telefunc.ts
-   // Environment: server
-
-   export async function onCompress(data: ReadableStream<Uint8Array>): Promise<ReadableStream<Uint8Array>> {
-     // A stream flows in, a transformed stream flows back out
-     return data.pipeThrough(new CompressionStream('gzip'))
-   }
-   ```
-
-1. <Link href="#channel"><code>Channel</code></Link>: API for advanced real-time use cases.
-
-1. <Link href="#room"><code>Room</code></Link>: API for presence, messages, and media tracks.
-
-> A single telefunction can [mix primitives](https://gist.github.com/brillout/155c8eb4cbaa043bc52e96c0c2ed7086) (generators, channels, promises, ...) side by side, each resolving independently.
-
-#### Integrations
-
-<Link href="/tanstack-query"><code>@telefunc/tanstack-query</code></Link>: automatically synced TanStack queries.  
-<Link href="/rxjs"><code>@telefunc/rxjs</code></Link>: reactive streams and operators.  
-<Link href="/yjs"><code>@telefunc/yjs</code></Link>: collaborative Yjs documents and awareness.  
-
-> Integrations provide an even more seamless DX: they handle more for you. They're powered by the primitives listed on this page.
-
-#### Seamless DX
-
-✅ **Runtime type validation** — automatically validates every value sent from the client to the server <Link href="/shield#typescript-automatic">against your TypeScript types</Link> (no need for Zod).  
-✅ **Transport** — automatically picks the most performant available <Link href="/transport">transport (HTTP, SSE, WebSocket)</Link>.  
-✅ **Backpressure** — <Link href="/channel#backpressure">automatic backpressure</Link> when the network is the bottleneck.  
-✅ **Reconnection** — <Link href="/channel#reconnection">automatic recovery</Link> from network issues.  
-
-
-## Primitive: `AsyncGenerator` (`function*`) {#async-generator}
-
-An [`async function*`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/async_function*) ([`AsyncGenerator`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/AsyncGenerator)) is a good fit for **short-lived streaming**: a *finite* sequence of values that arrive one at a time and then completes. Examples:
-
-- AI answer stream
-- Progress updates for a long-running task (e.g. upload)
-- Streaming search results as they're found
-- Rows of a large SQL query, streamed to the UI
-
-> It's a good fit because a generator closes itself when it completes. (Other streaming primitives like <Link href="#callback">callbacks</Link> have no such completion signal.)
->
-> You can also use it for any other use case such as never-ending streams — the deciding factor is usually just DX. (Telefunc picks a different default <Link href="/transport">transport</Link> depending on the primitive, but you can change the transport to match your needs.)
-
-#### Example: countdown
-
-A simple example:
-
-```ts
-// Countdown.telefunc.ts
-// Environment: server
-
-export async function* onCountdown(from: number) {
-  for (let i = from; i >= 0; i--) {
-    yield i
-    await new Promise((resolve) => setTimeout(resolve, 1000))
-  }
-}
-```
-
-```tsx
-// Countdown.tsx
-// Environment: client
-
-import { onCountdown } from './Countdown.telefunc'
-
-for await (const n of onCountdown(3)) {
-  console.log(n) // 3, 2, 1, 0 — one per second
-}
-```
-
-#### Example: AI chat
-
-A full-fledged example:
+Write an `async function*`, and `yield` each value when you have it:
 
 ```ts
 // AiChat.telefunc.ts
@@ -135,97 +24,72 @@ A full-fledged example:
 
 import { getContext } from 'telefunc'
 
-export async function* onAiPrompt(prompt: string): AsyncGenerator<string> {
-  const context = getContext()
-  const { stream, cancel } = await ai(prompt)
-
-  // When the client stops the stream (e.g. the user presses "Stop"), cancel the
-  // upstream AI request — otherwise it keeps running and burning AI tokens
-  context.onClose(cancel)
-
-  for await (const message of stream) {
-    yield message
+export async function* onAsk(question: string): AsyncGenerator<string> {
+  const { signal } = getContext()
+  for await (const words of ai.streamText({ question, signal })) {
+    yield words
   }
 }
 ```
+
+Read them with `for await`:
 
 ```tsx
 // AiChat.tsx
 // Environment: client
 
-import { onAiPrompt } from './AiChat.telefunc'
+import { onAsk } from './AiChat.telefunc'
 
-const gen = onAiPrompt('Tell me a joke')
+const answer = onAsk('What did customers ask for this week?')
+stopButton.onclick = () => answer.return()
 
-// "Stop" button — close the stream early; this fires onClose() on the server
-stopButton.onclick = () => gen.return()
-
-for await (const message of gen) {
-  console.log(message) // Each message arrives as it's yielded
+for await (const words of answer) {
+  show(words)
 }
 ```
 
-> See also:
-> - <Link href="#cancelling" />
-> - <Link href="#cleanup" />
-> - <Link href="/onClose" />
+When the user stops the answer or leaves the page, `signal` stops the AI too.
 
+## Updates while a call runs {#callback}
 
-
-## Primitive: Callback (`function` passing) {#callback}
-
-You can pass functions between client and server:
-
-- **Client → server**: pass a callback as a telefunction argument — the server calls it.
-- **Server → client**: return a function from a telefunction — the client calls it.
+Pass a function as an argument. Your server calls it, and it runs in the browser:
 
 ```ts
-// Upload.telefunc.ts
+// Import.telefunc.ts
 // Environment: server
 
-export async function onUpload(file: File, onProgress: (percent: number) => void) {
-  let loaded = 0
-  for await (const chunk of file.stream()) {
-    writeChunk(chunk)
-    loaded += chunk.byteLength
-    onProgress(Math.round((loaded / file.size) * 100))
+export async function onImport(file: File, onProgress: (rowCount: number) => void) {
+  let rowCount = 0
+  for await (const row of readRows(file)) {
+    await db.insert(customers).values(row)
+    onProgress(++rowCount)
   }
 }
 ```
 
 ```tsx
-// Upload.tsx
+// Import.tsx
 // Environment: client
 
-await onUpload(file, (percent) => setProgress(percent))
+import { onImport } from './Import.telefunc'
+
+await onImport(file, (rowCount) => setStatus(`${rowCount} customers imported`))
 ```
 
-> The underlying stream automatically closes itself when the client stops using (i.e. stops referencing) `onProgress`, but you can also manually close it (eagerly), see <Link href="/close" />.
+It works the other way too: return a function, and the browser can call it.
 
-> Under the hood, a passed function is just a <Link href="#channel"><code>Channel</code></Link>. A callback has the same lifecycle as a channel, only exposed with a nicer JavaScript DX.
->
-> Reach for a raw `Channel` if you need more than call-and-return — e.g. two-way messaging, broadcast, or binary.
+## The fast part first {#multiple-promise}
 
-
-## Primitive: Multiple `Promise` {#multiple-promise}
-
-If you return promises **without awaiting them**, the client receives the rest of the object immediately, and each promise resolves on its own.
+Return a promise without awaiting it. The browser gets the rest at once, and the promise resolves when its value is there:
 
 ```ts
 // Dashboard.telefunc.ts
 // Environment: server
 
 export async function onLoadDashboard() {
-  const title = 'Dashboard'
-  const summaryPromise = fetchSummary()
-  const reportPromise = fetchExtensiveReport()
   return {
-    // Delivered to the client immediately
-    title,
-    // Delivered to the client when summaryPromise resolves
-    summary: summaryPromise,
-    // Delivered to the client when reportPromise resolves
-    report: reportPromise
+    name: await getTeamName(),
+    report: createReport(), // Takes a few seconds // [!code highlight]
   }
 }
 ```
@@ -236,365 +100,97 @@ export async function onLoadDashboard() {
 
 import { onLoadDashboard } from './Dashboard.telefunc'
 
-const res = await onLoadDashboard()
-
-console.log(res.title)             // Available right away
-
-const summary = await res.summary  // Await when needed
-const report = await res.report
+const { name, report } = await onLoadDashboard()
+showTitle(name)
+showReport(await report)
 ```
 
+## Bytes {#readable-stream}
 
-> **Don't `await` inside the telefunction** — that blocks the entire response:
-> ```ts
-> export async function onLoadDashboard() {
->   // ❌ Blocks the entire call
->   const data = await prepare()
->   return { title: 'Dashboard', data }
-> }
-> ```
-> Return the promise instead:
-> ```ts
-> export async function onLoadDashboard() {
->   // ✅ title delivered immediately, promise resolves in the background
->   return {
->     title: 'Dashboard',
->     data: prepare()
->   }
-> }
-> ```
-
-> As with other streaming primitives, you can use <Link href="/onClose">`onClose()`</Link> and <Link href="/close">`close`</Link> to eagerly cancel (e.g. `fetchExtensiveReport()`).
-
-
-## Primitive: `ReadableStream` {#readable-stream}
-
-Stream raw bytes with a standard [`ReadableStream`](https://developer.mozilla.org/en-US/docs/Web/API/ReadableStream) — in either direction.
-
-#### Server → client
-
-Return a `ReadableStream`:
+A [`ReadableStream`](https://developer.mozilla.org/en-US/docs/Web/API/ReadableStream) goes in either direction, as an argument or as the return value:
 
 ```ts
-// Download.telefunc.ts
+// Gzip.telefunc.ts
 // Environment: server
 
-import fs from 'node:fs'
-import { Readable } from 'node:stream'
-
-export async function onDownload(fileName: string): Promise<ReadableStream<Uint8Array>> {
-  return Readable.toWeb(fs.createReadStream(`./files/${fileName}`)) as ReadableStream<Uint8Array>
+export async function onGzip(file: ReadableStream<Uint8Array<ArrayBuffer>>) {
+  return file.pipeThrough(new CompressionStream('gzip'))
 }
 ```
 
 ```ts
-// Download.tsx
+// Gzip.ts
 // Environment: client
 
-import { onDownload } from './Download.telefunc'
+import { onGzip } from './Gzip.telefunc'
 
-const stream = await onDownload('report.pdf')
-const reader = stream.getReader()
-while (true) {
-  const { done, value } = await reader.read()
-  if (done) break
-  // Process raw bytes
-}
+const compressed = await onGzip(file.stream())
+const blob = await new Response(compressed).blob()
 ```
 
-> You can also return a `File` or `Blob` instead, see: <Link href="/file-download" />.
+To send files, see <Link href="/file-upload" /> and <Link href="/file-download" />.
 
-> If a call returns several streams, read them concurrently, or cancel the ones you don't need: by default they share one HTTP response, and a stream left unread past 1 MiB pauses the others until you read or cancel it.
+If one call returns several streams, read them at the same time, or cancel those you don't need. An unread stream holds back the others after 1 MiB.
 
+## Clean up {#cleanup}
 
-#### Client → server
-
-Pass a `ReadableStream` as a telefunction argument:
-
-```ts
-// Ingest.telefunc.ts
-// Environment: server
-
-import fs from 'node:fs'
-import { Writable } from 'node:stream'
-
-export async function onIngest(stream: ReadableStream<Uint8Array>, filename: string) {
-  const dest = fs.createWriteStream(`./uploads/${filename}`)
-  await stream.pipeTo(Writable.toWeb(dest))
-}
-```
+A stream closes by itself when it's done, and when the visitor leaves. If you started something for it, such as a timer or a subscription, stop it in `onClose()`. Otherwise it runs forever:
 
 ```ts
-// Ingest.tsx
-// Environment: client
-
-import { onIngest } from './Ingest.telefunc'
-
-const stream = new ReadableStream({
-  start(controller) {
-    controller.enqueue(new TextEncoder().encode('chunk 1'))
-    controller.enqueue(new TextEncoder().encode('chunk 2'))
-    controller.close()
-  }
-})
-
-await onIngest(stream, 'data.txt')
-```
-
-#### Both directions
-
-Accept a `ReadableStream` *and* return one, transforming the bytes as they pass through.
-
-A simple example transform with gzip compression:
-
-```ts
-// Compress.telefunc.ts
-// Environment: server
-
-export async function onCompress(data: ReadableStream<Uint8Array>): Promise<ReadableStream<Uint8Array>> {
-  return data.pipeThrough(new CompressionStream('gzip'))
-}
-```
-
-```ts
-// Compress.tsx
-// Environment: client
-
-import { onCompress } from './Compress.telefunc'
-
-const compressed = await onCompress(data) // data: ReadableStream<Uint8Array>
-const blob = await new Response(compressed).blob() // drain the gzipped bytes
-```
-
-The transform can be arbitrarily heavy — for example, compressing a large video into a smaller MP4 and streaming it back to the client as it encodes:
-
-```ts
-// CompressVideo.telefunc.ts
+// Ticker.telefunc.ts
 // Environment: server
 
 import { getContext } from 'telefunc'
-import { spawn } from 'node:child_process'
-import { Readable, Writable } from 'node:stream'
 
-export async function onCompressVideo(video: ReadableStream<Uint8Array>): Promise<ReadableStream<Uint8Array>> {
+export async function onWatchPrice(symbol: string, onPrice: (price: number) => void) {
   const { onClose } = getContext()
-
-  // Re-encode to a smaller H.264/MP4, on the fly
-  const args = ['-i', 'pipe:0', '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1']
-  const ffmpeg = spawn('ffmpeg', args)
-  // Kill the encoder if the client disconnects mid-stream — otherwise the process leaks
-  onClose(() => ffmpeg.kill())
-
-  // A client that drops mid-upload rejects the pipe: stop the encoder rather than leave the rejection unhandled
-  video.pipeTo(Writable.toWeb(ffmpeg.stdin)).catch(() => ffmpeg.kill())
-  return Readable.toWeb(ffmpeg.stdout) as ReadableStream<Uint8Array>
+  const unsubscribe = priceFeed.subscribe(symbol, onPrice)
+  onClose(unsubscribe) // [!code highlight]
 }
 ```
 
-> The memory consumption is constant regardless of file size.
+An `async function*` that waits for something, such as `fetch()` or a database, can pass it `signal`. See <Link href="/onClose" />.
 
-> A spawned process outlives the call and keeps burning CPU if the client navigates away mid-encode — make sure to terminate it in `onClose()`, see <Link href="#cleanup">Cleanup</Link>.
+To close a stream from the browser before it's done, see <Link href="/close" />.
 
+## Permissions {#authorization}
 
-## Primitive: `Channel` {#channel}
-
-For ongoing two-way or broadcast messaging, you can use a channel, see:
-- <Link href="/channel" />
-
-> This is the low-level primitive that powers most of Telefunc Stream.
-
-> Instead of directly using channels, most users reach for high-level primitives (e.g. <Link href="#callback">callbacks</Link>) and high-level integrations (e.g. <Link href="/tanstack-query"><code>@telefunc/tanstack-query</code></Link>).
-
-```js
-// Dashboard.telefunc.js
-// Environment: server
-
-import { Channel } from 'telefunc'
-
-export async function onDashboard() {
-  const channel = new Channel()
-
-  const interval = setInterval(() => {
-    channel.send(getMetrics())
-  }, 1000)
-
-  channel.onClose(() => clearInterval(interval))
-
-  return channel.client
-}
-```
-
-```ts
-// Dashboard.jsx
-// Environment: client
-
-import { onDashboard } from './Dashboard.telefunc'
-
-const channel = await onDashboard()
-channel.listen((metrics) => updateCharts(metrics))
-```
-
-
-## Primitive: `Room` {#room}
-
-Use <Link href="/room">`Room`</Link> for chat, game lobbies, and other shared spaces with a participant list.
-
-## Cleanup
-
-**Environment**: server.
-
-Make sure you always clean up resources:
-
-```ts
-// Counter.telefunc.ts
-// Environment: server
-
-import { getContext } from 'telefunc'
-
-export async function onInit(onTick: (n: number) => void) {
-  const context = getContext()
-  let n = 0
-  const interval = setInterval(() => onTick(++n), 1000)
-  context.onClose(() => { // [!code highlight]
-    // ⚠️ Must be released otherwise it runs forever // [!code highlight]
-    clearInterval(interval) // [!code highlight]
-  }) // [!code highlight]
-}
-```
-<Warning>
-Any resource a telefunction opens (`setInterval`, an event subscription, a DB cursor, an upstream stream) outlives the telefunction call — **make sure to always clear resources when streams close**.
-</Warning>
-
-You can also use a `signal` (`AbortSignal`) and `channel.onClose()` to listen for when a stream closes, see:
-- <Link href="/onClose" />
-
-> A stream automatically closes when the client stops using it — you usually don't have to manually close streams, see:
-> - <Link href="/close" />
-
-
-## Authorization
-
-**Environment**: server.
-
-A streaming telefunction authorizes like any other telefunction (see <Link href="/permissions" />): check <Link href="/getContext">`getContext()`</Link> and `throw Abort()` **at open time**, before you stream anything back to the client. Here the client passes a <Link href="#callback">callback</Link> and the server calls it:
+Check them at the top of the function, as in <Link href="/permissions">any other telefunction</Link>:
 
 ```ts
 // TeamFeed.telefunc.ts
 // Environment: server
 
-import { getContext, Abort } from 'telefunc'
+import { Abort, getContext } from 'telefunc'
 
 export async function onTeamFeed(teamId: string, onMessage: (text: string) => void) {
-  const context = getContext()
-  if (!context.user?.teams.includes(teamId)) throw Abort()
-
-  // Authorized — push this team's messages to the client
-  const unwatch = watchTeam(teamId, onMessage)
-  // Stop watching when the client disconnects — otherwise the subscription leaks
-  context.onClose(unwatch)
+  const { user, onClose } = getContext()
+  if (!user?.teams.includes(teamId)) throw Abort() // [!code highlight]
+  onClose(teamFeed.subscribe(teamId, onMessage))
 }
 ```
 
-```tsx
-// TeamFeed.tsx
-// Environment: client
+The check runs when the stream opens. If someone can lose access while they're connected, check again before you send.
 
-import { onTeamFeed } from './TeamFeed.telefunc'
+## Errors {#error-handling}
 
-await onTeamFeed('acme', (text) => showMessage(text))
-```
-
-`getContext()` and `throw Abort()` only work **before the telefunction returns** — so authorize at open time. The `context.user` you capture stays valid inside callbacks which run later (via JavaScript closure).
-
-> **Consider re-checking.** For sensitive operations, you can re-check authorization with the captured `context.user` each time the callback runs, although most use cases don't need this.
-
-
-## Error handling
-
-**Environment**: server & client.
+An error during a stream arrives where you read it: in the `for await` loop, or at the promise you await.
 
 ```ts
-channel.onClose((err) => {
-  if (!err) {
-    // Graceful close
-  } else if (err instanceof Abort) {
-    // Either side called abort(value)
-    console.log(err.abortValue)
-  } else if (err instanceof NetworkError) {
-    // Connection lost (couldn't reconnect)
-  }
-})
-```
-
-> See: <Link href="/onClose" />
-
-> The expected-vs-bug distinction described at <Link href="/error-handling" /> applies to streams too:
-> - `throw Abort()` during a stream is relayed <Link href="/error-handling#expected-errors">as an expected error</Link>
-> - Any other thrown error is treated <Link href="/error-handling#bugs">as a bug</Link>
-
-See also:
-- <Link href="/error-handling" />
-- <Link href="/channel#errors" />
-
-
-## Cancelling
-
-**Environment**: server & client.
-
-You can cancel a stream at any time by <Link href="/close">manually closing it</Link> — you can then use the <Link href="/onClose">`onClose()` hook</Link> to clear resources (server-side).
-
-```tsx
-// Search.tsx
 // Environment: client
 
-const results = onSearch('computers')
-cancelButton.onclick = () => {
-  // Close it
-  results.return() // fires onClose() on the server
-}
+import { NetworkError } from 'telefunc/client'
 
-for await (const row of results) render(row)
-```
-
-```ts
-// Search.telefunc.ts
-// Environment: server
-
-import { getContext } from 'telefunc'
-
-export async function* onSearch(query: string) {
-  const context = getContext()
-  const cursor = db.search(query)
-  context.onClose(() => {
-    // Release the database cursor
-    cursor.close()
-  })
-
-  for await (const row of cursor) yield row
+try {
+  for await (const words of onAsk(question)) show(words)
+} catch (err) {
+  if (err instanceof NetworkError) showMessage('The connection was lost.')
+  else throw err
 }
 ```
 
+Channels, callbacks, rooms and live queries <Link href="/channel#reconnection">reconnect by themselves</Link>. See <Link href="/error-handling" /> for the other errors.
 
+## Put it online
 
-## Scaling
-
-Use <Link href="/stream/scale">sticky sessions</Link> to run channels on multiple servers. To share broadcasts and rooms across servers, install <Link href="/redis" />.
-
-
-## Cloudflare
-
-Use the <Link href="/stream/cloudflare">Cloudflare adapter</Link> to run channels, broadcasts, and rooms on Workers.
-
-
-## See also
-
-- <Link href="/tanstack-query" />
-- <Link href="/rxjs" />
-- <Link href="/yjs" />
-- <Link href="/stream/cloudflare" />
-- <Link href="/channel" />
-- <Link href="/close" />
-- <Link href="/onClose" />
-- <Link href="/transport" />
-- <Link href="/stream/scale" />
-- <Link href="/redis" />
+Streams work with every server that keeps a connection open. With more than one, follow <Link href="/stream/scale" />. For Workers, follow <Link href="/stream/cloudflare" />.

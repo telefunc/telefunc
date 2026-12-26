@@ -1,0 +1,34 @@
+import { Link } from '@brillout/docpress'
+import { CallSteps } from '../../components/CallSteps/CallSteps'
+
+You import a function from a `.telefunc.ts` file, call it in the browser, and it runs on your server. This page shows what happens during one call.
+
+<CallSteps />
+
+It's an ordinary HTTP request. Open your browser's network panel, and you can read every step there.
+
+## What the browser downloads
+
+The code of `TodoList.telefunc.ts` never leaves your server. When your app is built, Telefunc's plugin gives the browser this file in its place:
+
+```js
+// TodoList.telefunc.ts, as the browser gets it
+// Environment: client
+
+import { __remoteTelefunctionCall } from 'telefunc/client'
+
+export const onNewTodo = (...args) =>
+  __remoteTelefunctionCall('/src/TodoList.telefunc.ts', 'onNewTodo', args)
+```
+
+So a password or a database query in that file stays private, and the libraries it imports don't make your page bigger.
+
+## What the server checks
+
+Your types become checks when you build for production. A call with a wrong argument gets the answer `422`, and your function doesn't run. For rules of your own, you add a schema: see <Link href="/validation" />.
+
+## When data keeps coming
+
+A function can return something that stays alive, such as a <Link href="/live">live query</Link> or a <Link href="/room">room</Link>. Telefunc keeps one connection open for all of them, and connects again after a short network drop. A <Link href="/stream">stream</Link>, such as an AI's answer, arrives in the response of its own call.
+
+You write the same kind of function for each, and call it the same way.

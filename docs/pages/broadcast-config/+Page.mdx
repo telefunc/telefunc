@@ -1,11 +1,13 @@
 import { Link } from '@brillout/docpress'
-import { ConfigWhereServer, TelefuncStreamBeta } from '../../components'
+import { ConfigWhereServer } from '../../components'
 
 **Environment**: server.
 
-<TelefuncStreamBeta />
+With <Link href="/redis">Redis</Link> or on <Link href="/stream/cloudflare">Cloudflare</Link>, <Link href="/channel#broadcast">broadcasts</Link> reach your other servers without any setting here.
 
-Set how <Link href="/channel#broadcast">Broadcast</Link> reaches subscribers on your other servers.
+## Know when messages were missed
+
+If a server loses its connection for a moment, its subscribers can miss messages. Telefunc logs it. To load the data again, handle it yourself:
 
 ```ts
 // /server/index.ts
@@ -13,16 +15,14 @@ Set how <Link href="/channel#broadcast">Broadcast</Link> reaches subscribers on 
 
 import { config } from 'telefunc'
 
-config.broadcast.onDeliveryLost = ({ key, reason }) => console.warn(`Missed messages for ${key}: ${reason}`)
+config.broadcast.onDeliveryLost = ({ key, reason }) => refresh(key)
 ```
-
-Broadcast uses your installed backend, such as <Link href="/redis" />, and works on one server by default. Use <Link href="#custom-transports">`transport`</Link> for a custom broadcast broker. To use Room alongside it, install <Link href="/redis" /> or the <Link href="/stream/cloudflare">Cloudflare adapter</Link>.
-
-> Use `onDeliveryLost` to refresh state after Redis misses messages or Cloudflare detects an expired subscription during renewal. By default, Telefunc logs the loss.
 
 <ConfigWhereServer />
 
-## Custom transports
+## Use your own broker {#custom-transports}
+
+Set `config.broadcast.transport` to carry broadcasts over something other than Redis. <Link href="/room">Rooms</Link> still need Redis or Cloudflare.
 
 ```ts ts-only
 type BroadcastTransport = {
@@ -42,5 +42,3 @@ type BroadcastUnsubscribe = (() => void) | { unsubscribe: () => void; opened: Pr
 ## See also
 
 - <Link href="/stream/scale" />
-- <Link href="/channel" />
-- <Link href="/redis" />

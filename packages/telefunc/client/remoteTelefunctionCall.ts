@@ -43,7 +43,7 @@ function assertStubCallable(): void {
   )
   assertUsage(
     false,
-    "A .telefunc file transformed for the browser was called on the server: make sure your bundler doesn't transform .telefunc files for the server, see https://telefunc.com/transformer",
+    "A .telefunc file transformed for the browser was called on the server: make sure your bundler doesn't transform .telefunc files for the server, see https://telefunc.com/how-it-works",
   )
 }
 

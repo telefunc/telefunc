@@ -1,0 +1,94 @@
+import { Link } from '@brillout/docpress'
+
+Your app still needs a server for the day you put it online. In this chapter you add one small file for it, and tell your functions who's signed in.
+
+## 1. Add a server
+
+[Nitro](https://nitro.build) runs your server file, both while you develop and online:
+
+```shell
+npm install nitro
+```
+
+```ts ts-only
+// vite.config.ts
+
+import react from '@vitejs/plugin-react'
+import { nitro } from 'nitro/vite' // [!code ++]
+import { telefunc } from 'telefunc/vite'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [react(), telefunc(), nitro()], // [!code highlight]
+})
+```
+
+```ts ts-only
+// server.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/node'
+
+const telefunc = new Telefunc()
+
+export default {
+  fetch: (request: Request) => telefunc.serve({ request }),
+}
+```
+
+`telefunc.serve()` runs the function that was called, and sends back what it returns. For any other request, Nitro sends your page.
+
+`npm run dev` works as before.
+
+## 2. Say who's signed in
+
+Your server knows who sent a request. Pass it on as `context`:
+
+```ts ts-only
+// server.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/node'
+import { getUser } from './src/auth' // [!code ++]
+
+const telefunc = new Telefunc()
+
+export default {
+  async fetch(request: Request) {
+    const context = { user: await getUser(request) } // [!code highlight]
+    return telefunc.serve({ request, context }) // [!code highlight]
+  },
+}
+```
+
+```ts ts-only
+// src/auth.ts
+// Environment: server
+
+type User = { id: string; name: string }
+
+export async function getUser(_request: Request): Promise<User | null> {
+  // Ask your auth library who sent the request. Until then, everyone is Eva.
+  return { id: '1', name: 'Eva' }
+}
+
+// The type of `context`, for all your functions
+declare global {
+  namespace Telefunc {
+    interface Context {
+      user: User | null
+    }
+  }
+}
+```
+
+All your functions can read it with `getContext()`. That's where the next chapter starts.
+
+## 3. Run it as in production
+
+```shell
+npm run build
+node .output/server/index.mjs
+```
+
+Open `http://localhost:3000`. The `.output` folder is your whole app, so copy it to your server and start it there. Nitro also builds for [Bun, Deno and many hosts](https://nitro.build/deploy).

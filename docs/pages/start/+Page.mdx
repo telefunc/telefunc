@@ -1,0 +1,210 @@
+import { Link, Tabs } from '@brillout/docpress'
+
+In this chapter you build a to-do list. The list lives on your server, and the browser reads and changes it by calling functions. It takes about five minutes.
+
+## 1. Install Telefunc
+
+Start with a new app:
+
+```shell
+npm create vite@latest my-app -- --template react-ts
+cd my-app
+npm install telefunc
+```
+
+**Already have an app?** <Link href="/install" /> has the steps for yours, with any framework. Come back for step 3.
+
+## 2. Add the plugin
+
+```ts ts-only
+// vite.config.ts
+
+import react from '@vitejs/plugin-react'
+import { telefunc } from 'telefunc/vite' // [!code ++]
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [react(), telefunc()], // [!code highlight]
+})
+```
+
+The plugin lets the browser import functions that run on your server. It also answers their calls while you develop, so there's no server to set up yet.
+
+## 3. Write a function for your server {#your-first-function}
+
+Create a file whose name ends with `.telefunc.ts`. Everything in it runs on your server:
+
+```ts ts-only
+// src/TodoList.telefunc.ts
+// Environment: server
+
+const todos = ['Buy milk']
+
+export async function onLoad() {
+  return todos
+}
+
+export async function onNewTodo(text: string) {
+  todos.push(text)
+  return todos
+}
+```
+
+In your real app, this is where you use your database and your secrets. The array keeps the example short.
+
+## 4. Call it from the browser
+
+Import both functions into a component, and call them:
+
+<Tabs choice={'uiFrameworks'} />
+
+:::Choice{#React}
+```tsx ts-only
+// src/TodoList.tsx
+// Environment: client
+
+import { useEffect, useState } from 'react'
+import { onLoad, onNewTodo } from './TodoList.telefunc'
+
+export default function TodoList() {
+  const [todos, setTodos] = useState<string[]>([])
+  useEffect(() => {
+    onLoad().then(setTodos)
+  }, [])
+
+  async function add(form: FormData) {
+    const text = String(form.get('text'))
+    setTodos(await onNewTodo(text)) // [!code highlight]
+  }
+
+  return (
+    <form action={add}>
+      <input name="text" placeholder="What needs doing?" />
+      <button>Add</button>
+      <ul>
+        {todos.map((todo, i) => <li key={i}>{todo}</li>)}
+      </ul>
+    </form>
+  )
+}
+```
+:::
+
+:::Choice{#Vue}
+```html
+<!-- src/TodoList.vue -->
+<!-- Environment: client -->
+
+<script setup lang="ts">
+import { ref } from 'vue'
+import { onLoad, onNewTodo } from './TodoList.telefunc'
+
+const text = ref('')
+const todos = ref<string[]>([])
+onLoad().then((loaded) => (todos.value = loaded))
+
+async function add() {
+  todos.value = await onNewTodo(text.value)
+  text.value = ''
+}
+</script>
+
+<template>
+  <form @submit.prevent="add">
+    <input v-model="text" placeholder="What needs doing?" />
+    <button>Add</button>
+    <ul>
+      <li v-for="todo in todos">{{ todo }}</li>
+    </ul>
+  </form>
+</template>
+```
+:::
+
+:::Choice{#Solid}
+```tsx ts-only
+// src/TodoList.tsx
+// Environment: client
+
+import { createSignal, For } from 'solid-js'
+import { onLoad, onNewTodo } from './TodoList.telefunc'
+
+export default function TodoList() {
+  const [text, setText] = createSignal('')
+  const [todos, setTodos] = createSignal<string[]>([])
+  onLoad().then((loaded) => setTodos(loaded))
+
+  async function add(event: SubmitEvent) {
+    event.preventDefault()
+    setTodos(await onNewTodo(text())) // [!code highlight]
+    setText('')
+  }
+
+  return (
+    <form onSubmit={add}>
+      <input
+        value={text()}
+        onInput={(e) => setText(e.target.value)}
+        placeholder="What needs doing?"
+      />
+      <button>Add</button>
+      <ul>
+        <For each={todos()}>{(todo) => <li>{todo}</li>}</For>
+      </ul>
+    </form>
+  )
+}
+```
+:::
+
+:::Choice{#Svelte}
+```html
+<!-- src/TodoList.svelte -->
+<!-- Environment: client -->
+
+<script lang="ts">
+import { onLoad, onNewTodo } from './TodoList.telefunc'
+
+let text = $state('')
+let todos = $state<string[]>([])
+onLoad().then((loaded) => (todos = loaded))
+
+async function add(event: SubmitEvent) {
+  event.preventDefault()
+  todos = await onNewTodo(text)
+  text = ''
+}
+</script>
+
+<form onsubmit={add}>
+  <input bind:value={text} placeholder="What needs doing?" />
+  <button>Add</button>
+  <ul>
+    {#each todos as todo}
+      <li>{todo}</li>
+    {/each}
+  </ul>
+</form>
+```
+:::
+
+Then show the component in your app. In the new app from step 1, this is all of `App.tsx`:
+
+```tsx ts-only
+// src/App.tsx
+// Environment: client
+
+export { default } from './TodoList'
+```
+
+`onNewTodo()` looks like a local function, and your editor knows its types. When you call it, Telefunc sends the text to your server, runs the function there, and gives you what it returns. A function like this is called a *telefunction*.
+
+## 5. Try it
+
+```shell
+npm run dev
+```
+
+Open the app and add a to-do. Then reload the page: it's still there, because the list is on the server.
+
+Now change `text: string` to `text: number` in `TodoList.telefunc.ts`. Your editor marks the call in the component, because both sides share one type. Change it back, and you're ready for the next chapter.

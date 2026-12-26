@@ -2,27 +2,23 @@ import { Link } from '@brillout/docpress'
 
 **Environment**: client.
 
-The `onAbort()` hook is called whenever the browser makes a telefunction call that fails because the telefunction ran <Link href="/Abort"><code>throw Abort()</code></Link>.
-
-It does **not** run when other errors are thrown, see <Link href="/abort-vs-error" />.
+Handle every call that your server refused with <Link href="/Abort">`throw Abort()`</Link>, in one place. Most apps use it to send people to the login page:
 
 ```ts
+// onAbort.ts
 // Environment: client
 
 import { onAbort } from 'telefunc/client'
 
 onAbort((err) => {
-  if (err.abortValue.notLoggedIn) {
-    // Redirect user to login page
-    window.location.href = '/login'
-  }
+  if (err.abortValue === 'signed-out') window.location.href = '/login'
 })
 ```
 
-> The `onAbort()` hook is usually used for implementing `getContext()` permission wrappers, see <Link href="/permissions#getcontext-wrapping" doNotInferSectionTitle={true} />.
+`abortValue` is what you passed to `throw Abort('signed-out')` on the server. Import the file where your app starts.
 
+Other errors don't call it. See <Link href="/error-handling" />.
 
 ## See also
 
- - <Link href="/permissions" />
- - <Link href="/Abort" />
+- <Link href="/permissions#send-people-to-your-login-page" />

@@ -1,51 +1,39 @@
 import { Link } from '@brillout/docpress'
 
-**Environment**: server.
+A telefunction is a function, so a test imports it and calls it. You need no server and no browser:
 
-Telefunctions are plain functions — you can unit-test them by importing and calling them directly. No server, no HTTP, no mocking.
-
-```ts
-// hello.telefunc.test.ts
+```ts ts-only
+// src/TodoList.telefunc.test.ts
 // Environment: server
 
-import { onHello } from './hello.telefunc'
+import { onLoad } from './TodoList.telefunc'
 
-test('onHello', async () => {
-  expect(await onHello('Eve')).toBe('Welcome, Eve')
+test('starts with one to-do', async () => {
+  expect(await onLoad()).toEqual(['Buy milk'])
 })
 ```
 
+A telefunction runs on the server, so its test does too. If your tests use `jsdom`, put `// @vitest-environment node` at the top of this file.
 
-## Providing context
+## Test as a signed-in user
 
-If a telefunction uses <Link href="/getContext">`getContext()`</Link> (e.g. to get the logged-in user), you can provide the `context` object in your test setup using <Link href="/provideTelefuncContext"><code>provideTelefuncContext()</code></Link>:
+If your function calls <Link href="/getContext">`getContext()`</Link>, run it inside <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>:
 
-```ts
-// Team.telefunc.test.ts
+```ts ts-only
+// src/TodoList.telefunc.test.ts
 // Environment: server
 
 import { provideTelefuncContext } from 'telefunc'
-import { onJoinTeam } from './Team.telefunc'
+import { onNewTodo } from './TodoList.telefunc'
 
-test('rejects a non-member of the team', async () => {
-  const context = { user: { id: 1, teams: [] } }
-  const joining = provideTelefuncContext(context, () => onJoinTeam('acme'))
-  await expect(joining).rejects.toThrow() // throws Abort()
+test('refuses someone who is signed out', async () => {
+  const call = provideTelefuncContext({ user: null }, () => onNewTodo('Buy milk'))
+  await expect(call).rejects.toThrow()
 })
 ```
 
-This is also how you test <Link href="/permissions">permissions</Link> — set up a context that should (or shouldn't) pass, then assert the telefunction returns or throws `Abort()` accordingly.
+Write one such test for each permission that matters. It's the quickest way to know that nobody can read someone else's data.
 
+## Test what needs a connection
 
-## Channels & the wire protocol
-
-A telefunction that opens a <Link href="/channel"><code>Channel</code></Link> is still a plain function — call it directly to assert it authorizes correctly and wires up its listeners.
-
-The wire protocol — reconnection, multi-client broadcast, transport upgrades — only exists over a real connection, so cover it with an **end-to-end test** against a running server.
-
-
-## See also
-
-- <Link href="/getContext" />
-- <Link href="/provideTelefuncContext" />
-- <Link href="/stream" />
+Reconnecting, and a change that reaches a second person, happen between a browser and a server. Test those in a browser, with a tool such as [Playwright](https://playwright.dev): open the page twice, change something in one, and look at the other.

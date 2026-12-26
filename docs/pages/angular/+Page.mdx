@@ -1,0 +1,151 @@
+import { Link } from '@brillout/docpress'
+
+Using Telefunc with [Angular](https://angular.dev).
+
+These steps use Angular's own server. If your app doesn't have it yet, run `ng add @angular/ssr`.
+
+## 1. Install Telefunc
+
+```bash
+npm install telefunc zod
+```
+
+## 2. Write your functions
+
+```ts ts-only
+// src/telefunctions.ts
+// Environment: server
+
+import { shield } from 'telefunc'
+import { z } from 'zod'
+
+const todos = ['Buy milk']
+
+export const telefunctions = {
+  onLoad: async () => todos,
+  onNewTodo: shield(z.string(), async (text) => {
+    todos.push(text)
+    return todos
+  }),
+}
+export type Telefunctions = typeof telefunctions
+```
+
+## 3. Add them to your server
+
+Put this before the part that renders your pages:
+
+```ts ts-only
+// src/server.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/node'
+import { telefunctions } from './telefunctions'
+
+const telefunc = new Telefunc({ telefunctions })
+
+app.use(async (req, res, next) => {
+  const isHandled = await telefunc.serve({ req, res })
+  if (!isHandled) next()
+})
+```
+
+To tell your functions who's calling, add a `context`. See <Link href="/server-integration#2-say-who-s-signed-in" />.
+
+Then let your pages load their data in the browser:
+
+```ts ts-only
+// src/app/app.routes.server.ts
+
+export const serverRoutes: ServerRoute[] = [
+  { path: '**', renderMode: RenderMode.Client }, // [!code highlight]
+]
+```
+
+Angular's production server answers only the domains you name:
+
+```json
+// angular.json, in `options` of `build`
+
+"security": {
+  "allowedHosts": ["example.com", "localhost"]
+}
+```
+
+## 4. Call them from a component
+
+```ts ts-only
+// src/app/api.ts
+// Environment: client
+
+import { createClient } from 'telefunc/client'
+import type { Telefunctions } from '../telefunctions'
+
+export const api = createClient<Telefunctions>()
+```
+
+```ts ts-only
+// src/app/app.ts
+// Environment: client
+
+import { Component, resource } from '@angular/core'
+import { api } from './api'
+
+@Component({
+  selector: 'app-root',
+  template: `
+    <ul>
+      @for (todo of todos.value(); track $index) {
+        <li>{{ todo }}</li>
+      }
+    </ul>
+    <input #text />
+    <button (click)="add(text)">Add</button>
+  `,
+})
+export class App {
+  todos = resource({ loader: () => api.onLoad() })
+
+  async add(input: HTMLInputElement) {
+    this.todos.set(await api.onNewTodo(input.value))
+    input.value = ''
+  }
+}
+```
+
+## Live data
+
+A <Link href="/live">live query</Link> becomes a signal with this small helper:
+
+```ts ts-only
+// src/app/watch.ts
+// Environment: client
+
+import { type ResourceStreamItem, signal } from '@angular/core'
+import type { Live } from '@telefunc/live'
+import '@telefunc/live/wire'
+
+export async function watch<T>(loading: Promise<Live<T>>, abortSignal: AbortSignal) {
+  const live = await loading
+  const current = signal<ResourceStreamItem<T>>({ value: live.data })
+  live.onChange(() => current.set({ value: live.data }), { signal: abortSignal })
+  abortSignal.addEventListener('abort', () => live.close())
+  return current
+}
+```
+
+```ts ts-only
+todos = resource({
+  stream: ({ abortSignal }) => watch(api.onLoad(), abortSignal),
+})
+```
+
+`todos.value()` changes whenever the database does, and the connection closes with the component.
+
+If you use [TanStack Query for Angular](https://tanstack.com/query/latest/docs/framework/angular/overview), you don't need the helper: pass `queryFn: watch(api.onLoad)`, with `watch` from `@telefunc/live/tanstack-query`.
+
+To return an `Observable` instead, see <Link href="/rxjs" />.
+
+### Next
+
+<Link href="/permissions" />

@@ -1,4 +1,84 @@
-import { RepoLink } from '@brillout/docpress'
+import { Link } from '@brillout/docpress'
 
-Example of using Telefunc with [React Native](https://reactnative.dev):
- - <RepoLink path="/examples/react-native" />
+Using Telefunc with [React Native](https://reactnative.dev).
+
+Your functions run on a server, and your app calls them with `createClient()`. No build plugin is needed.
+
+## 1. Install Telefunc
+
+In your app:
+
+```bash
+npm install telefunc
+```
+
+On your server, which uses [Hono](https://hono.dev) here:
+
+```bash
+npm install telefunc hono @hono/node-server zod
+```
+
+## 2. Write your functions
+
+```ts ts-only
+// server/index.ts
+// Environment: server
+
+import { serve } from '@hono/node-server'
+import { Hono } from 'hono'
+import { shield } from 'telefunc'
+import { Telefunc } from 'telefunc/node'
+import { z } from 'zod'
+
+const todos = ['Buy milk']
+
+const telefunctions = {
+  onLoad: async () => todos,
+  onNewTodo: shield(z.string(), async (text) => {
+    todos.push(text)
+    return todos
+  }),
+}
+export type Telefunctions = typeof telefunctions
+
+const app = new Hono()
+const telefunc = new Telefunc({ telefunctions })
+app.all('/_telefunc', async (c) => {
+  const response = await telefunc.serve({ request: c.req.raw })
+  return response ?? c.notFound()
+})
+serve({ fetch: app.fetch, port: 3000 })
+```
+
+## 3. Call them from your app
+
+Pass the full URL of your server. While you develop on a phone, that's your computer's address on your network, because `localhost` is the phone itself:
+
+```tsx ts-only
+// App.tsx
+// Environment: client
+
+import { useEffect, useState } from 'react'
+import { Text, View } from 'react-native'
+import { createClient } from 'telefunc/client'
+import type { Telefunctions } from './server'
+
+const api = createClient<Telefunctions>({ url: 'http://192.168.1.20:3000/_telefunc' })
+
+export default function App() {
+  const [todos, setTodos] = useState<string[]>([])
+  useEffect(() => {
+    api.onLoad().then(setTodos)
+  }, [])
+
+  return (
+    <View>
+      {todos.map((todo, i) => <Text key={i}>{todo}</Text>)}
+    </View>
+  )
+}
+```
+
+### Next
+
+<Link href="/permissions" />

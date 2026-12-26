@@ -1,0 +1,169 @@
+import { Link, Tabs } from '@brillout/docpress'
+
+You wrote `text: string`, but a caller can send anything: a number, an empty text, a whole book. In this chapter you decide what gets in. Your types do the first part, and a schema library such as Zod does the rest.
+
+## Your types are checked for you
+
+When you build your app, Telefunc turns the types of your arguments into checks:
+
+```ts ts-only
+// src/TodoList.telefunc.ts
+// Environment: server
+
+export async function onNewTodo(text: string) {
+  // In production, `text` is always a string here
+}
+```
+
+A call with a number is refused before your function runs. You don't write anything for this, and it covers objects, arrays, dates, files and unions too. An object with a field that its type doesn't have is refused as well.
+
+To have the same checks while you develop, turn on <Link href="/config#shield">`config.shield`</Link>.
+
+## Add rules with a schema
+
+A type can't say "at most 200 characters". A schema can. Wrap your function with <Link href="/shield">`shield()`</Link>, and pass the schema first:
+
+<Tabs choice={'schemas'} />
+
+:::Choice{#Zod}
+```ts ts-only
+// src/TodoList.telefunc.ts
+// Environment: server
+
+import { shield } from 'telefunc'
+import { z } from 'zod'
+import { getSignedInUser } from './getSignedInUser'
+
+const Text = z.string().trim().min(1).max(200)
+
+export const onNewTodo = shield(Text, async (text) => { // [!code highlight]
+  const user = getSignedInUser()
+  await db.insert(todos).values({ text, userId: user.id })
+})
+```
+:::
+
+:::Choice{#Valibot}
+```ts ts-only
+// src/TodoList.telefunc.ts
+// Environment: server
+
+import { shield } from 'telefunc'
+import * as v from 'valibot'
+import { getSignedInUser } from './getSignedInUser'
+
+const Text = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(200))
+
+export const onNewTodo = shield(Text, async (text) => { // [!code highlight]
+  const user = getSignedInUser()
+  await db.insert(todos).values({ text, userId: user.id })
+})
+```
+:::
+
+:::Choice{#ArkType}
+```ts ts-only
+// src/TodoList.telefunc.ts
+// Environment: server
+
+import { type } from 'arktype'
+import { shield } from 'telefunc'
+import { getSignedInUser } from './getSignedInUser'
+
+const Text = type('string.trim').to('1 <= string <= 200')
+
+export const onNewTodo = shield(Text, async (text) => { // [!code highlight]
+  const user = getSignedInUser()
+  await db.insert(todos).values({ text, userId: user.id })
+})
+```
+:::
+
+Your function gets the parsed value, so `text` is already trimmed. TypeScript takes its type from the schema, and you don't write it twice.
+
+Any library that follows [Standard Schema](https://standardschema.dev) works here. Zod, Valibot and ArkType do.
+
+## Several arguments, and objects
+
+Pass one schema per argument, in the same order:
+
+```ts ts-only
+// src/TodoList.telefunc.ts
+// Environment: server
+
+export const onRename = shield(z.number(), Text, async (id, text) => {
+  // ...
+})
+```
+
+A form is easier to read as an object:
+
+```ts ts-only
+// src/TodoList.telefunc.ts
+// Environment: server
+
+const Todo = z.object({
+  text: Text,
+  due: z.date().optional(),
+  priority: z.enum(['low', 'high']).default('low'),
+})
+
+export const onNewTodo = shield(Todo, async ({ text, due, priority }) => {
+  // ...
+})
+```
+
+Without a schema library, Telefunc's own types do the same for shapes: `shield({ text: shield.type.string }, …)`. See <Link href="/shield#built-in-types" />.
+
+## Show the message in your form
+
+A schema is an ordinary object, so the browser can use the same one. Put it in a file that both sides import:
+
+```ts ts-only
+// src/Todo.ts
+// Environment: server & client
+
+import { z } from 'zod'
+
+export const Text = z.string().trim().min(1, 'Write something first.').max(200, 'Keep it under 200 characters.')
+```
+
+```tsx ts-only
+// src/TodoList.tsx
+// Environment: client
+
+import { Text } from './Todo'
+
+async function add(form: FormData) {
+  const result = Text.safeParse(form.get('text'))
+  if (!result.success) return setError(result.error.issues[0].message)
+  await onNewTodo(result.data)
+  setTodos(await onLoad())
+}
+```
+
+People see the message as soon as they press the button, and `shield()` still protects your server from everyone who skips your form.
+
+## Rules that need your database
+
+"This email is taken" depends on your data, so check it inside the function and return the answer:
+
+```ts ts-only
+// src/SignUp.telefunc.ts
+// Environment: server
+
+export const onSignUp = shield(z.email(), async (email) => {
+  if (await emailExists(email)) {
+    return { error: 'This email is already in use.' }
+  }
+  await createUser(email)
+  return { error: null }
+})
+```
+
+The next chapter shows which problems to return, and which ones to throw.
+
+## See also
+
+- <Link href="/shield" />
+- <Link href="/config#shield" />

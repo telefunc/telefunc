@@ -1,0 +1,183 @@
+import { Link } from '@brillout/docpress'
+
+**Environment**: server & client.
+
+Every method, option and error of `@telefunc/room`. New to rooms? Start with the <Link href="/room">guide</Link>.
+
+## `Room.*`
+
+Server-side.
+
+| Method | Description |
+|---|---|
+| `Room.create(id, options?)` | Create a room. Throws if it exists. |
+| `Room.get(id, { tail? }?)` | Get a room by ID or throw if it doesn't exist. |
+| `Room.getOrCreate(id, { ...options, tail? }?)` | Get a room, or create it. `tail` as for `Room.get()`. |
+| `Room.allow(room, permissions)` | Set <Link href="#room-allow-permissions">what the page may do</Link> and `onAfter*()` hooks, once per returned room handle. |
+| `Room.join(id, { meta?, selfDelivery?, identity?, hidden? }?)` | Join a room from the server, without getting the room first. A page you return the participant to can listen, reply and leave. |
+| `Room.list({ prefix? }?)` | List open rooms as `{ id, meta, count, isEmpty }`. |
+| `Room.setMeta(id, meta)` / `Room.updateMeta(id, meta)` | Replace / update the room's `meta`. |
+| `Room.getParticipants(id, { identity }?)` | List the participants, or one user's: each `{ id, identity, meta, joinedAt, isConnected }`, with no methods. |
+| `Room.publish(id, message)` | Send to everyone: `room.subscribe()` gets it with `info.from` `null`. Resolves to `{ seq, timestamp }`. |
+| `Room.send(id, target, message)` | Send to one participant (`{ id }`) or all participants with that identity (`{ identity }`). |
+| `Room.removeParticipant(id, target)` | Remove one participant (`{ id, reason? }`) or all participants with that identity (`{ identity, reason? }`). |
+| `Room.close(id)` | Close a room. |
+
+`options` holds the room's `meta` and its <Link href="#timeouts">timeouts</Link>.
+
+When you send to one participant, you get a `{ seq, timestamp }` receipt. Sending to an identity returns a list of receipts, one per participant reached.
+
+## `room`
+
+| Method | Description |
+|---|---|
+| `join({ meta?, selfDelivery? }?)` | Join; returns your participant. |
+| `join({ meta?, selfDelivery?, identity?, hidden? })` | Server-side: join with a user id, or as a <Link href="/room#run-a-game-or-a-bot-on-the-server">hidden participant</Link>. |
+| `snapshot()` / `onChange(cb)` | Read or follow `{ id, meta, count, isClosed, participants }`; `cb` gets the new snapshot. |
+| `onPresence(cb)` | Receive the current list of `{ participant, state }` and its changes while the room is open. |
+| `getParticipants()` | The participants. |
+| `getParticipant(id)` | One participant, or `null`. |
+| `getParticipants({ hidden: true })` | Server-side: the hidden participants. |
+| `onJoin(cb)` / `onLeave(cb)` | Someone joined / left. |
+| `subscribe(cb, { track? }?)` | Receive messages sent without a track or on the selected track. |
+| `subscribeBinary(cb, { track? }?)` | Receive `Uint8Array` frames from all tracks or the selected track. |
+| `messages({ signal? }?)` | Read default-track messages and all binary frames with `for await`. Each item has `{ type, data, info }`. |
+| `onEmpty(cb)` | Call `cb()` when the last participant leaves. |
+| `onClose(cb)` | Call `cb(cause)` when the room closes or the page's view ends. |
+
+Both subscription callbacks receive `(data, info)`. The `info` includes `seq`, `timestamp`, `from`, and, on a track, `track` and `meta`. A message from `Room.publish()` has `from: null`.
+
+The `onClose()` callback receives `cause.type` of `'closed'` when the room closes. On a page, it can also be `'removed'` if its last participant is removed or `'disconnected'` if its connection ends.
+
+Properties: `id`, `meta`, `count`, `isEmpty`, `isClosed`.
+
+The room stays current in the browser while connected. On the server, it stays current while you listen or have joined. Call `Room.get()` for a fresh snapshot.
+
+## `me`
+
+| Method | Description |
+|---|---|
+| `publish(message, { track?, lossy?, retain? }?)` | Send to everyone. With `lossy: true`, name a track. |
+| `publishBinary(data, { track?, meta?, retain?, lossy? }?)` | Send binary to everyone. Without `track`, on the track `'main'`. |
+| `send(to, message, { ack? }?)` | Send to a participant or its ID. Resolves to `{ seq, timestamp }` or, with `ack: true`, its reply. |
+| `listen(cb)` | Receive private messages: `cb(message, { from })`; return a value to reply. |
+| `setMeta(meta)` / `updateMeta(meta)` | Replace / update your `meta`. |
+| `setPresence(state)` / `updatePresence(state)` | Replace / update your presence, sent up to about 30 times per second; `setPresence(null)` clears it. |
+| `onChange(cb)` | Your `meta`, `isConnected` or `demand` changed. Synchronous changes are reported together. |
+| `leave()` | Leave the room. |
+| `onLeave(cb)` | Call `cb(cause)` when you leave. The type is `'left'`, `'removed'`, `'closed'`, `'disconnected'`, or `'unknown'` (reason unavailable). |
+| `onDisconnect(cb)` / `onReconnect(cb)` | Your connection to the room dropped / is back. |
+
+Properties: `id`, `meta`, `identity`, `selfDelivery`, `isConnected`, `presence`, and `demand` (one `{ track, watchers, watcherCount }` per watched track).
+
+## Other participants
+
+| Method | Description |
+|---|---|
+| `subscribe(cb, { track? }?)` | Receive this participant's messages sent without a track or on the selected track. |
+| `subscribeBinary(cb, { track? }?)` | Receive this participant's frames from all tracks or the selected track. |
+| `onChange(cb)` / `onLeave(cb)` | This participant's `meta` or connection changed / this participant left. |
+| `onPresence(cb)` | Receive this participant's state or `null`, then updates until they leave. |
+| `onDisconnect(cb)` / `onReconnect(cb)` | This participant's connection dropped / is back. |
+
+Properties: `id`, `meta`, `identity`, `joinedAt` (Unix epoch milliseconds), `isConnected`.
+
+## `Room.allow()` permissions
+
+Each permission is `true`, or the function below, which returns `true` to allow the call. A refused call rejects with `RoomError` code `NOT_ALLOWED`, or with your `Abort()` if the function throws one.
+
+| Permission | Description |
+|---|---|
+| `join(member)` | `room.join()`, `member` having the `meta` the client chose. |
+| `publish(from, message, { track })` | `me.publish()` and `me.publishBinary()`, `track` being `null` for a message on no track. |
+| `send(from, to, message)` | `me.send()`. |
+| `meta(from, meta)` | `me.setMeta()` and `me.updateMeta()`, `meta` being all they would have after it. |
+| `presence(from, presence)` | `me.setPresence()` and `me.updatePresence()`. Can't be async. A refused presence doesn't throw: others keep seeing the last one. |
+
+Listening, replying to a private message, clearing your presence and leaving need no permission.
+
+The hooks run for your server's participants too:
+
+| Hook | Description |
+|---|---|
+| `onAfterJoin(member, { joinedAt })` | After a join. |
+| `onAfterPublish(from, message, { seq, timestamp, track })` | After a message or a binary frame to everyone. |
+| `onAfterSend(from, to, message, { seq, timestamp })` | After a private message. |
+
+## Message options
+
+These work with `me.publish()` and `me.publishBinary()`:
+
+| Option | What it does |
+|---|---|
+| `track: 'ship'` | Sends on a named track. People get it by subscribing with the same `{ track }`. |
+| `lossy: true` | Someone who falls behind skips to the newest message. Needs a `track`. |
+| `retain: true` | Also sends the message to people who subscribe later. The room keeps the last one without a track, and the last one of each participant on each track, for as long as they're in the room. |
+
+To record or encode something only while someone is watching, read `me.demand`:
+
+```js
+// Video.js
+// Environment: client
+
+const updateCamera = () => setCameraActive(me.demand.some(({ track }) => track === 'camera'))
+updateCamera()
+me.onChange(updateCamera)
+```
+
+Each entry has the `track`, its `watchers`, and a `watcherCount` that includes people who watch without having joined.
+
+## Load messages without a gap{#tail}
+
+A message can arrive while your telefunction is still loading the history. With `tail: true`, the room keeps it for the page:
+
+```ts
+const room = await Room.getOrCreate('lobby', { tail: true })
+```
+
+Return the room within 60 seconds, and subscribe in the browser within another 60. The messages count toward the <Link href="/channel-config">memory limit</Link>; when it's reached, the room drops the oldest ones and logs it.
+
+## Timeouts
+
+A room closes on its own once nobody has it open. Change how long it waits:
+
+```ts
+// /server/index.ts
+// Environment: server
+
+import { roomConfig } from '@telefunc/room'
+
+roomConfig.emptyTimeout = 300_000    // When nobody ever joined (ms, default)
+roomConfig.departureTimeout = 20_000 // After the last participant left (ms, default)
+```
+
+To change it for one room, pass `emptyTimeout` or `departureTimeout` to `Room.create()` or `Room.getOrCreate()`. With both set to `Infinity`, the room stays open until you call `Room.close()`.
+
+## `RoomError`
+
+Catch `RoomError` and check its `code`. Import it from `@telefunc/room` on the server or `@telefunc/room/client` in the browser.
+
+| `code` | Why |
+|---|---|
+| `ROOM_NOT_FOUND` / `ROOM_EXISTS` | The room is missing / already exists. |
+| `ROOM_CLOSING` / `ROOM_CLOSED` | The room is closing / closed. |
+| `NOT_ALLOWED` | The telefunction that returned the room doesn't <Link href="/room#decide-what-people-can-do">allow the call</Link>. |
+| `NOT_A_PARTICIPANT` | The participant didn't join through this connection. |
+| `PARTICIPANT_NOT_FOUND` / `PARTICIPANT_LEFT` | The participant is missing / left. |
+| `LIMIT_REACHED` | The page joined too many participants or a participant published on too many tracks. |
+| `MESSAGE_LOST` | A private message couldn't reach its recipient. |
+| `PUBLISH_DROPPED` | Cloudflare dropped a lossy publish before commit. |
+| `BACKEND_TIMEOUT` | A backend subscription or message handoff timed out. |
+| `MALFORMED` / `INTERNAL` | Invalid data from the page / an error reported in the logs. |
+| `DM_NO_LISTENER` | The recipient stopped listening. |
+| `DM_INBOX_OVERFLOW` | The recipient's pending messages exceeded the inbox limit. |
+| `DM_TIMEOUT` | The recipient didn't answer in time. |
+| `DM_TWO_REPLIES` | Two listeners returned a reply. |
+| `DM_HANDLER_THREW` | The recipient's listener threw. |
+| `DM_RECIPIENT_WENT_AWAY` | The recipient went away before replying. |
+
+## See also
+
+- <Link href="/room" />
+- <Link href="/channel" />
+- <Link href="/redis" />

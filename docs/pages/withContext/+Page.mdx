@@ -1,50 +1,35 @@
 import { Link } from '@brillout/docpress'
-import { TelefuncStreamBeta } from '../../components'
 
 **Environment**: client.
 
-<TelefuncStreamBeta />
-
-`withContext(telefunction, context)` from `telefunc/client` wraps a telefunction with **per-call client context** — applied to that one call instead of the global client-side `config`. Use it for an `AbortSignal`, extra headers, a URL override, or per-call <Link href="/transport">transport</Link> overrides.
+Change the settings of one call: a way to cancel it, extra headers, another URL.
 
 ```js
 // Environment: client
 
-import { onAIChat } from './Chat.telefunc'
+import { onAsk } from './AiChat.telefunc'
 import { withContext } from 'telefunc/client'
 
-const call = withContext(onAIChat, {
-  signal,                            // abort this call (and any channels it opens)
-  headers: { 'x-trace': traceId },   // extra HTTP headers, just for this call
-  telefuncUrl: '/api/_telefunc',     // override config.telefuncUrl for this call
-  stream: { transport: 'channel' },  // override config.stream.transport
-  channel: { transports: ['ws'] },   // override config.channel.transports
-})
+const controller = new AbortController()
+stopButton.onclick = () => controller.abort()
 
-const gen = call('Tell me a joke')
-for await (const message of gen) {
-  console.log(message)
-}
+const ask = withContext(onAsk, { signal: controller.signal })
+for await (const words of ask('Tell me a joke')) show(words)
 ```
-
-> `withContext()` returns a wrapped function with the same signature — call it exactly like the original telefunction.
-
 
 ## Options
 
-| Option | Type | Description |
-|---|---|---|
-| `signal` | `AbortSignal` | Cancel this call and any channels it opens. See also: <Link href="/close" />. |
-| `headers` | `Record<string, string>` | Extra HTTP headers for this call. Global default: <Link href="/headers"><code>config.headers</code></Link>. |
-| `telefuncUrl` | `string` | Override <Link href="/telefuncUrl"><code>config.telefuncUrl</code></Link>, or the `url` of a <Link href="/createClient">`createClient()`</Link> client, for this call and its channels. |
-| `stream.transport` | <Link href="/transport#stream-transport">Stream transport</Link> | Override `config.stream.transport` for streaming. |
-| `channel.transports` | <Link href="/transport#channel-transport">Channel transport</Link> | Override `config.channel.transports` for channels. |
-| `channel.connectionKey` | `string` | By default, a page's channel calls to the same URL share one connection, and those of each <Link href="/createClient">`createClient()`</Link> client another. Set a key to split calls across separate connections: calls with the same key share a connection, while different keys each get their own. Outside a browser or React Native, each call has its own connection. |
-| `channel.idleTimeout` | `number` | How long (ms) to keep the underlying connection open after all channels close. Default: `60_000` (or `reconnectTimeout` if shorter) in a browser or React Native, `0` elsewhere; `0` closes it immediately. |
-
+| Option | What it does |
+|---|---|
+| `signal` | Cancels the call, and the channels it opened, when the [`AbortSignal`](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal) aborts. |
+| `headers` | Adds HTTP headers to those of <Link href="/config#headers">`config.headers`</Link>. |
+| `telefuncUrl` | Replaces <Link href="/config#telefuncurl">`config.telefuncUrl`</Link>, or the client's `url`. |
+| `stream.transport` | How streams travel. See <Link href="/transport#stream-transport" />. |
+| `channel.transports` | How channels travel. See <Link href="/transport#channel-transport" />. |
+| `channel.connectionKey` | The channels of a page share one connection. Calls with a key of their own get another one. |
+| `channel.idleTimeout` | How long the connection stays open after its last channel closed, in milliseconds. Default: `60_000` in a browser or React Native, `0` elsewhere. |
 
 ## See also
 
-- <Link href="/getContext" />
-- <Link href="/transport" />
-- <Link href="/headers" />
+- <Link href="/close" />
+- <Link href="/config" />

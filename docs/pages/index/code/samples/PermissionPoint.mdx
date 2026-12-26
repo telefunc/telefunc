@@ -1,0 +1,7 @@
+```ts ts-only hide-menu
+export async function onLoad(id: string) {
+  const { user } = getContext()
+  if (user.team !== id) throw Abort()
+  return await getTasks(id).live()
+}
+```

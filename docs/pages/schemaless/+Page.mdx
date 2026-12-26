@@ -1,0 +1,37 @@
+import { Link } from '@brillout/docpress'
+
+Which kind of API you need depends on who uses it:
+
+| Who uses it | What helps them | Use |
+|---|---|---|
+| Your own frontend | Changing both sides together, quickly | Telefunc |
+| People you don't know | A contract that stays the same for years | REST or GraphQL |
+
+## Your own frontend
+
+You know every caller, because you write them. So the function can return exactly what one component needs, and change when the component changes:
+
+```ts
+// Profile.telefunc.ts
+// Environment: server
+
+export async function onOpenProfile(userId: number) {
+  return await db.query('SELECT name, avatar FROM users WHERE id = :userId', { userId })
+}
+```
+
+There's no schema to design first. The function's types are the contract, and your editor checks both sides.
+
+## Other people's apps
+
+Someone else's app can't change on the day you do. It needs an API that's general, documented and stable, and that's what REST and GraphQL are for.
+
+You need one when you're about to write documentation for it.
+
+## Both
+
+Many apps start with their own frontend, and open an API later. A telefunction and a REST route can call the same code, so you can add the route on the day someone asks for it.
+
+## The name for this {#rpc}
+
+Calling a function that runs on another computer is called a [remote procedure call](https://en.wikipedia.org/wiki/Remote_procedure_call), or RPC. "Remote functions" and "server functions" mean the same. Telefunc is an RPC library.

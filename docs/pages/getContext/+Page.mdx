@@ -1,128 +1,58 @@
-import { Link, CodeBlockTransformer } from '@brillout/docpress'
+import { Link } from '@brillout/docpress'
 
 **Environment**: server.
 
-Enables telefunctions to access contextual information.
+Read what your server knows about the current call, most often who's signed in:
 
 ```ts
 // TodoList.telefunc.ts
 // Environment: server
 
-import { getContext } from 'telefunc'
+import { Abort, getContext } from 'telefunc'
 
 export async function onLoad() {
-  const context = getContext()
-  const { user } = context
-  const todoItems = await Todo.findMany({ select: 'text', authorId: user.id })
-  return {
-    todoItems,
-    userName: user.name
-  }
-}
-```
-
-It's most commonly used for implementing permissions, see <Link href="/permissions" />.
-
-
-## Provide
-
-You can pass `context` properties to `serve({ context })` — see <Link href="/Telefunc" />.
-
-> You can also provide `context` in a middleware, during SSR, or when <Link href="/testing">testing</Link> via <Link href="/provideTelefuncContext"><code>provideTelefuncContext()</code></Link>.
-
-
-## Access
-
-On Node.js, Bun, and Cloudflare Workers, you can call `getContext()` anywhere in a telefunction, and in any function it calls, including after `await`:
-
-```ts
-// TodoList.telefunc.ts
-// Environment: server
-
-import { getContext } from 'telefunc'
-
-export async function onLoad() {
-  await something()
-  // ✅ The context is still available after `await`
   const { user } = getContext()
+  if (!user) throw Abort()
+  return await Todo.findMany({ userId: user.id })
 }
 ```
 
-> On Deno, Telefunc doesn't use `AsyncLocalStorage` because of [denoland/deno#37184](https://github.com/denoland/deno/issues/37184), so call `getContext()` before any `await`.
+Your server provides the context for each request. See <Link href="/server-integration#2-say-who-s-signed-in" />.
 
-Calling `getContext()` outside of `serve()` or <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link> throws:
+## Types {#typescript}
 
-<CodeBlockTransformer lineBreak="break-word">
-```
-[telefunc][Wrong Usage][getContext()] Make sure to call provideTelefuncContext() or pass context to serve() before calling getContext(), see https://telefunc.com/getContext#access
-```
-</CodeBlockTransformer>
-
-
-## TypeScript
-
-You can use the `Telefunc.Context` interface to globally set the type of `const context = getContext()`:
+Declare the context once, and it's typed everywhere:
 
 ```ts ts-only
 // TelefuncContext.d.ts
 
-import type { User } from './User.ts'
-
 declare global {
   namespace Telefunc {
     interface Context {
-      user: null | User
+      user: null | { id: string }
     }
   }
 }
 
-// Add this line if TypeScript complains about `declare global` (it requires the file
-// to have at least one `import` or `export` so that TypeScript treats it as a module).
-// https://typescriptlang.org/docs/handbook/2/modules.html#how-javascript-modules-are-defined
 export {}
 ```
-```ts ts-only
-// User.ts
 
-export type User = { id: number }
-```
-```ts ts-only
-// *.telefunc.ts
+For one call only, pass the type to it: `getContext<{ user: User }>()`.
 
-import { getContext } from 'telefunc'
+## Where you can call it {#access}
 
-export async function someTelefunction() {
-  // TypeScript knows that `user.id` is a `number`
-  const { user } = getContext()
-}
-```
+Anywhere in a telefunction, in the functions it calls, and after an `await`.
 
-You can also directly set `const context = getContext<MyContext>()`:
+Outside a telefunction there's no request, and `getContext()` throws. In a middleware, a test, or while you render a page on the server, provide a context with <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>.
 
-```ts ts-only
-// *.telefunc.ts
+On Deno, call it before the first `await` ([denoland/deno#37184](https://github.com/denoland/deno/issues/37184)).
 
-import { getContext } from 'telefunc'
+## What's always there
 
-type Context = {
-  userId: number
-}
-
-export async function someTelefunction() {
-  // TypeScript knows that `userId` is a `number`
-  const { userId } = getContext<Context>()
-}
-```
-
-
-## `onClose()`
-
-The context object includes `onClose()`, see <Link href="/onClose#context-onclose" />.
-
-## `signal`
-
-The context object includes a `signal` (an `AbortSignal`), see <Link href="/onClose#context-signal" />.
-
+| Property | What it is |
+|---|---|
+| `onClose(cb)` | Calls `cb` when the streams of this call have closed. See <Link href="/onClose#context-onclose" />. |
+| `signal` | An `AbortSignal` that aborts at the same moment. See <Link href="/onClose#context-signal" />. |
 
 ## See also
 

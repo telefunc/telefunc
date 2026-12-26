@@ -2,28 +2,22 @@ import { Link } from '@brillout/docpress'
 
 **Environment**: server.
 
-To track bugs, use `onBug()`:
+Hear about every bug in your telefunctions, for example to send it to [Sentry](https://sentry.io/) or your own log:
 
 ```ts
+// server/index.ts
+// Environment: server
+
+import * as Sentry from '@sentry/node'
 import { onBug } from 'telefunc'
 
-onBug((err) => {
-  // ...
-})
+onBug((err) => Sentry.captureException(err))
 ```
 
-This allows you, for example, to install the tracker code of some tracking service ([Sentry](https://sentry.io/), [Bugsnag](https://www.bugsnag.com/), [Rollbar](https://rollbar.com/), ...).
+It's called for each error a telefunction throws, other than <Link href="/Abort">`throw Abort()`</Link>, and for errors in Telefunc itself. A visitor who leaves during an upload or a stream isn't a bug, so it isn't called then.
 
-`onBug()` is called:
- - When a telefunction throws an error **that is not `Abort()`**. (The telefunction has a bug.)
- - When Telefunc throws an error. (Telefunc has a bug.)
- - When the broadcast backend rejects a server subscription. (See <Link href="/channel#broadcast">`Broadcast`</Link>.)
-
-> `throw Abort()` does *not* trigger `onBug()`. Telefunc handles `Abort` as an expected error, and returns the error data (if any) as part of a >= `4xx` response, see <Link href="/abort-vs-error" />.
->
-> A client that disconnects mid-upload or mid-channel does *not* trigger `onBug()` either.
+The browser only learns that something went wrong, never what.
 
 ## See also
 
 - <Link href="/error-handling" />
-- <Link href="/abort-vs-error" />

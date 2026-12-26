@@ -1,30 +1,59 @@
 export { Page }
 
 import React from 'react'
-import { Header } from './Header'
-import { CodePreview } from './CodePreview'
-import { Features } from './features/Features'
+import { CodeDemo } from './code/CodeDemo'
+import { Points } from './code/Points'
+import { Stage } from './demo/Stage'
+import { Features } from './Features'
+import { SignalField } from './signal/SignalField'
+import { Stack } from './Stack'
+import './landing.css'
 
 function Page() {
   return (
-    <>
-      <div
-        style={{
-          paddingTop: 50,
-          paddingBottom: 80,
-        }}
-      >
-        <Header />
-        <CodePreview />
-      </div>
-      <div
-        style={{
-          paddingTop: 60,
-          paddingBottom: 120,
-        }}
-      >
+    <div className="landing">
+      <SignalField />
+      <header className="hero">
+        <h1>Build realtime apps with simple functions</h1>
+        <p>
+          Telefunc is an open-source TypeScript library for live data, shared documents and AI answers, in the app you
+          already have.
+        </p>
+        <div className="actions">
+          <a className="action action-main" href="/start">
+            Get started
+          </a>
+        </div>
+      </header>
+      <Stage />
+      <section className="section">
+        <h2>
+          Everything realtime, in one library. <span>Use what your app needs.</span>
+        </h2>
         <Features />
-      </div>
-    </>
+      </section>
+      <section className="section">
+        <h2>
+          It’s just a function. <span>Write it on your server, import it in the browser, and call it.</span>
+        </h2>
+        <CodeDemo />
+        <Points />
+      </section>
+      <section className="section">
+        <h2>
+          Works with your stack. <span>Keep your framework, your database and your hosting.</span>
+        </h2>
+        <Stack />
+      </section>
+      <footer className="landing-footer">
+        <span>Open source, MIT license</span>
+        <nav aria-label="Project">
+          <a href="/start">Docs</a>
+          <a href="https://github.com/telefunc/telefunc">GitHub</a>
+          <a href="https://discord.gg/VJKjMNMguV">Discord</a>
+          <a href="https://github.com/telefunc/telefunc/blob/main/CHANGELOG.md">Changelog</a>
+        </nav>
+      </footer>
+    </div>
   )
 }
