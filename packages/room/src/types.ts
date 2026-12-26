@@ -15,11 +15,12 @@ export type {
   TrackDemand,
   TracksWatchers,
   Sender,
-  SendGuard,
-  PublishGuard,
-  MetaGuard,
-  PresenceGuard,
-  JoinGuard,
+  RoomPermissions,
+  JoinRule,
+  PublishRule,
+  SendRule,
+  MetaRule,
+  PresenceRule,
   AfterPublishHook,
   AfterSendHook,
   AfterJoinHook,
@@ -79,37 +80,37 @@ type Sender<P extends ParticipantMeta = ParticipantMeta> = {
   readonly identity: string | null
 }
 
-/** Runs before a private send; throw to reject it. */
-type SendGuard<P extends ParticipantMeta = ParticipantMeta> = (
-  from: Sender<P>,
-  to: Sender<P>,
-  data: unknown,
-) => void | Promise<void>
+/** Decides a page's `room.join()`: return `true` to allow it. */
+type JoinRule<P extends ParticipantMeta = ParticipantMeta> = (member: Sender<P>) => boolean | Promise<boolean>
 
-/** Runs before a room-wide text or binary publish; throw to reject it. `track` is `null`
- *  for a message on the room's message stream. */
-type PublishGuard<P extends ParticipantMeta = ParticipantMeta> = (
+/** Decides a page's `me.publish()` or `me.publishBinary()`: return `true` to allow it. `track` is `null` for a message
+ *  on the room's message stream. */
+type PublishRule<P extends ParticipantMeta = ParticipantMeta> = (
   from: Sender<P>,
   data: unknown,
   info: { track: string | null },
-) => void | Promise<void>
+) => boolean | Promise<boolean>
 
-/** Runs before a presence a client sent reaches anyone else; throw to refuse it, which leaves the participant's last one
- *  in place. Never async, as clients send presence many times a second. A cleared presence doesn't run it. */
-type PresenceGuard<P extends ParticipantMeta = ParticipantMeta, Pres extends PresenceState = PresenceState> = (
+/** Decides a page's `me.send()`: return `true` to allow it. */
+type SendRule<P extends ParticipantMeta = ParticipantMeta> = (
   from: Sender<P>,
-  presence: Pres,
-) => void
+  to: Sender<P>,
+  data: unknown,
+) => boolean | Promise<boolean>
 
-/** Runs before a participant's `setMeta()` or `updateMeta()` is stored; throw to reject it. `meta` is the whole meta they
- *  would have, and `from.meta` the one they have. */
-type MetaGuard<P extends ParticipantMeta = ParticipantMeta> = (
+/** Decides a page's `me.setMeta()` or `me.updateMeta()`: return `true` to allow it. `meta` is the whole meta they would
+ *  have, and `from.meta` the one they have. */
+type MetaRule<P extends ParticipantMeta = ParticipantMeta> = (
   from: Sender<P>,
   meta: ReadonlyMeta<P>,
-) => void | Promise<void>
+) => boolean | Promise<boolean>
 
-/** Runs before admission; throw to reject before membership is written. */
-type JoinGuard<P extends ParticipantMeta = ParticipantMeta> = (member: Sender<P>) => void | Promise<void>
+/** Decides a presence a page sent: return `true` to allow it. A refused one leaves the participant's last one in place.
+ *  Never async, as pages send presence many times a second. A cleared presence doesn't ask it. */
+type PresenceRule<P extends ParticipantMeta = ParticipantMeta, Pres extends PresenceState = PresenceState> = (
+  from: Sender<P>,
+  presence: Pres,
+) => boolean
 
 /** A sent message's `seq` and `timestamp`: what `me.send()` without `ack`,
  *  `Room.publish()` and `Room.send()` resolve to, and what `onAfterSend` gets. */
@@ -136,6 +137,24 @@ type AfterJoinHook<P extends ParticipantMeta = ParticipantMeta> = (
   member: Sender<P>,
   info: { joinedAt: number },
 ) => void | Promise<void>
+
+/** What `Room.allow()` takes: what a page may do in the room it is returned, each action `true` or a function that
+ *  returns `true` for what it allows. An action left out is refused. */
+type RoomPermissions<P extends ParticipantMeta = ParticipantMeta, Pres extends PresenceState = PresenceState> = {
+  /** `room.join()` */
+  join?: boolean | JoinRule<P>
+  /** `me.publish()` and `me.publishBinary()` */
+  publish?: boolean | PublishRule<P>
+  /** `me.send()` */
+  send?: boolean | SendRule<P>
+  /** `me.setMeta()` and `me.updateMeta()` */
+  meta?: boolean | MetaRule<P>
+  /** `me.setPresence()` and `me.updatePresence()` */
+  presence?: boolean | PresenceRule<P, Pres>
+  onAfterJoin?: AfterJoinHook<P>
+  onAfterPublish?: AfterPublishHook<P>
+  onAfterSend?: AfterSendHook<P>
+}
 
 /** Why a participant left. One a roster no longer lists left with the cause its departing
  *  record keeps, or `unknown` once that record expired. */

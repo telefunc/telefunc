@@ -102,12 +102,12 @@ function assertPublishShield(validate: ShieldValidator | undefined, data: unknow
 /** The presence a page sent for its member `id`, `null` for none. */
 type PagePresence = { writes: RoomWrites; id: string; presence: string | null; shield: ShieldValidator | undefined }
 
-/** Whether the presence shield and then the app's guard admit a page's presence; one no
+/** Whether the presence shield and then the app's rule admit a page's presence; one no
  *  client library sends ends the page's wire. */
 function admitsPresence({ writes, id, presence, shield }: PagePresence): boolean {
   if (presence === null) return true
   const state = parsePeerText(presence)
   if (!isRecord(state)) throw new ProtocolViolationError('malformed Room presence')
   if (shield !== undefined && shield(state) !== true) return false
-  return writes.passesPresenceGuard(id, state)
+  return writes.allowsPresence(id, state)
 }

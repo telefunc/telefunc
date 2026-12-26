@@ -28,10 +28,11 @@ import {
   onGetOrCreateRoomTail,
   onCreateTypedRoom,
   onOpenGuardedRoom,
-  onGetUnguardedRoom,
+  onJoinRoomAllowingNothing,
   onOpenAuditedRoom,
   onGetAudit,
   onJoinAsServer,
+  onJoinAsServerAllowed,
   onJoinWithEveryKindOfMeta,
   onJoinRoomAsServer,
   onJoinRoomAsServerSelf,
@@ -128,6 +129,7 @@ import {
   onRecreate,
   onJoinAnswering,
   onJoinClosed,
+  onOpenRoomClosedByJoin,
   onThrowingListener,
   onTwoRoutes,
   onPublishLoop,
@@ -218,6 +220,17 @@ let closeViewChat: (() => void) | null = null
 let hangUp: (() => void) | null = null
 
 const replyOf = (sent: Promise<unknown>) => sent.catch((err: Error) => err.message)
+
+/** What the call rejects with, a `RoomError` with its code; null where it resolves. */
+async function refusalOf(call: Promise<unknown>): Promise<string | null> {
+  try {
+    await call
+    return null
+  } catch (err) {
+    if (err instanceof RoomError) return `${err.code}: ${err.message}`
+    return messageOf(err)
+  }
+}
 
 /** A reply that links back to its thread, which can't be sent. */
 function threadedReply() {
@@ -607,7 +620,7 @@ function Room() {
           received.push({ text: textAt(data, 'text'), from: from?.meta.name })
         })
 
-        const me = await onJoinAsServer(roomId, 'Bob')
+        const me = await onJoinAsServerAllowed(roomId, 'Bob')
         await me.publish({ text: 'from-bob' })
         await me.setMeta({ name: 'Bobby' })
         // Live handle (meta stays fresh); retry (the join event may still be in flight).
@@ -678,47 +691,41 @@ function Room() {
         })
       })}
 
-      {scenario('guard', 'Guards', 'Guarded publish & send', async () => {
+      {scenario('guard', 'Permissions', 'What a room allows', async () => {
         const roomId = await createRoomId('guard')
         const room = await onOpenGuardedRoom(roomId)
 
         const received: unknown[] = []
         room.subscribe((data) => received.push(data))
-        const joinError = await room.join({ meta: { name: 'Banned' } }).then(
-          () => null,
-          (err: Error) => err.message,
-        )
-        const unguardedJoinError = await (await onGetUnguardedRoom(roomId)).join({ meta: { name: 'Anyone' } }).then(
-          () => null,
-          (err: Error) => err.message,
-        )
+        const joinError = await refusalOf(room.join({ meta: { name: 'Banned' } }))
         const me = await room.join({ meta: { name: 'Mallory' } })
         const peer = await room.join({ meta: { name: 'Peer' } })
         const inbox: unknown[] = []
         peer.listen((data) => inbox.push(data))
 
-        const publishError = await me.publish('forbidden').then(
-          () => null,
-          (err: Error) => err.message,
-        )
-        const trackError = await me.publish('forbidden', { track: 'cursor' }).then(
-          () => null,
-          (err: Error) => err.message,
-        )
-        const sendError = await me.send(peer.id, 'forbidden').then(
-          () => null,
-          (err: Error) => err.message,
-        )
+        const publishError = await refusalOf(me.publish('forbidden'))
+        const trackError = await refusalOf(me.publish('forbidden', { track: 'cursor' }))
+        const sendError = await refusalOf(me.send(peer.id, 'forbidden'))
         await me.updateMeta({ status: 'here' })
-        const metaError = await me.updateMeta({ status: 'forbidden' }).then(
-          () => null,
-          (err: Error) => err.message,
-        )
+        const metaError = await refusalOf(me.updateMeta({ status: 'forbidden' }))
+        const falseError = await refusalOf(me.publish('off topic'))
+        const unansweredError = await refusalOf(me.send(peer.id, 'unanswered'))
+
+        // Another caller of the room, which may only watch it.
+        const { room: watched, me: viewer } = await onJoinRoomAllowingNothing(roomId)
+        const leftOut = {
+          join: await refusalOf(watched.join({ meta: { name: 'Anyone' } })),
+          publish: await refusalOf(viewer.publish('refused')),
+          publishBinary: await refusalOf(viewer.publishBinary(new Uint8Array([1]))),
+          send: await refusalOf(viewer.send(peer.id, 'refused')),
+          meta: await refusalOf(viewer.updateMeta({ status: 'refused' })),
+        }
         await me.publish('fine')
         await me.send(peer.id, 'psst')
 
-        // The server takes a page's presence in order, so once its watcher shows Peer's, it took Mallory's.
+        // The server takes a page's presence in order, so once its watcher shows Peer's, it took the others'.
         await onWatchRoomPresence(roomId)
+        viewer.setPresence({ status: 'left out' })
         me.setPresence({ status: 'forbidden' })
         peer.setPresence({ status: 'here' })
 
@@ -727,17 +734,20 @@ function Room() {
           return {
             result: {
               joinError,
-              unguardedJoinError,
               publishError,
               trackError,
               sendError,
               metaError,
+              falseError,
+              unansweredError,
+              leftOut,
               meta: me.meta,
+              viewerMeta: viewer.meta,
               received,
               inbox,
               presence,
             },
-            done: received.length >= 1 && inbox.length >= 1 && presence.length >= 1,
+            done: received.length >= 2 && inbox.length >= 1 && presence.length >= 1,
           }
         })
       })}
@@ -884,7 +894,7 @@ function Room() {
           const [roomId, room] = await createRoom('presence-self')
           const watcher = await onGetRoom(roomId)
           const me = await room.join({ meta: { name: 'Quiet' }, selfDelivery: false })
-          const lone = await onJoinAsServer(roomId, 'Lone')
+          const lone = await onJoinAsServerAllowed(roomId, 'Lone')
           let own: Presence = []
           let watched: Presence = []
           const stopOwn = room.onPresence((presence) => {
@@ -1036,7 +1046,7 @@ function Room() {
         })
       })}
 
-      {scenario('call-order', 'Publishes in call order', 'Publish behind a slow guard', async () => {
+      {scenario('call-order', 'Publishes in call order', 'Publish behind a slow rule', async () => {
         const roomId = await createRoomId('call-order')
         const room = await onOpenSlowGuardRoom(roomId)
         const texts: number[] = []
@@ -1162,7 +1172,7 @@ function Room() {
         releaseView()
       })}
 
-      {scenario('sender', 'Rename during a guard', 'Rename while a publish waits on its guard', async () => {
+      {scenario('sender', 'Rename during a rule', 'Rename while a publish waits on its rule', async () => {
         const roomId = await createRoomId('sender')
         const room = await onOpenSlowGuardRoom(roomId)
         const names: unknown[] = []
@@ -1173,7 +1183,7 @@ function Room() {
         const otherNames: unknown[] = []
         other.subscribe((_data, { from }) => otherNames.push(from?.meta.name))
 
-        const published = me.publish(0) // its guard waits 50 ms
+        const published = me.publish(0) // its rule waits 50 ms
         await me.setMeta({ name: 'B' })
         await published
         const view = await getParticipantWhenJoined(room, me.id)
@@ -1188,7 +1198,7 @@ function Room() {
         })
       })}
 
-      {scenario('guard-calls', 'What guards are handed', 'Guarded join, send, publish and leave', async () => {
+      {scenario('guard-calls', 'What rules are handed', 'Join, send, publish and leave under rules', async () => {
         const roomId = await createRoomId('guard-calls')
         const room = await onOpenRecordingGuardRoom(roomId)
         const me = await room.join({ meta: { name: 'G' } })
@@ -1203,7 +1213,7 @@ function Room() {
           (err: Error) => err.message,
         )
         await me.publish('on-a-track', { track: 'cursor' })
-        // The second publish waits behind the first's guard while its member leaves.
+        // The second publish waits behind the first's rule while its member leaves.
         const slow = me.publish('slow')
         const queued = me.publish('queued')
         await me.leave()
@@ -1473,8 +1483,13 @@ function Room() {
         setResult(JSON.stringify(await onTwoRoutes(await createRoomId('two-routes-start-over'), true)))
       })}
 
-      {scenario('join-closed', 'Joins on closed rooms', 'Handles that never heard of the close', async () => {
-        setResult(JSON.stringify(await onJoinClosed(await createRoomId('join-closed'))))
+      {scenario('join-closed', 'Joins on closed rooms', 'A closed room, and one its rule closes', async () => {
+        const roomId = `e2e-join-closed:${crypto.randomUUID()}`
+        const onServer = await onJoinClosed(`${roomId}:server`)
+        const room = await onOpenRoomClosedByJoin(`${roomId}:rule`)
+        const duringRule = await refusalOf(room.join({ meta: { name: 'Late' } }))
+        const result = JSON.stringify({ onServer, duringRule })
+        setResult(result.replaceAll(roomId, '<id>'))
       })}
 
       {scenario('join-races', 'Join races', 'A closed tab during a slow join', async () => {
@@ -1500,7 +1515,7 @@ function Room() {
               serverCount,
               settled: settledAt !== null,
             },
-            // A member admitted after its tab closed would show within a second of the guard's end.
+            // A member admitted after its tab closed would show within a second of the rule's end.
             done: settledAt !== null && performance.now() - settledAt > 1000 && room.count === 0 && serverCount === 0,
           }
         }, CLOSED_TAB_POLLS)
@@ -2104,7 +2119,7 @@ function Room() {
         const roomId = `e2e-watchers-alone:${crypto.randomUUID()}`
         // Created through a telefunction that returns no room, so the page holds none: `me` alone.
         await onCreateRoomWith(roomId, {})
-        const me = await onJoinAsServer(roomId, 'Pub')
+        const me = await onJoinAsServerAllowed(roomId, 'Pub')
         const releaseMe = keepReachable(me)
         const reads: NamedDemand[][] = []
         me.onChange(() => reads.push(demandNames(me)))
@@ -2574,7 +2589,7 @@ function Room() {
               render(message)
             })
 
-            await me.publish({ id: crypto.randomUUID(), text: 'hello' }) // saved by onBeforePublish()
+            await me.publish({ id: crypto.randomUUID(), text: 'hello' }) // saved by the `publish` rule
 
             if (form === 'lost') await onReleaseSave('before')
             await onWriterPublishes(roomId, ['control'])
@@ -2913,7 +2928,7 @@ function Room() {
         const twoId = await createRoomId('removed')
         const two = await onGetRoom(twoId)
         const gone = await onJoinAsServer(twoId, 'Gone')
-        const stays = await onJoinAsServer(twoId, 'Stays')
+        const stays = await onJoinAsServerAllowed(twoId, 'Stays')
         const twoSeen = watch(two)
         await (await two.join()).leave()
         await onKick(twoId, gone.id)
