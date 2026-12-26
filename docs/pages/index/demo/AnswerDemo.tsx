@@ -5,19 +5,27 @@ import { TEAMMATE, YOU, useSync } from './useSync'
 import { useTeammate, wait } from './useTeammate'
 import { Window } from './Window'
 
-const question = 'What did customers ask for this week?'
-const answer = 'Three things came up most:\n1. Exporting invoices\n2. A faster search\n3. Signing in on Safari'
-const words = answer.split(' ')
+const chat = [
+  {
+    question: 'What did customers ask for this week?',
+    words: 'Three things came up most:\n1. Exporting invoices\n2. A faster search\n3. Signing in on Safari'.split(' '),
+  },
+  {
+    question: 'Which one should we build first?',
+    words: 'Exporting invoices. More customers asked for it than for the other two combined.'.split(' '),
+  },
+]
 
 function AnswerDemo() {
   const ref = useRef<HTMLDivElement>(null)
   const { windows, send, getVisible } = useSync<'question' | 'word'>()
   const [isAnswering, setIsAnswering] = useState(false)
-  const wasAsked = useRef(false)
+  const asked = useRef(0)
 
   const ask = async (person: number) => {
     if (isAnswering) return
-    wasAsked.current = true
+    const { words } = chat[asked.current % chat.length]
+    asked.current++
     setIsAnswering(true)
     send(person, 'question')
     for (const _ of words) {
@@ -27,7 +35,7 @@ function AnswerDemo() {
     setIsAnswering(false)
   }
   useTeammate(ref, async () => {
-    if (wasAsked.current) return wait(1000)
+    if (asked.current > 0) return wait(1000)
     await ask(TEAMMATE)
   })
 
@@ -55,19 +63,23 @@ type Props = { name: string; events: ('question' | 'word')[]; isAnswering: boole
 
 const AnswerWindow = React.forwardRef<HTMLDivElement, Props>(function AnswerWindow(props, ref) {
   const { name, events, isAnswering, onAsk } = props
-  const start = events.lastIndexOf('question')
-  const text = words.slice(0, events.length - start - 1).join(' ')
+  const asked = events.filter((event) => event === 'question').length
+  const current = chat[(asked - 1) % chat.length]
+  const next = chat[asked % chat.length]
+  const wordCount = events.length - events.lastIndexOf('question') - 1
+  const isWriting = current && wordCount < current.words.length
   return (
     <Window ref={ref} name={name}>
       <div className="window-body answer">
-        {start >= 0 && (
+        {current && (
           <>
-            <p className="answer-question">{question}</p>
-            <p className="answer-text">{text}</p>
+            <p className="answer-question">{current.question}</p>
+            <p className="answer-text">{current.words.slice(0, wordCount).join(' ')}</p>
           </>
         )}
         <div className="answer-ask">
-          <span>{question}</span>
+          {isWriting && <span className="answer-placeholder">Ask a question</span>}
+          {!isWriting && <span>{next.question}</span>}
           <button type="button" className="demo-button" aria-disabled={isAnswering} onClick={onAsk}>
             Ask
           </button>

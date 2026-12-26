@@ -415,6 +415,9 @@
   background: var(--card);
   box-shadow: var(--card-shadow);
 }
+.answer-placeholder {
+  color: var(--dp-color-muted);
+}
 
 @media (max-width: 860px) {
   .windows {

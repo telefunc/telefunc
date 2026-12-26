@@ -21,17 +21,22 @@ function Features() {
   )
 }
 
-/** Pointing at a row sends a signal along it */
+/** Resting the mouse on a row sends a signal along it */
 function Feature({ name, text, href }: { name: string; text: string; href: string }) {
   const start = useRef<HTMLElement>(null)
   const end = useRef<HTMLSpanElement>(null)
-  const light = (event: React.PointerEvent) => {
-    if (event.pointerType !== 'mouse' || !start.current || !end.current) return
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const light = () => {
+    if (!start.current || !end.current) return
     sendSignal(start.current, end.current)
   }
+  const onPointerEnter = (event: React.PointerEvent) => {
+    if (event.pointerType === 'mouse') timer.current = setTimeout(light, 150)
+  }
+  const onPointerLeave = () => clearTimeout(timer.current)
   return (
     <li>
-      <a href={href} onPointerEnter={light}>
+      <a href={href} onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave}>
         <strong ref={start}>{name}</strong>
         <span className="feature-text">{text}</span>
         <span ref={end} className="feature-arrow" aria-hidden="true" />

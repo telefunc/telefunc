@@ -62,10 +62,10 @@ void addPulse(vec2 q, vec2 path, float progress, inout float light, inout vec2 d
   float pulse = exp(-max(behind, 0.0) / 120.0) * smoothstep(-26.0, 0.0, behind);
   // Wide where it leaves and arrives, narrow in between
   float middle = clamp(s / len, 0.0, 1.0) * 2.0 - 1.0;
-  float width = 62.0 + 90.0 * middle * middle;
+  float width = 24.0 + 26.0 * middle * middle;
   float inside = smoothstep(-70.0, -20.0, s) * (1.0 - smoothstep(len + 20.0, len + 70.0, s));
   float lit = pulse * exp(-side * side / (width * width)) * inside;
-  light += lit * 2.4;
+  light += lit * 1.6;
   direction += along * lit * 5.0;
 }
 
@@ -91,10 +91,10 @@ void main() {
 
   float ink = 0.14 + 2.5 * mark(center);
   ink *= 0.75 + 0.25 * sin(uTime * 0.7 + hash(id) * 6.2832);
-  float alpha = mix(min(ink * uInkAlpha, 1.0), 1.0, light) * uStrength;
+  float alpha = mix(min(ink * uInkAlpha, 1.0), 0.5, light) * uStrength;
   vColor = vec4(mix(uInk, uLight, smoothstep(0.0, 0.35, light)) * alpha, alpha);
-  vLength = uCell * (0.15 + 0.15 * light);
-  vThickness = uCell * (0.035 + 0.065 * light);
+  vLength = uCell * (0.15 + 0.08 * light);
+  vThickness = uCell * (0.035 + 0.03 * light);
 
   vLocal = corners[gl_VertexID % 6] * (vec2(0.55, 1.0) * vLength + vThickness + 1.0);
   vec2 point = center + direction * vLocal.x + vec2(-direction.y, direction.x) * vLocal.y;
