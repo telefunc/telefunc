@@ -5,10 +5,10 @@ import { TelefuncStreamBeta } from '../../../components'
 
 <TelefuncStreamBeta />
 
-To run <Link href="/stream">Telefunc Stream</Link> behind a load balancer:
+One server is enough to start with. When you add a second one, set up two things, and your functions stay as they are:
 
-- Use <Link href="#sticky-sessions">sticky sessions</Link> for browser channels, rooms, and callbacks.
-- Install <Link href="/redis">`@telefunc/redis`</Link> to share broadcasts and rooms across servers.
+- <Link href="#sticky-sessions">Sticky sessions</Link>, so each browser comes back to the server that holds its connection.
+- <Link href="/redis">Redis</Link>, so people on different servers share the same rooms and broadcasts.
 
 ## Sticky sessions
 

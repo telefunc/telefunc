@@ -3,13 +3,9 @@ import { TelefuncStreamBeta, PoweredByTelefuncStream } from '../../components'
 
 <TelefuncStreamBeta />
 
-Live queries with [TanStack Query](https://tanstack.com/query) and <Link href="/stream">Telefunc Stream</Link>:
-- Let TanStack Query invalidate queries.
-- Let Telefunc propagate invalidations to all connected clients.
+You add a to-do on your laptop, and the list on your phone is out of date. With [TanStack Query](https://tanstack.com/query), you already invalidate the list after adding one. Here, that reaches every device that shows the list, and each one loads it again.
 
-Invalidate a query key, and every connected client with a matching query automatically refetches it.
-
-This gives you real-time UIs "for free" — no boilerplate code needed: Telefunc handles all the low-level mechanisms for you (e.g. WebSocket reconnection).
+> To have your database queries update without invalidating anything yourself, see <Link href="/live" />.
 
 <PoweredByTelefuncStream pkg="tanstack-query" />
 
