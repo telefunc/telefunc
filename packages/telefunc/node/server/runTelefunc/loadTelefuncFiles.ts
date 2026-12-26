@@ -5,6 +5,7 @@ import { importServerProductionEntry } from '@brillout/vite-plugin-server-entry/
 import { assert, assertUsage } from '../../../utils/assert.js'
 import { isVikeApp } from '../../../utils/isVikeApp.js'
 import { isWebpack } from '../../../utils/isWebpack.js'
+import { loadTelefuncFilesUsingNext } from './loadTelefuncFilesUsingNext.js'
 import { loadTelefuncFilesUsingVite } from './loadTelefuncFilesUsingVite.js'
 import { loadTelefuncFilesUsingRegistration } from './loadTelefuncFilesUsingRegistration.js'
 import { loadTelefuncFilesFromConfig } from './loadTelefuncFilesFromConfig.js'
@@ -27,8 +28,9 @@ async function getFileCatalog(serverConfig: {
 }): Promise<Catalog | null> {
   // The user can manually provide the list of `.telefunc.js` files using `config.telefuncFiles`
   if (serverConfig.telefuncFiles) return loadTelefuncFilesFromConfig(serverConfig.telefuncFiles, serverConfig.root)
+  const nextCatalog = loadTelefuncFilesUsingNext()
+  if (nextCatalog) return nextCatalog
   // Vite, else the files that registered themselves:
-  // - Next.js
   // - Nuxt 2
   // - Vite in production where @brillout/vite-plugin-server-entry doesn't find the build's entry (with Vike and a fully
   //   custom server, or SvelteKit), see https://github.com/brillout/vite-plugin-server-entry#manual-import

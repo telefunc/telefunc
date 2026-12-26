@@ -66,14 +66,28 @@ async function addExtensionImports(code: string, id: string, extensions: Extensi
   if ((extensions.client.length === 0 && extensions.server.length === 0) || !code.includes('telefunc')) {
     return undefined
   }
-  await init
-  const imported = parse(code)[0].map((i) => i.n)
+  const imported = await getImported(code, id)
   const missing = getMissingExtensionImports(id, imported, extensions, isServerCompile)
   if (missing.length === 0) return undefined
   const { magicString, getMagicStringResult } = getMagicString(code, id)
   const prologue = code.match(PROLOGUE_RE)![0]
   magicString.appendLeft(prologue.length, missing.map((specifier) => `import '${specifier}';`).join(''))
   return getMagicStringResult()
+}
+
+async function getImported(code: string, id: string): Promise<(string | undefined)[]> {
+  await init
+  try {
+    return parse(code)[0].map((i) => i.n)
+  } catch {
+    // Turbopack passes TSX, which es-module-lexer can't always read
+    const { ts } = await import('ts-morph')
+    const { statements } = ts.createSourceFile(id, code, ts.ScriptTarget.Latest)
+    return statements.flatMap((statement) => {
+      if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) return []
+      return [statement.moduleSpecifier.text]
+    })
+  }
 }
 
 /**
