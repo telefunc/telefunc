@@ -1,4 +1,4 @@
-export { serializeTelefunctionArguments, serializedAgain }
+export { serializeTelefunctionArguments }
 
 import { stringify } from '@brillout/json-serializer/stringify'
 import { formatTelefuncId } from '../../shared/TelefuncId.js'
@@ -38,20 +38,25 @@ type CallContext = {
 
 type Replaced = { value: unknown; close: () => Promise<void> | void; abort: (abortError: AbortError) => void }
 
-type SerializedRequest = {
+type SerializeResult = {
   httpRequestBody: string | Blob
   requestCloseHandlers: CloseHandler[]
+  /** The call's text, when its arguments are only values that serialize: given as `telefunctionArgs`, it's sent again. */
+  serializedCall: string | undefined
   /** An argument, such as a callback or a stream, sends or receives through a channel. */
   usesChannels: boolean
 }
 
-type SerializeResult = SerializedRequest & {
-  /** The serialized call, when its arguments are only values that serialize: `serializedAgain()` sends it again. */
-  serializedCall: string | undefined
-}
-
 /** `telefunctionArgs` stay out of `callContext`, which what the call returns may keep long after the call. */
-function serializeTelefunctionArguments(callContext: CallContext, telefunctionArgs: unknown[]): SerializeResult {
+function serializeTelefunctionArguments(
+  callContext: CallContext,
+  telefunctionArgs: unknown[] | string,
+): SerializeResult {
+  if (typeof telefunctionArgs === 'string') {
+    const httpRequestBody = withRequestFields(telefunctionArgs, callContext)
+    return { httpRequestBody, requestCloseHandlers: [], usesChannels: false, serializedCall: telefunctionArgs }
+  }
+
   const dataMain: Record<string, unknown> = {
     name: callContext.telefunctionName,
     args: telefunctionArgs,
@@ -60,11 +65,6 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
   // A `createClient()` call names no file.
   if (callContext.telefuncFilePath !== undefined) {
     dataMain.file = callContext.telefuncFilePath
-  }
-
-  if (callContext.stream?.transport) {
-    const { transport } = callContext.stream
-    dataMain.stream = { transport }
   }
 
   if (callContext.extensions) {
@@ -112,22 +112,21 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
     ownValue(value, { close, abort }, { abort: callContext.abort, gcRegistry: callContext.session.gcRegistry })
     requestCloseHandlers.push(close)
   }
-  const text = withWants(dataMainSerialized, callContext.session)
+  const text = withRequestFields(dataMainSerialized, callContext)
   const httpRequestBody = files.length > 0 ? encodeRequestEnvelope(text, files) : text
   const serializedCall = replacedValues.length === 0 ? dataMainSerialized : undefined
   return { httpRequestBody, requestCloseHandlers, usesChannels, serializedCall }
 }
 
-/** The request of a call made again from its `serializedCall`. */
-function serializedAgain(serializedCall: string, session: Session): SerializedRequest {
-  return { httpRequestBody: withWants(serializedCall, session), requestCloseHandlers: [], usesChannels: false }
-}
-
-/** `serializedCall`, an object's JSON, with the wants the page has as it's sent. */
-function withWants(serializedCall: string, session: Session): string {
+/** `serializedCall`, an object's JSON, with what each request says anew: its stream transport, and the wants the page has
+ *  then. */
+function withRequestFields(serializedCall: string, { stream, session }: CallContext): string {
+  const fields: Record<string, unknown> = {}
+  if (stream?.transport) fields.stream = { transport: stream.transport }
   const wants = session.unconfirmedWants()
-  if (!wants) return serializedCall
-  return `${serializedCall.slice(0, -1)},"wants":${stringify(wants)}}`
+  if (wants) fields.wants = wants
+  if (Object.keys(fields).length === 0) return serializedCall
+  return `${serializedCall.slice(0, -1)},${stringify(fields).slice(1)}`
 }
 
 type Replacer = Parameters<typeof stringify>[1] extends infer O ? (O extends { replacer?: infer R } ? R : never) : never
