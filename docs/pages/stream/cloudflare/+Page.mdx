@@ -4,11 +4,11 @@ Your functions run on [Cloudflare Workers](https://www.cloudflare.com/products/w
 
 ## Setup
 
-Install Telefunc, Vite, Cloudflare's Vite plugin and Wrangler:
+Install Telefunc, Vite, and Cloudflare's Vite plugin and command line:
 
 ```bash
 npm install telefunc
-npm install --save-dev vite @cloudflare/vite-plugin wrangler
+npm install --save-dev vite @cloudflare/vite-plugin cf
 ```
 
 Add the Telefunc handler to your Worker:
@@ -34,28 +34,27 @@ export default {
 }
 ```
 
-Bind its Durable Object in Wrangler:
+Tell Cloudflare about the Worker and its Durable Object:
 
-```jsonc
-// wrangler.jsonc
-{
-  "name": "my-app",
-  "main": "./worker.ts",
-  "compatibility_date": "2026-11-17",
-  // Required on compatibility_date before 2026-08-04
-  "compatibility_flags": ["nodejs_als"],
-  "durable_objects": {
-    "bindings": [
-      { "name": "TelefuncDurableObject", "class_name": "TelefuncDurableObject" }
-    ]
+```ts ts-only
+// cloudflare.config.ts
+
+import { defineConfig, exports } from 'cf/config'
+import * as entrypoint from './worker.ts' with { type: 'cf-worker' }
+
+export default defineConfig({
+  worker: {
+    name: 'my-app',
+    compatibilityDate: '2026-12-17',
+    entrypoint,
+    exports: {
+      TelefuncDurableObject: exports.durableObject({ storage: 'sqlite' }),
+    },
   },
-  "migrations": [
-    { "tag": "v1", "new_sqlite_classes": ["TelefuncDurableObject"] }
-  ]
-}
+})
 ```
 
-Run `npx wrangler types` to generate the `Env` type.
+If your app has a `wrangler.jsonc`, `npx cf migrate` turns it into this file. With Vike, keep it for now, together with `@cloudflare/vite-plugin@1`: Vike [doesn't work with version 2 yet](https://github.com/vikejs/vike/issues/3902).
 
 Build the Worker with Telefunc's Vite plugin and Cloudflare's [Vite plugin](https://developers.cloudflare.com/workers/vite-plugin/):
 
@@ -84,9 +83,39 @@ Add your page as `index.html`, next to `vite.config.ts`:
 </html>
 ```
 
-Add the <Link href="/channel#new-channel">clock example</Link> with the browser code in `main.ts` and the telefunction in `Clock.telefunc.ts`. Run `npx vite dev` to develop, and `npx vite build` followed by `npx wrangler deploy` to deploy.
+Add the <Link href="/channel#new-channel">clock example</Link> with the browser code in `main.ts` and the telefunction in `Clock.telefunc.ts`. Run `npx cf dev` to develop, and `npx cf deploy` to put it online.
+
+The first run writes the types of your Worker, such as `Env`, to `.cloudflare/types`. Add that folder to `include` in your `tsconfig.json`.
 
 If your functions only take and return data, or streams such as an `async function*`, you don't need the Durable Object. See <Link href="/serve" />.
+
+## Without Vite
+
+If [Wrangler](https://developers.cloudflare.com/workers/wrangler/) bundles your Worker, pass your functions to Telefunc:
+
+```ts
+// worker.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/cloudflare'
+import { telefunctions } from './telefunctions'
+
+const telefunc = new Telefunc({ telefunctions })
+```
+
+```jsonc
+// wrangler.jsonc
+{
+  "name": "my-app",
+  "main": "./worker.ts",
+  "compatibility_date": "2026-12-17",
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["TelefuncDurableObject"] }
+  ]
+}
+```
+
+The rest of `worker.ts` stays as it is above. How to write `telefunctions` and call them is in <Link href="/install#without-transformer" />.
 
 ## Context
 
@@ -125,7 +154,7 @@ You can also choose the number for each region, with `scale: { weur: 5, enam: 3 
 | `scale` | `1` | The number of Durable Objects for each region |
 | `locationFallback` | `'weur'` | The [region](https://developers.cloudflare.com/durable-objects/reference/data-location/) for people from a region you left out |
 | `jurisdiction` | | Keeps the Durable Objects in a jurisdiction, such as `'eu'` |
-| `bindingName` | `'TelefuncDurableObject'` | The `name` of the binding in `wrangler.jsonc` |
+| `bindingName` | `'TelefuncDurableObject'` | The name under which your Worker exports the Durable Object |
 | `instanceName` | `'telefunc'` | The start of the Durable Objects' names |
 
 ## Good to know

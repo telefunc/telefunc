@@ -133,10 +133,14 @@ export default {
 }
 ```
 
-```jsonc
-// wrangler.jsonc
-{
-  "services": [{ "binding": "AUTH", "service": "auth-worker" }]
+```ts ts-only
+// cloudflare.config.ts
+
+worker: {
+  // ...
+  env: {
+    AUTH: bindings.worker({ worker: 'auth-worker' }),
+  },
 }
 ```
 

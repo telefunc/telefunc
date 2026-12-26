@@ -158,17 +158,19 @@ With several servers, add <Link href="/redis">Redis</Link> and <Link href="/stre
 
 ### Cloudflare Workers
 
-Follow <Link href="/stream/cloudflare">Cloudflare Workers setup</Link> (which exports `TelefuncDurableObject`), then add your D1 binding and `enable_request_signal` to `wrangler.jsonc` and wrap `env.DB`:
+Follow <Link href="/stream/cloudflare">Cloudflare Workers setup</Link> (which exports `TelefuncDurableObject`), then add your D1 database and `enable_request_signal` to `cloudflare.config.ts`, and wrap `env.DB`:
 
-{/* spellcheck-ignore:on */}
-```jsonc
-// wrangler.jsonc
-{
-  "compatibility_flags": ["nodejs_als", "enable_request_signal"],
-  "d1_databases": [{ "binding": "DB", "database_name": "app", "database_id": "<your database's id>" }]
+```ts ts-only
+// cloudflare.config.ts
+
+worker: {
+  // ...
+  compatibilityFlags: ['enable_request_signal'],
+  env: {
+    DB: bindings.d1({ name: 'app' }),
+  },
 }
 ```
-{/* spellcheck-ignore:off */}
 
 ```ts
 // database.ts
@@ -183,17 +185,19 @@ export const db = liveDrizzle(drizzle(env.DB))
 
 With Kysely, pass the D1 binding: `liveKysely(db, env.DB)`. Give each D1 database with the same tables a name of its own: `liveDrizzle(drizzle(env.TENANT_A), { name: 'tenant-a' })`.
 
-For Postgres through [Hyperdrive](https://developers.cloudflare.com/hyperdrive/), add [`nodejs_compat`](https://developers.cloudflare.com/hyperdrive/examples/connect-to-postgres/) and your `hyperdrive` binding in place of `d1_databases`, then create the pool inside each telefunction call:
+For Postgres through [Hyperdrive](https://developers.cloudflare.com/hyperdrive/), add [`nodejs_compat`](https://developers.cloudflare.com/hyperdrive/examples/connect-to-postgres/) and your Hyperdrive binding in place of the D1 one, then create the pool inside each telefunction call:
 
-{/* spellcheck-ignore:on */}
-```jsonc
-// wrangler.jsonc
-{
-  "compatibility_flags": ["nodejs_compat", "enable_request_signal"],
-  "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<your hyperdrive config id>" }]
+```ts ts-only
+// cloudflare.config.ts
+
+worker: {
+  // ...
+  compatibilityFlags: ['nodejs_compat', 'enable_request_signal'],
+  env: {
+    HYPERDRIVE: bindings.hyperdrive({ id: '<your hyperdrive config id>' }),
+  },
 }
 ```
-{/* spellcheck-ignore:off */}
 
 ```ts
 // TodoList.telefunc.ts

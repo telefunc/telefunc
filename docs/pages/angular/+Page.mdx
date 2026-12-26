@@ -62,6 +62,16 @@ export const serverRoutes: ServerRoute[] = [
 ]
 ```
 
+Angular's production server answers only the domains you name:
+
+```json
+// angular.json, in `options` of `build`
+
+"security": {
+  "allowedHosts": ["example.com", "localhost"]
+}
+```
+
 ## 4. Call them from a component
 
 ```ts ts-only
