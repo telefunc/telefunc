@@ -57,7 +57,7 @@ import { Abort, getContext } from 'telefunc'
 
 export function getSignedInUser() {
   const { user } = getContext()
-  if (!user) throw Abort({ code: 'signed-out' })
+  if (!user) throw Abort('signed-out')
   return user
 }
 ```
@@ -85,7 +85,7 @@ The value you give to `Abort()` reaches the browser. One <Link href="/onAbort">`
 import { onAbort } from 'telefunc/client'
 
 onAbort((err) => {
-  if (err.abortValue?.code === 'signed-out') {
+  if (err.abortValue === 'signed-out') {
     window.location.href = '/login'
   }
 })

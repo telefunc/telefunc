@@ -19,18 +19,6 @@ const nextConfig: NextConfig = {}
 export default withTelefunc(nextConfig)
 ```
 
-The plugin needs webpack. Since Next.js 16, you ask for it in your scripts:
-
-```json
-// package.json
-{
-  "scripts": {
-    "dev": "next dev --webpack",
-    "build": "next build --webpack"
-  }
-}
-```
-
 ## 2. Write your functions
 
 Create a file whose name ends with `.telefunc.ts`. Everything in it runs on your server:
@@ -55,14 +43,11 @@ In your real app, this is where you use your database. The array keeps the examp
 
 ## 3. Add the route that runs them
 
-Import each file with telefunctions here:
-
 ```ts ts-only
 // app/api/telefunc/route.ts
 // Environment: server
 
 import { Telefunc } from 'telefunc/node'
-import '../../TodoList.telefunc' // [!code highlight]
 
 const telefunc = new Telefunc()
 

@@ -12,7 +12,7 @@ import { Abort, getContext } from 'telefunc'
 
 export async function onDeleteTodo(id: number) {
   const { user } = getContext()
-  if (!user) throw Abort({ code: 'signed-out' })
+  if (!user) throw Abort('signed-out')
   await Todo.delete({ id, userId: user.id })
 }
 ```
@@ -28,11 +28,13 @@ To tell the user something they can fix, such as "This name is taken", return it
 ```ts
 // Environment: client
 
+import { Abort } from 'telefunc/client'
+
 try {
   await onDeleteTodo(id)
 } catch (err) {
-  if (err.isAbort) console.log(err.abortValue) // { code: 'signed-out' }
-  else throw err
+  if (!(err instanceof Abort)) throw err
+  console.log(err.abortValue) // 'signed-out'
 }
 ```
 

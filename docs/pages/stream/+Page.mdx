@@ -110,21 +110,21 @@ showReport(await report)
 A [`ReadableStream`](https://developer.mozilla.org/en-US/docs/Web/API/ReadableStream) goes in either direction, as an argument or as the return value:
 
 ```ts
-// Compress.telefunc.ts
+// Gzip.telefunc.ts
 // Environment: server
 
-export async function onCompress(data: ReadableStream<Uint8Array>): Promise<ReadableStream<Uint8Array>> {
-  return data.pipeThrough(new CompressionStream('gzip'))
+export async function onGzip(file: ReadableStream<Uint8Array<ArrayBuffer>>) {
+  return file.pipeThrough(new CompressionStream('gzip'))
 }
 ```
 
 ```ts
-// Compress.ts
+// Gzip.ts
 // Environment: client
 
-import { onCompress } from './Compress.telefunc'
+import { onGzip } from './Gzip.telefunc'
 
-const compressed = await onCompress(file.stream())
+const compressed = await onGzip(file.stream())
 const blob = await new Response(compressed).blob()
 ```
 

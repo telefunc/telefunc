@@ -84,7 +84,7 @@ export { handler as GET, handler as POST }
 :::
 
 :::Choice{id="React Router"}
-Add Telefunc's plugin after React Router's, which builds your server as one file:
+Add Telefunc's plugin after React Router's:
 
 ```ts
 // vite.config.ts
@@ -95,8 +95,6 @@ import { defineConfig } from 'vite'
 
 export default defineConfig({
   plugins: [reactRouter(), telefunc()],
-  // @ts-expect-error
-  vitePluginServerEntry: { disableServerEntryEmit: true, disableAutoImport: true },
 })
 ```
 

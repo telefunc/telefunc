@@ -134,7 +134,9 @@ export async function onJoinChat(room: string, username: string) {
 
   chat.onOpen(() => chat.publish({ user: 'system', text: `${username} joined` }))
   // The channel is closed by then, so publish from the server
-  chat.onClose(() => Broadcast.publish(key, { user: 'system', text: `${username} left` }))
+  chat.onClose(async () => {
+    await Broadcast.publish(key, { user: 'system', text: `${username} left` })
+  })
 
   return chat
 }

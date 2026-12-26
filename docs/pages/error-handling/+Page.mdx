@@ -70,7 +70,7 @@ try {
 | What happened | On your server | In the browser |
 |---|---|---|
 | The user can fix it | `return { error }` | The value you returned |
-| Not allowed | `throw Abort(value)` | Throws, with `err.isAbort` and `err.abortValue` |
+| Not allowed | `throw Abort(value)` | Throws an `Abort`, with `err.abortValue` |
 | The arguments don't fit | Nothing, <Link href="/validation">Telefunc refuses them</Link> | Throws a `ShieldValidationError` |
 | A bug | Any other error, reported to `onBug()` | Throws, without details |
 | No connection | Nothing | Throws a `NetworkError` |
