@@ -7,7 +7,7 @@ By default, the Telefunc client sends its requests to the URL pathname `/_telefu
 
 You can use `config.telefuncUrl` to change that URL.
 
-> A client from <Link href="/createClient">`createClient()`</Link> has its own `url` option.
+A client from <Link href="/createClient">`createClient()`</Link> has its own `url` option.
 
 
 ## Basic usage
@@ -20,7 +20,7 @@ import { config } from 'telefunc/client'
 config.telefuncUrl = '/api/_telefunc'
 ```
 
-> The server answers Telefunc's requests at any URL. If your server routes requests by path, route `/api/_telefunc` to <Link href="/Telefunc">`telefunc.serve()`</Link>.
+The server answers Telefunc's requests at any URL. If your server routes requests by path, route `/api/_telefunc` to <Link href="/Telefunc">`telefunc.serve()`</Link>.
 
 <ConfigWhereClient />
 
@@ -41,4 +41,4 @@ import { config } from 'telefunc/client'
 config.telefuncUrl = 'https://example.org/api/_telefunc'
 ```
 
-For cross-origin WebSocket channels, also add the frontend origin to `config.channel.allowedOrigins` on the server — see <Link href="/transport#websocket" />.
+For cross-origin WebSocket channels, also add the frontend origin to `config.channel.allowedOrigins` on the server. See <Link href="/transport#websocket" />.

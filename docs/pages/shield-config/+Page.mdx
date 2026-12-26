@@ -1,4 +1,4 @@
-import { Link, Warning } from '@brillout/docpress'
+import { Link } from '@brillout/docpress'
 import { ConfigWhereServer } from '../../components'
 
 **Environment**: server  
@@ -16,6 +16,6 @@ import { config } from 'telefunc'
 config.shield = { dev: true }
 ```
 
-<Warning>Enabling `shield()` generation during development can significantly slow down development speed. Depending on how large your app and how fast your computer is, the decreased development speed can range from unnoticeable to significant.</Warning>
+In a large app this can slow down development.
 
 <ConfigWhereServer />

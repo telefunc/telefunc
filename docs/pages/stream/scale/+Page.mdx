@@ -16,7 +16,7 @@ Route every `/_telefunc` request from a given client to the same server so chann
 
 Behind a reverse proxy, set Node.js's [`server.keepAliveTimeout`](https://nodejs.org/api/http.html#serverkeepalivetimeout) above your proxy's idle timeout to avoid 502 responses.
 
-### Nginx — `ip_hash`
+### Nginx: `ip_hash`
 
 ```nginx
 # Inside the http block, e.g. /etc/nginx/conf.d/my-app.conf
@@ -51,7 +51,7 @@ server {
 }
 ```
 
-### HAProxy — cookie
+### HAProxy: cookie
 
 ```
 frontend web
@@ -67,7 +67,7 @@ backend telefunc
   server app2 app2:3000 check cookie app2
 ```
 
-### Caddy — `lb_policy cookie`
+### Caddy: `lb_policy cookie`
 
 ```
 # Caddyfile
@@ -83,7 +83,7 @@ example.com {
 
 Add a response header with the server's name. In the browser's network tab, check that `/_telefunc` requests reach the same server, including after going offline briefly and reconnecting.
 
-### AWS ALB — target-group stickiness
+### AWS ALB: target-group stickiness
 
 In the target group's attributes, enable **Stickiness** with type **Load balancer generated cookie**.
 

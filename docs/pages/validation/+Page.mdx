@@ -1,65 +1,160 @@
-import { Link } from '@brillout/docpress'
+import { Link, Tabs } from '@brillout/docpress'
 
-You write `text: string`, but anyone can call your function with anything. There are two things to check: is it text, and is it text you want?
+You wrote `text: string`, but a caller can send anything: a number, an empty text, a whole book. In this chapter you decide what gets in. Your types do the first part, and a schema library such as Zod does the rest.
 
-## Is it the right type?
+## Your types are checked for you
 
-Telefunc checks that for you, using the types you already wrote:
+When you build your app, Telefunc turns the types of your arguments into checks:
 
 ```ts ts-only
-// TodoList.telefunc.ts
+// src/TodoList.telefunc.ts
 // Environment: server
 
 export async function onNewTodo(text: string) {
-  // `text` is a string, whoever is calling
+  // In production, `text` is always a string here
 }
 ```
 
-A call with anything else is refused before your code runs.
+A call with a number is refused before your function runs. You don't write anything for this, and it covers objects, arrays, dates, files and unions too.
 
-> It checks in production. During development, arguments aren't checked unless you set <Link href="/shield-config">`config.shield.dev`</Link>.
+## Add rules with a schema
 
-If you write JavaScript, build without Telefunc's Vite or webpack plugin, or prefer [Zod](https://zod.dev) or another schema library, declare the types with <Link href="/shield">`shield()`</Link>.
+A type can't say "at most 200 characters". A schema can. Wrap your function with <Link href="/shield">`shield()`</Link>, and pass the schema first:
 
-## Is it what you want?
+<Tabs choice={'schemas'} />
 
-Your own rules are plain code. Return what's wrong, and show it in your UI:
-
-```ts
-// SignUpForm.telefunc.ts
+:::Choice{#Zod}
+```ts ts-only
+// src/TodoList.telefunc.ts
 // Environment: server
 
-export async function onFormSubmit(email: string, password: string) {
-  const inputErrors: { email?: string; password?: string } = {}
+import { shield } from 'telefunc'
+import { z } from 'zod'
 
-  if (!email) {
-    inputErrors.email = 'Please enter your email.'
-  } else if (!email.includes('@')) {
-    inputErrors.email = 'Invalid email; make sure to enter a valid email.'
-  }
+const Text = z.string().trim().min(1).max(200)
 
-  if (!password) {
-    inputErrors.password = 'Please enter a password.'
-  } else if (password.length < 8) {
-    inputErrors.password = 'Password must have at least 8 characters.'
-  }
+export const onNewTodo = shield(Text, async (text) => { // [!code highlight]
+  await db.insert(todos).values({ text })
+})
+```
+:::
 
-  if (Object.keys(inputErrors).length > 0) {
-    return { inputErrors }
-  }
+:::Choice{#Valibot}
+```ts ts-only
+// src/TodoList.telefunc.ts
+// Environment: server
 
-  await createUser(email, password)
-  return { inputErrors: null }
+import { shield } from 'telefunc'
+import * as v from 'valibot'
+
+const Text = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(200))
+
+export const onNewTodo = shield(Text, async (text) => { // [!code highlight]
+  await db.insert(todos).values({ text })
+})
+```
+:::
+
+:::Choice{#ArkType}
+```ts ts-only
+// src/TodoList.telefunc.ts
+// Environment: server
+
+import { type } from 'arktype'
+import { shield } from 'telefunc'
+
+const Text = type('string.trim').to('1 <= string <= 200')
+
+export const onNewTodo = shield(Text, async (text) => { // [!code highlight]
+  await db.insert(todos).values({ text })
+})
+```
+:::
+
+Your function gets the parsed value, so `text` is already trimmed. TypeScript takes its type from the schema, and you don't write it twice.
+
+Any library that follows [Standard Schema](https://standardschema.dev) works here. Zod, Valibot and ArkType do.
+
+## Several arguments, and objects
+
+Pass one schema per argument, in the same order:
+
+```ts ts-only
+// src/TodoList.telefunc.ts
+// Environment: server
+
+export const onRename = shield(z.number(), Text, async (id, text) => {
+  // ...
+})
+```
+
+A form is easier to read as an object:
+
+```ts ts-only
+// src/TodoList.telefunc.ts
+// Environment: server
+
+const Todo = z.object({
+  text: Text,
+  due: z.date().optional(),
+  priority: z.enum(['low', 'high']).default('low'),
+})
+
+export const onNewTodo = shield(Todo, async ({ text, due, priority }) => {
+  // ...
+})
+```
+
+Without a schema library, Telefunc's own types do the same for shapes: `shield({ text: shield.type.string }, …)`. See <Link href="/shield#built-in-types" />.
+
+## Show the message in your form
+
+A schema is an ordinary object, so the browser can use the same one. Put it in a file that both sides import:
+
+```ts ts-only
+// src/Todo.ts
+// Environment: server & client
+
+import { z } from 'zod'
+
+export const Text = z.string().trim().min(1, 'Write something first.').max(200, 'Keep it under 200 characters.')
+```
+
+```tsx ts-only
+// src/App.tsx
+// Environment: client
+
+import { Text } from './Todo'
+
+async function add(form: FormData) {
+  const result = Text.safeParse(form.get('text'))
+  if (!result.success) return setError(result.error.issues[0].message)
+  setTodos(await onNewTodo(result.data))
 }
 ```
 
-Expected mistakes are part of your function's result, so return them. Use <Link href="/Abort">`throw Abort()`</Link> for calls that your UI never makes. See <Link href="/error-handling" />.
+People see the message as soon as they press the button, and `shield()` still protects your server from everyone who skips your form.
 
-### Next
+## Rules that need your database
 
-<Link href="/error-handling" />
+"This email is taken" depends on your data, so check it inside the function and return the answer:
+
+```ts ts-only
+// src/SignUp.telefunc.ts
+// Environment: server
+
+export const onSignUp = shield(z.email(), async (email) => {
+  if (await emailExists(email)) {
+    return { error: 'This email is already in use.' }
+  }
+  await createUser(email)
+  return { error: null }
+})
+```
+
+The next chapter shows which problems to return, and which ones to throw.
 
 ## See also
 
 - <Link href="/shield" />
-- <Link href="/permissions" />
+- <Link href="/shield-config" />

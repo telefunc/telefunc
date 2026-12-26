@@ -52,7 +52,7 @@ function TodoList({ userId }: { userId: number }) {
 }
 ```
 
-That's it: each `onAddTodo(text)` call refetches this user's list on every client showing it. Adding a todo for someone else leaves this list alone, and every refetch runs `onGetTodos()` again with your <Link href="/permissions">permission checks</Link>.
+Each `onAddTodo(text)` call refetches this user's list on every client showing it. Adding a todo for someone else leaves this list alone, and every refetch runs `onGetTodos()` again with your <Link href="/permissions">permission checks</Link>.
 
 The same read with Kysely and Prisma 8:
 
@@ -103,7 +103,7 @@ livePrisma(postgres({ contract, pg: pool }), pool)
 livePrisma(sqlite({ contract, path: 'app.db' }), 'app.db')
 ```
 
-> Without a bundler plugin (<Link href="/createClient" />) or `watch()`, add `import '@telefunc/live/wire'` to your client entry.
+Without a bundler plugin (<Link href="/createClient" />) or `watch()`, add `import '@telefunc/live/wire'` to your client entry.
 
 ### Cloudflare Workers
 
@@ -130,7 +130,7 @@ import { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
 export const db = liveDrizzle(drizzle(env.DB))
 ```
 
-> With Kysely, pass the D1 binding: `liveKysely(db, env.DB)`. Give each D1 database with the same tables a name of its own: `liveDrizzle(drizzle(env.TENANT_A), { name: 'tenant-a' })`.
+With Kysely, pass the D1 binding: `liveKysely(db, env.DB)`. Give each D1 database with the same tables a name of its own: `liveDrizzle(drizzle(env.TENANT_A), { name: 'tenant-a' })`.
 
 For Postgres through [Hyperdrive](https://developers.cloudflare.com/hyperdrive/), add [`nodejs_compat`](https://developers.cloudflare.com/hyperdrive/examples/connect-to-postgres/) and your `hyperdrive` binding in place of `d1_databases`, then create the pool inside each telefunction call:
 
@@ -192,7 +192,7 @@ todos.onClose((err) => {
 
 With React, read it with `useSyncExternalStore(todos.onChange, () => todos.data)`.
 
-> To refetch yourself, use `todos.onStale(callback)` in place of `onChange()`: the callback runs once when the result may be stale.
+To refetch yourself, use `todos.onStale(callback)` in place of `onChange()`: the callback runs once when the result may be stale.
 
 ### Derived values
 
@@ -234,7 +234,7 @@ installRedis(new IORedis('redis://localhost:6379'))
 
 On <Link href="/stream/cloudflare">Cloudflare Workers</Link>, cross-instance updates work out of the box without Redis or sticky sessions.
 
-> To use another transport, pass a <Link href="/broadcast-config">`BroadcastTransport`</Link>: `liveDrizzle(db, { transport })`. It can carry entire rows, so keep it between your servers.
+To use another transport, pass a <Link href="/broadcast-config">`BroadcastTransport`</Link>: `liveDrizzle(db, { transport })`. It can carry entire rows, so keep it between your servers.
 
 ## Limitations
 

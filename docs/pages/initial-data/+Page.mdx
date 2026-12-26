@@ -1,14 +1,11 @@
 import { Link } from '@brillout/docpress'
 
-When your server renders a page, its first data comes from your framework:
-- [Next.js Docs > Data Fetching](https://nextjs.org/docs/app/building-your-application/data-fetching)
-- [SvelteKit Docs > Loading data > Universal vs server](https://svelte.dev/docs/kit/load#Universal-vs-server)
-- [vike.dev > Data Fetching](https://vike.dev/data-fetching)
+If your server renders your pages, the data a page starts with comes from your framework, because only the framework can put it into the HTML:
 
-Use Telefunc for everything after that: the next page of a list, a search, a form.
+- [Data fetching in Next.js](https://nextjs.org/docs/app/building-your-application/data-fetching)
+- [Loading data in SvelteKit](https://svelte.dev/docs/kit/load)
+- [Data fetching in Vike](https://vike.dev/data-fetching)
 
-> Only your framework can pass the data it rendered with to the browser.
+Use Telefunc for what happens next: a search, the next page of a list, a form.
 
-### Next
-
-<Link href="/testing" />
+If your app renders in the browser only, a telefunction loads the first data too, like `onLoad()` in <Link href="/start" />.

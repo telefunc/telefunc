@@ -1,202 +1,249 @@
-import { Link, Tabs, Warning } from '@brillout/docpress'
+import { Link, Tabs } from '@brillout/docpress'
 
-Your app runs in two places: the browser and your server. With Telefunc, the browser gets something from the server by calling a function. That's the whole idea, and this page is all you need to use it.
+In this chapter you build a to-do list. The list lives on your server, and the browser reads and changes it by calling functions. It takes about five minutes.
 
-## Add it to your app
+## 1. Install Telefunc
 
-Pick your stack. Each page takes a few minutes:
+Start with a new app:
 
-- <Link href="/next">Next.js</Link>
-- <Link href="/svelte-kit">SvelteKit</Link>
-- <Link href="/vike">Vike</Link>
-- <Link href="/react-router">React Router</Link>
-- <Link href="/Telefunc">Hono, Express, Fastify, Bun, Deno, Cloudflare Workers, or your own server</Link>
+```shell
+npm create vite@latest my-app -- --template react-ts
+cd my-app
+npm install telefunc
+```
 
-There are also examples for <Link href="/nuxt">Nuxt</Link> and <Link href="/react-native">React Native</Link>. With <Link href="/nestjs">NestJS</Link>, or without a bundler, you call your functions through <Link href="/createClient">`createClient()`</Link>.
+If you already have an app that uses [Vite](https://vite.dev), run the last line in it.
 
-> Using another bundler? See <Link href="/install" />.
+On Next.js, SvelteKit, Vike or React Router, the first two steps are a bit different. Follow the page for <Link href="/next">Next.js</Link>, <Link href="/svelte-kit">SvelteKit</Link>, <Link href="/vike">Vike</Link> or <Link href="/react-router">React Router</Link>, then continue here with step 3. If your app has no build plugins at all, jump to <Link href="#without-a-build-plugin" />.
 
-## Your first function
-
-Create a file that ends with `.telefunc.ts`, next to the component that needs it:
+## 2. Add the plugin
 
 ```ts ts-only
-// components/TodoList.telefunc.ts
+// vite.config.ts
+
+import react from '@vitejs/plugin-react'
+import { telefunc } from 'telefunc/vite' // [!code ++]
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [react(), telefunc()], // [!code highlight]
+})
+```
+
+The plugin lets the browser import functions that run on your server. It also answers their calls while you develop, so there's no server to set up yet.
+
+## 3. Write a function for your server {#your-first-function}
+
+Create a file whose name ends with `.telefunc.ts`. Everything in it runs on your server:
+
+```ts ts-only
+// src/TodoList.telefunc.ts
 // Environment: server
 
+const todos = ['Buy milk']
+
+export async function onLoad() {
+  return todos
+}
+
 export async function onNewTodo(text: string) {
-  await db.execute('INSERT INTO todos (text) VALUES (:text)', { text })
-  return await db.execute('SELECT id, text FROM todos')
+  todos.push(text)
+  return todos
 }
 ```
 
-It runs on your server, so it can use your database and your secrets. It's always an `async` function, and we call it a *telefunction*.
+In your real app, this is where you use your database and your secrets. The array keeps the example short.
 
-Now import it in the browser, and call it:
+## 4. Call it from the browser
+
+Import both functions into a component, and call them:
 
 <Tabs choice={'uiFrameworks'} />
 
 :::Choice{#React}
-```jsx
-// components/TodoList.jsx
+```tsx ts-only
+// src/App.tsx
 // Environment: client
 
-import { onNewTodo } from './TodoList.telefunc'
+import { useEffect, useState } from 'react'
+import { onLoad, onNewTodo } from './TodoList.telefunc'
 
-function TodoList() {
-  /** @param {string} text */
-  const onSubmit = async (text) => {
-    const todos = await onNewTodo(text)
-    // ...
+export default function App() {
+  const [todos, setTodos] = useState<string[]>([])
+  useEffect(() => {
+    onLoad().then(setTodos)
+  }, [])
+
+  async function add(form: FormData) {
+    const text = String(form.get('text'))
+    setTodos(await onNewTodo(text)) // [!code highlight]
   }
+
+  return (
+    <form action={add}>
+      <input name="text" placeholder="What needs doing?" />
+      <button>Add</button>
+      <ul>
+        {todos.map((todo, i) => <li key={i}>{todo}</li>)}
+      </ul>
+    </form>
+  )
 }
 ```
 :::
 
 :::Choice{#Vue}
 ```html
-<!-- components/TodoList.vue -->
+<!-- src/App.vue -->
 <!-- Environment: client -->
 
-<!-- ... -->
+<script setup lang="ts">
+import { ref } from 'vue'
+import { onLoad, onNewTodo } from './TodoList.telefunc'
 
-<script>
-import { onNewTodo } from './TodoList.telefunc.js'
+const text = ref('')
+const todos = ref<string[]>([])
+onLoad().then((loaded) => (todos.value = loaded))
 
-export default {
-    methods: {
-        async onSubmit(_event) {
-            this.todoItems = await onNewTodo(this.text)
-        }
-    }
+async function add() {
+  todos.value = await onNewTodo(text.value)
+  text.value = ''
 }
 </script>
+
+<template>
+  <form @submit.prevent="add">
+    <input v-model="text" placeholder="What needs doing?" />
+    <button>Add</button>
+    <ul>
+      <li v-for="todo in todos">{{ todo }}</li>
+    </ul>
+  </form>
+</template>
 ```
 :::
 
 :::Choice{#Solid}
-```jsx
-// components/TodoList.jsx
+```tsx ts-only
+// src/App.tsx
 // Environment: client
 
-import { onNewTodo } from './TodoList.telefunc'
+import { createSignal, For } from 'solid-js'
+import { onLoad, onNewTodo } from './TodoList.telefunc'
 
-function TodoList() {
-  /** @param {string} text */
-  const onSubmit = async (text) => {
-    const todos = await onNewTodo(text)
-    // ...
+export default function App() {
+  const [text, setText] = createSignal('')
+  const [todos, setTodos] = createSignal<string[]>([])
+  onLoad().then((loaded) => setTodos(loaded))
+
+  async function add(event: SubmitEvent) {
+    event.preventDefault()
+    setTodos(await onNewTodo(text())) // [!code highlight]
+    setText('')
   }
+
+  return (
+    <form onSubmit={add}>
+      <input value={text()} onInput={(e) => setText(e.target.value)} placeholder="What needs doing?" />
+      <button>Add</button>
+      <ul>
+        <For each={todos()}>{(todo) => <li>{todo}</li>}</For>
+      </ul>
+    </form>
+  )
 }
 ```
 :::
 
 :::Choice{#Svelte}
 ```html
-<!-- src/routes/TodoList.svelte -->
+<!-- src/App.svelte -->
 <!-- Environment: client -->
 
-<script>
-import { onNewTodo } from './TodoList.telefunc'
+<script lang="ts">
+import { onLoad, onNewTodo } from './TodoList.telefunc'
 
-/** @param {string} text */
-const onSubmit = async (text) => {
-    const todos = await onNewTodo(text)
-    // ...
+let text = $state('')
+let todos = $state<string[]>([])
+onLoad().then((loaded) => (todos = loaded))
+
+async function add(event: SubmitEvent) {
+  event.preventDefault()
+  todos = await onNewTodo(text)
+  text = ''
 }
 </script>
+
+<form onsubmit={add}>
+  <input bind:value={text} placeholder="What needs doing?" />
+  <button>Add</button>
+  <ul>
+    {#each todos as todo}
+      <li>{todo}</li>
+    {/each}
+  </ul>
+</form>
 ```
 :::
 
-That's it: no route, no `fetch()`, and no types to copy. Change what it takes or returns, and your editor shows you what to update.
+`onNewTodo()` looks like a local function, and your editor knows its types. When you call it, Telefunc sends the text to your server, runs the function there, and gives you what it returns. A function like this is called a *telefunction*.
 
-> Name it after what happened in the UI, such as `onNewTodo`. Write one for each thing your UI does, and it stays small. See <Link href="/best-practices" />.
+## 5. Try it
 
-## Say who may call it
+```shell
+npm run dev
+```
 
-<Warning>
-  **Telefunctions are public.** Anyone can call them, even without your UI. Check who's calling at the top of the function.
-</Warning>
+Open the app and add a to-do. Then reload the page: it's still there, because the list is on the server.
 
-Tell Telefunc who's signed in, once, where you added it to your server:
+Now change `text: string` to `text: number` in `TodoList.telefunc.ts`. Your editor marks the call in the component, because both sides share one type. Change it back, and you're ready for the next chapter.
 
-```ts
+## Without a build plugin
+
+Telefunc also works without a plugin: in a <Link href="/react-native">React Native</Link> or <Link href="/nestjs">NestJS</Link> app, or with a bundler it doesn't know. You put your functions in an object and hand it to your server:
+
+```ts ts-only
 // server.ts
 // Environment: server
 
-const response = await telefunc.serve({
-  request,
-  context: {
-    user: await getUser(request),
-  },
+import { serve } from '@hono/node-server'
+import { Hono } from 'hono'
+import { shield } from 'telefunc'
+import { Telefunc } from 'telefunc/node'
+import { z } from 'zod'
+
+const todos = ['Buy milk']
+
+const telefunctions = {
+  onLoad: async () => todos,
+  onNewTodo: shield(z.string(), async (text) => {
+    todos.push(text)
+    return todos
+  }),
+}
+export type Telefunctions = typeof telefunctions // [!code highlight]
+
+const app = new Hono()
+const telefunc = new Telefunc({ telefunctions })
+app.all('/_telefunc', async (c) => {
+  const response = await telefunc.serve({ request: c.req.raw })
+  return response ?? c.notFound()
 })
+serve({ fetch: app.fetch, port: 3000 })
 ```
 
-> On Cloudflare Workers, pass it to `new Telefunc()`. See <Link href="/stream/cloudflare#context" />.
-
-Then read it in any telefunction with <Link href="/getContext">`getContext()`</Link>, and refuse the call with <Link href="/Abort">`throw Abort()`</Link>:
+In the browser, <Link href="/createClient">`createClient()`</Link> gives you the same functions, with their types:
 
 ```ts ts-only
-// components/TodoList.telefunc.ts
-// Environment: server
+// api.ts
+// Environment: client
 
-import { Abort, getContext } from 'telefunc'
+import { createClient } from 'telefunc/client'
+import type { Telefunctions } from './server'
 
-export async function onNewTodo(text: string) {
-  const { user } = getContext()
-  if (!user) throw Abort() // [!code highlight]
+export const api = createClient<Telefunctions>()
 
-  await db.execute(
-    'INSERT INTO todos (text, authorId) VALUES (:text, :authorId)',
-    { text, authorId: user.id },
-  )
-}
+const todos = await api.onNewTodo('Send the invoice')
 ```
 
-A permission is an `if`. To send people to your login page, or to share a check between functions, see <Link href="/permissions" />.
-
-## What about wrong arguments?
-
-You wrote `text: string`, and in production Telefunc checks it on every call. A call with a number never reaches your code. See <Link href="/validation" />.
-
-Your own rules are plain code:
-
-```ts ts-only
-// components/TodoList.telefunc.ts
-// Environment: server
-
-export async function onNewTodo(text: string) {
-  if (text.length > 200) {
-    return { errorMessage: 'Your to-do is too long (200 characters max).' }
-  }
-  // ...
-}
-```
-
-## Make it live
-
-So far, the browser asks and the server answers. The same function can return something that stays in sync:
-
-| You want | Return |
-|---|---|
-| Database rows that update by themselves | <Link href="/live">A live query</Link> |
-| Who's here, messages and cursors | <Link href="/room">A room</Link> |
-| Text that people write together | <Link href="/yjs">A shared document</Link> |
-| An answer while it's being written | <Link href="/stream">A stream</Link> |
-
-To see them all in one app, play with the <Link href="/demos/kanban">Kanban board</Link>.
-
-## Good to know
-
-- For the data of the first page your server renders, use your framework's data loading. See <Link href="/initial-data" />.
-- To see what happens during a call, read <Link href="/how-it-works" />.
-
-### Next
-
-<Link href="/how-it-works" />
-
-## See also
-
-- <Link href="/getContext" />
-- <Link href="/permissions" />
-- <Link href="/validation" />
+Everything else in these docs works the same way with both. The one difference: without the plugin, you describe the arguments with <Link href="/shield">`shield()`</Link>, as `onNewTodo` does here.

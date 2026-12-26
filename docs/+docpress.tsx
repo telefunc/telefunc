@@ -82,6 +82,10 @@ const config: Config = {
       choices: ['React', 'Vue', 'Solid', 'Svelte'],
       default: 'React',
     },
+    schemas: {
+      choices: ['Zod', 'Valibot', 'ArkType'],
+      default: 'Zod',
+    },
   },
 
   navMaxWidth: 950 + 20 * 2,

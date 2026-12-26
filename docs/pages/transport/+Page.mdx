@@ -12,7 +12,7 @@ Telefunc has two transport settings that control which network protocol is used 
 | `config.stream.transport` | Streaming (<Link href="/stream#async-generator"><code>AsyncGenerator</code></Link>, <Link href="/stream#readable-stream"><code>ReadableStream</code></Link>, <Link href="/stream#multiple-promise"><code>Promise</code></Link>) |
 | `config.channel.transports` | <Link href="/channel"><code>new Channel()</code></Link> (<Link href="/channel#new-broadcastchannel"><code>new BroadcastChannel()</code></Link>, <Link href="/stream#callback">callbacks</Link>) |
 
-> These settings only affect <Link href="/stream">streams</Link> — plain telefunction calls are always `text/plain` JSON.
+Calls that return plain data always use one HTTP request. These settings are for <Link href="/stream">streams</Link>.
 
 ```js
 // Environment: client
@@ -23,9 +23,7 @@ config.stream.transport = 'binary-inline' // default
 config.channel.transports = ['sse', 'ws'] // default
 ```
 
-> These are **client-side** configs — separate from the following **server-side** settings:
-> - <Link href="/channel-config">`config.channel`</Link>: reconnect timeout, memory limit and allowed WebSocket origins
-> - <Link href="/broadcast-config">`config.broadcast.transport`</Link>: connect Broadcast to your own broker
+You set these in the browser. On the server, there's <Link href="/channel-config">`config.channel`</Link> for timeouts, memory and allowed origins, and <Link href="/broadcast-config">`config.broadcast.transport`</Link> for your own broker.
 
 <ConfigWhereClient />
 
@@ -53,7 +51,7 @@ Controls how streaming values are delivered over HTTP.
 
 ### When to use what
 
-- **Start with `'binary-inline'`** — it's the fastest and works in most setups.
+- **Start with `'binary-inline'`**. It's the fastest and works in most setups.
 - **Switch to `'sse-inline'`** if a proxy or CDN buffers binary HTTP responses but passes SSE events through without buffering.
 - **Use `'channel'`** when you want streamed values to reconnect automatically after a dropped connection (just as <Link href="/channel">Telefunc channels</Link> do).
 
@@ -67,9 +65,9 @@ Set the network protocol used by <Link href="/channel"><code>new Channel()</code
 | `'sse'` | HTTP requests + SSE stream.<br/><small>No extra server setup: works with both <Link href="/Telefunc">`new Telefunc()`</Link> and <Link href="/serve">`serve()`</Link></small>. |
 | `'ws'` | Multiplexed WebSocket.<br/><small>Extra server setup: works only with <Link href="/Telefunc">`new Telefunc()`</Link> (it supports WebSocket whereas <Link href="/serve">`serve()`</Link> doesn't)</small>. |
 
-The client default is `['sse', 'ws']` — start on SSE, then upgrade to WebSocket if possible. SSE is supported out-of-the-box, while WebSocket is supported if you set up your server via <Link href="/Telefunc">`new Telefunc()`</Link> (instead of <Link href="/serve">`serve()`</Link>).
+The client default is `['sse', 'ws']`: start on SSE, then upgrade to WebSocket if possible. SSE is supported without setup, while WebSocket is supported if you set up your server via <Link href="/Telefunc">`new Telefunc()`</Link> (instead of <Link href="/serve">`serve()`</Link>).
 
-> The client starts on SSE and upgrades to WebSocket in the background.
+The client starts on SSE and upgrades to WebSocket in the background.
 
 All channels share a single multiplexed connection per server URL, so opening many channels doesn't open many connections.
 
@@ -84,7 +82,7 @@ All channels share a single multiplexed connection per server URL, so opening ma
 
 ### When to use what
 
-- **Start with `'sse'`** — it works everywhere out-of-the-box.
+- **Start with `'sse'`**. It works everywhere without setup.
 - **Use `'ws'`** for high-frequency, real-time traffic that benefits from a full-duplex connection.
 
 ### WebSocket
@@ -101,8 +99,7 @@ import { config } from 'telefunc'
 config.channel.allowedOrigins = ['https://app.example.com']
 ```
 
-> A leading `*.` matches one subdomain level, e.g. `'https://*.example.com'`.
-
+A leading `*.` matches one subdomain level, e.g. `'https://*.example.com'`.
 
 
 ## Recommended setup
@@ -136,8 +133,6 @@ for await (const message of gen) {
   console.log(message)
 }
 ```
-
-
 
 
 ## See also

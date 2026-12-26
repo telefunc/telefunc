@@ -1,0 +1,8 @@
+```ts ts-only hide-menu
+export const onInvite = shield(
+  z.string().email(),
+  async (email) => {
+    await sendInvite(email)
+  },
+)
+```

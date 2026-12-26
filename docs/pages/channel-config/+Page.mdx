@@ -20,15 +20,13 @@ config.channel = {
 }
 ```
 
-> This is the **server-side** `config.channel` — a separate object from the **client-side** <Link href="/transport"><code>config.channel.transports</code></Link> (`telefunc/client`).
+`maxMemory` defaults to 25% of available process memory (`64 MiB` on Cloudflare), shared across all open channels. `maxChannelMemory` caps a single channel (`'320m'` by default). When a channel's buffer is full, `send()` waits for room; calling `send()` again without awaiting it, or sending a single message larger than the budget, rejects with `ChannelOverflowError` and leaves the channel open.
 
-> `maxMemory` defaults to 25% of available process memory (`64 MiB` on Cloudflare), shared across all open channels. `maxChannelMemory` caps a single channel (`'320m'` by default). When a channel's buffer is full, `send()` waits for room; calling `send()` again without awaiting it, or sending a single message larger than the budget, rejects with `ChannelOverflowError` and leaves the channel open.
-
-> **What to tune**: the defaults suit typical stream use cases; tune these only if you run into one of the issues below:
-> - Slow/flaky clients dropping with `NetworkError` (`isChannel: true`) → raise `reconnectTimeout`.
-> - `ChannelOverflowError` → `await` your `send()` calls for backpressure, or raise `maxChannelMemory` / `maxMemory` for larger messages.
-> - Want to use less memory → lower `maxMemory`.
-> - Cross-origin WebSocket clients → see <Link href="/transport#websocket" />.
+**What to tune**: the defaults suit typical stream use cases; tune these only if you run into one of the issues below:
+- Slow/flaky clients dropping with `NetworkError` (`isChannel: true`) → raise `reconnectTimeout`.
+- `ChannelOverflowError` → `await` your `send()` calls for backpressure, or raise `maxChannelMemory` / `maxMemory` for larger messages.
+- Want to use less memory → lower `maxMemory`.
+- Cross-origin WebSocket clients → see <Link href="/transport#websocket" />.
 
 <ConfigWhereServer />
 

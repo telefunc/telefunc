@@ -7,13 +7,13 @@ import { AnswerDemo } from './AnswerDemo'
 import { BoardDemo } from './BoardDemo'
 import { DocumentDemo } from './DocumentDemo'
 import { morph } from './morph'
-import { OrdersDemo } from './OrdersDemo'
+import { ShopDemo } from './ShopDemo'
 import './demo.css'
 
 const demos = [
   { name: 'Board', hint: 'Drag a card, or click it to open it.', Demo: BoardDemo },
   { name: 'Document', hint: 'Write or select. Both screens show it.', Demo: DocumentDemo },
-  { name: 'Live data', hint: 'Place an order. Both screens count it.', Demo: OrdersDemo },
+  { name: 'Live data', hint: 'Buy the lamp, or ship an order. The other screen follows.', Demo: ShopDemo },
   { name: 'AI answer', hint: 'Press Ask. Both screens show the answer.', Demo: AnswerDemo },
 ]
 const DOCUMENT = 1

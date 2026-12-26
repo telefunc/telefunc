@@ -1,6 +1,6 @@
 import { Link } from '@brillout/docpress'
 
-There are two good ways to connect a frontend to a server. Which one fits depends on a single question: **who uses your API?**
+Which kind of API you need depends on who uses it:
 
 | Who uses it | What helps them | Use |
 |---|---|---|
@@ -26,16 +26,12 @@ There's no schema to design first. The function's types are the contract, and yo
 
 Someone else's app can't change on the day you do. It needs an API that's general, documented and stable, and that's what REST and GraphQL are for.
 
-> A good sign that you need one: you're about to write documentation for it.
+You need one when you're about to write documentation for it.
 
 ## Both
 
-Many apps start with their own frontend, and open an API later. You don't have to choose now: a telefunction is a function, so your REST route can call the same code when you need it.
+Many apps start with their own frontend, and open an API later. A telefunction and a REST route can call the same code, so you can add the route on the day someone asks for it.
 
-## RPC
+## The name for this
 
-Calling a function that runs on another computer as if it ran on yours is called a [remote procedure call](https://en.wikipedia.org/wiki/Remote_procedure_call), or RPC. Telefunc is an RPC library, and other names you may meet for this are "remote functions" and "server functions".
-
-### Next
-
-<Link href="/live" />
+Calling a function that runs on another computer is called a [remote procedure call](https://en.wikipedia.org/wiki/Remote_procedure_call), or RPC. "Remote functions" and "server functions" mean the same. Telefunc is an RPC library.

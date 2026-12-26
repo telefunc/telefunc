@@ -4,11 +4,36 @@ import React, { useRef } from 'react'
 import { sendSignal } from './signal/signal'
 
 const features = [
-  { name: 'Live data', text: 'When something changes in your database, everyone sees it.', href: '/live' },
-  { name: 'Presence', text: 'Show who’s online, where they’re pointing and what they’re doing.', href: '/room' },
-  { name: 'Shared documents', text: 'People write in the same text at the same time.', href: '/yjs' },
-  { name: 'AI answers', text: 'Show each word as soon as it’s written.', href: '/stream' },
-  { name: 'Files', text: 'Send files both ways, and show the progress.', href: '/file-upload' },
+  {
+    name: 'Live queries',
+    text: 'Every open page follows your database.',
+    href: '/live',
+  },
+  {
+    name: 'Rooms',
+    text: 'Chat, live cursors, voice and games, with everyone in one place.',
+    href: '/room',
+  },
+  {
+    name: 'Shared documents',
+    text: 'Several people write in one text, and no change gets lost.',
+    href: '/yjs',
+  },
+  {
+    name: 'Streams',
+    text: 'Show an AI answer or a report while it’s being made.',
+    href: '/stream',
+  },
+  {
+    name: 'Channels',
+    text: 'An open line between browser and server, in both directions.',
+    href: '/channel',
+  },
+  {
+    name: 'Files',
+    text: 'Upload and download large files, and show the progress.',
+    href: '/file-upload',
+  },
 ]
 
 function Features() {

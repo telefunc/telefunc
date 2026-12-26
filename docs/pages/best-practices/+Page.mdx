@@ -1,62 +1,52 @@
-import { Link, Warning } from '@brillout/docpress'
+import { Link } from '@brillout/docpress'
 
-Telefunctions stay simple when each one does a single job for a single place in your UI. These habits keep them that way.
+An app with a hundred telefunctions stays easy to change when each one has a single job. These habits get you there.
 
-## One function for each thing that happens
+## Write one function for each event
 
-A click, a form that's sent, a page that opens: write one telefunction for each. It gets what that moment knows, and returns what that component shows.
+A click, a form that's sent, a page that opens: each gets its own telefunction, named after what happened.
 
-```ts
-// TodoList.telefunc.ts
+```ts ts-only
+// src/TodoList.telefunc.ts
 // Environment: server
 
-// ✅ Made for one button
-export async function onMarkAllDone() {
+export async function onCompleteAll() {
   // ...
 }
+```
 
-// ❌ Made for everything: which columns, whose rows, and who may do that?
+Compare it with a general one:
+
+```ts ts-only
 export async function updateTodos(filter: Filter, changes: Partial<Todo>) {
-  // ...
+  // Whose to-dos? Which columns? Who may change which?
 }
 ```
 
-The first one needs a single permission check, and nobody can use it for anything else.
+The first has one permission to check. The second lets the caller decide what happens, so you'd have to check every combination.
 
-### Naming convention
+Telefunc expects names that start with `on`, and reminds you when one doesn't. You can <Link href="/disableNamingConvention">turn that off</Link>.
 
-Name a telefunction after what happened: `onNewTodo`, `onMarkAllDone`. The name reminds you that it belongs to one place in your UI.
+## Keep it next to its component
 
-> Telefunc shows a warning for other names. To turn it off, set <Link href="/disableNamingConvention">`config.disableNamingConvention`</Link>.
-
-## Keep it next to your component
-
-Put `TodoList.telefunc.ts` next to `TodoList.tsx`. When one changes, the other is right there. Deploy both together, so they always match.
-
-A `.telefunc.ts` file exports telefunctions only. Put what both sides share in another file:
-
-```ts
-// email.ts
-
-export const isValidEmail = (email: string) => /^\S+@\S+\.\S+$/.test(email)
+```
+src/
+├── TodoList.tsx
+├── TodoList.telefunc.ts
+├── SignUp.tsx
+└── SignUp.telefunc.ts
 ```
 
-## Check who's calling, first
+When you change one, the other is right there. A `.telefunc.ts` file exports telefunctions only, so put what both sides use, such as a schema, in a file of its own.
 
-<Warning>
-  Telefunctions are public: anyone can call them, even without your UI.
-</Warning>
+## Start with who's calling
 
-Start each one with its permission check, and move a check you repeat into a function. See <Link href="/permissions" />.
+Make the permission check the first line, even for a function that only your admin page uses. Anyone can call it. See <Link href="/permissions" />.
 
 ## Return what the user can fix
 
-If an email is taken, return that, and show it in the form. Throw only when something is wrong with the call itself. See <Link href="/error-handling" />.
+A taken name is an answer, so return it. Throw when the call itself is wrong. See <Link href="/error-handling" />.
 
-## Several apps
+## Share code between functions, not functions between screens
 
-If you have a web app and an admin app, give each its own telefunctions, and share the code that they call. Each app then gets exactly what it needs.
-
-### Next
-
-<Link href="/schemaless" />
+If your web app and your admin panel both create users, let each have its own telefunction, and let both call the same `createUser()`. Each screen then gets what it needs, and you change one without breaking the other.

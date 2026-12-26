@@ -5,7 +5,7 @@ import { TelefuncStreamBeta } from '../../components'
 
 A file is an argument like any other. Pass the [`File`](https://developer.mozilla.org/en-US/docs/Web/API/File) your user picked, or any [`Blob`](https://developer.mozilla.org/en-US/docs/Web/API/Blob): one, several, or next to other arguments.
 
-> For large files, choose how they're sent and read: see <Link href="#streaming-strategies" /> and <Link href="#reading-strategies" />.
+For large files, choose how they're sent and read: see <Link href="#streaming-strategies" /> and <Link href="#reading-strategies" />.
 
 ## Example: basic
 
@@ -112,10 +112,10 @@ Passing a `File` / `Blob` argument is one of several ways to move binary data wi
 
 | Method | Backpressure | Best for |
 |---|---|---|
-| `File` / `Blob` argument | TCP-level | Finite uploads — files, images, CSV imports |
-| <Link href="/stream#readable-stream"><code>ReadableStream</code></Link> argument | Yes | Long-lived streams — video feed, sensor data, continuous audio |
-| <Link href="/channel#binary-data"><code>new Channel().sendBinary()</code></Link> | <Link href="/channel#backpressure">Opt-in</Link> — `await` each send | Low-latency frames — skip the `await` for fire-and-forget |
-| <Link href="/channel#new-broadcastchannel"><code>new BroadcastChannel().publishBinary()</code></Link> | Publish-side only | Broadcast binary — video to multiple subscribers |
+| `File` / `Blob` argument | TCP-level | Finite uploads: files, images, CSV imports |
+| <Link href="/stream#readable-stream"><code>ReadableStream</code></Link> argument | Yes | Long-lived streams: video feed, sensor data, continuous audio |
+| <Link href="/channel#binary-data"><code>new Channel().sendBinary()</code></Link> | <Link href="/channel#backpressure">Opt-in</Link>: `await` each send | Low-latency frames: skip the `await` for fire-and-forget |
+| <Link href="/channel#new-broadcastchannel"><code>new BroadcastChannel().publishBinary()</code></Link> | Publish-side only | Broadcast binary: video to multiple subscribers |
 
 
 ## Reading strategies
@@ -130,7 +130,7 @@ Each file argument is a standard [`File`](https://developer.mozilla.org/en-US/do
 | `file.arrayBuffer()` | Full file in memory | Process entire file at once |
 | `file.text()` | Full file in memory | Read text content |
 
-> For large files, always use `file.stream()` — memory stays constant regardless of file size.
+For large files, use `file.stream()`. It never holds the whole file in memory.
 
 
 ## Error handling
@@ -145,7 +145,7 @@ https://github.com/telefunc/telefunc/pull/406#issuecomment-4836969446
 
 ### Cancelling
 
-You can cancel a file upload at anytime with <Link href="/close">`close()`</Link> — you can then use the <Link href="/onClose">`onClose()` hook</Link> (server-side) to clear resources.
+You can cancel a file upload at any time with <Link href="/close">`close()`</Link>. You can then use the <Link href="/onClose">`onClose()` hook</Link> (server-side) to clear resources.
 
 ```tsx
 // Upload.tsx
@@ -185,20 +185,20 @@ export async function onUpload(file: File) => void) {
 }
 ```
 
-> You only need `onClose()` to release a resource that won't free itself (a write stream, a temp file, a DB transaction). If you `pipeTo` a destination (`file.stream().pipeTo(dest)`), it's automatically cancelled — no cleanup needed.
+A stream that you pipe somewhere (`file.stream().pipeTo(dest)`) is cancelled for you. Use `onClose()` for a temporary file or a database transaction.
 
 */}
 
 
 ## Limitations
 
-File bytes flow directly from the HTTP stream to your code with zero internal buffering. This makes uploads memory-efficient — but there are two trade-offs:
+File bytes flow directly from the HTTP stream to your code with zero internal buffering. This keeps memory use low, with two trade-offs:
 
 ### One-shot reads
 
-Each file can only be read once — calling `.stream()`, `.text()`, or `.arrayBuffer()` a second time throws.
+Each file can only be read once. Calling `.stream()`, `.text()`, or `.arrayBuffer()` a second time throws.
 
-> If you need the data more than once, buffer it into a variable first.
+To read the data twice, keep it in a variable.
 
 ### Read in order
 
@@ -209,17 +209,17 @@ Multiple file arguments must be read in signature order:
 await file1.text()
 await file2.text()
 
-// ❌ Out of order — file1 is discarded
+// ❌ Out of order: file1 is discarded
 await file2.text()
 await file1.text()
 ```
 
-> All files of a single call share one forward-only HTTP stream. Reading `file2` before `file1` would require buffering `file1` in memory.
+The files of one call arrive one after the other, so read `file1` before `file2`.
 
-You can start reads concurrently — they stream in the correct order automatically:
+You can start reads concurrently, and they stream in the correct order automatically:
 
 ```js
-// ✅ Works — both start in parallel, streamed in order
+// ✅ Works: both start in parallel, streamed in order
 await Promise.all([
   file1.stream().pipeTo(dest1),
   file2.stream().pipeTo(dest2),
@@ -229,17 +229,15 @@ await Promise.all([
 
 ## How it works
 
-> You can skip this section — read it only if you're curious.
-
-Telefunc uses a custom binary protocol — no multipart/form-data, no internal buffering.
+Telefunc uses a custom binary protocol, without multipart/form-data or internal buffering.
 
 1. The client serializes the call into a binary request: metadata first, followed by raw file bytes.
 2. The server parses metadata and creates lazy `File`/`Blob` objects that **reference the HTTP body stream** without reading it.
 3. When your telefunction calls `file.stream()`, bytes are pulled directly from the HTTP stream on demand.
 
-File bytes only flow through memory when you read them — and if you stream to disk, memory consumption is constant regardless of file size.
+File bytes only flow through memory when you read them. If you stream to disk, memory use stays the same whatever the file size.
 
-> When a call contains files, Telefunc automatically switches from JSON to a binary format that streams file bytes without buffering.
+When a call contains files, Telefunc automatically switches from JSON to a binary format that streams file bytes without buffering.
 
 
 ## See also

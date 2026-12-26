@@ -47,12 +47,6 @@ const headings = [
   },
   {
     level: 2,
-    title: 'Get started',
-    url: '/start',
-    sectionTitles: ['Your first function'],
-  },
-  {
-    level: 2,
     title: 'How it works',
     url: '/how-it-works',
   },
@@ -63,13 +57,24 @@ const headings = [
   },
   {
     level: 4,
-    title: 'The basics',
+    title: 'Build an app',
+  },
+  {
+    level: 2,
+    title: 'Get started',
+    url: '/start',
+    sectionTitles: ['Without a build plugin'],
+  },
+  {
+    level: 2,
+    title: 'Connect your server',
+    url: '/server-integration',
   },
   {
     level: 2,
     title: 'Permissions',
     url: '/permissions',
-    sectionTitles: ['Write a check once'],
+    sectionTitles: ['Write the check once'],
   },
   {
     level: 2,
@@ -83,6 +88,20 @@ const headings = [
   },
   {
     level: 2,
+    title: 'Make it live',
+    url: '/realtime',
+  },
+  {
+    level: 4,
+    title: 'Everyday work',
+  },
+  {
+    level: 2,
+    title: 'Best practices',
+    url: '/best-practices',
+  },
+  {
+    level: 2,
     title: 'Initial data',
     url: '/initial-data',
   },
@@ -90,15 +109,6 @@ const headings = [
     level: 2,
     title: 'Testing',
     url: '/testing',
-  },
-  {
-    level: 4,
-    title: 'Go deeper',
-  },
-  {
-    level: 2,
-    title: 'Best practices',
-    url: '/best-practices',
   },
   {
     level: 2,
@@ -215,11 +225,6 @@ const headings = [
     title: 'Integrations',
     titleIcon: iconPlug,
     color: '#ff9d2e',
-  },
-  {
-    level: 2,
-    title: 'Server',
-    url: '/server-integration',
   },
   {
     level: 4,

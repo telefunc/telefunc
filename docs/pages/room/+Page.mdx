@@ -13,9 +13,7 @@ Some things matter only while people are together: who's here, where their curso
 npm install @telefunc/room
 ```
 
-That's it. It also works on <Link href="/stream/cloudflare">Cloudflare Workers</Link>.
-
-> Not using Telefunc's bundler plugin? See <Link href="/install#add-on-packages" />.
+It also works on <Link href="/stream/cloudflare">Cloudflare Workers</Link>.
 
 ## Create and join a room
 
@@ -52,7 +50,7 @@ const me = await room.join({ meta: { name: 'Alice' } })
 await me.publish({ text: 'hello' })
 ```
 
-That's it. Open the page in a second tab, and the first one prints `Alice hello` again.
+Open the page in a second tab, and the first one prints `Alice hello` again.
 
 - **To watch without taking part,** skip `join()`.
 - **What you don't allow is refused.** Here, the page can join and publish, and nothing else. See <Link href="#control-who-can-join-and-post" />.
@@ -116,7 +114,7 @@ room.onJoin(follow)
 await me.publish({ text: 'hello' })
 ```
 
-> Join with `selfDelivery: false` to skip your own publishes. To read default-track messages and binary frames in a loop, use `for await (const { type, data, info } of room.messages())`.
+Join with `selfDelivery: false` to skip your own publishes. To read default-track messages and binary frames in a loop, use `for await (const { type, data, info } of room.messages())`.
 
 Use a named track for updates with their own audience, such as a game's moves. Where only the latest value matters, set `lossy: true`:
 
@@ -128,7 +126,7 @@ room.subscribe((position, { from }) => moveShip(from.id, position), { track: 'sh
 onShipMove((position) => me.publish(position, { track: 'ship', lossy: true }))
 ```
 
-> A replaced publish shares the newer publish's result. On Cloudflare, a lossy publish dropped before commit rejects with `RoomError` code `PUBLISH_DROPPED`.
+A replaced publish shares the newer publish's result. On Cloudflare, a lossy publish dropped before commit rejects with `RoomError` code `PUBLISH_DROPPED`.
 
 For cursors and selections, use <Link href="#show-cursors-and-selections">presence</Link>.
 
@@ -205,7 +203,7 @@ const other = room.getParticipants().find((p) => p.id !== me.id)
 if (other) console.log(await me.send(other, { move: 'e4' }, { ack: true }))
 ```
 
-> Private messages are delivered at most once. Use <Link href="#roomerror">`RoomError.code`</Link> to handle an unanswered send.
+Private messages are delivered at most once. Use <Link href="#roomerror">`RoomError.code`</Link> to handle an unanswered send.
 
 ## Send from the server
 
@@ -254,7 +252,7 @@ export async function onJoinChat(roomId: string) {
 
 Allow an action with `true`, or with a function that returns `true` for what you allow. Here, the page can't join under another name or change its own, because `join` and `meta` are left out. To tell the client why you refuse, `throw Abort(reason)`.
 
-> Permissions are for pages. Your server code needs none: it can always call `room.join()`, `Room.publish()` and `Room.send()`, and act as a participant it joined.
+Permissions are for pages. Your server code needs none: it can always call `room.join()`, `Room.publish()` and `Room.send()`, and act as a participant it joined.
 
 <Warning>Use the server-set `identity` to check permissions. Clients choose their `meta` when you allow `join`, and edit it when you allow `meta`.</Warning>
 
@@ -359,7 +357,7 @@ me.onChange(updateCamera)
 
 Each entry gives the track, its `watchers`, and a `watcherCount` that includes viewers who did not join. The array stays the same until its contents change, so React can read it with `useSyncExternalStore(me.onChange, () => me.demand)`.
 
-> For large video calls or audiences, use a WebRTC media server (SFU) for the video and Room for chat and signaling. See [telefunc#449](https://github.com/telefunc/telefunc/issues/449).
+For large video calls or audiences, use a WebRTC media server (SFU) for the video and Room for chat and signaling. See [telefunc#449](https://github.com/telefunc/telefunc/issues/449).
 
 ## Give late joiners the current state
 
@@ -485,7 +483,7 @@ Pass `meta` and the timeouts from <Link href="/room-config" /> in the room optio
 
 When you send to one participant, you get a `{ seq, timestamp }` receipt. Sending to an identity returns a list of receipts, one per participant reached.
 
-> Pass `tail: true` to `Room.get()` or `Room.getOrCreate()` to hold recent room messages for up to 60 seconds while preparing the response. Return the room before those 60 seconds expire to give the client another 60 seconds for its first `subscribe()`. Held messages count toward the <Link href="/channel-config">channel memory budget</Link> (`config.channel.maxMemory` and `config.channel.maxChannelMemory`): when it runs out, the room drops the oldest ones and logs it.
+Pass `tail: true` to `Room.get()` or `Room.getOrCreate()` to hold recent room messages for up to 60 seconds while preparing the response. Return the room before those 60 seconds expire to give the client another 60 seconds for its first `subscribe()`. Held messages count toward the <Link href="/channel-config">channel memory budget</Link> (`config.channel.maxMemory` and `config.channel.maxChannelMemory`): when it runs out, the room drops the oldest ones and logs it.
 
 ### `room`
 
@@ -511,7 +509,7 @@ The `onClose()` callback receives `cause.type` of `'closed'` when the room close
 
 Properties: `id`, `meta`, `count`, `isEmpty`, `isClosed`.
 
-> The room stays current in the browser while connected. On the server, it stays current while you listen or have joined. Call `Room.get()` for a fresh snapshot.
+The room stays current in the browser while connected. On the server, it stays current while you listen or have joined. Call `Room.get()` for a fresh snapshot.
 
 ### `me`
 

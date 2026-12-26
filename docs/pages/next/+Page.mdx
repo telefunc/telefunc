@@ -8,7 +8,7 @@ Using Telefunc with [Next.js](https://nextjs.org).
 npm install telefunc
 ```
 
-## 2. Next.js config
+## 2. Add the plugin
 
 ```ts
 // next.config.ts
@@ -22,9 +22,9 @@ nextConfig = withTelefunc(nextConfig)
 export default nextConfig
 ```
 
-## 3. Add Telefunc middleware
+## 3. Add the route
 
-The Telefunc middleware intercepts and executes telefunction calls. This is also your opportunity to set any data you'd like available in the Telefunc request context. For more info, see <Link href="/getContext" />.
+This route receives the calls from the browser and runs your functions. To tell them who is calling, see <Link href="/server-integration" />.
 
 ```ts
 // app/api/telefunc/route.ts
@@ -42,9 +42,9 @@ async function handler(request: Request) {
 export { handler as GET, handler as POST }
 ```
 
-## 4. Client config
+## 4. Tell the browser where it is
 
-Since the route handler is at `/api/telefunc` instead of the default `/_telefunc`, set the client-side URL using a `'use client'` provider:
+The browser calls `/_telefunc` by default. Your route is at `/api/telefunc`, so set that URL in a client component, and wrap your app in it:
 
 ```tsx
 // app/client-providers.tsx

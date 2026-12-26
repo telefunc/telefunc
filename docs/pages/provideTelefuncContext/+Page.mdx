@@ -17,12 +17,10 @@ const { todoItems } = await provideTelefuncContext(context, () => {
 })
 ```
 
-> You can also pass `context` directly to `telefunc.serve({ request, context })` — see <Link href="/getContext#provide" />.
-
 
 ## Middleware
 
-Wrap your request handler in `provideTelefuncContext(context, next)` to share one context across `telefunc.serve()` and direct server-side rendering calls — see <Link href="/createClient#server-side-rendering" />.
+Wrap your request handler in `provideTelefuncContext(context, next)` to share one context across `telefunc.serve()` and direct server-side rendering calls. See <Link href="/createClient#server-side-rendering" />.
 
 ```ts
 // server/index.ts
@@ -45,11 +43,11 @@ app.use('*', async (c, next) => {
 app.all('/_telefunc', async (c) => (await telefunc.serve({ request: c.req.raw })) ?? c.notFound())
 ```
 
-> Passing `context` to `telefunc.serve({ request, context })` or a nested `provideTelefuncContext(context, fn)` merges into the outer context and overrides matching keys.
+Passing `context` to `telefunc.serve({ request, context })` or a nested `provideTelefuncContext(context, fn)` merges into the outer context and overrides matching keys.
 
-> On Cloudflare Workers, pass `context` to `new Telefunc({ context })` for HTTP calls, while the middleware's context still reaches direct server-side rendering calls — see <Link href="/stream/cloudflare#context" />. With a `compatibility_date` before `2026-08-04`, Telefunc needs `nodejs_als` or `nodejs_compat` in `wrangler.jsonc`.
+On Cloudflare Workers, calls over HTTP get their context from `new Telefunc({ context })`. See <Link href="/stream/cloudflare#context" />. With a `compatibility_date` before `2026-08-04`, add `nodejs_als` or `nodejs_compat` to `wrangler.jsonc`.
 
-> On Deno, Telefunc doesn't use `AsyncLocalStorage` because of [denoland/deno#37184](https://github.com/denoland/deno/issues/37184). Pass `context` to `telefunc.serve({ request, context })` for HTTP calls, wrap direct server-side rendering calls in `provideTelefuncContext(context, () => onLoadTodoItems())`, and call `getContext()` before any `await`.
+On Deno, pass `context` to `telefunc.serve({ request, context })` for calls over HTTP, wrap direct calls in `provideTelefuncContext(context, () => onLoadTodoItems())`, and call `getContext()` before the first `await` ([denoland/deno#37184](https://github.com/denoland/deno/issues/37184)).
 
 
 ## See also

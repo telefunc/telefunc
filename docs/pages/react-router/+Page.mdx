@@ -9,7 +9,7 @@ Using Telefunc with [React Router](https://reactrouter.com).
 npm install telefunc
 ```
 
-## 2. Plugin to Vite
+## 2. Add the plugin
 
 ```ts
 // vite.config.ts
@@ -23,9 +23,9 @@ export default defineConfig({
 })
 ```
 
-## 3. Add Telefunc middleware
+## 3. Add the route
 
-The Telefunc middleware intercepts and executes telefunction calls. This is also your opportunity to set any data you'd like available in the Telefunc request context. For more info, see <Link href="/getContext" />.
+This route receives the calls from the browser and runs your functions. To tell them who is calling, see <Link href="/server-integration" />.
 
 ```ts
 // app/routes/_telefunc.ts

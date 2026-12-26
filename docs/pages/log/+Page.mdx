@@ -1,4 +1,4 @@
-import { Link, Warning } from '@brillout/docpress'
+import { Link } from '@brillout/docpress'
 import { ConfigWhereServer } from '../../components'
 
 **Environment**: server  
@@ -18,6 +18,6 @@ config.log = { shieldErrors: false }
 config.log = { shieldErrors: { prod: false } }
 ```
 
-> With a <Link href="/shield">Standard Schema</Link> library, the log includes the library's error messages and the path of the refused field, also in production. If either can hold what the client sent, set `config.log = { shieldErrors: { prod: false } }`.
+With a <Link href="/shield">Standard Schema</Link> library, the log includes the library's error messages and the path of the refused field, also in production. If either can hold what the client sent, set `config.log = { shieldErrors: { prod: false } }`.
 
 <ConfigWhereServer />

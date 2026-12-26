@@ -1,27 +1,17 @@
-import { Link, Warning } from '@brillout/docpress'
+import { Link } from '@brillout/docpress'
 
 **Environment**: client & server.
 
 Manually close <Link href="/stream">Telefunc streams</Link>.
-
-> The `close()` function is one of several ways to manually close streams — see all methods at <Link href="#how-to-close" />.
-
-> You usually don't need to manually close streams yourself — see: <Link href="#when-to-close" />.
-
-> For listening to streams closing, see: <Link href="/onClose" />.
 
 
 ## When to close
 
 A stream automatically closes itself when the client stops using it.
 
-> **How does it work?** When a `stream` object becomes unreachable (the client drops all references to it), the browser's garbage collector clears the stream object and the stream automatically closes itself.
+When your code no longer uses a stream, the browser's garbage collector removes it, and the stream closes. This usually takes a few seconds.
 
-You therefore usually don't have to manually close streams yourself.
-
-> That said, there is a short delay (typically a few seconds) between when the client stops using the stream and when the stream is closed. (The garbage collector doesn't always immediately clear unused objects.)
-
-For example:
+So you rarely need to close a stream yourself. This component works with or without the cleanup function:
 
 ```tsx
 // Chat.tsx
@@ -71,13 +61,11 @@ function Clock() {
 }
 ```
 
-Returning `clear` is optional: if you don't, the stream still closes itself automatically after React unmounts the component — the garbage collector clears the stream object and then the stream closes itself.
-
-That said, if you want the stream to close as soon as possible, manually close it yourself — return `clear` in this example.
+Return `clear`, as here, when you want the stream to close as soon as the component is gone.
 
 ## How to close
 
-From the client, you can manually close a stream early with <Link href="#close"><code>close()</code></Link> — or simply stop reading: `break` out of a `for await`, `reader.cancel()` a `ReadableStream`, or `channel.close()` a channel.
+From the client, you can manually close a stream early with <Link href="#close"><code>close()</code></Link>, or stop reading: `break` out of a `for await`, `reader.cancel()` a `ReadableStream`, or `channel.close()` a channel.
 
 There's one catch-all API, `close()`, plus several <Link href="/stream">per-stream-primitive</Link> APIs.
 
@@ -116,7 +104,7 @@ close(result)
 
 ## `abort()`
 
-To stop a call **immediately** instead of gracefully, use `abort()` — the request is cancelled, and the pending call rejects with an `Abort` error (or, if you're mid-stream, that error surfaces on the next read instead):
+To stop a call **immediately** instead of gracefully, use `abort()`: the request is cancelled, and the pending call rejects with an `Abort` error (or, if you're mid-stream, that error surfaces on the next read instead):
 
 ```ts
 // Environment: client

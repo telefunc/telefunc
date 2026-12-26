@@ -1,4 +1,4 @@
-import { Link, Warning } from '@brillout/docpress'
+import { Link } from '@brillout/docpress'
 
 **Environment**: server.
 
@@ -6,19 +6,13 @@ Use `throw Abort()` to implement <Link href="/permissions">permissions and other
 
 Telefunc uses `Abort` to distinguish **expected failures** from bugs (errors in code, logic, data, etc.).
 
-<Warning>
-Note that using `throw Abort()`:
-- ❌ Does not trigger <Link href="/onBug" />
-- ✅ Triggers <Link href="/onAbort" /> on the client
-- ✅ Error data is passed to client
-- ❌ Is not logged on the server
-</Warning>
+The browser gets the value you pass, and <Link href="/onAbort">`onAbort()`</Link> runs there. Telefunc doesn't log it or call <Link href="/onBug">`onBug()`</Link>, since refusing a call isn't a bug.
 
 ## Rejecting bad requests
 
-In other words, use `throw Abort` to implement permissions and other control flows. When returning an error message for the client to display, returning early is recommended instead. For more, see <Link href="/error-handling" />.
+Here, calls from signed-out visitors are refused. The response has the status code `403`.
 
-In the following example, unauthenticated calls are rejected with `throw Abort()`. The request bypasses `onBug()`, and is returned with a status code `403`.
+To show a message to the user, such as "This name is taken", return it instead of throwing. See <Link href="/error-handling" />.
 
 ```js
 // hello.telefunc.js
@@ -42,7 +36,7 @@ export async function hello(name) {
 
 The `Abort` error data can be accessed client-side from the <Link href="/onAbort" /> hook.
 
-This pattern is powerful when used in combination with <Link href="/permissions#write-a-check-once" doNotInferSectionTitle={true} /> helpers.
+To handle every refused call in one place, see <Link href="/permissions#write-the-check-once" />.
 
 ### Next:
 

@@ -1,76 +1,32 @@
 import { Link } from '@brillout/docpress'
-import { CodeComparison } from '../../components/CodeComparison'
+import { CallSteps } from '../../components/CallSteps/CallSteps'
 
-You import a server function in the browser, and it works. Here's what happens in between.
+You import a function from a `.telefunc.ts` file, call it in the browser, and it runs on your server. This page shows what happens during one call.
 
-<CodeComparison>
-  ```html
-  <!-- index.html -->
-  <!-- Environment: client -->
+<CallSteps />
 
-  <script type="module">
-    import { hello } from './hello.telefunc';
+It's an ordinary HTTP request. Open your browser's network panel, and you can read every step there.
 
-    const { message } = await hello('Eva')
-    console.log(message) // Prints 'Welcome Eva'
-  </script>
-  ```
-  ```ts ts-only
-  // hello.telefunc.ts
-  // Environment: server
+## What the browser downloads
 
-  export async function hello(name: string) {
-    const message = 'Welcome ' + name
-
-    return { message }
-  }
-  ```
-</CodeComparison>
-
-## In the browser
-
-Your server code never reaches the browser. When your app is built, Telefunc's plugin replaces the content of `hello.telefunc.ts` with a small function that sends the call:
+The code of `TodoList.telefunc.ts` never leaves your server. When your app is built, Telefunc's plugin gives the browser this file in its place:
 
 ```js
-// hello.telefunc.ts, as the browser gets it
+// TodoList.telefunc.ts, as the browser gets it
 // Environment: client
 
 import { __remoteTelefunctionCall } from 'telefunc/client'
-export const hello = (...args) => __remoteTelefunctionCall('/hello.telefunc.ts', 'hello', args)
+
+export const onNewTodo = (...args) =>
+  __remoteTelefunctionCall('/src/TodoList.telefunc.ts', 'onNewTodo', args)
 ```
 
-> You can also use Telefunc without a plugin. See <Link href="/install#without-transformer" />.
+So a password or a database query in that file stays private, and the libraries it imports don't make your page bigger.
 
-## During a call
+## What the server checks
 
-When the browser runs `hello('Eva')`:
+Your types become checks when you build for production. A call with a wrong argument gets the answer `422`, and your function doesn't run. For rules of your own, you add a schema: see <Link href="/validation" />.
 
-1. It sends an HTTP request to your server, at `/_telefunc`:
+## When data keeps coming
 
-   ```json
-   {
-     "file": "/hello.telefunc.ts",
-     "name": "hello",
-     "args": ["Eva"]
-   }
-   ```
-
-2. <Link href="/Telefunc">Telefunc on your server</Link> checks the arguments against your types (in production), runs the function, and answers:
-
-   ```json
-   {
-     "ret": { "message": "Welcome Eva" }
-   }
-   ```
-
-3. `await hello('Eva')` returns that object.
-
-If the function <Link href="/Abort">throws `Abort()`</Link>, the call throws in the browser. See <Link href="/error-handling" />.
-
-## When it stays in sync
-
-Return something live, such as a <Link href="/room">room</Link> or a <Link href="/yjs">shared document</Link>, and Telefunc keeps a connection open for it. You don't open or close it yourself, and it <Link href="/channel#reconnection">reconnects by itself</Link> after a short network drop. To choose what to return, see <Link href="/stream" />.
-
-### Next
-
-<Link href="/why-telefunc" />
+Some functions return something that stays alive, such as a <Link href="/live">live query</Link>, a <Link href="/room">room</Link> or a <Link href="/stream">stream</Link>. Telefunc keeps one connection open for all of them, and connects again after a short network drop. You write the same kind of function, and call it the same way.

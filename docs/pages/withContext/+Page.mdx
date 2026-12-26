@@ -5,7 +5,7 @@ import { TelefuncStreamBeta } from '../../components'
 
 <TelefuncStreamBeta />
 
-`withContext(telefunction, context)` from `telefunc/client` wraps a telefunction with **per-call client context** — applied to that one call instead of the global client-side `config`. Use it for an `AbortSignal`, extra headers, a URL override, or per-call <Link href="/transport">transport</Link> overrides.
+`withContext(telefunction, context)` from `telefunc/client` wraps a telefunction with **per-call client context**. It applies to that one call instead of the global client-side `config`. Use it for an `AbortSignal`, extra headers, a URL override, or per-call <Link href="/transport">transport</Link> overrides.
 
 ```js
 // Environment: client
@@ -26,8 +26,6 @@ for await (const message of gen) {
   console.log(message)
 }
 ```
-
-> `withContext()` returns a wrapped function with the same signature — call it exactly like the original telefunction.
 
 
 ## Options

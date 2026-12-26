@@ -244,6 +244,41 @@
   text-decoration: underline 1.5px var(--brand-line);
   text-underline-offset: 4px;
 }
+.landing .points {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 28px;
+  margin-top: clamp(64px, 7vw, 100px);
+}
+.points li {
+  display: flex;
+  flex-direction: column;
+}
+.landing .points h3 {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--dp-color-heading);
+}
+.landing .points p {
+  max-width: 40ch;
+  margin: 10px 0 20px;
+  font-size: 16px;
+  line-height: 1.5;
+}
+.landing .points .code-panel {
+  flex: 1;
+  min-height: 0;
+}
+.landing .points pre > code[data-language] {
+  font-size: 13px;
+}
+@media (max-width: 1080px) {
+  .landing .points {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 48px;
+  }
+}
 @media (max-width: 1180px) {
   .code-demo {
     gap: 78px;

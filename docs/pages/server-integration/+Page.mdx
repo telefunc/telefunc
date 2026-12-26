@@ -1,61 +1,111 @@
 import { Link } from '@brillout/docpress'
 
-## 1. Install
+While you develop, Telefunc's Vite plugin answers the calls. Online, your own server does. In this chapter you add one, and tell Telefunc who's signed in.
+
+Next.js, SvelteKit, Vike and React Router come with a server. Their pages show the file to add: <Link href="/next">Next.js</Link>, <Link href="/svelte-kit">SvelteKit</Link>, <Link href="/vike">Vike</Link>, <Link href="/react-router">React Router</Link>.
+
+## 1. Create the server
+
+This one uses [Hono](https://hono.dev) on Node.js. For Express, Bun, Deno and Cloudflare Workers, copy the server from <Link href="/Telefunc" />.
 
 ```shell
-npm install telefunc
+npm install hono @hono/node-server @hono/vite-dev-server
 ```
 
-## 2. Add Telefunc middleware
-
-The Telefunc middleware intercepts and executes telefunction calls. This is also your opportunity to set any data you'd like available in the Telefunc request context. For more info, see <Link href="/getContext" />.
-
-See the setup guide for your stack:
-
-- <Link href="/Telefunc">Hono, Express, Fastify, Bun, Deno, Cloudflare, etc.</Link>
-- <Link href="/next">Next.js</Link>
-- <Link href="/svelte-kit">SvelteKit</Link>
-- <Link href="/vike">Vike</Link>
-- <Link href="/nuxt">Nuxt</Link>
-- <Link href="/react-router">React Router</Link>
-- <Link href="/react-native">React Native</Link>
-- <Link href="/install">Custom bundler</Link>
-
-For example, with [Hono](https://hono.dev):
-
-```ts
-// server.ts
+```ts ts-only
+// src/server.ts
 // Environment: server
 
-import { Hono } from 'hono'
 import { serve } from '@hono/node-server'
+import { serveStatic } from '@hono/node-server/serve-static'
+import { Hono } from 'hono'
 import { Telefunc } from 'telefunc/node'
+import { getUser } from './auth'
 
 const app = new Hono()
 const telefunc = new Telefunc()
 
 app.all('/_telefunc', async (c) => {
-  const response = await telefunc.serve({
-    request: c.req.raw,
-    context: {
-      // You can add any arbitrary contextual information here
-    },
-  })
-  return response ?? c.notFound()
+  const request = c.req.raw
+  const context = { user: await getUser(request) } // [!code highlight]
+  return (await telefunc.serve({ request, context })) ?? c.notFound()
 })
 
-const server = serve({ fetch: app.fetch, port: 3000 })
+export default app
 
-// Enable WebSocket support for streams
-telefunc.installWebSocket(server)
+if (import.meta.env.PROD) {
+  app.use(serveStatic({ root: './dist/client' }))
+  const server = serve({ fetch: app.fetch, port: 3000 })
+  telefunc.installWebSocket(server)
+}
 ```
 
-### Next
+Every call arrives at `/_telefunc`. `telefunc.serve()` runs the right function and sends back what it returns. `installWebSocket()` keeps a connection open for the realtime features you add later.
 
-<Link href="/start#your-first-function" />
+## 2. Say who's signed in
 
-## See also
+What you put in `context` is available in all your functions. Most apps put the user in it:
 
-- <Link href="/getContext" />
-- <Link href="/Telefunc" />
-- <Link href="/serve" />
+```ts ts-only
+// src/auth.ts
+// Environment: server
+
+type User = { id: number; name: string }
+
+export async function getUser(_request: Request): Promise<User | null> {
+  // Ask your auth library who sent the request. Until then, everyone is Eva.
+  return { id: 1, name: 'Eva' }
+}
+
+// The type of `context`, for all your functions
+declare global {
+  namespace Telefunc {
+    interface Context {
+      user: User | null
+    }
+  }
+}
+```
+
+You read it with `getContext()`, which is where the next chapter starts.
+
+## 3. Use the same server while you develop
+
+```ts
+// vite.config.ts
+
+import devServer from '@hono/vite-dev-server' // [!code ++]
+import react from '@vitejs/plugin-react'
+import { telefunc } from 'telefunc/vite'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [
+    react(),
+    telefunc(),
+    devServer({ entry: 'src/server.ts', exclude: [/^(?!\/_telefunc)/] }), // [!code ++]
+  ],
+  // `vite build` builds your pages into `dist/client`, and your server into `dist/server`
+  builder: {}, // [!code ++]
+  build: { outDir: 'dist/client' }, // [!code ++]
+  environments: { // [!code ++]
+    ssr: { // [!code ++]
+      build: { // [!code ++]
+        outDir: 'dist/server', // [!code ++]
+        rollupOptions: { input: { server: 'src/server.ts' } }, // [!code ++]
+      }, // [!code ++]
+    }, // [!code ++]
+  }, // [!code ++]
+})
+```
+
+`npm run dev` works as before, and calls now go through your server.
+
+## 4. Run it as in production
+
+```shell
+npm run build
+node dist/server/server.js
+```
+
+Open `http://localhost:3000`. This is the app you deploy: one Node.js process that serves the page and answers its calls.

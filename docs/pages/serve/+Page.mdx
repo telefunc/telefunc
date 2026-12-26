@@ -4,13 +4,7 @@ import { Link } from '@brillout/docpress'
 
 Low-level function that turns a telefunction HTTP request into an HTTP response. It's a pure function: stateless and side-effect-free. It runs in any runtime, with no adapter required.
 
-> **Most apps should use <Link href="/Telefunc"><code>new Telefunc()</code></Link> instead** — it's the standard server integration.
->
-> `new Telefunc()` has full-fledged support for <Link href="/stream">Telefunc Stream</Link>, whereas `serve()` doesn't support the following:
-> - <Link href="/transport#channel-transport">WebSocket</Link>
->   > You can still use <Link href="/stream">Telefunc Stream</Link>, but not over the WebSocket transport — Telefunc falls back to another transport instead.
-> - <Link href="/channel">Channels</Link> on Cloudflare
->   > You won't be able to use channels on Cloudflare at all. (Because channels need <Link href="/stream/cloudflare">Durable Objects</Link>.)
+Most apps use <Link href="/Telefunc">`new Telefunc()`</Link>. `serve()` is what it's built on: a function that takes a request and returns an answer. It supports <Link href="/stream">streams</Link>, but not over WebSocket.
 
 
 ## Web `Request`
@@ -81,9 +75,9 @@ const httpResponse = await serve({
 })
 ```
 
-> The `context` parameter is optional — only needed if you use `getContext()`. See <Link href="/getContext#provide" />.
+`context` is only needed if you use `getContext()`.
 
-> To serve telefunctions without `.telefunc.js` files, pass them as `serve({ telefunctions })`, see <Link href="/install#without-transformer" />.
+To serve telefunctions without `.telefunc.js` files, pass them as `serve({ telefunctions })`, see <Link href="/install#without-transformer" />.
 
 
 ## Response object
@@ -97,7 +91,7 @@ const httpResponse = await serve({
 | `getReadableWebStream()` | `ReadableStream` | Web-standard stream (Hono, Cloudflare, Deno, etc.) |
 | `pipe(writable)` | `Promise<void>` | Pipe to Node.js writable (Express, Fastify) |
 | `getBody()` | `Promise<string>` | Full body as string (awaits streaming if needed) |
-| `err` | `unknown` | The error thrown by your telefunction, if any (otherwise `undefined`) — see <Link href="/error-handling" /> |
+| `err` | `unknown` | The error thrown by your telefunction, if any (otherwise `undefined`). See <Link href="/error-handling" />. |
 
 
 ## See also

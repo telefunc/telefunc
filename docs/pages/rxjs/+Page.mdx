@@ -13,10 +13,6 @@ If you already think in [RxJS](https://rxjs.dev), keep doing so. Return an `Obse
 npm install @telefunc/rxjs rxjs
 ```
 
-That's it.
-
-> Not using Telefunc's bundler plugin? See <Link href="/install#add-on-packages" />.
-
 
 ## Example: live stock ticker
 
@@ -51,7 +47,7 @@ price$.pipe(
 
 ## Example: collaborative editor
 
-Return a shared `Subject` to multiple clients and it multicasts among them: when one client emits with `next()`, every other client's subscribers receive the value through the server. The emitting client's own subscribers receive it locally too — the server doesn't echo a client's `next()` back to that same client.
+Return a shared `Subject` to multiple clients and it multicasts among them: when one client emits with `next()`, every other client's subscribers receive the value through the server. The emitting client's own subscribers receive it locally, and the server doesn't echo a client's `next()` back to that same client.
 
 ```ts
 // Editor.telefunc.ts
@@ -76,13 +72,12 @@ edits.subscribe(edit => applyEdit(edit))
 edits.next({ userId: 'alice', text: 'Hello' })
 ```
 
-> A module-level `Subject` is local to one server. For multiple servers, see <Link href="/stream/scale" />.
-
+A module-level `Subject` is local to one server. For multiple servers, see <Link href="/stream/scale" />.
 
 
 ## Example: click heatmap (client → server)
 
-Pass an Observable as a telefunction argument. The server subscribes and processes the stream — a pattern useful for telemetry, analytics, or any client-driven event stream.
+Pass an Observable as a telefunction argument. The server subscribes and processes the stream, for example for telemetry or analytics.
 
 ```ts
 // Heatmap.telefunc.ts
@@ -149,7 +144,7 @@ document.addEventListener('mousemove', e => {
 
 ## Example: Angular
 
-Angular uses RxJS extensively. With `@telefunc/rxjs`, telefunctions return Observables directly — pipe them into templates with `| async`, use them in services, or compose them with the rest of your RxJS code.
+Angular uses RxJS extensively. With `@telefunc/rxjs`, telefunctions return Observables directly: pipe them into templates with `| async`, use them in services, or compose them with the rest of your RxJS code.
 
 ```ts
 // Dashboard.telefunc.ts
@@ -184,7 +179,7 @@ export class DashboardComponent {
 <!-- Environment: client -->
 
 @if (metrics$ | async; as m) {
-  CPU: {{ m.cpu }}% — Memory: {{ m.memory }}MB
+  CPU: {{ m.cpu }}%, Memory: {{ m.memory }}MB
 }
 ```
 

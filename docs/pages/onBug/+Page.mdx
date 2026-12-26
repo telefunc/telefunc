@@ -1,12 +1,10 @@
-import { Link, Warning } from '@brillout/docpress'
+import { Link } from '@brillout/docpress'
 
 **Environment**: server.
 
 Unexpected errors trigger the server-side `onBug()` hook. These may be bugs in your telefunction, or in the Telefunc library.
 
-<Warning>
-    The `onBug()` hook is **not** called when <Link href="/Abort" /> is used, and **cannot** be used to implement control flow.
-</Warning>
+<Link href="/Abort">`throw Abort()`</Link> doesn't call it.
 
 Use `onBug()` to integrate with logging and monitoring tools like [Sentry](https://sentry.io/), [Bugsnag](https://www.bugsnag.com/), or [Rollbar](https://rollbar.com/).
 
@@ -25,11 +23,7 @@ onBug((error) => {
  - When Telefunc throws an error. (Telefunc has a bug.)
  - When the broadcast backend rejects a server subscription. (See <Link href="/channel#broadcast">`Broadcast`</Link>.)
 
-> A client that disconnects mid-upload or mid-channel does *not* trigger `onBug()`.
-
-### Next
-
-<Link href="/onAbort" />
+A visitor who leaves during an upload or a stream doesn't call it either.
 
 ## See also
 

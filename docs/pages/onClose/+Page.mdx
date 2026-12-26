@@ -17,11 +17,7 @@ You can listen when <Link href="/stream">Telefunc streams</Link> close to:
 | <Link href="#channel-onclose">`channel.onClose(cb)`</Link> | client & server | *the one* `channel` closes |
 | <Link href="#context-signal" >`context.signal` (`AbortSignal`)</Link> | server | *all* stream closes |
 
-> The listeners fire regardless of why the stream closed — whether all streams finished, the client stopped using the streams, you closed them manually, the client disconnected, or an error occurred.
-
-> Every stream eventually ends — at the latest when the client disconnects (e.g. the user navigates away from your website), but usually sooner: when the client stops using the stream, you close it manually, the network connection is permanently lost (and couldn't be recovered), or an error occurs.
-
-> See <Link href="/close" /> to manually close streams.
+The listeners fire whatever closed the stream: all streams finished, the client stopped using the streams, you closed them manually, the client disconnected, or an error occurred.
 
 
 ## `context.onClose()`
@@ -29,8 +25,6 @@ You can listen when <Link href="/stream">Telefunc streams</Link> close to:
 **Environment**: server.
 
 The `onClose()` hook (defined on <Link href="/getContext">`context`</Link>) is called once *all* the streams opened by a telefunction call have closed.
-
-> To listen for a single channel to close, use <Link href="#channel-onclose" /> instead.
 
 ```ts
 // AiChat.telefunc.ts
@@ -76,15 +70,13 @@ export async function* onAiPrompt(prompt: string): AsyncGenerator<string> {
 
 The `onClose()` hook defined on a `new Channel()` instance is called when that channel closes.
 
-> To listen for all streams to close, use <Link href="#context-onclose" /> instead.
-
 ```ts
 channel.onClose((err) => {
   // ...
 })
 ```
 
-> The `channel.onClose()` hook can be used on both the server- and client-side.
+The `channel.onClose()` hook can be used on both the server- and client-side.
 
 
 ## `context.signal`
@@ -93,7 +85,7 @@ channel.onClose((err) => {
 
 The <Link href="/getContext">`context` object</Link> includes a `signal` ([`AbortSignal`](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal)) that aborts when the telefunction call closes.
 
-> The `signal` fires at the same time as `onClose()`.
+The `signal` fires at the same time as `onClose()`.
 
 Pass it to any API that accepts an [`AbortSignal`](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal) (`fetch()`, database clients, etc.) to cancel in-flight work:
 

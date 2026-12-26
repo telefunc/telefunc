@@ -20,8 +20,6 @@ export const onNewTodo = shield(z.string().trim(), async (text) => {
 
 The telefunction receives the parsed output of each schema (such as trimmed strings or default values).
 
-> If you use TypeScript with Telefunc's Vite or Webpack plugin, then Telefunc automatically generates `shield()`, see <Link href="#typescript-automatic" />.
-
 
 ## Built-in types
 
@@ -58,7 +56,7 @@ export const onNewTodo = shield(Todo, async (todo) => {
 
 Plain `{ field: schema }` objects and built-in containers drop undeclared fields; whole third-party schemas apply their own object policy, and automatic TypeScript shields reject undeclared fields.
 
-> Uploaded files arrive as Telefunc's own `File`, so use `shield.type.file` for them rather than Zod's `z.file()`.
+For an uploaded file, use `shield.type.file` rather than Zod's `z.file()`, because Telefunc gives you its own `File`.
 
 
 ## TypeScript - Automatic
@@ -76,17 +74,13 @@ export async function hello({ name }: { name: string }) {
 }
 ```
 
-With Telefunc, not only can you seamlessly re-use types across your frontend and backend code, but you also get automatic type-safety at runtime. If you use a TypeScript ORM (e.g. [Prisma](https://www.prisma.io/)) or SQL builder (e.g. [Kysely](https://github.com/koskimas/kysely) and [others](https://github.com/stars/brillout/lists/sql)), then you get end-to-end type safety all the way from database to frontend.
+Your frontend and backend share the same types, and Telefunc checks them at runtime. If you use a TypeScript ORM (e.g. [Prisma](https://www.prisma.io/)) or SQL builder (e.g. [Kysely](https://github.com/koskimas/kysely) and [others](https://github.com/stars/brillout/lists/sql)), the types go all the way from your database to your frontend.
 
-> Telefunc guarantees that **every** value arriving at the server is validated — not just a telefunction's top-level arguments, but also every value the client sends through a <Link href="/stream">streaming primitive</Link> (callbacks, channels, streams).
+This covers every value the browser sends, including those it sends later through a <Link href="/stream">stream</Link>, a callback or a channel.
 
-> For a faster development, Telefunc doesn't generate `shield()` and your telefunction arguments aren't validated during development.
-> Telefunc only generates `shield()` upon building your app for production.
-> You can enable the generation of `shield()` for development by setting <Link href="/shield-config">`config.shield.dev`</Link> to `true`.
+The checks are added when you build for production. To have them during development too, set <Link href="/shield-config">`config.shield.dev`</Link>.
 
-> Telefunc's automatic `shield()` generation only works when Telefunc's Vite or Webpack plugin transpiles your server-side code (Next.js, Vite, Vike, SvelteKit, Nuxt, etc.).
->
-> Without it (e.g. telefunctions passed to <Link href="/Telefunc">`new Telefunc({ telefunctions })`</Link>, React Native, and Parcel), you need to define `shield()` manually: see <Link href="#typescript-manual" />.
+It needs Telefunc's Vite or webpack plugin. Without one, <Link href="#typescript-manual">wrap your functions yourself</Link>.
 
 
 ## TypeScript - Manual

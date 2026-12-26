@@ -24,9 +24,9 @@ export async function onLoad() {
 
 ## Provide
 
-You can pass `context` properties to `serve({ context })` — see <Link href="/Telefunc" />.
+You can pass `context` properties to `serve({ context })`. See <Link href="/Telefunc" />.
 
-> You can also provide `context` in a middleware, during SSR, or when <Link href="/testing">testing</Link> via <Link href="/provideTelefuncContext"><code>provideTelefuncContext()</code></Link>.
+You can also provide it <Link href="/provideTelefuncContext">in a middleware, or for a test</Link>.
 
 ## Access
 
@@ -45,7 +45,7 @@ export async function onLoad() {
 }
 ```
 
-> On Deno, Telefunc doesn't use `AsyncLocalStorage` because of [denoland/deno#37184](https://github.com/denoland/deno/issues/37184), so call `getContext()` before any `await`.
+On Deno, call `getContext()` before the first `await` ([denoland/deno#37184](https://github.com/denoland/deno/issues/37184)).
 
 Calling `getContext()` outside of `serve()` or <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link> throws:
 

@@ -26,7 +26,7 @@ const redis = new IORedis('redis://localhost:6379')
 installRedis(redis)
 ```
 
-That's it: call it in your server entry, before you use a room or a broadcast. Two things to set up around it:
+Call it in your server entry, before you use a room or a broadcast. Two things to set up around it:
 
 - **Redis:** set `maxmemory-policy noeviction`, because Redis stores your rooms.
 - **Your load balancer:** turn on <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>, so a browser comes back to the same server.
@@ -60,7 +60,7 @@ import { installRedis } from '@telefunc/redis'
 installRedis(new IORedis({ sentinels: [{ host: '127.0.0.1', port: 26379 }], name: 'mymaster' }))
 ```
 
-> Set `name` to the primary group Sentinel monitors. Set `password` for Redis authentication and `sentinelPassword` for Sentinel authentication.
+Set `name` to the primary group Sentinel monitors. Set `password` for Redis authentication and `sentinelPassword` for Sentinel authentication.
 
 ### A Redis user of its own
 

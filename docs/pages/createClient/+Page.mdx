@@ -2,13 +2,15 @@ import { Link } from '@brillout/docpress'
 
 **Environment**: server & client.
 
-Use `createClient()` from `telefunc/client` to call the telefunctions you pass to <Link href="/Telefunc">`new Telefunc({ telefunctions })`</Link> with full TypeScript support. It works in browsers, server-side rendering, Node.js, Bun, Deno, Cloudflare Workers, and React Native.
+Use `createClient()` from `telefunc/client` to call the telefunctions you pass to <Link href="/Telefunc">`new Telefunc({ telefunctions })`</Link> with full TypeScript support. You need it when your app has no Telefunc build plugin, or to call another server.
 
-| Mode | Setup | `shield()` | Context | When to use |
-|---|---|---|---|---|
-| <Link href="#setup">Setup</Link> | `createClient()` | Runs on every call | <Link href="/getContext">Your server's `context`</Link> | Browser and React Native apps (pass a full `url` in React Native) |
-| <Link href="#server-side-rendering">Server-side rendering</Link> | `createClient()` + `new Telefunc({ telefunctions, client })` | Runs on every call | <Link href="/provideTelefuncContext">The provided `context`</Link> | Calling your own server's telefunctions during SSR |
-| <Link href="#call-another-server">Call another server</Link> | `createClient({ url, headers, fetch })` | Runs on the other server | The other server's `context` | Calling another server, microservice, or Cloudflare service binding |
+It works in browsers, server-side rendering, Node.js, Bun, Deno, Cloudflare Workers, and React Native.
+
+- <Link href="#setup">From a browser or React Native app</Link>
+- <Link href="#server-side-rendering">While your server renders a page</Link>, without an HTTP request
+- <Link href="#call-another-server">From one server to another</Link>
+
+Your <Link href="/shield">`shield()`</Link> checks run in all three cases.
 
 
 ## Setup
@@ -43,12 +45,15 @@ import { telefunctions } from './telefunctions'
 const app = new Hono()
 const telefunc = new Telefunc({ telefunctions })
 
-app.all('/_telefunc', async (c) => (await telefunc.serve({ request: c.req.raw })) ?? c.notFound())
+app.all('/_telefunc', async (c) => {
+  const response = await telefunc.serve({ request: c.req.raw })
+  return response ?? c.notFound()
+})
 
 serve({ fetch: app.fetch, port: 3000 })
 ```
 
-> This example uses Hono on Node.js — see <Link href="/Telefunc" /> for Express, Bun, Deno, and Cloudflare Workers.
+This server uses Hono on Node.js. For Express, Bun, Deno and Cloudflare Workers, see <Link href="/Telefunc" />.
 
 ```ts
 // TodoList.ts
@@ -64,7 +69,7 @@ async function onSubmit(text: string) {
 }
 ```
 
-> In React Native, pass the full URL of your server, such as `createClient<Telefunctions>({ url: 'https://api.example.com/_telefunc' })`.
+In React Native, pass the full URL of your server, such as `createClient<Telefunctions>({ url: 'https://api.example.com/_telefunc' })`.
 
 
 ## Options
@@ -125,7 +130,10 @@ app.use('*', async (c, next) => {
   return provideTelefuncContext({ user }, next)
 })
 
-app.all('/_telefunc', async (c) => (await telefunc.serve({ request: c.req.raw })) ?? c.notFound())
+app.all('/_telefunc', async (c) => {
+  const response = await telefunc.serve({ request: c.req.raw })
+  return response ?? c.notFound()
+})
 
 app.get('/', async (c) => {
   // Runs getTodos() directly, without HTTP
@@ -138,9 +146,7 @@ serve({ fetch: app.fetch, port: 3000 })
 
 In the browser, the same `api` calls your server over HTTP. Either way, your telefunctions read the `user` with <Link href="/getContext">`getContext()`</Link>.
 
-> For nested contexts, Deno, and Cloudflare Workers, see <Link href="/provideTelefuncContext#middleware" />.
-
-> A direct call runs <Link href="/shield">`shield()`</Link> as an HTTP call does, without JSON serialization.
+For nested contexts, Deno, and Cloudflare Workers, see <Link href="/provideTelefuncContext#middleware" />.
 
 
 ## Call another server
@@ -221,7 +227,10 @@ const app = new Hono()
 const telefunc = new Telefunc({ telefunctions })
 const adminTelefunc = new Telefunc({ telefunctions: adminTelefunctions })
 
-app.all('/_telefunc', async (c) => (await telefunc.serve({ request: c.req.raw })) ?? c.notFound())
+app.all('/_telefunc', async (c) => {
+  const response = await telefunc.serve({ request: c.req.raw })
+  return response ?? c.notFound()
+})
 app.all('/admin/_telefunc', async (c) => (await adminTelefunc.serve({ request: c.req.raw })) ?? c.notFound())
 ```
 

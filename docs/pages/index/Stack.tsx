@@ -4,42 +4,76 @@ import React from 'react'
 import iconBun from './stack/bun.svg'
 import iconCloudflare from './stack/cloudflareworkers.svg'
 import iconDeno from './stack/deno.svg'
+import iconDrizzle from './stack/drizzle.svg'
+import iconHono from './stack/hono.svg'
+import iconKysely from './stack/kysely.svg'
 import iconNest from './stack/nestjs.svg'
 import iconNext from './stack/nextdotjs.svg'
 import iconNode from './stack/nodedotjs.svg'
-import iconNuxt from './stack/nuxt.svg'
+import iconPostgres from './stack/postgresql.svg'
+import iconPrisma from './stack/prisma.svg'
 import iconReact from './stack/react.svg'
 import iconReactRouter from './stack/reactrouter.svg'
+import iconRedis from './stack/redis.svg'
+import iconSqlite from './stack/sqlite.svg'
 import iconSvelte from './stack/svelte.svg'
 import iconVike from './stack/vike.svg'
 import iconVite from './stack/vite.svg'
 
-const tools = [
-  { name: 'Next.js', href: '/next', icon: iconNext },
-  { name: 'Vike', href: '/vike', icon: iconVike },
-  { name: 'SvelteKit', href: '/svelte-kit', icon: iconSvelte },
-  { name: 'Nuxt', href: '/nuxt', icon: iconNuxt },
-  { name: 'React Router', href: '/react-router', icon: iconReactRouter },
-  { name: 'React Native', href: '/react-native', icon: iconReact },
-  { name: 'NestJS', href: '/nestjs', icon: iconNest },
-  { name: 'Node.js', href: '/Telefunc', icon: iconNode },
-  { name: 'Bun', href: '/Telefunc', icon: iconBun },
-  { name: 'Deno', href: '/Telefunc', icon: iconDeno },
-  { name: 'Cloudflare', href: '/stream/cloudflare', icon: iconCloudflare },
-  { name: 'Vite', href: '/vite-plugin', icon: iconVite },
+const stack = [
+  {
+    title: 'Your framework',
+    tools: [
+      { name: 'Vite', href: '/start', icon: iconVite },
+      { name: 'Next.js', href: '/next', icon: iconNext },
+      { name: 'React Router', href: '/react-router', icon: iconReactRouter },
+      { name: 'SvelteKit', href: '/svelte-kit', icon: iconSvelte },
+      { name: 'Vike', href: '/vike', icon: iconVike },
+      { name: 'React Native', href: '/react-native', icon: iconReact },
+    ],
+  },
+  {
+    title: 'Your server',
+    tools: [
+      { name: 'Hono', href: '/server-integration', icon: iconHono },
+      { name: 'NestJS', href: '/nestjs', icon: iconNest },
+      { name: 'Node.js', href: '/Telefunc', icon: iconNode },
+      { name: 'Bun', href: '/Telefunc', icon: iconBun },
+      { name: 'Deno', href: '/Telefunc', icon: iconDeno },
+      { name: 'Cloudflare', href: '/stream/cloudflare', icon: iconCloudflare },
+    ],
+  },
+  {
+    title: 'Your database',
+    tools: [
+      { name: 'Drizzle', href: '/live', icon: iconDrizzle },
+      { name: 'Prisma', href: '/live', icon: iconPrisma },
+      { name: 'Kysely', href: '/live', icon: iconKysely },
+      { name: 'PostgreSQL', href: '/live#install', icon: iconPostgres },
+      { name: 'SQLite', href: '/live#install', icon: iconSqlite },
+      { name: 'Redis', href: '/redis', icon: iconRedis },
+    ],
+  },
 ]
 
 function Stack() {
   return (
-    <ul className="stack">
-      {tools.map(({ name, href, icon }) => (
-        <li key={name}>
-          <a href={href}>
-            <span className="stack-icon" style={{ maskImage: `url("${icon}")` }} />
-            {name}
-          </a>
-        </li>
+    <div className="stack">
+      {stack.map(({ title, tools }) => (
+        <React.Fragment key={title}>
+          <h3>{title}</h3>
+          <ul>
+            {tools.map(({ name, href, icon }) => (
+              <li key={name}>
+                <a href={href}>
+                  <span className="stack-icon" style={{ maskImage: `url("${icon}")` }} />
+                  {name}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </React.Fragment>
       ))}
-    </ul>
+    </div>
   )
 }

@@ -1,173 +1,96 @@
 import { Link } from '@brillout/docpress'
 
-Your telefunctions are public: anyone can call them, even without your UI. So each one starts by checking who's calling, and a permission is an `if`:
+Anyone who finds your site can call your functions, even without opening your page. So each function decides who may use it. In this chapter, people can only see and delete their own to-dos.
 
-```ts
-// TodoItem.telefunc.ts
+## Check who's calling
+
+<Link href="/getContext">`getContext()`</Link> returns the `context` you passed to your server. <Link href="/Abort">`throw Abort()`</Link> refuses the call:
+
+```ts ts-only
+// src/TodoList.telefunc.ts
 // Environment: server
 
 import { Abort, getContext } from 'telefunc'
 
-export async function onDeleteTodo(id: number) {
+export async function onNewTodo(text: string) {
   const { user } = getContext()
-  if (!user?.isAdmin) throw Abort() // [!code highlight]
-  await db.query('DELETE FROM todos WHERE id = :id', { id })
+  if (!user) throw Abort() // [!code highlight]
+
+  await db.insert(todos).values({ text, userId: user.id })
 }
 ```
 
-If the check fails, `throw Abort()` ends the call and nothing below it runs.
+Nothing below `throw Abort()` runs. A permission is an `if`, so you can use everything your app knows: a role, a team, a paid plan.
 
-## Write a check once
+## Check what they're asking for
 
-Move a check that you repeat into a function. It can call <Link href="/getContext"><code>getContext()</code></Link> too:
+Being signed in isn't enough to delete a to-do. It also has to be yours:
 
-```ts
-// auth/getUser.ts
+```ts ts-only
+// src/TodoList.telefunc.ts
 // Environment: server
 
-import { getContext, Abort } from 'telefunc'
-
-export function getUser() {
+export async function onDeleteTodo(id: number) {
   const { user } = getContext()
-  if (!user) {
-    throw Abort({ code: 'unauthenticated' })
-  }
+  if (!user) throw Abort()
+
+  const [todo] = await db.select().from(todos).where(eq(todos.id, id))
+  if (todo?.userId !== user.id) throw Abort() // [!code highlight]
+
+  await db.delete(todos).where(eq(todos.id, id))
+}
+```
+
+The browser chooses the `id`, so check it. The user comes from your server, so you can rely on it.
+
+## Write the check once
+
+When several functions start with the same lines, move them into a function of their own:
+
+```ts ts-only
+// src/getSignedInUser.ts
+// Environment: server
+
+import { Abort, getContext } from 'telefunc'
+
+export function getSignedInUser() {
+  const { user } = getContext()
+  if (!user) throw Abort({ code: 'signed-out' })
   return user
 }
 ```
 
-Then call it where you need it:
+```ts ts-only
+// src/TodoList.telefunc.ts
+// Environment: server
+
+import { getSignedInUser } from './getSignedInUser'
+
+export async function onNewTodo(text: string) {
+  const user = getSignedInUser() // [!code highlight]
+  await db.insert(todos).values({ text, userId: user.id })
+}
+```
+
+## Send people to your login page
+
+The value you give to `Abort()` reaches the browser. One <Link href="/onAbort">`onAbort()`</Link> handles it for every call in your app:
 
 ```ts
-// components/TodoItem.telefunc.ts
-// Environment: server
-
-import { getUser } from '../auth/getUser'
-
-export async function onTextChange(id: string, text: string) {
-  const user = getUser()
-  /* ... */
-}
-```
-
-## Tell your UI why
-
-Pass a value to <Link href="/Abort">`Abort()`</Link>, and your UI can react to it, for example by opening the login page:
-
-```js
-// TodoItem.telefunc.js
-// Environment: server
-
-import { getContext, Abort } from 'telefunc'
-
-/**
- * @param {string} todoId
- * @param {string} text
- * @returns {Promise<{ todo: Todo }>}
- */
-export async function onTextChange(todoId, text) {
-  const { user } = getContext()
-  if (!user) {
-    // Code tells frontend to redirect to /login
-    throw Abort({ code: 'unauthenticated' })
-  }
-
-  const todo = await db.query(
-    'SELECT id, text, authorId FROM todos WHERE id = :todoId LIMIT 1',
-    { todoId }
-  )
-
-  if (!todo) {
-    throw Abort({ code: 'invalid_id' })
-  }
-
-  // Easily implement advanced permissions schemes
-  if (todo.authorId !== user.id && !user.isAdmin) {
-    throw Abort({ code: 'unauthorized' })
-  }
-
-  // ...
-
-  return { todo }
-}
-```
-
-> You can use the same `getContext()` and `throw Abort()` pattern <Link href="/stream#authorization">to protect streams</Link>.
-
-In the browser, react to all refused calls in one place with <Link href="/onAbort" />:
-
-```js
+// src/main.tsx
 // Environment: client
- 
+
 import { onAbort } from 'telefunc/client'
- 
+
 onAbort((err) => {
-  if (err.abortValue?.code === 'unauthenticated') {
-    // Redirect user to login page
+  if (err.abortValue?.code === 'signed-out') {
     window.location.href = '/login'
   }
 })
 ```
 
-## Handle it where you call
-
-To handle a refusal in one component only, return it:
-
-```js
-// TodoItem.telefunc.js
-// Environment: server
-
-import { getContext, Abort } from 'telefunc'
-
-/**
- * @param {string} text
- * @returns {Promise<OnNewTodoResult>}
- */
-export async function onNewTodo(text) {
-  const { user } = getContext()
-  if (!user) {
-    return { code: 'unauthenticated' } // [!code ++]
-    throw Abort({ code: 'unauthenticated' }) // [!code --]
-  }
-
-  // ...
-
-  return { todos }
-}
-```
-
-TypeScript then makes you handle both results:
-
-```ts ts-only
-type OnNewTodoResult = {
-  code: 'unauthenticated' | 'unauthorized' | 'invalid_id'
-} | {
-  todos: Todo[]
-  code?: undefined
-}
-```
-
-```jsx
-// TodoItem.jsx
-// Environment: client
-
-/** @param {string} text */
-const onSubmit = async (text) => {
-  const result = await onNewTodo(text)
-  if (result.code) {
-    // Error
-  } else {
-    // Ok
-  }
-}
-```
-
-### Next
-
-<Link href="/validation" />
-
 ## See also
 
- - <Link href="/onAbort" />
- - <Link href="/Abort" />
- - <Link href="/getContext" />
+- <Link href="/getContext" />
+- <Link href="/Abort" />
+- <Link href="/testing" />

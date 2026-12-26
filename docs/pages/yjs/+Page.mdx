@@ -14,10 +14,6 @@ Two people type in the same sentence at the same moment, and nothing gets lost. 
 npm install @telefunc/yjs yjs y-protocols
 ```
 
-That's it.
-
-> Not using Telefunc's bundler plugin? See <Link href="/install#add-on-packages" />.
-
 
 ## Example: collaborative editor
 
@@ -101,7 +97,7 @@ awareness.on('change', () => renderPeople(awareness.getStates()))
 
 One room can serve many documents: on a board, join the board's room once and call `me.awareness(doc)` for each card that is open.
 
-> If you <Link href="/room#create-and-join-a-room">type the room's presence</Link>, add `awareness?: AwarenessPresence` to it, imported from `@telefunc/yjs/awareness`, and make its other fields optional. What a user shows in all their open documents counts toward the 4 KiB of their presence.
+If you <Link href="/room#create-and-join-a-room">type the room's presence</Link>, add `awareness?: AwarenessPresence` to it, imported from `@telefunc/yjs/awareness`, and make its other fields optional. What a user shows in all their open documents counts toward the 4 KiB of their presence.
 
 
 ## Load and save documents
@@ -126,7 +122,7 @@ export async function onOpenDoc(docId: string) {
 }
 ```
 
-> The same edit may be saved more than once. Yjs ignores the copies when you load them.
+The same edit may be saved more than once. Yjs ignores the copies when you load them.
 
 
 ## Example: TipTap
@@ -190,7 +186,7 @@ queryClient.getQueryCache().subscribe(({ type, query }) => {
 
 Wrap a `Y.Doc` with `readOnly()` on the server when a user may view live updates without modifying the document. The server ignores any updates sent from that client.
 
-> `readOnly(doc)` marks that instance for future calls too. For different permissions, return separate instances with the same `guid`.
+`readOnly(doc)` marks that instance for future calls too. For different permissions, return separate instances with the same `guid`.
 
 ```ts
 // Editor.telefunc.ts

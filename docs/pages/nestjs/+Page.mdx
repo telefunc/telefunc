@@ -55,7 +55,7 @@ async function bootstrap() {
 bootstrap()
 ```
 
-> Telefunc answers the client's calls and leaves every other request to your NestJS routes. This middleware is for NestJS's default Express platform (`@nestjs/platform-express`).
+Telefunc answers the client's calls and leaves every other request to your NestJS routes. This middleware is for NestJS's default Express platform (`@nestjs/platform-express`).
 
 ## 4. Client
 
@@ -78,9 +78,7 @@ import { api } from './api'
 const order = await api.createOrder('product-xyz', 3)
 ```
 
-> Without `url`, `createClient()` sends its requests to `/_telefunc` on the page's own server. For its other options, see <Link href="/createClient" />.
-
-> To pass contextual information (e.g. the logged-in user) to your telefunctions, see <Link href="/getContext" />.
+To tell your functions who's signed in, pass `context` to `telefunc.serve()`. See <Link href="/getContext" />.
 
 ## Different domain
 

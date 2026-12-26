@@ -5,7 +5,7 @@ import { TelefuncStreamBeta } from '../../components'
 
 Return a [`File`](https://developer.mozilla.org/en-US/docs/Web/API/File) or [`Blob`](https://developer.mozilla.org/en-US/docs/Web/API/Blob) like any other value: one, several, or next to other data. The browser gets a standard `File` or `Blob`, ready to show or save.
 
-> For large files, choose how they're sent and read: see <Link href="#streaming-strategies" /> and <Link href="#reading-strategies" />.
+For large files, choose how they're sent and read: see <Link href="#streaming-strategies" /> and <Link href="#reading-strategies" />.
 
 
 ## Example: basic
@@ -76,12 +76,12 @@ function Download({ s3Key }: { s3Key: string }) {
 }
 ```
 
-Calling `dl.cancel()` aborts the download — the pending `saveToMemory()` call then rejects.
+Calling `dl.cancel()` aborts the download. The pending `saveToMemory()` call then rejects.
 
 
 ## Example: multiple concurrent downloads
 
-Return any number of `File`, `Blob`, or `download()` values anywhere in the response — in arrays, in nested objects, or mixed with regular data. Each one exposes its own `onProgress` / `cancel` / `saveTo*` methods on the client, independently of the others.
+Return any number of `File`, `Blob`, or `download()` values anywhere in the response: in arrays, in nested objects, or mixed with other data. Each one exposes its own `onProgress` / `cancel` / `saveTo*` methods on the client, independently of the others.
 
 ```ts
 // Document.telefunc.ts
@@ -149,7 +149,7 @@ const dl = await onGetImage(s3Key)
 imgEl.src = URL.createObjectURL(await dl.saveToMemory())
 ```
 
-> `dl.name`, `dl.type`, `dl.size`, `dl.lastModified` are available as soon as `await onGetImage(...)` settles — bytes stream in the background.
+`dl.name`, `dl.type`, `dl.size` and `dl.lastModified` are there as soon as the call returns, while the bytes still arrive.
 
 
 ## Streaming strategies
@@ -170,7 +170,7 @@ You can choose between `download()` and a native `File`/`Blob`:
 
 ### `download()`
 
-A `download()` value exposes progress and cancellation on the client. (Native `File` / `Blob` returns don't — wrap your bytes with <Link href="#passthrough"><code>download()</code></Link> to opt in.)
+A `download()` value exposes progress and cancellation on the client. (Native `File` / `Blob` returns don't: wrap your bytes with <Link href="#passthrough"><code>download()</code></Link> to opt in.)
 
 | Member | Type | Description |
 |---|---|---|
@@ -183,7 +183,7 @@ A `download()` value exposes progress and cancellation on the client. (Native `F
 
 **Environment**: client.
 
-The streaming download is a standard [`File`](https://developer.mozilla.org/en-US/docs/Web/API/File) / [`Blob`](https://developer.mozilla.org/en-US/docs/Web/API/Blob) object — `dl.stream()`, `dl.text()`, `dl.arrayBuffer()`, `dl.bytes()`, and `dl.slice()` all work and pull from the streaming source as you read:
+The streaming download is a standard [`File`](https://developer.mozilla.org/en-US/docs/Web/API/File) / [`Blob`](https://developer.mozilla.org/en-US/docs/Web/API/Blob) object: `dl.stream()`, `dl.text()`, `dl.arrayBuffer()`, `dl.bytes()`, and `dl.slice()` all work and pull from the streaming source as you read:
 
 | Method | Returns | Memory | Best for |
 |---|---|---|---|
@@ -199,14 +199,14 @@ The streaming download is a standard [`File`](https://developer.mozilla.org/en-U
 
 <sup>§</sup> Constant in `'picker'` / `'opfs'` mode; the `'memory'` fallback (default when `showSaveFilePicker` is unavailable) buffers the full file in RAM.
 
-> For large files, prefer `dl.stream()` / `dl.saveToDisk()` / `dl.saveToOpfs()` — memory stays constant regardless of file size.
+For large files, use `dl.stream()`, `dl.saveToDisk()` or `dl.saveToOpfs()`. They never hold the whole file in memory.
 
 ```tsx
 // Pass to a Web API:
 const f = await dl.saveToMemory()
 imgEl.src = URL.createObjectURL(f)
 
-// Save to user's filesystem — picker if available, else Downloads folder:
+// Save to user's filesystem: picker if available, else Downloads folder:
 await dl.saveToDisk()
 
 // Stash in browser-private storage; URL.createObjectURL on the result has no RAM cost:
@@ -214,7 +214,7 @@ const opfsFile = await dl.saveToOpfs()
 imgEl.src = URL.createObjectURL(opfsFile)
 ```
 
-> Some Web APIs — `URL.createObjectURL`, `<img src>`, `fetch({body})`, `FormData.append` — require a real `File` / `Blob`, so call `await dl.saveToMemory()` / `saveToDisk()` / `saveToOpfs()` first. These APIs check for an internal marker that only real `File` / `Blob` instances have.
+Browser APIs such as `URL.createObjectURL()`, `<img src>` and `FormData` need a real `File`, so call `await dl.saveToMemory()`, `saveToDisk()` or `saveToOpfs()` first.
 
 
 ### `saveToDisk({ mode })`
@@ -239,7 +239,7 @@ https://github.com/telefunc/telefunc/pull/406#issuecomment-4836969446
 
 ### Cancelling
 
-You can cancel a file download at any time. Stopping the stream you're reading — `break` out of a `for await`, or `reader.cancel()` on `dl.stream()` — ends gracefully.
+You can cancel a file download at any time. Stopping the stream you're reading (`break` out of a `for await`, or `reader.cancel()` on `dl.stream()`) ends it gracefully.
 
 ```tsx
 // Download.tsx
@@ -274,20 +274,20 @@ export async function onDownload(dir: string) {
 }
 ```
 
-> **You don't always need `onClose()`.** When the `download()` source is a plain stream — like a <Link href="#passthrough">S3 passthrough</Link> — the upstream read is automatically cancelled.
+When you pass a plain stream to `download()`, such as an <Link href="#passthrough">S3 passthrough</Link>, it's cancelled for you.
 
 */}
 
 
 ## Limitations
 
-The client receives the `File` / `Blob` as a **lazy, streaming** object: its bytes flow straight from the HTTP response as you read them, without being buffered in memory. This keeps downloads memory-efficient — but comes with one trade-off:
+The client receives the `File` / `Blob` as a **lazy, streaming** object: its bytes flow straight from the HTTP response as you read them, without being buffered in memory. This keeps memory use low, with one trade-off:
 
 ### One-shot reads
 
-The streaming download can only be consumed once — calling `.stream()`, `.bytes()`, `.text()`, `.arrayBuffer()`, `.slice()`, or any `saveTo*` method a second time throws.
+The streaming download can only be consumed once. Calling `.stream()`, `.bytes()`, `.text()`, `.arrayBuffer()`, `.slice()`, or any `saveTo*` method a second time throws.
 
-> If you need the data more than once, materialize it once via `dl.saveToMemory()` (or `saveToOpfs()` for large files) and reuse the returned `File` / `Blob`.
+To read the data twice, save it once with `dl.saveToMemory()` (or `saveToOpfs()` for a large file) and use the file it returns.
 
 
 ## See also
