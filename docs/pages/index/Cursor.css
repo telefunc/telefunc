@@ -1,0 +1,19 @@
+.cursor {
+  position: absolute;
+  color: #fff;
+  pointer-events: none;
+}
+.cursor svg {
+  display: block;
+  fill: var(--person);
+}
+.cursor span {
+  display: block;
+  margin-left: 12px;
+  padding: 1px 8px;
+  border-radius: var(--dp-radius-sm);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--person);
+}

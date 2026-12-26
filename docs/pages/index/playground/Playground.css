@@ -48,8 +48,6 @@
 }
 .playground-example {
   grid-area: 1 / 1;
-  display: grid;
-  grid-template-columns: minmax(0, 7fr) minmax(0, 6fr);
   visibility: hidden;
 }
 /* The radio buttons choose the example, so choosing works before the page's JavaScript has loaded */
@@ -61,18 +59,8 @@
   visibility: visible;
 }
 
-/* The server's half runs to the edge of the window */
 .playground-server {
-  position: relative;
   padding-block: 24px;
-}
-.playground-server::before {
-  content: '';
-  position: absolute;
-  inset-block: 0;
-  right: 100%;
-  width: 50vw;
-  background: var(--server);
 }
 .playground-browser {
   display: flex;
@@ -102,7 +90,6 @@
   gap: 16px;
 }
 .screen {
-  --person: #1f6feb;
   display: flex;
   flex-direction: column;
   min-height: 322px;
@@ -110,9 +97,6 @@
   border-radius: var(--dp-radius-lg);
   background: var(--dp-color-surface-elevated);
   box-shadow: var(--dp-shadow-raised);
-}
-.screen[data-person='Ben'] {
-  --person: #c2410c;
 }
 .screen-header {
   display: flex;
@@ -219,29 +203,6 @@
   display: block;
   animation: arrive 420ms var(--dp-ease-out);
 }
-.cursor {
-  --person: #1f6feb;
-  position: absolute;
-  pointer-events: none;
-}
-.cursor[data-person='Ben'] {
-  --person: #c2410c;
-}
-.cursor svg {
-  display: block;
-  fill: var(--person);
-}
-.cursor span {
-  display: block;
-  margin: 0 0 0 12px;
-  padding: 1px 7px;
-  border-radius: var(--dp-radius-sm);
-  font-size: 12px;
-  font-weight: 600;
-  color: #fff;
-  background: var(--person);
-}
-
 .note {
   flex: 1;
   width: 100%;
@@ -270,12 +231,6 @@
 }
 
 @media (max-width: 1000px) {
-  .playground-example {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .playground-server::before {
-    content: none;
-  }
   .playground-browser {
     margin-inline: calc(-1 * var(--gutter));
     padding: 20px var(--gutter);

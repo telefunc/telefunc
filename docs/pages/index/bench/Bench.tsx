@@ -30,7 +30,7 @@ const calls = [
 
 function Bench() {
   return (
-    <div className="bench">
+    <div className="bench split">
       <div className="bench-code server-code">
         <FunctionCode />
       </div>

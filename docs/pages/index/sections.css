@@ -1,5 +1,5 @@
 /* You don't write the plumbing */
-.plumbing {
+.plumbing > .landing-container {
   display: grid;
   grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
   column-gap: 48px;
@@ -161,23 +161,10 @@
 }
 
 /* Start with one function */
-.start-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 7fr) minmax(0, 6fr);
-}
 .start-code {
-  position: relative;
   display: flex;
   align-items: center;
   padding-block: clamp(48px, 7vw, 96px);
-}
-.start-code::before {
-  content: '';
-  position: absolute;
-  inset-block: 0;
-  right: 100%;
-  width: 50vw;
-  background: var(--server);
 }
 .start {
   background: var(--dp-color-surface);
@@ -215,7 +202,6 @@
 
 @media (max-width: 1000px) {
   .hero-head {
-    grid-template-columns: minmax(0, 1fr);
     row-gap: 20px;
   }
   .hero-head > div {
@@ -224,15 +210,12 @@
   .hero-head p {
     max-width: 48ch;
   }
-  .plumbing {
+  .plumbing > .landing-container {
     grid-template-columns: minmax(0, 1fr);
     row-gap: 40px;
   }
   .plumbing .landing-head {
     position: static;
-  }
-  .start-grid {
-    grid-template-columns: minmax(0, 1fr);
   }
   .start-text {
     padding: 48px 0;

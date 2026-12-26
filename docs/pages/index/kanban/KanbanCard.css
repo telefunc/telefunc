@@ -50,7 +50,6 @@
   color: var(--night-muted);
 }
 .kanban-item-owner {
-  --person: #1f6feb;
   display: grid;
   place-items: center;
   width: 22px;
@@ -61,45 +60,19 @@
   color: #fff;
   background: var(--person);
 }
-.kanban-item-owner[data-owner='Ben'] {
-  --person: #c2410c;
-}
-.kanban-item-owner[data-owner='Mia'] {
-  --person: #7c3aed;
-}
-.kanban-item-owner[data-owner='Tom'] {
-  --person: #047857;
-}
 .kanban-item[data-moving] {
   position: relative;
   z-index: 1;
 }
-.kanban-pointer {
-  --person: #0ea5e9;
-  position: absolute;
+.kanban-board .cursor {
   z-index: 2;
   left: 52%;
   top: 26%;
   color: #09090b;
 }
-.kanban-pointer[data-name='Clever Fox'] {
-  --person: #f97316;
+.kanban-board .cursor[data-person='Clever Fox'] {
   left: 20%;
   top: 72%;
-}
-.kanban-pointer svg {
-  display: block;
-  fill: var(--person);
-}
-.kanban-pointer span {
-  display: block;
-  margin-left: 12px;
-  padding: 1px 8px;
-  border-radius: var(--dp-radius-sm);
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-  background: var(--person);
 }
 .kanban-caption {
   display: flex;
@@ -123,14 +96,14 @@
   }
 }
 
-/* Once, in under five seconds: Happy Otter carries the card to "Done" while Clever Fox looks on */
+/* Happy Otter carries the card to "Done" while Clever Fox looks on */
 .kanban-board[data-playing='true'] .kanban-item[data-moving] {
   animation: kanban-carry 3.6s var(--dp-ease-out) both;
 }
-.kanban-board[data-playing='true'] .kanban-pointer[data-name='Happy Otter'] {
+.kanban-board[data-playing='true'] .cursor[data-person='Happy Otter'] {
   animation: kanban-otter 3.6s var(--dp-ease-out) both;
 }
-.kanban-board[data-playing='true'] .kanban-pointer[data-name='Clever Fox'] {
+.kanban-board[data-playing='true'] .cursor[data-person='Clever Fox'] {
   animation: kanban-fox 3.6s var(--dp-ease-out) both;
 }
 @keyframes kanban-carry {
@@ -190,7 +163,7 @@
   .kanban-column:first-child {
     display: none;
   }
-  .kanban-pointer[data-name='Happy Otter'] {
+  .kanban-board .cursor[data-person='Happy Otter'] {
     left: 32%;
   }
 }

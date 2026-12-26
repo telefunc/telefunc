@@ -1,13 +1,9 @@
 export { redirects }
 
-import type { Config } from 'vike/types'
 import type { HeadingsURL } from './headings'
-import { checkType } from './utils/checkType'
 
-// Use TypeScript to check whether redirect targets point to an existing page
-type RemoveHash<T extends string> = T extends `${infer Path}#${string}` ? Path : T
-type RedirectsURL = RemoveHash<(typeof redirects)[keyof typeof redirects]>
-checkType<HeadingsURL>(0 as unknown as RedirectsURL)
+// A redirect's target must be an existing page
+type Target = HeadingsURL | `${HeadingsURL}#${string}`
 
 const redirects = {
   '/remix': '/react-router',
@@ -22,4 +18,4 @@ const redirects = {
   '/abort-vs-error': '/error-handling#error-flows',
   '/form-validation': '/validation',
   '/multiple-clients': '/best-practices#several-apps',
-} as const satisfies Config['redirects']
+} satisfies Record<string, Target>

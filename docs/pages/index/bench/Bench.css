@@ -1,24 +1,8 @@
-.bench {
-  display: grid;
-  grid-template-columns: minmax(0, 7fr) minmax(0, 6fr);
-  align-items: stretch;
-}
 .bench-code {
-  position: relative;
   display: flex;
   align-items: center;
-  color: var(--server-ink);
-  background: var(--server);
 }
-.bench-code::before {
-  content: '';
-  position: absolute;
-  inset-block: 0;
-  right: 100%;
-  width: 50vw;
-  background: var(--server);
-}
-/* The line that stops the call: `id: number`, or the `if` */
+/* The line that decides the call: `id: number`, the `if`, or the delete */
 .bench-code [data-line] > span {
   transition: background-color var(--dp-duration-reveal);
 }
@@ -110,7 +94,6 @@
 }
 @media (max-width: 1000px) {
   .bench {
-    grid-template-columns: minmax(0, 1fr);
     row-gap: 32px;
   }
   .landing .bench-calls {

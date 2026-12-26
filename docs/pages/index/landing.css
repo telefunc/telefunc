@@ -42,18 +42,18 @@
   color: var(--dp-color-text);
   overflow-x: clip;
 }
-.landing :is(h1, h2, h3, p, ul, ol, dl, dd, figure, fieldset) {
+.landing :is(h1, h2, p, ul, dl, dd, figure, fieldset) {
   margin: 0;
   padding: 0;
 }
-.landing :is(ul, ol) {
+.landing ul {
   list-style: none;
 }
 .landing fieldset {
   min-width: 0;
   border: 0;
 }
-.landing :is(h1, h2, h3) {
+.landing :is(h1, h2) {
   font-weight: 600;
   color: var(--dp-color-heading);
   text-wrap: balance;
@@ -61,14 +61,6 @@
 }
 .landing p {
   text-wrap: pretty;
-}
-.landing .sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
 }
 .landing :focus-visible,
 .landing input:focus-visible + span {
@@ -102,13 +94,37 @@
   color: var(--dp-color-muted);
 }
 
+/* The server on the left, the browser on the right */
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 6fr);
+}
+
+/* The people in the demos */
+.landing [data-person='Ada'] {
+  --person: #1f6feb;
+}
+.landing [data-person='Ben'] {
+  --person: #c2410c;
+}
+.landing [data-person='Mia'] {
+  --person: #7c3aed;
+}
+.landing [data-person='Tom'] {
+  --person: #047857;
+}
+.landing [data-person='Happy Otter'] {
+  --person: #0ea5e9;
+}
+.landing [data-person='Clever Fox'] {
+  --person: #f97316;
+}
+
 /* Hero */
 .hero {
   padding-top: clamp(32px, 4.5vw, 56px);
 }
 .hero-head {
-  display: grid;
-  grid-template-columns: minmax(0, 7fr) minmax(0, 6fr);
   align-items: end;
   margin-bottom: clamp(32px, 3.6vw, 48px);
 }
@@ -177,7 +193,18 @@
   font-family: var(--dp-font-mono);
   font-size: min(var(--text-code), 14px);
 }
+
+/* The server's side runs to the edge of the window */
+.server-code::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  right: 100%;
+  width: 50vw;
+  background: var(--server);
+}
 .server-code {
+  position: relative;
   color: var(--server-ink);
   background: var(--server);
 }
@@ -196,8 +223,7 @@
 .server-code pre [data-line].highlighted {
   background: none;
 }
-.server-code pre [data-line].highlighted > span,
-.server-code mark {
+.server-code pre [data-line].highlighted > span {
   background: var(--crossing);
 }
 .side-title {
@@ -221,6 +247,9 @@
 @media (max-width: 1000px) {
   .landing-page {
     --gutter: 20px;
+  }
+  .split {
+    grid-template-columns: minmax(0, 1fr);
   }
   .landing .server-code {
     margin-inline: calc(-1 * var(--gutter));

@@ -66,6 +66,7 @@ const config: Config = {
   umamiId: 'd03d0873-19dc-42c4-a250-cf8500171a9e',
 
   choices: {
+    // Globally-synced runtime toggle (used by /Telefunc).
     runtime: {
       choices: [
         { name: 'Node', icon: iconNode },

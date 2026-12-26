@@ -3,7 +3,8 @@ export { RoomScreens }
 export { DocumentScreens }
 export { StreamScreens }
 
-import React, { useEffect, useId, useRef, useState } from 'react'
+import React, { useEffect, useState } from 'react'
+import { Cursor } from '../Cursor'
 
 const people = ['Ada', 'Ben'] as const
 type Person = (typeof people)[number]
@@ -67,7 +68,7 @@ function GroceryScreens({ isLive }: { isLive: boolean }) {
         }
         if (isLive && person === 'Ben') {
           action = (
-            <button type="button" className="screen-action" aria-pressed={!isBenOnline} onClick={toggleBen}>
+            <button type="button" className="screen-action" onClick={toggleBen}>
               {isBenOnline && 'Go offline'}
               {!isBenOnline && 'Reconnect'}
             </button>
@@ -118,10 +119,7 @@ function RoomScreens() {
               ))}
             </ul>
             {cursor.from !== person && (
-              <span className="cursor" data-person={cursor.from} style={{ left: `${cursor.x}%`, top: `${cursor.y}%` }}>
-                <CursorArrow />
-                <span>{cursor.from}</span>
-              </span>
+              <Cursor person={cursor.from} style={{ left: `${cursor.x}%`, top: `${cursor.y}%` }} />
             )}
             <p className="kitchen-wave" role="status">
               {waves[other[person]] > 0 && <span key={waves[other[person]]}>{other[person]} waves at you</span>}
@@ -140,27 +138,15 @@ function RoomScreens() {
   )
 }
 
-function CursorArrow() {
-  return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-      <path d="M2 1.5 13.5 7 8.3 8.6 6 13.8Z" />
-    </svg>
-  )
-}
-
 function DocumentScreens() {
   const [text, setText] = useState('Dinner on Friday\n\nAda brings the bread.\nBen cooks.')
-  const id = useId()
   return (
     <div className="screens">
       {people.map((person) => (
         <Screen key={person} person={person}>
-          <label className="sr-only" htmlFor={`${id}-${person}`}>
-            The shared note, on {person}’s screen
-          </label>
           <textarea
-            id={`${id}-${person}`}
             className="note"
+            aria-label={`The shared note, on ${person}’s screen`}
             value={text}
             maxLength={220}
             spellCheck={false}
@@ -173,39 +159,37 @@ function DocumentScreens() {
 }
 
 const dinner =
-  'Toast the bread, rub it with garlic, and pile on chopped tomatoes with basil and olive oil. Ten minutes, one pan.'.split(
-    ' ',
-  )
+  'Toast the bread, rub it with garlic, and pile on chopped tomatoes with basil and olive oil. Ten minutes, one pan.'
+const words = dinner.split(' ')
 
 function StreamScreens() {
-  const [counts, setCounts] = useState<PerPerson<number>>({ Ada: 0, Ben: 0 })
-  const timers = useRef<Partial<PerPerson<ReturnType<typeof setInterval>>>>({})
-
-  useEffect(() => () => people.forEach((person) => clearInterval(timers.current[person])), [])
-
-  const ask = (person: Person) => {
-    clearInterval(timers.current[person])
-    let count = 0
-    timers.current[person] = setInterval(() => {
-      count++
-      setCounts((before) => ({ ...before, [person]: count }))
-      if (count === dinner.length) clearInterval(timers.current[person])
-    }, 90)
-  }
-
   return (
     <div className="screens">
       {people.map((person) => (
-        <Screen key={person} person={person}>
-          <p className="answer">
-            {counts[person] === 0 && <span className="answer-empty">What’s for dinner?</span>}
-            {dinner.slice(0, counts[person]).join(' ')}
-          </p>
-          <button type="button" className="screen-main" onClick={() => ask(person)}>
-            Suggest a dinner
-          </button>
-        </Screen>
+        <StreamScreen key={person} person={person} />
       ))}
     </div>
+  )
+}
+
+function StreamScreen({ person }: { person: Person }) {
+  const [count, setCount] = useState(0)
+
+  useEffect(() => {
+    if (count === 0 || count === words.length) return
+    const timer = setTimeout(() => setCount(count + 1), 90)
+    return () => clearTimeout(timer)
+  }, [count])
+
+  return (
+    <Screen person={person}>
+      <p className="answer">
+        {count === 0 && <span className="answer-empty">What’s for dinner?</span>}
+        {words.slice(0, count).join(' ')}
+      </p>
+      <button type="button" className="screen-main" onClick={() => setCount(1)}>
+        Suggest a dinner
+      </button>
+    </Screen>
   )
 }

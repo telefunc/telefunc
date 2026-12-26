@@ -1,6 +1,7 @@
 export { KanbanCard }
 
 import React, { useEffect, useRef, useState } from 'react'
+import { Cursor } from '../Cursor'
 import './KanbanCard.css'
 
 const columns = [
@@ -29,7 +30,7 @@ const columns = [
   },
 ]
 
-/** Links to the Kanban demo. Two visitors move a card when it scrolls into view, and again on hover and focus. */
+/** Links to the Kanban demo. Two visitors move a card when it scrolls into view, and again on hover. */
 function KanbanCard() {
   const ref = useRef<HTMLAnchorElement>(null)
   const [run, setRun] = useState(0)
@@ -50,7 +51,7 @@ function KanbanCard() {
   }, [])
 
   return (
-    <a ref={ref} className="kanban-card" href="/demos/kanban" onPointerEnter={replay} onFocus={replay}>
+    <a ref={ref} className="kanban-card" href="/demos/kanban" onPointerEnter={replay}>
       <div key={run} className="kanban-board" data-playing={run > 0} aria-hidden="true">
         {columns.map(({ title, cards }) => (
           <div key={title} className="kanban-column">
@@ -60,8 +61,8 @@ function KanbanCard() {
             ))}
           </div>
         ))}
-        <Pointer name="Happy Otter" />
-        <Pointer name="Clever Fox" />
+        <Cursor person="Happy Otter" />
+        <Cursor person="Clever Fox" />
       </div>
       <div className="kanban-caption">
         <span className="kanban-title">Open the Kanban board</span>
@@ -77,21 +78,10 @@ function Card({ title, tag, owner, isMoving }: { title: string; tag: string; own
       {title}
       <span className="kanban-item-meta">
         <span>{tag}</span>
-        <span className="kanban-item-owner" data-owner={owner}>
+        <span className="kanban-item-owner" data-person={owner}>
           {owner[0]}
         </span>
       </span>
-    </span>
-  )
-}
-
-function Pointer({ name }: { name: string }) {
-  return (
-    <span className="kanban-pointer" data-name={name}>
-      <svg viewBox="0 0 16 16" width="16" height="16">
-        <path d="M2 1.5 13.5 7 8.3 8.6 6 13.8Z" />
-      </svg>
-      <span>{name}</span>
     </span>
   )
 }

@@ -33,7 +33,7 @@ function Hero() {
   return (
     <section className="hero">
       <div className="landing-container">
-        <div className="hero-head">
+        <div className="hero-head split">
           <h1>Realtime apps from simple functions</h1>
           <div>
             <p>Write a function on your server. Call it from the browser. What it returns can stay in sync.</p>
@@ -53,13 +53,15 @@ function Hero() {
   )
 }
 
-function Section({ title, lead, children }: { title: string; lead: string; children: React.ReactNode }) {
+type SectionProps = { title: string; lead?: string; className?: string; children: React.ReactNode }
+
+function Section({ title, lead, className = '', children }: SectionProps) {
   return (
-    <section className="landing-section">
+    <section className={`landing-section ${className}`}>
       <div className="landing-container">
         <div className="landing-head">
           <h2>{title}</h2>
-          <p>{lead}</p>
+          {lead && <p>{lead}</p>}
         </div>
         {children}
       </div>
@@ -87,22 +89,20 @@ const plumbing = [
 
 function Plumbing() {
   return (
-    <section className="landing-section">
-      <div className="landing-container plumbing">
-        <div className="landing-head">
-          <h2>You don’t write the plumbing.</h2>
-          <p>The function is all of your code. Telefunc does the rest.</p>
-        </div>
-        <dl>
-          {plumbing.map(({ title, text }) => (
-            <div key={title}>
-              <dt>{title}</dt>
-              <dd>{text}</dd>
-            </div>
-          ))}
-        </dl>
-      </div>
-    </section>
+    <Section
+      className="plumbing"
+      title="You don’t write the plumbing."
+      lead="The function is all of your code. Telefunc does the rest."
+    >
+      <dl>
+        {plumbing.map(({ title, text }) => (
+          <div key={title}>
+            <dt>{title}</dt>
+            <dd>{text}</dd>
+          </div>
+        ))}
+      </dl>
+    </Section>
   )
 }
 
@@ -114,29 +114,24 @@ const boardFunctions = [
 
 function Together() {
   return (
-    <section className="landing-section night">
-      <div className="landing-container">
-        <div className="landing-head">
-          <h2>Small functions, whole app.</h2>
-          <p>
-            A Kanban board you share with whoever is there. Three functions keep it in sync, and this is what they
-            return.
-          </p>
-        </div>
-        <KanbanCard />
-        <dl className="board-functions">
-          {boardFunctions.map(({ see, name, returns }) => (
-            <div key={name}>
-              <dt>{see}</dt>
-              <dd>
-                <span>{name}()</span>
-                <code>{returns}</code>
-              </dd>
-            </div>
-          ))}
-        </dl>
-      </div>
-    </section>
+    <Section
+      className="night"
+      title="Small functions, whole app."
+      lead="A Kanban board you share with whoever is there. Three functions keep it in sync, and this is what they return."
+    >
+      <KanbanCard />
+      <dl className="board-functions">
+        {boardFunctions.map(({ see, name, returns }) => (
+          <div key={name}>
+            <dt>{see}</dt>
+            <dd>
+              <span>{name}()</span>
+              <code>{returns}</code>
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </Section>
   )
 }
 
@@ -150,49 +145,41 @@ const choices = [
 
 function Choose() {
   return (
-    <section className="landing-section">
-      <div className="landing-container">
-        <div className="landing-head">
-          <h2>What do you want to keep in sync?</h2>
-        </div>
-        <ul className="choices">
-          {choices.map(({ need, answer, href }) => (
-            <li key={href}>
-              <a href={href}>
-                <span className="choices-need">{need}</span>
-                <span className="choices-answer">{answer}</span>
-              </a>
-            </li>
-          ))}
-        </ul>
-      </div>
-    </section>
+    <Section title="What do you want to keep in sync?">
+      <ul className="choices">
+        {choices.map(({ need, answer, href }) => (
+          <li key={href}>
+            <a href={href}>
+              <span className="choices-need">{need}</span>
+              <span className="choices-answer">{answer}</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </Section>
   )
 }
 
 function Fit() {
   return (
-    <section className="landing-section">
-      <div className="landing-container">
-        <div className="landing-head">
-          <h2>It joins the app you have.</h2>
-          <p>Telefunc is a library: add it to your framework and your server, and start with one function.</p>
-        </div>
-        <Stack />
-        <p className="fit-limit">
-          <strong>When to pick something else.</strong> Telefunc is for a frontend and a backend that are built
-          together. If other teams or companies build on your API, give them REST or GraphQL.{' '}
-          <a href="/why-telefunc">How to decide</a>
-        </p>
-      </div>
-    </section>
+    <Section
+      title="It joins the app you have."
+      lead="Telefunc is a library: add it to your framework and your server, and start with one function."
+    >
+      <Stack />
+      <p className="fit-limit">
+        <strong>When to pick something else.</strong> Telefunc is for a frontend and a backend that are built together.
+        If other teams or companies build on your API, give them REST or GraphQL.{' '}
+        <a href="/why-telefunc">How to decide</a>
+      </p>
+    </Section>
   )
 }
 
 function Start() {
   return (
     <section className="start">
-      <div className="landing-container start-grid">
+      <div className="landing-container split">
         <div className="start-code server-code">
           <FirstFunction />
         </div>

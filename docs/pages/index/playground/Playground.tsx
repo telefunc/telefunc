@@ -77,7 +77,7 @@ function Playground() {
       {/* Every example is rendered, stacked in one cell: the panel is as tall as the longest, and never jumps */}
       <div className="playground-stack">
         {examples.map(({ id, file, Server, Client, Screens, hint }) => (
-          <div key={id} className="playground-example" data-example={id}>
+          <div key={id} className="playground-example split" data-example={id}>
             <div className="playground-server server-code">
               <SideTitle title="Your server" note={file} />
               <Server />
