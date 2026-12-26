@@ -1,4 +1,4 @@
-export { serializeTelefunctionArguments }
+export { serializeTelefunctionArguments, serializedAgain }
 
 import { stringify } from '@brillout/json-serializer/stringify'
 import { formatTelefuncId } from '../../shared/TelefuncId.js'
@@ -38,13 +38,16 @@ type CallContext = {
 
 type Replaced = { value: unknown; close: () => Promise<void> | void; abort: (abortError: AbortError) => void }
 
-type SerializeResult = {
+type SerializedRequest = {
   httpRequestBody: string | Blob
   requestCloseHandlers: CloseHandler[]
-  /** The serialized call, when its arguments are only values that serialize: they can be sent again. */
-  serializedCall: string | undefined
   /** An argument, such as a callback or a stream, sends or receives through a channel. */
   usesChannels: boolean
+}
+
+type SerializeResult = SerializedRequest & {
+  /** The serialized call, when its arguments are only values that serialize: `serializedAgain()` sends it again. */
+  serializedCall: string | undefined
 }
 
 /** `telefunctionArgs` stay out of `callContext`, which what the call returns may keep long after the call. */
@@ -67,9 +70,6 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
   if (callContext.extensions) {
     dataMain.extensions = callContext.extensions
   }
-
-  const wants = callContext.session.unconfirmedWants()
-  if (wants) dataMain.wants = wants
 
   const connection = getConnectionOptions(callContext)
   const files: Blob[] = []
@@ -112,9 +112,22 @@ function serializeTelefunctionArguments(callContext: CallContext, telefunctionAr
     ownValue(value, { close, abort }, { abort: callContext.abort, gcRegistry: callContext.session.gcRegistry })
     requestCloseHandlers.push(close)
   }
-  const httpRequestBody = files.length > 0 ? encodeRequestEnvelope(dataMainSerialized, files) : dataMainSerialized
+  const text = withWants(dataMainSerialized, callContext.session)
+  const httpRequestBody = files.length > 0 ? encodeRequestEnvelope(text, files) : text
   const serializedCall = replacedValues.length === 0 ? dataMainSerialized : undefined
   return { httpRequestBody, requestCloseHandlers, usesChannels, serializedCall }
+}
+
+/** The request of a call made again from its `serializedCall`. */
+function serializedAgain(serializedCall: string, session: Session): SerializedRequest {
+  return { httpRequestBody: withWants(serializedCall, session), requestCloseHandlers: [], usesChannels: false }
+}
+
+/** `serializedCall`, an object's JSON, with the wants the page has as it's sent. */
+function withWants(serializedCall: string, session: Session): string {
+  const wants = session.unconfirmedWants()
+  if (!wants) return serializedCall
+  return `${serializedCall.slice(0, -1)},"wants":${stringify(wants)}}`
 }
 
 type Replacer = Parameters<typeof stringify>[1] extends infer O ? (O extends { replacer?: infer R } ? R : never) : never
