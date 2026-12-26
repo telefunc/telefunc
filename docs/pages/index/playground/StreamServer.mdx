@@ -1,6 +1,10 @@
 ```ts ts-only hide-menu
+import { streamText } from 'ai'
+import { model } from './model'
+
 export async function* onSuggestDinner() {
-  const { textStream } = streamText({ model, prompt: 'A quick dinner idea' })
+  const prompt = 'A quick dinner idea'
+  const { textStream } = streamText({ model, prompt })
   for await (const text of textStream) {
     yield text // [!code highlight]
   }

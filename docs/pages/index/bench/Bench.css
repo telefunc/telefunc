@@ -22,9 +22,15 @@
 .bench-code [data-line] > span {
   transition: background-color var(--dp-duration-reveal);
 }
-.bench[data-outcome='shield'] .bench-code [data-line]:nth-child(5) > span,
-.bench[data-outcome='abort'] .bench-code [data-line]:nth-child(7) > span,
-.bench[data-outcome='allowed'] .bench-code [data-line]:nth-child(8) > span {
+.bench:has([value='shield']:checked)
+  .bench-code
+  [data-line]:nth-child(5)
+  > span,
+.bench:has([value='abort']:checked) .bench-code [data-line]:nth-child(7) > span,
+.bench:has([value='allowed']:checked)
+  .bench-code
+  [data-line]:nth-child(8)
+  > span {
   background: var(--crossing);
 }
 

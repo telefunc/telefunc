@@ -1,6 +1,6 @@
 export { Bench }
 
-import React, { useState } from 'react'
+import React from 'react'
 import FunctionCode from './Function.mdx'
 import './Bench.css'
 
@@ -26,13 +26,11 @@ const calls = [
     title: 'It never reaches your code.',
     text: 'You wrote id: number. Telefunc checks it at runtime as well, and refuses anything else.',
   },
-] as const
-type CallId = (typeof calls)[number]['id']
+]
 
 function Bench() {
-  const [selected, setSelected] = useState<CallId>('abort')
   return (
-    <div className="bench" data-outcome={selected}>
+    <div className="bench">
       <div className="bench-code server-code">
         <FunctionCode />
       </div>
@@ -40,7 +38,7 @@ function Bench() {
         <legend>Call it from the browser</legend>
         {calls.map(({ id, call, who, title, text }) => (
           <label key={id}>
-            <input type="radio" name="bench" value={id} checked={id === selected} onChange={() => setSelected(id)} />
+            <input type="radio" name="bench" value={id} defaultChecked={id === 'abort'} />
             <span className="bench-call">
               <span className="bench-who">{who}</span>
               <code>{call}</code>

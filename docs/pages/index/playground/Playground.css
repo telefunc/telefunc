@@ -52,7 +52,12 @@
   grid-template-columns: minmax(0, 7fr) minmax(0, 6fr);
   visibility: hidden;
 }
-.playground-example[data-selected='true'] {
+/* The radio buttons choose the example, so choosing works before the page's JavaScript has loaded */
+.playground:has([value='data']:checked) [data-example='data'],
+.playground:has([value='live']:checked) [data-example='live'],
+.playground:has([value='room']:checked) [data-example='room'],
+.playground:has([value='document']:checked) [data-example='document'],
+.playground:has([value='stream']:checked) [data-example='stream'] {
   visibility: visible;
 }
 

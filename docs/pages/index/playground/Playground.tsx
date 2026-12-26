@@ -1,6 +1,6 @@
 export { Playground }
 
-import React, { useState } from 'react'
+import React from 'react'
 import DataClient from './DataClient.mdx'
 import DataServer from './DataServer.mdx'
 import LiveClient from './LiveClient.mdx'
@@ -60,24 +60,16 @@ const examples = [
     Screens: StreamScreens,
     hint: 'Each piece arrives as the server yields it.',
   },
-] as const
-type ExampleId = (typeof examples)[number]['id']
+]
 
 function Playground() {
-  const [selected, setSelected] = useState<ExampleId>('live')
   return (
     <div className="playground">
       <fieldset className="playground-choices">
         <legend>What should the function return?</legend>
         {examples.map(({ id, label }) => (
           <label key={id}>
-            <input
-              type="radio"
-              name="playground"
-              value={id}
-              checked={id === selected}
-              onChange={() => setSelected(id)}
-            />
+            <input type="radio" name="playground" value={id} defaultChecked={id === 'live'} />
             <span>{label}</span>
           </label>
         ))}
@@ -85,7 +77,7 @@ function Playground() {
       {/* Every example is rendered, stacked in one cell: the panel is as tall as the longest, and never jumps */}
       <div className="playground-stack">
         {examples.map(({ id, file, Server, Client, Screens, hint }) => (
-          <div key={id} className="playground-example" data-selected={id === selected}>
+          <div key={id} className="playground-example" data-example={id}>
             <div className="playground-server server-code">
               <SideTitle title="Your server" note={file} />
               <Server />

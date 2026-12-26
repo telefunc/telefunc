@@ -12,7 +12,8 @@
   --night-muted: #aaa89b;
   --night-border: #34342e;
 
-  --gutter: clamp(20px, 4vw, 40px);
+  /* The page's left edge is the top bar's */
+  --gutter: 16px;
   --section: clamp(72px, 9vw, 128px);
 
   --text-sm: 14px;
@@ -205,6 +206,9 @@
 }
 /* Stacked: the server's block is as wide as the window, its code still starts on the page's left edge */
 @media (max-width: 1000px) {
+  .landing-page {
+    --gutter: 20px;
+  }
   .landing .server-code {
     margin-inline: calc(-1 * var(--gutter));
     padding-inline: var(--gutter);
