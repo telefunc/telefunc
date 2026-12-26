@@ -21,11 +21,11 @@ type LiveMethod<Target> = {
   live<Self extends HasRow<Target>>(this: Self): Promise<Live<RowOf<Self, Target>[]>>
 }
 
-// Prisma's packages re-export the collection class, so its type can't take a method, and an interface it implements can't
-// either: a class's type doesn't get what is merged into such an interface. `livePrisma()` gives each model's
-// collection `live()`; the steps that return the collection they're called on (`where()`, `limit()`, `include()`, …)
-// keep it, and `select()`, which returns a new collection type, is retyped to keep it too. `variant()` isn't: the rows
-// it returns are typed by Prisma types the package doesn't export.
+// Prisma exports its collection class's type as an alias, so it can't take a method, and an interface the class
+// implements can't either: a class's type doesn't get what is merged into such an interface. `livePrisma()` gives each
+// model's collection `live()`; the steps that return the collection they're called on (`where()`, `limit()`,
+// `include()`, …) keep it, and `select()`, which returns a new collection type, is retyped to keep it too. `variant()`
+// isn't: the rows it returns are typed by Prisma types the package doesn't export.
 
 type PrismaClient = {
   orm: object
