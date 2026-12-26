@@ -47,9 +47,9 @@ export async function mountEditor(docId: string) {
 }
 ```
 
-## Show carets and pointers
+## Show who's writing
 
-To show who has the document open, install <Link href="/room">`@telefunc/room`</Link>, join a room and return `me` with the document:
+To show everyone's caret and name, install <Link href="/room">`@telefunc/room`</Link>, join a room, and return it with the document:
 
 ```ts
 // Editor.telefunc.ts
@@ -66,26 +66,46 @@ export async function onOpenDoc(docId: string) {
   const doc = new Y.Doc({ guid: `doc:${docId}` })
   const room = await Room.getOrCreate(`doc:${docId}`)
   Room.allow(room, { presence: true })
-  const me = await room.join({ identity: user.id, meta: { name: user.name, color: user.color } })
-  return { doc, me }
+  const me = await room.join({
+    identity: user.id,
+    meta: { name: user.name, color: user.color }
+  })
+  return { doc, room, me }
 }
 ```
 
-`me.awareness(doc)` is what Yjs editors use to show carets. You can put mouse pointers in it too:
+In the browser, connect the two with `me.awareness()`, and pass the result to your editor, as in the <Link href="#use-it-with-tiptap">TipTap example</Link>:
 
 ```ts
 // Editor.ts
 // Environment: client
 
 import '@telefunc/yjs/awareness' // Adds me.awareness()
+import { onOpenDoc } from './Editor.telefunc'
 
-const awareness = me.awareness(doc)
-awareness.setLocalStateField('user', me.meta)
-awareness.setLocalStateField('pointer', { x: 0.4, y: 120 })
-awareness.on('change', () => renderPeople(awareness.getStates()))
+const { doc, room, me } = await onOpenDoc(docId)
+const awareness = me.awareness(doc) // [!code highlight]
 ```
 
-One room is enough for many documents. On a board, join the board's room once, and call `me.awareness(doc)` for each open card. If you gave the room a type for presence, add `awareness?: AwarenessPresence` to it, from `@telefunc/yjs/awareness`.
+`me.awareness()` is the only link between the room and the document. The rest is an ordinary room: for a chat next to the text, for example, use `me.publish()` and `room.subscribe()`. See <Link href="/room" />.
+
+### Many documents in one room
+
+On a board where each card has its own text, join one room for the board, and call `me.awareness(doc)` for each card you open.
+
+If you gave that room a `Presence` type, as in <Link href="/room#create-and-join-a-room" />, add the carets to it:
+
+```ts ts-only
+// Board.telefunc.ts
+// Environment: server
+
+import type { AwarenessPresence } from '@telefunc/yjs/awareness'
+
+type Presence = {
+  cursor?: { x: number; y: number }
+  awareness?: AwarenessPresence // [!code highlight]
+}
+```
 
 ## Load and save documents
 
