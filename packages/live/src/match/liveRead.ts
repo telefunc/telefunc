@@ -242,7 +242,7 @@ class LiveRead {
     const before = old?.[column.name]
     const after = now?.[column.name]
     if (old && before === undefined) return true
-    if (now && after !== null && !inResult(result, after, column, hidden)) return true
+    if (now && after !== null && !surelyInResult(result, after, column, hidden)) return true
     if (before === undefined || before === null || (newSurely && before === after)) return false
     // An outer row before the page that loses its last row moves the page.
     if (!inResult(result, before, column, hidden)) return result.skipped
@@ -444,6 +444,7 @@ function keyInResult(result: Result, text: string | null | undefined, column: Co
   return values.has(null) || values.has(undefined)
 }
 
+/** Whether a row of the result has the value; `true` when it can't be told (a `citext`). */
 function inResult(result: Result, text: string | null | undefined, column: Column, hidden: number): boolean {
   if (text === undefined) return true
   // `NULL` joins nothing.
@@ -451,4 +452,9 @@ function inResult(result: Result, text: string | null | undefined, column: Colum
   const key = valueKey(text, column)
   const values = result.values(hidden)
   return key === undefined || values.has(undefined) || values.has(key)
+}
+
+function surelyInResult(result: Result, text: HiddenValue, column: Column, hidden: number): boolean {
+  const key = keyOf(text, column)
+  return key !== undefined && result.values(hidden).has(key)
 }

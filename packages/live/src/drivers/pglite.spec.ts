@@ -893,6 +893,22 @@ describe('a live read filtering a column of an extension string type', () => {
     expect(read.stale()).toBe(1)
     await pglite.close()
   })
+
+  it('goes stale on the first row an EXISTS finds for an outer row', async () => {
+    const pglite = await emptyPGlite({ extensions: { citext } })
+    await pglite.exec(`create extension citext;
+      create table users (id int primary key, email citext); create table invites (id int primary key, email citext);
+      insert into users values (1, 'a@x'), (2, 'b@x'); insert into invites values (1, 'a@x')`)
+    livePostgresOf(pglite, {})
+    const read = await watched(
+      pglite,
+      'select id from users u where exists (select 1 from invites i where i.email = u.email)',
+    )
+    expect(read.rows).toEqual([{ id: 1 }])
+    await written(pglite, "insert into invites values (2, 'B@x')")
+    expect(read.stale()).toBe(1)
+    await pglite.close()
+  })
 })
 
 describe('a live read of a table without columns', () => {
