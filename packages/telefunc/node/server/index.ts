@@ -41,6 +41,7 @@ export type {
 export type { Telefunc } from './context/TelefuncNamespace.js'
 
 export { decorateTelefunction as __decorateTelefunction } from './runTelefunc/decorateTelefunction.js'
+export { setTelefuncFiles as __setTelefuncFiles } from './runTelefunc/loadTelefuncFilesUsingNext.js'
 export { __applyShield, __applyReturnShields, __applyArgumentShields } from './shield.js'
 
 import { assertUsage } from '../../utils/assert.js'

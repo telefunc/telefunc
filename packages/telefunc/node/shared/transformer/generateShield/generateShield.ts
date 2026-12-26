@@ -1,5 +1,6 @@
 export { generateShield }
 export { logResult }
+export { logShieldFailures }
 
 // For ./generateShield.spec.ts
 export { testGenerateShield }
@@ -412,6 +413,13 @@ function logResult(appRootDir: string, logSuccessPrefix: string, logIntro: null 
   printFailures(appRootDir)
   printSubShieldFailures(appRootDir)
   resultAlreadyLogged = true
+  generatedShields.length = 0
+}
+
+/** For Turbopack, which transforms the files in several processes and has no hook for the end of the build. */
+function logShieldFailures(appRootDir: string) {
+  printFailures(appRootDir)
+  printSubShieldFailures(appRootDir)
   generatedShields.length = 0
 }
 
