@@ -72,6 +72,8 @@ export async function onAddTodo(text: string) {
 
 `onAddTodo()` writes as usual. Your permission check runs each time the list loads again, so people only see their own to-dos.
 
+A live telefunction runs again whenever its data changes, so keep it read-only. Use separate telefunctions to write data or create <Link href="/channel">channels</Link> and <Link href="/room">rooms</Link>.
+
 With Kysely and Prisma 8, `.live()` goes at the end too:
 
 ```ts
