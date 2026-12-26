@@ -24,7 +24,7 @@ To refuse a call because of who's calling, see <Link href="/permissions" />.
 
 To handle expected errors (e.g., `"Email exists"`) gracefully, just return early with an error message. Add a flag to easily discriminate the return type.
 
-If your function throws any other error, it's a bug, and <Link href="/onBug" /> is called on your server. To tell the browser more about it, catch the error, then return something or `throw Abort(errorData)`.
+If your function throws an error other than `Abort()`, it's a bug, and <Link href="/onBug" /> is called on your server. To tell the browser more about it, catch the error, then return something or `throw Abort(errorData)`.
 
 ### Refused arguments
 

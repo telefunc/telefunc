@@ -72,7 +72,7 @@ const plumbing = [
     title: 'Types',
     text: 'Rename a field on the server, and your editor shows every place in the browser that reads it.',
   },
-  { title: 'Validation', text: 'Arguments are checked at runtime against the types you already wrote.' },
+  { title: 'Validation', text: 'In production, arguments are checked against the types you already wrote.' },
   { title: 'Transport', text: 'HTTP, SSE or WebSocket: Telefunc picks the one each call needs.' },
   {
     title: 'Lost connections',

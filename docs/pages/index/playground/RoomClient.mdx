@@ -1,5 +1,7 @@
 ```ts ts-only hide-menu
 const { room, me } = await onOpenKitchen()
-onPointerMove((cursor) => me.updatePresence({ cursor }))
-room.onPresence((people) => drawCursors(people))
+onPointerMove((cursor) => {
+  me.updatePresence({ cursor })
+})
+room.onPresence(drawCursors)
 ```

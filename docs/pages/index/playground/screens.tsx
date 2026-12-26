@@ -34,8 +34,8 @@ function GroceryScreens({ isLive }: { isLive: boolean }) {
   const [seen, setSeen] = useState<PerPerson<string[]>>({ Ada: startItems, Ben: startItems })
   const [isBenOnline, setIsBenOnline] = useState(true)
 
-  const add = (person: Person) => {
-    const next = [...saved, suggestions[saved.length - startItems.length]]
+  const isComplete = saved.length === startItems.length + suggestions.length
+  const save = (person: Person, next: string[]) => {
     setSaved(next)
     const isShared = isLive && (person === 'Ben' || isBenOnline)
     setSeen((before) => {
@@ -43,7 +43,10 @@ function GroceryScreens({ isLive }: { isLive: boolean }) {
       return { ...before, [person]: next }
     })
   }
-  const isComplete = saved.length === startItems.length + suggestions.length
+  const addOrStartOver = (person: Person) => {
+    if (isComplete) return save(person, startItems)
+    save(person, [...saved, suggestions[saved.length - startItems.length]])
+  }
   const load = (person: Person) => setSeen((before) => ({ ...before, [person]: saved }))
   const toggleBen = () => {
     if (!isBenOnline) load('Ben')
@@ -77,14 +80,9 @@ function GroceryScreens({ isLive }: { isLive: boolean }) {
                 <li key={`${name}-${i}`}>{name}</li>
               ))}
             </ul>
-            <button
-              type="button"
-              className="screen-main"
-              disabled={!isOnline || isComplete}
-              onClick={() => add(person)}
-            >
+            <button type="button" className="screen-main" disabled={!isOnline} onClick={() => addOrStartOver(person)}>
               {isOnline && !isComplete && 'Add a grocery'}
-              {isOnline && isComplete && 'That’s everything'}
+              {isOnline && isComplete && 'Start over'}
               {!isOnline && 'Offline'}
             </button>
           </Screen>

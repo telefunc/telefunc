@@ -201,7 +201,6 @@
   padding: 8px 12px;
   overflow: hidden;
   touch-action: pan-y;
-  background: var(--dp-color-surface);
 }
 .kitchen > p {
   font-size: var(--text-sm);
@@ -281,8 +280,10 @@
     margin-inline: calc(-1 * var(--gutter));
     padding: 20px var(--gutter);
   }
-}
-@media (max-width: 1000px) {
+  /* Long lines scroll up to the window's edge */
+  .landing .playground-browser pre {
+    margin-right: calc(-1 * var(--gutter));
+  }
   /* The first choice's label starts on the page's left edge */
   .landing .playground-choices {
     margin-left: -14px;
