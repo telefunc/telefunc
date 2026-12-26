@@ -205,7 +205,7 @@ const headings = [
     level: 2,
     title: 'Kanban board',
     url: '/demos/kanban',
-    pageDesign: { hideMenuLeft: true, contentMaxWidth: 1120 },
+    pageDesign: { hideMenuLeft: true, contentMaxWidth: 800 },
   },
   // #endregion
 

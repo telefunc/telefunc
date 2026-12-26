@@ -2,12 +2,13 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: stretch;
-  gap: clamp(56px, 9vw, 132px);
+  gap: 130px;
+  margin-top: 24px;
 }
 .code-panel {
   display: flex;
   flex-direction: column;
-  min-height: 330px;
+  min-height: 380px;
   overflow: hidden;
   border-radius: 14px;
   background: var(--panel);
@@ -86,7 +87,6 @@
 .landing .code-rows {
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
   height: 88px;
   border-top: 1px solid var(--line);
 }
@@ -112,10 +112,21 @@
     color: #17160c;
   }
 }
+.code-more {
+  display: inline-block;
+  margin-top: 20px;
+  font-size: 15px;
+  font-weight: 500;
+  text-underline-offset: 4px;
+}
+@media (max-width: 1180px) {
+  .code-demo {
+    gap: 78px;
+  }
+}
 @media (max-width: 860px) {
   .code-demo {
     grid-template-columns: minmax(0, 1fr);
-    gap: 72px;
   }
   .code-panel {
     min-height: 0;

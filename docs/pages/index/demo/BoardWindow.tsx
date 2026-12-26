@@ -15,17 +15,23 @@ const DRAG_DISTANCE = 6
 type Props = {
   name: string
   board: Board
+  /** The card that was opened last, which its document came from */
+  openedId: string
+  /** Whether the teammate presses this card */
+  isPressed?: boolean
   /** The card that the teammate is moving */
   carried?: string | null
   ownCursor?: CursorPosition | null
   otherCursor: CursorPosition | null
   otherPerson: string
   onMove: (move: Move) => void
+  onOpen: (id: string) => void
   onCursor: (cursor: CursorPosition | null) => void
 }
 
 const BoardWindow = forwardRef<HTMLDivElement, Props>(function BoardWindow(props, ref) {
-  const { name, board, carried, ownCursor, otherCursor, otherPerson, onMove, onCursor } = props
+  const { name, board, openedId, isPressed, carried, ownCursor, otherCursor, otherPerson, onMove, onOpen, onCursor } =
+    props
   const boardRef = useRef<HTMLDivElement>(null)
   const [drag, setDrag] = useState<Drag | null>(null)
 
@@ -45,17 +51,23 @@ const BoardWindow = forwardRef<HTMLDivElement, Props>(function BoardWindow(props
   const endDrag = (event: React.PointerEvent) => {
     if (!drag) return
     setDrag(null)
-    const { column } = find(board, drag.id)
     const isClick = Math.hypot(drag.x - drag.startX, drag.y - drag.startY) < DRAG_DISTANCE
-    if (isClick) return onMove({ id: drag.id, column: (column + 1) % columns.length })
+    if (isClick) return onOpen(drag.id)
     const target = Math.floor(getPosition(event).x * columns.length)
     const newColumn = Math.max(0, Math.min(columns.length - 1, target))
-    if (newColumn !== column) onMove({ id: drag.id, column: newColumn })
+    move(drag.id, newColumn)
+  }
+  const move = (id: string, column: number) => {
+    if (columns[column] && column !== find(board, id).column) onMove({ id, column })
+  }
+  const onKeyDown = (event: React.KeyboardEvent, id: string) => {
+    const { column } = find(board, id)
+    if (event.key === 'ArrowLeft') move(id, column - 1)
+    if (event.key === 'ArrowRight') move(id, column + 1)
   }
   const onKeyboardClick = (event: React.MouseEvent, id: string) => {
     // `endDrag()` handles the mouse and touch
-    if (event.detail > 0) return
-    onMove({ id, column: (find(board, id).column + 1) % columns.length })
+    if (event.detail === 0) onOpen(id)
   }
 
   return (
@@ -97,11 +109,14 @@ const BoardWindow = forwardRef<HTMLDivElement, Props>(function BoardWindow(props
               data-crowded={board[column].length > 3}
               data-dragged={isDragged}
               data-carried={carried === id}
+              data-opened={openedId === id}
+              data-pressed={isPressed && openedId === id}
               onPointerDown={(event) => startDrag(event, id)}
               onClick={(event) => onKeyboardClick(event, id)}
+              onKeyDown={(event) => onKeyDown(event, id)}
             >
               <span className="card-title">{title}</span>
-              <span className="sr-only">, in {columns[column]}, move to the next column</span>
+              <span className="sr-only">, in {columns[column]}, the left and right keys move it</span>
               <span className="card-tag" data-tag={tag}>
                 {tag}
               </span>

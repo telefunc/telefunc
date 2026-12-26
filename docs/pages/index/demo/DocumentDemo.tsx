@@ -1,89 +1,87 @@
 export { DocumentDemo }
 
 import React, { useRef } from 'react'
+import { cards } from './board'
+import { createEdit, type Edit, getDocument, type Selection } from './document'
+import { DocumentWindow } from './DocumentWindow'
 import { TEAMMATE, YOU, useSync } from './useSync'
-import { useTeammate, wait } from './useTeammate'
-import { Window } from './Window'
+import { type DemoProps, useTeammate, wait } from './useTeammate'
 
-type Edit = { writer: number; text: string }
+type State = { text: string; selection: Selection }
+type Step = { pause: number; run: (state: State) => State }
 
-const startTexts = ['The new version goes out on Thursday.', '']
-const teammateText = 'I’ll update the release notes and the pricing page.'
+const teammateSteps: Step[] = [
+  { pause: 1100, run: select('Thursday') },
+  ...type('Friday'),
+  { pause: 700, run: goToEnd },
+  ...type('\nI’ll tell the customers.'),
+  { pause: 2500, run: select('customers') },
+]
 
-function DocumentDemo() {
+function DocumentDemo({ cardId, onEnd }: DemoProps) {
   const ref = useRef<HTMLDivElement>(null)
   const { windows, send, getVisible } = useSync<Edit>()
-
-  const typed = useRef(0)
-  useTeammate(ref, async () => {
-    if (typed.current === teammateText.length) return wait(1000)
-    typed.current++
-    send(TEAMMATE, { writer: TEAMMATE, text: teammateText.slice(0, typed.current) })
-    await wait(90)
-  })
-  const write = (person: number, text: string) => {
-    // The script stops when the visitor writes for the teammate
-    if (person === TEAMMATE) typed.current = teammateText.length
-    send(person, { writer: person, text })
+  const card = cards.find(({ id }) => id === cardId) ?? cards[0]
+  const documents = [getDocument(card.text, getVisible(YOU)), getDocument(card.text, getVisible(TEAMMATE))]
+  const change = (person: number, { text, selection }: State) => {
+    send(person, createEdit(person, documents[person], text, selection))
   }
+
+  const step = useRef(0)
+  const act = async () => {
+    const next = teammateSteps[step.current]
+    if (!next) return 'end'
+    step.current++
+    const { text, selections } = documents[TEAMMATE]
+    change(TEAMMATE, next.run({ text, selection: selections[TEAMMATE] ?? { from: 0, to: 0 } }))
+    await wait(next.pause)
+  }
+  useTeammate(ref, act, onEnd)
 
   return (
     <div ref={ref} className="windows">
       <DocumentWindow
         ref={windows[YOU]}
         name="You"
+        card={card}
         person={YOU}
-        edits={getVisible(YOU)}
-        onWrite={(text) => write(YOU, text)}
+        document={documents[YOU]}
+        onChange={(text, selection) => change(YOU, { text, selection })}
       />
       <DocumentWindow
         ref={windows[TEAMMATE]}
         name="Your teammate"
+        card={card}
         person={TEAMMATE}
-        edits={getVisible(TEAMMATE)}
-        onWrite={(text) => write(TEAMMATE, text)}
+        document={documents[TEAMMATE]}
+        onChange={(text, selection) => {
+          // The visitor writes for the teammate from here on
+          step.current = teammateSteps.length
+          change(TEAMMATE, { text, selection })
+        }}
       />
     </div>
   )
 }
 
-type Props = { name: string; person: number; edits: Edit[]; onWrite: (text: string) => void }
+function type(text: string): Step[] {
+  return text.split('').map((letter) => ({
+    pause: 85,
+    run: ({ text, selection: { from, to } }) => ({
+      text: text.slice(0, from) + letter + text.slice(to),
+      selection: { from: from + 1, to: from + 1 },
+    }),
+  }))
+}
 
-const DocumentWindow = React.forwardRef<HTMLDivElement, Props>(function DocumentWindow(props, ref) {
-  const { name, person, edits, onWrite } = props
-  const texts = startTexts.map((start, writer) => {
-    const last = edits.filter((edit) => edit.writer === writer).at(-1)
-    return last?.text ?? start
-  })
-  return (
-    <Window ref={ref} name={name}>
-      <div className="window-body document">
-        <strong>Launch plan</strong>
-        {texts.map((text, writer) => {
-          if (writer === person) return <Editor key={writer} text={text} onWrite={onWrite} />
-          return (
-            <p key={writer} className="document-other">
-              {text}
-              <span className="document-caret" data-writer={writer} />
-            </p>
-          )
-        })}
-      </div>
-    </Window>
-  )
-})
+function select(word: string) {
+  return (state: State) => {
+    const from = state.text.indexOf(word)
+    if (from === -1) return goToEnd(state)
+    return { ...state, selection: { from, to: from + word.length } }
+  }
+}
 
-function Editor({ text, onWrite }: { text: string; onWrite: (text: string) => void }) {
-  return (
-    <label className="document-own">
-      <span className="sr-only">Your paragraph</span>
-      <textarea
-        rows={2}
-        maxLength={75}
-        placeholder="Write something"
-        value={text}
-        onChange={(event) => onWrite(event.target.value.replaceAll('\n', ' '))}
-      />
-    </label>
-  )
+function goToEnd({ text }: State) {
+  return { text, selection: { from: text.length, to: text.length } }
 }

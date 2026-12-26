@@ -2,7 +2,7 @@ export { OrdersDemo }
 
 import React, { useRef } from 'react'
 import { TEAMMATE, YOU, useSync } from './useSync'
-import { useTeammate, wait } from './useTeammate'
+import { type DemoProps, usePress, useTeammate, wait } from './useTeammate'
 import { Window } from './Window'
 
 const startTotal = 1284
@@ -18,14 +18,21 @@ const hours = [
   { hour: 'Now', orders: 82 },
 ]
 const MAX_ORDERS = 240
+const TEAMMATE_ORDERS = 4
 
-function OrdersDemo() {
+function OrdersDemo({ onEnd }: DemoProps) {
   const ref = useRef<HTMLDivElement>(null)
   const { windows, send, getVisible } = useSync<'order'>()
-  useTeammate(ref, async () => {
+  const ordered = useRef(0)
+  const { isPressed, press } = usePress()
+  const order = async () => {
+    await press()
     send(TEAMMATE, 'order')
-    await wait(2200)
-  })
+    ordered.current++
+    await wait(2000)
+    if (ordered.current % TEAMMATE_ORDERS === 0) return 'end'
+  }
+  useTeammate(ref, order, onEnd)
   return (
     <div ref={ref} className="windows">
       <OrdersWindow
@@ -38,16 +45,17 @@ function OrdersDemo() {
         ref={windows[TEAMMATE]}
         name="Your teammate"
         newOrders={getVisible(TEAMMATE).length}
+        isPressed={isPressed}
         onOrder={() => send(TEAMMATE, 'order')}
       />
     </div>
   )
 }
 
-type Props = { name: string; newOrders: number; onOrder: () => void }
+type Props = { name: string; newOrders: number; isPressed?: boolean; onOrder: () => void }
 
 const OrdersWindow = React.forwardRef<HTMLDivElement, Props>(function OrdersWindow(props, ref) {
-  const { name, newOrders, onOrder } = props
+  const { name, newOrders, isPressed, onOrder } = props
   const bars = hours.map(({ hour, orders }) => {
     if (hour !== 'Now') return { hour, height: orders / MAX_ORDERS }
     return { hour, height: Math.min(1, (orders + newOrders * 4) / MAX_ORDERS) }
@@ -60,14 +68,14 @@ const OrdersWindow = React.forwardRef<HTMLDivElement, Props>(function OrdersWind
             Orders today
             <strong key={newOrders}>{(startTotal + newOrders).toLocaleString('en-US')}</strong>
           </p>
-          <button type="button" className="demo-button" onClick={onOrder}>
+          <button type="button" className="demo-button" data-pressed={isPressed} onClick={onOrder}>
             Place an order
           </button>
         </div>
         <div className="orders-bars" aria-hidden="true">
-          {bars.map(({ hour, height }) => (
+          {bars.map(({ hour, height }, i) => (
             <div key={hour}>
-              <span style={{ '--height': height } as React.CSSProperties} />
+              <span style={{ '--height': height, '--i': i } as React.CSSProperties} />
               {hour}
             </div>
           ))}

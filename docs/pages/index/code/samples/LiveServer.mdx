@@ -1,0 +1,5 @@
+```ts ts-only hide-menu
+export async function onGetTodos() {
+  return await db.select().from(todos).live()
+}
+```

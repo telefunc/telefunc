@@ -1,29 +1,5 @@
-.stage-tabs {
-  display: flex;
-  width: fit-content;
+.stage .tabs {
   margin-inline: auto;
-  padding: 4px;
-  border-radius: 12px;
-  background: var(--panel);
-  box-shadow: 0 0 0 1px var(--line-strong);
-}
-.landing .stage-tabs button {
-  height: 40px;
-  padding: 0 18px;
-  border: 0;
-  border-radius: 9px;
-  font: inherit;
-  font-size: 15px;
-  font-weight: 500;
-  white-space: nowrap;
-  color: var(--dp-color-text);
-  background: none;
-  cursor: pointer;
-}
-.landing .stage-tabs button[aria-pressed='true'] {
-  font-weight: 600;
-  color: #17160c;
-  background: var(--brand);
 }
 .landing .stage-hint {
   width: fit-content;
@@ -33,11 +9,19 @@
   text-align: center;
   text-wrap: balance;
   color: var(--dp-color-text);
+  animation: hint 420ms var(--dp-ease-out);
+}
+@keyframes hint {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
 }
 .windows {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: clamp(56px, 9vw, 132px);
+  /* A whole number of the background's chevrons */
+  gap: 130px;
 }
 .window {
   --card-height: 84px;
@@ -87,6 +71,70 @@
 
 .window-body {
   height: var(--board-height);
+  view-transition-name: var(--body-name);
+}
+.window [data-opened='true'] {
+  view-transition-name: var(--card-name);
+}
+.window [data-opened='true'] :is(.card-title, strong) {
+  width: fit-content;
+  view-transition-name: var(--title-name);
+}
+.window {
+  --body-name: body-you;
+  --card-name: card-you;
+  --title-name: title-you;
+}
+.window + .window {
+  --body-name: body-teammate;
+  --card-name: card-teammate;
+  --title-name: title-teammate;
+}
+/* An opened card grows into its document. Everything else on the page stays live. */
+:root:active-view-transition {
+  view-transition-name: none;
+}
+::view-transition {
+  pointer-events: none;
+}
+::view-transition-group(*) {
+  animation-duration: 620ms;
+  animation-timing-function: cubic-bezier(0.3, 0.9, 0.25, 1);
+}
+::view-transition-group(card-you),
+::view-transition-group(card-teammate) {
+  z-index: 1;
+  overflow: clip;
+  border-radius: 9px;
+  background: var(--panel);
+}
+::view-transition-group(title-you),
+::view-transition-group(title-teammate) {
+  z-index: 2;
+}
+/* What leaves is gone before what comes is readable */
+::view-transition-old(*) {
+  animation-duration: 160ms;
+}
+::view-transition-new(*) {
+  animation-duration: 360ms;
+  animation-delay: 100ms;
+}
+::view-transition-old(title-you),
+::view-transition-old(title-teammate) {
+  display: none;
+}
+::view-transition-new(title-you),
+::view-transition-new(title-teammate) {
+  animation: none;
+}
+/* The card's text keeps its size while the card grows */
+::view-transition-old(card-you),
+::view-transition-new(card-you),
+::view-transition-old(card-teammate),
+::view-transition-new(card-teammate) {
+  width: auto;
+  height: auto;
 }
 .board {
   --gap: 8px;
@@ -146,7 +194,7 @@
       calc(var(--step) * (var(--card-height) + var(--gap)) + var(--drag-y))
     )
     rotate(var(--tilt, 0deg));
-  transition: transform 620ms var(--spring), box-shadow 200ms;
+  transition: transform 620ms var(--spring), box-shadow 200ms, scale 200ms;
 }
 .card[data-dragged='true'] {
   --tilt: 2deg;
@@ -154,6 +202,9 @@
   cursor: grabbing;
   box-shadow: var(--card-shadow-lifted);
   transition: box-shadow 200ms;
+}
+.card[data-pressed='true'] {
+  scale: 0.96;
 }
 .card[data-carried='true'] {
   z-index: 10;
@@ -271,7 +322,7 @@
   cursor: pointer;
   transition: transform 160ms var(--dp-ease-out), opacity 160ms;
 }
-.landing .demo-button:active {
+.landing .demo-button:is(:active, [data-pressed='true']) {
   transform: scale(0.96);
 }
 .landing .demo-button[aria-disabled='true'] {
@@ -284,47 +335,106 @@
   padding: 12px 24px;
 }
 
+.document > .card-tag {
+  padding-top: 16px;
+}
 .document strong {
   display: block;
-  padding-top: 16px;
+  padding-top: 8px;
   font-size: 24px;
   letter-spacing: -0.02em;
   color: var(--dp-color-heading);
 }
-.landing :is(.document-other, .document-own) {
-  display: block;
-  min-height: 56px;
-  margin-top: 14px;
-  font-size: 17px;
-  line-height: 28px;
-  overflow-wrap: anywhere;
+.document {
+  display: flex;
+  flex-direction: column;
 }
-.landing .document textarea {
-  display: block;
-  width: calc(100% + 20px);
-  height: calc(3lh + 16px);
-  margin: 0 -10px;
-  padding: 8px 10px;
+.document-text {
+  flex: 1;
+  display: grid;
+  overflow: auto;
+  margin: 0 -24px;
+  scrollbar-width: none;
+}
+.landing :is(.document-text textarea, .document-selection) {
+  grid-area: 1 / 1;
+  margin: 0;
+  padding: 26px 24px 8px;
   border: 0;
-  border-radius: 8px;
   font: inherit;
+  font-size: 17px;
+  line-height: 30px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.landing .document-text textarea {
+  position: relative;
+  z-index: 1;
+  display: block;
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
   color: var(--dp-color-heading);
-  background: var(--panel-sunken);
+  background: none;
+  outline: none;
   resize: none;
 }
-.landing .document textarea:focus-visible {
-  outline-offset: 0;
+.landing .document textarea::selection {
+  background: rgb(245 225 30 / 0.3);
+}
+.window:has(textarea:focus-visible) {
+  outline: 1px solid var(--dp-color-muted);
+}
+.document-selection {
+  --person: #8a73ea;
+  --person-text: #fff;
+  color: transparent;
+}
+.document-selection[data-person='0'] {
+  --person: var(--brand);
+  --person-text: #17160c;
+}
+.document-selection mark {
+  padding: 4px 0;
+  border-radius: 2px;
+  color: transparent;
+  background: color-mix(in srgb, var(--person) 32%, transparent);
+}
+/* The browser shows these itself */
+.document-text:has(textarea:focus) .document-selection[data-own='true'] {
+  visibility: hidden;
 }
 .document-caret {
-  display: inline-block;
-  width: 2px;
-  height: 20px;
-  margin-left: 1px;
-  vertical-align: -4px;
-  background: #8a73ea;
+  position: relative;
 }
-.document-caret[data-writer='0'] {
-  background: var(--brand);
+.document-caret::before {
+  content: '';
+  position: absolute;
+  top: -2px;
+  left: -1px;
+  width: 2px;
+  height: 24px;
+  border-radius: 1px;
+  background: var(--person);
+}
+.document-caret span {
+  position: absolute;
+  bottom: calc(100% + 1px);
+  left: -1px;
+  padding: 2px 7px;
+  border-radius: 5px 5px 5px 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+  color: var(--person-text);
+  background: var(--person);
+  animation: leave 300ms 2500ms forwards;
+}
+@keyframes leave {
+  to {
+    opacity: 0;
+  }
 }
 
 .orders {
@@ -376,6 +486,13 @@
   background: linear-gradient(var(--line-strong) 0 0) bottom / 100%
     calc(var(--height) * 100%) no-repeat;
   transition: background-size 500ms var(--dp-ease-out);
+  animation: grow 700ms calc(120ms + var(--i) * 45ms) var(--dp-ease-out)
+    backwards;
+}
+@keyframes grow {
+  from {
+    background-size: 100% 0;
+  }
 }
 .orders-bars div:last-child span {
   background-image: linear-gradient(var(--brand) 0 0);
@@ -419,10 +536,14 @@
   color: var(--dp-color-muted);
 }
 
+@media (max-width: 1180px) {
+  .windows {
+    gap: 78px;
+  }
+}
 @media (max-width: 860px) {
   .windows {
     grid-template-columns: minmax(0, 1fr);
-    gap: 72px;
   }
   .window {
     --card-height: 66px;
@@ -450,14 +571,20 @@
   .answer {
     padding: 8px 16px;
   }
+  .document > .card-tag {
+    padding-top: 6px;
+  }
   .document strong {
     padding-top: 6px;
     font-size: 20px;
   }
-  .landing :is(.document-other, .document-own) {
-    margin-top: 6px;
+  .document-text {
+    margin: 0 -16px;
+  }
+  .landing :is(.document-text textarea, .document-selection) {
+    padding: 24px 16px 4px;
     font-size: 16px;
-    line-height: 26px;
+    line-height: 28px;
   }
   .orders-top strong {
     font-size: 36px;
@@ -475,10 +602,6 @@
     padding: 0;
     font-size: 14px;
   }
-  .landing .stage-tabs button {
-    padding: 0 min(2.4vw, 12px);
-    font-size: min(3.9vw, 14px);
-  }
 }
 @media (prefers-reduced-motion: reduce) {
   .landing .card,
@@ -486,6 +609,8 @@
   .orders-bars span {
     transition: none;
   }
+  .stage-hint,
+  .orders-bars span,
   .orders-top strong {
     animation: none;
   }

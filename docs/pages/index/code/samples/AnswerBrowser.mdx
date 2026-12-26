@@ -1,0 +1,7 @@
+```tsx ts-only hide-menu
+import { onAsk } from './ai.telefunc'
+
+for await (const word of await onAsk(question)) {
+  show(word)
+}
+```

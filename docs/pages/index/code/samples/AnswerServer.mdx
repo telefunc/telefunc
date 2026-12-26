@@ -1,0 +1,8 @@
+```ts ts-only hide-menu
+export async function* onAsk(question: string) {
+  const answer = await ai.streamText({ prompt: question })
+  for await (const word of answer) {
+    yield word
+  }
+}
+```

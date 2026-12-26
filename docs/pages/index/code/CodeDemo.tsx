@@ -1,30 +1,48 @@
 export { CodeDemo }
 
-import React, { useRef, useState } from 'react'
+import React, { useId, useRef, useState } from 'react'
+import { wait } from '../demo/useTeammate'
 import { sendSignal } from '../signal/signal'
-import BrowserCode from './Browser.mdx'
-import ServerCode from './Server.mdx'
+import { Tabs } from '../Tabs'
+import { type Example, examples } from './examples'
 import './code.css'
 
-const startTodos = ['Update the pricing page', 'Reply to the new customer']
-const VISIBLE_TODOS = 2
+const VISIBLE_ROWS = 2
+
+function CodeDemo() {
+  const [example, setExample] = useState(examples[0])
+  const onChange = (name: string) => setExample(examples.find((other) => other.name === name) ?? example)
+  return (
+    <>
+      <Tabs names={examples.map(({ name }) => name)} current={example.name} onChange={onChange} />
+      <ExampleDemo key={example.name} example={example} />
+      <a className="code-more" href={example.href}>
+        Read the guide
+      </a>
+    </>
+  )
+}
 
 /** One call: from the browser's code to the server's, and back */
-function CodeDemo() {
+function ExampleDemo({ example }: { example: Example }) {
   const browser = useRef<HTMLDivElement>(null)
   const server = useRef<HTMLDivElement>(null)
-  const [text, setText] = useState('Send the invoice')
-  const [todos, setTodos] = useState(startTodos)
+  const fieldId = useId()
+  const [value, setValue] = useState(example.value)
+  const [rows, setRows] = useState(example.rows)
   const [isRunning, setIsRunning] = useState(false)
 
-  const add = async (event: React.FormEvent) => {
+  const run = async (event: React.FormEvent) => {
     event.preventDefault()
-    if (isRunning || !browser.current || !server.current || !text.trim()) return
+    if (isRunning || !browser.current || !server.current || !value.trim()) return
     setIsRunning(true)
-    setText('')
+    setValue('')
     await sendSignal(browser.current, server.current)
-    setTodos((before) => [...before, text])
-    await sendSignal(server.current, browser.current)
+    for (const row of [example.getRow(value)].flat()) {
+      setRows([...rows, row])
+      if (server.current && browser.current) sendSignal(server.current, browser.current)
+      await wait(130)
+    }
     setIsRunning(false)
   }
 
@@ -32,39 +50,39 @@ function CodeDemo() {
     <div className="code-demo">
       <div ref={browser} className="code-panel">
         <div className="code-title">
-          In the browser <span>Todos.tsx</span>
+          In the browser <span>{example.browser.file}</span>
         </div>
-        <BrowserCode />
-        <form className="code-try" onSubmit={add}>
-          <label className="sr-only" htmlFor="landing-todo">
-            New todo
+        <example.browser.Code />
+        <form className="code-try" onSubmit={run}>
+          <label className="sr-only" htmlFor={fieldId}>
+            {example.field}
           </label>
           <input
-            id="landing-todo"
-            value={text}
+            id={fieldId}
+            value={value}
             maxLength={40}
             autoComplete="off"
-            placeholder="New todo"
-            onChange={(event) => setText(event.target.value)}
+            placeholder={example.field}
+            onChange={(event) => setValue(event.target.value)}
           />
           <button type="submit" aria-disabled={isRunning}>
-            Add
+            {example.button}
           </button>
         </form>
       </div>
       <div ref={server} className="code-panel">
         <div className="code-title">
-          On your server <span>todos.telefunc.ts</span>
+          On your server <span>{example.server.file}</span>
         </div>
-        <ServerCode />
-        <p className="code-label">Todos in your database</p>
-        <ul className="code-rows" aria-live="polite">
-          {todos
-            .map((todo, i) => ({ todo, i }))
-            .slice(-VISIBLE_TODOS)
-            .map(({ todo, i }) => (
-              <li key={i} data-new={i >= startTodos.length}>
-                {todo}
+        <example.server.Code />
+        <p className="code-label">{example.result}</p>
+        <ul className="code-rows" aria-live="polite" aria-busy={isRunning}>
+          {rows
+            .map((row, i) => ({ row, i }))
+            .slice(-VISIBLE_ROWS)
+            .map(({ row, i }) => (
+              <li key={i} data-new={i >= example.rows.length}>
+                {row}
               </li>
             ))}
         </ul>

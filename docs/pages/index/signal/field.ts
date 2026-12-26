@@ -3,18 +3,16 @@ export { startField }
 import { MAX_SIGNALS, fragmentShader, vertexShader } from './shader'
 import { type Signal, subscribe } from './signal'
 
-const MAX_PIXELS = 2_400_000
+const MAX_PIXELS = 8_300_000
+const CELL = 26
+/** A signal that follows this soon after another on the same path joins it */
+const REPEAT_TIME = 450
 const reducedMotion = '(prefers-reduced-motion: reduce)'
 
-type Colors = { ink: number[]; light: number[]; inkAlpha: number }
-const lightTheme: Colors = { ink: [0.09, 0.09, 0.07], light: [0.93, 0.7, 0], inkAlpha: 0.17 }
-const darkTheme: Colors = { ink: [1, 1, 0.96], light: [0.98, 0.88, 0.1], inkAlpha: 0.15 }
-
-/** From the back to the front */
-const layers = [
-  { cell: 13, parallax: 0.25, strength: 0.4 },
-  { cell: 26, parallax: 0.7, strength: 1 },
-]
+type Color = [red: number, green: number, blue: number, alpha: number]
+type Colors = { ink: Color; light: Color }
+const lightTheme: Colors = { ink: [0.09, 0.09, 0.07, 0.17], light: [0.9, 0.66, 0, 0.7] }
+const darkTheme: Colors = { ink: [1, 1, 0.96, 0.15], light: [0.98, 0.88, 0.1, 0.45] }
 
 /** Draws the field until the returned function is called */
 function startField(canvas: HTMLCanvasElement) {
@@ -32,32 +30,45 @@ function startField(canvas: HTMLCanvasElement) {
     progress: uniform('uProgress'),
     ink: uniform('uInk'),
     light: uniform('uLight'),
-    inkAlpha: uniform('uInkAlpha'),
+    origin: uniform('uOrigin'),
     cell: uniform('uCell'),
-    parallax: uniform('uParallax'),
-    strength: uniform('uStrength'),
     columns: uniform('uColumns'),
+    pixel: uniform('uPixel'),
   }
 
   const still = matchMedia(reducedMotion)
   const signals: (Signal & { start: number })[] = []
-  const pointer = { x: 0, y: 0, strength: 0, target: 0 }
+  const pointer = { x: 0, y: 0, strength: 0 }
+  const target = { x: 0, y: 0, strength: 0 }
   const paths = new Float32Array(MAX_SIGNALS * 4)
   const progress = new Float32Array(MAX_SIGNALS)
+  let chevrons = 0
   let frame = 0
 
   const resize = () => {
     const { clientWidth, clientHeight } = canvas
-    const scale = Math.min(devicePixelRatio, 2, Math.sqrt(MAX_PIXELS / (clientWidth * clientHeight)))
+    const scale = Math.min(devicePixelRatio, Math.sqrt(MAX_PIXELS / (clientWidth * clientHeight)))
     canvas.width = Math.round(clientWidth * scale)
     canvas.height = Math.round(clientHeight * scale)
     gl.viewport(0, 0, canvas.width, canvas.height)
+
+    // Every chevron covers the same pixels of its cell, and one column is in the middle of the page
+    const cell = Math.round(CELL * scale) / scale
+    const middle = Math.round((clientWidth / 2) * scale) / scale
+    const columnsBeside = Math.ceil(middle / cell)
+    const columns = 2 * columnsBeside + 1
+    chevrons = columns * Math.ceil(clientHeight / cell)
+    gl.uniform2f(uniforms.size, clientWidth, clientHeight)
+    gl.uniform2f(uniforms.origin, middle - columnsBeside * cell, cell / 2)
+    gl.uniform1f(uniforms.cell, cell)
+    gl.uniform1i(uniforms.columns, columns)
+    gl.uniform1f(uniforms.pixel, 1 / scale)
     draw(performance.now())
   }
 
   const setSignals = (now: number) => {
     progress.fill(-1)
-    signals.slice(-MAX_SIGNALS).forEach((signal, i) => {
+    signals.forEach((signal, i) => {
       const { fromX, fromY, toX, toY, start, duration } = signal
       paths.set([fromX - scrollX, fromY - scrollY, toX - scrollX, toY - scrollY], i * 4)
       progress[i] = (now - start) / duration
@@ -69,28 +80,19 @@ function startField(canvas: HTMLCanvasElement) {
     if (document.documentElement.classList.contains('dark')) colors = darkTheme
     let time = now / 1000
     if (still.matches) time = 0
-    pointer.strength += (pointer.target - pointer.strength) * 0.08
+    pointer.x += (target.x - pointer.x) * 0.12
+    pointer.y += (target.y - pointer.y) * 0.12
+    pointer.strength += (target.strength - pointer.strength) * 0.08
     setSignals(now)
-    const { clientWidth, clientHeight } = canvas
-    gl.uniform2f(uniforms.size, clientWidth, clientHeight)
     gl.uniform1f(uniforms.time, time)
     gl.uniform1f(uniforms.scroll, scrollY)
     gl.uniform3f(uniforms.pointer, pointer.x, pointer.y, pointer.strength)
     gl.uniform4fv(uniforms.paths, paths)
     gl.uniform1fv(uniforms.progress, progress)
-    gl.uniform3fv(uniforms.ink, colors.ink)
-    gl.uniform3fv(uniforms.light, colors.light)
-    gl.uniform1f(uniforms.inkAlpha, colors.inkAlpha)
+    gl.uniform4fv(uniforms.ink, colors.ink)
+    gl.uniform4fv(uniforms.light, colors.light)
     gl.clear(gl.COLOR_BUFFER_BIT)
-    for (const { cell, parallax, strength } of layers) {
-      const columns = Math.ceil(clientWidth / cell)
-      const rows = Math.ceil(clientHeight / cell) + 1
-      gl.uniform1f(uniforms.cell, cell)
-      gl.uniform1f(uniforms.parallax, parallax)
-      gl.uniform1f(uniforms.strength, strength)
-      gl.uniform1i(uniforms.columns, columns)
-      gl.drawArrays(gl.TRIANGLES, 0, 6 * columns * rows)
-    }
+    gl.drawArrays(gl.TRIANGLES, 0, 6 * chevrons)
   }
 
   const loop = (now: number) => {
@@ -105,24 +107,26 @@ function startField(canvas: HTMLCanvasElement) {
   }
 
   const send = (signal: Signal) => {
-    if (still.matches) return
-    signals.push({ ...signal, start: performance.now() })
+    if (still.matches || signals.length === MAX_SIGNALS) return
+    const now = performance.now()
+    if (signals.some((other) => now - other.start < REPEAT_TIME && isSamePath(signal, other))) return
+    signals.push({ ...signal, start: now })
   }
 
   const events = new AbortController()
   const options = { signal: events.signal, passive: true }
   const movePointer = (event: PointerEvent) => {
     if (event.pointerType !== 'mouse') return
-    pointer.x = event.clientX
-    pointer.y = event.clientY
-    pointer.target = 1
+    target.x = event.clientX
+    target.y = event.clientY
+    target.strength = 1
   }
   const onPointerDown = (event: PointerEvent) => {
     movePointer(event)
     send({ fromX: event.pageX, fromY: event.pageY, toX: event.pageX, toY: event.pageY, duration: 800 })
   }
   const hidePointer = () => {
-    pointer.target = 0
+    target.strength = 0
   }
   addEventListener('pointermove', movePointer, options)
   addEventListener('pointerdown', onPointerDown, options)
@@ -147,6 +151,12 @@ function startField(canvas: HTMLCanvasElement) {
     sizeObserver.disconnect()
     unsubscribe()
   }
+}
+
+function isSamePath(a: Signal, b: Signal) {
+  const start = Math.hypot(a.fromX - b.fromX, a.fromY - b.fromY)
+  const end = Math.hypot(a.toX - b.toX, a.toY - b.toY)
+  return start + end < 4
 }
 
 function createProgram(gl: WebGL2RenderingContext) {

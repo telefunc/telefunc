@@ -2,7 +2,7 @@ export { AnswerDemo }
 
 import React, { useRef, useState } from 'react'
 import { TEAMMATE, YOU, useSync } from './useSync'
-import { useTeammate, wait } from './useTeammate'
+import { type DemoProps, usePress, useTeammate, wait } from './useTeammate'
 import { Window } from './Window'
 
 const chat = [
@@ -16,7 +16,7 @@ const chat = [
   },
 ]
 
-function AnswerDemo() {
+function AnswerDemo({ onEnd }: DemoProps) {
   const ref = useRef<HTMLDivElement>(null)
   const { windows, send, getVisible } = useSync<'question' | 'word'>()
   const [isAnswering, setIsAnswering] = useState(false)
@@ -34,10 +34,14 @@ function AnswerDemo() {
     }
     setIsAnswering(false)
   }
-  useTeammate(ref, async () => {
-    if (asked.current > 0) return wait(1000)
+  const { isPressed, press } = usePress()
+  const askOnce = async () => {
+    if (asked.current > 0) return 'end'
+    await press()
     await ask(TEAMMATE)
-  })
+    await wait(3000)
+  }
+  useTeammate(ref, askOnce, onEnd)
 
   return (
     <div ref={ref} className="windows">
@@ -53,16 +57,23 @@ function AnswerDemo() {
         name="Your teammate"
         events={getVisible(TEAMMATE)}
         isAnswering={isAnswering}
+        isPressed={isPressed}
         onAsk={() => ask(TEAMMATE)}
       />
     </div>
   )
 }
 
-type Props = { name: string; events: ('question' | 'word')[]; isAnswering: boolean; onAsk: () => void }
+type Props = {
+  name: string
+  events: ('question' | 'word')[]
+  isAnswering: boolean
+  isPressed?: boolean
+  onAsk: () => void
+}
 
 const AnswerWindow = React.forwardRef<HTMLDivElement, Props>(function AnswerWindow(props, ref) {
-  const { name, events, isAnswering, onAsk } = props
+  const { name, events, isAnswering, isPressed, onAsk } = props
   const asked = events.filter((event) => event === 'question').length
   const current = chat[(asked - 1) % chat.length]
   const next = chat[asked % chat.length]
@@ -80,7 +91,13 @@ const AnswerWindow = React.forwardRef<HTMLDivElement, Props>(function AnswerWind
         <div className="answer-ask">
           {isWriting && <span className="answer-placeholder">Ask a question</span>}
           {!isWriting && <span>{next.question}</span>}
-          <button type="button" className="demo-button" aria-disabled={isAnswering} onClick={onAsk}>
+          <button
+            type="button"
+            className="demo-button"
+            data-pressed={isPressed}
+            aria-disabled={isAnswering}
+            onClick={onAsk}
+          >
             Ask
           </button>
         </div>

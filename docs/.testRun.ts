@@ -19,7 +19,7 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
     const card = page.locator('.window').first().getByRole('button', { name: 'Export invoices' })
     const copy = page.locator('.window').last().getByRole('button', { name: 'Export invoices' })
     await autoRetry(async () => {
-      await card.click({ timeout: 1000 })
+      await card.press('ArrowRight', { timeout: 1000 })
       expect(await card.textContent()).toContain('Doing')
     })
     await autoRetry(async () => {

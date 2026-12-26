@@ -1,16 +1,27 @@
 export { useTeammate }
+export { usePress }
 export { wait }
+export type { DemoProps }
 
-import { type RefObject, useEffect, useRef } from 'react'
+import { type RefObject, useEffect, useRef, useState } from 'react'
 import { useActive } from '../useActive'
 
 const IDLE_TIME = 6000
 
+type DemoProps = {
+  cardId: string
+  isTour: boolean
+  onOpenCard: (id: string) => void
+  /** Called when the teammate has shown everything */
+  onEnd: () => void
+}
+type Act = () => Promise<'end' | void>
+
 /** Repeats what the teammate does, while the demo is on screen and the visitor only watches */
-function useTeammate(ref: RefObject<Element | null>, act: () => Promise<void>) {
+function useTeammate(ref: RefObject<Element | null>, act: Act, onEnd: () => void) {
   const isActive = useActive(ref)
-  const latest = useRef(act)
-  latest.current = act
+  const latest = useRef({ act, onEnd })
+  latest.current = { act, onEnd }
 
   useEffect(() => {
     const element = ref.current
@@ -27,13 +38,25 @@ function useTeammate(ref: RefObject<Element | null>, act: () => Promise<void>) {
       await wait(1200)
       while (!events.signal.aborted) {
         const isWatching = Date.now() - lastTouched > IDLE_TIME
-        if (isWatching) await latest.current()
-        else await wait(500)
+        if (isWatching && (await latest.current.act()) !== 'end') continue
+        if (isWatching && !events.signal.aborted) latest.current.onEnd()
+        await wait(500)
       }
     }
     play()
     return () => events.abort()
   }, [isActive, ref])
+}
+
+/** Shows the teammate pressing something, before it does what it does */
+function usePress() {
+  const [isPressed, setIsPressed] = useState(false)
+  const press = async () => {
+    setIsPressed(true)
+    await wait(220)
+    setIsPressed(false)
+  }
+  return { isPressed, press }
 }
 
 function wait(ms: number) {
