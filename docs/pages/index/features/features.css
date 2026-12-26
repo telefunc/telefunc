@@ -275,6 +275,11 @@
   .feature-visual {
     height: 220px;
   }
+  .presence-list {
+    top: 16px;
+    right: 16px;
+    width: 160px;
+  }
   .files {
     gap: 8px;
   }

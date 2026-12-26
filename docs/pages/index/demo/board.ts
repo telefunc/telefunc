@@ -5,11 +5,11 @@ export { move }
 export { find }
 export type { Board }
 
-const columns = ['To do', 'In progress', 'Done']
+const columns = ['To do', 'Doing', 'Done']
 
 const cards = [
   { id: 'login', title: 'Fix login on Safari', tag: 'Bug' },
-  { id: 'pricing', title: 'New pricing page', tag: 'Website' },
+  { id: 'pricing', title: 'Pricing page', tag: 'Website' },
   { id: 'export', title: 'Export invoices', tag: 'Billing' },
   { id: 'search', title: 'Faster search', tag: 'App' },
   { id: 'notes', title: 'Release notes', tag: 'Docs' },
