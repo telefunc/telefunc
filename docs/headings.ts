@@ -102,11 +102,6 @@ const headings = [
   },
   {
     level: 2,
-    title: 'Initial data',
-    url: '/initial-data',
-  },
-  {
-    level: 2,
     title: 'Testing',
     url: '/testing',
   },
@@ -222,31 +217,16 @@ const headings = [
     level: 2,
     title: 'Install',
     url: '/install',
-    sectionTitles: ['Add-on packages'],
+    sectionTitles: ['SvelteKit', 'React Router', 'Vike', 'Add-on packages'],
   },
   {
     level: 4,
-    title: 'Frameworks',
+    title: 'Setup guides',
   },
   {
     level: 2,
     title: 'Next.js',
     url: '/next',
-  },
-  {
-    level: 2,
-    title: 'SvelteKit',
-    url: '/svelte-kit',
-  },
-  {
-    level: 2,
-    title: 'Vike',
-    url: '/vike',
-  },
-  {
-    level: 2,
-    title: 'React Router',
-    url: '/react-router',
   },
   {
     level: 2,

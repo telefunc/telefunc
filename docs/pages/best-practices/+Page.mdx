@@ -39,6 +39,12 @@ src/
 
 When you change one, the other is right there. A `.telefunc.ts` file exports telefunctions only, so put what both sides use, such as a schema, in a file of its own.
 
+## Let your framework load the first data
+
+If your server renders your pages, only your framework can put the data into the HTML. Load it the way [Next.js](https://nextjs.org/docs/app/building-your-application/data-fetching), [SvelteKit](https://svelte.dev/docs/kit/load) or [Vike](https://vike.dev/data-fetching) does it, and use telefunctions for what happens next: a search, the next page of a list, a form.
+
+If your app renders in the browser only, a telefunction loads the first data too, like `onLoad()` in <Link href="/start" />.
+
 ## Start with who's calling
 
 Make the permission check the first line, even for a function that only your admin page uses. Anyone can call it. See <Link href="/permissions" />.

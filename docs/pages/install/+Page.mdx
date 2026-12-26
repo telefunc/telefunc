@@ -1,4 +1,5 @@
-import { Link } from '@brillout/docpress'
+import { Link, RepoLink } from '@brillout/docpress'
+import { Example } from '../../components'
 
 Telefunc works with any framework, any bundler, and none. Install it:
 
@@ -6,9 +7,12 @@ Telefunc works with any framework, any bundler, and none. Install it:
 npm install telefunc
 ```
 
-Then add it to your build. If there's no plugin for your setup, you can always <Link href="#without-transformer">use it without one</Link>.
+Then add it to your app:
 
-Next.js, SvelteKit, Vike, React Router, Angular, NestJS and React Native each have a step-by-step page in the menu.
+- **<Link href="#vite-plugin">Vite</Link>,** also with <Link href="#sveltekit">SvelteKit</Link>, <Link href="#react-router">React Router</Link> and <Link href="#vike">Vike</Link>: add one plugin.
+- **<Link href="/next">Next.js</Link>, <Link href="/angular">Angular</Link>, <Link href="/nestjs">NestJS</Link>, <Link href="/react-native">React Native</Link>:** follow that page.
+- **<Link href="#webpack-plugin">webpack</Link>:** add one loader.
+- **Anything else:** use it <Link href="#without-transformer">without a plugin</Link>.
 
 ## Vite {#vite-plugin}
 
@@ -23,9 +27,74 @@ export default defineConfig({
 })
 ```
 
+If your framework has a Vite plugin of its own, such as `sveltekit()`, `reactRouter()` or `vike()`, keep it and put `telefunc()` after it.
+
 The plugin turns each import from a `.telefunc.ts` file into an HTTP call, and answers those calls while you develop. For production, add <Link href="/server-integration">your server</Link>.
 
 It also takes the <Link href="/config#on-your-server">server settings</Link>, such as `telefunc({ shield: { dev: true } })`.
+
+## SvelteKit
+
+SvelteKit brings its own server. Add the <Link href="#vite-plugin">Vite plugin</Link>, and this route, which runs your functions:
+
+```ts
+// src/routes/_telefunc/+server.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/node'
+import type { RequestHandler } from './$types'
+
+const telefunc = new Telefunc()
+
+const handler: RequestHandler = async (event) => {
+  const response = await telefunc.serve({ request: event.request })
+  return response ?? new Response('Not found', { status: 404 })
+}
+
+export { handler as GET, handler as POST }
+```
+
+Example: <RepoLink path="/examples/svelte-kit" />
+
+## React Router
+
+React Router brings its own server. Add the <Link href="#vite-plugin">Vite plugin</Link>, and this route, which runs your functions:
+
+```ts
+// app/routes/_telefunc.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/node'
+import type { Route } from './+types/_telefunc'
+
+const telefunc = new Telefunc()
+
+async function handler({ request }: Route.LoaderArgs | Route.ActionArgs) {
+  const response = await telefunc.serve({ request })
+  return response ?? new Response('Not found', { status: 404 })
+}
+
+export { handler as loader, handler as action }
+```
+
+```ts
+// app/routes.ts
+
+import { type RouteConfig, index, route } from '@react-router/dev/routes'
+
+export default [
+  index('routes/home.tsx'),
+  route('_telefunc', 'routes/_telefunc.ts'),
+] satisfies RouteConfig
+```
+
+Example: <Example timestamp="09.2025" repo="arnaudsm/telefunc-react-router-demo" />
+
+## Vike
+
+To start a new app, [vike.dev/new](https://vike.dev/new) sets up Vike and Telefunc for you. In an app you already have, add the <Link href="#vite-plugin">Vite plugin</Link>, and add Telefunc to <Link href="/Telefunc">your server</Link>.
+
+Example: <RepoLink path="/examples/vike" />
 
 ## webpack {#webpack-plugin}
 

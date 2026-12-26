@@ -6,11 +6,11 @@ import type { HeadingsURL } from './headings'
 type Target = HeadingsURL | `${HeadingsURL}#${string}`
 
 const redirects = {
-  '/remix': '/react-router',
+  '/remix': '/install#react-router',
   '/httpHeaders': '/config#headers',
   '/telefunc': '/serve',
   '/server': '/Telefunc',
-  '/initial-page-data': '/initial-data',
+  '/initial-page-data': '/best-practices#let-your-framework-load-the-first-data',
   '/transformer': '/how-it-works',
   '/RPC': '/schemaless#rpc',
   '/RPC-vs-GraphQL-REST': '/schemaless',
@@ -32,4 +32,8 @@ const redirects = {
   '/webpack-plugin': '/install#webpack-plugin',
   '/babel-plugin': '/install#without-transformer',
   '/nuxt': '/install',
+  '/svelte-kit': '/install#sveltekit',
+  '/react-router': '/install#react-router',
+  '/vike': '/install#vike',
+  '/initial-data': '/best-practices#let-your-framework-load-the-first-data',
 } satisfies Record<string, Target>
