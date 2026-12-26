@@ -14,8 +14,8 @@ import { assertUsage } from '../../utils/assert.js'
 import { isPromise } from '../../utils/isPromise.js'
 import { stopLogged } from './stopLogged.js'
 
-/** `seq`: positive safe integer, one order per key across both kinds;
- *  `timestamp`: non-negative safe integer. */
+/** `seq`: positive safe integer, one more than the key's last message of either kind, as a
+ *  skipped number tells of a lost message; `timestamp`: non-negative safe integer. */
 type TransportReceipt = { seq: number; timestamp: number }
 
 type BroadcastTransport = {

@@ -431,7 +431,7 @@ function bodyOf(payload: string | Uint8Array, info: WirePublishInfo, stream: str
 type SubscribeOptions = {
   signal?: AbortSignal
   /** Called each time the subscription takes effect: at first, and again after its backend lost it. What was published
-   *  in between is missing. Only at first with your own `config.broadcast.transport`, which reports no loss. */
+   *  in between is missing. */
   onOpen?: () => void
 }
 
