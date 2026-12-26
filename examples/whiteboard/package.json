@@ -1,0 +1,33 @@
+{
+  "name": "example-whiteboard",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "cf dev --port 3000",
+    "build": "cf build",
+    "preview": "cf build && vite preview --port 3000",
+    "deploy": "cf deploy"
+  },
+  "dependencies": {
+    "@excalidraw/excalidraw": "^0.18.1",
+    "@telefunc/room": "workspace:*",
+    "@telefunc/yjs": "workspace:*",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "telefunc": "workspace:*",
+    "y-protocols": "^1.0.7",
+    "yjs": "^13.6.33",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.2.3",
+    "@cloudflare/workers-types": "^5.20261223.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "cf": "^1.4.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vite-plugin-static-copy": "^4.1.1"
+  }
+}

@@ -1,0 +1,107 @@
+:root {
+  color-scheme: light dark;
+  background: light-dark(#ffffff, #121212);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+body {
+  margin: 0;
+  overscroll-behavior: none;
+}
+
+#root {
+  height: 100dvh;
+}
+
+.message {
+  margin: 0;
+  padding: 40dvh 24px 0;
+  font: 16px / 1.5 system-ui, sans-serif;
+  text-align: center;
+}
+
+/* The invitation, in the colors and sizes of Excalidraw */
+
+.primary {
+  height: var(--lg-button-size);
+  padding: 0 0.875rem;
+  border: 0;
+  border-radius: var(--border-radius-lg);
+  background: var(--color-primary);
+  color: var(--color-surface-lowest);
+  font: 600 0.8125rem var(--ui-font);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.primary:hover {
+  background: var(--color-primary-darker);
+}
+
+#invite {
+  inset: 4.5rem 1rem auto auto;
+  width: min(22rem, 100vw - 2rem);
+  padding: 1rem;
+  border: 0;
+  color: var(--text-primary-color);
+  font: 0.875rem / 1.4 var(--ui-font);
+}
+
+#invite label {
+  display: block;
+  margin-bottom: 0.5rem;
+  font-weight: 600;
+}
+
+#invite a {
+  display: inline-block;
+  margin-top: 0.75rem;
+  color: var(--color-primary);
+}
+
+#invite form {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--dialog-border-color);
+}
+
+.field {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.field input {
+  flex: 1;
+  min-width: 0;
+  height: var(--lg-button-size);
+  box-sizing: border-box;
+  padding: 0 0.75rem;
+  border: 1px solid var(--dialog-border-color);
+  border-radius: var(--border-radius-lg);
+  background: var(--input-bg-color);
+  color: inherit;
+  /* iOS zooms into smaller text */
+  font: 1rem var(--ui-font);
+}
+
+/* Excalidraw's library, and its tool for embedded websites, have no setting to turn them off */
+.sidebar-trigger__label-element,
+[data-testid='toolbar-frame'] + [data-testid='toolbar-embeddable'] {
+  display: none;
+}
+
+/* Excalidraw inverts this canvas in the dark theme, and people's bright cursors with it */
+#root .excalidraw.theme--dark {
+  --color-selection: #a8a5ff;
+}
+
+.excalidraw.theme--dark canvas.interactive {
+  filter: none;
+}
