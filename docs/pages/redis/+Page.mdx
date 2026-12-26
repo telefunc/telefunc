@@ -1,11 +1,8 @@
 import { Link } from '@brillout/docpress'
-import { TelefuncStreamBeta } from '../../components'
 
 **Environment**: server.
 
-<TelefuncStreamBeta />
-
-When your app runs on several servers, two people in the same <Link href="/room">room</Link> can be connected to different ones. Redis brings them together, for rooms and for <Link href="/channel#broadcast">broadcasts</Link>, and your functions stay as they are.
+When your app runs on several servers, two people in the same <Link href="/room">room</Link> can be connected to different ones. Redis brings them together, for rooms, <Link href="/channel#broadcast">broadcasts</Link> and <Link href="/live">live queries</Link>.
 
 ## Install
 
@@ -13,7 +10,7 @@ When your app runs on several servers, two people in the same <Link href="/room"
 npm install @telefunc/redis ioredis
 ```
 
-Point every Telefunc server at the same Redis 5 or later:
+Add it to your server entry, with the same Redis (version 5 or later) for every server:
 
 ```ts
 // server.ts
@@ -22,22 +19,28 @@ Point every Telefunc server at the same Redis 5 or later:
 import IORedis from 'ioredis'
 import { installRedis } from '@telefunc/redis'
 
-const redis = new IORedis('redis://localhost:6379')
-installRedis(redis)
+installRedis(new IORedis('redis://localhost:6379'))
 ```
 
-Call it in your server entry, before you use a room or a broadcast. Two things to set up around it:
+Two things to set up around it:
 
-- **Redis:** set `maxmemory-policy noeviction`, because Redis stores your rooms.
-- **Your load balancer:** turn on <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>, so a browser comes back to the same server.
+- **In Redis:** `maxmemory-policy noeviction`. Otherwise Redis can delete an open room when its memory is full.
+- **In your load balancer:** <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>.
 
-### Options
+## Share Redis with something else
 
-- To share Redis with other apps, choose your own prefix: `installRedis(redis, { prefix })`. The default is `tf:`, and it can't contain `{`. Use it in place of ioredis's `keyPrefix`.
-- To change credentials while running, call `installRedis()` again with a new client for the same Redis.
-- Install the same major version of `ioredis` that `@telefunc/redis` uses.
+Give Telefunc a prefix of its own. The default is `tf:`.
 
-### Redis Cluster
+```ts
+// server.ts
+// Environment: server
+
+installRedis(redis, { prefix: 'my-app:' })
+```
+
+Use this instead of ioredis's `keyPrefix`. The prefix can't contain `{`.
+
+## Redis Cluster
 
 ```ts
 // Environment: server
@@ -48,10 +51,10 @@ import { installRedis } from '@telefunc/redis'
 installRedis(new Cluster([{ host: '127.0.0.1', port: 7000 }]))
 ```
 
-### Redis Sentinel
+## Redis Sentinel
 
 ```ts
-// /server/index.ts
+// server.ts
 // Environment: server
 
 import IORedis from 'ioredis'
@@ -62,7 +65,11 @@ installRedis(new IORedis({ sentinels: [{ host: '127.0.0.1', port: 26379 }], name
 
 Set `name` to the primary group Sentinel monitors. Set `password` for Redis authentication and `sentinelPassword` for Sentinel authentication.
 
-### A Redis user of its own
+`name` is the group that Sentinel watches. If they ask for a password, `password` is the one for Redis, and `sentinelPassword` the one for Sentinel.
+
+Use Cluster or Sentinel if Redis should keep working when one of its servers fails.
+
+## A Redis user of its own {#a-redis-user-of-its-own}
 
 To give Telefunc a Redis user that may do only what it needs, create it on Redis 7 or later with this [ACL](https://redis.io/docs/latest/operate/oss_and_stack/management/security/acl/) rule, with your prefix in place of `tf:`:
 
@@ -83,9 +90,11 @@ const redis = new IORedis('redis://telefunc:your-password@localhost:6379')
 installRedis(redis, { prefix: 'tf:' })
 ```
 
+To change the password while your app runs, call `installRedis()` again with a new client.
+
 ## Errors
 
-When Redis can't run a publish or Room operation, use <Link href="/error-handling">`BackendError`</Link> to handle the failure:
+If Redis can't be reached, `publish()` and the room methods reject with a `BackendError`:
 
 ```ts
 // Environment: server
@@ -107,20 +116,11 @@ try {
 | `denied` | Credentials, permissions, or disabled commands prevent the operation. |
 | `failed` | Redis returned another error. |
 
-Retry a read or a call with `outcome: 'not-run'` after resolving the error. With `'may-have-run'`, check the current state before retrying a write. Repeating a publish or private send can deliver it twice.
+`err.outcome` tells you whether to try again. With `'not-run'`, nothing happened, so you can. With `'may-have-run'`, the message may have been sent already.
 
-## Subscriptions
-
-For Broadcast, await `subscription.opened` before relying on delivery. A subscription waiting to open during a disconnect can open when Redis comes back. If Redis refuses it, restore access and subscribe again. See <Link href="/channel#delivery" /> for messages missed during a disconnect.
-
-## Limitations
-
-- A message is 28 MiB at most: a larger `publish()` or `publishBinary()` rejects with `ChannelOverflowError`. For a larger payload, publish a reference to it, such as a URL.
-- Redis replicates asynchronously, so a failover can lose a write the old primary acknowledged.
-- Use Sentinel or Cluster for automatic failover.
+A message can be 28 MiB at most. For something larger, send a link to it.
 
 ## See also
 
 - <Link href="/stream/scale" />
-- <Link href="/channel" />
-- <Link href="/room" />
+- <Link href="/channel#delivery" />

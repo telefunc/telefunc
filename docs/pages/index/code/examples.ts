@@ -1,23 +1,25 @@
 export { examples }
 export type { Example }
-export type { CallExample }
+export type { LiveExample }
+export type { DocumentExample }
 export type { ChatExample }
 
 import { TEAMMATE, YOU } from '../demo/useSync'
 import type { Code } from './CodePanel'
 import ChatBrowser from './samples/ChatBrowser.mdx'
 import ChatServer from './samples/ChatServer.mdx'
-import FunctionBrowser from './samples/FunctionBrowser.mdx'
-import FunctionServer from './samples/FunctionServer.mdx'
+import DocumentBrowser from './samples/DocumentBrowser.mdx'
+import DocumentServer from './samples/DocumentServer.mdx'
 import LiveBrowser from './samples/LiveBrowser.mdx'
 import LiveServer from './samples/LiveServer.mdx'
 
 type Page = { name: string; href: string; browser: Code; server: Code }
-type CallExample = Page & {
-  call: {
+type DocumentExample = Page & { text: string }
+type LiveExample = Page & {
+  live: {
     rows: string[]
-    /** What gets added by itself. Others add to the database without this browser calling anything. */
-    script: { text: string; isFromOthers?: boolean }[]
+    /** What gets added by itself */
+    script: string[]
   }
 }
 type ChatExample = Page & {
@@ -29,33 +31,25 @@ type ChatExample = Page & {
     replies: string[]
   }
 }
-type Example = CallExample | ChatExample
+type Example = LiveExample | DocumentExample | ChatExample
 
 const examples: Example[] = [
-  {
-    name: 'Call a function',
-    href: '/start',
-    browser: { file: 'Todos.tsx', Code: FunctionBrowser },
-    server: { file: 'todos.telefunc.ts', Code: FunctionServer },
-    call: {
-      rows: ['Update the pricing page', 'Reply to Maria', 'Order new chairs'],
-      script: [{ text: 'Send the invoice' }, { text: 'Book the train' }, { text: 'Call the printer' }],
-    },
-  },
   {
     name: 'Live data',
     href: '/live',
     browser: { file: 'Todos.tsx', Code: LiveBrowser },
     server: { file: 'todos.telefunc.ts', Code: LiveServer },
-    call: {
+    live: {
       rows: ['Reply to Maria', 'Order new chairs', 'Send the invoice'],
-      script: [
-        { text: 'Book the train', isFromOthers: true },
-        { text: 'Water the plants', isFromOthers: true },
-        { text: 'Call the printer' },
-        { text: 'Pay the rent', isFromOthers: true },
-      ],
+      script: ['Book the train', 'Water the plants', 'Call the printer'],
     },
+  },
+  {
+    name: 'Document',
+    href: '/yjs',
+    browser: { file: 'Notes.tsx', Code: DocumentBrowser },
+    server: { file: 'notes.telefunc.ts', Code: DocumentServer },
+    text: 'Team lunch on Friday, at noon.\nWe meet at the entrance.',
   },
   {
     name: 'Chat',

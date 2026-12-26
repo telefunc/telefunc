@@ -1,13 +1,8 @@
 import { Link } from '@brillout/docpress'
-import { TelefuncStreamBeta } from '../../components'
-
-<TelefuncStreamBeta />
 
 A file is an argument like any other. Pass the [`File`](https://developer.mozilla.org/en-US/docs/Web/API/File) your user picked, or any [`Blob`](https://developer.mozilla.org/en-US/docs/Web/API/Blob): one, several, or next to other arguments.
 
-For large files, choose how they're sent and read: see <Link href="#streaming-strategies" /> and <Link href="#reading-strategies" />.
-
-## Example: basic
+## Upload a file
 
 ```ts
 // FileUpload.telefunc.ts
@@ -18,10 +13,8 @@ import { writeFile } from 'node:fs/promises'
 export async function onUpload(file: File, description: string) {
   // Choose the file name yourself: `file.name` comes from the browser
   const path = `./uploads/${crypto.randomUUID()}`
-  // Written piece by piece, so large files don't fill your memory
   await writeFile(path, file.stream())
-
-  console.log(`Saved ${file.name} (${file.size} bytes): ${description}`)
+  await db.insert(uploads).values({ path, name: file.name, description })
 }
 ```
 
@@ -31,46 +24,43 @@ export async function onUpload(file: File, description: string) {
 
 import { onUpload } from './FileUpload.telefunc'
 
-function FileUpload() {
+export function FileUpload() {
+  async function upload(form: FormData) {
+    await onUpload(form.get('file') as File, form.get('description') as string)
+  }
   return (
-    <form
-      onSubmit={async (e) => {
-        e.preventDefault()
-        const form = new FormData(e.currentTarget)
-        const file = form.get('file') as File
-        const description = form.get('description') as string
-        await onUpload(file, description)
-      }}
-    >
-      <input name="file" type="file" />
-      <input name="description" type="text" placeholder="Description" />
-      <button type="submit">Upload</button>
+    <form action={upload}>
+      <input name="file" type="file" required />
+      <input name="description" placeholder="Description" />
+      <button>Upload</button>
     </form>
   )
 }
 ```
 
+`file.stream()` reads the file while it arrives, so a large one doesn't fill your server's memory. For a small file, `await file.text()` and `await file.arrayBuffer()` give you all of it.
 
-## Example: upload with progress
+## Show the progress
 
-Combine file upload with a <Link href="/stream#callback">callback</Link> to report progress.
+Pass a <Link href="/stream#callback">callback</Link>, and call it as you read:
 
 ```ts
 // Upload.telefunc.ts
 // Environment: server
 
-import { appendFile } from 'node:fs/promises'
+import { open } from 'node:fs/promises'
 
 export async function onUpload(file: File, onProgress: (percent: number) => void) {
-  const total = file.size
+  const target = await open(`./uploads/${crypto.randomUUID()}`, 'w')
   let loaded = 0
-
-  const path = `./uploads/${crypto.randomUUID()}`
-
-  for await (const chunk of file.stream()) {
-    await appendFile(path, chunk)
-    loaded += chunk.byteLength
-    onProgress(Math.round((loaded / total) * 100))
+  try {
+    for await (const chunk of file.stream()) {
+      await target.appendFile(chunk)
+      loaded += chunk.byteLength
+      onProgress(Math.round((loaded / file.size) * 100))
+    }
+  } finally {
+    await target.close()
   }
 }
 ```
@@ -82,61 +72,39 @@ export async function onUpload(file: File, onProgress: (percent: number) => void
 import { useState } from 'react'
 import { onUpload } from './Upload.telefunc'
 
-function Upload() {
-  const [progress, setProgress] = useState(0)
-
-  async function handleUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0]
-    if (!file) return
-
-    await onUpload(file, (percent) => {
-      setProgress(percent)
-    })
+export function Upload() {
+  const [percent, setPercent] = useState(0)
+  function upload(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    if (file) onUpload(file, setPercent)
   }
-
   return (
-    <div>
-      <input type="file" onChange={handleUpload} />
-      <div style={{ width: `${progress}%`, height: 4, background: '#3b82f6' }} />
-    </div>
+    <>
+      <input type="file" onChange={upload} />
+      <progress value={percent} max={100} />
+    </>
   )
 }
 ```
 
+## Upload several files
 
-## Streaming strategies
+Pass them as separate arguments, or in an array. They arrive one after the other, so read them in the order you passed them, or start reading them all at once:
 
-**Environment**: client.
+```ts
+// Environment: server
 
-Passing a `File` / `Blob` argument is one of several ways to move binary data with Telefunc:
+export async function onUploadPhotos(photos: File[]) {
+  await Promise.all(photos.map((photo) => savePhoto(photo.stream())))
+}
+```
 
-| Method | Backpressure | Best for |
-|---|---|---|
-| `File` / `Blob` argument | TCP-level | Finite uploads: files, images, CSV imports |
-| <Link href="/stream#readable-stream"><code>ReadableStream</code></Link> argument | Yes | Long-lived streams: video feed, sensor data, continuous audio |
-| <Link href="/channel#binary-data"><code>new Channel().sendBinary()</code></Link> | <Link href="/channel#backpressure">Opt-in</Link>: `await` each send | Low-latency frames: skip the `await` for fire-and-forget |
-| <Link href="/channel#new-broadcastchannel"><code>new BroadcastChannel().publishBinary()</code></Link> | Publish-side only | Broadcast binary: video to multiple subscribers |
+Each file can be read once. If you need its content twice, keep it in a variable.
 
+## Send something other than a file
 
-## Reading strategies
-
-**Environment**: server.
-
-Each file argument is a standard [`File`](https://developer.mozilla.org/en-US/docs/Web/API/File) / [`Blob`](https://developer.mozilla.org/en-US/docs/Web/API/Blob) object:
-
-| Method | Memory | Best for |
-|---|---|---|
-| `file.stream()` | Constant (chunk-sized) | Pipe to disk, S3, or any writable stream |
-| `file.arrayBuffer()` | Full file in memory | Process entire file at once |
-| `file.text()` | Full file in memory | Read text content |
-
-For large files, use `file.stream()`. It never holds the whole file in memory.
-
-
-## Error handling
-
-You handle errors the same way as you do for Telefunc streams: <Link href="/stream#error-handling" />.
-
+- Video or audio that's still being recorded: pass a <Link href="/stream#readable-stream">`ReadableStream`</Link>.
+- Many small binary messages: use a <Link href="/channel#binary-data">channel</Link>.
 
 {/*
 TODO/after-merge: remove & update TO-DO
@@ -188,57 +156,6 @@ export async function onUpload(file: File) => void) {
 A stream that you pipe somewhere (`file.stream().pipeTo(dest)`) is cancelled for you. Use `onClose()` for a temporary file or a database transaction.
 
 */}
-
-
-## Limitations
-
-File bytes flow directly from the HTTP stream to your code with zero internal buffering. This keeps memory use low, with two trade-offs:
-
-### One-shot reads
-
-Each file can only be read once. Calling `.stream()`, `.text()`, or `.arrayBuffer()` a second time throws.
-
-To read the data twice, keep it in a variable.
-
-### Read in order
-
-Multiple file arguments must be read in signature order:
-
-```js
-// ✅ Correct order
-await file1.text()
-await file2.text()
-
-// ❌ Out of order: file1 is discarded
-await file2.text()
-await file1.text()
-```
-
-The files of one call arrive one after the other, so read `file1` before `file2`.
-
-You can start reads concurrently, and they stream in the correct order automatically:
-
-```js
-// ✅ Works: both start in parallel, streamed in order
-await Promise.all([
-  file1.stream().pipeTo(dest1),
-  file2.stream().pipeTo(dest2),
-])
-```
-
-
-## How it works
-
-Telefunc uses a custom binary protocol, without multipart/form-data or internal buffering.
-
-1. The client serializes the call into a binary request: metadata first, followed by raw file bytes.
-2. The server parses metadata and creates lazy `File`/`Blob` objects that **reference the HTTP body stream** without reading it.
-3. When your telefunction calls `file.stream()`, bytes are pulled directly from the HTTP stream on demand.
-
-File bytes only flow through memory when you read them. If you stream to disk, memory use stays the same whatever the file size.
-
-When a call contains files, Telefunc automatically switches from JSON to a binary format that streams file bytes without buffering.
-
 
 ## See also
 

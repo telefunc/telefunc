@@ -14,7 +14,7 @@ type Signal = {
 }
 type Point = { x: number; y: number }
 
-const DURATION = 840
+const DURATION = 1100
 const MAX_REACH = 150
 
 let listener: ((signal: Signal) => void) | null = null

@@ -1,0 +1,9 @@
+```tsx ts-only hide-menu
+import { onOpenNotes } from './notes.telefunc'
+
+const document = await onOpenNotes('friday')
+
+const editor = useEditor({
+  extensions: [Collaboration.configure({ document })],
+})
+```

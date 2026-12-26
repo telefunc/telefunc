@@ -1,93 +1,46 @@
 import { Link } from '@brillout/docpress'
-import { ConfigWhereClient, TelefuncStreamBeta } from '../../components'
+import { ConfigWhereClient } from '../../components'
 
 **Environment**: client.
 
-<TelefuncStreamBeta />
-
-Telefunc has two transport settings that control which network protocol is used to deliver messages:
-
-| Setting | Controls |
-|---|---|
-| `config.stream.transport` | Streaming (<Link href="/stream#async-generator"><code>AsyncGenerator</code></Link>, <Link href="/stream#readable-stream"><code>ReadableStream</code></Link>, <Link href="/stream#multiple-promise"><code>Promise</code></Link>) |
-| `config.channel.transports` | <Link href="/channel"><code>new Channel()</code></Link> (<Link href="/channel#new-broadcastchannel"><code>new BroadcastChannel()</code></Link>, <Link href="/stream#callback">callbacks</Link>) |
-
-Calls that return plain data always use one HTTP request. These settings are for <Link href="/stream">streams</Link>.
+A call that returns data is one HTTP request. For <Link href="/stream">streams</Link> and <Link href="/channel">channels</Link>, you can choose how they travel. The defaults suit most apps:
 
 ```js
 // Environment: client
 
 import { config } from 'telefunc/client'
 
-config.stream.transport = 'binary-inline' // default
-config.channel.transports = ['sse', 'ws'] // default
+config.stream.transport = 'binary-inline'
+config.channel.transports = ['sse', 'ws']
 ```
-
-You set these in the browser. On the server, there's <Link href="/channel-config">`config.channel`</Link> for timeouts, memory and allowed origins, and <Link href="/broadcast-config">`config.broadcast.transport`</Link> for your own broker.
 
 <ConfigWhereClient />
 
-
 ## Stream transport
 
-Controls how streaming values are delivered over HTTP.
+For an <Link href="/stream#async-generator">`async function*`</Link>, <Link href="/stream#multiple-promise">promises</Link> and <Link href="/stream#readable-stream">`ReadableStream`</Link>.
 
-| Transport | Content-Type | Description |
+| Value | How it travels | Choose it when |
 |---|---|---|
-| `'binary-inline'` (default) | `application/octet-stream` | Raw binary chunked response. Lowest overhead. |
-| `'sse-inline'` | `text/event-stream` | Base64url-encoded SSE. Works through proxies that buffer binary responses. |
-| `'channel'` | `text/plain` + channel | Starts over HTTP, then continues over the configured channel transport. |
-
-### Comparison
-
-| | Throughput | Proxy/CDN | Recovery | Setup |
-|---|---|---|---|---|
-| `'binary-inline'` | ✅ | 🟡 | ❌ | None |
-| `'sse-inline'` | 🟡 | ✅ | ❌ | None |
-| `'channel'` (SSE) | 🟡 | ✅ | ✅ | None |
-| `'channel'` (WS) | ✅ | 🟡 | ✅ | <Link href="/Telefunc">Server setup</Link> |
-
-*✅ good · 🟡 partial / caveats · ❌ none*
-
-### When to use what
-
-- **Start with `'binary-inline'`**. It's the fastest and works in most setups.
-- **Switch to `'sse-inline'`** if a proxy or CDN buffers binary HTTP responses but passes SSE events through without buffering.
-- **Use `'channel'`** when you want streamed values to reconnect automatically after a dropped connection (just as <Link href="/channel">Telefunc channels</Link> do).
-
+| `'binary-inline'` | In the response of the call | It works: it's the fastest |
+| `'sse-inline'` | In the response, as Server-Sent Events | A proxy or CDN holds the response back until it's complete |
+| `'channel'` | Over the channel connection | A stream should continue after the network was gone |
 
 ## Channel transport
 
-Set the network protocol used by <Link href="/channel"><code>new Channel()</code></Link>, <Link href="/channel#new-broadcastchannel"><code>new BroadcastChannel()</code></Link>, and <Link href="/stream">stream primitives</Link> that use channels under the hood.
+For <Link href="/channel">channels</Link>, <Link href="/stream#callback">callbacks</Link>, <Link href="/room">rooms</Link> and <Link href="/live">live queries</Link>. They share one connection.
 
-| Transport | Description |
+| Value | How it travels |
 |---|---|
-| `'sse'` | HTTP requests + SSE stream.<br/><small>No extra server setup: works with both <Link href="/Telefunc">`new Telefunc()`</Link> and <Link href="/serve">`serve()`</Link></small>. |
-| `'ws'` | Multiplexed WebSocket.<br/><small>Extra server setup: works only with <Link href="/Telefunc">`new Telefunc()`</Link> (it supports WebSocket whereas <Link href="/serve">`serve()`</Link> doesn't)</small>. |
+| `['sse', 'ws']` | Starts with Server-Sent Events, and moves to WebSocket in the background if your server supports it |
+| `['sse']` | Server-Sent Events only, which any proxy lets through |
+| `['ws']` | WebSocket only |
 
-The client default is `['sse', 'ws']`: start on SSE, then upgrade to WebSocket if possible. SSE is supported without setup, while WebSocket is supported if you set up your server via <Link href="/Telefunc">`new Telefunc()`</Link> (instead of <Link href="/serve">`serve()`</Link>).
-
-The client starts on SSE and upgrades to WebSocket in the background.
-
-All channels share a single multiplexed connection per server URL, so opening many channels doesn't open many connections.
-
-### Comparison
-
-| | Throughput | Recovery | Proxy/CDN | Server setup |
-|---|---|---|---|---|
-| `'sse'` | 🟡 | ✅ | ✅ | None |
-| `'ws'` | ✅ | ✅ | 🟡 | WebSocket |
-
-*✅ good · 🟡 partial / caveats*
-
-### When to use what
-
-- **Start with `'sse'`**. It works everywhere without setup.
-- **Use `'ws'`** for high-frequency, real-time traffic that benefits from a full-duplex connection.
+WebSocket needs <Link href="/Telefunc">`new Telefunc()`</Link> on your server. <Link href="/serve">`serve()`</Link> doesn't support it.
 
 ### WebSocket
 
-By default, the server accepts WebSocket connections only from same-origin pages (cross-origin pages with HTTP CORS configured still work over SSE). To allow WebSocket connections from another origin, list it in `config.channel.allowedOrigins`:
+A WebSocket is accepted from pages of the same origin. If your pages are served from another one, allow it on your server:
 
 ```ts
 // server.ts
@@ -99,44 +52,23 @@ import { config } from 'telefunc'
 config.channel.allowedOrigins = ['https://app.example.com']
 ```
 
-A leading `*.` matches one subdomain level, e.g. `'https://*.example.com'`.
+`'https://*.example.com'` allows every subdomain, one level deep.
 
+## For one call
 
-## Recommended setup
-
-| Goal | Config |
-|---|---|
-| Best default | `config.stream.transport = 'binary-inline'` |
-| Proxy buffers binary | `config.stream.transport = 'sse-inline'` |
-| Reconnection | `config.stream.transport = 'channel'` |
-| Channels without WS | `config.channel.transports = ['sse']` |
-| Full-duplex channels | `config.channel.transports = ['sse', 'ws']` |
-
-
-## Per-call overrides
-
-Override transport for a single call (instead of globally) with <Link href="/withContext"><code>withContext()</code></Link>:
+Use <Link href="/withContext">`withContext()`</Link>:
 
 ```js
 // Environment: client
 
-import { onAIChat } from './Chat.telefunc'
+import { onAsk } from './AiChat.telefunc'
 import { withContext } from 'telefunc/client'
 
-const call = withContext(onAIChat, {
-  stream: { transport: 'channel' },  // override config.stream.transport
-  channel: { transports: ['ws'] },   // override config.channel.transports
-})
-
-const gen = call('Tell me a joke')
-for await (const message of gen) {
-  console.log(message)
-}
+const ask = withContext(onAsk, { stream: { transport: 'channel' } })
+for await (const words of ask('Tell me a joke')) show(words)
 ```
-
 
 ## See also
 
-- <Link href="/stream" />
-- <Link href="/channel" />
 - <Link href="/channel-config" />
+- <Link href="/broadcast-config" />

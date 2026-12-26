@@ -111,19 +111,37 @@
   border-top: 1px solid var(--line);
 }
 .code-rows li[data-new='true'] {
-  animation: new-row 1400ms var(--dp-ease-out);
+  animation: new-row 1600ms var(--dp-ease-out) backwards;
 }
 @keyframes new-row {
   0% {
     height: 0;
-    background: color-mix(in srgb, var(--brand) 38%, transparent);
+    opacity: 0;
+    background: color-mix(in srgb, var(--brand) 16%, transparent);
   }
-  20% {
+  25% {
     height: 40px;
+    opacity: 1;
   }
-  45% {
-    background: color-mix(in srgb, var(--brand) 38%, transparent);
+  50% {
+    background: color-mix(in srgb, var(--brand) 16%, transparent);
   }
+}
+/* What is last in its panel stays clear of the rounded corners */
+.landing .code-rows:last-child {
+  height: 132px;
+  padding-bottom: 12px;
+}
+.code-document {
+  display: flex;
+  height: 172px;
+  border-top: 1px solid var(--line);
+}
+.code-document .document-text {
+  margin: 0;
+}
+.landing .code-document :is(textarea, .document-selection) {
+  padding: 18px 20px 12px;
 }
 .landing .chat-label {
   display: flex;
@@ -270,7 +288,7 @@
   color: var(--dp-color-heading);
 }
 .landing .points p {
-  max-width: 40ch;
+  max-width: 24em;
   margin: 10px 0 20px;
   font-size: 16px;
   line-height: 1.5;

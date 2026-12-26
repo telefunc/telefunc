@@ -75,6 +75,7 @@
 }
 /* What lies on a window while its demo changes */
 .landing .window > .window-layer {
+  box-sizing: border-box;
   position: absolute;
   margin: 0;
 }
@@ -163,7 +164,7 @@
   box-shadow: var(--card-shadow-lifted);
 }
 .landing .card[data-carried='true'] {
-  transition-duration: 460ms, 200ms;
+  transition-duration: 640ms, 200ms;
   transition-timing-function: var(--glide);
 }
 @media (hover: hover) {
@@ -225,7 +226,7 @@
   transition: transform 40ms linear;
 }
 .cursor[data-scripted='true'] {
-  transition: transform 460ms var(--glide);
+  transition: transform 640ms var(--glide);
 }
 .cursor[data-person='you'] {
   --person: var(--brand);
@@ -384,7 +385,7 @@
   white-space: nowrap;
   color: var(--person-text);
   background: var(--person);
-  animation: leave 300ms 2500ms forwards;
+  animation: leave 300ms 1200ms forwards;
 }
 @keyframes leave {
   to {

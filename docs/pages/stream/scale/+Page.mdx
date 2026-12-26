@@ -1,22 +1,17 @@
 import { Link } from '@brillout/docpress'
-import { TelefuncStreamBeta } from '../../../components'
 
-**Environment**: server.
+One server is enough to start with. When you add a second one, set up two things. Your functions stay as they are.
 
-<TelefuncStreamBeta />
+1. <Link href="/redis">Redis</Link>, so people on different servers share the same rooms, broadcasts and live queries.
+2. <Link href="#sticky-sessions">Sticky sessions</Link>, so each browser comes back to the server that holds its connection.
 
-One server is enough to start with. When you add a second one, set up two things, and your functions stay as they are:
-
-- <Link href="#sticky-sessions">Sticky sessions</Link>, so each browser comes back to the server that holds its connection.
-- <Link href="/redis">Redis</Link>, so people on different servers share the same rooms and broadcasts.
+Calls that only take and return data, and streams from an `async function*`, need neither. On <Link href="/stream/cloudflare">Cloudflare</Link>, both are done for you.
 
 ## Sticky sessions
 
-Route every `/_telefunc` request from a given client to the same server so channels can reconnect. A stream that completes in one HTTP response, such as a returned `AsyncGenerator`, works on any server.
+Tell your load balancer to send the `/_telefunc` requests of one browser to the same server.
 
-Behind a reverse proxy, set Node.js's [`server.keepAliveTimeout`](https://nodejs.org/api/http.html#serverkeepalivetimeout) above your proxy's idle timeout to avoid 502 responses.
-
-### Nginx: `ip_hash`
+### Nginx
 
 ```nginx
 # Inside the http block, e.g. /etc/nginx/conf.d/my-app.conf
@@ -51,7 +46,7 @@ server {
 }
 ```
 
-### HAProxy: cookie
+### HAProxy
 
 ```
 frontend web
@@ -67,7 +62,7 @@ backend telefunc
   server app2 app2:3000 check cookie app2
 ```
 
-### Caddy: `lb_policy cookie`
+### Caddy
 
 ```
 # Caddyfile
@@ -79,24 +74,17 @@ example.com {
 }
 ```
 
+### AWS
+
+In the settings of your Application Load Balancer's target group, turn on **Stickiness** with the type **Load balancer generated cookie**.
+
 ### Check it
 
-Add a response header with the server's name. In the browser's network tab, check that `/_telefunc` requests reach the same server, including after going offline briefly and reconnecting.
+Add a response header with the server's name. In your browser's network tab, all `/_telefunc` requests should show the same one, also after you went offline for a moment.
 
-### AWS ALB: target-group stickiness
-
-In the target group's attributes, enable **Stickiness** with type **Load balancer generated cookie**.
-
-## Broadcast
-
-To use your own broker for Broadcast across servers, set <Link href="/broadcast-config#custom-transports">`config.broadcast.transport`</Link>. Rooms need Redis or the Cloudflare adapter.
-
-## Cloudflare
-
-The <Link href="/stream/cloudflare">Cloudflare adapter</Link> handles session routing and delivers broadcasts and room messages across regions. Increase capacity with <Link href="/stream/cloudflare#scaling">`scale`</Link>.
+If you see `502` errors now and then, set Node.js's [`server.keepAliveTimeout`](https://nodejs.org/api/http.html#serverkeepalivetimeout) higher than your load balancer's idle timeout.
 
 ## See also
 
-- <Link href="/stream" />
 - <Link href="/redis" />
-- <Link href="/stream/cloudflare" />
+- <Link href="/broadcast-config" />

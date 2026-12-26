@@ -6,7 +6,8 @@ export type { DemoProps }
 import { type RefObject, useEffect, useRef, useState } from 'react'
 import { useActive } from '../useActive'
 
-const IDLE_TIME = 6000
+const START_PAUSE = 800
+const IDLE_TIME = 2500
 
 type DemoProps = {
   cardId: string
@@ -19,8 +20,13 @@ type DemoProps = {
 }
 type Act = () => Promise<'end' | void>
 
-/** Repeats what the teammate does, while the demo is on screen and the visitor only watches */
-function useTeammate(ref: RefObject<Element | null>, act: Act, onEnd: () => void) {
+type Options = {
+  /** Whether the teammate waits until the visitor's mouse rests */
+  isPolite?: boolean
+}
+
+/** Repeats what the teammate does, while the demo is on screen */
+function useTeammate(ref: RefObject<Element | null>, act: Act, onEnd: () => void, { isPolite }: Options = {}) {
   const isActive = useActive(ref)
   const latest = useRef({ act, onEnd })
   latest.current = { act, onEnd }
@@ -38,9 +44,9 @@ function useTeammate(ref: RefObject<Element | null>, act: Act, onEnd: () => void
       element.addEventListener(event, touch, { signal: events.signal })
     }
     const play = async () => {
-      await wait(650)
+      await wait(START_PAUSE)
       while (!events.signal.aborted) {
-        if (isWatching()) {
+        if (!isPolite || isWatching()) {
           const result = await latest.current.act()
           if (result !== 'end') continue
           while (!isWatching()) await wait(500)

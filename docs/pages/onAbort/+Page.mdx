@@ -2,26 +2,7 @@ import { Link } from '@brillout/docpress'
 
 **Environment**: client.
 
-The client-side `onAbort()` hook is called whenever telefunction calls fail because of <Link href="/Abort"><code>throw Abort()</code></Link>.
-
-Other errors don't call it. See <Link href="/error-handling" />.
-
-`onAbort` gives you type-safe access to any data from `throw Abort(errorData)` on the client. For a complete example, see <Link href="/permissions#write-the-check-once" />.
-
-Use the `abortValue` property to access the error data.
-
-```ts
-// *.telefunc.ts
-// Environment: server
-import { Abort, getContext } from 'telefunc'
-
-export async function someTelefunction() {
-  const { user } = getContext()
-  if (!user) {
-    throw Abort({ code: 'unauthenticated' })
-  }
-}
-```
+Handle every call that your server refused with <Link href="/Abort">`throw Abort()`</Link>, in one place. Most apps use it to send people to the login page:
 
 ```ts
 // onAbort.ts
@@ -29,17 +10,15 @@ export async function someTelefunction() {
 
 import { onAbort } from 'telefunc/client'
 
-onAbort((error) => {
-  const { code } = (error.abortValue ?? {}) as { code?: string }
-  if (code === 'unauthenticated') {
-    // Redirect user to login page
-    window.location.href = '/login'
-  }
-  
-  // ...
+onAbort((err) => {
+  if (err.abortValue?.code === 'signed-out') window.location.href = '/login'
 })
 ```
 
+`abortValue` is what you passed to `throw Abort({ code: 'signed-out' })` on the server. Import the file where your app starts.
+
+Other errors don't call it. See <Link href="/error-handling" />.
+
 ## See also
 
- - <Link href="/permissions" />
+- <Link href="/permissions#send-people-to-your-login-page" />

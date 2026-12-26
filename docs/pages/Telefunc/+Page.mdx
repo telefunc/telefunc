@@ -2,10 +2,7 @@ import { Link, Tabs } from '@brillout/docpress'
 
 **Environment**: server.
 
-Use `new Telefunc()` to answer telefunction calls from your own server (Hono, Cloudflare, Express, Fastify, ...).
-
-For a guided start, see <Link href="/server-integration" />.
-
+Answer the calls to your telefunctions from your own server. For a guided start, see <Link href="/server-integration" />.
 
 ## Setup
 
@@ -13,7 +10,7 @@ For a guided start, see <Link href="/server-integration" />.
 
 :::Choice{#Node}
 
-With the web standard [`Request` object](https://developer.mozilla.org/en-US/docs/Web/API/Request) and [`Response` object](https://developer.mozilla.org/en-US/docs/Web/API/Response) (Hono, Fastify, ...):
+With Hono, or any server that gives you a [`Request`](https://developer.mozilla.org/en-US/docs/Web/API/Request):
 
 ```ts
 // server.ts
@@ -29,7 +26,7 @@ const telefunc = new Telefunc()
 app.all('/_telefunc', async (c) => {
   const response = await telefunc.serve({
     request: c.req.raw,
-    // Provide context, accessed via getContext()
+    // What getContext() returns
     context: {
       user: await c.get('user')
     }
@@ -39,7 +36,7 @@ app.all('/_telefunc', async (c) => {
 
 const server = serve({ fetch: app.fetch, port: 3000 })
 
-// Enable WebSocket support for streams
+// Let live connections use WebSocket
 telefunc.installWebSocket(server)
 ```
 
@@ -47,7 +44,7 @@ telefunc.installWebSocket(server)
 
 :::Choice{#Express}
 
-With the Node.js [`req` object](https://nodejs.org/api/http.html#class-httpincomingmessage) and [`res` object](https://nodejs.org/api/http.html#class-httpserverresponse) (e.g. [Express](https://expressjs.com)):
+With Express, or any server that gives you Node.js's `req` and `res`:
 
 ```ts
 // server.ts
@@ -63,7 +60,7 @@ app.all('/_telefunc', async (req, res, next) => {
   const handled = await telefunc.serve({
     req,
     res,
-    // Provide context, accessed via getContext()
+    // What getContext() returns
     context: {
       user: await getUser(req)
     }
@@ -73,7 +70,7 @@ app.all('/_telefunc', async (req, res, next) => {
 
 const server = app.listen(3000)
 
-// Enable WebSocket support for streams
+// Let live connections use WebSocket
 telefunc.installWebSocket(server)
 ```
 
@@ -92,13 +89,13 @@ const telefunc = new Telefunc()
 
 Bun.serve({
   port: 3000,
-  // Enable WebSocket support for streams
+  // Let live connections use WebSocket
   websocket: telefunc.websocket,
   async fetch(request, server) {
     const response = await telefunc.serve({
       request,
       server,
-      // Provide context, accessed via getContext()
+      // What getContext() returns
       context: async () => ({
         user: await getUser(request)
       })
@@ -124,7 +121,7 @@ Deno.serve({ port: 3000 }, async (request, info) => {
   const response = await telefunc.serve({
     request,
     info,
-    // Provide context, accessed via getContext()
+    // What getContext() returns
     context: async () => ({
       user: await getUser(request)
     })
@@ -146,7 +143,7 @@ Add `"unstable": ["no-legacy-abort"]` to your `deno.json`, so that Deno doesn't 
 import { Telefunc } from 'telefunc/cloudflare'
 
 const telefunc = new Telefunc({
-  // Provide context, accessed via getContext()
+  // What getContext() returns
   context: async (request, env: Env) => ({
     user: await getUser(request, env)
   })
@@ -165,39 +162,32 @@ export default {
 }
 ```
 
-On Cloudflare, `context` is a function that you pass to `new Telefunc()`, because it runs in the Durable Object.
-
-In `wrangler.jsonc`, set `compatibility_date` to `2026-11-17` or later and add the compatibility flags and the Durable Object binding. See <Link href="/stream/cloudflare" /> for the setup and `new Telefunc` options.
-
+On Cloudflare, `context` is a function that you pass to `new Telefunc()`. For the rest of the setup, see <Link href="/stream/cloudflare" />.
 
 :::
+
+`telefunc.serve()` returns nothing (or `false`, with `req` and `res`) when a request isn't for Telefunc. So you can pass it every request, and answer the others yourself.
+
+## Options
+
+| Option | What it's for |
+|---|---|
+| `telefunctions` | Your functions, if you use Telefunc <Link href="/install#without-transformer">without a plugin</Link> |
+| `client` | The <Link href="/createClient#server-side-rendering">`createClient()`</Link> client that calls them directly while your server renders a page |
+
+Cloudflare has <Link href="/stream/cloudflare#configuration">a few more</Link>.
 
 ## Methods
 
 | Method | Runtime | Description |
 |---|---|---|
-| `serve(input)` | all | Process a request and return the response. The input shape (`{ request }`, `{ req, res }`, `{ request, env }`, …) and return type vary by runtime. See <Link href="#return" />. |
-| `installWebSocket(server)` | Node | Enable WebSocket channels on your HTTP server (auto-detected with `{ req, res }`; call explicitly with `{ request }`). Idempotent. |
-| `websocket` | Bun | The WebSocket handler. Pass it to `Bun.serve({ websocket })`. |
-| `TelefuncDurableObject` | Cloudflare | The Durable Object class to export. See <Link href="/stream/cloudflare" />. |
-
-
-## Return
-
-`telefunc.serve()` returns:
-
-| Runtime | Returns | Meaning |
-|---|---|---|
-| Node.js (`{ request }`) | `Response \| undefined` | `undefined` if not a Telefunc request |
-| Node.js (`{ req, res }`) | `boolean` | `false` if not a Telefunc request |
-| Bun | `Response \| undefined` | `undefined` if not a Telefunc request |
-| Deno | `Response \| undefined` | `undefined` if not a Telefunc request |
-| Cloudflare | `Response \| undefined` | `undefined` if not a Telefunc request |
-
-So you can pass every request to it, and handle the ones it leaves to you.
-
+| `serve(input)` | All | Answers a request, as above. |
+| `installWebSocket(server)` | Node.js | Lets live connections use WebSocket. Without it, they use Server-Sent Events. |
+| `websocket` | Bun | The same for Bun: pass it to `Bun.serve({ websocket })`. |
+| `TelefuncDurableObject` | Cloudflare | The class to export from your Worker. |
 
 ## See also
 
+- <Link href="/getContext" />
 - <Link href="/stream/cloudflare" />
 - <Link href="/serve" />

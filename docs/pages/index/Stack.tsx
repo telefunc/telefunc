@@ -1,6 +1,7 @@
 export { Stack }
 
 import React from 'react'
+import iconAngular from './stack/angular.svg'
 import iconBun from './stack/bun.svg'
 import iconCloudflare from './stack/cloudflareworkers.svg'
 import iconDeno from './stack/deno.svg'
@@ -10,26 +11,35 @@ import iconKysely from './stack/kysely.svg'
 import iconNest from './stack/nestjs.svg'
 import iconNext from './stack/nextdotjs.svg'
 import iconNode from './stack/nodedotjs.svg'
+import iconOther from './stack/other.svg'
 import iconPostgres from './stack/postgresql.svg'
 import iconPrisma from './stack/prisma.svg'
 import iconReact from './stack/react.svg'
 import iconReactRouter from './stack/reactrouter.svg'
 import iconRedis from './stack/redis.svg'
+import iconSolid from './stack/solid.svg'
 import iconSqlite from './stack/sqlite.svg'
 import iconSvelte from './stack/svelte.svg'
 import iconVike from './stack/vike.svg'
 import iconVite from './stack/vite.svg'
+import iconVue from './stack/vuedotjs.svg'
 
 const stack = [
   {
     title: 'Your framework',
     tools: [
-      { name: 'Vite', href: '/start', icon: iconVite },
+      { name: 'React', href: '/start', icon: iconReact },
+      { name: 'Vue', href: '/start', icon: iconVue },
+      { name: 'Svelte', href: '/start', icon: iconSvelte },
+      { name: 'Solid', href: '/start', icon: iconSolid },
+      { name: 'Angular', href: '/angular', icon: iconAngular },
+      { name: 'React Native', href: '/react-native', icon: iconReact },
       { name: 'Next.js', href: '/next', icon: iconNext },
       { name: 'React Router', href: '/react-router', icon: iconReactRouter },
       { name: 'SvelteKit', href: '/svelte-kit', icon: iconSvelte },
       { name: 'Vike', href: '/vike', icon: iconVike },
-      { name: 'React Native', href: '/react-native', icon: iconReact },
+      { name: 'Vite', href: '/start', icon: iconVite },
+      { name: 'Any other', href: '/install', icon: iconOther },
     ],
   },
   {
@@ -49,8 +59,8 @@ const stack = [
       { name: 'Drizzle', href: '/live', icon: iconDrizzle },
       { name: 'Prisma', href: '/live', icon: iconPrisma },
       { name: 'Kysely', href: '/live', icon: iconKysely },
-      { name: 'PostgreSQL', href: '/live#install', icon: iconPostgres },
-      { name: 'SQLite', href: '/live#install', icon: iconSqlite },
+      { name: 'PostgreSQL', href: '/live#1-install-it', icon: iconPostgres },
+      { name: 'SQLite', href: '/live#1-install-it', icon: iconSqlite },
       { name: 'Redis', href: '/redis', icon: iconRedis },
     ],
   },

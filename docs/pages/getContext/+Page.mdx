@@ -1,10 +1,8 @@
-import { CodeBlockTransformer, Link } from '@brillout/docpress'
+import { Link } from '@brillout/docpress'
 
 **Environment**: server.
 
-`getContext()` allows telefunctions to type-safely access the Telefunc request context.
-
-It's most commonly used for implementing permissions, see <Link href="/permissions" />.
+Read what your server knows about the current call, most often who's signed in:
 
 ```ts
 // TodoList.telefunc.ts
@@ -14,65 +12,16 @@ import { Abort, getContext } from 'telefunc'
 
 export async function onLoad() {
   const { user } = getContext()
-  if (!user) {
-    throw Abort()
-  }
-
-  // ...
+  if (!user) throw Abort()
+  return await Todo.findMany({ userId: user.id })
 }
 ```
 
-## Provide
+Your server provides the context for each request. See <Link href="/server-integration#2-say-who-s-signed-in" />.
 
-You can pass `context` properties to `serve({ context })`. See <Link href="/Telefunc" />.
+## Types {#typescript}
 
-You can also provide it <Link href="/provideTelefuncContext">in a middleware, or for a test</Link>.
-
-## Access
-
-On Node.js, Bun, and Cloudflare Workers, you can call `getContext()` anywhere in a telefunction, and in any function it calls, including after `await`:
-
-```ts
-// TodoList.telefunc.ts
-// Environment: server
-
-import { getContext } from 'telefunc'
-
-export async function onLoad() {
-  await something()
-  // ✅ The context is still available after `await`
-  const { user } = getContext()
-}
-```
-
-On Deno, call `getContext()` before the first `await` ([denoland/deno#37184](https://github.com/denoland/deno/issues/37184)).
-
-Calling `getContext()` outside of `serve()` or <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link> throws:
-
-<CodeBlockTransformer lineBreak="break-word">
-```
-[telefunc][Wrong Usage][getContext()] Make sure to call provideTelefuncContext() or pass context to serve() before calling getContext(), see https://telefunc.com/getContext#access
-```
-</CodeBlockTransformer>
-
-## Type safety{#typescript}
-
-You can use a generic type argument to set the type locally...
-
-```ts ts-only
-// *.telefunc.ts
-
-import { getContext } from 'telefunc'
-
-type UserContext = { user: { id: string } }
-
-export async function someTelefunction() {
-  // TypeScript knows that `user.id` is a `string`
-  const { user } = getContext<UserContext>()
-}
-```
-
-...or declare the `Telefunc.Context` type globally.
+Declare the context once, and it's typed everywhere:
 
 ```ts ts-only
 // TelefuncContext.d.ts
@@ -85,35 +34,25 @@ declare global {
   }
 }
 
-// Add this line if TypeScript complains about `declare global` (it requires the file
-// to have at least one `import` or `export` so that TypeScript treats it as a module).
-// https://typescriptlang.org/docs/handbook/2/modules.html#how-javascript-modules-are-defined
 export {}
 ```
 
-```ts ts-only
-// *.telefunc.ts
+For one call only, pass the type to it: `getContext<{ user: User }>()`.
 
-import { getContext } from 'telefunc'
+## Where you can call it {#access}
 
-export async function someTelefunction() {
-  // TypeScript knows that `user` can be `null`
-  const { user } = getContext<UserContext>() // [!code --]
-  const { user } = getContext() // [!code ++]
-}
-```
+Anywhere in a telefunction, in the functions it calls, and after an `await`.
 
-## `onClose()`
+Outside a telefunction there's no request, and `getContext()` throws. In a middleware, a test, or while you render a page on the server, provide a context with <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>.
 
-The context object includes `onClose()`, see <Link href="/onClose#context-onclose" />.
+On Deno, call it before the first `await` ([denoland/deno#37184](https://github.com/denoland/deno/issues/37184)).
 
-## `signal`
+## What's always there
 
-The context object includes a `signal` (an `AbortSignal`), see <Link href="/onClose#context-signal" />.
-
-### Next
-
-<Link href="/shield" />
+| Property | What it is |
+|---|---|
+| `onClose(cb)` | Calls `cb` when the streams of this call have closed. See <Link href="/onClose#context-onclose" />. |
+| `signal` | An `AbortSignal` that aborts at the same moment. See <Link href="/onClose#context-signal" />. |
 
 ## See also
 

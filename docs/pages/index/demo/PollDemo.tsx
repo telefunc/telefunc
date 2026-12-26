@@ -13,7 +13,7 @@ const places = [
   { name: 'Same as last week', votes: 2 },
 ]
 /** What the others vote for, one after the other */
-const script = [1, 2, 1, 2, 2, 0, 2, 1, 2, 0, 1, 2, 3, 1]
+const script = [1, 1, 2, 1, 0]
 
 type Vote = { person: number; place: number }
 
@@ -23,10 +23,13 @@ function PollDemo({ onEnd }: DemoProps) {
   const { windows, send, getVisible } = useSync<Vote>()
   const step = useRef(0)
   const voteNext = async () => {
-    if (step.current === script.length) return 'end'
+    if (step.current === script.length) {
+      await wait(2000)
+      return 'end'
+    }
     send(OTHERS, { person: OTHERS, place: script[step.current] })
     step.current++
-    await wait(260 + (step.current % 3) * 170)
+    await wait(1700)
   }
   useTeammate(ref, voteNext, onEnd)
 

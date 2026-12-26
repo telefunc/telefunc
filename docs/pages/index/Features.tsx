@@ -1,7 +1,6 @@
 export { Features }
 
-import React, { useRef } from 'react'
-import { sendSignal } from './signal/signal'
+import React from 'react'
 
 const features = [
   {
@@ -46,25 +45,13 @@ function Features() {
   )
 }
 
-/** Resting the mouse on a row sends a signal along it */
 function Feature({ name, text, href }: { name: string; text: string; href: string }) {
-  const start = useRef<HTMLElement>(null)
-  const end = useRef<HTMLSpanElement>(null)
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  const light = () => {
-    if (!start.current || !end.current) return
-    sendSignal(start.current, end.current)
-  }
-  const onPointerEnter = (event: React.PointerEvent) => {
-    if (event.pointerType === 'mouse') timer.current = setTimeout(light, 150)
-  }
-  const onPointerLeave = () => clearTimeout(timer.current)
   return (
     <li>
-      <a href={href} onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave}>
-        <strong ref={start}>{name}</strong>
+      <a href={href}>
+        <strong>{name}</strong>
         <span className="feature-text">{text}</span>
-        <span ref={end} className="feature-arrow" aria-hidden="true" />
+        <span className="feature-arrow" aria-hidden="true" />
       </a>
     </li>
   )

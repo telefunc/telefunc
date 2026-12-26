@@ -12,9 +12,12 @@ cd my-app
 npm install telefunc
 ```
 
-If you already have an app that uses [Vite](https://vite.dev), run the last line in it.
+**Already have an app?** Telefunc works with any framework, and with none. Run the last line in your app, then:
 
-On Next.js, SvelteKit, Vike or React Router, the first two steps are a bit different. Follow the page for <Link href="/next">Next.js</Link>, <Link href="/svelte-kit">SvelteKit</Link>, <Link href="/vike">Vike</Link> or <Link href="/react-router">React Router</Link>, then continue here with step 3. If your app has no build plugins at all, jump to <Link href="#without-a-build-plugin" />.
+- **It uses [Vite](https://vite.dev),** as many Vue, Solid, Svelte and React apps do: go on with step 2.
+- **It uses Next.js, SvelteKit, Vike or React Router:** the setup for <Link href="/next">Next.js</Link>, <Link href="/svelte-kit">SvelteKit</Link>, <Link href="/vike">Vike</Link> and <Link href="/react-router">React Router</Link> has its own page. Come back for step 3.
+- **It uses <Link href="/angular">Angular</Link>, <Link href="/react-native">React Native</Link> or <Link href="/nestjs">NestJS</Link>:** follow that page.
+- **It uses anything else:** follow <Link href="#without-a-build-plugin" />.
 
 ## 2. Add the plugin
 
@@ -200,7 +203,7 @@ Now change `text: string` to `text: number` in `TodoList.telefunc.ts`. Your edit
 
 ## Without a build plugin
 
-Telefunc also works without a plugin: in a <Link href="/react-native">React Native</Link> or <Link href="/nestjs">NestJS</Link> app, or with a bundler it doesn't know. You put your functions in an object and hand it to your server:
+This works in every JavaScript app, whatever framework or bundler it uses. You put your functions in an object and hand it to your server:
 
 ```ts ts-only
 // server.ts

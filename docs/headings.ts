@@ -139,30 +139,16 @@ const headings = [
     url: '/room',
     sectionTitles: [
       'Create and join a room',
-      "Show who's in the room",
-      'Send a message to everyone',
-      'Show cursors and selections',
-      'Send a private message',
-      'Control who can join and post',
-      'Stream audio or video',
-      'Run on multiple servers',
-      'Methods',
+      "Show who's here",
+      "Show everyone's cursor",
+      'Decide what people can do',
+      'Keep the chat history',
     ],
   },
   {
     level: 2,
     title: 'Shared documents',
     url: '/yjs',
-  },
-  {
-    level: 2,
-    title: 'TanStack Query',
-    url: '/tanstack-query',
-  },
-  {
-    level: 2,
-    title: 'RxJS',
-    url: '/rxjs',
   },
   {
     level: 4,
@@ -172,6 +158,12 @@ const headings = [
     level: 2,
     title: 'Stream',
     url: '/stream',
+  },
+  {
+    level: 2,
+    title: 'Channels',
+    url: '/channel',
+    sectionTitles: ['`new Channel()`', '`Broadcast`', '`new BroadcastChannel()`'],
   },
   {
     level: 2,
@@ -227,6 +219,12 @@ const headings = [
     color: '#ff9d2e',
   },
   {
+    level: 2,
+    title: 'Install',
+    url: '/install',
+    sectionTitles: ['Add-on packages'],
+  },
+  {
     level: 4,
     title: 'Frameworks',
   },
@@ -247,13 +245,13 @@ const headings = [
   },
   {
     level: 2,
-    title: 'Nuxt',
-    url: '/nuxt',
+    title: 'React Router',
+    url: '/react-router',
   },
   {
     level: 2,
-    title: 'React Router',
-    url: '/react-router',
+    title: 'Angular',
+    url: '/angular',
   },
   {
     level: 2,
@@ -267,28 +265,12 @@ const headings = [
   },
   {
     level: 4,
-    title: 'Bundlers',
+    title: 'Libraries',
   },
   {
     level: 2,
-    title: 'Vite',
-    url: '/vite-plugin',
-  },
-  {
-    level: 2,
-    title: 'Webpack',
-    url: '/webpack-plugin',
-  },
-  {
-    level: 2,
-    title: 'Babel',
-    url: '/babel-plugin',
-  },
-  {
-    level: 2,
-    title: 'Any other bundler',
-    url: '/install',
-    sectionTitles: ['Without transformer', 'Add-on packages'],
+    title: 'RxJS',
+    url: '/rxjs',
   },
   // #endregion
 
@@ -354,7 +336,7 @@ const headings = [
     level: 2,
     title: '`shield()`',
     url: '/shield',
-    sectionTitles: ['TypeScript - Automatic', 'TypeScript - Manual'],
+    sectionTitles: ['Built-in types', 'All types'],
   },
   {
     level: 4,
@@ -382,14 +364,8 @@ const headings = [
   },
   {
     level: 2,
-    title: '`Channel`',
-    url: '/channel',
-    sectionTitles: ['`new Channel()`', '`Broadcast`', '`new BroadcastChannel()`'],
-  },
-  {
-    level: 2,
-    title: '`Room` config',
-    url: '/room-config',
+    title: '`Room`',
+    url: '/room-methods',
   },
   {
     level: 2,
@@ -402,18 +378,8 @@ const headings = [
   },
   {
     level: 2,
-    title: '`telefuncUrl`',
-    url: '/telefuncUrl',
-  },
-  {
-    level: 2,
-    title: '`disableNamingConvention`',
-    url: '/disableNamingConvention',
-  },
-  {
-    level: 2,
-    title: '`headers`',
-    url: '/headers',
+    title: 'Config',
+    url: '/config',
   },
   {
     level: 2,
@@ -431,32 +397,6 @@ const headings = [
     titleInNav: '`broadcast`',
     title: '`broadcast` (config)',
     url: '/broadcast-config',
-  },
-  {
-    level: 2,
-    title: '`fetch`',
-    url: '/fetch',
-  },
-  {
-    level: 2,
-    title: '`telefuncFiles`',
-    url: '/telefuncFiles',
-  },
-  {
-    level: 2,
-    title: '`root`',
-    url: '/root',
-  },
-  {
-    level: 2,
-    titleInNav: '`shield`',
-    title: '`shield` (config)',
-    url: '/shield-config',
-  },
-  {
-    level: 2,
-    title: '`log`',
-    url: '/log',
   },
   // #endregion
 ] as const satisfies HeadingDefinition[]

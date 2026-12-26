@@ -1,38 +1,33 @@
 import { Link } from '@brillout/docpress'
-import { ConfigWhereServer, TelefuncStreamBeta } from '../../components'
+import { ConfigWhereServer } from '../../components'
 
 **Environment**: server.
 
-<TelefuncStreamBeta />
+Change how long live connections wait, and how much memory they use. They carry your <Link href="/channel">channels</Link>, <Link href="/room">rooms</Link> and <Link href="/live">live queries</Link>.
 
 ```ts
 // Environment: server
 
 import { config } from 'telefunc'
 
-config.channel = {
-  reconnectTimeout: 60_000,  // Hold channels open after disconnect (ms)
-  pingInterval: 5_000,       // Client ping interval (ms)
-  connectTtl: 15_000,        // Wait for client to connect to new channel (ms)
-  allowedOrigins: [],        // Extra origins allowed to open a WebSocket
-  maxMemory: '1g',           // Shared buffer budget (example; default: 25% of RAM, 64 MiB on Cloudflare)
-  maxChannelMemory: '320m',  // Per-channel buffer budget within maxMemory (bytes or e.g. '320m')
-}
+config.channel.reconnectTimeout = 120_000
 ```
 
-`maxMemory` defaults to 25% of available process memory (`64 MiB` on Cloudflare), shared across all open channels. `maxChannelMemory` caps a single channel (`'320m'` by default). When a channel's buffer is full, `send()` waits for room; calling `send()` again without awaiting it, or sending a single message larger than the budget, rejects with `ChannelOverflowError` and leaves the channel open.
+| Setting | Default | What it does |
+|---|---|---|
+| `reconnectTimeout` | `60_000` | How long a channel waits for a browser that lost its connection (ms) |
+| `connectTtl` | `15_000` | How long a new channel waits for the browser to connect (ms) |
+| `pingInterval` | `5_000` | How often the browser checks its connection (ms) |
+| `maxMemory` | 25% of the memory, or 64 MiB on Cloudflare | What all channels together may hold for browsers that are behind |
+| `maxChannelMemory` | `'320m'` | The same, for one channel |
+| `allowedOrigins` | `[]` | Other origins that may open a <Link href="/transport#websocket">WebSocket</Link> |
 
-**What to tune**: the defaults suit typical stream use cases; tune these only if you run into one of the issues below:
-- Slow/flaky clients dropping with `NetworkError` (`isChannel: true`) → raise `reconnectTimeout`.
-- `ChannelOverflowError` → `await` your `send()` calls for backpressure, or raise `maxChannelMemory` / `maxMemory` for larger messages.
-- Want to use less memory → lower `maxMemory`.
-- Cross-origin WebSocket clients → see <Link href="/transport#websocket" />.
+## When to change them
+
+| What you see | What to do |
+|---|---|
+| `NetworkError` for people with a bad connection | Raise `reconnectTimeout` |
+| `ChannelOverflowError` | <Link href="/channel#backpressure">Await each `send()`</Link>. If one message is larger than the limit, raise `maxChannelMemory` |
+| Your server uses too much memory | Lower `maxMemory` |
 
 <ConfigWhereServer />
-
-
-## See also
-
-- <Link href="/stream" />
-- <Link href="/channel" />
-- <Link href="/transport" />

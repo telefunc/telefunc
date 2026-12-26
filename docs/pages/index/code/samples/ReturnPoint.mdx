@@ -2,7 +2,7 @@
 export async function onOpen(id: string) {
   const chat = await Room.getOrCreate(id)
   const notes = new Y.Doc({ guid: id })
-  const summary = summarize(id)
-  return { chat, notes, summary }
+  const tasks = await getTasks(id).live()
+  return { chat, notes, tasks }
 }
 ```

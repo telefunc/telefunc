@@ -2,7 +2,7 @@ import { Link } from '@brillout/docpress'
 
 An app with a hundred telefunctions stays easy to change when each one has a single job. These habits get you there.
 
-## Write one function for each event
+## Write one function for each event {#naming-convention}
 
 A click, a form that's sent, a page that opens: each gets its own telefunction, named after what happened.
 
@@ -25,7 +25,7 @@ export async function updateTodos(filter: Filter, changes: Partial<Todo>) {
 
 The first has one permission to check. The second lets the caller decide what happens, so you'd have to check every combination.
 
-Telefunc expects names that start with `on`, and reminds you when one doesn't. You can <Link href="/disableNamingConvention">turn that off</Link>.
+Telefunc expects names that start with `on`, and reminds you when one doesn't. You can <Link href="/config#disablenamingconvention">turn that off</Link>.
 
 ## Keep it next to its component
 

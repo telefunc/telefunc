@@ -8,7 +8,6 @@ const MAX_SIGNALS = 6
 // All lengths are in CSS pixels, with y pointing down.
 const vertexShader = `#version 300 es
 uniform vec2 uSize;
-uniform float uTime;
 uniform float uIntro;                      // 0 when the page opens, 1 when the first wave has passed
 uniform float uScroll;
 uniform vec3 uPointer;                    // x, y, strength
@@ -25,28 +24,14 @@ const vec2 chevron = vec2(2.3, 4.2);
 out vec2 vLocal;
 flat out vec4 vColor;
 
-// The logo's mark, three chevrons that get stronger, repeated across the whole window
+// The logo's mark, three chevrons that get stronger, repeated across the whole window. It moves with the page's scroll.
 float getMark(vec2 p) {
   float period = max(uSize.x * 0.95, 760.0);
   float x = p.x + abs(p.y - uSize.y * 0.56) * 0.62;
-  float u = fract((x - uTime * 22.0 - uScroll * 0.35) / period) * 4.0;
+  float u = fract((x - uScroll * 0.35) / period + 0.12) * 4.0;
   float band = smoothstep(0.0, 0.2, fract(u)) * (1.0 - smoothstep(0.45, 0.65, fract(u)));
   float strength = max(0.0, 1.0 - floor(3.0 - floor(u)) * 0.34) * step(floor(u), 2.5);
   return band * strength;
-}
-
-float getHash(float n) {
-  return fract(sin(n * 91.345) * 47453.545);
-}
-
-// Now and then a light runs along a row, from one side of the window to the other
-float getRunner(vec2 p, float row) {
-  float speed = mix(170.0, 420.0, getHash(row));
-  float lap = uSize.x + 500.0 + 2600.0 * getHash(row + 7.0);
-  float time = uTime * speed + lap * getHash(row + 13.0);
-  float isAwake = step(0.45, getHash(row + 29.0 * floor(time / lap)));
-  float behind = mod(time, lap) - p.x;
-  return isAwake * smoothstep(0.0, 26.0, behind) * exp(-max(behind - 26.0, 0.0) / 130.0);
 }
 
 float getRipple(vec2 q, float progress) {
@@ -111,14 +96,13 @@ void main() {
   float first = isThere * exp(-max(passed - 60.0, 0.0) / 120.0) * (1.0 - smoothstep(0.8, 1.0, uIntro));
 
   float mark = getMark(center);
-  float runner = getRunner(center, float(index / uColumns));
-  float ink = uInk.a * (0.16 + 2.3 * mark + 2.6 * runner);
+  float ink = uInk.a * (0.2 + 1.3 * mark);
   light = max(light, 0.75 * first);
   float alpha = mix(ink, strength, light) * isThere;
   vColor = vec4(mix(uInk.rgb, uLight.rgb, smoothstep(0.0, 0.4, light)) * alpha, alpha);
   vLocal = corners[gl_VertexID % 6] * (chevron + 2.0);
   // The chevrons of the mark are larger, so it lies in front of the others
-  float scale = 0.84 + 0.36 * mark + 0.2 * runner + 0.7 * light * smoothstep(uLight.a, 1.0, strength);
+  float scale = 0.84 + 0.36 * mark + 0.7 * light * smoothstep(uLight.a, 1.0, strength);
   vec2 turned = vec2(vLocal.x * turn.x - vLocal.y * turn.y, vLocal.x * turn.y + vLocal.y * turn.x);
   gl_Position = vec4((center + turned * scale) / uSize * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
 }`

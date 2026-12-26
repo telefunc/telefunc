@@ -2,47 +2,42 @@ import { Link } from '@brillout/docpress'
 
 **Environment**: server.
 
-Use `throw Abort()` to implement <Link href="/permissions">permissions and other guards</Link>.
+Refuse a call. The caller gets nothing back but the value you choose to send:
 
-Telefunc uses `Abort` to distinguish **expected failures** from bugs (errors in code, logic, data, etc.).
-
-The browser gets the value you pass, and <Link href="/onAbort">`onAbort()`</Link> runs there. Telefunc doesn't log it or call <Link href="/onBug">`onBug()`</Link>, since refusing a call isn't a bug.
-
-## Rejecting bad requests
-
-Here, calls from signed-out visitors are refused. The response has the status code `403`.
-
-To show a message to the user, such as "This name is taken", return it instead of throwing. See <Link href="/error-handling" />.
-
-```js
-// hello.telefunc.js
+```ts ts-only
+// TodoList.telefunc.ts
 // Environment: server
 
 import { Abort, getContext } from 'telefunc'
 
-export async function hello(name) {
+export async function onDeleteTodo(id: number) {
   const { user } = getContext()
-  if (!user) {
-    // We expect clients will sometimes make unauthed requests
-    throw Abort({ code: 'unauthenticated' })
-  }
-
-  // Typo => syntax error => it should be `name` instead of `namee`
-  return 'Hello ' + namee
+  if (!user) throw Abort({ code: 'signed-out' })
+  await Todo.delete({ id, userId: user.id })
 }
 ```
 
-## Accessing `abortValue`
+The response has the status code `403`. Refusing a call isn't a bug, so Telefunc doesn't log it or call <Link href="/onBug">`onBug()`</Link>.
 
-The `Abort` error data can be accessed client-side from the <Link href="/onAbort" /> hook.
+To tell the user something they can fix, such as "This name is taken", return it instead. See <Link href="/error-handling" />.
 
-To handle every refused call in one place, see <Link href="/permissions#write-the-check-once" />.
+## Read the value in the browser
 
-### Next:
+`throw Abort()` works without a value. With one, you find it on the error:
 
-<Link href="/getContext" />
+```ts
+// Environment: client
+
+try {
+  await onDeleteTodo(id)
+} catch (err) {
+  if (err.isAbort) console.log(err.abortValue) // { code: 'signed-out' }
+  else throw err
+}
+```
+
+To handle every refused call in one place, use <Link href="/onAbort">`onAbort()`</Link>.
 
 ## See also
 
- - <Link href="/onAbort" />
- - <Link href="/permissions" />
+- <Link href="/permissions" />

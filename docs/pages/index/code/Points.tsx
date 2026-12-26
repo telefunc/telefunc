@@ -8,7 +8,7 @@ import TypesPoint from './samples/TypesPoint.mdx'
 const points = [
   {
     title: 'Return everything at once',
-    text: 'A chat, a shared document and an AI answer, all from one call to your own server.',
+    text: 'A chat, a shared document and a live task list, all from one call to your own server.',
     href: '/realtime',
     Code: ReturnPoint,
   },

@@ -2,28 +2,21 @@ import { Link } from '@brillout/docpress'
 
 **Environment**: server.
 
-Unexpected errors trigger the server-side `onBug()` hook. These may be bugs in your telefunction, or in the Telefunc library.
-
-<Link href="/Abort">`throw Abort()`</Link> doesn't call it.
-
-Use `onBug()` to integrate with logging and monitoring tools like [Sentry](https://sentry.io/), [Bugsnag](https://www.bugsnag.com/), or [Rollbar](https://rollbar.com/).
+Hear about every bug in your telefunctions, for example to send it to [Sentry](https://sentry.io/) or your own log:
 
 ```ts
+// server/index.ts
+// Environment: server
+
+import * as Sentry from '@sentry/node'
 import { onBug } from 'telefunc'
 
-onBug((error) => {
-  // type of error is `unknown`
-  console.error(error)
-  // ...
-})
+onBug((err) => Sentry.captureException(err))
 ```
 
-`onBug()` is called:
- - When a telefunction throws an error **that is not `Abort()`**. (The telefunction has a bug.)
- - When Telefunc throws an error. (Telefunc has a bug.)
- - When the broadcast backend rejects a server subscription. (See <Link href="/channel#broadcast">`Broadcast`</Link>.)
+It's called for each error a telefunction throws, other than <Link href="/Abort">`throw Abort()`</Link>, and for errors in Telefunc itself. A visitor who leaves during an upload or a stream isn't a bug, so it isn't called then.
 
-A visitor who leaves during an upload or a stream doesn't call it either.
+The browser only learns that something went wrong, never what.
 
 ## See also
 

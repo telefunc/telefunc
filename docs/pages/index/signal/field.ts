@@ -6,7 +6,7 @@ import { type Signal, subscribe } from './signal'
 const MAX_PIXELS = 8_300_000
 const CELL = 26
 /** A signal that follows this soon after another on the same path joins it */
-const REPEAT_TIME = 450
+const REPEAT_TIME = 1100
 const INTRO_TIME = 1500
 const reducedMotion = '(prefers-reduced-motion: reduce)'
 
@@ -24,7 +24,6 @@ function startField(canvas: HTMLCanvasElement) {
   const uniform = (name: string) => gl.getUniformLocation(program, name)
   const uniforms = {
     size: uniform('uSize'),
-    time: uniform('uTime'),
     intro: uniform('uIntro'),
     scroll: uniform('uScroll'),
     pointer: uniform('uPointer'),
@@ -84,17 +83,12 @@ function startField(canvas: HTMLCanvasElement) {
   const draw = (now: number) => {
     let colors = lightTheme
     if (document.documentElement.classList.contains('dark')) colors = darkTheme
-    let time = now / 1000
     let intro = Math.min(1, (now - opened) / INTRO_TIME)
-    if (still.matches) {
-      time = 0
-      intro = 1
-    }
+    if (still.matches) intro = 1
     pointer.x += (target.x - pointer.x) * 0.12
     pointer.y += (target.y - pointer.y) * 0.12
     pointer.strength += (target.strength - pointer.strength) * 0.08
     setSignals(now)
-    gl.uniform1f(uniforms.time, time)
     gl.uniform1f(uniforms.intro, Math.max(0, intro))
     gl.uniform1f(uniforms.scroll, scrollY)
     gl.uniform3f(uniforms.pointer, pointer.x, pointer.y, pointer.strength)
@@ -107,15 +101,20 @@ function startField(canvas: HTMLCanvasElement) {
     gl.drawArrays(gl.TRIANGLES, 0, 6 * chevrons)
   }
 
+  /** Nothing moves by itself, so the field is drawn only while something changes */
+  const isMoving = (now: number) => {
+    const distance = Math.hypot(target.x - pointer.x, target.y - pointer.y)
+    const isPointerMoving = distance > 0.5 || Math.abs(target.strength - pointer.strength) > 0.01
+    return signals.length > 0 || isPointerMoving || now - opened < INTRO_TIME
+  }
   const loop = (now: number) => {
     while (signals[0] && now - signals[0].start > signals[0].duration * 1.4) signals.shift()
     draw(now)
-    frame = requestAnimationFrame(loop)
+    frame = 0
+    if (isMoving(now) && !still.matches) wake()
   }
-  const restart = () => {
-    cancelAnimationFrame(frame)
-    if (still.matches) return draw(0)
-    frame = requestAnimationFrame(loop)
+  const wake = () => {
+    frame ||= requestAnimationFrame(loop)
   }
 
   const send = (signal: Signal) => {
@@ -123,15 +122,17 @@ function startField(canvas: HTMLCanvasElement) {
     const now = performance.now()
     if (signals.some((other) => now - other.start < REPEAT_TIME && isSamePath(signal, other))) return
     signals.push({ ...signal, start: now })
+    wake()
   }
 
   const events = new AbortController()
   const options = { signal: events.signal, passive: true }
   const movePointer = (event: PointerEvent) => {
-    if (event.pointerType !== 'mouse') return
+    if (event.pointerType !== 'mouse' || still.matches) return
     target.x = event.clientX
     target.y = event.clientY
     target.strength = 1
+    wake()
   }
   const onPointerDown = (event: PointerEvent) => {
     movePointer(event)
@@ -139,21 +140,19 @@ function startField(canvas: HTMLCanvasElement) {
   }
   const hidePointer = () => {
     target.strength = 0
+    wake()
   }
   addEventListener('pointermove', movePointer, options)
   addEventListener('pointerdown', onPointerDown, options)
   document.documentElement.addEventListener('pointerleave', hidePointer, options)
-  still.addEventListener('change', restart, options)
-  const drawStill = () => {
-    if (still.matches) draw(0)
-  }
-  addEventListener('scroll', drawStill, options)
-  const themeObserver = new MutationObserver(drawStill)
+  still.addEventListener('change', wake, options)
+  addEventListener('scroll', wake, options)
+  const themeObserver = new MutationObserver(wake)
   themeObserver.observe(document.documentElement, { attributeFilter: ['class'] })
   const sizeObserver = new ResizeObserver(resize)
   sizeObserver.observe(canvas)
   const unsubscribe = subscribe(send)
-  restart()
+  wake()
   canvas.dataset.started = 'true'
 
   return () => {

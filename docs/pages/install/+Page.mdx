@@ -1,29 +1,67 @@
 import { Link } from '@brillout/docpress'
 
-New to Telefunc? <Link href="/start" /> walks you through it. This page lists every way to install it.
+Telefunc works with any framework, any bundler, and none. Install it:
 
-With a bundler plugin, you import your functions, and the plugin turns each call into an HTTP request. Without one, you call them through `createClient()`.
+```bash
+npm install telefunc
+```
 
-## Without transformer
+Then add it to your build. If there's no plugin for your setup, you can always <Link href="#without-transformer">use it without one</Link>.
 
-You pass your telefunctions to <Link href="/Telefunc">`new Telefunc()`</Link>, and the client calls them with `createClient()`:
+Next.js, SvelteKit, Vike, React Router, Angular, NestJS and React Native each have a step-by-step page in the menu.
+
+## Vite {#vite-plugin}
 
 ```ts
+// vite.config.ts
+
+import { telefunc } from 'telefunc/vite'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [telefunc()],
+})
+```
+
+The plugin turns each import from a `.telefunc.ts` file into an HTTP call, and answers those calls while you develop. For production, add <Link href="/server-integration">your server</Link>.
+
+It also takes the <Link href="/config#on-your-server">server settings</Link>, such as `telefunc({ shield: { dev: true } })`.
+
+## webpack {#webpack-plugin}
+
+```js
+// webpack.config.js
+
+module.exports = {
+  module: {
+    rules: [{ test: /\.telefunc\./, use: 'telefunc/webpack/loader' }],
+  },
+}
+```
+
+Then add <Link href="/server-integration">your server</Link>.
+
+## Without a plugin {#without-transformer}
+
+Pass your functions to <Link href="/Telefunc">`new Telefunc()`</Link>, and call them with <Link href="/createClient">`createClient()`</Link>:
+
+```ts ts-only
 // server/telefunctions.ts
 // Environment: server
 
 import { shield } from 'telefunc'
+import { z } from 'zod'
 
 export const telefunctions = {
-  onNewTodo: shield(shield.type.string, async (text) => {
+  onNewTodo: shield(z.string(), async (text) => {
     await Todo.create({ text })
-  })
+  }),
 }
 
 export type Telefunctions = typeof telefunctions
 ```
 
-```ts
+```ts ts-only
 // server/index.ts
 // Environment: server
 
@@ -33,7 +71,7 @@ import { telefunctions } from './telefunctions'
 const telefunc = new Telefunc({ telefunctions })
 ```
 
-```ts
+```ts ts-only
 // TodoList.ts
 // Environment: client
 
@@ -42,22 +80,16 @@ import type { Telefunctions } from './server/telefunctions'
 
 const server = createClient<Telefunctions>()
 
-async function onClick(form) {
-  const text = form.input.value
-  // Exactly as usual, including TypeScript support
-  await server.onNewTodo(text)
-}
+await server.onNewTodo('Buy milk')
 ```
 
-For the client's options, server-side rendering, calls from other servers, and multiple clients, see <Link href="/createClient" />.
-
-Example: <Link href="/nestjs" />.
+Your editor knows the types, as with a plugin. The checks at runtime are yours to add: wrap each function that takes arguments with <Link href="/shield">`shield()`</Link>.
 
 ## Add-on packages
 
-Packages such as `@telefunc/room` and `@telefunc/rxjs` work as soon as you install them: Telefunc's plugin finds them in your app's `package.json`.
+`@telefunc/room`, `@telefunc/yjs` and the others work as soon as you install them: the plugin finds them in your `package.json`.
 
-Import them yourself on a side that the plugin doesn't build, such as a <Link href="/nestjs">NestJS</Link> server, or if another package of your monorepo depends on them. For `@telefunc/room`:
+Where there's no plugin, such as a NestJS server, import them yourself:
 
 ```ts
 // server.ts
@@ -73,43 +105,4 @@ import '@telefunc/room/server'
 import '@telefunc/room/client'
 ```
 
-The others work the same way, for example `@telefunc/yjs/server` and `@telefunc/yjs/client`.
-
-## Vite plugin
-
-If you use [Vite](https://vitejs.dev), add Telefunc's plugin. For its options, see <Link href="/vite-plugin" />.
-
-```ts
-// vite.config.ts
-
-import { telefunc } from 'telefunc/vite'
-import { UserConfig } from 'vite'
-
-export default {
-  plugins: [telefunc()]
-} satisfies UserConfig
-```
-
-## Webpack plugin
-
-The [webpack](https://webpack.js.org) plugin adds the <Link href="/how-it-works">Telefunc Transformer</Link> to webpack apps, such as:
- - <Link href="/next" />
- - <Link href="/nuxt" />
-
-If you use webpack, you can transform `*.telefunc.js` files by using Telefunc's webpack plugin:
-
-```js
-// webpack.config.js
-
-module.exports = {
-  module: {
-    rules: [
-     { test: /\.telefunc\./, use: 'telefunc/webpack/loader' }
-    ]
-  }
-}
-```
-
-## Babel plugin
-
-Telefunc's Babel plugin is deprecated. See <Link href="/install#without-transformer" />.
+Do the same in a monorepo, if the package is a dependency of another package than your app.

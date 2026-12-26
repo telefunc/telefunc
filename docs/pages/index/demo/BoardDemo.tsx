@@ -6,35 +6,21 @@ import { BoardWindow, type CardDrag, type CursorPosition } from './BoardWindow'
 import { LATENCY, TEAMMATE, YOU, useSync } from './useSync'
 import { type DemoProps, usePress, useTeammate, wait } from './useTeammate'
 
-/** What the two people move at the same time */
-const script: [yours: Move, teammates: Move][] = [
-  [
-    { id: 'export', column: 1 },
-    { id: 'search', column: 2 },
-  ],
-  [
-    { id: 'invite', column: 0 },
-    { id: 'login', column: 1 },
-  ],
-  [
-    { id: 'export', column: 2 },
-    { id: 'search', column: 1 },
-  ],
-  [
-    { id: 'invite', column: 2 },
-    { id: 'login', column: 0 },
-  ],
-  [
-    { id: 'export', column: 0 },
-    { id: 'pricing', column: 1 },
-  ],
-  [
-    { id: 'pricing', column: 0 },
-    { id: 'notes', column: 2 },
-  ],
+/** One move after the other, so that it's easy to follow */
+const script: (Move & { person: number })[] = [
+  { person: TEAMMATE, id: 'search', column: 2 },
+  { person: YOU, id: 'export', column: 1 },
+  { person: TEAMMATE, id: 'login', column: 1 },
+  { person: YOU, id: 'invite', column: 0 },
+  { person: TEAMMATE, id: 'search', column: 1 },
+  { person: YOU, id: 'export', column: 0 },
+  { person: TEAMMATE, id: 'login', column: 0 },
+  { person: YOU, id: 'invite', column: 1 },
 ]
 /** Then the teammate opens a card, during the tour */
 const TOUR_STEPS = 3
+/** Which card each person carries */
+const NOTHING_CARRIED: (string | null)[] = [null, null]
 
 function BoardDemo({ cardId, isTour, onOpenCard }: DemoProps) {
   const ref = useRef<HTMLDivElement>(null)
@@ -43,44 +29,41 @@ function BoardDemo({ cardId, isTour, onOpenCard }: DemoProps) {
   const [teammateCursor, setTeammateCursor] = useState<CursorPosition | null>(null)
   const [yourDrag, setYourDrag] = useState<CardDrag | null>(null)
   const [teammateDrag, setTeammateDrag] = useState<CardDrag | null>(null)
-  const [carried, setCarried] = useState<(string | null)[]>([null, null])
+  const [carried, setCarried] = useState(NOTHING_CARRIED)
   const board = getBoard(getVisible(YOU))
   const teammateBoard = getBoard(getVisible(TEAMMATE))
 
   const { isPressed, press } = usePress()
   const step = useRef(0)
+  const isTakenOver = useRef(false)
   const setCursor = [setYourCursor, setTeammateCursor]
-  const carry = async (person: number, move: Move) => {
-    const board = getBoard(getVisible(person))
-    if (find(board, move.id).column === move.column) return
-    setCursor[person](getCursorOnCard(board, move.id))
-    await wait(460)
-    setCarried((before) => before.with(person, move.id))
-    setCursor[person](getCursorPosition(move.column, 0))
-    send(person, move)
-    await wait(480)
-    setCarried((before) => before.with(person, null))
-  }
   const act = async () => {
     if (isTour && step.current === TOUR_STEPS) {
       setYourCursor(null)
       setTeammateCursor(getCursorOnCard(teammateBoard, cardId))
-      await wait(560)
+      await wait(1300)
       await press()
       return 'end'
     }
-    const [yours, teammates] = script[step.current % script.length]
+    const { person, id, column } = script[step.current % script.length]
     step.current++
-    const moves = [carry(TEAMMATE, teammates)]
-    // Once the visitor uses the demo, they are the ones who move your cards
-    if (isTour) moves.push(wait(240).then(() => carry(YOU, yours)))
-    await Promise.all(moves)
-    await wait(180)
+    // Once the visitor moved a card, nobody else moves for them
+    if (person === YOU && isTakenOver.current) return
+    const board = getBoard(getVisible(person))
+    if (find(board, id).column === column) return
+    setCursor[person](getCursorOnCard(board, id))
+    await wait(1100)
+    setCarried(NOTHING_CARRIED.with(person, id))
+    setCursor[person](getCursorPosition(column, 0))
+    send(person, { id, column })
+    await wait(900)
+    setCarried(NOTHING_CARRIED)
+    await wait(1500)
   }
   const onEnd = () => {
     if (isTour) onOpenCard(cardId)
   }
-  useTeammate(ref, act, onEnd)
+  useTeammate(ref, act, onEnd, { isPolite: true })
 
   return (
     <div ref={ref} className="windows">
@@ -94,7 +77,10 @@ function BoardDemo({ cardId, isTour, onOpenCard }: DemoProps) {
         otherPerson="teammate"
         otherCursor={teammateCursor}
         otherDrag={teammateDrag}
-        onMove={(move) => send(YOU, move)}
+        onMove={(move) => {
+          isTakenOver.current = true
+          send(YOU, move)
+        }}
         onOpen={onOpenCard}
         onCursor={(cursor) => setTimeout(setYourCursor, LATENCY, cursor)}
         onDrag={(drag) => setTimeout(setYourDrag, LATENCY, drag)}

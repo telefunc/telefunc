@@ -2,16 +2,11 @@ import { Link } from '@brillout/docpress'
 
 **Environment**: server & client.
 
-Use `createClient()` from `telefunc/client` to call the telefunctions you pass to <Link href="/Telefunc">`new Telefunc({ telefunctions })`</Link> with full TypeScript support. You need it when your app has no Telefunc build plugin, or to call another server.
-
-It works in browsers, server-side rendering, Node.js, Bun, Deno, Cloudflare Workers, and React Native.
+Call your functions without a build plugin, or call another server. Your editor knows their names, arguments and results.
 
 - <Link href="#setup">From a browser or React Native app</Link>
 - <Link href="#server-side-rendering">While your server renders a page</Link>, without an HTTP request
 - <Link href="#call-another-server">From one server to another</Link>
-
-Your <Link href="/shield">`shield()`</Link> checks run in all three cases.
-
 
 ## Setup
 
@@ -71,7 +66,6 @@ async function onSubmit(text: string) {
 
 In React Native, pass the full URL of your server, such as `createClient<Telefunctions>({ url: 'https://api.example.com/_telefunc' })`.
 
-
 ## Options
 
 ```ts
@@ -91,7 +85,6 @@ const api = createClient<Telefunctions>({
 | `url` | `string` | The URL of your Telefunc server: a pathname or a full URL. Default: `'/_telefunc'`. |
 | `headers` | `Record<string, string>` | HTTP headers sent with every call, such as `Authorization`. |
 | `fetch` | `typeof fetch` | The function that sends the HTTP requests. Default: the global `fetch()`. |
-
 
 ## Server-side rendering
 
@@ -146,8 +139,7 @@ serve({ fetch: app.fetch, port: 3000 })
 
 In the browser, the same `api` calls your server over HTTP. Either way, your telefunctions read the `user` with <Link href="/getContext">`getContext()`</Link>.
 
-For nested contexts, Deno, and Cloudflare Workers, see <Link href="/provideTelefuncContext#middleware" />.
-
+For Deno and Cloudflare Workers, see <Link href="/provideTelefuncContext#middleware" />.
 
 ## Call another server
 
@@ -197,10 +189,9 @@ export default {
 }
 ```
 
-
 ## Several servers
 
-Each client has its own URL, headers, and `fetch`, so an app can call several sets of telefunctions. Serve each set at a URL of its own, as Telefunc answers at <Link href="/telefuncUrl">any URL</Link>:
+Each client has its own URL, headers, and `fetch`, so an app can call several sets of telefunctions. Serve each set at a URL of its own, as Telefunc answers at <Link href="/config#telefuncurl">any URL</Link>:
 
 ```ts
 // api.ts
@@ -233,7 +224,6 @@ app.all('/_telefunc', async (c) => {
 })
 app.all('/admin/_telefunc', async (c) => (await adminTelefunc.serve({ request: c.req.raw })) ?? c.notFound())
 ```
-
 
 ## See also
 
