@@ -1,6 +1,7 @@
 export { CodeDemo }
 
 import React, { useId, useRef, useState } from 'react'
+import { LATENCY } from '../demo/useSync'
 import { wait } from '../demo/useTeammate'
 import { sendSignal } from '../signal/signal'
 import { Tabs } from '../Tabs'
@@ -37,7 +38,8 @@ function ExampleDemo({ example }: { example: Example }) {
     if (isRunning || !browser.current || !server.current || !value.trim()) return
     setIsRunning(true)
     if (!example.isFixed) setValue('')
-    await sendSignal(browser.current, server.current)
+    sendSignal(browser.current, server.current)
+    await wait(LATENCY)
     for (const newRows of example.run(value, rows)) {
       setRows(newRows)
       if (server.current && browser.current) sendSignal(server.current, browser.current)

@@ -98,7 +98,7 @@
   pointer-events: none;
 }
 ::view-transition-group(*) {
-  animation-duration: 620ms;
+  animation-duration: 480ms;
   animation-timing-function: cubic-bezier(0.3, 0.9, 0.25, 1);
 }
 ::view-transition-group(card-you),
@@ -194,7 +194,7 @@
       calc(var(--step) * (var(--card-height) + var(--gap)) + var(--drag-y))
     )
     rotate(var(--tilt, 0deg));
-  transition: transform 620ms var(--spring), box-shadow 200ms, scale 200ms;
+  transition: transform 420ms var(--spring), box-shadow 200ms, scale 200ms;
 }
 .card[data-dragged='true'] {
   --tilt: 2deg;
@@ -269,7 +269,7 @@
   color: #fff;
   pointer-events: none;
   transform: translate(calc(var(--x) * 100cqw), calc(var(--y) * 100cqh));
-  transition: transform 90ms linear;
+  transition: transform 40ms linear;
 }
 .cursor[data-scripted='true'] {
   transition: transform 760ms var(--glide);

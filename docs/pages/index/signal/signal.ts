@@ -5,7 +5,7 @@ export type { Signal }
 /** A pulse that crosses the background, in page coordinates */
 type Signal = { fromX: number; fromY: number; toX: number; toY: number; duration: number }
 
-const DURATION = 620
+const DURATION = 380
 
 let listener: ((signal: Signal) => void) | null = null
 
@@ -16,12 +16,11 @@ function subscribe(onSignal: (signal: Signal) => void) {
   }
 }
 
-/** Sends a pulse from one element to the other, and resolves when it arrives */
-function sendSignal(from: Element, to: Element): Promise<void> {
+/** Sends a pulse from one element to the other */
+function sendSignal(from: Element, to: Element) {
   const start = getEdge(from, to)
   const end = getEdge(to, from)
   listener?.({ fromX: start.x, fromY: start.y, toX: end.x, toY: end.y, duration: DURATION })
-  return new Promise((resolve) => setTimeout(resolve, DURATION))
 }
 
 /** The middle of the side that faces the other element */

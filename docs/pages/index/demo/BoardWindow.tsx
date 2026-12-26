@@ -1,5 +1,6 @@
 export { BoardWindow }
 export type { CursorPosition }
+export type { CardDrag }
 
 import React, { forwardRef, useId, useRef, useState } from 'react'
 import { Cursor } from './Cursor'
@@ -8,6 +9,8 @@ import { Window } from './Window'
 
 /** In fractions of the board's size */
 type CursorPosition = { x: number; y: number; isScripted: boolean }
+/** How far a card is from its place, in fractions of the board's size */
+type CardDrag = { id: string; x: number; y: number }
 type Drag = { id: string; startX: number; startY: number; x: number; y: number }
 
 const DRAG_DISTANCE = 6
@@ -24,14 +27,30 @@ type Props = {
   ownCursor?: CursorPosition | null
   otherCursor: CursorPosition | null
   otherPerson: string
+  /** The card that the other person is dragging */
+  otherDrag?: CardDrag | null
   onMove: (move: Move) => void
   onOpen: (id: string, isKeyboard?: boolean) => void
   onCursor: (cursor: CursorPosition | null) => void
+  onDrag: (drag: CardDrag | null) => void
 }
 
 const BoardWindow = forwardRef<HTMLDivElement, Props>(function BoardWindow(props, ref) {
-  const { name, board, openedId, isPressed, carried, ownCursor, otherCursor, otherPerson, onMove, onOpen, onCursor } =
-    props
+  const {
+    name,
+    board,
+    openedId,
+    isPressed,
+    carried,
+    ownCursor,
+    otherCursor,
+    otherPerson,
+    otherDrag,
+    onMove,
+    onOpen,
+    onCursor,
+    onDrag,
+  } = props
   const hintId = useId()
   const boardRef = useRef<HTMLDivElement>(null)
   const [drag, setDrag] = useState<Drag | null>(null)
@@ -42,7 +61,10 @@ const BoardWindow = forwardRef<HTMLDivElement, Props>(function BoardWindow(props
   }
   const onPointerMove = (event: React.PointerEvent) => {
     if (event.pointerType === 'mouse') onCursor(getPosition(event))
-    if (drag) setDrag({ ...drag, x: event.clientX, y: event.clientY })
+    if (!drag) return
+    setDrag({ ...drag, x: event.clientX, y: event.clientY })
+    const { width, height } = event.currentTarget.getBoundingClientRect()
+    onDrag({ id: drag.id, x: (event.clientX - drag.startX) / width, y: (event.clientY - drag.startY) / height })
   }
   const startDrag = (event: React.PointerEvent, id: string) => {
     if (event.button !== 0) return
@@ -53,10 +75,18 @@ const BoardWindow = forwardRef<HTMLDivElement, Props>(function BoardWindow(props
     if (!drag) return
     setDrag(null)
     const isClick = Math.hypot(drag.x - drag.startX, drag.y - drag.startY) < DRAG_DISTANCE
-    if (isClick) return onOpen(drag.id)
+    if (isClick) {
+      onDrag(null)
+      return onOpen(drag.id)
+    }
     const target = Math.floor(getPosition(event).x * columns.length)
     const newColumn = Math.max(0, Math.min(columns.length - 1, target))
     move(drag.id, newColumn)
+    onDrag(null)
+  }
+  const cancelDrag = () => {
+    setDrag(null)
+    onDrag(null)
   }
   const move = (id: string, column: number) => {
     if (columns[column] && column !== find(board, id).column) onMove({ id, column })
@@ -79,7 +109,7 @@ const BoardWindow = forwardRef<HTMLDivElement, Props>(function BoardWindow(props
         onPointerMove={onPointerMove}
         onPointerLeave={() => onCursor(null)}
         onPointerUp={endDrag}
-        onPointerCancel={() => setDrag(null)}
+        onPointerCancel={cancelDrag}
       >
         {columns.map((column, i) => (
           <div key={column} className="board-column">
@@ -96,8 +126,13 @@ const BoardWindow = forwardRef<HTMLDivElement, Props>(function BoardWindow(props
             '--drag-x': '0px',
             '--drag-y': '0px',
           }
-          const isDragged = drag?.id === id
-          if (drag && isDragged) {
+          const isOwnDrag = drag?.id === id
+          const isOtherDrag = otherDrag?.id === id && !isOwnDrag
+          if (otherDrag && isOtherDrag) {
+            style['--drag-x'] = `${otherDrag.x * 100}cqw`
+            style['--drag-y'] = `${otherDrag.y * 100}cqh`
+          }
+          if (drag && isOwnDrag) {
             style['--drag-x'] = `${drag.x - drag.startX}px`
             style['--drag-y'] = `${drag.y - drag.startY}px`
           }
@@ -108,7 +143,7 @@ const BoardWindow = forwardRef<HTMLDivElement, Props>(function BoardWindow(props
               className="card"
               style={style as React.CSSProperties}
               data-crowded={board[column].length > 3}
-              data-dragged={isDragged}
+              data-dragged={isOwnDrag || isOtherDrag}
               data-carried={carried === id}
               data-opened={openedId === id}
               data-pressed={isPressed && openedId === id}

@@ -2,8 +2,8 @@ export { BoardDemo }
 
 import React, { useRef, useState } from 'react'
 import { type Board, type Move, columns, find, getBoard } from './board'
-import { BoardWindow, type CursorPosition } from './BoardWindow'
-import { TEAMMATE, YOU, useSync } from './useSync'
+import { BoardWindow, type CardDrag, type CursorPosition } from './BoardWindow'
+import { LATENCY, TEAMMATE, YOU, useSync } from './useSync'
 import { type DemoProps, usePress, useTeammate, wait } from './useTeammate'
 
 const script: Move[] = [
@@ -22,6 +22,8 @@ function BoardDemo({ cardId, isTour, onOpenCard }: DemoProps) {
   const { windows, send, getVisible } = useSync<Move>()
   const [yourCursor, setYourCursor] = useState<CursorPosition | null>(null)
   const [teammateCursor, setTeammateCursor] = useState<CursorPosition | null>(null)
+  const [yourDrag, setYourDrag] = useState<CardDrag | null>(null)
+  const [teammateDrag, setTeammateDrag] = useState<CardDrag | null>(null)
   const [carried, setCarried] = useState<string | null>(null)
   const board = getBoard(getVisible(YOU))
   const teammateBoard = getBoard(getVisible(TEAMMATE))
@@ -61,9 +63,11 @@ function BoardDemo({ cardId, isTour, onOpenCard }: DemoProps) {
         board={board}
         otherPerson="teammate"
         otherCursor={teammateCursor}
+        otherDrag={teammateDrag}
         onMove={(move) => send(YOU, move)}
         onOpen={onOpenCard}
-        onCursor={setYourCursor}
+        onCursor={(cursor) => setTimeout(setYourCursor, LATENCY, cursor)}
+        onDrag={(drag) => setTimeout(setYourDrag, LATENCY, drag)}
       />
       <BoardWindow
         ref={windows[TEAMMATE]}
@@ -75,9 +79,11 @@ function BoardDemo({ cardId, isTour, onOpenCard }: DemoProps) {
         ownCursor={teammateCursor}
         otherPerson="you"
         otherCursor={yourCursor}
+        otherDrag={yourDrag}
         onMove={(move) => send(TEAMMATE, move)}
         onOpen={onOpenCard}
-        onCursor={setTeammateCursor}
+        onCursor={(cursor) => setTimeout(setTeammateCursor, LATENCY, cursor)}
+        onDrag={(drag) => setTimeout(setTeammateDrag, LATENCY, drag)}
       />
     </div>
   )

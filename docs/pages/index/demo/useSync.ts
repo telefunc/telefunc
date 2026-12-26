@@ -1,12 +1,16 @@
 export { useSync }
 export { YOU }
 export { TEAMMATE }
+export { LATENCY }
 
 import { useRef, useState } from 'react'
 import { sendSignal } from '../signal/signal'
+import { wait } from './useTeammate'
 
 const YOU = 0
 const TEAMMATE = 1
+/** How long a change takes to the other screen, in ms */
+const LATENCY = 40
 
 type Change<Value> = { person: number; value: Value; isDelivered: boolean }
 
@@ -20,7 +24,8 @@ function useSync<Value>() {
     if (!from || !to) return
     const change = { person, value, isDelivered: false }
     setChanges((before) => [...before, change])
-    await sendSignal(from, to)
+    sendSignal(from, to)
+    await wait(LATENCY)
     setChanges((before) =>
       before.map((other) => {
         if (other !== change) return other
