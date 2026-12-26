@@ -75,20 +75,32 @@
 }
 .window [data-opened='true'] {
   view-transition-name: var(--card-name);
+  view-transition-class: surface closing;
+}
+.window .document[data-opened='true'] {
+  view-transition-class: surface opening;
 }
 .window [data-opened='true'] :is(.card-title, strong) {
   width: fit-content;
   view-transition-name: var(--title-name);
+  view-transition-class: moving;
+}
+.window [data-opened='true'] .card-tag {
+  width: fit-content;
+  view-transition-name: var(--tag-name);
+  view-transition-class: moving;
 }
 .window {
   --body-name: body-you;
   --card-name: card-you;
   --title-name: title-you;
+  --tag-name: tag-you;
 }
 .window + .window {
   --body-name: body-teammate;
   --card-name: card-teammate;
   --title-name: title-teammate;
+  --tag-name: tag-teammate;
 }
 /* An opened card grows into its document. Everything else on the page stays live. */
 :root:active-view-transition {
@@ -101,15 +113,10 @@
   animation-duration: 480ms;
   animation-timing-function: cubic-bezier(0.3, 0.9, 0.25, 1);
 }
-::view-transition-group(card-you),
-::view-transition-group(card-teammate) {
+::view-transition-group(.surface) {
   z-index: 1;
-  overflow: clip;
-  border-radius: 9px;
-  background: var(--panel);
 }
-::view-transition-group(title-you),
-::view-transition-group(title-teammate) {
+::view-transition-group(.moving) {
   z-index: 2;
 }
 /* What leaves is gone before what comes is readable */
@@ -120,21 +127,43 @@
   animation-duration: 360ms;
   animation-delay: 100ms;
 }
-::view-transition-old(title-you),
-::view-transition-old(title-teammate) {
-  display: none;
+/* One surface goes from the card to the document and back, and what the document adds fades on it */
+::view-transition-image-pair(.surface) {
+  overflow: clip;
+  border-radius: 9px;
+  background: var(--panel);
+  animation: 480ms cubic-bezier(0.3, 0.9, 0.25, 1) both;
 }
-::view-transition-new(title-you),
-::view-transition-new(title-teammate) {
-  animation: none;
+::view-transition-image-pair(.opening) {
+  animation-name: leave-card;
 }
-/* The card's text keeps its size while the card grows */
-::view-transition-old(card-you),
-::view-transition-new(card-you),
-::view-transition-old(card-teammate),
-::view-transition-new(card-teammate) {
+::view-transition-image-pair(.closing) {
+  animation-name: become-card;
+}
+@keyframes leave-card {
+  from {
+    background: var(--card);
+    box-shadow: var(--card-shadow);
+  }
+}
+@keyframes become-card {
+  to {
+    background: var(--card);
+    box-shadow: var(--card-shadow);
+  }
+}
+::view-transition-old(.surface),
+::view-transition-new(.surface) {
   width: auto;
   height: auto;
+}
+::view-transition-old(.moving),
+::view-transition-old(.opening),
+::view-transition-new(.closing) {
+  display: none;
+}
+::view-transition-new(.moving) {
+  animation: none;
 }
 .board {
   --gap: 8px;
@@ -336,11 +365,11 @@
 }
 
 .document > .card-tag {
-  padding-top: 16px;
+  padding-top: 10px;
 }
 .document strong {
   display: block;
-  padding-top: 8px;
+  padding-top: 12px;
   font-size: 24px;
   letter-spacing: -0.02em;
   color: var(--dp-color-heading);
@@ -574,7 +603,7 @@
     padding: 8px 16px;
   }
   .document > .card-tag {
-    padding-top: 6px;
+    padding-top: 8px;
   }
   .document strong {
     padding-top: 6px;

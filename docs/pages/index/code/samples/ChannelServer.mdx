@@ -1,9 +1,0 @@
-```ts ts-only hide-menu
-import { Channel } from 'telefunc'
-
-export async function onOpenChat() {
-  const channel = new Channel()
-  channel.listen((text) => channel.send(`Got “${text}”`))
-  return { channel: channel.client }
-}
-```

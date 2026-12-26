@@ -1,9 +1,0 @@
-```tsx ts-only hide-menu
-import { onOpenDoc } from './doc.telefunc'
-
-const doc = await onOpenDoc()
-const text = doc.getText('content')
-text.observe(() => show(text.toString()))
-
-text.insert(text.length, line)
-```

@@ -20,10 +20,10 @@ const DocumentWindow = React.forwardRef<HTMLDivElement, Props>(function Document
   return (
     <Window ref={ref} name={name}>
       <div className="window-body document" data-opened>
+        <strong>{card.title}</strong>
         <span className="card-tag" data-tag={card.tag}>
           {card.tag}
         </span>
-        <strong>{card.title}</strong>
         <div className="document-text">
           {selections.map((selection, other) => {
             if (!selection) return null

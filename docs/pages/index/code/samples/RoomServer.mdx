@@ -1,9 +1,0 @@
-```ts ts-only hide-menu
-import { Room } from '@telefunc/room'
-
-export async function onGetRoom() {
-  const room = await Room.getOrCreate('team')
-  Room.allow(room, { join: true })
-  return room
-}
-```

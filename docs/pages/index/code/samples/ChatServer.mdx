@@ -1,0 +1,10 @@
+```ts ts-only hide-menu
+import { Room } from '@telefunc/room'
+
+export async function onJoinChat() {
+  const room = await Room.getOrCreate('team')
+  Room.allow(room, { publish: true, presence: true })
+  const me = await room.join()
+  return { room, me }
+}
+```

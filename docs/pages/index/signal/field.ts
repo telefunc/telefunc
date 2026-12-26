@@ -28,6 +28,7 @@ function startField(canvas: HTMLCanvasElement) {
     pointer: uniform('uPointer'),
     paths: uniform('uPaths'),
     progress: uniform('uProgress'),
+    reach: uniform('uReach'),
     ink: uniform('uInk'),
     light: uniform('uLight'),
     origin: uniform('uOrigin'),
@@ -42,6 +43,7 @@ function startField(canvas: HTMLCanvasElement) {
   const target = { x: 0, y: 0, strength: 0 }
   const paths = new Float32Array(MAX_SIGNALS * 4)
   const progress = new Float32Array(MAX_SIGNALS)
+  const reach = new Float32Array(MAX_SIGNALS)
   let chevrons = 0
   let frame = 0
 
@@ -72,6 +74,7 @@ function startField(canvas: HTMLCanvasElement) {
       const { fromX, fromY, toX, toY, start, duration } = signal
       paths.set([fromX - scrollX, fromY - scrollY, toX - scrollX, toY - scrollY], i * 4)
       progress[i] = (now - start) / duration
+      reach[i] = signal.reach
     })
   }
 
@@ -89,6 +92,7 @@ function startField(canvas: HTMLCanvasElement) {
     gl.uniform3f(uniforms.pointer, pointer.x, pointer.y, pointer.strength)
     gl.uniform4fv(uniforms.paths, paths)
     gl.uniform1fv(uniforms.progress, progress)
+    gl.uniform1fv(uniforms.reach, reach)
     gl.uniform4fv(uniforms.ink, colors.ink)
     gl.uniform4fv(uniforms.light, colors.light)
     gl.clear(gl.COLOR_BUFFER_BIT)
@@ -123,7 +127,7 @@ function startField(canvas: HTMLCanvasElement) {
   }
   const onPointerDown = (event: PointerEvent) => {
     movePointer(event)
-    send({ fromX: event.pageX, fromY: event.pageY, toX: event.pageX, toY: event.pageY, duration: 800 })
+    send({ fromX: event.pageX, fromY: event.pageY, toX: event.pageX, toY: event.pageY, reach: 0, duration: 800 })
   }
   const hidePointer = () => {
     target.strength = 0

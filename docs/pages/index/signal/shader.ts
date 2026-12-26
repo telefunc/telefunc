@@ -13,6 +13,7 @@ uniform float uScroll;
 uniform vec3 uPointer;                    // x, y, strength
 uniform vec4 uPaths[${MAX_SIGNALS}];      // from, to
 uniform float uProgress[${MAX_SIGNALS}];  // 0 to 1, or below 0 when unused
+uniform float uReach[${MAX_SIGNALS}];     // how far the light reaches to each side of the path
 uniform vec4 uInk;
 uniform vec4 uLight;
 uniform vec2 uOrigin;                     // the center of the first chevron
@@ -38,15 +39,22 @@ float getRipple(vec2 q, float progress) {
   return 0.5 * exp(-distance * distance) * max(0.0, 1.0 - progress);
 }
 
-float getPulse(vec2 q, vec2 path, float progress) {
+// An arrowhead of light: sharp in front, and longer behind
+float getPulse(vec2 q, vec2 path, float reach, float progress) {
   float len = length(path);
   vec2 along = path / len;
   float s = dot(q, along);
-  float side = dot(q, vec2(-along.y, along.x)) / 48.0;
-  float behind = progress * (len + 200.0) - 60.0 - s;
-  float wave = smoothstep(-70.0, 0.0, behind) * exp(-max(behind, 0.0) / 120.0);
-  float inside = smoothstep(-70.0, 0.0, s) * (1.0 - smoothstep(len, len + 70.0, s));
-  return wave * exp(-side * side) * inside;
+  float side = abs(dot(q, vec2(-along.y, along.x)));
+  float behind = progress * (len + 0.6 * reach + 340.0) - s - 0.6 * side;
+  float wave = smoothstep(0.0, 34.0, behind) * exp(-max(behind - 34.0, 0.0) / 84.0);
+  float inside = smoothstep(-30.0, 0.0, s) * (1.0 - smoothstep(len, len + 30.0, s));
+  return wave * (1.0 - smoothstep(0.35 * reach, reach, side)) * inside;
+}
+
+// The quarter turn that points a chevron along the path
+vec2 getTurn(vec2 path) {
+  if (abs(path.x) > abs(path.y)) return vec2(sign(path.x), 0.0);
+  return vec2(0.0, sign(path.y));
 }
 
 void main() {
@@ -55,19 +63,30 @@ void main() {
 
   vec2 fromPointer = (center - uPointer.xy) / 110.0;
   float light = 0.3 * exp(-dot(fromPointer, fromPointer)) * uPointer.z;
+  float strength = uLight.a;
+  vec2 turn = vec2(1.0, 0.0);
   for (int i = 0; i < ${MAX_SIGNALS}; i++) {
     if (uProgress[i] < 0.0) continue;
     vec2 q = center - uPaths[i].xy;
     vec2 path = uPaths[i].zw - uPaths[i].xy;
-    if (length(path) < 1.0) light = max(light, getRipple(q, uProgress[i]));
-    else light = max(light, getPulse(q, path, uProgress[i]));
+    if (length(path) < 1.0) {
+      light = max(light, getRipple(q, uProgress[i]));
+      continue;
+    }
+    float pulse = getPulse(q, path, uReach[i], uProgress[i]);
+    if (pulse <= light) continue;
+    light = pulse;
+    strength = mix(uLight.a, 1.0, smoothstep(50.0, 120.0, uReach[i]));
+    turn = getTurn(path);
   }
 
   float ink = uInk.a * (0.14 + 2.2 * getMark(center));
-  float alpha = mix(ink, uLight.a, light);
+  float alpha = mix(ink, strength, light);
   vColor = vec4(mix(uInk.rgb, uLight.rgb, smoothstep(0.0, 0.4, light)) * alpha, alpha);
   vLocal = corners[gl_VertexID % 6] * (chevron + 2.0);
-  gl_Position = vec4((center + vLocal) / uSize * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
+  float scale = 1.0 + 0.6 * light * smoothstep(uLight.a, 1.0, strength);
+  vec2 turned = vec2(vLocal.x * turn.x - vLocal.y * turn.y, vLocal.x * turn.y + vLocal.y * turn.x);
+  gl_Position = vec4((center + turned * scale) / uSize * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
 }`
 
 const fragmentShader = `#version 300 es

@@ -2,8 +2,6 @@
   --brand-strong: #a88f00;
   --teammate: #6e56cf;
   --panel-sunken: rgb(20 20 12 / 4.5%);
-  --card: #fff;
-  --card-shadow: 0 0 0 1px rgb(20 20 12 / 8%), 0 1px 2px rgb(20 20 12 / 7%);
   --card-shadow-hover: 0 0 0 1px rgb(20 20 12 / 18%), 0 2px 6px
     rgb(20 20 12 / 10%);
   --card-shadow-lifted: 0 0 0 1px rgb(20 20 12 / 14%), 0 14px 28px -6px
@@ -44,8 +42,6 @@
   --brand-strong: var(--brand);
   --teammate: #7860d8;
   --panel-sunken: rgb(255 255 255 / 4%);
-  --card: #26282c;
-  --card-shadow: 0 0 0 1px rgb(255 255 255 / 7%), 0 1px 2px rgb(0 0 0 / 40%);
   --card-shadow-hover: 0 0 0 1px rgb(255 255 255 / 18%), 0 2px 6px
     rgb(0 0 0 / 40%);
   --card-shadow-lifted: 0 0 0 1px rgb(255 255 255 / 16%), 0 16px 32px -6px

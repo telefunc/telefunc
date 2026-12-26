@@ -74,8 +74,7 @@ const BoardWindow = forwardRef<HTMLDivElement, Props>(function BoardWindow(props
   const endDrag = (event: React.PointerEvent) => {
     if (!drag) return
     setDrag(null)
-    const isClick = Math.hypot(drag.x - drag.startX, drag.y - drag.startY) < DRAG_DISTANCE
-    if (isClick) {
+    if (!isMoved(drag)) {
       onDrag(null)
       return onOpen(drag.id)
     }
@@ -126,7 +125,7 @@ const BoardWindow = forwardRef<HTMLDivElement, Props>(function BoardWindow(props
             '--drag-x': '0px',
             '--drag-y': '0px',
           }
-          const isOwnDrag = drag?.id === id
+          const isOwnDrag = drag?.id === id && isMoved(drag)
           const isOtherDrag = otherDrag?.id === id && !isOwnDrag
           if (otherDrag && isOtherDrag) {
             style['--drag-x'] = `${otherDrag.x * 100}cqw`
@@ -169,3 +168,8 @@ const BoardWindow = forwardRef<HTMLDivElement, Props>(function BoardWindow(props
     </Window>
   )
 })
+
+/** Otherwise it's a click */
+function isMoved({ x, y, startX, startY }: Drag) {
+  return Math.hypot(x - startX, y - startY) >= DRAG_DISTANCE
+}
