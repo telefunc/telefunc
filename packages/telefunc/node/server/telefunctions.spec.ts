@@ -1,6 +1,7 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { serve } from './telefunc.js'
+import { config } from './serverConfig.js'
 import { shield } from './shield.js'
 import type { Telefunctions } from './runTelefunc/telefunctions.js'
 import { Telefunc } from '../../serve/node.js'
@@ -62,6 +63,13 @@ describe('serve({ telefunctions })', () => {
       expect((await call(body, telefunctions)).statusCode).toBe(400)
     }
     expect((await call({ name: 'getTime', args: [] })).statusCode).toBe(400)
+  })
+
+  it('answers 413 to a call over `config.maxPayloadSize`', async () => {
+    config.maxPayloadSize = '1k'
+    onTestFinished(() => void (config.maxPayloadSize = '64m'))
+    expect((await call({ name: 'repeat', args: ['a', 3] }, telefunctions)).statusCode).toBe(200)
+    expect((await call({ name: 'repeat', args: ['a'.repeat(1024), 3] }, telefunctions)).statusCode).toBe(413)
   })
 })
 

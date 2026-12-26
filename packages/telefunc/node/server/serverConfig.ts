@@ -4,7 +4,7 @@ export { getManifestConfig }
 export { applyManifestConfig }
 export { getServerExtensionTypes }
 export { setAdapterLimits }
-export { getAdapterMaxFrameBytes }
+export { getAdapterMaxFrameBytes, getMaxFrameBytes }
 export { setRootFromVite }
 export { getChannelConfig, enableWebSocket, isWebSocketEnabled, onBroadcastTransportChange }
 export { getAllowedOrigins }
@@ -41,6 +41,7 @@ import {
   type StreamTransport,
   TIMER_DELAY_MAX_MS,
   CHANNEL_TRANSPORT,
+  WIRE_MAX_RAW_FRAME_BYTES,
 } from '../../wire-protocol/constants.js'
 import {
   NOT_AN_ORIGIN,
@@ -174,6 +175,15 @@ type ConfigUser = {
           dev?: boolean
         }
   }
+  /**
+   * The most a page may send at once: the arguments of a call without their files, or a message on a channel.
+   *
+   * https://telefunc.com/maxPayloadSize
+   *
+   * @example '1m'
+   * @default 64 MiB for a message (32 MiB on Cloudflare), and no limit for a call
+   */
+  maxPayloadSize?: number | string
   /** Default transport for streamed telefunction results when the client doesn't specify one. */
   stream: StreamConfigUser
   /** Enabled transports and runtime settings for Telefunc channels. */
@@ -193,6 +203,7 @@ type ConfigResolved = {
   log: {
     shieldErrors: { dev: boolean; prod: boolean }
   }
+  maxPayloadSize: number | null
   stream: {
     transport: StreamTransport
   }
@@ -341,6 +352,7 @@ function getServerConfig(): ConfigResolved {
       if (typeof process == 'undefined' || !hasProp(process, 'cwd')) return null
       return toPosixPath(process.cwd())
     })(),
+    maxPayloadSize: parseMemorySize(configState.maxPayloadSize),
     stream: {
       transport: configState.stream.transport || DEFAULT_STREAM_TRANSPORT,
     },
@@ -455,6 +467,14 @@ function getAdapterMaxFrameBytes(): number | undefined {
   return globalObject.adapterMaxFrameBytes
 }
 
+/** The largest message a page may send, encoded, where the app or the runtime sets a limit. */
+function getMaxFrameBytes(): number | undefined {
+  const maxPayloadSize = parseMemorySize(configState.maxPayloadSize)
+  const { adapterMaxFrameBytes } = globalObject
+  if (maxPayloadSize === null) return adapterMaxFrameBytes
+  return Math.min(maxPayloadSize, adapterMaxFrameBytes ?? WIRE_MAX_RAW_FRAME_BYTES)
+}
+
 function applyUserConfig(prop: string | symbol, val: unknown) {
   if (typeof prop !== 'string') return
 
@@ -512,6 +532,13 @@ function applyUserConfig(prop: string | symbol, val: unknown) {
       }
     }
     configState.log = val as ConfigUser['log']
+  } else if (prop === 'maxPayloadSize') {
+    const bytes = parseMemorySize(val)
+    assertUsage(
+      bytes !== null && bytes >= 1024,
+      "config.maxPayloadSize should be a number of bytes, or a size such as '1m' or '64k', of at least '1k'",
+    )
+    configState.maxPayloadSize = bytes
   } else if (prop === 'stream') {
     configState.stream = parseStreamConfig(val)
   } else if (prop === 'channel') {

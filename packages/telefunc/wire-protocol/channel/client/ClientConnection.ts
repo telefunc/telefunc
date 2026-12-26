@@ -85,6 +85,8 @@ interface MuxConnection {
   replaceWaiting<T>(channel: MuxChannel, seq: number, encodeFrame: SequencedEncoder<T>, data: T): number | null
   /** Throws where a frame of `bytes` is larger than the server accepts from `channel`, as its send would. */
   assertFits(channel: MuxChannel, bytes: number): void
+  /** The most data the server accepts from `channel` in one frame. */
+  maxMessageBytes(channel: MuxChannel): number
   /** The path `channel`'s lossy sends take, null while they can't go on a wire now (`LossyStream`). */
   lossyPath(channel: MuxChannel): LossyPath | null
   sendAckRes(channel: MuxChannel, ackedSeq: number, result: string, status?: AckResultStatus): void
@@ -318,6 +320,10 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
 
   assertFits(channel: MuxChannel, bytes: number): void {
     this.sendQueue.assertFits(channel, bytes)
+  }
+
+  maxMessageBytes(channel: MuxChannel): number {
+    return this.sendQueue.maxFrameBytesOf(channel) - HEADER
   }
 
   lossyPath(channel: MuxChannel): LossyPath | null {

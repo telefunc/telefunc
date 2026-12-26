@@ -4,7 +4,12 @@ export type { Fault, WireEntry, ReconcileOutcome, ServerEnd, ServerTransport, Wi
 import { assert } from '../../../utils/assert.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
-import { getAdapterMaxFrameBytes, getChannelConfig, isWebSocketEnabled } from '../../../node/server/serverConfig.js'
+import {
+  getAdapterMaxFrameBytes,
+  getChannelConfig,
+  getMaxFrameBytes,
+  isWebSocketEnabled,
+} from '../../../node/server/serverConfig.js'
 import { DeadlineTimer } from '../DeadlineTimer.js'
 import { getRawContext, restoreContext } from '../../../node/server/context/context.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
@@ -227,6 +232,11 @@ class ChannelMux implements UpgradeStagesOwner {
     return getAdapterMaxFrameBytes() ?? WIRE_MAX_RAW_FRAME_BYTES
   }
 
+  /** The largest frame that carries a page's message. */
+  private get maxMessageFrameBytes(): number {
+    return getMaxFrameBytes() ?? WIRE_MAX_RAW_FRAME_BYTES
+  }
+
   /** Bounds how long SSE can read a request body after its wire closes. */
   get pingInterval(): number {
     return this.options.pingInterval
@@ -349,7 +359,7 @@ class ChannelMux implements UpgradeStagesOwner {
           reconnectTimeout: this.options.reconnectTimeout,
           idleTimeout: this.options.idleTimeout,
           pingInterval: this.options.pingInterval,
-          maxFrameBytes: this.maxFrameBytes,
+          maxFrameBytes: this.maxMessageFrameBytes,
           creditWindow: this.options.creditWindow,
           sseFlushThrottle: this.options.sseFlushThrottle,
           ssePostIdleFlushDelay: this.options.ssePostIdleFlushDelay,
@@ -566,7 +576,7 @@ class ChannelMux implements UpgradeStagesOwner {
         ? PREPARE_MAX_FRAME_BYTES
         : isWireCtrlTag(tag) && tag !== TAG.PIECE
           ? WIRE_MAX_CTRL_FRAME_BYTES
-          : this.maxFrameBytes
+          : this.maxMessageFrameBytes
     const byteLength = rawFrame.byteLength
     if (byteLength > cap) {
       return { scope: 'channel', ix: channelOf(rawFrame), cause: 'frameOverLimit', wire: 'loss' }

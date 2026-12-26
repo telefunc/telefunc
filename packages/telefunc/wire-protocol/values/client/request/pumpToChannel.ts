@@ -24,6 +24,7 @@ function pumpClientProducerToChannel(createProducer: () => StreamingProducer, co
   void pumpToChannel(channel, producer, {
     errorPayload: () => NO_DETAIL,
     reconnectWindow: () => channel._connection.reconnectWindow(),
+    maxMessageBytes: () => channel._connection.maxMessageBytes(channel),
   })
   return channelLifetime(channel)
 }

@@ -52,6 +52,7 @@ type RunContext = {
   requestContext: RequestContext
   logMalformedRequests: boolean
   serverConfig: {
+    maxPayloadSize: number | null
     stream: { transport: StreamTransport }
     log: { shieldErrors: ShieldLogConfig }
   }
@@ -77,8 +78,8 @@ type ParseResult =
       isMalformedRequest: false
     }
   | { isMalformedRequest: false; isChannelRequest: true; channelResponse: ChannelHttpResponse }
-  /** `refusal`: Telefunc's own, which the answer marks. */
-  | { isMalformedRequest: true; refusal?: Refusal }
+  /** `refusal`: Telefunc's own, which the answer marks. `isTooLarge`: past `config.maxPayloadSize`. */
+  | { isMalformedRequest: true; refusal?: Refusal; isTooLarge?: true }
 
 async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
   if (isWrongMethod(runContext)) return { isMalformedRequest: true }
@@ -196,10 +197,10 @@ async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
 }
 
 /** Reads the HTTP body and returns the metadata text plus the file handlers appropriate for the
- *  request kind. Binary requests frame files after the JSON envelope; text requests carry no files. A binary request
- *  whose metadata declares more than the server reads (`CALL_METADATA_MAX_BYTES`) is malformed, refused before any of its metadata is read,
- *  and so is one whose body ends before its envelope is complete. When the request closes, the rest of the binary
- *  body is drained so the connection can be reused. */
+ *  request kind. Binary requests frame files after the JSON envelope; text requests carry no files. A request whose
+ *  metadata is over `config.maxPayloadSize` is too large, and a binary one whose body ends before its envelope is
+ *  complete is malformed. When the request closes, the rest of the binary body is drained so the connection can be
+ *  reused. */
 async function readBody(
   request: Request,
   readable: Readable | undefined,
@@ -211,8 +212,9 @@ async function readBody(
       text: string
       registerFile: ServerReviverContext['registerFile']
     }
-  | { isMalformedRequest: true }
+  | { isMalformedRequest: true; isTooLarge?: true }
 > {
+  const maxBytes = runContext.serverConfig.maxPayloadSize ?? CALL_METADATA_MAX_BYTES
   if (requestKind === REQUEST_KIND.BINARY) {
     const source = readable ?? request.body
     // No Telefunc client sends a binary request without a body.
@@ -223,7 +225,7 @@ async function readBody(
     const reader = new UploadBodyReader(source, runContext.clientGone)
     runContext.requestContext.onClose(() => reader.discardRest())
     try {
-      const envelope = await reader.readFrame(CALL_METADATA_MAX_BYTES)
+      const envelope = await reader.readFrame(maxBytes)
       if (envelope !== null) {
         return {
           isMalformedRequest: false,
@@ -233,12 +235,8 @@ async function readBody(
       }
     } catch (err) {
       if (err instanceof OversizeFrameError) {
-        logParseError(
-          `The binary request declares more metadata than the server reads (over ${CALL_METADATA_MAX_BYTES} bytes).`,
-          runContext,
-        )
         reader.letGo()
-        return { isMalformedRequest: true }
+        return { isMalformedRequest: true, isTooLarge: true }
       }
       if (!(err instanceof StreamTruncatedError)) throw err
     }
@@ -248,15 +246,14 @@ async function readBody(
     logParseError('The binary request ends before its envelope is complete.', runContext)
     return { isMalformedRequest: true }
   }
-  // Use the Node body where the adapter has one.
-  let text: string
+  let text: string | null
   try {
-    if (readable) text = await decodeTextChunks(readable)
-    else text = await request.text()
+    text = await readText(request, readable, maxBytes)
   } catch (err) {
     if (runContext.clientGone.aborted) throw new StreamTruncatedError('client', { cause: err })
     throw err
   }
+  if (text === null) return { isMalformedRequest: true, isTooLarge: true }
   return {
     isMalformedRequest: false,
     text,
@@ -264,6 +261,15 @@ async function readBody(
       throw new ProtocolViolationError(`a text call names file ${index}`)
     },
   }
+}
+
+/** Null past `maxBytes`, where possible before any of the body is read. */
+async function readText(request: Request, readable: Readable | undefined, maxBytes: number): Promise<string | null> {
+  if (Number(request.headers.get('content-length')) > maxBytes) return null
+  // Use the Node body where the adapter has one.
+  const chunks = readable ?? request.body
+  if (!chunks) return ''
+  return await decodeTextChunks(chunks, maxBytes)
 }
 
 type Envelope =

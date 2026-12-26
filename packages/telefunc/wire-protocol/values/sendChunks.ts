@@ -12,7 +12,7 @@ import type { StreamingProducer } from './types.js'
  *  channel closes without it was cut short. */
 const PUMP_TAG = { DATA: 0x00, ERROR: 0x01, END: 0x02, PART: 0x03 } as const
 
-/** A chunk larger than this goes in parts, each a message under every channel's frame limit (32 MiB on Cloudflare) and
+/** A chunk larger than this goes in parts, each a message under the runtime's frame limit (32 MiB on Cloudflare) and
  *  under the smallest `maxMemory`; its reader gets the chunk whole. */
 const STREAM_CHUNK_PART_BYTES = 1024 * 1024
 
@@ -37,6 +37,8 @@ async function pumpToChannel(
     aborted?: Promise<never>
     errorPayload: (err: unknown) => Uint8Array<ArrayBuffer>
     reconnectWindow: () => number
+    /** The most bytes the peer takes in one message, where it says so. */
+    maxMessageBytes?: () => number
     preserveEmptyChunks?: true
   },
 ): Promise<void> {
@@ -50,7 +52,9 @@ async function pumpToChannel(
   const stop = pump.aborted ? Promise.race([pump.aborted, ended.promise]) : ended.promise
   try {
     if ((await Promise.race([channel.opened, stop])) === null) return
-    await sendChunks(channel, producer, stop, pump.preserveEmptyChunks === true)
+    const maxPartBytes = (pump.maxMessageBytes?.() ?? Infinity) - TAG_DATA.byteLength
+    const partBytes = Math.min(STREAM_CHUNK_PART_BYTES, maxPartBytes)
+    await sendChunks(channel, producer, stop, partBytes, pump.preserveEmptyChunks === true)
   } catch (err) {
     // A channel that ended has nothing to report: `opened` rejects with what ended it, and a send mid-way with
     // ChannelClosedError.
@@ -74,6 +78,7 @@ async function sendChunks(
   channel: PumpChannel,
   producer: StreamingProducer,
   stop: Promise<null>,
+  partBytes: number,
   preserveEmptyChunks: boolean,
 ): Promise<void> {
   const race = createStopRace(stop)
@@ -89,7 +94,7 @@ async function sendChunks(
     if (chunk.byteLength === 0 && !preserveEmptyChunks) continue
     let at = 0
     do {
-      const end = at + STREAM_CHUNK_PART_BYTES
+      const end = at + partBytes
       const tag = end >= chunk.byteLength ? TAG_DATA : TAG_PART
       const pending = channel._sendBinary(concat(tag, chunk.subarray(at, end)))
       if (pending && (await race(pending)) === null) return
