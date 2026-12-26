@@ -603,7 +603,7 @@ describe('prepare()', () => {
                   "job": "Cloudflare",
                 },
               },
-              "testFilePath": "examples/cloudflare-workers/.test-wrangler.test.ts",
+              "testFilePath": "examples/cloudflare-workers/.test-preview.test.ts",
             },
             {
               "localConfig": {
@@ -636,6 +636,14 @@ describe('prepare()', () => {
                 },
               },
               "testFilePath": "test/cloudflare-serve/test-dev.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Cloudflare",
+                },
+              },
+              "testFilePath": "test/cloudflare-wrangler/test-dev.test.ts",
             },
           ],
         },
