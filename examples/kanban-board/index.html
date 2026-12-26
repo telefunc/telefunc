@@ -6,9 +6,13 @@
     <title>Telefunc Kanban</title>
     <link rel="icon" type="image/svg+xml" href="/telefunc.svg" />
     <script>
+      // Before the first paint: `?theme=` of a page that embeds the board, else the visitor's choice, else their system's
+      let theme = new URLSearchParams(location.search).get('theme')
       try {
-        document.documentElement.dataset.theme = localStorage.getItem('theme') === 'dark' ? 'dark' : 'light'
+        theme ??= localStorage.getItem('theme')
       } catch {}
+      if (theme !== 'dark' && theme !== 'light') theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+      document.documentElement.dataset.theme = theme
     </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />

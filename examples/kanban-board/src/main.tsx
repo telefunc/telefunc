@@ -19,7 +19,7 @@ queryClient.getQueryCache().subscribe(({ type, query }) => {
 
 function App() {
   const [boardId, setBoardId] = useState(boardIdOfUrl)
-  const [theme, setTheme] = useState<Theme>(() => (readStoredTheme() === 'dark' ? 'dark' : 'light'))
+  const [theme, setTheme] = useState(themeOfPage)
 
   useEffect(() => {
     const onPopState = () => setBoardId(boardIdOfUrl())
@@ -27,15 +27,11 @@ function App() {
     return () => removeEventListener('popstate', onPopState)
   }, [])
 
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme
-    try {
-      localStorage.setItem('theme', theme)
-    } catch {}
-  }, [theme])
-
   function toggleTheme() {
     const next: Theme = theme === 'dark' ? 'light' : 'dark'
+    try {
+      localStorage.setItem('theme', next)
+    } catch {}
     const apply = () => {
       document.documentElement.classList.add('theme-switching')
       document.documentElement.dataset.theme = next
@@ -63,12 +59,9 @@ function boardIdOfUrl() {
   return BOARD_ID.test(value) ? value : 'public'
 }
 
-function readStoredTheme() {
-  try {
-    return localStorage.getItem('theme')
-  } catch {
-    return null
-  }
+/** The theme that the script in `index.html` picked. */
+function themeOfPage(): Theme {
+  return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'
 }
 
 const root = document.getElementById('root')
