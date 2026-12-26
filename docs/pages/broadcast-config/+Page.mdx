@@ -34,7 +34,7 @@ type BroadcastTransport = {
 type BroadcastUnsubscribe = (() => void) | { unsubscribe: () => void; opened: Promise<void> }
 ```
 
-- Forward each payload unchanged with the receipt that `send()` or `sendBinary()` returned. Assign one increasing sequence per key across servers, for text and binary together, and a Unix timestamp in milliseconds.
+- Forward each payload unchanged with the receipt that `send()` or `sendBinary()` returned. Number each key's messages one by one across servers (`1`, `2`, `3`, …), for text and binary together: Telefunc takes a skipped number for a lost message. Set `timestamp` to a Unix timestamp in milliseconds.
 - Return an unsubscribe function if the listener is ready immediately. When your broker confirms subscriptions asynchronously, return `{ unsubscribe, opened }` and settle `opened` with that confirmation or error. Keep delivering across your broker's reconnects.
 - Release a listener's resources in `unsubscribe()`. Telefunc calls it even if `opened` rejects, and may start another listener while cleanup runs.
 - Copy binary payloads you keep for asynchronous sends so the publisher can reuse its buffer.
