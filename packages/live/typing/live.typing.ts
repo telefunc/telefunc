@@ -272,7 +272,9 @@ async function prismaOnSqlite() {
   ])
   same<typeof liveAll, typeof rawAll>(true)
   same<typeof included, Live<typeof raw>>(true)
-  const inTransaction = await liveSqlite.transaction((tx) => tx.orm.Note.where((n) => n.todoId.eq(1)).live())
+  const inTransaction = await liveSqlite.transaction((tx) => tx.orm.Note.where((n) => n.todoId.eq(1)).live(), {
+    timeout: 5000,
+  })
   same<typeof inTransaction, Live<{ id: number; todoId: number; text: string }[]>>(true)
 }
 

@@ -21,7 +21,7 @@ type LiveMethod<Target> = {
   live<Self extends HasRow<Target>>(this: Self): Promise<Live<RowOf<Self, Target>[]>>
 }
 
-// Prisma's collection class isn't exported, so its type can't take a method, and an interface it implements can't
+// Prisma's packages re-export the collection class, so its type can't take a method, and an interface it implements can't
 // either: a class's type doesn't get what is merged into such an interface. `livePrisma()` gives each model's
 // collection `live()`; the steps that return the collection they're called on (`where()`, `limit()`, `include()`, …)
 // keep it, and `select()`, which returns a new collection type, is retyped to keep it too. `variant()` isn't: the rows
@@ -35,9 +35,11 @@ type PrismaClient = {
 /** `T`, with `.live()` at the end of its models' collections, its transactions' too. */
 type WithLiveModels<T, Target> = T extends { orm: infer Orm }
   ? Omit<T, 'orm' | 'transaction'> & { readonly orm: LiveOrm<Orm, Target> } & (T extends {
-        transaction(run: (tx: infer Tx) => PromiseLike<any>): Promise<any>
+        transaction(run: (tx: infer Tx) => PromiseLike<any>, ...options: infer Options): Promise<any>
       }
-        ? { transaction<R>(run: (tx: WithLiveModels<Tx, Target>) => PromiseLike<R>): Promise<R> }
+        ? {
+            transaction<R>(run: (tx: WithLiveModels<Tx, Target>) => PromiseLike<R>, ...options: Options): Promise<R>
+          }
         : {})
   : T
 /** `db.orm`: by namespace on Postgres, the models themselves on SQLite. */
