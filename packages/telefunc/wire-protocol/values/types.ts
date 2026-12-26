@@ -157,6 +157,9 @@ type ClientReviverContext = {
   receiveStream(metadata: StreamingMetadata): StreamSource
   /** Gives a derived value its owner's explicit-close lifetime without changing its identity. */
   shareLifecycle(child: object, owner: object): void
+  /** Calls the telefunction again with the arguments as the call sent them, and its call options except `signal`: it
+   *  gets the one passed. */
+  callAgain: (opts?: { signal?: AbortSignal }) => Promise<unknown>
 }
 
 /** Context for all server-side request revivers (File/Blob + Function + ReadableStream). */
@@ -206,6 +209,8 @@ type ServerReplacerContext = {
   /** The largest WebSocket message the runtime accepts, where it caps them (Cloudflare);
    *  a channel's metadata tells the page. */
   maxFrameBytes: number | undefined
+  /** Whether the value is the one the telefunction returned, not a value inside it. */
+  readonly isRoot: boolean
 }
 
 /** Context for all client-side request replacers (File/Blob + Function + ReadableStream). */

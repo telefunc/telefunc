@@ -1,0 +1,251 @@
+import { Link } from '@brillout/docpress'
+import { TelefuncStreamBeta, PoweredByTelefuncStream } from '../../components'
+
+**Environment**: server & client.
+
+<TelefuncStreamBeta />
+
+Make your database queries live: end a Drizzle, Kysely or Prisma 8 read with `.live()`, and every client showing its rows refetches them automatically when a write changes them.
+
+<PoweredByTelefuncStream pkg="live" />
+
+## Example
+
+A to-do list that stays up to date across all the user's tabs and devices:
+
+```ts
+// TodoList.telefunc.ts
+// Environment: server
+
+import { Abort, getContext } from 'telefunc'
+import { eq } from 'drizzle-orm'
+import { db } from './database'
+import { todos } from './schema'
+
+export async function onGetTodos() {
+  const { user } = getContext()
+  if (!user) throw Abort()
+  return await db.select().from(todos).where(eq(todos.userId, user.id)).live() // [!code highlight]
+}
+
+export async function onAddTodo(text: string) {
+  const { user } = getContext()
+  if (!user) throw Abort()
+  await db.insert(todos).values({ userId: user.id, text })
+}
+```
+
+```tsx
+// TodoList.tsx
+// Environment: client
+
+import { useQuery } from '@tanstack/react-query'
+import { watch } from '@telefunc/live/tanstack-query'
+import { onGetTodos } from './TodoList.telefunc'
+
+function TodoList({ userId }: { userId: number }) {
+  const { data: todos } = useQuery({
+    queryKey: ['todos', userId],
+    queryFn: watch(onGetTodos), // [!code highlight]
+  })
+  return <ul>{todos?.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
+}
+```
+
+That's it: each `onAddTodo(text)` call refetches this user's list on every client showing it. Adding a todo for someone else leaves this list alone, and every refetch runs `onGetTodos()` again with your <Link href="/permissions">permission checks</Link>.
+
+> A live telefunction runs again whenever its data changes, so keep it read-only. Use separate telefunctions to write data or create <Link href="/channel">channels</Link> and <Link href="/room">rooms</Link>.
+
+The same read with Kysely and Prisma 8:
+
+```ts
+// Kysely
+await db.selectFrom('todos').selectAll().where('userId', '=', user.id).live()
+// Prisma 8 on Postgres
+await db.orm.public.Todo.where({ userId: user.id }).live()
+// Prisma 8 on SQLite
+await db.orm.Todo.where({ userId: user.id }).live()
+```
+
+## Install
+
+```bash
+npm install @telefunc/live
+```
+
+Wrap your database where your app creates it, with the entry for your ORM and database:
+
+| ORM | Postgres 17+: `pg`, `postgres.js`, PGlite | SQLite: `better-sqlite3`, `bun:sqlite`, local `@libsql/client`, D1 |
+|---|---|---|
+| Drizzle | `@telefunc/live/drizzle/postgres` | `@telefunc/live/drizzle/sqlite` |
+| Kysely | `@telefunc/live/kysely/postgres` | `@telefunc/live/kysely/sqlite` |
+| Prisma 8 | `@telefunc/live/prisma/postgres` | `@telefunc/live/prisma/sqlite`, on a database file |
+
+```ts
+// database.ts
+// Environment: server
+
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { liveDrizzle } from '@telefunc/live/drizzle/postgres'
+import pg from 'pg'
+
+export const db = liveDrizzle(drizzle({ client: new pg.Pool({ connectionString }) }))
+```
+
+Kysely and Prisma 8 also take the database client they use (a file path for Prisma on SQLite):
+
+```ts
+// Drizzle on SQLite
+liveDrizzle(drizzle({ client: new SQLite('app.db') }))
+// Kysely
+liveKysely(new Kysely<Database>({ dialect: new PostgresDialect({ pool }) }), pool)
+liveKysely(new Kysely<Database>({ dialect: new SqliteDialect({ database }) }), database)
+// Prisma 8
+livePrisma(postgres({ contract, pg: pool }), pool)
+livePrisma(sqlite({ contract, path: 'app.db' }), 'app.db')
+```
+
+> Without a bundler plugin (<Link href="/createClient" />) or `watch()`, add `import '@telefunc/live/wire'` to your client entry.
+
+### Cloudflare Workers
+
+Follow <Link href="/stream/cloudflare">Cloudflare Workers setup</Link> (which exports `TelefuncDurableObject`), then add your D1 binding and `enable_request_signal` to `wrangler.jsonc` and wrap `env.DB`:
+
+{/* spellcheck-ignore:on */}
+```jsonc
+// wrangler.jsonc
+{
+  "compatibility_flags": ["nodejs_als", "enable_request_signal"],
+  "d1_databases": [{ "binding": "DB", "database_name": "app", "database_id": "<your database's id>" }]
+}
+```
+{/* spellcheck-ignore:off */}
+
+```ts
+// database.ts
+// Environment: server
+
+import { env } from 'cloudflare:workers'
+import { drizzle } from 'drizzle-orm/d1'
+import { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
+
+export const db = liveDrizzle(drizzle(env.DB))
+```
+
+> With Kysely, pass the D1 binding: `liveKysely(db, env.DB)`. Give each D1 database with the same tables a name of its own: `liveDrizzle(drizzle(env.TENANT_A), { name: 'tenant-a' })`.
+
+For Postgres through [Hyperdrive](https://developers.cloudflare.com/hyperdrive/), add [`nodejs_compat`](https://developers.cloudflare.com/hyperdrive/examples/connect-to-postgres/) and your `hyperdrive` binding in place of `d1_databases`, then create the pool inside each telefunction call:
+
+{/* spellcheck-ignore:on */}
+```jsonc
+// wrangler.jsonc
+{
+  "compatibility_flags": ["nodejs_compat", "enable_request_signal"],
+  "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<your hyperdrive config id>" }]
+}
+```
+{/* spellcheck-ignore:off */}
+
+```ts
+// TodoList.telefunc.ts
+// Environment: server
+
+import { env } from 'cloudflare:workers'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { liveDrizzle } from '@telefunc/live/drizzle/postgres'
+import pg from 'pg'
+
+export async function onGetTodos() {
+  const db = liveDrizzle(drizzle({ client: new pg.Pool({ connectionString: env.HYPERDRIVE.connectionString }) }))
+  // ...
+}
+```
+
+## Usage
+
+### TanStack Query
+
+Pass `watch()` directly as `queryFn`, with any arguments after the telefunction. Use TanStack Query's `select` to transform the data.
+
+```tsx
+const { data: titles } = useQuery({
+  queryKey: ['todos', userId],
+  queryFn: watch(onGetTodos),
+  select: (todos) => todos.map((todo) => todo.text),
+})
+```
+
+### Without a library
+
+```ts
+// TodoList.ts
+// Environment: client
+
+import { onGetTodos } from './TodoList.telefunc'
+
+const todos = await onGetTodos()
+render(todos.data)
+todos.onChange(() => render(todos.data))
+todos.onClose((err) => {
+  if (err) showError(err)
+})
+// todos.close() to stop listening when done
+```
+
+With React, read it with `useSyncExternalStore(todos.onChange, () => todos.data)`.
+
+> To refetch yourself, use `todos.onStale(callback)` in place of `onChange()`: the callback runs once when the result may be stale.
+
+### Derived values
+
+Combine several live reads into one value with `derived()`, and return it from your telefunction:
+
+```ts
+// TodoList.telefunc.ts
+// Environment: server
+
+import { Abort, getContext } from 'telefunc'
+import { derived } from '@telefunc/live'
+
+export async function onGetTodoList() {
+  const { user } = getContext()
+  if (!user) throw Abort()
+  const [todoRows, userRows] = await Promise.all([
+    db.select().from(todos).where(eq(todos.userId, user.id)).live(),
+    db.select().from(users).where(eq(users.id, user.id)).live(),
+  ])
+  return derived(() => ({ todos: todoRows.data, user: userRows.data[0] }))
+}
+```
+
+The client refetches `onGetTodoList()` when either read changes.
+
+## Multiple servers
+
+On Node, install <Link href="/redis">`@telefunc/redis`</Link> in your server entry and enable <Link href="/stream/scale#sticky-sessions">sticky sessions</Link> so clients on every server refetch:
+
+```ts
+// server/index.ts
+// Environment: server
+
+import IORedis from 'ioredis'
+import { installRedis } from '@telefunc/redis'
+
+installRedis(new IORedis('redis://localhost:6379'))
+```
+
+On <Link href="/stream/cloudflare">Cloudflare Workers</Link>, cross-instance updates work out of the box without Redis or sticky sessions.
+
+> To use another transport, pass a <Link href="/broadcast-config">`BroadcastTransport`</Link>: `liveDrizzle(db, { transport })`. It can carry entire rows, so keep it between your servers.
+
+## Limitations
+
+Only writes through your wrapped database refetch: a write from another app, a migration or `psql` isn't seen.
+
+With Drizzle, `.live()` ends `db.select()` reads, not `db.query` ones.
+
+## See also
+
+- <Link href="/tanstack-query" />
+- <Link href="/stream/scale" />
+- <Link href="/permissions" />

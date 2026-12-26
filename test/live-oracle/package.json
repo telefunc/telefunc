@@ -1,0 +1,32 @@
+{
+  "name": "live-oracle",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "oracle": "node --expose-gc oracle.ts"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "0.5.16",
+    "@libsql/client": "0.18.0",
+    "@prisma/orm-family-sql": "8.0.1",
+    "@prisma/orm-framework": "8.0.1",
+    "@prisma/orm-postgres": "8.0.1",
+    "@prisma/orm-sqlite": "8.0.1-ea.0",
+    "@prisma/orm-target-postgres": "8.0.1",
+    "@prisma/orm-target-sqlite": "8.0.1-ea.0",
+    "@prisma/orm-toolchain": "8.0.1",
+    "@telefunc/live": "workspace:*",
+    "better-sqlite3": "13.0.3",
+    "drizzle-orm": "0.45.4",
+    "kysely": "0.29.8",
+    "pg": "^8.23.1",
+    "pg-cursor": "2.22.1",
+    "postgres": "4.3.0",
+    "postgres3": "npm:postgres@3.4.9",
+    "telefunc": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "miniflare": "4.20260329.0"
+  }
+}

@@ -1,0 +1,162 @@
+export { Router }
+
+import { getOrCreate } from 'telefunc/__internal'
+import type { Column } from '../core/catalog.js'
+import { keyOf, valueKey } from '../core/types.js'
+import type { Row, Change } from '../core/vocabulary.js'
+import type { LiveRead } from './liveRead.js'
+import type { OperandValue } from './operands.js'
+import type { Alias, Route } from './readShape.js'
+
+/** The live reads of one table: by the value each requires of a column, and those that require none. A column is
+ *  the catalog's: a table created again gets new columns, maybe comparing their values otherwise. */
+type TableIndex = {
+  byColumn: Map<Column, Map<string, Set<LiveRead>>>
+  unrouted: Set<LiveRead>
+}
+
+/** Where a read is filed: in `set`, of `table`'s index when it has one, and when `set` is a value's, under `owner.key`
+ *  in `owner.byValue`. */
+type Filing = {
+  set: Set<LiveRead>
+  table?: string
+  owner?: { byValue: Map<string, Set<LiveRead>>; key: string }
+}
+
+/** Finds the live reads a change can reach without visiting the others: a read filtering `user_id = 7` is only
+ *  looked at for changes to rows whose `user_id` was or is 7. */
+class Router {
+  private readonly tables = new Map<string, TableIndex>()
+  /** Reads that may read any table. */
+  private readonly everyTable = new Set<LiveRead>()
+  /** Where each read is filed, to remove it (and the index entry it leaves empty). */
+  private readonly filings = new Map<LiveRead, Filing[]>()
+
+  add(read: LiveRead): void {
+    const filings: Filing[] = []
+    const file = (filing: Filing) => {
+      filing.set.add(read)
+      filings.push(filing)
+    }
+    const { aliases, alsoReads } = read.shape
+    if (alsoReads === 'all') file({ set: this.everyTable })
+    else for (const table of alsoReads) file({ set: this.index(table).unrouted, table })
+    for (const alias of aliases) {
+      const table = alias.table.id
+      const route = read.operands && this.narrowestRoute(alias, read.operands)
+      if (!route) {
+        file({ set: this.index(table).unrouted, table })
+        continue
+      }
+      if (route.keys.size === 0) continue
+      const byValue = getOrCreate(this.index(table).byColumn, route.column, () => new Map())
+      for (const key of route.keys)
+        file({ set: getOrCreate(byValue, key, () => new Set()), table, owner: { byValue, key } })
+    }
+    this.filings.set(read, filings)
+  }
+
+  /** Files `read` again, now that its operands are known. */
+  refile(read: LiveRead): void {
+    if (!this.filings.has(read)) return
+    this.remove(read)
+    this.add(read)
+  }
+
+  remove(read: LiveRead): void {
+    const filings = this.filings.get(read) ?? []
+    const touched = new Set<string>()
+    for (const { set, table, owner } of filings) {
+      set.delete(read)
+      if (owner && set.size === 0) owner.byValue.delete(owner.key)
+      if (table !== undefined) touched.add(table)
+    }
+    for (const table of touched) this.prune(table)
+    this.filings.delete(read)
+  }
+
+  /** Whether a live read reads `table`. */
+  watches(table: string): boolean {
+    if (this.everyTable.size > 0) return true
+    const index = this.tables.get(table)
+    return !!index && (index.unrouted.size > 0 || index.byColumn.size > 0)
+  }
+
+  route(change: Change): void {
+    for (const read of this.readsReachedBy(change)) read.consider(change)
+  }
+
+  private readsReachedBy(change: Change): Set<LiveRead> {
+    const reached = new Set(this.everyTable)
+    const add = (set: Set<LiveRead> | undefined) => set?.forEach((read) => reached.add(read))
+    const indexes = change.table === '*' ? [...this.tables.values()] : [this.tables.get(change.table)]
+    for (const index of indexes) {
+      if (!index) continue
+      add(index.unrouted)
+      for (const [column, byValue] of index.byColumn) {
+        const keys = rowsOf(change).map((row) => keyOf(row[column.name], column))
+        // An unknown value may be any of them; a `NULL` is none of them.
+        if (keys.length === 0 || keys.includes(undefined)) byValue.forEach(add)
+        else for (const key of keys) if (typeof key === 'string') add(byValue.get(key))
+      }
+    }
+    return reached
+  }
+
+  /** Of `alias`'s routes, the one allowing the fewest values, which the fewest changes reach. */
+  private narrowestRoute(
+    alias: Alias,
+    operands: readonly OperandValue[],
+  ): { column: Column; keys: Set<string> } | undefined {
+    let route: { column: Column; keys: Set<string> } | undefined
+    for (const r of alias.routes) {
+      const keys = this.keysOf(r, operands)
+      if (keys && (!route || keys.size < route.keys.size)) route = { column: r.column, keys }
+    }
+    return route
+  }
+
+  /** The keys of the values a route allows; `undefined` when one isn't known. */
+  private keysOf(route: Route, operands: readonly OperandValue[]) {
+    const texts =
+      route.kind === 'anyOf'
+        ? operands[route.anyOf]
+        : route.values.map((v) => (v.kind === 'operand' ? operands[v.index] : undefined))
+    if (!Array.isArray(texts)) return undefined
+    const keys = new Set<string>()
+    for (const text of texts) {
+      // `NULL` equals nothing: such a read matches no row.
+      if (text === null) continue
+      const key = typeof text === 'string' ? valueKey(text, route.column) : undefined
+      if (key === undefined) return undefined
+      keys.add(key)
+    }
+    return keys
+  }
+
+  private index(table: string): TableIndex {
+    return getOrCreate(this.tables, table, () => ({ byColumn: new Map(), unrouted: new Set() }))
+  }
+
+  /** Drops the entries of `table` no read is filed under, the columns of a table dropped since included. */
+  private prune(table: string): void {
+    const index = this.tables.get(table)
+    if (!index) return
+    for (const [column, byValue] of index.byColumn) if (byValue.size === 0) index.byColumn.delete(column)
+    if (index.unrouted.size === 0 && index.byColumn.size === 0) this.tables.delete(table)
+  }
+}
+
+function rowsOf(change: Change): Row[] {
+  switch (change.kind) {
+    case 'insert':
+      return [change.new]
+    case 'update':
+      return [change.old, change.new]
+    case 'delete':
+      return [change.old]
+    case 'unknown':
+    case 'schema':
+      return []
+  }
+}
