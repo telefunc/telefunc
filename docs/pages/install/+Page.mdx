@@ -56,7 +56,23 @@ Example: <RepoLink path="/examples/svelte-kit" />
 
 ## React Router
 
-React Router brings its own server. Add the <Link href="#vite-plugin">Vite plugin</Link>, and this route, which runs your functions:
+React Router brings its own server, and builds it as one file. Tell the plugin so:
+
+```ts
+// vite.config.ts
+
+import { reactRouter } from '@react-router/dev/vite'
+import { telefunc } from 'telefunc/vite'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [reactRouter(), telefunc()],
+  // @ts-expect-error
+  vitePluginServerEntry: { disableServerEntryEmit: true, disableAutoImport: true }, // [!code highlight]
+})
+```
+
+Then add this route, which runs your functions:
 
 ```ts
 // app/routes/_telefunc.ts
