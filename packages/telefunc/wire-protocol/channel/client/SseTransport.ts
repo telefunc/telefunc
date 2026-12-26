@@ -1,5 +1,6 @@
 export { SseTransport }
 
+import { isBrowser } from '../../../utils/isBrowser.js'
 import { assert } from '../../../utils/assert.js'
 import { ProtocolViolationError, assertProtocol } from '../../wire/protocolViolation.js'
 import {
@@ -399,6 +400,7 @@ class SseTransport implements UpgradeSource {
     this.openState = { tag: 'opening', controller: abortController }
     const stage = this.stageInitialBatch()
 
+    if (!this.canStreamUpload()) this.streamRequest = { tag: 'failed' }
     // The event stream and the upload's probe go together; frames go in batch POSTs until the server acknowledges it.
     const openBody = encodeSseRequest({ connId: this.connId, streamResponse: true }, stage.initialFrames.map(frameOf))
     const ssePromise = this.post(openBody, abortController.signal, { accept: 'text/event-stream' })
@@ -474,6 +476,13 @@ class SseTransport implements UpgradeSource {
     assert(response.body)
     this.openState = { tag: 'opening', controller: abortController }
     return response.body
+  }
+
+  /** Browsers stream an upload over HTTP/2 only, which they speak over TLS only: without it, trying prints an error in the
+   *  console. */
+  private canStreamUpload(): boolean {
+    if (!isBrowser()) return true
+    return new URL(this.session.requestUrl(REQUEST_KIND.SSE), location.href).protocol === 'https:'
   }
 
   /** The streaming upload POST, its metadata alone, aborted with the wire's `abortController` or alone: the probe. */

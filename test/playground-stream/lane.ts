@@ -162,7 +162,6 @@ function runServer(lane: LaneView) {
         log.logText.includes('The user aborted a request') ||
         log.logText.includes('Telefunc call cancelled') ||
         log.logText.includes('ERR_INTERNET_DISCONNECTED') ||
-        log.logText.includes('ERR_ALPN_NEGOTIATION_FAILED') ||
         // A test dropped an SSE stream's connection (wire-sockets.ts).
         log.logText.includes('ERR_INCOMPLETE_CHUNKED_ENCODING') ||
         // workerd's log of a connection that closed while it wrote to it, as a page that left its SSE stream's does:
