@@ -76,7 +76,7 @@
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  box-shadow: inset 0 0 0 1px var(--dp-color-border-strong);
+  box-shadow: inset 0 0 0 1px var(--dp-color-muted);
   transition: box-shadow var(--dp-duration);
 }
 .bench-calls input:checked + .bench-call::before {
@@ -90,7 +90,6 @@
   color: var(--dp-color-heading);
 }
 .bench-result {
-  display: grid;
   max-height: 0;
   overflow: hidden;
   opacity: 0;
@@ -100,6 +99,7 @@
   color: var(--dp-color-heading);
 }
 .bench-calls input:checked + .bench-call .bench-result {
+  min-height: calc(2lh + 4px);
   max-height: none;
   padding-top: 4px;
   opacity: 1;

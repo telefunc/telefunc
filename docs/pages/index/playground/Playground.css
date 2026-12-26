@@ -28,12 +28,12 @@
   min-height: 40px;
   padding: 0 14px;
   border-radius: var(--dp-radius-md);
+  font-weight: 500;
   color: var(--dp-color-muted);
   transition: color var(--dp-duration), background-color var(--dp-duration);
 }
 .playground-choices input:checked + span {
   color: var(--dp-color-heading);
-  font-weight: 600;
   background: var(--dp-color-surface-elevated);
   box-shadow: var(--dp-shadow-raised);
 }
@@ -105,7 +105,7 @@
   --person: #1f6feb;
   display: flex;
   flex-direction: column;
-  min-height: 288px;
+  min-height: 322px;
   padding: 12px;
   border-radius: var(--dp-radius-lg);
   background: var(--dp-color-surface-elevated);
@@ -282,10 +282,15 @@
     padding: 20px var(--gutter);
   }
 }
-@media (max-width: 620px) {
+@media (max-width: 1000px) {
+  /* The first choice's label starts on the page's left edge */
+  .landing .playground-choices {
+    margin-left: -14px;
+  }
   .playground-choices legend {
     width: 100%;
     margin: 0;
+    padding-left: 14px;
   }
 }
 @media (max-width: 480px) {

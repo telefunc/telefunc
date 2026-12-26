@@ -7,21 +7,21 @@ import './Bench.css'
 const calls = [
   {
     id: 'allowed',
-    call: 'onRemoveGrocery(7)',
+    call: 'onRemove(7)',
     who: 'Signed in',
     title: 'It runs.',
     text: 'The type is right and someone is signed in, so your code runs.',
   },
   {
     id: 'abort',
-    call: 'onRemoveGrocery(7)',
+    call: 'onRemove(7)',
     who: 'Signed out',
     title: 'Stopped by your if.',
     text: 'throw Abort() ends the call, and nothing is deleted. The browser gets status 403.',
   },
   {
     id: 'shield',
-    call: 'onRemoveGrocery("all")',
+    call: 'onRemove("all")',
     who: 'Signed in, wrong type',
     title: 'It never reaches your code.',
     text: 'You wrote id: number. In production, Telefunc checks that too, and refuses anything else.',

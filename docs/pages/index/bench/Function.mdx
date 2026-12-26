@@ -3,7 +3,7 @@ import { Abort, getContext } from 'telefunc'
 import { eq } from 'drizzle-orm'
 import { db, groceries } from './database'
 
-export async function onRemoveGrocery(id: number) {
+export async function onRemove(id: number) {
   const { user } = getContext()
   if (!user) throw Abort()
   await db.delete(groceries).where(eq(groceries.id, id))

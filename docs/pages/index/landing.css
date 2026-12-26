@@ -8,6 +8,8 @@
   --server-ink-soft: #5b5204;
   --crossing: #fffdf0;
   --night: #131310;
+  --night-board: #1e1e1a;
+  --night-card: #2b2b26;
   --night-text: #f4f3ec;
   --night-muted: #aaa89b;
   --night-border: #34342e;
@@ -23,6 +25,15 @@
   --text-heading: clamp(32px, 4.2vw, 52px);
   --text-code: clamp(12.5px, 3.3vw, 15px);
   --text-display: clamp(42px, 5.7vw, 80px);
+}
+
+:root.dark .landing-page {
+  --night: var(--dp-color-surface);
+  --night-board: var(--dp-color-bg);
+  --night-card: var(--dp-color-surface-elevated);
+  --night-text: var(--dp-color-heading);
+  --night-muted: var(--dp-color-muted);
+  --night-border: var(--dp-color-border);
 }
 
 .landing {
@@ -97,10 +108,12 @@
 }
 .hero-head {
   display: grid;
-  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
-  column-gap: 48px;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 6fr);
   align-items: end;
   margin-bottom: clamp(32px, 3.6vw, 48px);
+}
+.hero-head > div {
+  padding-left: 32px;
 }
 .hero h1 {
   font-size: var(--text-display);
@@ -212,6 +225,10 @@
   .landing .server-code {
     margin-inline: calc(-1 * var(--gutter));
     padding-inline: var(--gutter);
+  }
+  /* Long lines scroll up to the window's edge */
+  .landing .server-code pre {
+    margin-right: calc(-1 * var(--gutter));
   }
   .landing .server-code .side-title {
     padding-right: 0;

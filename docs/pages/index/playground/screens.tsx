@@ -26,19 +26,16 @@ function Screen({ person, action, children }: { person: Person; action?: React.R
   )
 }
 
-const suggestions = ['Milk', 'Lemons', 'Basil', 'Olive oil', 'Rice', 'Eggs', 'Honey']
+const suggestions = ['Milk', 'Lemons', 'Basil']
 const startItems = ['Bread', 'Tomatoes', 'Coffee']
 
 function GroceryScreens({ isLive }: { isLive: boolean }) {
   const [saved, setSaved] = useState(startItems)
   const [seen, setSeen] = useState<PerPerson<string[]>>({ Ada: startItems, Ben: startItems })
-  const [added, setAdded] = useState(0)
   const [isBenOnline, setIsBenOnline] = useState(true)
 
   const add = (person: Person) => {
-    const name = suggestions[added % suggestions.length]
-    const next = [...saved, name].slice(-6)
-    setAdded(added + 1)
+    const next = [...saved, suggestions[saved.length - startItems.length]]
     setSaved(next)
     const isShared = isLive && (person === 'Ben' || isBenOnline)
     setSeen((before) => {
@@ -46,6 +43,7 @@ function GroceryScreens({ isLive }: { isLive: boolean }) {
       return { ...before, [person]: next }
     })
   }
+  const isComplete = saved.length === startItems.length + suggestions.length
   const load = (person: Person) => setSeen((before) => ({ ...before, [person]: saved }))
   const toggleBen = () => {
     if (!isBenOnline) load('Ben')
@@ -79,8 +77,14 @@ function GroceryScreens({ isLive }: { isLive: boolean }) {
                 <li key={`${name}-${i}`}>{name}</li>
               ))}
             </ul>
-            <button type="button" className="screen-main" disabled={!isOnline} onClick={() => add(person)}>
-              {isOnline && 'Add a grocery'}
+            <button
+              type="button"
+              className="screen-main"
+              disabled={!isOnline || isComplete}
+              onClick={() => add(person)}
+            >
+              {isOnline && !isComplete && 'Add a grocery'}
+              {isOnline && isComplete && 'That’s everything'}
               {!isOnline && 'Offline'}
             </button>
           </Screen>

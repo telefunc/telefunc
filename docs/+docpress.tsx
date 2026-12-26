@@ -28,6 +28,15 @@ html:root {
   --dp-font-sans: 'Instrument Sans', 'Inter Fallback', sans-serif;
   --dp-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
+/* Phones: code stays readable, and long lines scroll */
+@media (width <= 820px) {
+  html .doc-page pre { --code-font-scale: 0.9; }
+}
+/* Tablets: the logo on the left, the menu on the right */
+@media (450px < width <= 1016px) {
+  html .nav-head-content > :is(.nav-head-logo, .nav-head-start) { flex-grow: 1; }
+  html .nav-head-content > .nav-head-menu-toggle { padding-right: 20px; }
+}
 </style>`
 
 const config: Config = {

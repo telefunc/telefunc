@@ -87,7 +87,7 @@ const plumbing = [
 
 function Plumbing() {
   return (
-    <section className="landing-section landing-section-ruled">
+    <section className="landing-section">
       <div className="landing-container plumbing">
         <div className="landing-head">
           <h2>You don’t write the plumbing.</h2>
@@ -172,7 +172,7 @@ function Choose() {
 
 function Fit() {
   return (
-    <section className="landing-section landing-section-ruled">
+    <section className="landing-section">
       <div className="landing-container">
         <div className="landing-head">
           <h2>It joins the app you have.</h2>

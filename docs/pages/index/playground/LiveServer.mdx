@@ -5,7 +5,7 @@ export async function onGetGroceries() {
   return db.select().from(groceries).live() // [!code highlight]
 }
 
-export async function onAddGrocery(name: string) {
+export async function onAdd(name: string) {
   await db.insert(groceries).values({ name })
 }
 ```

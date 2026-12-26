@@ -23,12 +23,8 @@
   margin-top: 12px;
   color: var(--dp-color-muted);
 }
-/* One visitor per phone: the second one is a friend, or another tab */
 @container container-viewport (max-width: 820px) {
   .live-demo-screens {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .live-demo iframe + iframe {
-    display: none;
   }
 }

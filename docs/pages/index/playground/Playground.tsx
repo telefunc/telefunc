@@ -31,7 +31,7 @@ const examples = [
     Server: LiveServer,
     Client: LiveClient,
     Screens: () => <GroceryScreens isLive />,
-    hint: 'With .live(), Ben sees it too. Take him offline: he catches up when he’s back.',
+    hint: 'Add something on Ada’s screen, and Ben sees it at once. Take him offline, and he catches up when he’s back.',
   },
   {
     id: 'room',
@@ -40,7 +40,7 @@ const examples = [
     Server: RoomServer,
     Client: RoomClient,
     Screens: RoomScreens,
-    hint: 'Move over one screen, and your cursor shows up on the other.',
+    hint: 'Move over one screen or press Wave, and the other one shows it.',
   },
   {
     id: 'document',
