@@ -13,8 +13,8 @@ It's most commonly used for implementing permissions, see <Link href="/permissio
 import { Abort, getContext } from 'telefunc'
 
 export async function onLoad() {
-  const { userId } = getContext()
-  if (!userId) {
+  const { user } = getContext()
+  if (!user) {
     throw Abort()
   }
 
@@ -64,11 +64,11 @@ You can use a generic type argument to set the type locally...
 
 import { getContext } from 'telefunc'
 
-type UserContext = { userId: string }
+type UserContext = { user: { id: string } }
 
 export async function someTelefunction() {
-  // TypeScript knows that `userId` is a `string`
-  const { userId } = getContext<UserContext>()
+  // TypeScript knows that `user.id` is a `string`
+  const { user } = getContext<UserContext>()
 }
 ```
 
@@ -80,7 +80,7 @@ export async function someTelefunction() {
 declare global {
   namespace Telefunc {
     interface Context {
-      userId: null | string
+      user: null | { id: string }
     }
   }
 }
@@ -97,9 +97,9 @@ export {}
 import { getContext } from 'telefunc'
 
 export async function someTelefunction() {
-  // TypeScript still knows that `userId` is a `null | string`
-  const { userId } = getContext<UserContext>() // [!code --]
-  const { userId } = getContext() // [!code ++]
+  // TypeScript knows that `user` can be `null`
+  const { user } = getContext<UserContext>() // [!code --]
+  const { user } = getContext() // [!code ++]
 }
 ```
 

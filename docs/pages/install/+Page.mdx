@@ -55,21 +55,23 @@ Example: <Link href="/nestjs" />.
 
 Packages such as `@telefunc/room` and `@telefunc/rxjs` work as soon as you install them: Telefunc's plugin finds them in your app's `package.json`.
 
-Import them yourself on a side that the plugin doesn't build, such as a <Link href="/nestjs">NestJS</Link> server, or if another package of your monorepo depends on them:
+Import them yourself on a side that the plugin doesn't build, such as a <Link href="/nestjs">NestJS</Link> server, or if another package of your monorepo depends on them. For `@telefunc/room`:
 
 ```ts
 // server.ts
 // Environment: server
 
-import '@telefunc/rxjs/server'
+import '@telefunc/room/server'
 ```
 
 ```ts
 // client.ts
 // Environment: client
 
-import '@telefunc/rxjs/client'
+import '@telefunc/room/client'
 ```
+
+The others work the same way, for example `@telefunc/yjs/server` and `@telefunc/yjs/client`.
 
 ## Vite plugin
 

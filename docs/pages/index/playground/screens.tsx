@@ -32,11 +32,13 @@ const startItems = ['Bread', 'Tomatoes', 'Coffee']
 function GroceryScreens({ isLive }: { isLive: boolean }) {
   const [saved, setSaved] = useState(startItems)
   const [seen, setSeen] = useState<PerPerson<string[]>>({ Ada: startItems, Ben: startItems })
+  const [added, setAdded] = useState(0)
   const [isBenOnline, setIsBenOnline] = useState(true)
 
   const add = (person: Person) => {
-    const name = suggestions[(saved.length - startItems.length) % suggestions.length]
+    const name = suggestions[added % suggestions.length]
     const next = [...saved, name].slice(-6)
+    setAdded(added + 1)
     setSaved(next)
     const isShared = isLive && (person === 'Ben' || isBenOnline)
     setSeen((before) => {
