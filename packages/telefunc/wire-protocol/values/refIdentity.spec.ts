@@ -100,7 +100,7 @@ function createClientHarness(extensionTypes: ReviverType<TypeContract, ClientRev
     receiveStream() {
       throw new Error('registry-level harness does not stream')
     },
-    recall: () => Promise.reject(new Error('Unexpected recall')),
+    callAgain: () => Promise.reject(new Error('Unexpected call again')),
   }
   const reviver = createStreamingReviver(
     context,
@@ -470,7 +470,7 @@ async function roundTrip(
         requestCloseHandlers: [],
         extensionResponseTypes: opts.clientExtensions ?? [],
         extensionLazyResponseTypes: [],
-        recall: () => Promise.reject(new Error('Unexpected recall')),
+        callAgain: () => Promise.reject(new Error('Unexpected call again')),
       },
       {
         transports: ['sse'],

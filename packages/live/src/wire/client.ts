@@ -13,7 +13,7 @@ import { EXTENSION_NAME, LIVE_PREFIX } from './shared.js'
 
 type LiveContract = TypeContract<unknown, unknown, { data: unknown; channelId: string }>
 type StaleChannel = ReturnType<ClientReviverContext['createChannel']>
-type Recall = ClientReviverContext['recall']
+type CallAgain = ClientReviverContext['callAgain']
 
 /** Hands a `Live` that a call again returned over to the `Live` that made the call. */
 const ABSORB = Symbol.for('@telefunc/live/absorb')
@@ -21,8 +21,8 @@ const ABSORB = Symbol.for('@telefunc/live/absorb')
 const liveReviver: ReviverType<LiveContract, ClientReviverContext> = {
   prefix: LIVE_PREFIX,
   revive({ data, channelId }, context) {
-    assertUsage(context.recall, 'Update `telefunc`: this version of `@telefunc/live` needs a newer one.')
-    const live = new ClientLive(data, context.createChannel<never, undefined>({ channelId }), context.recall)
+    assertUsage(context.callAgain, 'Update `telefunc`: this version of `@telefunc/live` needs a newer one.')
+    const live = new ClientLive(data, context.createChannel<never, undefined>({ channelId }), context.callAgain)
     return {
       value: live,
       close: async () => {
@@ -44,7 +44,7 @@ class ClientLive<T> implements Live<T> {
   private channel: StaleChannel
   /** Aborting it removes this `Live`'s listeners from `channel`. */
   private listening: AbortController
-  private readonly recall: Recall
+  private readonly callAgain: CallAgain
   /** Its first refetch window starts as the client creates this `Live`. */
   private readonly refetcher = new Refetcher(() => this.refetch())
   /** Aborts the running call. */
@@ -60,11 +60,11 @@ class ClientLive<T> implements Live<T> {
   /** Makes telefunc forget this value, which no longer needs closing once it closed or was taken over. */
   forget = () => {}
 
-  constructor(value: T, channel: StaleChannel, recall: Recall) {
+  constructor(value: T, channel: StaleChannel, callAgain: CallAgain) {
     this.value = value
     this.channel = channel
     this.listening = this.listen(channel)
-    this.recall = recall
+    this.callAgain = callAgain
   }
 
   get data(): T {
@@ -182,7 +182,7 @@ class ClientLive<T> implements Live<T> {
     this.refetching = refetching
     let returned: unknown
     try {
-      returned = await this.recall({ signal: refetching.signal })
+      returned = await this.callAgain({ signal: refetching.signal })
     } catch (err) {
       // Aborted by `close()`.
       if (this.isClosed) return

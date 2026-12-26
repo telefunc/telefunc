@@ -83,26 +83,26 @@ function startCall(call: Call, client: ClientState | null): Promise<unknown> {
     extensions: options?.extensions,
     abort,
   }
-  const { sent, ...serialized } = serializeTelefunctionArguments(callContext, args)
-  const recall = recallOf(id, client, options, sent)
-  return makeHttpRequest({ ...callContext, ...serialized, recall })
+  const { serializedCall, ...serialized } = serializeTelefunctionArguments(callContext, args)
+  const callAgain = callAgainOf(id, client, options, serializedCall)
+  return makeHttpRequest({ ...callContext, ...serialized, callAgain })
 }
 
-/** Calls the telefunction again with the arguments as the call sent them (`sent`), which the caller may have changed
- *  since. Calling again takes its own `signal`: the first call's belongs to that call. */
-function recallOf(
+/** Calls the telefunction again with the arguments as the call sent them (`serializedCall`), which the caller may have
+ *  changed since. Calling again takes its own `signal`: the first call's belongs to that call. */
+function callAgainOf(
   id: TelefuncId,
   client: ClientState | null,
   options: ClientCallContext | null,
-  sent: string | undefined,
-): ClientReviverContext['recall'] {
-  const { signal: _, ...recallOptions } = options ?? {}
+  serializedCall: string | undefined,
+): ClientReviverContext['callAgain'] {
+  const { signal: _, ...callOptions } = options ?? {}
   return ({ signal } = {}) => {
     assertUsage(
-      sent !== undefined,
+      serializedCall !== undefined,
       `Cannot call the telefunction ${formatTelefuncId(id)} again: a file, a stream, a function or another value sent alongside its arguments is sent once. Pass it only values that serialize, such as strings, numbers and plain objects.`,
     )
-    const { args } = parse(sent) as { args: unknown[] }
-    return withContext(() => callTelefunction(id, args, client), { ...recallOptions, signal })()
+    const { args } = parse(serializedCall) as { args: unknown[] }
+    return withContext(() => callTelefunction(id, args, client), { ...callOptions, signal })()
   }
 }

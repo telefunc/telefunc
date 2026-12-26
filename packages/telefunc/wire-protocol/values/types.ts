@@ -159,7 +159,7 @@ type ClientReviverContext = {
   shareLifecycle(child: object, owner: object): void
   /** Calls the telefunction again with the arguments as the call sent them, and its call options except `signal`: it
    *  gets the one passed. */
-  recall: (opts?: { signal?: AbortSignal }) => Promise<unknown>
+  callAgain: (opts?: { signal?: AbortSignal }) => Promise<unknown>
 }
 
 /** Context for all server-side request revivers (File/Blob + Function + ReadableStream). */

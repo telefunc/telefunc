@@ -114,7 +114,7 @@ describe('createClient()', () => {
     })
     clientConfig.extensions.push({
       name: 'again',
-      responseTypes: [{ prefix, revive: (_, context) => ({ value: context.recall, close() {}, abort() {} }) }],
+      responseTypes: [{ prefix, revive: (_, context) => ({ value: context.callAgain, close() {}, abort() {} }) }],
     })
     onTestFinished(() => {
       serverConfig.extensions.pop()
@@ -134,9 +134,9 @@ describe('createClient()', () => {
       },
     })
     const filter = { user: 1 }
-    const recall = await client.load(filter)
+    const callAgain = await client.load(filter)
     filter.user = 3
-    await recall()
+    await callAgain()
     expect(users).toEqual([1, 1])
   })
 
