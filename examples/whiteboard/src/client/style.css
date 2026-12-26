@@ -105,3 +105,8 @@ body {
 .excalidraw.theme--dark canvas.interactive {
   filter: none;
 }
+
+/* Its cursors are pale, which is hard to see on a white board */
+.excalidraw:not(.theme--dark) canvas.interactive {
+  filter: brightness(0.85) saturate(2);
+}
