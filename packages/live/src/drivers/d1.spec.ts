@@ -8,7 +8,7 @@ import { drizzle, type DrizzleD1Database } from 'drizzle-orm/d1'
 import { integer, sqliteTable } from 'drizzle-orm/sqlite-core'
 import { describe, expect, it } from 'vitest'
 import { liveSqliteOf } from './sqlite.js'
-import { liveRead, settled } from '../test/liveRead.js'
+import { settled, staleSignals } from '../test/liveRead.js'
 
 /** A stand-in for a Worker's D1 binding (`env.DB`), on a node:sqlite database in memory: the parts `@telefunc/live`
  *  calls. */
@@ -55,12 +55,6 @@ function d1Database(schema = "create table t (id integer primary key, x text); i
     },
     exec: async (text: string) => db.exec(text),
   }
-}
-
-/** How many stale signals `read`, run in `.live()`, gets from now on. */
-async function staleSignals(read: () => Promise<unknown>): Promise<() => number> {
-  const { stale } = await liveRead(read)
-  return stale
 }
 
 describe('two D1 databases with the same tables', () => {
@@ -194,7 +188,7 @@ describe("a write's own RETURNING, which Drizzle reads through raw()", () => {
     const [oldUser, unrelated] = [await staleSignals(countOf(1)), await staleSignals(countOf(3))]
     const write = forms[form]
     assert(write)
-    expect(await write(drizzle(d1 as never))).toEqual(rows)
+    expect(await write(drizzle(d1))).toEqual(rows)
     await settled()
     expect([oldUser(), unrelated()]).toEqual([1, 0])
   })

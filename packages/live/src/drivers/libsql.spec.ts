@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { createClient, type InArgs, type InStatement, type TransactionMode } from '@libsql/client'
 import { afterEach, describe, expect, it } from 'vitest'
 import { liveSqliteOf } from './sqlite.js'
-import { liveRead, settled } from '../test/liveRead.js'
+import { settled, staleSignals } from '../test/liveRead.js'
 
 const folders: string[] = []
 afterEach(() => {
@@ -18,12 +18,6 @@ function fileClient(options: { intMode?: 'bigint' } = {}) {
   const folder = mkdtempSync(join(tmpdir(), 'live-libsql-'))
   folders.push(folder)
   return createClient({ url: `file:${join(folder, 'db')}`, ...options })
-}
-
-/** How many stale signals `read`, run in `.live()`, gets from now on. */
-async function staleSignals(read: () => Promise<unknown>): Promise<() => number> {
-  const { stale } = await liveRead(read)
-  return stale
 }
 
 describe('a libSQL delete cascading two levels', () => {

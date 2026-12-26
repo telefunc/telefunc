@@ -27,6 +27,12 @@ export async function sendLive<T>(telefunction: () => Promise<Live<T>>): Promise
   return { sent: live.send(), stale: () => stale, release: () => live.release() }
 }
 
+/** How many stale signals `read`, run in `.live()`, gets from now on. */
+export async function staleSignals(read: () => Promise<unknown>): Promise<() => number> {
+  const { stale } = await liveRead(read)
+  return stale
+}
+
 /** Waits for the stale signals of the writes before it. */
 export function settled(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 50))
