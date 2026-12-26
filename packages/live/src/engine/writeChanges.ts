@@ -19,8 +19,9 @@ function returnedChanges(plan: WritePlan, rows: Rows): Change[] {
     const now = imageOf(image('new'), plan.table)
     const old = imageOf(image('old'), plan.table)
     // An upsert's `old` is all `NULL` when it inserted.
-    const [key] = plan.table.primaryKey
-    const inserted = image('inserted') === 'true' || (old !== undefined && key !== undefined && old[key] === null)
+    const inserted =
+      plan.statement === 'insert' &&
+      (plan.assigned.length === 0 || image('inserted') === 'true' || (old !== undefined && isAllNull(old)))
     // A delete returns its rows' old images, an insert or an update their new ones.
     if (plan.statement === 'delete') {
       assert(old)
@@ -28,11 +29,14 @@ function returnedChanges(plan: WritePlan, rows: Rows): Change[] {
       continue
     }
     assert(now)
-    if ((plan.statement === 'insert' && plan.assigned.length === 0) || inserted)
-      changes.push({ table: plan.table.id, kind: 'insert', new: now })
+    if (inserted) changes.push({ table: plan.table.id, kind: 'insert', new: now })
     else changes.push({ table: plan.table.id, kind: 'update', old: old ?? assumedOld(now, plan), new: now })
   }
   return changes
+}
+
+function isAllNull(row: Row): boolean {
+  return Object.values(row).every((value) => value === null)
 }
 
 /** The changes of a write whose rows `before` it are known (`WritePlan.readsFirst`): each new row is an update of the

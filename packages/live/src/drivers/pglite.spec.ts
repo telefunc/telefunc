@@ -1029,6 +1029,18 @@ describe('an upsert on Postgres 17 into a partitioned table', () => {
   })
 })
 
+describe('an upsert into a table without a primary key', () => {
+  it('stales a count of its rows when it inserts one', async () => {
+    const pglite = await emptyPGlite()
+    await pglite.exec('create table t (id int unique, x int)')
+    livePostgresOf(pglite, {})
+    const read = await watched(pglite, 'select count(*)::int as n from t')
+    await written(pglite, 'insert into t values (1, 1) on conflict (id) do update set x = 2')
+    expect(read.stale()).toBe(1)
+    await pglite.close()
+  })
+})
+
 describe('a live read of a UNION', () => {
   it.each([
     ['of a CTE named like a table', 'with b as (select id from a) select id from b union all select id from b'],
