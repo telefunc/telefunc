@@ -8,7 +8,7 @@ The client-side `onAbort()` hook is called whenever telefunction calls fail beca
     It does **not** run when other errors are thrown, see <Link href="/error-handling" />.
 </Warning>
 
-`onAbort` gives you type-safe access to any data from `throw Abort(errorData)` on the client. It is designed to be used as part of Telefunc's DRY security pattern. For more, see <Link href="/permissions#dry-permissions" doNotInferSectionTitle={true} />.
+`onAbort` gives you type-safe access to any data from `throw Abort(errorData)` on the client. It is designed to be used as part of Telefunc's DRY security pattern. For more, see <Link href="/permissions#write-a-check-once" doNotInferSectionTitle={true} />.
 
 Use the `abortValue` property to access the error data.
 

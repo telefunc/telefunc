@@ -53,6 +53,26 @@ For the client's options, server-side rendering, calls from other servers, and m
 
 Example: <Link href="/nestjs" />.
 
+## Add-on packages
+
+Packages such as `@telefunc/room` and `@telefunc/yjs` work as soon as you install them: Telefunc's plugin finds them in your app's `package.json`.
+
+Import them yourself on a side that the plugin doesn't build, such as a <Link href="/nestjs">NestJS</Link> server, or if another package of your monorepo depends on them:
+
+```ts
+// server.ts
+// Environment: server
+
+import '@telefunc/rxjs/server'
+```
+
+```ts
+// client.ts
+// Environment: client
+
+import '@telefunc/rxjs/client'
+```
+
 ## Vite plugin
 
 Telefunc's [Vite](https://vitejs.dev) plugin automatically adds Telefunc to Vite apps.

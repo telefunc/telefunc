@@ -1,72 +1,64 @@
 import { Link, Warning } from '@brillout/docpress'
 
-Telefunc unlocks a full-stack development pattern that allows you to colocate (and co-develop) highly-tailored server functions with client code.
+Telefunctions stay simple when each one does a single job for a single place in your UI. These habits keep them that way.
 
-Telefunctions are meant to be a seamless adapter between frontend and backend. They enable rapid and performant full-stack development when used as designed.
+## One function for each thing that happens
 
-## Event-based architecture
+A click, a form that's sent, a page that opens: write one telefunction for each. It gets what that moment knows, and returns what that component shows.
 
-Telefunction calls should always be triggered by some kind of event — typically a user action like a button click. Coupling telefunctions to individual interactions or pieces of UI allows you to tailor them to specific use-cases, keeping them slim, secure, and performant.
+```ts
+// TodoList.telefunc.ts
+// Environment: server
 
-### Colocation
+// ✅ Made for one button
+export async function onMarkAllDone() {
+  // ...
+}
 
-Colocating telefunctions with the component(s) that call them makes it simple to jump (or share types) between environments, while staying within the call scope.
+// ❌ Made for everything: which columns, whose rows, and who may do that?
+export async function updateTodos(filter: Filter, changes: Partial<Todo>) {
+  // ...
+}
+```
 
-Telefunctions can change as fast as your UI, so deploying frontend and backend at the same time also radically simplifies versioning.
+The first one needs a single permission check, and nobody can use it for anything else.
 
 ### Naming convention
 
-The naming convention (e.g., `onSomeEvent`) is meant to reinforce that telefunctions are event handlers. It also helps enforce coupling and prevent scope creep.
+Name a telefunction after what happened: `onNewTodo`, `onMarkAllDone`. The name reminds you that it belongs to one place in your UI.
 
-> By default, telefunction versioning is typically equivalent to project versioning. You will need a custom solution if you choose to use Telefunc with a monorepo.
+> Telefunc shows a warning for other names. To turn it off, set <Link href="/disableNamingConvention">`config.disableNamingConvention`</Link>.
 
-You can opt-out at any time by setting <Link href="/disableNamingConvention"><code>config.disableNamingConvention</code></Link>, but we recommend having a clear reason for doing so.
+## Keep it next to your component
 
-### `*.telefunc.js` scope
+Put `TodoList.telefunc.ts` next to `TodoList.tsx`. When one changes, the other is right there. Deploy both together, so they always match.
 
-`*.telefunc.js` files are a minimal adapter between the frontend and backend. They should only export functions.
+> If someone still has the old version open while you deploy, see <Link href="/warning/version-mismatch" />.
 
-Non-function exports increase the chance of scope creep:
+A `.telefunc.ts` file exports telefunctions only. Put what both sides share in another file:
 
 ```ts
-// NewsletterForm.telefunc.ts
-// Environment: server
- 
-// ✅ Exporting a function
-export async function onNewSubscription(email: string) {
-  // ...
-}
- 
-// ❌ Non-function export
-export const isValidEmail = /^\S+@\S+\.\S+$/
+// email.ts
+
+export const isValidEmail = (email: string) => /^\S+@\S+\.\S+$/.test(email)
 ```
 
-## Control flow
-
-Telefunction calls should be invisible: the client calls (remote) logic, and gets back a `Promise` that either:
-- Resolves to the telefunction's return value, or
-- Is rejected with `TelefunctionCallAbort`.
-
-#### Telefunction guards
+## Check who's calling, first
 
 <Warning>
-  Telefunctions are public. Never take it for granted that calls originate from authenticated clients, or are properly formed.
+  Telefunctions are public: anyone can call them, also without your UI.
 </Warning>
 
-Protect telefunctions by implementing reusable guard functions with `getContext()` and `throw Abort()`.
+Start each one with its permission check, and move a check you repeat into a function. See <Link href="/permissions" />.
 
-Telefunc's `shield()` enforces argument types at runtime, and enables type inference and intellisense. It is generated automatically if you're using TypeScript, but must be added manually to `.js` files.
+## Return what the user can fix
 
-#### Expected errors
+If an email is taken, return that, and show it in the form. Throw only when something is wrong with the call itself. See <Link href="/error-handling" />.
 
-Handle expected errors (e.g., `"Email exists"`) by early-returning an error code and/or message to the display to the user. For more info, see <Link href="/error-handling" />.
+## Several apps
 
-## Multiple clients
-
-If your telefunctions are used by multiple clients, we recommend deploying one Telefunc server per client. This helps keep telefunctions slim, so you can get the most out of Telefunc.
-
-> If clients need to share a resources, it _can_ make sense to make (slightly) more generic telefunctions.
+If you have a web app and an admin app, give each its own telefunctions, and share the code that they call. Each app then gets exactly what it needs.
 
 ### Next
 
-<Link href="/initial-data" />
+<Link href="/schemaless" />

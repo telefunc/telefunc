@@ -1,23 +1,35 @@
 import { Link } from '@brillout/docpress'
 
-Telefunc guarantees argument types at runtime with a <Link href="/shield"><code>shield()</code></Link>. **This is generated automatically if you're using TypeScript.**
+You write `text: string`, but anyone can call your function with anything. There are two things to check: is it text, and is it text you want?
 
-> If you aren't using TypeScript, or want to define the `shield` yourself, you can also <Link href="/shield#typescript-manual">define the <code>shield</code> manually</Link>.
+## Is it the right type?
 
-The `shield` rejects telefunction calls with invalid argument types using <Link href="/Abort"><code>throw Abort()</code></Link>. 
+Telefunc checks that for you, using the types you already wrote:
 
-## Validating non-type rules
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
 
-Argument rules like email validity or maximum number value must be checked manually in the telefunction body.
+export async function onNewTodo(text: string) {
+  // `text` is a string, whoever is calling
+}
+```
 
-Simply return early with an error result, including any message the UI should display to the user.
+A call with anything else is refused before your code runs.
+
+> It checks in production. During development, arguments aren't checked unless you set <Link href="/shield-config">`config.shield.dev`</Link>.
+
+If you write JavaScript, or prefer [Zod](https://zod.dev) or another schema library, declare the types with <Link href="/shield">`shield()`</Link>.
+
+## Is it what you want?
+
+Your own rules are plain code. Return what's wrong, and show it in your UI:
 
 ```ts
 // SignUpForm.telefunc.ts
 // Environment: server
 
 export async function onFormSubmit(email: string, password: string) {
-  // Form validation
   const inputErrors: { email?: string; password?: string } = {}
 
   if (!email) {
@@ -36,17 +48,12 @@ export async function onFormSubmit(email: string, password: string) {
     return { inputErrors }
   }
 
-  // IRL we'd want to hash the password first
-  const user = await db.execute(
-    'INSERT INTO users VALUES (:email, :password)',
-    { email, password },
-  )
-
-  return { user }
+  await createUser(email, password)
+  return { inputErrors: null }
 }
 ```
 
-> You can also exit early and return error data with `throw Abort(errorData)` instead of `return errorData`. This hides the control flow though, and prevents Telefunc from distinguishing between app errors and request errors. See <Link href="/error-handling" />.
+Expected mistakes are part of your function's result, so return them. Use <Link href="/Abort">`throw Abort()`</Link> for calls that your UI never makes. See <Link href="/error-handling" />.
 
 ### Next
 
@@ -54,5 +61,5 @@ export async function onFormSubmit(email: string, password: string) {
 
 ## See also
 
-- <Link href="/onAbort" />
-- <Link href="/onBug" />
+- <Link href="/shield" />
+- <Link href="/permissions" />

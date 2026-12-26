@@ -1,12 +1,25 @@
 import { Link } from '@brillout/docpress'
 
-Always keep in mind that your **telefuncs are public**. A simple HTTP request could be used to extract, modify, or destroy user secrets or business-critical data from an unprotected function.
+Your telefunctions are public: anyone can call them, also without your UI. So each one starts by checking who's calling, and a permission is an `if`:
 
-Add authorization checks to telefunctions using guard expressions in the function body.
+```ts
+// TodoItem.telefunc.ts
+// Environment: server
 
-## DRY Permissions
+import { Abort, getContext } from 'telefunc'
 
-To implement reusable permissions logic, define helper functions that call <Link href="/getContext"><code>getContext()</code></Link>.
+export async function onDeleteTodo(id: number) {
+  const { user } = getContext()
+  if (!user?.isAdmin) throw Abort() // [!code highlight]
+  await db.query('DELETE FROM todos WHERE id = :id', { id })
+}
+```
+
+If the check fails, `throw Abort()` ends the call and nothing below it runs.
+
+## Write a check once
+
+Move a check that you repeat into a function. It can call <Link href="/getContext"><code>getContext()</code></Link> too:
 
 ```ts
 // auth/getUser.ts
@@ -23,7 +36,7 @@ export function getUser() {
 }
 ```
 
-Then use as needed in your telefunctions.
+Then call it where you need it:
 
 ```ts
 // components/TodoItem.telefunc.ts
@@ -37,9 +50,9 @@ export function onTextChange(id: string, text: string) {
 }
 ```
 
-## Abort requests
+## Tell your UI why
 
-To reject a request for any reason, simply <Link href="/Abort" />. This is equivalent to a status code of `403`. Include error data like a code to trigger a redirect or a message to display to the user.
+Pass a value to <Link href="/Abort">`Abort()`</Link>, and your UI can react to it, for example by opening the login page:
 
 ```js
 // TodoItem.telefunc.js
@@ -82,9 +95,7 @@ export async function onTextChange(todoId, text) {
 
 > You can use the same `getContext()` and `throw Abort()` pattern <Link href="/stream#authorization">to protect streams</Link>.
 
-Use `throw Abort()` when rejecting access to a resource, or if a telefunction call is otherwise invalid.
-
-On the frontend, use the <Link href="/onAbort" /> hook to handle redirects.
+In the browser, react to all refused calls in one place with <Link href="/onAbort" />:
 
 ```js
 // Environment: client
@@ -99,11 +110,9 @@ onAbort((err) => {
 })
 ```
 
-## Early returns
+## Handle it where you call
 
-Not every failed request is an error though. To bypass the `onAbort` control flow, return early with an error code or message.
-
-We can update the previous example to use a `code` property instead of `throw Abort()` to trigger the redirect.
+To handle a refusal in one component only, return it:
 
 ```js
 // TodoItem.telefunc.js
@@ -129,7 +138,7 @@ export async function onNewTodo(text) {
 }
 ```
 
-Use the error code or message property to discriminate the response type.
+TypeScript then makes you handle both results:
 
 ```ts ts-only
 type OnNewTodoResult = {

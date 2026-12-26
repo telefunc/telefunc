@@ -3,12 +3,9 @@ import { TelefuncStreamBeta } from '../../components'
 
 <TelefuncStreamBeta noLink />
 
-*Telefunc Stream* enables streaming and real-time UIs via:
-- Primitives
-- Integrations
-- Seamless DX
+Some answers aren't ready all at once: an AI writes word by word, a report takes a minute, a price keeps changing. Return them as they come, with the JavaScript you know.
 
-#### Primitives
+#### Pick by what you want to send
 
 1. <Link href="#async-generator"><><code>AsyncGenerator</code> (<code>function*</code>)</></Link>:
    ```ts
@@ -71,18 +68,16 @@ import { TelefuncStreamBeta } from '../../components'
 
 #### Integrations
 
+<Link href="/live"><code>@telefunc/live</code></Link>: database queries that update by themselves.  
 <Link href="/tanstack-query"><code>@telefunc/tanstack-query</code></Link>: automatically synced TanStack queries.  
 <Link href="/rxjs"><code>@telefunc/rxjs</code></Link>: reactive streams and operators.  
 <Link href="/yjs"><code>@telefunc/yjs</code></Link>: collaborative Yjs documents and awareness.  
 
-> Integrations provide an even more seamless DX: they handle more for you. They're powered by the primitives listed on this page.
+#### What you don't write
 
-#### Seamless DX
-
-✅ **Runtime type validation** — automatically validates every value sent from the client to the server <Link href="/shield#typescript-automatic">against your TypeScript types</Link> (no need for Zod).  
-✅ **Transport** — automatically picks the most performant available <Link href="/transport">transport (HTTP, SSE, WebSocket)</Link>.  
-✅ **Backpressure** — <Link href="/channel#backpressure">automatic backpressure</Link> when the network is the bottleneck.  
-✅ **Reconnection** — <Link href="/channel#reconnection">automatic recovery</Link> from network issues.  
+- **Checks:** every value the browser sends is checked <Link href="/shield#typescript-automatic">against your types</Link>.
+- **The connection:** Telefunc picks <Link href="/transport">HTTP, SSE or WebSocket</Link>, and <Link href="/channel#reconnection">reconnects</Link> when the network is back.
+- **Waiting:** a fast server <Link href="/channel#backpressure">waits for a slow phone</Link>.
 
 
 ## Primitive: `AsyncGenerator` (`function*`) {#async-generator}

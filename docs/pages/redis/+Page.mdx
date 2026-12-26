@@ -5,7 +5,7 @@ import { TelefuncStreamBeta } from '../../components'
 
 <TelefuncStreamBeta />
 
-Use Redis to share <Link href="/channel#broadcast">broadcasts</Link> and <Link href="/room">rooms</Link> across your Telefunc servers.
+When your app runs on several servers, two people in the same <Link href="/room">room</Link> can be connected to different ones. Redis brings them together, for rooms and for <Link href="/channel#broadcast">broadcasts</Link>, and your functions stay as they are.
 
 ## Install
 
@@ -25,9 +25,16 @@ const redis = new IORedis('redis://localhost:6379')
 installRedis(redis)
 ```
 
-Call `installRedis()` in your server entry before using Broadcast or Room. Pass your existing [ioredis](https://github.com/redis/ioredis) client to reuse its TLS or authentication settings. Your app and `@telefunc/redis` should resolve the same major version of `ioredis`. To rotate credentials, call `installRedis()` again with a new client for the same Redis deployment. Use `installRedis(redis, { prefix })` for a dedicated key and channel prefix (default: `tf:`, must not contain `{`). Pass a client without ioredis `keyPrefix`: `prefix` namespaces both keys and channels.
+That's it. Two things to set up around it:
 
-> Use `maxmemory-policy noeviction` when running rooms, whose state is stored in Redis, and configure <Link href="/stream/scale#sticky-sessions">sticky sessions</Link> for browser connections.
+- **Redis:** set `maxmemory-policy noeviction`, because rooms live there.
+- **Your load balancer:** turn on <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>, so a browser comes back to the same server.
+
+### Options
+
+- To share Redis with other apps, choose your own prefix: `installRedis(redis, { prefix })`. The default is `tf:`, and it can't contain `{`. Use it in place of ioredis's `keyPrefix`.
+- To change credentials while running, call `installRedis()` again with a new client for the same Redis.
+- Install the same major version of `ioredis` that `@telefunc/redis` uses.
 
 ### Redis Cluster
 

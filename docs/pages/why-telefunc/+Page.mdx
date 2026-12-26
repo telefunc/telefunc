@@ -1,34 +1,9 @@
-import { Link, Warning } from '@brillout/docpress'
+import { Link } from '@brillout/docpress'
 import { CodeComparison } from '../../components/CodeComparison'
 
-Telefunc is an RPC framework you can attach to your server. It **abstracts away the HTTP protocol**
-so you can **couple code, not environments, and focus on developing.**
+Say you add a "Complete all" button. The button takes a minute. Then you need a route, a `fetch()` call, a type for each side, and a check that the two still match.
 
-With Telefunc, you can type-safely call a named server-side function as if it was client-side.
-For most use-cases it is **simpler, more flexible, and more performant** than REST or GraphQL.
-
-```tsx
-// NewTodo.tsx
-// Environment: client
-
-import { onNewTodo } from './NewTodo.telefunc.ts'
-
-async function onSubmit(event) {
-  // ...
-  const newTodoId = await onNewTodo(title, text)
-}
-```
-
-Type inference and autocompletion are automatic, and Telefunc handles the remote call for you.
-
-## They're (remote) functions
-
-The function you write is the function that gets called (on the server).
-Just import and call telefunctions from your front-end. No need for an adapter, or "server only" flag.
-
-Since telefunctions can be customized to a specific page, display component, or interaction, they:
-- Can perform complex queries with a single round-trip,
-- And only need to return what the calling UI needs.
+With Telefunc you write the button and the function it calls:
 
 <CodeComparison>
   ```ts ts-only
@@ -69,26 +44,21 @@ Since telefunctions can be customized to a specific page, display component, or 
   ```
 </CodeComparison>
 
-### Couple code, not environments
+The import looks as if the function runs in the browser. It runs on your server, and the browser gets what it returns, with its type.
 
-Telefunctions always run on the server, so you can safely access environment secrets and use server-side tools (like ORMs or database clients).
+## What you get
 
-> For end-to-end type safety, use a TypeScript ORM or query builder (e.g. [Drizzle](https://orm.drizzle.team), [Kysely](https://github.com/koskimas/kysely), and [others](https://github.com/stars/brillout/lists/sql)).
+**One function for each thing your UI does.** It returns exactly what that component needs, in one request, and you change both sides together.
 
-To the consumer, these are all just functions, that do some async work: RPC abstracts away the request management.
+**Your server, directly.** The function uses your database, your secrets and any library that runs on your server. A join is a join, and there's no resolver or endpoint in between.
 
-> Operations like these are notoriously problematic with REST (often called the "N+1 problem"). With Telefunc, it's just SQL.
-> Using database-native queries is always more powerful than REST or GraphQL.
+**Types you didn't write twice.** They come from the function itself. With a TypeScript query builder, such as [Drizzle](https://orm.drizzle.team) or [Kysely](https://kysely.dev), they go all the way from your table to your component.
 
-## Schemaless architecture
+**Realtime without another system.** The same function can return a <Link href="/live">live query</Link>, a <Link href="/room">room</Link>, a <Link href="/yjs">shared document</Link> or a <Link href="/stream">stream</Link>. Permissions stay where they were: in the function.
 
-REST and GraphQL establish stable (but rigid) long-term data contracts. This makes it easier for third-parties to predictably consume your API, but gets in the way of prototyping, and forces the server to respond generically to clients:
+## Everything that belongs together, together
 
-Telefunc creates unique data contracts between specific pieces of UI and the server-side logic they call. This allows components to invoke server-side logic as if it was local.
-
-## Full-stack design
-
-Telefunc employs a full-stack pattern, and projects that combine front- and back-end in the same project will get the most out of the acceleration it has to offer.
+A telefunction sits next to the component that calls it:
 
 ```
 ├── src
@@ -106,9 +76,12 @@ Telefunc employs a full-stack pattern, and projects that combine front- and back
     ├── ...
 ```
 
-It allows you to colocate (and codevelop) highly-tailored server functions with client code.
-You can write a telefunction for each view and interaction, just as if you were mutating data locally in-memory, but with all the power of a remote server.
+## When to pick something else
+
+Stay with REST or GraphQL when people you don't know build on your API. They need a contract that stays the same for years, and Telefunc is made for the opposite: a frontend and a backend that change together, every day.
+
+You can also use both: Telefunc for your own UI, and a public API beside it. See <Link href="/schemaless" />.
 
 ### Next
 
-<Link href="/best-practices" />
+<Link href="/permissions" />

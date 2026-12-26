@@ -3,9 +3,7 @@ import { TelefuncStreamBeta, PoweredByTelefuncStream } from '../../components'
 
 <TelefuncStreamBeta />
 
-The `@telefunc/rxjs` integration lets you pass [RxJS](https://rxjs.dev) `Observable` and `Subject` instances directly between client and server — in both directions, and every RxJS operator works across the boundary.
-
-> **Automatic runtime type validation**: all values sent from the client to the server are validated <Link href="/shield#typescript-automatic">against your TypeScript types</Link> at runtime (no need for Zod).
+If you already think in [RxJS](https://rxjs.dev), keep doing so. Return an `Observable` from your server, and the browser gets an `Observable`. Pass one as an argument, and it goes the other way.
 
 <PoweredByTelefuncStream pkg="rxjs" />
 
@@ -17,7 +15,7 @@ npm install @telefunc/rxjs rxjs
 
 That's it.
 
-> The Telefunc bundler plugin (Vite, webpack, Next.js; client-only for Babel) detects `@telefunc/rxjs` in your dependencies and registers it automatically. Where no Telefunc bundler plugin compiles your server (e.g. with <Link href="/nestjs">NestJS</Link>) or your client, register it manually — `import '@telefunc/rxjs/server'` in your server entry and `import '@telefunc/rxjs/client'` in your client entry.
+> Not using Telefunc's bundler plugin? See <Link href="/install#add-on-packages" />.
 
 
 ## Example: live stock ticker

@@ -3,8 +3,7 @@ import { TelefuncStreamBeta } from '../../../components'
 
 <TelefuncStreamBeta />
 
-Use <Link href="/stream">Telefunc Stream</Link> on [Cloudflare Workers](https://www.cloudflare.com/products/workers/).
-
+Your functions run on [Cloudflare Workers](https://www.cloudflare.com/products/workers/) as they are, close to the people who use them. Rooms and other live connections need one thing more: a [Durable Object](https://developers.cloudflare.com/durable-objects/) that keeps the connections. Telefunc brings it, and you give it a name.
 
 ## Setup
 
@@ -92,7 +91,7 @@ Add your page as `index.html`, next to `vite.config.ts`:
 
 Add the <Link href="/channel#new-channel">clock example</Link> with the browser code in `main.ts` and the telefunction in `Clock.telefunc.ts`. Run `npx vite dev` to develop, and `npx vite build` followed by `npx wrangler deploy` to deploy.
 
-> For rooms, also install <Link href="/room#install">`@telefunc/room`</Link>. For apps that use regular telefunctions and streams, see <Link href="/serve" />.
+> If your app has no channels, rooms or live queries, you don't need the Durable Object. See <Link href="/serve" />.
 
 ## Context
 

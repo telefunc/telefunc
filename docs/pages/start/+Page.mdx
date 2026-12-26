@@ -1,27 +1,27 @@
 import { Link, Tabs, Warning } from '@brillout/docpress'
 
-## Set up Telefunc
+Your app runs in two places: the browser and your server. With Telefunc, the browser gets something from the server by calling a function. That's the whole idea, and this page is all you need to use it.
 
-Telefunc is built on [Web Standards](https://www.w3.org/standards/): it works with any server that exposes a [`Request`](https://developer.mozilla.org/en-US/docs/Web/API/Request) object or a [Node.js `req`](https://nodejs.org/api/http.html#http_class_http_incomingmessage) object.
+## Add it to your app
 
-Follow the setup guide for your stack:
+Pick your stack. Each page takes a few minutes:
 
 - <Link href="/next">Next.js</Link>
 - <Link href="/svelte-kit">SvelteKit</Link>
 - <Link href="/vike">Vike</Link>
 - <Link href="/nuxt">Nuxt</Link>
 - <Link href="/react-router">React Router</Link>
+- <Link href="/nestjs">NestJS</Link>
 - <Link href="/react-native">React Native</Link>
-- <Link href="/Telefunc">Hono, Express, Fastify, Bun, Deno, Cloudflare, etc.</Link>
-- <Link href="/install">Custom bundler</Link>
+- <Link href="/Telefunc">Hono, Express, Fastify, Bun, Deno, Cloudflare Workers, or your own server</Link>
 
-## My first telefunction
+> Using another bundler, or none? See <Link href="/install" />.
 
-Create a new file for your telefunction, ideally next to the component (or page) that calls it.
+## Your first function
 
-By convention, telefunctions are named after the events they handle (e.g., `onNewTodo`). This ensures close coupling between telefunctions and the UI that calls them.
+Create a file that ends with `.telefunc.ts`, next to the component that needs it:
 
-```ts
+```ts ts-only
 // components/TodoList.telefunc.ts
 // Environment: server
 
@@ -31,11 +31,9 @@ export async function onNewTodo(text: string) {
 }
 ```
 
-> Coupling telefunctions to specific data views or interactions **keeps arguments and return values minimal**. This is **required** to take advantage of the performance and security benefits Telefunc offers.
+It runs on your server, so it can use your database and your secrets. We call it a *telefunction*.
 
-### Call your telefunction
-
-You can use Telefunc with most UI frameworks (e.g., React, Vue, Solid) or plain JavaScript.
+Now import it in the browser, and call it:
 
 <Tabs choice={'uiFrameworks'} />
 
@@ -111,13 +109,17 @@ const onSubmit = async (text) => {
 ```
 :::
 
-## Permissions
+That's it: no route, no `fetch()`, and no types to copy. Rename `text` to `title`, or return something else, and your editor shows you what to change.
+
+> Name it after what happened in the UI, such as `onNewTodo`. Write one for each thing your UI does, and it stays small. See <Link href="/best-practices" />.
+
+## Say who may call it
 
 <Warning>
-    Always keep in mind that your **telefunctions are public**. A simple HTTP request could be used to extract, modify, or destroy user secrets or business-critical data from an unprotected function.
+  **Telefunctions are public.** Anyone can call them, also without your UI. Check who's calling at the top of the function.
 </Warning>
 
-Pass the logged-in user to Telefunc when adding the Telefunc middleware to your server:
+Tell Telefunc who's signed in, once, where you added it to your server:
 
 ```ts
 // server.ts
@@ -125,124 +127,72 @@ Pass the logged-in user to Telefunc when adding the Telefunc middleware to your 
 
 const response = await telefunc.serve({
   request,
-  // Available in all telefunctions via getContext()
   context: {
     user: await getUser(request),
   },
 })
 ```
 
-> See <Link href="/Telefunc" /> for how to set up the middleware for your server.
-
-Then use <Link href="/getContext"><code>getContext()</code></Link> to access the user, and <Link href="/Abort"><code>throw Abort()</code></Link> to reject the telefunction call:
-
-```ts
-// components/TodoItem.telefunc.ts
-// Environment: server
-
-import { getContext, Abort } from 'telefunc'
-
-export async function onTextChange(id: number, text: string) {
-  const { user } = getContext()
-  if (!user) {
-    throw Abort({ code: 'unauthenticated' })
-  }
-
-  const todo = await db.execute('SELECT authorId FROM todos WHERE id = :id', { id })
-  if (todo.authorId !== user.id) {
-    throw Abort({ code: 'forbidden' })
-  }
-
-  await db.execute('UPDATE todos SET text = :text WHERE id = :id', { text, id })
-}
-```
-
-On the client, use <Link href="/onAbort"><code>onAbort()</code></Link> to handle aborted calls globally:
-
-```ts
-// Environment: client
-
-import { onAbort } from 'telefunc/client'
-
-onAbort((err) => {
-  const { code } = err.abortValue as { code: string }
-  if (code === 'unauthenticated') {
-    // Redirect the user to the login page
-    window.location.href = '/login'
-  }
-})
-```
-
-### Early return
-
-Alternatively, instead of `throw Abort()`, you can return early and handle the result where you call the telefunction:
-
-```ts
-// components/TodoItem.telefunc.ts
-// Environment: server
-
-import { getContext } from 'telefunc'
-
-export async function onTextChange(id: number, text: string) {
-  const { user } = getContext()
-  if (!user) {
-    return { notLoggedIn: true }
-  }
-
-  // ...
-}
-```
-
-```ts
-// components/TodoItem.tsx
-// Environment: client
-
-const res = await onTextChange(id, text)
-if (res?.notLoggedIn) {
-  window.location.href = '/login'
-}
-```
-
-> See <Link href="/permissions" /> for more.
-
-## Validation
-
-With Telefunc, frontend-backend communication is just a function call: validation is just plain JavaScript.
-
-Telefunc automatically validates telefunction arguments at runtime, based on their TypeScript types — there is no schema to define:
+Then read it in any telefunction with <Link href="/getContext">`getContext()`</Link>, and refuse the call with <Link href="/Abort">`throw Abort()`</Link>:
 
 ```ts ts-only
 // components/TodoList.telefunc.ts
 // Environment: server
 
-// `text` is guaranteed to be a `string`, even if a malicious user calls onNewTodo(42)
+import { Abort, getContext } from 'telefunc'
+
 export async function onNewTodo(text: string) {
-  // Business rules are plain JavaScript: return an error message the UI can show
+  const { user } = getContext()
+  if (!user) throw Abort() // [!code highlight]
+
+  await db.execute(
+    'INSERT INTO todos (text, authorId) VALUES (:text, :authorId)',
+    { text, authorId: user.id },
+  )
+}
+```
+
+A permission is an `if`. To send people to your login page, or to share a check between functions, see <Link href="/permissions" />.
+
+## What about wrong arguments?
+
+You wrote `text: string`, and Telefunc checks it when the function is called. A call with a number never reaches your code. See <Link href="/validation" />.
+
+Your own rules are plain code:
+
+```ts ts-only
+// components/TodoList.telefunc.ts
+// Environment: server
+
+export async function onNewTodo(text: string) {
   if (text.length > 200) {
     return { errorMessage: 'Your to-do is too long (200 characters max).' }
   }
-
   // ...
 }
 ```
 
-> See <Link href="/validation" /> for more.
+## Make it live
 
-## SSR
+So far, the browser asks and the server answers. The same function can return something that stays in sync:
 
-Telefunc is compatible with most SSR solutions, with a few nuances.
+| You want | Return |
+|---|---|
+| Database rows that update by themselves | <Link href="/live">A live query</Link> |
+| Who's here, messages and cursors | <Link href="/room">A room</Link> |
+| Text that people write together | <Link href="/yjs">A shared document</Link> |
+| An answer while it's being written | <Link href="/stream">A stream</Link> |
 
-### Initial data for SSR
+To see them all in one app, play with the <Link href="/demos/kanban">Kanban board</Link>.
 
-To fetch data for the first (server-side) page render, use your framework's built-in data fetching mechanism instead of Telefunc.
+## Good to know
 
-You can still use Telefunc to fetch or mutate data client-side (e.g., for page navigation or infinite scroll).
-
-> All SSR frameworks pass hydration data from server to client. Telefunc shouldn't intercept or modify this data, so it can't be used for initial page hydration.
+- For the data of the first page your server renders, use your framework's data loading. See <Link href="/initial-data" />.
+- To see what happens during a call, read <Link href="/how-it-works" />.
 
 ### Next
 
-<Link href="/why-telefunc" />
+<Link href="/how-it-works" />
 
 ## See also
 

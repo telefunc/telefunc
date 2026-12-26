@@ -5,7 +5,7 @@ import { TelefuncStreamBeta } from '../../components'
 
 <TelefuncStreamBeta />
 
-Use `Room` for chat, game lobbies, and collaboration. A room gives you a participant list, group and private messages, and audio and video tracks.
+Some things matter only while people are together: who's here, where their cursors are, what they just said. A room holds that for you. Join it, and everyone sees you; close the tab, and you're gone.
 
 ## Install
 
@@ -13,11 +13,13 @@ Use `Room` for chat, game lobbies, and collaboration. A room gives you a partici
 npm install @telefunc/room
 ```
 
-> Telefunc's plugin loads Room from your app's `package.json`. If you use another dependency layout, add `import '@telefunc/room/client'` to your client entry. On Cloudflare, follow the <Link href="/stream/cloudflare#setup">Workers setup</Link> and add `import '@telefunc/room/server'` to the Worker entry if the plugin can't discover it.
+That's it. It also works on <Link href="/stream/cloudflare">Cloudflare Workers</Link>.
+
+> Not using Telefunc's bundler plugin? See <Link href="/install#add-on-packages" />.
 
 ## Create and join a room
 
-Return a room from a telefunction:
+Open the room on the server, say what the page may do in it, and return it:
 
 ```ts
 // Lobby.telefunc.ts
@@ -50,9 +52,12 @@ const me = await room.join({ meta: { name: 'Alice' } })
 await me.publish({ text: 'hello' })
 ```
 
-Call `join()` to participate, or just subscribe to watch. `Room.allow()` <Link href="#control-who-can-join-and-post">says what the page may do</Link>: here, join and publish. For a working app, see <RepoLink path="/examples/room" />.
+That's it. Open the page in two tabs, and each one prints what the other says.
 
-> Use <Link href="/install">Telefunc's server setup</Link> on a server that keeps connections open.
+- **To watch without taking part,** skip `join()`.
+- **What you don't allow is refused.** Here, the page can join and publish, and nothing else. See <Link href="#control-who-can-join-and-post" />.
+
+To try one, open the <Link href="/demos/kanban">Kanban board</Link>, or run <RepoLink path="/examples/room" />.
 
 ## Show who's in the room
 
@@ -76,9 +81,11 @@ function Members({ room }) {
 }
 ```
 
-Snapshots show participant fields as of the read. Compare participants by `id`. A participant stays in the list while reconnecting. Use `room.onJoin()` and `room.onLeave()` for individual events.
+**Good to know:**
 
-> A listener returns a function that removes it. Pass `{ signal }` after the callback to remove several listeners with one `AbortController`. In server listeners, use values captured from the telefunction's `getContext()` call.
+- Someone whose network drops stays in the list for a moment, with `isConnected: false`, so names don't flicker.
+- To react to one person, use `room.onJoin()` and `room.onLeave()`.
+- Every listener returns a function that removes it. To remove several at once, pass each the same `{ signal }`.
 
 ## Update your name or status
 
@@ -127,7 +134,7 @@ For cursors and selections, use <Link href="#show-cursors-and-selections">presen
 
 ## Show cursors and selections
 
-Share fast-changing state, such as your cursor, selection or typing status, with `me.updatePresence()`. Call it as often as you like: the room sends the latest value about 30 times a second. Let a page share it with `presence: true` in `Room.allow()`.
+A cursor moves many times a second, and only its latest position matters. That's *presence*: allow it with `presence: true` in `Room.allow()`, and share it with `me.updatePresence()`.
 
 ```js
 // Board.js
@@ -138,7 +145,7 @@ board.addEventListener('pointerleave', () => me.updatePresence({ cursor: undefin
 room.onPresence((presence) => drawCursors(presence))
 ```
 
-Your listener gets the presence available on this page as `{ participant, state }` entries, then updates as participants' presence, metadata or connection changes. Entries follow the participant list. Presence changes don't fire `room.onChange()`.
+Call it as often as you like: the room sends the latest value about 30 times a second. Your listener gets one `{ participant, state }` for each person, and again whenever something changes.
 
 Follow one participant with `participant.onPresence()` to receive just their updates. While they reconnect, use `isConnected` to dim their cursor:
 
@@ -161,11 +168,11 @@ function Cursor({ participant }) {
 }
 ```
 
-Use `updatePresence()` to change selected fields (`undefined` removes an optional field), `setPresence()` to replace them, and `setPresence(null)` to remove your presence.
+**Good to know:**
 
-Your own entry is included (skip `participant.id === me.id` to hide your own cursor). Read it with `me.presence`.
-
-> Share up to 4 KiB per participant, serialized. Larger values throw.
+- Your own entry is in the list too. Skip `participant.id === me.id` to hide your own cursor.
+- `updatePresence()` changes the fields you pass, and `setPresence()` replaces them all. `setPresence(null)` removes your presence.
+- Each person can share up to 4 KiB.
 
 ## Check the message type
 
