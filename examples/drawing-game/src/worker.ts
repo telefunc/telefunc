@@ -1,3 +1,4 @@
+import { config } from 'telefunc'
 import { Telefunc } from 'telefunc/cloudflare'
 
 declare global {
@@ -8,6 +9,9 @@ declare global {
     }
   }
 }
+
+/** The longest message, a piece of a line, is about 4 KB. */
+config.maxPayloadSize = '64k'
 
 const telefunc = new Telefunc({
   context(request) {
