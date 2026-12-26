@@ -1,0 +1,95 @@
+export { useBoard, api }
+
+import { useMemo, useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { watch } from '@telefunc/live/tanstack-query'
+import '@telefunc/live/wire'
+import { createClient } from 'telefunc/client'
+import type { Status, Task, TaskEditInput, TaskInput } from './board'
+import type { Telefunctions } from './worker'
+
+const api = createClient<Telefunctions>()
+
+function applyPending(base: Task[], ops: Array<(list: Task[]) => Task[]>): Task[] {
+  let next = base
+  for (const op of ops) next = op(next)
+  return next
+}
+
+function useBoard(boardId: string) {
+  const queryKey = ['tasks', boardId]
+  const queryClient = useQueryClient()
+  const [pending, setPending] = useState<Array<(list: Task[]) => Task[]>>([])
+  const queue = useRef(Promise.resolve())
+
+  const {
+    data: confirmed,
+    isLoadingError,
+    isRefetchError,
+    refetch,
+  } = useQuery({
+    queryKey,
+    queryFn: watch(api.getTasks, boardId),
+  })
+
+  const tasks = useMemo(() => (confirmed ? applyPending(confirmed, pending) : []), [confirmed, pending])
+
+  async function optimistic(change: (tasks: Task[]) => Task[], write: () => Promise<void>) {
+    setPending((ops) => [...ops, change])
+    const prev = queue.current
+    let release!: () => void
+    queue.current = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    try {
+      await prev
+      await write()
+      await queryClient.refetchQueries({ queryKey })
+    } finally {
+      release()
+      setPending((ops) => ops.filter((op) => op !== change))
+    }
+  }
+
+  return {
+    isLoaded: confirmed !== undefined,
+    isLoadError: isLoadingError,
+    isRefetchError,
+    retryLoad: () => void refetch(),
+    tasks,
+    createTask(task: TaskInput) {
+      const id = crypto.randomUUID()
+      const now = Date.now()
+      return optimistic(
+        (list) =>
+          list.some((row) => row.id === id)
+            ? list
+            : [...list, { ...task, id, boardId, code: 'TF-…', position: now, createdAt: now }],
+        () => api.createTask({ boardId, id, task }),
+      )
+    },
+    editTask: ({ id }: Task, task: TaskEditInput) =>
+      optimistic(
+        (list) => list.map((t) => (t.id === id ? { ...t, ...task } : t)),
+        () => api.editTask({ id, task }),
+      ),
+    moveTask: ({ id }: Task, status: Status, position: number) =>
+      optimistic(
+        (list) =>
+          list
+            .map((t) => (t.id === id ? { ...t, status, position } : t))
+            .sort((a, b) => a.position - b.position || a.createdAt - b.createdAt),
+        () => api.moveTask({ id, status, position }),
+      ),
+    deleteTask: ({ id }: Task) =>
+      optimistic(
+        (list) => list.filter((t) => t.id !== id),
+        () => api.deleteTask(id),
+      ),
+    resetBoard: () =>
+      optimistic(
+        (list) => list,
+        () => api.resetBoard(boardId),
+      ),
+  }
+}

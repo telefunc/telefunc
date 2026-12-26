@@ -43,6 +43,7 @@ async function makeHttpRequest(callContext: {
   usesChannels: boolean
   extensionResponseTypes: ReviverType<TypeContract, ClientReviverContext>[]
   extensionLazyResponseTypes: LazyResponseTypes[]
+  recall: ClientReviverContext['recall']
   connectionKey?: string
   channelIdleTimeout?: number
 }): Promise<unknown> {

@@ -1,0 +1,60 @@
+A collaborative Kanban board on [Cloudflare Workers](https://workers.cloudflare.com/), with D1 and Durable Objects. Open it in two tabs: cards you move sync automatically across tabs, you see each other's cursors and dragged cards, and opening the same issue lets you edit its title and rich-text description together with TipTap, `@telefunc/yjs`, and live colored selections and carets.
+
+- **Live SQL queries with [`@telefunc/live`](https://telefunc.com/live):** One Drizzle query ends with `.live()`. When someone creates, edits, moves, or deletes a card, every open tab viewing that board refetches automatically.
+- **Presence and live cursors with [`@telefunc/room`](https://telefunc.com/room):** Each tab joins a room with a server-picked name and color and shares its cursor, drag preview, and active-editor badge via `me.updatePresence()`.
+- **Collaborative rich-text editing with `@telefunc/yjs` + TipTap:** `openTask` returns a native `Y.Doc` directly from the Worker. `@telefunc/yjs` syncs updates over Telefunc binary channels and across Cloudflare Durable Objects via `Broadcast`, and `me.awareness(doc)` gives TipTap live colored selections and labeled carets through the board's room.
+- **Explicit typed RPC with [`createClient()`](https://telefunc.com/createClient) and `new Telefunc({ telefunctions })`:** Call server functions defined in `src/worker.ts` directly with full TypeScript inference and no codegen or REST routes.
+- **Runtime input validation with [`shield()`](https://telefunc.com/shield) and Zod:** RPC arguments are validated at the server boundary before any telefunction runs, and collaborative `Y.Doc` saves are merged and re-validated from their canonical plain projection before writing to D1.
+
+## How the code is organized
+
+| File | Role |
+|---|---|
+| [`src/worker.ts`](src/worker.ts) | Worker entry point: live D1 read (`.live()`), Room join (`Room.getOrCreate`), collaborative `openTask` returning a `Y.Doc`, and `shield()`-validated Drizzle CRUD. |
+| [`src/useBoard.ts`](src/useBoard.ts) | Browser data hook wiring TanStack Query + `@telefunc/live` + optimistic updates. |
+| [`src/Presence.tsx`](src/Presence.tsx) | Room join, online avatar stack, remote cursors interpolated at display refresh rate, drag previews, and active-editor badges. |
+| [`src/Board.tsx`](src/Board.tsx), [`src/TaskModal.tsx`](src/TaskModal.tsx), [`src/TaskCard.tsx`](src/TaskCard.tsx), [`src/RichTextField.tsx`](src/RichTextField.tsx), [`src/CodeDrawer.tsx`](src/CodeDrawer.tsx) | React board, collaborative TipTap issue editor modal, card, and in-app code viewer. |
+| [`src/schema.ts`](src/schema.ts), [`src/board.ts`](src/board.ts) | Drizzle D1 schema, starter roadmap, and shared types. |
+| [`src/utils/`](src/utils/) | Focused one-per-file hooks and helpers: `useTaskSession.ts`, `useBoardDnd.ts`, `useFlipCards.ts`, `cursorAt.ts`, `taskDoc.ts`, `taskStore.ts`, `guardrails.ts`, and `highlight.ts`. |
+
+## Run it locally
+
+```bash
+git clone git@github.com:telefunc/telefunc
+cd telefunc/
+pnpm install
+pnpm run build
+cd examples/kanban-board/
+pnpm run dev
+```
+
+Then open http://localhost:3000 in two tabs. `pnpm run dev` applies the local D1 migration and seeds the demo tasks automatically.
+
+To run the production build in Wrangler's local runtime (no Cloudflare account needed):
+
+```bash
+pnpm run preview
+```
+
+Open the local URL Wrangler prints in two tabs. It uses the same local D1 setup.
+
+## Deploy
+
+1. Sign in to your Cloudflare account:
+   ```bash
+   pnpm exec wrangler login
+   ```
+2. Create the D1 database:
+   ```bash
+   pnpm exec wrangler d1 create kanban-board
+   ```
+3. Replace `d1_databases[0].database_id` in `wrangler.jsonc` with the `database_id` it prints.
+4. Create the tables and the demo tasks:
+   ```bash
+   pnpm run db:migrate:remote
+   ```
+5. Build and deploy the Worker:
+   ```bash
+   pnpm run deploy
+   ```
+   Open the `workers.dev` URL Wrangler prints in two tabs.

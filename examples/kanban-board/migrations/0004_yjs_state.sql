@@ -1,0 +1,1 @@
+ALTER TABLE tasks ADD COLUMN yjs_state TEXT NOT NULL DEFAULT '';
