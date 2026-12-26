@@ -2,8 +2,8 @@ export { Page }
 
 import React from 'react'
 import { CodeDemo } from './code/CodeDemo'
-import { BoardDemo } from './demo/BoardDemo'
-import { Features } from './features/Features'
+import { Stage } from './demo/Stage'
+import { Features } from './Features'
 import { Install } from './Install'
 import { SignalField } from './signal/SignalField'
 import { Stack } from './Stack'
@@ -15,7 +15,10 @@ function Page() {
       <SignalField />
       <header className="hero">
         <h1>Build realtime apps with simple functions</h1>
-        <p>Live data, shared documents and AI answers, in the app you already have.</p>
+        <p>
+          Telefunc is an open-source TypeScript library for live data, shared documents and AI answers, in the app you
+          already have.
+        </p>
         <div className="actions">
           <a className="action action-main" href="/start">
             Get started
@@ -25,10 +28,7 @@ function Page() {
           </a>
         </div>
       </header>
-      <section className="stage">
-        <BoardDemo />
-        <p className="stage-hint">Drag a card. It moves on both screens.</p>
-      </section>
+      <Stage />
       <section className="section">
         <h2>
           Everything stays in sync. <span>Use what your app needs.</span>

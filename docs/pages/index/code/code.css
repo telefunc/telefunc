@@ -7,14 +7,15 @@
 .code-panel {
   display: flex;
   flex-direction: column;
-  min-height: 300px;
+  min-height: 330px;
   overflow: hidden;
   border-radius: 14px;
   background: var(--panel);
   box-shadow: var(--panel-shadow);
-  transition: box-shadow 300ms;
 }
 .code-title {
+  display: flex;
+  justify-content: space-between;
   height: 44px;
   padding: 0 20px;
   font-size: 13px;
@@ -23,7 +24,12 @@
   color: var(--dp-color-heading);
   border-bottom: 1px solid var(--line);
 }
+.code-title span {
+  font-weight: 400;
+  color: var(--dp-color-muted);
+}
 .landing .code-panel pre {
+  overflow-x: auto;
   margin: 0;
   border: 0;
   border-radius: 0;
@@ -71,8 +77,13 @@
 .landing .code-try button:active {
   transform: scale(0.97);
 }
-.landing .code-rows {
+.landing .code-label {
   margin-top: auto;
+  padding: 0 20px 8px;
+  font-size: 13px;
+  color: var(--dp-color-muted);
+}
+.landing .code-rows {
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
@@ -111,10 +122,11 @@
   }
   .landing .code-panel pre > code[data-language] {
     padding: 16px;
-    font-size: min(2.85vw, 14px);
+    font-size: clamp(12px, 3.15vw, 14px);
   }
-  .code-title {
-    padding: 0 16px;
+  .code-title,
+  .landing .code-label {
+    padding-inline: 16px;
   }
   .code-try {
     padding: 0 16px 16px;

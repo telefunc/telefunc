@@ -1,9 +1,9 @@
 export { columns }
 export { cards }
-export { startBoard }
-export { move }
+export { getBoard }
 export { find }
 export type { Board }
+export type { Move }
 
 const columns = ['To do', 'Doing', 'Done']
 
@@ -18,10 +18,15 @@ const cards = [
 
 /** The ids of the cards in each column, from top to bottom */
 type Board = string[][]
+type Move = { id: string; column: number }
 
 const startBoard: Board = [['login', 'pricing', 'export'], ['search', 'notes'], ['invite']]
 
-function move(board: Board, id: string, column: number): Board {
+function getBoard(moves: Move[]): Board {
+  return moves.reduce(applyMove, startBoard)
+}
+
+function applyMove(board: Board, { id, column }: Move): Board {
   return board.map((ids, i) => {
     const others = ids.filter((other) => other !== id)
     if (i !== column) return others

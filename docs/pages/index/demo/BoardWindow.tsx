@@ -3,7 +3,8 @@ export type { CursorPosition }
 
 import React, { forwardRef, useRef, useState } from 'react'
 import { Cursor } from './Cursor'
-import { type Board, cards, columns, find } from './board'
+import { type Board, type Move, cards, columns, find } from './board'
+import { Window } from './Window'
 
 /** In fractions of the board's size */
 type CursorPosition = { x: number; y: number; isScripted: boolean }
@@ -15,11 +16,11 @@ type Props = {
   name: string
   board: Board
   /** The card that the teammate is moving */
-  carried: string | null
-  ownCursor: CursorPosition | null
+  carried?: string | null
+  ownCursor?: CursorPosition | null
   otherCursor: CursorPosition | null
   otherPerson: string
-  onMove: (id: string, column: number) => void
+  onMove: (move: Move) => void
   onCursor: (cursor: CursorPosition | null) => void
 }
 
@@ -46,27 +47,22 @@ const BoardWindow = forwardRef<HTMLDivElement, Props>(function BoardWindow(props
     setDrag(null)
     const { column } = find(board, drag.id)
     const isClick = Math.hypot(drag.x - drag.startX, drag.y - drag.startY) < DRAG_DISTANCE
-    if (isClick) return onMove(drag.id, (column + 1) % columns.length)
+    if (isClick) return onMove({ id: drag.id, column: (column + 1) % columns.length })
     const target = Math.floor(getPosition(event).x * columns.length)
     const newColumn = Math.max(0, Math.min(columns.length - 1, target))
-    if (newColumn !== column) onMove(drag.id, newColumn)
+    if (newColumn !== column) onMove({ id: drag.id, column: newColumn })
   }
   const onKeyboardClick = (event: React.MouseEvent, id: string) => {
     // `endDrag()` handles the mouse and touch
     if (event.detail > 0) return
-    onMove(id, (find(board, id).column + 1) % columns.length)
+    onMove({ id, column: (find(board, id).column + 1) % columns.length })
   }
 
   return (
-    <div ref={ref} className="window">
-      <div className="window-bar">
-        <span className="window-dots" aria-hidden="true" />
-        <span className="window-title">{name}</span>
-        <span className="window-live">Live</span>
-      </div>
+    <Window ref={ref} name={name}>
       <div
         ref={boardRef}
-        className="board"
+        className="window-body board"
         data-dragging={drag !== null}
         onPointerMove={onPointerMove}
         onPointerLeave={() => onCursor(null)}
@@ -99,6 +95,7 @@ const BoardWindow = forwardRef<HTMLDivElement, Props>(function BoardWindow(props
               type="button"
               className="card"
               style={style as React.CSSProperties}
+              data-crowded={board[column].length > 3}
               data-dragged={isDragged}
               data-carried={carried === id}
               onPointerDown={(event) => startDrag(event, id)}
@@ -115,6 +112,6 @@ const BoardWindow = forwardRef<HTMLDivElement, Props>(function BoardWindow(props
         {otherCursor && <Cursor person={otherPerson} position={otherCursor} />}
         {ownCursor?.isScripted && <Cursor person="self" position={ownCursor} />}
       </div>
-    </div>
+    </Window>
   )
 })

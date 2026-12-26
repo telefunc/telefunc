@@ -1,5 +1,5 @@
 ```ts ts-only hide-menu
-export async function onNewTodo(text: string) {
+export async function onAdd(text: string) {
   await db.insert(todos).values({ text })
 }
 ```

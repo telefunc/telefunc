@@ -1,18 +1,12 @@
 export { BoardDemo }
 
-import React, { useEffect, useRef, useState } from 'react'
-import { sendSignal } from '../signal/signal'
-import { useActive } from '../useActive'
-import { type Board, columns, find, move, startBoard } from './board'
+import React, { useRef, useState } from 'react'
+import { type Move, columns, find, getBoard } from './board'
 import { BoardWindow, type CursorPosition } from './BoardWindow'
-import './demo.css'
+import { TEAMMATE, YOU, useSync } from './useSync'
+import { useTeammate, wait } from './useTeammate'
 
-const YOU = 0
-const TEAMMATE = 1
-const IDLE_TIME = 6000
-
-/** What the teammate does while you only watch */
-const script = [
+const script: Move[] = [
   { id: 'search', column: 2 },
   { id: 'login', column: 1 },
   { id: 'notes', column: 0 },
@@ -21,92 +15,53 @@ const script = [
   { id: 'notes', column: 1 },
 ]
 
-/** Two windows of one app: a change in one reaches the other through the page's background */
 function BoardDemo() {
   const ref = useRef<HTMLDivElement>(null)
-  const windows = [useRef<HTMLDivElement>(null), useRef<HTMLDivElement>(null)]
-  const [boards, setBoards] = useState<Board[]>([startBoard, startBoard])
-  const [cursors, setCursors] = useState<(CursorPosition | null)[]>([null, null])
+  const { windows, send, getVisible } = useSync<Move>()
+  const [yourCursor, setYourCursor] = useState<CursorPosition | null>(null)
+  const [teammateCursor, setTeammateCursor] = useState<CursorPosition | null>(null)
   const [carried, setCarried] = useState<string | null>(null)
-  const lastTouched = useRef(0)
-  const isActive = useActive(ref)
+  const board = getBoard(getVisible(YOU))
+  const teammateBoard = getBoard(getVisible(TEAMMATE))
 
-  const setCursor = (person: number, cursor: CursorPosition | null) => {
-    setCursors((before) => {
-      const next = [...before]
-      next[person] = cursor
-      return next
-    })
-  }
-  const change = async (person: number, id: string, column: number) => {
-    const update = (window: number) => {
-      setBoards((before) =>
-        before.map((board, i) => {
-          if (i !== window) return board
-          return move(board, id, column)
-        }),
-      )
-    }
-    update(person)
-    const [from, to] = [windows[person].current, windows[1 - person].current]
-    if (!from || !to) return
-    await sendSignal(from, to)
-    update(1 - person)
-  }
+  const step = useRef(0)
+  useTeammate(ref, async () => {
+    const move = script[step.current % script.length]
+    step.current++
+    const start = find(teammateBoard, move.id)
+    if (start.column === move.column) return wait(300)
+    setTeammateCursor(getCursorOnCard(start.column, start.row))
+    await wait(900)
+    setCarried(move.id)
+    setTeammateCursor(getCursorOnCard(move.column, 0))
+    send(TEAMMATE, move)
+    await wait(900)
+    setCarried(null)
+    await wait(1700)
+  })
 
-  const latest = useRef({ boards, change })
-  latest.current = { boards, change }
-  useEffect(() => {
-    if (!isActive) return
-    let isStopped = false
-    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-    const play = async () => {
-      await wait(1200)
-      for (let step = 0; !isStopped; step++) {
-        if (Date.now() - lastTouched.current < IDLE_TIME) {
-          await wait(500)
-          continue
-        }
-        const { id, column } = script[step % script.length]
-        const start = find(latest.current.boards[TEAMMATE], id)
-        if (start.column === column) continue
-        setCursor(TEAMMATE, getCursorOnCard(start.column, start.row))
-        await wait(900)
-        if (isStopped) return
-        setCarried(id)
-        setCursor(TEAMMATE, getCursorOnCard(column, 0))
-        latest.current.change(TEAMMATE, id, column)
-        await wait(900)
-        setCarried(null)
-        await wait(1700)
-      }
-    }
-    play()
-    return () => {
-      isStopped = true
-      setCarried(null)
-    }
-  }, [isActive])
-
-  const touch = () => {
-    lastTouched.current = Date.now()
-  }
   return (
-    <div ref={ref} className="board-demo" onPointerMove={touch} onPointerDown={touch} onKeyDown={touch}>
-      {['You', 'Your teammate'].map((name, person) => (
-        <BoardWindow
-          key={name}
-          ref={windows[person]}
-          name={name}
-          board={boards[person]}
-          carried={(person === TEAMMATE && carried) || null}
-          ownCursor={(person === TEAMMATE && cursors[TEAMMATE]) || null}
-          otherCursor={cursors[1 - person]}
-          otherPerson={['teammate', 'you'][person]}
-          onMove={(id, column) => change(person, id, column)}
-          onCursor={(cursor) => setCursor(person, cursor)}
-        />
-      ))}
+    <div ref={ref} className="windows">
+      <BoardWindow
+        ref={windows[YOU]}
+        name="You"
+        board={board}
+        otherPerson="teammate"
+        otherCursor={teammateCursor}
+        onMove={(move) => send(YOU, move)}
+        onCursor={setYourCursor}
+      />
+      <BoardWindow
+        ref={windows[TEAMMATE]}
+        name="Your teammate"
+        board={teammateBoard}
+        carried={carried}
+        ownCursor={teammateCursor}
+        otherPerson="you"
+        otherCursor={yourCursor}
+        onMove={(move) => send(TEAMMATE, move)}
+        onCursor={setTeammateCursor}
+      />
     </div>
   )
 }
