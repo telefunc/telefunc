@@ -57,8 +57,7 @@ function compileCondition(node: Node, resolve: (columnRef: Node) => Column | und
       assert(part)
       return (row, operands) => not(part(row, operands))
     }
-    if (boolop === 'AND_EXPR') return allOf(parts)
-    return (row, operands) => parts.reduce((acc, part) => or(acc, part(row, operands)), FALSE)
+    return boolop === 'AND_EXPR' ? allOf(parts) : anyOf(parts)
   }
   if (node.A_Const) {
     const constant = node.A_Const
@@ -130,8 +129,7 @@ function compileExpression(
     }
     case 'AEXPR_IN': {
       const list = (expr.rexpr.List?.items ?? []) as Node[]
-      const equalities = list.map((item) => comparison('=', left, scalar(item, { as })))
-      const any: Condition = (row, operands) => equalities.reduce((acc, eq) => or(acc, eq(row, operands)), FALSE)
+      const any = anyOf(list.map((item) => comparison('=', left, scalar(item, { as }))))
       return operator === '=' ? any : (row, operands) => not(any(row, operands))
     }
     case 'AEXPR_OP_ANY':
@@ -141,8 +139,7 @@ function compileExpression(
       const items = arrayItems(expr.rexpr)
       if (items) {
         const parts = items.map((item) => comparison(operator, left, scalar(item, { as })))
-        return (row, operands) =>
-          parts.reduce((acc, part) => (isAny ? or : and)(acc, part(row, operands)), isAny ? FALSE : TRUE)
+        return isAny ? anyOf(parts) : allOf(parts)
       }
       const right = scalar(expr.rexpr, { as, form: 'list' })
       if (right.kind !== 'operand') return ALWAYS
@@ -209,8 +206,7 @@ function operandKind(node: Node): string {
 /** `column IN (values)` built from values the matcher derived itself. */
 function inListCondition(column: Column, values: ValueSource[]): Condition {
   const source: ValueSource = { kind: 'column', column }
-  const equalities = values.map((v) => comparison('=', source, v))
-  return (row, operands) => equalities.reduce((acc, eq) => or(acc, eq(row, operands)), FALSE)
+  return anyOf(values.map((v) => comparison('=', source, v)))
 }
 
 function allOf(conditions: Condition[]): Condition {
@@ -218,6 +214,10 @@ function allOf(conditions: Condition[]): Condition {
   if (!first) return ALWAYS
   if (rest.length === 0) return first
   return (row, operands) => conditions.reduce((acc, condition) => and(acc, condition(row, operands)), TRUE)
+}
+
+function anyOf(conditions: Condition[]): Condition {
+  return (row, operands) => conditions.reduce((acc, condition) => or(acc, condition(row, operands)), FALSE)
 }
 
 function mayBeTrue(truth: Truth): boolean {

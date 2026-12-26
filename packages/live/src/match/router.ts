@@ -2,7 +2,7 @@ export { Router }
 
 import { getOrCreate } from 'telefunc/__internal'
 import type { Column } from '../core/catalog.js'
-import { valueKey } from '../core/types.js'
+import { keyOf, valueKey } from '../core/types.js'
 import type { Row, Change } from '../core/vocabulary.js'
 import type { LiveRead } from './liveRead.js'
 import type { OperandValue } from './operands.js'
@@ -159,10 +159,4 @@ function rowsOf(change: Change): Row[] {
     case 'schema':
       return []
   }
-}
-
-function keyOf(text: string | null | undefined, column: Column): string | null | undefined {
-  if (text === null) return null
-  if (text === undefined) return undefined
-  return valueKey(text, column)
 }

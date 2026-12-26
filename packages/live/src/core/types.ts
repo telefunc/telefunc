@@ -1,4 +1,4 @@
-export { compareValues, valueKey, tupleKey, hasCanonicalText, likeable, compareAlike, paramText, foldAscii }
+export { compareValues, valueKey, keyOf, tupleKey, hasCanonicalText, likeable, compareAlike, paramText, foldAscii }
 export { isJson, memberText, MEMBER_TEXT }
 export type { HiddenValue }
 
@@ -99,6 +99,11 @@ function valueKey(text: string, column: Column): string | undefined {
   return semanticsOf(column).key(text, column)
 }
 
+/** `valueKey()` of a value that may be `NULL`, its own key, or unknown. */
+function keyOf(text: HiddenValue, column: Column): HiddenValue {
+  return typeof text === 'string' ? valueKey(text, column) : text
+}
+
 function hasCanonicalText(column: Column): boolean {
   return semanticsOf(column).canonical(column)
 }
@@ -120,8 +125,7 @@ function asText(column: Column): boolean {
 function tupleKey(columns: readonly Column[], texts: readonly HiddenValue[]): string | undefined {
   const keys: (string | null)[] = []
   for (const [i, column] of columns.entries()) {
-    const text = texts[i]
-    const key = text === null ? null : text === undefined ? undefined : valueKey(text, column)
+    const key = keyOf(texts[i], column)
     if (key === undefined) return undefined
     keys.push(key)
   }

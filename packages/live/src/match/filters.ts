@@ -262,10 +262,11 @@ function routeOf(conjunct: Node, resolve: (ref: Node) => Column | undefined, ope
       ? undefined
       : { kind: 'values', column, values: [{ kind: 'operand', index }], derived: false }
   }
-  const items =
-    expr.kind === 'AEXPR_IN' ? expr.rexpr.List?.items : expr.kind === 'AEXPR_OP_ANY' && arrayItems(expr.rexpr)
+  let items: Node[] | undefined
+  if (expr.kind === 'AEXPR_IN') items = expr.rexpr.List?.items
+  else if (expr.kind === 'AEXPR_OP_ANY') items = arrayItems(expr.rexpr)
   if (items) {
-    const indexes = (items as Node[]).map((item) => operand(item)).filter((index) => index !== undefined)
+    const indexes = items.map((item) => operand(item)).filter((index) => index !== undefined)
     if (indexes.length < items.length) return undefined
     return { kind: 'values', column, values: indexes.map((index) => ({ kind: 'operand', index })), derived: false }
   }

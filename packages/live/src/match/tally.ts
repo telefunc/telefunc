@@ -2,7 +2,7 @@ export { Tally }
 
 import { getOrCreate } from 'telefunc/__internal'
 import type { Column } from '../core/catalog.js'
-import { compareValues, tupleKey, valueKey, type HiddenValue } from '../core/types.js'
+import { compareValues, keyOf, tupleKey, valueKey, type HiddenValue } from '../core/types.js'
 import { PRECISION_BUDGET, type Row, type Rows } from '../core/vocabulary.js'
 import { assert } from '../util/assert.js'
 import { and, FALSE, isTrue, mayBeTrue, not, NULL, or, satisfies, TRUE, type Truth } from './condition.js'
@@ -387,7 +387,6 @@ function mayHave(row: Row, columns: Column[], texts: (string | null)[]): boolean
     const column = columns[i]
     assert(column)
     const a = row[column.name]
-    if (a === undefined) return true
-    return a === null || b === null ? a === b : valueKey(a, column) === valueKey(b, column)
+    return a === undefined || keyOf(a, column) === keyOf(b, column)
   })
 }

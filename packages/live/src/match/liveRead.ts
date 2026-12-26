@@ -2,7 +2,7 @@ export { LiveRead }
 
 import { getOrCreate } from 'telefunc/__internal'
 import type { Column } from '../core/catalog.js'
-import { compareValues, paramText, tupleKey, valueKey, type HiddenValue } from '../core/types.js'
+import { compareValues, keyOf, paramText, tupleKey, valueKey, type HiddenValue } from '../core/types.js'
 import { PRECISION_BUDGET, type Change, type Row, type Rows } from '../core/vocabulary.js'
 import { assert } from '../util/assert.js'
 import { isTrue, mayBeTrue } from './condition.js'
@@ -382,10 +382,7 @@ function rowKey(columns: { column: Column }[], row: Row): string | undefined {
 /** The keys of one hidden column's values in `rows`. */
 function keysOf(rows: HiddenValue[][], hidden: number, column: Column | undefined): Set<string | null | undefined> {
   const keys = new Set<string | null | undefined>()
-  for (const row of rows) {
-    const text = row[hidden]
-    keys.add(text === null ? null : text !== undefined && column ? valueKey(text, column) : undefined)
-  }
+  for (const row of rows) keys.add(column && keyOf(row[hidden], column))
   return keys
 }
 
