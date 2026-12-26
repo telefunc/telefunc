@@ -54,6 +54,8 @@ function TodoList({ userId }: { userId: number }) {
 
 That's it: each `onAddTodo(text)` call refetches this user's list on every client showing it. Adding a todo for someone else leaves this list alone, and every refetch runs `onGetTodos()` again with your <Link href="/permissions">permission checks</Link>.
 
+> A live telefunction runs again whenever its data changes, so keep it read-only. Use separate telefunctions to write data or create <Link href="/channel">channels</Link> and <Link href="/room">rooms</Link>.
+
 The same read with Kysely and Prisma 8:
 
 ```ts
