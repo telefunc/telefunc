@@ -1,5 +1,7 @@
 export { livePrisma }
 export type { LivePrisma }
+// Declaration files name a read's type from the entry it came through.
+export type { Live } from '../live/live.js'
 
 import type * as Prisma from '@prisma/orm-sqlite/orm-client'
 import { assertUsage } from '../util/assert.js'
@@ -44,12 +46,13 @@ type LivePrisma<TDb extends PrismaClient> = WithLiveModels<TDb, 'sqlite'>
  * return db.orm.Todo.where({ userId }).live() // Promise<Live<Todo[]>>
  * ```
  */
-function livePrisma<TDb extends PrismaClient>(db: TDb, path: string, options: LiveOptions = {}): LivePrisma<TDb> {
+function livePrisma<TDb extends PrismaClient>(db: TDb, path: string, options?: LiveOptions): LivePrisma<TDb>
+function livePrisma(db: PrismaClient, path: string, options: LiveOptions = {}): object {
   assertUsage(
     typeof path === 'string',
     "livePrisma(db, path) takes the path given to sqlite({ contract, path }). On Postgres, import livePrisma from '@telefunc/live/prisma/postgres'.",
   )
   liveDatabaseOfFile(path, options)
   withLiveCollections(db)
-  return db as LivePrisma<TDb>
+  return db
 }

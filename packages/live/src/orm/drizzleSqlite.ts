@@ -1,5 +1,7 @@
 export { liveDrizzle }
 export type { LiveDrizzle }
+// Declaration files name a read's type from the entry it came through.
+export type { Live } from '../live/live.js'
 
 import { assertUsage } from '../util/assert.js'
 import { isSqliteClient, liveSqliteOf } from '../drivers/sqlite.js'

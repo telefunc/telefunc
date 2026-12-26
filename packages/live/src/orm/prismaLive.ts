@@ -33,15 +33,11 @@ type PrismaClient = {
 }
 
 /** `T`, with `.live()` at the end of its models' collections, its transactions' too. */
-type WithLiveModels<T, Target> = T extends { orm: infer Orm }
-  ? Omit<T, 'orm' | 'transaction'> & { readonly orm: LiveOrm<Orm, Target> } & (T extends {
-        transaction(run: (tx: infer Tx) => PromiseLike<any>, ...options: infer Options): Promise<any>
-      }
-        ? {
-            transaction<R>(run: (tx: WithLiveModels<Tx, Target>) => PromiseLike<R>, ...options: Options): Promise<R>
-          }
-        : {})
-  : T
+type WithLiveModels<T, Target> = Omit<T, 'orm' | 'transaction'> & {
+  readonly orm: LiveOrm<T extends { orm: infer Orm } ? Orm : never, Target>
+} & (T extends { transaction(run: (tx: infer Tx) => PromiseLike<any>, ...options: infer Options): Promise<any> }
+    ? { transaction<R>(run: (tx: WithLiveModels<Tx, Target>) => PromiseLike<R>, ...options: Options): Promise<R> }
+    : {})
 /** `db.orm`: by namespace on Postgres, the models themselves on SQLite. */
 type LiveOrm<Orm, Target> = {
   [K in keyof Orm]: Orm[K] extends HasRow<Target> ? LiveCollection<Orm[K], Target> : LiveModels<Orm[K], Target>

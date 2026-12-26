@@ -1,5 +1,7 @@
 export { livePrisma }
 export type { LivePrisma }
+// Declaration files name a read's type from the entry it came through.
+export type { Live } from '../live/live.js'
 
 import type * as Prisma from '@prisma/orm-postgres/orm-client'
 import { assertUsage } from '../util/assert.js'
@@ -44,16 +46,13 @@ type LivePrisma<TDb extends PrismaClient> = WithLiveModels<TDb, 'postgres'>
  * return db.orm.public.Todo.where({ userId }).live() // Promise<Live<Todo[]>>
  * ```
  */
-function livePrisma<TDb extends PrismaClient>(
-  db: TDb,
-  pool: PostgresClient,
-  options: LiveOptions = {},
-): LivePrisma<TDb> {
+function livePrisma<TDb extends PrismaClient>(db: TDb, pool: PostgresClient, options?: LiveOptions): LivePrisma<TDb>
+function livePrisma(db: PrismaClient, pool: PostgresClient, options: LiveOptions = {}): object {
   assertUsage(
     isPostgresClient(pool),
     "livePrisma(db, pool) takes the pg.Pool given to postgres({ contract, pg: pool }). On SQLite, import livePrisma from '@telefunc/live/prisma/sqlite'.",
   )
   livePostgresOf(pool, options)
   withLiveCollections(db)
-  return db as LivePrisma<TDb>
+  return db
 }

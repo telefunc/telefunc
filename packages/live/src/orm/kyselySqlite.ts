@@ -1,5 +1,7 @@
 export { liveKysely }
 export type { LiveTables }
+// Declaration files name a read's type from the entry it came through.
+export type { Live } from '../live/live.js'
 
 import type { Kysely } from 'kysely'
 import { assertUsage } from '../util/assert.js'
