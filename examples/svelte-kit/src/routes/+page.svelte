@@ -1,7 +1,7 @@
 <script>
 import Counter from './Counter.svelte'
-/** @type {import('./$types').PageData} */
-export let data
+/** @type {import('./$types').PageProps} */
+let { data } = $props()
 </script>
 
 <h1>Welcome to SvelteKit</h1>
