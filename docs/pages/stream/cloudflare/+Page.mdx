@@ -89,34 +89,6 @@ The first run writes the types of your Worker, such as `Env`, to `.cloudflare/ty
 
 If your functions only take and return data, or streams such as an `async function*`, you don't need the Durable Object. See <Link href="/serve" />.
 
-## Without Vite
-
-If [Wrangler](https://developers.cloudflare.com/workers/wrangler/) bundles your Worker, pass your functions to Telefunc:
-
-```ts
-// worker.ts
-// Environment: server
-
-import { Telefunc } from 'telefunc/cloudflare'
-import { telefunctions } from './telefunctions'
-
-const telefunc = new Telefunc({ telefunctions })
-```
-
-```jsonc
-// wrangler.jsonc
-{
-  "name": "my-app",
-  "main": "./worker.ts",
-  "compatibility_date": "2026-12-17",
-  "migrations": [
-    { "tag": "v1", "new_sqlite_classes": ["TelefuncDurableObject"] }
-  ]
-}
-```
-
-The rest of `worker.ts` stays as it is above. How to write `telefunctions` and call them is in <Link href="/install#without-transformer" />.
-
 ## Context
 
 Tell your functions who's calling, for <Link href="/getContext">`getContext()`</Link>:
