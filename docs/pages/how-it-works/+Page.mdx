@@ -9,7 +9,7 @@ You import a server function in the browser, and it works. Here's what happens i
   <!-- Environment: client -->
 
   <script type="module">
-    import { hello } from './hello.telefunc.js';
+    import { hello } from './hello.telefunc';
 
     const { message } = await hello('Eva')
     console.log(message) // Prints 'Welcome Eva'
@@ -55,7 +55,7 @@ When the browser runs `hello('Eva')`:
    }
    ```
 
-2. <Link href="/Telefunc">Telefunc on your server</Link> checks the arguments against your types, runs the function, and answers:
+2. <Link href="/Telefunc">Telefunc on your server</Link> checks the arguments against your types (in production), runs the function, and answers:
 
    ```json
    {
@@ -69,7 +69,7 @@ If the function <Link href="/Abort">throws `Abort()`</Link>, the call throws in 
 
 ## When it stays in sync
 
-Return something live, such as a <Link href="/room">room</Link> or a <Link href="/stream">stream</Link>, and Telefunc keeps a connection open for it. You don't open or close it yourself, and it's restored when the network comes back. See <Link href="/stream" />.
+Return something live, such as a <Link href="/room">room</Link> or a <Link href="/yjs">shared document</Link>, and Telefunc keeps a connection open for it. You don't open or close it yourself, and it's restored when the network comes back. To choose what to return, see <Link href="/stream" />.
 
 ### Next
 

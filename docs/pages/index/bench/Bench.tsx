@@ -10,7 +10,7 @@ const calls = [
     call: 'onRemoveGrocery(7)',
     who: 'Signed in',
     title: 'It runs.',
-    text: 'The number is a number and there’s a user, so your code does its job.',
+    text: 'The type is right and someone is signed in, so your code runs.',
   },
   {
     id: 'abort',
@@ -24,7 +24,7 @@ const calls = [
     call: 'onRemoveGrocery("all")',
     who: 'Signed in, wrong type',
     title: 'It never reaches your code.',
-    text: 'You wrote id: number. Telefunc checks it at runtime as well, and refuses anything else.',
+    text: 'You wrote id: number. In production, Telefunc checks that too, and refuses anything else.',
   },
 ]
 

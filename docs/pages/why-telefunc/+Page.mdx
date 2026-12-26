@@ -31,8 +31,7 @@ With Telefunc you write the button and the function it calls:
   import { onMarkAllDone } from './MarkAllDone.telefunc.js'
 
   function MarkAllDone() {
-    // () => Promise<void>
-    const onClick = onMarkAllDone
+    const onClick = () => onMarkAllDone()
 
     return (
       <button onClick={onClick}>
@@ -66,10 +65,9 @@ A telefunction sits next to the component that calls it:
     ├── components
     │  ├── todos
     │  │  ├── AddTodo.tsx
-    │  │  ├── MarkAllDone.tsx
-    │  │  ├── todos.telefunc.ts
+    │  │  ├── AddTodo.telefunc.ts
     │  │  ├── TodoList.tsx
-    │  │  └── Todos.tsx
+    │  │  └── TodoList.telefunc.ts
     │  ├── ...
     ├── server
     │  └── entry.ts // Attach `telefunc` to server

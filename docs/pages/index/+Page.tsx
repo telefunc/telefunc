@@ -74,7 +74,10 @@ const plumbing = [
   },
   { title: 'Validation', text: 'Arguments are checked at runtime against the types you already wrote.' },
   { title: 'Transport', text: 'HTTP, SSE or WebSocket: Telefunc picks the one each call needs.' },
-  { title: 'Lost connections', text: 'When the train leaves the tunnel, the app reconnects and catches up.' },
+  {
+    title: 'Lost connections',
+    text: 'When the train leaves the tunnel, rooms and live queries reconnect and catch up.',
+  },
   { title: 'Slow readers', text: 'A fast server waits for a slow phone. Backpressure is built in.' },
   {
     title: 'Growing',

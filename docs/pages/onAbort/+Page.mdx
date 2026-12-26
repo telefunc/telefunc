@@ -32,7 +32,7 @@ export async function someTelefunction() {
 import { onAbort } from 'telefunc/client'
 
 onAbort((error) => {
-  const { code } = error.abortValue as { code: string }
+  const { code } = (error.abortValue ?? {}) as { code?: string }
   if (code === 'unauthenticated') {
     // Redirect user to login page
     window.location.href = '/login'

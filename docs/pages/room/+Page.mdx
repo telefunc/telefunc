@@ -5,7 +5,7 @@ import { TelefuncStreamBeta } from '../../components'
 
 <TelefuncStreamBeta />
 
-Some things matter only while people are together: who's here, where their cursors are, what they just said. A room holds that for you. Join it, and everyone sees you; close the tab, and you're gone.
+Some things matter only while people are together: who's here, where their cursors are, what they just said. A room carries that for you. Join it, and everyone sees you; close the tab, and you're gone.
 
 ## Install
 
@@ -52,7 +52,7 @@ const me = await room.join({ meta: { name: 'Alice' } })
 await me.publish({ text: 'hello' })
 ```
 
-That's it. Open the page in two tabs, and each one prints what the other says.
+That's it. Open the page in a second tab, and the first one prints `Alice hello` again.
 
 - **To watch without taking part,** skip `join()`.
 - **What you don't allow is refused.** Here, the page can join and publish, and nothing else. See <Link href="#control-who-can-join-and-post" />.

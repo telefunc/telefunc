@@ -17,9 +17,9 @@ const redirects = {
   '/initial-page-data': '/initial-data',
   '/transformer': '/how-it-works',
   '/RPC': '/schemaless#rpc',
-  '/RPC-vs-GraphQL-REST': '/schemaless#rpc-vs-graphql-rest',
-  '/event-based': '/best-practices#event-based-architecture',
+  '/RPC-vs-GraphQL-REST': '/schemaless',
+  '/event-based': '/best-practices',
   '/abort-vs-error': '/error-handling#error-flows',
   '/form-validation': '/validation',
-  '/multiple-clients': '/best-practices#multiple-clients',
+  '/multiple-clients': '/best-practices#several-apps',
 } as const satisfies Config['redirects']

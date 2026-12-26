@@ -31,7 +31,7 @@ const examples = [
     Server: LiveServer,
     Client: LiveClient,
     Screens: () => <GroceryScreens isLive />,
-    hint: 'One word more, and Ben sees it too. Take him offline: he catches up when he’s back.',
+    hint: 'With .live(), Ben sees it too. Take him offline: he catches up when he’s back.',
   },
   {
     id: 'room',

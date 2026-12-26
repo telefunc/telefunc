@@ -1,6 +1,6 @@
 import { Link } from '@brillout/docpress'
 
-Your telefunctions are public: anyone can call them, also without your UI. So each one starts by checking who's calling, and a permission is an `if`:
+Your telefunctions are public: anyone can call them, even without your UI. So each one starts by checking who's calling, and a permission is an `if`:
 
 ```ts
 // TodoItem.telefunc.ts
@@ -44,7 +44,7 @@ Then call it where you need it:
 
 import { getUser } from '../auth/getUser'
 
-export function onTextChange(id: string, text: string) {
+export async function onTextChange(id: string, text: string) {
   const user = getUser()
   /* ... */
 }
@@ -78,7 +78,6 @@ export async function onTextChange(todoId, text) {
   )
 
   if (!todo) {
-    // Technically 403, but can be used for any rejection
     throw Abort({ code: 'invalid_id' })
   }
 
@@ -103,7 +102,7 @@ In the browser, react to all refused calls in one place with <Link href="/onAbor
 import { onAbort } from 'telefunc/client'
  
 onAbort((err) => {
-  if (err.abortValue.code === 'unauthenticated') {
+  if (err.abortValue?.code === 'unauthenticated') {
     // Redirect user to login page
     window.location.href = '/login'
   }
@@ -127,7 +126,6 @@ import { getContext, Abort } from 'telefunc'
 export async function onNewTodo(text) {
   const { user } = getContext()
   if (!user) {
-    // Code tells frontend to redirect to /login
     return { code: 'unauthenticated' } // [!code ++]
     throw Abort({ code: 'unauthenticated' }) // [!code --]
   }

@@ -13,15 +13,13 @@ A file is an argument like any other. Pass the [`File`](https://developer.mozill
 // FileUpload.telefunc.ts
 // Environment: server
 
-import fs from 'node:fs'
+import { writeFile } from 'node:fs/promises'
 
 export async function onUpload(file: File, description: string) {
-  // Stream to disk — constant memory, no matter the file size
-  const writable = fs.createWriteStream(`./uploads/${file.name}`)
-  for await (const chunk of file.stream()) {
-    writable.write(chunk)
-  }
-  writable.end()
+  // Choose the file name yourself: `file.name` comes from the browser
+  const path = `./uploads/${crypto.randomUUID()}`
+  // Written piece by piece, so large files don't fill your memory
+  await writeFile(path, file.stream())
 
   console.log(`Saved ${file.name} (${file.size} bytes): ${description}`)
 }
@@ -61,21 +59,19 @@ Combine file upload with a <Link href="/stream#callback">callback</Link> to repo
 // Upload.telefunc.ts
 // Environment: server
 
-import fs from 'node:fs'
+import { appendFile } from 'node:fs/promises'
 
 export async function onUpload(file: File, onProgress: (percent: number) => void) {
   const total = file.size
   let loaded = 0
 
-  const dest = fs.createWriteStream(`./uploads/${file.name}`)
+  const path = `./uploads/${crypto.randomUUID()}`
 
   for await (const chunk of file.stream()) {
-    dest.write(chunk)
+    await appendFile(path, chunk)
     loaded += chunk.byteLength
     onProgress(Math.round((loaded / total) * 100))
   }
-
-  dest.end()
 }
 ```
 

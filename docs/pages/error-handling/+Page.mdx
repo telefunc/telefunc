@@ -1,9 +1,8 @@
 import { Link } from '@brillout/docpress'
 
-A call can go wrong in three ways: the user made a mistake, your code has a bug, or the network is gone. Each has its own place.
- - To block unauthorized access, see: <Link href="/permissions">Permissions</Link>
- - To handle invalid telefunction arguments, see: <Link href="/validation">Validation</Link>
- - To install error tracking, see: <Link href="/onBug"><code>onBug()</code></Link>
+A call can go wrong in three ways: the user made a mistake, your code has a bug, or the network is gone. This page shows what to do about each.
+
+To refuse a call because of who's calling, see <Link href="/permissions" />.
 
 > To prevent leaking sensitive information, Telefunc never forwards unexpected server errors to the client.
 
@@ -25,7 +24,11 @@ A call can go wrong in three ways: the user made a mistake, your code has a bug,
 
 To handle expected errors (e.g., `"Email exists"`) gracefully, just return early with an error message. Add a flag to easily discriminate the return type.
 
-If a telefunction throws an uncaught exception, then <Link href="/onBug" /> is called. Catch the error and return early or `throw Abort(errorData)` to send information back to the client. To avoid leaking sensitive information, Telefunc doesn't send the original `Error` object to the frontend.
+If your function throws any other error, it's a bug, and <Link href="/onBug" /> is called on your server. To tell the browser more about it, catch the error, then return something or `throw Abort(errorData)`.
+
+### Refused arguments
+
+If the arguments don't match your types, the call throws a `ShieldValidationError` in the browser, with status `422`. Your UI doesn't make such calls, so there's usually nothing to handle. See <Link href="/validation" />.
 
 ### Network errors
 
@@ -52,7 +55,8 @@ If `throw Abort(abortValue)` interrupts a telefunction call, the telefunction ca
           // The telefunction ran `throw Abort(abortValue)`
           console.log(err.abortValue)
         } else {
-          console.log(err.message) // Prints 'Internal Server Error'
+          // A bug on the server, refused arguments, or no network
+          console.log(err.message)
           // E.g. show a popup "Something went wrong. Try again (later)."
         }
       }

@@ -9,13 +9,12 @@ Pick your stack. Each page takes a few minutes:
 - <Link href="/next">Next.js</Link>
 - <Link href="/svelte-kit">SvelteKit</Link>
 - <Link href="/vike">Vike</Link>
-- <Link href="/nuxt">Nuxt</Link>
 - <Link href="/react-router">React Router</Link>
-- <Link href="/nestjs">NestJS</Link>
-- <Link href="/react-native">React Native</Link>
 - <Link href="/Telefunc">Hono, Express, Fastify, Bun, Deno, Cloudflare Workers, or your own server</Link>
 
-> Using another bundler, or none? See <Link href="/install" />.
+There are also examples for <Link href="/nuxt">Nuxt</Link> and <Link href="/react-native">React Native</Link>. With <Link href="/nestjs">NestJS</Link>, or without a bundler, you call your functions through <Link href="/createClient">`createClient()`</Link>.
+
+> Using another bundler? See <Link href="/install" />.
 
 ## Your first function
 
@@ -31,7 +30,7 @@ export async function onNewTodo(text: string) {
 }
 ```
 
-It runs on your server, so it can use your database and your secrets. We call it a *telefunction*.
+It runs on your server, so it can use your database and your secrets. It's always an `async` function, and we call it a *telefunction*.
 
 Now import it in the browser, and call it:
 
@@ -109,14 +108,14 @@ const onSubmit = async (text) => {
 ```
 :::
 
-That's it: no route, no `fetch()`, and no types to copy. Rename `text` to `title`, or return something else, and your editor shows you what to change.
+That's it: no route, no `fetch()`, and no types to copy. Change what it takes or returns, and your editor shows you what to update.
 
 > Name it after what happened in the UI, such as `onNewTodo`. Write one for each thing your UI does, and it stays small. See <Link href="/best-practices" />.
 
 ## Say who may call it
 
 <Warning>
-  **Telefunctions are public.** Anyone can call them, also without your UI. Check who's calling at the top of the function.
+  **Telefunctions are public.** Anyone can call them, even without your UI. Check who's calling at the top of the function.
 </Warning>
 
 Tell Telefunc who's signed in, once, where you added it to your server:
@@ -132,6 +131,8 @@ const response = await telefunc.serve({
   },
 })
 ```
+
+> On Cloudflare Workers, pass it to `new Telefunc()`. See <Link href="/stream/cloudflare#context" />.
 
 Then read it in any telefunction with <Link href="/getContext">`getContext()`</Link>, and refuse the call with <Link href="/Abort">`throw Abort()`</Link>:
 
@@ -156,7 +157,7 @@ A permission is an `if`. To send people to your login page, or to share a check 
 
 ## What about wrong arguments?
 
-You wrote `text: string`, and Telefunc checks it when the function is called. A call with a number never reaches your code. See <Link href="/validation" />.
+You wrote `text: string`, and in production Telefunc checks it on every call. A call with a number never reaches your code. See <Link href="/validation" />.
 
 Your own rules are plain code:
 

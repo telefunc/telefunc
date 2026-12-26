@@ -23,7 +23,7 @@ Each thing you see comes from one function on the server:
 End the query with `.live()`:
 
 ```ts ts-only
-// worker.ts
+// src/worker.ts
 // Environment: server
 
 getTasks: shield(z.string(), (boardId) =>
@@ -34,7 +34,7 @@ getTasks: shield(z.string(), (boardId) =>
 Read it with TanStack Query:
 
 ```ts ts-only
-// useBoard.ts
+// src/useBoard.ts
 // Environment: client
 
 const { data } = useQuery({
@@ -46,7 +46,7 @@ const { data } = useQuery({
 That's it. Moving a card is an ordinary write, with nothing about realtime in it, and every open board still updates:
 
 ```ts ts-only
-// worker.ts
+// src/worker.ts
 // Environment: server
 
 moveTask: shield(
@@ -62,7 +62,7 @@ moveTask: shield(
 Join a room on the server, and return it:
 
 ```ts ts-only
-// worker.ts
+// src/worker.ts
 // Environment: server
 
 joinBoard: shield(z.string(), async (boardId) => {
@@ -76,7 +76,7 @@ joinBoard: shield(z.string(), async (boardId) => {
 In the browser, share your cursor and draw everyone's:
 
 ```ts ts-only
-// Presence.tsx
+// src/Presence.tsx
 // Environment: client
 
 const { room, me } = await api.joinBoard(boardId)
@@ -89,7 +89,7 @@ room.onPresence((people) => drawCursors(people))
 Return a Yjs document. Everyone who opens the same card gets the same one:
 
 ```ts ts-only
-// worker.ts
+// src/worker.ts
 // Environment: server
 
 openTask: shield(z.string(), async (id) => {

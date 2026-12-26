@@ -33,8 +33,6 @@ Name a telefunction after what happened: `onNewTodo`, `onMarkAllDone`. The name 
 
 Put `TodoList.telefunc.ts` next to `TodoList.tsx`. When one changes, the other is right there. Deploy both together, so they always match.
 
-> If someone still has the old version open while you deploy, see <Link href="/warning/version-mismatch" />.
-
 A `.telefunc.ts` file exports telefunctions only. Put what both sides share in another file:
 
 ```ts
@@ -46,7 +44,7 @@ export const isValidEmail = (email: string) => /^\S+@\S+\.\S+$/.test(email)
 ## Check who's calling, first
 
 <Warning>
-  Telefunctions are public: anyone can call them, also without your UI.
+  Telefunctions are public: anyone can call them, even without your UI.
 </Warning>
 
 Start each one with its permission check, and move a check you repeat into a function. See <Link href="/permissions" />.

@@ -16,6 +16,7 @@ npm install @telefunc/redis ioredis
 Point every Telefunc server at the same Redis 5 or later:
 
 ```ts
+// server.ts
 // Environment: server
 
 import IORedis from 'ioredis'
@@ -25,9 +26,9 @@ const redis = new IORedis('redis://localhost:6379')
 installRedis(redis)
 ```
 
-That's it. Two things to set up around it:
+That's it: call it in your server entry, before you use a room or a broadcast. Two things to set up around it:
 
-- **Redis:** set `maxmemory-policy noeviction`, because rooms live there.
+- **Redis:** set `maxmemory-policy noeviction`, because Redis stores your rooms.
 - **Your load balancer:** turn on <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>, so a browser comes back to the same server.
 
 ### Options
@@ -72,6 +73,7 @@ redis-cli ACL SETUSER telefunc on '>your-password' '~tf:*' resetchannels '&tf:*'
 Then connect as that user, with the same prefix:
 
 ```ts
+// server.ts
 // Environment: server
 
 import IORedis from 'ioredis'
