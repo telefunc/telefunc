@@ -9,6 +9,9 @@
     "directory": "packages/live"
   },
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "telefunc": {
     "server": "@telefunc/live",
     "client": "@telefunc/live/wire"
