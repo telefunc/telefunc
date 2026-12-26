@@ -23,6 +23,13 @@ function pluginDev(): Plugin[] {
           }
         },
       },
+      configEnvironment: {
+        handler(name) {
+          // Nitro runs the server in a worker, which finds the telefunctions only if Vite transforms Telefunc
+          if (name !== 'nitro') return
+          return { resolve: { noExternal: ['telefunc', /^@telefunc\//] } }
+        },
+      },
       configResolved: {
         async handler(config) {
           isCloudflarePlugin = config.plugins.some((p) => p.name === 'vite-plugin-cloudflare')
