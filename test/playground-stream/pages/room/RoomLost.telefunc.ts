@@ -1,7 +1,7 @@
 export { onRoomToLoseFrom, onLoseLeave, onLoseMeta, onLoseClose }
 
 import { Room, type LocalParticipant } from '@telefunc/room'
-import { anyoneCanJoin } from '../../anyone-can-join'
+import { allowAll } from '../../allow-all'
 import { addBackendFault } from '../../failing-backend'
 import { entryOf, present } from '../../../checked'
 
@@ -11,7 +11,7 @@ const members = new Map<string, LocalParticipant[]>()
 async function onRoomToLoseFrom(roomId: string) {
   await Room.create(roomId)
   members.set(roomId, [await Room.join(roomId, { meta: { name: 'Stays' } })])
-  return anyoneCanJoin(await Room.get(roomId))
+  return allowAll(await Room.get(roomId))
 }
 
 /** The store drops the next message on the room's lanes. */

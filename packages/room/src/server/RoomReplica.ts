@@ -82,7 +82,7 @@ type RoomReplicaOptions = {
  *  Cloudflare, a session DO holds its own. The replica holds the model, the lanes planned
  *  from the wants of the handles' holders, the demand, the lease that hosts the members
  *  and pages the handles hold, and the heartbeat that renews the lease and checks the
- *  authority again. Each handle keeps its guards, its tail, the stubs it opened and its
+ *  authority again. Each handle keeps its permissions, its tail, the stubs it opened and its
  *  listeners. A replica that no handle observes, owns a member through or tails runs no
  *  heartbeat and holds no lane; it lives while a handle holds it. */
 class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner {

@@ -3,7 +3,7 @@ export { roomConfig } from './server/common/config.js'
 export type { RoomConfig } from './server/common/config.js'
 // `Room` is both the statics object and the instance type: one export carries both meanings.
 export { Room } from './server/lazyRoom.js'
-export type { ParticipantInfo, RoomGuards } from './server/roomStatics.js'
+export type { ParticipantInfo } from './server/roomStatics.js'
 export { RoomError } from './shared/RoomError.js'
 export type { RoomErrorCode } from './shared/RoomError.js'
 export type {
@@ -21,11 +21,12 @@ export type {
   RemoteParticipant,
   TrackDemand,
   Sender,
-  SendGuard,
-  PublishGuard,
-  MetaGuard,
-  PresenceGuard,
-  JoinGuard,
+  RoomPermissions,
+  JoinRule,
+  PublishRule,
+  SendRule,
+  MetaRule,
+  PresenceRule,
   AfterPublishHook,
   AfterSendHook,
   AfterJoinHook,

@@ -4,13 +4,14 @@
 // - A `Room.publish()`, a `Room.send()` or a participant's `send()` of data, or a `Room.removeParticipant()` with a
 //   reason, over the size the store commits: refused before the call's first write, also where finding the participant
 //   would reap a lapsed lease.
-// - A participant's `send()` delivers the message its send guard let through; one the guard made over the size is
-//   refused before its commit's first write.
+// - A page's `send()` delivers the message the room's `send` rule let through; one the rule made over the size is refused
+//   before its commit's first write.
 import type { Redis } from 'ioredis'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
-import { Abort, BackendError } from 'telefunc'
+import { BackendError } from 'telefunc'
 import { Room } from '@telefunc/room'
 import { cellSelection } from '@telefunc/room/backend'
+import { atPage } from '../test/page.js'
 import { atAnotherServer, hostingLease, joinedByAnotherServer, lapsedLease } from '../test/servers.js'
 import { changedKeys, endReached, reached, runs, snapshot, STORES, until } from '../test/stores.js'
 import { headKey } from './keys.js'
@@ -268,54 +269,53 @@ describe.runIf(runs)('Room.send() by identity of a tab that hosts and one on a l
   }
 })
 
-describe.runIf(runs)("a participant's send() over the size, refused by its send guard too", () => {
+describe.runIf(runs)("a page's send() over the size, refused by its `send` rule too", () => {
   for (const [i, store] of STORES.entries()) {
-    it(`${store.name}: to a participant in the view, found with no store lookup, is refused for its size before its guard runs`, async () => {
+    it(`${store.name}: to a participant in the view, found with no store lookup, is refused for its size before its rule runs`, async () => {
       const admin = await reached(store)
       const id = `participant-send-guarded-${i}`
       const room = await Room.create(id)
-      let guarded = 0
-      Room.guard(room, {
-        anyoneCanJoin: true,
-        onBeforeSend: () => {
-          guarded++
-          throw Abort('Test: the guard refuses every send')
+      let asked = 0
+      Room.allow(room, {
+        send: () => {
+          asked++
+          return false
         },
       })
-      const sender = await room.join()
+      const sender = await atPage(await room.join())
       const recipient = (await room.join()).id
       const lookups = countLookups(recipient)
       const oversized = await sender.send(recipient, LARGE).then(() => 'resolved', told)
       vi.restoreAllMocks()
-      const guardedBefore = guarded
+      const askedBefore = asked
       const fitting = await sender.send(recipient, 'small').then(() => 'resolved', told)
       await Room.close(id)
       admin.disconnect()
 
-      expect({ oversized, lookups: lookups.count, guardedBefore, fitting, guarded }).toEqual({
+      expect({ oversized, lookups: lookups.count, askedBefore, fitting, asked }).toEqual({
         oversized: { name: 'ChannelOverflowError', code: 'none', outcome: 'none' },
         lookups: 0,
-        guardedBefore: 0,
-        fitting: { name: 'Abort', code: 'none', outcome: 'none' },
-        guarded: 1,
+        askedBefore: 0,
+        fitting: { name: 'RoomError', code: 'none', outcome: 'none' },
+        asked: 1,
       })
     }, 60_000)
   }
 })
 
-describe.runIf(runs)("a participant's send() whose send guard changes the message", () => {
+describe.runIf(runs)("a page's send() whose `send` rule changes the message", () => {
   for (const [i, store] of STORES.entries()) {
-    it(`${store.name}: delivers the message the guard let through`, async () => {
+    it(`${store.name}: delivers the message the rule let through`, async () => {
       const admin = await reached(store)
       const id = `participant-send-redacted-${i}`
       const room = await Room.create(id)
-      Room.guard(room, {
-        anyoneCanJoin: true,
-        onBeforeSend: (_from, _to, data) => {
+      Room.allow(room, {
+        send: (_from, _to, data) => {
           if (typeof data === 'object' && data !== null && 'text' in data) data.text = 'redacted'
+          return true
         },
       })
-      const sender = await room.join()
+      const sender = await atPage(await room.join())
       const recipient = await room.join()
       recipient.listen((data) => data)
       const read = await sender.send(recipient.id, { text: 'private' }, { ack: true })
@@ -325,17 +325,17 @@ describe.runIf(runs)("a participant's send() whose send guard changes the messag
       expect(read).toEqual({ text: 'redacted' })
     }, 60_000)
 
-    it(`${store.name}: one the guard made over the size is refused before its commit's first write, and delivers nothing`, async () => {
+    it(`${store.name}: one the rule made over the size is refused before its commit's first write, and delivers nothing`, async () => {
       const admin = await reached(store)
       const id = `participant-send-grown-${i}`
       const room = await Room.create(id)
-      Room.guard(room, {
-        anyoneCanJoin: true,
-        onBeforeSend: (_from, _to, data) => {
+      Room.allow(room, {
+        send: (_from, _to, data) => {
           if (typeof data === 'object' && data !== null && 'text' in data) data.text = LARGE
+          return true
         },
       })
-      const sender = await room.join()
+      const sender = await atPage(await room.join())
       const recipient = await room.join()
       const delivered: unknown[] = []
       recipient.listen((data) => void delivered.push(data))

@@ -15,7 +15,7 @@ export {
 
 import { BroadcastChannel, Channel } from 'telefunc'
 import { Room, type LocalParticipant } from '@telefunc/room'
-import { anyoneCanJoin } from '../../anyone-can-join'
+import { allowAll } from '../../allow-all'
 import { entryOf } from '../../../checked'
 
 const INSTANCE_ID = process.env.INSTANCE_ID ?? 'local'
@@ -191,7 +191,7 @@ const roomPublishers = new Map<string, Promise<LocalParticipant>>()
 
 /** A room for the page to watch, with the member that will publish on its `bench` track. */
 async function onBenchRoomTrack(roomId: string) {
-  const room = anyoneCanJoin(await Room.getOrCreate(roomId))
+  const room = allowAll(await Room.getOrCreate(roomId))
   if (!roomPublishers.has(roomId)) roomPublishers.set(roomId, room.join({ meta: { name: 'Bench' } }))
   await roomPublishers.get(roomId)
   return { room, instance: INSTANCE_ID }

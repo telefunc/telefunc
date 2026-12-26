@@ -2,12 +2,12 @@ export { onGetChat, onGetMembersChat, onSignIn, onWatchChat, onWhoIsOnline, onGe
 
 import { Abort } from 'telefunc'
 import { Room } from '@telefunc/room'
-import { anyoneCanJoin } from '../../anyone-can-join'
+import { allowAll } from '../../allow-all'
 import { cleanupState } from '../../cleanup-state'
 import { forgetServerAction, onServerAction } from '../../server-actions'
 
 async function onGetChat(chatId: string) {
-  return anyoneCanJoin(await getChat(chatId))
+  return allowAll(await getChat(chatId))
 }
 
 /** Each member's presence is the message it is typing. */
@@ -18,10 +18,14 @@ async function getChat(chatId: string) {
 /** A members-only chat: each join waits for the membership service to say the name is a member, then to welcome it. */
 async function onGetMembersChat(chatId: string) {
   const chat = await getChat(chatId)
-  Room.guard(chat, {
-    onBeforeJoin: async ({ meta }) => {
+  Room.allow(chat, {
+    join: async ({ meta }) => {
       if (!(await isMember(chatId, meta.name))) throw Abort(`${meta.name} is not a member`)
+      return true
     },
+    publish: true,
+    meta: true,
+    presence: true,
     onAfterJoin: ({ meta }) => untilServerAction(`chatWelcome_${chatId}_${meta.name}`),
   })
   return chat
