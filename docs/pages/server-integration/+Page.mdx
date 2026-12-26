@@ -1,50 +1,65 @@
 import { Link } from '@brillout/docpress'
 
-While you develop, Telefunc's Vite plugin answers the calls. Online, your own server does. In this chapter you add one, and tell Telefunc who's signed in.
+Your app still needs a server for the day you put it online. In this chapter you add one small file for it, and tell your functions who's signed in.
 
-Telefunc runs in any JavaScript server. If your framework brings its own, add Telefunc to that one: <Link href="/next">Next.js</Link>, <Link href="/install#sveltekit">SvelteKit</Link>, <Link href="/install#react-router">React Router</Link>. Then go on with <Link href="#2-say-who-s-signed-in">step 2</Link>.
+## 1. Add a server
 
-## 1. Create the server
-
-This one uses [Hono](https://hono.dev) on Node.js. For Express, Bun, Deno and Cloudflare Workers, copy the server from <Link href="/Telefunc" />.
+[Nitro](https://nitro.build) runs your server file, both while you develop and online:
 
 ```shell
-npm install hono @hono/node-server @hono/vite-dev-server
+npm install nitro
 ```
 
 ```ts ts-only
-// src/server.ts
+// vite.config.ts
+
+import react from '@vitejs/plugin-react'
+import { nitro } from 'nitro/vite' // [!code ++]
+import { telefunc } from 'telefunc/vite'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [react(), telefunc(), nitro()], // [!code highlight]
+})
+```
+
+```ts ts-only
+// server.ts
 // Environment: server
 
-import { serve } from '@hono/node-server'
-import { serveStatic } from '@hono/node-server/serve-static'
-import { Hono } from 'hono'
 import { Telefunc } from 'telefunc/node'
-import { getUser } from './auth'
 
-const app = new Hono()
 const telefunc = new Telefunc()
 
-app.all('/_telefunc', async (c) => {
-  const request = c.req.raw
-  const context = { user: await getUser(request) } // [!code highlight]
-  return (await telefunc.serve({ request, context })) ?? c.notFound()
-})
-
-export default app
-
-if (import.meta.env.PROD) {
-  app.use(serveStatic({ root: './dist/client' }))
-  const server = serve({ fetch: app.fetch, port: 3000 })
-  telefunc.installWebSocket(server)
+export default {
+  fetch: (request: Request) => telefunc.serve({ request }),
 }
 ```
 
-Every call arrives at `/_telefunc`. `telefunc.serve()` runs the right function and sends back what it returns. `installWebSocket()` keeps a connection open for the realtime features you add later.
+`telefunc.serve()` runs the function that was called, and sends back what it returns. For any other request, Nitro sends your page.
+
+`npm run dev` works as before.
 
 ## 2. Say who's signed in
 
-What you put in `context` is available in all your functions. Most apps put the user in it:
+Your server knows who sent a request. Pass it on as `context`:
+
+```ts ts-only
+// server.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/node'
+import { getUser } from './src/auth' // [!code ++]
+
+const telefunc = new Telefunc()
+
+export default {
+  async fetch(request: Request) {
+    const context = { user: await getUser(request) } // [!code highlight]
+    return telefunc.serve({ request, context }) // [!code highlight]
+  },
+}
+```
 
 ```ts ts-only
 // src/auth.ts
@@ -67,47 +82,13 @@ declare global {
 }
 ```
 
-You read it with `getContext()`, which is where the next chapter starts.
+All your functions can read it with `getContext()`. That's where the next chapter starts.
 
-## 3. Use the same server while you develop
-
-```ts
-// vite.config.ts
-
-import devServer from '@hono/vite-dev-server' // [!code ++]
-import react from '@vitejs/plugin-react'
-import { telefunc } from 'telefunc/vite'
-import { defineConfig } from 'vite'
-
-export default defineConfig({
-  plugins: [
-    react(),
-    telefunc(),
-    devServer({ entry: 'src/server.ts', exclude: [/^(?!\/_telefunc)/] }), // [!code ++]
-  ],
-  // `vite build` builds your pages into `dist/client`, and your server into `dist/server`
-  builder: {}, // [!code ++]
-  build: { outDir: 'dist/client' }, // [!code ++]
-  environments: { // [!code ++]
-    ssr: { // [!code ++]
-      build: { // [!code ++]
-        outDir: 'dist/server', // [!code ++]
-        rollupOptions: { input: { server: 'src/server.ts' } }, // [!code ++]
-      }, // [!code ++]
-    }, // [!code ++]
-  }, // [!code ++]
-})
-```
-
-`npm run dev` works as before, and calls now go through your server.
-
-With Express or another server, run Vite inside it instead, in [middleware mode](https://vite.dev/guide/ssr#setting-up-the-dev-server), and put the `/_telefunc` route before Vite.
-
-## 4. Run it as in production
+## 3. Run it as in production
 
 ```shell
 npm run build
-NODE_ENV=production node dist/server/server.js
+node .output/server/index.mjs
 ```
 
-Open `http://localhost:3000`. This is the app you deploy: one Node.js process that serves the page and answers its calls. Set `NODE_ENV=production` on your host too.
+Open `http://localhost:3000`. The `.output` folder is your whole app, so copy it to your server and start it there. Nitro also builds for [Bun, Deno and many hosts](https://nitro.build/deploy).

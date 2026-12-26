@@ -6,7 +6,7 @@ import type { HeadingsURL } from './headings'
 type Target = HeadingsURL | `${HeadingsURL}#${string}`
 
 const redirects = {
-  '/remix': '/install#react-router',
+  '/remix': '/install',
   '/httpHeaders': '/config#headers',
   '/telefunc': '/serve',
   '/server': '/Telefunc',
@@ -29,11 +29,11 @@ const redirects = {
   '/root': '/config#root-and-telefuncfiles',
   '/telefuncFiles': '/config#root-and-telefuncfiles',
   '/vite-plugin': '/install#vite-plugin',
-  '/webpack-plugin': '/install#webpack-plugin',
+  '/webpack-plugin': '/install',
   '/babel-plugin': '/install#without-transformer',
   '/nuxt': '/install',
-  '/svelte-kit': '/install#sveltekit',
-  '/react-router': '/install#react-router',
-  '/vike': '/install#vike',
+  '/svelte-kit': '/install',
+  '/react-router': '/install',
+  '/vike': '/install',
   '/initial-data': '/best-practices#let-your-framework-load-the-first-data',
 } satisfies Record<string, Target>

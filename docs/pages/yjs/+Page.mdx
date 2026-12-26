@@ -89,7 +89,7 @@ const { doc, room, me } = await onOpenDoc(docId)
 const awareness = me.awareness(doc) // [!code highlight]
 ```
 
-`me.awareness()` is the only link between the room and the document. The rest is an ordinary room: for a chat next to the text, for example, use `me.publish()` and `room.subscribe()`. See <Link href="/room" />.
+`me.awareness()` is the only link between the room and the document. The rest is an ordinary room: for a chat next to the text, for example, add `publish: true` to `Room.allow()`, and use `me.publish()` and `room.subscribe()`. See <Link href="/room" />.
 
 ### Many documents in one room
 

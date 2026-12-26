@@ -12,12 +12,7 @@ cd my-app
 npm install telefunc
 ```
 
-**Already have an app?** Telefunc works with any framework, and with none. Run the last line in your app, then:
-
-- **It uses [Vite](https://vite.dev),** as many Vue, Solid, Svelte and React apps do: go on with step 2.
-- **It uses <Link href="/next">Next.js</Link>, <Link href="/install#sveltekit">SvelteKit</Link>, <Link href="/install#react-router">React Router</Link> or <Link href="/install#vike">Vike</Link>:** follow those steps, then come back for step 3.
-- **It uses <Link href="/angular">Angular</Link>, <Link href="/react-native">React Native</Link> or <Link href="/nestjs">NestJS</Link>:** follow that page.
-- **It uses anything else:** follow <Link href="#without-a-build-plugin" />.
+**Already have an app?** <Link href="/install" /> has the steps for yours, with any framework. Come back for step 3.
 
 ## 2. Add the plugin
 
@@ -147,7 +142,11 @@ export default function TodoList() {
 
   return (
     <form onSubmit={add}>
-      <input value={text()} onInput={(e) => setText(e.target.value)} placeholder="What needs doing?" />
+      <input
+        value={text()}
+        onInput={(e) => setText(e.target.value)}
+        placeholder="What needs doing?"
+      />
       <button>Add</button>
       <ul>
         <For each={todos()}>{(todo) => <li>{todo}</li>}</For>
@@ -209,59 +208,3 @@ npm run dev
 Open the app and add a to-do. Then reload the page: it's still there, because the list is on the server.
 
 Now change `text: string` to `text: number` in `TodoList.telefunc.ts`. Your editor marks the call in the component, because both sides share one type. Change it back, and you're ready for the next chapter.
-
-## Without a build plugin
-
-This works in every JavaScript app, whatever framework or bundler it uses. You put your functions in an object and hand it to your server:
-
-```shell
-npm install telefunc hono @hono/node-server zod
-```
-
-```ts ts-only
-// server.ts
-// Environment: server
-
-import { serve } from '@hono/node-server'
-import { Hono } from 'hono'
-import { shield } from 'telefunc'
-import { Telefunc } from 'telefunc/node'
-import { z } from 'zod'
-
-const todos = ['Buy milk']
-
-const telefunctions = {
-  onLoad: async () => todos,
-  onNewTodo: shield(z.string(), async (text) => {
-    todos.push(text)
-    return todos
-  }),
-}
-export type Telefunctions = typeof telefunctions // [!code highlight]
-
-const app = new Hono()
-const telefunc = new Telefunc({ telefunctions })
-app.all('/_telefunc', async (c) => {
-  const response = await telefunc.serve({ request: c.req.raw })
-  return response ?? c.notFound()
-})
-serve({ fetch: app.fetch, port: 3000 })
-```
-
-In the browser, <Link href="/createClient">`createClient()`</Link> gives you the same functions, with their types:
-
-```ts ts-only
-// api.ts
-// Environment: client
-
-import { createClient } from 'telefunc/client'
-import type { Telefunctions } from './server'
-
-export const api = createClient<Telefunctions>()
-
-const todos = await api.onNewTodo('Send the invoice')
-```
-
-While you develop, your pages often come from another port than your server. Then let your dev server forward `/_telefunc` to it, which most call a proxy.
-
-Everything else in these docs works the same way with both. The one difference: without the plugin, you describe the arguments with <Link href="/shield">`shield()`</Link>, as `onNewTodo` does here.

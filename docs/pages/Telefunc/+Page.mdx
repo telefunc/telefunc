@@ -1,172 +1,39 @@
-import { Link, Tabs } from '@brillout/docpress'
+import { Link } from '@brillout/docpress'
 
 **Environment**: server.
 
-Answer the calls to your telefunctions from your own server. For a guided start, see <Link href="/server-integration" />.
-
-## Setup
-
-<Tabs choice={'runtime'} />
-
-:::Choice{#Node}
-
-With Hono, or any server that gives you a [`Request`](https://developer.mozilla.org/en-US/docs/Web/API/Request):
+Answers the calls to your telefunctions:
 
 ```ts
-// server.ts
 // Environment: server
 
-import { Hono } from 'hono'
-import { serve } from '@hono/node-server'
 import { Telefunc } from 'telefunc/node'
 
-const app = new Hono()
 const telefunc = new Telefunc()
 
-app.all('/_telefunc', async (c) => {
-  const response = await telefunc.serve({
-    request: c.req.raw,
-    // What getContext() returns
-    context: {
-      user: await c.get('user')
-    }
-  })
-  return response ?? c.notFound()
-})
-
-const server = serve({ fetch: app.fetch, port: 3000 })
-
-// Let live connections use WebSocket
-telefunc.installWebSocket(server)
-```
-
-:::
-
-:::Choice{#Express}
-
-With Express, or any server that gives you Node.js's `req` and `res`:
-
-```ts
-// server.ts
-// Environment: server
-
-import express from 'express'
-import { Telefunc } from 'telefunc/node'
-
-const app = express()
-const telefunc = new Telefunc()
-
-app.all('/_telefunc', async (req, res, next) => {
-  const handled = await telefunc.serve({
-    req,
-    res,
-    // What getContext() returns
-    context: {
-      user: await getUser(req)
-    }
-  })
-  if (!handled) next()
-})
-
-const server = app.listen(3000)
-
-// Let live connections use WebSocket
-telefunc.installWebSocket(server)
-```
-
-Pass `req` and `res` when your server has them. It's faster than converting them to a `Request`.
-
-:::
-
-:::Choice{#Bun}
-```ts
-// server.ts
-// Environment: server
-
-import { Telefunc } from 'telefunc/bun'
-
-const telefunc = new Telefunc()
-
-Bun.serve({
-  port: 3000,
-  // Let live connections use WebSocket
-  websocket: telefunc.websocket,
-  async fetch(request, server) {
-    const response = await telefunc.serve({
-      request,
-      server,
-      // What getContext() returns
-      context: async () => ({
-        user: await getUser(request)
-      })
-    })
-    if (response) return response
-
-    return new Response('Not found', { status: 404 })
-  },
-})
-```
-:::
-
-:::Choice{#Deno}
-```ts
-// server.ts
-// Environment: server
-
-import { Telefunc } from 'telefunc/deno'
-
-const telefunc = new Telefunc()
-
-Deno.serve({ port: 3000 }, async (request, info) => {
-  const response = await telefunc.serve({
-    request,
-    info,
-    // What getContext() returns
-    context: async () => ({
-      user: await getUser(request)
-    })
-  })
-  if (response) return response
-
-  return new Response('Not found', { status: 404 })
-})
-```
-
-Add `"unstable": ["no-legacy-abort"]` to your `deno.json`, so that Deno doesn't log [a warning](https://docs.deno.com/runtime/reference/deno_serve_legacy_abort/).
-:::
-
-:::Choice{#Cloudflare}
-```ts
-// worker.ts
-// Environment: server
-
-import { Telefunc } from 'telefunc/cloudflare'
-
-const telefunc = new Telefunc({
+const response = await telefunc.serve({
+  request,
   // What getContext() returns
-  context: async (request, env: Env) => ({
-    user: await getUser(request, env)
-  })
+  context: { user: await getUser(request) }
 })
-
-// Enable streams
-export const TelefuncDurableObject = telefunc.TelefuncDurableObject
-
-export default {
-  async fetch(request: Request, env: Env) {
-    const response = await telefunc.serve({ request, env })
-    if (response) return response
-
-    return new Response('Not found', { status: 404 })
-  },
-}
 ```
 
-On Cloudflare, `context` is a function that you pass to `new Telefunc()`. For the rest of the setup, see <Link href="/stream/cloudflare" />.
+For the complete code of a server, see <Link href="/install" />.
 
-:::
+`serve()` returns nothing when a request isn't for Telefunc (or `false`, with `req` and `res`). So you can pass it every request, and answer the others yourself.
 
-`telefunc.serve()` returns nothing (or `false`, with `req` and `res`) when a request isn't for Telefunc. So you can pass it every request, and answer the others yourself.
+## Runtimes
+
+| Runtime | Import | Pass to `serve()` | For WebSocket |
+|---|---|---|---|
+| Node.js | `telefunc/node` | `{ request }`, or `{ req, res }` | `telefunc.installWebSocket(server)` |
+| Bun | `telefunc/bun` | `{ request, server }` | `Bun.serve({ websocket: telefunc.websocket })` |
+| Deno | `telefunc/deno` | `{ request, info }` | Nothing to do |
+| Cloudflare | `telefunc/cloudflare` | `{ request, env }` | Export `telefunc.TelefuncDurableObject` |
+
+All of them take `context`, too. On Cloudflare, you pass it to `new Telefunc()` instead, as a function: see <Link href="/stream/cloudflare#context" />.
+
+Live connections work without WebSocket as well: they use Server-Sent Events.
 
 ## Options
 
@@ -176,15 +43,6 @@ On Cloudflare, `context` is a function that you pass to `new Telefunc()`. For th
 | `client` | The <Link href="/createClient#server-side-rendering">`createClient()`</Link> client that calls them directly while your server renders a page |
 
 Cloudflare has <Link href="/stream/cloudflare#configuration">a few more</Link>.
-
-## Methods
-
-| Method | Runtime | Description |
-|---|---|---|
-| `serve(input)` | All | Answers a request, as above. |
-| `installWebSocket(server)` | Node.js | Lets live connections use WebSocket. Without it, they use Server-Sent Events. |
-| `websocket` | Bun | The same for Bun: pass it to `Bun.serve({ websocket })`. |
-| `TelefuncDurableObject` | Cloudflare | The class to export from your Worker. |
 
 ## See also
 

@@ -2,56 +2,9 @@ import { Link } from '@brillout/docpress'
 
 **Environment**: server & client.
 
-Call your functions without a build plugin, or call another server. Your editor knows their names, arguments and results.
-
-- <Link href="#setup">From a browser or React Native app</Link>
-- <Link href="#server-side-rendering">While your server renders a page</Link>, without an HTTP request
-- <Link href="#call-another-server">From one server to another</Link>
-
-## Setup
+Call the functions of <Link href="/install#without-transformer">your own server</Link>. Your editor knows their names, arguments and results:
 
 ```ts
-// server/telefunctions.ts
-// Environment: server
-
-import { shield } from 'telefunc'
-
-export const telefunctions = {
-  getTodos: async () => {
-    return await Todo.findAll()
-  },
-  onNewTodo: shield(shield.type.string, async (text) => {
-    await Todo.create({ text })
-  })
-}
-
-export type Telefunctions = typeof telefunctions
-```
-
-```ts
-// server/index.ts
-// Environment: server
-
-import { Hono } from 'hono'
-import { serve } from '@hono/node-server'
-import { Telefunc } from 'telefunc/node'
-import { telefunctions } from './telefunctions'
-
-const app = new Hono()
-const telefunc = new Telefunc({ telefunctions })
-
-app.all('/_telefunc', async (c) => {
-  const response = await telefunc.serve({ request: c.req.raw })
-  return response ?? c.notFound()
-})
-
-serve({ fetch: app.fetch, port: 3000 })
-```
-
-This server uses Hono on Node.js. For Express, Bun, Deno and Cloudflare Workers, see <Link href="/Telefunc" />.
-
-```ts
-// TodoList.ts
 // Environment: client
 
 import { createClient } from 'telefunc/client'
@@ -59,12 +12,10 @@ import type { Telefunctions } from './server/telefunctions'
 
 const api = createClient<Telefunctions>()
 
-async function onSubmit(text: string) {
-  await api.onNewTodo(text)
-}
+await api.onNewTodo('Buy milk')
 ```
 
-In React Native, pass the full URL of your server, such as `createClient<Telefunctions>({ url: 'https://api.example.com/_telefunc' })`.
+It works in a browser, in a React Native app, <Link href="#server-side-rendering">while your server renders a page</Link>, and <Link href="#call-another-server">from one server to another</Link>.
 
 ## Options
 
@@ -129,8 +80,8 @@ app.all('/_telefunc', async (c) => {
 })
 
 app.get('/', async (c) => {
-  // Runs getTodos() directly, without HTTP
-  const todos = await api.getTodos()
+  // Runs onLoad() directly, without HTTP
+  const todos = await api.onLoad()
   return c.html(renderPage(todos))
 })
 

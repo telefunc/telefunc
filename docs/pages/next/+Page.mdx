@@ -1,6 +1,6 @@
-import { Link, RepoLink } from '@brillout/docpress'
+import { Link } from '@brillout/docpress'
 
-Using Telefunc with [Next.js](https://nextjs.org).
+Using Telefunc with [Next.js](https://nextjs.org) and its App Router.
 
 ## 1. Install Telefunc
 
@@ -8,18 +8,15 @@ Using Telefunc with [Next.js](https://nextjs.org).
 npm install telefunc
 ```
 
-## 2. Add the plugin
-
-```ts
+```ts ts-only
 // next.config.ts
 
 import type { NextConfig } from 'next'
 import withTelefunc from 'telefunc/next'
 
-let nextConfig: NextConfig = {}
-nextConfig = withTelefunc(nextConfig)
+const nextConfig: NextConfig = {}
 
-export default nextConfig
+export default withTelefunc(nextConfig)
 ```
 
 The plugin needs webpack. Since Next.js 16, you ask for it in your scripts:
@@ -34,15 +31,38 @@ The plugin needs webpack. Since Next.js 16, you ask for it in your scripts:
 }
 ```
 
-## 3. Add the route
+## 2. Write your functions
 
-This route receives the calls from the browser and runs your functions. To tell them who is calling, see <Link href="/server-integration" />.
+Create a file whose name ends with `.telefunc.ts`. Everything in it runs on your server:
 
-```ts
+```ts ts-only
+// app/TodoList.telefunc.ts
+// Environment: server
+
+const todos = ['Buy milk']
+
+export async function onLoad() {
+  return todos
+}
+
+export async function onNewTodo(text: string) {
+  todos.push(text)
+  return todos
+}
+```
+
+In your real app, this is where you use your database. The array keeps the example short, and starts over when Next.js reloads the file.
+
+## 3. Add the route that runs them
+
+Import each file with telefunctions here:
+
+```ts ts-only
 // app/api/telefunc/route.ts
 // Environment: server
 
 import { Telefunc } from 'telefunc/node'
+import '../../TodoList.telefunc' // [!code highlight]
 
 const telefunc = new Telefunc()
 
@@ -54,63 +74,101 @@ async function handler(request: Request) {
 export { handler as GET, handler as POST }
 ```
 
-## 4. Tell the browser where it is
+Tell the browser where the route is, in a component around your app:
 
-The browser calls `/_telefunc` by default. Your route is at `/api/telefunc`, so set that URL in a client component, and wrap your app in it:
-
-```tsx
-// app/client-providers.tsx
+```tsx ts-only
+// app/providers.tsx
 // Environment: client
 
 'use client'
 
+import type { ReactNode } from 'react'
 import { config } from 'telefunc/client'
 
 config.telefuncUrl = '/api/telefunc'
 
-export function ClientProviders({ children }: { children: React.ReactNode }) {
-  return <>{children}</>
+export function Providers({ children }: { children: ReactNode }) {
+  return children
 }
 ```
 
-```tsx
+```tsx ts-only
 // app/layout.tsx
 
-import { ClientProviders } from './client-providers'
+import type { ReactNode } from 'react'
+import { Providers } from './providers'
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html>
+    <html lang="en">
       <body>
-        <ClientProviders>{children}</ClientProviders>
+        <Providers>{children}</Providers>
       </body>
     </html>
   )
 }
 ```
 
-## 5. Write your first function
+## 4. Call them from a component
 
-Go on with <Link href="/start#your-first-function" />, and put the files into `app/`. Next.js needs one more line in two places. In your route, import each file that has telefunctions:
-
-```ts
-// app/api/telefunc/route.ts
-// Environment: server
-
-import '../../TodoList.telefunc' // [!code ++]
-```
-
-And start the file of the component that calls them with `'use client'`:
-
-```tsx
+```tsx ts-only
 // app/TodoList.tsx
 // Environment: client
 
-'use client' // [!code ++]
+'use client'
+
+import { useEffect, useState } from 'react'
+import { onLoad, onNewTodo } from './TodoList.telefunc'
+
+export function TodoList() {
+  const [todos, setTodos] = useState<string[]>([])
+  useEffect(() => {
+    onLoad().then(setTodos)
+  }, [])
+
+  async function add(form: FormData) {
+    const text = String(form.get('text'))
+    setTodos(await onNewTodo(text)) // [!code highlight]
+  }
+
+  return (
+    <form action={add}>
+      <input name="text" placeholder="What needs doing?" />
+      <button>Add</button>
+      <ul>
+        {todos.map((todo, i) => <li key={i}>{todo}</li>)}
+      </ul>
+    </form>
+  )
+}
 ```
 
-While you develop, Next.js starts the array of that example again when you reload the page. A database keeps your data.
+```tsx ts-only
+// app/page.tsx
 
-## Example
+import { TodoList } from './TodoList'
 
-<RepoLink path="/examples/next" />
+export default function Page() {
+  return <TodoList />
+}
+```
+
+`npm run dev`, and add a to-do.
+
+## 5. Say who's signed in
+
+Pass what your server knows about the request as `context`:
+
+```ts ts-only
+// app/api/telefunc/route.ts
+// Environment: server
+
+const context = { user: await getUser(request) } // [!code highlight]
+const response = await telefunc.serve({ request, context })
+```
+
+`getUser()` is your own function, which asks your auth library. Your telefunctions read the user with <Link href="/getContext">`getContext()`</Link>.
+
+### Next
+
+<Link href="/permissions" />

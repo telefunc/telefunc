@@ -112,7 +112,7 @@ export async function onJoinChat(roomId: string) {
   const room = await Room.getOrCreate(roomId)
   Room.allow(room, {
     presence: true,
-    publish: (from, message) => !isSpam(message),
+    publish: (_from, message) => !isSpam(message),
   })
   const me = await room.join({ identity: user.id, meta: { name: user.name } })
   return { room, me }
@@ -189,7 +189,7 @@ export async function onJoinChat(roomId: string) {
 
   const room = await Room.getOrCreate<RoomMeta, ParticipantMeta, ChatMessage>(roomId, { tail: true })
   Room.allow(room, {
-    publish: async (from, message) => {
+    publish: async (_from, message) => {
       const { success, data } = ChatMessage.safeParse(message)
       if (!success) return false
       await db.messages.insert({ ...data, roomId, authorId: user.id })

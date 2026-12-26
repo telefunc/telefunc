@@ -63,7 +63,6 @@ const headings = [
     level: 2,
     title: 'Get started',
     url: '/start',
-    sectionTitles: ['Without a build plugin'],
   },
   {
     level: 2,
@@ -217,7 +216,7 @@ const headings = [
     level: 2,
     title: 'Install',
     url: '/install',
-    sectionTitles: ['SvelteKit', 'React Router', 'Vike', 'Add-on packages'],
+    sectionTitles: ['Add-on packages'],
   },
   {
     level: 4,
