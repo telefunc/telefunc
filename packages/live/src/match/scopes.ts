@@ -227,7 +227,7 @@ function addFromItem(item: Node, nullable: boolean, from: FromItems): Scoped[] {
   if (item.RangeSubselect) return addSubselect(item.RangeSubselect, nullable, from)
   if (item.RangeTableSample) {
     const { relation, args, repeatable } = item.RangeTableSample
-    subqueries.push(() => analyzeSublinks([args, repeatable], scope, analysis, { outputOnly: flags.outputOnly }))
+    subqueries.push(() => analyzeExpression([args, repeatable], scope, analysis, { outputOnly: flags.outputOnly }))
     // Which rows a sample keeps can't be told from the rows: any matching row may change the result.
     return addFromItem(relation, nullable, { ...from, flags: { ...flags, top: false } })
   }
