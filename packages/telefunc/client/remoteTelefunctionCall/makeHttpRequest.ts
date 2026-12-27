@@ -114,8 +114,7 @@ async function makeHttpRequest(callContext: {
     */
     assertUsage(false, 'Try again. You may need to reload the page. (The client and server are out of sync.)')
   } else if (statusCode === STATUS_CODE_TOO_LARGE) {
-    // The body may be cut where the server answers before the upload's end.
-    const responseBody = await response.text().catch(() => STATUS_BODY_TOO_LARGE)
+    const responseBody = await response.text().catch(() => '')
     // The server never runs the call, so nothing would read the streams it was passed.
     callContext.abort.controller.abort()
     const call = formatTelefuncId(callContext)
