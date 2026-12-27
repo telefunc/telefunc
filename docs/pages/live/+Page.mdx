@@ -175,6 +175,8 @@ export async function onGetTodoList() {
 
 Every write that goes through the database you wrapped. A migration, `psql` or another app writes past it, so screens don't update for those.
 
+On Postgres and D1, restart your servers after a migration that adds a trigger, a function or an `on delete` action: a running server doesn't know what they write.
+
 ## Put it online
 
 With several servers, add <Link href="/redis">Redis</Link> and <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>.
