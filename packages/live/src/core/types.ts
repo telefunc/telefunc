@@ -93,20 +93,30 @@ const SEMANTICS: Record<string, TypeSemantics> = {
       const [x, y] = [textKey(a, column), textKey(b, column)]
       if (x === undefined || y === undefined) return undefined
       if (x === y) return 0
-      return column.collation.orderable ? compareCodePoints(x, y) : equalityOnly(x, y)
+      if (!column.collation.orderable) return undefined
+      return compareCodePoints(x, y)
     },
     key: textKey,
     canonical: (column) => asText(column) && !column.collation.foldsAscii,
     likeable: asText,
   },
   U: {
-    compare: (a, b, { type }) => (type === 'uuid' ? compareOrdered(a.toLowerCase(), b.toLowerCase()) : undefined),
-    key: (text, { type }) => (type === 'uuid' ? text.toLowerCase() : undefined),
+    compare(a, b, { type }) {
+      if (type !== 'uuid') return undefined
+      return compareOrdered(a.toLowerCase(), b.toLowerCase())
+    },
+    key(text, { type }) {
+      if (type !== 'uuid') return undefined
+      return text.toLowerCase()
+    },
     canonical: (column) => column.type === 'uuid',
     likeable: () => false,
   },
   E: {
-    compare: (a, b, { labels }) => (a === b ? 0 : compareOrdered(positionIn(labels, a), positionIn(labels, b))),
+    compare(a, b, { labels }) {
+      if (a === b) return 0
+      return compareOrdered(positionIn(labels, a), positionIn(labels, b))
+    },
     key: (text) => text,
     canonical: () => true,
     likeable: () => false,
@@ -131,7 +141,8 @@ function sameValue(a: string, b: string, column: ValueType): boolean | undefined
   const order = compareValues(a, b, column)
   if (order !== undefined) return order === 0
   // Values of a type whose text is canonical differ when their texts do, in whatever order they sort.
-  return a !== b && hasCanonicalText(column) ? false : undefined
+  if (a !== b && hasCanonicalText(column)) return false
+  return undefined
 }
 
 function valueKey(text: string, column: ValueType): string | undefined {
@@ -140,7 +151,8 @@ function valueKey(text: string, column: ValueType): string | undefined {
 
 /** `valueKey()` of a value that may be `NULL`, its own key, or unknown. */
 function keyOf(text: HiddenValue, column: ValueType): HiddenValue {
-  return typeof text === 'string' ? valueKey(text, column) : text
+  if (typeof text !== 'string') return text
+  return valueKey(text, column)
 }
 
 function hasCanonicalText(column: ValueType): boolean {
@@ -162,7 +174,8 @@ function asText(column: ValueType): boolean {
 
 function textKey(text: string, column: ValueType): string | undefined {
   if (!asText(column)) return undefined
-  return column.collation.foldsAscii ? foldAscii(text) : text
+  if (column.collation.foldsAscii) return foldAscii(text)
+  return text
 }
 
 /** A key equal for two rows exactly when Postgres calls their values equal; `undefined` when it can't be told. */
@@ -234,21 +247,16 @@ function isInteger({ base: [, name] }: ValueType): boolean {
 function paramText(value: unknown): string | null | undefined {
   if (value === null || value === undefined) return null
   if (typeof value === 'string') return value
-  if (typeof value === 'number' || typeof value === 'bigint') return String(value)
-  if (typeof value === 'boolean') return value ? 'true' : 'false'
-  if (value instanceof Date) return Number.isNaN(value.getTime()) ? undefined : value.toISOString()
-  return undefined
-}
-
-// Different text means different values only for types whose text form is canonical.
-function equalityOnly(a: string, b: string): 0 | undefined {
-  return a === b ? 0 : undefined
+  if (typeof value === 'number' || typeof value === 'bigint' || typeof value === 'boolean') return String(value)
+  if (!(value instanceof Date) || Number.isNaN(value.getTime())) return undefined
+  return value.toISOString()
 }
 
 /** `undefined` for a value the enum got since. */
 function positionIn(labels: readonly string[] | undefined, label: string): number | undefined {
   const position = labels?.indexOf(label)
-  return position === -1 ? undefined : position
+  if (position === -1) return undefined
+  return position
 }
 
 function compareCodePoints(a: string, b: string): -1 | 1 {
@@ -258,10 +266,12 @@ function compareCodePoints(a: string, b: string): -1 | 1 {
   for (const [i, char] of x.entries()) {
     const other = y[i]
     if (other === undefined) break
-    const d = codePoint(char) - codePoint(other)
-    if (d !== 0) return d < 0 ? -1 : 1
+    const difference = codePoint(char) - codePoint(other)
+    if (difference < 0) return -1
+    if (difference > 0) return 1
   }
-  return x.length < y.length ? -1 : 1
+  if (x.length < y.length) return -1
+  return 1
 }
 
 /** The code point of one character, as spreading a string gives them. */

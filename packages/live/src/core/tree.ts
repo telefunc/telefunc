@@ -24,7 +24,10 @@ type RangeVar = { schemaname?: string; relname: string; alias?: { aliasname: str
 
 /** `[{ String: { sval: 'public' } }, { String: { sval: 'todos' } }]` → `['public', 'todos']`; `*` for `A_Star`. */
 function namesOf(list: Node[] | undefined): string[] {
-  return (list ?? []).map((n) => (n.String ? (n.String.sval as string) : '*'))
+  return (list ?? []).map((node) => {
+    if (!node.String) return '*'
+    return node.String.sval as string
+  })
 }
 
 /** The last of `namesOf(list)`, of a list that has one: `todos` of `public.todos`, `*` of `t.*`. */
@@ -95,18 +98,15 @@ function byColumn(node: Node): Node {
       'OR_EXPR',
       (rexpr.List.items as Node[]).map((row) => byColumn(comparison('AEXPR_OP', '=', lexpr, row))),
     )
-    return operator === '=' ? any : { BoolExpr: { boolop: 'NOT_EXPR', args: [any] } }
+    if (operator === '=') return any
+    return { BoolExpr: { boolop: 'NOT_EXPR', args: [any] } }
   }
   const right = rexpr?.RowExpr?.args as Node[] | undefined
   if (kind !== 'AEXPR_OP' || right?.length !== left.length) return node
   const compared = (each: string, i: number) => comparison('AEXPR_OP', each, left[i] ?? {}, right[i] ?? {})
-  if (operator === '=' || operator === '<>') {
-    const boolop = operator === '=' ? 'AND_EXPR' : 'OR_EXPR'
-    return joined(
-      boolop,
-      left.map((_, i) => compared(operator, i)),
-    )
-  }
+  const comparedEach = () => left.map((_, i) => compared(operator, i))
+  if (operator === '=') return joined('AND_EXPR', comparedEach())
+  if (operator === '<>') return joined('OR_EXPR', comparedEach())
   const strict = STRICT[operator]
   if (!strict) return node
   const last = left.length - 1
@@ -121,9 +121,10 @@ function valuesListed({ subLinkType, testexpr, subselect, operName }: Node): Nod
   const { valuesLists, sortClause, limitCount, limitOffset, withClause } = subselect.SelectStmt
   if (subLinkType !== 'ANY_SUBLINK' || !testexpr || (operName && namesOf(operName)[0] !== '=')) return undefined
   if (!valuesLists || sortClause || limitCount || limitOffset || withClause) return undefined
-  return (valuesLists as Node[]).map(({ List: { items } }) =>
-    items.length === 1 ? items[0] : { RowExpr: { args: items } },
-  )
+  return (valuesLists as Node[]).map(({ List: { items } }) => {
+    if (items.length === 1) return items[0]
+    return { RowExpr: { args: items } }
+  })
 }
 
 function joined(boolop: 'AND_EXPR' | 'OR_EXPR', args: Node[]): Node {

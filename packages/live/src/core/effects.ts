@@ -33,7 +33,9 @@ const WRITES_OF_ANY_KIND: Write[] = ['insert', 'update', 'delete', 'truncate']
  *  referencing tables whose foreign key actions change rows. `'all'` when the catalog can't name them. */
 function sideEffects(table: Table, write: Write | undefined): Written[] | 'all' {
   const effects: Written[] = []
-  for (const kind of write ? [write] : WRITES_OF_ANY_KIND) {
+  let kinds = WRITES_OF_ANY_KIND
+  if (write) kinds = [write]
+  for (const kind of kinds) {
     const also = firedBy(table, kind)
     if (also === 'all') return 'all'
     for (const id of also) effects.push([id, undefined])
@@ -62,8 +64,9 @@ function actionOf(key: ForeignKey, write: Write, assigned?: string[]): 'delete' 
     if (['n', 'd'].includes(key.onDelete)) return 'update'
     return undefined
   }
-  const keyAssigned = !assigned || !key.parentColumn || assigned.includes(key.parentColumn)
-  return write === 'update' && keyAssigned && ['c', 'n', 'd'].includes(key.onUpdate) ? 'update' : undefined
+  if (write !== 'update' || !['c', 'n', 'd'].includes(key.onUpdate)) return undefined
+  if (assigned && key.parentColumn && !assigned.includes(key.parentColumn)) return undefined
+  return 'update'
 }
 
 /** The tables of `written`, and every table writing them may change: their side effects, then those of writing those,
@@ -83,7 +86,8 @@ function tablesChangedBy(written: Written[], catalog: Catalog): TableSet {
     if (effects === 'all') return false
     return effects.toReversed().every(visit)
   }
-  return written.toReversed().every(visit) ? reached : 'all'
+  if (!written.toReversed().every(visit)) return 'all'
+  return reached
 }
 
 /** What `writes` to `table` change besides their rows: `WritePlan.alsoWrites`. */
@@ -96,11 +100,13 @@ function alsoWrites(
   const written: Written[] = []
   // A trigger or a generated column may change a key the `SET` list doesn't name.
   const keyMayChange = table.updateChangesOtherColumns || table.columns.some((c) => c.generated)
+  let changed: string[] | undefined
+  if (!keyMayChange) changed = assigned
   for (const write of writes) {
-    const also = firedBy(table, write, keyMayChange ? undefined : assigned)
+    const also = firedBy(table, write, changed)
     if (also === 'all') return 'all'
     for (const id of also) written.push([id, undefined])
-    const byKeys = keyActions(table, write, keyMayChange ? undefined : assigned, catalog)
+    const byKeys = keyActions(table, write, changed, catalog)
     if (byKeys === 'all') return 'all'
     written.push(...byKeys)
   }
@@ -137,8 +143,13 @@ function collationOfKey(key: ForeignKey, child: Table, parent: Table): string {
   const [column, parentColumn] = columnsOfKey(key, child, parent)
   if (column.collationName === parentColumn.collationName) return ''
   const isOwn = parentColumn.collation.deterministic && sameEquality(column.collation, parentColumn.collation)
-  const { collationName } = isOwn ? column : parentColumn
-  return collationName === undefined ? '' : ` COLLATE ${collationName}`
+  if (isOwn) return collateAs(column)
+  return collateAs(parentColumn)
+}
+
+function collateAs({ collationName }: Column): string {
+  if (collationName === undefined) return ''
+  return ` COLLATE ${collationName}`
 }
 
 /** The column of a key of one column, and the one it references. */
@@ -165,8 +176,15 @@ function cascadesOf(
   depth = 1,
 ): { of: Cascade[]; alsoWrites: ReadonlySet<string> } | undefined {
   const named = (written: Written[] | 'all') => {
-    const tables = written === 'all' ? 'all' : tablesChangedBy(written, catalog)
-    return tables === 'all' ? undefined : tables
+    if (written === 'all') return undefined
+    const tables = tablesChangedBy(written, catalog)
+    if (tables === 'all') return undefined
+    return tables
+  }
+  /** The cascades of what a key does to the rows of `child`, those of `rows`. */
+  const cascadesPast = (child: Table, write: Cascade['write'], rows: CascadeSql['rows']) => {
+    if (write === 'delete') return cascadesOf(child, catalog, { ...sql, rows }, depth + 1)
+    return { of: [], alsoWrites: named(sideEffects(child, 'update')) }
   }
   const triggers = table.alsoWrites.delete
   if (triggers === 'all') return undefined
@@ -184,12 +202,11 @@ function cascadesOf(
     const column = `${alias}.${quote(key.column)}${collationOfKey(key, child, table)}`
     const from = `FROM ${child.sqlName} AS ${alias} WHERE ${column} ${sql.rows(key.parentColumn)}`
     const rows = (column: string) => `IN (SELECT ${alias}.${quote(column)} ${from})`
-    const next =
-      write === 'delete'
-        ? cascadesOf(child, catalog, { ...sql, rows }, depth + 1)
-        : { of: [], alsoWrites: named(sideEffects(child, 'update')) }
+    const next = cascadesPast(child, write, rows)
+    let unread: Written[] | 'all' = [[child.id, write]]
     // The rows a first-level `CASCADE` deletes are found by key, unread (`cascadedDeletes()`).
-    const whole = named(depth === 1 && write === 'delete' ? sideEffects(child, 'delete') : [[child.id, write]])
+    if (depth === 1 && write === 'delete') unread = sideEffects(child, 'delete')
+    const whole = named(unread)
     if (!next?.alsoWrites || !whole) return undefined
     const reach = [child.id, ...next.of.flatMap((c) => c.reach)]
     of.push({

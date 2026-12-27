@@ -32,7 +32,8 @@ function utcMilliseconds({ year, month, day, hour, minute, second }: DateTime) {
   date.setUTCFullYear(Number(year), Number(month) - 1, Number(day))
   date.setUTCHours(Number(hour), Number(minute), Number(second))
   const time = date.getTime()
-  return Number.isNaN(time) ? undefined : time
+  if (Number.isNaN(time)) return undefined
+  return time
 }
 
 /** A zone that is UTC: `Z`, `+00`, `-00:00`, … */
@@ -53,5 +54,6 @@ function microseconds(text: string, withZone: boolean, dateOnly: boolean): bigin
   if (!withZone || zone === undefined || zone.toUpperCase() === 'Z') return micros
   const [h = '0', mm = '0', ss = '0'] = zone.slice(1).split(':')
   const offset = BigInt((Number(h) * 3600 + Number(mm) * 60 + Number(ss)) * 1_000_000)
-  return zone.startsWith('-') ? micros + offset : micros - offset
+  if (zone.startsWith('-')) return micros + offset
+  return micros - offset
 }

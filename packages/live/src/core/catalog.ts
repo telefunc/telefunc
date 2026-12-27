@@ -202,8 +202,10 @@ function withTemporary(catalog: Catalog, temporary: readonly string[]): Catalog 
   return {
     ...catalog,
     temporary: new Set(temporary.filter((relname) => !hiding.includes(relname))),
-    named: (table, searchPath) =>
-      !table.schemaname && temporary.includes(table.relname) ? [] : catalog.named(table, searchPath),
+    named: (table, searchPath) => {
+      if (!table.schemaname && temporary.includes(table.relname)) return []
+      return catalog.named(table, searchPath)
+    },
   }
 }
 
@@ -249,7 +251,8 @@ function accessAnswered(answer: string): { role: string; access: RoleAccess | un
     access: AccessRow[] | null
     schemas: string[]
   }
-  return { role, access: access ? { tables: accessOf(access), schemas: new Set(schemas) } : undefined }
+  if (!access) return { role, access: undefined }
+  return { role, access: { tables: accessOf(access), schemas: new Set(schemas) } }
 }
 
 /** `ACCESS_ROWS`' rows by table id. */

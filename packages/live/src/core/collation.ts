@@ -21,7 +21,8 @@ const PRECEDENCE: Record<Collation['source'], number> = { explicit: 2, implicit:
 
 /** The collation a comparison of texts of two uses, `a` the left one's. */
 function collationOf(a: Collation, b: Collation): Collation {
-  return PRECEDENCE[b.source] > PRECEDENCE[a.source] ? b : a
+  if (PRECEDENCE[b.source] > PRECEDENCE[a.source]) return b
+  return a
 }
 
 /** Whether both call the same texts equal. */
@@ -37,13 +38,15 @@ const KNOWN_LETTERS = /^[\0-\u017f\u0400-\u052f]*$/
 /** `lower(text)` under `collation`; `undefined` when it isn't known. */
 function lowerCase(text: string, { casing }: Collation): string | undefined {
   if (casing === 'ascii') return foldAscii(text)
-  return casing && isCaseKnown(text) ? text.toLocaleLowerCase(casing) : undefined
+  if (!casing || !isCaseKnown(text)) return undefined
+  return text.toLocaleLowerCase(casing)
 }
 
 /** `upper(text)` under `collation`; `undefined` when it isn't known. */
 function upperCase(text: string, { casing }: Collation): string | undefined {
   if (casing === 'ascii') return text.replace(/[a-z]/g, (letter) => letter.toUpperCase())
-  return casing && isCaseKnown(text) ? text.toLocaleUpperCase(casing) : undefined
+  if (!casing || !isCaseKnown(text)) return undefined
+  return text.toLocaleUpperCase(casing)
 }
 
 /** Whether every letter of `text` with a case is one of `KNOWN_LETTERS`. */

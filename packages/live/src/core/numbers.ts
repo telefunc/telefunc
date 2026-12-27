@@ -23,12 +23,15 @@ function numberKey(text: string): string | undefined {
   const decimal = decimalOf(text)
   if (decimal) {
     const { isNegative, integer, fraction } = decimal
-    return `${isNegative ? '-' : ''}${integer || '0'}${fraction && `.${fraction}`}`
+    const magnitude = `${integer || '0'}${fraction && `.${fraction}`}`
+    if (isNegative) return `-${magnitude}`
+    return magnitude
   }
   const number = finiteNumber(text)
   if (number === undefined) return undefined
   // Every digit of a whole number, as a type of exact numbers writes it.
-  return Number.isInteger(number) ? String(BigInt(number)) : String(number)
+  if (Number.isInteger(number)) return String(BigInt(number))
+  return String(number)
 }
 
 function compareNumbers(a: string, b: string): -1 | 0 | 1 | undefined {
@@ -38,8 +41,10 @@ function compareNumbers(a: string, b: string): -1 | 0 | 1 | undefined {
     if (isUnsafeInteger(x) || isUnsafeInteger(y)) return undefined
     return compareOrdered(finiteNumber(a), finiteNumber(b))
   }
-  if (x.isNegative !== y.isNegative) return x.isNegative ? -1 : 1
-  return x.isNegative ? compareMagnitudes(y, x) : compareMagnitudes(x, y)
+  if (x.isNegative && y.isNegative) return compareMagnitudes(y, x)
+  if (x.isNegative) return -1
+  if (y.isNegative) return 1
+  return compareMagnitudes(x, y)
 }
 
 function isUnsafeInteger(decimal: Decimal | undefined): boolean {
@@ -55,5 +60,6 @@ function compareMagnitudes(x: Decimal, y: Decimal): -1 | 0 | 1 {
 
 function finiteNumber(text: string): number | undefined {
   const number = Number(text)
-  return Number.isFinite(number) ? number : undefined
+  if (!Number.isFinite(number)) return undefined
+  return number
 }

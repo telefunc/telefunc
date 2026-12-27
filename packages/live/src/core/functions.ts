@@ -30,11 +30,9 @@ function ofTexts(
     const known = types.filter((type) => type !== undefined)
     if (types.length !== count || !known.every(isText)) return undefined
     const type = typeOfText(known, constants)
-    return {
-      takes: types.map(() => constants.text),
-      returns: returns === 'text' ? type : constants[returns],
-      of: compute(type),
-    }
+    const takes = types.map(() => constants.text)
+    if (returns === 'text') return { takes, returns: type, of: compute(type) }
+    return { takes, returns: constants[returns], of: compute(type) }
   }
 }
 
@@ -49,7 +47,8 @@ function inCase(convert: typeof lowerCase): ScalarFunction {
  *  `column` of SQLite's. */
 function typeOfText(types: readonly ValueType[], { text }: Constants): ValueType {
   const collation = types.map((type) => type.collation).reduce(collationOf, text.collation)
-  return collation.source === 'column' ? text : { ...text, collation }
+  if (collation.source === 'column') return text
+  return { ...text, collation }
 }
 
 /** An operator on integers, for a result its type holds: the widest of theirs. */
@@ -57,7 +56,8 @@ function ofIntegers(count: number, compute: (a: bigint, b: bigint) => bigint | u
   return (types, { integer }) => {
     const [known = integer, ...others] = types.filter((type) => type !== undefined)
     if (types.length !== count || ![known, ...others].every(isInteger)) return undefined
-    const returns = others.reduce((widest, type) => (bitsOf(type) > bitsOf(widest) ? type : widest), known)
+    let returns = known
+    for (const type of others) if (bitsOf(type) > bitsOf(returns)) returns = type
     const limit = BigInt(2) ** BigInt(bitsOf(returns) - 1)
     return {
       takes: types.map((type) => type ?? returns),
@@ -66,7 +66,8 @@ function ofIntegers(count: number, compute: (a: bigint, b: bigint) => bigint | u
         // An integer column of SQLite's may hold a REAL.
         if (!INTEGER.test(a) || !INTEGER.test(b || '0')) return undefined
         const result = compute(BigInt(a), BigInt(b))
-        return result !== undefined && -limit <= result && result < limit ? String(result) : undefined
+        if (result === undefined || result < -limit || result >= limit) return undefined
+        return String(result)
       },
     }
   }
@@ -77,11 +78,28 @@ const ZERO = BigInt(0)
 
 function bitsOf({ type }: ValueType): number {
   if (type === 'int2') return 16
-  return type === 'int4' ? 32 : 64
+  if (type === 'int4') return 32
+  return 64
 }
 
 const difference = ofIntegers(2, (a, b) => a - b)
 const opposite = ofIntegers(1, (a) => -a)
+const minus: ScalarFunction = (types, constants) => {
+  if (types.length === 1) return opposite(types, constants)
+  return difference(types, constants)
+}
+const quotient = ofIntegers(2, (a, b) => {
+  if (b === ZERO) return undefined
+  return a / b
+})
+const remainder = ofIntegers(2, (a, b) => {
+  if (b === ZERO) return undefined
+  return a % b
+})
+const magnitude = ofIntegers(1, (a) => {
+  if (a < ZERO) return -a
+  return a
+})
 
 /** A database's functions by name: those Postgres and SQLite compute alike, and its `own`. */
 function scalarFunctions(own: Record<string, ScalarFunction>): ReadonlyMap<string, ScalarFunction> {
@@ -96,9 +114,9 @@ const ALIKE: Record<string, ScalarFunction> = {
   ltrim: ofTexts(1, 'text', () => (text) => text.replace(/^ +/, '')),
   rtrim: ofTexts(1, 'text', () => (text) => text.replace(/ +$/, '')),
   '+': ofIntegers(2, (a, b) => a + b),
-  '-': (types, constants) => (types.length === 1 ? opposite : difference)(types, constants),
+  '-': minus,
   '*': ofIntegers(2, (a, b) => a * b),
-  '/': ofIntegers(2, (a, b) => (b === ZERO ? undefined : a / b)),
-  '%': ofIntegers(2, (a, b) => (b === ZERO ? undefined : a % b)),
-  abs: ofIntegers(1, (a) => (a < ZERO ? -a : a)),
+  '/': quotient,
+  '%': remainder,
+  abs: magnitude,
 }

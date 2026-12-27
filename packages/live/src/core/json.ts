@@ -24,7 +24,8 @@ function parseJson(text: string): Json | undefined {
   }
   try {
     const json = JSON.parse(text, revive) as Json
-    return areNumbersKnown ? json : undefined
+    if (!areNumbersKnown) return undefined
+    return json
   } catch {
     return undefined
   }
@@ -40,8 +41,12 @@ function printJson(json: Json): string {
 
 /** An object's member `key`, or an array's item at `key` when that's a number, counted from its end below 0. */
 function memberOf(json: Json, key: string | number): Json | undefined {
-  if (typeof key === 'number') return Array.isArray(json) ? json.at(key) : undefined
-  return isObject(json) && Object.hasOwn(json, key) ? json[key] : undefined
+  if (typeof key === 'number') {
+    if (!Array.isArray(json)) return undefined
+    return json.at(key)
+  }
+  if (!isObject(json) || !Object.hasOwn(json, key)) return undefined
+  return json[key]
 }
 
 /** Whether `a` contains `b`, as `jsonb`'s `@>` tells: at the top, an array contains each of its strings and numbers
