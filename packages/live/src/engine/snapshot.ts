@@ -1,7 +1,6 @@
 export { Snapshot }
 
-import type { Change } from '../core/vocabulary.js'
-import { enqueue } from '../feed/changeFeed.js'
+import { enqueue, type Change } from '../core/vocabulary.js'
 
 /** What the statements of a transaction see, from its first one on: `missed`, the changes that reached its host since. */
 class Snapshot {

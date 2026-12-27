@@ -1,4 +1,4 @@
-export { ChangeFeed, Watching, enqueue }
+export { ChangeFeed, Watching }
 
 import type { BroadcastTransport } from 'telefunc'
 import {
@@ -8,7 +8,7 @@ import {
   type BackendSubscription,
   type BroadcastPlane,
 } from 'telefunc/__internal'
-import { coarsen, PRECISION_BUDGET, SCHEMA_CHANGE, type Change } from '../core/vocabulary.js'
+import { enqueue, SCHEMA_CHANGE, type Change } from '../core/vocabulary.js'
 import { backoff } from '../util/backoff.js'
 
 /** `Change.since` counts from when the message was sent: servers share no clock. */
@@ -249,12 +249,6 @@ class Watching {
     this.isReleased = true
     this.letGo()
   }
-}
-
-/** Adds `changes` to those `waiting`; past `PRECISION_BUDGET`, any row of their tables may have changed. */
-function enqueue(waiting: Change[], changes: Change[]): void {
-  for (const change of changes) waiting.push(change)
-  if (waiting.length > PRECISION_BUDGET) waiting.splice(0, waiting.length, ...coarsen(waiting))
 }
 
 /** `changes`, with `by` added to each `Change.since`. */

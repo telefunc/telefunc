@@ -1,4 +1,4 @@
-export { rowOf, coarsen, HIDDEN_PREFIX, PRECISION_BUDGET, SCHEMA_CHANGE, UNNAMED, WIDE }
+export { rowOf, coarsen, enqueue, HIDDEN_PREFIX, PRECISION_BUDGET, SCHEMA_CHANGE, UNNAMED, WIDE }
 export type { Change, Row, Rows, TableSet }
 
 // The words every layer exchanges: rows, the changes a write makes to them, and sets of tables.
@@ -58,6 +58,12 @@ function coarsen(changes: Change[]): Change[] {
     else tables.add(change.table)
   }
   return [...[...tables].map((table): Change => ({ table, kind: 'unknown' })), ...kept]
+}
+
+/** Adds `changes` to those `waiting`; past `PRECISION_BUDGET`, any row of their tables may have changed. */
+function enqueue(waiting: Change[], changes: Change[]): void {
+  for (const change of changes) waiting.push(change)
+  if (waiting.length > PRECISION_BUDGET) waiting.splice(0, waiting.length, ...coarsen(waiting))
 }
 
 /** A row image from its `[column, value]` pairs: a value other than text or `null` is unknown, left out. */
