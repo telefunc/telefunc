@@ -10,21 +10,24 @@ const WRITE_EVERY_MS = 1000
 /** Keeps one board. Each board has a Durable Object of its own. */
 class BoardStorage extends DurableObject {
   private readonly board = new Y.Doc()
-  private isFull = false
+  private bytes: number
   private isWriteDue = false
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
-    Y.applyUpdate(this.board, ctx.storage.kv.get<Uint8Array>('board') ?? starterBoard())
+    const board = ctx.storage.kv.get<Uint8Array>('board') ?? starterBoard()
+    this.bytes = board.length
+    Y.applyUpdate(this.board, board)
   }
 
   load(): Uint8Array {
     return Y.encodeStateAsUpdate(this.board)
   }
 
-  /** Returns whether the board is full. What comes then isn't kept. */
+  /** Returns whether the board is too full for this change, which isn't kept then. */
   save(change: Uint8Array): boolean {
-    if (this.isFull) return true
+    if (this.bytes + change.length > LIMITS.boardBytes) return true
+    this.bytes += change.length
     Y.applyUpdate(this.board, change)
     if (!this.isWriteDue) setTimeout(() => this.write(), WRITE_EVERY_MS)
     this.isWriteDue = true
@@ -34,8 +37,7 @@ class BoardStorage extends DurableObject {
   private write(): void {
     this.isWriteDue = false
     const board = this.load()
-    this.isFull = board.length > LIMITS.boardBytes
-    if (this.isFull) return
+    this.bytes = board.length
     this.ctx.storage.kv.put('board', board)
     void this.ctx.storage.setAlarm(Date.now() + LIMITS.keptForMs)
   }
