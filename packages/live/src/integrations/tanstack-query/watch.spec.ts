@@ -815,7 +815,7 @@ describe('watch()', () => {
     stopRemounted()
   })
 
-  it('keeps the data an app sets after cancelling a refetch its value going stale started, and fetches no more', async () => {
+  it('keeps the data an app sets after cancelling a refetch its value going stale started, until TanStack Query fetches it again', async () => {
     for (const cancelled of ['while calling', 'while persisting', 'while offline'] as const) {
       client = new QueryClient()
       client.mount()
@@ -857,8 +857,10 @@ describe('watch()', () => {
       if (cancelled === 'while calling') at(returns, 1)()
       saved.resolve()
       await afterRefetchWindow()
-      expect(client.getQueryData(['todos'])).toBe(999)
-      expect(values.map((value) => value.isClosed)).toEqual(values.map(() => true))
+      // It fetches a stale query again on reconnect.
+      const isRefetched = cancelled === 'while offline'
+      expect(client.getQueryData(['todos'])).toBe(isRefetched ? 2 : 999)
+      expect(values.map((value) => value.isClosed)).toEqual([true, !isRefetched])
       stop()
       client.unmount()
       client.clear()
@@ -958,15 +960,17 @@ describe('watch()', () => {
 
 describe('watch() in an infinite query', () => {
   /** A list of the numbers `from` holds, two a page, each page's parameter the last number of the page before: the
-   *  `Live`s `onGetNumbers()` returned by parameter, the parameters it was called with since the last `calls()`, and the
-   *  observer showing its pages. */
+   *  `Live`s `onGetNumbers()` returned by parameter, the parameters it was called with since the last `calls()`, the
+   *  observer showing its pages, and what holds its answers until the function it returns is called. */
   function numbers(from: number[], options: { maxPages?: number } = {}) {
     client = new QueryClient()
     const lives = new Map<number, StandInLive<number[]>>()
     const params: number[] = []
+    let answering = Promise.resolve()
     const onGetNumbers = async (list: string, after: number): Promise<Live<number[]>> => {
       expect(list).toBe('numbers')
       params.push(after)
+      await answering
       const live = new StandInLive(from.filter((n) => n > after).slice(0, 2))
       lives.set(after, live)
       return live
@@ -993,7 +997,12 @@ describe('watch() in an infinite query', () => {
       await observer.fetchNextPage()
       await observer.fetchNextPage()
     }
-    return { from, observer, pages, liveOf, showThree, calls: () => params.splice(0) }
+    const hold = () => {
+      const { promise, resolve } = Promise.withResolvers<void>()
+      answering = promise
+      return resolve
+    }
+    return { from, observer, pages, liveOf, showThree, hold, calls: () => params.splice(0) }
   }
 
   it('fetches again only the page whose Live went stale', async () => {
@@ -1043,6 +1052,20 @@ describe('watch() in an infinite query', () => {
     calls()
     await observer.refetch()
     expect(calls()).toEqual([0, 2, 4])
+  })
+
+  it('fetches the page whose Live went stale again when fetchNextPage() with no next page cancels its refetch', async () => {
+    const { from, observer, pages, liveOf, showThree, hold, calls } = numbers([1, 3, 4, 5])
+    await showThree()
+    calls()
+    const answer = hold()
+    from[0] = 2
+    liveOf(0).goStale()
+    await vi.waitFor(() => expect(calls()).toEqual([0]))
+    await observer.fetchNextPage()
+    expect(pages()).toEqual([[1, 3], [4, 5], []])
+    answer()
+    await vi.waitFor(() => expect(pages()).toEqual([[2, 3], [4, 5], []]))
   })
 
   it('closes the Live of a page that left for maxPages', async () => {

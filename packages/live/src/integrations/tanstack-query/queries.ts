@@ -1,4 +1,5 @@
 export {
+  addsPage,
   isRejected,
   isStatic,
   isStored,
@@ -79,6 +80,11 @@ async function refetch(query: Query): Promise<void> {
 /** A fetch stored its data. `setQueryData()` is `manual`. */
 function isStored(event: QueryCacheNotifyEvent & { type: 'updated' }): boolean {
   return event.action.type === 'success' && !event.action.manual
+}
+
+/** Whether the last fetch of `query` was an infinite query's `fetchNextPage()` or `fetchPreviousPage()`. */
+function addsPage(query: Query): boolean {
+  return query.state.fetchMeta?.fetchMore !== undefined
 }
 
 /** A fetch's attempt failed, or the fetch did. Up to 5.85.1, a cancelled fetch also ends with an `error`, which

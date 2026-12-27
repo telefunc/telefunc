@@ -20,12 +20,15 @@ function watcherOf(client: QueryClient): Watcher {
 
 function watcherFor(client: QueryClient): Watcher {
   const watched = new Map<Query, WatchedQuery>()
-  client.getQueryCache().subscribe((event) => watched.get(event.query)?.onCacheEvent(event))
+  client.getQueryCache().subscribe((event) => {
+    watched.get(event.query)?.onCacheEvent(event)
+    if (event.type === 'removed') watched.delete(event.query)
+  })
   return {
     start(query, signal) {
       let own = watched.get(query)
       if (!own) {
-        own = new WatchedQuery(query, () => watched.delete(query))
+        own = new WatchedQuery(query)
         watched.set(query, own)
       }
       return own.start(signal)

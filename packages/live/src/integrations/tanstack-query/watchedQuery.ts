@@ -4,7 +4,7 @@ export type { Fetching }
 import type { Query, QueryCacheNotifyEvent } from '@tanstack/query-core'
 import type { Live } from '../../live/live.js'
 import { REFETCH_WINDOW } from '../../live/refetcher.js'
-import { isRejected, isStored, ONLY_PAGE, refetch, storedPages, type Page } from './queries.js'
+import { addsPage, isRejected, isStored, ONLY_PAGE, refetch, storedPages, type Page } from './queries.js'
 
 /** The `Live` of each page: holding one keeps the server listening to its rows. */
 type Lives = Map<Page, Live<unknown>>
@@ -13,7 +13,7 @@ type Owner = {
   lives: Lives
   /** The pages to fetch again: their `Live` went stale, or they have none. */
   changed: Set<Page>
-  /** Whether that started a refetch. */
+  /** Whether a refetch of them started. */
   dispatched: boolean
   /** The error one of them closed with. */
   error: Error | undefined
@@ -31,21 +31,19 @@ type Fetching = {
   unchanged(page: Page): Live<unknown> | undefined
 }
 
-/** A query `watch()` fetches: refetched once the `Live`s of its data go stale. They stay open until the cache accepts
- *  their replacements, even across fetch retries. */
+/** A query `watch()` fetches, as long as it's in the cache: refetched once the `Live`s of its data go stale. They stay
+ *  open until the cache accepts their replacements, even across fetch retries. While it's idle, either every page of its
+ *  data has a `Live`, or it's invalidated, and its next mount fetches it. */
 class WatchedQuery {
   private readonly query: Query
-  /** Called once it holds nothing any more, or its query left the cache. */
-  private readonly forget: () => void
   private owner: Owner | undefined
   private candidate: Candidate | undefined
   private fetch: Fetch | undefined
   private lastFetchStart = 0
   private timer: ReturnType<typeof setTimeout> | undefined
 
-  constructor(query: Query, forget: () => void) {
+  constructor(query: Query) {
     this.query = query
-    this.forget = forget
   }
 
   /** Tracks a running fetch across its pages and retry attempts until it stores, fails terminally, or is cancelled. */
@@ -83,11 +81,7 @@ class WatchedQuery {
     const onAbort = () => {
       this.fetch = undefined
       this.releaseCandidate()
-      this.releaseIfSpent()
-      // No `Live` keeps the data up to date: the next mount fetches it again.
-      if (!this.isOpen()) this.query.invalidate()
-      else this.flush()
-      this.forgetIfEmpty()
+      this.settle()
     }
     signal.addEventListener('abort', onAbort, { once: true })
     this.fetch = { signal, stop: () => signal.removeEventListener('abort', onAbort) }
@@ -95,37 +89,34 @@ class WatchedQuery {
 
   onCacheEvent(event: QueryCacheNotifyEvent): void {
     if (event.type === 'removed') return this.removed()
+    if (event.type === 'updated') {
+      if (isStored(event)) this.stored()
+      else if (isRejected(event)) this.rejected(event.action.type === 'error')
+    }
     // Its last observer may have left while a refetch waited.
-    if (event.type === 'observerRemoved') return this.flush()
-    if (event.type !== 'updated') return
-    if (this.candidate && isStored(event)) return this.accept(this.candidate)
-    if (isRejected(event)) this.rejected(event.action.type === 'error')
-    // Not our own `invalidate()`, which precedes the refetch.
-    if (event.action.type !== 'invalidate') this.releaseIfSpent()
-    this.flush()
-    this.forgetIfEmpty()
+    if (event.type === 'updated' || event.type === 'observerRemoved') this.settle()
   }
 
   private removed(): void {
-    this.forget()
     this.stopFetch()
     this.releaseOwner()
     this.releaseCandidate()
+  }
+
+  private stored(): void {
+    if (this.candidate) this.accept(this.candidate.lives)
+    // `fetchNextPage()` with no next page stores the data the query had, after it cancelled the running refetch.
+    else if (addsPage(this.query)) this.accept(new Map())
   }
 
   /** An attempt of the running fetch failed, or, `ended`, the fetch did. */
   private rejected(ended: boolean): void {
     // A retry goes on after the pages it got.
     if (ended || this.candidate?.lives.has(ONLY_PAGE)) this.releaseCandidate()
-    // Another fetch may have started.
-    if (!ended || this.query.state.fetchStatus !== 'idle') return
-    this.stopFetch()
-    // The refetch its owner going stale started failed, or its owner closed: no `Live` keeps the data up to date.
-    if (this.owner?.dispatched || !this.isOpen()) this.releaseOwner()
   }
 
-  /** The fetch stored `candidate`'s pages: with the owner's others that the query still holds, they take over. */
-  private accept(candidate: Candidate): void {
+  /** A fetch stored the pages of `lives`: with the owner's others that the query still holds, they take over. */
+  private accept(lives: Lives): void {
     const { owner } = this
     const next: Owner = {
       lives: new Map(),
@@ -134,18 +125,16 @@ class WatchedQuery {
       error: undefined,
       listening: new AbortController(),
     }
-    for (const page of storedPages(this.query, candidate.lives)) {
-      const live = candidate.lives.get(page) ?? owner?.lives.get(page)
+    for (const page of storedPages(this.query, lives)) {
+      const live = lives.get(page) ?? owner?.lives.get(page)
       if (live) next.lives.set(page, live)
       else next.changed.add(page)
     }
-    if (this.fetch?.signal === candidate.signal) this.stopFetch()
     this.candidate = undefined
     this.owner = next
     if (owner) release(owner, next.lives)
-    closeUnkept(candidate.lives, next.lives)
+    closeUnkept(lives, next.lives)
     for (const [page, live] of next.lives) this.listen(next, page, live)
-    this.flush()
   }
 
   private listen(owner: Owner, page: Page, live: Live<unknown>): void {
@@ -153,7 +142,7 @@ class WatchedQuery {
     live.onStale(
       () => {
         owner.changed.add(page)
-        this.flush()
+        this.settle()
       },
       { signal },
     )
@@ -161,64 +150,51 @@ class WatchedQuery {
       (err) => {
         if (!err) return
         owner.error = err
-        this.flush()
+        this.settle()
       },
       { signal },
     )
   }
 
-  /** Gives the query the error its owner closed with. Once its owner went stale, refetches it while an observer shows
-   *  it, else marks it for the next mount to fetch and lets go of the owner. A running fetch, or one whose value isn't
-   *  stored yet, replaces the owner: the event ending that fetch flushes again. */
-  private flush(): void {
+  /** Once no fetch runs. A running one, or one whose value isn't stored yet, replaces the owner: the event ending it
+   *  settles again. */
+  private settle(): void {
     const { query, owner } = this
-    if (query.state.fetchStatus !== 'idle' || this.candidate || !owner) return
-    if (owner.error) return this.fail(owner.error)
-    if (owner.dispatched || owner.changed.size === 0) return
-    if (!query.isActive()) {
-      this.releaseOwner()
-      query.invalidate()
-      this.forgetIfEmpty()
-      return
-    }
+    if (query.state.fetchStatus !== 'idle' || this.candidate) return
+    this.stopFetch()
+    if (owner?.error) return this.fail(owner.error)
+    // A `resetQueries()` leaves no data.
+    const live = owner && query.state.data !== undefined && isOpen(owner) ? owner : undefined
+    if (live?.changed.size === 0) return
+    // A refetch that ended leaves its owner when no `Live` takes over: it failed, was cancelled, or was answered without
+    // calling the telefunction (a persister's cache).
+    if (live && !live.dispatched && query.isActive()) return this.refetchInTime(live)
+    this.releaseOwner()
+    query.invalidate()
+  }
+
+  /** `REFETCH_WINDOW` ms after the last fetch started, or more. */
+  private refetchInTime(owner: Owner): void {
     const wait = this.lastFetchStart + REFETCH_WINDOW - performance.now()
     if (wait > 0) {
       this.timer ??= setTimeout(() => {
         this.timer = undefined
-        this.flush()
+        this.settle()
       }, wait)
       return
     }
     this.clearTimer()
-    // Before `invalidate()`, whose event flushes again.
     owner.dispatched = true
     // The owner stays open until the refetch is stored, so that the server keeps listening to its rows meanwhile.
-    query.invalidate()
-    void refetch(query)
+    void refetch(this.query)
+    this.query.invalidate()
   }
 
+  /** Gives the query the error its owner closed with. */
   private fail(error: Error): void {
     const { query } = this
     this.releaseOwner()
     query.setState({ ...query.state, status: 'error', error, errorUpdatedAt: Date.now(), isInvalidated: true })
-    this.forgetIfEmpty()
-  }
-
-  /** The refetch its owner going stale started ended with no `Live` to take over: cancelled, or answered without calling
-   *  the telefunction (a persister's cache). The query stays invalidated for its next fetch, which makes it live again. */
-  private releaseIfSpent(): void {
-    if (this.query.state.fetchStatus !== 'idle' || this.candidate || !this.owner?.dispatched) return
-    this.releaseOwner()
-    this.query.invalidate()
-  }
-
-  private forgetIfEmpty(): void {
-    if (!this.owner && !this.candidate && !this.fetch && !this.timer) this.forget()
-  }
-
-  /** Whether every `Live` of its owner still says when its page changes. */
-  private isOpen(): boolean {
-    return this.owner !== undefined && [...this.owner.lives.values()].every((live) => !live.isClosed)
   }
 
   private stopFetch(): void {
@@ -243,6 +219,11 @@ class WatchedQuery {
     this.candidate = undefined
     if (candidate) closeUnkept(candidate.lives, owner?.lives)
   }
+}
+
+/** Whether every `Live` of `owner` still says when its page changes. */
+function isOpen(owner: Owner): boolean {
+  return [...owner.lives.values()].every((live) => !live.isClosed)
 }
 
 function release(owner: Owner, kept: Lives | undefined): void {
