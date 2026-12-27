@@ -8,7 +8,12 @@ const OURS = Symbol.for('@telefunc/live/ours')
 
 /** Rows with each value as text: `.raw()` ones hold buffers. */
 function asText(rows: unknown[][]): Rows {
-  return rows.map((row) => row.map((v) => (v === null || typeof v === 'string' ? v : String(v))))
+  return rows.map((row) => row.map(textOrNull))
+}
+
+function textOrNull(value: unknown): string | null {
+  if (value === null || typeof value === 'string') return value
+  return String(value)
 }
 
 /** Sends a query of ours on `sql`, a connection of the client `pool` or itself: its rows, as arrays of text. */

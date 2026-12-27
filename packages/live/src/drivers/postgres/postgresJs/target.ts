@@ -2,6 +2,7 @@ export { rewritten }
 export type { Target }
 
 import type { LiveDatabase } from '../../../engine/liveDatabase.js'
+import type { Sharing } from '../../../engine/liveReads.js'
 import type { PostgresJs, Query } from './postgresJs.js'
 import type { Known } from './query.js'
 
@@ -31,8 +32,10 @@ function rewritten(
     query.cursorFn || query.forEachFn || query.onlyDescribe || query.streaming || query.ownParsers || rowsTransformed,
   )
   // A client's rows come as its `transform` and `types` make them.
-  const form = `${query.isRaw || 'object'}${query.untransformed ? ':untransformed' : ''}`
-  const sharing = asWritten || client === undefined ? undefined : { rowForm: `postgres.js:${client}:${form}` }
+  let rowForm = `postgres.js:${client}:${query.isRaw || 'object'}`
+  if (query.untransformed) rowForm += ':untransformed'
+  let sharing: Sharing | undefined
+  if (!asWritten && client !== undefined) sharing = { rowForm }
   const statement = live.statementFor(connection, known.text, known.values, { rewrite: !asWritten, sharing })
   if (statement.text !== known.text) {
     query.strings = [statement.text]

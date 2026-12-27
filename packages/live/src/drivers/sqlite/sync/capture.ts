@@ -98,7 +98,7 @@ class SyncCapture {
    *  read after each write, before the transaction statements after it. */
   exec(text: string, params: unknown[], send: (text: string) => unknown): unknown {
     this.ready()
-    const steps = params.length === 0 ? this.live.split(text, 'transaction') : undefined
+    const steps = params.length === 0 && this.live.split(text, 'transaction')
     if (!steps) {
       const values = valuesOf(text, params) ?? []
       return this.run(this.live.statementFor(this.driver.db, text, values, { rewrite: false }), () => send(text))

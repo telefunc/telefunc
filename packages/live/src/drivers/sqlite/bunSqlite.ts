@@ -97,7 +97,8 @@ function capturePrepared(
     text,
     prepare: (ours: string) => {
       const sent = prepare(ours).safeIntegers(modes.safeIntegers)
-      return modes.as ? sent.as(modes.as) : sent
+      if (modes.as) return sent.as(modes.as)
+      return sent
     },
   }
   const objects = (): RowsKind => 'objects'

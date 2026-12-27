@@ -7,5 +7,6 @@ const REFUSED = /SQLITE_|D1_TYPE_ERROR/
 
 /** How the statement that gave `err` failed: any other error is the network's, or a timeout. */
 function failureOf(err: unknown): Failure {
-  return REFUSED.test(String(err)) ? 'refused' : 'unanswered'
+  if (REFUSED.test(String(err))) return 'refused'
+  return 'unanswered'
 }

@@ -46,11 +46,16 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string | u
   client.query = (config, values, callback) => captured.query(config, values, callback)
 }
 
-/** What `database` connects to, and how its sessions start. A pool tells through a client it would open, not
- *  connected. */
+/** What `database` connects to, and how its sessions start. */
 function pgConnectionTarget(database: PgPool | PgClient): string | undefined {
-  const client = isPgPool(database) ? database.Client && new database.Client(database.options) : database
+  const client = clientTelling(database)
   const parameters = client?.connectionParameters
   const startup = client?.getStartupConf?.()
   return parameters && startup && `${parameters.host}:${parameters.port} ${JSON.stringify(startup)}`
+}
+
+/** The client telling how `database` connects: a pool's is one it would open, not connected. */
+function clientTelling(database: PgPool | PgClient): PgClient | undefined {
+  if (!isPgPool(database)) return database
+  return database.Client && new database.Client(database.options)
 }

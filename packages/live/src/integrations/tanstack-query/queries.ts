@@ -123,7 +123,9 @@ function refetchAfterHydration(client: QueryClient, query: Query): void {
 function isStatic(query: Query | undefined): boolean {
   if (!query) return false
   const { staleTime } = query.options as { staleTime?: unknown }
-  return query.isStatic?.() || (typeof staleTime === 'function' ? staleTime(query) : staleTime) === 'static'
+  if (query.isStatic?.()) return true
+  if (typeof staleTime === 'function') return staleTime(query) === 'static'
+  return staleTime === 'static'
 }
 
 /** The query a fetch with `queryKey` is for: TanStack passes a query's own key to its `queryFn`, whatever hashes it

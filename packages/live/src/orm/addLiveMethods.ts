@@ -22,7 +22,8 @@ function addLiveMethods(kind: object, wrapper: string, names: string[]): boolean
     methods[name] = function (...args) {
       const query = () => method.apply(this, args)
       // One that another read runs (`executeTakeFirst()` runs `execute()`) is part of it.
-      return isReadRunning() ? query() : startRead(query, wrapper)
+      if (isReadRunning()) return query()
+      return startRead(query, wrapper)
     }
   }
   return true

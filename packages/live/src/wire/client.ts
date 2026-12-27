@@ -193,7 +193,7 @@ class ClientLive<T> implements Live<T> {
       if (this.isClosed) return
       // Another copy of telefunc's error too.
       if (err instanceof NetworkError) return this.refetcher.unreachable()
-      void this.end(err instanceof Error ? err : new Error(String(err)), (channel) => channel.close())
+      void this.end(errorOf(err), (channel) => channel.close())
       return
     } finally {
       this.refetching = undefined
@@ -216,6 +216,11 @@ class ClientLive<T> implements Live<T> {
     if (hadStale) this.refetcher.stale()
     for (const { listener } of this.changeCallbacks.list()) if (listener) void runCallback(listener)
   }
+}
+
+function errorOf(thrown: unknown): Error {
+  if (thrown instanceof Error) return thrown
+  return new Error(String(thrown))
 }
 
 function isClientLive(value: unknown): value is ClientLive<unknown> {

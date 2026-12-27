@@ -1,4 +1,4 @@
-export { isPgPool, isCursor, isSubmittable, AS_TEXT, RESERVATION }
+export { isPgPool, isCursor, isSubmittable, queryConfigOf, AS_TEXT, RESERVATION }
 export type {
   PgClient,
   PgPool,
@@ -93,6 +93,12 @@ type CursorMethods = {
   handleCommandComplete: (message: unknown) => void
 }
 type CursorCallback = (err: Error | null, rows: unknown[], result: unknown) => void
+
+/** What the first argument of `query()` asks for: a text, or a config. */
+function queryConfigOf(config: unknown): PgQueryConfig {
+  if (typeof config === 'string') return { text: config }
+  return config as PgQueryConfig
+}
 
 function isPgPool(database: PgPool | PgClient): database is PgPool {
   return 'totalCount' in database

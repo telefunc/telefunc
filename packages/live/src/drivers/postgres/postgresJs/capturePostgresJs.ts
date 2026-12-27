@@ -31,16 +31,17 @@ function postgresJsConnectionTarget({ options }: PostgresJs): string | undefined
 /** Captures every statement of a postgres.js `sql`: its own, and those of its transactions and reserved connections. */
 function capturePostgresJs(sql: PostgresJs, live: LiveDatabase): void {
   const targets = captureQueries(Object.getPrototypeOf(sql.unsafe('')))
-  // With one connection, a `BEGIN` sent through `sql` holds for the statements after it.
   const target: Target = {
     live,
     sql,
     pool: sql,
     client: clients.count++,
-    connection: sql.options.max === 1 ? sql : undefined,
+    connection: undefined,
     shared: true,
     running: new Set(),
   }
+  // With one connection, a `BEGIN` sent through `sql` holds for the statements after it.
+  if (sql.options.max === 1) target.connection = sql
   captureOn(sql, target, targets)
   endAfterRunning(sql, target)
   exemptOurs(sql.options)
@@ -124,9 +125,21 @@ function exemptOurs({ transform: { column, value, row } }: PostgresJs['options']
   const { from: fromName } = column
   const { from: fromValue } = value
   const { from: fromRow } = row
-  if (fromName) column.from = (name) => (name.startsWith(HIDDEN_PREFIX) ? name : fromName(name))
-  if (fromValue) value.from = (v, of) => (of.name.startsWith(HIDDEN_PREFIX) ? v : fromValue(v, of))
-  if (fromRow) row.from = (r) => (takeOurRow() ? r : fromRow(r))
+  if (fromName)
+    column.from = (name) => {
+      if (name.startsWith(HIDDEN_PREFIX)) return name
+      return fromName(name)
+    }
+  if (fromValue)
+    value.from = (v, of) => {
+      if (of.name.startsWith(HIDDEN_PREFIX)) return v
+      return fromValue(v, of)
+    }
+  if (fromRow)
+    row.from = (r) => {
+      if (takeOurRow()) return r
+      return fromRow(r)
+    }
 }
 
 /** Runs `callback` on `scope`, whose statements are captured, until each one it sent ended: postgres.js 4 refuses those
@@ -154,7 +167,8 @@ async function runScope(
   }
   try {
     const result = callback(scope)
-    return await (Array.isArray(result) ? Promise.all(result) : result)
+    if (Array.isArray(result)) return await Promise.all(result)
+    return await result
   } finally {
     await turns.take(connection, async () => {})
   }
@@ -174,11 +188,10 @@ function captureQueries(query: Query): WeakMap<object, Target> {
     if (this.options.onexecute) return tracked(target, beginOnceReady(this, target))
     this.executed = true
     const { connection } = target
+    if (!connection || STEP in this) return tracked(target, runQuery(this, target))
     return tracked(
       target,
-      connection && !(STEP in this)
-        ? turns.take(connection, (planned) => runQuery(this, target, planned))
-        : runQuery(this, target),
+      turns.take(connection, (planned) => runQuery(this, target, planned)),
     )
   }
   async function beginOnceReady(begin: Query, { live, connection = {}, sql, pool, shared }: Target): Promise<void> {

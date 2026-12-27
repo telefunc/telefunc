@@ -8,7 +8,8 @@ const RETRY_MIN_MS = 500
 const RETRY_MAX_MS = 10_000
 
 function retryDelayAfter(delay: number | undefined): number {
-  return delay ? Math.min(delay * 2, RETRY_MAX_MS) : RETRY_MIN_MS
+  if (!delay) return RETRY_MIN_MS
+  return Math.min(delay * 2, RETRY_MAX_MS)
 }
 
 /** Runs `refetch` for the stale signals of one value: one at a time, `window` ms apart or more, and once more for those

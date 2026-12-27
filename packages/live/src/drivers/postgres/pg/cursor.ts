@@ -63,11 +63,21 @@ class CapturedCursor {
     }
     cursor.read = (count, callback) => {
       if (callback) return this.read(count, callback)
-      return new Promise((resolve, reject) => cursor.read(count, (err, rows) => (err ? reject(err) : resolve(rows))))
+      return new Promise((resolve, reject) => {
+        cursor.read(count, (err, rows) => {
+          if (err) reject(err)
+          else resolve(rows)
+        })
+      })
     }
     cursor.close = (callback) => {
       if (callback) return this.close(callback)
-      return new Promise<void>((resolve, reject) => cursor.close((err) => (err ? reject(err) : resolve())))
+      return new Promise<void>((resolve, reject) => {
+        cursor.close((err) => {
+          if (err) reject(err)
+          else resolve()
+        })
+      })
     }
     observer.failed = (err) => this.settle(err)
     observer.ready = () => this.settle()
@@ -99,7 +109,9 @@ class CapturedCursor {
       failedOutdated(err, this.statement)
       return
     }
-    this.queueFollowUps(this.statement.succeeded(this.rowsRead === 'some' ? undefined : this.hiddenRows))
+    let written = this.hiddenRows
+    if (this.rowsRead === 'some') written = undefined
+    this.queueFollowUps(this.statement.succeeded(written))
   }
 
   /** Each row comes as an event first, before any read gives it: the hidden values are taken there. */
@@ -117,7 +129,8 @@ class CapturedCursor {
   }
 
   private resultOf(result: unknown): unknown {
-    return result === this.cursor._result ? this.visible(result as PgResult) : result
+    if (result !== this.cursor._result) return result
+    return this.visible(result as PgResult)
   }
 
   private read(count: number, callback: (err: Error | null, rows: unknown[], result: unknown) => void): void {
@@ -132,10 +145,16 @@ class CapturedCursor {
       if (err) return callback(err, rows, result)
       // A read asked before the statement was planned gets its rows only once it was.
       assert(this.statement)
-      callback(null, this.statement.returnsRows ? rows : [], this.resultOf(result))
+      let own = rows
+      if (!this.statement.returnsRows) own = []
+      callback(null, own, this.resultOf(result))
     }
-    // Rows all ours come a batch of ours at a time, however many the app asked for (`0`: all of them).
-    const readBatch = () => void this.own.read(this.readsOurs() ? HIDDEN_BATCH : count, delivered)
+    const readBatch = () => {
+      let size = count
+      // Rows all ours come a batch of ours at a time, however many the app asked for (`0`: all of them).
+      if (this.readsOurs()) size = HIDDEN_BATCH
+      this.own.read(size, delivered)
+    }
     if (this.statement) readBatch()
     else this.unplanned.push(readBatch)
   }
@@ -173,6 +192,12 @@ class CapturedCursor {
   }
 }
 
+/** The fields of a result without the hidden ones, none when the app's statement returns no rows. */
+function visibleFields({ fields }: PgResult, statement: AppStatement): PgResult['fields'] {
+  if (!statement.returnsRows) return []
+  return fields.slice(0, fields.length - statement.hiddenColumns)
+}
+
 /** How a cursor's result reaches its caller: its own when the statement adds no column; else its own properties as
  *  `pg` fills them, copied at each delivery, with one list of fields without the hidden ones, and neither fields nor
  *  rows when the app's statement returns none: its count, once it ended, is then the rows it wrote (`returned`), which
@@ -183,7 +208,7 @@ function visibleResult(statement: AppStatement, returned: () => number): (result
   let fields: PgResult['fields'] | undefined
   return (result) => {
     visible ??= Object.create(Object.getPrototypeOf(result)) as PgResult
-    fields ??= statement.returnsRows ? result.fields.slice(0, result.fields.length - statement.hiddenColumns) : []
+    fields ??= visibleFields(result, statement)
     const ended = result.rowCount !== null
     return Object.assign(
       visible,

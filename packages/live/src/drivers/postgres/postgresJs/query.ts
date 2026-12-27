@@ -6,7 +6,7 @@ import type { Rows } from '../../../core/vocabulary.js'
 import { runFollowUps, settleUnavailable } from '../../../engine/followUps.js'
 import { copyRows } from '../../../engine/sharedReads.js'
 import { assert } from '../../../util/assert.js'
-import type { AppStatement } from '../../../engine/statement.js'
+import type { AppStatement, Failure } from '../../../engine/statement.js'
 import { takeHiddenFields, takeHiddenValues } from '../../hiddenColumns.js'
 import { closedConnection } from '../errors.js'
 import { asText, oursOn } from './ours.js'
@@ -47,8 +47,9 @@ function copyEnd(stream: Writable, statement: AppStatement, rows: ReturnType<typ
   return new Promise((ended) => {
     stream.once('finish', () => ended(runFollowUps(statement.succeeded(undefined), rows)))
     stream.once('close', () => {
-      if (!stream.writableFinished)
-        settleUnavailable(statement.failed(closedConnection(stream.errored) ? 'unanswered' : 'refused'))
+      let failure: Failure = 'refused'
+      if (closedConnection(stream.errored)) failure = 'unanswered'
+      if (!stream.writableFinished) settleUnavailable(statement.failed(failure))
       ended()
     })
   })
@@ -62,10 +63,11 @@ function throwIfCancelled({ cancelled }: Query): void {
 /** The text of a query, the values of its parameters, and the `args` that send them: a value, or one with its type. */
 type Known = { text: string; values: unknown[]; args: unknown[] }
 
-/** The text of a query of the client `sql` and its parameters, unless a file has it, or its helpers can't build it. */
+/** The text of a query of the client `sql` and its parameters, unless a file has it, it is a batch, or its helpers can't
+ *  build it. */
 function textOf(query: Query, sql: PostgresJs): Known | undefined {
-  const { strings, args } = query
-  if (strings.length === 0) return undefined
+  const { strings, args, parts } = query
+  if (parts || strings.length === 0) return undefined
   if (!query.tagged) {
     const [text] = strings
     assert(text !== undefined)
@@ -78,7 +80,7 @@ function textOf(query: Query, sql: PostgresJs): Known | undefined {
 /** The text postgres.js builds of a template with helpers. */
 function textWithHelpers(query: Query, sql: PostgresJs): Known | undefined {
   try {
-    const built = query.build ? query.build() : builtOn3(query, sql)
+    const built = builtBy(query, sql)
     if (!built) return undefined
     const { text, values, oids } = built
     return { text, values, args: values.map((value, i) => sql.typed(value, oids[i])) }
@@ -88,8 +90,10 @@ function textWithHelpers(query: Query, sql: PostgresJs): Known | undefined {
   }
 }
 
-/** postgres.js 3 builds a query on the connection it's sent on, and one nested in the `values` of another with it. */
-function builtOn3(query: Query, sql: PostgresJs): Built | undefined {
+function builtBy(query: Query, sql: PostgresJs): Built | undefined {
+  // postgres.js 4.
+  if (query.build) return query.build()
+  // 3 builds a query on the connection it's sent on, and one nested in the `values` of another with it.
   const { fetch_types: fetchesTypes, shared } = sql.options
   // `sql.array()` needs the types the client's first connection fetches.
   if (fetchesTypes && Object.keys(shared?.typeArrayMap ?? {}).length === 0) return undefined
@@ -104,12 +108,14 @@ function builtOf(query: Query): { text: string; values: unknown[] } {
   if (query.parts) return { text: query.parts.map((part) => builtOf(part).text).join(';\n'), values: [] }
   if (query.built) return query.built
   // On postgres.js 4, reading `parameters` builds it.
-  return query.string === undefined ? { text: '', values: [] } : { text: query.string, values: query.parameters ?? [] }
+  if (query.string === undefined) return { text: '', values: [] }
+  return { text: query.string, values: query.parameters ?? [] }
 }
 
 /** `sql(identifier)`, `sql(rows)`, a nested `sql`…``: part of the text rather than a value. */
 function isFragment(value: unknown): boolean {
-  const first = Array.isArray(value) ? value[0] : value
+  let first = value
+  if (Array.isArray(value)) first = value[0]
   return typeof first === 'object' && first !== null && 'then' in first && !('type' in first)
 }
 

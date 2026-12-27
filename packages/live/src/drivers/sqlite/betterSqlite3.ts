@@ -71,7 +71,8 @@ function captureBetterSqlite3(db: BetterSqlite3, live: LiveDatabase): void {
   db.pragma = (source, options) => {
     const text = `PRAGMA ${source}`
     const send = () => pragma(source, options)
-    return planPragma(text)?.kind === 'tempDropped' ? capture.exec(text, [], send) : send()
+    if (planPragma(text)?.kind === 'tempDropped') return capture.exec(text, [], send)
+    return send()
   }
   // `db.transaction(fn)` runs `BEGIN` (or a savepoint, inside another) and its end past `prepare()`.
   db.transaction = capture.transactions(db.transaction.bind(db), BEHAVIORS)
@@ -103,7 +104,8 @@ function capturePrepared(
   // Rows come back one column (`pluck`) or nested (`expand`): no hidden columns.
   const rows = (): RowsKind => {
     if (modes.pluck || modes.expand) return 'other'
-    return modes.raw ? 'arrays' : 'objects'
+    if (modes.raw) return 'arrays'
+    return 'objects'
   }
   prepared.all = capture.method(statement, prepared.all.bind(prepared), 'all', rows) as Prepared['all']
   prepared.get = capture.method(statement, prepared.get.bind(prepared), 'get', rows)

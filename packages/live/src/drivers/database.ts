@@ -26,8 +26,10 @@ function driver<C extends object>({
   engine: Engine
   target?: (client: C) => string | undefined
 }): Driver {
-  return (client) =>
-    is(client) ? { engine, capture: (live) => capture(client, live), target: () => target?.(client) } : undefined
+  return (client) => {
+    if (!is(client)) return undefined
+    return { engine, capture: (live) => capture(client, live), target: () => target?.(client) }
+  }
 }
 
 /** By client: a client one copy of this package wraps is captured once, whichever copies wrap it. */
@@ -52,7 +54,7 @@ function liveDatabaseOf(client: object, drivers: Driver[], options: LiveOptions)
 
 /** The database at `target` (`Driver`), made unless known; one of its own without a target. */
 function databaseAt(target: string | undefined, engine: Engine, options: LiveOptions): Known {
-  const known = target === undefined ? undefined : targets.get(target)
+  const known = target !== undefined && targets.get(target)
   if (known) {
     sameDatabase(known, options)
     return known

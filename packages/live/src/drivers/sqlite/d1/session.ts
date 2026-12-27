@@ -3,7 +3,7 @@ export { arraysThrough, CapturedSession }
 import type { Rows } from '../../../core/vocabulary.js'
 import { readsFirst, runFollowUps, sendOrFail, settleUnavailable } from '../../../engine/followUps.js'
 import type { LiveDatabase } from '../../../engine/liveDatabase.js'
-import type { AppStatement, FollowUp, Positional } from '../../../engine/statement.js'
+import type { AppStatement, FollowUp, Positional, Statement } from '../../../engine/statement.js'
 import { assert, assertUsage } from '../../../util/assert.js'
 import { hiddenNames, takeHiddenValues } from '../../hiddenColumns.js'
 import type { D1, D1Result, D1Session, D1Statement } from './api.js'
@@ -54,7 +54,8 @@ class CapturedSession {
     const [returned = [], ...rows] = answer
     const hiddenRows = takeHiddenValues(rows, hiddenNames(planned), true)
     await runFollowUps(planned.succeeded(hiddenRows), this.arrays)
-    const kept = planned.returnsRows ? rows : []
+    let kept = rows
+    if (!planned.returnsRows) kept = []
     if (!columnNames) return kept
     // Rows that came as objects came without names: SQLite's, from a query of ours reading no rows.
     if (!named) return [returned.slice(0, returned.length - planned.hiddenColumns), ...kept]
@@ -76,7 +77,8 @@ class CapturedSession {
     const sent = planned.flatMap(({ app, statement }) => {
       const query = readsFirst(statement)
       const own = this.planned(statement, app.values)
-      return query ? [this.ours(query), own] : [own]
+      if (!query) return [own]
+      return [this.ours(query), own]
     })
     const database = this.live.session(this.db)
     let results: D1Result[]
@@ -121,11 +123,12 @@ class CapturedSession {
     values: unknown[],
   ): Promise<{ answer: unknown[][]; names?: Positional['names'] }> {
     const { first } = planned
-    const positional = first?.kind === 'reads' && planned.returnsRows ? first.positional?.() : undefined
+    let positional: Positional | undefined
+    if (first?.kind === 'reads' && planned.returnsRows) positional = first.positional?.()
     // Its own columns can't be cut into their items: sent alone, it reads nothing first.
     if (first?.kind !== 'reads' || (planned.returnsRows && !positional))
       return { answer: await this.planned(planned, values).raw({ columnNames: true }) }
-    const statement = positional ? this.ours(positional) : this.planned(planned, values)
+    const statement = this.ours(positional ?? sentAs(planned, values))
     const { results } = await this.sendAfter(first.query, statement)
     const hidden = hiddenNames(planned)
     const keys = [...(positional?.keys ?? []), ...hidden]
@@ -146,9 +149,8 @@ class CapturedSession {
     return this.prepare(text).bind(...values)
   }
 
-  /** The statement `planned` as sent: our text, with the values it takes. */
   private planned(planned: AppStatement, values: unknown[]): D1Statement {
-    return this.ours({ text: planned.text, values: planned.values ?? values })
+    return this.ours(sentAs(planned, values))
   }
 }
 
@@ -189,11 +191,17 @@ class CapturedStatement implements D1Statement {
   }
 }
 
+/** What is sent for `planned`: our text, with the values it takes. */
+function sentAs(planned: AppStatement, values: unknown[]): Statement {
+  return { text: planned.text, values: planned.values ?? values }
+}
+
 /** Tells `statement` its `result`: what the caller gets of it, and the queries of ours the statement needs next. */
 function toldResult(statement: AppStatement, result: D1Result): { answer: D1Result; followUps: FollowUp[] } {
   const hiddenRows = takeHiddenValues(result.results, hiddenNames(statement), false)
   const followUps = statement.succeeded(hiddenRows)
-  return { answer: statement.returnsRows ? result : { ...result, results: [] }, followUps }
+  if (statement.returnsRows) return { answer: result, followUps }
+  return { answer: { ...result, results: [] }, followUps }
 }
 
 function nextOf(results: Iterator<D1Result>): D1Result {

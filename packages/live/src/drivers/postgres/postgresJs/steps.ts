@@ -22,7 +22,7 @@ async function runSteps(query: Query, steps: string[], { live, sql, connection, 
   try {
     if (shared) reserved = await sql.reserve()
     const on = reserved ?? sql
-    const target = shared ? on : connection
+    const target = reserved ?? connection
     assert(target)
     throwIfCancelled(query)
     // Stopped between two statements, a transaction of the app's would keep the first ones.
@@ -39,7 +39,8 @@ async function runSteps(query: Query, steps: string[], { live, sql, connection, 
       }
     })
     // On postgres.js 4, one result for each statement.
-    query.resolve(query.built === undefined ? asOneText(results) : results)
+    if (query.built === undefined) query.resolve(asOneText(results))
+    else query.resolve(results)
   } catch (err) {
     if (closedConnection(err)) reserved = undefined
     query.reject(err as Error)
@@ -62,5 +63,6 @@ function asOneText(results: Result[]): Result {
       last = result
     } else Object.assign(last, { command: result.command, count: result.count })
   }
-  return (merged.length === 1 ? merged[0] : merged) as Result
+  if (merged.length === 1) return first
+  return merged as Result
 }

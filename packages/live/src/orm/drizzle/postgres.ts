@@ -37,5 +37,6 @@ function liveDrizzle(db: PostgresDrizzle, options: LiveOptions = {}): object {
 
 /** The rows `execute()` gives: postgres.js's own array, or the `rows` of a node-postgres or PGlite result. */
 function rowsOf(result: unknown): unknown {
-  return Array.isArray(result) ? result : (result as { rows: unknown[] }).rows
+  if (Array.isArray(result)) return result
+  return (result as { rows: unknown[] }).rows
 }
