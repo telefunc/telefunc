@@ -1,5 +1,6 @@
-export { ANY_SETTINGS, roleChangeOf, sessionSetBy, setConfigsOf, settingsChangeOf }
+export { ANY_SETTINGS, roleChangeOf, sessionSetBy, setConfigsOf, settingsChangeOf, snapshotPerAt, snapshotPerIn }
 
+import type { SnapshotPer } from '../../../core/catalog.js'
 import { names, walk, type Node } from '../../../core/tree.js'
 import {
   ROLE_SETTINGS,
@@ -45,7 +46,30 @@ function roleChangeOf(node: Node): RoleChange | undefined {
 function settingsChangeOf(node: Node): SettingsChange {
   if (node.kind === 'VAR_RESET_ALL') return { scope: 'reset' }
   const scope = node.is_local || node.name === 'TRANSACTION' ? 'local' : 'session'
-  return node.name === 'search_path' ? { scope, searchPath: searchPathOf(node) } : { scope }
+  if (node.name === 'search_path') return { scope, searchPath: searchPathOf(node) }
+  const snapshotPer = snapshotPerOf(node)
+  return snapshotPer ? { scope, snapshotPer } : { scope }
+}
+
+/** What `SET TRANSACTION`, `SET SESSION CHARACTERISTICS` or `SET default_transaction_isolation` makes snapshots be taken
+ *  for. A default set `LOCAL` holds for no transaction. */
+function snapshotPerOf(node: Node): SnapshotPer | 'default' | undefined {
+  if (node.kind === 'VAR_SET_MULTI') return snapshotPerIn(node.args)
+  if (node.name !== 'default_transaction_isolation' || node.is_local) return undefined
+  const level: unknown = node.args?.[0]?.A_Const?.sval?.sval
+  return typeof level === 'string' ? snapshotPerAt(level) : 'default'
+}
+
+/** What a transaction whose modes are `options` takes its snapshots for, when they name its isolation level. */
+function snapshotPerIn(options: Node[] = []): SnapshotPer | undefined {
+  const isolation = options.findLast((option) => option.DefElem?.defname === 'transaction_isolation')
+  const level: unknown = isolation?.DefElem.arg.A_Const.sval.sval
+  return typeof level === 'string' ? snapshotPerAt(level) : undefined
+}
+
+/** What a transaction takes its snapshots for at isolation `level`. */
+function snapshotPerAt(level: string): SnapshotPer {
+  return ['read committed', 'read uncommitted'].includes(level.toLowerCase()) ? 'statement' : 'transaction'
 }
 
 /** The `search_path` `SET search_path` sets: `$user` names the session's user, which the text doesn't tell. */

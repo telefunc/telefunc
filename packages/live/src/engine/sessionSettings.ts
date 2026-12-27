@@ -1,6 +1,8 @@
 export { setConfigsChange, ROLE_SETTINGS, UNKNOWN_ROLE }
 export type { Argument, RoleChange, SearchPath, SetConfig, SettingsChange }
 
+import type { SnapshotPer } from '../core/catalog.js'
+
 /**
  * How a statement changes its session's role (`Plan.role`):
  * - `set`: to the role `SET [LOCAL] ROLE` names.
@@ -15,8 +17,13 @@ type SearchPath = 'default' | 'unknown' | readonly string[]
 
 /** How a statement changes its session's settings: until its transaction ends (`local`), for good (`session`), back to
  *  how sessions start (`reset`: `RESET ALL`, `DISCARD ALL`), or how sessions start from now on (`start`: `ALTER ROLE …
- *  SET`), which makes the database's sessions differ for good. `searchPath`: the `search_path` it sets, if it does. */
-type SettingsChange = { scope: 'local' | 'session' | 'reset' | 'start'; searchPath?: SearchPath }
+ *  SET`), which makes the database's sessions differ for good. `searchPath`: the `search_path` it sets, if it does;
+ *  `snapshotPer`: that of its transaction (`local`), or of the session's next ones. */
+type SettingsChange = {
+  scope: 'local' | 'session' | 'reset' | 'start'
+  searchPath?: SearchPath
+  snapshotPer?: SnapshotPer | 'default'
+}
 
 /** An argument of a call: written out, a parameter (its index in the values), or an expression the text doesn't tell
  *  the value of. */

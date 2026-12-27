@@ -9,6 +9,7 @@ import type { ReadShape } from '../match/readShape.js'
 import type { Router } from '../match/router.js'
 import type { ConnectionSession } from './connection.js'
 import type { LiveQuery, QueryWatch } from './liveQuery.js'
+import type { Snapshot } from './snapshot.js'
 
 /** A read that joined an identical one in flight: a copy of that read's result for the caller, or `undefined` when
  *  it failed or its result can't be copied (the caller then runs its own). */
@@ -56,6 +57,15 @@ class WatchedRead {
     this.watchers.add(query.watch)
     query.add(this)
     if (this.read.isAffected) query.changed()
+  }
+
+  /** It sees `snapshot`, which its transaction took before it started: what changed since counts as changed while it
+   *  runs, any row of its tables when a change of another host may not have reached this one. */
+  sees({ takenAt, missed }: Snapshot): void {
+    if (!this.watching.heardSince(takenAt)) this.read.consider({ table: '*', kind: 'unknown' })
+    for (const change of missed) this.read.consider(change)
+    // Never released, as the schema's: the next such transaction finds its tables listened to.
+    this.listen()
   }
 
   unwatch(watch: QueryWatch): void {

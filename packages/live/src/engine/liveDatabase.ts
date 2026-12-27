@@ -54,6 +54,8 @@ class LiveDatabase {
       if (!this.engine.session) this.schema.forget()
     },
     login: () => this.schema.login ?? null,
+    snapshotPer: () => this.schema.loaded().catalog.snapshotPer,
+    takeSnapshot: () => this.hosts.takeSnapshot(),
   }
 
   constructor({ transport, name }: LiveOptions, engine: Engine) {
@@ -236,7 +238,9 @@ class LiveDatabase {
    *  current `.live()` query counts as changed by any write. */
   statementWithTextLater(connection: object): { sent(text: string, values: readonly unknown[]): AppStatement } {
     const live = currentQuery()
-    const anything = live && this.reads.anyRead(live)
+    const session = this.session(connection)
+    const anything = live && this.reads.anyRead(live, session)
+    session.usesSnapshot()
     return {
       sent: (text, values) => {
         const statement = this.planned(connection, { text, values }, { rewrite: false, live, sharing: undefined })
@@ -262,7 +266,10 @@ class LiveDatabase {
     })
     // Planned on its connection, it reads no more as the read reserved before it had one.
     if (decision.kind !== 'read') sharing?.reservation?.failed()
-    return this.decided(decision, session, sql, { live, sharing })
+    const statement = this.decided(decision, session, sql, { live, sharing })
+    // `BEGIN`, `SET` and the like take none.
+    if (plan.kind !== 'transaction' && plan.kind !== 'session') session.usesSnapshot()
+    return statement
   }
 
   private decided(

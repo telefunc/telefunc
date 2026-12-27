@@ -10,6 +10,8 @@ type CatalogRow = {
   access: AccessRow[]
   schemas: string[]
   searchPath: string[]
+  /** The `default_transaction_isolation` sessions start with. */
+  isolation: string
   serverVersion: number
   encoding: string
   /** Where its own collation comes from: `c` (libc), `i` (ICU) or `b` (built in). */
@@ -108,6 +110,7 @@ select json_build_object(
   'access', (${ACCESS_ROWS}),
   'schemas', (${USABLE_SCHEMAS}),
   'searchPath', current_schemas(false),
+  'isolation', (select reset_val from pg_settings where name = 'default_transaction_isolation'),
   'serverVersion', current_setting('server_version_num')::int,
   'encoding', pg_encoding_to_char(d.encoding),
   'provider', coalesce(to_jsonb(d) ->> 'datlocprovider', 'c'),

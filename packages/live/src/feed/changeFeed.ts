@@ -1,4 +1,4 @@
-export { ChangeFeed, Watching }
+export { ChangeFeed, Watching, enqueue }
 
 import type { BroadcastTransport } from 'telefunc'
 import {
@@ -20,6 +20,8 @@ type Listening = {
   holders: number
   /** When it started, or last stopped being ready. */
   unconfirmedSince: number
+  /** Since when each change to the table reached this host; `Infinity` while it isn't ready. */
+  heardSince: number
   stopFollowing(): void
 }
 
@@ -137,14 +139,20 @@ class ChangeFeed {
     })
     const unconfirmedSince = performance.now()
     // Closed at once, it failed: the next read subscribes again.
-    if (subscription.state() === 'closed') return { subscription, holders: 0, unconfirmedSince, stopFollowing() {} }
+    if (subscription.state() === 'closed')
+      return { subscription, holders: 0, unconfirmedSince, heardSince: Infinity, stopFollowing() {} }
     const listening: Listening = {
       subscription,
       holders: 0,
       unconfirmedSince,
+      heardSince: subscription.state() === 'ready' ? unconfirmedSince : Infinity,
       stopFollowing: subscription.onStateChange((state) => {
-        if (state === 'ready') return
+        if (state === 'ready') {
+          listening.heardSince = performance.now()
+          return
+        }
         listening.unconfirmedSince = performance.now()
+        listening.heardSince = Infinity
         // It may have missed messages: any row of the table may have changed.
         this.onRemote([lost(table)])
         if (state === 'closed' && this.listening.get(table) === listening) this.listening.delete(table)
@@ -189,6 +197,11 @@ class Watching {
     for (const listening of this.listenings)
       if (listening.subscription.state() !== 'ready') since = Math.min(since, listening.unconfirmedSince)
     return since
+  }
+
+  /** Whether every change another host made to its tables after `time` reached this one. */
+  heardSince(time: number): boolean {
+    return [...this.listenings].every((listening) => listening.heardSince <= time)
   }
 
   /** Calls `onReady` once each subscription of `watchings`' tables finished the start it's making now (a change to its
@@ -238,7 +251,7 @@ class Watching {
   }
 }
 
-/** Adds `changes` to those of a table waiting to be sent; past `PRECISION_BUDGET`, any row of it may have changed. */
+/** Adds `changes` to those `waiting`; past `PRECISION_BUDGET`, any row of their tables may have changed. */
 function enqueue(waiting: Change[], changes: Change[]): void {
   for (const change of changes) waiting.push(change)
   if (waiting.length > PRECISION_BUDGET) waiting.splice(0, waiting.length, ...coarsen(waiting))

@@ -9,7 +9,7 @@ import { planRead, writesReached } from '../../../engine/planRead.js'
 import { UNKNOWN_ROLE, type RoleChange, type SettingsChange } from '../../../engine/sessionSettings.js'
 import { parseStatements } from '../sql.js'
 import { planWrite } from './planWrite.js'
-import { ANY_SETTINGS, roleChangeOf, sessionSetBy, setConfigsOf, settingsChangeOf } from './settings.js'
+import { ANY_SETTINGS, roleChangeOf, sessionSetBy, setConfigsOf, settingsChangeOf, snapshotPerIn } from './settings.js'
 import { writtenTables, type Names } from './writtenTables.js'
 
 /** Statements that change rows only, and can run in a transaction of ours. */
@@ -180,8 +180,10 @@ function planTransaction(node: Node): Plan {
   const savepoint = node.savepoint_name as string
   switch (node.kind) {
     case 'TRANS_STMT_BEGIN':
-    case 'TRANS_STMT_START':
-      return { kind: 'transaction', action: 'begin' }
+    case 'TRANS_STMT_START': {
+      const snapshotPer = snapshotPerIn(node.options)
+      return { kind: 'transaction', action: 'begin', ...(snapshotPer && { snapshotPer }) }
+    }
     case 'TRANS_STMT_COMMIT':
       return { kind: 'transaction', action: 'commit', chain: node.chain === true }
     case 'TRANS_STMT_ROLLBACK':

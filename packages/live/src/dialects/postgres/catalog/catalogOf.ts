@@ -10,6 +10,7 @@ import type { RangeVar } from '../../../core/tree.js'
 import { assert } from '../../../util/assert.js'
 import { POSTGRES } from '../dialect.js'
 import { postgresConstants } from '../functions.js'
+import { snapshotPerAt } from '../plan/settings.js'
 import { ownCollation } from './collations.js'
 import { callsIn, overloadsOf } from './functionCalls.js'
 import type { CatalogRow } from './query.js'
@@ -69,6 +70,7 @@ function catalogOf(row: CatalogRow): CatalogStart {
     setReturningFunctions: new Set(row.setReturningFunctions),
     aggregates: new Set(row.aggregates),
     defaultSearchPath: row.searchPath,
+    snapshotPer: snapshotPerAt(row.isolation),
     domainBases: domainBasesOf(row),
     find(table, searchPath) {
       const named = this.named(table, searchPath)

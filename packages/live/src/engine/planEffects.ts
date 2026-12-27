@@ -37,7 +37,7 @@ function applyPlan(plan: Plan, session: ConnectionSession): void {
 function transition(session: ConnectionSession, plan: TransactionPlan): void {
   switch (plan.action) {
     case 'begin':
-      return session.begin()
+      return session.begin(plan.snapshotPer)
     case 'commit':
       return session.commit(plan.chain)
     case 'rollback':

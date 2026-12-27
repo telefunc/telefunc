@@ -163,6 +163,28 @@ describe('a live read on a transport confirming its listeners later', () => {
   })
 })
 
+describe('a live read in a transaction', () => {
+  it.each([
+    ['repeatable read', 1],
+    ['read committed', 0],
+  ])('at %s gets %d stale signals for a change since its first statement', async (level, signals) => {
+    const pglite = await emptyPGlite()
+    await pglite.exec('create table t (id int primary key, x int); insert into t values (1, 0), (2, 0)')
+    const live = livePostgresOf(pglite, {})
+    const read = (id: number) => watched(pglite, `select x from t where id = ${id}`)
+    await Promise.all([read(1), read(2)])
+    await pglite.query(`begin isolation level ${level}`)
+    await pglite.query('select 1')
+    // Another connection's.
+    live.statementFor({}, 'update t set x = 1 where id = 1', []).succeeded([['["1","1"]', '["1","0"]']])
+    const [changed, other] = [await read(1), await read(2)]
+    await pglite.query('commit')
+    await settled()
+    expect([changed.stale(), other.stale()]).toEqual([signals, 0])
+    await pglite.close()
+  })
+})
+
 describe('two in-memory PGlite databases', () => {
   it("don't announce a write to one to the other's reads", async () => {
     const [one, other] = await Promise.all([emptyPGlite(), emptyPGlite()])

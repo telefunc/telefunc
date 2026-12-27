@@ -80,9 +80,11 @@ function captureTransactions(sql: PostgresJs, target: Target, targets: WeakMap<o
     const session = live.session(connection)
     if (target.connection) session.sharesConnection(live.session(target.connection))
     const transaction = { ...target, connection, shared: false }
+    const [modes = ''] = args
     return transactions.run(transaction, () =>
       begin(...args, (scope: Scope) => {
-        session.begin()
+        // postgres.js 4 sent its `BEGIN` through `query.handle()`, 3 past it.
+        if (!session.isOpen()) live.statementFor(connection, `begin ${modes}`, []).succeeded([])
         return runScope(scope, callback, transaction, targets)
       }),
     )

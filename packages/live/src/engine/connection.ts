@@ -1,10 +1,12 @@
 export { ConnectionSession, named }
 export type { SessionOwner, Pool }
 
+import type { SnapshotPer } from '../core/catalog.js'
 import { coarsen, PRECISION_BUDGET, UNNAMED, type Change } from '../core/vocabulary.js'
 import { assert } from '../util/assert.js'
 import type { ChangeLog } from './engine.js'
 import type { RoleChange, SearchPath, SettingsChange } from './sessionSettings.js'
+import type { Snapshot } from './snapshot.js'
 
 /** What a session tells the database it belongs to. */
 type SessionOwner = {
@@ -14,24 +16,30 @@ type SessionOwner = {
   forgetSchema(): void
   /** The role the catalog was loaded as, which every connection starts as; `null` before it loaded. */
   login(): string | null
+  /** What the snapshots of the database's transactions are taken for, unless a statement sets it. */
+  snapshotPer(): SnapshotPer
+  /** An open transaction takes the snapshot its statements see. */
+  takeSnapshot(): Snapshot
 }
 
 /** A connection's role before any statement changed it. */
 const LOGIN = Symbol('login')
 
 /** What a session's statements set, as far as they tell: `role`, the role they run as (`null`: unknown), its
- *  `searchPath`, and whether any other setting may differ from how sessions start (`diverged`). */
+ *  `searchPath`, what the snapshots of its next transactions are taken for, and whether any other setting may differ from
+ *  how sessions start (`diverged`). */
 type Settings = {
   readonly role: string | null | typeof LOGIN
   readonly searchPath: SearchPath
+  readonly snapshotPer: SnapshotPer | 'default'
   readonly diverged: boolean
 }
 
 /** The settings a session starts with. */
-const START: Settings = { role: LOGIN, searchPath: 'default', diverged: false }
+const START: Settings = { role: LOGIN, searchPath: 'default', snapshotPer: 'default', diverged: false }
 
 /** Settings a text that failed may have changed. */
-const UNTOLD: Settings = { role: null, searchPath: 'unknown', diverged: true }
+const UNTOLD: Settings = { role: null, searchPath: 'unknown', snapshotPer: 'default', diverged: true }
 
 /** The connections of a pool: how many of them have settings that differ for good from how sessions start, and
  *  whether they all may (`always`): a statement changed how sessions start, or one changed the settings of a connection
@@ -61,6 +69,9 @@ type OpenTransaction = Part & {
   local: Partial<Settings>
   /** It changed the schema: rolled back, the catalog loaded since is wrong. */
   changedSchema: boolean
+  snapshotPer: SnapshotPer | 'default'
+  /** The one its statements see, once its first took it. */
+  snapshot: Snapshot | undefined
 }
 
 /**
@@ -106,6 +117,20 @@ class ConnectionSession {
   ended(): void {
     if (this.pool?.connection === 'own' && this.committed.settings.diverged) this.pool.of.diverged--
     this.pool = undefined
+  }
+
+  /** Called for each statement that may read, before it's sent: the first of a transaction takes its snapshot. */
+  usesSnapshot(): void {
+    const { transaction } = this
+    if (!transaction || transaction.snapshot) return
+    const { snapshotPer } = transaction
+    const per = snapshotPer === 'default' ? this.owner.snapshotPer() : snapshotPer
+    if (per === 'transaction') transaction.snapshot = this.owner.takeSnapshot()
+  }
+
+  /** The snapshot the open transaction took for all its statements. */
+  snapshot(): Snapshot | undefined {
+    return this.transaction?.snapshot
   }
 
   isOpen(): boolean {
@@ -230,8 +255,8 @@ class ConnectionSession {
   }
 
   /** A `BEGIN` in a transaction does nothing. */
-  begin(): void {
-    this.transaction = this.running() ?? this.opened(undefined)
+  begin(snapshotPer: SnapshotPer | 'default' = this.committed.settings.snapshotPer): void {
+    this.transaction = this.running() ?? { ...this.opened(undefined), snapshotPer }
   }
 
   /** `chain`: the next transaction begins at once. A transaction a statement failed in rolls back. */
@@ -311,21 +336,22 @@ class ConnectionSession {
   }
 
   /** After a statement changing other settings succeeded. */
-  settingsChanged({ scope, searchPath }: SettingsChange): void {
+  settingsChanged({ scope, searchPath, snapshotPer }: SettingsChange): void {
     const set = { diverged: true, ...(searchPath && { searchPath }) }
     switch (scope) {
       case 'local':
         this.setLocal(set)
+        if (snapshotPer && this.transaction) this.transaction.snapshotPer = snapshotPer
         return
       case 'start':
         if (this.pool) this.pool.of.always = true
         this.setForGood(set)
         return
       case 'session':
-        this.setForGood(set)
+        this.setForGood({ ...set, ...(snapshotPer && { snapshotPer }) })
         return
       case 'reset':
-        this.setForGood({ diverged: false, searchPath: 'default' })
+        this.setForGood({ diverged: false, searchPath: 'default', snapshotPer: 'default' })
         if (this.transaction) this.transaction.local = {}
     }
   }
@@ -367,6 +393,7 @@ class ConnectionSession {
   private end(action: 'commit' | 'rollback', chain: boolean): void {
     const transaction = this.transaction
     this.transaction = undefined
+    transaction?.snapshot?.release()
     if (transaction) {
       const ended = transaction.failed ? 'rollback' : action
       if (transaction.changedSchema && ended === 'rollback') this.owner.forgetSchema()
@@ -380,7 +407,7 @@ class ConnectionSession {
         )
       } else for (const part of partsOf(transaction)) undo(part)
     }
-    if (chain) this.begin()
+    if (chain) this.begin(transaction?.snapshotPer)
   }
 
   /** A transaction begun by `BEGIN`, or by a `SAVEPOINT` named `savepoint`. */
@@ -395,6 +422,8 @@ class ConnectionSession {
       settings,
       local: {},
       changedSchema: false,
+      snapshotPer: settings.snapshotPer,
+      snapshot: undefined,
     }
   }
 }

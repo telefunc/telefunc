@@ -127,7 +127,7 @@ class LiveReads {
   /** A statement of a `.live()` query the parser can't read: watched as reading every table, so that any committed
    *  write refetches it. It isn't announced as a write as well: its own change would refetch it, again and again. */
   readOfAnything(session: ConnectionSession, text: string, plan: UnknownWritePlan, live: LiveQuery): AppStatement {
-    const read = this.anyRead(live)
+    const read = this.anyRead(live, session)
     return {
       text,
       ...AS_SENT,
@@ -144,9 +144,9 @@ class LiveReads {
     }
   }
 
-  /** A read of every table, of `live`: any write from now on changes it. */
-  anyRead(live: LiveQuery): WatchedRead {
-    return this.started(READS_EVERYTHING, { text: '', values: [] }, live, { key: undefined, session: undefined }).read
+  /** A read of every table, of `live`, on `session`: any write from now on changes it. */
+  anyRead(live: LiveQuery, session: ConnectionSession): WatchedRead {
+    return this.started(READS_EVERYTHING, { text: '', values: [] }, live, { key: undefined, session }).read
   }
 
   /** A read `live` watches from now on, before it runs. Those with its `key`, if any, join it; `session`: of the
@@ -163,6 +163,8 @@ class LiveReads {
       listen: this.hosts.listenerOf(shape),
     })
     read.watch(live)
+    const snapshot = session?.snapshot()
+    if (snapshot) read.sees(snapshot)
     const lead = key === undefined ? undefined : shared.lead(key, read, session)
     let settled = false
     const failed = () => {

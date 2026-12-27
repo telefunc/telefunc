@@ -1,7 +1,7 @@
 export { plansOf, ofRows, READS_EVERYTHING }
 export type { Plan, ReadPlan, WritePlan, PositionalWrite, TransactionPlan, UnknownWritePlan, ChangedTables }
 
-import type { Table } from '../core/catalog.js'
+import type { SnapshotPer, Table } from '../core/catalog.js'
 import type { Cascade } from '../core/effects.js'
 import type { TableSet } from '../core/vocabulary.js'
 import type { ReadShape } from '../match/readShape.js'
@@ -9,7 +9,7 @@ import type { RoleChange, SetConfig, SettingsChange } from './sessionSettings.js
 
 /** `chain`: a `COMMIT` or `ROLLBACK` `AND CHAIN`, which starts the next transaction at once. */
 type TransactionPlan =
-  | { kind: 'transaction'; action: 'begin' }
+  | { kind: 'transaction'; action: 'begin'; snapshotPer?: SnapshotPer }
   | { kind: 'transaction'; action: 'commit' | 'rollback'; chain: boolean }
   | { kind: 'transaction'; action: 'savepoint' | 'release' | 'rollbackTo'; savepoint: string }
 

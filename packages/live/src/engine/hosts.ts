@@ -10,6 +10,7 @@ import { Router } from '../match/router.js'
 import { withoutCurrentQuery } from './liveQuery.js'
 import type { Schema } from './schema.js'
 import { SharedReads } from './sharedReads.js'
+import { Snapshot } from './snapshot.js'
 
 /** A host's part of a database: one per process, one per session Durable Object on Cloudflare. What a host does on
  *  I/O, it does itself: workerd lets no Durable Object use the I/O of another (the WebSocket a stale signal goes out
@@ -19,6 +20,8 @@ type Host = {
   router: Router
   /** The reads running that others join. */
   shared: SharedReads
+  /** Those of its open transactions (`Snapshot`): weakly, as a connection that breaks ends none. */
+  snapshots: Set<WeakRef<Snapshot>>
   feed: ChangeFeed | undefined
   /** The catalog it loads, the generation it started in, and whether the connection loading it had the settings
    *  sessions start with. */
@@ -45,9 +48,19 @@ class Hosts {
     return hostLocal(this.key, () => ({
       router: new Router(),
       shared: new SharedReads(),
+      snapshots: new Set(),
       feed: undefined,
       loadingCatalog: undefined,
     }))
+  }
+
+  /** A transaction of this host took its snapshot. */
+  takeSnapshot(): Snapshot {
+    const { snapshots } = this.current()
+    const snapshot = new Snapshot(() => snapshots.delete(ref))
+    const ref = new WeakRef(snapshot)
+    snapshots.add(ref)
+    return snapshot
   }
 
   /** `committed`: changes a connection of this host committed; `generation`: of the oldest schema one was planned
@@ -84,5 +97,10 @@ class Hosts {
   private changed(host: Host, changes: Change[]): void {
     if (changes.some((change) => change.kind === 'schema')) this.schema.forget()
     host.router.route(changes)
+    for (const ref of host.snapshots) {
+      const snapshot = ref.deref()
+      if (snapshot) snapshot.miss(changes)
+      else host.snapshots.delete(ref)
+    }
   }
 }

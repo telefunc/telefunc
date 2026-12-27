@@ -1,5 +1,5 @@
 export { accessAnswered, accessOf, callsVolatile, isRowsRead, readsOfCalls, writesOfCalls, union }
-export type { Access, AccessRow, Catalog, RoleAccess, Column, Table, ForeignKey, Write, Written }
+export type { Access, AccessRow, Catalog, RoleAccess, Column, Table, ForeignKey, SnapshotPer, Write, Written }
 
 import type { Dialect } from './dialect.js'
 import type { Constants } from './functions.js'
@@ -139,6 +139,8 @@ type Catalog = {
   setReturningFunctions: Set<string>
   /** The `search_path` of the session that loaded the catalog, which every session starts with. */
   defaultSearchPath: readonly string[]
+  /** What a transaction takes its snapshots for, unless a statement sets it. */
+  snapshotPer: SnapshotPer
   /** The types the domains a type name may mean are over, through domains over domains: of the domain of that name in
    *  every schema when it's unqualified; none when no domain has it. */
   domainBases(typeNames: string[]): (readonly [schema: string, name: string])[]
@@ -153,6 +155,10 @@ type Catalog = {
   /** SQLite: each connection logs the rows its statements change (`LOGGED_SQLITE_ENGINE`). */
   changeLog?: boolean
 }
+
+/** Whether each statement of a transaction sees what committed before it (`read committed`), or all of them what had
+ *  committed before the first (`repeatable read`, `serializable`, SQLite). */
+type SnapshotPer = 'statement' | 'transaction'
 
 type AccessRow = [table: string, readable: 'table' | 'columns' | null, rowSecurity: boolean]
 

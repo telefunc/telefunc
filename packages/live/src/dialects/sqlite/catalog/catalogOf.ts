@@ -148,6 +148,7 @@ function withoutTables(row: CatalogRow, changeLog: boolean): Catalog {
       (row.aggregates ?? BUILT_IN_AGGREGATES).flatMap((name) => [name, AGGREGATES.get(name) ?? name]),
     ),
     defaultSearchPath: ['main'],
+    snapshotPer: 'transaction',
     domainBases: () => [],
     find(table, searchPath) {
       const named = this.named(table, searchPath)
