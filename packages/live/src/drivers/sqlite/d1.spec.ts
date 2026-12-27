@@ -5,10 +5,11 @@ import assert from 'node:assert'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import { eq, sql } from 'drizzle-orm'
 import { drizzle, type DrizzleD1Database } from 'drizzle-orm/d1'
-import { integer, sqliteTable } from 'drizzle-orm/sqlite-core'
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 import { describe, expect, it } from 'vitest'
 import { liveSqliteOf } from './liveSqlite.js'
-import { settled, staleSignals } from '../../test/liveRead.js'
+import { sendLive, settled, staleSignals } from '../../test/liveRead.js'
+import { liveDrizzle } from '../../orm/drizzle/sqlite.js'
 
 /** A stand-in for a Worker's D1 binding (`env.DB`), on a node:sqlite database in memory: the parts `@telefunc/live`
  *  calls. */
@@ -72,6 +73,35 @@ describe('two D1 databases with the same tables', () => {
     await a.prepare("update t set x = 'b' where id = ?").bind(1).run()
     await settled()
     expect(stale()).toBe(signals)
+  })
+})
+
+describe('a D1 session reading a replica that lacks the last write', () => {
+  /** A database whose sessions read `replica`, which has none of its writes. */
+  function replicated() {
+    const replica = d1Database()
+    const db = { ...d1Database(), withSession: () => replica }
+    const live = liveDrizzle(drizzle(db as never))
+    return { db, live }
+  }
+  const t = sqliteTable('t', { id: integer().primaryKey(), x: text() })
+
+  it('gives a live read the rows of the primary, any other read those of the replica', async () => {
+    const { db, live } = replicated()
+    await live.update(t).set({ x: 'b' })
+    const session = liveDrizzle(drizzle(db.withSession() as never))
+    const { sent } = await sendLive(() => session.select().from(t).live())
+    expect(sent).toEqual([{ id: 1, x: 'b' }])
+    expect(await session.select().from(t)).toEqual([{ id: 1, x: 'a' }])
+  })
+
+  it('stales its live read by a write made without the session', async () => {
+    const { db, live } = replicated()
+    const session = liveDrizzle(drizzle(db.withSession() as never))
+    const { stale } = await sendLive(() => session.select().from(t).where(eq(t.id, 1)).live())
+    await live.update(t).set({ x: 'b' }).where(eq(t.id, 1))
+    await settled()
+    expect(stale()).toBe(1)
   })
 })
 

@@ -30,7 +30,7 @@ function liveDrizzle<TDb extends SqliteDrizzle>(db: TDb, options?: LiveOptions):
 function liveDrizzle(db: SqliteDrizzle, options: LiveOptions = {}): object {
   assertUsage(
     isSqliteClient(db.$client),
-    "liveDrizzle() takes a Drizzle database on better-sqlite3, bun:sqlite, local libSQL or D1, e.g. liveDrizzle(drizzle({ client: new Database('app.db') })). On Postgres, import liveDrizzle from '@telefunc/live/drizzle/postgres'.",
+    "liveDrizzle() takes a Drizzle database on better-sqlite3, bun:sqlite, libSQL or D1 (env.DB before a session of it), e.g. liveDrizzle(drizzle({ client: new Database('app.db') })). On Postgres, import liveDrizzle from '@telefunc/live/drizzle/postgres'.",
   )
   liveSqliteOf(db.$client, options)
   withLiveReads(db)
