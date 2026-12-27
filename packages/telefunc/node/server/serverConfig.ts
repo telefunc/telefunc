@@ -422,9 +422,9 @@ function getAllowedOrigins(): readonly AllowedOrigin[] {
   return globalObject.allowedOrigins
 }
 
-/** The user's settings as plain data, for the production manifest. (`extensions` and `broadcast` are runtime objects; `root` and `telefuncFiles` are paths on the build machine.) */
+/** The user's settings as plain data, for the production manifest. (`extensions` and `broadcast` are runtime objects; `root` and `telefuncFiles` are paths on the build machine; `maxPayloadSize` is set in the server file.) */
 function getManifestConfig(): Record<string, unknown> {
-  const { extensions, broadcast, root, telefuncFiles, ...manifestConfig } = configState
+  const { extensions, broadcast, root, telefuncFiles, maxPayloadSize, ...manifestConfig } = configState
   return manifestConfig
 }
 
@@ -558,7 +558,7 @@ function applyUserConfig(prop: string | symbol, val: unknown) {
     )
     assertUsage(
       bytes <= (globalObject.fixedMaxFrameBytes ?? Number.POSITIVE_INFINITY),
-      'Set config.maxPayloadSize before `Bun.serve()`: a running Bun server keeps its limit, see https://telefunc.com/maxPayloadSize',
+      'Set config.maxPayloadSize before you use `telefunc.websocket`: Bun keeps the limit it gets there, see https://telefunc.com/maxPayloadSize',
     )
     configState.maxPayloadSize = bytes
   } else if (prop === 'stream') {
