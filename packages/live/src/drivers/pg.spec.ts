@@ -500,3 +500,22 @@ it('calls back every close of a cursor asked with a read before it was sent', as
   client.release()
   await end()
 })
+
+it('runs a named prepared delete again once a list it cascades to is watched, and once a column was added', async () => {
+  const { url, stop } = await servedPGlite(`create table p (id int primary key);
+    create table c (id int primary key, pid int references p on delete cascade);
+    insert into p values (1), (2), (3); insert into c values (1, 1), (2, 2), (3, 3)`)
+  const pool = new pg.Pool({ connectionString: url, max: 1 })
+  livePostgresOf(pool, {})
+  const remove = (id: number) => pool.query({ name: 'remove', text: 'delete from p where id = $1', values: [id] })
+  await remove(1)
+  const { stale } = await liveRead(() => pool.query('select id from c'))
+  await remove(2)
+  await settled()
+  expect(stale()).toBe(1)
+  await pool.query('alter table p add column x int')
+  await remove(3)
+  expect((await pool.query('select id from c')).rows).toEqual([])
+  await pool.end()
+  await stop()
+})

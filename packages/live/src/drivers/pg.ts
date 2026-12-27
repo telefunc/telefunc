@@ -3,7 +3,7 @@ export type { PgPool, PgClient }
 
 // slopzero-ignore edge-top-level-node-import: Workers have it with `nodejs_compat`, which Postgres drivers need
 import { AsyncResource } from 'node:async_hooks'
-import { HIDDEN_PREFIX, type Rows } from '../core/vocabulary.js'
+import type { Rows } from '../core/vocabulary.js'
 import { runFollowUps, sendOrFail, settleUnavailable } from '../engine/followUps.js'
 import type { FollowUp, LiveDatabase, Reservation, AppStatement } from '../engine/liveDatabase.js'
 import { assert, assertUsage } from '../util/assert.js'
@@ -363,7 +363,7 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
       const { statement } = toSend as Extract<typeof toSend, { kind: 'send' }>
       if (statement.text !== submittable.text) {
         submittable.text = statement.text
-        if (submittable.name) submittable.name += HIDDEN_PREFIX
+        submittable.name = undefined
       }
       if (cursor.begin(statement)) return query(submittable)
     }
@@ -571,8 +571,8 @@ function observe(submittable: Submittable): Observer {
 
 function sent(config: PgQueryConfig, statement: AppStatement): PgQueryConfig {
   if (statement.text === config.text) return config
-  // A prepared statement's name is bound to its text on the connection.
-  return { ...config, text: statement.text, ...(config.name ? { name: config.name + HIDDEN_PREFIX } : {}) }
+  // Unnamed: a connection ties a prepared statement's name to one text, and ours changes with what live reads watch.
+  return { ...config, text: statement.text, name: undefined }
 }
 
 type Cursor = Submittable & Required<Pick<Submittable, 'read' | 'close' | 'emit' | 'handleCommandComplete'>>
