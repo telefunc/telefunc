@@ -27,7 +27,7 @@ const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
 export const db = livePrisma(postgres({ contract, pg: pool }), pool)
 ```
 
-It works with Prisma 8, Drizzle and Kysely, on Postgres and SQLite, and with Drizzle and Kysely on Cloudflare D1.
+It works with Prisma 8, Drizzle and Kysely on Postgres and SQLite, and with Drizzle and Kysely on Cloudflare D1.
 
 ## Usage
 

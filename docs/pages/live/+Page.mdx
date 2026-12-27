@@ -65,6 +65,21 @@ await db.select().from(todos).where(eq(todos.userId, user.id)).live()
 await db.selectFrom('todos').selectAll().where('userId', '=', user.id).live()
 ```
 
+One row, a count or raw SQL can be live too:
+
+```ts
+// Prisma 8
+await db.orm.public.Todo.live.first({ id })
+await db.orm.public.Todo.where({ done: false }).live.aggregate((todo) => ({ open: todo.count() }))
+// Drizzle
+await db.query.todos.findFirst({ where: eq(todos.id, id), with: { tags: true } }).live()
+await db.$count(todos, eq(todos.done, false)).live()
+await db.execute(sql`select * from todos`).live()
+// Kysely
+await db.selectFrom('todos').selectAll().where('id', '=', id).live.executeTakeFirst()
+await sql`select * from todos`.live(db)
+```
+
 ## Install
 
 ```bash
@@ -73,7 +88,7 @@ npm install @telefunc/live
 
 Wrap your database where your app creates it, with the entry for your ORM and database:
 
-| ORM | Postgres 17+: `pg`, `postgres.js`, PGlite | SQLite: `better-sqlite3`, `bun:sqlite`, local `@libsql/client`, D1 |
+| ORM | Postgres 14+: `pg`, `postgres.js`, PGlite | SQLite: `better-sqlite3`, `bun:sqlite`, `node:sqlite`, D1 |
 |---|---|---|
 | Prisma 8 | `@telefunc/live/prisma/postgres` | `@telefunc/live/prisma/sqlite`, on a database file |
 | Drizzle | `@telefunc/live/drizzle/postgres` | `@telefunc/live/drizzle/sqlite` |
@@ -115,7 +130,7 @@ liveKysely(new Kysely<Database>({ dialect: new SqliteDialect({ database }) }), d
 
 Follow <Link href="/stream/cloudflare">Cloudflare Workers setup</Link>, which exports `TelefuncDurableObject`.
 
-For Postgres, connect through [Hyperdrive](https://developers.cloudflare.com/hyperdrive/):
+For Postgres, connect through [Hyperdrive](https://developers.cloudflare.com/hyperdrive/examples/connect-to-postgres/):
 
 {/* spellcheck-ignore:on */}
 ```jsonc
@@ -178,6 +193,17 @@ const { data: titles } = useQuery({
   queryKey: ['todos', userId],
   queryFn: watch(onGetTodos),
   select: (todos) => todos.map((todo) => todo.text),
+})
+```
+
+In an infinite query, the telefunction gets the page's parameter last, and only the pages that changed are fetched again:
+
+```tsx
+const { data, fetchNextPage } = useInfiniteQuery({
+  queryKey: ['posts', topic],
+  queryFn: watch(onGetPosts, topic), // onGetPosts(topic, before)
+  initialPageParam: null,
+  getNextPageParam: (posts) => posts.at(-1)?.id,
 })
 ```
 
@@ -248,8 +274,6 @@ On <Link href="/stream/cloudflare">Cloudflare Workers</Link>, cross-instance upd
 ## Limitations
 
 Only writes through your wrapped database refetch: a write from another app, a migration or `psql` isn't seen.
-
-With Drizzle, `.live()` ends `db.select()` reads, not `db.query` ones.
 
 ## See also
 
