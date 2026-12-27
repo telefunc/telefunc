@@ -53,6 +53,7 @@ import type {
   SelectResult,
 } from 'drizzle-orm/query-builders/select.types'
 import type { Live } from '../../live/live.js'
+import type { Method } from '../addLiveMethods.js'
 
 /** A query whose result is `T`. */
 type LiveRead<T> = {
@@ -99,7 +100,7 @@ type SqliteDrizzle<Kind extends 'sync' | 'async' = any, RunResult = any> = {
  *  matches is used. */
 type WithLiveReads<T> = LiveSelectStarts &
   LiveCount<T> &
-  (T extends { query: infer Queries } ? { query: LiveRelations<Queries> } : {}) &
+  (T extends { query: infer Queries } ? { query: LiveRelations<Queries, 'postgres'> } : {}) &
   (T extends { insert(table: any): PgInsertBuilder<any, infer Result, any> } ? LiveExecute<Result> : {}) &
   (T extends { with(...queries: infer Queries): infer With }
     ? { with(...queries: Queries): WithLiveReads<With> }
@@ -116,25 +117,37 @@ type LiveExecute<Result extends PgQueryResultHKT> = {
 }
 
 /** `db.query`, by table; without a schema, Drizzle's own type error. */
-type LiveRelations<Queries> = {
-  [Table in keyof Queries]: Queries[Table] extends RelationalQueryBuilder<infer TSchema, infer TFields>
-    ? LiveRelationalQueries<TSchema, TFields>
+type LiveRelations<Queries, Kind extends RelationalKind> = {
+  [Table in keyof Queries]: Queries[Table] extends AnyRelationalQueryBuilder<infer TSchema, infer TFields>
+    ? LiveRelationalQueries<Kind, TSchema, TFields>
     : Queries[Table]
 }
+type AnyRelationalQueryBuilder<TSchema extends TablesRelationalConfig, TFields extends TableRelationalConfig> =
+  | RelationalQueryBuilder<TSchema, TFields>
+  | SqliteRelationalQueryBuilder<any, any, TSchema, TFields>
 
-type LiveRelationalQueries<TSchema extends TablesRelationalConfig, TFields extends TableRelationalConfig> = {
+type LiveRelationalQueries<
+  Kind extends RelationalKind,
+  TSchema extends TablesRelationalConfig,
+  TFields extends TableRelationalConfig,
+> = {
   findMany<TConfig extends DBQueryConfig<'many', true, TSchema, TFields>>(
     config?: KnownKeysOnly<TConfig, DBQueryConfig<'many', true, TSchema, TFields>>,
-  ): LiveRelationalQuery<BuildQueryResult<TSchema, TFields, TConfig>[]>
+  ): LiveRelationalQuery<RelationalQuery<Kind, BuildQueryResult<TSchema, TFields, TConfig>[]>>
   findFirst<TConfig extends Omit<DBQueryConfig<'many', true, TSchema, TFields>, 'limit'>>(
     config?: KnownKeysOnly<TConfig, Omit<DBQueryConfig<'many', true, TSchema, TFields>, 'limit'>>,
-  ): LiveRelationalQuery<BuildQueryResult<TSchema, TFields, TConfig> | undefined>
+  ): LiveRelationalQuery<RelationalQuery<Kind, BuildQueryResult<TSchema, TFields, TConfig> | undefined>>
 }
 
-type LiveRelationalQuery<TResult> = Omit<PgRelationalQuery<TResult>, 'prepare'> &
-  LiveRead<TResult> & {
-    prepare(name: string): ReturnType<PgRelationalQuery<TResult>['prepare']> & LivePrepared<TResult>
-  }
+/** Postgres, or what a SQLite driver's calls return. */
+type RelationalKind = 'postgres' | 'sync' | 'async'
+type RelationalQuery<Kind extends RelationalKind, TResult> = Kind extends 'sync' | 'async'
+  ? SQLiteRelationalQueryKind<Kind, TResult>
+  : PgRelationalQuery<TResult>
+type LiveRelationalQuery<Query extends { _: { result: unknown }; prepare: Method }> = {
+  prepare(...args: Parameters<Query['prepare']>): ReturnType<Query['prepare']> & LivePrepared<Query['_']['result']>
+} & LiveRead<Query['_']['result']> &
+  Query
 
 type LiveSelectStarts = {
   select(): LiveSelectBuilder<undefined>
@@ -227,7 +240,7 @@ type WithLiveSqliteReads<T, Kind extends 'sync' | 'async', RunResult> = {
     fields: TSelection,
   ): LiveSqliteSelectBuilder<TSelection, Kind, RunResult>
 } & LiveCount<T> &
-  (T extends { query: infer Queries } ? { query: LiveSqliteRelations<Queries, Kind> } : {}) &
+  (T extends { query: infer Queries } ? { query: LiveRelations<Queries, Kind> } : {}) &
   (T extends { all: unknown } ? Pick<LiveSqliteRaws, LiveSqliteRaw<Kind>> : {}) &
   (T extends { with(...queries: infer Queries): infer With }
     ? { with(...queries: Queries): WithLiveSqliteReads<With, Kind, RunResult> }
@@ -249,33 +262,6 @@ type LiveSqliteRaws = {
   get<T = unknown>(query: SQLWrapper | string): SQLiteRaw<T> & LiveRead<T>
   values<T extends unknown[] = unknown[]>(query: SQLWrapper | string): SQLiteRaw<T[]> & LiveRead<T[]>
 }
-
-type LiveSqliteRelations<Queries, Kind extends 'sync' | 'async'> = {
-  [Table in keyof Queries]: Queries[Table] extends SqliteRelationalQueryBuilder<any, any, infer TSchema, infer TFields>
-    ? LiveSqliteRelationalQueries<Kind, TSchema, TFields>
-    : Queries[Table]
-}
-
-type LiveSqliteRelationalQueries<
-  Kind extends 'sync' | 'async',
-  TSchema extends TablesRelationalConfig,
-  TFields extends TableRelationalConfig,
-> = {
-  findMany<TConfig extends DBQueryConfig<'many', true, TSchema, TFields>>(
-    config?: KnownKeysOnly<TConfig, DBQueryConfig<'many', true, TSchema, TFields>>,
-  ): LiveSqliteRelationalQuery<Kind, BuildQueryResult<TSchema, TFields, TConfig>[]>
-  findFirst<TConfig extends Omit<DBQueryConfig<'many', true, TSchema, TFields>, 'limit'>>(
-    config?: KnownKeysOnly<TConfig, Omit<DBQueryConfig<'many', true, TSchema, TFields>, 'limit'>>,
-  ): LiveSqliteRelationalQuery<Kind, BuildQueryResult<TSchema, TFields, TConfig> | undefined>
-}
-
-type LiveSqliteRelationalQuery<Kind extends 'sync' | 'async', TResult> = Omit<
-  SQLiteRelationalQueryKind<Kind, TResult>,
-  'prepare'
-> &
-  LiveRead<TResult> & {
-    prepare(): ReturnType<SQLiteRelationalQueryKind<Kind, TResult>['prepare']> & LivePrepared<TResult>
-  }
 
 type LiveSqliteSelectBuilder<
   TSelection extends SqliteSelectedFields | undefined,
