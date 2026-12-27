@@ -1,4 +1,4 @@
-export { LOGGED_SQLITE_ENGINE, RETURNING_SQLITE_ENGINE, D1_ENGINE }
+export { LOGGED_SQLITE_ENGINE, RETURNING_SQLITE_ENGINE, LIBSQL_SERVER_ENGINE, D1_ENGINE }
 
 import type { Engine } from '../../engine/liveDatabase.js'
 import {
@@ -14,12 +14,21 @@ import { splitSqlite } from './parser.js'
 import { planSqlite } from './plan.js'
 
 /** SQLite whose writes give their rows through a `RETURNING` of ours: its statements run on connections the capture
- *  can't hold (a local libSQL client's pool). */
+ *  can't hold (a libSQL client's pool). */
 const RETURNING_SQLITE_ENGINE: Engine = {
   loadCatalog: async (query) => catalogOf(await query(catalogQuery(true)), false),
   plan: planSqlite,
   split: splitSqlite,
   failureAbortsTransaction: false,
+}
+
+/** The same on a libSQL server, whose database other processes open too, whatever file it has there. */
+const LIBSQL_SERVER_ENGINE: Engine = {
+  ...RETURNING_SQLITE_ENGINE,
+  loadCatalog: async (query) => {
+    const catalog = await RETURNING_SQLITE_ENGINE.loadCatalog(query)
+    return { ...catalog, database: catalog.database ?? 'main' }
+  },
 }
 
 /** The same on D1, which refuses temporary tables, and the pragmas naming its file and functions. */

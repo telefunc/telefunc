@@ -6,7 +6,7 @@ import pg from 'pg'
 import { describe, expect, it } from 'vitest'
 import * as drizzlePostgres from '@telefunc/live/drizzle/postgres'
 import * as drizzleSqlite from '@telefunc/live/drizzle/sqlite'
-import { isPostgresClient, livePostgresOf } from './postgres.js'
+import { isPostgresClient, livePostgresOf } from './postgres/livePostgres.js'
 import { sendLive, settled } from '../test/liveRead.js'
 
 // Nothing connects: a client's database is what its configuration names.

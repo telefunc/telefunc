@@ -211,6 +211,8 @@ class LiveDatabase {
   /** The channel of the database's changes, named once the catalog loaded. */
   private database: string | undefined
   private readonly hosts = Symbol('@telefunc/live host')
+  /** As `readsCopy()` tells. */
+  private catchUp: (() => Promise<void>) | undefined
   /** The pools of the connections `pooled()` told. */
   private readonly pools = new WeakMap<object, Pool>()
   /** What each role sees (`RoleAccess`), by role name: learned by a query run as that role. */
@@ -316,6 +318,11 @@ class LiveDatabase {
    *  tell (postgres.js): once a statement changed its settings for good, the pool's reads share nothing. */
   pooled(connection: object, pool: object, identity: 'own' | 'any'): void {
     this.session(connection).joinPool(this.poolOf(pool), identity)
+  }
+
+  /** The statements run on a copy of the database here: `catchUp()` brings it to what other servers committed so far. */
+  readsCopy(catchUp: () => Promise<void>): void {
+    this.catchUp = catchUp
   }
 
   /** `connection` closed. */
@@ -907,12 +914,14 @@ class LiveDatabase {
   private feedOf(host: Host): ChangeFeed {
     const { database } = this
     assert(database !== undefined)
-    host.feed ??= new ChangeFeed(this.transport, database, (changes) => this.changedRemotely(host, changes))
+    host.feed ??= new ChangeFeed(this.transport, database, (changes) => void this.changedRemotely(host, changes))
     return host.feed
   }
 
-  /** Changes another host committed: a schema change makes this one load the catalog again too. */
-  private changedRemotely(host: Host, changes: Change[]): void {
+  /** Changes another host committed: a schema change makes this one load the catalog again too. Told once a read here
+   *  gets them. */
+  private async changedRemotely(host: Host, changes: Change[]): Promise<void> {
+    if (this.catchUp) await this.catchUp()
     if (changes.some((change) => change.kind === 'schema')) this.forgetSchema()
     route(host.router, changes)
   }

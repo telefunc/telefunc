@@ -5,11 +5,11 @@ import {
   getBroadcastPlane,
   raceTimeout,
   transportBroadcastPlane,
-  unrefTimer,
   type BackendSubscription,
   type BroadcastPlane,
 } from 'telefunc/__internal'
 import { coarsen, PRECISION_BUDGET, SCHEMA_CHANGE, type Change } from '../core/vocabulary.js'
+import { backoff } from '../util/backoff.js'
 
 type Message = { origin: string; changes: Change[] }
 
@@ -18,9 +18,6 @@ type Listening = { subscription: BackendSubscription; holders: number; stopFollo
 
 /** A message not through by then counts as lost: it's sent again (a duplicate only refetches twice). */
 const PUBLISH_DEADLINE_MS = 10_000
-/** After a message was lost, the pause before it's sent again: it doubles on each loss in a row, up to the last. */
-const RETRY_FIRST_MS = 100
-const RETRY_LAST_MS = 10_000
 
 /** Sends this host's committed changes to the other hosts, and hands theirs to `onRemote`, one key per table. A host
  *  is a process, or a session Durable Object on Cloudflare: several of those in one isolate are other hosts. */
@@ -81,7 +78,7 @@ class ChangeFeed {
       else {
         // Before those committed since, in the order they committed.
         enqueue(waiting, [...next, ...waiting.splice(0)])
-        await pause(Math.min(RETRY_FIRST_MS * 2 ** lost++, RETRY_LAST_MS))
+        await backoff(++lost)
       }
     }
     this.waiting.delete(table)
@@ -213,8 +210,4 @@ function enqueue(waiting: Change[], changes: Change[]): void {
 /** What a message of `table` that may have been lost held: any change to its rows; on `*`, a schema change too. */
 function lost(table: string): Change {
   return table === '*' ? SCHEMA_CHANGE : { table, kind: 'unknown' }
-}
-
-function pause(ms: number): Promise<void> {
-  return new Promise((resolve) => unrefTimer(setTimeout(resolve, ms)))
 }
