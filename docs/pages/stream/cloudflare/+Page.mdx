@@ -1,4 +1,4 @@
-import { Link, Tabs, Warning } from '@brillout/docpress'
+import { Link, Warning } from '@brillout/docpress'
 import { TelefuncStreamBeta } from '../../../components'
 
 <TelefuncStreamBeta />
@@ -36,12 +36,6 @@ export default {
   },
 }
 ```
-
-Build your Worker with Vite, or with Wrangler alone:
-
-<Tabs choice={'cloudflareTool'} />
-
-:::Choice{#Vite}
 
 Set `"type": "module"` in your `package.json`, and install Vite, Cloudflare's Vite plugin and Cloudflare's CLI:
 
@@ -96,39 +90,11 @@ Add your page as `index.html`, next to `vite.config.ts`:
 </html>
 ```
 
-Add the <Link href="/channel#new-channel">clock example</Link> with the browser code in `main.ts` and the telefunction in `Clock.telefunc.ts`. Run `npx vite dev` to develop, and `npx cf deploy` to deploy.
+Add the <Link href="/channel#new-channel">clock example</Link> with the browser code in `main.ts` and the telefunction in `Clock.telefunc.ts`. Run `npx vite dev` and open the page: the browser console shows the time every second. Run `npx cf deploy` to deploy.
 
-> [Vike](https://vike.dev/cloudflare) apps use `@cloudflare/vite-plugin@1`. In `+server.ts`, export `TelefuncDurableObject` and call `telefunc.serve()` before Vike's middleware. Then add the `migrations` of the Wrangler tab to your `wrangler.jsonc`.
+> [Vike](https://vike.dev/cloudflare) apps use `@cloudflare/vite-plugin@1`. In `+server.ts`, export `TelefuncDurableObject` and call `telefunc.serve()` before Vike's middleware. Declare the Durable Object in your `wrangler.jsonc`: `"migrations": [{ "tag": "v1", "new_sqlite_classes": ["TelefuncDurableObject"] }]`.
 
-:::
-
-:::Choice{#Wrangler}
-
-Install Wrangler:
-
-```bash
-npm install --save-dev wrangler
-```
-
-Declare the Durable Object:
-
-```jsonc
-// wrangler.jsonc
-{
-  "name": "my-app",
-  "main": "./worker.ts",
-  "compatibility_date": "2026-11-17",
-  "migrations": [
-    { "tag": "v1", "new_sqlite_classes": ["TelefuncDurableObject"] }
-  ]
-}
-```
-
-Pass your telefunctions to `new Telefunc({ telefunctions })`, see <Link href="/install#without-transformer" />. Run `npx wrangler dev` to develop, and `npx wrangler deploy` to deploy.
-
-:::
-
-If your Worker already has a KV-backed `TelefuncDurableObject`, export the class under a new name, or deploy a fresh Worker. For a new name, declare it as above (Wrangler needs a new migration with a new `tag`) and set <Link href="#configuration">`className`</Link>. Either option ends existing live sessions.
+If your Worker already has a KV-backed `TelefuncDurableObject`, export the class under a new name, or deploy a fresh Worker. For a new name, declare it as above and set <Link href="#configuration">`className`</Link>. Either option ends existing live sessions.
 
 > For rooms, also install <Link href="/room#install">`@telefunc/room`</Link>. For apps that use regular telefunctions and streams, see <Link href="/serve" />.
 
@@ -144,7 +110,7 @@ const telefunc = new Telefunc({
 })
 ```
 
-> Vite generates `Env`: set `"include": ["**/*", ".cloudflare/types"]` in your `tsconfig.json`. With Wrangler, run `npx wrangler types`.
+> Vite generates `Env`: set `"include": ["**/*", ".cloudflare/types"]` in your `tsconfig.json`.
 
 See: <Link href="/Telefunc" />.
 

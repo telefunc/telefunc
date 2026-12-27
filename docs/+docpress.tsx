@@ -35,8 +35,8 @@ const config: Config = {
 
   umamiId: 'd03d0873-19dc-42c4-a250-cf8500171a9e',
 
+  // Globally-synced runtime toggle (used by /Telefunc).
   choices: {
-    // Globally-synced runtime toggle (used by /Telefunc).
     runtime: {
       choices: [
         { name: 'Node', icon: iconNode },
@@ -46,11 +46,6 @@ const config: Config = {
         { name: 'Cloudflare', icon: iconCloudflare },
       ],
       default: 'Node',
-    },
-    // Used by /stream/cloudflare.
-    cloudflareTool: {
-      choices: ['Vite', 'Wrangler'],
-      default: 'Vite',
     },
   },
 
