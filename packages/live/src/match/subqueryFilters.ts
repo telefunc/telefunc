@@ -6,8 +6,10 @@ import { isRowsRead, type Catalog } from '../core/catalog.js'
 import { names, quote, walk, type Node } from '../core/tree.js'
 import { compareAlike } from '../core/types.js'
 import { assert } from '../util/assert.js'
+import { allOf, inListCondition } from './condition.js'
 import { deriveRoutes, resolveColumn, sqlOf } from './filters.js'
 import type { Analysis, Edge, Scope, Scoped } from './readShape.js'
+import { TRUE } from './truth.js'
 
 /** The one table of a subquery, whose scope is `scope`. */
 type Child = { alias: Scoped; scope: Scope }
@@ -50,7 +52,25 @@ function filterBySubquery(
     alias.countQuery = `(SELECT CAST(count(*) AS TEXT) FROM ${found} AS "__live_e"${where})`
     other.joins.push({ column: otherColumn, partner: alias, partnerColumn: column })
   }
-  if (!isExists) deriveRoutes([edge])
+  // The `NULL` of a left join's row without a match passes an empty list only: any listed row refuses it.
+  if (isExists || (negated && edge.other.nullable)) return
+  if (negated && !edge.column.notNull) keepListed(edge)
+  else deriveRoutes([edge])
+}
+
+/** Of the rows a `NOT IN` lists, keeps those with a value the outer rows may have, or a `NULL`: it refuses them all. */
+function keepListed({ alias, column, other, otherColumn }: Edge): void {
+  for (const route of other.routes) {
+    if (route.kind !== 'values' || route.column !== otherColumn) continue
+    const isListed = inListCondition(column, route.values)
+    alias.condition = allOf([
+      alias.condition,
+      (row, operands) => {
+        if (row[column.name] === null) return TRUE
+        return isListed(row, operands)
+      },
+    ])
+  }
 }
 
 /** The equality tying an `EXISTS`'s table to an outer row, its one reference of one. */

@@ -1295,6 +1295,18 @@ describe('a live read of a table and a child table of it', () => {
       'update c set pid = 4',
     ],
     [
+      'the rows a NOT IN lists, whose NULL refuses every row',
+      'select id from p where id = 3 and id not in (select pid from c)',
+      'insert into c values (12, 2, 1, 0)',
+      'insert into c values (13, null, 1, 0)',
+    ],
+    [
+      'the rows a NOT IN lists, any of which refuses the NULL of a left join',
+      'select p.id from p left join c on c.pid = p.id and c.v = 9 where c.v not in (select k.w from c k where k.w > 50) order by p.id',
+      'update c set w = 1',
+      'update c set w = 77 where id = 10',
+    ],
+    [
       'the side of a left join its WHERE tests, whose row leaves',
       'select p.id from p left join c on p.id = c.pid where c.id is null order by p.id',
       'update c set w = 1',
