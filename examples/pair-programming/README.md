@@ -25,7 +25,7 @@ The demo is public, so a page can send anything. The server checks the type, the
 | File | Role |
 |---|---|
 | [`src/worker.ts`](src/worker.ts) | The server: `openRoom()`, and what each person may do. |
-| [`src/checks.ts`](src/checks.ts), [`src/draft.ts`](src/draft.ts), [`src/meter.ts`](src/meter.ts) | What the server accepts from a page. |
+| [`src/checks.ts`](src/checks.ts), [`src/draft.ts`](src/draft.ts) | What the server accepts from a page. |
 | [`src/savedDoc.ts`](src/savedDoc.ts) | Keeps a room's document while nobody is in it. |
 | [`src/problems.ts`](src/problems.ts) | The problems and their tests. |
 | [`src/session.ts`](src/session.ts), [`src/visit.ts`](src/visit.ts) | Opens the room, and opens it again after a long outage or a break. |

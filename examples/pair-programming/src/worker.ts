@@ -3,7 +3,7 @@ export type { Telefunctions }
 
 import { env } from 'cloudflare:workers'
 import { nanoid } from 'nanoid'
-import { Abort, Channel, getContext, shield } from 'telefunc'
+import { Abort, Channel, config, getContext, shield } from 'telefunc'
 import { Telefunc } from 'telefunc/cloudflare'
 import { Room } from '@telefunc/room'
 import { readOnly } from '@telefunc/yjs'
@@ -15,7 +15,6 @@ import { Code, isOwnCaret, mayBecome, ProblemId, Report, RoomToOpen } from './ch
 import { authorOf, Draft } from './draft'
 import { everySecond, LIMITS, perSecond } from './limits'
 import type { Member } from './member'
-import { metered, SocketMeter } from './meter'
 import { SavedDoc } from './savedDoc'
 import { openedOf, runsOf } from './shared'
 
@@ -125,31 +124,19 @@ async function openSaved(roomId: string | undefined): Promise<{ id: string; stat
   throw Abort(`This room is gone: rooms are deleted ${LIMITS.savedDays} days after their last edit.`)
 }
 
+config.maxPayloadSize = '128k'
 const telefunc = new Telefunc({
   telefunctions,
   context: (request) => ({ visitor: visitorOf(request) }),
 })
-
-/** Telefunc's, behind a limit on what one WebSocket may send. */
-class TelefuncDurableObject extends telefunc.TelefuncDurableObject {
-  private readonly meter = new SocketMeter()
-
-  webSocketMessage(socket: WebSocket, message: string | ArrayBuffer) {
-    if (!this.meter.accepts(socket, message)) return socket.close(1009, 'Too much at once')
-    return super.webSocketMessage?.(socket, message)
-  }
-}
+const { TelefuncDurableObject } = telefunc
 
 const worker = {
   async fetch(request: Request, env: Env) {
     const { success } = await env.Requests.limit({ key: visitorOf(request) })
     if (!success) return new Response('Too many requests', { status: 429 })
-    try {
-      const response = await telefunc.serve({ request: metered(request), env })
-      return response ?? new Response('Not found', { status: 404 })
-    } catch {
-      return new Response('Too much at once', { status: 413 })
-    }
+    const response = await telefunc.serve({ request, env })
+    return response ?? new Response('Not found', { status: 404 })
   },
 }
 

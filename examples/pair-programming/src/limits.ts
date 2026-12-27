@@ -1,5 +1,5 @@
 // What keeps a public demo usable. How often an address may ask is in `cloudflare.config.ts`.
-export { LIMITS, perSecond, bytesPerSecond, everySecond }
+export { LIMITS, perSecond, everySecond }
 
 const LIMITS = {
   people: 8,
@@ -14,10 +14,6 @@ const LIMITS = {
   presencePerSecond: 60,
   reportsPerSecond: 20,
   actionsPerSecond: 10,
-  /** Of one connection, everything it sends counted. */
-  bytesPerSecond: 600_000,
-  /** What a message counts as at least, since many small ones cost as much. */
-  messageBytes: 1000,
   /** How long a page stays in the room when nothing happens in it, or when nobody can see it. */
   idleMinutes: 5,
   hiddenMinutes: 1,
@@ -28,20 +24,14 @@ const LIMITS = {
 
 /** Returns a function that answers `true` at most `max` times a second. */
 function perSecond(max: number): () => boolean {
-  const mayTake = bytesPerSecond(max)
-  return () => mayTake(1)
-}
-
-/** Returns a function that answers `true` while what it's given adds up to at most `max` in a second. */
-function bytesPerSecond(max: number): (bytes: number) => boolean {
   let second = 0
-  let sum = 0
-  return (bytes) => {
+  let count = 0
+  return () => {
     const now = Math.floor(Date.now() / 1000)
-    if (now !== second) sum = 0
+    if (now !== second) count = 0
     second = now
-    sum += bytes
-    return sum <= max
+    count++
+    return count <= max
   }
 }
 
