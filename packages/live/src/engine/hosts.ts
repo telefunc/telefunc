@@ -83,6 +83,6 @@ class Hosts {
   /** A schema change, whoever made it, makes this host load the catalog again. */
   private changed(host: Host, changes: Change[]): void {
     if (changes.some((change) => change.kind === 'schema')) this.schema.forget()
-    for (const change of changes) host.router.route(change)
+    host.router.route(changes)
   }
 }

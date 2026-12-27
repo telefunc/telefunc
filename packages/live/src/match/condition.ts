@@ -290,27 +290,39 @@ function like(lexpr: Node, rexpr: Node, scope: RowScope, caseInsensitive: boolea
   const escape = escapeNode && valueOf(escapeNode, scope, { as: text })
   const own = typeOf(value) ?? text
   const type = { ...own, collation: collationOf(own.collation, (typeOf(pattern) ?? text).collation) }
+  const comparesAsText = likeable(type)
+  const fold = (text: string) => (caseInsensitive ? lowerCase(text, type.collation) : text)
+  const patterns = new WeakMap<readonly OperandValue[], CompiledPattern>()
   return (row, operands) => {
     const subject = readValue(value, row, operands)
     const searched = readValue(pattern, row, operands)
     const escapedBy = escape ? readValue(escape, row, operands) : dialect.likeEscape
     if (subject === null || searched === null || escapedBy === null) return NULL
     if (subject === undefined || searched === undefined || (escape && escapedBy === undefined)) return UNKNOWN
-    if (!likeable(type)) return TRUE | FALSE
+    if (!comparesAsText) return TRUE | FALSE
     // A pattern sees a `char(n)` value padded to its length.
     const padded = type.charLength === undefined ? subject : padTo(subject, type.charLength)
-    const fold = (text: string) => (caseInsensitive ? lowerCase(text, type.collation) : text)
     const folded = fold(padded)
-    const matcher = likeToRegExp(searched, escapedBy, fold)
-    if (folded === undefined || !matcher) return TRUE | FALSE
-    return matcher.test(folded) ? TRUE : FALSE
+    let compiled = patterns.get(operands)
+    if (compiled?.searched !== searched || compiled.escapedBy !== escapedBy) {
+      compiled = { searched, escapedBy, matcher: likeToRegExp(searched, escapedBy, fold) }
+      patterns.set(operands, compiled)
+    }
+    if (folded === undefined || !compiled.matcher) return TRUE | FALSE
+    return compiled.matcher.test(folded) ? TRUE : FALSE
   }
 }
+
+/** The last pattern a read tested its rows with. */
+type CompiledPattern = { searched: string; escapedBy: string | undefined; matcher: RegExp | undefined }
 
 /** `value` with spaces after it up to `length` characters. */
 function padTo(value: string, length: number): string {
   return value + ' '.repeat(Math.max(0, length - [...value].length))
 }
+
+/** What `%` matches. */
+const ANY_TEXT = '[^]*'
 
 /** `undefined` when `fold`, which changes the case of the pattern's own letters, doesn't tell. */
 function likeToRegExp(
@@ -319,17 +331,22 @@ function likeToRegExp(
   fold: (text: string) => string | undefined,
 ): RegExp | undefined {
   if (fold(pattern) === undefined) return undefined
-  let source = ''
+  const parts: string[] = []
   const characters = [...pattern]
   for (let i = 0; i < characters.length; i++) {
     const character = characters[i]
     const escaped = character === escape ? characters[i + 1] : undefined
     if (escaped !== undefined) i++
-    if (escaped === undefined && character === '%') source += '[^]*'
-    else if (escaped === undefined && character === '_') source += '[^]'
-    else source += escapeRegExp(fold(escaped ?? character ?? '') ?? '')
+    if (escaped === undefined && character === '%') parts.push(ANY_TEXT)
+    else if (escaped === undefined && character === '_') parts.push('[^]')
+    else parts.push(escapeRegExp(fold(escaped ?? character ?? '') ?? ''))
   }
-  return new RegExp(`^${source}$`, 'u')
+  // An end is left open rather than matched by `[^]*`, which takes several times as long.
+  let [start, end] = [0, parts.length]
+  while (parts[start] === ANY_TEXT) start++
+  while (end > start && parts[end - 1] === ANY_TEXT) end--
+  const source = parts.slice(start, end).join('')
+  return new RegExp(`${start === 0 ? '^' : ''}${source}${end === parts.length ? '$' : ''}`, 'u')
 }
 
 function escapeRegExp(c: string): string {

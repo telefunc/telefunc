@@ -12,9 +12,18 @@ const DATE_TIME =
 /** A date, a `timestamp` or a `timestamptz` as microseconds since the epoch; `undefined` for another type. Postgres
  *  ignores a zone written into a `timestamp` (without time zone) value, which JavaScript can't tell apart. */
 function dateTimeOf(text: string, type: string): bigint | undefined {
-  if (!DATE_TIME_TYPES.has(type)) return undefined
-  return microseconds(text, type === 'timestamptz', type === 'date')
+  const times = parsed.get(type)
+  if (!times) return undefined
+  if (!times.has(text)) {
+    if (times.size === MAX_PARSED) times.clear()
+    times.set(text, microseconds(text, type === 'timestamptz', type === 'date'))
+  }
+  return times.get(text)
 }
+
+/** The times read last, by type and text: a change is compared with every open list. */
+const parsed = new Map([...DATE_TIME_TYPES].map((type) => [type, new Map<string, bigint | undefined>()]))
+const MAX_PARSED = 10_000
 
 /** The UTC time of a date and time, the year as written (`Date.UTC()` reads 0 to 99 as 1900 to 1999); `undefined`
  *  beyond the dates JavaScript holds. */
