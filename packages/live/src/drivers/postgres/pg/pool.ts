@@ -23,11 +23,11 @@ function shareReadsBeforeConnecting(pool: PgPool, live: LiveDatabase, rowForm: s
   const query = pool.query.bind(pool)
   pool.query = (...args: unknown[]) => {
     const [config, values, callback] = args
-    const queryConfig = queryConfigOf(config)
-    if (isSubmittable(config) || !isShareable(queryConfig)) return query(...args)
-    const own = { ...queryConfig }
+    if (isSubmittable(config)) return query(...args)
+    const own = queryConfigOf(config)
+    if (!isShareable(own)) return query(...args)
     if (Array.isArray(values)) own.values = values
-    const shared = live.reserveRead(pool, queryConfig.text, own.values ?? [], rowForm)
+    const shared = live.reserveRead(pool, own.text, own.values ?? [], rowForm)
     if (!shared) return query(...args)
     let done = callback as PgCallback | undefined
     if (typeof values === 'function') done = values as PgCallback

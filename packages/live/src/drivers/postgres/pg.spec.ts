@@ -59,6 +59,38 @@ it('announces nothing when a connection is checked with an empty query', async (
   await stop()
 })
 
+it('runs a query whose text and rowMode are getters of its class, on a pool and in a transaction', async () => {
+  // As a statement of `sql-template-strings`.
+  class Statement {
+    constructor(
+      readonly strings: string[],
+      readonly values: unknown[],
+    ) {}
+    get text() {
+      return this.strings.reduce((text, part, i) => `${text}$${i}${part}`)
+    }
+    get rowMode() {
+      return 'array' as const
+    }
+  }
+  const { url, stop } = await servedPGlite('create table t (id int primary key, x int); insert into t values (1, 0)')
+  const pool = new pg.Pool({ connectionString: url, max: 1 })
+  livePostgresOf(pool, {})
+  const one = new Statement(['select id, x from t where id = ', ''], [1])
+  const { sent, stale } = await liveRead(() => pool.query(one))
+  expect(sent.rows).toEqual([[1, 0]])
+  const client = await pool.connect()
+  await client.query('begin')
+  await client.query(new Statement(['update t set x = ', ' where id = ', ''], [5, 1]))
+  expect((await client.query(one)).rows).toEqual([[1, 5]])
+  await client.query('commit')
+  client.release()
+  await settled()
+  expect(stale()).toBe(1)
+  await pool.end()
+  await stop()
+})
+
 it('announces every row of a write through a cursor closed before its last rows', async () => {
   const { url, stop } = await servedPGlite(
     'create table t (id int primary key, x int); insert into t values (1, 0), (2, 0)',

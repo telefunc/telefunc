@@ -59,11 +59,11 @@ class CapturedClient {
       callback = values as PgCallback
       values = undefined
     }
-    const { [RESERVATION]: reservation, ...queryConfig }: PgQueryConfig = { ...queryConfigOf(config) }
+    const { [RESERVATION]: reservation, callback: ownCallback, ...queryConfig } = queryConfigOf(config)
     if (Array.isArray(values)) queryConfig.values = values
     return answer(
       this.turns.take(this.client, (planned) => this.run(queryConfig, reservation, planned)),
-      callback,
+      callback ?? ownCallback,
     )
   }
 

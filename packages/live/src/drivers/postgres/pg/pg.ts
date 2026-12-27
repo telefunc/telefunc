@@ -27,6 +27,7 @@ type PgQueryConfig = {
   values?: unknown[]
   name?: string
   rowMode?: 'array'
+  callback?: PgCallback
   [RESERVATION]?: Reservation
   [key: string]: unknown
 }
@@ -94,10 +95,29 @@ type CursorMethods = {
 }
 type CursorCallback = (err: Error | null, rows: unknown[], result: unknown) => void
 
-/** What the first argument of `query()` asks for: a text, or a config. */
+/** The fields `pg` reads from a query config. */
+const CONFIG_FIELDS = [
+  'text',
+  'values',
+  'name',
+  'types',
+  'rowMode',
+  'rows',
+  'binary',
+  'portal',
+  'queryMode',
+  'query_timeout',
+  'callback',
+]
+
+/** What the first argument of `query()` asks for, a text or a config, as an object of our own. */
 function queryConfigOf(config: unknown): PgQueryConfig {
   if (typeof config === 'string') return { text: config }
-  return config as PgQueryConfig
+  const given = config as PgQueryConfig
+  const own = { ...given }
+  // A spread leaves out what a class has as a getter, as the statements of `sql-template-strings` have their `text`.
+  for (const field of CONFIG_FIELDS) if (field in given) own[field] = given[field]
+  return own
 }
 
 function isPgPool(database: PgPool | PgClient): database is PgPool {
