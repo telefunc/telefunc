@@ -83,17 +83,26 @@ class DocPage {
       const answer = await askWithoutContext(rule)
       assertUsage(typeof answer === 'boolean', 'a function should return true or false')
       if (answer) return !this.isRefused
-      this.channel.abort()
+      this.refuse()
     } catch (err) {
       if (err instanceof Abort) {
-        this.channel.abort(err.abortValue)
+        this.refuse(err.abortValue)
       } else {
         handleCallbackBug(err)
-        this.channel.abort()
+        this.refuse()
       }
     }
-    this.isRefused = true
     return false
+  }
+
+  /** Closes the doc on the page. A value that JSON can't hold is reported, and the doc closes without it. */
+  private refuse(abortValue?: unknown): void {
+    this.isRefused = true
+    try {
+      this.channel.abort(abortValue)
+    } catch (err) {
+      handleCallbackBug(err)
+    }
   }
 }
 
