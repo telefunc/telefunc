@@ -159,12 +159,12 @@ describe('main shield — scalar & leaf types', () => {
   it('primitives & built-in special types', async () => {
     const code = `export function onLeaf(
   a: boolean, b: Date, c: File, d: Blob, e: ReadableStream, f: any, g: unknown,
-  h: ReadableStream<Uint8Array<ArrayBuffer>>, i: Uint8Array, j: Uint8Array<ArrayBuffer>, k: bigint, l: RegExp,
+  h: ReadableStream<Uint8Array<ArrayBuffer>>, i: Uint8Array, j: Uint8Array<ArrayBuffer>, k: bigint, l: 1n, m: RegExp,
 ) {}`
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
-      __applyShield(onLeaf, [__telefunc_t.boolean, __telefunc_t.date, __telefunc_t.file, __telefunc_t.blob, __telefunc_t.readableStream, __telefunc_t.any, __telefunc_t.any, __telefunc_t.readableStream, __telefunc_t.uint8Array, __telefunc_t.uint8Array, __telefunc_t.bigint, __telefunc_t.regExp]);
+      __applyShield(onLeaf, [__telefunc_t.boolean, __telefunc_t.date, __telefunc_t.file, __telefunc_t.blob, __telefunc_t.readableStream, __telefunc_t.any, __telefunc_t.any, __telefunc_t.readableStream, __telefunc_t.uint8Array, __telefunc_t.uint8Array, __telefunc_t.bigint, __telefunc_t.const(1n), __telefunc_t.regExp]);
       "
     `)
   })

@@ -115,6 +115,8 @@ type Literal<T, Acc extends any[]> = T extends string
   ? ShieldRes<`__telefunc_t.const(${T})`, Acc>
   : T extends number
   ? ShieldRes<`__telefunc_t.const(${T})`, Acc>
+  : T extends bigint
+  ? ShieldRes<`__telefunc_t.const(${T}n)`, Acc>
   : false
 
 type Joined<T extends any[], Acc extends any[], List = ShieldList<T>, J = JoinShieldResList<List>> = J extends string

@@ -531,7 +531,7 @@ const shieldType = (() => {
     return collection<Set<UnwrapBuiltin<T>>>('set', Set, array(valueType))
   }
 
-  const const_ = <T extends Readonly<number> | Readonly<string> | Readonly<boolean> | undefined | null>(
+  const const_ = <T extends Readonly<number> | Readonly<string> | Readonly<boolean> | bigint | undefined | null>(
     val: T,
   ): BuiltinShield<T> => {
     const verifier: Verifier = (input: unknown, breadcrumbs: string) => {
