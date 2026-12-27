@@ -112,11 +112,10 @@ function generateShieldCode(project: Project, telefuncFilePath: string, exportLi
   for (const [i, { exportName, localName }] of exportList.entries()) {
     const type = exportTypes.get(exportName)
     assert(type)
-    const overloads = checker.getSignaturesOfType(type, ts.SignatureKind.Call)
-    const telefunction = overloads.at(-1)
+    const telefunction = checker.getSignaturesOfType(type, ts.SignatureKind.Call).at(-1)
     if (!telefunction) continue
     const writer = new ShieldWriter(checker, shieldTypes, `__telefunc_type${i}_`)
-    const statements = [`__applyShield(${localName}, ${writer.writeParameters(overloads)});`]
+    const statements = [`__applyShield(${localName}, ${writer.writeParameters(telefunction)});`]
     const returnShields = writeReturnShields(telefunction, writer)
     if (returnShields) statements.push(`__applyReturnShields(${localName}, { ${returnShields} });`)
     const argumentShields = writeArgumentShields(telefunction, writer)

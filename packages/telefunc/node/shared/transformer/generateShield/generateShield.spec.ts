@@ -116,7 +116,7 @@ export function onMixed(arg: Payload<string, void>) {}
     expect(codeShield).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
-      __applyShield(onMixed, [__telefunc_t.any]);
+      __applyShield(onMixed, [__telefunc_t.nonNullish]);
       __applyArgumentShields(onMixed, { "0": { data: [__telefunc_t.string], ack: [__telefunc_t.const(undefined)], empty: [__telefunc_t.never] } });
       "
     `)
@@ -464,7 +464,7 @@ export function onMultiMarker(arg: Multi) {}`
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
-      __applyShield(onMultiMarker, [__telefunc_t.any]);
+      __applyShield(onMultiMarker, [__telefunc_t.nonNullish]);
       __applyArgumentShields(onMultiMarker, { "0": { a: [__telefunc_t.string], b: [__telefunc_t.number], c: [__telefunc_t.boolean] } });
       "
     `)
@@ -605,12 +605,35 @@ export function onCall(a: Node) {}`,
       refused: [[[1], true], [['a', 'b'], true], [['a']], [['a'], true, 1]],
     },
     {
-      name: 'overloads',
-      code: `export function onCall(a: string): void
-export function onCall(a: number, b: number): void
-export function onCall() {}`,
-      accepted: [['a'], [1, 2]],
-      refused: [['a', 1], [1], [true]],
+      name: 'generic and alternative rest parameters',
+      code: `export function onCall<T extends string[]>(...args: [1, ...T] | [2]) {}`,
+      accepted: [[1, 'a', 'b'], [2]],
+      refused: [[], [1, 2], [2, 'a']],
+    },
+    {
+      name: 'generic tuples',
+      code: `export function onCall<T extends [string, number?]>(a: [1, ...T], ...b: [boolean, ...T]) {}`,
+      accepted: [
+        [[1, 'a'], true, 'b'],
+        [[1, 'a', 1], true, 'b', 2],
+      ],
+      refused: [
+        [[1, 'a'], true],
+        [[1], true, 'b'],
+        [[1, 2, 'a'], true, 'b'],
+        [[1, 'a'], true, 'b', 2, 3],
+      ],
+    },
+    {
+      name: 'types that extend Map and Set',
+      code: `interface Scores extends Map<string, number> {}
+interface Ids extends ReadonlySet<number> {}
+export function onCall(a: Scores, b: Ids) {}`,
+      accepted: [[new Map([['a', 1]]), new Set([1])]],
+      refused: [
+        [new Map([['a', 'b']]), new Set([1])],
+        [new Map(), new Set(['a'])],
+      ],
     },
     {
       name: 'an index signature, alone and with fields',
@@ -649,10 +672,17 @@ export function onCall(a: string & { __brand: 'UserId' }, b: \`tool-\${string}\`
       refused: [["it's", JSON.parse('{ "5": 1, "x-\\"y\\"": 1, "__proto__": 2 }')]],
     },
     {
-      name: 'types that accept anything, and nothing',
+      name: '{}, object, type parameters and never',
       code: `export function onCall<T>(a: {}, b: object, c: T, d?: never) {}`,
-      accepted: [[{ x: 1 }, [1], 'a']],
-      refused: [[{}, {}, 1, 1]],
+      accepted: [
+        [{ x: 1 }, [1], 'a'],
+        ['a', {}, null],
+      ],
+      refused: [
+        [null, {}, 1],
+        [{}, 'a', 1],
+        [{}, {}, 1, 1],
+      ],
     },
   ]
   it.each(checks)('$name', async ({ code, accepted, refused }) => {

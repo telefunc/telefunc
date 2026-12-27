@@ -619,6 +619,8 @@ const shieldType = (() => {
 shield.type = shieldType
 
 // Only generated code uses these: they aren't part of the TypeScript type of `shield.type`
+registerShieldType('nonNullish', (input) => input !== undefined && input !== null)
+registerShieldType('nonPrimitive', isObjectOrFunction)
 Object.assign(shieldType, {
   template(texts: string[], placeholders: string[]) {
     const verifier: Verifier = (input, breadcrumbs) => {
