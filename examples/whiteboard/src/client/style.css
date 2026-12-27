@@ -28,7 +28,11 @@ body {
 }
 
 /* "Click to start multiple points", see dragToDrawLines.ts */
-#root:has([data-testid='toolbar-arrow']:checked, [data-testid='toolbar-line']:checked) .HintViewer {
+#root:has(
+    [data-testid='toolbar-arrow']:checked,
+    [data-testid='toolbar-line']:checked
+  )
+  .HintViewer {
   display: none;
 }
 
