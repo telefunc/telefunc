@@ -4,7 +4,7 @@ import { sendOrFail, settleUnavailable } from '../../../engine/followUps.js'
 import type { LiveDatabase } from '../../../engine/liveDatabase.js'
 import { currentQuery } from '../../../engine/liveQuery.js'
 import { assertUsage } from '../../../util/assert.js'
-import { failureOf } from '../errors.js'
+import { failureOf } from './errors.js'
 import type { D1 } from './api.js'
 import { arraysThrough, CapturedSession } from './session.js'
 

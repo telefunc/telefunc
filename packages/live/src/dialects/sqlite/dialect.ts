@@ -92,7 +92,7 @@ const NUMBER_TYPES = new Set(['integer', 'real', 'numeric'])
 
 /**
  * The text of a number that tells every REAL apart: `CAST(… AS TEXT)` rounds a REAL to 15 digits on older SQLite
- * (libSQL, D1), so `0.1 + 0.2` and `0.3` both come as `'0.3'`. A REAL its 17 digits don't give back (`Inf`) comes as
+ * (D1), so `0.1 + 0.2` and `0.3` both come as `'0.3'`. A REAL its 17 digits don't give back (`Inf`) comes as
  * `0`, which the matcher takes as unknown.
  */
 function numberText(expression: string): string {
@@ -107,7 +107,7 @@ function blobText(expression: string): string {
 }
 
 /** `CAST(… AS TEXT)`, which decodes a BLOB's bytes as text: two BLOBs can come as the same text, or as text that isn't
- *  UTF-8, which libSQL can't read. A BLOB comes as `0`, which the matcher takes as unknown. */
+ *  UTF-8. A BLOB comes as `0`, which the matcher takes as unknown. */
 function castText(expression: string): string {
   return `CASE WHEN typeof(${expression}) = 'blob' THEN 0 ELSE CAST(${expression} AS TEXT) END`
 }

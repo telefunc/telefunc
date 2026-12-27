@@ -90,18 +90,15 @@ const orphanTag = (db: any, text: string) => [
   db.insert(tags).values({ todoId: 1000000, name: text }),
 ]
 
-/** `client` is a better-sqlite3 or bun:sqlite database, a libSQL client or a D1 binding, `drizzle` the Drizzle driver
- *  for it; `exec` runs text that may hold several statements; `named` runs a statement with named parameters;
- *  `product`: the connection has the app's aggregate `product()`. */
+/** `client` is a better-sqlite3 or bun:sqlite database or a D1 binding, `drizzle` the Drizzle driver for it; `named` runs
+ *  a statement with named parameters; `product`: the connection has the app's aggregate `product()`. */
 function createDrizzleSqlite(
-  client: object,
+  client: { exec(text: string): unknown },
   drizzle: (config: { client: any; schema: typeof schema }) => Parameters<typeof liveDrizzle>[0],
   {
-    exec = (text) => (client as { exec(text: string): unknown }).exec(text),
     named,
     product = false,
   }: {
-    exec?: (text: string) => unknown
     named?: (text: string, args: Record<string, unknown>) => unknown
     product?: boolean
   } = {},
@@ -354,7 +351,7 @@ function createDrizzleSqlite(
       // A user with the id some tags' `todo_id` holds: it joins rows of `usersByTagTodo` as it's inserted.
       insertTaggedUser: ({ text }) => db.run(insertTaggedUser(sql, text)),
       // Two statements in one text: run as written.
-      deleteUserRaw: ({ user }) => exec(`delete from users where id = ${Number(user)}; select 1`),
+      deleteUserRaw: ({ user }) => client.exec(`delete from users where id = ${Number(user)}; select 1`),
       insertUser: ({ text, value }) =>
         db
           .insert(users)
@@ -408,62 +405,7 @@ function createDrizzleSqlite(
     liveRead: () => db.select().from(todos).where(eq(todos.userId, 1)).live(),
     async close() {},
   }
-  if (!db.batch) return driver
-  return 'executeMultiple' in client
-    ? withAsyncTransactions(withBatches(driver, db), driver, db)
-    : withBatches(driver, db)
-}
-
-/** libSQL's transactions are asynchronous: the same writes, awaited. Its batches stay, under names of their own. */
-function withAsyncTransactions(batches: OrmDriver, driver: OrmDriver, db: any): OrmDriver {
-  const {
-    txCommit: batchCommit,
-    txRollback: batchRollback,
-    ...writes
-  } = batches.writes as Required<OrmDriver['writes']>
-  const newTodo = (tx: any, user: number, text: string) =>
-    tx.insert(todos).values({ userId: user, text, done: false, priority: 1, amount: 1, updatedAt: '2026-11-12' })
-  return {
-    ...driver,
-    writes: {
-      ...writes,
-      batchCommit,
-      batchRollback,
-      txCommit: ({ todo, user, text }) =>
-        db.transaction(async (tx: any) => {
-          await newTodo(tx, user, text)
-          await tx.update(todos).set({ done: true }).where(eq(todos.id, todo))
-        }),
-      txRollback: async ({ user, text }) => {
-        if (!(await hasUser(db, user))) return SKIPPED
-        await db
-          .transaction(async (tx: any) => {
-            await newTodo(tx, user, text)
-            tx.rollback()
-          })
-          .catch((err: unknown) => rolledBack(err, isRollback))
-      },
-      savepointRollback: ({ todo, user, text }) =>
-        db.transaction(async (tx: any) => {
-          await tx.update(todos).set({ text }).where(eq(todos.id, todo))
-          await tx
-            .transaction(async (inner: any) => {
-              await newTodo(inner, user, `${text}!`)
-              inner.rollback()
-            })
-            .catch((err: unknown) => rolledBack(err, isRollback))
-        }),
-      // A statement that fails in a transaction undoes only itself: the transaction commits the rest.
-      txFailedStatement: ({ todo, value }) =>
-        db.transaction(async (tx: any) => {
-          await tx
-            .update(todos)
-            .set({ priority: value % 5 })
-            .where(eq(todos.id, todo))
-          await tx.run(sql`insert into users (name, team) values (null, 1)`).then(ranAnyway, refusedNotNull)
-        }),
-    },
-  }
+  return db.batch ? withBatches(driver, db) : driver
 }
 
 /** D1 refuses `BEGIN`: its transaction is a `batch()`, which commits whole or not at all. */
@@ -484,7 +426,7 @@ function withBatches(driver: OrmDriver, db: any): OrmDriver {
         try {
           await db.batch([newTodo(user, text), db.run(sql`insert into users (name, team) values (null, 1)`)])
         } catch (err) {
-          refusedNotNull(err, 1)
+          refusedNotNull(err)
           return
         }
         throw new Error('A batch committed although one of its statements failed')

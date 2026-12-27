@@ -2,60 +2,13 @@
 // the same tables.
 
 import assert from 'node:assert'
-import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import { eq, sql } from 'drizzle-orm'
 import { drizzle, type DrizzleD1Database } from 'drizzle-orm/d1'
 import { integer, sqliteTable } from 'drizzle-orm/sqlite-core'
 import { describe, expect, it } from 'vitest'
+import { d1Database } from '../../../test/d1Database.js'
 import { liveRead, settled, staleSignals } from '../../../test/liveRead.js'
 import { liveSqliteOf } from '../liveSqlite.js'
-
-/** A stand-in for a Worker's D1 binding (`env.DB`), on a node:sqlite database in memory: the parts `@telefunc/live`
- *  calls. */
-function d1Database(schema = "create table t (id integer primary key, x text); insert into t values (1, 'a')") {
-  const db = new DatabaseSync(':memory:')
-  db.exec(schema)
-  const statements = new WeakMap<object, (arrays: boolean) => { names: string[]; rows: object[] }>()
-  const statementOf = (text: string, values: unknown[]) => {
-    const rowsOf = (arrays: boolean) => {
-      const prepared: StatementSync = db.prepare(text)
-      prepared.setReturnArrays(arrays)
-      return { names: prepared.columns().map((c) => c.name), rows: prepared.all(...(values as [])) }
-    }
-    const statement = {
-      bind: (...bound: unknown[]) => statementOf(text, bound),
-      all: async () => ({ results: rowsOf(false).rows }),
-      run: async () => ({ results: rowsOf(false).rows }),
-      first: async () => rowsOf(false).rows[0] ?? null,
-      raw: async (options?: { columnNames?: boolean }) => {
-        const { names, rows } = rowsOf(true)
-        const arrays = rows.map((row) => Object.values(row))
-        return options?.columnNames ? [names, ...arrays] : arrays
-      },
-    }
-    statements.set(statement, rowsOf)
-    return statement
-  }
-  return {
-    prepare: (text: string) => statementOf(text, []),
-    batch: async (batched: object[]) => {
-      db.exec('BEGIN')
-      try {
-        const results = batched.map((statement) => {
-          const rowsOf = statements.get(statement)
-          assert(rowsOf)
-          return { results: rowsOf(false).rows }
-        })
-        db.exec('COMMIT')
-        return results
-      } catch (err) {
-        db.exec('ROLLBACK')
-        throw err
-      }
-    },
-    exec: async (text: string) => db.exec(text),
-  }
-}
 
 describe('two D1 databases with the same tables', () => {
   it.each([
@@ -269,6 +222,7 @@ describe('a D1 delete cascading two levels', () => {
       'delete from users where id = ? RETURNING json_array(CASE WHEN typeof("id") IN (\'null\', \'integer\', \'real\') THEN CASE typeof("id") WHEN \'real\' THEN CASE WHEN CAST(printf(\'%!.17g\', "id") AS REAL) = "id" THEN printf(\'%!.17g\', "id") ELSE 0 END ELSE CAST("id" AS TEXT) END ELSE 0 END) AS "__live_0"',
     ])
   })
+
   it('sets the key of the rows a SET NULL changes, past a cascade', async () => {
     const d1 = d1Database(`pragma foreign_keys = on;
       create table users (id integer primary key);
@@ -286,5 +240,88 @@ describe('a D1 delete cascading two levels', () => {
     await d1.prepare('delete from users where id = ?').bind(1).run()
     await settled()
     expect([changed(), kept()]).toEqual([1, 0])
+  })
+})
+
+describe('what a D1 write tells the reads', () => {
+  const CASES = [
+    {
+      label: 'an upsert updating a row of a table without a primary key',
+      schema: "create table t (email text unique, status text); insert into t values ('e', 'open')",
+      write: "insert into t values ('e', 'open') on conflict (email) do update set status = 'closed'",
+      reads: { "select email from t where status = 'open'": 1 },
+    },
+    {
+      label: 'an upsert assigning a new primary key',
+      schema:
+        "create table t (id integer primary key, email text unique, status text); insert into t values (1, 'e', 'open')",
+      write: "insert into t (email) values ('e') on conflict (email) do update set status = 'closed', id = 7",
+      reads: { "select email from t where status = 'open'": 1 },
+    },
+    {
+      // Its rows can't be read first: the old row is told by what the update doesn't assign.
+      label: 'an update from another table, changing a generated column',
+      schema:
+        'create table t (id integer primary key, x int, g as (x + 1)); insert into t (id, x) values (1, 1), (2, 2)',
+      write: 'update t set x = 5 from (select 1 as k) s where t.id = s.k',
+      reads: { 'select id from t where g = 2': 1, 'select g from t where id = 2': 0 },
+    },
+    {
+      label: 'an insert after a WITH clause',
+      schema: 'create table t (id integer primary key, x text)',
+      write: "with c (id, x) as (select 2, 'b') insert into t select * from c",
+      reads: { 'select x from t where id = 2': 1 },
+    },
+    {
+      label: 'a delete cascading to a key found ignoring case',
+      schema: `create table people (id text collate nocase primary key);
+        create table tickets (id integer primary key, owner text references people on delete cascade);
+        insert into people values ('Alice'), ('Bob'); insert into tickets values (1, 'alice'), (2, 'Bob')`,
+      write: "delete from people where id = 'Alice'",
+      reads: { 'select * from tickets where id = 1': 1, 'select * from tickets where id = 2': 0 },
+    },
+    {
+      label: 'a delete leaving a row without either of its two parents',
+      schema: `create table people (id text primary key);
+        create table tickets (id integer primary key, owner text references people on delete set null,
+          reviewer text references people on delete set null);
+        insert into people values ('Alice'); insert into tickets values (1, 'Alice', 'Alice')`,
+      write: "delete from people where id = 'Alice'",
+      reads: {
+        'select * from tickets where owner is null and reviewer is null': 1,
+        'select * from tickets where id = 2': 0,
+      },
+    },
+    {
+      label: 'an update giving a BLOB that is no UTF-8 text the bytes it had',
+      schema: "create table t (id integer primary key, data blob); insert into t values (1, x'ff0001')",
+      write: "update t set data = x'ff0001' where id = 1",
+      reads: { "select id from t where data = x'fe0001'": 0, 'select * from t where id = 1': 0 },
+    },
+    {
+      label: 'an update changing the bytes of a BLOB that is no UTF-8 text',
+      schema: "create table t (id integer primary key, data blob); insert into t values (1, x'ff0001')",
+      write: "update t set data = x'fe0001' where id = 1",
+      reads: { "select id from t where data = x'fe0001'": 1, 'select * from t where id = 1': 1 },
+    },
+    {
+      label: 'numbers that differ past their 15th digit',
+      schema: 'create table t (id integer primary key, amount real)',
+      write: 'insert into t values (9007199254740993, 0.3)',
+      reads: {
+        'select amount from t where amount < 0.30000000000000004': 1,
+        'select amount from t where id = 9007199254740993': 1,
+        'select amount from t where id = 9007199254740992': 0,
+      },
+    },
+  ]
+
+  it.each(CASES)('$label', async ({ label, schema, write, reads }) => {
+    const d1 = d1Database(schema)
+    liveSqliteOf(d1, { name: label })
+    const stale = await Promise.all(Object.keys(reads).map((text) => staleSignals(() => d1.prepare(text).all())))
+    await d1.prepare(write).run()
+    await settled()
+    expect(stale.map((signals) => signals())).toEqual(Object.values(reads))
   })
 })

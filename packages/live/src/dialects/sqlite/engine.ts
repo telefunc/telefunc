@@ -1,4 +1,4 @@
-export { LOGGED_SQLITE_ENGINE, RETURNING_SQLITE_ENGINE, LIBSQL_SERVER_ENGINE, D1_ENGINE }
+export { LOGGED_SQLITE_ENGINE, D1_ENGINE }
 
 import type { Engine } from '../../engine/engine.js'
 import { catalogOf } from './catalog/catalogOf.js'
@@ -7,28 +7,13 @@ import { CHANGE_COUNT, CHANGE_LOG_TRIGGERS, changeLogSetup, changesOfLog, READ_C
 import { splitSqlite } from './parser.js'
 import { planStatement } from './plan/planStatement.js'
 
-/** SQLite whose writes give their rows through a `RETURNING` of ours: its statements run on connections the capture
- *  can't hold (a libSQL client's pool). */
-const RETURNING_SQLITE_ENGINE: Engine = {
-  loadCatalog: async (query) => catalogOf(await query(catalogQuery(true)), false),
+/** D1, whose writes give their rows through a `RETURNING` of ours: it refuses the temporary tables a change log needs,
+ *  and the pragmas naming its file and functions. */
+const D1_ENGINE: Engine = {
+  loadCatalog: async (query) => catalogOf(await query(catalogQuery(false)), false),
   plan: planStatement,
   split: splitSqlite,
   failureAbortsTransaction: false,
-}
-
-/** The same on a libSQL server, whose database other processes open too, whatever file it has there. */
-const LIBSQL_SERVER_ENGINE: Engine = {
-  ...RETURNING_SQLITE_ENGINE,
-  loadCatalog: async (query) => {
-    const catalog = await RETURNING_SQLITE_ENGINE.loadCatalog(query)
-    return { ...catalog, database: catalog.database ?? 'main' }
-  },
-}
-
-/** The same on D1, which refuses temporary tables, and the pragmas naming its file and functions. */
-const D1_ENGINE: Engine = {
-  ...RETURNING_SQLITE_ENGINE,
-  loadCatalog: async (query) => catalogOf(await query(catalogQuery(false)), false),
 }
 
 /** SQLite whose connections each log the rows their statements change, those their triggers and foreign keys change

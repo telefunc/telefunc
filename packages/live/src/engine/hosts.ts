@@ -29,8 +29,6 @@ type Host = {
 
 /** Tells the live reads of a database of its changes: those of this host, and through its feed those of the others. */
 class Hosts {
-  /** Brings a copy of the database here to what the other hosts committed so far (`LiveDatabase.readsCopy()`). */
-  catchUp: (() => Promise<void>) | undefined
   private readonly schema: Schema
   private readonly transport: BroadcastTransport | undefined
   private readonly channel: () => string
@@ -78,14 +76,8 @@ class Hosts {
   }
 
   private feedOf(host: Host): ChangeFeed {
-    host.feed ??= new ChangeFeed(this.transport, this.channel(), (changes) => void this.changedRemotely(host, changes))
+    host.feed ??= new ChangeFeed(this.transport, this.channel(), (changes) => this.changed(host, changes))
     return host.feed
-  }
-
-  /** Changes another host committed, told once a read here gets them. */
-  private async changedRemotely(host: Host, changes: Change[]): Promise<void> {
-    if (this.catchUp) await this.catchUp()
-    this.changed(host, changes)
   }
 
   /** A schema change, whoever made it, makes this host load the catalog again. */

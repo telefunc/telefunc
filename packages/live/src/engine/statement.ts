@@ -22,13 +22,12 @@ type AppStatement = {
    *  - `reads`: right before `text`, in the same transaction with nothing between: its rows go to `done` before
    *    `succeeded` (a write's rows before it). A driver that doesn't send it makes the write count less precisely.
    *    `positional`: the statement as a driver whose rows come as objects sends it with it (D1's `batch()`), when it
-   *    returns rows of its own (`WritePlan.positional`). `undoneByFailure`: as `WritePlan.undoneByFailure`, so that one
-   *    transaction of both ends as the statement alone.
+   *    returns rows of its own (`WritePlan.positional`).
    *  - `asks`: the role of the connection of a write or of a live read, or what the role sees, unknown yet: plan the
    *    statement again once it ran, which may then capture its rows, or bound the read by its result. A driver that
    *    doesn't sends it as is. */
   first?:
-    | { kind: 'reads'; query: FollowUp; positional?: () => Positional | undefined; undoneByFailure: boolean }
+    | { kind: 'reads'; query: FollowUp; positional?: () => Positional | undefined }
     | { kind: 'asks'; query: FollowUp }
   /** Identical reads: `joined`, one is running: don't send this one, give the caller a copy of that one's result;
    *  `leads`, they wait for this one's: give it to them with `answered()`, `copy` making each its own, or `undefined`

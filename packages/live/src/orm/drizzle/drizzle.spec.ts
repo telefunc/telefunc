@@ -1,19 +1,16 @@
 // Each kind of Drizzle read ends with `.live()`: it resolves to what the read gives, and goes stale only for a write to
 // the rows it read.
 
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { createClient } from '@libsql/client'
 import Database from 'better-sqlite3'
 import { eq, relations, sql } from 'drizzle-orm'
 import { drizzle as drizzleBetterSqlite3 } from 'drizzle-orm/better-sqlite3'
-import { drizzle as drizzleLibsql } from 'drizzle-orm/libsql'
+import { drizzle as drizzleD1 } from 'drizzle-orm/d1'
 import * as pg from 'drizzle-orm/pg-core'
 import { drizzle } from 'drizzle-orm/pglite'
 import * as sqlite from 'drizzle-orm/sqlite-core'
-import { test, onTestFinished } from 'vitest'
+import { test } from 'vitest'
 import { checkReads } from '../../test/checkReads.js'
+import { d1Database } from '../../test/d1Database.js'
 import { emptyPGlite } from '../../test/pglite.js'
 import { liveDrizzle } from './postgres.js'
 import { liveDrizzle as liveDrizzleSqlite } from './sqlite.js'
@@ -101,11 +98,7 @@ test('on SQLite, on a driver that answers at once', async () => {
 })
 
 test('on SQLite, on a driver that returns promises', async () => {
-  const folder = mkdtempSync(join(tmpdir(), 'live-drizzle-'))
-  onTestFinished(() => rmSync(folder, { recursive: true }))
-  const client = createClient({ url: `file:${join(folder, 'app.db')}` })
-  await client.executeMultiple(LISTS)
-  const db = liveDrizzleSqlite(drizzleLibsql({ client, schema }))
+  const db = liveDrizzleSqlite(drizzleD1(d1Database(LISTS), { schema }))
   await checkReads(
     {
       select: [() => db.select().from(todos).where(eq(todos.listId, 1)).live(), [DISHES]],

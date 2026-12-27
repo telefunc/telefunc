@@ -85,7 +85,7 @@ type PostgresDrizzle = {
   $client: unknown
 }
 
-/** A Drizzle database on SQLite: better-sqlite3 or bun:sqlite (`Kind` `'sync'`), libSQL or D1 (`'async'`). */
+/** A Drizzle database on SQLite: better-sqlite3 or bun:sqlite (`Kind` `'sync'`), or D1 (`'async'`). */
 type SqliteDrizzle<Kind extends 'sync' | 'async' = any, RunResult = any> = {
   select: (...args: any[]) => SQLiteSelectBuilder<any, Kind, RunResult>
   $count: (source: any) => object
@@ -216,7 +216,7 @@ interface LiveSelect<
 
 // ── SQLite: the same, on Drizzle's SQLite select, whose steps also carry the driver's result kind ──
 
-/** What a SQLite driver's calls return: at once (better-sqlite3, bun:sqlite) or a promise (libSQL, D1). */
+/** What a SQLite driver's calls return: at once (better-sqlite3, bun:sqlite) or a promise (D1). */
 type Result<Kind extends 'sync' | 'async', T> = Kind extends 'sync' ? T : Promise<T>
 
 type WithLiveSqliteReads<T, Kind extends 'sync' | 'async', RunResult> = Omit<

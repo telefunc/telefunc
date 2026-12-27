@@ -43,7 +43,7 @@ describe('@telefunc/live exports', () => {
     it(`keeps SQLite out of ${path}`, () => {
       assert(entry.default)
       const reached = reachedFrom(entry.default)
-      expect(reached.filter((file) => /sqlite|sqlparser|libsql|d1\.js/i.test(file))).toEqual([])
+      expect(reached.filter((file) => /sqlite|sqlparser|d1\.js/i.test(file))).toEqual([])
       expect(reached).toContain('libpg-query')
     })
   }

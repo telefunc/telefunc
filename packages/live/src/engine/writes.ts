@@ -149,7 +149,7 @@ class Writes {
       ...(plan.params && { values: plan.params.map((i) => values[i]) }),
       returnsRows: plan.hadReturning,
     }
-    const { readsFirst, positional, undoneByFailure = false } = plan
+    const { readsFirst, positional } = plan
     let first: FollowUp | undefined
     if (readsFirst) first = { ...bind(readsFirst, values), done: (rows) => void (before = rows) }
     else if (cascades.length > inReturning.length)
@@ -161,7 +161,6 @@ class Writes {
         kind: 'reads',
         query: first,
         ...(positional && { positional: () => bound(positional(), values) }),
-        undoneByFailure,
       },
     }
   }

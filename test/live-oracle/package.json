@@ -7,7 +7,6 @@
   },
   "dependencies": {
     "@electric-sql/pglite": "0.5.16",
-    "@libsql/client": "0.18.0",
     "@prisma/orm-family-sql": "8.0.1",
     "@prisma/orm-framework": "8.0.1",
     "@prisma/orm-postgres": "8.0.1",

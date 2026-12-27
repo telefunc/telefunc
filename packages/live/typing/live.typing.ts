@@ -12,7 +12,7 @@ import sqlite from '@prisma/orm-sqlite/runtime'
 import { InfiniteQueryObserver, type QueryClient, QueryObserver } from '@tanstack/query-core'
 import { eq, relations } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
-import * as libsql from 'drizzle-orm/libsql'
+import { drizzle as drizzleD1 } from 'drizzle-orm/d1'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { boolean, integer, pgTable, serial, text } from 'drizzle-orm/pg-core'
 import { drizzle as drizzlePostgresJs, type PostgresJsDatabase } from 'drizzle-orm/postgres-js'
@@ -126,10 +126,11 @@ const sqliteUsers = sqliteCore.sqliteTable('users', {
   name: sqliteCore.text().notNull(),
 })
 type SqliteTodo = { id: number; userId: number; text: string }
-// better-sqlite3 runs each call at once, libSQL returns a promise.
+// better-sqlite3 runs each call at once, D1 returns a promise.
 declare const rawSyncSqlite: BetterSQLite3Database & { $client: unknown }
 const syncSqlite = drizzleOnSqlite.liveDrizzle(rawSyncSqlite)
-const rawAsyncSqlite = libsql.drizzle('file:app.db')
+declare const d1: D1Database
+const rawAsyncSqlite = drizzleD1(d1)
 const asyncSqlite = drizzleOnSqlite.liveDrizzle(rawAsyncSqlite)
 // @ts-expect-error On SQLite, `liveDrizzle()` comes from `@telefunc/live/drizzle/sqlite`.
 liveDrizzle(rawSyncSqlite)
@@ -145,7 +146,7 @@ const sqliteSchema = {
 }
 declare const rawSyncRelational: BetterSQLite3Database<typeof sqliteSchema> & { $client: unknown }
 const syncRelational = drizzleOnSqlite.liveDrizzle(rawSyncRelational)
-const asyncRelational = drizzleOnSqlite.liveDrizzle(libsql.drizzle('file:app.db', { schema: sqliteSchema }))
+const asyncRelational = drizzleOnSqlite.liveDrizzle(drizzleD1(d1, { schema: sqliteSchema }))
 async function drizzleSqliteReads() {
   const all = await syncSqlite.select().from(sqliteTodos).live()
   same<typeof all, Live<SqliteTodo[]>>(true)

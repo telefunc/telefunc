@@ -1,14 +1,13 @@
 export { arraysThrough, CapturedSession }
 
 import type { Rows } from '../../../core/vocabulary.js'
-import { readsFirst, runFollowUps, sendOrFail } from '../../../engine/followUps.js'
+import { readsFirst, runFollowUps, sendOrFail, settleUnavailable } from '../../../engine/followUps.js'
 import type { LiveDatabase } from '../../../engine/liveDatabase.js'
 import type { AppStatement, FollowUp, Positional } from '../../../engine/statement.js'
 import { assert, assertUsage } from '../../../util/assert.js'
 import { hiddenNames, takeHiddenValues } from '../../hiddenColumns.js'
-import { batchCommitted, batched, batchFailed } from '../batch.js'
-import { failureOf } from '../errors.js'
 import type { D1, D1Result, D1Session, D1Statement } from './api.js'
+import { failureOf } from './errors.js'
 
 /** A D1 database, or a session of it: what sends statements to it. */
 class CapturedSession {
@@ -42,9 +41,9 @@ class CapturedSession {
     await this.ready()
     const planned = this.live.statementFor(this.db, text, values)
     const result = await sendOrFail(planned, () => this.sendAll(planned, values), failureOf)
-    const hiddenRows = takeHiddenValues(result.results, hiddenNames(planned), false)
-    await runFollowUps(planned.succeeded(hiddenRows), this.arrays)
-    return planned.returnsRows ? result : { ...result, results: [] }
+    const { answer, followUps } = toldResult(planned, result)
+    await runFollowUps(followUps, this.arrays)
+    return answer
   }
 
   /** Runs `text` through `raw()`; the caller's rows are arrays, after its columns' names if asked for (`columnNames`). */
@@ -73,31 +72,38 @@ class CapturedSession {
       )
       return { app, statement: this.live.statementFor(this.db, app.text, app.values) }
     })
-    const batch = batched(
-      planned,
-      (query) => this.ours(query),
-      ({ app, statement }) => [this.planned(statement, app.values)],
-    )
+    // Each right after the query of ours it reads first.
+    const sent = planned.flatMap(({ app, statement }) => {
+      const query = readsFirst(statement)
+      const own = this.planned(statement, app.values)
+      return query ? [this.ours(query), own] : [own]
+    })
     const database = this.live.session(this.db)
     let results: D1Result[]
     try {
-      results = await this.batch(batch.sent)
+      results = await this.batch(sent)
     } catch (err) {
-      batchFailed(database, planned, err)
+      const failure = failureOf(err)
+      database.begin()
+      for (const { statement } of planned) settleUnavailable(statement.failed(failure))
+      // Rolled back whole, unless no answer came.
+      if (failure === 'unanswered') database.commit()
+      else database.rollback()
       throw err
     }
-    return await batchCommitted(database, {
-      planned,
-      batch,
-      results,
-      rowsOf,
-      decode: ({ statement }, [result]) => {
-        assert(result)
-        const hiddenRows = takeHiddenValues(result.results, hiddenNames(statement), false)
-        return { answer: statement.returnsRows ? result : { ...result, results: [] }, hiddenRows }
-      },
-      rows: this.arrays,
-    })
+    const answers: D1Result[] = []
+    const next: FollowUp[] = []
+    const remaining = results.values()
+    database.begin()
+    for (const { statement } of planned) {
+      readsFirst(statement)?.done(rowsOf(nextOf(remaining)))
+      const { answer, followUps } = toldResult(statement, nextOf(remaining))
+      answers.push(answer)
+      next.push(...followUps)
+    }
+    database.commit()
+    await runFollowUps(next, this.arrays)
+    return answers
   }
 
   /** Sends `planned` through `all()`. A query of ours it reads first goes in one `batch()` with it: a transaction. */
@@ -181,6 +187,19 @@ class CapturedStatement implements D1Statement {
   raw(options?: { columnNames?: boolean }): Promise<unknown[][]> {
     return this.session.raw(this.text, this.values, options?.columnNames === true)
   }
+}
+
+/** Tells `statement` its `result`: what the caller gets of it, and the queries of ours the statement needs next. */
+function toldResult(statement: AppStatement, result: D1Result): { answer: D1Result; followUps: FollowUp[] } {
+  const hiddenRows = takeHiddenValues(result.results, hiddenNames(statement), false)
+  const followUps = statement.succeeded(hiddenRows)
+  return { answer: statement.returnsRows ? result : { ...result, results: [] }, followUps }
+}
+
+function nextOf(results: Iterator<D1Result>): D1Result {
+  const { value } = results.next()
+  assert(value)
+  return value
 }
 
 /** Sends queries of ours prepared through `prepare`: their rows, as arrays. */

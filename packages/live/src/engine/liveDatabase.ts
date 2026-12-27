@@ -186,11 +186,6 @@ class LiveDatabase {
     return state
   }
 
-  /** The statements run on a copy of the database here: `catchUp()` brings it to what other servers committed so far. */
-  readsCopy(catchUp: () => Promise<void>): void {
-    this.hosts.catchUp = catchUp
-  }
-
   /** `connection` closed. */
   connectionEnded(connection: object): void {
     this.sessions.get(connection)?.ended()

@@ -32,7 +32,10 @@ type BetterSqlite3 = {
 const BEHAVIORS: Behavior[] = ['default', 'deferred', 'immediate', 'exclusive']
 const MODES = ['raw', 'pluck', 'expand', 'safeIntegers'] as const
 
+/** Whether `client` is better-sqlite3's, not one of the libSQL and Turso packages that copy its API, whose file may be a
+ *  copy of a server's database: only they tell a `maxWriteReplicationIndex()`. */
 function isBetterSqlite3(client: object): client is BetterSqlite3 {
+  if ('maxWriteReplicationIndex' in client) return false
   return 'prepare' in client && 'transaction' in client && 'inTransaction' in client && 'memory' in client
 }
 
