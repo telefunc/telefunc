@@ -15,7 +15,7 @@ import { addTelefuncFiles } from './addTelefuncFiles.js'
 const patterns = JSON.stringify([`**/*.telefunc.${javaScriptFileExtensionPattern}`, '!**/node_modules/**'])
 
 export default function (this: Loader, input: string, inputMap?: SourceMap): void {
-  runLoader(this, () => load(this, input, inputMap))
+  void runLoader(this, () => load(this, input, inputMap))
 }
 
 async function load(loader: Loader, input: string, inputMap: SourceMap | undefined) {
