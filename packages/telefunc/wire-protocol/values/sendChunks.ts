@@ -25,6 +25,12 @@ type PumpChannel = Pick<ChannelBase, 'opened' | 'isClosed' | 'onClose' | 'close'
   _sendBinary(data: Uint8Array): void | Promise<unknown>
 }
 
+type ChunkOptions = {
+  /** The most bytes the peer takes in one message, where it says so. */
+  maxMessageBytes?: () => number
+  preserveEmptyChunks?: true
+}
+
 /** Pumps the producer's chunks through a stream's own `channel` once it opened, then closes it within
  *  `reconnectWindow()`: a peer that is away gets the stream's end once back. The channel's end cancels the producer at
  *  once, with its error if any, and `aborted` rejecting ends the pump with its error. What the producer throws goes as
@@ -37,10 +43,7 @@ async function pumpToChannel(
     aborted?: Promise<never>
     errorPayload: (err: unknown) => Uint8Array<ArrayBuffer>
     reconnectWindow: () => number
-    /** The most bytes the peer takes in one message, where it says so. */
-    maxMessageBytes?: () => number
-    preserveEmptyChunks?: true
-  },
+  } & ChunkOptions,
 ): Promise<void> {
   const ended = createDeferred<null>()
   // A producer's cancel is idempotent: the channel's end and the pump's own each cancel it.
@@ -52,9 +55,7 @@ async function pumpToChannel(
   const stop = pump.aborted ? Promise.race([pump.aborted, ended.promise]) : ended.promise
   try {
     if ((await Promise.race([channel.opened, stop])) === null) return
-    const maxPartBytes = (pump.maxMessageBytes?.() ?? Infinity) - TAG_DATA.byteLength
-    const partBytes = Math.min(STREAM_CHUNK_PART_BYTES, maxPartBytes)
-    await sendChunks(channel, producer, stop, partBytes, pump.preserveEmptyChunks === true)
+    await sendChunks(channel, producer, stop, pump)
   } catch (err) {
     // A channel that ended has nothing to report: `opened` rejects with what ended it, and a send mid-way with
     // ChannelClosedError.
@@ -78,9 +79,10 @@ async function sendChunks(
   channel: PumpChannel,
   producer: StreamingProducer,
   stop: Promise<null>,
-  partBytes: number,
-  preserveEmptyChunks: boolean,
+  { maxMessageBytes, preserveEmptyChunks }: ChunkOptions,
 ): Promise<void> {
+  const maxPartBytes = (maxMessageBytes?.() ?? Number.POSITIVE_INFINITY) - TAG_DATA.byteLength
+  const partBytes = Math.min(STREAM_CHUNK_PART_BYTES, maxPartBytes)
   const race = createStopRace(stop)
   while (true) {
     const next = await race(producer.next())
