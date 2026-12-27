@@ -30,7 +30,8 @@ function writeArgumentShields(telefunction: ts.Type, writer: ShieldWriter): stri
 function findSites(value: ts.Type, segments: string[], writer: ShieldWriter, parents: ts.Type[] = []): Site[] {
   const { checker, shieldTypes } = writer
   const path = toPathKey(segments)
-  const type = getMember(value, 'type', checker)
+  // `onProgress?: () => void` is `undefined` or a function
+  const type = checker.getNonNullableType(getMember(value, 'type', checker))
   const isCallable = checker.getSignaturesOfType(type, ts.SignatureKind.Call).length > 0
   if (isCallable) return [{ path, callable: value, shields: [] }]
   const marker = checker.getPropertiesOfType(type).find((property) => property.escapedName === shieldTypes.markerName)
@@ -39,7 +40,7 @@ function findSites(value: ts.Type, segments: string[], writer: ShieldWriter, par
   if (parents.includes(type)) return []
   const findInside = (child: ts.Type, segment: string) =>
     findSites(child, [...segments, segment], writer, [...parents, type])
-  const inside = getMember(value, 'inside', checker)
+  const inside = checker.getNonNullableType(getMember(value, 'inside', checker))
   if (isTuple(inside, checker)) {
     return checker.getTypeArguments(inside).flatMap((element, i) => findInside(element, String(i)))
   }

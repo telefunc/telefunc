@@ -315,6 +315,17 @@ export function onAsyncCb(cb: () => Promise<number>) {}`
     `)
   })
 
+  it('optional callback, in an optional object → return shielded', async () => {
+    const code = `export function onOptional(cb: (() => number) | null, opts?: { onProgress?: (n: number) => string }) {}`
+    expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
+      "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
+      const __telefunc_t = __telefunc_shield.type;
+      __applyShield(onOptional, [__telefunc_t.nullable(__telefunc_t.function), __telefunc_t.optional({ onProgress: __telefunc_t.optional(__telefunc_t.function) })]);
+      __applyArgumentShields(onOptional, { "0": { return: [__telefunc_t.number] }, "1.onProgress": { return: [__telefunc_t.string] } });
+      "
+    `)
+  })
+
   it('callback nested in a TUPLE arg → compound path key "0.0"', async () => {
     const code = `export function onTupleArg(pair: [(n: number) => void, string]) {}`
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
