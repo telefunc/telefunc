@@ -12,7 +12,7 @@ import { parseSqlite } from '../parser.js'
 import { AGGREGATES } from '../loweredNodes.js'
 import { CannotLower } from '../ast.js'
 import type { CatalogRow } from './query.js'
-import { definitionOf, keysOf, type Key } from './definitions.js'
+import { definitionOf, keysOf, type Definition, type Key } from './definitions.js'
 import { tableOf } from './tableOf.js'
 import { addTrigger } from './triggers.js'
 
@@ -46,7 +46,8 @@ function catalogOf(answer: string, changeLog: boolean): Catalog {
   const catalog = withoutTables(row, changeLog)
   const { tables } = catalog
   for (const t of row.tables) {
-    const definition = t.type === 'view' ? undefined : definitionOf(t.sql)
+    let definition: Definition | undefined
+    if (t.type !== 'view') definition = definitionOf(t.sql)
     const table = tableOf(t, definition)
     tables.set(table.id, table)
     catalog.access.set(table.id, READABLE)
@@ -61,8 +62,7 @@ function catalogOf(answer: string, changeLog: boolean): Catalog {
     }
     // Foreign keys act only while `PRAGMA foreign_keys` is on. A connection without a change log may turn them on after
     // the catalog loaded: their actions count.
-    const keys = row.foreignKeys || !changeLog ? keysOf(t.keys) : []
-    addForeignKeys(table, keys, tables)
+    if (row.foreignKeys || !changeLog) addForeignKeys(table, keysOf(t.keys), tables)
   }
   for (const [tableName, sql] of row.triggers) {
     const table = tables.get(`main.${foldAscii(tableName)}`)
@@ -71,12 +71,18 @@ function catalogOf(answer: string, changeLog: boolean): Catalog {
   return catalog
 }
 
+/** `Catalog.database`: `file` is '' for a database in memory or in a temporary file, and `null` on D1, which doesn't
+ *  tell. */
+function databaseOf(file: string | null): string | undefined {
+  if (file === '') return undefined
+  return file ?? 'main'
+}
+
 function withoutTables(row: CatalogRow, changeLog: boolean): Catalog {
   const tables = new Map<string, Table>()
   return {
     dialect: SQLITE,
-    // `file` is '' for a database in memory or in a temporary file, and `null` on D1, which doesn't tell.
-    database: row.file === '' ? undefined : (row.file ?? 'main'),
+    database: databaseOf(row.file),
     role: '',
     access: new Map(),
     schemas: new Set(['main']),
@@ -100,12 +106,14 @@ function withoutTables(row: CatalogRow, changeLog: boolean): Catalog {
     snapshotPer: 'transaction',
     domainBases: () => [],
     find(table, searchPath) {
-      const named = this.named(table, searchPath)
-      return named.length === 1 ? named[0] : undefined
+      const [named, ...more] = this.named(table, searchPath)
+      if (more.length > 0) return undefined
+      return named
     },
     named: (table) => {
       const found = (!table.schemaname || table.schemaname === 'main') && tables.get(`main.${table.relname}`)
-      return found ? [found] : []
+      if (!found) return []
+      return [found]
     },
     describesSchema: ({ schemaname = 'main', relname }) =>
       schemaname === 'main' && ['sqlite_schema', 'sqlite_master'].includes(relname),
@@ -133,7 +141,7 @@ function addForeignKeys(table: Table, keys: Key[], tables: Map<string, Table>): 
     const parentColumn = key.column && (key.parentColumn ?? parent.primaryKey[0])
     // A table whose definition can't be read doesn't tell how its keys compare.
     const compares = [table, parent].every((t) => t.columns.every((c) => c.collationName))
-    const columns = key.column && parentColumn && compares ? { column: key.column, parentColumn } : {}
+    const columns = key.column && parentColumn && compares && { column: key.column, parentColumn }
     parent.referencedBy.push({ table: table.id, ...columns, onDelete: key.onDelete, onUpdate: key.onUpdate })
   }
 }
@@ -151,9 +159,9 @@ function readOfView(
     const query = new Lowering(sql, parsed).query(view.query)
     const found = tablesIn(query).map((t) => catalog.find(t, catalog.defaultSearchPath))
     const tables = found.filter((t) => t !== undefined)
-    const known = tables.length === found.length
-    const alsoReads = known ? new Set(tables.map((t) => t.id)) : 'all'
-    return { alsoReads, volatile: callsVolatile(query, catalog), ...(known && { definition: query }) }
+    const volatile = callsVolatile(query, catalog)
+    if (tables.length < found.length) return { alsoReads: 'all', volatile }
+    return { alsoReads: new Set(tables.map((t) => t.id)), volatile, definition: query }
   } catch (error) {
     if (error instanceof CannotLower) return { alsoReads: 'all', volatile: true }
     throw error

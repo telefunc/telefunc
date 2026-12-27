@@ -41,17 +41,18 @@ function positionally(write: Ast, text: string, table: Table, image: string): Po
   }
   const keys = columns.map((_, i) => `${HIDDEN_PREFIX}r${i}`)
   const list = [...columns.map((column, i) => `${column} AS "${keys[i]}"`), image].join(', ')
-  const before = clause === undefined ? `${text.slice(0, end)} ` : text.slice(0, clause)
-  const names =
-    pieces.length > 0 ? SQLITE.bindParams(`SELECT ${pieces.join(', ')} FROM ${table.sqlName} LIMIT 0`) : undefined
-  return { ...SQLITE.bindParams(`${before}RETURNING ${list}${text.slice(end)}`), keys, ...(names && { names }) }
+  let before = `${text.slice(0, end)} `
+  if (clause !== undefined) before = text.slice(0, clause)
+  const sent = SQLITE.bindParams(`${before}RETURNING ${list}${text.slice(end)}`)
+  if (pieces.length === 0) return { ...sent, keys }
+  const names = SQLITE.bindParams(`SELECT ${pieces.join(', ')} FROM ${table.sqlName} LIMIT 0`)
+  return { ...sent, keys, names }
 }
 
 /** An aliased item's expression: its text without its alias, nor the `AS` before it. */
 function withoutAlias(item: string): string {
-  const tokens = tokensOf(item)
-  const last = tokens.length - 1
-  const alias = tokens[tokens[last - 1]?.word === 'as' ? last - 1 : last]
-  assert(alias)
+  const [before, alias] = tokensOf(item).slice(-2)
+  assert(before && alias)
+  if (before.word === 'as') return item.slice(0, before.start).trim()
   return item.slice(0, alias.start).trim()
 }

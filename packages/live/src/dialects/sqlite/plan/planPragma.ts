@@ -44,7 +44,10 @@ function planPragma(text: string): Plan | undefined {
   const tokens = tokensOf(text).map((t) => t.word ?? t.text)
   if (tokens[0] !== 'pragma') return undefined
   if (tokens.at(-1) === ';') tokens.pop()
-  const [rawName, ...rest] = tokens[2] === '.' ? tokens.slice(3) : tokens.slice(1)
+  tokens.shift()
+  // `main.table_info`: its schema.
+  if (tokens[1] === '.') tokens.splice(0, 2)
+  const [rawName, ...rest] = tokens
   const name = rawName && nameOf(rawName)
   const argument = PRAGMA_ARGUMENT.exec(rest.join(''))
   if (!name || !argument) return undefined

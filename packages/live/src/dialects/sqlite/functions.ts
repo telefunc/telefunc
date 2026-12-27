@@ -21,7 +21,8 @@ const SQLITE_CONSTANTS: Constants = { text: TEXT, integer: INTEGER, boolean: INT
 /** `Dialect.collate()` on SQLite. */
 function sqliteCollate(name: string): Collation | undefined {
   if (name === 'binary') return { ...BINARY, source: 'explicit' }
-  return name === 'nocase' ? { ...BINARY, source: 'explicit', foldsAscii: true } : undefined
+  if (name === 'nocase') return { ...BINARY, source: 'explicit', foldsAscii: true }
+  return undefined
 }
 
 /** A path into a JSON value: `$.a."b c"[0]`. */
@@ -40,26 +41,39 @@ function stepsOf(path: string): (string | number)[] | undefined {
  *  too, but for `json_extract()`. */
 function jsonMember(print: (json: Json) => HiddenValue, { pathOnly }: { pathOnly: boolean }): ScalarFunction {
   return ([json, at]) => {
-    const byIndex = at !== undefined && isInteger(at)
-    if (!json || !isText(json) || (at && !byIndex && !isText(at))) return undefined
+    const key = keyTypeOf(at)
+    if (!json || !isText(json) || !key) return undefined
+    const stepsTo = (path: string) => {
+      if (pathOnly || path.startsWith('$')) return stepsOf(path)
+      if (key === INTEGER) return [Number(path)]
+      return [path]
+    }
     return {
-      takes: [json, byIndex ? INTEGER : TEXT],
+      takes: [json, key],
       returns: TEXT,
       of: (value, path) => {
-        const isKey = !pathOnly && !path.startsWith('$')
-        const steps = isKey ? [byIndex ? Number(path) : path] : stepsOf(path)
+        const steps = stepsTo(path)
         let found = parseJson(value)
         if (found === undefined || !steps) return undefined
         for (const step of steps) if (found !== undefined) found = memberOf(found, step)
-        return found === undefined ? null : print(found)
+        if (found === undefined) return null
+        return print(found)
       },
     }
   }
 }
 
+/** What a path of the type `at` is read as: an index, or a text, as one without a type is. */
+function keyTypeOf(at: ValueType | undefined): ValueType | undefined {
+  if (!at || isText(at)) return TEXT
+  if (isInteger(at)) return INTEGER
+  return undefined
+}
+
 /** A JSON string's value. SQLite gives a number or a boolean as a number, which doesn't compare as text. */
 function textOfJson(json: Json): HiddenValue {
-  return json === null || typeof json === 'string' ? json : undefined
+  if (json === null || typeof json === 'string') return json
+  return undefined
 }
 
 /** Whether `text` matches a `GLOB` pattern; `undefined` for one with a set (`[a-z]`). */
@@ -69,7 +83,8 @@ function glob(text: string, pattern: string): string | undefined {
     .replace(/[.+^${}()|\]\\]/g, '\\$&')
     .replaceAll('*', '[^]*')
     .replaceAll('?', '[^]')
-  return new RegExp(`^${source}$`, 'u').test(text) ? '1' : '0'
+  if (new RegExp(`^${source}$`, 'u').test(text)) return '1'
+  return '0'
 }
 
 /** What the matcher computes of SQLite's functions and operators. */
@@ -79,7 +94,8 @@ const SQLITE_FUNCTIONS = scalarFunctions({
   // A column's value without its affinity, for a comparison that ignores its collation or whose values all have `BINARY`.
   'sqlite:value': ([type]) => {
     if (!type || type.collation.foldsAscii) return undefined
-    return { takes: [type], returns: isText(type) ? TEXT : type, of: (value) => value }
+    if (isText(type)) return { takes: [type], returns: TEXT, of: (value) => value }
+    return { takes: [type], returns: type, of: (value) => value }
   },
   '->': jsonMember(printJson, { pathOnly: false }),
   '->>': jsonMember(textOfJson, { pathOnly: false }),

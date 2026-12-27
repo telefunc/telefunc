@@ -4,7 +4,7 @@ import type { Catalog, Table, Written } from '../../../core/catalog.js'
 import { alsoWrites, cascadesOf, tablesChangedBy } from '../../../core/effects.js'
 import { quote } from '../../../core/tree.js'
 import { HIDDEN_PREFIX, type TableSet } from '../../../core/vocabulary.js'
-import type { ChangedTables, Plan, PositionalWrite, WritePlan } from '../../../engine/plan.js'
+import type { Plan, PositionalWrite, UnknownWritePlan, WritePlan } from '../../../engine/plan.js'
 import { namesHiddenColumns } from '../../../engine/planRead.js'
 import { SQLITE } from '../dialect.js'
 import type { Ast } from '../parser.js'
@@ -18,24 +18,31 @@ function planWrite(statement: Ast, text: string | undefined, catalog: Catalog): 
   const target = writeTarget(statement)
   const table = target && catalog.find(target, catalog.defaultSearchPath)
   const [, write] = variant(statement)
-  const whole: ChangedTables = table ? tablesChangedBy([[table.id, undefined]], catalog) : 'all'
   // A write to a table the catalog can't name may write any.
-  const replaces = write.or === 'Replace' || (table ? table.conflictReplace === true : true)
-  if (catalog.changeLog)
-    return { kind: 'logged', tables: whole, also: replaces || table?.virtual ? whole : unloggedBy(whole, catalog) }
-  const widens = !replaces && table && text && !table.virtual && !table.isView && !namesHiddenColumns(text, [table])
-  const widened = widens ? widenedWrite(statement, text, table, catalog) : undefined
-  const plan = widened ?? { kind: 'unknownWrite' as const, tables: whole, schemaChange: false }
-  return failureKeeps(write, whole, catalog) ? plan : { ...plan, undoneByFailure: true }
+  let whole: TableSet = 'all'
+  if (table) whole = tablesChangedBy([[table.id, undefined]], catalog)
+  const replaces = write.or === 'Replace' || !table || table.conflictReplace === true
+  if (catalog.changeLog) {
+    let also = whole
+    if (!replaces && !table.virtual) also = unloggedBy(whole, catalog)
+    return { kind: 'logged', tables: whole, also }
+  }
+  let plan: WritePlan | UnknownWritePlan = { kind: 'unknownWrite', tables: whole, schemaChange: false }
+  if (!replaces && text && !table.virtual && !table.isView && !namesHiddenColumns(text, [table]))
+    plan = widenedWrite(statement, text, table, catalog) ?? plan
+  if (failureKeeps(write, whole, catalog)) return plan
+  return { ...plan, undoneByFailure: true }
 }
 
 /** The tables the triggers of `tables` may change unlogged (`Table.alsoUnlogged`), and those writing them changes. */
 function unloggedBy(tables: TableSet, catalog: Catalog): TableSet {
   const unlogged: Written[] = []
-  for (const table of tables === 'all' ? catalog.tables.values() : [...tables].map((id) => catalog.tables.get(id))) {
-    const also = table?.alsoUnlogged ?? new Set()
+  let ids: Iterable<string> = catalog.tables.keys()
+  if (tables !== 'all') ids = tables
+  for (const id of ids) {
+    const also = catalog.tables.get(id)?.alsoUnlogged ?? new Set()
     if (also === 'all') return 'all'
-    for (const id of also) unlogged.push([id, undefined])
+    for (const written of also) unlogged.push([written, undefined])
   }
   return tablesChangedBy(unlogged, catalog)
 }
@@ -64,7 +71,9 @@ function widenedWrite(statement: Ast, text: string, table: Table, catalog: Catal
   if (write.on && !update && write.on.OnConflict?.action !== 'DoNothing') return undefined
   const assigned = assignedBy(update ?? write)
   if (!assigned) return undefined
-  const also = alsoWrites(table, update ? ['insert', 'update'] : [written], assigned, catalog)
+  const writes: WritePlan['statement'][] = [written]
+  if (update) writes.push('update')
+  const also = alsoWrites(table, writes, assigned, catalog)
   if (also === 'all') return undefined
   // `UPDATE t AS a … RETURNING a.x` fails: the image names its columns bare.
   const image = `json_array(${table.columns.map((c) => SQLITE.text(quote(c.name), c)).join(', ')}) AS "${HIDDEN_PREFIX}0"`
@@ -73,10 +82,14 @@ function widenedWrite(statement: Ast, text: string, table: Table, catalog: Catal
   else if (update) where = conflictingRows(write, table)
   if (update && where === undefined) return undefined
   // A delete's cascades, read first: SQLite runs its `RETURNING` subqueries after them.
-  const cascades = written === 'delete' && where !== undefined ? cascadesFrom(where, table, catalog) : undefined
+  let cascades: WritePlan['cascades']
+  if (written === 'delete' && where !== undefined) cascades = cascadesFrom(where, table, catalog)
   const hadReturning = write.returning?.length > 0
-  const appended = `${hadReturning ? ',' : ' RETURNING'} ${image}`
+  let appended = ` RETURNING ${image}`
+  if (hadReturning) appended = `, ${image}`
   const sent = SQLITE.bindParams(SQLITE.insertAt(text, SQLITE.statementEnd(text), appended))
+  let row: 'new' | 'old' = 'new'
+  if (written === 'delete') row = 'old'
   let cut: PositionalWrite | undefined
   return {
     kind: 'write',
@@ -85,7 +98,7 @@ function widenedWrite(statement: Ast, text: string, table: Table, catalog: Catal
     text: sent.text,
     params: sent.params,
     hadReturning,
-    images: [written === 'delete' ? 'old' : 'new'],
+    images: [row],
     assigned,
     alsoWrites: also,
     alsoWritesPerRow: true,
@@ -101,7 +114,8 @@ function widenedWrite(statement: Ast, text: string, table: Table, catalog: Catal
 function assignedBy(write: Ast): string[] | undefined {
   const assigned: string[] = []
   for (const { target } of write.assignments ?? ([] as Ast[])) {
-    const columns = target.ColumnName ? [target.ColumnName] : (target.Tuple as Ast[][] | undefined)
+    let columns = target.Tuple as Ast[][] | undefined
+    if (target.ColumnName) columns = [target.ColumnName]
     if (!columns) return undefined
     for (const name of columns) assigned.push(lastName(name))
   }

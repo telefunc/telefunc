@@ -1,7 +1,7 @@
 export { writtenRows, conflictingRows, conflictTargetOf }
 
 import type { Catalog, Table } from '../../../core/catalog.js'
-import { topLevel } from '../../../core/dialect.js'
+import { topLevel, type Token } from '../../../core/dialect.js'
 import { quote, sqlString } from '../../../core/tree.js'
 import { assert } from '../../../util/assert.js'
 import type { Ast } from '../parser.js'
@@ -24,12 +24,15 @@ function writtenRows(statement: Ast, text: string, table: Table, catalog: Catalo
       break
     }
   }
-  const condition = where === undefined ? [] : tokens.slice(where, end)
+  let condition: Token[] = []
+  if (where !== undefined) condition = tokens.slice(where, end)
   if (condition.some((t, i) => t.word && catalog.volatileFunctions.has(t.word) && condition[i + 1]?.text === '('))
     return undefined
-  const { alias } = (kind === 'Update' ? write.table : (write.from.WithFromKeyword ?? write.from.WithoutKeyword)[0])
-    .relation.Table
-  const named = table.sqlName + (alias ? ` AS ${quote(identifier(alias.name))}` : '')
+  let written = write.table
+  if (kind === 'Delete') [written] = write.from.WithFromKeyword ?? write.from.WithoutKeyword
+  const { alias } = written.relation.Table
+  let named = table.sqlName
+  if (alias) named += ` AS ${quote(identifier(alias.name))}`
   const [first] = condition
   const last = condition.at(-1)
   if (!first || !last) return named
@@ -47,8 +50,8 @@ function conflictingRows(write: Ast, table: Table): string | undefined {
   const target = conflictTargetOf(write)
   const rows = write.source?.body?.Values?.rows as Ast[] | undefined
   if (!target || !rows || write.source.order_by || write.source.limit_clause) return undefined
-  const listed = (write.columns as Ast[][]).map(lastName)
-  const columns = listed.length > 0 ? listed : table.columns.filter((c) => !c.generated).map((c) => c.name)
+  let columns = (write.columns as Ast[][]).map(lastName)
+  if (columns.length === 0) columns = table.columns.filter((c) => !c.generated).map((c) => c.name)
   const at = target.map((column) => columns.indexOf(column))
   if (at.includes(-1)) return undefined
   const values = rows.map((row) =>

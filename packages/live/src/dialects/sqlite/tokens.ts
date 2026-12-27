@@ -99,7 +99,8 @@ function nameOf(text: string): string {
   const close = QUOTES.get(text.charAt(0))
   if (!close || text.length < 2 || !text.endsWith(close)) return foldAscii(text)
   const name = text.slice(1, -1)
-  return foldAscii(close === ']' ? name : name.replaceAll(close + close, close))
+  if (close === ']') return foldAscii(name)
+  return foldAscii(name.replaceAll(close + close, close))
 }
 
 const QUOTES = new Map([

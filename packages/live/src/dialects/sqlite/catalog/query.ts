@@ -36,14 +36,29 @@ const tables = (
     'keys', json((select json_group_array(json_array(f.id, f."table", f."from", f."to", f.on_update, f.on_delete)) from pragma_foreign_key_list(m.name) f))))
   from sqlite_schema m where m.type in ('table', 'view') and m.name not like 'sqlite\\_%' escape '\\' and m.name not like '\\_cf\\_%' escape '\\'))`
 
-/** One query answering everything the catalog needs; `introspects`: the database answers `pragma_database_list` and
- *  `pragma_function_list`, which D1 refuses. A subquery's JSON is embedded through `json()`: SQLite 3.54 embeds it as a
- *  string otherwise. */
-const catalogQuery = (introspects: boolean) => `select json_object(
-  'file', ${introspects ? `(select file from pragma_database_list where name = 'main')` : 'null'},
+/** What `pragma_table_list`, `pragma_database_list` and `pragma_function_list` tell. */
+const INTROSPECTED = {
+  type: TYPE,
+  file: `(select file from pragma_database_list where name = 'main')`,
+  aggregates: `json((select json_group_array(distinct name) from pragma_function_list where type in ('a', 'w')))`,
+  functions: `json((select json_group_array(distinct name) from pragma_function_list where not builtin and name <> 'like'))`,
+}
+
+/** The same on D1, which refuses them. */
+const NOT_INTROSPECTED = { type: 'm.type', file: 'null', aggregates: 'null', functions: 'null' }
+
+/** One query answering everything the catalog needs; `introspects`: the database isn't D1. */
+function catalogQuery(introspects: boolean): string {
+  if (introspects) return catalogQueryWith(INTROSPECTED)
+  return catalogQueryWith(NOT_INTROSPECTED)
+}
+
+/** A subquery's JSON is embedded through `json()`: SQLite 3.54 embeds it as a string otherwise. */
+const catalogQueryWith = ({ type, file, aggregates, functions }: typeof INTROSPECTED) => `select json_object(
+  'file', ${file},
   'foreignKeys', (select foreign_keys from pragma_foreign_keys),
-  'tables', ${tables(introspects ? TYPE : 'm.type')},
+  'tables', ${tables(type)},
   'triggers', json((select json_group_array(json_array(tbl_name, sql)) from sqlite_schema where type = 'trigger')),
-  'aggregates', ${introspects ? `json((select json_group_array(distinct name) from pragma_function_list where type in ('a', 'w')))` : 'null'},
-  'functions', ${introspects ? `json((select json_group_array(distinct name) from pragma_function_list where not builtin and name <> 'like'))` : 'null'}
+  'aggregates', ${aggregates},
+  'functions', ${functions}
 ) as catalog`

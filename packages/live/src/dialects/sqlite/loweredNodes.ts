@@ -89,13 +89,15 @@ function caseOf(node: Node): Node {
   walk([node.arg, node.args.map((when: Node) => when.CaseWhen.expr)], (key) => {
     if (key === 'CollateClause') collates = true
   })
-  return collates ? callOf('sqlite:case', [node.arg, ...node.args, node.defresult].filter(Boolean)) : { CaseExpr: node }
+  if (collates) return callOf('sqlite:case', [node.arg, ...node.args, node.defresult].filter(Boolean))
+  return { CaseExpr: node }
 }
 
 /** `node`'s value alone, compared without the affinity and the collation of a column it names. */
 function withoutAffinity(node: Node): Node {
   if (node.RowExpr) return { RowExpr: { args: node.RowExpr.args.map(withoutAffinity) } }
-  return node.A_Const || node.ParamRef ? node : callOf('sqlite:value', [node])
+  if (node.A_Const || node.ParamRef) return node
+  return callOf('sqlite:value', [node])
 }
 
 function not(node: Node): Node {

@@ -44,7 +44,8 @@ function splitSqlite(text: string): string[] | undefined {
     start = token.end
   }
   if (tokensOf(text.slice(start)).length > 0) statements.push(text.slice(start))
-  return statements.length === count ? statements : undefined
+  if (statements.length !== count) return undefined
+  return statements
 }
 
 function parseWith(parser: Parser, text: string): Ast[] | null {
@@ -133,7 +134,9 @@ function offsetIn(text: string, { line, column }: Span['start']): number {
   for (let l = 1; l < line; l++) at = text.indexOf('\n', at) + 1
   for (let c = 1; c < column; c++) {
     const code = text.codePointAt(at)
-    at += code !== undefined && code > 0xffff ? 2 : 1
+    at++
+    // Two UTF-16 units.
+    if (code !== undefined && code > 0xffff) at++
   }
   return at
 }

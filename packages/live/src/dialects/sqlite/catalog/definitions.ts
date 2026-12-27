@@ -54,7 +54,9 @@ function definitionOf(sql: string | null): Definition | undefined {
 
 /** The words of `sql`, in lower case. */
 function wordsOf(sql: string): string[] {
-  return tokensOf(sql).flatMap((t) => (t.word ? [t.word] : []))
+  return tokensOf(sql)
+    .map((t) => t.word)
+    .filter((word) => word !== undefined)
 }
 
 /** The word right after each `word` (`ON CONFLICT FAIL`, `RAISE(FAIL, …)`). */
@@ -78,15 +80,10 @@ function keysOf(rows: CatalogRow['tables'][number]['keys']): Key[] {
   for (const [id] of rows) columnsPerKey.set(id, (columnsPerKey.get(id) ?? 0) + 1)
   return rows.flatMap(([id, parent, column, parentColumn, onUpdate, onDelete], i): Key[] => {
     if (rows.findIndex(([other]) => other === id) !== i) return []
-    const single = columnsPerKey.get(id) === 1
-    return [
-      {
-        parent,
-        ...(single ? { column: foldAscii(column) } : {}),
-        ...(single && parentColumn ? { parentColumn: foldAscii(parentColumn) } : {}),
-        onDelete: ACTIONS[onDelete] ?? 'a',
-        onUpdate: ACTIONS[onUpdate] ?? 'a',
-      },
-    ]
+    const key: Key = { parent, onDelete: ACTIONS[onDelete] ?? 'a', onUpdate: ACTIONS[onUpdate] ?? 'a' }
+    if (columnsPerKey.get(id) !== 1) return [key]
+    key.column = foldAscii(column)
+    if (parentColumn) key.parentColumn = foldAscii(parentColumn)
+    return [key]
   })
 }
