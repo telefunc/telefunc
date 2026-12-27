@@ -1,4 +1,5 @@
-export { liveDatabaseOfFile }
+export { liveDatabaseOfFile, captureNodeSqlite, isNodeSqlite, nodeSqliteTarget }
+export type { NodeSqlite }
 
 import type { Rows } from '../../core/vocabulary.js'
 import { LOGGED_SQLITE_ENGINE } from '../../dialects/sqlite/engine.js'
@@ -17,7 +18,7 @@ type Prepared = {
   setReturnArrays(on: boolean): void
   setReadBigInts(on: boolean): void
 }
-type DatabaseSync = {
+type NodeSqlite = {
   prepare(text: string, ...options: unknown[]): Prepared
   exec(text: string): void
   location(): string | null
@@ -36,40 +37,63 @@ function liveDatabaseOfFile(path: string, options: LiveOptions): void {
     return
   }
   targets.set(target, { live: new LiveDatabase(options, LOGGED_SQLITE_ENGINE), options })
-  captureNodeSqliteFiles((location) => targets.get(fileTarget(location))?.live)
+  captureConnections()
+}
+
+function isNodeSqlite(client: object): client is NodeSqlite {
+  return 'prepare' in client && 'exec' in client && 'location' in client && 'isTransaction' in client
+}
+
+/** The file of `db`, whose live database is the one of every connection on it; `undefined` in memory. */
+function nodeSqliteTarget(db: NodeSqlite): string | undefined {
+  const location = db.location()
+  return location === null ? undefined : fileTarget(location)
+}
+
+/** Captures the statements of `db`, and of every other connection on its file. */
+function captureNodeSqlite(db: NodeSqlite, live: LiveDatabase): void {
+  inMemory.databases.set(db, live)
+  captureConnections()
 }
 
 function fileTarget(location: string): string {
   return `node:sqlite ${location}`
 }
 
-/** The connections on no file a live database follows, since one was last wrapped. */
+/** The live databases of connections in memory. */
+const inMemory = processWide('nodeSqliteInMemory', () => ({ databases: new WeakMap<object, LiveDatabase>() }))
+/** The connections no live database follows, since one was last wrapped. */
 const unwrapped = processWide('nodeSqliteUnwrapped', () => ({ connections: new WeakSet<object>() }))
 
 /**
- * Captures every node:sqlite connection on a file `liveOf` gives a live database of, by the path `location()` gives,
- * from now on, whoever opens it: an ORM may open its own and keep them (Prisma opens one per transaction). Called again
- * once another file is wrapped. `DatabaseSync.prototype` is hooked once per process; a connection on another file runs
- * as before.
+ * Captures every node:sqlite connection a live database follows from now on, whoever opens it: an ORM may open its own
+ * and keep them (Prisma opens one per transaction). Called again once another database is wrapped.
+ * `DatabaseSync.prototype` is hooked once per process; any other connection runs as before.
  */
-function captureNodeSqliteFiles(liveOf: (location: string) => LiveDatabase | undefined): void {
+function captureConnections(): void {
   // A connection already open on the file just wrapped is captured from its next statement.
   unwrapped.connections = new WeakSet()
-  processWide('nodeSqliteHook', () => hookDatabaseSync(liveOf))
+  processWide('nodeSqliteHook', hookDatabaseSync)
 }
 
-function hookDatabaseSync(liveOf: (location: string) => LiveDatabase | undefined): true {
-  const { DatabaseSync } = builtin('node:sqlite') as { DatabaseSync: { prototype: DatabaseSync } }
+/** The live database that follows `db`: its own in memory, else its file's, by the path `location()` gives. */
+function liveOf(db: NodeSqlite): LiveDatabase | undefined {
+  const target = nodeSqliteTarget(db)
+  return target === undefined ? inMemory.databases.get(db) : targets.get(target)?.live
+}
+
+function hookDatabaseSync(): true {
+  const { DatabaseSync } = builtin('node:sqlite') as { DatabaseSync: { prototype: NodeSqlite } }
   const proto = DatabaseSync.prototype
   const { prepare, exec } = proto
-  /** The capture of each connection on a file a live database follows, made at its first statement. */
-  const connections = new WeakMap<DatabaseSync, Capture>()
-  const captureOf = (db: DatabaseSync): Capture | null => {
+  /** The capture of each connection a live database follows, made at its first statement. */
+  const connections = new WeakMap<NodeSqlite, Capture>()
+  const captureOf = (db: NodeSqlite): Capture | null => {
     // A closed connection fails as it would.
     if (!db.isOpen || unwrapped.connections.has(db)) return null
     let capture = connections.get(db)
     if (capture) return capture
-    const live = liveOf(db.location() ?? '')
+    const live = liveOf(db)
     if (!live) {
       unwrapped.connections.add(db)
       return null
@@ -78,12 +102,12 @@ function hookDatabaseSync(liveOf: (location: string) => LiveDatabase | undefined
     connections.set(db, capture)
     return capture
   }
-  proto.prepare = function (this: DatabaseSync, text: string, ...options: unknown[]) {
+  proto.prepare = function (this: NodeSqlite, text: string, ...options: unknown[]) {
     const capture = captureOf(this)
     const prepared = prepare.call(this, text, ...options)
     return capture ? capture.statement(prepared, text) : prepared
   }
-  proto.exec = function (this: DatabaseSync, text: string) {
+  proto.exec = function (this: NodeSqlite, text: string) {
     const capture = captureOf(this)
     if (!capture) return exec.call(this, text)
     capture.exec(text, [], (text) => exec.call(this, text))
@@ -93,10 +117,10 @@ function hookDatabaseSync(liveOf: (location: string) => LiveDatabase | undefined
 
 /** Captures `db`, one connection; `prepare` and `exec` are node:sqlite's own. Transactions are its `exec('BEGIN')`. */
 function captureConnection(
-  db: DatabaseSync,
+  db: NodeSqlite,
   live: LiveDatabase,
-  prepare: DatabaseSync['prepare'],
-  exec: DatabaseSync['exec'],
+  prepare: NodeSqlite['prepare'],
+  exec: NodeSqlite['exec'],
 ) {
   const ours = (text: string) => prepare.call(db, text)
   // How the connection returns rows unless a statement says otherwise: `new DatabaseSync(path, options)` chose.

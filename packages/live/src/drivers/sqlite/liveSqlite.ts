@@ -14,14 +14,17 @@ import { captureD1, isD1, type D1 } from './d1.js'
 import { driver, isClientOf, liveDatabaseOf } from '../database.js'
 import { isLibsqlFile, isLibsqlServer, type Libsql } from './libsql/api.js'
 import { captureLibsql } from './libsql/client.js'
+import { captureNodeSqlite, isNodeSqlite, nodeSqliteTarget, type NodeSqlite } from './nodeSqlite.js'
 
-/** What an ORM sends its SQL through on SQLite: a better-sqlite3 or bun:sqlite database, a libSQL client, a D1 binding. */
-type SqliteClient = BetterSqlite3 | BunSqlite | Libsql | D1
+/** What an ORM sends its SQL through on SQLite: a better-sqlite3, bun:sqlite or node:sqlite database, a libSQL client, a
+ *  D1 binding. */
+type SqliteClient = BetterSqlite3 | BunSqlite | NodeSqlite | Libsql | D1
 
 /** The kinds of SQLite clients, each told apart from those before it. */
 const DRIVERS = [
   driver({ is: isBetterSqlite3, capture: captureBetterSqlite3, engine: LOGGED_SQLITE_ENGINE }),
   driver({ is: isBunSqlite, capture: captureBunSqlite, engine: LOGGED_SQLITE_ENGINE }),
+  driver({ is: isNodeSqlite, capture: captureNodeSqlite, engine: LOGGED_SQLITE_ENGINE, target: nodeSqliteTarget }),
   driver({ is: isD1, capture: captureD1, engine: D1_ENGINE }),
   driver({ is: isLibsqlFile, capture: captureLibsql, engine: RETURNING_SQLITE_ENGINE }),
   driver({ is: isLibsqlServer, capture: captureLibsql, engine: LIBSQL_SERVER_ENGINE }),

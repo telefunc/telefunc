@@ -23,7 +23,7 @@ import { withLiveReads, type LiveTables } from './live.js'
 function liveKysely<DB>(db: Kysely<DB>, database: SqliteClient, options: LiveOptions = {}): Kysely<DB & LiveTables> {
   assertUsage(
     isSqliteClient(database),
-    "liveKysely(db, database) takes the database its dialect uses: a better-sqlite3, bun:sqlite or D1 database, or a libSQL client. On Postgres, import liveKysely from '@telefunc/live/kysely/postgres'.",
+    "liveKysely(db, database) takes the database its dialect uses: a better-sqlite3, bun:sqlite, node:sqlite or D1 database, or a libSQL client. On Postgres, import liveKysely from '@telefunc/live/kysely/postgres'.",
   )
   liveSqliteOf(database, options)
   return withLiveReads(db)
