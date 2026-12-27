@@ -45,11 +45,13 @@ type PgClient = {
 /** A client checked out of a `pg.Pool`, until it calls `release()`. */
 type CheckedOut = PgClient & { release: (err?: Error | boolean) => void }
 type PgPool = {
-  on(event: 'connect', listener: (client: PgClient) => void): unknown
+  /** `acquire`: a client is about to be given to a caller, after `connect` when it's new. */
+  on(event: 'connect' | 'acquire', listener: (client: PgClient) => void): unknown
   prependListener?(event: 'connect', listener: (client: PgClient) => void): unknown
   connect: (callback?: (...args: any[]) => void) => any
   query: (...args: any[]) => any
   totalCount: number
+  idleCount: number
   /** The class of the clients it opens, given `options`. */
   Client?: new (
     options: unknown,
@@ -91,8 +93,8 @@ const owners = processWide('pgOwners', () => ({ numbers: new WeakMap<object, num
 /** Captures every statement of a `pg.Pool` (each of its clients) or a `pg.Client`. */
 function capturePg(database: PgPool | PgClient, live: LiveDatabase): void {
   assertUsage(
-    !isPgPool(database) || database.totalCount === 0,
-    'Wrap the database before running any query through its pg.Pool: the connections it already opened would not be captured.',
+    !isPgPool(database) || database.totalCount === database.idleCount,
+    'Wrap the database while none of the connections of its pg.Pool is in use: await the queries before, and release its clients.',
   )
   const rowForm = rowFormOf(database)
   if (!isPgPool(database)) return captureClient(database, live, rowForm)
@@ -105,6 +107,8 @@ function capturePg(database: PgPool | PgClient, live: LiveDatabase): void {
   }
   if (database.prependListener) database.prependListener('connect', attach)
   else database.on('connect', attach)
+  // The clients it opened before.
+  database.on('acquire', attach)
   const options = database.options
   const onConnect = options?.onConnect
   if (options && typeof onConnect === 'function')

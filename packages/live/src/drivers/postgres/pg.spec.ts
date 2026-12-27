@@ -531,3 +531,19 @@ it('gives a named write the binary results its pool asks for', async () => {
   await pool.end()
   await stop()
 })
+
+it('captures the clients a pg pool opened before it was wrapped', async () => {
+  const { url, stop } = await servedPGlite(
+    "create table t (id int primary key, x text); insert into t values (1, 'a'), (2, 'a')",
+  )
+  const pool = new pg.Pool({ connectionString: url, max: 1 })
+  await pool.query('select 1')
+  livePostgresOf(pool, {})
+  const xOf = (id: number) => liveRead(() => pool.query('select x from t where id = $1', [id]))
+  const [first, second] = [await xOf(1), await xOf(2)]
+  await pool.query("update t set x = 'b' where id = 1")
+  await settled()
+  expect([first.stale(), second.stale()]).toEqual([1, 0])
+  await pool.end()
+  await stop()
+})
