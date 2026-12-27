@@ -127,7 +127,8 @@ class SharedReads {
         // Copied before the leader's caller gets it: an ORM may change the rows it was given.
         for (const resolve of running.joiners) {
           const own = copy(result)
-          resolve(own === undefined ? undefined : { result: own })
+          if (own === undefined) resolve(undefined)
+          else resolve({ result: own })
         }
       },
       failed: () => {

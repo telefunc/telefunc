@@ -75,7 +75,8 @@ function ofUnknownSchema(plan: Plan): Plan {
     case 'write':
       return { kind: 'unknownWrite', tables: 'unnamed', schemaChange: false }
     case 'unknownWrite':
-      return plan.schemaChange ? plan : { ...plan, tables: 'unnamed' }
+      if (plan.schemaChange) return plan
+      return { ...plan, tables: 'unnamed' }
     case 'several':
       return { ...plan, plans: plan.plans.map(ofUnknownSchema) }
     case 'transaction':
@@ -98,7 +99,8 @@ function decideRead(plan: ReadPlan, facts: Facts): Decision {
   const { access } = facts
   if (!access) return { ...bare, asksRole: facts.live !== undefined }
   const readable = plan.shape.aliases.every((alias) => access.tables.get(alias.table.id)?.readable !== undefined)
-  return readable ? { kind: 'read', plan, asksRole: false } : bare
+  if (!readable) return bare
+  return { kind: 'read', plan, asksRole: false }
 }
 
 function asWritten(plan: Plan, session: ConnectionSession, facts: Facts): Decision {

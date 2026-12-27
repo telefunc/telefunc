@@ -21,12 +21,18 @@ function withRelatives(changes: Change[], catalog: Catalog): Change[] {
 function toldOf(change: Change, catalog: Catalog): Change[] {
   const table = catalog.tables.get(change.table)
   if (!table) return [change]
-  const inDescendants = mayMove(change, table) ? asMoved(change) : [change]
+  const inDescendants = toldToPartitions(change, table)
   return [
     change,
     ...[...table.ancestors].map((id) => ({ ...change, table: id })),
     ...[...table.descendants].flatMap((id) => inDescendants.map((each) => ({ ...each, table: id }))),
   ]
+}
+
+/** What `change` to `table` is to each of its partitions. */
+function toldToPartitions(change: Change, table: Table): Change[] {
+  if (mayMove(change, table)) return asMoved(change)
+  return [change]
 }
 
 type Update = Change & { kind: 'update' }

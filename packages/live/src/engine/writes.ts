@@ -46,7 +46,8 @@ class Writes {
         this.recorder.succeeded(session, plan, loaded)
         isTold = schemaChange
         // Once a transaction ended, its connection may be another caller's.
-        return plan.kind === 'transaction' ? [] : this.schema.accessToLearn(session)
+        if (plan.kind === 'transaction') return []
+        return this.schema.accessToLearn(session)
       },
       failed: (how) => {
         this.recorder.failed(session, plan, loaded, how)
@@ -114,8 +115,9 @@ class Writes {
     let locked: string[] | undefined
     const done = () => {
       applyPlan(plan, session)
-      const changes = changesOf(plan, loaded.catalog)
-      this.recorder.changed(session, locked ? named(changes, locked) : changes, loaded)
+      let changes = changesOf(plan, loaded.catalog)
+      if (locked) changes = named(changes, locked)
+      this.recorder.changed(session, changes, loaded)
     }
     return {
       ...this.recorder.sent(session, text, { plan, done }),
@@ -137,12 +139,15 @@ class Writes {
    *  sends `readsFirst`; a delete with the rows of the cascades a live read here reads (`WritePlan.cascades`). */
   widened(session: ConnectionSession, plan: WritePlan, values: readonly unknown[]): AppStatement {
     const loaded = this.schema.loaded()
-    const cascades = plan.cascades ? this.cascadesRead(plan.cascades.of, session) : []
-    const inReturning = plan.cascades?.at === undefined ? [] : cascades
+    let cascades: Cascade[] = []
+    if (plan.cascades) cascades = this.cascadesRead(plan.cascades.of, session)
+    let inReturning: Cascade[] = []
+    if (plan.cascades?.at !== undefined) inReturning = cascades
     let before: Rows | undefined
     let cascaded: unknown[][][] | undefined
     // Postgres deletes the cascades' rows as they are by then, which its `RETURNING` read as they were before.
-    const since = inReturning.length > 0 ? performance.now() : undefined
+    let since: number | undefined
+    if (inReturning.length > 0) since = performance.now()
     const done = (rows: Rows | undefined) => {
       // An array of images for each row deleted, in the columns past the write's own images.
       if (rows && inReturning.length > 0)

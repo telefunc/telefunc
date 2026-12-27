@@ -30,19 +30,24 @@ function changesOfWrite(
   if (!rows || isTooMany(rows) || isTooMany(before)) return anyRowOf(plan.table, catalog)
   // An upsert's `RETURNING` doesn't tell an inserted row from an updated one: the rows it conflicted with do.
   if (plan.readsFirst && plan.statement === 'insert' && !before) return anyRowOf(plan.table, catalog)
-  const changes = before ? pairedChanges(plan, rows, before) : returnedChanges(plan, rows)
+  const changes = ownChanges(plan, rows, before)
   // A write that changed no row fired no row trigger and no foreign key action.
   if (plan.alsoWritesPerRow && rows.length === 0) return changes
-  const read = cascaded && cascaded.rows.flat().length <= PRECISION_BUDGET ? cascaded : undefined
   const unread = [...cascadedDeletes(plan, changes, catalog), ...unknownChanges(plan.alsoWrites)]
-  if (!read) return [...changes, ...unread]
+  if (!cascaded || cascaded.rows.flat().length > PRECISION_BUDGET) return [...changes, ...unread]
   // Only a plan with cascades reads them.
   assert(plan.cascades)
-  const { of, since } = read
-  const told = [...changes, ...cascadeChanges(plan.cascades, read), ...cascadedDeletes(plan, changes, catalog, of)]
+  const { of, since } = cascaded
+  const told = [...changes, ...cascadeChanges(plan.cascades, cascaded), ...cascadedDeletes(plan, changes, catalog, of)]
   if (since === undefined) return told
-  // Only a live read that had its rows after the delete was sent can hold one `read` misses.
+  // Only a live read that had its rows after the delete was sent can hold one `cascaded` misses.
   return [...told, ...unread.map((change) => ({ ...change, since }))]
+}
+
+/** The changes to the rows of the write's own table. */
+function ownChanges(plan: WritePlan, rows: Rows, before: Rows | undefined): Change[] {
+  if (before) return pairedChanges(plan, rows, before)
+  return returnedChanges(plan, rows)
 }
 
 /** The changes of a write whose `RETURNING` gives all it knows of its rows. */
@@ -85,8 +90,9 @@ function pairedChanges(plan: WritePlan, rows: Rows, before: Rows): Change[] {
   const changes: Change[] = rows.map((row): Change => {
     const now = rowOfText(row[plan.images.indexOf('new')], table)
     assert(now)
-    const old = key.length > 0 ? olds.get(keyOf(now))?.pop() : undefined
-    return old ? { table: table.id, kind: 'update', old, new: now } : { table: table.id, kind: 'insert', new: now }
+    const old = key.length > 0 && olds.get(keyOf(now))?.pop()
+    if (!old) return { table: table.id, kind: 'insert', new: now }
+    return { table: table.id, kind: 'update', old, new: now }
   })
   for (const remaining of olds.values())
     for (const old of remaining) changes.push({ table: table.id, kind: 'delete', old })

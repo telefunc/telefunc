@@ -31,6 +31,9 @@ type Reservation = {
   failed(): void
 }
 
+/** The rows of the queries of ours a read needs (`LiveReads.resolve()`), of those it sent. */
+type Answers = { state?: Promise<Rows | undefined>; operands?: Promise<Rows | undefined> }
+
 const MAX_KNOWN_OPERANDS = 10_000
 /** The savepoint the queries of ours a read needs run in, inside a transaction on Postgres. */
 const PROBE = '__telefunc_live_probe'
@@ -65,8 +68,9 @@ class LiveReads {
     live: LiveQuery,
     rowForm: string,
   ): { kind: 'joined'; joined: Joined } | { kind: 'reserved'; reservation: Reservation } | undefined {
-    const key = plan.shareable ? this.shareKey(sql, undefined, rowForm) : undefined
-    if (!key) return undefined
+    if (!plan.shareable) return undefined
+    const key = this.shareKey(sql, undefined, rowForm)
+    if (key === undefined) return undefined
     const joined = this.hosts.current().shared.join(key, live)
     if (joined) return { kind: 'joined', joined }
     return { kind: 'reserved', reservation: this.started(plan.shape, sql, live, { key, session: undefined }) }
@@ -84,8 +88,9 @@ class LiveReads {
     // it had a connection run their own.
     if (asksRole) reserved?.failed()
     const shares = sharing && !asksRole && !reserved && plan.shareable
-    const key = shares ? this.shareKey(sql, session, sharing.rowForm) : undefined
-    const joined = key === undefined ? undefined : this.hosts.current().shared.join(key, live)
+    let key: string | undefined
+    if (shares) key = this.shareKey(sql, session, sharing.rowForm)
+    const joined = key !== undefined && this.hosts.current().shared.join(key, live)
     const keeps = keepsSession(plan, session)
     if (joined)
       return {
@@ -97,21 +102,25 @@ class LiveReads {
       (reserved && !asksRole && this.kept(reserved, session)) || this.started(plan.shape, sql, live, { key, session })
     const { read, lead } = running
     const { liveText, liveValues, shape } = plan
-    const asked = asksRole ? this.schema.roleQuery(session) : undefined
+    let asked: FollowUp | undefined
+    if (asksRole) asked = this.schema.roleQuery(session)
     // The read planned again once it answered replaces this one.
     const replaced = (rows: Rows | undefined) => {
       running.failed()
       asked?.done(rows)
     }
+    let hiddenColumns = 0
+    if (liveText) hiddenColumns = shape.hiddenColumns.length
     return {
       text: liveText ?? sql.text,
       ...(liveText && liveValues && { values: liveValues.map((i) => sql.values[i]) }),
-      hiddenColumns: liveText ? shape.hiddenColumns.length : 0,
+      hiddenColumns,
       returnsRows: true,
       succeeded: (hiddenRows) => {
         applyPlan(plan, session)
-        const rows = liveText && hiddenRows && hiddenRows.length <= PRECISION_BUDGET ? hiddenRows : undefined
-        return this.resolve(running, rows, sql, session)
+        const isBounded = liveText && hiddenRows && hiddenRows.length <= PRECISION_BUDGET
+        if (!isBounded) return this.resolve(running, undefined, sql, session)
+        return this.resolve(running, hiddenRows, sql, session)
       },
       failed: (how) => {
         running.failed()
@@ -165,7 +174,8 @@ class LiveReads {
     read.watch(live)
     const snapshot = session?.snapshot()
     if (snapshot) read.sees(snapshot)
-    const lead = key === undefined ? undefined : shared.lead(key, read, session)
+    let lead: Reservation['lead']
+    if (key !== undefined) lead = shared.lead(key, read, session)
     let settled = false
     const failed = () => {
       if (settled) return
@@ -203,16 +213,16 @@ class LiveReads {
         followUps.push({ text: query.text, values: query.params.map((i) => sql.values[i]), done }),
       )
     const { state, operandQuery } = shape
-    const answers = {
-      state: rows && state && !(state.onlyWhenEmpty && rows.length > 0) ? ask(state) : undefined,
-      operands: operandQuery && watched.read.operands === undefined ? ask(operandQuery) : undefined,
-    }
+    const answers: Answers = {}
+    if (rows && state && !(state.onlyWhenEmpty && rows.length > 0)) answers.state = ask(state)
+    if (operandQuery && watched.read.operands === undefined) answers.operands = ask(operandQuery)
     if (followUps.length === 0) {
       watched.resolve(rows)
       return []
     }
     // Unless the schema changed since it was planned: an identical read may then mean other values.
-    const key = generation === this.schema.generation ? this.operandsKey(shape, sql, session) : undefined
+    let key: string | undefined
+    if (generation === this.schema.generation) key = this.operandsKey(shape, sql, session)
     void this.resolveWhenAnswered(watched, rows, answers, key)
     // Inside a transaction on Postgres, a query of ours failing would fail the caller's: they run in a savepoint of
     // ours, rolled back after them, which they leave as it was, failed or not.
@@ -226,11 +236,10 @@ class LiveReads {
     ]
   }
 
-  /** `answers`: the rows of the queries of ours `resolve()` sent, when it sent them. */
   private async resolveWhenAnswered(
     watched: WatchedRead,
     rows: Rows | undefined,
-    answers: { state: Promise<Rows | undefined> | undefined; operands: Promise<Rows | undefined> | undefined },
+    answers: Answers,
     operandsKey: string | undefined,
   ): Promise<void> {
     const [state, operandAnswer] = await Promise.all([answers.state, answers.operands])
@@ -252,7 +261,8 @@ class LiveReads {
   ): readonly OperandValue[] | undefined {
     if (!shape.operandQuery) return []
     const key = this.operandsKey(shape, sql, session)
-    return key === undefined ? undefined : this.knownOperands.get(key)
+    if (key === undefined) return undefined
+    return this.knownOperands.get(key)
   }
 
   /** What makes two reads' operands the same values; `undefined` when they may not be: the connection's settings may
@@ -268,13 +278,15 @@ class LiveReads {
   private shareKey(sql: Sql, session: ConnectionSession | undefined, rowForm: string): string | undefined {
     if (session && (session.isOpen() || !session.answersAsOthers())) return undefined
     const key = this.keyOf(sql)
-    return key === undefined ? undefined : `${rowForm}\0${key}`
+    if (key === undefined) return undefined
+    return `${rowForm}\0${key}`
   }
 
   /** The same for identical statements of one schema; `undefined` when a value has no key. */
   private keyOf({ text, values }: Sql): string | undefined {
     const valuesKey = keyOfValues(values)
-    return valuesKey === undefined ? undefined : `${this.schema.generation}\0${valuesKey}\0${text}`
+    if (valuesKey === undefined) return undefined
+    return `${this.schema.generation}\0${valuesKey}\0${text}`
   }
 }
 

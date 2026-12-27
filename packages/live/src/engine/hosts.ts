@@ -78,14 +78,15 @@ class Hosts {
 
   /** What listens to the other hosts' changes to the tables `shape` reads, on each call (`ChangeFeed.watch()`): a
    *  row's change goes to its table only, a change to any row of any table to `*`. */
-  listenerOf({ aliases, alsoReads }: ReadShape): () => Watching {
-    const tables =
-      alsoReads === 'all'
-        ? this.schema.loaded().catalog.tables.keys()
-        : [...aliases.map((alias) => alias.table.id), ...alsoReads]
-    const channels = new Set(['*', ...tables])
+  listenerOf(shape: ReadShape): () => Watching {
+    const channels = new Set(['*', ...this.tablesOf(shape)])
     const feed = this.feedOf(this.current())
     return () => withoutCurrentQuery(() => feed.watch(channels))
+  }
+
+  private tablesOf({ aliases, alsoReads }: ReadShape): Iterable<string> {
+    if (alsoReads === 'all') return this.schema.loaded().catalog.tables.keys()
+    return [...aliases.map((alias) => alias.table.id), ...alsoReads]
   }
 
   private feedOf(host: Host): ChangeFeed {

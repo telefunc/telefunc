@@ -269,9 +269,15 @@ class QueryWatch {
 
   /** A committed write changed what the query read. */
   changed(): void {
-    const query = this.query instanceof WeakRef ? this.query.deref() : this.query
+    const query = this.held()
     if (query) query.changed()
     else this.release()
+  }
+
+  /** The query, unless it was collected. */
+  private held(): LiveQuery | undefined {
+    if (this.query instanceof WeakRef) return this.query.deref()
+    return this.query
   }
 
   /** Its `Live` was sent: the reads hold the query until it releases them. */

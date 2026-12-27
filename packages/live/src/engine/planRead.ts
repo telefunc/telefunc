@@ -70,5 +70,6 @@ function reachesVolatile(shape: ReadShape, catalog: Catalog): boolean {
  *  (`Table.writes`). */
 function writesReached(shape: ReadShape, catalog: Catalog): TableSet | undefined {
   const writes = tablesReached(shape, catalog).flatMap((table) => table.writes ?? [])
-  return writes.length > 0 ? union(writes) : undefined
+  if (writes.length === 0) return undefined
+  return union(writes)
 }

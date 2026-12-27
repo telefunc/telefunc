@@ -118,10 +118,12 @@ const READS_EVERYTHING: ReadShape = { aliases: [], alsoReads: 'all', hiddenColum
 
 /** The statements of `plan`: those of a text of several, or itself. */
 function plansOf(plan: Plan): Plan[] {
-  return plan.kind === 'several' ? plan.plans : [plan]
+  if (plan.kind === 'several') return plan.plans
+  return [plan]
 }
 
 /** What a statement that changes rows only may change: `'unnamed'` for every table. */
 function ofRows(tables: TableSet): ChangedTables {
-  return tables === 'all' ? 'unnamed' : tables
+  if (tables === 'all') return 'unnamed'
+  return tables
 }

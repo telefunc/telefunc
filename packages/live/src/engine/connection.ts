@@ -130,9 +130,9 @@ class ConnectionSession {
   usesSnapshot(): void {
     const { transaction } = this
     if (!transaction || transaction.snapshot) return
-    const { snapshotPer } = transaction
-    const per = snapshotPer === 'default' ? this.owner.snapshotPer() : snapshotPer
-    if (per === 'transaction') transaction.snapshot = this.owner.takeSnapshot()
+    let { snapshotPer } = transaction
+    if (snapshotPer === 'default') snapshotPer = this.owner.snapshotPer()
+    if (snapshotPer === 'transaction') transaction.snapshot = this.owner.takeSnapshot()
   }
 
   /** The snapshot the open transaction took for all its statements. */
@@ -157,7 +157,8 @@ class ConnectionSession {
   role(): string | null {
     const { role } = this.current()
     if (role !== LOGIN) return role
-    return this.inherits() ? null : this.owner.login()
+    if (this.inherits()) return null
+    return this.owner.login()
   }
 
   /** The `search_path` the connection's statements run with. One as sessions start is unknown under another role than
@@ -166,8 +167,9 @@ class ConnectionSession {
   searchPath(): SearchPath {
     const { role, searchPath } = this.current()
     if (searchPath !== 'default') return searchPath
-    const asStarted = !this.inherits() && (role === LOGIN || role === this.owner.login())
-    return asStarted ? 'default' : 'unknown'
+    if (this.inherits()) return 'unknown'
+    if (role !== LOGIN && role !== this.owner.login()) return 'unknown'
+    return 'default'
   }
 
   /** The temporary tables the connection created: their names mean them alone. */
@@ -178,7 +180,8 @@ class ConnectionSession {
   /** Whether the connection's settings may differ from how sessions start: until its transaction ends, or for good. */
   diverged(): 'no' | 'transaction' | 'persistent' {
     if (this.committed.settings.diverged) return 'persistent'
-    return this.transaction && this.current().diverged ? 'transaction' : 'no'
+    if (this.transaction && this.current().diverged) return 'transaction'
+    return 'no'
   }
 
   /** Whether what the connection's own statements didn't set may differ from how the catalog's connection started
@@ -198,7 +201,9 @@ class ConnectionSession {
     if (changes.length === 0) return
     const transaction = this.running()
     if (!transaction) {
-      this.owner.announce(changes.length > PRECISION_BUDGET ? coarsen(changes) : changes, generation)
+      let committed = changes
+      if (changes.length > PRECISION_BUDGET) committed = coarsen(changes)
+      this.owner.announce(committed, generation)
       return
     }
     const parts = partsOf(transaction)
@@ -335,9 +340,9 @@ class ConnectionSession {
 
   /** After a statement changing the role succeeded. */
   roleChanged(change: RoleChange): void {
-    const role = change.kind === 'set' ? change.role : null
-    if (change.kind === 'set' && change.local) this.setLocal({ role })
-    else this.setForGood({ role })
+    if (change.kind !== 'set') this.setForGood({ role: null })
+    else if (change.local) this.setLocal({ role: change.role })
+    else this.setForGood({ role: change.role })
   }
 
   /** What `SELECT current_user` answered: the role the connection runs as until a statement changes it, or its
@@ -400,14 +405,16 @@ class ConnectionSession {
     const pool = this.pool
     if (pool && next.diverged !== this.committed.settings.diverged) {
       if (pool.connection === 'any') pool.of.always ||= next.diverged
-      else pool.of.diverged += next.diverged ? 1 : -1
+      else if (next.diverged) pool.of.diverged++
+      else pool.of.diverged--
     }
     this.committed.settings = next
   }
 
   private current(): Settings {
     const transaction = this.transaction
-    return transaction ? { ...transaction.settings, ...transaction.local } : this.committed.settings
+    if (!transaction) return this.committed.settings
+    return { ...transaction.settings, ...transaction.local }
   }
 
   private end(action: 'commit' | 'rollback', chain: boolean): void {
@@ -415,7 +422,8 @@ class ConnectionSession {
     this.transaction = undefined
     transaction?.snapshot?.release()
     if (transaction) {
-      const ended = transaction.failed ? 'rollback' : action
+      let ended = action
+      if (transaction.failed) ended = 'rollback'
       if (transaction.changedSchema && ended === 'rollback') this.owner.forgetSchema()
       if (ended === 'commit') {
         this.commitSettings(transaction.settings)
@@ -433,7 +441,8 @@ class ConnectionSession {
   /** A transaction begun by `BEGIN`, or by a `SAVEPOINT` named `savepoint`. */
   private opened(savepoint: string | undefined): OpenTransaction {
     const { settings } = this.committed
-    const savepoints = savepoint === undefined ? [] : [{ name: savepoint, ...emptyPart(), settings, local: {} }]
+    const savepoints: Savepoint[] = []
+    if (savepoint !== undefined) savepoints.push({ name: savepoint, ...emptyPart(), settings, local: {} })
     return {
       ...emptyPart(),
       savepoints,

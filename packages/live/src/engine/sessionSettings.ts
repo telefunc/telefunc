@@ -50,8 +50,9 @@ function setConfigsChange(
   const setsRole = names.some((name) => typeof name !== 'string' || ROLE_SETTINGS.has(name.toLowerCase()))
   const setsPath = names.some((name) => typeof name !== 'string' || name.toLowerCase() === 'search_path')
   // `set_config(…, true)` lasts until the transaction ends; any other, for good.
-  const local = setConfigs.every((call) => valueOf(call.local, values) === true)
-  const settings: SettingsChange = { scope: local ? 'local' : 'session', ...(setsPath && { searchPath: 'unknown' }) }
+  let scope: SettingsChange['scope'] = 'session'
+  if (setConfigs.every((call) => valueOf(call.local, values) === true)) scope = 'local'
+  const settings: SettingsChange = { scope, ...(setsPath && { searchPath: 'unknown' }) }
   return { ...(setsRole && { role: UNKNOWN_ROLE }), settings }
 }
 

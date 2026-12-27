@@ -157,18 +157,21 @@ class LiveDatabase {
       const alone = this.planOf(statement)
       return readsOrWritesRows(alone) && !changesPath(withSessionSet(alone, []))
     })
-    return independent ? statements : undefined
+    if (!independent) return undefined
+    return statements
   }
 
   /** The statements of `text`, once `isReady()`, when running them one by one in one transaction on `connection` does
    *  what `text` does: writes Postgres runs as one (none begins or ends one, or changes the schema). As written in a
    *  transaction that failed, which may be over. */
   stepsOn(connection: object, text: string): string[] | undefined {
-    return this.session(connection).hasFailed() ? undefined : this.splitWhen(runsAsOne, text)
+    if (this.session(connection).hasFailed()) return undefined
+    return this.splitWhen(runsAsOne, text)
   }
 
   private splitWhen(splits: (plan: Plan) => boolean, text: string): string[] | undefined {
-    return splits(this.planOf(text)) ? this.engine.split?.(text) : undefined
+    if (!splits(this.planOf(text))) return undefined
+    return this.engine.split?.(text)
   }
 
   private planOf(text: string): Plan {
@@ -231,7 +234,8 @@ class LiveDatabase {
     const { diverged, always } = this.poolOf(pool)
     if (!live || !this.isReady() || diverged > 0 || always) return undefined
     const plan = this.planOf(text)
-    return plan.kind === 'read' ? this.reads.reserve(plan, { text, values }, live, rowForm) : undefined
+    if (plan.kind !== 'read') return undefined
+    return this.reads.reserve(plan, { text, values }, live, rowForm)
   }
 
   /** For a statement whose text is known only once it was sent (a postgres.js template with helpers): until then, the

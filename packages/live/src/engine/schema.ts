@@ -56,7 +56,8 @@ class Schema {
     this.catalog = catalog
     this.isOutdated = false
     this.plans = new Map()
-    this.defaultSearchPath = asSessionsStart ? catalog.defaultSearchPath : undefined
+    this.defaultSearchPath = undefined
+    if (asSessionsStart) this.defaultSearchPath = catalog.defaultSearchPath
     this.login ??= catalog.role
     this.access.set(catalog.role, { tables: catalog.access, schemas: catalog.schemas })
   }
@@ -75,7 +76,7 @@ class Schema {
 
   /** `text`'s plan for a session with `searchPath`, and the temporary tables `temporary` it may name. */
   planOf(text: string, searchPath: readonly string[] | undefined, temporary: readonly string[] = []): Plan {
-    let key = `${searchPath === undefined ? '?' : JSON.stringify(searchPath)}\0${text}`
+    let key = `${keyOfPath(searchPath)}\0${text}`
     if (temporary.length > 0) key += `\0${JSON.stringify(temporary)}`
     let plan = this.plans.get(key)
     if (!plan) {
@@ -91,7 +92,8 @@ class Schema {
     if (temporary.length === 0) return this.engine.plan(text, catalog, searchPath)
     const plan = this.engine.plan(text, withTemporary(catalog, temporary), searchPath)
     // Another session's temporary table of that name has other rows.
-    return plan.kind === 'read' ? { ...plan, shareable: false } : plan
+    if (plan.kind === 'read') return { ...plan, shareable: false }
+    return plan
   }
 
   /** The plan of a statement `session` runs. */
@@ -102,7 +104,8 @@ class Schema {
     // The text's other statements may name tables by a `search_path` it changes.
     if (searchPath !== undefined && changesPath(plan))
       plan = withSessionSet(this.planOf(text, undefined, temporary), values)
-    return this.differsFor(session) ? ofUnknownSchema(plan) : plan
+    if (this.differsFor(session)) return ofUnknownSchema(plan)
+    return plan
   }
 
   /** Whether the open transaction of `session` may see another schema than the catalog's (Postgres): it changed the
@@ -127,7 +130,8 @@ class Schema {
   /** What the role `session` runs as sees; `undefined` when it, or its role, isn't known. */
   accessOf(session: ConnectionSession): RoleAccess | undefined {
     const role = session.role()
-    return role === null ? undefined : this.access.get(role)
+    if (role === null) return undefined
+    return this.access.get(role)
   }
 
   /** A query of ours asking the connection's role, and what it sees unless known: one round trip. */
@@ -168,4 +172,9 @@ class Schema {
     if (access) this.access.set(role, access)
     return role
   }
+}
+
+function keyOfPath(searchPath: readonly string[] | undefined): string {
+  if (searchPath === undefined) return '?'
+  return JSON.stringify(searchPath)
 }

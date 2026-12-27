@@ -5,7 +5,8 @@ import type { AppStatement, Failure, FollowUp } from './statement.js'
 
 /** The query of ours to send right before `statement`, reading what it will write (`AppStatement.first`). */
 function readsFirst(statement: AppStatement): FollowUp | undefined {
-  return statement.first?.kind === 'reads' ? statement.first.query : undefined
+  if (statement.first?.kind !== 'reads') return undefined
+  return statement.first.query
 }
 
 /** Sends `statement` through `send` and gives its answer; when it failed, records that and throws its error, which

@@ -45,9 +45,12 @@ class ChangeFeed {
   private readonly failing = new Set<string>()
 
   constructor(transport: BroadcastTransport | undefined, database: string, onRemote: (changes: Change[]) => void) {
-    const own = transport && transportBroadcastPlane(transport)
     // The installed one is looked up at each use: configuring a transport replaces it.
-    this.plane = own ? () => own : getBroadcastPlane
+    this.plane = getBroadcastPlane
+    if (transport) {
+      const own = transportBroadcastPlane(transport)
+      this.plane = () => own
+    }
     this.database = database
     this.onRemote = onRemote
   }
@@ -141,11 +144,13 @@ class ChangeFeed {
     // Closed at once, it failed: the next read subscribes again.
     if (subscription.state() === 'closed')
       return { subscription, holders: 0, unconfirmedSince, heardSince: Infinity, stopFollowing() {} }
+    let heardSince = Infinity
+    if (subscription.state() === 'ready') heardSince = unconfirmedSince
     const listening: Listening = {
       subscription,
       holders: 0,
       unconfirmedSince,
-      heardSince: subscription.state() === 'ready' ? unconfirmedSince : Infinity,
+      heardSince,
       stopFollowing: subscription.onStateChange((state) => {
         if (state === 'ready') {
           listening.heardSince = performance.now()
@@ -253,10 +258,14 @@ class Watching {
 
 /** `changes`, with `by` added to each `Change.since`. */
 function shifted(changes: Change[], by: number): Change[] {
-  return changes.map((change) => (change.since === undefined ? change : { ...change, since: change.since + by }))
+  return changes.map((change) => {
+    if (change.since === undefined) return change
+    return { ...change, since: change.since + by }
+  })
 }
 
 /** What a message of `table` that may have been lost held: any change to its rows; on `*`, a schema change too. */
 function lost(table: string): Change {
-  return table === '*' ? SCHEMA_CHANGE : { table, kind: 'unknown' }
+  if (table === '*') return SCHEMA_CHANGE
+  return { table, kind: 'unknown' }
 }

@@ -57,7 +57,8 @@ function transition(session: ConnectionSession, plan: TransactionPlan): void {
 function changesOf(plan: Plan, catalog: Catalog): Change[] {
   switch (plan.kind) {
     case 'unknownWrite':
-      return plan.schemaChange ? [SCHEMA_CHANGE] : unknownChanges(plan.tables)
+      if (plan.schemaChange) return [SCHEMA_CHANGE]
+      return unknownChanges(plan.tables)
     case 'write':
       return anyRowOf(plan.table, catalog)
     case 'logged':
@@ -91,9 +92,10 @@ function undoneByFailure(plan: Plan): boolean {
 
 /** The changes of a write whose rows in the change log weren't read: any row of the tables it may change. */
 function unloggedChanges(plan: Plan): Change[] {
-  return plansOf(plan).flatMap((p) =>
-    p.kind === 'logged' || p.kind === 'unknownWrite' ? unknownChanges(p.tables) : [],
-  )
+  return plansOf(plan).flatMap((p) => {
+    if (p.kind !== 'logged' && p.kind !== 'unknownWrite') return []
+    return unknownChanges(p.tables)
+  })
 }
 
 function changesSchema(plan: Plan): boolean {
