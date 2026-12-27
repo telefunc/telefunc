@@ -21,7 +21,11 @@ type PostgresJs = {
     port: number[]
     database: string | null
     connection: Record<string, unknown>
-    transform: { column: { from?: (name: string) => string }; value: { from?: FromValue } }
+    transform: {
+      column: { from?: (name: string) => string }
+      value: { from?: FromValue }
+      row: { from?: (row: unknown) => unknown }
+    }
     /** postgres.js 3: whether its first connection fetches the types of arrays, into `typeArrayMap`. */
     fetch_types?: boolean
     shared?: { typeArrayMap: object }

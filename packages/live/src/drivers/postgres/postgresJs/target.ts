@@ -23,11 +23,12 @@ type Target = {
 function rewritten(
   query: Query,
   known: Known,
-  { live, connection, client }: { live: LiveDatabase; connection: object; client?: number },
+  { live, pool, connection, client }: { live: LiveDatabase; pool: PostgresJs; connection: object; client?: number },
 ) {
-  // Rows reach the caller other than as the result, or parsed its own way: can't strip what the statement would add.
+  const rowsTransformed = pool.options.transform.row.from && !query.untransformed
+  // Rows reach the caller other than as the result, or made its own way: can't strip what the statement would add.
   const asWritten = Boolean(
-    query.cursorFn || query.forEachFn || query.onlyDescribe || query.streaming || query.ownParsers,
+    query.cursorFn || query.forEachFn || query.onlyDescribe || query.streaming || query.ownParsers || rowsTransformed,
   )
   // A client's rows come as its `transform` and `types` make them.
   const form = `${query.isRaw || 'object'}${query.untransformed ? ':untransformed' : ''}`

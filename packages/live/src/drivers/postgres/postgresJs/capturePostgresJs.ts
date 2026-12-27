@@ -7,7 +7,7 @@ import { HIDDEN_PREFIX } from '../../../core/vocabulary.js'
 import type { LiveDatabase } from '../../../engine/liveDatabase.js'
 import { processWide } from '../../../util/processWide.js'
 import { Turns } from '../../turns.js'
-import { OURS, oursOn } from './ours.js'
+import { OURS, oursOn, takeOurRow } from './ours.js'
 import { handlerOf, type PostgresJs, type Query, type Reserved, type Scope, type ScopeCallback } from './postgresJs.js'
 import { runQuery } from './runQuery.js'
 import { STEP } from './steps.js'
@@ -43,7 +43,7 @@ function capturePostgresJs(sql: PostgresJs, live: LiveDatabase): void {
   }
   captureOn(sql, target, targets)
   endAfterRunning(sql, target)
-  exemptHiddenColumns(sql.options)
+  exemptOurs(sql.options)
   const { onclose } = sql.options
   sql.options.onclose = (id, error) => {
     if (target.connection) live.session(target.connection).replaced()
@@ -118,12 +118,15 @@ function captureOn(sql: PostgresJs, target: Target, targets: WeakMap<object, Tar
   }
 }
 
-/** The client's `transform` is for the app's columns: ours keep their names, and their values as Postgres sent them. */
-function exemptHiddenColumns({ transform: { column, value } }: PostgresJs['options']): void {
+/** The client's `transform` is for the app's columns and rows: ours keep their names, and their values as Postgres sent
+ *  them. */
+function exemptOurs({ transform: { column, value, row } }: PostgresJs['options']): void {
   const { from: fromName } = column
   const { from: fromValue } = value
+  const { from: fromRow } = row
   if (fromName) column.from = (name) => (name.startsWith(HIDDEN_PREFIX) ? name : fromName(name))
   if (fromValue) value.from = (v, of) => (of.name.startsWith(HIDDEN_PREFIX) ? v : fromValue(v, of))
+  if (fromRow) row.from = (r) => (takeOurRow() ? r : fromRow(r))
 }
 
 /** Runs `callback` on `scope`, whose statements are captured, until each one it sent ended: postgres.js 4 refuses those
@@ -178,9 +181,9 @@ function captureQueries(query: Query): WeakMap<object, Target> {
         : runQuery(this, target),
     )
   }
-  async function beginOnceReady(begin: Query, { live, connection = {}, sql, shared }: Target): Promise<void> {
+  async function beginOnceReady(begin: Query, { live, connection = {}, sql, pool, shared }: Target): Promise<void> {
     try {
-      await live.ready(connection, oursOn(sql), shared)
+      await live.ready(connection, oursOn(sql, pool), shared)
     } catch (err) {
       return begin.reject(err as Error)
     }

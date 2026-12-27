@@ -76,7 +76,7 @@ class RunningQuery {
 
   /** Sends queries of ours on the statement's connection, once it has one of its own. */
   private ours() {
-    return oursOn(this.reserved ?? this.target.sql)
+    return oursOn(this.reserved ?? this.target.sql, this.target.pool)
   }
 
   /** Asks on a connection answering for the statement's: one of a pool whose connections may have different settings
@@ -170,8 +170,9 @@ class RunningQuery {
 
   /** Sends a `sql.batch()` as postgres.js does, in one round trip. */
   private async sendBatch(parts: Batch): Promise<void> {
-    const { live, shared } = this.target
-    const statements = parts.map(({ part, known }) => rewritten(part, known, { live, connection: this.connection }))
+    const { live, pool, shared } = this.target
+    const { connection } = this
+    const statements = parts.map(({ part, known }) => rewritten(part, known, { live, pool, connection }))
     let results: Result[] = []
     let hidden: Rows[]
     try {
