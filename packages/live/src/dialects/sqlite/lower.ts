@@ -1,9 +1,9 @@
 export { Lowering, identifier, objectName, lastName, variant, writeTarget, CannotLower, AGGREGATES }
 
-import type { Node } from '../../core/tree.js'
+import { comparison, type Node } from '../../core/tree.js'
 import { foldAscii } from '../../core/types.js'
 import { assert } from '../../util/assert.js'
-import { offsetOf, type Ast, type Span } from './parser.js'
+import type { Ast, Parsed, Span } from './parser.js'
 
 const NUMBERED_PARAM = /^\?\d+$/
 const INTEGER = /^-?\d+$/
@@ -29,10 +29,12 @@ class CannotLower extends Error {}
  */
 class Lowering {
   /** The statement's text: the matcher finds a table's `FROM` clause and a subquery's parentheses in it. */
-  private readonly text: string
+  readonly text: string
+  private readonly offsetOf: Parsed['offsetOf']
 
-  constructor(text: string) {
+  constructor(text: string, { offsetOf }: Parsed) {
     this.text = text
+    this.offsetOf = offsetOf
   }
 
   query(query: Ast): Node {
@@ -41,10 +43,11 @@ class Lowering {
       tree.withClause = {
         recursive: query.with.recursive === true,
         ctes: (query.with.cte_tables as Ast[]).map((cte) => {
-          if (cte.alias.columns?.length || cte.from || cte.materialized) throw new CannotLower('cte')
-          return {
-            CommonTableExpr: { ctename: identifier(cte.alias.name), ctequery: { SelectStmt: this.query(cte.query) } },
-          }
+          const aliascolnames = ((cte.alias.columns ?? []) as Ast[]).map((c) => ({
+            String: { sval: identifier(c.name) },
+          }))
+          const ctequery = { SelectStmt: this.query(cte.query) }
+          return { CommonTableExpr: { ctename: identifier(cte.alias.name), aliascolnames, ctequery } }
         }),
       }
     }
@@ -85,6 +88,13 @@ class Lowering {
 
   private branch(body: Ast): Node {
     if (body.Query) return this.query(body.Query)
+    if (body.Values) {
+      const rows = body.Values.rows as Ast[]
+      const valuesLists = rows.map((row) => ({
+        List: { items: (row.content as Ast[]).map((e) => this.expression(e)) },
+      }))
+      return { op: 'SETOP_NONE', valuesLists }
+    }
     if (!body.Select) throw new CannotLower(Object.keys(body)[0])
     return this.select(body.Select)
   }
@@ -152,7 +162,7 @@ class Lowering {
       }
       const name = objectName(table.name)
       if (name.length > 2) throw new CannotLower('table name')
-      const location = offsetOf(this.text, firstIdentifier(table.name).span.start)
+      const location = this.offsetOf(firstIdentifier(table.name).span.start)
       const schema = name.length === 2 ? { schemaname: name[0] } : {}
       return { RangeVar: { ...schema, relname: name.at(-1), location, ...alias } }
     }
@@ -211,14 +221,19 @@ class Lowering {
         return {
           NullTest: { arg: this.expression(value), nulltesttype: kind === 'IsNull' ? 'IS_NULL' : 'IS_NOT_NULL' },
         }
+      case 'IsTrue':
+      case 'IsNotTrue':
+      case 'IsFalse':
+      case 'IsNotFalse':
+        return { BooleanTest: { arg: this.expression(value), booltesttype: BOOLEAN_TESTS[kind] } }
       case 'IsDistinctFrom':
       case 'IsNotDistinctFrom': {
         const kindOf = kind === 'IsDistinctFrom' ? 'AEXPR_DISTINCT' : 'AEXPR_NOT_DISTINCT'
-        return expression(kindOf, '=', this.expression(value[0]), this.expression(value[1]))
+        return comparison(kindOf, '=', this.expression(value[0]), this.expression(value[1]))
       }
       case 'InList': {
         const items = (value.list as Ast[]).map((e) => this.expression(e))
-        return expression('AEXPR_IN', value.negated ? '<>' : '=', this.expression(value.expr), { List: { items } })
+        return comparison('AEXPR_IN', value.negated ? '<>' : '=', this.expression(value.expr), { List: { items } })
       }
       case 'InSubquery': {
         const any = this.sublink('ANY_SUBLINK', value.subquery, this.expression(value.expr))
@@ -227,7 +242,7 @@ class Lowering {
       case 'Between': {
         const bounds = { List: { items: [this.expression(value.low), this.expression(value.high)] } }
         const kindOf = value.negated ? 'AEXPR_NOT_BETWEEN' : 'AEXPR_BETWEEN'
-        return expression(kindOf, 'BETWEEN', this.expression(value.expr), bounds)
+        return comparison(kindOf, 'BETWEEN', this.expression(value.expr), bounds)
       }
       case 'Like':
         return this.like(value)
@@ -246,7 +261,7 @@ class Lowering {
       case 'Case':
         return this.unknown('case', casePartsOf(value))
       case 'Tuple':
-        return this.unknown('row', value)
+        return { RowExpr: { args: (value as Ast[]).map((e) => this.expression(e)) } }
       case 'RLike':
         return this.unknown('regexp', [value.expr, value.pattern])
       default:
@@ -267,7 +282,7 @@ class Lowering {
     const pattern = value.escape_char
       ? this.unknown('like_escape', [value.pattern, value.escape_char])
       : this.expression(value.pattern)
-    return expression('AEXPR_ILIKE', value.negated ? '!~~*' : '~~*', this.expression(value.expr), pattern)
+    return comparison('AEXPR_ILIKE', value.negated ? '!~~*' : '~~*', this.expression(value.expr), pattern)
   }
 
   private value(value: Ast | string): Node {
@@ -299,14 +314,13 @@ class Lowering {
   private binary({ left, op, right }: Ast): Node {
     if (op === 'And' || op === 'Or')
       return { BoolExpr: { boolop: `${op.toUpperCase()}_EXPR`, args: [this.expression(left), this.expression(right)] } }
-    const comparison = COMPARISONS[op]
-    if (comparison) return expression('AEXPR_OP', comparison, this.expression(left), this.expression(right))
+    const operator = COMPARISONS[op]
+    if (operator) return comparison('AEXPR_OP', operator, this.expression(left), this.expression(right))
     return this.unknown(op, [left, right])
   }
 
   private function(call: Ast): Node {
     if (call.parameters !== 'None' || call.null_treatment || call.within_group?.length) throw new CannotLower('call')
-    if (call.filter) throw new CannotLower('filter')
     const list = call.args === 'None' ? { args: [] } : call.args.List
     // An aggregate's own `ORDER BY` (`json_group_array(x ORDER BY y)`) is the only clause SQLite has there.
     const clauses = (list?.clauses ?? []) as Ast[]
@@ -316,6 +330,7 @@ class Lowering {
     else if (list.duplicate_treatment) throw new CannotLower('function arguments')
     const order = clauses.flatMap((clause) => clause.OrderBy as Ast[])
     if (order.length > 0) node.FuncCall.agg_order = order.map((o) => this.sortBy(o))
+    if (call.filter) node.FuncCall.agg_filter = this.expression(call.filter)
     if (call.over) node.FuncCall.over = this.window(call.over)
     return node
   }
@@ -373,7 +388,7 @@ class Lowering {
     // At its opening parenthesis, which the parser doesn't place: the last one before its first keyword.
     const span = firstSpan(query)
     assert(span)
-    const location = this.text.lastIndexOf('(', offsetOf(this.text, span.start))
+    const location = this.text.lastIndexOf('(', this.offsetOf(span.start))
     const link: Node = { subLinkType, subselect: { SelectStmt: this.query(query) }, location }
     if (testexpr) Object.assign(link, { testexpr, operName: [{ String: { sval: '=' } }] })
     return { SubLink: link }
@@ -405,6 +420,8 @@ const JOINS: Record<string, string> = {
   FullOuter: 'JOIN_FULL',
 }
 
+const BOOLEAN_TESTS = { IsTrue: 'IS_TRUE', IsNotTrue: 'IS_NOT_TRUE', IsFalse: 'IS_FALSE', IsNotFalse: 'IS_NOT_FALSE' }
+
 const COMPARISONS: Record<string, string> = { Eq: '=', NotEq: '<>', Lt: '<', LtEq: '<=', Gt: '>', GtEq: '>=' }
 
 /** SQLite's aggregates the lowering calls by the name of the Postgres aggregate meaning the same. */
@@ -415,10 +432,6 @@ const AGGREGATES: Record<string, string> = {
   jsonb_group_array: 'jsonb_agg',
   json_group_object: 'json_object_agg',
   jsonb_group_object: 'jsonb_object_agg',
-}
-
-function expression(kind: string, name: string, lexpr: Node, rexpr: Node): Node {
-  return { A_Expr: { kind, name: [{ String: { sval: name } }], lexpr, rexpr } }
 }
 
 function not(node: Node): Node {

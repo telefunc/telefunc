@@ -4,7 +4,7 @@ export type { Filter }
 
 import { getOrCreate } from 'telefunc/__internal'
 import type { Column, Table } from '../core/catalog.js'
-import { names, unqualifiedName, walk, type Node } from '../core/tree.js'
+import { comparison, names, unqualifiedName, walk, type Node } from '../core/tree.js'
 import { compareAlike } from '../core/types.js'
 import { allOf, arrayItems, compileCondition, inListCondition } from './condition.js'
 import { isOperand, type Operands } from './operands.js'
@@ -191,7 +191,7 @@ function usingEquality(column: string, left: Scoped[], right: Scoped[]): Node | 
   const ref = (alias: string) => ({
     ColumnRef: { fields: [{ String: { sval: alias } }, { String: { sval: column } }] },
   })
-  return { A_Expr: { kind: 'AEXPR_OP', name: [{ String: { sval: '=' } }], lexpr: ref(l.name), rexpr: ref(r.name) } }
+  return comparison('AEXPR_OP', '=', ref(l.name), ref(r.name))
 }
 
 // ── Filters ──

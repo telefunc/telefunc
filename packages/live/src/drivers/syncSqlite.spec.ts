@@ -172,6 +172,40 @@ describe('SQLite capture', () => {
     expect([await below(), await other()]).toEqual([1, 0])
   })
 
+  it.each([
+    'select count(*) filter (where done) from todos where owner = 1',
+    'with mine (id, note) as (select id, note from todos where owner = 1) select note from mine',
+    'with mine as materialized (select * from todos where owner = 1) select note from mine',
+    'select * from todos where owner is 1',
+    'select * from todos indexed by owners where owner = 1',
+    "select * from todos where owner = 1 and note not glob 'b*'",
+    'select note, sum(id) over (order by id rows 1 preceding exclude current row) from todos where owner = 1',
+    'select * from todos where done and owner = 1',
+    'select * from todos where done is true and owner = 1',
+    'select * from todos where (owner, id) in (values (1, 1), (2, 1))',
+    'select * from todos where (owner, id) not in ((2, 2), (1, 3))',
+    'select * from todos where owner in (values (1), (3))',
+    'select * from todos where (owner, id) < (2, 2) order by owner, id limit 5',
+  ])('stales on a change to a row it reads, and on no other: %s', async (text) => {
+    const { db } = open(`create table todos (id integer primary key, owner int, note text, done int);
+      create index owners on todos (owner);
+      insert into todos values (1, 1, 'a', 1), (2, 2, 'a', 1)`)
+    const stale = await watch(db, text)
+    db.exec("update todos set note = 'b', done = 0 where id = 2")
+    expect(await stale()).toBe(0)
+    db.exec("update todos set note = 'b', done = 0 where id = 1")
+    expect(await stale()).toBe(1)
+  })
+
+  it("watches the tables a read names when the parser can't read it", async () => {
+    const { db } = open('create table a (id integer primary key); create table b (id int); create table c (id int)')
+    const stale = await watch(db, 'with x as (select id << 1 as id from a) select * from x join b on b.id = x.id')
+    db.exec('insert into c values (1)')
+    expect(await stale()).toBe(0)
+    db.exec('insert into b values (1)')
+    expect(await stale()).toBe(1)
+  })
+
   it('matches LIKE with case on a connection whose case_sensitive_like is on, and ignoring case otherwise', async () => {
     const insensitive = open('create table t (x text)')
     const sensitive = open('pragma case_sensitive_like = on; create table t (x text)', 'later')

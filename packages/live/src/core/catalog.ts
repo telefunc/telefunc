@@ -39,6 +39,10 @@ type Column = {
   deterministic: boolean
   /** Text compares as if its ASCII letters were lower case (SQLite's `NOCASE`). */
   fold?: 'ascii'
+  /** Its collation, as SQL names it: every text column has one. */
+  collation?: string
+  /** Postgres: the lower case of `I` is `ı` in its locale (a Turkish one), so `ILIKE` tells `I` from `i`. */
+  dotlessI?: true
   /** Computed from the row's other columns (`GENERATED ALWAYS AS`): an `UPDATE` changes it without assigning it. */
   generated: boolean
 }

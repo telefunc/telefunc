@@ -19,7 +19,7 @@ export type { Condition, Truth, ValueSource }
 import type { Column } from '../core/catalog.js'
 import type { Comparison } from '../core/dialect.js'
 import type { Node } from '../core/tree.js'
-import { names } from '../core/tree.js'
+import { byColumn, names } from '../core/tree.js'
 import { compareValues, hasCanonicalText, isJson, likeable, memberText, MEMBER_TEXT } from '../core/types.js'
 import type { Row } from '../core/vocabulary.js'
 import { assert } from '../util/assert.js'
@@ -80,17 +80,27 @@ function compileCondition(node: Node, resolve: (columnRef: Node) => Column | und
   }
   if (node.ColumnRef) {
     const column = resolve(node)
-    if (column?.category !== 'B') return ALWAYS
+    const falsy = column && FALSY[column.category]
+    if (!falsy) return ALWAYS
     return (row) => {
       const value = row[column.name]
       if (value === undefined) return ALWAYS(row, [])
       if (value === null) return NULL
-      return compareValues(value, 'true', column) === 0 ? TRUE : FALSE
+      const order = compareValues(value, falsy, column)
+      if (order === undefined) return TRUE | FALSE
+      return order === 0 ? FALSE : TRUE
     }
+  }
+  if (node.A_Expr?.lexpr?.RowExpr) {
+    const columns = byColumn(node)
+    return columns === node ? ALWAYS : compileCondition(columns, resolve, registry)
   }
   if (node.A_Expr) return compileExpression(node.A_Expr, scalar, registry.dialect.likeEscape)
   return ALWAYS
 }
+
+/** The one value a column that is a condition itself is false for, by category: SQLite takes a number as one. */
+const FALSY: Record<string, string> = { B: 'false', N: '0' }
 
 function compileExpression(
   expr: Node,
@@ -327,20 +337,28 @@ function like(
   pattern: ValueSource,
   { caseInsensitive, negated, escape }: { caseInsensitive: boolean; negated: boolean; escape: string | undefined },
 ): Condition {
+  const column = typeOf(left)
+  // JavaScript folds `I` as every locale but these does.
+  const dotlessI = caseInsensitive && 'column' in left && left.column.dotlessI === true
   return (row, operands) => {
     const value = read(left, row, operands)
     const text = read(pattern, row, operands)
     if (value === undefined || text === undefined) return TRUE | FALSE | NULL
     if (value === null || text === null) return NULL
-    const column = typeOf(left)
     if (!column || !likeable(column)) return TRUE | FALSE
     // Case folding beyond ASCII depends on the database's locale.
     if (caseInsensitive && (!ASCII.test(value) || !ASCII.test(text))) return TRUE | FALSE
     // A pattern sees a `char(n)` value padded to its length.
     const padded = column.charLength === undefined ? value : padTo(value, column.charLength)
-    const matches = likeToRegExp(text, caseInsensitive, escape).test(padded)
+    const [subject, searched] = dotlessI ? [withDotlessI(padded), withDotlessI(text)] : [padded, text]
+    const matches = likeToRegExp(searched, caseInsensitive, escape).test(subject)
     return matches !== negated ? TRUE : FALSE
   }
+}
+
+/** `text` with each `I` in its Turkish lower case (`Column.dotlessI`). */
+function withDotlessI(text: string): string {
+  return text.replaceAll('I', 'ı')
 }
 
 /** `value` with spaces after it up to `length` characters. */

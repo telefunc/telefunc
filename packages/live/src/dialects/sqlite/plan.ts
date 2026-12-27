@@ -2,14 +2,14 @@ export { planSqlite, planPragma }
 
 import type { Catalog, Table, Written } from '../../core/catalog.js'
 import { alsoWrites, cascadesOf, tablesChangedBy } from '../../core/effects.js'
-import { topLevel } from '../../core/dialect.js'
+import { topLevel, type Token } from '../../core/dialect.js'
 import { quote, sqlString } from '../../core/tree.js'
+import { foldAscii } from '../../core/types.js'
 import { HIDDEN_PREFIX, type TableSet } from '../../core/vocabulary.js'
 import { assert } from '../../util/assert.js'
 import {
   namesHiddenColumns,
   planRead,
-  READS_EVERYTHING,
   type ChangedTables,
   type Plan,
   type PositionalWrite,
@@ -36,10 +36,11 @@ function planSqlite(text: string, catalog: Catalog): Plan {
   const pragma = planPragma(text)
   if (pragma) return pragma
   const numbered = numberParams(text)
-  const statements = parseSqlite(numbered)
-  // A statement the parser can't read may still run: it may have changed anything.
-  if (!statements) return ANYTHING
-  const lowering = new Lowering(numbered)
+  const parsed = parseSqlite(numbered)
+  // A statement the parser can't read may still run: any but a read may have changed anything.
+  if (!parsed) return isRead(tokensOf(text)) ? readOfNamed(text, catalog) : ANYTHING
+  const { statements } = parsed
+  const lowering = new Lowering(numbered, parsed)
   if (statements.length !== 1)
     return { kind: 'several', plans: statements.map((s) => planOne(s, undefined, lowering, catalog)) }
   const [statement] = statements
@@ -121,13 +122,40 @@ function planSelect(query: Ast, text: string | undefined, lowering: Lowering, ca
     select = lowering.query(query)
   } catch (error) {
     if (!(error instanceof CannotLower)) throw error
-    // A read all the same, of anything.
-    return { kind: 'read', shape: READS_EVERYTHING, liveText: undefined, shareable: false }
+    return readOfNamed(lowering.text, catalog)
   }
   const plan = planRead(select, text, catalog, catalog.defaultSearchPath)
   if (!plan.liveText) return plan
   const { text: liveText, params } = SQLITE.bindParams(plan.liveText)
   return { ...plan, liveText, liveValues: params }
+}
+
+/** Whether a statement only reads: one `SELECT` or `VALUES`, under a `WITH` or not. */
+function isRead(tokens: Token[]): boolean {
+  const words = new Set(tokens.map((token) => token.word))
+  const reads = ['select', 'values', 'with'].includes(tokens[0]?.word ?? '')
+  return reads && !WRITING_WORDS.some((word) => words.has(word)) && tokens.slice(0, -1).every((t) => t.text !== ';')
+}
+
+const WRITING_WORDS = ['insert', 'update', 'delete', 'replace']
+
+/** A read the planner can't follow: any change to a table its text names counts, or to any table when it reads one the
+ *  catalog doesn't know. */
+function readOfNamed(text: string, catalog: Catalog): Plan {
+  const tokens = tokensOf(text)
+  const nameAt = (i: number) => foldAscii(nameOf(tokens[i]?.text ?? ''))
+  const isQuery = (i: number) => tokens[i + 1]?.word === 'as' && tokens[i + 2]?.text === '('
+  const queries = new Set(tokens.map((_, i) => (isQuery(i) ? nameAt(i) : undefined)))
+  const read = tokens.flatMap((token, i) => {
+    const relname = nameAt(i)
+    const isSource = ['from', 'join'].includes(tokens[i - 1]?.word ?? '') && token.text !== '('
+    return isSource || catalog.tables.has(`main.${relname}`) ? [relname] : []
+  })
+  // A table whose columns are named anew counts whole.
+  const fromClause = read
+    .filter((relname) => !queries.has(relname))
+    .map((relname) => ({ RangeVar: { relname, alias: { aliasname: relname, colnames: [] } } }))
+  return { ...planRead({ fromClause }, undefined, catalog, catalog.defaultSearchPath), shareable: false }
 }
 
 /** A write: its rows and those of its triggers and foreign keys are in the connection's change log, or, without one

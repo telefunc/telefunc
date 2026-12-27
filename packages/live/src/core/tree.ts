@@ -1,4 +1,4 @@
-export { names, unqualifiedName, walk, tablesIn, isAggregateCall, splitAnd, quote, sqlString }
+export { names, unqualifiedName, walk, tablesIn, isAggregateCall, splitAnd, byColumn, comparison, quote, sqlString }
 export type { Node, RangeVar }
 
 import { assert } from '../util/assert.js'
@@ -54,8 +54,65 @@ function isAggregateCall(call: Node, aggregates: ReadonlySet<string>): boolean {
 /** The conjuncts of `a AND b AND …`. */
 function splitAnd(node: Node | undefined): Node[] {
   if (!node) return []
-  if (node.BoolExpr?.boolop === 'AND_EXPR') return (node.BoolExpr.args as Node[]).flatMap(splitAnd)
-  return [node]
+  const tree = byColumn(node)
+  if (tree.BoolExpr?.boolop === 'AND_EXPR') return (tree.BoolExpr.args as Node[]).flatMap(splitAnd)
+  return [tree]
+}
+
+/** The orders that compare rows by their first columns that differ, each as those columns compare. */
+const STRICT: Record<string, string> = { '<': '<', '<=': '<', '>': '>', '>=': '>' }
+
+/** A comparison of rows as one of their columns: `(a, b) < (x, y)` as `a < x OR (a = x AND b < y)`. A list of values as
+ *  the comparisons with each: `(a, b) IN ((1, 2), (3, 4))`, or `x IN (VALUES (1), (2))`. Any other node as it is. */
+function byColumn(node: Node): Node {
+  const listed = node.SubLink && valuesListed(node.SubLink)
+  if (listed) return byColumn(comparison('AEXPR_IN', '=', node.SubLink.testexpr, { List: { items: listed } }))
+  const { kind, name, lexpr, rexpr } = node.A_Expr ?? {}
+  const left = lexpr?.RowExpr?.args as Node[] | undefined
+  if (!left) return node
+  const operator = names(name)[0] ?? ''
+  if (kind === 'AEXPR_IN') {
+    const any = joined(
+      'OR_EXPR',
+      (rexpr.List.items as Node[]).map((row) => byColumn(comparison('AEXPR_OP', '=', lexpr, row))),
+    )
+    return operator === '=' ? any : { BoolExpr: { boolop: 'NOT_EXPR', args: [any] } }
+  }
+  const right = rexpr?.RowExpr?.args as Node[] | undefined
+  if (kind !== 'AEXPR_OP' || right?.length !== left.length) return node
+  const compared = (each: string, i: number) => comparison('AEXPR_OP', each, left[i] ?? {}, right[i] ?? {})
+  if (operator === '=' || operator === '<>') {
+    const boolop = operator === '=' ? 'AND_EXPR' : 'OR_EXPR'
+    return joined(
+      boolop,
+      left.map((_, i) => compared(operator, i)),
+    )
+  }
+  const strict = STRICT[operator]
+  if (!strict) return node
+  const last = left.length - 1
+  let tree = compared(operator, last)
+  for (let i = last - 1; i >= 0; i--)
+    tree = joined('OR_EXPR', [compared(strict, i), joined('AND_EXPR', [compared('=', i), tree])])
+  return tree
+}
+
+/** The values of `testexpr IN (VALUES …)`, each a row or its one column. */
+function valuesListed({ subLinkType, testexpr, subselect, operName }: Node): Node[] | undefined {
+  const { valuesLists, sortClause, limitCount, limitOffset, withClause } = subselect.SelectStmt
+  if (subLinkType !== 'ANY_SUBLINK' || !testexpr || (operName && names(operName)[0] !== '=')) return undefined
+  if (!valuesLists || sortClause || limitCount || limitOffset || withClause) return undefined
+  return (valuesLists as Node[]).map(({ List: { items } }) =>
+    items.length === 1 ? items[0] : { RowExpr: { args: items } },
+  )
+}
+
+function joined(boolop: 'AND_EXPR' | 'OR_EXPR', args: Node[]): Node {
+  return { BoolExpr: { boolop, args } }
+}
+
+function comparison(kind: string, operator: string, lexpr: Node, rexpr: Node): Node {
+  return { A_Expr: { kind, name: [{ String: { sval: operator } }], lexpr, rexpr } }
 }
 
 /** `identifier` as a quoted SQL identifier. */

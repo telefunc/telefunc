@@ -118,6 +118,7 @@ function columnOf(
   const text = affinity === 'text'
   return {
     name,
+    ...(collation && { collation: quote(collation) }),
     // A column without affinity holds values of any storage class, which compare by class first.
     category: text ? 'S' : affinity === 'blob' ? 'X' : 'N',
     // Two columns compare as one type only with the same affinity and collation.
@@ -126,7 +127,7 @@ function columnOf(
     base: ['main', affinity],
     orderableText: true,
     // `RTRIM` and collations of the app's call different strings equal in ways the matcher doesn't reproduce.
-    deterministic: !text || collation === undefined || collation === 'binary' || nocase,
+    deterministic: !text || collation === 'binary' || nocase,
     ...(nocase && text ? { fold: 'ascii' as const } : {}),
     generated,
   }
@@ -210,7 +211,9 @@ function addForeignKeys(table: Table, keys: Key[], tables: Map<string, Table>): 
     const parent = tables.get(`main.${foldAscii(key.parent)}`)
     if (!parent) continue
     const parentColumn = key.column && (key.parentColumn ?? parent.primaryKey[0])
-    const columns = key.column && parentColumn ? { column: key.column, parentColumn } : {}
+    // A table whose definition can't be read doesn't tell how its keys compare.
+    const compares = [table, parent].every((t) => t.columns.every((c) => c.collation))
+    const columns = key.column && parentColumn && compares ? { column: key.column, parentColumn } : {}
     parent.referencedBy.push({ table: table.id, ...columns, onDelete: key.onDelete, onUpdate: key.onUpdate })
   }
 }
@@ -249,9 +252,9 @@ function tableOf(t: CatalogRow['tables'][number], definition: Definition | undef
   }
 }
 
-/** The collation of `column`: `unknown` when the definition can't be read. */
-function collationOf(definition: Definition | undefined, column: string): string {
-  if (!definition) return 'unknown'
+/** The collation of `column`; `undefined` when the definition can't be read. */
+function collationOf(definition: Definition | undefined, column: string): string | undefined {
+  if (!definition) return undefined
   if (definition.kind === 'virtual') return 'binary'
   return definition.collations.get(column) ?? 'binary'
 }
@@ -282,7 +285,7 @@ function definitionOf(sql: string | null): Definition | undefined {
   const conflictReplace = conflicts.includes('replace')
   const conflictFail = conflicts.includes('fail')
   if (words[1] === 'virtual') return { kind: 'virtual', conflictReplace, conflictFail }
-  const table = parseSqlite(sql)?.[0]?.CreateTable
+  const table = parseSqlite(sql)?.statements[0]?.CreateTable
   if (!table) return undefined
   const collations = new Map<string, string>()
   for (const column of table.columns as Ast[]) {
@@ -338,10 +341,11 @@ function readOfView(
   sql: string | null,
   catalog: Catalog,
 ): { alsoReads: TableSet; volatile: boolean; definition?: Node } {
-  const view = sql ? parseSqlite(sql)?.[0]?.CreateView : undefined
-  if (!sql || !view) return { alsoReads: 'all', volatile: true }
+  const parsed = sql && parseSqlite(sql)
+  const view = parsed && parsed.statements[0]?.CreateView
+  if (!view) return { alsoReads: 'all', volatile: true }
   try {
-    const query = new Lowering(sql).query(view.query)
+    const query = new Lowering(sql, parsed).query(view.query)
     const found = tablesIn(query).map((t) => catalog.find(t, catalog.defaultSearchPath))
     const tables = found.filter((t) => t !== undefined)
     const known = tables.length === found.length
@@ -359,7 +363,7 @@ function triggerOf(
   sql: string,
   catalog: Catalog,
 ): { events: ('insert' | 'update' | 'delete')[]; written: TableSet; replaced: TableSet } {
-  const trigger = parseSqlite(sql)?.[0]?.CreateTrigger
+  const trigger = parseSqlite(sql)?.statements[0]?.CreateTrigger
   const statements = trigger?.statements?.BeginEnd?.statements as Ast[] | undefined
   if (!statements) return { events: ['insert', 'update', 'delete'], written: 'all', replaced: 'all' }
   const events = (trigger.events as Ast[]).map((e) => variant(e)[0].toLowerCase() as 'insert' | 'update' | 'delete')
