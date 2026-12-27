@@ -9,6 +9,7 @@ import { CATALOG_QUERY, type CatalogRow } from './query.js'
 import { tablesReadBy } from './functionBodies.js'
 import { effectsOfFunctions, type Known } from './functionEffects.js'
 import { catalogOf, type CatalogStart } from './catalogOf.js'
+import { rowSecurityOf } from './rowSecurity.js'
 import { triggerAndRuleWrites } from './triggers.js'
 
 async function loadCatalog(query: (text: string) => Promise<string>): Promise<Catalog> {
@@ -20,7 +21,9 @@ async function loadCatalog(query: (text: string) => Promise<string>): Promise<Ca
   // the session that calls it: any schema's table may be meant.
   const { reads, writes, unreadDefaults } = functions
   const known: Known = { reads, writes, named: anySchema, catalog, unreadDefaults }
-  catalog.functionsSettingSession = effectsOfFunctions(row.functions, known)
+  const { settingSession, ofSession } = effectsOfFunctions(row.functions, known)
+  catalog.functionsSettingSession = settingSession
+  catalog.sessionFunctions = ofSession
   for (const t of row.tables) addWrites(t, { catalog, anySchema, functions })
   inherit(row.tables, catalog.tables)
   // A function's writes change what writing those tables changes, as a write of the app's does: what their triggers and
@@ -65,7 +68,8 @@ function addViewAndPolicyReads(
 ): void {
   const reads: string[] = []
   if (t.view) reads.push(t.view)
-  if (t.rls) for (const policy of t.policies ?? []) reads.push(`select 1 where ${policy}`)
+  for (const [, , , using, withCheck] of (t.rls && t.policies) || [])
+    for (const condition of [using, withCheck]) if (condition !== null) reads.push(`select 1 where ${condition}`)
   // Printed for the loading session: its `search_path` resolves them.
   const parsed = reads.map((sql) => parseStatements(sql))
   const named = (t: RangeVar) => catalog.named(t, catalog.defaultSearchPath)
@@ -74,7 +78,10 @@ function addViewAndPolicyReads(
   const writes = union(parsed.map((statements) => (statements ? writesOfCalls(statements, catalog) : 'all')))
   if (writes === 'all' || writes.size > 0) table.writes = writes
   const [view] = parsed
-  if (t.rls) table.policyColumns = columnsUsed(table, parsed)
+  if (t.rls) {
+    table.policyColumns = columnsUsed(table, parsed)
+    table.rowSecurity = rowSecurityOf(t, table)
+  }
   if (t.view && !t.barrier && view !== undefined) table.definition = qualified(view, catalog.defaultSearchPath, tables)
 }
 

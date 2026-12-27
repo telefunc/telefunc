@@ -84,6 +84,37 @@ describe('PGlite capture', () => {
     await pglite.close()
   })
 
+  it('refetches only the pages of the users whose row-level security policy sees the row written', async () => {
+    const pglite = await emptyPGlite()
+    livePostgresOf(pglite, {})
+    await pglite.exec(`create table notes (id int primary key, owner text);
+      insert into notes values (1, 'ada'), (2, 'bob');
+      create role member;
+      grant select on notes to member;
+      create function me() returns text language sql stable
+        return nullif(current_setting('app.user', true), '');`)
+    // As a migration of the app's, one statement after the other.
+    await pglite.query('alter table notes enable row level security')
+    await pglite.query('create policy own on notes for select to member using (owner = (select me()))')
+    const notesOf = (user: string) =>
+      liveRead(() =>
+        pglite.transaction(async (tx) => {
+          await tx.query('set local role member')
+          await tx.query("select set_config('app.user', $1, true)", [user])
+          return (await tx.query('select id from notes')).rows
+        }),
+      )
+    const [ada, bob] = [await notesOf('ada'), await notesOf('bob')]
+    expect([ada.sent, bob.sent]).toEqual([[{ id: 1 }], [{ id: 2 }]])
+    await written(pglite, "insert into notes values (3, 'bob')")
+    expect([ada.stale(), bob.stale()]).toEqual([0, 1])
+    // One moved from one user to the other reaches both.
+    const bobNow = await notesOf('bob')
+    await written(pglite, "update notes set owner = 'bob' where id = 1")
+    expect([ada.stale(), bobNow.stale()]).toEqual([1, 1])
+    await pglite.close()
+  })
+
   it('announces nothing a ROLLBACK TO undid, past 10,000 changes', async () => {
     const pglite = await emptyPGlite()
     await pglite.exec(

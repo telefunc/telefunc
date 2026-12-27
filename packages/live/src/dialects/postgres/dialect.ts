@@ -27,6 +27,7 @@ const POSTGRES: Dialect = {
   jsonArray: (expressions) => `to_json(ARRAY[${expressions.join(', ')}])::text`,
   jsonAgg: (expression) => `coalesce(to_json(array_agg(${expression})), '[]')::text`,
   operand: postgresOperand,
+  isText: isPostgresText,
 }
 
 /** `Dialect.operand()` on Postgres: the operand as the comparison casts it. */
@@ -34,12 +35,12 @@ function postgresOperand(
   expression: string,
   node: Node,
   comparison: Comparison,
-  catalog: Pick<Catalog, 'domainBases'>,
+  catalog: Pick<Catalog, 'domainBases' | 'sessionFunctions'>,
 ): string | undefined {
   const { as, form } = comparison
   if (form === 'nullness') return `CASE WHEN (${expression}) IS NULL THEN NULL ELSE '' END`
   if (form === 'pattern') return `(${expression})::text`
-  const type = typeOf(node)
+  const type = typeOf(node, catalog)
   if (form === 'list') {
     if (type && as && !isTypeOf(type, as, 1, catalog)) return undefined
     let array: string
@@ -70,12 +71,30 @@ function convertsTo({ names, dimensions }: OperandType, { base: [schema, name] }
 
 type OperandType = { names: string[]; dimensions: number }
 
-/** The type of a cast, or of a number or boolean constant, as Postgres reads it; `undefined` for an untyped operand,
- *  or an `ARRAY[…]` of them, which takes the type of what it's compared with. */
-function typeOf(node: Node): OperandType | undefined {
+/** `Dialect.isText()` on Postgres. */
+function isPostgresText(node: Node, catalog: Pick<Catalog, 'sessionFunctions'>): boolean {
+  const type = typeOf(node, catalog)
+  return type?.names.at(-1) === 'text' && type.dimensions === 0
+}
+
+/** The type of a cast, of a number or boolean constant, or of a value of the session's, as Postgres reads it;
+ *  `undefined` for an untyped operand, or an `ARRAY[…]` of them, which takes the type of what it's compared with. */
+function typeOf(node: Node, catalog: Pick<Catalog, 'sessionFunctions'>): OperandType | undefined {
   if (node.TypeCast) {
     const { names: typeNames, arrayBounds } = node.TypeCast.typeName
     return { names: names(typeNames), dimensions: (arrayBounds ?? []).length }
+  }
+  if (node.SQLValueFunction) return { names: ['name'], dimensions: 0 }
+  if (node.FuncCall) {
+    const name = names(node.FuncCall.funcname).at(-1) ?? ''
+    return { names: [...(catalog.sessionFunctions?.get(name) ?? ['text'])], dimensions: 0 }
+  }
+  if (node.A_Expr && names(node.A_Expr.name)[0] === '->>') return { names: ['text'], dimensions: 0 }
+  // `COALESCE`, `NULLIF` and `->` give the type of their first typed value.
+  const parts = (node.CoalesceExpr?.args ?? [node.A_Expr?.lexpr].filter(Boolean)) as Node[]
+  for (const part of parts) {
+    const type = typeOf(part, catalog)
+    if (type) return type
   }
   const constant = node.A_Const
   if (constant?.ival) return { names: ['int4'], dimensions: 0 }

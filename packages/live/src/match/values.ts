@@ -8,7 +8,7 @@ import { comparison, names, type Node } from '../core/tree.js'
 import { isOneFamily, isText, type HiddenValue, type ValueType } from '../core/types.js'
 import type { Row } from '../core/vocabulary.js'
 import type { Condition } from './condition.js'
-import { isConstant, type OperandValue, type Operands } from './operands.js'
+import type { OperandValue, Operands } from './operands.js'
 import { isTrue, mayBeTrue, TRUE } from './truth.js'
 
 /** Where a scalar's value comes from: a column of the row being tested, an operand of the read, or what the matcher
@@ -38,7 +38,7 @@ function valueOf(node: Node, scope: RowScope, comparison: Comparison = {}): Valu
     const column = scope.resolve(node)
     return column ? { kind: 'column', column } : UNKNOWN
   }
-  if (isConstant(node)) {
+  if (scope.operands.isConstant(node)) {
     const index = scope.operands.of(node, comparison)
     return index === undefined ? UNKNOWN : { kind: 'operand', index }
   }
@@ -79,12 +79,12 @@ function typeOf(value: Value): ValueType | undefined {
   return value.kind === 'computed' ? value.type : undefined
 }
 
-/** The type of constants alone: a list's of whole numbers, or of texts and parameters. */
+/** The type of constants alone: a list's of whole numbers, or of texts. */
 function constantType(nodes: Node[], { operands }: RowScope): ValueType | undefined {
   const { text, integer } = operands.catalog.constants
   const constants = nodes.filter((node) => !node.A_Const?.isnull)
   if (constants.length > 0 && constants.every((node) => node.A_Const?.ival)) return integer
-  return constants.every((node) => node.A_Const?.sval) ? text : undefined
+  return constants.every((node) => node.A_Const?.sval || operands.isText(node)) ? text : undefined
 }
 
 /** `arg COLLATE collation`. */
@@ -100,7 +100,7 @@ function collated({ arg, collname }: Node, scope: RowScope): Value | undefined {
 
 /** `nodes` as values of one type, theirs or, for constants alone, the constants'; `undefined` when they aren't. */
 function ofOneType(nodes: Node[], scope: RowScope): { type: ValueType; values: Value[] } | undefined {
-  const given = nodes.map((node) => (isConstant(node) ? undefined : valueOf(node, scope)))
+  const given = nodes.map((node) => (scope.operands.isConstant(node) ? undefined : valueOf(node, scope)))
   const types = given.flatMap((value) => (value && typeOf(value)) ?? [])
   const [as = constantType(nodes, scope)] = types
   if (!as || types.some((type) => !isOneFamily(type.base, as.base))) return undefined
@@ -156,7 +156,7 @@ function called(node: Node, scope: RowScope, form: Form): Value | undefined {
   const call = callOf(node)
   // One of the app's by that name may do anything.
   if (!call || catalog.functions.has(call.name)) return undefined
-  const given = call.args.map((arg) => (isConstant(arg) ? undefined : valueOf(arg, scope)))
+  const given = call.args.map((arg) => (scope.operands.isConstant(arg) ? undefined : valueOf(arg, scope)))
   const types = given.map((value, i) => {
     if (value) return typeOf(value)
     return call.args[i]?.A_Const?.ival && catalog.constants.integer

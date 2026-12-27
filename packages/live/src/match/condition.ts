@@ -1,4 +1,4 @@
-export { compileCondition, rowScope, inListCondition, arrayItems, allOf, EVERY_ROW, ANY_ROW }
+export { compileCondition, rowScope, inListCondition, arrayItems, allOf, anyOf, negated, EVERY_ROW, ANY_ROW }
 export { COMPARISONS, satisfies }
 export type { Condition }
 
@@ -10,7 +10,7 @@ import { byColumn, names } from '../core/tree.js'
 import { commonType, compareValues, likeable, sameValue, type HiddenValue, type ValueType } from '../core/types.js'
 import type { Row } from '../core/vocabulary.js'
 import { assert } from '../util/assert.js'
-import { isConstant, isOperand, type OperandValue, type Operands } from './operands.js'
+import type { OperandValue, Operands } from './operands.js'
 import { and, FALSE, mapTruth, not, NULL, or, TRUE, UNKNOWN, type Truth } from './truth.js'
 import { callOf, constantType, readValue, typeOf, valueOf, type RowScope, type Value } from './values.js'
 
@@ -106,7 +106,7 @@ function compileExpression({ kind, name, lexpr, rexpr }: Node, scope: RowScope):
     case 'AEXPR_OP_ALL': {
       if (!COMPARISONS.has(operator)) return ANY_ROW
       const isAny = kind === 'AEXPR_OP_ANY'
-      const items = arrayItems(rexpr)?.map((item) => compared(operator, item))
+      const items = arrayItems(rexpr, scope.operands)?.map((item) => compared(operator, item))
       if (!items) return comparisonWithList(lexpr, rexpr, { operator, isAny, scope })
       return isAny ? anyOf(items) : allOf(items)
     }
@@ -149,16 +149,18 @@ function negated(condition: Condition): Condition {
 /** The elements of `ARRAY[…]`, when each is an operand of one kind: as an `IN` list, each compares with the column as
  *  the array's element type does. Elements of several types make the array of a type they're cast to, which may
  *  compare as another type than each element (`ARRAY[1, 2.5]` is a `numeric[]`). */
-function arrayItems(node: Node): Node[] | undefined {
+function arrayItems(node: Node, operands: Operands): Node[] | undefined {
   const elements = node.A_ArrayExpr?.elements as Node[] | undefined
-  if (!elements?.every(isOperand)) return undefined
+  if (!elements?.every((element) => operands.isOperand(element))) return undefined
   const kinds = new Set(elements.filter((e) => !e.A_Const?.isnull).map(operandKind))
   return kinds.size <= 1 ? elements : undefined
 }
 
-/** A typed operand's type as written, or `untyped` for a parameter or a quoted constant. */
+/** A typed operand's type as written, or `untyped` for a parameter or a quoted constant; a value of the session's has a
+ *  kind of its own. */
 function operandKind(node: Node): string {
   if (node.TypeCast) return JSON.stringify([names(node.TypeCast.typeName.names), node.TypeCast.typeName.arrayBounds])
+  if (!node.ParamRef && !node.A_Const) return JSON.stringify(node)
   if (node.ParamRef || node.A_Const.sval) return 'untyped'
   const kind = Object.keys(node.A_Const).find((key) => key !== 'location')
   assert(kind !== undefined)
@@ -214,7 +216,7 @@ function sidesOf(
   rexpr: Node,
   scope: RowScope,
 ): { left: Value; right: Value; type: ValueType | undefined } {
-  const own = (node: Node) => (isConstant(node) ? undefined : valueOf(node, scope))
+  const own = (node: Node) => (scope.operands.isConstant(node) ? undefined : valueOf(node, scope))
   const [ownLeft, ownRight] = [own(lexpr), own(rexpr)]
   const [x, y] = [ownLeft && typeOf(ownLeft), ownRight && typeOf(ownRight)]
   const constant = constantType([lexpr, rexpr], scope)
@@ -244,7 +246,7 @@ function isDistinct(lexpr: Node, rexpr: Node, scope: RowScope): Condition {
 /** `lexpr operator ANY (rexpr)`, or `ALL`: an array of the row's, or a parameter read item by item. */
 function comparisonWithList(lexpr: Node, rexpr: Node, { operator, isAny, scope }: ListComparison): Condition {
   const { dialect } = scope.operands
-  const array = isOperand(rexpr) ? undefined : valueOf(rexpr, scope)
+  const array = scope.operands.isOperand(rexpr) ? undefined : valueOf(rexpr, scope)
   const element = array && typeOf(array)?.element
   const value = valueOf(lexpr, scope, { as: element })
   const own = typeOf(value)

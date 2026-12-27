@@ -1,10 +1,10 @@
 export { analyzeSelect }
 
-import { readsOfCalls, type Column } from '../core/catalog.js'
+import { readsOfCalls, type Column, type Table } from '../core/catalog.js'
 import { names, splitAnd, unqualifiedName, walk, type Node, type RangeVar } from '../core/tree.js'
 import { assert } from '../util/assert.js'
 import { addAlsoReads, readsAny, readsEverything, readsTable } from './alsoReads.js'
-import { ANY_ROW, EVERY_ROW } from './condition.js'
+import { ANY_ROW, EVERY_ROW, type Condition } from './condition.js'
 import { applyFilters, markReferenced, referencesAll, resolveColumn, usingEquality, type Filter } from './filters.js'
 import {
   asInnerJoins,
@@ -19,14 +19,16 @@ import {
   type OuterJoin,
 } from './outerJoins.js'
 import type { Analysis, Edge, Scope, Scoped } from './readShape.js'
+import { rowSecurityCondition } from './rowSecurity.js'
 import { filterBySubquery, filteringSublink } from './subqueryFilters.js'
 
 /** `top`: the outer `SELECT`, whose tables' rows are the result's. `outputOnly`: a subquery that only fills columns of
  *  the outer rows. */
 type Flags = { top: boolean; outputOnly: boolean }
 
-/** `pulledUp`: a subquery read as its table, whose select list only names columns for the statement around it to use. */
-type SelectFlags = Flags & { pulledUp?: boolean }
+/** `pulledUp`: a subquery read as its table, whose select list only names columns for the statement around it to use;
+ *  `ofView`: a view's query. */
+type SelectFlags = Flags & { pulledUp?: boolean; ofView?: boolean }
 
 /** What a scope's `FROM` items add besides its tables: the conditions of their joins, and the subqueries to analyze
  *  once the scope's own tables are known. `select`: the `SELECT` of the scope. */
@@ -52,6 +54,7 @@ function analyzeSelect(
 ): Scope | undefined {
   const { outputOnly } = flags
   const scope = scopeIn(analyzeCtes(stmt, parent, analysis, { outputOnly }), { outputOnly })
+  if (flags.ofView) scope.inView = true
   if (stmt.op && stmt.op !== 'SETOP_NONE') {
     // spellcheck-ignore: `larg` and `rarg` are the parse tree's names
     analyzeSelect(stmt.larg, scope, analysis, { top: false, outputOnly: flags.outputOnly })
@@ -98,7 +101,8 @@ function analyzeSelect(
 }
 
 function scopeIn(parent: Scope | undefined, { outputOnly }: { outputOnly: boolean }): Scope {
-  return { parent, aliases: new Map(), opaque: new Set(), outputOnly, edges: [] }
+  const inView = parent?.inView ?? false
+  return { parent, aliases: new Map(), opaque: new Set(), outputOnly, inView, edges: [] }
 }
 
 /** The scope around `stmt` with its `WITH` queries in it, each in a scope of its own inside the one before, whose name
@@ -261,7 +265,7 @@ function addTable(rv: RangeVar, nullable: boolean, from: FromItems): Scoped[] {
     scope.opaque.add(name)
     return []
   }
-  const view = table.definition && pullUp(table.definition, undefined, from)
+  const view = table.definition && pullUp(table.definition, undefined, from, { ofView: true })
   if (view) {
     view.isView = true
     // Read for the functions its definition calls: whether they're volatile or write (`Table.volatile`, `writes`).
@@ -274,7 +278,7 @@ function addTable(rv: RangeVar, nullable: boolean, from: FromItems): Scoped[] {
     table,
     columns: table.column,
     nullable,
-    condition: table.policyColumns ? ANY_ROW : EVERY_ROW,
+    condition: seenRows(table, from),
     routes: [],
     referenced: new Set(table.policyColumns),
     role: flags.top ? 'top' : 'other',
@@ -284,6 +288,14 @@ function addTable(rv: RangeVar, nullable: boolean, from: FromItems): Scoped[] {
   }
   analysis.aliases.push(alias)
   return addAlias(alias, { name, nullable }, from)
+}
+
+/** Which rows of `table` a read sees: those its row-level security lets it. Read through a view, the policies of the
+ *  view's owner apply, and `FOR UPDATE` those for an `UPDATE` too: any row may be hidden then. */
+function seenRows({ rowSecurity, column }: Table, { select, scope, analysis }: FromItems): Condition {
+  if (!rowSecurity) return EVERY_ROW
+  if (scope.inView || select.lockingClause) return ANY_ROW
+  return rowSecurityCondition(rowSecurity, column, analysis.operands)
 }
 
 /** The table of an item of the scope's `FROM`, by the item's name: its rows are the outer rows' when the item lists
@@ -443,9 +455,19 @@ function addPulledUp(
 
 /** The table of a subquery of `filtersOneTable()`, analyzed in `parent`: its rows are rows of its table, so a condition
  *  on its columns is one on the table's. `undefined` when it only filters no table, or names two columns alike. */
-function pullUp(select: Node, parent: Scope | undefined, { analysis, flags }: FromItems): Scoped | undefined {
+function pullUp(
+  select: Node,
+  parent: Scope | undefined,
+  { analysis, flags }: FromItems,
+  { ofView = false } = {},
+): Scoped | undefined {
   if (!filtersOneTable(select)) return undefined
-  const scope = analyzeSelect(select, parent, analysis, { top: false, outputOnly: flags.outputOnly, pulledUp: true })
+  const scope = analyzeSelect(select, parent, analysis, {
+    top: false,
+    outputOnly: flags.outputOnly,
+    pulledUp: true,
+    ofView,
+  })
   assert(scope)
   const [alias] = scope.aliases.values()
   if (!alias) return undefined

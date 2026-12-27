@@ -6,7 +6,7 @@ import { isAggregateCall, names, splitAnd, walk, type Node } from '../../core/tr
 import { compareAlike, extremeType, hasCanonicalText } from '../../core/types.js'
 import { COMPARISONS } from '../condition.js'
 import { sqlOf } from '../filters.js'
-import { isOperand, type Operands } from '../operands.js'
+import type { Operands } from '../operands.js'
 import type { Alias } from '../readShape.js'
 import { countsQuery } from './countsQuery.js'
 import type { GroupsShape, Measure, SetSource, SetTree, TallyShape, Test } from './shape.js'
@@ -181,7 +181,8 @@ function havingOf(select: Node, read: GroupedRead, operands: Operands): Test[] |
     const expr = conjunct.A_Expr
     const operator = expr?.kind === 'AEXPR_OP' ? names(expr.name)[0] : undefined
     const aggregate = expr && aggregateOf(expr.lexpr, read)
-    if (!aggregate || operator === undefined || !COMPARISONS.has(operator) || !isOperand(expr.rexpr)) return undefined
+    if (!aggregate || operator === undefined || !COMPARISONS.has(operator) || !operands.isOperand(expr.rexpr))
+      return undefined
     const operand = operands.of(expr.rexpr, { as: typeOf(aggregate), form: 'computed' })
     if (operand === undefined) return undefined
     having.push({ measure: measureOf(aggregate, operand, read.measures), operator, operand })

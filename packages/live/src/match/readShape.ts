@@ -171,6 +171,8 @@ type Scope = {
   /** The `WITH` query this scope names to those in it; `select`: one that only filters a table. */
   cte?: { name: string; select?: Node | undefined }
   outputOnly: boolean
+  /** In a view's query, which reads its tables as the view's owner. */
+  inView: boolean
   /** Equalities tying an alias of this scope to another, of this scope or an outer one. */
   edges: Edge[]
 }

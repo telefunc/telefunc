@@ -7,7 +7,7 @@ import type { Column } from '../core/catalog.js'
 import { comparison, names, quote, unqualifiedName, walk, type Node } from '../core/tree.js'
 import { compareAlike } from '../core/types.js'
 import { allOf, arrayItems, compileCondition, inListCondition } from './condition.js'
-import { isOperand, type Operands } from './operands.js'
+import type { Operands } from './operands.js'
 import { assert } from '../util/assert.js'
 import type { Edge, Route, Scope, Scoped } from './readShape.js'
 
@@ -244,7 +244,8 @@ function routeOf(conjunct: Node, resolve: (ref: Node) => Column | undefined, ope
   const column = resolve(expr.lexpr)
   if (!column) return undefined
   // The operands the condition compares with: routes key the values Postgres gave them.
-  const operand = (node: Node, form?: 'list') => (isOperand(node) ? operands.of(node, { as: column, form }) : undefined)
+  const operand = (node: Node, form?: 'list') =>
+    operands.isOperand(node) ? operands.of(node, { as: column, form }) : undefined
   if (expr.kind === 'AEXPR_OP') {
     const index = operand(expr.rexpr)
     return index === undefined
@@ -253,7 +254,7 @@ function routeOf(conjunct: Node, resolve: (ref: Node) => Column | undefined, ope
   }
   let items: Node[] | undefined
   if (expr.kind === 'AEXPR_IN') items = expr.rexpr.List?.items
-  else if (expr.kind === 'AEXPR_OP_ANY') items = arrayItems(expr.rexpr)
+  else if (expr.kind === 'AEXPR_OP_ANY') items = arrayItems(expr.rexpr, operands)
   if (items) {
     const indexes = items.map((item) => operand(item)).filter((index) => index !== undefined)
     if (indexes.length < items.length) return undefined

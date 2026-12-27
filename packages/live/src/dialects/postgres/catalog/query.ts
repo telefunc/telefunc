@@ -52,7 +52,11 @@ type CatalogRow = {
       labels: string[] | null,
     ][]
     primaryKey: string[] | null
-    policies: string[] | null
+    /** Its row-level security policies: the command each is for (`*`: any), the roles it is for, none for every role, and
+     *  its `USING` and `WITH CHECK`. */
+    policies:
+      | [command: string, permissive: boolean, roles: string[], using: string | null, withCheck: string | null][]
+      | null
     /** Its triggers: the events each fires on (`pg_trigger.tgtype`), its function's language and `CREATE FUNCTION`. */
     triggers: [type: number, language: string, definition: string][] | null
     /** Its rules: the event each fires on (`pg_rewrite.ev_type`), and its `CREATE RULE`. */
@@ -82,6 +86,7 @@ type FunctionRow = {
   language: string
   /** Its `CREATE FUNCTION`, in SQL or PL/pgSQL. */
   definition: string | null
+  returns: [schema: string, type: string]
   support: SupportFunction[] | null
 }
 
@@ -122,6 +127,8 @@ select json_build_object(
       'inputCount', p.pronargs, 'variadic', p.provariadic <> 0, 'language', l.lanname,
       'definition', case when l.lanname = 'plpgsql' or l.lanname = 'sql' and p.prokind in ('f', 'p')
         then pg_get_functiondef(p.oid) end,
+      'returns', (select json_build_array(tn.nspname, t.typname) from pg_type t join pg_namespace tn on tn.oid = t.typnamespace
+        where t.oid = p.prorettype),
       'support', (select json_agg(json_build_object('name', s.proname,
           'ownC', sn.nspname = 'pg_catalog' and sl.lanname in ('internal', 'c'), 'volatile', s.provolatile = 'v'))
         from pg_aggregate a
@@ -162,7 +169,8 @@ select json_build_object(
       cross join unnest(i.indkey) with ordinality k(attnum, ord)
       join pg_attribute a on a.attrelid = i.indrelid and a.attnum = k.attnum
       where i.indrelid = c.oid and i.indisprimary),
-    'policies', (select json_agg(concat_ws(' and ', pg_get_expr(p.polqual, p.polrelid), pg_get_expr(p.polwithcheck, p.polrelid)))
+    'policies', (select json_agg(json_build_array(p.polcmd, p.polpermissive, array_remove(p.polroles, 0::oid)::text[],
+        pg_get_expr(p.polqual, p.polrelid), pg_get_expr(p.polwithcheck, p.polrelid)))
       from pg_policy p where p.polrelid = c.oid),
     'triggers', (select json_agg(json_build_array(tg.tgtype, l.lanname, pg_get_functiondef(pr.oid))) from pg_trigger tg
       join pg_proc pr on pr.oid = tg.tgfoid join pg_language l on l.oid = pr.prolang

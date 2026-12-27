@@ -1,5 +1,17 @@
 export { accessAnswered, accessOf, callsVolatile, isRowsRead, readsOfCalls, writesOfCalls, union }
-export type { Access, AccessRow, Catalog, RoleAccess, Column, Table, ForeignKey, SnapshotPer, Write, Written }
+export type {
+  Access,
+  AccessRow,
+  Catalog,
+  RoleAccess,
+  Column,
+  Table,
+  ForeignKey,
+  RowSecurity,
+  SnapshotPer,
+  Write,
+  Written,
+}
 
 import type { Dialect } from './dialect.js'
 import type { Constants } from './functions.js'
@@ -54,6 +66,8 @@ type Table = {
   /** Postgres: the columns its row-level security policies decide by: a row matching a read's conditions may still be
    *  hidden from it. `undefined` without row-level security. */
   policyColumns?: ReadonlySet<string>
+  /** Postgres: its row-level security: which of its rows a read sees. `undefined` without. */
+  rowSecurity?: RowSecurity
   /** What each kind of write to this table also changes: the tables its triggers write. Every table (`'all'`) when the
    *  catalog can't name them: a rule, a column default or a trigger calling a function of the app's, SQL a trigger
    *  builds at run time, a view's tables. */
@@ -87,6 +101,13 @@ type Table = {
   virtual?: boolean
 }
 
+/** The policies deciding which rows of a table a `SELECT` sees: those one of the `permissive` ones lets it see, and each
+ *  of the others. `active`: SQL telling whether they apply to the role asking. */
+type RowSecurity = { active: string; policies: RowPolicy[] }
+
+/** `applies`: SQL telling whether it applies to the role asking; `using`: its condition on a row. */
+type RowPolicy = { permissive: boolean; applies: string; using: Node }
+
 /** `table.column` references the parent's `parentColumn`; on a parent's delete or key update the child rows are
  *  deleted (`CASCADE`) or set to `NULL` or their default. */
 type ForeignKey = { table: string; column?: string; parentColumn?: string; onDelete: string; onUpdate: string }
@@ -119,6 +140,10 @@ type Catalog = {
   /** The functions of `writingFunctions` a call of which may change its session's settings (`SET`, `set_config()`):
    *  their body, or that of a function they call, does, or can't be read. */
   functionsSettingSession: Set<string>
+  /** Postgres: the functions whose value the settings of the session, its role and their arguments decide (Supabase's
+   *  `auth.uid()`), with the type each returns: every function of that name reads no table and calls no other function
+   *  than `current_setting()` and these. */
+  sessionFunctions?: ReadonlyMap<string, readonly [schema: string, type: string]>
   /** Postgres: the procedures that may commit on their way, or call one that does. */
   committingProcedures?: Set<string>
   /** The tables a call of a function of `writingFunctions` changes, when its body tells: those it writes, and those

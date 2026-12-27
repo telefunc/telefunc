@@ -52,8 +52,10 @@ type Dialect = {
     expression: string,
     node: Node,
     comparison: Comparison,
-    catalog: Pick<Catalog, 'domainBases'>,
+    catalog: Pick<Catalog, 'domainBases' | 'sessionFunctions'>,
   ): string | undefined
+  /** Postgres: whether an operand is a `text` as written: `'a'::text`, `current_setting(…)`. */
+  isText?(node: Node, catalog: Pick<Catalog, 'sessionFunctions'>): boolean
 }
 
 /** How a predicate compares an operand: with a value of `as`'s type, as a `LIKE` pattern, element by element
