@@ -54,7 +54,7 @@ export default defineConfig({
 })
 ```
 
-If your app has a `wrangler.jsonc`, `npx cf migrate` turns it into this file. With Vike, keep it for now, together with `@cloudflare/vite-plugin@1`: Vike [doesn't work with version 2 yet](https://github.com/vikejs/vike/issues/3902). There you declare the Durable Object with `{ "tag": "v1", "new_sqlite_classes": ["TelefuncDurableObject"] }` in `migrations`, under a tag you haven't used yet.
+If your app has a `wrangler.jsonc`, `npx cf migrate` turns it into this file. With Vike, keep it for now, together with `@cloudflare/vite-plugin@1`: Vike [doesn't work with version 2 yet](https://github.com/vikejs/vike/issues/3902). If your `wrangler.jsonc` doesn't declare the Durable Object yet, add `{ "tag": "v1", "new_sqlite_classes": ["TelefuncDurableObject"] }` to `migrations`, with a tag you haven't used yet.
 
 Build the Worker with Telefunc's Vite plugin and Cloudflare's [Vite plugin](https://developers.cloudflare.com/workers/vite-plugin/):
 
