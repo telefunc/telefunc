@@ -18,7 +18,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import { boolean, integer, type PgDatabase, pgTable, serial, text } from 'drizzle-orm/pg-core'
 import { drizzle as drizzlePostgresJs, type PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import * as sqliteCore from 'drizzle-orm/sqlite-core'
-import { Kysely, PostgresDialect, type QueryResult, sql } from 'kysely'
+import { Kysely, PostgresDialect, type QueryResult, sql, type Transaction } from 'kysely'
 import pg from 'pg'
 import postgresJs from 'postgres'
 import postgresJs3 from 'postgres3'
@@ -203,7 +203,7 @@ async function drizzleSqliteReads() {
 type DB = { todos: Todo }
 const unwrappedKdb = new Kysely<DB>({ dialect: new PostgresDialect({ pool }) })
 const kdb = liveKysely(unwrappedKdb, pool)
-takes<typeof unwrappedKdb>(kdb)
+same<typeof kdb, Kysely<DB>>(true)
 liveKysely(unwrappedKdb, postgresJs('postgres://localhost/app'))
 liveKysely(unwrappedKdb, postgresJs3('postgres://localhost/app'))
 kyselyOnSqlite.liveKysely(unwrappedKdb, d1)
@@ -226,25 +226,23 @@ async function kyselyReads() {
   const raw = await sql<{ id: number }>`select id from todos`.execute(kdb).live()
   same<typeof raw, Live<QueryResult<{ id: number }>>>(true)
   // Without `.live()`, typed as Kysely types it.
-  const [plain, unwrapped] = [kdb.selectFrom('todos'), unwrappedKdb.selectFrom('todos')]
+  const plain = kdb.selectFrom('todos')
   const plainRows = await plain.select('id').execute()
-  const unwrappedRows = await unwrapped.select('id').execute()
-  same<typeof plainRows, typeof unwrappedRows>(true)
+  same<typeof plainRows, { id: number }[]>(true)
   const plainFirst = await plain.leftJoin('todos as t', 't.id', 'todos.id').select('t.text').executeTakeFirst()
-  const unwrappedFirst = await unwrapped.leftJoin('todos as t', 't.id', 'todos.id').select('t.text').executeTakeFirst()
-  same<typeof plainFirst, typeof unwrappedFirst>(true)
+  same<typeof plainFirst, { text: string | null } | undefined>(true)
   const plainRaw = await sql<{ id: number }>`select id from todos`.execute(kdb)
   same<typeof plainRaw, QueryResult<{ id: number }>>(true)
   const inTransaction = await kdb
     .transaction()
     .execute((tx) => sql<{ id: number }>`select id from todos`.execute(tx).live())
   same<typeof inTransaction, Live<QueryResult<{ id: number }>>>(true)
-  // @ts-expect-error `.live()` on a Kysely that `liveKysely()` didn't wrap.
-  await unwrappedKdb.selectFrom('todos').selectAll().execute().live()
-  // @ts-expect-error Nor its `executeTakeFirst()`.
-  await unwrappedKdb.selectFrom('todos').selectAll().executeTakeFirst().live()
-  // @ts-expect-error Nor raw SQL.
-  await sql<{ id: number }>`select id from todos`.execute(unwrappedKdb).live()
+  // The app's own functions take the wrapped database and its transactions.
+  const todosOf = (db: Kysely<DB>) => db.selectFrom('todos').selectAll().execute().live()
+  const deleteTodo = (tx: Transaction<DB>, id: number) => tx.deleteFrom('todos').where('id', '=', id).execute()
+  const todos = await todosOf(kdb)
+  same<typeof todos, Live<Todo[]>>(true)
+  await kdb.transaction().execute((tx) => deleteTodo(tx, 1))
 }
 
 // ── Prisma 8 ──
