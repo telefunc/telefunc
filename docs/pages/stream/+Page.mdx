@@ -62,7 +62,7 @@ Pass a function as an argument. Your server calls it, and it runs in the browser
 export async function onImport(file: File, onProgress: (rowCount: number) => void) {
   let rowCount = 0
   for await (const row of readRows(file)) {
-    await db.insert(customers).values(row)
+    await db.orm.public.Customer.create(row)
     onProgress(++rowCount)
   }
 }

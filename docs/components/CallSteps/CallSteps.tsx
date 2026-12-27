@@ -17,7 +17,7 @@ const steps = [
   {
     isServer: true,
     title: 'Telefunc checks the arguments, and runs your function',
-    code: "db.insert(todos).values({ text: 'Buy milk' })",
+    code: "db.orm.public.Todo.create({ text: 'Buy milk' })",
   },
   {
     isServer: true,

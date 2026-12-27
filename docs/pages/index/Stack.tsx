@@ -56,8 +56,8 @@ const stack = [
   {
     title: 'Your database',
     tools: [
-      { name: 'Drizzle', href: '/live', icon: iconDrizzle },
       { name: 'Prisma', href: '/live', icon: iconPrisma },
+      { name: 'Drizzle', href: '/live', icon: iconDrizzle },
       { name: 'Kysely', href: '/live', icon: iconKysely },
       { name: 'PostgreSQL', href: '/live#1-install-it', icon: iconPostgres },
       { name: 'SQLite', href: '/live#1-install-it', icon: iconSqlite },

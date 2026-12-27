@@ -29,7 +29,7 @@ type Presence = { cursor?: { x: number; y: number } }
 
 export async function onGetLobby() {
   const room = await Room.getOrCreate<RoomMeta, MemberMeta, Message, Presence>('lobby')
-  Room.allow(room, { join: true, publish: true, presence: true })
+  Room.allow(room, { join: true, publish: true, presence: true, meta: true })
   return room
 }
 ```
@@ -121,7 +121,7 @@ export async function onJoinChat(roomId: string) {
 
 The browser gets `room` and `me`, and can use them right away. Each permission is `true`, or a function that returns `true` for what's allowed. There are five: `join`, `publish`, `send`, `meta` and `presence`. See <Link href="/room-methods#room-allow-permissions" />.
 
-<Warning>Check permissions with `identity`, which your server sets. A page that's allowed to `join` chooses its own `meta`.</Warning>
+<Warning>Check permissions with `identity`, which your server sets. A page that's allowed `meta` chooses its own.</Warning>
 
 ## Send a private message
 

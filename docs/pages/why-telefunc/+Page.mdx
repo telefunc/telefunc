@@ -10,7 +10,7 @@ import { getSignedInUser } from './getSignedInUser'
 
 export async function onCompleteAll() {
   const user = getSignedInUser()
-  await db.update(todos).set({ isDone: true }).where(eq(todos.userId, user.id))
+  await db.orm.public.Todo.where({ userId: user.id }).updateAll({ isDone: true })
 }
 ```
 
@@ -29,7 +29,7 @@ import { onCompleteAll } from './TodoList.telefunc'
 
 ## Types from your table to your component
 
-The function's return type is the type your component gets. With a query builder such as [Drizzle](https://orm.drizzle.team) or [Kysely](https://kysely.dev), rename a column and your editor shows every component that used it.
+The function's return type is the type your component gets. With [Prisma](https://www.prisma.io/docs/orm), [Drizzle](https://orm.drizzle.team) or [Kysely](https://kysely.dev), rename a column and your editor shows every component that used it.
 
 ## Your server's own tools
 

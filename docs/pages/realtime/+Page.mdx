@@ -16,12 +16,12 @@ Your list comes from a database query. End it with `.live()`:
 
 export async function onLoad() {
   const user = getSignedInUser()
-  return await db.select().from(todos).where(eq(todos.userId, user.id)).live() // [!code highlight]
+  return await db.orm.public.Todo.where({ userId: user.id }).live() // [!code highlight]
 }
 
 export const onNewTodo = shield(Text, async (text) => {
   const user = getSignedInUser()
-  await db.insert(todos).values({ text, userId: user.id })
+  await db.orm.public.Todo.create({ text, userId: user.id })
 })
 ```
 

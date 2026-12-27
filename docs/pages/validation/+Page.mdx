@@ -38,7 +38,7 @@ const Text = z.string().trim().min(1).max(200)
 
 export const onNewTodo = shield(Text, async (text) => { // [!code highlight]
   const user = getSignedInUser()
-  await db.insert(todos).values({ text, userId: user.id })
+  await db.orm.public.Todo.create({ text, userId: user.id })
 })
 ```
 :::
@@ -56,7 +56,7 @@ const Text = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(200))
 
 export const onNewTodo = shield(Text, async (text) => { // [!code highlight]
   const user = getSignedInUser()
-  await db.insert(todos).values({ text, userId: user.id })
+  await db.orm.public.Todo.create({ text, userId: user.id })
 })
 ```
 :::
@@ -74,7 +74,7 @@ const Text = type('string.trim').to('1 <= string <= 200')
 
 export const onNewTodo = shield(Text, async (text) => { // [!code highlight]
   const user = getSignedInUser()
-  await db.insert(todos).values({ text, userId: user.id })
+  await db.orm.public.Todo.create({ text, userId: user.id })
 })
 ```
 :::

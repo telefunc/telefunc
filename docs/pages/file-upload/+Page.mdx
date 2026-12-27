@@ -14,7 +14,7 @@ export async function onUpload(file: File, description: string) {
   // Choose the file name yourself: `file.name` comes from the browser
   const path = `./uploads/${crypto.randomUUID()}`
   await writeFile(path, file.stream())
-  await db.insert(uploads).values({ path, name: file.name, description })
+  await db.orm.public.Upload.create({ path, name: file.name, description })
 }
 ```
 

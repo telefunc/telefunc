@@ -2,7 +2,7 @@ import { Link } from '@brillout/docpress'
 
 End a database query with `.live()`, and every screen that shows it stays up to date. When something writes to your database, Telefunc finds the screens whose rows changed, and they load again.
 
-It works with Drizzle, Kysely and Prisma 8. Your database can be Postgres 17 or later (`pg`, `postgres.js`, PGlite), or SQLite (`better-sqlite3`, `bun:sqlite`, a local `@libsql/client`, Cloudflare D1).
+It works with [Prisma 8](https://www.prisma.io/docs/orm), [Drizzle](https://orm.drizzle.team) and [Kysely](https://kysely.dev). Your database can be Postgres 17 or later (`pg`, `postgres.js`, PGlite), or SQLite (`node:sqlite` with Prisma; `better-sqlite3`, `bun:sqlite`, a local `@libsql/client` or Cloudflare D1 with the others).
 
 With another database, tell the open pages yourself: return a <Link href="/channel#new-broadcastchannel">`BroadcastChannel`</Link>, publish to it after each write, and load the list again when a message arrives.
 
@@ -18,32 +18,40 @@ Do this once, where your app creates it. Import from the entry for your ORM and 
 
 | | Postgres | SQLite |
 |---|---|---|
+| Prisma 8 | `@telefunc/live/prisma/postgres` | `@telefunc/live/prisma/sqlite` (Prisma's SQLite support is in early access) |
 | Drizzle | `@telefunc/live/drizzle/postgres` | `@telefunc/live/drizzle/sqlite` |
 | Kysely | `@telefunc/live/kysely/postgres` | `@telefunc/live/kysely/sqlite` |
-| Prisma | `@telefunc/live/prisma/postgres` | `@telefunc/live/prisma/sqlite` |
 
-```ts
-// database.ts
+With Prisma 8, `prisma orm init` made a `db.ts` for you. Change it to create the `pg` pool yourself, and give that pool to `postgres()` and `livePrisma()`:
+
+```ts ts-only
+// src/prisma/db.ts
 // Environment: server
 
-import { drizzle } from 'drizzle-orm/node-postgres'
-import { liveDrizzle } from '@telefunc/live/drizzle/postgres'
+import postgres from '@prisma/orm-postgres/runtime'
+import { contractFromJson } from '@prisma/orm-postgres/static'
+import { livePrisma } from '@telefunc/live/prisma/postgres'
 import pg from 'pg'
+import type { Contract } from './contract.d.js'
+import contractJson from './contract.json' with { type: 'json' }
 
-export const db = liveDrizzle(drizzle({ client: new pg.Pool({ connectionString }) }))
+const contract = contractFromJson<Contract>(contractJson)
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
+
+export const db = livePrisma(postgres({ contract, pg: pool }), pool) // [!code highlight]
 ```
 
 The others look like this:
 
 ```ts
-// Drizzle on SQLite
+// Prisma 8 on SQLite
+livePrisma(sqlite({ contract, path: 'app.db' }), 'app.db')
+// Drizzle
+liveDrizzle(drizzle({ client: pool }))
 liveDrizzle(drizzle({ client: new SQLite('app.db') }))
 // Kysely
 liveKysely(new Kysely<Database>({ dialect: new PostgresDialect({ pool }) }), pool)
 liveKysely(new Kysely<Database>({ dialect: new SqliteDialect({ database }) }), database)
-// Prisma 8
-livePrisma(postgres({ contract, pg: pool }), pool)
-livePrisma(sqlite({ contract, path: 'app.db' }), 'app.db')
 ```
 
 ## 3. Return a live query
@@ -53,20 +61,18 @@ livePrisma(sqlite({ contract, path: 'app.db' }), 'app.db')
 // Environment: server
 
 import { Abort, getContext } from 'telefunc'
-import { eq } from 'drizzle-orm'
-import { db } from './database'
-import { todos } from './schema'
+import { db } from './prisma/db'
 
 export async function onGetTodos() {
   const { user } = getContext()
   if (!user) throw Abort()
-  return await db.select().from(todos).where(eq(todos.userId, user.id)).live() // [!code highlight]
+  return await db.orm.public.Todo.where({ userId: user.id }).live() // [!code highlight]
 }
 
 export async function onAddTodo(text: string) {
   const { user } = getContext()
   if (!user) throw Abort()
-  await db.insert(todos).values({ userId: user.id, text })
+  await db.orm.public.Todo.create({ userId: user.id, text })
 }
 ```
 
@@ -74,21 +80,22 @@ export async function onAddTodo(text: string) {
 
 A live telefunction runs again whenever its data changes, so keep it read-only. Use separate telefunctions to write data or create <Link href="/channel">channels</Link> and <Link href="/room">rooms</Link>.
 
-With Kysely and Prisma 8, `.live()` goes at the end too:
+Write `.live()` where you would write `.all()`. It also works after `.include()`, `.orderBy()` and `.limit()`. With Drizzle and Kysely, it goes at the end too:
 
 ```ts
-// Kysely
-await db.selectFrom('todos').selectAll().where('userId', '=', user.id).live()
-// Prisma 8 on Postgres
-await db.orm.public.Todo.where({ userId: user.id }).live()
 // Prisma 8 on SQLite
 await db.orm.Todo.where({ userId: user.id }).live()
+// Drizzle
+await db.select().from(todos).where(eq(todos.userId, user.id)).live()
+// Kysely
+await db.selectFrom('todos').selectAll().where('userId', '=', user.id).live()
 ```
+
+With Drizzle, use `db.select()`. `db.query` has no `.live()`.
 
 ## 4. Show it
 
 With [TanStack Query](https://tanstack.com/query), wrap your function with `watch()`. This is React, and it's the same in Vue, Solid, Svelte and Angular. If TanStack Query is new to your app, follow its [short setup](https://tanstack.com/query/latest/docs/framework/react/quick-start) first.
-
 
 ```tsx
 // TodoList.tsx
@@ -136,13 +143,14 @@ Combine them with `derived()`. The browser loads the result again when any of th
 
 import { Abort, getContext } from 'telefunc'
 import { derived } from '@telefunc/live'
+import { db } from './prisma/db'
 
 export async function onGetTodoList() {
   const { user } = getContext()
   if (!user) throw Abort()
   const [todoRows, userRows] = await Promise.all([
-    db.select().from(todos).where(eq(todos.userId, user.id)).live(),
-    db.select().from(users).where(eq(users.id, user.id)).live(),
+    db.orm.public.Todo.where({ userId: user.id }).live(),
+    db.orm.public.User.where({ id: user.id }).live(),
   ])
   return derived(() => ({ todos: todoRows.data, user: userRows.data[0] }))
 }
@@ -152,15 +160,58 @@ export async function onGetTodoList() {
 
 Every write that goes through the database you wrapped. A migration, `psql` or another app writes past it, so screens don't update for those.
 
-With Drizzle, `.live()` goes at the end of `db.select()`. It isn't available on `db.query`.
-
 ## Put it online
 
 With several servers, add <Link href="/redis">Redis</Link> and <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>.
 
 ### Cloudflare Workers
 
-Follow <Link href="/stream/cloudflare">Cloudflare Workers setup</Link> (which exports `TelefuncDurableObject`), then add your D1 database and `enable_request_signal` to `cloudflare.config.ts`, and wrap `env.DB`:
+Follow <Link href="/stream/cloudflare">Cloudflare Workers setup</Link> first, which exports `TelefuncDurableObject`.
+
+For Postgres, connect through [Hyperdrive](https://developers.cloudflare.com/hyperdrive/). Add it and two flags to `cloudflare.config.ts`:
+
+```ts ts-only
+// cloudflare.config.ts
+
+worker: {
+  // ...
+  compatibilityFlags: ['nodejs_compat', 'enable_request_signal'],
+  env: {
+    HYPERDRIVE: bindings.hyperdrive({ id: '<your hyperdrive config id>' }),
+  },
+}
+```
+
+A Worker can't keep a database connection between requests, so export a function that connects, and call it in each telefunction:
+
+```ts ts-only
+// src/prisma/db.ts
+// Environment: server
+
+import { env } from 'cloudflare:workers'
+// ...the other imports stay
+
+export function connect() {
+  const pool = new pg.Pool({ connectionString: env.HYPERDRIVE.connectionString })
+  return livePrisma(postgres({ contract, pg: pool }), pool)
+}
+```
+
+```ts
+// TodoList.telefunc.ts
+// Environment: server
+
+import { connect } from './prisma/db'
+
+export async function onGetTodos() {
+  const db = connect()
+  // ...
+}
+```
+
+It's the same with Drizzle and Kysely.
+
+For [D1](https://developers.cloudflare.com/d1/), use Drizzle or Kysely, because Prisma 8 doesn't support it yet. Wrap the binding once:
 
 ```ts ts-only
 // cloudflare.config.ts
@@ -185,36 +236,7 @@ import { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
 export const db = liveDrizzle(drizzle(env.DB))
 ```
 
-With Kysely, pass the D1 binding: `liveKysely(db, env.DB)`. Give each D1 database with the same tables a name of its own: `liveDrizzle(drizzle(env.TENANT_A), { name: 'tenant-a' })`.
-
-For Postgres through [Hyperdrive](https://developers.cloudflare.com/hyperdrive/), add [`nodejs_compat`](https://developers.cloudflare.com/hyperdrive/examples/connect-to-postgres/) and your Hyperdrive binding in place of the D1 one, then create the pool inside each telefunction call:
-
-```ts ts-only
-// cloudflare.config.ts
-
-worker: {
-  // ...
-  compatibilityFlags: ['nodejs_compat', 'enable_request_signal'],
-  env: {
-    HYPERDRIVE: bindings.hyperdrive({ id: '<your hyperdrive config id>' }),
-  },
-}
-```
-
-```ts
-// TodoList.telefunc.ts
-// Environment: server
-
-import { env } from 'cloudflare:workers'
-import { drizzle } from 'drizzle-orm/node-postgres'
-import { liveDrizzle } from '@telefunc/live/drizzle/postgres'
-import pg from 'pg'
-
-export async function onGetTodos() {
-  const db = liveDrizzle(drizzle({ client: new pg.Pool({ connectionString: env.HYPERDRIVE.connectionString }) }))
-  // ...
-}
-```
+With Kysely, pass the binding: `liveKysely(db, env.DB)`. Give each D1 database with the same tables a name of its own: `liveDrizzle(drizzle(env.TENANT_A), { name: 'tenant-a' })`.
 
 ## See also
 
