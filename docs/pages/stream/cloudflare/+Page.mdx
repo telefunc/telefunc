@@ -43,7 +43,7 @@ Build your Worker with Vite, or with Wrangler alone:
 
 :::Choice{#Vite}
 
-Install Vite, Cloudflare's Vite plugin and Cloudflare's CLI:
+Set `"type": "module"` in your `package.json`, and install Vite, Cloudflare's Vite plugin and Cloudflare's CLI:
 
 ```bash
 npm install --save-dev vite @cloudflare/vite-plugin cf
@@ -98,7 +98,7 @@ Add your page as `index.html`, next to `vite.config.ts`:
 
 Add the <Link href="/channel#new-channel">clock example</Link> with the browser code in `main.ts` and the telefunction in `Clock.telefunc.ts`. Run `npx vite dev` to develop, and `npx cf deploy` to deploy.
 
-> [Vike](https://vike.dev/cloudflare) apps use `@cloudflare/vite-plugin@1`, with the `wrangler.jsonc` of the Wrangler tab.
+> [Vike](https://vike.dev/cloudflare) apps use `@cloudflare/vite-plugin@1`. In `+server.ts`, export `TelefuncDurableObject` and call `telefunc.serve()` before Vike's middleware. Then add the `migrations` of the Wrangler tab to your `wrangler.jsonc`.
 
 :::
 
