@@ -1,13 +1,14 @@
 export { createDrizzleDatabase }
 
 import type { PGlite } from '@electric-sql/pglite'
-import { derived, type Live } from '@telefunc/live'
+import { derived } from '@telefunc/live'
 import { liveDrizzle } from '@telefunc/live/drizzle/postgres'
 import { eq, TransactionRollbackError } from 'drizzle-orm'
 import { integer, pgTable, serial, text } from 'drizzle-orm/pg-core'
 import { drizzle } from 'drizzle-orm/pglite'
 import type { Database } from '.'
 import { rolledBack } from './rollBack'
+import { texts } from './texts'
 
 const todos = pgTable('todos', { id: serial().primaryKey(), text: text().notNull() })
 const notes = pgTable('notes', { id: serial().primaryKey(), text: text().notNull(), todoId: integer('todo_id') })
@@ -55,8 +56,4 @@ function createDrizzleDatabase(client: PGlite): Database {
         .catch((err: unknown) => rolledBack(err, (e) => e instanceof TransactionRollbackError))
     },
   }
-}
-
-function texts(rows: Live<{ text: string }[]>): Live<string[]> {
-  return derived(() => rows.data.map((row) => row.text))
 }
