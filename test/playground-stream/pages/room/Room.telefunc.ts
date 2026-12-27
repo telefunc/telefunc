@@ -342,6 +342,7 @@ async function onOpenAuditedRoom(roomId: string) {
     join: true,
     publish: true,
     send: true,
+    meta: true,
     onAfterJoin: (member, info) => {
       audit(roomId, { kind: 'join', name: member.meta.name, joinedAt: info.joinedAt })
     },
@@ -856,6 +857,7 @@ async function onOpenReliableGapRoom(roomId: string) {
   const released = createDeferred()
   Room.allow(room, {
     join: true,
+    meta: true,
     publish: async (_from, data) => {
       if (data === 'held') await released.promise
       return true
@@ -1307,6 +1309,7 @@ async function onOpenRecordingGuardRoom(roomId: string) {
   const calls: Array<{ hook: string; name: unknown; frozen: boolean; track?: string | null }> = []
   guardCalls.set(roomId, calls)
   Room.allow(room, {
+    meta: true,
     join: (member) => {
       calls.push({ hook: 'join', name: member.meta.name, frozen: Object.isFrozen(member.meta) })
       return true
@@ -1354,6 +1357,7 @@ async function onOpenSlowJoinRoom(roomId: string) {
   slowJoins.set(roomId, joins)
   slowJoinRooms.set(roomId, room)
   Room.allow(room, {
+    meta: true,
     join: async (member) => {
       if (!member.meta.slow) return true
       joins.entered.push(textOf(member.meta.name))

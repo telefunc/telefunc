@@ -698,6 +698,7 @@ function Room() {
         const received: unknown[] = []
         room.subscribe((data) => received.push(data))
         const joinError = await refusalOf(room.join({ meta: { name: 'Banned' } }))
+        const joinMetaError = await refusalOf(room.join({ meta: { name: 'Eve', status: 'forbidden' } }))
         const me = await room.join({ meta: { name: 'Mallory' } })
         const peer = await room.join({ meta: { name: 'Peer' } })
         const inbox: unknown[] = []
@@ -734,6 +735,7 @@ function Room() {
           return {
             result: {
               joinError,
+              joinMetaError,
               publishError,
               trackError,
               sendError,

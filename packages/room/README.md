@@ -25,7 +25,7 @@ type Message = { text: string }
 
 export async function onGetLobby() {
   const room = await Room.getOrCreate<RoomMeta, MemberMeta, Message>('lobby')
-  Room.allow(room, { join: true, publish: true })
+  Room.allow(room, { join: true, publish: true, meta: true })
   return room
 }
 ```
