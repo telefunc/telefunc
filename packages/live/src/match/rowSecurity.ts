@@ -4,7 +4,7 @@ import type { Column, RowSecurity } from '../core/catalog.js'
 import { unqualifiedName, type Node } from '../core/tree.js'
 import { allOf, anyOf, compileCondition, negated, type Condition } from './condition.js'
 import type { Operands } from './operands.js'
-import { FALSE, TRUE, UNKNOWN } from './truth.js'
+import { trueIf, UNKNOWN } from './truth.js'
 
 /** Whether a read sees a row of a table with row-level security, whose columns are `columns`. The database tells with
  *  the read's operands which policies apply to its role, and what the settings they name are. */
@@ -31,6 +31,6 @@ function holds(sql: string, operands: Operands): Condition {
   const index = operands.asked(sql)
   return (_, values) => {
     if (values[index] === undefined) return UNKNOWN
-    return values[index] === 'true' ? TRUE : FALSE
+    return trueIf(values[index] === 'true')
   }
 }

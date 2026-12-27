@@ -11,8 +11,8 @@ import { commonType, compareValues, likeable, sameValue, type HiddenValue, type 
 import type { Row } from '../core/vocabulary.js'
 import { assert } from '../util/assert.js'
 import type { OperandValue, Operands } from './operands.js'
-import { and, FALSE, mapTruth, not, NULL, or, TRUE, UNKNOWN, type Truth } from './truth.js'
-import { callOf, constantType, readValue, typeOf, valueOf, type RowScope, type Value } from './values.js'
+import { and, FALSE, mapTruth, not, NULL, or, TRUE, trueIf, UNKNOWN, type Truth } from './truth.js'
+import { callOf, constantType, ownValue, readValue, typeOf, valueOf, type RowScope, type Value } from './values.js'
 
 /** A test of one row, given the read's operands (`Operands`) as Postgres gave them. */
 type Condition = (row: Row, operands: readonly OperandValue[]) => Truth
@@ -43,16 +43,17 @@ function conditionIn(scope: RowScope, node: Node): Condition {
       assert(part)
       return (row, operands) => not(part(row, operands))
     }
-    return boolop === 'AND_EXPR' ? allOf(parts) : anyOf(parts)
+    if (boolop === 'AND_EXPR') return allOf(parts)
+    return anyOf(parts)
   }
-  if (node.A_Const?.boolval) return () => (node.A_Const.boolval.boolval ? TRUE : FALSE)
+  if (node.A_Const?.boolval) return () => trueIf(node.A_Const.boolval.boolval)
   if (node.NullTest) {
     const value = valueOf(node.NullTest.arg, scope, { form: 'nullness' })
     const isNull = node.NullTest.nulltesttype === 'IS_NULL'
     return (row, operands) => {
       const text = readValue(value, row, operands)
       if (text === undefined) return TRUE | FALSE
-      return (text === null) === isNull ? TRUE : FALSE
+      return trueIf((text === null) === isNull)
     }
   }
   if (node.BooleanTest) {
@@ -62,7 +63,8 @@ function conditionIn(scope: RowScope, node: Node): Condition {
   }
   if (node.A_Expr?.lexpr?.RowExpr) {
     const columns = byColumn(node)
-    return columns === node ? ANY_ROW : scope.conditionOf(columns)
+    if (columns === node) return ANY_ROW
+    return scope.conditionOf(columns)
   }
   return (node.A_Expr && compileExpression(node.A_Expr, scope)) ?? truthOfValue(node, scope)
 }
@@ -80,9 +82,10 @@ function truthOfValue(node: Node, scope: RowScope): Condition {
   return (row, operands) => {
     const text = readValue(value, row, operands)
     if (text === null) return NULL
-    const same = text === undefined ? undefined : sameValue(text, falsy, type)
-    if (same === undefined) return UNKNOWN
-    return same ? FALSE : TRUE
+    if (text === undefined) return UNKNOWN
+    const isFalse = sameValue(text, falsy, type)
+    if (isFalse === undefined) return UNKNOWN
+    return trueIf(!isFalse)
   }
 }
 
@@ -93,14 +96,16 @@ function compileExpression({ kind, name, lexpr, rexpr }: Node, scope: RowScope):
   const compared = (operator: string, other: Node) => comparison(operator, lexpr, other, scope)
   switch (kind) {
     case 'AEXPR_OP':
-      return COMPARISONS.has(operator) ? compared(operator, rexpr) : undefined
+      if (!COMPARISONS.has(operator)) return undefined
+      return compared(operator, rexpr)
     case 'AEXPR_DISTINCT':
       return isDistinct(lexpr, rexpr, scope)
     case 'AEXPR_NOT_DISTINCT':
       return negated(isDistinct(lexpr, rexpr, scope))
     case 'AEXPR_IN': {
       const any = anyOf(((rexpr.List?.items ?? []) as Node[]).map((item) => compared('=', item)))
-      return operator === '=' ? any : negated(any)
+      if (operator === '=') return any
+      return negated(any)
     }
     case 'AEXPR_OP_ANY':
     case 'AEXPR_OP_ALL': {
@@ -108,7 +113,8 @@ function compileExpression({ kind, name, lexpr, rexpr }: Node, scope: RowScope):
       const isAny = kind === 'AEXPR_OP_ANY'
       const items = arrayItems(rexpr, scope.operands)?.map((item) => compared(operator, item))
       if (!items) return comparisonWithList(lexpr, rexpr, { operator, isAny, scope })
-      return isAny ? anyOf(items) : allOf(items)
+      if (isAny) return anyOf(items)
+      return allOf(items)
     }
     case 'AEXPR_BETWEEN':
       return between(compared, rexpr.List.items)
@@ -121,7 +127,8 @@ function compileExpression({ kind, name, lexpr, rexpr }: Node, scope: RowScope):
     case 'AEXPR_LIKE':
     case 'AEXPR_ILIKE': {
       const matches = like(lexpr, rexpr, scope, kind === 'AEXPR_ILIKE')
-      return operator.startsWith('!') ? negated(matches) : matches
+      if (operator.startsWith('!')) return negated(matches)
+      return matches
     }
     default:
       return undefined
@@ -153,7 +160,8 @@ function arrayItems(node: Node, operands: Operands): Node[] | undefined {
   const elements = node.A_ArrayExpr?.elements as Node[] | undefined
   if (!elements?.every((element) => operands.isOperand(element))) return undefined
   const kinds = new Set(elements.filter((e) => !e.A_Const?.isnull).map(operandKind))
-  return kinds.size <= 1 ? elements : undefined
+  if (kinds.size > 1) return undefined
+  return elements
 }
 
 /** A typed operand's type as written, or `untyped` for a parameter or a quoted constant; a value of the session's has a
@@ -216,20 +224,27 @@ function sidesOf(
   rexpr: Node,
   scope: RowScope,
 ): { left: Value; right: Value; type: ValueType | undefined } {
-  const own = (node: Node) => (scope.operands.isConstant(node) ? undefined : valueOf(node, scope))
-  const [ownLeft, ownRight] = [own(lexpr), own(rexpr)]
+  const [ownLeft, ownRight] = [ownValue(lexpr, scope), ownValue(rexpr, scope)]
   const [x, y] = [ownLeft && typeOf(ownLeft), ownRight && typeOf(ownRight)]
   const constant = constantType([lexpr, rexpr], scope)
   return {
     left: ownLeft ?? valueOf(lexpr, scope, comparisonWith(ownRight, constant)),
     right: ownRight ?? valueOf(rexpr, scope, comparisonWith(ownLeft, constant)),
-    type: x && y ? commonType(x, y) : (x ?? y ?? constant),
+    type: typeOfBoth(x, y, constant),
   }
+}
+
+/** The type values of the types `a` and `b` compare as; `otherwise`: that of two values without one. */
+function typeOfBoth(a: ValueType | undefined, b: ValueType | undefined, otherwise?: ValueType): ValueType | undefined {
+  if (a && b) return commonType(a, b)
+  return a ?? b ?? otherwise
 }
 
 /** How a parameter or a constant is compared with `value`; two of them, as `constant`. */
 function comparisonWith(value: Value | undefined, constant: ValueType | undefined): Comparison {
-  return { as: value ? typeOf(value) : constant, form: value?.kind === 'column' ? undefined : 'computed' }
+  if (!value) return { as: constant, form: 'computed' }
+  if (value.kind === 'column') return { as: value.column }
+  return { as: typeOf(value), form: 'computed' }
 }
 
 /** Never `NULL`: two `NULL`s aren't distinct, and a `NULL` is distinct from any other value. */
@@ -238,7 +253,7 @@ function isDistinct(lexpr: Node, rexpr: Node, scope: RowScope): Condition {
   return (row, operands) => {
     const [a, b] = [readValue(left, row, operands), readValue(right, row, operands)]
     if (a === undefined || b === undefined) return TRUE | FALSE
-    if (a === null || b === null) return a === b ? FALSE : TRUE
+    if (a === null || b === null) return trueIf(a !== b)
     return truthOf('<>', a, b, type)
   }
 }
@@ -246,22 +261,38 @@ function isDistinct(lexpr: Node, rexpr: Node, scope: RowScope): Condition {
 /** `lexpr operator ANY (rexpr)`, or `ALL`: an array of the row's, or a parameter read item by item. */
 function comparisonWithList(lexpr: Node, rexpr: Node, { operator, isAny, scope }: ListComparison): Condition {
   const { dialect } = scope.operands
-  const array = scope.operands.isOperand(rexpr) ? undefined : valueOf(rexpr, scope)
+  const array = arrayOfRow(rexpr, scope)
   const element = array && typeOf(array)?.element
   const value = valueOf(lexpr, scope, { as: element })
   const own = typeOf(value)
-  const type = own && element ? commonType(own, element) : (own ?? element)
+  const type = typeOfBoth(own, element)
   const list = array ?? valueOf(rexpr, scope, { as: type, form: 'list' })
+  const itemsOf = (array: OperandValue) => {
+    if (typeof array === 'string') return dialect.itemsOf?.(array)
+    return array
+  }
   return (row, operands) => {
-    const text = list.kind === 'operand' ? operands[list.index] : readValue(list, row, operands)
-    const items = typeof text === 'string' ? dialect.itemsOf?.(text) : text
+    const items = itemsOf(arrayIn(list, row, operands))
     // `ANY` and `ALL` of a `NULL` array are `NULL`.
     if (items === null) return NULL
     if (!items) return UNKNOWN
     const left = readValue(value, row, operands)
     const truths = items.map((item) => truthOf(operator, left, item, type))
-    return isAny ? truths.reduce(or, FALSE) : truths.reduce(and, TRUE)
+    if (isAny) return truths.reduce(or, FALSE)
+    return truths.reduce(and, TRUE)
   }
+}
+
+/** An array computed from the row; `undefined` for an operand, whose items come as a list. */
+function arrayOfRow(node: Node, scope: RowScope): Value | undefined {
+  if (scope.operands.isOperand(node)) return undefined
+  return valueOf(node, scope)
+}
+
+/** `list`'s array: an operand's items, or the row's in its text form. */
+function arrayIn(list: Value, row: Row, operands: readonly OperandValue[]): OperandValue {
+  if (list.kind === 'operand') return operands[list.index]
+  return readValue(list, row, operands)
 }
 
 type ListComparison = { operator: string; isAny: boolean; scope: RowScope }
@@ -274,52 +305,65 @@ function truthOf(operator: string, a: HiddenValue, b: HiddenValue, type: ValueTy
   if (operator === '=' || operator === '<>' || operator === '!=') {
     const same = sameValue(a, b, type)
     if (same === undefined) return TRUE | FALSE
-    return same === (operator === '=') ? TRUE : FALSE
+    return trueIf(same === (operator === '='))
   }
   const order = compareValues(a, b, type)
   if (order === undefined) return TRUE | FALSE
-  return satisfies(operator, order) ? TRUE : FALSE
+  return trueIf(satisfies(operator, order))
 }
 
 /** `lexpr LIKE rexpr`, with its `ESCAPE` or the database's own escape character. */
 function like(lexpr: Node, rexpr: Node, scope: RowScope, caseInsensitive: boolean): Condition {
   const { catalog, dialect } = scope.operands
   const { text } = catalog.constants
-  const escaped = callOf(rexpr)
-  const [patternNode = rexpr, escapeNode] = escaped?.name === 'like_escape' ? escaped.args : []
+  const [patternNode, escapeNode] = patternAndEscape(rexpr)
   const value = valueOf(lexpr, scope, { as: text })
   const pattern = valueOf(patternNode, scope, { form: 'pattern' })
   const escape = escapeNode && valueOf(escapeNode, scope, { as: text })
   const own = typeOf(value) ?? text
   const type = { ...own, collation: collationOf(own.collation, (typeOf(pattern) ?? text).collation) }
   const comparesAsText = likeable(type)
-  const fold = (text: string) => (caseInsensitive ? lowerCase(text, type.collation) : text)
+  const fold = (text: string) => {
+    if (!caseInsensitive) return text
+    return lowerCase(text, type.collation)
+  }
+  const escapeIn = (row: Row, operands: readonly OperandValue[]) => {
+    if (!escape) return dialect.likeEscape
+    return readValue(escape, row, operands)
+  }
   const patterns = new WeakMap<readonly OperandValue[], CompiledPattern>()
   return (row, operands) => {
     const subject = readValue(value, row, operands)
     const searched = readValue(pattern, row, operands)
-    const escapedBy = escape ? readValue(escape, row, operands) : dialect.likeEscape
+    const escapedBy = escapeIn(row, operands)
     if (subject === null || searched === null || escapedBy === null) return NULL
     if (subject === undefined || searched === undefined || (escape && escapedBy === undefined)) return UNKNOWN
     if (!comparesAsText) return TRUE | FALSE
-    // A pattern sees a `char(n)` value padded to its length.
-    const padded = type.charLength === undefined ? subject : padTo(subject, type.charLength)
-    const folded = fold(padded)
+    const folded = fold(padded(subject, type.charLength))
     let compiled = patterns.get(operands)
     if (compiled?.searched !== searched || compiled.escapedBy !== escapedBy) {
       compiled = { searched, escapedBy, matcher: likeToRegExp(searched, escapedBy, fold) }
       patterns.set(operands, compiled)
     }
     if (folded === undefined || !compiled.matcher) return TRUE | FALSE
-    return compiled.matcher.test(folded) ? TRUE : FALSE
+    return trueIf(compiled.matcher.test(folded))
   }
+}
+
+/** The pattern of a `LIKE`, and what its `ESCAPE` gives. */
+function patternAndEscape(node: Node): [pattern: Node, escape: Node | undefined] {
+  const call = callOf(node)
+  if (call?.name !== 'like_escape') return [node, undefined]
+  const [pattern = node, escape] = call.args
+  return [pattern, escape]
 }
 
 /** The last pattern a read tested its rows with. */
 type CompiledPattern = { searched: string; escapedBy: string | undefined; matcher: RegExp | undefined }
 
-/** `value` with spaces after it up to `length` characters. */
-function padTo(value: string, length: number): string {
+/** `value` as a pattern sees it: one of a `char(length)` has spaces after it up to its length. */
+function padded(value: string, length: number | undefined): string {
+  if (length === undefined) return value
   return value + ' '.repeat(Math.max(0, length - [...value].length))
 }
 
@@ -335,13 +379,15 @@ function likeToRegExp(
   if (fold(pattern) === undefined) return undefined
   const parts: string[] = []
   const characters = [...pattern]
+  const itself = (character = '') => escapeRegExp(fold(character) ?? '')
   for (let i = 0; i < characters.length; i++) {
     const character = characters[i]
-    const escaped = character === escape ? characters[i + 1] : undefined
-    if (escaped !== undefined) i++
-    if (escaped === undefined && character === '%') parts.push(ANY_TEXT)
-    else if (escaped === undefined && character === '_') parts.push('[^]')
-    else parts.push(escapeRegExp(fold(escaped ?? character ?? '') ?? ''))
+    if (character === escape && i + 1 < characters.length) {
+      i++
+      parts.push(itself(characters[i]))
+    } else if (character === '%') parts.push(ANY_TEXT)
+    else if (character === '_') parts.push('[^]')
+    else parts.push(itself(character))
   }
   // An end is left open rather than matched by `[^]*`, which takes several times as long.
   let [start, end] = [0, parts.length]
@@ -358,7 +404,7 @@ function escapeRegExp(c: string): string {
 }
 
 function booleanTest(kind: string): (x: number) => number {
-  const is = (wanted: number, negate: boolean) => (x: number) => ((x === wanted) !== negate ? TRUE : FALSE)
+  const is = (wanted: number, negate: boolean) => (x: number) => trueIf((x === wanted) !== negate)
   switch (kind) {
     case 'IS_TRUE':
       return is(TRUE, false)

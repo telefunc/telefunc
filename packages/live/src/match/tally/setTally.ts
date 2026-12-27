@@ -47,11 +47,17 @@ class SetTally implements Tally {
     const touched: Output[] = []
     for (const [source, { alias: sourceAlias, columns }] of this.shape.sources.entries()) {
       if (sourceAlias !== alias) continue
-      const moved = change.several ? this.mayLeave(source, columns, change) : this.moved(source, columns, change)
-      if (!moved) return true
-      touched.push(...moved)
+      const outputs = this.touchedBy(change, source, columns)
+      if (!outputs) return true
+      touched.push(...outputs)
     }
     return this.growth.isOver || touched.some((output) => this.mayDiffer(output))
+  }
+
+  /** The outputs of `source` that `change` may alter; `undefined` when one can't be told. */
+  private touchedBy(change: RowChange, source: number, columns: Column[]): Output[] | undefined {
+    if (change.several) return this.mayLeave(source, columns, change)
+    return this.moved(source, columns, change)
   }
 
   /** The outputs a row leaves and enters; `undefined` when one can't be told. */
@@ -83,7 +89,8 @@ class SetTally implements Tally {
 
   private mayDiffer({ sources, isShown }: Output): boolean {
     const present = member(this.shape.tree, sources)
-    return isShown ? !isTrue(present) : mayBeTrue(present)
+    if (isShown) return !isTrue(present)
+    return mayBeTrue(present)
   }
 
   private outputOf(texts: HiddenValue[]): Output | undefined {
@@ -104,7 +111,8 @@ function member(tree: SetTree, sources: Range[]): Truth {
   if (typeof tree === 'number') return presenceOf(rangeOf(sources, tree))
   const [left, right] = [member(tree.left, sources), member(tree.right, sources)]
   if (tree.op === 'union') return or(left, right)
-  return and(left, tree.op === 'intersect' ? right : not(right))
+  if (tree.op === 'intersect') return and(left, right)
+  return and(left, not(right))
 }
 
 function rangeOf(sources: Range[], source: number): Range {

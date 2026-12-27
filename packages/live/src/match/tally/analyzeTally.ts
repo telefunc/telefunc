@@ -59,7 +59,7 @@ function analyzeGroups(select: Node, context: TallyContext): TallyAnalysis | und
   // Without columns (`SELECT FROM t GROUP BY x`), its hidden ones would have no list to join.
   if (!alias || !select.targetList) return undefined
   if (context.aliases.length !== 1 || distinctOrWindowed(select) || limitedOrWith(select)) return undefined
-  const columnOf = (node: Node | undefined) => (node?.ColumnRef ? context.columnOf(select, node) : undefined)
+  const columnOf = (node: Node | undefined) => columnNamed(node, select, context)
   const groupBy: Column[] = []
   for (const item of (select.groupClause ?? []) as Node[]) {
     const c = columnOf(item)
@@ -89,6 +89,12 @@ function analyzeGroups(select: Node, context: TallyContext): TallyAnalysis | und
     having,
   }
   return { shape, hiddenColumns, query: countsQuery(shape, [from.text], context.dialect) }
+}
+
+/** The column of `select`'s table `node` is; `undefined` when it's anything else. */
+function columnNamed(node: Node | undefined, select: Node, context: TallyContext): Column | undefined {
+  if (!node?.ColumnRef) return undefined
+  return context.columnOf(select, node)
 }
 
 /** A grouped read as it's analyzed; `columnOf`: the column a node names. What its aggregates read joins `measures`. */
@@ -121,9 +127,7 @@ function outputsOf(
       const aggregate = aggregateOf({ FuncCall: node }, read)
       if (aggregate && aggregate.kind !== 'rows' && aggregate.kind !== 'sum') {
         const { kind, column } = aggregate
-        const c = columnSql(alias, column)
-        const call = kind === 'distinct' ? `count(DISTINCT ${c})` : `${kind}(${c})`
-        const hidden = hiddenColumns.push(dialect.text(call)) - 1
+        const hidden = hiddenColumns.push(dialect.text(aggregateSql(kind, columnSql(alias, column)))) - 1
         outputs.push({ measure: indexIn(measures, { kind, column }), hidden })
         return false
       }
@@ -134,6 +138,11 @@ function outputsOf(
   }
   if (windowed) return undefined
   return { hiddenColumns, outputs, otherAggregates, otherColumns }
+}
+
+function aggregateSql(kind: 'min' | 'max' | 'distinct', column: string): string {
+  if (kind === 'distinct') return `count(DISTINCT ${column})`
+  return `${kind}(${column})`
 }
 
 /** The values of `select`'s list, and those its `ORDER BY` adds: a name it shares with the list is that value. */
@@ -155,7 +164,8 @@ function aggregateOf({ FuncCall: call }: Node, { columnOf }: GroupedRead): Aggre
   const name = namesOf(call.funcname).at(-1)
   if (name === 'count' && call.agg_star) return { kind: 'rows' }
   const [arg, ...more] = (call.args ?? []) as Node[]
-  const column = more.length === 0 ? columnOf(arg) : undefined
+  if (more.length > 0) return undefined
+  const column = columnOf(arg)
   if (!column) return undefined
   if (name === 'min' || name === 'max') return { kind: name, column }
   if (name === 'count' && call.agg_distinct) return { kind: 'distinct', column }
@@ -182,8 +192,9 @@ function havingOf(select: Node, read: GroupedRead, operands: Operands): Test[] |
   const having: Test[] = []
   for (const conjunct of splitAnd(select.havingClause)) {
     const expr = conjunct.A_Expr
-    const operator = expr?.kind === 'AEXPR_OP' ? namesOf(expr.name)[0] : undefined
-    const aggregate = expr && aggregateOf(expr.lexpr, read)
+    if (expr?.kind !== 'AEXPR_OP') return undefined
+    const [operator] = namesOf(expr.name)
+    const aggregate = aggregateOf(expr.lexpr, read)
     if (!aggregate || operator === undefined || !COMPARISONS.has(operator) || !operands.isOperand(expr.rexpr))
       return undefined
     const operand = operands.of(expr.rexpr, { as: typeOf(aggregate), form: 'computed' })
@@ -285,7 +296,7 @@ function setBranchOf(select: Node, context: TallyContext): SetBranch | undefined
   const columns: Column[] = []
   for (const target of select.targetList as Node[]) {
     const value = target.ResTarget.val
-    const c = value.ColumnRef ? context.columnOf(select, value) : undefined
+    const c = columnNamed(value, select, context)
     // The hidden columns are part of each output row: rows the database calls equal must stay equal.
     if (!c || !hasCanonicalText(c)) return undefined
     columns.push(c)

@@ -54,11 +54,12 @@ function analyzeSelect(
   for (const analyzeSubquery of from.subqueries) analyzeSubquery()
   for (const filter of from.filters) analyzeFilter(filter, scope, analysis, flags)
   // An item a page is ordered by decides which outer rows the page holds.
-  const ordered = flags.top ? pageOrder(stmt, scope) : []
-  const targets = flags.pulledUp ? [] : ((stmt.targetList ?? []) as Node[])
-  for (const target of targets) {
-    const ordersPage = ordered.includes(undefined) || ordered.includes(target.ResTarget.val)
-    analyzeExpression(target, scope, analysis, { outputOnly: flags.outputOnly || (flags.top && !ordersPage) })
+  const ordered = pageOrder(stmt, scope)
+  if (!flags.pulledUp) {
+    for (const target of (stmt.targetList ?? []) as Node[]) {
+      const ordersPage = ordered.includes(undefined) || ordered.includes(target.ResTarget.val)
+      analyzeExpression(target, scope, analysis, { outputOnly: flags.outputOnly || (flags.top && !ordersPage) })
+    }
   }
   for (const clause of [stmt.groupClause, stmt.havingClause, stmt.distinctClause, stmt.windowClause, stmt.valuesLists])
     analyzeExpression(clause, scope, analysis, { outputOnly: flags.outputOnly })
@@ -91,8 +92,7 @@ function analyzeCtes(
     const filtersOne = select && !recursive && !aliascolnames?.length && filtersOneTable(select)
     if (!select) readsEverything(analysis)
     else if (!filtersOne) analyzeSelect(select, around, analysis, { top: false, ...flags })
-    if (!recursive)
-      around = { ...scopeIn(around, flags), cte: { name: ctename, select: filtersOne ? select : undefined } }
+    if (!recursive) around = { ...scopeIn(around, flags), cte: { name: ctename, ...(filtersOne && { select }) } }
   }
   return around
 }
@@ -102,7 +102,7 @@ function addComputedFields(stmt: Node, scope: Scope, analysis: Analysis): void {
   walk(stmt, (key, value) => {
     if (key === 'ColumnRef') {
       const [name = '', qualifier] = namesOf(value.fields).reverse()
-      const alias = qualifier === undefined ? undefined : aliasNamed(qualifier, scope)
+      const alias = qualifier !== undefined && aliasNamed(qualifier, scope)
       if (alias && !alias.columns.has(name) && analysis.catalog.functions.has(name)) {
         referencesAll(alias)
         addCalledReads({ FuncCall: { funcname: value.fields } }, analysis)
@@ -140,7 +140,7 @@ function addCalledReads(stmt: Node, analysis: Analysis): void {
 function analyzeFilter(filter: Filter, scope: Scope, analysis: Analysis, flags: Flags): void {
   const { conjunct, nullableOnly } = filter
   const subFlags = { top: false, outputOnly: flags.outputOnly }
-  const filtering = flags.top && !nullableOnly ? filteringSublink(conjunct) : undefined
+  const filtering = flags.top && !nullableOnly && filteringSublink(conjunct)
   if (!filtering) {
     analyzeSublinks(conjunct, scope, analysis, subFlags)
     return

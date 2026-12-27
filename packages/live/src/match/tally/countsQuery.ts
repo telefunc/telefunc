@@ -32,7 +32,8 @@ function groupParts(shape: GroupsShape, [from]: string[], dialect: Dialect): str
   const { alias, groupBy, measures, countsRows } = shape
   const textOf = (column: Column) => dialect.text(columnSql(alias, column), column)
   const groups = groupBy.map(textOf)
-  const parts = countsRows ? [counted([`'0'`, ...groups], from, dialect)] : []
+  const parts: string[] = []
+  if (countsRows) parts.push(counted([`'0'`, ...groups], from, dialect))
   for (const [i, measure] of measures.entries()) {
     const part = `'${i + 1}'`
     const { kind, column } = measure

@@ -20,7 +20,8 @@ function presenceOf({ lo, hi }: Range): Truth {
 /** Whether a count of `range` compares with `text` as `holds` asks. */
 function countCompared({ lo, hi }: Range, text: string, holds: Holds): Truth {
   const n = Number(text)
-  return Number.isFinite(n) ? comparedBetween({ lo, hi }, n, Number.isInteger(n), holds) : UNKNOWN
+  if (!Number.isFinite(n)) return UNKNOWN
+  return comparedBetween({ lo, hi }, n, Number.isInteger(n), holds)
 }
 
 /** Whether a number from `lo` to `hi` compares with `n` as `holds` asks; `mayBe`: it may be `n` itself between them. */

@@ -27,32 +27,39 @@ const SEED_LIMIT = 100
 /** The read's shape, with its hidden columns: its result keys when it returns rows of its tables, else a tally's
  *  counts, when it is one. */
 function instrument(read: ScopedRead): ReadShape {
-  const shape = read.rows ? resultKeys(read, read.rows) : tallied(read)
+  const shape = shapeOf(read)
   // Every operand is known once the whole statement is analyzed.
   return { ...shape, operandQuery: read.operands.query() }
+}
+
+function shapeOf(read: ScopedRead): ReadShape {
+  if (!read.rows) return tallied(read)
+  return resultKeys(read, read.rows)
 }
 
 /** A read returning rows: hidden columns carry the keys of its rows, and of the rows each depends on. */
 function resultKeys(read: ScopedRead, rows: NonNullable<ScopedRead['rows']>): ReadShape {
   const hidden = new HiddenColumns(read)
   const distinct = rows.distinct && distinctOf(read, rows.distinct, hidden)
-  // A row of the result stands for several: no key tells which.
-  const primaryKeys = new Map(
-    read.aliases.map((alias) => [alias, distinct || alias.role !== 'top' ? [] : hidden.primaryKeyOf(alias)]),
-  )
+  const primaryKeys = new Map<Scoped, Instrumented['primaryKey']>()
+  for (const alias of read.aliases) {
+    // A row of a `SELECT DISTINCT` stands for several: no key tells which.
+    if (alias.role === 'top' && !distinct) primaryKeys.set(alias, hidden.primaryKeyOf(alias))
+  }
   const instrumented = read.aliases.map((alias) => ({
     alias,
     correlations: alias.correlations.map((c) => hidden.correlation(c)),
     partners: alias.partners.map((c) => hidden.correlation(c)),
-    countHidden: alias.countQuery === undefined ? undefined : hidden.add(alias.countQuery),
+    countHidden: hidden.countOf(alias),
     joins: alias.joins.map((join) => ({ partner: join.partner, join: hidden.join(join) })),
   }))
   const joins = instrumented.flatMap((i) => i.joins)
   const aliases = new Map(
     instrumented.map((i) => {
-      const seeds = joins.flatMap(({ partner, join }) =>
-        partner === i.alias && join.seed !== undefined ? [{ column: join.partnerColumn, seed: join.seed }] : [],
-      )
+      const seeds: Instrumented['seeds'] = []
+      for (const { partner, join } of joins) {
+        if (partner === i.alias && join.seed !== undefined) seeds.push({ column: join.partnerColumn, seed: join.seed })
+      }
       return [i.alias, aliasOf({ ...i, primaryKey: primaryKeys.get(i.alias) ?? [], seeds })]
     }),
   )
@@ -140,6 +147,12 @@ class HiddenColumns {
     return this.add(this.read.catalog.dialect.text(columnSql(alias, column), column), column)
   }
 
+  /** How many rows an `EXISTS` finds for each outer row. */
+  countOf({ countQuery }: Scoped): number | undefined {
+    if (countQuery === undefined) return undefined
+    return this.add(countQuery)
+  }
+
   primaryKeyOf(alias: Scoped): { column: Column; hidden: number }[] {
     return alias.table.primaryKey.map((name) => {
       const column = columnNamed(alias.table, name)
@@ -154,7 +167,7 @@ class HiddenColumns {
   join({ column, partner, partnerColumn }: ScopedJoin): Join {
     if (partner.role !== 'top') return { column, partnerColumn, hidden: undefined, seed: undefined }
     const hidden = this.of(partner, partnerColumn)
-    const routes = partner.isView ? [] : partner.routes.filter((r) => !r.derived)
+    const routes = partner.routes.filter((route) => !route.derived && !partner.isView)
     if (routes.length === 0) return { column, partnerColumn, hidden, seed: undefined }
     const seed = this.add(seedOf(partner, partnerColumn, routes, this.read))
     this.seeds.add(seed)
@@ -164,7 +177,10 @@ class HiddenColumns {
   /** The query reading the seeds when the result is empty: the same row of hidden columns, with only them. */
   seedQuery(): ReadShape['state'] {
     if (this.seeds.size === 0) return undefined
-    const row = this.list.map(({ expression }, i) => (this.seeds.has(i) ? expression : 'NULL'))
+    const row = this.list.map(({ expression }, i) => {
+      if (!this.seeds.has(i)) return 'NULL'
+      return expression
+    })
     return { ...this.read.catalog.dialect.bindParams(`SELECT ${row.join(', ')}`), onlyWhenEmpty: true }
   }
 }

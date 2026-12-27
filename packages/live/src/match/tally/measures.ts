@@ -222,7 +222,11 @@ class Sum extends ByValue {
     const value = BigInt(text)
     const [fewest, most] = [value * BigInt(by.lo), value * BigInt(by.hi)]
     // A value below 0 adds the least when the most rows have it.
-    const [least, greatest] = value < ZERO ? [most, fewest] : [fewest, most]
+    if (value < ZERO) this.add(most, fewest)
+    else this.add(fewest, most)
+  }
+
+  private add(least: bigint, greatest: bigint): void {
     this.sum.lo += least
     this.sum.hi += greatest
   }
@@ -252,8 +256,7 @@ class ComparedExtreme extends ByValue {
   }
 
   protected moved(text: string, by: Range): void {
-    const { operand, column } = this
-    const order = typeof operand === 'string' ? compareValues(text, operand, column) : undefined
+    const order = this.orderOf(text)
     if (order === undefined) this.isUnknown = true
     else {
       const rows = this.rowsAt(order)
@@ -262,9 +265,16 @@ class ComparedExtreme extends ByValue {
     }
   }
 
+  /** How `text` compares with the operand. */
+  private orderOf(text: string): -1 | 0 | 1 | undefined {
+    if (typeof this.operand !== 'string') return undefined
+    return compareValues(text, this.operand, this.column)
+  }
+
   private rowsAt(order: -1 | 0 | 1): Range {
     if (order === 0) return this.rows.same
-    return order === this.sign ? this.rows.beyond : this.rows.short
+    if (order === this.sign) return this.rows.beyond
+    return this.rows.short
   }
 
   override compared(_text: string, holds: Holds): Truth {
@@ -273,7 +283,7 @@ class ComparedExtreme extends ByValue {
     const furthestFirst = [
       { rows: beyond, truth: holds(this.sign) },
       { rows: same, truth: holds(0) },
-      { rows: short, truth: holds(this.sign === 1 ? -1 : 1) },
+      { rows: short, truth: holds(opposite(this.sign)) },
     ]
     let possible: Truth = 0
     for (const { rows, truth } of furthestFirst) {
@@ -283,4 +293,9 @@ class ComparedExtreme extends ByValue {
     }
     return possible | NULL
   }
+}
+
+function opposite(sign: -1 | 1): -1 | 1 {
+  if (sign === 1) return -1
+  return 1
 }

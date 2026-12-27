@@ -28,8 +28,11 @@ function tallyOf(
   const counts = countRows.map(([json, count]) => {
     assert(typeof json === 'string')
     const [part, ...values] = JSON.parse(json) as [string, ...(string | number | null)[]]
-    // A number is a value of another class than its column's (`Dialect.text()`): unknown.
-    const texts = values.map((value) => (typeof value === 'number' ? undefined : value))
+    const texts = values.map((value) => {
+      // A number is a value of another class than its column's (`Dialect.text()`): unknown.
+      if (typeof value === 'number') return undefined
+      return value
+    })
     return { part: Number(part), texts, rows: Number(count) }
   })
   if (shape.kind === 'set') return SetTally.of(shape, hiddenRows, counts)

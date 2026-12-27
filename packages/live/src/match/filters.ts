@@ -5,7 +5,7 @@ import { getOrCreate } from 'telefunc/__internal'
 import type { Column } from '../core/catalog.js'
 import { comparison, namesOf, walk, type Node } from '../core/tree.js'
 import { compareAlike } from '../core/types.js'
-import { aliasesOf, markReferenced, resolveColumn } from './columns.js'
+import { aliasesOf, columnOf, markReferenced, resolveColumn } from './columns.js'
 import { allOf, arrayItems, compileCondition, inListCondition } from './condition.js'
 import type { Operands } from './operands.js'
 import type { Edge, Route, Scope, Scoped } from './readShape.js'
@@ -53,16 +53,12 @@ function applyFilters(filters: Filter[], scope: Scope, operands: Operands): Edge
     // An equality of two tables' columns is their join. Any other conjunct tests each of its tables' rows as true for
     // some values of the other tables' columns: `(a.x = 1 AND b.y = 2) OR a.x = 3` holds only for `a.x` 1 or 3.
     if (equalities.length > 0) continue
-    // One without columns (`WHERE false`) holds for every row, or for none; a subquery may use any.
-    const tested = usesOwnColumns(conjunct) ? aliasesOf(conjunct, scope) : scope.aliases.values()
-    for (const alias of tested) if (own(alias)) getOrCreate(ownFilters, alias, () => []).push(conjunct)
+    for (const alias of testedBy(conjunct, scope))
+      if (own(alias)) getOrCreate(ownFilters, alias, () => []).push(conjunct)
   }
   for (const alias of scope.aliases.values()) {
     const conjuncts = ownFilters.get(alias) ?? []
-    const resolve = (ref: Node) => {
-      const found = resolveColumn(ref, scope)
-      return found?.alias === alias ? found.column : undefined
-    }
+    const resolve = (ref: Node) => columnOf(alias, ref, scope)
     const conditions = conjuncts.map((c) => compileCondition(c, resolve, operands))
     // A pulled up subquery's table already has the subquery's own.
     alias.condition = allOf([alias.condition, ...conditions])
@@ -70,6 +66,13 @@ function applyFilters(filters: Filter[], scope: Scope, operands: Operands): Edge
   }
   deriveRoutes(edges)
   return edges
+}
+
+/** The tables whose rows `conjunct` tests. */
+function testedBy(conjunct: Node, scope: Scope): Iterable<Scoped> {
+  if (usesOwnColumns(conjunct)) return aliasesOf(conjunct, scope)
+  // One without columns (`WHERE false`) holds for every row, or for none; a subquery may use any.
+  return scope.aliases.values()
 }
 
 /** Whether `node` uses columns, and no subquery. */
@@ -84,7 +87,8 @@ function usesOwnColumns(node: Node): boolean {
 }
 
 function appliesTo(alias: Scoped, nullableOnly: Scoped[] | undefined): boolean {
-  return nullableOnly ? nullableOnly.includes(alias) : !alias.nullable
+  if (nullableOnly) return nullableOnly.includes(alias)
+  return !alias.nullable
 }
 
 // ── Routes ──
@@ -95,27 +99,23 @@ function routeOf(conjunct: Node, resolve: (ref: Node) => Column | undefined, ope
   const column = resolve(expr.lexpr)
   if (!column) return undefined
   // The operands the condition compares with: routes key the values Postgres gave them.
-  const operand = (node: Node, form?: 'list') =>
-    operands.isOperand(node) ? operands.of(node, { as: column, form }) : undefined
-  if (expr.kind === 'AEXPR_OP') {
-    const index = operand(expr.rexpr)
-    return index === undefined
-      ? undefined
-      : { kind: 'values', column, values: [{ kind: 'operand', index }], derived: false }
+  const operand = (node: Node, form?: 'list') => {
+    if (!operands.isOperand(node)) return undefined
+    return operands.of(node, { as: column, form })
   }
-  let items: Node[] | undefined
-  if (expr.kind === 'AEXPR_IN') items = expr.rexpr.List?.items
-  else if (expr.kind === 'AEXPR_OP_ANY') items = arrayItems(expr.rexpr, operands)
-  if (items) {
-    const indexes = items.map((item) => operand(item)).filter((index) => index !== undefined)
-    if (indexes.length < items.length) return undefined
+  const routeOfValues = (nodes: Node[]): Route | undefined => {
+    const indexes = nodes.map((node) => operand(node)).filter((index) => index !== undefined)
+    if (indexes.length < nodes.length) return undefined
     return { kind: 'values', column, values: indexes.map((index) => ({ kind: 'operand', index })), derived: false }
   }
-  if (expr.kind === 'AEXPR_OP_ANY') {
-    const index = operand(expr.rexpr, 'list')
-    return index === undefined ? undefined : { kind: 'anyOf', column, anyOf: index, derived: false }
-  }
-  return undefined
+  if (expr.kind === 'AEXPR_OP') return routeOfValues([expr.rexpr])
+  if (expr.kind === 'AEXPR_IN') return expr.rexpr.List?.items && routeOfValues(expr.rexpr.List.items)
+  if (expr.kind !== 'AEXPR_OP_ANY') return undefined
+  const items = arrayItems(expr.rexpr, operands)
+  if (items) return routeOfValues(items)
+  const anyOf = operand(expr.rexpr, 'list')
+  if (anyOf === undefined) return undefined
+  return { kind: 'anyOf', column, anyOf, derived: false }
 }
 
 /** `b.y = a.x` and `a.x = $1`: `b.y = $1` too. A `b` row with another value can only join `a` rows the result
@@ -136,7 +136,6 @@ function deriveRoutes(edges: Edge[]): void {
 }
 
 function sameValues(a: Route, b: Route): boolean {
-  return (
-    JSON.stringify(a.kind === 'anyOf' ? a.anyOf : a.values) === JSON.stringify(b.kind === 'anyOf' ? b.anyOf : b.values)
-  )
+  if (a.kind === 'anyOf') return b.kind === 'anyOf' && a.anyOf === b.anyOf
+  return b.kind === 'values' && JSON.stringify(a.values) === JSON.stringify(b.values)
 }

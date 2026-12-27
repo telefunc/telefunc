@@ -20,6 +20,8 @@ import {
 } from './result.js'
 import { tallyOf, type Tally } from './tally/tally.js'
 
+type RowWrite = Change & { kind: 'insert' | 'update' | 'delete' }
+
 /** A change's rows as an alias of the read sees them: `old` and `now` when they may match its condition, whether each
  *  surely does were it not for the other tables, the limit and the offset, whether `several` rows had the old one's
  *  values (a delete of several). */
@@ -113,7 +115,7 @@ class LiveRead {
     return through.some((alias) => this.affectsThrough(alias, change))
   }
 
-  private affectsThrough(alias: Alias, change: Change & { kind: 'insert' | 'update' | 'delete' }): boolean {
+  private affectsThrough(alias: Alias, change: RowWrite): boolean {
     const matching = this.matchingOf(alias, change)
     if (!matching) return false
     const { old, now, oldSurely, newSurely, several } = matching
@@ -128,22 +130,22 @@ class LiveRead {
   }
 
   /** `change`'s rows as `alias` sees them; `undefined` when neither may match, or nothing the read uses changed. */
-  private matchingOf(alias: Alias, change: Change & { kind: 'insert' | 'update' | 'delete' }): Matching | undefined {
-    const old = change.kind === 'insert' ? undefined : change.old
-    const now = change.kind === 'delete' ? undefined : change.new
+  private matchingOf(alias: Alias, change: RowWrite): Matching | undefined {
+    let old = rowBefore(change)
+    let now = rowAfter(change)
     const operands = this.operands ?? []
     const oldTruth = old && alias.condition(old, operands)
     const newTruth = now && alias.condition(now, operands)
-    const oldMatches = oldTruth !== undefined && mayBeTrue(oldTruth)
-    const newMatches = newTruth !== undefined && mayBeTrue(newTruth)
-    if (!oldMatches && !newMatches) return undefined
+    if (oldTruth === undefined || !mayBeTrue(oldTruth)) old = undefined
+    if (newTruth === undefined || !mayBeTrue(newTruth)) now = undefined
+    if (!old && !now) return undefined
     if (change.kind === 'update' && unchanged(alias, change)) {
       this.followKey(alias, change)
       return undefined
     }
     return {
-      old: oldMatches ? old : undefined,
-      now: newMatches ? now : undefined,
+      old,
+      now,
       oldSurely: oldTruth !== undefined && isTrue(oldTruth),
       newSurely: newTruth !== undefined && isTrue(newTruth),
       several: change.kind === 'delete' && change.several === true,
@@ -278,18 +280,33 @@ class LiveRead {
   }
 }
 
+function rowBefore(change: RowWrite): Row | undefined {
+  if (change.kind === 'insert') return undefined
+  return change.old
+}
+
+function rowAfter(change: RowWrite): Row | undefined {
+  if (change.kind === 'delete') return undefined
+  return change.new
+}
+
 /** How a row's value `a` sorts against `b` by `key`: below 0 before it, above 0 after it; `undefined` when unknown. */
 function orderOf(key: SortKey, a: HiddenValue, b: HiddenValue): number | undefined {
   if (a === undefined || b === undefined) return undefined
   if (a === null && b === null) return 0
-  if (a === null || b === null) return (a === null) === key.nullsFirst ? -1 : 1
+  if (a === null || b === null) {
+    if ((a === null) === key.nullsFirst) return -1
+    return 1
+  }
   const compared = compareValues(a, b, key.type)
   if (compared === undefined) return undefined
-  return key.descending ? -compared : compared
+  if (key.descending) return -compared
+  return compared
 }
 
 function textOf(value: unknown): HiddenValue {
-  return typeof value === 'string' || value === null ? value : undefined
+  if (typeof value === 'string' || value === null) return value
+  return undefined
 }
 
 /** Nothing the statement uses changed. */

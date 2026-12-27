@@ -7,7 +7,7 @@ import type { Column, Table } from '../core/catalog.js'
 import { namesOf, splitAnd, unqualifiedName, type Node, type RangeVar } from '../core/tree.js'
 import { assert } from '../util/assert.js'
 import { addAlsoReads, readsAny, readsEverything, readsTable } from './alsoReads.js'
-import { referencesAll, resolveColumn } from './columns.js'
+import { columnOf, referencesAll } from './columns.js'
 import { ANY_ROW, EVERY_ROW, type Condition } from './condition.js'
 import { usingEquality, type Filter } from './filters.js'
 import {
@@ -72,9 +72,9 @@ function addFromItem(item: Node, nullable: boolean, from: FromItems): Scoped[] {
 
 /** A table, a view read as its table, or a CTE (whose columns are unknown here). */
 function addTable(rv: RangeVar, nullable: boolean, from: FromItems): Scoped[] {
-  const { scope, analysis, flags } = from
+  const { scope, analysis } = from
   const name = rv.alias?.aliasname ?? rv.relname
-  const cte = rv.schemaname ? undefined : cteNamed(rv.relname, scope)
+  const cte = !rv.schemaname && cteNamed(rv.relname, scope)
   if (cte) {
     return addPulledUp(cte.select, cte.around, { ...rv.alias, aliasname: name }, nullable, from)
   }
@@ -109,7 +109,8 @@ function addTable(rv: RangeVar, nullable: boolean, from: FromItems): Scoped[] {
     condition: seenRows(table, from),
     routes: [],
     referenced: new Set(table.policyColumns),
-    role: flags.top ? 'top' : 'other',
+    // `addAlias()` makes it `top` when its rows are the result's.
+    role: 'other',
     correlations: [],
     partners: [],
     joins: [],
@@ -151,11 +152,7 @@ function addJoin(join: Node, nullable: boolean, from: FromItems): Scoped[] {
   const [left, leftSide] = addSide(join.larg, leftNullable, from)
   const rightNullable = nullable || type === 'JOIN_LEFT' || type === 'JOIN_FULL'
   const [right, rightSide] = addSide(join.rarg, rightNullable, from)
-  // An `ON` condition decides which rows of the null-extended side join; the other side's rows appear anyway.
-  let filtered: Scoped[] | undefined = []
-  if (type === 'JOIN_INNER') filtered = nullable ? [...left, ...right] : undefined
-  else if (type === 'JOIN_LEFT') filtered = right
-  else if (type === 'JOIN_RIGHT') filtered = left
+  const filtered = filteredByOn(type, nullable, left, right)
   const conditions = joinConditions(join, left, right, scope.opaque.size === unlisted)
   from.extendedSides.push(...extendedSides({ type, nullable, on: conditions }, leftSide, rightSide, scope))
   const conjuncts = conditions.filter((conjunct) => conjunct !== undefined)
@@ -164,6 +161,16 @@ function addJoin(join: Node, nullable: boolean, from: FromItems): Scoped[] {
   const [side, ...more] = filtered ?? []
   if (side && more.length === 0 && !nullable) from.outerJoins.push({ side, on })
   return [...left, ...right]
+}
+
+/** The tables whose rows a join's `ON` filters: those of the null-extended side, as the other side's rows appear anyway.
+ *  `undefined`: every one, as a `WHERE` does. */
+function filteredByOn(type: string, nullable: boolean, left: Scoped[], right: Scoped[]): Scoped[] | undefined {
+  if (type === 'JOIN_LEFT') return right
+  if (type === 'JOIN_RIGHT') return left
+  if (type !== 'JOIN_INNER') return []
+  if (nullable) return [...left, ...right]
+  return undefined
 }
 
 /** Adds a side of a join to the scope: its tables, and the names it adds. */
@@ -228,7 +235,9 @@ function addSubselect(sub: Node, nullable: boolean, from: FromItems): Scoped[] {
     return addPulledUp(sub.subquery.SelectStmt, scope.parent, sub.alias, nullable, from)
   subqueries.push(() => {
     const outputOnly = flags.outputOnly || (sub.lateral && nullable && flags.top && onlyFills(sub, from))
-    analyzeSelect(sub.subquery.SelectStmt, sub.lateral ? scope : scope.parent, analysis, { top: false, outputOnly })
+    let around = scope.parent
+    if (sub.lateral) around = scope
+    analyzeSelect(sub.subquery.SelectStmt, around, analysis, { top: false, outputOnly })
   })
   if (sub.alias) scope.opaque.add(sub.alias.aliasname)
   return []
@@ -310,17 +319,26 @@ function pullUp(
 function listedColumns(select: Node, scope: Scope, alias: Scoped): Map<string, Column> | undefined {
   const columns = new Map<string, Column>()
   for (const { ResTarget } of select.targetList as Node[]) {
-    const { name, val } = ResTarget
-    const listed = unqualifiedName(val.ColumnRef.fields)
-    const found = listed === '*' ? undefined : resolveColumn(val, scope)
-    if (listed !== '*' && found?.alias !== alias) return undefined
-    const named = found ? [[(name as string | undefined) ?? listed, found.column] as const] : alias.columns
+    const named = columnsOfTarget(ResTarget, alias, scope)
+    if (!named) return undefined
     for (const [as, each] of named) {
       if (columns.has(as)) return undefined
       columns.set(as, each)
     }
   }
   return columns
+}
+
+/** The columns of `alias` an item of the select list lists, by name; `undefined` for another table's. */
+function columnsOfTarget(
+  { name, val }: { name?: string; val: Node },
+  alias: Scoped,
+  scope: Scope,
+): Iterable<[string, Column]> | undefined {
+  const listed = unqualifiedName(val.ColumnRef.fields)
+  if (listed === '*') return alias.columns
+  const column = columnOf(alias, val, scope)
+  return column && [[name ?? listed, column]]
 }
 
 /** The `WITH` query `name` means in `scope`, and the scope around it. */

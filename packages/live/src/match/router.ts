@@ -133,9 +133,16 @@ class Router {
 
   private readsReachedBy(change: Change): Set<LiveRead> {
     const reached = new Set(this.everyTable)
-    const indexes = change.table === '*' ? [...this.tables.values()] : [this.tables.get(change.table)]
-    for (const index of indexes) if (index) addReached(index, change, reached)
+    for (const index of this.indexesOf(change.table)) addReached(index, change, reached)
     return reached
+  }
+
+  /** The indexes of `table`, or of each when it's `*`. */
+  private indexesOf(table: string): Iterable<TableIndex> {
+    if (table === '*') return this.tables.values()
+    const index = this.tables.get(table)
+    if (!index) return []
+    return [index]
   }
 
   /** Of `alias`'s routes, the one allowing the fewest values, which the fewest changes reach. */
@@ -153,16 +160,14 @@ class Router {
 
   /** The keys of the values a route allows; `undefined` when one isn't known. */
   private keysOf(route: Route, operands: readonly OperandValue[]) {
-    const texts =
-      route.kind === 'anyOf'
-        ? operands[route.anyOf]
-        : route.values.map((v) => (v.kind === 'operand' ? operands[v.index] : undefined))
+    const texts = textsOf(route, operands)
     if (!Array.isArray(texts)) return undefined
     const keys = new Set<string>()
     for (const text of texts) {
       // `NULL` equals nothing: such a read matches no row.
       if (text === null) continue
-      const key = typeof text === 'string' ? valueKey(text, route.column) : undefined
+      if (typeof text !== 'string') return undefined
+      const key = valueKey(text, route.column)
       if (key === undefined) return undefined
       keys.add(key)
     }
@@ -180,6 +185,15 @@ class Router {
     for (const [column, byValue] of index.byColumn) if (byValue.size === 0) index.byColumn.delete(column)
     if (index.unrouted.size === 0 && index.byColumn.size === 0) this.tables.delete(table)
   }
+}
+
+/** The values `route` allows, as the read's `operands` tell them. */
+function textsOf(route: Route, operands: readonly OperandValue[]): OperandValue | OperandValue[] {
+  if (route.kind === 'anyOf') return operands[route.anyOf]
+  return route.values.map((value) => {
+    if (value.kind !== 'operand') return undefined
+    return operands[value.index]
+  })
 }
 
 function addReached({ unrouted, byColumn }: TableIndex, change: Change, reached: Set<LiveRead>): void {

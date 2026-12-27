@@ -7,7 +7,7 @@ import { assert } from '../../util/assert.js'
 import { satisfies } from '../condition.js'
 import type { OperandValue } from '../operands.js'
 import type { Alias } from '../readShape.js'
-import { and, FALSE, isTrue, mayBeTrue, NULL, TRUE, UNKNOWN, type Truth } from '../truth.js'
+import { and, isTrue, mayBeTrue, NULL, TRUE, trueIf, UNKNOWN, type Truth } from '../truth.js'
 import { Growth } from './growth.js'
 import { keptOf, type Kept } from './measures.js'
 import { countCompared, presenceOf, type Holds, type Range } from './range.js'
@@ -113,7 +113,8 @@ class GroupsTally implements Tally {
     const { shown } = group
     const { groupBy, having, outputs, otherAggregates, otherColumns } = this.shape
     const isThere = groupBy.length === 0 || group.kept.some((kept) => kept.hasRow())
-    let present = isThere ? TRUE : presenceOf(group.rows)
+    let present = presenceOf(group.rows)
+    if (isThere) present = TRUE
     for (const test of having) present = and(present, this.holds(test, group))
     if (!shown) return mayBeTrue(present)
     if (!isTrue(present) || group.isVaried || otherColumns || (moved && otherAggregates)) return true
@@ -127,7 +128,7 @@ class GroupsTally implements Tally {
     const text = this.operands[operand]
     if (text === null) return NULL
     if (typeof text !== 'string') return UNKNOWN
-    const holds: Holds = (order) => (satisfies(operator, order) ? TRUE : FALSE)
+    const holds: Holds = (order) => trueIf(satisfies(operator, order))
     if (measure === 'rows') return countCompared(rows, text, holds)
     return kept[measure]?.compared(text, holds) ?? UNKNOWN
   }

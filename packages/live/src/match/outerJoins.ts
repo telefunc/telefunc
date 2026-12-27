@@ -4,7 +4,7 @@ export type { OuterJoin, ExtendedSide, JoinSide }
 // What tests the null-extended side of an outer join decides what its rows do to the result.
 
 import { namesOf, unqualifiedName, walk, type Node } from '../core/tree.js'
-import { resolveColumn, sortExpressions } from './columns.js'
+import { columnOf, resolveColumn, sortExpressions } from './columns.js'
 import { compileCondition } from './condition.js'
 import type { Filter } from './filters.js'
 import type { Operands } from './operands.js'
@@ -34,10 +34,7 @@ function asInnerJoins(joins: OuterJoin[], filters: Filter[], scope: Scope, opera
 
 /** Whether `conjunct` is true for no row of `alias` that is all `NULL`s. */
 function refusesNulls(conjunct: Node, alias: Scoped, scope: Scope, operands: Operands): boolean {
-  const resolve = (ref: Node) => {
-    const found = resolveColumn(ref, scope)
-    return found?.alias === alias ? found.column : undefined
-  }
+  const resolve = (ref: Node) => columnOf(alias, ref, scope)
   const nulls = Object.fromEntries(alias.table.columns.map((column) => [column.name, null]))
   return !mayBeTrue(compileCondition(conjunct, resolve, operands)(nulls, []))
 }
@@ -120,7 +117,8 @@ function antiJoin(alias: Scoped, tests: (Node | undefined)[], filters: Filter[],
     const found = resolveColumn(test.NullTest.arg, scope)
     return found?.alias === alias && (found.column === edge.column || found.column.notNull)
   })
-  return isNull ? edge : undefined
+  if (!isNull) return undefined
+  return edge
 }
 
 /** The conditions the rows are tested by past their outer joins' `ON`: the `WHERE`, and an inner join's `ON`. */
@@ -130,7 +128,8 @@ function pastJoins(filters: Filter[]): Node[] {
 
 /** The expressions a page is ordered by (`sortExpressions()`); none without `LIMIT` or `OFFSET`. */
 function pageOrder(select: Node, scope: Scope): (Node | undefined)[] {
-  return select.limitCount || select.limitOffset ? sortExpressions(select, scope) : []
+  if (!select.limitCount && !select.limitOffset) return []
+  return sortExpressions(select, scope)
 }
 
 /** Whether `nodes` may use a column of the item `name` of the scope's `FROM`, in their subqueries too. An `undefined`
@@ -138,11 +137,14 @@ function pageOrder(select: Node, scope: Scope): (Node | undefined)[] {
 function mayUse(nodes: (Node | undefined)[], name: string | undefined, scope: Scope): boolean {
   if (nodes.includes(undefined)) return true
   const has = (column: string) => column === name || mayHave(name, column, scope)
+  const isOfItem = (fields: Node[]) => {
+    const qualifier = namesOf(fields).at(-2)
+    if (qualifier !== undefined) return qualifier === name
+    return has(unqualifiedName(fields))
+  }
   let uses = false
   walk(nodes, (key, value) => {
-    if (key !== 'ColumnRef') return
-    const qualifier = namesOf(value.fields).at(-2)
-    if (qualifier === undefined ? has(unqualifiedName(value.fields)) : qualifier === name) uses = true
+    if (key === 'ColumnRef' && isOfItem(value.fields)) uses = true
   })
   return uses
 }

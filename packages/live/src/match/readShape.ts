@@ -6,7 +6,7 @@ import { isRowsRead, type Catalog, type Column, type Table } from '../core/catal
 import type { Node } from '../core/tree.js'
 import { hasCanonicalText, type ValueType } from '../core/types.js'
 import type { TableSet } from '../core/vocabulary.js'
-import { aliasesOf, resolveColumn, sortExpressions } from './columns.js'
+import { aliasesOf, columnOf, resolveColumn, sortExpressions } from './columns.js'
 import { rowScope, type Condition } from './condition.js'
 import { Operands, type Operand } from './operands.js'
 import { analyzeSelect } from './scopes.js'
@@ -208,10 +208,8 @@ function analyzeRead(
     operands: new Operands(catalog),
   }
   const top = analyzeSelect(select, undefined, analysis, { top: true, outputOnly: false })
+  const rows = top && rowsOf(select, top, analysis)
   // Any other read is a tally (`analyzeTally()`), or changed by any write to a matching row.
-  const returnsRows = top && isRowsRead(select, catalog)
-  const distinct = returnsRows && select.distinctClause ? distinctColumns(select, top, analysis) : undefined
-  const rows = returnsRows && (!select.distinctClause || distinct) ? top : undefined
   if (!rows) for (const alias of analysis.aliases) alias.role = 'other'
   const tableOf = (select: Node) => onlyTableOf(select, analysis.scopes.get(select))
   return {
@@ -221,20 +219,30 @@ function analyzeRead(
     aliases: analysis.aliases,
     alsoReads: analysis.alsoReads,
     operands: analysis.operands,
-    rows: rows && {
-      sort: sortKeys(select, rows, analysis.operands),
-      distinct,
-      limit: limitValue(select.limitCount),
-      offset: limitValue(select.limitOffset),
-    },
+    rows,
     tableOf,
     columnOf: (select, ref) => {
       const scope = analysis.scopes.get(select)
       const alias = onlyTableOf(select, scope)
       if (!alias || !scope) return undefined
-      const found = resolveColumn(ref, scope)
-      return found?.alias === alias ? found.column : undefined
+      return columnOf(alias, ref, scope)
     },
+  }
+}
+
+/** How a `SELECT` returning rows of its tables sorts and bounds them; `undefined` for any other. */
+function rowsOf(select: Node, top: Scope, analysis: Analysis): ScopedRead['rows'] {
+  if (!isRowsRead(select, analysis.catalog)) return undefined
+  let distinct: Column[] | undefined
+  if (select.distinctClause) {
+    distinct = distinctColumns(select, top, analysis)
+    if (!distinct) return undefined
+  }
+  return {
+    sort: sortKeys(select, top, analysis.operands),
+    distinct,
+    limit: limitValue(select.limitCount),
+    offset: limitValue(select.limitOffset),
   }
 }
 
@@ -270,7 +278,8 @@ function distinctColumns(select: Node, top: Scope, analysis: Analysis): Column[]
     const found = expression?.ColumnRef && resolveColumn(expression, top)
     if (found?.alias !== alias || !columns.includes(found.column)) return undefined
   }
-  return columns.every(hasCanonicalText) ? columns : undefined
+  if (!columns.every(hasCanonicalText)) return undefined
+  return columns
 }
 
 // ── Result keys ──
@@ -292,11 +301,15 @@ function sortKeys(select: Node, scope: Scope, operands: Operands): ScopedSortKey
     const sorted = !sortBy.useOp && sortValue(expressions[i], scope, operands)
     if (!sorted) return undefined
     const descending = sortBy.sortby_dir === 'SORTBY_DESC'
-    const nullsFirst =
-      sortBy.sortby_nulls === 'SORTBY_NULLS_DEFAULT' ? descending : sortBy.sortby_nulls === 'SORTBY_NULLS_FIRST'
-    keys.push({ ...sorted, descending, nullsFirst })
+    keys.push({ ...sorted, descending, nullsFirst: sortsNullsFirst(sortBy.sortby_nulls, descending) })
   }
   return keys
+}
+
+/** Without `NULLS FIRST` or `NULLS LAST`, a `NULL` sorts above every value. */
+function sortsNullsFirst(nulls: string, descending: boolean): boolean {
+  if (nulls === 'SORTBY_NULLS_DEFAULT') return descending
+  return nulls === 'SORTBY_NULLS_FIRST'
 }
 
 /** What an `ORDER BY` item sorts by (`sortExpressions()`), when the matcher computes it from a row of one table. */
@@ -305,8 +318,9 @@ function sortValue(
   scope: Scope,
   operands: Operands,
 ): Pick<ScopedSortKey, 'value' | 'type' | 'alias' | 'reads'> | undefined {
-  const [alias, ...others] = expression ? aliasesOf(expression, scope) : []
-  if (!expression || !alias || others.length > 0 || scope.aliases.get(alias.name) !== alias) return undefined
+  if (!expression) return undefined
+  const [alias, ...others] = aliasesOf(expression, scope)
+  if (!alias || others.length > 0 || scope.aliases.get(alias.name) !== alias) return undefined
   const reads = new Set<Column>()
   const resolve = (ref: Node) => {
     const column = resolveColumn(ref, scope)?.column

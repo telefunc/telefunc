@@ -6,7 +6,7 @@ import { isRowsRead, type Catalog } from '../core/catalog.js'
 import { namesOf, quote, walk, type Node } from '../core/tree.js'
 import { compareAlike } from '../core/types.js'
 import { assert } from '../util/assert.js'
-import { resolveColumn, columnSql } from './columns.js'
+import { columnOf, columnSql, resolveColumn } from './columns.js'
 import { allOf, inListCondition } from './condition.js'
 import { deriveRoutes } from './filters.js'
 import type { Analysis, Edge, Scope, Scoped } from './readShape.js'
@@ -18,10 +18,13 @@ type Child = { alias: Scoped; scope: Scope }
 /** The subquery a conjunct tests, when it's an `EXISTS` or an `IN` (`= ANY`), or the opposite of one (`negated`). */
 function filteringSublink(conjunct: Node): { sublink: Node; negated: boolean } | undefined {
   const negated = conjunct.BoolExpr?.boolop === 'NOT_EXPR'
-  const sublink = negated ? conjunct.BoolExpr.args[0].SubLink : conjunct.SubLink
+  let tested = conjunct
+  if (negated) tested = conjunct.BoolExpr.args[0]
+  const sublink = tested.SubLink
   const operator = namesOf(sublink?.operName)
   const isIn = sublink?.subLinkType === 'ANY_SUBLINK' && (operator.length === 0 || operator.join() === '=')
-  return isIn || sublink?.subLinkType === 'EXISTS_SUBLINK' ? { sublink, negated } : undefined
+  if (!isIn && sublink?.subLinkType !== 'EXISTS_SUBLINK') return undefined
+  return { sublink, negated }
 }
 
 /** `EXISTS (SELECT … FROM child WHERE child.x = outer.y AND …)` or `outer.y IN (SELECT child.x FROM child WHERE …)`: an
@@ -38,7 +41,7 @@ function filterBySubquery(
   const child = oneTableOf(subquery, sub, catalog)
   if (!child) return
   const isExists = sublink.subLinkType === 'EXISTS_SUBLINK'
-  const edge = isExists ? existsEdge(subquery, child) : inEdge(sublink, child, scope)
+  const edge = edgeOf(sublink, child, scope)
   if (!edge) return
   if (negated) {
     // `NOT IN` of a list holding a `NULL`, or of one, isn't true, where `NOT EXISTS` is.
@@ -47,9 +50,12 @@ function filterBySubquery(
     const found = text && catalog.dialect.parenthesizedAt(text, sublink.location)
     if (!found || !filtersOuter(edge, 'exists', scope)) return
     const { alias, column, other, otherColumn } = edge
-    // The subquery's column is named as Postgres and SQLite name a column reference's.
-    const name = isExists ? undefined : quote(subquery.targetList[0].ResTarget.name ?? column.name)
-    const where = name ? ` WHERE ${columnSql(other, otherColumn)} = "__live_e".${name}` : ''
+    let where = ''
+    if (!isExists) {
+      // The subquery's column is named as Postgres and SQLite name a column reference's.
+      const name = quote(subquery.targetList[0].ResTarget.name ?? column.name)
+      where = ` WHERE ${columnSql(other, otherColumn)} = "__live_e".${name}`
+    }
     alias.countQuery = `(SELECT CAST(count(*) AS TEXT) FROM ${found} AS "__live_e"${where})`
     other.joins.push({ column: otherColumn, partner: alias, partnerColumn: column })
   }
@@ -74,10 +80,17 @@ function keepListed({ alias, column, other, otherColumn }: Edge): void {
   }
 }
 
+/** The equality tying a subquery's table to an outer row; `undefined` when more does. */
+function edgeOf(sublink: Node, child: Child, scope: Scope): Edge | undefined {
+  if (sublink.subLinkType === 'EXISTS_SUBLINK') return existsEdge(sublink.subselect.SelectStmt, child)
+  return inEdge(sublink, child, scope)
+}
+
 /** The equality tying an `EXISTS`'s table to an outer row, its one reference of one. */
 function existsEdge(subquery: Node, child: Child): Edge | undefined {
   const [edge, ...others] = child.scope.edges.filter((e) => e.alias === child.alias && e.other !== child.alias)
-  return others.length === 0 && outerReferences(subquery.whereClause, child.scope) === 1 ? edge : undefined
+  if (others.length > 0 || outerReferences(subquery.whereClause, child.scope) !== 1) return undefined
+  return edge
 }
 
 /** `outer.y = child.x`, for a subquery listing `child.x` that references no outer row. */
@@ -87,12 +100,14 @@ function inEdge(sublink: Node, child: Child, scope: Scope): Edge | undefined {
   if (subquery.distinctClause || subquery.limitCount || subquery.limitOffset) return undefined
   const [target, ...more] = subquery.targetList as Node[]
   assert(target)
-  const listed = target.ResTarget.val.ColumnRef ? resolveColumn(target.ResTarget.val, child.scope) : undefined
-  const outer = sublink.testexpr.ColumnRef ? resolveColumn(sublink.testexpr, scope) : undefined
-  if (more.length > 0 || listed?.alias !== child.alias || !outer || !compareAlike(outer.column, listed.column))
-    return undefined
+  const { val } = target.ResTarget
+  const { testexpr } = sublink
+  if (more.length > 0 || !val.ColumnRef || !testexpr.ColumnRef) return undefined
+  const listed = columnOf(child.alias, val, child.scope)
+  const outer = resolveColumn(testexpr, scope)
+  if (!listed || !outer || !compareAlike(outer.column, listed)) return undefined
   if (outerReferences(subquery, child.scope) !== 0) return undefined
-  return { alias: child.alias, column: listed.column, other: outer.alias, otherColumn: outer.column }
+  return { alias: child.alias, column: listed, other: outer.alias, otherColumn: outer.column }
 }
 
 /** The one table of a subquery, from a plain `FROM` of it: each of its rows is one row of the subquery. */

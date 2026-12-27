@@ -1,4 +1,4 @@
-export { valueOf, readValue, typeOf, constantType, callOf }
+export { valueOf, ownValue, readValue, typeOf, constantType, callOf }
 export type { Value, RowScope }
 
 import type { Column } from '../core/catalog.js'
@@ -36,15 +36,23 @@ const UNKNOWN: Value = { kind: 'unknown' }
 function valueOf(node: Node, scope: RowScope, comparison: Comparison = {}): Value {
   if (node.ColumnRef) {
     const column = scope.resolve(node)
-    return column ? { kind: 'column', column } : UNKNOWN
+    if (!column) return UNKNOWN
+    return { kind: 'column', column }
   }
   if (scope.operands.isConstant(node)) {
     const index = scope.operands.of(node, comparison)
-    return index === undefined ? UNKNOWN : { kind: 'operand', index }
+    if (index === undefined) return UNKNOWN
+    return { kind: 'operand', index }
   }
   // A pattern's parts are read as the pattern is (`'%' || $1 || '%'`).
-  const form = comparison.form === 'pattern' ? 'pattern' : 'computed'
-  return computed(node, scope, form) ?? UNKNOWN
+  if (comparison.form === 'pattern') return computed(node, scope, 'pattern') ?? UNKNOWN
+  return computed(node, scope, 'computed') ?? UNKNOWN
+}
+
+/** `valueOf()` of what the row decides; `undefined` for a constant, which takes the type of what it's used with. */
+function ownValue(node: Node, scope: RowScope): Value | undefined {
+  if (scope.operands.isConstant(node)) return undefined
+  return valueOf(node, scope)
 }
 
 type Form = 'pattern' | 'computed'
@@ -64,7 +72,8 @@ function readValue(value: Value, row: Row, operands: readonly OperandValue[]): H
       return row[value.column.name]
     case 'operand': {
       const operand = operands[value.index]
-      return typeof operand === 'string' || operand === null ? operand : undefined
+      if (typeof operand === 'string' || operand === null) return operand
+      return undefined
     }
     case 'computed':
       return value.read(row, operands)
@@ -76,7 +85,8 @@ function readValue(value: Value, row: Row, operands: readonly OperandValue[]): H
 /** The type of a value of the row; `undefined` for an operand, which takes that of what it's compared with. */
 function typeOf(value: Value): ValueType | undefined {
   if (value.kind === 'column') return value.column
-  return value.kind === 'computed' ? value.type : undefined
+  if (value.kind === 'computed') return value.type
+  return undefined
 }
 
 /** The type of constants alone: a list's of whole numbers, or of texts. */
@@ -84,7 +94,8 @@ function constantType(nodes: Node[], { operands }: RowScope): ValueType | undefi
   const { text, integer } = operands.catalog.constants
   const constants = nodes.filter((node) => !node.A_Const?.isnull)
   if (constants.length > 0 && constants.every((node) => node.A_Const?.ival)) return integer
-  return constants.every((node) => node.A_Const?.sval || operands.isText(node)) ? text : undefined
+  if (constants.every((node) => node.A_Const?.sval || operands.isText(node))) return text
+  return undefined
 }
 
 /** `arg COLLATE collation`. */
@@ -100,13 +111,14 @@ function collated({ arg, collname }: Node, scope: RowScope): Value | undefined {
 
 /** `nodes` as values of one type, theirs or, for constants alone, the constants'; `undefined` when they aren't. */
 function ofOneType(nodes: Node[], scope: RowScope): { type: ValueType; values: Value[] } | undefined {
-  const given = nodes.map((node) => (scope.operands.isConstant(node) ? undefined : valueOf(node, scope)))
+  const given = nodes.map((node) => ownValue(node, scope))
   const types = given.flatMap((value) => (value && typeOf(value)) ?? [])
   const [as = constantType(nodes, scope)] = types
   if (!as || types.some((type) => !isOneFamily(type.base, as.base))) return undefined
   const values = nodes.map((node, i) => given[i] ?? valueOf(node, scope, { as, form: 'computed' }))
   if (values.some((value) => value.kind === 'unknown')) return undefined
-  return { type: isText(as) ? typeOfText(types, scope.operands.catalog.constants) : as, values }
+  if (!isText(as)) return { type: as, values }
+  return { type: typeOfText(types, scope.operands.catalog.constants), values }
 }
 
 /** `COALESCE(…)`: the first value that isn't `NULL`. */
@@ -126,7 +138,10 @@ function coalesced(args: Node[], scope: RowScope): Value | undefined {
 /** `CASE [arg] WHEN … THEN … ELSE … END`: the result of the first condition that holds. */
 function chosen({ arg, args, defresult }: Node, scope: RowScope): Computed | undefined {
   const whens = (args as Node[]).map((when) => when.CaseWhen as Node)
-  const conditions = whens.map(({ expr }) => scope.conditionOf(arg ? comparison('AEXPR_OP', '=', arg, expr) : expr))
+  const conditions = whens.map(({ expr }) => {
+    if (!arg) return scope.conditionOf(expr)
+    return scope.conditionOf(comparison('AEXPR_OP', '=', arg, expr))
+  })
   const listed = ofOneType([...whens.map((when) => when.result), defresult ?? { A_Const: { isnull: true } }], scope)
   if (!listed) return undefined
   const read = (row: Row, operands: readonly OperandValue[]) => {
@@ -156,7 +171,7 @@ function called(node: Node, scope: RowScope, form: Form): Value | undefined {
   const call = callOf(node)
   // One of the app's by that name may do anything.
   if (!call || catalog.functions.has(call.name)) return undefined
-  const given = call.args.map((arg) => (scope.operands.isConstant(arg) ? undefined : valueOf(arg, scope)))
+  const given = call.args.map((arg) => ownValue(arg, scope))
   const types = given.map((value, i) => {
     if (value) return typeOf(value)
     return call.args[i]?.A_Const?.ival && catalog.constants.integer
@@ -181,22 +196,25 @@ function callOf(node: Node): { name: string; args: Node[] } | undefined {
   if (call) {
     const name = ownName(call.funcname)
     const isPlain = !call.over && !call.agg_star && !call.agg_distinct && !call.agg_filter && !call.func_variadic
-    return name !== undefined && isPlain ? { name, args: call.args ?? [] } : undefined
+    if (name === undefined || !isPlain) return undefined
+    return { name, args: call.args ?? [] }
   }
   if (expr) {
     const operator = ownName(expr.name)
-    const args = [expr.lexpr, expr.rexpr].filter(Boolean)
-    return operator !== undefined && expr.kind === 'AEXPR_OP' ? { name: operator, args } : undefined
+    if (operator === undefined || expr.kind !== 'AEXPR_OP') return undefined
+    return { name: operator, args: [expr.lexpr, expr.rexpr].filter(Boolean) }
   }
   if (!cast) return undefined
   const { names: typeName, typmods, arrayBounds } = cast.typeName
   const name = ownName(typeName)
-  return name === undefined || typmods || arrayBounds ? undefined : { name: `::${name}`, args: [cast.arg] }
+  if (name === undefined || typmods || arrayBounds) return undefined
+  return { name: `::${name}`, args: [cast.arg] }
 }
 
 /** The name of one of the database's own functions, operators or types; `undefined` in a schema of the app's. */
 function ownName(qualified: Node[]): string | undefined {
   const [first, second, ...more] = namesOf(qualified)
   if (second === undefined) return first
-  return first === 'pg_catalog' && more.length === 0 ? second : undefined
+  if (first !== 'pg_catalog' || more.length > 0) return undefined
+  return second
 }

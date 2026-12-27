@@ -1,4 +1,4 @@
-export { resolveColumn, aliasesOf, columnSql, sortExpressions, markReferenced, referencesAll }
+export { resolveColumn, columnOf, aliasesOf, columnSql, sortExpressions, markReferenced, referencesAll }
 
 // The columns a statement's expressions name, and those its `ORDER BY` sorts by.
 
@@ -17,7 +17,15 @@ function resolveColumn(ref: Node, scope: Scope): { alias: Scoped; column: Column
   const name = unqualifiedName(ref.ColumnRef.fields)
   if (name === '*') return undefined
   const qualifier = namesOf(ref.ColumnRef.fields).at(-2)
-  return qualifier === undefined ? unqualifiedColumn(name, scope) : qualifiedColumn(qualifier, name, scope)
+  if (qualifier === undefined) return unqualifiedColumn(name, scope)
+  return qualifiedColumn(qualifier, name, scope)
+}
+
+/** The column of `alias` that `ref`, in `scope`, names; `undefined` when it's another table's, or can't be told. */
+function columnOf(alias: Scoped, ref: Node, scope: Scope): Column | undefined {
+  const found = resolveColumn(ref, scope)
+  if (found?.alias !== alias) return undefined
+  return found.column
 }
 
 /** `qualifier.name`: the column of the nearest alias named `qualifier`. */
@@ -58,9 +66,11 @@ function sortExpressions(select: Node, scope: Scope): (Node | undefined)[] {
       if (listed.some((t) => t.ResTarget.val.ColumnRef?.fields.at(-1).A_Star)) return undefined
       return listed.at(-1)?.ResTarget.val
     }
-    const [name, ...more] = node.ColumnRef ? namesOf(node.ColumnRef.fields) : []
+    if (!node.ColumnRef) return node
+    const [name, ...more] = namesOf(node.ColumnRef.fields)
     // A qualified name is a column of the input; an unqualified one names an item of the select list first.
-    return name !== undefined && more.length === 0 ? sortedByName(targets, name, node, scope) : node
+    if (name === undefined || more.length > 0) return node
+    return sortedByName(targets, name, node, scope)
   })
 }
 
@@ -74,17 +84,20 @@ function sortedByName(targets: Node[], name: string, node: Node, scope: Scope): 
   if (wildcard !== -1 && (labeledAt === -1 || wildcard < labeledAt)) return node
   // Two items of one name fail the query, unless they're the same expression.
   const [labeled, ...alsoLabeled] = targets.filter((t) => t.ResTarget.name === name)
-  if (labeled) return alsoLabeled.length === 0 ? labeled.ResTarget.val : undefined
+  if (alsoLabeled.length > 0) return undefined
+  if (labeled) return labeled.ResTarget.val
   const unlabeled = targets.filter((t) => !t.ResTarget.name).map((t) => t.ResTarget.val as Node)
   if (unlabeled.some((val) => !implicitName(val))) return undefined
   const named = unlabeled.filter((val) => implicitName(val) === name)
-  return named.length > 1 ? undefined : (named[0] ?? node)
+  if (named.length > 1) return undefined
+  return named[0] ?? node
 }
 
 /** Whether the item `val` of the select list of `scope` is a `*` or a `t.*` that may list a column named `name`: one of
  *  its tables has one, or a subquery or function in its `FROM` may. */
 function wildcardMayList(val: Node, name: string, scope: Scope): boolean {
-  const fields = val.ColumnRef ? namesOf(val.ColumnRef.fields) : []
+  if (!val.ColumnRef) return false
+  const fields = namesOf(val.ColumnRef.fields)
   if (fields.at(-1) !== '*') return false
   const qualifier = fields.at(-2)
   const listed = (each: string) => qualifier === undefined || each === qualifier
@@ -121,7 +134,7 @@ function markColumnRef(columnRef: Node, scope: Scope): void {
   const name = unqualifiedName(columnRef.fields)
   for (let s: Scope | undefined = scope; s; s = s.parent) {
     for (const alias of s.aliases.values()) {
-      const qualifierMatches = fields.length >= 2 ? fields.at(-2) === alias.name : true
+      const qualifierMatches = fields.length < 2 || fields.at(-2) === alias.name
       const wholeRow = fields.length === 1 && name === alias.name
       if (!qualifierMatches && !wholeRow) continue
       const column = alias.columns.get(name)
