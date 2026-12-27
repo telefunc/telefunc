@@ -1,5 +1,7 @@
 export { functionReviver }
 
+import { parse } from '@brillout/json-serializer/parse'
+import { stringifyValue } from '../../../channel/channel.js'
 import type { FunctionContract, ClientReviverContext, ReviverType } from '../../types.js'
 import type { ClientChannel } from '../../../channel/client/ClientChannel.js'
 import { SERIALIZER_PREFIX_FUNCTION, FN_SHIELD_ERROR_KEY } from '../../../constants.js'
@@ -45,10 +47,11 @@ type ServerFunction = (args: unknown[]) => string
 function createCall(channel: ClientChannel<ServerFunction>, reviveAnswer: ClientReviverContext['reviveAnswer']) {
   const call = async (...args: unknown[]): Promise<unknown> => {
     const signal = getPendingContext()?.signal
-    const res = await reviveAnswer(channel.send(args, { ack: true }), {
+    const sent = stringifyValue(args, 'send')
+    const res = await reviveAnswer(channel._sendSerialized(sent), {
       signal,
-      // Holds `call`: the channel closes once the page dropped it.
-      callAgain: (opts) => withContext(call, { signal: opts?.signal })(...args),
+      // Holds `call`, as the channel closes once the page dropped it, and not `args`, which the caller may change.
+      callAgain: (opts) => withContext(call, { signal: opts?.signal })(...(parse(sent) as unknown[])),
     })
     if (hasProp(res, FN_SHIELD_ERROR_KEY, 'true')) {
       throw new ShieldValidationError(`${STATUS_BODY_SHIELD_VALIDATION_ERROR} — see server logs`)

@@ -215,6 +215,12 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     )
   }
 
+  /** @internal `send(data, { ack: true })`, of `data` serialized before. */
+  _sendSerialized(data: string): Promise<ChannelAck<ClientToServer>> {
+    if (this.stopped) throw this.lifecycle.sendRefusal()
+    return this.sendAckReq<ChannelAck<ClientToServer>, string>(encode.textAckReq, data).receipt
+  }
+
   sendBinary(data: Uint8Array): Promise<void>
   sendBinary(data: Uint8Array, opts: { ack: true }): Promise<unknown>
   sendBinary(data: Uint8Array, opts: { ack: false }): Promise<void>
