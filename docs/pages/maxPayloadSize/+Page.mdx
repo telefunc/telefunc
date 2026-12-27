@@ -1,25 +1,22 @@
 import { Link } from '@brillout/docpress'
 import { ConfigWhereServer } from '../../components'
 
-**Environment**: server.
+**Environment**: server  
+**Default**: `'1m'{:ts}`
 
 The most a browser may send at once: the arguments of one call, or one message on a <Link href="/channel">channel</Link> or in a <Link href="/room">room</Link>. Telefunc refuses anything larger before it parses it.
 
 ```ts
-// Environment: server
-
 import { config } from 'telefunc'
 
-config.maxPayloadSize = '1m'
+config.maxPayloadSize = '4m'
 ```
 
-Set it on public apps, because parsing a very large message keeps your server busy for everyone else. The size is a number of bytes, or a text such as `'64k'` or `'1m'`.
+The size is a number of bytes, or a text such as `'64k'` or `'4m'` (4 MiB), and at least `'1k'`. It counts the bytes sent, so a call takes a few more than its arguments. A channel message can have 64 MiB at most (32 MiB on Cloudflare).
 
-<Link href="/file-upload">Files</Link> and streams don't count: they arrive in small parts while your function reads them.
+<Link href="/file-upload">Files</Link> and <Link href="/stream">streams</Link> don't count: they arrive in small parts while your function reads them.
 
-By default, a message may have 64 MiB (32 MiB on Cloudflare), and a call has no limit.
-
-The browser gets an error. To show your own message, check the size before you call the function.
+Sending more throws an error in the browser that names the size and the limit. A refused call doesn't run.
 
 <ConfigWhereServer />
 
