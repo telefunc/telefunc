@@ -4,7 +4,6 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { NextConfig } from 'next'
-import pc from '@brillout/picocolors'
 import { assert, assertUsage } from '../../utils/assert.js'
 import { isVersionMatch } from '../../utils/assertVersion.js'
 import { projectInfo } from '../../utils/projectInfo.js'
@@ -57,8 +56,7 @@ function assertNextVersion(): void {
     isVersionMatch(version, ['16.4.0']),
     [
       `Telefunc needs Next.js 16.4 or above to work with Turbopack, but you're using Next.js ${version}.`,
-      `Update Next.js, or run webpack instead: ${pc.cyan('next dev --webpack')} and ${pc.cyan('next build --webpack')}.`,
-      'See https://telefunc.com/next',
+      'Update Next.js or use webpack instead, see https://telefunc.com/next',
     ].join(' '),
   )
 }
