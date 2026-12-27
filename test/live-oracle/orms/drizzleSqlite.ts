@@ -23,7 +23,7 @@ import {
 } from 'drizzle-orm'
 import { except, integer, real, sqliteTable, text, union } from 'drizzle-orm/sqlite-core'
 import { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
-import { insertTaggedUser, RAW_READS, raw, SQLITE_RAW_READS } from '../rawReads.ts'
+import { insertTaggedUser, RAW_READS, RAW_WRITES, raw, SQLITE_RAW_READS, SQLITE_RAW_WRITES } from '../rawReads.ts'
 import { failsNotNull, ranAnyway, refusedNotNull, rolledBack, SKIPPED } from './rollBack.ts'
 import type { OrmDriver } from './types.ts'
 import { NICKS } from '../sqliteSchema.ts'
@@ -335,6 +335,8 @@ function createDrizzleSqlite(
         namedUpdate: ({ todo, value }) =>
           named('update todos set priority = :v, due = @v where id = $id', { v: value % 5, id: todo }),
       }),
+      ...raw(RAW_WRITES, sql, (query) => db.run(query)),
+      ...raw(SQLITE_RAW_WRITES, sql, (query) => db.run(query)),
       // Deletes the setting of that name, then inserts it with a new id.
       replaceSetting: ({ value }) =>
         db.run(sql`replace into settings (name, value) values (${`s${value % 5}`}, ${value})`),

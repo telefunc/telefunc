@@ -49,6 +49,7 @@ import {
   POSTGRES_RAW_READS,
   POSTGRES_RAW_WRITES,
   RAW_READS,
+  RAW_WRITES,
   raw,
 } from '../rawReads.ts'
 import { arrayOf, CODES, COLUMN_TYPES, REFS, spelledPair, type Spelling } from '../spellings.ts'
@@ -441,6 +442,7 @@ function createDrizzle(client: pg.Pool | PGlite | Sql, transport?: BroadcastTran
           .catch((err: unknown) => {
             throw new Error(`renamed old row refused: ${err}`)
           }),
+      ...raw(RAW_WRITES, sql, (query) => db.execute(query)),
       ...raw(POSTGRES_RAW_WRITES, sql, (query) => db.execute(query)),
       insertSelect: ({ user }) =>
         db.execute(

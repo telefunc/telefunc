@@ -1,4 +1,4 @@
-export { roles, SCHEMA, seed, USERS }
+export { REVIEWS_SEED, roles, SCHEMA, seed, USERS }
 
 import { CODES, REFS } from './spellings.ts'
 
@@ -7,11 +7,12 @@ const USERS = 6
 /** The same tables for every ORM; each run starts from them. */
 const SCHEMA = `
 drop table if exists tags, todos, users, deleted_todos, notes, tag_log, note_log, events, event_log, counters, settled,
-  resets, measures, gauges, chained, brands, products, metrics cascade;
+  resets, measures, gauges, chained, brands, products, metrics, reviews, seats cascade;
 drop sequence if exists tickets;
 drop schema if exists tenant cascade;
 drop function if exists log_deleted_todo, log_tag, tag_added, log_note, note_bumped, next_event, settle_event,
-  event_inserted, empty_event_log, settle_reset, stamp, reset_stamped, label_of, tag_count, settle_stably, measure_set;
+  event_inserted, empty_event_log, settle_reset, stamp, reset_stamped, label_of, tag_count, settle_stably, measure_set,
+  seat_emptied;
 drop aggregate if exists product(numeric);
 drop domain if exists todo_code, base_code;
 -- A todo's code is a domain over a domain over char(4), which pads its values.
@@ -123,7 +124,7 @@ insert into metrics values (1, 'NaN'), (2, null), (3, 'Infinity'), (4, '-Infinit
 create table brands (id int primary key, name text not null, slug text generated always as (lower(name)) stored unique);
 create table products (id int primary key, brand text references brands (slug) on update cascade);
 insert into brands (id, name) values (1, 'Acme'), (2, 'Globex'), (3, 'Initech');
-insert into products values (1, 'acme'), (2, 'acme'), (3, 'globex'), (4, 'initech');
+insert into products values (1, lower('Acme')), (2, lower('Acme')), (3, lower('Globex')), (4, lower('Initech'));
 -- A STABLE helper a live read calls: the read stays a read.
 create function label_of(t text) returns text language sql stable as $$ select upper(t) $$;
 -- One that reads another table than the read names.
@@ -142,7 +143,27 @@ create trigger measures_set after update on measures for each statement execute 
 -- The same values without a trigger: a write changes its rows only, so a read compared as another type is matched.
 create table gauges (id int primary key, value numeric not null);
 insert into gauges values (1, 9007199254740992), (2, 9007199254740994);
+-- Deleting a user empties either key of a review, or both, and changes the column generated from one.
+create table reviews (
+  id serial primary key,
+  author int references users (id) on delete set null,
+  reviewer int references users (id) on delete set null,
+  signed boolean generated always as (author is not null) stored,
+  title text not null
+);
+-- A trigger changes another column of a seat whose user is deleted.
+create table seats (id serial primary key, user_id int references users (id) on delete set null, state text not null default 'taken');
+create function seat_emptied() returns trigger language plpgsql as $$
+begin
+  if new.user_id is null then new.state := 'empty'; end if;
+  return new;
+end $$;
+create trigger seats_emptied before update on seats for each row execute function seat_emptied();
 `
+
+/** Both lanes' first reviews and seats, once their users are in. */
+const REVIEWS_SEED = `insert into reviews (author, reviewer, title) values (1, 1, 'I1'), (2, 2, 'i2'), (3, 3, 'ı3'), (4, 5, 'İ4');
+insert into seats (user_id) values (1), (2), (3);`
 
 /** Roles of `ROLES=1` runs, which a write switches to for its transaction: `live_restricted` may write `todos` but not
  *  read it all, so a widened `RETURNING` would be refused; row level security shows `live_tenant` the todos of users 1
@@ -182,5 +203,6 @@ function seed(random: () => number): string {
   return `${SCHEMA}
 insert into users (name, team) values ${users.join(', ')};
 insert into todos (user_id, text, done, priority, amount, updated_at, ref, code) values ${todos.join(', ')};
-insert into tags (todo_id, name) values ${tags.join(', ')};`
+insert into tags (todo_id, name) values ${tags.join(', ')};
+${REVIEWS_SEED}`
 }

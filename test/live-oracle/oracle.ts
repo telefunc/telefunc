@@ -21,6 +21,9 @@
 // the writes in Postgres 18's syntax. ROLES=1 adds writes by roles that can't read the table they write, or only some
 // of its rows.
 //
+// A PG_DATABASE of another locale checks how text compares there, e.g. one made by
+// `createdb -T template0 --locale-provider=icu --icu-locale=tr-TR turkish`.
+//
 // SERVERS=2 (pooled Postgres): the live reads are on one server, the writes on another, connected by a transport that
 // delivers out of order and twice.
 //

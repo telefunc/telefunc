@@ -1,10 +1,10 @@
 export { sqliteSeed, NICKS }
 
-import { USERS } from './schema.ts'
+import { REVIEWS_SEED, USERS } from './schema.ts'
 
 /** The SQLite lane's tables: the Postgres lane's main ones, in SQLite's types, with what SQLite compares its own way.
  *  `users.nick` ignores ASCII case (`NOCASE`), `todos.due` holds `NULL`s, which SQLite sorts first. `settings` is
- *  written with `REPLACE`, which deletes the row it conflicts with. */
+ *  written with `REPLACE`, which deletes the row it conflicts with. A badge's key finds its nickname whatever its case. */
 const SCHEMA = `
 pragma foreign_keys = on;
 create table users (id integer primary key, name text not null, team int not null, nick text collate nocase);
@@ -26,6 +26,21 @@ create trigger todos_deleted after delete on todos begin
   insert into deleted_todos (user_id, todo_id) values (old.user_id, old.id);
 end;
 create table settings (id integer primary key, name text not null unique, value int not null);
+create table reviews (
+  id integer primary key,
+  author int references users (id) on delete set null,
+  reviewer int references users (id) on delete set null,
+  signed integer generated always as (author is not null) virtual,
+  title text not null
+);
+create table seats (id integer primary key, user_id int references users (id) on delete set null, state text not null default 'taken');
+create trigger seats_emptied after update on seats when new.user_id is null and new.state <> 'empty' begin
+  update seats set state = 'empty' where id = new.id;
+end;
+create table nicknames (name text primary key collate nocase);
+create table badges (id integer primary key, nickname text references nicknames (name) on delete cascade on update cascade);
+insert into nicknames values ('ann'), ('Bob'), ('CY');
+insert into badges (nickname) values ('ann'), ('ANN'), ('bob'), ('cy');
 `
 
 const SEEDED_NICKS = ['ann', 'Ann', 'BOB', 'bob', 'Cy', null]
@@ -51,5 +66,6 @@ function sqliteSeed(random: () => number): string {
 insert into users (name, team, nick) values ${users.join(', ')};
 insert into todos (user_id, text, done, priority, amount, updated_at, due) values ${todos.join(', ')};
 insert into tags (todo_id, name) values ${tags.join(', ')};
-insert into settings (name, value) values ${settings.join(', ')};`
+insert into settings (name, value) values ${settings.join(', ')};
+${REVIEWS_SEED}`
 }

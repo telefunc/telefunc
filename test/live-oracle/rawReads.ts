@@ -1,7 +1,9 @@
-export { raw, RAW_READS, POSTGRES_RAW_READS, POSTGRES_RAW_WRITES, SQLITE_RAW_READS, insertOrphanTag, insertTaggedUser }
+export { raw, RAW_READS, RAW_WRITES, insertOrphanTag, insertTaggedUser }
+export { POSTGRES_RAW_READS, POSTGRES_RAW_WRITES, SQLITE_RAW_READS, SQLITE_RAW_WRITES }
 
 import type { ReadArgs, WriteArgs } from './orms/types.ts'
 import { METRICS } from './spellings.ts'
+import { NICKS } from './sqliteSchema.ts'
 
 /** An ORM's `sql` template tag: Drizzle's and Kysely's take the same template. */
 type Tag<Query> = (strings: TemplateStringsArray, ...values: any[]) => Query
@@ -71,6 +73,25 @@ const RAW_READS: Raw<ReadArgs> = {
   usersWithoutHigh: (sql, { high }) =>
     sql`select users.id, users.name from users left join todos on todos.user_id = users.id and todos.priority >= ${high}
       where todos.user_id is null order by users.name desc, users.id`,
+  reviewsOf: (sql, { user }) => sql`select id from reviews where author = ${user} or reviewer = ${user} order by id`,
+  // A user who wrote and reviewed it empties both keys at once.
+  abandoned: (sql) => sql`select id from reviews where author is null and reviewer is null order by id`,
+  unsigned: (sql) => sql`select id from reviews where not signed order by id`,
+  emptySeats: (sql) => sql`select id from seats where state = 'empty' order by id`,
+}
+
+/** Writes written in SQL, the same through any ORM, of the tables both lanes have. */
+const RAW_WRITES: Raw<WriteArgs> = {
+  addReview: (sql, { user, otherUser, value }) =>
+    sql`insert into reviews (author, reviewer, title) values (${user}, ${otherUser}, ${titleOf(value)})`,
+  retitleReview: (sql, { value }) => sql`update reviews set title = ${titleOf(value)} where id = ${1 + (value % 6)}`,
+  takeSeat: (sql, { user, value }) =>
+    sql`update seats set user_id = ${user}, state = 'taken' where id = ${1 + (value % 3)}`,
+}
+
+/** Starts with one of the letters whose case a Turkish locale pairs its own way: `i` with `İ`, `ı` with `I`. */
+function titleOf(value: number): string {
+  return `${'iIıİ'[value % 4]}${value}`
 }
 
 /** Reads in Postgres's SQL only. */
@@ -99,6 +120,10 @@ const POSTGRES_RAW_READS: Raw<ReadArgs> = {
   measuresOffFloat: (sql) => sql`select id from measures where value <> ${String(2 ** 53)}::float8 order by id`,
   gaugesAtFloat: (sql) => sql`select id from gauges where value = ${String(2 ** 53)}::float8 order by id`,
   gaugesOffFloat: (sql) => sql`select id from gauges where value <> ${String(2 ** 53)}::float8 order by id`,
+  // Which titles match, and their order, depend on the database's locale.
+  titleIlike: (sql) => sql`select id from reviews where title ilike 'i%' order by id`,
+  titleNotIlike: (sql) => sql`select id from reviews where title not ilike 'I%' order by id`,
+  firstTitles: (sql) => sql`select id, title from reviews order by lower(title), id limit 3`,
 }
 
 /** Writes in Postgres's SQL. */
@@ -124,6 +149,21 @@ const SQLITE_RAW_READS: Raw<ReadArgs> = {
   // Nicks equal but for their case are one group, shown as one of them.
   nickGroups: (sql) => sql`select nick from users where id > 0 group by nick order by max(id)`,
   dueDistinct: (sql, { low }) => sql`select id from todos where due is distinct from ${low} order by id`,
+  badges: (sql) => sql`select id, nickname from badges order by id`,
+  badgesOf: (sql, { low }) => sql`select id from badges where nickname = ${NICKS[low]} order by id`,
+}
+
+/** Writes in SQLite's SQL only. A nickname written in another case is the same one. */
+const SQLITE_RAW_WRITES: Raw<WriteArgs> = {
+  addNickname: (sql, { value }) => sql`insert or ignore into nicknames values (${nickOf(value)})`,
+  addBadge: (sql, { value }) => sql`insert into badges (nickname) values (${nickOf(value)})`,
+  deleteNickname: (sql, { value }) => sql`delete from nicknames where name = ${nickOf(value)}`,
+  renameNickname: (sql, { value }) =>
+    sql`update or ignore nicknames set name = ${nickOf(value + 1)} where name = ${nickOf(value)}`,
+}
+
+function nickOf(value: number): string | undefined {
+  return NICKS[value % NICKS.length]
 }
 
 /** `statements` as an `OrmDriver`'s reads or writes, each run by `run`. */

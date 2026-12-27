@@ -11,6 +11,7 @@ import {
   POSTGRES_RAW_READS,
   POSTGRES_RAW_WRITES,
   RAW_READS,
+  RAW_WRITES,
   raw,
 } from '../rawReads.ts'
 import { arrayOf, CODES, COLUMN_TYPES, REFS, spelledPair, type Spelling } from '../spellings.ts'
@@ -404,6 +405,7 @@ function createKysely(client: any, kind: 'pg' | 'pglite', transport?: BroadcastT
           .catch((err: unknown) => {
             throw new Error(`renamed old row refused: ${err}`)
           }),
+      ...raw(RAW_WRITES, sql, (query) => query.execute(db)),
       ...raw(POSTGRES_RAW_WRITES, sql, (query) => query.execute(db)),
       insertSelect: ({ user }) =>
         db
