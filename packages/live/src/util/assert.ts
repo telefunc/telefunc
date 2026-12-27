@@ -10,5 +10,5 @@ function assertUsage(condition: unknown, message: string): asserts condition {
 }
 
 function usageError(message: string): Error {
-  return new Error(`[@telefunc/live][Wrong Usage] ${message}`)
+  return new Error(`[@telefunc/live][Wrong Usage] ${message} See https://telefunc.com/live`)
 }

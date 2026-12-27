@@ -68,7 +68,7 @@ class CapturedSession {
     const planned = statements.map((app) => {
       assertUsage(
         app instanceof CapturedStatement,
-        'Prepare the statements of a D1 batch() with the database live() wraps.',
+        'Prepare the statements of a D1 `batch()` with the D1 database you gave `liveDrizzle()` or `liveKysely()`.',
       )
       return { app, statement: this.live.statementFor(this.db, app.text, app.values) }
     })
