@@ -162,8 +162,8 @@ function tallied(read: ScopedRead): ReadShape {
 }
 
 /** What an alias of any role has, as the scopes found it. */
-function commonOf({ name, table, nullable, condition, routes, referenced }: Scoped) {
-  return { name, table, nullable, condition, routes, referenced }
+function commonOf({ name, table, columns, nullable, condition, routes, referenced }: Scoped) {
+  return { name, table, columns, nullable, condition, routes, referenced }
 }
 
 /** The distinct `column` values of `alias`'s rows its `routes` allow, as a JSON array; up to `SEED_LIMIT + 1`. */

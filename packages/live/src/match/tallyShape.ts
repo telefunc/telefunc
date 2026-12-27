@@ -3,11 +3,12 @@ export type { TallyShape, TallyContext, ColumnAggregate, Comparison, SetTree }
 
 import type { Column } from '../core/catalog.js'
 import type { Dialect } from '../core/dialect.js'
-import { isAggregateCall, names, quote, splitAnd, walk, type Node } from '../core/tree.js'
+import { isAggregateCall, names, splitAnd, walk, type Node } from '../core/tree.js'
 import { compareAlike, hasCanonicalText } from '../core/types.js'
 import { PRECISION_BUDGET } from '../core/vocabulary.js'
 import { assert } from '../util/assert.js'
 import { COMPARISONS } from './condition.js'
+import { sqlOf } from './filters.js'
 import { isOperand, type Operands } from './operands.js'
 import type { Alias } from './readShape.js'
 
@@ -114,8 +115,7 @@ function analyzeGroups(select: Node, context: TallyContext): TallyAnalysis | und
   const counted: Counted = { columns, groupColumns: columns.length, columnOf }
 
   const { dialect } = context
-  const qualified = (c: Column) => `${quote(alias.name)}.${quote(c.name)}`
-  const hiddenColumns = columns.map((c) => dialect.text(qualified(c), c))
+  const hiddenColumns = columns.map((c) => dialect.text(sqlOf(alias, c), c))
   const outputs: GroupRule['outputs'] = []
   let otherAggregates = false
   let otherColumns = false
@@ -133,7 +133,7 @@ function analyzeGroups(select: Node, context: TallyContext): TallyAnalysis | und
       if (key !== 'FuncCall') return true
       const aggregate = aggregateOf({ FuncCall: node }, counted)
       if (aggregate && aggregate.kind !== 'count') {
-        const c = qualified(columnAt(columns, aggregate.column))
+        const c = sqlOf(alias, columnAt(columns, aggregate.column))
         const call = aggregate.kind === 'countDistinct' ? `count(DISTINCT ${c})` : `${aggregate.kind}(${c})`
         outputs.push({ aggregate, hidden: hiddenColumns.push(dialect.text(call)) - 1 })
         return false
@@ -303,13 +303,13 @@ function setBranchOf(select: Node, context: TallyContext): SetBranch | undefined
   }
   const from = context.dialect.fromClauseAt(context.text, select.fromClause[0].RangeVar.location)
   if (!from) return undefined
-  const hidden = columns.map((c) => context.dialect.text(`${quote(alias.name)}.${quote(c.name)}`, c))
+  const hidden = columns.map((c) => context.dialect.text(sqlOf(alias, c), c))
   return { source: { alias, columns, groupColumns: columns.length }, from, hidden }
 }
 
 function countsQuery(sources: TallySource[], fromClauses: string[], dialect: Dialect): string {
   const counts = sources.map((source, i) => {
-    const texts = source.columns.map((c) => dialect.text(`${quote(source.alias.name)}.${quote(c.name)}`, c))
+    const texts = source.columns.map((c) => dialect.text(sqlOf(source.alias, c), c))
     return `SELECT ${dialect.jsonArray([`'${i}'`, ...texts])}, ${dialect.text('count(*)')} ${fromClauses[i]} GROUP BY 1`
   })
   return `${counts.join(' UNION ALL ')} LIMIT ${PRECISION_BUDGET + 1}`

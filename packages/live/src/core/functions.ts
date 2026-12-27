@@ -38,6 +38,13 @@ function ofTexts(
   }
 }
 
+/** `lower()` or `upper()`. */
+function inCase(convert: typeof lowerCase): ScalarFunction {
+  return ofTexts(1, 'text', ({ collation }) => {
+    return (text) => convert(text, collation)
+  })
+}
+
 /** The type of a text computed from texts of `types`: under the collation comparing them would use, but for that of a
  *  `column` of SQLite's. */
 function typeOfText(types: readonly ValueType[], { text }: Constants): ValueType {
@@ -82,20 +89,8 @@ function scalarFunctions(own: Record<string, ScalarFunction>): ReadonlyMap<strin
 }
 
 const ALIKE: Record<string, ScalarFunction> = {
-  lower: ofTexts(
-    1,
-    'text',
-    ({ collation }) =>
-      (text) =>
-        lowerCase(text, collation),
-  ),
-  upper: ofTexts(
-    1,
-    'text',
-    ({ collation }) =>
-      (text) =>
-        upperCase(text, collation),
-  ),
+  lower: inCase(lowerCase),
+  upper: inCase(upperCase),
   '||': ofTexts(2, 'text', () => (a, b) => a + b),
   length: ofTexts(1, 'integer', () => (text) => String([...text].length)),
   ltrim: ofTexts(1, 'text', () => (text) => text.replace(/^ +/, '')),

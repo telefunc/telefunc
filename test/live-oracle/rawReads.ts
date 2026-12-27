@@ -55,6 +55,22 @@ const RAW_READS: Raw<ReadArgs> = {
   namedMaxTeam: (sql) => sql`select id, name, max(team) as top from users where id > 0 group by id order by id`,
   priorityOther: (sql, { user, low }) =>
     sql`select id, priority is distinct from ${low} as other from todos where user_id = ${user} order by id`,
+  // A subquery without a table: a row past the page enters as its priority becomes one of the listed.
+  priorityInValues: (sql, { user, low, high }) =>
+    sql`select id, priority from todos where user_id <= ${user} and priority in (values (${low} + 0), (${high} + 0))
+      order by id limit 3`,
+  // A `WITH` query and a view, each read as its table by the names it gives the columns.
+  openByText: (sql, { user }) =>
+    sql`with open as (select id as todo, user_id as owner, text from todos where not done)
+      select todo, text from open where owner = ${user} order by lower(text), todo limit 4`,
+  topOpenPriority: (sql) => sql`select user_id, max(priority) as top from open_todos group by user_id order by user_id`,
+  // Values and an order the matcher computes.
+  weighted: (sql, { low }) =>
+    sql`select id from todos where case when done then priority else priority + 1 end > ${low}
+      and coalesce(nullif(text, ''), '-') <> '-' order by priority * 2 - user_id, id limit 5`,
+  usersWithoutHigh: (sql, { high }) =>
+    sql`select users.id, users.name from users left join todos on todos.user_id = users.id and todos.priority >= ${high}
+      where todos.user_id is null order by users.name desc, users.id`,
 }
 
 /** Reads in Postgres's SQL only. */

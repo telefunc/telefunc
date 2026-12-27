@@ -5,6 +5,7 @@ import type { Column } from '../core/catalog.js'
 import { compareValues, keyOf, tupleKey, valueKey, type HiddenValue } from '../core/types.js'
 import { PRECISION_BUDGET, type Row, type Rows } from '../core/vocabulary.js'
 import { assert } from '../util/assert.js'
+import { compare } from '../util/compareOrdered.js'
 import { satisfies } from './condition.js'
 import type { OperandValue } from './operands.js'
 import type { Alias } from './readShape.js'
@@ -335,8 +336,7 @@ function sumHolds(sum: ReturnType<typeof sumOf>, text: string, holds: (order: nu
   const [, digits] = whole
   assert(digits !== undefined)
   const n = BigInt(digits)
-  const sign = (x: bigint) => (x < ZERO ? -1 : x > ZERO ? 1 : 0)
-  const orders = [sign(sum.lo - n), sign(sum.hi - n), ...(sum.lo < n && n < sum.hi ? [0] : [])]
+  const orders = [compare(sum.lo, n), compare(sum.hi, n), ...(sum.lo < n && n < sum.hi ? [0] : [])]
   // Without a value counted, the sum is `NULL`.
   return orders.reduce<Truth>((truth, order) => truth | holds(order), sum.rows.lo === 0 ? NULL : 0)
 }
@@ -373,7 +373,8 @@ function sumOf(
 }
 
 function presence({ lo, hi }: { lo: number; hi: number }): Truth {
-  return lo > 0 ? TRUE : hi === 0 ? FALSE : TRUE | FALSE
+  if (lo > 0) return TRUE
+  return hi === 0 ? FALSE : TRUE | FALSE
 }
 
 function total(counts: Count[]): { lo: number; hi: number } {

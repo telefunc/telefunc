@@ -1,7 +1,7 @@
 export { parseJson, printJson, memberOf, contains, hasKey, isScalar, JsonNumber }
 export type { Json }
 
-import { numberKey } from './types.js'
+import { numberKey } from './numbers.js'
 
 /** A parsed JSON value, its numbers as written: `1.0` and `1` are one `jsonb`, but two texts (`->>`). */
 type Json = null | boolean | string | JsonNumber | Json[] | JsonObject

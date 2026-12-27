@@ -18,15 +18,24 @@ function isTrue(truth: Truth): boolean {
 }
 
 function and(a: Truth, b: Truth): Truth {
-  return combine(a, b, (x, y) => (x === FALSE || y === FALSE ? FALSE : x === NULL || y === NULL ? NULL : TRUE))
+  return combine(a, b, (x, y) => {
+    if (x === FALSE || y === FALSE) return FALSE
+    return x === NULL || y === NULL ? NULL : TRUE
+  })
 }
 
 function or(a: Truth, b: Truth): Truth {
-  return combine(a, b, (x, y) => (x === TRUE || y === TRUE ? TRUE : x === NULL || y === NULL ? NULL : FALSE))
+  return combine(a, b, (x, y) => {
+    if (x === TRUE || y === TRUE) return TRUE
+    return x === NULL || y === NULL ? NULL : FALSE
+  })
 }
 
 function not(a: Truth): Truth {
-  return mapTruth(a, (x) => (x === TRUE ? FALSE : x === FALSE ? TRUE : NULL))
+  return mapTruth(a, (x) => {
+    if (x === NULL) return NULL
+    return x === TRUE ? FALSE : TRUE
+  })
 }
 
 function combine(a: Truth, b: Truth, op: (x: number, y: number) => number): Truth {

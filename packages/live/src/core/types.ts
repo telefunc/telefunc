@@ -10,11 +10,14 @@ export {
   commonType,
   isOneFamily,
 }
-export { isJson, isText, isInteger, numberKey, paramText }
+export { isJson, isText, isInteger, paramText }
 export type { ValueType, HiddenValue }
 
 import { assert } from '../util/assert.js'
+import { compareOrdered } from '../util/compareOrdered.js'
 import { collationOf, foldAscii, sameEquality, type Collation } from './collation.js'
+import { DATE_TIME_TYPES, dateTimeOf } from './dateTimes.js'
+import { compareNumbers, numberKey } from './numbers.js'
 
 /** A type, as the matcher compares its values. */
 type ValueType = {
@@ -39,9 +42,6 @@ type ValueType = {
 
 /** A value of a read's hidden column: its text, `null`, or `undefined` when unknown. */
 type HiddenValue = string | null | undefined
-/** A date and time's fields, as written. */
-type DateTime = Record<'year' | 'month' | 'day' | 'hour' | 'minute' | 'second', string>
-
 /** How the matcher reproduces what the database does with the values of one category of types (`Column.category`),
  *  from their text form. Where it can't reproduce it exactly, a comparison or a key is `undefined`: the caller then
  *  takes it as possibly true either way. */
@@ -56,8 +56,6 @@ type TypeSemantics = {
 }
 
 const INTEGER_TYPES = new Set(['int2', 'int4', 'int8', 'integer'])
-const DATE_TIME_TYPES = new Set(['timestamptz', 'timestamp', 'date'])
-
 /** The string types whose values compare as their text under their collation, after domains: an extension's own
  *  (`citext`) may call different strings equal. SQLite's `text` is a column's affinity. */
 const TEXT_TYPES = new Set([
@@ -239,14 +237,6 @@ function equalityOnly(a: string, b: string): 0 | undefined {
   return a === b ? 0 : undefined
 }
 
-function compareOrdered<T extends string | number | bigint>(
-  a: T | undefined,
-  b: T | undefined,
-): -1 | 0 | 1 | undefined {
-  if (a === undefined || b === undefined) return undefined
-  return a < b ? -1 : a > b ? 1 : 0
-}
-
 /** `undefined` for a value the enum got since. */
 function positionIn(labels: readonly string[] | undefined, label: string): number | undefined {
   const position = labels?.indexOf(label)
@@ -278,100 +268,4 @@ function parseBoolean(text: string): number | undefined {
   if (['t', 'true', 'y', 'yes', 'on', '1'].includes(t)) return 1
   if (['f', 'false', 'n', 'no', 'off', '0'].includes(t)) return 0
   return undefined
-}
-
-const DECIMAL = /^\s*([+-]?)0*(\d*)(?:\.(\d*?)0*)?\s*$/
-
-function numberKey(text: string): string | undefined {
-  const m = DECIMAL.exec(text)
-  if (m) return isZero(m) ? '0' : `${m[1] === '-' ? '-' : ''}${m[2] || '0'}${m[3] ? `.${m[3]}` : ''}`
-  const n = finiteNumber(text)
-  if (n === undefined) return undefined
-  // Every digit of a whole number, as a type of exact numbers writes it.
-  return Number.isInteger(n) ? String(BigInt(n)) : String(n)
-}
-
-function compareNumbers(a: string, b: string): -1 | 0 | 1 | undefined {
-  const x = DECIMAL.exec(a)
-  const y = DECIMAL.exec(b)
-  if (!x || !y) {
-    // A JavaScript number rounds an integer past 2^53: SQLite's exact INTEGER against a REAL written with an exponent.
-    if (isUnsafeInteger(x) || isUnsafeInteger(y)) return undefined
-    return compareOrdered(finiteNumber(a), finiteNumber(b))
-  }
-  const signX = isZero(x) ? 0 : x[1] === '-' ? -1 : 1
-  const signY = isZero(y) ? 0 : y[1] === '-' ? -1 : 1
-  if (signX !== signY) return signX < signY ? -1 : 1
-  if (signX === 0) return 0
-  // Every `DECIMAL` match has an integer part.
-  const [, , integerX, fractionX = ''] = x
-  const [, , integerY, fractionY = ''] = y
-  assert(integerX !== undefined)
-  assert(integerY !== undefined)
-  const magnitude = compareMagnitudes(integerX, fractionX, integerY, fractionY)
-  return (magnitude * signX) as -1 | 0 | 1
-}
-
-function isUnsafeInteger(match: RegExpExecArray | null): boolean {
-  return match !== null && !Number.isSafeInteger(Number(match[2]))
-}
-
-function isZero(match: RegExpExecArray): boolean {
-  return match[2] === '' && (match[3] ?? '') === ''
-}
-
-function compareMagnitudes(intX: string, fracX: string, intY: string, fracY: string): -1 | 0 | 1 {
-  if (intX.length !== intY.length) return intX.length < intY.length ? -1 : 1
-  if (intX !== intY) return intX < intY ? -1 : 1
-  const width = Math.max(fracX.length, fracY.length)
-  const fx = fracX.padEnd(width, '0')
-  const fy = fracY.padEnd(width, '0')
-  return fx < fy ? -1 : fx > fy ? 1 : 0
-}
-
-function finiteNumber(text: string): number | undefined {
-  const n = Number(text)
-  return Number.isFinite(n) ? n : undefined
-}
-
-// `2026-11-10 08:00:00.5+01`, `2026-11-10T07:00:00.500Z`, `2026-11-10`
-const DATE_TIME =
-  /^(\d{4,})-(\d\d)-(\d\d)(?:[ T](\d\d):(\d\d)(?::(\d\d)(?:\.(\d{1,6}))?)?)?\s*(Z|[+-]\d\d(?::\d\d){0,2})?$/i
-
-/** A date, a `timestamp` or a `timestamptz` as microseconds since the epoch; `undefined` for another type. Postgres
- *  ignores a zone written into a `timestamp` (without time zone) value, which JavaScript can't tell apart. */
-function dateTimeOf(text: string, type: string): bigint | undefined {
-  if (!DATE_TIME_TYPES.has(type)) return undefined
-  return microseconds(text, type === 'timestamptz', type === 'date')
-}
-
-/** The UTC time of a date and time, the year as written (`Date.UTC()` reads 0 to 99 as 1900 to 1999); `undefined`
- *  beyond the dates JavaScript holds. */
-function utcMilliseconds({ year, month, day, hour, minute, second }: DateTime) {
-  const date = new Date(0)
-  date.setUTCFullYear(Number(year), Number(month) - 1, Number(day))
-  date.setUTCHours(Number(hour), Number(minute), Number(second))
-  const time = date.getTime()
-  return Number.isNaN(time) ? undefined : time
-}
-
-/** A zone that is UTC: `Z`, `+00`, `-00:00`, … */
-const UTC_ZONE = /^(Z|[+-]00(:00)*)$/i
-
-function microseconds(text: string, withZone: boolean, dateOnly: boolean): bigint | undefined {
-  const m = DATE_TIME.exec(text.trim())
-  if (!m) return undefined
-  // The year, month and day always match.
-  const [, year = '', month = '', day = '', hour = '0', minute = '0', second = '0', fraction = '', zone] = m
-  const utc = utcMilliseconds({ year, month, day, hour, minute, second })
-  if (utc === undefined) return undefined
-  if (dateOnly) return BigInt(utc)
-  // A value without a zone is read in the session's time zone, which isn't known here.
-  if (withZone && zone === undefined) return undefined
-  if (!withZone && zone !== undefined && !UTC_ZONE.test(zone)) return undefined
-  const micros = BigInt(utc) * BigInt(1000) + BigInt(fraction.padEnd(6, '0'))
-  if (!withZone || zone === undefined || zone.toUpperCase() === 'Z') return micros
-  const [h = '0', mm = '0', ss = '0'] = zone.slice(1).split(':')
-  const offset = BigInt((Number(h) * 3600 + Number(mm) * 60 + Number(ss)) * 1_000_000)
-  return zone.startsWith('-') ? micros + offset : micros - offset
 }

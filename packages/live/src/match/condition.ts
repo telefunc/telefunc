@@ -1,4 +1,4 @@
-export { compileCondition, rowScope, inListCondition, arrayItems, allOf, ALWAYS }
+export { compileCondition, rowScope, inListCondition, arrayItems, allOf, EVERY_ROW, ANY_ROW }
 export { COMPARISONS, satisfies }
 export type { Condition }
 
@@ -17,7 +17,10 @@ import { callOf, constantType, readValue, typeOf, valueOf, type RowScope, type V
 /** A test of one row, given the read's operands (`Operands`) as Postgres gave them. */
 type Condition = (row: Row, operands: readonly OperandValue[]) => Truth
 
-const ALWAYS: Condition = () => UNKNOWN
+/** Holds on every row. */
+const EVERY_ROW: Condition = () => TRUE
+/** May hold on any row, or not. */
+const ANY_ROW: Condition = () => UNKNOWN
 
 /** Compiles `node` into a test of one row. `resolve` maps a column reference to the row's column, or `undefined` when
  *  it belongs to another table: then the condition says nothing about the row (all outcomes possible). Parameters
@@ -59,7 +62,7 @@ function conditionIn(scope: RowScope, node: Node): Condition {
   }
   if (node.A_Expr?.lexpr?.RowExpr) {
     const columns = byColumn(node)
-    return columns === node ? ALWAYS : scope.conditionOf(columns)
+    return columns === node ? ANY_ROW : scope.conditionOf(columns)
   }
   return (node.A_Expr && compileExpression(node.A_Expr, scope)) ?? truthOfValue(node, scope)
 }
@@ -73,7 +76,7 @@ function truthOfValue(node: Node, scope: RowScope): Condition {
   const value = valueOf(node, scope, { as: boolean })
   const type = typeOf(value) ?? boolean
   const falsy = FALSY[type.category]
-  if (falsy === undefined) return ALWAYS
+  if (falsy === undefined) return ANY_ROW
   return (row, operands) => {
     const text = readValue(value, row, operands)
     if (text === null) return NULL
@@ -101,7 +104,7 @@ function compileExpression({ kind, name, lexpr, rexpr }: Node, scope: RowScope):
     }
     case 'AEXPR_OP_ANY':
     case 'AEXPR_OP_ALL': {
-      if (!COMPARISONS[operator]) return ALWAYS
+      if (!COMPARISONS[operator]) return ANY_ROW
       const isAny = kind === 'AEXPR_OP_ANY'
       const items = arrayItems(rexpr)?.map((item) => compared(operator, item))
       if (!items) return comparisonWithList(lexpr, rexpr, { operator, isAny, scope })
@@ -171,7 +174,7 @@ function inListCondition(column: Column, values: Value[]): Condition {
 
 function allOf(conditions: Condition[]): Condition {
   const [first, ...rest] = conditions
-  if (!first) return ALWAYS
+  if (!first) return EVERY_ROW
   if (rest.length === 0) return first
   return (row, operands) => conditions.reduce((acc, condition) => and(acc, condition(row, operands)), TRUE)
 }

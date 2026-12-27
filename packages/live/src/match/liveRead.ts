@@ -330,7 +330,8 @@ class LiveRead {
 /** How a row's value `a` sorts against `b` by `key`: below 0 before it, above 0 after it; `undefined` when unknown. */
 function orderOf(key: SortKey, a: HiddenValue, b: HiddenValue): number | undefined {
   if (a === undefined || b === undefined) return undefined
-  if (a === null || b === null) return a === b ? 0 : (a === null) === key.nullsFirst ? -1 : 1
+  if (a === null && b === null) return 0
+  if (a === null || b === null) return (a === null) === key.nullsFirst ? -1 : 1
   const compared = compareValues(a, b, key.type)
   if (compared === undefined) return undefined
   return key.descending ? -compared : compared

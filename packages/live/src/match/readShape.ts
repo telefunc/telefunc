@@ -1,13 +1,13 @@
 export { analyzeRead }
 export type { ReadShape, Alias, TopAlias, ChildAlias, ExistsAlias, AntiAlias, Join, Correlation, Route, SortKey, Bound }
-export type { HiddenColumn, ScopedRead, Scoped, ScopedJoin, ScopedCorrelation, Scope, Lineage, Edge, Analysis }
+export type { HiddenColumn, ScopedRead, Scoped, ScopedJoin, ScopedCorrelation, Scope, Edge, Analysis }
 
 import { isRowsRead, type Catalog, type Column, type Table } from '../core/catalog.js'
 import type { Node } from '../core/tree.js'
 import { hasCanonicalText, type ValueType } from '../core/types.js'
 import type { TableSet } from '../core/vocabulary.js'
 import { rowScope, type Condition } from './condition.js'
-import { aliasesOf, ownAliases, resolveColumn, sortExpressions } from './filters.js'
+import { aliasesOf, resolveColumn, sortExpressions } from './filters.js'
 import { Operands, type Operand } from './operands.js'
 import { analyzeSelect } from './scopes.js'
 import type { TallyShape } from './tallyShape.js'
@@ -48,6 +48,8 @@ type Alias = TopAlias | ChildAlias | ExistsAlias | AntiAlias | (AliasOf & { role
 type AliasOf = {
   name: string
   table: Table
+  /** The table's columns by the names the statement has for them: those a view or a subquery lists, as it names them. */
+  columns: ReadonlyMap<string, Column>
   /** On the null-extended side of an outer join: its rows don't decide which rows of the other side appear. */
   nullable: boolean
   /** True on every row that can be part of the result (conditions on this table alone). */
@@ -143,9 +145,7 @@ type ScopedSortKey = {
 
 /** A table occurrence as the scopes find it: its role may change until the whole statement is analyzed. */
 type Scoped = Omit<AliasOf, 'referenced'> & {
-  /** Of a table read through a subquery (`Lineage`): the names it lists the columns by. */
-  listedAs?: ReadonlyMap<string, string>
-  /** That subquery is a view, whose table the app itself may not be allowed to read. */
+  /** Read through a view, whose table the app itself may not be allowed to read. */
   isView?: boolean
   referenced: Set<string>
   role: Alias['role']
@@ -164,21 +164,16 @@ type ScopedCorrelation = { column: Column; parent: Scoped; parentColumn: Column 
 
 type Scope = {
   parent: Scope | undefined
+  /** The tables in `FROM`, those a view or a subquery only filters among them (`pullUp()`), by name. */
   aliases: Map<string, Scoped>
-  /** Names in `FROM` that aren't tables: subqueries, functions, CTEs. Their columns are unknown here. */
+  /** The other names in `FROM`: subqueries, functions, CTEs. Their columns are unknown here. */
   opaque: Set<string>
-  /** Subqueries in `FROM` listing columns of one table they filter (`pullUp()`), by name. */
-  lineages: Map<string, Lineage>
   /** The `WITH` query this scope names to those in it; `select`: one that only filters a table. */
   cte?: { name: string; select?: Node | undefined }
   outputOnly: boolean
   /** Equalities tying an alias of this scope to another, of this scope or an outer one. */
   edges: Edge[]
 }
-
-/** A subquery's rows as rows of the one table it reads, `alias`: `columns` are the table's columns by the names the
- *  subquery gives them. */
-type Lineage = { alias: Scoped; columns: Map<string, Column> }
 
 /** `alias.column = other.otherColumn` holds on every row of `alias` that can be part of the result. */
 type Edge = { alias: Scoped; column: Column; other: Scoped; otherColumn: Column }
@@ -261,7 +256,7 @@ function distinctColumns(select: Node, top: Scope, analysis: Analysis): Column[]
     const ref = target.ResTarget.val
     if (!ref.ColumnRef) return undefined
     if (ref.ColumnRef.fields.at(-1).A_Star) {
-      columns.push(...alias.table.columns)
+      columns.push(...alias.columns.values())
       continue
     }
     const found = resolveColumn(ref, top)
@@ -309,7 +304,7 @@ function sortValue(
   operands: Operands,
 ): Pick<ScopedSortKey, 'value' | 'type' | 'alias' | 'reads'> | undefined {
   const [alias, ...others] = expression ? aliasesOf(expression, scope) : []
-  if (!expression || !alias || others.length > 0 || !ownAliases(scope).includes(alias)) return undefined
+  if (!expression || !alias || others.length > 0 || scope.aliases.get(alias.name) !== alias) return undefined
   const reads = new Set<Column>()
   const resolve = (ref: Node) => {
     const column = resolveColumn(ref, scope)?.column

@@ -63,6 +63,27 @@ describe('PGlite capture', () => {
     await pglite.close()
   })
 
+  it('refetches a page a row enters as its row-level security policy lets it in', async () => {
+    const pglite = await emptyPGlite()
+    await pglite.exec(`create table items (id int primary key, team int);
+      insert into items values (1, 1), (2, 2), (3, 1);
+      create role tenant;
+      alter table items enable row level security;
+      create policy see on items for select using (team = 1);
+      grant select on items to tenant;`)
+    liveDrizzle(drizzle(pglite))
+    await pglite.query('set role tenant')
+    const { sent, stale } = await liveRead(
+      async () => (await pglite.query('select id from items order by id limit 5')).rows,
+    )
+    expect(sent).toEqual([{ id: 1 }, { id: 3 }])
+    await pglite.query('reset role')
+    await pglite.query('update items set team = 1 where id = 2')
+    await settled()
+    expect(stale()).toBe(1)
+    await pglite.close()
+  })
+
   it('announces nothing a ROLLBACK TO undid, past 10,000 changes', async () => {
     const pglite = await emptyPGlite()
     await pglite.exec(

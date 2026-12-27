@@ -7,8 +7,9 @@ export {
   parenthesizedAt,
   statementEnd,
   spliceBytes,
+  characterAt,
+  renumberParams,
 }
-export { renumberParams }
 
 import { wasm } from '#libpg-query-wasm'
 import { loadModule, parseSync, scanSync } from 'libpg-query'
@@ -59,12 +60,9 @@ function topLevelFrom(text: string): number | undefined {
  *  the text. */
 function fromClauseAt(text: string, location: number): { start: number; text: string } | undefined {
   const clause = fromClauseIn(tokensOf(text), location, AFTER_WHERE)
-  return (
-    clause && {
-      start: clause.start,
-      text: DECODER.decode(ENCODER.encode(text).subarray(clause.start, clause.end)).trim(),
-    }
-  )
+  if (!clause) return undefined
+  const { start, end } = clause
+  return { start, text: DECODER.decode(ENCODER.encode(text).subarray(start, end)).trim() }
 }
 
 /** The text from the first `(` at or after byte `location` to its matching `)`. */
@@ -99,6 +97,11 @@ function splitPostgres(text: string): string[] | undefined {
 function spliceBytes(text: string, at: number, insert: string): string {
   const bytes = ENCODER.encode(text)
   return DECODER.decode(bytes.subarray(0, at)) + insert + DECODER.decode(bytes.subarray(at))
+}
+
+/** The offset in characters of the byte `at`. */
+function characterAt(text: string, at: number): number {
+  return DECODER.decode(ENCODER.encode(text).subarray(0, at)).length
 }
 
 /** `text` with its parameters renumbered `$1`, `$2`, … in order of first use, and the index each had before. */

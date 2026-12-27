@@ -1,15 +1,9 @@
 export { LOGGED_SQLITE_ENGINE, RETURNING_SQLITE_ENGINE, LIBSQL_SERVER_ENGINE, D1_ENGINE }
 
 import type { Engine } from '../../engine/liveDatabase.js'
-import {
-  catalogOf,
-  catalogQuery,
-  CHANGE_LOG_TRIGGERS,
-  changeLogSetup,
-  changesOfLog,
-  CHANGE_COUNT,
-  READ_CHANGES,
-} from './catalog.js'
+import { catalogOf } from './catalog/catalogOf.js'
+import { catalogQuery } from './catalog/query.js'
+import { CHANGE_COUNT, CHANGE_LOG_TRIGGERS, changeLogSetup, changesOfLog, READ_CHANGES } from './changeLog.js'
 import { splitSqlite } from './parser.js'
 import { planSqlite } from './plan.js'
 

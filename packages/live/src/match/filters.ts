@@ -1,4 +1,4 @@
-export { resolveColumn, aliasesOf, sqlOf, sortExpressions, markReferenced, referencesAll, ownAliases, usingEquality }
+export { resolveColumn, aliasesOf, sqlOf, sortExpressions, markReferenced, referencesAll, usingEquality }
 export { applyFilters, deriveRoutes }
 export type { Filter }
 
@@ -8,10 +8,11 @@ import { comparison, names, quote, unqualifiedName, walk, type Node } from '../c
 import { compareAlike } from '../core/types.js'
 import { allOf, arrayItems, compileCondition, inListCondition } from './condition.js'
 import { isOperand, type Operands } from './operands.js'
+import { assert } from '../util/assert.js'
 import type { Edge, Route, Scope, Scoped } from './readShape.js'
 
 /** A conjunct of a scope's `WHERE`, or of a join's `ON` or `USING`, which filters only `nullableOnly`'s rows. */
-type Filter = { conjunct: Node; nullableOnly?: Scoped[] }
+type Filter = { conjunct: Node; nullableOnly?: Scoped[] | undefined }
 
 /** The columns a table has without declaring them: Postgres's system columns, and SQLite's names of the rowid. No row
  *  of a change holds them. */
@@ -28,19 +29,14 @@ function resolveColumn(ref: Node, scope: Scope): { alias: Scoped; column: Column
   return qualifier === undefined ? unqualifiedColumn(name, scope) : qualifiedColumn(qualifier, name, scope)
 }
 
-/** `qualifier.name`: the column of the nearest alias, or pulled up subquery, named `qualifier`. */
+/** `qualifier.name`: the column of the nearest alias named `qualifier`. */
 function qualifiedColumn(qualifier: string, name: string, scope: Scope): { alias: Scoped; column: Column } | undefined {
   for (let s: Scope | undefined = scope; s; s = s.parent) {
     if (s.opaque.has(qualifier)) return undefined
     const alias = s.aliases.get(qualifier)
     if (alias) {
-      const column = alias.table.column.get(name)
+      const column = alias.columns.get(name)
       return column && { alias, column }
-    }
-    const lineage = s.lineages.get(qualifier)
-    if (lineage) {
-      const column = lineage.columns.get(name)
-      return column && { alias: lineage.alias, column }
     }
   }
   return undefined
@@ -51,11 +47,7 @@ function unqualifiedColumn(name: string, scope: Scope): { alias: Scoped; column:
   for (let s: Scope | undefined = scope; s; s = s.parent) {
     const candidates: { alias: Scoped; column: Column }[] = []
     for (const alias of s.aliases.values()) {
-      const column = alias.table.column.get(name)
-      if (column) candidates.push({ alias, column })
-    }
-    for (const { alias, columns } of s.lineages.values()) {
-      const column = columns.get(name)
+      const column = alias.columns.get(name)
       if (column) candidates.push({ alias, column })
     }
     if (candidates.length === 1 && s.opaque.size === 0) return candidates[0]
@@ -106,8 +98,7 @@ function wildcardMayList(val: Node, name: string, scope: Scope): boolean {
   const qualifier = fields.at(-2)
   const listed = (each: string) => qualifier === undefined || each === qualifier
   if ([...scope.opaque].some(listed)) return true
-  if ([...scope.aliases].some(([each, alias]) => listed(each) && alias.table.column.has(name))) return true
-  return [...scope.lineages].some(([each, lineage]) => listed(each) && lineage.columns.has(name))
+  return [...scope.aliases].some(([each, alias]) => listed(each) && alias.columns.has(name))
 }
 
 /** The name Postgres gives an item of the select list without `AS`, when it's that of its column or function:
@@ -142,14 +133,15 @@ function markColumnRef(columnRef: Node, scope: Scope): void {
       const qualifierMatches = fields.length >= 2 ? fields.at(-2) === alias.name : true
       const wholeRow = fields.length === 1 && name === alias.name
       if (!qualifierMatches && !wholeRow) continue
+      const column = alias.columns.get(name)
       if (name === '*' || wholeRow) referencesAll(alias)
-      else if (alias.table.column.has(name) || SYSTEM_COLUMNS.has(name)) alias.referenced.add(name)
+      else if (column || SYSTEM_COLUMNS.has(name)) alias.referenced.add(column?.name ?? name)
     }
   }
 }
 
 function referencesAll(alias: Scoped): void {
-  for (const column of alias.table.columns) alias.referenced.add(column.name)
+  for (const column of alias.columns.values()) alias.referenced.add(column.name)
 }
 
 /** The aliases whose columns `node` names, as far as its column references resolve. */
@@ -163,14 +155,11 @@ function aliasesOf(node: Node, scope: Scope): Set<Scoped> {
   return aliases
 }
 
-/** The tables of `scope`'s own `FROM`, those of the subqueries it pulls up included. */
-function ownAliases(scope: Scope): Scoped[] {
-  return [...scope.aliases.values(), ...[...scope.lineages.values()].map((lineage) => lineage.alias)]
-}
-
-/** `column` of `alias` as the statement can name it. */
-function sqlOf({ name, listedAs }: Scoped, column: Column): string {
-  return `${quote(name)}.${quote(listedAs?.get(column.name) ?? column.name)}`
+/** `column` of an alias, one it lists, as the statement can name it. */
+function sqlOf({ name, columns }: Pick<Scoped, 'name' | 'columns'>, column: Column): string {
+  const listed = [...columns].find(([, each]) => each === column)
+  assert(listed)
+  return `${quote(name)}.${quote(listed[0])}`
 }
 
 // ── Joins ──
@@ -190,8 +179,8 @@ function equalityEdges(conjunct: Node, scope: Scope): Edge[] {
 }
 
 function usingEquality(column: string, left: Scoped[], right: Scoped[]): Node | undefined {
-  const l = left.find((a) => a.table.column.has(column))
-  const r = right.find((a) => a.table.column.has(column))
+  const l = left.find((a) => a.columns.has(column))
+  const r = right.find((a) => a.columns.has(column))
   if (!l || !r) return undefined
   const ref = (alias: string) => ({
     ColumnRef: { fields: [{ String: { sval: alias } }, { String: { sval: column } }] },
@@ -207,47 +196,40 @@ function applyFilters(filters: Filter[], scope: Scope, operands: Operands): Edge
   const ownFilters = new Map<Scoped, Node[]>()
   for (const { conjunct, nullableOnly } of filters) {
     markReferenced(conjunct, scope)
-    if (hasSublink(conjunct)) continue
-    const own = (alias: Scoped) => ownAliases(scope).includes(alias) && appliesTo(alias, nullableOnly)
+    const own = (alias: Scoped) => scope.aliases.get(alias.name) === alias && appliesTo(alias, nullableOnly)
     const equalities = equalityEdges(conjunct, scope)
     for (const edge of equalities) if (own(edge.alias)) edges.push(edge)
     // An equality of two tables' columns is their join. Any other conjunct tests each of its tables' rows as true for
     // some values of the other tables' columns: `(a.x = 1 AND b.y = 2) OR a.x = 3` holds only for `a.x` 1 or 3.
     if (equalities.length > 0) continue
-    // One without columns (`WHERE false`) holds for every row, or for none.
-    const tested = hasColumn(conjunct) ? aliasesOf(conjunct, scope) : ownAliases(scope)
+    // One without columns (`WHERE false`) holds for every row, or for none; a subquery may use any.
+    const tested = usesOwnColumns(conjunct) ? aliasesOf(conjunct, scope) : scope.aliases.values()
     for (const alias of tested) if (own(alias)) getOrCreate(ownFilters, alias, () => []).push(conjunct)
   }
-  for (const alias of ownAliases(scope)) {
+  for (const alias of scope.aliases.values()) {
     const conjuncts = ownFilters.get(alias) ?? []
     const resolve = (ref: Node) => {
       const found = resolveColumn(ref, scope)
       return found?.alias === alias ? found.column : undefined
     }
     const conditions = conjuncts.map((c) => compileCondition(c, resolve, operands))
-    // A pulled up subquery's table already has the subquery's own conditions.
-    alias.condition = allOf(scope.aliases.get(alias.name) === alias ? conditions : [alias.condition, ...conditions])
+    // A pulled up subquery's table already has the subquery's own.
+    alias.condition = allOf([alias.condition, ...conditions])
     alias.routes = [...alias.routes, ...conjuncts.flatMap((c) => routeOf(c, resolve, operands) ?? [])]
   }
   deriveRoutes(edges)
   return edges
 }
 
-function hasSublink(node: Node): boolean {
-  return holds(node, 'SubLink')
-}
-
-function hasColumn(node: Node): boolean {
-  return holds(node, 'ColumnRef')
-}
-
-/** Whether `node` is of `kind`, or holds one. */
-function holds(node: Node, kind: string): boolean {
-  let found = false
+/** Whether `node` uses columns, and no subquery. */
+function usesOwnColumns(node: Node): boolean {
+  let columns = false
+  let subqueries = false
   walk(node, (key) => {
-    if (key === kind) found = true
+    columns ||= key === 'ColumnRef'
+    subqueries ||= key === 'SubLink'
   })
-  return found
+  return columns && !subqueries
 }
 
 function appliesTo(alias: Scoped, nullableOnly: Scoped[] | undefined): boolean {

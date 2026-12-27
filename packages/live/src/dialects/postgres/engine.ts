@@ -2,7 +2,7 @@ export { POSTGRES_ENGINE, PGLITE_ENGINE }
 
 import type { Engine } from '../../engine/liveDatabase.js'
 import { ACCESS_QUERY, LOCKED_TABLES, ROLE_QUERY } from './access.js'
-import { loadCatalog } from './catalog.js'
+import { loadCatalog } from './catalog/loadCatalog.js'
 import { planStatement } from './plan.js'
 import { splitPostgres } from './sql.js'
 

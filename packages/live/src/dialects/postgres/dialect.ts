@@ -71,13 +71,12 @@ function convertsTo({ names, dimensions }: OperandType, { base: [schema, name] }
 type OperandType = { names: string[]; dimensions: number }
 
 /** The type of a cast, or of a number or boolean constant, as Postgres reads it; `undefined` for an untyped operand,
- *  which takes the type of what it's compared with. */
+ *  or an `ARRAY[…]` of them, which takes the type of what it's compared with. */
 function typeOf(node: Node): OperandType | undefined {
   if (node.TypeCast) {
     const { names: typeNames, arrayBounds } = node.TypeCast.typeName
     return { names: names(typeNames), dimensions: (arrayBounds ?? []).length }
   }
-  // Its elements are read as those of what it's compared with.
   const constant = node.A_Const
   if (constant?.ival) return { names: ['int4'], dimensions: 0 }
   if (constant?.boolval) return { names: ['bool'], dimensions: 0 }

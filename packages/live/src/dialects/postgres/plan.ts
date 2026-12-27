@@ -21,7 +21,7 @@ import {
   type UnknownWritePlan,
   type WritePlan,
 } from '../../engine/plan.js'
-import { parseStatements, spliceBytes, statementEnd } from './sql.js'
+import { characterAt, parseStatements, spliceBytes, statementEnd } from './sql.js'
 
 /** Statements that change rows only, and can run in a transaction of ours. */
 const DATA_STATEMENTS = new Set(['SelectStmt', 'InsertStmt', 'UpdateStmt', 'DeleteStmt', 'MergeStmt'])
@@ -83,9 +83,11 @@ function planOne(statement: Node, text: string | undefined, names: Names): Plan 
     case 'SelectStmt':
       return planSelect(node, text, names, ofCalls)
     case 'InsertStmt':
+      return planWrite('insert', statement, text, names)
     case 'UpdateStmt':
+      return planWrite('update', statement, text, names)
     case 'DeleteStmt':
-      return planWrite(kind, node, text, names)
+      return planWrite('delete', statement, text, names)
     case 'MergeStmt':
     case 'CopyStmt':
     case 'TruncateStmt':
@@ -178,71 +180,75 @@ function sessionSetBy(kind: string): { settings?: SettingsChange; role?: RoleCha
   return {}
 }
 
-function planWrite(kind: string, node: Node, text: string | undefined, names: Names): Plan {
+function planWrite(write: WritePlan['statement'], statement: Node, text: string | undefined, names: Names): Plan {
   const { catalog } = names
+  const [node] = Object.values(statement) as [Node]
   const table = catalog.find(node.relation, names.searchPath)
-  const statement = kind === 'InsertStmt' ? 'insert' : kind === 'UpdateStmt' ? 'update' : 'delete'
   const upsert = node.onConflictClause?.action === 'ONCONFLICT_UPDATE'
   let assignments: Node[] | undefined
-  if (statement === 'update') assignments = node.targetList
+  if (write === 'update') assignments = node.targetList
   else if (upsert) assignments = node.onConflictClause.targetList
   const assigned = (assignments ?? []).map((t) => t.ResTarget.name as string)
-  const also = table ? alsoWrites(table, upsert ? ['insert', 'update'] : [statement], assigned, catalog) : 'all'
+  const also = table ? alsoWrites(table, upsert ? ['insert', 'update'] : [write], assigned, catalog) : 'all'
   const oldName = oldNameOf(node)
   const hasOld = catalog.serverVersion >= 180000 && !namesTable(node, oldName)
   // Without its old row, `xmax` tells whether an upsert inserted, which it can't return for a row it routes to a partition.
   const routesUpsert = upsert && !hasOld && table !== undefined && table.partitionKey.size > 0
   // Sent as written when the catalog can't name what else it changes: the locks naming that name its table too.
   if (!table || !text || also === 'all' || routesUpsert || namesHiddenColumns(text, [table]))
-    return { kind: 'unknownWrite', tables: ofRows(writtenTables({ [kind]: node }, names)), schemaChange: false }
+    return { kind: 'unknownWrite', tables: ofRows(writtenTables(statement, names)), schemaChange: false }
   const target = quote(node.relation.alias?.aliasname ?? node.relation.relname)
-  const old = quote(oldName)
-  const images = imagesOf(statement, upsert, hasOld)
-  // Typed: a table without columns gives an empty array.
-  const image = (source: string) =>
-    `to_json(ARRAY[${table.columns.map((c) => `${source}.${quote(c.name)}::text`).join(', ')}]::text[])::text`
-  const hidden = images.map((which, i) => {
-    // A row an upsert inserted has no deleting transaction yet.
-    if (which === 'inserted') return `(${target}.xmax::text = '0')::text AS "${HIDDEN_PREFIX}${i}"`
-    const source = which === 'old' && statement !== 'delete' ? old : target
-    // `NULL` for a row an upsert inserted: no row, which `IS NULL` can't tell from a row of `NULL`s.
-    if (which === 'old' && upsert)
-      return `CASE WHEN ${old}.* IS DISTINCT FROM NULL THEN ${image(old)} END AS "${HIDDEN_PREFIX}${i}"`
-    return `${image(source)} AS "${HIDDEN_PREFIX}${i}"`
-  })
+  const images = imagesOf(write, upsert, hasOld)
+  // A delete's `RETURNING` names the rows it deleted by the table's own name.
+  const old = write === 'delete' ? target : quote(oldName)
+  const hidden = images.map(
+    (image, i) => `${imageSql(image, { table, target, old, upsert })} AS "${HIDDEN_PREFIX}${i}"`,
+  )
   const returning = node.returningClause?.exprs ?? node.returningList
   const hadReturning = Array.isArray(returning) && returning.length > 0
   const end = statementEnd(text)
   const appended = `${hadReturning ? ',' : ' RETURNING'} ${hidden.join(', ')}`
-  const widened = spliceBytes(text, end, appended)
-  // A cascade's rows, aggregated for each deleted row: a column of their images, or `NULL`.
-  const cascades =
-    statement === 'delete' &&
-    cascadesOf(table, catalog, {
-      rows: (column) => `= ${target}.${quote(column)}`,
-      read: (child, alias, from) => {
-        const columns = child.columns.map((c) => `${alias}.${quote(c.name)}::text`)
-        return { text: `(SELECT json_agg(ARRAY[${columns.join(', ')}]) ${from})::text`, params: [] }
-      },
-    })
+  const cascades = write === 'delete' ? cascadesRead(table, target, catalog) : undefined
   return {
     kind: 'write',
     table,
-    statement,
-    text: widened,
+    statement: write,
+    text: spliceBytes(text, end, appended),
     hadReturning,
     images,
     assigned,
     alsoWrites: also,
-    // The cascades' columns go after the images: at the end of `appended`, counted in characters (`end` counts bytes).
-    ...(cascades &&
-      cascades.of.length > 0 && {
-        cascades: {
-          ...cascades,
-          at: new TextDecoder().decode(new TextEncoder().encode(text).subarray(0, end)).length + appended.length,
-        },
-      }),
+    // The cascades' columns go after the images: at the end of `appended`.
+    ...(cascades && { cascades: { ...cascades, at: characterAt(text, end) + appended.length } }),
   }
+}
+
+/** The cascades of deleting rows of `table`, named `target`; `undefined` without any. Each row's are aggregated: a
+ *  column of their images, or `NULL`. */
+function cascadesRead(table: Table, target: string, catalog: Catalog): WritePlan['cascades'] {
+  const cascades = cascadesOf(table, catalog, {
+    rows: (column) => `= ${target}.${quote(column)}`,
+    read: (child, alias, from) => {
+      const columns = child.columns.map((c) => `${alias}.${quote(c.name)}::text`)
+      return { text: `(SELECT json_agg(ARRAY[${columns.join(', ')}]) ${from})::text`, params: [] }
+    },
+  })
+  return cascades?.of.length ? cascades : undefined
+}
+
+/** One of `imagesOf()` as SQL: `target` and `old` name the row the write returns and the one it had. */
+function imageSql(
+  image: WritePlan['images'][number],
+  { table, target, old, upsert }: { table: Table; target: string; old: string; upsert: boolean },
+): string {
+  // A row an upsert inserted has no deleting transaction yet.
+  if (image === 'inserted') return `(${target}.xmax::text = '0')::text`
+  const source = image === 'old' ? old : target
+  const values = table.columns.map((column) => `${source}.${quote(column.name)}::text`)
+  // Typed: a table without columns gives an empty array.
+  const row = `to_json(ARRAY[${values.join(', ')}]::text[])::text`
+  // `NULL` for a row an upsert inserted: no row, which `IS NULL` can't tell from a row of `NULL`s.
+  return image === 'old' && upsert ? `CASE WHEN ${old}.* IS DISTINCT FROM NULL THEN ${row} END` : row
 }
 
 /** The name of the old row in a write's `RETURNING`: `old`, unless `RETURNING WITH (OLD AS o)` names it `o`. */
@@ -266,9 +272,9 @@ function namesTable({ relation, fromClause }: Node, name: string): boolean {
 
 /** The images of its rows a write returns: a delete's old row, the new row of others, and an update's old row too where
  *  the write can name it (`hasOld`), or else whether an upsert inserted. */
-function imagesOf(statement: WritePlan['statement'], upsert: boolean, hasOld: boolean): WritePlan['images'] {
-  const images: WritePlan['images'] = statement === 'delete' ? ['old'] : ['new']
-  if (hasOld && (statement === 'update' || upsert)) images.push('old')
+function imagesOf(write: WritePlan['statement'], upsert: boolean, hasOld: boolean): WritePlan['images'] {
+  const images: WritePlan['images'] = write === 'delete' ? ['old'] : ['new']
+  if (hasOld && (write === 'update' || upsert)) images.push('old')
   if (!hasOld && upsert) images.push('inserted')
   return images
 }

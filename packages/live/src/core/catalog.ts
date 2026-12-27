@@ -51,6 +51,9 @@ type Table = {
   /** A read of it writes these: what the functions its view or its row-level security policies call write
    *  (`writesOfCalls()`), every table when those can't be read. */
   writes?: TableSet
+  /** Postgres: the columns its row-level security policies decide by: a row matching a read's conditions may still be
+   *  hidden from it. `undefined` without row-level security. */
+  policyColumns?: ReadonlySet<string>
   /** What each kind of write to this table also changes: the tables its triggers write. Every table (`'all'`) when the
    *  catalog can't name them: a rule, a column default or a trigger calling a function of the app's, SQL a trigger
    *  builds at run time, a view's tables. */
