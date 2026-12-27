@@ -1,6 +1,7 @@
 export { functionReviver }
 
 import type { FunctionContract, ClientReviverContext, ReviverType } from '../../types.js'
+import type { ClientChannel } from '../../../channel/client/ClientChannel.js'
 import { SERIALIZER_PREFIX_FUNCTION, FN_SHIELD_ERROR_KEY } from '../../../constants.js'
 import { STATUS_BODY_SHIELD_VALIDATION_ERROR } from '../../../../shared/constants.js'
 import { ShieldValidationError } from '../../../../shared/ShieldValidationError.js'
@@ -18,26 +19,14 @@ import { hasProp } from '../../../../utils/hasProp.js'
 const functionReviver: ReviverType<FunctionContract, ClientReviverContext> = {
   prefix: SERIALIZER_PREFIX_FUNCTION,
   revive(metadata, context) {
-    const channel = context.createChannel<(args: unknown[]) => string>({
+    const channel = context.createChannel<ServerFunction>({
       channelId: metadata.channelId,
       ack: true,
       maxFrameBytes: metadata.maxFrameBytes,
       parseAnswer: (text) => text,
     })
-    const call = async (...args: unknown[]): Promise<unknown> => {
-      const signal = getPendingContext()?.signal
-      const res = await context.reviveAnswer(channel.send(args, { ack: true }), {
-        signal,
-        // Holds `call`: the channel closes once the page dropped it.
-        callAgain: (opts) => withContext(call, { signal: opts?.signal })(...args),
-      })
-      if (hasProp(res, FN_SHIELD_ERROR_KEY, 'true')) {
-        throw new ShieldValidationError(`${STATUS_BODY_SHIELD_VALIDATION_ERROR} — see server logs`)
-      }
-      return res
-    }
     return {
-      value: call,
+      value: createCall(channel, context),
       unwrapped: true,
       async close() {
         await channel.close()
@@ -47,4 +36,24 @@ const functionReviver: ReviverType<FunctionContract, ClientReviverContext> = {
       },
     }
   },
+}
+
+/** The server's function, whose answer is the text of its result. */
+type ServerFunction = (args: unknown[]) => string
+
+/** Outside of `revive()`, whose `close` would otherwise keep the function, as both would share a scope. */
+function createCall(channel: ClientChannel<ServerFunction>, context: ClientReviverContext) {
+  const call = async (...args: unknown[]): Promise<unknown> => {
+    const signal = getPendingContext()?.signal
+    const res = await context.reviveAnswer(channel.send(args, { ack: true }), {
+      signal,
+      // Holds `call`: the channel closes once the page dropped it.
+      callAgain: (opts) => withContext(call, { signal: opts?.signal })(...args),
+    })
+    if (hasProp(res, FN_SHIELD_ERROR_KEY, 'true')) {
+      throw new ShieldValidationError(`${STATUS_BODY_SHIELD_VALIDATION_ERROR} — see server logs`)
+    }
+    return res
+  }
+  return call
 }
