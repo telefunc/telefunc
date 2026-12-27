@@ -4,7 +4,7 @@ import { hasProp } from '../../utils/hasProp.js'
 import { isObject } from '../../utils/isObject.js'
 import { javaScriptFileExtensionPattern } from '../../utils/isScriptFile.js'
 import { toPosixPath } from '../../utils/path.js'
-import { applyManifestConfig } from '../server/serverConfig.js'
+import { config } from '../server/serverConfig.js'
 import { getExtensions } from '../shared/extensionImports.js'
 import { logShieldFailures } from '../shared/transformer/generateShield/generateShield.js'
 import { runLoader } from '../webpack/runLoader.js'
@@ -22,10 +22,10 @@ async function load(loader: Loader, input: string, inputMap: SourceMap | undefin
   const options = loader.getOptions()
   assert(isObject(options))
   assert(hasProp(options, 'isServerSide', 'boolean'))
-  assert(hasProp(options, 'config', 'string'))
-  const { isServerSide, config } = options
+  assert(hasProp(options, 'shield', 'object'))
+  const { isServerSide, shield } = options
   // Turbopack runs its loaders in other processes than `next.config.ts`
-  applyManifestConfig(JSON.parse(config))
+  config.shield = shield
 
   const root = loader.rootContext
   const isDev = loader.mode === 'development'

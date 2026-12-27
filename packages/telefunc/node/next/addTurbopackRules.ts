@@ -7,7 +7,7 @@ import type { NextConfig } from 'next'
 import { assert, assertUsage } from '../../utils/assert.js'
 import { isVersionMatch } from '../../utils/assertVersion.js'
 import { projectInfo } from '../../utils/projectInfo.js'
-import { getManifestConfig } from '../server/serverConfig.js'
+import { getServerConfig } from '../server/serverConfig.js'
 import { SCRIPT_FILE_RE, TELEFUNC_FILE_RE } from '../webpack/install.js'
 
 type Turbopack = NextConfig['turbopack']
@@ -25,7 +25,7 @@ function addTurbopackRules(turbopack: Turbopack): Turbopack {
     { any: [{ path: TELEFUNC_FILE_RE }, { content: TELEFUNC_RE }] },
   ]
   // Turbopack keeps a loader's output on disk until its options change
-  const options = { version: projectInfo.projectVersion, config: JSON.stringify(getManifestConfig()) }
+  const options = { version: projectInfo.projectVersion, shield: getServerConfig().shield }
   const rules = turbopack?.rules ?? {}
   return {
     ...turbopack,
