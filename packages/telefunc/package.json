@@ -11,7 +11,7 @@
     "release:commit": "release-me commit"
   },
   "dependencies": {
-    "@brillout/import": "^0.2.6",
+    "@brillout/import": "^0.2.7",
     "@brillout/json-serializer": "^0.5.27",
     "@brillout/picocolors": "^1.0.28",
     "@brillout/vite-plugin-server-entry": "^0.7.24",

@@ -392,8 +392,8 @@ importers:
   packages/telefunc:
     dependencies:
       '@brillout/import':
-        specifier: ^0.2.6
-        version: 0.2.6
+        specifier: ^0.2.7
+        version: 0.2.7
       '@brillout/json-serializer':
         specifier: ^0.5.27
         version: 0.5.27
@@ -1483,6 +1483,9 @@ packages:
 
   '@brillout/import@0.2.6':
     resolution: {integrity: sha512-1GUTmADc8trUC1YSW2lp9r6PmwluMoEyHajnE1kxVdbKGD0wJOlq/DvTWMUqLtBDCnQR+n//qgMtz6HwA/lotA==}
+
+  '@brillout/import@0.2.7':
+    resolution: {integrity: sha512-+7vSZCAKO1GJXPjK0P+QKICCF05Qgyu0fiHUGH1oL6pop8KexYw3EtAyJJojifpXIpNcOuxBcoYJwzPc5vOCwQ==}
 
   '@brillout/json-serializer@0.5.22':
     resolution: {integrity: sha512-jzcOqcbysKICCeZNlwa755tffF+HfMj8G+ZSuvHe06aCpp4xQiU2D91RHFUeJpF0/RNyfa5uWZ0pRuvFoeoqow==}
@@ -8646,6 +8649,8 @@ snapshots:
 
   '@brillout/import@0.2.6': {}
 
+  '@brillout/import@0.2.7': {}
+
   '@brillout/json-serializer@0.5.22': {}
 
   '@brillout/json-serializer@0.5.27': {}
@@ -8705,7 +8710,7 @@ snapshots:
 
   '@brillout/vite-plugin-server-entry@0.7.24':
     dependencies:
-      '@brillout/import': 0.2.6
+      '@brillout/import': 0.2.7
       '@brillout/picocolors': 1.0.31
 
   '@cloudflare/kv-asset-handler@0.4.0':
