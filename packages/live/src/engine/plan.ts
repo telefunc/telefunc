@@ -84,8 +84,8 @@ type WritePlan = {
    *  of no rows giving those columns' names as SQLite gives them. Built when first asked; `undefined` when the list
    *  can't be cut into its items. */
   positional?: () => PositionalWrite | undefined
-  /** Which hidden columns the rows carry, in order: row images, and whether an upsert inserted (Postgres < 18, which
-   *  has no `old` image). */
+  /** Which hidden columns the rows carry, in order: row images, and whether an upsert inserted when Postgres can't return
+   *  the old row. */
   images: ('new' | 'old' | 'inserted')[]
   /** The columns an `UPDATE` (or an upsert's update) assigns. */
   assigned: string[]

@@ -255,8 +255,11 @@ function oldNameOf(node: Node): string {
 /** Whether a write calls a table of its own `name`, which then means that table in its `RETURNING`. */
 function namesTable({ relation, fromClause }: Node, name: string): boolean {
   let found = false
-  walk({ relation, fromClause }, (_, value) => {
-    if (value.aliasname === name || (value.relname === name && !value.alias)) found = true
+  walk({ relation, fromClause }, (key, value) => {
+    if (key === 'SelectStmt') return false
+    if ((value.alias?.aliasname ?? value.relname ?? value.aliasname) === name) found = true
+    // An alias hides the names in what it names.
+    return !value.alias
   })
   return found
 }

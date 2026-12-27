@@ -1125,6 +1125,18 @@ it("stales a join when the missing parent of a row is inserted, which a foreign 
   await pglite.close()
 })
 
+it('watches a read of the schema tables for a schema change, not for a row', async () => {
+  const pglite = await emptyPGlite()
+  await pglite.exec('create table t (id int primary key)')
+  livePostgresOf(pglite, {})
+  const read = await watched(pglite, 'select c.relname from pg_catalog.pg_class c, information_schema.tables')
+  await written(pglite, 'insert into t values (1)')
+  expect(read.stale()).toBe(0)
+  await written(pglite, 'create table u (id int)')
+  expect(read.stale()).toBe(1)
+  await pglite.close()
+})
+
 describe('a live read of a UNION', () => {
   it.each([
     ['of a CTE named like a table', 'with b as (select id from a) select id from b union all select id from b'],
@@ -1478,10 +1490,9 @@ describe('a live read of a table and a child table of it', () => {
       'update p set v = 5 where id = 2',
       'update p set v = 2 where id = 1',
     ],
-  ])('reads the rows an ordinary read does, and watches %s', async (_, text, quiet, write, constraint) => {
+  ])('reads the rows an ordinary read does, and watches %s', async (_, text, quiet, write) => {
     const pglite = await emptyPGlite()
     await pglite.exec(SCHEMA)
-    if (constraint) await pglite.exec(constraint)
     const unwrapped = (await pglite.query(text)).rows
     livePostgresOf(pglite, {})
     const read = await watched(pglite, text)

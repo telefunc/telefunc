@@ -334,7 +334,8 @@ function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): v
     followingUp.set(client, running)
     async function sendInOrder() {
       await previous
-      await runFollowUps(followUps, arrays)
+      // One at a time: pg 9 takes no query while two are waiting.
+      for (const followUp of followUps) await runFollowUps([followUp], arrays)
       // None were queued after these: what the caller sends next waits for nothing.
       if (followingUp.get(client) === running) followingUp.delete(client)
     }

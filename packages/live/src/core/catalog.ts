@@ -155,6 +155,9 @@ type Catalog = {
   /** Every table a name may mean: in any schema, unless qualified or resolved by `searchPath` (the `search_path` of
    *  the session naming it, `undefined` when unknown). */
   named(table: RangeVar, searchPath: readonly string[] | undefined): Table[]
+  /** Whether a name that means no table of the app's is one of the database's own describing its schema (`pg_class`,
+   *  `sqlite_schema`): only a schema change alters what it holds. */
+  describesSchema(table: RangeVar): boolean
   /** SQLite: each connection logs the rows its statements change (`LOGGED_SQLITE_ENGINE`). */
   changeLog?: boolean
 }

@@ -976,7 +976,7 @@ class LiveDatabase {
         ? [...this.loadedCatalog().tables.keys()]
         : [...aliases.map((alias) => alias.table.id), ...alsoReads]
     const feed = this.feedOf(this.host())
-    return () => withoutCurrentQuery(() => feed.watch(['*', ...tables]))
+    return () => withoutCurrentQuery(() => feed.watch(new Set(['*', ...tables])))
   }
 }
 

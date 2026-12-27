@@ -98,7 +98,7 @@ function addCalledReads(stmt: Node, analysis: Analysis): void {
   if (called === 'all') readsEverything(analysis)
   else
     for (const id of called) {
-      if (analysis.alsoReads !== 'all') analysis.alsoReads.add(id)
+      readsTable(id, analysis)
       const table = analysis.catalog.tables.get(id)
       assert(table)
       addAlsoReads(table, analysis)
@@ -224,7 +224,10 @@ function addTable(rv: RangeVar, nullable: boolean, { scope, analysis, flags }: F
   }
   const table = analysis.catalog.find(rv, analysis.searchPath)
   if (!table) {
-    readsAny(analysis.catalog.named(rv, analysis.searchPath), analysis)
+    const named = analysis.catalog.named(rv, analysis.searchPath)
+    // A schema change is one to any table.
+    if (named.length === 0 && analysis.catalog.describesSchema(rv)) readsTable('*', analysis)
+    else readsAny(named, analysis)
     scope.opaque.add(name)
     return []
   }
@@ -259,7 +262,7 @@ function viewLineage(table: Table, analysis: Analysis, flags: Flags): Lineage | 
   if (!table.definition || !filtersOneTable(table.definition)) return undefined
   const lineage = pullUp(table.definition, undefined, analysis, { top: false, outputOnly: flags.outputOnly })
   // Read for the functions its definition calls: whether they're volatile or write (`Table.volatile`, `writes`).
-  if (lineage && analysis.alsoReads !== 'all') analysis.alsoReads.add(table.id)
+  if (lineage) readsTable(table.id, analysis)
   return lineage
 }
 
@@ -533,9 +536,13 @@ function addAlsoReads(table: Table, analysis: Analysis, seen = new Set<string>()
 function readsAny(tables: Table[], analysis: Analysis): void {
   if (tables.length === 0) return readsEverything(analysis)
   for (const table of tables) {
-    if (analysis.alsoReads !== 'all') analysis.alsoReads.add(table.id)
+    readsTable(table.id, analysis)
     addAlsoReads(table, analysis)
   }
+}
+
+function readsTable(id: string, analysis: Analysis): void {
+  if (analysis.alsoReads !== 'all') analysis.alsoReads.add(id)
 }
 
 function readsEverything(analysis: Analysis): void {

@@ -252,6 +252,18 @@ const READ_PLPGSQL_STATEMENTS = new Set(
     'rollback',
   ].map((kind) => `PLpgSQL_stmt_${kind}`),
 )
+/** The tables and views of `pg_catalog` holding the schema alone, unlike `pg_stat_user_tables` or `pg_locks`. */
+const SCHEMA_TABLES = new Set(
+  [
+    ['class', 'namespace', 'attribute', 'attrdef', 'type', 'enum', 'range', 'collation', 'description', 'depend'],
+    ['index', 'constraint', 'inherits', 'partitioned_table', 'proc', 'aggregate', 'trigger', 'rewrite', 'policy'],
+    ['extension', 'language', 'am', 'opclass', 'operator', 'cast', 'database', 'authid', 'auth_members'],
+    ['tables', 'views', 'matviews', 'indexes', 'policies', 'rules', 'roles', 'user'],
+  ]
+    .flat()
+    .map((name) => `pg_${name}`),
+)
+
 const WRITES = new Set(['InsertStmt', 'UpdateStmt', 'DeleteStmt', 'MergeStmt'])
 /** The argument modes (`pg_proc.proargmodes`) of input arguments: `IN`, `INOUT`, `VARIADIC`. */
 const INPUT_MODES = new Set(['i', 'b', 'v'])
@@ -322,6 +334,10 @@ async function loadCatalog(query: (text: string) => Promise<string>): Promise<Ca
     named(table, searchPath) {
       const inPath = searchPath?.map((schema) => tables.get(`${schema}.${table.relname}`)).find(Boolean)
       return table.schemaname || !inPath ? anySchema(table) : [inPath]
+    },
+    describesSchema({ schemaname = 'pg_catalog', relname }) {
+      if (schemaname === 'information_schema') return true
+      return schemaname === 'pg_catalog' && SCHEMA_TABLES.has(relname)
     },
   }
   for (const t of row.tables) {

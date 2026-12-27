@@ -143,7 +143,7 @@ function asWritten(plan: Plan, session: ConnectionSession, facts: Facts): Decisi
 }
 
 /** Whether `plan`'s widened `RETURNING` gives the same answer as the write alone, run as its connection's role: the
- *  role may `SELECT` what it adds (the whole table for an upsert's `xmax` before Postgres 18), and row level security
+ *  role may `SELECT` what it adds (the whole table for an upsert's `xmax`), and row level security
  *  doesn't filter it, unless the write has a `RETURNING` of its own, filtered the same. */
 function widens(plan: WritePlan, session: ConnectionSession, facts: Facts): boolean {
   const role = session.role()

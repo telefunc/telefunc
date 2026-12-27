@@ -165,6 +165,8 @@ function catalogOf(answer: string, changeLog: boolean): Catalog {
       const found = (!table.schemaname || table.schemaname === 'main') && tables.get(`main.${table.relname}`)
       return found ? [found] : []
     },
+    describesSchema: ({ schemaname = 'main', relname }) =>
+      schemaname === 'main' && ['sqlite_schema', 'sqlite_master'].includes(relname),
     changeLog,
   }
   for (const t of row.tables) {
