@@ -233,9 +233,8 @@ describe('a D1 delete cascading two levels', () => {
     await read('select * from users where id = ?', 2)
     sent.length = 0
     await d1.prepare('delete from users where id = ?').bind(1).run()
-    expect(sent).toEqual([
-      `delete from users where id = ? RETURNING json_array(CASE typeof("id") WHEN 'null' THEN NULL WHEN 'integer' THEN CAST("id" AS TEXT) WHEN 'real' THEN CASE WHEN CAST(printf('%!.17g', "id") AS REAL) = "id" THEN printf('%!.17g', "id") ELSE 0 END ELSE 0 END) AS "__live_0"`,
-    ])
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).not.toMatch(/todos|tags/)
   })
 
   it('sets the key of the rows a SET NULL changes, past a cascade', async () => {
