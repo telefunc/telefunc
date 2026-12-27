@@ -7,6 +7,7 @@ export { shieldToHumandReadable }
 export { registerShieldType }
 export { logShieldError }
 export { buildShieldValidators }
+export { logInvalidData }
 export { __applyReturnShields, __applyArgumentShields, resolveReturnShields, getArgumentShields }
 export type { ShieldValidator, ShieldValidators, ValueShields, ShieldLogConfig, ShieldValidatorCtx }
 export type { BuiltinShield }
@@ -75,6 +76,15 @@ function logShieldError(detail: ShieldErrorDetail, shieldErrors: ShieldLogConfig
   console.error(parts.join(' '))
 }
 
+/** Log that the data validated by the shield called `name` has the wrong type. */
+function logInvalidData(name: string, wrongType: string, ctx: ShieldValidatorCtx): void {
+  const { telefunctionName, telefuncFilePath, shieldErrors } = ctx
+  logShieldError(
+    { telefunctionName, telefuncFilePath, subject: `data validated by '${name}'`, wrongType },
+    shieldErrors,
+  )
+}
+
 /** Turn `{ name: shieldExpr }` entries into a `ShieldValidators` map where each validator
  *  runs `verifyOuter` and auto-logs on failure. Single source for per-call validator building
  *  — used by both the request-side reviver path and the response-side replacer path. */
@@ -83,17 +93,7 @@ function buildShieldValidators(entries: Record<string, unknown[]>, ctx: ShieldVa
   for (const [name, shield] of Object.entries(entries)) {
     validators.set(name, (...values) => {
       const res = verifyOuter(shield, values)
-      if (res !== true) {
-        logShieldError(
-          {
-            telefunctionName: ctx.telefunctionName,
-            telefuncFilePath: ctx.telefuncFilePath,
-            subject: `data validated by '${name}'`,
-            wrongType: res,
-          },
-          ctx.shieldErrors,
-        )
-      }
+      if (res !== true) logInvalidData(name, res, ctx)
       return res
     })
   }

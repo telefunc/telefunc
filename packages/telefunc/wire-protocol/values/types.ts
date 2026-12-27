@@ -196,6 +196,8 @@ type ServerReplacerContext = {
    *  Replacers pick the names relevant to their data flow. Each returns `true` on success or an error
    *  string — call sites decide the action (throw, drop, ...). */
   validators: ShieldValidators
+  /** Logs that the data validated by the shield called `name` has the wrong type, as `validators` do. */
+  logInvalidData(name: string, wrongType: string): void
   /** One store per response, shared by every replacer in it; `init` runs
    *  on the first call for `key`. */
   responseState<T>(key: symbol, init: () => T): T
