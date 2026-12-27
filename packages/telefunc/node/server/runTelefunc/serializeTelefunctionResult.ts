@@ -14,7 +14,6 @@ import { getSessionToken } from '../../../wire-protocol/wire/requestKind.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import {
   buildShieldValidators,
-  logInvalidData,
   type ShieldLogConfig,
   type ShieldValidatorCtx,
   type ShieldValidators,
@@ -124,7 +123,7 @@ class ResponseValues {
       },
       sendStream: this.sendStream,
       validators: this.validatorsOf(value),
-      logInvalidData: (name, wrongType) => logInvalidData(name, wrongType, this.shieldCtx),
+      shieldCtx: this.shieldCtx,
       maxFrameBytes: this.maxFrameBytes,
     }
   }
