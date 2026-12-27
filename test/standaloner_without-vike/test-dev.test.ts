@@ -1,6 +1,10 @@
 import { expect, fetch, getServerUrl, run, test } from '@brillout/test-e2e'
 
-run('pnpm run dev', { serverIsReadyMessage: (log) => log.includes('Local:') && log.includes('http://localhost:3000') })
+run('pnpm run dev', {
+  serverIsReadyMessage: (log) => log.includes('Local:') && log.includes('http://localhost:3000'),
+  // `vite dev` doesn't load `server.ts`, which sets `config.disableNamingConvention`.
+  tolerateError: ({ logText }) => logText.includes('We recommend to collocate'),
+})
 
 const call = { file: '/hello.telefunc.ts', name: 'onHello', args: ['world'] }
 
