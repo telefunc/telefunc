@@ -191,7 +191,7 @@ export const db = liveDrizzle(drizzle(env.DB))
 
 ### TanStack Query
 
-Pass `watch()` directly as `queryFn`, with any arguments after the telefunction. Use TanStack Query's `select` to transform the data.
+Pass `watch()` directly as `queryFn`, with any arguments after the telefunction. It also takes a function that a telefunction returned: `watch(board.getTasks)`. Use TanStack Query's `select` to transform the data.
 
 ```tsx
 const { data: titles } = useQuery({
