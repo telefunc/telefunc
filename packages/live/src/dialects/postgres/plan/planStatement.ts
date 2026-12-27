@@ -15,6 +15,9 @@ import { writtenTables, type Names } from './writtenTables.js'
 /** Statements that change rows only, and can run in a transaction of ours. */
 const DATA_STATEMENTS = new Set(['SelectStmt', 'InsertStmt', 'UpdateStmt', 'DeleteStmt', 'MergeStmt'])
 
+/** Those, and the others that may hold a query without changing the schema. */
+const QUERY_STATEMENTS = new Set([...DATA_STATEMENTS, 'CopyStmt', 'DeclareCursorStmt', 'ExplainStmt', 'PrepareStmt'])
+
 /** What the text of a `DO` that commits on its way holds: a `COMMIT`, or a `CALL` of a procedure that does. */
 const MAY_COMMIT = /commit|call/i
 
@@ -142,7 +145,8 @@ function writeThroughCalls(kind: string, node: Node, functions: string[], names:
   return {
     kind: 'unknownWrite',
     tables: DATA_STATEMENTS.has(kind) ? ofRows(tables) : 'all',
-    schemaChange: false,
+    // A policy, a view, an index, … naming a function of the app's.
+    schemaChange: !QUERY_STATEMENTS.has(kind),
     ...(setConfigs.length > 0 ? { setConfigs } : {}),
   }
 }
