@@ -1,4 +1,4 @@
-export type { PostgresDrizzle, SqliteDrizzle, WithLiveReads, WithLiveSqliteReads }
+export type { LiveSelect, LiveSqliteSelect, PostgresDrizzle, SqliteDrizzle, WithLiveReads, WithLiveSqliteReads }
 
 import type {
   Assume,
@@ -55,14 +55,14 @@ import type {
 import type { Live } from '../../live/live.js'
 
 /** A query whose result is `T`. */
-interface LiveRead<T> {
+type LiveRead<T> = {
   /** Runs the query like `await` does, and also makes its result live: the client fetches it again when a committed
    *  write changes what it read. */
   live(): Promise<Live<T>>
 }
 
 /** A prepared query whose result is `T`. */
-interface LivePrepared<T> {
+type LivePrepared<T> = {
   /** Runs the query like `execute()` does, and also makes its result live: the client fetches it again when a committed
    *  write changes what it read. */
   live(placeholderValues?: Record<string, unknown>): Promise<Live<T>>

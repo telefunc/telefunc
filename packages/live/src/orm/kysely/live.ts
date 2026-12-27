@@ -23,7 +23,7 @@ type Options<Method extends 'execute' | 'executeTakeFirst' | 'executeTakeFirstOr
   SelectQueryBuilder<any, any, any>[Method]
 >
 /** `query.live()`, and the other methods running a query with `live` in front: `query.live.executeTakeFirst()`. */
-interface LiveSelect<DB, Row> {
+type LiveSelect<DB, Row> = {
   /** Runs the query like `execute()` does, and also makes its result live: the client fetches it again when a
    *  committed write changes what it read. */
   (this: Wrapped<DB>, ...options: Options<'execute'>): Promise<Live<Row[]>>
