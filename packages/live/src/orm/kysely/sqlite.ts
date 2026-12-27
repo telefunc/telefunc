@@ -2,6 +2,7 @@ export { liveKysely }
 export type { LiveTables }
 // Declaration files name a read's type from the entry it came through.
 export type { Live } from '../../live/live.js'
+export type { LiveResult } from '../../engine/liveQuery.js'
 
 import type { Kysely } from 'kysely'
 import { assertUsage } from '../../util/assert.js'
@@ -17,7 +18,7 @@ import { withLiveReads, type LiveTables } from './live.js'
  * ```ts
  * export const db = liveKysely(new Kysely<DB>({ dialect: new SqliteDialect({ database }) }), database)
  * // in a telefunction
- * return db.selectFrom('todos').selectAll().where('userId', '=', userId).live() // Promise<Live<Todo[]>>
+ * return db.selectFrom('todos').selectAll().where('userId', '=', userId).execute().live() // Promise<Live<Todo[]>>
  * ```
  */
 function liveKysely<DB>(db: Kysely<DB>, database: SqliteClient, options: LiveOptions = {}): Kysely<DB & LiveTables> {

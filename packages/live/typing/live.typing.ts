@@ -18,7 +18,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import { boolean, integer, type PgDatabase, pgTable, serial, text } from 'drizzle-orm/pg-core'
 import { drizzle as drizzlePostgresJs, type PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import * as sqliteCore from 'drizzle-orm/sqlite-core'
-import { Kysely, PostgresDialect, sql } from 'kysely'
+import { Kysely, PostgresDialect, type QueryResult, sql } from 'kysely'
 import pg from 'pg'
 import postgresJs from 'postgres'
 import postgresJs3 from 'postgres3'
@@ -208,25 +208,43 @@ liveKysely(unwrappedKdb, postgresJs('postgres://localhost/app'))
 liveKysely(unwrappedKdb, postgresJs3('postgres://localhost/app'))
 kyselyOnSqlite.liveKysely(unwrappedKdb, d1)
 async function kyselyReads() {
-  const rows = await kdb.selectFrom('todos').select(['id', 'text']).where('userId', '=', 1).orderBy('id').live()
+  const rows = await kdb
+    .selectFrom('todos')
+    .select(['id', 'text'])
+    .where('userId', '=', 1)
+    .orderBy('id')
+    .execute()
+    .live()
   same<typeof rows, Live<{ id: number; text: string }[]>>(true)
   const query = kdb.selectFrom('todos').selectAll().where('id', '=', 1)
-  const first = await query.live.executeTakeFirst()
+  const first = await query.executeTakeFirst().live()
   same<typeof first, Live<Todo | undefined>>(true)
-  const found = await query.live.executeTakeFirstOrThrow(() => new Error('No such to-do'))
+  const found = await query.executeTakeFirstOrThrow(() => new Error('No such to-do')).live()
   same<typeof found, Live<Todo>>(true)
-  const union = await query.select('id').union(kdb.selectFrom('todos').selectAll()).live()
+  const union = await query.select('id').union(kdb.selectFrom('todos').selectAll()).execute().live()
   same<typeof union, Live<Todo[]>>(true)
-  const raw = await sql<{ id: number }>`select id from todos`.live(kdb)
-  same<typeof raw, Live<{ id: number }[]>>(true)
-  const inTransaction = await kdb.transaction().execute((tx) => sql<{ id: number }>`select id from todos`.live(tx))
-  same<typeof inTransaction, Live<{ id: number }[]>>(true)
+  const raw = await sql<{ id: number }>`select id from todos`.execute(kdb).live()
+  same<typeof raw, Live<QueryResult<{ id: number }>>>(true)
+  // Without `.live()`, typed as Kysely types it.
+  const [plain, unwrapped] = [kdb.selectFrom('todos'), unwrappedKdb.selectFrom('todos')]
+  const plainRows = await plain.select('id').execute()
+  const unwrappedRows = await unwrapped.select('id').execute()
+  same<typeof plainRows, typeof unwrappedRows>(true)
+  const plainFirst = await plain.leftJoin('todos as t', 't.id', 'todos.id').select('t.text').executeTakeFirst()
+  const unwrappedFirst = await unwrapped.leftJoin('todos as t', 't.id', 'todos.id').select('t.text').executeTakeFirst()
+  same<typeof plainFirst, typeof unwrappedFirst>(true)
+  const plainRaw = await sql<{ id: number }>`select id from todos`.execute(kdb)
+  same<typeof plainRaw, QueryResult<{ id: number }>>(true)
+  const inTransaction = await kdb
+    .transaction()
+    .execute((tx) => sql<{ id: number }>`select id from todos`.execute(tx).live())
+  same<typeof inTransaction, Live<QueryResult<{ id: number }>>>(true)
   // @ts-expect-error `.live()` on a Kysely that `liveKysely()` didn't wrap.
-  await unwrappedKdb.selectFrom('todos').selectAll().live()
+  await unwrappedKdb.selectFrom('todos').selectAll().execute().live()
   // @ts-expect-error Nor its `executeTakeFirst()`.
-  await unwrappedKdb.selectFrom('todos').selectAll().live.executeTakeFirst()
+  await unwrappedKdb.selectFrom('todos').selectAll().executeTakeFirst().live()
   // @ts-expect-error Nor raw SQL.
-  await sql<{ id: number }>`select id from todos`.live(unwrappedKdb)
+  await sql<{ id: number }>`select id from todos`.execute(unwrappedKdb).live()
 }
 
 // ── Prisma 8 ──
@@ -239,12 +257,13 @@ declare const prisma: PrismaModels & {
 }
 const pdb = livePrisma(prisma, pool)
 async function prismaReads() {
-  const filtered = await pdb.orm.public.Todo.where({ userId: 1 }).live()
+  const filtered = await pdb.orm.public.Todo.where({ userId: 1 }).all().live()
   same<typeof filtered, Live<Todo[]>>(true)
-  const whole = await pdb.orm.public.Todo.limit(5).live()
+  const whole = await pdb.orm.public.Todo.limit(5).all().live()
   same<typeof whole, Live<Todo[]>>(true)
   const picked = await pdb.orm.public.Todo.select('id', 'text')
     .orderBy((t: any) => t.id.asc())
+    .all()
     .live()
   // This stand-in client has no contract types, so a selected column's type is unknown.
   same<typeof picked, Live<{ id: unknown; text: unknown }[]>>(true)
@@ -252,24 +271,28 @@ async function prismaReads() {
 // Every step that returns a collection keeps `.live()`, with the rows Prisma gives that step.
 async function prismaSteps() {
   const { Todo } = pdb.orm.public
-  const ordered = await Todo.orderBy((t: any) => t.id.asc()).live()
+  const ordered = await Todo.orderBy((t: any) => t.id.asc())
+    .all()
+    .live()
   same<typeof ordered, Live<Todo[]>>(true)
   const paged = await Todo.orderBy((t: any) => t.id.asc())
     .offset(10)
     .limit(5)
+    .all()
     .live()
   same<typeof paged, Live<Todo[]>>(true)
-  const distinct = await Todo.distinct('text').live()
+  const distinct = await Todo.distinct('text').all().live()
   same<typeof distinct, Live<Todo[]>>(true)
   const after = await Todo.orderBy((t: any) => t.id.asc())
     .cursor({ id: 1 })
+    .all()
     .live()
   same<typeof after, Live<Todo[]>>(true)
-  const selected = await Todo.select('id').live()
+  const selected = await Todo.select('id').all().live()
   same<typeof selected, Live<{ id: unknown }[]>>(true)
-  const picked = await Todo.where({ userId: 1 }).select('id', 'text').limit(5).live()
+  const picked = await Todo.where({ userId: 1 }).select('id', 'text').limit(5).all().live()
   same<typeof picked, Live<{ id: unknown; text: unknown }[]>>(true)
-  const inTransaction = await pdb.transaction((tx) => tx.orm.public.Todo.where({ userId: 1 }).live())
+  const inTransaction = await pdb.transaction((tx) => tx.orm.public.Todo.where({ userId: 1 }).all().live())
   same<typeof inTransaction, Live<Todo[]>>(true)
 }
 // A real contract: `select()` keeps what the steps before it typed, an included relation and an order.
@@ -306,14 +329,15 @@ async function prismaSelectKeepsSteps() {
   const withNotes = await rawNotes.orm.public.Todo.include('notes').all()
   const liveAllWithNotes = await liveNotes.orm.public.Todo.include('notes').all()
   same<typeof liveAllWithNotes, typeof withNotes>(true)
-  const liveWithNotes = await liveNotes.orm.public.Todo.include('notes').live()
+  const liveWithNotes = await liveNotes.orm.public.Todo.include('notes').all().live()
   same<typeof liveWithNotes, Live<typeof withNotes>>(true)
-  const included = await liveNotes.orm.public.Todo.include('notes').select('id').live()
+  const included = await liveNotes.orm.public.Todo.include('notes').select('id').all().live()
   same<typeof included, Live<Row[]>>(true)
   // `cursor()` needs an order: `orderBy()` before `select()` still counts.
   const after = await liveNotes.orm.public.Todo.orderBy((t) => t.id.asc())
     .select('id')
     .cursor({ id: 1 })
+    .all()
     .live()
   same<typeof after, Live<{ id: number }[]>>(true)
 }
@@ -321,18 +345,22 @@ async function prismaSelectKeepsSteps() {
 async function prismaOtherReads() {
   const [raw, live] = [rawNotes.orm.public, liveNotes.orm.public]
   const rawFirst = await raw.Todo.include('notes').first({ id: 1 })
-  const first = await live.Todo.include('notes').live.first({ id: 1 })
+  const first = await live.Todo.include('notes').first({ id: 1 }).live()
   same<typeof first, Live<typeof rawFirst>>(true)
   const firstOrThrow = await live.Note.where({ todoId: 1 })
     .select('id')
-    .live.firstOrThrow((note) => note.id.gt(1))
+    .firstOrThrow((note) => note.id.gt(1))
+    .live()
   same<typeof firstOrThrow, Live<{ id: number }>>(true)
-  const counted = await live.Note.where({ todoId: 1 }).live.aggregate((notes) => ({ count: notes.count() }))
+  const counted = await live.Note.where({ todoId: 1 })
+    .aggregate((notes) => ({ count: notes.count() }))
+    .live()
   same<typeof counted, Live<{ count: number }>>(true)
   const grouped = await live.Note.groupBy('todoId')
     .orderBy((note) => note.todoId.asc())
     .limit(3)
-    .live.aggregate((notes) => ({ count: notes.count() }))
+    .aggregate((notes) => ({ count: notes.count() }))
+    .live()
   same<typeof grouped, Live<{ todoId: number; count: number }[]>>(true)
   const query = liveNotes.sql.public.notes.select('id', 'text').build()
   const queried = await liveNotes.query(query).live()
@@ -340,30 +368,30 @@ async function prismaOtherReads() {
   const statement = await liveNotes.prepare({ id: 'pg/int4@1' }, ({ id }) =>
     live.Note.where((note) => note.id.eq(id)).prepared.first(),
   )
-  const prepared = await liveNotes.transaction((tx) => statement.live(tx, { id: 1 }))
+  const prepared = await liveNotes.transaction((tx) => statement.query(tx, { id: 1 }).live())
   same<typeof prepared, Live<{ id: number; todoId: number; text: string } | null>>(true)
   // @ts-expect-error A field the model doesn't have.
-  void live.Todo.live.first({ title: 'a' })
+  void live.Todo.first({ title: 'a' })
   // What Prisma's own methods refuse.
   const [id, one] = [{ id: undefined }, live.Note.whereUnique({ id: 1 })]
-  const uniqueNote = await one.live.first()
+  const uniqueNote = await one.first().live()
   same<typeof uniqueNote, Live<{ id: number; todoId: number; text: string } | null>>(true)
   // @ts-expect-error A value that may be undefined.
-  void live.Todo.live.first(id)
+  void live.Todo.first(id)
   // @ts-expect-error The same.
-  void live.Todo.live.firstOrThrow(id)
+  void live.Todo.firstOrThrow(id)
   // @ts-expect-error A filter that may be undefined.
-  void live.Todo.live.first([{ id: 1 }][0])
+  void live.Todo.first([{ id: 1 }][0])
   // @ts-expect-error An aggregate that isn't one.
-  void live.Todo.live.aggregate(() => ({ count: 1 }))
+  void live.Todo.aggregate(() => ({ count: 1 }))
   // @ts-expect-error The same, of groups.
-  void live.Note.groupBy('todoId').live.aggregate(() => ({ count: 1 }))
+  void live.Note.groupBy('todoId').aggregate(() => ({ count: 1 }))
   // @ts-expect-error A list of the one row `whereUnique()` finds.
-  void one.live()
+  void one.all()
   // @ts-expect-error The same, after a selection.
-  void one.select('id').live()
+  void one.select('id').all()
   // @ts-expect-error Aggregates of it.
-  void one.live.aggregate((notes) => ({ count: notes.count() }))
+  void one.aggregate((notes) => ({ count: notes.count() }))
   // @ts-expect-error Groups of it.
   void one.groupBy('todoId')
   // @ts-expect-error Groups are ordered by what they group by.
@@ -374,10 +402,10 @@ const wrappedPrisma = livePrisma(unwrappedPrisma, pool)
 async function prismaScope() {
   // A contract read from JSON may lack any namespace or model.
   const todos = wrappedPrisma.orm.public?.Todo
-  if (todos) await todos.where({}).live()
+  if (todos) await todos.where({}).all().live()
   const unwrappedTodos = unwrappedPrisma.orm.public?.Todo
   // @ts-expect-error `.live()` on a client that `livePrisma()` didn't wrap.
-  if (unwrappedTodos) await unwrappedTodos.where({}).live()
+  if (unwrappedTodos) await unwrappedTodos.where({}).all().live()
 }
 // On SQLite, `db.orm` holds the models, typed by `@prisma/orm-sqlite`'s own types.
 const sqliteNotes = defineSqliteContract(
@@ -405,7 +433,9 @@ takes<typeof rawSqlite>(liveSqlite)
 // @ts-expect-error On SQLite, `livePrisma()` comes from `@telefunc/live/prisma/sqlite`.
 livePrisma(rawSqlite, 'app.db')
 async function prismaOnSqlite() {
-  const filtered = await liveSqlite.orm.Todo.where((t) => t.id.eq(1)).live()
+  const filtered = await liveSqlite.orm.Todo.where((t) => t.id.eq(1))
+    .all()
+    .live()
   same<typeof filtered, Live<{ id: number; text: string }[]>>(true)
   // @ts-expect-error The rows are typed, not `any`.
   same<typeof filtered, Live<{ id: string }[]>>(true)
@@ -413,13 +443,19 @@ async function prismaOnSqlite() {
     rawSqlite.orm.Todo.include('notes').select('id').all(),
     rawSqlite.orm.Todo.include('notes').all(),
     liveSqlite.orm.Todo.include('notes').all(),
-    liveSqlite.orm.Todo.include('notes').select('id').live(),
+    liveSqlite.orm.Todo.include('notes').select('id').all().live(),
   ])
   same<typeof liveAll, typeof rawAll>(true)
   same<typeof included, Live<typeof raw>>(true)
-  const inTransaction = await liveSqlite.transaction((tx) => tx.orm.Note.where((n) => n.todoId.eq(1)).live(), {
-    timeout: 5000,
-  })
+  const inTransaction = await liveSqlite.transaction(
+    (tx) =>
+      tx.orm.Note.where((n) => n.todoId.eq(1))
+        .all()
+        .live(),
+    {
+      timeout: 5000,
+    },
+  )
   same<typeof inTransaction, Live<{ id: number; todoId: number; text: string }[]>>(true)
 }
 

@@ -1,5 +1,5 @@
-export { readLive, currentQuery, withoutCurrentQuery }
-export type { LiveQuery, QueryWatch }
+export { readLive, startRead, currentQuery, isReadRunning, withoutCurrentQuery }
+export type { LiveQuery, QueryWatch, LiveResult }
 
 // The `Live` it resolves to can be sent.
 import '../wire/server.js'
@@ -22,9 +22,22 @@ type Confirmation = 'confirmed' | 'late' | 'aborted'
  *  waiting: a subscription starts, and one that dropped returns, well within it unless the connection is away. */
 const CONFIRM_WITHIN_MS = 1_000
 
-/** The `.live()` query running now: the statements it sends record their reads on it, whichever copy of this package
- *  captures them. */
-const running = processWide('running', () => new AsyncLocalStorage<LiveQuery | undefined>())
+/** A read an ORM runs. */
+type RunningRead = {
+  /** The `.live()` query its statements record their reads on: none for a plain read. */
+  live: LiveQuery | undefined
+  /** One of its statements was planned: a plain read can't become live any more. */
+  isPlanned: boolean
+}
+
+/** What a read returns, `Result`, with `live()`: `T`, live. */
+type LiveResult<Result, T = Awaited<Result>> = Result & {
+  /** Makes the result live: the client fetches it again when a committed write changes what the query read. */
+  live(): Promise<Live<T>>
+}
+
+/** The read running now, whichever copy of this package captures its statements. */
+const running = processWide('running', () => new AsyncLocalStorage<RunningRead | undefined>())
 
 /** The reads of each `.live()` query whose `Live` nobody sent, released once the query is collected. */
 const queryFinalizer = processWide(
@@ -34,27 +47,47 @@ const queryFinalizer = processWide(
 
 /** Runs `query` (the ORM's own execution of a read) and records what it reads: the `Live` it resolves to goes stale
  *  when a committed write changes that. `wrapper` names the function that makes a database's reads recordable. */
-async function readLive<T>(query: () => Promise<T>, wrapper: string): Promise<Live<T>> {
+function readLive<T>(query: () => PromiseLike<T>, wrapper: string): Promise<Live<T>> {
+  return makeLive({ read: { live: undefined, isPlanned: false }, result: query, query, wrapper })
+}
+
+/** Starts `query` now, as the app would without this package. `live()` right behind it makes that same run live: its
+ *  statements ask whether it is (`currentQuery()`) only once the code calling it ended. */
+function startRead<T>(query: () => PromiseLike<T>, wrapper: string): LiveResult<PromiseLike<T>, T> {
+  const read: RunningRead = { live: undefined, isPlanned: false }
+  const started = running.run(read, query)
+  return Object.assign(started, { live: () => makeLive({ read, result: () => started, query, wrapper }) })
+}
+
+/** `result` gives what `read` resolves to; `query` runs it again. */
+type LiveRun<T> = { read: RunningRead; result: () => PromiseLike<T>; query: () => PromiseLike<T>; wrapper: string }
+
+async function makeLive<T>(run: LiveRun<T>): Promise<Live<T>> {
+  assertUsage(
+    !run.read.isPlanned && !run.read.live,
+    'Call .live() once, right behind the read, e.g. `first().live()`: this read was sent already.',
+  )
   const request = getRawContext()?.[REQUEST_CONTEXT] as RequestContext | undefined
   // TODO: drop the Deno case once https://github.com/denoland/deno/pull/37204 is released.
   // Outside a telefunction call made by a client (SSR, a script), nobody can watch the result: sending it fails. But
   // Deno loses telefunc's context after a telefunction's first `await`: there, such a call records its reads too.
   if (!request && typeof (globalThis as { Deno?: unknown }).Deno !== 'object')
-    return new LiveCell(await query(), [], true)
-  return await readLiveWith(request, query, wrapper)
+    return new LiveCell(await run.result(), [], true)
+  return await readLiveWith(request, run)
 }
 
 /** Takes `request` from its caller: on Deno, telefunc's context is gone after an `await`. */
-async function readLiveWith<T>(
-  request: RequestContext | undefined,
-  query: () => Promise<T>,
-  wrapper: string,
-): Promise<Live<T>> {
+async function readLiveWith<T>(request: RequestContext | undefined, run: LiveRun<T>): Promise<Live<T>> {
+  const { read, result, query, wrapper } = run
   const live = new LiveQuery(request)
+  read.live = live
   try {
     // Awaited inside the scope: an ORM's query (a Drizzle builder, a Prisma `all()`) runs when awaited.
-    const value = await running.run(live, async () => await query())
-    assertUsage(live.hasReads(), `.live() sent no query through a database wrapped by ${wrapper}`)
+    const value = await running.run(read, async () => await result())
+    assertUsage(
+      live.hasReads(),
+      `.live() sent no query through a database wrapped by ${wrapper}. Call it right behind the read, before awaiting it.`,
+    )
     // A client that left gets no answer: its call ended already, and nothing would let go of the tables.
     if (request?.abortSignal?.aborted) {
       live.release()
@@ -76,7 +109,7 @@ async function readLiveWith<T>(
     live.release()
     // A client that left gets no answer.
     if (confirmation === 'aborted') return new LiveCell(value, [live])
-    return await readLiveWith(request, query, wrapper)
+    return await readLiveWith(request, { ...run, read: { live: undefined, isPlanned: false }, result: query })
   } finally {
     // Its tables were listened to until another run's reads listen to them, or no read can.
     live.stopListening()
@@ -104,8 +137,16 @@ async function confirmed(watchings: Watching[], signal: AbortSignal | undefined)
   }
 }
 
+/** The `.live()` query the statement planned now belongs to. */
 function currentQuery(): LiveQuery | undefined {
-  return running.getStore()
+  const read = running.getStore()
+  if (!read) return undefined
+  read.isPlanned = true
+  return read.live
+}
+
+function isReadRunning(): boolean {
+  return running.getStore() !== undefined
 }
 
 /** Runs `fn` as if no `.live()` query were running: on Node 22, what it starts to outlive the query (a subscription, a

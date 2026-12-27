@@ -280,7 +280,7 @@ function createKyselySqlite(client: BetterSqlite3.Database): OrmDriver {
           .catch((err: unknown) => rolledBack(err)),
       rawBump: ({ user }) => sql`update todos set priority = priority + 1 where user_id = ${user}`.execute(db),
     },
-    liveRead: () => db.selectFrom('todos').selectAll().where('user_id', '=', 1).live(),
+    liveRead: () => db.selectFrom('todos').selectAll().where('user_id', '=', 1).execute().live(),
     async close() {},
   }
 }

@@ -2,6 +2,7 @@ export { livePrisma }
 export type { LivePrisma }
 // Declaration files name a read's type from the entry it came through.
 export type { Live } from '../../live/live.js'
+export type { LiveResult } from '../../engine/liveQuery.js'
 
 import type { AsyncIterableResult } from '@prisma/orm-sqlite/components/runtime'
 import type * as Sql from '@prisma/orm-sqlite/family-runtime'
@@ -94,7 +95,7 @@ type LivePrisma<TDb extends PrismaClient> = WithLiveReads<TDb, TDb['contract'], 
  * ```ts
  * export const db = livePrisma(sqlite({ contract, path: './app.db' }), './app.db')
  * // in a telefunction
- * return db.orm.Todo.where({ userId }).live() // Promise<Live<Todo[]>>
+ * return db.orm.Todo.where({ userId }).all().live() // Promise<Live<Todo[]>>
  * ```
  */
 function livePrisma<TDb extends PrismaClient>(db: TDb, path: string, options?: LiveOptions): LivePrisma<TDb>

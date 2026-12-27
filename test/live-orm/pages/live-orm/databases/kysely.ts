@@ -17,13 +17,15 @@ function createKyselyDatabase(client: PGlite): Database {
   const db = liveKysely(new Kysely<Tables>({ dialect: new PGliteDialect(client) }), client)
   return {
     async getTodos() {
-      return texts(await db.selectFrom('todos').select('text').orderBy('id').live())
+      return texts(await db.selectFrom('todos').select('text').orderBy('id').execute().live())
     },
     async getFirstTodos() {
-      return texts(await db.selectFrom('todos').select('text').orderBy('id').limit(2).live())
+      return texts(await db.selectFrom('todos').select('text').orderBy('id').limit(2).execute().live())
     },
     async getNotesOf(todoId) {
-      return texts(await db.selectFrom('notes').select('text').where('todo_id', '=', todoId).orderBy('id').live())
+      return texts(
+        await db.selectFrom('notes').select('text').where('todo_id', '=', todoId).orderBy('id').execute().live(),
+      )
     },
     async getTodosWithNotes() {
       const rows = await db
@@ -32,6 +34,7 @@ function createKyselyDatabase(client: PGlite): Database {
         .select(['todos.text as todo', 'notes.text as note'])
         .orderBy('todos.id')
         .orderBy('notes.id')
+        .execute()
         .live()
       return derived(() => rows.data.map((row) => `${row.todo}: ${row.note ?? '-'}`))
     },

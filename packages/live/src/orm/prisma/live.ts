@@ -2,8 +2,7 @@ export { withLiveReads }
 export type { ConditionArgs, LivePrepared, PrismaClient, PrismaTypes, SelectedRow, VariantRow, WithLiveReads }
 
 import { assert, assertUsage } from '../../util/assert.js'
-import type { Live } from '../../live/live.js'
-import { readLive } from '../../engine/liveQuery.js'
+import { startRead, type LiveResult } from '../../engine/liveQuery.js'
 import { addLiveMethods, type Method } from '../addLiveMethods.js'
 
 const WRAPPER = 'livePrisma()'
@@ -33,23 +32,6 @@ type AggregateArgs<C, Spec> = ArgsOf<C, 'aggregate'> extends [
   ? [fn: (...args: Parameters<Choose>) => Spec, ...options: Options]
   : never
 
-/** What reads the one row `whereUnique()` finds, with `live` in front: `todo.live.first()`. */
-interface LiveFirst<C, Target> {
-  /** The first row, as `first()` gives it, live. */
-  first<Given extends object>(...args: FirstArgs<C, Given, Target>): Promise<Live<RowOf<C, Target> | null>>
-  /** The first row, as `firstOrThrow()` gives it, live. */
-  firstOrThrow<Given extends object>(...args: FirstArgs<C, Given, Target>): Promise<Live<RowOf<C, Target>>>
-}
-/** `todos.live()`, and the other methods running a read with `live` in front: `todos.live.first()`. */
-interface LiveRead<C, Target> extends LiveFirst<C, Target> {
-  /** Runs the query like `all()` does, and also makes its result live: the client fetches it again when a committed
-   *  write changes what it read. */
-  (...options: ArgsOf<C, 'all'>): Promise<Live<RowOf<C, Target>[]>>
-  /** The aggregates, as `aggregate()` gives them, live. */
-  aggregate<Spec extends AggregateSpec<Target>>(
-    ...args: AggregateArgs<C, Spec>
-  ): Promise<Live<Types<C, Spec, Target>['aggregated']>>
-}
 type FirstArgs<C, Given, Target> =
   | []
   | [filter: CheckedFilter<Given, Types<C, unknown, Target>['where']>, ...options: ArgsOf<C, 'all'>]
@@ -63,14 +45,11 @@ type CheckedFilter<Given, Filter> = [Given] extends [object]
   : Given
 /** An optional field may be left out: it counts without its `undefined`. */
 type ValueOf<T> = T extends unknown ? Required<T>[keyof T] : never
-interface HasLiveRead<Target> {
-  readonly live: this extends Many<Target> ? LiveRead<this, Target> : LiveFirst<this, Target>
-}
 
 // Prisma exports its collection class's type as an alias, so it can't take a member, and an interface the class
 // implements can't either: a class's type doesn't get what is merged into such an interface. `livePrisma()` gives each
-// model's collection `live`; the steps that return the collection they're called on (`where()`, `limit()`,
-// `include()`, …) keep it, and those that return a new collection type are retyped to keep it too.
+// model's collection reads that return `live()`; the steps that return the collection they're called on (`where()`,
+// `limit()`, `include()`, …) keep them, and those that return a new collection type are retyped to keep them too.
 
 type PrismaClient = Queries & {
   orm: object
@@ -97,19 +76,11 @@ type LiveQueries<T, Contract, Target> = {
   query<Row>(
     plan: ArgsOf<T, 'query'>[0] & { readonly _row?: Row },
     options?: ArgsOf<T, 'query'>[1],
-  ): Types<T, Row, Target>['rows'] & {
-    /** Runs the query, and also makes its rows live: the client fetches them again when a committed write changes what
-     *  it read. */
-    live(): Promise<Live<Row[]>>
-  }
+  ): LiveResult<Types<T, Row, Target>['rows'], Row[]>
 } & Types<Contract, unknown, Target>['prepare']
-/** A prepared statement `S`, with `live()`: `S.query()`, live. */
+/** A prepared statement `S`, whose `query()` returns `live()`. */
 type LivePrepared<S> = S extends { query(...args: infer Args): infer Result }
-  ? S & {
-      /** Runs the statement like `query()` does, and also makes its result live: the client fetches it again when a
-       *  committed write changes what it read. */
-      live(...args: Args): Promise<Live<Awaited<Result>>>
-    }
+  ? Omit<S, 'query'> & { query(...args: Args): LiveResult<Result> }
   : S
 /** `db.orm`: by namespace on Postgres, the models themselves on SQLite. */
 type LiveOrm<Orm, Target> = {
@@ -123,10 +94,26 @@ type LiveModels<Models, Target> = Models extends Method
         : Models[Model]
     }
 
-/** A collection whose steps keep `live`. */
+/** A collection whose reads return `live()`, and whose steps keep them. */
 type LiveCollection<C, Target> = {
   // Before `C` so its overloads match first; intersecting `C` whole (not `Omit<C, 'select'>`) keeps `C`'s class
   // identity so `all()`/`first()` after `include()` keep their included relation types.
+  all<Self extends Many<Target>>(
+    this: Self,
+    ...options: ArgsOf<C, 'all'>
+  ): LiveResult<Types<C, RowOf<Self, Target>, Target>['rows'], RowOf<Self, Target>[]>
+  first<Self extends HasRow<Target>, Given extends object>(
+    this: Self,
+    ...args: FirstArgs<Self, Given, Target>
+  ): LiveResult<Promise<RowOf<Self, Target> | null>>
+  firstOrThrow<Self extends HasRow<Target>, Given extends object>(
+    this: Self,
+    ...args: FirstArgs<Self, Given, Target>
+  ): LiveResult<Promise<RowOf<Self, Target>>>
+  aggregate<Self extends Many<Target>, Spec extends AggregateSpec<Target>>(
+    this: Self,
+    ...args: AggregateArgs<C, Spec>
+  ): LiveResult<Promise<Types<C, Spec, Target>['aggregated']>>
   select<Self extends HasRow<Target>, Fields extends ArgsOf<C, 'select'>>(
     this: Self,
     ...fields: Fields
@@ -139,22 +126,18 @@ type LiveCollection<C, Target> = {
     this: Self,
     ...fields: Fields
   ): LiveGroups<Types<Self, Fields, Target>['groupBy'], Fields[number] & string, Target>
-} & C &
-  HasLiveRead<Target>
+} & C
 
-/** `groupBy()`'s collection, grouping by `Field`, whose steps keep `live`. */
+/** `groupBy()`'s collection, grouping by `Field`, whose `aggregate()` returns `live()` and whose steps keep it. */
 type LiveGroups<C, Field extends string, Target> = {
   [Step in 'having' | 'orderBy' | 'limit' | 'offset']: (
     ...args: ArgsOf<C, Step>
   ) => LiveGroups<ResultOf<C, Step>, Field, Target>
-} & C & {
-    readonly live: {
-      /** A row of aggregates for each group, as `aggregate()` gives them, live. */
-      aggregate<Spec extends AggregateSpec<Target>>(
-        ...args: AggregateArgs<C, Spec>
-      ): Promise<Live<SimplifyDeep<GroupKeys<C, Field> & Types<C, Spec, Target>['aggregated']>[]>>
-    }
-  }
+} & {
+  aggregate<Spec extends AggregateSpec<Target>>(
+    ...args: AggregateArgs<C, Spec>
+  ): LiveResult<Promise<SimplifyDeep<GroupKeys<C, Field> & Types<C, Spec, Target>['aggregated']>[]>>
+} & C
 type GroupKeys<C, Field extends string> = Awaited<ResultOf<C, 'aggregate'>> extends (infer Row)[]
   ? Pick<Row, Field & keyof Row>
   : never
@@ -196,7 +179,7 @@ type SimplifyDeep<T> = T extends readonly (infer Element)[]
       ? { [K in keyof T]: SimplifyDeep<T[K]> }
       : T
 
-/** Gives the reads of `db` `live`. */
+/** Gives what the reads of `db` return `live()`. */
 function withLiveReads(db: PrismaClient): void {
   addLiveQueries(db)
   const [root] = Object.values(db.contract.roots)
@@ -209,26 +192,22 @@ function withLiveReads(db: PrismaClient): void {
   // An app's own collection class extends Prisma's, which every model's collection inherits from.
   let collection = Object.getPrototypeOf(model)
   while (Object.getPrototypeOf(collection) !== Object.prototype) collection = Object.getPrototypeOf(collection)
-  addLiveMethods(collection, WRAPPER, ['first', 'firstOrThrow', 'aggregate'], 'all')
+  addLiveMethods(collection, WRAPPER, ['all', 'first', 'firstOrThrow', 'aggregate'])
   addLiveMethods(Object.getPrototypeOf(model.groupBy()), WRAPPER, ['aggregate'])
 }
 
-/** Gives the queries, prepared statements and transactions of `db` `live`: each call returns an object of its own. */
+/** The same for the queries, prepared statements and transactions of `db`. */
 function addLiveQueries(db: Queries): void {
   const { query, prepare, transaction } = db
   Object.assign(db, {
-    query(...args) {
-      const run = () => query.apply(db, args)
-      return Object.assign(run(), { live: () => readLive(async () => await run(), WRAPPER) })
-    },
+    query: (...args) => startRead(() => query.apply(db, args), WRAPPER),
     async prepare(...args) {
       const statement = await prepare.apply(db, args)
       // A write's has `execute()` alone.
       if (!statement.query) return statement
       // Bound: it may be a method of the statement's class, which spreading leaves out.
-      const query = (...args: unknown[]) => statement.query(...args)
-      const live = (...args: unknown[]) => readLive(async () => await query(...args), WRAPPER)
-      return Object.freeze({ ...statement, query, live })
+      const query = (...args: unknown[]) => startRead(() => statement.query(...args), WRAPPER)
+      return Object.freeze({ ...statement, query })
     },
     transaction(run: Method, ...options) {
       const runLive = (tx: Queries) => {

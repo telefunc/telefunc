@@ -2,6 +2,7 @@ export { livePrisma }
 export type { LivePrisma }
 // Declaration files name a read's type from the entry it came through.
 export type { Live } from '../../live/live.js'
+export type { LiveResult } from '../../engine/liveQuery.js'
 
 import type { AsyncIterableResult } from '@prisma/orm-postgres/components/runtime'
 import type * as Sql from '@prisma/orm-postgres/family-runtime'
@@ -94,7 +95,7 @@ type LivePrisma<TDb extends PrismaClient> = WithLiveReads<TDb, TDb['contract'], 
  * ```ts
  * export const db = livePrisma(postgres({ contract, pg: pool }), pool)
  * // in a telefunction
- * return db.orm.public.Todo.where({ userId }).live() // Promise<Live<Todo[]>>
+ * return db.orm.public.Todo.where({ userId }).all().live() // Promise<Live<Todo[]>>
  * ```
  */
 function livePrisma<TDb extends PrismaClient>(db: TDb, pool: PostgresClient, options?: LiveOptions): LivePrisma<TDb>

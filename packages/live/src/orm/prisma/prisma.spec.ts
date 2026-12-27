@@ -1,5 +1,5 @@
-// Each kind of Prisma read ends with `.live()`, or runs with `live` in front of what runs it: it resolves to what the read
-// gives, and goes stale only for a write to the rows it read.
+// Each kind of Prisma read ends with `.live()`: it resolves to what the read gives, and goes stale only for a write to the
+// rows it read.
 
 import { defineContract, postgres17, postgresDriver } from '@prisma/orm-postgres/contract-builder'
 import postgres from '@prisma/orm-postgres/runtime'
@@ -54,21 +54,22 @@ test('on Postgres', async () => {
   const dishes = { id: 1, listId: 1, text: 'dishes' }
   await checkReads(
     {
-      live: [() => ofList.live(), [dishes]],
-      first: [() => ofList.live.first(), dishes],
-      'first with a filter': [() => ofList.live.first({ listId: 1 }), dishes],
-      firstOrThrow: [() => List.include('todos').live.firstOrThrow({ id: 1 }), { id: 1, todos: [dishes] }],
-      aggregate: [() => ofList.live.aggregate((todos) => ({ count: todos.count() })), { count: 1 }],
+      all: [() => ofList.all().live(), [dishes]],
+      first: [() => ofList.first().live(), dishes],
+      'first with a filter': [() => ofList.first({ listId: 1 }).live(), dishes],
+      firstOrThrow: [() => List.include('todos').firstOrThrow({ id: 1 }).live(), { id: 1, todos: [dishes] }],
+      aggregate: [() => ofList.aggregate((todos) => ({ count: todos.count() })).live(), { count: 1 }],
       groupBy: [
         () =>
           Todo.where({ listId: 1 })
             .groupBy('listId')
-            .live.aggregate((todos) => ({ count: todos.count() })),
+            .aggregate((todos) => ({ count: todos.count() }))
+            .live(),
         [{ listId: 1, count: 1 }],
       ],
       query: [() => db.query(texts).live(), [{ text: 'dishes' }]],
       'query in a transaction': [() => db.transaction((tx) => tx.query(texts).live()), [{ text: 'dishes' }]],
-      'prepared statement': [() => count.live(db.runtime(), { listId: 1 }), { count: 1 }],
+      'prepared statement': [() => count.query(db.runtime(), { listId: 1 }).live(), { count: 1 }],
     },
     (id, listId) => Todo.create({ id, listId, text: 'new' }),
   )

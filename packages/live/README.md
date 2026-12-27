@@ -43,7 +43,7 @@ import { db } from './prisma/db'
 export async function onGetTodos() {
   const { user } = getContext()
   if (!user) throw Abort()
-  return await db.orm.public.Todo.where({ userId: user.id }).live()
+  return await db.orm.public.Todo.where({ userId: user.id }).all().live()
 }
 ```
 

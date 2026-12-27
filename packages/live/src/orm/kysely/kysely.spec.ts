@@ -1,5 +1,5 @@
-// Each kind of Kysely read ends with `.live()`, or runs with `live` in front of what runs it: it resolves to what the read
-// gives, and goes stale only for a write to the rows it read.
+// Each kind of Kysely read ends with `.live()`: it resolves to what the read gives, and goes stale only for a write to the
+// rows it read.
 
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { Kysely, PostgresDialect, sql, SqliteDialect } from 'kysely'
@@ -46,16 +46,16 @@ test('on SQLite, through node:sqlite', async () => {
 async function checkKysely(db: ReturnType<typeof livePostgres<Todos>>) {
   const texts = db.selectFrom('todos').select('text').where('list_id', '=', 1).orderBy('id', 'desc')
   const dishes = { text: 'dishes' }
-  await expect(texts.where('id', '=', 9).live.executeTakeFirstOrThrow()).rejects.toThrow('no result')
+  await expect(texts.where('id', '=', 9).executeTakeFirstOrThrow().live()).rejects.toThrow('no result')
   await checkReads(
     {
-      select: [() => texts.live(), [dishes]],
-      executeTakeFirst: [() => texts.live.executeTakeFirst(), dishes],
-      executeTakeFirstOrThrow: [() => texts.live.executeTakeFirstOrThrow(), dishes],
-      sql: [() => sql`SELECT text FROM todos WHERE list_id = ${1}`.live(db), [dishes]],
+      execute: [() => texts.execute().live(), [dishes]],
+      executeTakeFirst: [() => texts.executeTakeFirst().live(), dishes],
+      executeTakeFirstOrThrow: [() => texts.executeTakeFirstOrThrow().live(), dishes],
+      sql: [() => sql`SELECT text FROM todos WHERE list_id = ${1}`.execute(db).live(), { rows: [dishes] }],
       'in a transaction': [
-        () => db.transaction().execute((tx) => sql`SELECT text FROM todos WHERE list_id = 1`.live(tx)),
-        [dishes],
+        () => db.transaction().execute((tx) => sql`SELECT text FROM todos WHERE list_id = 1`.execute(tx).live()),
+        { rows: [dishes] },
       ],
     },
     (id, list_id) => db.insertInto('todos').values({ id, list_id, text: 'new' }).execute(),

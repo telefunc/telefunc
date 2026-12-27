@@ -38,6 +38,7 @@ async function createPrismaDatabase(pglite: PGlite): Promise<Database> {
       return texts(
         await orm(db)
           .Todo.orderBy((todo: any) => todo.id.asc())
+          .all()
           .live(),
       )
     },
@@ -46,6 +47,7 @@ async function createPrismaDatabase(pglite: PGlite): Promise<Database> {
         await orm(db)
           .Todo.orderBy((todo: any) => todo.id.asc())
           .limit(2)
+          .all()
           .live(),
       )
     },
@@ -54,6 +56,7 @@ async function createPrismaDatabase(pglite: PGlite): Promise<Database> {
         await orm(db)
           .Note.where((note: any) => note.todoId.eq(todoId))
           .orderBy((note: any) => note.id.asc())
+          .all()
           .live(),
       )
     },
@@ -61,6 +64,7 @@ async function createPrismaDatabase(pglite: PGlite): Promise<Database> {
       const rows: Live<Todo[]> = await orm(db)
         .Todo.include('notes')
         .orderBy((todo: any) => todo.id.asc())
+        .all()
         .live()
       return derived(() =>
         rows.data.flatMap((todo) =>

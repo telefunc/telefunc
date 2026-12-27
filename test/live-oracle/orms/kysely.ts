@@ -461,7 +461,7 @@ function createKysely(client: any, kind: 'pg' | 'pglite', transport?: BroadcastT
           .where('id', '=', todo)
           .execute(),
     },
-    liveRead: () => db.selectFrom('todos').selectAll().where('user_id', '=', 1).live(),
+    liveRead: () => db.selectFrom('todos').selectAll().where('user_id', '=', 1).execute().live(),
     async close() {},
   }
 }
