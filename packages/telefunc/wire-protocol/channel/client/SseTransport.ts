@@ -478,8 +478,7 @@ class SseTransport implements UpgradeSource {
     return response.body
   }
 
-  /** Chrome refuses to stream an upload over HTTP/1, with an error in the console, and browsers speak HTTP/2 over TLS
-   *  only. */
+  /** No browser streams an upload over HTTP/1, and browsers speak HTTP/2 over TLS only. */
   private canStreamUpload(): boolean {
     const isPageOrWebWorker = globalThis.location !== undefined
     if (!isPageOrWebWorker) return true
