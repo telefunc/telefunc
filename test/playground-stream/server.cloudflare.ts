@@ -88,7 +88,7 @@ function workerApp() {
   })
   // Telefunc answers its requests and WebSocket upgrades; Vike renders the rest.
   app.use(async (c, next) => {
-    const response = await tf.serve({ request: c.req.raw, env: c.env })
+    const response = await tf.serve({ request: c.req.raw })
     if (response) return response
     await next()
   })

@@ -14,8 +14,8 @@ const telefunc = new Telefunc({ telefunctions })
 export const TelefuncDurableObject = telefunc.TelefuncDurableObject
 
 export default {
-  async fetch(request, env) {
-    const response = await telefunc.serve({ request, env })
+  async fetch(request) {
+    const response = await telefunc.serve({ request })
     return response ?? new Response('Not found', { status: 404 })
   },
 }

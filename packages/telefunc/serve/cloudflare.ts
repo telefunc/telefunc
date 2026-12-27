@@ -90,7 +90,6 @@ type TelefuncDurableObjectNamespace = {
 
 type ServeInput = {
   request: Request
-  env: Cloudflare.Env
 }
 
 interface TelefuncServe {
