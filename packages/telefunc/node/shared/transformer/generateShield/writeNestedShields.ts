@@ -5,8 +5,8 @@ import { toPathKey } from '../../../../utils/pathKey.js'
 import { getMember } from './getMember.js'
 import { isTuple, type ShieldWriter } from './ShieldWriter.js'
 
-/** A generic type can contain larger and larger instances of itself: what's nested deeper isn't searched. */
-const MAX_NESTING = 16
+/** A generic type can contain larger and larger instances of itself: at most this many are searched inside each other. */
+const MAX_INSTANCES = 16
 
 /** A value that passes data later on: a function, or an object whose type has a `[TELEFUNC_SHIELDS]` property.
  *  `callable` is the `__telefunc_Type` of the function. */
@@ -41,7 +41,8 @@ function findSites(value: ts.Type, segments: string[], writer: ShieldWriter, par
   if (marker) return [{ path, shields: checker.getPropertiesOfType(checker.getTypeOfSymbol(marker)) }]
   // The type contains itself
   if (parents.includes(type)) return []
-  if (parents.length === MAX_NESTING) {
+  // The instances of a generic type share its symbol
+  if (parents.filter((parent) => parent.symbol === type.symbol).length === MAX_INSTANCES) {
     writer.isIncomplete = true
     return []
   }
