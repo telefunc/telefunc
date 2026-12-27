@@ -17,6 +17,9 @@ type SyncConnection = {
 type ChangeLog = {
   /** Those logged since the last call; `undefined` when there are too many, or some may be missing. */
   read(): Change[] | undefined
+  /** Empties the log of the rows read once they slow the writes. Called before a write of the app's: after it, SQLite's
+   *  `changes()` would count ours. */
+  clear(): void
   /** Whether another connection changed the schema since the log was opened: writes to the tables it changed may
    *  fail. */
   isOutdated(): boolean

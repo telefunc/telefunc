@@ -1,4 +1,4 @@
-export { rowOf, coarsen, HIDDEN_PREFIX, PRECISION_BUDGET, SCHEMA_CHANGE, UNNAMED }
+export { rowOf, coarsen, HIDDEN_PREFIX, PRECISION_BUDGET, SCHEMA_CHANGE, UNNAMED, WIDE }
 export type { Change, Row, Rows, TableSet }
 
 // The words every layer exchanges: rows, the changes a write makes to them, and sets of tables.
@@ -37,6 +37,10 @@ const HIDDEN_PREFIX = '__live_'
  *  the memory a write takes bounded, and the time each open list takes to be told of it (a 100,000-row `UPDATE` took
  *  twice as long). */
 const PRECISION_BUDGET = 10_000
+
+/** The most bytes a value may take (on Postgres, compressed in its table; on SQLite, characters of text) for an image to
+ *  hold it: a wider one is unknown. */
+const WIDE = 16_384
 
 /** A change to rows of tables the catalog can't name (what a rule or a function of the app's wrote). Before the
  *  transaction commits, the tables it locked name them; otherwise it counts as a change to any table. */

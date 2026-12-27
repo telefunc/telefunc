@@ -134,7 +134,7 @@ class LiveDatabase {
     if (changesSchema) {
       session.changeLog?.log.close()
       session.changeLog = undefined
-    } else this.schemaChangedElsewhere(connection, ours)
+    } else if (!this.schemaChangedElsewhere(connection, ours)) session.changeLog?.log.clear()
   }
 
   /** Whether another connection changed the schema since the change log of `connection` was opened, which then is

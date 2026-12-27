@@ -3,7 +3,7 @@ export { planWrite }
 import type { Catalog, Column, Table } from '../../../core/catalog.js'
 import { alsoWrites, cascadesOf } from '../../../core/effects.js'
 import { quote, walk, type Node } from '../../../core/tree.js'
-import { HIDDEN_PREFIX } from '../../../core/vocabulary.js'
+import { HIDDEN_PREFIX, WIDE } from '../../../core/vocabulary.js'
 import { ofRows, type Plan, type WritePlan } from '../../../engine/plan.js'
 import { namesHiddenColumns } from '../../../engine/planRead.js'
 import { characterAt, spliceBytes, statementEnd } from '../sql.js'
@@ -76,9 +76,6 @@ function imageSql(
   // `NULL` for a row an upsert inserted: no row, which `IS NULL` can't tell from a row of `NULL`s.
   return image === 'old' && upsert ? `CASE WHEN ${old}.* IS DISTINCT FROM NULL THEN ${row} END` : row
 }
-
-/** The most bytes a value may take in its table, compressed, for an image to hold it. */
-const WIDE = 16_384
 
 /** The categories of types whose values are never wide (`Column.category`): numbers, booleans, dates, intervals, network
  *  addresses, enums. */
