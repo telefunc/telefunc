@@ -196,7 +196,6 @@ const unwrappedKdb = new Kysely<DB>({ dialect: new PostgresDialect({ pool }) })
 const kdb = liveKysely(unwrappedKdb, pool)
 liveKysely(unwrappedKdb, postgresJs('postgres://localhost/app'))
 liveKysely(unwrappedKdb, postgresJs3('postgres://localhost/app'))
-declare const d1: D1Database
 kyselyOnSqlite.liveKysely(unwrappedKdb, d1)
 async function kyselyReads() {
   const rows = await kdb.selectFrom('todos').select(['id', 'text']).where('userId', '=', 1).orderBy('id').live()
