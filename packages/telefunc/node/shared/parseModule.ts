@@ -2,7 +2,7 @@ export { parseModule }
 
 import { init, parse } from 'es-module-lexer'
 
-/** The imports and exports of `code`, and the code they index, which is `code` compiled when it has JSX. */
+/** The imports and exports of `code`, and the code they index: `code`, compiled if es-module-lexer can't read it. */
 async function parseModule(code: string, filePath: string) {
   await init
   try {

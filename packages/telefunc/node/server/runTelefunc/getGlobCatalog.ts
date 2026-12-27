@@ -16,7 +16,9 @@ function getGlobCatalog(source: string, files: GlobFiles): Catalog {
     async load(fileKey) {
       assert(isTelefuncFilePath(fileKey))
       if (!Object.hasOwn(files, fileKey)) return null
-      const fileExports = await files[fileKey]!()
+      const loadFile = files[fileKey]
+      assert(loadFile)
+      const fileExports = await loadFile()
       assert(isObject(fileExports))
       return fileExports
     },

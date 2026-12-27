@@ -409,13 +409,11 @@ function logResult(appRootDir: string, logSuccessPrefix: string, logIntro: null 
   }
   if (logIntro) console.log(logIntro)
   printSuccesses(appRootDir, logSuccessPrefix)
-  printFailures(appRootDir)
-  printSubShieldFailures(appRootDir)
+  logShieldFailures(appRootDir)
   resultAlreadyLogged = true
-  generatedShields.length = 0
 }
 
-/** For Turbopack, which transforms the files in several processes and has no hook for the end of the build. */
+/** Turbopack calls it for each file: it runs loaders in several processes, and has no hook for the build's end. */
 function logShieldFailures(appRootDir: string) {
   printFailures(appRootDir)
   printSubShieldFailures(appRootDir)
