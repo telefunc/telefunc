@@ -8,7 +8,7 @@ export { setRootFromVite }
 export { getChannelConfig, enableWebSocket, isWebSocketEnabled, onBroadcastTransportChange }
 export { getAllowedOrigins }
 export { reconnectWindow }
-export type { ConfigUser, ConfigResolved }
+export type { ConfigResolved }
 
 import { assert, assertUsage, assertWarning } from '../../utils/assert.js'
 import { assertDuration } from '../../utils/assertDuration.js'

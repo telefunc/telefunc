@@ -6,37 +6,13 @@ import { Link, Warning } from '@brillout/docpress'
 
 Whether to generate <Link href="/shield">`shield()`</Link> in development and/or when building for production.
 
-Telefunc generates `shield()` while it transforms your `.telefunc.ts` files, so set `config.shield` in the config file of your build tool.
-
-With <Link href="/vite-plugin">Vite</Link>:
-
 ```ts
-// vite.config.ts
+// vite.config.ts or next.config.ts
 
-import type { UserConfig } from 'vite'
 import { config } from 'telefunc'
-import { telefunc } from 'telefunc/vite'
 
 // Enable shield() generation during development
 config.shield = { dev: true }
-
-export default {
-  plugins: [telefunc()]
-} satisfies UserConfig
-```
-
-With <Link href="/next">Next.js</Link>:
-
-```ts
-// next.config.ts
-
-import { config } from 'telefunc'
-import withTelefunc from 'telefunc/next'
-
-// Enable shield() generation during development
-config.shield = { dev: true }
-
-export default withTelefunc({})
 ```
 
 <Warning>Enabling `shield()` generation during development can significantly slow down development speed. Depending on how large your app and how fast your computer is, the decreased development speed can range from unnoticeable to significant.</Warning>
