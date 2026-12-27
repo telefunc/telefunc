@@ -92,11 +92,13 @@ type HttpResponseParts = {
   err?: unknown
 }
 
-/** `endAfter`: the response's web stream ends once it settles. */
-function createHttpResponse(
-  { statusCode, contentType, headers, body: responseBody, err }: HttpResponseParts,
-  endAfter?: Promise<void>,
-): HttpResponse {
+function createHttpResponse({
+  statusCode,
+  contentType,
+  headers,
+  body: responseBody,
+  err,
+}: HttpResponseParts): HttpResponse {
   return {
     statusCode,
     headers: [...headers, ['Content-Type', contentType]],
@@ -132,9 +134,7 @@ function createHttpResponse(
       )
     },
     getReadableWebStream() {
-      const stream = getStreamReadableWeb(responseBody)
-      if (!endAfter) return stream
-      return stream.pipeThrough(new TransformStream({ flush: () => endAfter }))
+      return getStreamReadableWeb(responseBody)
     },
     getReadableNodeStream() {
       return getStreamReadableNode(responseBody)

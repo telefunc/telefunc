@@ -29,8 +29,17 @@ async function holdUploadResponse(
   const response = await run(input)
   // Cloudflare's local tools can lose the answer to a call refused before its upload is over.
   // TODO: remove once https://github.com/cloudflare/workerd/issues/7634 is fixed
-  if (response.statusCode === STATUS_CODE_TOO_LARGE) return buildResponse(response, response.uploadOver)
+  if (response.statusCode === STATUS_CODE_TOO_LARGE) return endAfterUpload(buildResponse(response), response.uploadOver)
   return buildResponse(response)
+}
+
+/** Ends the response's web stream once the rest of the upload is read off. */
+function endAfterUpload(response: HttpResponse, uploadOver: Promise<void> | undefined): HttpResponse {
+  if (!uploadOver) return response
+  const { getReadableWebStream } = response
+  response.getReadableWebStream = () =>
+    getReadableWebStream().pipeThrough(new TransformStream({ flush: () => uploadOver }))
+  return response
 }
 
 async function runWithUploadHold(
@@ -74,7 +83,7 @@ async function runWithUploadHold(
       return buildResponse({ ...response, body })
     }
     // Deno can also stop reading the upload once a text answer ends, and the browser then waits forever.
-    const httpResponse = buildResponse(response, response.uploadOver)
+    const httpResponse = endAfterUpload(buildResponse(response), response.uploadOver)
     if (typeof response.body === 'string' && watching) return watchUntilTextBodyAccess(httpResponse, unwatch)
     unwatch()
     return httpResponse
