@@ -81,9 +81,9 @@ async function flushMicrotasks(turns = 6): Promise<void> {
   }
 }
 
-/** The Telefunc Durable Object binding, by DO name: each Broadcast call goes to the handler `overrides` gives it, and
+/** The Telefunc Durable Object's namespace, by DO name: each Broadcast call goes to the handler `overrides` gives it, and
  *  is answered at once otherwise. A presence call's handler gets what the call does at the key's authority. */
-function createBasicBinding(
+function createBasicNamespace(
   overrides?: Partial<{
     onPublish: (id: { name: string }, request: BroadcastPublishRequest) => Promise<PublishAnswer>
     onForward: (id: { name: string }, request: BroadcastForwardRequest) => Promise<ForwardLoss | null>
@@ -114,7 +114,7 @@ function createBasicBinding(
       }
       const call = (extension: string, method: string, args: unknown[]): Promise<unknown> => {
         if (extension !== BROADCAST_LEASE_EXTENSION) {
-          throw new Error("The spec's binding serves no extension call")
+          throw new Error("The spec's namespace serves no extension call")
         }
         return Reflect.apply(Reflect.get(methods, method), methods, args)
       }
@@ -146,12 +146,12 @@ function createBasicBinding(
   }
 }
 
-function createBroadcast(binding = createBasicBinding()): CloudflareBroadcast {
+function createBroadcast(namespace = createBasicNamespace()): CloudflareBroadcast {
   return new CloudflareBroadcast({
     baseInstanceName: 'telefunc',
     scale: 2,
     locationFallback: 'weur',
-    getNamespace: () => binding,
+    getNamespace: () => namespace,
   })
 }
 
@@ -279,7 +279,7 @@ describe('cloudflare broadcast routing', () => {
   it('forwarded publish delivers to DO names listed in the request', async () => {
     const deliveredTo: string[] = []
     const broadcast = createBroadcast(
-      createBasicBinding({
+      createBasicNamespace({
         onDeliver(id) {
           deliveredTo.push(id.name)
           return Promise.resolve(0)
@@ -306,7 +306,7 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
     const authorityState = createAuthorityState()
     const relays: string[] = []
     const broadcast: CloudflareBroadcast = createBroadcast(
-      createBasicBinding({
+      createBasicNamespace({
         onForward(id) {
           relays.push(id.name)
           return Promise.resolve(null)
@@ -332,7 +332,7 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
     const authorityState = createAuthorityState()
     const relays: string[] = []
     const broadcast = createBroadcast(
-      createBasicBinding({
+      createBasicNamespace({
         onForward(id) {
           relays.push(id.name)
           return Promise.resolve(null)
@@ -371,7 +371,7 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
     // An answer returned across Workers RPC is a copy: an error in it keeps its cause and loses its own properties.
     const returned = <Answer>(answer: Answer) => structuredClone(answer)
     const broadcast: CloudflareBroadcast = createBroadcast(
-      createBasicBinding({
+      createBasicNamespace({
         // The authority and relay each return an answer over their link.
         onPublish: async (_id, request) => {
           const links = broadcast.links()
@@ -398,7 +398,7 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
     const relayPublishes: string[] = []
     const firstRemotePublish = Promise.withResolvers<ForwardLoss | null>()
     const broadcast = createBroadcast(
-      createBasicBinding({
+      createBasicNamespace({
         onForward(id, { delivery: { payload: text } }) {
           relayPublishes.push(`${id.name}:${text}`)
           if (id.name.includes(':broadcast:apac:') && text === '{"text":"first"}') return firstRemotePublish.promise
@@ -443,7 +443,7 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
       const held = Promise.withResolvers<null>()
       const taken: string[] = []
       const broadcast = createBroadcast(
-        createBasicBinding({
+        createBasicNamespace({
           onForward(_id, { delivery: { payload, info } }) {
             let kind = 'binary'
             if (typeof payload === 'string') kind = 'text'
@@ -584,7 +584,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
     const outgoing = new Map<string, Links>()
     /** The Durable Object's one pool of outgoing links. */
     const linksOf = ({ name }: { name: string }) => getOrCreate(outgoing, name, () => broadcast.links())
-    const binding = createBasicBinding({
+    const namespace = createBasicNamespace({
       onPresence(_id, call, apply) {
         if (call.op === 'grant') {
           grants.asked++
@@ -620,7 +620,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
     const byName = new Map<string, Session>()
     /** The member Durable Object a delivery runs in now. */
     const delivering: { in: string | null } = { in: null }
-    const broadcast = createBroadcast(binding)
+    const broadcast = createBroadcast(namespace)
     installBackend(() => broadcast, [crypto.randomUUID()])
     const session = (name: string): Session => {
       const member = broadcast.member(name, broadcast.links())

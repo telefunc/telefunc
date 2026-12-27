@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import vike from '@vikejs/hono'
 import { Broadcast, config } from 'telefunc'
 import { Telefunc } from 'telefunc/cloudflare'
-import type { RpcTarget } from 'cloudflare:workers'
+import { exports, type RpcTarget } from 'cloudflare:workers'
 import type { DurableStorage } from 'telefunc/__internal'
 import { authorityCalls, authorityClocks } from './pages/room/authorityCalls'
 import {
@@ -30,7 +30,7 @@ config.channel = {
 
 // Cloudflare requires Durable Object classes to be named exports of the worker entry.
 // `wrangler.jsonc`'s `main: "vike:server"` re-exports everything from this file,
-// so these reach Cloudflare's binding resolver intact.
+// so these reach Cloudflare intact.
 export class TelefuncDurableObject extends withTestRpcs(tf.TelefuncDurableObject) {
   private region: string | null = null
   override async fetch(request: Request) {
@@ -273,7 +273,7 @@ app.all('/__broadcast-subscribe-from-worker', (c) => {
 })
 // A Room Durable Object call before any .telefunc file loads, as a room's alarm() after the Worker restarts.
 app.all('/__room-call-from-worker', async (c) => {
-  const namespace = c.env.TelefuncDurableObject
+  const namespace = exports.TelefuncDurableObject
   await namespace
     .get(namespace.idFromName('__telefunc_room__:x'))
     .telefuncDurableObjectCall('room', 'directoryGet', ['x'])
