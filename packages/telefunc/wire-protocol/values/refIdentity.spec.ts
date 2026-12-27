@@ -55,6 +55,7 @@ function createServerHarness(extensionTypes: ReplacerType<TypeContract, ServerRe
     registerChannel(channel) {
       registeredChannels.push(channel)
     },
+    answerCall: () => Promise.reject(new Error('Unexpected call')),
     createBroadcastChannel() {
       const end = new ServerBroadcastEnd()
       context.registerChannel(end)
@@ -101,6 +102,7 @@ function createClientHarness(extensionTypes: ReviverType<TypeContract, ClientRev
       throw new Error('registry-level harness does not stream')
     },
     callAgain: () => Promise.reject(new Error('Unexpected call again')),
+    reviveAnswer: () => Promise.reject(new Error('Unexpected answer')),
   }
   const reviver = createStreamingReviver(
     context,

@@ -4,7 +4,15 @@ import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
 import type { Page } from 'playwright-chromium'
 import { ORMS } from './databases'
 
-const LISTS = ['todos', 'first-todos', 'todos-with-notes', 'notes-of-1', 'notes-of-2', 'watched-notes-of-1'] as const
+const LISTS = [
+  'todos',
+  'first-todos',
+  'todos-with-notes',
+  'notes-of-1',
+  'notes-of-2',
+  'watched-notes-of-1',
+  'returned-notes-of-1',
+] as const
 type List = (typeof LISTS)[number]
 type Fetches = Record<List, number>
 
@@ -26,6 +34,7 @@ function testLiveOrm() {
       await write(page, 'add-note-to-1', `${orm} note of 1`)
       await expectList(page, 'notes-of-1', `${orm} note of 1`)
       await expectList(page, 'watched-notes-of-1', `${orm} note of 1`)
+      await expectList(page, 'returned-notes-of-1', `${orm} note of 1`)
       await expectList(page, 'todos-with-notes', `First todo: ${orm} note of 1`)
 
       // A todo from another tab: it sorts after the first two todos, so their list stays.
@@ -53,6 +62,7 @@ function testLiveOrm() {
         'notes-of-1': start['notes-of-1'] + 1,
         'notes-of-2': start['notes-of-2'] + 1,
         'watched-notes-of-1': start['watched-notes-of-1'] + 1,
+        'returned-notes-of-1': start['returned-notes-of-1'] + 1,
       })
     })
 
@@ -80,6 +90,7 @@ function testLiveOrm() {
       expect(response.ok).toBe(true)
       await expectList(page, 'notes-of-1', `${orm} from a server job`)
       await expectList(page, 'watched-notes-of-1', `${orm} from a server job`)
+      await expectList(page, 'returned-notes-of-1', `${orm} from a server job`)
     })
   }
 }
@@ -95,6 +106,7 @@ async function open(p: Page, url: string) {
     'notes-of-1': 2,
     'notes-of-2': 2,
     'watched-notes-of-1': 1,
+    'returned-notes-of-1': 1,
   })
   // test-e2e's `page` is a proxy, and a CDP session needs the page itself.
   const cdp = await p.context().newCDPSession(p.mainFrame().page())

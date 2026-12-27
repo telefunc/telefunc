@@ -46,7 +46,7 @@ type RequestContext = {
 }
 
 /** Create a RequestContext and wire the abort signal to the call's own hold. */
-function createRequestContext(request: Request): RequestContext {
+function createRequestContext(request: Request, abortSignal = request.signal): RequestContext {
   const closeCallbacks: Array<() => void> = []
   let closed = false
   let closeController: AbortController | undefined
@@ -72,7 +72,6 @@ function createRequestContext(request: Request): RequestContext {
     failedCallbacks.length = 0
   }
 
-  const abortSignal = request.signal
   // The call holds the request until it answers or its client leaves (`watched`: its leaving releases the call's hold).
   // Streams and channels can hold it longer.
   let pendingCount = 1

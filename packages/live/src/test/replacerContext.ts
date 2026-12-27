@@ -11,6 +11,7 @@ export function refusingContext(isRoot: boolean) {
   const context: ServerReplacerContext = {
     createChannel,
     registerChannel: unused,
+    answerCall: unused,
     createBroadcastChannel: unused,
     sendStream: unused,
     validators: new Map(),

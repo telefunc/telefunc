@@ -2,6 +2,7 @@ export {
   onGetTodos,
   onGetFirstTodos,
   onGetNotesOf,
+  onOpenNotes,
   onGetTodosWithNotes,
   onAddTodo,
   onAddNote,
@@ -23,6 +24,12 @@ async function onGetFirstTodos(orm: Orm) {
 
 async function onGetNotesOf(orm: Orm, todoId: number) {
   return await (await getDatabase(orm)).getNotesOf(todoId)
+}
+
+/** The page calls the function it returns, which runs again alone when a note of its todo changes. */
+async function onOpenNotes(orm: Orm) {
+  const database = await getDatabase(orm)
+  return (todoId: number) => database.getNotesOf(todoId)
 }
 
 async function onGetTodosWithNotes(orm: Orm) {

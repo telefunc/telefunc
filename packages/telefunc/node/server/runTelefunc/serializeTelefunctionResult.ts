@@ -4,7 +4,7 @@ import { stringify } from '@brillout/json-serializer/stringify'
 import { assert, assertUsage } from '../../../utils/assert.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { lowercaseFirstLetter } from '../../../utils/lowercaseFirstLetter.js'
-import { createStreamingReplacer } from '../../../wire-protocol/values/server/response/registry.js'
+import { createReplacer, createStreamingReplacer } from '../../../wire-protocol/values/server/response/registry.js'
 import { getAdapterMaxFrameBytes, getServerExtensionTypes } from '../serverConfig.js'
 import { isObjectOrFunction } from '../../../utils/isObjectOrFunction.js'
 import { ServerChannel } from '../../../wire-protocol/channel/server/ServerChannel.js'
@@ -22,7 +22,8 @@ import type {
   StreamingProducer,
   StreamingValueServer,
 } from '../../../wire-protocol/values/types.js'
-import type { RequestContext } from '../context/requestContext.js'
+import { stringifyValue } from '../../../wire-protocol/channel/channel.js'
+import { createRequestContext, REQUEST_CONTEXT, type RequestContext } from '../context/requestContext.js'
 import { carryChannel } from './carryChannel.js'
 import type { AbortError } from '../Abort.js'
 import { restoreContext, type Context } from '../context/context.js'
@@ -108,6 +109,9 @@ class ResponseValues {
     return {
       createChannel: this.createChannel,
       registerChannel: this.registerChannel,
+      get answerCall() {
+        return answerCallOf(values.run, values.maxFrameBytes)
+      },
       createBroadcastChannel: this.createBroadcastChannel,
       responseState: this.responseState,
       get page() {
@@ -230,6 +234,36 @@ class ResponseValues {
       telefuncFilePath,
       shieldErrors: serverConfig.log.shieldErrors,
     })
+  }
+}
+
+/** Makes the calls of a function that `run`'s response holds. Each has a request context of its own, which ends with what
+ *  its answer carries: a page may call the function for as long as it has it. */
+function answerCallOf(
+  { telefunctionReturn: _, valueShields: _shields, ...run }: ResponseValuesRun,
+  maxFrameBytes: number | undefined,
+): ServerReplacerContext['answerCall'] {
+  return async (call) => {
+    const { request, signal } = run.requestContext
+    const requestContext = createRequestContext(request, signal)
+    const context = { ...run.context, [REQUEST_CONTEXT]: requestContext }
+    try {
+      const answer = await restoreContext(context, call)
+      const values = new ResponseValues({ ...run, telefunctionReturn: answer, context, requestContext }, maxFrameBytes)
+      const replacer = createReplacer(
+        (value) => values.contextFor(value),
+        (replaced) => values.onReplaced(replaced),
+        getServerExtensionTypes().responseTypes.filter(({ inAnswers }) => inAnswers),
+      )
+      const text = stringifyValue(answer, 'answer', answer, replacer)
+      values.finish(text)
+      return text
+    } catch (err) {
+      requestContext.responseAbort.abort()
+      throw err
+    } finally {
+      requestContext.markComplete()
+    }
   }
 }
 
