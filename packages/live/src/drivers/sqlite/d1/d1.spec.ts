@@ -213,6 +213,21 @@ describe('a D1 delete cascading two levels', () => {
     expect([deleted(), kept()]).toEqual([1, 0])
   })
 
+  it('deletes as many ids as D1 takes values in a query, 100, whatever is read live', async () => {
+    const { d1, read } = cascading()
+    const stale = [
+      await read('select * from todos where id = ?', 10),
+      await read('select * from tags where id = ?', 100),
+    ]
+    const ids = Array.from({ length: 100 }, (_, i) => i + 1)
+    await d1
+      .prepare(`delete from users where id in (${ids.map(() => '?').join(', ')})`)
+      .bind(...ids)
+      .run()
+    await settled()
+    expect(stale.map((count) => count())).toEqual([1, 1])
+  })
+
   it('is sent as without cascades while no live read reads their tables', async () => {
     const { d1, sent, read } = cascading()
     await read('select * from users where id = ?', 2)

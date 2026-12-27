@@ -2,7 +2,7 @@ export { LiveDatabase }
 export type { LiveOptions }
 
 import type { BroadcastTransport } from 'telefunc'
-import type { Rows } from '../core/vocabulary.js'
+import { SCHEMA_CHANGE, type Rows } from '../core/vocabulary.js'
 import { assert } from '../util/assert.js'
 import { ConnectionSession, type Pool, type SessionOwner } from './connection.js'
 import { decide, type Decision } from './decide.js'
@@ -123,6 +123,25 @@ class LiveDatabase {
     const { catalog, generation } = this.schema.loaded()
     if (session.changeLog?.generation === generation) return
     session.changeLog = { generation, log: this.engine.openChangeLog(ours, catalog) }
+  }
+
+  /** After `readySync()`, before a write on `connection`: ends its change log for one that `changesSchema`, and opens it
+   *  again once another connection changed the schema. */
+  readyToWrite(connection: object, ours: SyncConnection, { changesSchema }: { changesSchema: boolean }): void {
+    const session = this.session(connection)
+    if (changesSchema) {
+      session.changeLog?.log.close()
+      session.changeLog = undefined
+    } else this.schemaChangedElsewhere(connection, ours)
+  }
+
+  /** Whether another connection changed the schema since the change log of `connection` was opened, which then is
+   *  opened again. */
+  schemaChangedElsewhere(connection: object, ours: SyncConnection): boolean {
+    if (!this.session(connection).changeLog?.log.isOutdated()) return false
+    this.hosts.announce([SCHEMA_CHANGE], this.schema.generation)
+    this.readySync(connection, ours)
+    return true
   }
 
   /** The statements of `text`, once `isReady()`, when running them one by one does what `text` does: `independent`,

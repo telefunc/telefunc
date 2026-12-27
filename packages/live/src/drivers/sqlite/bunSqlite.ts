@@ -56,8 +56,16 @@ function captureBunSqlite(db: BunSqlite, live: LiveDatabase): void {
     if (CAPTURED in prepared) return prepared
     return capturePrepared(prepared, { text, safeIntegers, prepare, capture })
   }
-  db.prepare = (text, ...params) => captured(prepare(text, ...params), text)
-  db.query = (text) => captured(query(text), text)
+  db.prepare = (text, ...params) =>
+    captured(
+      capture.prepared(() => prepare(text, ...params)),
+      text,
+    )
+  db.query = (text) =>
+    captured(
+      capture.prepared(() => query(text)),
+      text,
+    )
   db.run = db.exec = (text, ...params) => capture.exec(text, params, (text) => run(text, ...params))
   // `db.transaction(fn)` runs `BEGIN` (or a savepoint, inside another) and its end past `prepare()`.
   db.transaction = capture.transactions(db.transaction.bind(db), BEHAVIORS)

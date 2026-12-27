@@ -50,6 +50,17 @@ class SyncCapture {
     this.ready()
   }
 
+  /** What `prepare` makes of a statement of the app's: SQLite prepares no write to a table whose columns another
+   *  connection changed since the change log was opened. */
+  prepared<T>(prepare: () => T): T {
+    try {
+      return prepare()
+    } catch (err) {
+      if (!this.live.schemaChangedElsewhere(this.driver.db, this.ours)) throw err
+      return prepare()
+    }
+  }
+
   /** The app's statement method `name`, `native`, which returns rows as `rowsKind()` says when called. */
   method(statement: SyncStatement, native: Native<unknown>, name: string, rowsKind: () => RowsKind): Native<unknown> {
     return (...params) => {
@@ -170,6 +181,8 @@ class SyncCapture {
 
   /** Sends a statement of the app's through `send`; if it failed, runs what it needs next. */
   private sent<T>(statement: AppStatement, send: () => T): T {
+    const { effect } = statement
+    if (effect?.kind === 'loggedWrite') this.live.readyToWrite(this.driver.db, this.ours, effect)
     try {
       return send()
     } catch (err) {

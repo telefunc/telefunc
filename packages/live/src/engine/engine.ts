@@ -17,6 +17,11 @@ type SyncConnection = {
 type ChangeLog = {
   /** Those logged since the last call; `undefined` when there are too many, or some may be missing. */
   read(): Change[] | undefined
+  /** Whether another connection changed the schema since the log was opened: writes to the tables it changed may
+   *  fail. */
+  isOutdated(): boolean
+  /** Ends the log, for the connection to change the schema: SQLite drops no column the log's triggers name. */
+  close(): void
 }
 
 /** One kind of database: where its catalog comes from, and how its statements are planned. */

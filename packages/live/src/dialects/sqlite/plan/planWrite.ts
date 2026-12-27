@@ -22,22 +22,22 @@ function planWrite(statement: Ast, text: string | undefined, catalog: Catalog): 
   // A write to a table the catalog can't name may write any.
   const replaces = write.or === 'Replace' || (table ? table.conflictReplace === true : true)
   if (catalog.changeLog)
-    return { kind: 'logged', tables: whole, also: replaces || table?.virtual ? whole : replacedBy(whole, catalog) }
+    return { kind: 'logged', tables: whole, also: replaces || table?.virtual ? whole : unloggedBy(whole, catalog) }
   const widens = !replaces && table && text && !table.virtual && !table.isView && !namesHiddenColumns(text, [table])
   const widened = widens ? widenedWrite(statement, text, table, catalog) : undefined
   const plan = widened ?? { kind: 'unknownWrite' as const, tables: whole, schemaChange: false }
   return failureKeeps(write, whole, catalog) ? plan : { ...plan, undoneByFailure: true }
 }
 
-/** The tables the triggers of `tables` may write with `REPLACE` (`Table.alsoReplaces`), and those writing them changes. */
-function replacedBy(tables: TableSet, catalog: Catalog): TableSet {
-  const replaced: Written[] = []
+/** The tables the triggers of `tables` may change unlogged (`Table.alsoUnlogged`), and those writing them changes. */
+function unloggedBy(tables: TableSet, catalog: Catalog): TableSet {
+  const unlogged: Written[] = []
   for (const table of tables === 'all' ? catalog.tables.values() : [...tables].map((id) => catalog.tables.get(id))) {
-    const also = table?.alsoReplaces ?? new Set()
+    const also = table?.alsoUnlogged ?? new Set()
     if (also === 'all') return 'all'
-    for (const id of also) replaced.push([id, undefined])
+    for (const id of also) unlogged.push([id, undefined])
   }
-  return tablesChangedBy(replaced, catalog)
+  return tablesChangedBy(unlogged, catalog)
 }
 
 /** Whether `write`, failing, may keep the rows it changed before: under an `OR FAIL` of its own, a `FAIL` conflict
@@ -114,7 +114,8 @@ function cascadesFrom(where: string, table: Table, catalog: Catalog): ReturnType
     rows: (column) => `IN (SELECT ${quote(column)} FROM ${where})`,
     read: (child, alias, from) => {
       const columns = child.columns.map((c) => SQLITE.text(`${alias}.${quote(c.name)}`, c))
-      return SQLITE.bindParams(`json_array(${columns.join(', ')}) AS "${HIDDEN_PREFIX}i" ${from}`)
+      const text = `json_array(${columns.join(', ')}) AS "${HIDDEN_PREFIX}i" ${from}`
+      return { text, params: SQLITE.bindParams(text).params }
     },
   })
 }

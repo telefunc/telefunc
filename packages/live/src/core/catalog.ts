@@ -77,13 +77,13 @@ type Table = {
   insertChangesOtherColumns: boolean
   /** SQLite: a constraint's conflict clause is `REPLACE`, so a write may delete the rows it conflicts with. */
   conflictReplace?: boolean
-  /** SQLite: the tables its triggers may write with `REPLACE`, which deletes rows without firing their triggers (while
-   *  `recursive_triggers` is off), the change log's included. */
-  alsoReplaces?: TableSet
+  /** SQLite: the tables its triggers may change without the change log telling: a virtual one, or one written with
+   *  `REPLACE`, which deletes rows without firing their triggers (while `recursive_triggers` is off). */
+  alsoUnlogged?: TableSet
   /** SQLite: a constraint's conflict clause is `FAIL`, or a trigger on the table calls `RAISE(FAIL)`, so a write that
    *  fails may keep the rows it changed before. */
   failKeepsChanges?: boolean
-  /** SQLite: a virtual table, whose writes no trigger sees. */
+  /** SQLite: a virtual table, or one it keeps its data in, whose writes no trigger sees. */
   virtual?: boolean
 }
 

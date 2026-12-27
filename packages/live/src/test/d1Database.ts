@@ -2,12 +2,13 @@ import assert from 'node:assert'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
 
 /** A stand-in for a Worker's D1 binding (`env.DB`), on a node:sqlite database in memory: the parts `@telefunc/live`
- *  calls. */
+ *  calls. Like D1, it takes at most 100 values. */
 export function d1Database(schema = "create table t (id integer primary key, x text); insert into t values (1, 'a')") {
   const db = new DatabaseSync(':memory:')
   db.exec(schema)
   const statements = new WeakMap<object, (arrays: boolean) => { names: string[]; rows: object[] }>()
   const statementOf = (text: string, values: unknown[]) => {
+    if (values.length > 100) throw new Error('D1_ERROR: too many SQL variables')
     const rowsOf = (arrays: boolean) => {
       const prepared: StatementSync = refusing(() => db.prepare(text))
       prepared.setReturnArrays(arrays)

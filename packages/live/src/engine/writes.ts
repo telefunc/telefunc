@@ -8,7 +8,7 @@ import type { Decision } from './decide.js'
 import type { Engine } from './engine.js'
 import type { Hosts } from './hosts.js'
 import type { Plan, PositionalWrite, UnknownWritePlan, WritePlan } from './plan.js'
-import { applyPlan, changesOf, unloggedChanges } from './planEffects.js'
+import { applyPlan, changesOf, changesSchema, unloggedChanges } from './planEffects.js'
 import { AS_SENT, type Recorder } from './recorder.js'
 import type { Loaded, Schema } from './schema.js'
 import type { AppStatement, FollowUp, Positional, Statement } from './statement.js'
@@ -36,11 +36,15 @@ class Writes {
     { plan, readsLog, asksRole }: Decision & { kind: 'asWritten' },
   ): AppStatement {
     const loaded = this.schema.loaded()
+    const schemaChange = changesSchema(plan)
+    // A schema change that succeeded counts for every table: no row of it is left to tell.
+    let isTold = false
     return {
       text,
       ...AS_SENT,
       succeeded: () => {
         this.recorder.succeeded(session, plan, loaded)
+        isTold = schemaChange
         // Once a transaction ended, its connection may be another caller's.
         return plan.kind === 'transaction' ? [] : this.schema.accessToLearn(session)
       },
@@ -48,7 +52,15 @@ class Writes {
         this.recorder.failed(session, plan, loaded, how)
         return []
       },
-      ...(readsLog && { effect: { kind: 'loggedWrite', readLog: () => this.readLog(session, plan, loaded) } }),
+      ...(readsLog && {
+        effect: {
+          kind: 'loggedWrite',
+          changesSchema: schemaChange,
+          readLog: () => {
+            if (!isTold) this.readLog(session, plan, loaded)
+          },
+        },
+      }),
       ...(asksRole && { first: { kind: 'asks', query: this.schema.roleQuery(session) } }),
     }
   }

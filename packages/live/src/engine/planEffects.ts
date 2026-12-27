@@ -6,6 +6,7 @@ export {
   unknownChanges,
   changesPath,
   changesSession,
+  changesSchema,
   withSessionSet,
   readsOrWritesRows,
   writesRows,
@@ -90,6 +91,10 @@ function unloggedChanges(plan: Plan): Change[] {
   return plansOf(plan).flatMap((p) =>
     p.kind === 'logged' || p.kind === 'unknownWrite' ? unknownChanges(p.tables) : [],
   )
+}
+
+function changesSchema(plan: Plan): boolean {
+  return plansOf(plan).some((p) => p.kind === 'unknownWrite' && p.schemaChange)
 }
 
 /** Changes to any row of each of `tables`: of the tables the transaction locked, once known, for `'unnamed'`. */

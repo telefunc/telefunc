@@ -6,7 +6,8 @@ type CatalogRow = {
   foreignKeys: number
   tables: {
     name: string
-    type: 'table' | 'view'
+    /** `shadow`: a table a virtual one keeps its data in; on D1, a `table` too. */
+    type: 'table' | 'view' | 'shadow'
     sql: string | null
     /** `hidden`: `pragma_table_xinfo`'s, 2 or 3 for a generated column. */
     columns: [name: string, type: string, primaryKey: number, hidden: number, notNull: number][]
@@ -26,7 +27,11 @@ type CatalogRow = {
   functions: string[] | null
 }
 
-const TABLES = `json((select json_group_array(json_object('name', m.name, 'type', m.type, 'sql', m.sql,
+const TYPE = `case when exists (select 1 from pragma_table_list(m.name) where type = 'shadow') then 'shadow' else m.type end`
+
+const tables = (
+  type: string,
+) => `json((select json_group_array(json_object('name', m.name, 'type', ${type}, 'sql', m.sql,
     'columns', json((select json_group_array(json_array(c.name, c.type, c.pk, c.hidden, c."notnull")) from pragma_table_xinfo(m.name) c where c.hidden <> 1)),
     'keys', json((select json_group_array(json_array(f.id, f."table", f."from", f."to", f.on_update, f.on_delete)) from pragma_foreign_key_list(m.name) f))))
   from sqlite_schema m where m.type in ('table', 'view') and m.name not like 'sqlite\\_%' escape '\\' and m.name not like '\\_cf\\_%' escape '\\'))`
@@ -37,7 +42,7 @@ const TABLES = `json((select json_group_array(json_object('name', m.name, 'type'
 const catalogQuery = (introspects: boolean) => `select json_object(
   'file', ${introspects ? `(select file from pragma_database_list where name = 'main')` : 'null'},
   'foreignKeys', (select foreign_keys from pragma_foreign_keys),
-  'tables', ${TABLES},
+  'tables', ${tables(introspects ? TYPE : 'm.type')},
   'triggers', json((select json_group_array(json_array(tbl_name, sql)) from sqlite_schema where type = 'trigger')),
   'aggregates', ${introspects ? `json((select json_group_array(distinct name) from pragma_function_list where type in ('a', 'w')))` : 'null'},
   'functions', ${introspects ? `json((select json_group_array(distinct name) from pragma_function_list where not builtin and name <> 'like'))` : 'null'}

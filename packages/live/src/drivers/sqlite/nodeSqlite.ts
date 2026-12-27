@@ -98,8 +98,8 @@ function hookDatabaseSync(): true {
   }
   proto.prepare = function (this: NodeSqlite, text: string, ...options: unknown[]) {
     const connection = capturedOf(this)
-    const prepared = prepare.call(this, text, ...options)
-    return connection ? connection.capturePrepared(prepared, text) : prepared
+    const native = () => prepare.call(this, text, ...options)
+    return connection ? connection.prepare(native, text) : native()
   }
   proto.exec = function (this: NodeSqlite, text: string) {
     const connection = capturedOf(this)
@@ -134,9 +134,10 @@ class CapturedConnection {
     this.capture.exec(text, [], this.native.exec)
   }
 
-  /** Captures the methods of `prepared`, the app's statement of `text`. */
-  capturePrepared(prepared: Prepared, text: string): Prepared {
+  /** The app's statement of `text`, which `native` prepares, its methods captured. */
+  prepare(native: () => Prepared, text: string): Prepared {
     const { capture } = this
+    const prepared = capture.prepared(native)
     const modes = { ...this.defaults }
     const setReturnArrays = prepared.setReturnArrays.bind(prepared)
     const setReadBigInts = prepared.setReadBigInts.bind(prepared)

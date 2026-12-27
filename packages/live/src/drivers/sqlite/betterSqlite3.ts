@@ -54,7 +54,10 @@ function captureBetterSqlite3(db: BetterSqlite3, live: LiveDatabase): void {
 
   // The mode a statement gets as it's prepared: `new Database()` or `defaultSafeIntegers()` set it.
   let safeIntegers = typeof prepare('SELECT 1').pluck().get() === 'bigint'
-  db.prepare = (text) => capturePrepared(prepare(text), { text, safeIntegers, prepare, capture })
+  db.prepare = (text) => {
+    const prepared = capture.prepared(() => prepare(text))
+    return capturePrepared(prepared, { text, safeIntegers, prepare, capture })
+  }
   db.defaultSafeIntegers = (on = true) => {
     safeIntegers = on
     defaultSafeIntegers(on)

@@ -546,11 +546,38 @@ describe('SQLite capture', () => {
     refused.length = 0
     db.exec('create table u (id integer primary key)')
     db.exec('alter table u add column x text')
+    db.exec('alter table u add column old text')
+    // SQLite drops no column a trigger names, the change log's included.
+    db.exec('alter table u drop column old')
     db.prepare("insert into u values (1, 'a')").run()
     const stale = await watch(db, 'select * from u where id = 1')
     db.prepare("update u set x = 'b' where id = 1").run()
     expect(await stale()).toBe(1)
     expect(refused).toEqual([])
+  })
+
+  it('writes to a table whose column another program renamed, and announces it', async () => {
+    const { db, path } = open(TWO_ROWS)
+    const insert = db.prepare('insert into t (id) values (?)')
+    insert.run(3)
+    const other = new Database(path)
+    other.exec('alter table t rename column x to y')
+    other.close()
+    insert.run(4)
+    const stale = await watch(db, "select id from t where y = 'z'")
+    db.prepare("update t set y = 'c' where id = 1").run()
+    expect(await stale()).toBe(0)
+    db.prepare("update t set y = 'z' where id = 1").run()
+    expect(await stale()).toBe(1)
+  })
+
+  it('announces a write to a table whose trigger fills a full-text index, to the reads of the index', async () => {
+    const { db } = open(`create table t (id integer primary key, x text); create virtual table search using fts5(x);
+      create trigger filled after insert on t begin insert into search (rowid, x) values (new.id, new.x); end`)
+    const found = await watch(db, "select rowid from search where search match 'milk'")
+    const other = await watch(db, 'select x from t where id = 9')
+    db.prepare("insert into t values (1, 'buy milk')").run()
+    expect([await found(), await other()]).toEqual([1, 0])
   })
 
   it('compares a value as the table created again compares it, once the reads of the dropped one are gone', async () => {

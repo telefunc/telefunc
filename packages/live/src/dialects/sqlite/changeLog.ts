@@ -26,7 +26,10 @@ const LOGGED_COLUMNS = 998
  *  take it back. */
 const CHANGE_COUNT = 'SELECT total_changes()'
 
-/** The names of the triggers of a previous log on the connection, as JSON. */
+/** A count SQLite keeps of the schema's changes, whoever makes them. */
+const SCHEMA_VERSION = 'PRAGMA schema_version'
+
+/** The names of the triggers of the connection's logs, as JSON. */
 const TRIGGERS = `SELECT json_group_array(name) FROM temp.sqlite_schema WHERE type = 'trigger' AND name LIKE '\\_\\_live\\_%' ESCAPE '\\'`
 
 /** The log's columns holding the values a row had, and those it has, by the position of the table's columns. */
@@ -48,6 +51,9 @@ class SqliteChangeLog implements ChangeLog {
   private readonly readers = new Map<string, Reader>()
   /** The count the log was read up to. */
   private upTo: number
+  private readonly schemaVersion: () => string
+  /** Its triggers are of the tables as of this version. */
+  private readonly openedAt: string
 
   constructor(connection: SyncConnection, catalog: Catalog) {
     this.connection = connection
@@ -61,8 +67,10 @@ class SqliteChangeLog implements ChangeLog {
     const images = [...imageColumns(OLD, width), ...imageColumns(NEW, width)]
     const columns = ['"id" INTEGER PRIMARY KEY', '"table"', '"kind"', ...images].join(', ')
     connection.exec(`CREATE TEMP TABLE IF NOT EXISTS ${this.table} (${columns})`)
-    const previous: string[] = JSON.parse(connection.value(TRIGGERS))
-    for (const name of previous) connection.exec(`DROP TRIGGER IF EXISTS temp.${quote(name)}`)
+    this.close()
+    const readVersion = connection.prepare(SCHEMA_VERSION)
+    this.schemaVersion = () => String(readVersion([])[0]?.[0])
+    this.openedAt = this.schemaVersion()
     for (const table of tables) for (const trigger of this.triggersOf(table)) connection.exec(trigger)
     this.logged = connection.prepare(
       `SELECT "id", "table", total_changes() FROM temp.${this.table} WHERE "id" > ? ORDER BY "id"`,
@@ -80,6 +88,15 @@ class SqliteChangeLog implements ChangeLog {
     const rows = [...tables].flatMap((table) => this.readerOf(table)(after))
     // In the order they changed, whatever their tables.
     return rows.sort((a, b) => a.id - b.id).map(({ change }) => change)
+  }
+
+  isOutdated(): boolean {
+    return this.schemaVersion() !== this.openedAt
+  }
+
+  close(): void {
+    const triggers: string[] = JSON.parse(this.connection.value(TRIGGERS))
+    for (const name of triggers) this.connection.exec(`DROP TRIGGER IF EXISTS temp.${quote(name)}`)
   }
 
   private triggersOf(table: Table): string[] {
