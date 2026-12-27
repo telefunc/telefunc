@@ -568,6 +568,21 @@ describe('SQLite capture', () => {
     expect(await stale()).toBe(1)
   })
 
+  it('runs every statement beside a view whose table was dropped, and announces a write to a join of another view', async () => {
+    const { path } = open(`create table t (id integer primary key, list text); insert into t values (1, 'a');
+      create table u (list text); insert into u values ('a'), ('b');
+      create view counted as select list, count(*) as n from u group by list;
+      create table old (id integer); create view stale as select id from old; drop table old`)
+    // A new connection, where SQLite tells the columns of neither view.
+    const db = connect(path)
+    const joined = await watch(db, 'select id, n from t natural join counted where t.id = 1')
+    db.prepare("insert into t values (2, 'a')").run()
+    expect(await joined()).toBe(0)
+    db.prepare("update t set list = 'c' where id = 1").run()
+    expect(await joined()).toBe(1)
+    expect(() => db.prepare('select * from stale').all()).toThrow('no such table: main.old')
+  })
+
   it('announces a write to a table whose trigger fills a full-text index, to the reads of the index', async () => {
     const { db } = open(`create table t (id integer primary key, x text); create virtual table search using fts5(x);
       create trigger filled after insert on t begin insert into search (rowid, x) values (new.id, new.x); end`)

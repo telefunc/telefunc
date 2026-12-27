@@ -6,10 +6,11 @@ type CatalogRow = {
   foreignKeys: number
   tables: {
     name: string
-    /** `shadow`: a table a virtual one keeps its data in; on D1, a `table` too. */
-    type: 'table' | 'view' | 'shadow'
+    /** `shadow`: a table a virtual one keeps its data in. */
+    type: 'table' | 'view' | 'virtual' | 'shadow'
     sql: string | null
-    /** `hidden`: `pragma_table_xinfo`'s, 2 or 3 for a generated column. */
+    /** `hidden`: `pragma_table_xinfo`'s, 2 or 3 for a generated column. None of a view or virtual table that can't be
+     *  read, nor of some views beside it. */
     columns: [name: string, type: string, primaryKey: number, hidden: number, notNull: number][]
     keys: [
       id: number,
@@ -27,25 +28,24 @@ type CatalogRow = {
   functions: string[] | null
 }
 
-const TYPE = `case when exists (select 1 from pragma_table_list(m.name) where type = 'shadow') then 'shadow' else m.type end`
-
-const tables = (
-  type: string,
-) => `json((select json_group_array(json_object('name', m.name, 'type', ${type}, 'sql', m.sql,
-    'columns', json((select json_group_array(json_array(c.name, c.type, c.pk, c.hidden, c."notnull")) from pragma_table_xinfo(m.name) c where c.hidden <> 1)),
+/** `pragma_table_xinfo` fails for a view that can't be read (its table was dropped), and the whole query with it:
+ *  `pragma_table_list` gives such a view no columns (`ncol`), nor a virtual table whose module isn't loaded. */
+const TABLES = `json((with listed as materialized (select name, type, ncol from pragma_table_list where schema = 'main')
+  select json_group_array(json_object('name', m.name, 'type', l.type, 'sql', m.sql,
+    'columns', json(case when l.ncol = 0 then '[]' else (select json_group_array(json_array(c.name, c.type, c.pk, c.hidden, c."notnull")) from pragma_table_xinfo(m.name) c where c.hidden <> 1) end),
     'keys', json((select json_group_array(json_array(f.id, f."table", f."from", f."to", f.on_update, f.on_delete)) from pragma_foreign_key_list(m.name) f))))
-  from sqlite_schema m where m.type in ('table', 'view') and m.name not like 'sqlite\\_%' escape '\\' and m.name not like '\\_cf\\_%' escape '\\'))`
+  from sqlite_schema m join listed l on l.name = m.name
+  where m.type in ('table', 'view') and m.name not like 'sqlite\\_%' escape '\\' and m.name not like '\\_cf\\_%' escape '\\'))`
 
-/** What `pragma_table_list`, `pragma_database_list` and `pragma_function_list` tell. */
+/** What `pragma_database_list` and `pragma_function_list` tell. */
 const INTROSPECTED = {
-  type: TYPE,
   file: `(select file from pragma_database_list where name = 'main')`,
   aggregates: `json((select json_group_array(distinct name) from pragma_function_list where type in ('a', 'w')))`,
   functions: `json((select json_group_array(distinct name) from pragma_function_list where not builtin and name <> 'like'))`,
 }
 
 /** The same on D1, which refuses them. */
-const NOT_INTROSPECTED = { type: 'm.type', file: 'null', aggregates: 'null', functions: 'null' }
+const NOT_INTROSPECTED = { file: 'null', aggregates: 'null', functions: 'null' }
 
 /** One query answering everything the catalog needs; `introspects`: the database isn't D1. */
 function catalogQuery(introspects: boolean): string {
@@ -54,10 +54,10 @@ function catalogQuery(introspects: boolean): string {
 }
 
 /** A subquery's JSON is embedded through `json()`: SQLite 3.54 embeds it as a string otherwise. */
-const catalogQueryWith = ({ type, file, aggregates, functions }: typeof INTROSPECTED) => `select json_object(
+const catalogQueryWith = ({ file, aggregates, functions }: typeof INTROSPECTED) => `select json_object(
   'file', ${file},
   'foreignKeys', (select foreign_keys from pragma_foreign_keys),
-  'tables', ${tables(type)},
+  'tables', ${TABLES},
   'triggers', json((select json_group_array(json_array(tbl_name, sql)) from sqlite_schema where type = 'trigger')),
   'aggregates', ${aggregates},
   'functions', ${functions}

@@ -100,6 +100,12 @@ function addTable(rv: RangeVar, nullable: boolean, from: FromItems): Scoped[] {
     readsTable(table.id, analysis)
     return addAlias(view, { name, nullable }, from)
   }
+  // SQLite doesn't tell the columns of every view: any name in the statement may be one of them.
+  if (table.columns.length === 0) {
+    readsAny([table], analysis)
+    scope.opaque.add(name)
+    return []
+  }
   addAlsoReads(table, analysis)
   const alias: Scoped = {
     name,
