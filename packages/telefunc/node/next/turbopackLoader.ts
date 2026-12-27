@@ -44,5 +44,6 @@ async function load(loader: Loader, input: string, inputMap: SourceMap | undefin
   // Turbopack's root can be a parent directory, e.g. in a monorepo
   const base = toPosixPath(`./${path.relative(path.dirname(loader.resource), root)}`)
   const telefuncFiles = `import.meta.glob(${patterns}, ${JSON.stringify({ base })})`
-  return { code: await addTelefuncFiles(transformed.code, loader.resource, telefuncFiles), map: transformed.map }
+  const code = await addTelefuncFiles(transformed.code, loader.resource, telefuncFiles)
+  return { code, map: transformed.map }
 }

@@ -1,6 +1,7 @@
 export { loadTelefuncFilesWithImportBuild }
 export { setTelefuncLoaders }
 export { applyManifest }
+export { setTelefuncFiles } from '../loadTelefuncFilesUsingNext.js'
 
 import { applyManifestConfig } from '../../serverConfig.js'
 import { getGlobalObject } from '../../../../utils/getGlobalObject.js'

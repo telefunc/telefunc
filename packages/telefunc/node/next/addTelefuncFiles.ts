@@ -2,15 +2,15 @@ export { addTelefuncFiles }
 
 import { parseModule } from '../shared/parseModule.js'
 
-/** Adds the app's `.telefunc` files to the module that serves them, so that it finds a file no page has loaded yet:
- *  Next.js builds each route on its own. `telefuncFiles` is code that the bundler replaces with the files, by their path
- *  from the app's root. */
+/** Next.js builds each route on its own, so the one that serves telefunctions needs the list of all `.telefunc` files.
+ *  `telefuncFiles` is the code of that list. */
 async function addTelefuncFiles(code: string, id: string, telefuncFiles: string): Promise<string> {
   if (!(await servesTelefunctions(code, id))) return code
   // At the end, so that the source map's lines stay valid
-  return [code, `import { __setTelefuncFiles } from 'telefunc';`, `__setTelefuncFiles(${telefuncFiles});`, ''].join(
-    '\n',
-  )
+  return `${code}
+import { setTelefuncFiles } from 'telefunc/__internal/loadBuildEntry';
+setTelefuncFiles(${telefuncFiles});
+`
 }
 
 const SERVERS = ['telefunc/node', 'telefunc/bun', 'telefunc/deno', 'telefunc/cloudflare']
