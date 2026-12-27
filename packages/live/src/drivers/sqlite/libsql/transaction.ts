@@ -1,109 +1,130 @@
-export { captureTransaction }
+export { CapturedTransaction }
 
+import type { ConnectionSession } from '../../../engine/connection.js'
 import type { LiveDatabase } from '../../../engine/liveDatabase.js'
 import { assert } from '../../../util/assert.js'
 import { batched, batchRan, batchStopped } from '../batch.js'
-import type { BatchStatement, InStatement, ResultSet, Transaction } from './api.js'
+import type { InStatement, ResultSet, Transaction } from './api.js'
+import { inStatement, LibsqlConnection, ours, ownOf, type App } from './connection.js'
 import { isBatchError, withAppIndex } from './errors.js'
-import { reading } from './results.js'
-import { readyThrough, runOn, sendAsWritten } from './run.js'
-import { inStatement, ours, ownOf, planOn, type App } from './statement.js'
+import { answerOf, rowsOf } from './results.js'
 
-/** Captures one `transaction()`, from the `BEGIN` it ran on its connection; `remote`: a server's, which each call is a
- *  request to. */
-function captureTransaction(tx: Transaction, live: LiveDatabase, remote: boolean): void {
-  const execute = tx.execute.bind(tx)
-  const batch = tx.batch.bind(tx)
-  /** Through `batch()`, as a server's `execute()` goes, which `tx.batch` below replaces. */
-  const executeOne = async (statement: InStatement) => {
-    const [result] = await batch([statement])
+/** One `transaction()`, from the `BEGIN` it ran on its connection; `remote`: a server's, which each call is a request
+ *  to. */
+class CapturedTransaction {
+  private readonly tx: Transaction
+  private readonly live: LiveDatabase
+  private readonly remote: boolean
+  private readonly session: ConnectionSession
+  private readonly connection: LibsqlConnection
+  /** Its own methods, as libSQL made them. */
+  private readonly own: Pick<Transaction, 'execute' | 'batch' | 'executeMultiple' | 'commit' | 'rollback' | 'close'>
+  /** A server's transaction closes itself as it commits, before what it changed is told. */
+  private isCommitting = false
+
+  constructor(tx: Transaction, live: LiveDatabase, remote: boolean) {
+    this.tx = tx
+    this.live = live
+    this.remote = remote
+    this.session = live.session(tx)
+    this.own = {
+      execute: tx.execute.bind(tx),
+      batch: tx.batch.bind(tx),
+      executeMultiple: tx.executeMultiple.bind(tx),
+      commit: tx.commit.bind(tx),
+      rollback: tx.rollback.bind(tx),
+      close: tx.close.bind(tx),
+    }
+    const execute = (statement: InStatement) => this.executeOne(statement)
+    this.connection = new LibsqlConnection(live, tx, { remote, execute })
+  }
+
+  capture(): void {
+    const { tx, connection, own } = this
+    this.session.begin()
+    tx.execute = (statement, args) => this.execute(inStatement(statement, args))
+    tx.batch = (statements) => {
+      const apps = statements.map((statement) => inStatement(statement))
+      return this.remote ? this.runAtOnce(apps) : this.runInTurn(apps)
+    }
+    tx.executeMultiple = (text) =>
+      connection.runMultiple(text, tx.execute, () => connection.runAsWritten(text, () => own.executeMultiple(text)))
+    tx.commit = () => this.commit()
+    tx.rollback = () => this.rollback()
+    tx.close = () => this.close()
+  }
+
+  private async execute(app: App): Promise<ResultSet> {
+    if (!this.remote) return await this.run(app, this.own.execute)
+    const [result] = await this.runAtOnce([app])
     assert(result)
     return result
   }
-  const executeMultiple = tx.executeMultiple.bind(tx)
-  const commit = tx.commit.bind(tx)
-  const rollback = tx.rollback.bind(tx)
-  const close = tx.close.bind(tx)
-  // A statement of the transaction may have changed the schema, which `live` then loads again.
-  const ready = readyThrough(live, tx, executeOne)
-  const plan = planOn(live, tx, remote)
-  const session = live.session(tx)
-  session.begin()
 
   /** Runs `app` on the transaction's connection; `send` sends the app's statement itself. */
-  const run = async (app: App, send: (statement: InStatement) => Promise<ResultSet>) => {
-    await ready()
-    return await runOn(plan(app), send, executeOne)
+  private async run(app: App, send: (statement: InStatement) => Promise<ResultSet>): Promise<ResultSet> {
+    await this.connection.ready()
+    return await this.connection.run(this.connection.plan(app), send)
   }
-  const runInTurn = async (statements: BatchStatement[]) => {
+
+  private async runInTurn(apps: App[]): Promise<ResultSet[]> {
     const results: ResultSet[] = []
-    for (const [index, statement] of statements.entries()) {
+    for (const [index, app] of apps.entries()) {
       try {
-        results.push(await run(inStatement(statement), executeOne))
+        results.push(await this.run(app, (statement) => this.executeOne(statement)))
       } catch (err) {
         throw withAppIndex(err, () => index)
       }
     }
     return results
   }
-  /** Runs `statements` in one request. */
-  const runAtOnce = async (statements: BatchStatement[]) => {
-    const apps = statements.map((statement) => inStatement(statement))
-    await ready()
-    const planned = apps.map(plan)
-    const sending = batched(planned, ours, ownOf)
+
+  /** Runs `apps` in one request. */
+  private async runAtOnce(apps: App[]): Promise<ResultSet[]> {
+    await this.connection.ready()
+    const planned = apps.map((app) => this.connection.plan(app))
+    const batch = batched(planned, ours, ownOf)
     let results: ResultSet[]
     try {
-      results = await batch(sending.sent)
+      results = await this.own.batch(batch.sent)
     } catch (err) {
-      const told = withAppIndex(err, (sent) => sending.appIndex[sent])
+      const told = withAppIndex(err, (sent) => batch.appIndex[sent])
       batchStopped(planned, isBatchError(told) ? told.statementIndex : undefined)
       throw told
     }
-    return await batchRan({ ...reading(executeOne), planned, batch: sending, results })
+    return await batchRan({ planned, batch, results, rowsOf, decode: answerOf, rows: this.connection.rows })
   }
 
-  tx.batch = remote ? runAtOnce : runInTurn
-  tx.execute = async (statement, args) => {
-    const app = inStatement(statement, args)
-    if (!remote) return await run(app, execute)
-    const [result] = await runAtOnce([app])
+  /** Through `batch()`, as a server's `execute()` goes. */
+  private async executeOne(statement: InStatement): Promise<ResultSet> {
+    const [result] = await this.own.batch([statement])
     assert(result)
     return result
   }
-  tx.executeMultiple = async (text) => {
-    await ready()
-    const statements = live.split(text, 'independent')
-    if (!statements) {
-      await sendAsWritten(live.statementFor(tx, text, [], { rewrite: false }), () => executeMultiple(text))
-      return
-    }
-    for (const statement of statements) await tx.execute(statement)
-  }
-  // A server's transaction closes itself as it commits, before what it changed is told.
-  let committing = false
-  tx.commit = async () => {
-    const statement = live.statementFor(tx, 'COMMIT', [])
-    committing = true
+
+  private async commit(): Promise<void> {
+    this.isCommitting = true
     try {
-      await sendAsWritten(statement, commit)
+      await this.connection.runAsWritten('COMMIT', this.own.commit)
     } finally {
-      committing = false
-      if (tx.closed) session.rollback()
+      this.isCommitting = false
+      if (this.tx.closed) this.session.rollback()
     }
   }
-  tx.rollback = async () => {
+
+  private async rollback(): Promise<void> {
     try {
-      await rollback()
+      await this.own.rollback()
     } finally {
-      session.rollback()
+      this.session.rollback()
     }
   }
-  tx.close = () => {
+
+  private close(): void {
     try {
-      close()
+      this.own.close()
     } finally {
-      if (!committing) session.rollback()
+      if (!this.isCommitting) this.session.rollback()
     }
   }
 }

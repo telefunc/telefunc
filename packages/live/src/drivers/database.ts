@@ -1,4 +1,4 @@
-export { liveDatabaseOf, sameDatabase, isClientOf, driver, targets }
+export { liveDatabaseOf, databaseAt, liveDatabaseAt, isClientOf, driver }
 export type { Driver }
 
 import { LiveDatabase, type LiveOptions } from '../engine/liveDatabase.js'
@@ -44,16 +44,27 @@ function liveDatabaseOf(client: object, drivers: Driver[], options: LiveOptions)
   if (wrapped) return sameDatabase(wrapped, options)
   const driven = drivenOf(client, drivers)
   assertUsage(driven, 'Pass a pg, postgres.js, PGlite, better-sqlite3, bun:sqlite, node:sqlite, libSQL or D1 client.')
-  const target = driven.target()
-  let database = target === undefined ? undefined : targets.get(target)
-  if (database) sameDatabase(database, options)
-  else {
-    database = { live: new LiveDatabase(options, driven.engine), options }
-    if (target !== undefined) targets.set(target, database)
-  }
+  const database = databaseAt(driven.target(), driven.engine, options)
   driven.capture(database.live)
   databases.set(client, database)
   return database.live
+}
+
+/** The database at `target` (`Driver`), made unless known; one of its own without a target. */
+function databaseAt(target: string | undefined, engine: Engine, options: LiveOptions): Known {
+  const known = target === undefined ? undefined : targets.get(target)
+  if (known) {
+    sameDatabase(known, options)
+    return known
+  }
+  const made = { live: new LiveDatabase(options, engine), options }
+  if (target !== undefined) targets.set(target, made)
+  return made
+}
+
+/** The live database at `target`, if one was made. */
+function liveDatabaseAt(target: string): LiveDatabase | undefined {
+  return targets.get(target)?.live
 }
 
 function sameDatabase(known: Known, options: LiveOptions): LiveDatabase {

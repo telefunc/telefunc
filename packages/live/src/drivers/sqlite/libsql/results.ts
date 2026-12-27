@@ -1,15 +1,10 @@
-export { answerOf, arraysThrough, reading }
+export { answerOf, arraysThrough, rowsOf }
 export type { Answer }
 
 import type { Rows } from '../../../core/vocabulary.js'
 import { assert } from '../../../util/assert.js'
 import type { InStatement, ResultSet, Row } from './api.js'
-import type { Planned } from './statement.js'
-
-/** How a batch's results are read (`Ran`), sending the queries of ours they need next through `execute`. */
-function reading(execute: (statement: InStatement) => Promise<ResultSet>) {
-  return { rowsOf, decode: answerOf, rows: arraysThrough(execute) }
-}
+import type { Planned } from './connection.js'
 
 /** Sends queries of ours through `execute`: their rows, as arrays. */
 function arraysThrough(

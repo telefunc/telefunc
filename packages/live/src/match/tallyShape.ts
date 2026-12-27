@@ -115,35 +115,9 @@ function analyzeGroups(select: Node, context: TallyContext): TallyAnalysis | und
   const counted: Counted = { columns, groupColumns: columns.length, columnOf }
 
   const { dialect } = context
-  const hiddenColumns = columns.map((c) => dialect.text(sqlOf(alias, c), c))
-  const outputs: GroupRule['outputs'] = []
-  let otherAggregates = false
-  let otherColumns = false
-  let windowed = false
-  const targets = (select.targetList as Node[]).map((target) => target.ResTarget)
-  const sorts = ((select.sortClause ?? []) as Node[]).map((sort) => sort.SortBy.node as Node)
-  // A name `ORDER BY` shares with the select list is that value.
-  const sortedBy = sorts.filter((node) => !targets.some((target) => target.name && target.name === onlyName(node)))
-  for (const value of [...targets.map((target) => target.val as Node), ...sortedBy]) {
-    walk(value, (key, node) => {
-      if (key === 'ColumnRef') {
-        const c = columnOf({ ColumnRef: node })
-        otherColumns ||= !c || !columns.slice(0, counted.groupColumns).includes(c)
-      }
-      if (key !== 'FuncCall') return true
-      const aggregate = aggregateOf({ FuncCall: node }, counted)
-      if (aggregate && aggregate.kind !== 'count') {
-        const c = sqlOf(alias, columnAt(columns, aggregate.column))
-        const call = aggregate.kind === 'countDistinct' ? `count(DISTINCT ${c})` : `${aggregate.kind}(${c})`
-        outputs.push({ aggregate, hidden: hiddenColumns.push(dialect.text(call)) - 1 })
-        return false
-      }
-      windowed ||= Boolean(node.over)
-      otherAggregates ||= isAggregateCall(node, context.aggregates)
-      return true
-    })
-  }
-  if (windowed) return undefined
+  const read = outputsOf(select, { alias, counted, context })
+  if (!read) return undefined
+  const { hiddenColumns, outputs, otherAggregates, otherColumns } = read
   const having = havingOf(select, counted, context.operands)
   if (!having) return undefined
   // Without `HAVING`, each group is in the result: the counts can't rule out a change to what they don't hold.
@@ -162,6 +136,50 @@ function analyzeGroups(select: Node, context: TallyContext): TallyAnalysis | und
     hiddenColumns,
     query: countsQuery([source], [from.text], dialect),
   }
+}
+
+/** What a grouped read returns besides its groups: the aggregates the counts tell (`outputs`), each in a hidden column
+ *  after the groups' columns, and whether it has others, or columns it isn't grouped by. `undefined` with a window
+ *  function. */
+function outputsOf(
+  select: Node,
+  { alias, counted, context }: { alias: Alias; counted: Counted; context: TallyContext },
+): (Pick<GroupRule, 'outputs' | 'otherAggregates' | 'otherColumns'> & { hiddenColumns: string[] }) | undefined {
+  const { dialect } = context
+  const { columns, columnOf } = counted
+  const hiddenColumns = columns.map((c) => dialect.text(sqlOf(alias, c), c))
+  const outputs: GroupRule['outputs'] = []
+  let otherAggregates = false
+  let otherColumns = false
+  let windowed = false
+  for (const value of outputValues(select)) {
+    walk(value, (key, node) => {
+      if (key === 'ColumnRef') {
+        const c = columnOf({ ColumnRef: node })
+        otherColumns ||= !c || !columns.slice(0, counted.groupColumns).includes(c)
+      }
+      if (key !== 'FuncCall') return true
+      const aggregate = aggregateOf({ FuncCall: node }, counted)
+      if (aggregate && aggregate.kind !== 'count') {
+        const c = sqlOf(alias, columnAt(columns, aggregate.column))
+        const call = aggregate.kind === 'countDistinct' ? `count(DISTINCT ${c})` : `${aggregate.kind}(${c})`
+        outputs.push({ aggregate, hidden: hiddenColumns.push(dialect.text(call)) - 1 })
+        return false
+      }
+      windowed ||= Boolean(node.over)
+      otherAggregates ||= isAggregateCall(node, context.aggregates)
+      return true
+    })
+  }
+  return windowed ? undefined : { hiddenColumns, outputs, otherAggregates, otherColumns }
+}
+
+/** The values of `select`'s list, and those its `ORDER BY` adds: a name it shares with the list is that value. */
+function outputValues(select: Node): Node[] {
+  const targets = (select.targetList as Node[]).map((target) => target.ResTarget)
+  const sorts = ((select.sortClause ?? []) as Node[]).map((sort) => sort.SortBy.node as Node)
+  const added = sorts.filter((node) => !targets.some((target) => target.name && target.name === onlyName(node)))
+  return [...targets.map((target) => target.val as Node), ...added]
 }
 
 /** The columns a grouped read's rows are counted by: its `GROUP BY` columns (`groupColumns` of them), then each column

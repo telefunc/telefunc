@@ -34,101 +34,139 @@ function instrument(read: ScopedRead): ReadShape {
 
 /** A read returning rows: hidden columns carry the keys of its rows, and of the rows each depends on. */
 function resultKeys(read: ScopedRead, rows: NonNullable<ScopedRead['rows']>): ReadShape {
-  const { dialect } = read.catalog
-  const operands = read.operands.list
-  const hiddenColumns: HiddenColumn[] = []
-  const add = (expression: string, column?: Column) => {
-    const known = hiddenColumns.findIndex((hidden) => hidden.expression === expression)
-    if (known !== -1) return known
-    return hiddenColumns.push({ expression, column }) - 1
-  }
-  const hidden = (alias: Scoped, column: Column) => add(dialect.text(sqlOf(alias, column), column), column)
-  const correlation = ({ column, parent, parentColumn }: ScopedCorrelation): Correlation => ({
-    column,
-    parentColumn,
-    hidden: hidden(parent, parentColumn),
-  })
-  const seeds = new Set<number>()
-  const join = ({ column, partner, partnerColumn }: ScopedJoin): { partner: Scoped; join: Join } => {
-    if (partner.role !== 'top') return { partner, join: { column, partnerColumn, hidden: undefined, seed: undefined } }
-    const joinHidden = hidden(partner, partnerColumn)
-    const routes = partner.isView ? [] : partner.routes.filter((r) => !r.derived)
-    const seed = routes.length > 0 ? add(seedOf(partner, partnerColumn, routes, read)) : undefined
-    if (seed !== undefined) seeds.add(seed)
-    return { partner, join: { column, partnerColumn, hidden: joinHidden, seed } }
-  }
-
-  let distinct: ReadShape['distinct']
-  if (rows.distinct) {
-    // A function of the distinct columns: it leaves which rows are distinct as it was.
-    const [alias] = read.aliases
-    assert(alias)
-    const partition = rows.distinct.map((column) => sqlOf(alias, column)).join(', ')
-    distinct = {
-      columns: rows.distinct.map((column) => ({ column, hidden: hidden(alias, column) })),
-      countHidden: add(dialect.text(`count(*) OVER (PARTITION BY ${partition})`)),
-    }
-  }
-  const primaryKeys = new Map<Scoped, { column: Column; hidden: number }[]>()
-  for (const alias of read.aliases) {
-    if (alias.role !== 'top') continue
-    const columns = distinct ? [] : alias.table.primaryKey.map((name) => columnNamed(alias.table, name))
-    primaryKeys.set(
-      alias,
-      columns.map((column) => ({ column, hidden: hidden(alias, column) })),
-    )
-  }
+  const hidden = new HiddenColumns(read)
+  const distinct = rows.distinct && distinctOf(read, rows.distinct, hidden)
+  // A row of the result stands for several: no key tells which.
+  const primaryKeys = new Map(
+    read.aliases.map((alias) => [alias, distinct || alias.role !== 'top' ? [] : hidden.primaryKeyOf(alias)]),
+  )
   const instrumented = read.aliases.map((alias) => ({
     alias,
-    correlations: alias.correlations.map(correlation),
-    partners: alias.partners.map(correlation),
-    countHidden: alias.countQuery === undefined ? undefined : add(alias.countQuery),
-    joins: alias.joins.map(join),
+    correlations: alias.correlations.map((c) => hidden.correlation(c)),
+    partners: alias.partners.map((c) => hidden.correlation(c)),
+    countHidden: alias.countQuery === undefined ? undefined : hidden.add(alias.countQuery),
+    joins: alias.joins.map((join) => ({ partner: join.partner, join: hidden.join(join) })),
   }))
   const joins = instrumented.flatMap((i) => i.joins)
-
-  const aliases = new Map<Scoped, Alias>()
-  for (const { alias, correlations, partners, countHidden, joins: own } of instrumented) {
-    const of = commonOf(alias)
-    if (alias.role === 'top') {
-      const seeded = joins.flatMap(({ partner, join }) =>
-        partner === alias && join.seed !== undefined ? [{ column: join.partnerColumn, seed: join.seed }] : [],
+  const aliases = new Map(
+    instrumented.map((i) => {
+      const seeds = joins.flatMap(({ partner, join }) =>
+        partner === i.alias && join.seed !== undefined ? [{ column: join.partnerColumn, seed: join.seed }] : [],
       )
-      const primaryKey = primaryKeys.get(alias)
-      assert(primaryKey)
-      aliases.set(alias, { ...of, role: 'top', primaryKey, partners, joins: own.map((j) => j.join), seeds: seeded })
-    } else if (alias.role === 'child') aliases.set(alias, { ...of, role: 'child', correlations })
-    // An `EXISTS` table has its one correlation, and its subquery (`analyzeExists()`).
-    else if (alias.role === 'exists') {
-      const [correlation] = correlations
-      assert(correlation)
-      assert(countHidden !== undefined)
-      aliases.set(alias, { ...of, role: 'exists', correlation, countHidden })
-    } else if (alias.role === 'anti') {
-      const [correlation] = correlations
-      assert(correlation)
-      aliases.set(alias, { ...of, role: 'anti', correlation })
-    } else aliases.set(alias, { ...of, role: 'other' })
-  }
+      return [i.alias, aliasOf({ ...i, primaryKey: primaryKeys.get(i.alias) ?? [], seeds })]
+    }),
+  )
   const sort = rows.sort?.map((key) => {
     const alias = aliases.get(key.alias)
     assert(alias)
-    return { ...key, alias, reads: key.reads.map((column) => ({ column, hidden: hidden(key.alias, column) })) }
+    return { ...key, alias, reads: key.reads.map((column) => ({ column, hidden: hidden.of(key.alias, column) })) }
   })
-  const shape: ReadShape = {
+  return {
     aliases: [...aliases.values()],
     alsoReads: read.alsoReads,
-    hiddenColumns,
-    operands,
+    hiddenColumns: hidden.list,
+    operands: read.operands.list,
     limit: rows.limit,
     offset: rows.offset,
     sort,
     distinct,
+    state: hidden.seedQuery(),
   }
-  if (seeds.size === 0) return shape
-  // The same row of hidden columns, with only the seeds.
-  const seedRow = hiddenColumns.map(({ expression }, i) => (seeds.has(i) ? expression : 'NULL'))
-  return { ...shape, state: { ...dialect.bindParams(`SELECT ${seedRow.join(', ')}`), onlyWhenEmpty: true } }
+}
+
+/** The distinct columns of a `SELECT DISTINCT`, and how many rows each of its rows stands for. */
+function distinctOf(read: ScopedRead, columns: Column[], hidden: HiddenColumns): NonNullable<ReadShape['distinct']> {
+  const [alias] = read.aliases
+  assert(alias)
+  // A function of the distinct columns: it leaves which rows are distinct as it was.
+  const partition = columns.map((column) => sqlOf(alias, column)).join(', ')
+  return {
+    columns: columns.map((column) => ({ column, hidden: hidden.of(alias, column) })),
+    countHidden: hidden.add(read.catalog.dialect.text(`count(*) OVER (PARTITION BY ${partition})`)),
+  }
+}
+
+/** An alias with what the hidden columns carry for it. */
+type Instrumented = {
+  alias: Scoped
+  primaryKey: { column: Column; hidden: number }[]
+  correlations: Correlation[]
+  partners: Correlation[]
+  joins: { join: Join }[]
+  seeds: { column: Column; seed: number }[]
+  countHidden: number | undefined
+}
+
+function aliasOf({ alias, primaryKey, correlations, partners, joins, seeds, countHidden }: Instrumented): Alias {
+  const of = commonOf(alias)
+  const [correlation] = correlations
+  switch (alias.role) {
+    case 'top':
+      return { ...of, role: 'top', primaryKey, partners, joins: joins.map(({ join }) => join), seeds }
+    case 'child':
+      return { ...of, role: 'child', correlations }
+    // An `EXISTS` table has its one correlation, and its subquery (`analyzeExists()`).
+    case 'exists':
+      assert(correlation)
+      assert(countHidden !== undefined)
+      return { ...of, role: 'exists', correlation, countHidden }
+    case 'anti':
+      assert(correlation)
+      return { ...of, role: 'anti', correlation }
+    case 'other':
+      return { ...of, role: 'other' }
+  }
+}
+
+/** The hidden columns of a read returning rows, each expression once. */
+class HiddenColumns {
+  readonly list: HiddenColumn[] = []
+  /** Those holding a seed (`Join.seed`). */
+  private readonly seeds = new Set<number>()
+  private readonly read: ScopedRead
+
+  constructor(read: ScopedRead) {
+    this.read = read
+  }
+
+  add(expression: string, column?: Column): number {
+    const known = this.list.findIndex((hidden) => hidden.expression === expression)
+    if (known !== -1) return known
+    return this.list.push({ expression, column }) - 1
+  }
+
+  /** The `column` of `alias`'s row. */
+  of(alias: Scoped, column: Column): number {
+    return this.add(this.read.catalog.dialect.text(sqlOf(alias, column), column), column)
+  }
+
+  primaryKeyOf(alias: Scoped): { column: Column; hidden: number }[] {
+    return alias.table.primaryKey.map((name) => {
+      const column = columnNamed(alias.table, name)
+      return { column, hidden: this.of(alias, column) }
+    })
+  }
+
+  correlation({ column, parent, parentColumn }: ScopedCorrelation): Correlation {
+    return { column, parentColumn, hidden: this.of(parent, parentColumn) }
+  }
+
+  join({ column, partner, partnerColumn }: ScopedJoin): Join {
+    if (partner.role !== 'top') return { column, partnerColumn, hidden: undefined, seed: undefined }
+    const hidden = this.of(partner, partnerColumn)
+    const routes = partner.isView ? [] : partner.routes.filter((r) => !r.derived)
+    if (routes.length === 0) return { column, partnerColumn, hidden, seed: undefined }
+    const seed = this.add(seedOf(partner, partnerColumn, routes, this.read))
+    this.seeds.add(seed)
+    return { column, partnerColumn, hidden, seed }
+  }
+
+  /** The query reading the seeds when the result is empty: the same row of hidden columns, with only them. */
+  seedQuery(): ReadShape['state'] {
+    if (this.seeds.size === 0) return undefined
+    const row = this.list.map(({ expression }, i) => (this.seeds.has(i) ? expression : 'NULL'))
+    return { ...this.read.catalog.dialect.bindParams(`SELECT ${row.join(', ')}`), onlyWhenEmpty: true }
+  }
 }
 
 /** Any other read: decided by how many matching rows have which values, when it is a tally (`analyzeTally()`), or

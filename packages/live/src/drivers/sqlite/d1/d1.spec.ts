@@ -7,8 +7,8 @@ import { eq, sql } from 'drizzle-orm'
 import { drizzle, type DrizzleD1Database } from 'drizzle-orm/d1'
 import { integer, sqliteTable } from 'drizzle-orm/sqlite-core'
 import { describe, expect, it } from 'vitest'
-import { liveSqliteOf } from './liveSqlite.js'
-import { liveRead, settled, staleSignals } from '../../test/liveRead.js'
+import { liveRead, settled, staleSignals } from '../../../test/liveRead.js'
+import { liveSqliteOf } from '../liveSqlite.js'
 
 /** A stand-in for a Worker's D1 binding (`env.DB`), on a node:sqlite database in memory: the parts `@telefunc/live`
  *  calls. */

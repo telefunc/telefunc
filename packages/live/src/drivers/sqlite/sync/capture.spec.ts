@@ -13,8 +13,8 @@ import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 import type { BroadcastTransport } from 'telefunc'
 import { afterAll, describe, expect, it } from 'vitest'
 import { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
-import { liveRead, sendLive, settled } from '../../test/liveRead.js'
-import { liveDatabaseOfFile } from './nodeSqlite.js'
+import { liveRead, sendLive, settled } from '../../../test/liveRead.js'
+import { liveDatabaseOfFile } from '../nodeSqlite.js'
 
 /** The texts node:sqlite prepared, and those it refused, ours among them: the capture prepares through
  *  `DatabaseSync.prototype`, as it was before the first file was wrapped. */

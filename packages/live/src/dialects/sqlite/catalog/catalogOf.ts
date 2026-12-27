@@ -90,11 +90,41 @@ function columnOf(
   }
 }
 
-/** `changeLog`: the connections log the rows their statements change. */
+/** The catalog the answer of the catalog query tells; `changeLog`: the connections log the rows their statements
+ *  change. */
 function catalogOf(answer: string, changeLog: boolean): Catalog {
   const row = JSON.parse(answer) as CatalogRow
+  const catalog = withoutTables(row, changeLog)
+  const { tables } = catalog
+  for (const t of row.tables) {
+    const definition = t.type === 'table' ? definitionOf(t.sql) : undefined
+    const table = tableOf(t, definition)
+    tables.set(table.id, table)
+    catalog.access.set(table.id, READABLE)
+  }
+  // Second pass: these name other tables, which must all be known first.
+  for (const t of row.tables) {
+    const table = tables.get(`main.${foldAscii(t.name)}`)
+    assert(table)
+    if (t.type === 'view') {
+      Object.assign(table, readOfView(t.sql, catalog))
+      for (const write of ['insert', 'update', 'delete'] as const) table.alsoWrites[write] = 'all'
+    }
+    // Foreign keys act only while `PRAGMA foreign_keys` is on. A connection without a change log may turn them on after
+    // the catalog loaded: their actions count.
+    const keys = row.foreignKeys || !changeLog ? keysOf(t.keys) : []
+    addForeignKeys(table, keys, tables)
+  }
+  for (const [tableName, sql] of row.triggers) {
+    const table = tables.get(`main.${foldAscii(tableName)}`)
+    if (table) addTrigger(table, sql, catalog)
+  }
+  return catalog
+}
+
+function withoutTables(row: CatalogRow, changeLog: boolean): Catalog {
   const tables = new Map<string, Table>()
-  const catalog: Catalog = {
+  return {
     dialect: SQLITE,
     // `file` is '' for a database in memory or in a temporary file, and `null` on D1, which doesn't tell.
     database: row.file === '' ? undefined : (row.file ?? 'main'),
@@ -131,30 +161,6 @@ function catalogOf(answer: string, changeLog: boolean): Catalog {
       schemaname === 'main' && ['sqlite_schema', 'sqlite_master'].includes(relname),
     changeLog,
   }
-  for (const t of row.tables) {
-    const definition = t.type === 'table' ? definitionOf(t.sql) : undefined
-    const table = tableOf(t, definition)
-    tables.set(table.id, table)
-    catalog.access.set(table.id, READABLE)
-  }
-  // Second pass: these name other tables, which must all be known first.
-  for (const t of row.tables) {
-    const table = tables.get(`main.${foldAscii(t.name)}`)
-    assert(table)
-    if (t.type === 'view') {
-      Object.assign(table, readOfView(t.sql, catalog))
-      for (const write of ['insert', 'update', 'delete'] as const) table.alsoWrites[write] = 'all'
-    }
-    // Foreign keys act only while `PRAGMA foreign_keys` is on. A connection without a change log may turn them on after
-    // the catalog loaded: their actions count.
-    const keys = row.foreignKeys || !changeLog ? keysOf(t.keys) : []
-    addForeignKeys(table, keys, tables)
-  }
-  for (const [tableName, sql] of row.triggers) {
-    const table = tables.get(`main.${foldAscii(tableName)}`)
-    if (table) addTrigger(table, sql, catalog)
-  }
-  return catalog
 }
 
 /** The functions `node` calls, by their names without a schema. */
