@@ -1,5 +1,6 @@
 export { CapturedCursor }
 
+import { createDeferred } from 'telefunc/__internal'
 import type { Rows } from '../../../core/vocabulary.js'
 import { settleUnavailable } from '../../../engine/followUps.js'
 import type { AppStatement, FollowUp } from '../../../engine/statement.js'
@@ -7,7 +8,7 @@ import { assert } from '../../../util/assert.js'
 import { hiddenNames, keepHiddenValues } from '../../hiddenColumns.js'
 import { failedOutdated, failureOf } from '../errors.js'
 import type { Observer } from './observer.js'
-import type { Cursor, PgResult } from './pg.js'
+import type { Cursor, CursorMethods, PgResult } from './pg.js'
 
 /** How many rows of ours a cursor reads at once when the app's statement returns none. */
 const HIDDEN_BATCH = 256
@@ -21,7 +22,7 @@ class CapturedCursor {
   isCancelled = false
   private readonly cursor: Cursor
   /** The methods it came with. */
-  private readonly own: Pick<Cursor, 'read' | 'close' | 'emit' | 'handleCommandComplete'>
+  private readonly own: CursorMethods
   private readonly queueFollowUps: (followUps: FollowUp[]) => void
   private readonly end: () => void
   private isSettled = false
@@ -44,7 +45,7 @@ class CapturedCursor {
   private readonly closesAfterReads: ((err?: Error) => void)[] = []
 
   constructor(cursor: Cursor, observer: Observer, queueFollowUps: (followUps: FollowUp[]) => void) {
-    const { promise, resolve } = Promise.withResolvers<void>()
+    const { promise, resolve } = createDeferred()
     this.settled = promise
     this.end = resolve
     this.cursor = cursor

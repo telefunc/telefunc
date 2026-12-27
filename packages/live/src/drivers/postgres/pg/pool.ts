@@ -5,8 +5,15 @@ import { AsyncResource } from 'node:async_hooks'
 import type { LiveDatabase } from '../../../engine/liveDatabase.js'
 import { answer } from './answer.js'
 import { followUpsOf } from './client.js'
-import { isSubmittable, RESERVATION, type CheckedOut, type PgCallback, type PgPool, type PgQueryConfig } from './pg.js'
-import type { PgResult } from './pg.js'
+import {
+  isSubmittable,
+  RESERVATION,
+  type CheckedOut,
+  type PgCallback,
+  type PgPool,
+  type PgQueryConfig,
+  type PgResult,
+} from './pg.js'
 import { isShareable, parsedFor, type SharedPgResult } from './sharedResult.js'
 
 /** A live read sent with `pool.query()` joins an identical one before waiting for a connection: N clients refetching

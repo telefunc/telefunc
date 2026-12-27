@@ -11,7 +11,8 @@ import type { TableSet } from '../../../core/vocabulary.js'
 type Names = { catalog: Catalog; searchPath: readonly string[] | undefined }
 
 /** The tables a statement may write: those its `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY`, `TRUNCATE` and `REFRESH`
- *  write, but for the temporary ones of their session, with what their writes reach, and what reading the tables it names writes (`Table.writes`). */
+ *  write, but for the temporary ones of their session, with what their writes reach, and what reading the tables it
+ *  names writes (`Table.writes`). */
 function writtenTables(statement: Node, { catalog, searchPath }: Names): TableSet {
   const written: Written[] = []
   const read: Table[] = []

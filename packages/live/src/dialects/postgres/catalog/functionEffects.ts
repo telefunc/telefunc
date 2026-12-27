@@ -17,9 +17,10 @@ import {
 } from './functionBodies.js'
 
 /** Fills in what a call of each function of the app's reads and writes (`Known`), and returns which may set their
- *  session's settings, and the types of those whose value the session decides (`Catalog.sessionFunctions`): what their bodies do in SQL or PL/pgSQL, with what the functions they call do,
- *  grown until no call adds a table; any table for another language, or written for defaults that don't parse. An
- *  aggregate does what its support functions do, as Postgres records every aggregate as written in C. */
+ *  session's settings, and the types of those whose value the session decides (`Catalog.sessionFunctions`): what their
+ *  bodies do in SQL or PL/pgSQL, with what the functions they call do, grown until no call adds a table; any table for
+ *  another language, or written for defaults that don't parse. An aggregate does what its support functions do, as
+ *  Postgres records every aggregate as written in C. */
 function effectsOfFunctions(
   functions: FunctionRow[],
   known: Known,

@@ -12,12 +12,14 @@ import type { CatalogRow } from './query.js'
 const TRIGGER_ROW = 1
 const TRIGGER_BEFORE = 2
 const TRIGGER_INSERT = 4
+const TRIGGER_DELETE = 8
 const TRIGGER_UPDATE = 16
+const TRIGGER_TRUNCATE = 32
 const TRIGGER_EVENTS: [bit: number, write: Write][] = [
   [TRIGGER_INSERT, 'insert'],
-  [8, 'delete'],
+  [TRIGGER_DELETE, 'delete'],
   [TRIGGER_UPDATE, 'update'],
-  [32, 'truncate'],
+  [TRIGGER_TRUNCATE, 'truncate'],
 ]
 /** `pg_rewrite.ev_type` */
 const RULE_EVENTS: Record<string, Write> = { '2': 'update', '3': 'insert', '4': 'delete' }

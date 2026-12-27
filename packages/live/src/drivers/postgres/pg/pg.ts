@@ -10,6 +10,7 @@ export type {
   CheckedOut,
   Submittable,
   Cursor,
+  CursorMethods,
 }
 
 // The parts of `pg` (node-postgres) used here, so that `pg` stays the app's dependency.
@@ -76,20 +77,22 @@ type Submittable = {
   text: string
   values?: unknown[]
   name?: string
-  /** Without `callback`, returns a promise of the rows. */
-  read?: (count: number, callback?: CursorCallback) => unknown
-  close?: (callback?: (err?: Error) => void) => unknown
   /** Its result as `pg` fills it, row by row: `pg` parses each row by its fields. */
   _result?: { fields: { name: string }[] }
-  /** Emits `row` with each row and the result, and `end` with the result (`pg-cursor` is an `EventEmitter`). */
-  emit?: (event: string | symbol, ...args: unknown[]) => boolean
   handleError?: (err: Error, connection?: unknown) => void
-  /** Its statement ran to its end: every row it returns was received. */
-  handleCommandComplete?: (message: unknown) => void
   handleReadyForQuery?: (connection: unknown) => void
+} & Partial<CursorMethods>
+type Cursor = Submittable & CursorMethods
+type CursorMethods = {
+  /** Without `callback`, returns a promise of the rows. */
+  read: (count: number, callback?: CursorCallback) => unknown
+  close: (callback?: (err?: Error) => void) => unknown
+  /** Emits `row` with each row and the result, and `end` with the result (`pg-cursor` is an `EventEmitter`). */
+  emit: (event: string | symbol, ...args: unknown[]) => boolean
+  /** Its statement ran to its end: every row it returns was received. */
+  handleCommandComplete: (message: unknown) => void
 }
 type CursorCallback = (err: Error | null, rows: unknown[], result: unknown) => void
-type Cursor = Submittable & Required<Pick<Submittable, 'read' | 'close' | 'emit' | 'handleCommandComplete'>>
 
 function isPgPool(database: PgPool | PgClient): database is PgPool {
   return 'totalCount' in database
