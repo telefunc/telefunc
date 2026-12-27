@@ -5,7 +5,7 @@ export const LIMITS = {
   /** The size of a board: about 1,500 shapes. The Durable Object stores 2 MB at most. */
   boardBytes: 1_000_000,
   /** How long a board is kept after its last change */
-  keptForMs: 30 * 24 * 60 * 60 * 1000,
+  keptForMs: 24 * 60 * 60 * 1000,
 
   /** What one person draws at once, for example by pasting */
   bytesAtOnce: 1_000_000,
