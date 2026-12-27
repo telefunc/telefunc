@@ -3,7 +3,7 @@ export default telefuncPlugin
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { NextConfig } from 'next'
-import { install } from '../webpack/install.js'
+import { install, NODE_MODULES_RE, SCRIPT_FILE_RE } from '../webpack/install.js'
 import { addTurbopackRules } from './addTurbopackRules.js'
 import pc from '@brillout/picocolors'
 
@@ -17,7 +17,11 @@ function telefuncPlugin<T>(nextConfig: T): T {
     webpack: (config, options) => {
       install(config, `${pc.green(pc.bold(' ✓'))}`)
       if (options.isServer) {
-        config.module.rules.push({ test: /\.[cm]?[jt]sx?$/, exclude: /node_modules/, use: [{ loader: webpackLoader }] })
+        config.module.rules.push({
+          test: SCRIPT_FILE_RE,
+          exclude: NODE_MODULES_RE,
+          use: [{ loader: webpackLoader }],
+        })
       }
       if (typeof nextConfig_.webpack === 'function') {
         return nextConfig_.webpack(config, options)
