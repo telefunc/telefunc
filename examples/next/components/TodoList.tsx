@@ -2,7 +2,7 @@
 
 export { TodoList }
 
-import React, { useState } from 'react'
+import { useState } from 'react'
 import { onNewTodo } from './TodoList.telefunc'
 
 function TodoList({ todoItemsInitial }: { todoItemsInitial: { text: string }[] }) {

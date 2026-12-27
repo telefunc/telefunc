@@ -13,7 +13,7 @@ type Loader = {
   // https://webpack.js.org/api/loaders/#thisasync
   async: () => void
   // https://webpack.js.org/api/loaders/#thiscallback
-  callback: (err: Error | null, content: string | Buffer, sourceMap?: SourceMap, meta?: any) => void
+  callback: (err: Error | null, content?: string | Buffer, sourceMap?: SourceMap, meta?: any) => void
 }
 
 // Subset of:
