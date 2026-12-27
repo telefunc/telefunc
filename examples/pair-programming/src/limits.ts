@@ -8,7 +8,7 @@ const LIMITS = {
   /** Of a room's document: the code and the last run of every problem, and the traces of deleted text. */
   docBytes: 400_000,
   /** After its last edit. */
-  savedDays: 7,
+  savedHours: 24,
   /** Of one page: what it writes, its caret, the output of its runs, and its presses on Run and the like. */
   editsPerSecond: 60,
   presencePerSecond: 60,

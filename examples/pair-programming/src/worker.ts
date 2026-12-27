@@ -121,7 +121,7 @@ async function openSaved(roomId: string | undefined): Promise<{ id: string; stat
   if (!roomId) return { id, state: await saved.create() }
   const state = await saved.load()
   if (state) return { id, state }
-  throw Abort(`This room is gone: rooms are deleted ${LIMITS.savedDays} days after their last edit.`)
+  throw Abort(`This room is gone: rooms are deleted ${LIMITS.savedHours} hours after their last edit.`)
 }
 
 config.maxPayloadSize = '128k'

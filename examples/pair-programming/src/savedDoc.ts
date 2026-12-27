@@ -8,9 +8,9 @@ import { PROBLEMS } from './problems'
 import { codeOf } from './shared'
 
 const WRITE_EVERY_MS = 1000
-const DAY = 24 * 60 * 60 * 1000
+const HOUR = 60 * 60 * 1000
 
-/** Keeps the document of one room while nobody is in it, and forgets it some days after its last edit. */
+/** Keeps the document of one room while nobody is in it, and forgets it a day after its last edit. */
 class SavedDoc extends DurableObject<Env> {
   private doc: Y.Doc | undefined
   private isWriteDue = false
@@ -67,6 +67,6 @@ class SavedDoc extends DurableObject<Env> {
   private write(): void {
     this.isWriteDue = false
     this.ctx.storage.kv.put('doc', this.load())
-    void this.ctx.storage.setAlarm(Date.now() + LIMITS.savedDays * DAY)
+    void this.ctx.storage.setAlarm(Date.now() + LIMITS.savedHours * HOUR)
   }
 }
