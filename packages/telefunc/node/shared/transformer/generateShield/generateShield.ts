@@ -22,6 +22,8 @@ const __dirname_ = path.dirname(fileURLToPath(import.meta.url))
 type GeneratedShield = {
   telefuncFilePath: string
   telefunctionName: string
+  /** A telefunction of type `any` has no shield */
+  isMissing: boolean
   isIncomplete: boolean
 }
 
@@ -118,6 +120,10 @@ function generateShieldCode(project: Project, telefuncFilePath: string, exportLi
   for (const [i, { exportName, localName }] of exportList.entries()) {
     const telefunction = telefuncFile.getTypeAliasOrThrow(getAliasName(i)).getType().compilerType
     const type = getMember(telefunction, 'type', checker)
+    if (type.flags & ts.TypeFlags.Any) {
+      addGeneratedShield({ telefuncFilePath, telefunctionName: exportName, isMissing: true, isIncomplete: false })
+      continue
+    }
     if (checker.getSignaturesOfType(type, ts.SignatureKind.Call).length === 0) continue
     const writer = new ShieldWriter(checker, shieldTypes, `${getAliasName(i)}_`)
     const statements = [`__applyShield(${localName}, ${writer.writeParameters(telefunction)});`]
@@ -126,7 +132,8 @@ function generateShieldCode(project: Project, telefuncFilePath: string, exportLi
     const argumentShields = writeArgumentShields(telefunction, writer)
     if (argumentShields) statements.push(`__applyArgumentShields(${localName}, { ${argumentShields} });`)
     code.push(...writer.finish(statements))
-    addGeneratedShield({ telefuncFilePath, telefunctionName: exportName, isIncomplete: writer.isIncomplete })
+    const { isIncomplete } = writer
+    addGeneratedShield({ telefuncFilePath, telefunctionName: exportName, isMissing: false, isIncomplete })
   }
   return `${code.join('\n')}\n`
 }
@@ -164,14 +171,23 @@ function logResult(appRootDir: string, logSuccessPrefix: string, logIntro: null 
   // `generatedShields` is empty for JavaScript users
   if (generatedShields.length === 0) return
   if (logIntro) console.log(logIntro)
-  console.log(
-    [
-      logSuccessPrefix,
-      `shield() generated for the telefunction${generatedShields.length === 1 ? '' : 's'}`,
-      formatGeneratedShields(generatedShields, appRootDir),
-    ].join(' '),
-  )
+  const missing = generatedShields.filter((shield) => shield.isMissing)
   const incomplete = generatedShields.filter((shield) => shield.isIncomplete)
+  const generated = generatedShields.filter((shield) => !shield.isMissing)
+  if (generated.length > 0) {
+    console.log(
+      [
+        logSuccessPrefix,
+        `shield() generated for the telefunction${generated.length === 1 ? '' : 's'}`,
+        formatGeneratedShields(generated, appRootDir),
+      ].join(' '),
+    )
+  }
+  assertWarning(
+    missing.length === 0,
+    `Failed to generate shield() for ${formatGeneratedShields(missing, appRootDir)}: the arguments aren't checked, because the type of the telefunction is ${pc.cyan('any')}. See https://telefunc.com/shield#typescript-automatic for more information.`,
+    { onlyOnce: true },
+  )
   assertWarning(
     incomplete.length === 0,
     `The types of ${formatGeneratedShields(incomplete, appRootDir)} are too large to check all of them: the generated shield() accepts any value for the rest. See https://telefunc.com/shield#typescript-automatic for more information.`,
