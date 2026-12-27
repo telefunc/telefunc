@@ -12,7 +12,13 @@ import { ServerBroadcast } from '../../../wire-protocol/channel/server/ServerBro
 import { ServerBroadcastEnd } from '../../../wire-protocol/channel/server/ServerBroadcastEnd.js'
 import { getSessionToken } from '../../../wire-protocol/wire/requestKind.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
-import { buildShieldValidators, type ShieldValidators, type ValueShields, type ShieldLogConfig } from '../shield.js'
+import {
+  buildShieldValidators,
+  type ShieldLogConfig,
+  type ShieldValidatorCtx,
+  type ShieldValidators,
+  type ValueShields,
+} from '../shield.js'
 import { buildInlineResponseBody } from '../../../wire-protocol/values/server/response/StreamingResponseBody.js'
 import { pumpProducerToChannel } from '../../../wire-protocol/values/server/response/ChannelResponseBody.js'
 import { STREAM_TRANSPORT, type StreamTransport } from '../../../wire-protocol/constants.js'
@@ -93,12 +99,15 @@ class ResponseValues {
   private carriesAnEarlierChannel = false
   private readonly states = new Map<symbol, unknown>()
   private page: string | undefined
+  private readonly shieldCtx: ShieldValidatorCtx
 
   constructor(
     run: ResponseValuesRun,
     private readonly maxFrameBytes: number | undefined,
   ) {
     this.run = run
+    const { telefunctionName, telefuncFilePath, serverConfig } = run
+    this.shieldCtx = { telefunctionName, telefuncFilePath, shieldErrors: serverConfig.log.shieldErrors }
   }
 
   /** The context the replacer of `value` stages what it carries through. */
@@ -114,6 +123,7 @@ class ResponseValues {
       },
       sendStream: this.sendStream,
       validators: this.validatorsOf(value),
+      shieldCtx: this.shieldCtx,
       maxFrameBytes: this.maxFrameBytes,
     }
   }
@@ -222,12 +232,7 @@ class ResponseValues {
     const { valueShields } = this.run
     const shields = valueShields && isObjectOrFunction(value) ? valueShields.get(value) : undefined
     if (!shields) return new Map()
-    const { telefunctionName, telefuncFilePath, serverConfig } = this.run
-    return buildShieldValidators(shields, {
-      telefunctionName,
-      telefuncFilePath,
-      shieldErrors: serverConfig.log.shieldErrors,
-    })
+    return buildShieldValidators(shields, this.shieldCtx)
   }
 }
 
