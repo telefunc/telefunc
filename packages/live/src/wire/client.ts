@@ -22,7 +22,6 @@ const ABSORB = Symbol.for('@telefunc/live/absorb')
 const liveReviver: ReviverType<LiveContract, ClientReviverContext> = {
   prefix: LIVE_PREFIX,
   revive({ data, channelId }, context) {
-    assertUsage(context.callAgain, 'Update `telefunc`: this version of `@telefunc/live` needs a newer one.')
     const live = new ClientLive(data, context.createChannel<never, undefined>({ channelId }), context.callAgain)
     return {
       value: live,

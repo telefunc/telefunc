@@ -7,7 +7,7 @@ import { addLiveMethods, type Method } from '../addLiveMethods.js'
 
 const WRAPPER = 'livePrisma()'
 
-/** Prisma's types, by target: the entry of each target (`prismaPostgres.ts`, `prismaSqlite.ts`) adds its own, from the Prisma
+/** Prisma's types, by target: the entry of each target (`postgres.ts`, `sqlite.ts`) adds its own, from the Prisma
  *  package of that target, the only one its app installs. Each installed copy of Prisma has symbols of its own. For a
  *  collection `C`: `hasRow`, what every collection is, `whole`, one that isn't narrowed to a variant, and `many`, one
  *  that isn't narrowed to a row by `whereUnique()`; `row`, its rows; `where`, what filters them; `select`, what

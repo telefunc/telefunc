@@ -2,7 +2,7 @@ export { liveDatabaseOf, databaseAt, liveDatabaseAt, isClientOf, driver }
 export type { Driver }
 
 import { LiveDatabase, type LiveOptions } from '../engine/liveDatabase.js'
-import { assertUsage } from '../util/assert.js'
+import { assert, assertUsage } from '../util/assert.js'
 import { processWide } from '../util/processWide.js'
 import type { Engine } from '../engine/engine.js'
 
@@ -43,7 +43,7 @@ function liveDatabaseOf(client: object, drivers: Driver[], options: LiveOptions)
   const wrapped = databases.get(client)
   if (wrapped) return sameDatabase(wrapped, options)
   const driven = drivenOf(client, drivers)
-  assertUsage(driven, 'Pass a pg, postgres.js, PGlite, better-sqlite3, bun:sqlite, node:sqlite or D1 client.')
+  assert(driven)
   const database = databaseAt(driven.target(), driven.engine, options)
   driven.capture(database.live)
   databases.set(client, database)
