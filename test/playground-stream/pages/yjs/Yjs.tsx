@@ -6,6 +6,7 @@ import * as Y from 'yjs'
 import { close } from 'telefunc/client'
 import '@telefunc/yjs/awareness'
 import { onOpenDoc, onOpenReadOnly, onOpenChecked } from './Yjs.telefunc'
+import { sleep } from '../../sleep'
 
 type OpenedSession = Awaited<ReturnType<typeof openDoc>>
 
@@ -26,26 +27,12 @@ function peerNames(awareness: Awareness): string[] {
   return names.sort()
 }
 
-function waitFor(predicate: () => boolean, timeoutMs = 10_000): Promise<void> {
-  if (predicate()) return Promise.resolve()
-  return new Promise((resolve, reject) => {
-    const start = Date.now()
-    const timer = setInterval(() => {
-      if (predicate()) {
-        clearInterval(timer)
-        resolve()
-        return
-      }
-      if (Date.now() - start > timeoutMs) {
-        clearInterval(timer)
-        reject(new Error('Timed out waiting for Yjs state'))
-      }
-    }, 25)
-  })
-}
-
-async function waitForAsync(predicate: () => Promise<boolean>): Promise<void> {
-  while (!(await predicate())) await new Promise((resolve) => setTimeout(resolve, 25))
+async function waitFor(predicate: () => boolean | Promise<boolean>, timeoutMs = 10_000): Promise<void> {
+  const start = Date.now()
+  while (!(await predicate())) {
+    if (Date.now() - start > timeoutMs) throw new Error('Timed out waiting for Yjs state')
+    await sleep(25)
+  }
 }
 
 function YjsDemo() {
@@ -123,7 +110,7 @@ function YjsDemo() {
 
       const text = editor.doc.getText('content')
       text.insert(0, 'allowed')
-      await waitForAsync(async () => (await editor.readServerText()) === 'allowed')
+      await waitFor(async () => (await editor.readServerText()) === 'allowed')
       await editor.revoke('edit')
       text.insert(0, 'refused ')
       await waitFor(() => closed.editor)
