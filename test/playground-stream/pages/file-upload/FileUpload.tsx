@@ -25,11 +25,21 @@ import {
   onUploadProps,
   onUploadIgnored,
   onReturnChannelIgnoringFile,
+  onGreet,
   onTransferFirstFile,
 } from './FileUpload.telefunc'
 
 /** The channel `#test-channel-unread-file` got: held, so that it isn't collected while the row reads it. */
 let heldChannel: Awaited<ReturnType<typeof onReturnChannelIgnoringFile>> | undefined
+
+async function errorOf(call: Promise<unknown>): Promise<string | null> {
+  try {
+    await call
+    return null
+  } catch (err) {
+    return String(err)
+  }
+}
 
 function FileUpload() {
   const [result, setResult] = useState<string>('')
@@ -334,6 +344,17 @@ function FileUpload() {
         }}
       >
         First file's chunks transferred
+      </button>
+
+      <button
+        id="test-too-large"
+        onClick={async () => {
+          const text = 'x'.repeat(5 * 1024 * 1024)
+          const errors = [await errorOf(onUploadFile(file('large.txt', text), text)), await errorOf(onGreet(text))]
+          setResult(JSON.stringify({ errors, next: await onGreet() }))
+        }}
+      >
+        Too large, then small
       </button>
 
       <pre id="upload-result">{result}</pre>

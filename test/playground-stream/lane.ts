@@ -42,6 +42,8 @@ type Lane = {
   channel: 'sse' | 'ws' | 'upgrade'
   /** The server's `config.channel` settings: they can't change once a channel exists, hence a lane of their own. */
   channelConfig?: Partial<typeof config.channel>
+  /** The server's `config.maxPayloadSize`, on Node. Default: Telefunc's own. */
+  maxPayloadSize?: number
   /** Preview on Node only: the server uses the Redis of compose.redis.yaml's stack (`pnpm preview:redis`). */
   redisStack?: boolean
   /** Docker only: the compose stack, compose.yaml's by default. */
@@ -100,6 +102,7 @@ function runLane(lane: Lane): void {
     PUBLIC_ENV__STREAM_TRANSPORT: view.stream,
     PUBLIC_ENV__CHANNEL_TRANSPORTS: JSON.stringify(view.transports),
     CHANNEL_CONFIG: view.channelConfig && JSON.stringify(view.channelConfig),
+    MAX_PAYLOAD_SIZE: view.maxPayloadSize?.toString(),
     TELEFUNC_NATIVE: view.adapter === 'req-res' ? '1' : view.adapter === 'readable' ? 'readable' : undefined,
     // Compose sets it in its containers.
     NO_HTTPS: view.inDocker ? undefined : 'true',
@@ -139,6 +142,7 @@ function runServer(lane: LaneView) {
         log.logText.includes('multiple streaming values') ||
         log.logText.includes('the server responded with a status of 500') ||
         log.logText.includes('the server responded with a status of 422') ||
+        log.logText.includes('the server responded with a status of 413') ||
         log.logText.includes('[telefunc:channel-error]') ||
         log.logText.includes('Error: server-listener-bug') ||
         log.logText.includes('room-listener-bug') ||

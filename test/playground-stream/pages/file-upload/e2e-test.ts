@@ -379,9 +379,23 @@ function testFileUpload(lane: LaneView) {
       expect(greeted!.socket).toBe(ignored!.socket)
     })
 
+  test('file upload: calls over `config.maxPayloadSize` name the limit, and the next call runs', async () => {
+    await navigate(`${getServerUrl()}/file-upload`)
+    await page.click('#test-too-large')
+    await autoRetry(async () => {
+      const { errors, next } = await getResult('#upload-result')
+      const limit = `the server accepts ${lane.maxPayloadSize ?? 1024 * 1024} at most`
+      expect(errors[0]).toContain('onUploadFile()')
+      expect(errors[0]).toContain(limit)
+      expect(errors[1]).toContain('onGreet()')
+      expect(errors[1]).toContain(limit)
+      expect(next).toContain('hello')
+    })
+  })
+
   // Caddy in Docker holds a half-open 4-byte upload stream until its read timeout; direct server lanes cover this.
   if (!inDocker)
-    test('file upload: a binary call whose metadata length says 2 GiB is answered 413 before any metadata is sent', async () => {
+    test('file upload: 413 on a 2 GiB metadata length before the body arrives', async () => {
       const started = Date.now()
       const status = await new Promise<number>((resolve, reject) => {
         const url = `${getServerUrl()}/_telefunc`
