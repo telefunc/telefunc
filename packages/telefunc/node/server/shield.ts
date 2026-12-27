@@ -387,20 +387,22 @@ function parseItems(items: unknown[], length: number, parseItem: (item: unknown,
   return copy === null && exact ? true : { value: copy ?? items, exact }
 }
 
-/** The `others` verifier checks the elements after `elements`. */
-function tupleVerifier<T = unknown>(elements: unknown[], others?: unknown): BuiltinShield<T> & Verifier {
+/** The `rest` verifier checks each element between those of `first` and `last`. */
+function tupleVerifier<T = unknown>(
+  first: unknown[],
+  rest?: unknown,
+  last: unknown[] = [],
+): BuiltinShield<T> & Verifier {
+  const getVerifiers = (input: unknown[]): unknown[] => {
+    const restLength = Math.max(input.length - first.length - last.length, 0)
+    return [...first, ...Array(restLength).fill(rest), ...last]
+  }
   const verifier: Verifier = (input: unknown, breadcrumbs: string) => {
     if (!Array.isArray(input)) {
       return errorMessage(breadcrumbs, getTypeName(input), 'tuple')
     }
-    const errorMessages = [...Array(Math.max(input.length, elements.length)).keys()]
-      .map((i) =>
-        verifyRecursive(
-          i > elements.length - 1 ? others : elements[i],
-          input[i],
-          `${breadcrumbs} > [tuple: element ${i}]`,
-        ),
-      )
+    const errorMessages = getVerifiers(input)
+      .map((element, i) => verifyRecursive(element, input[i], `${breadcrumbs} > [tuple: element ${i}]`))
       .filter((res) => res !== true)
     if (errorMessages.length === 0) {
       return true
@@ -409,11 +411,12 @@ function tupleVerifier<T = unknown>(elements: unknown[], others?: unknown): Buil
   }
   verifier.parse = (input, breadcrumbs) => {
     if (!Array.isArray(input)) return verifier(input, breadcrumbs)
-    return parseItems(input, Math.max(input.length, elements.length), (item, i) =>
-      parseRecursive(elements[i], item, `${breadcrumbs} > [tuple: element ${i}]`),
+    const verifiers = getVerifiers(input)
+    return parseItems(input, verifiers.length, (item, i) =>
+      parseRecursive(verifiers[i], item, `${breadcrumbs} > [tuple: element ${i}]`),
     )
   }
-  verifier.toString = () => StringBetter(elements)
+  verifier.toString = () => StringBetter([...first, ...last])
   return markVerifier<T>(verifier)
 }
 
@@ -639,7 +642,7 @@ Object.assign(shieldType, {
     })
     return markVerifier(verifier)
   },
-  openTuple: (elements: unknown[], others: unknown) => tupleVerifier(elements, others),
+  openTuple: (first: unknown[], rest: unknown, last: unknown[]) => tupleVerifier(first, rest, last),
   openObject: (fields: Record<string, unknown>, others: unknown) =>
     markVerifier((input, breadcrumbs) => verifyObject(fields, input, breadcrumbs, others)),
 })

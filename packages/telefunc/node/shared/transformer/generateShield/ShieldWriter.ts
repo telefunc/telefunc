@@ -25,8 +25,8 @@ type ShieldTypes = {
   markerName: ts.__String
 }
 type NamedType = { name: string; type: ts.Type }
-/** The validators of a tuple's elements; from the first `...` element on, `others` checks them all. */
-type Elements = { elements: string[]; others: string | null }
+/** The validators of a tuple's elements: `rest` checks each of those between `first` and `last`. */
+type Elements = { first: string[]; rest: string | null; last: string[] }
 type Validator = { type: ts.Type; code: string; uses: number; variable: string | null }
 
 /** Writes the JavaScript code of validators that check values against TypeScript types.
@@ -78,21 +78,21 @@ class ShieldWriter {
   writeParameters(signature: ts.Signature): string {
     const lists = this.getParameterLists(signature)
     const [list] = lists
-    if (lists.length === 1 && list && list.others === null) return `[${list.elements.join(', ')}]`
+    if (lists.length === 1 && list && list.rest === null) return `[${list.first.join(', ')}]`
     return writeOr(lists.map(writeTuple))
   }
 
   /** Several for a `...args: [string] | [number, number]` parameter. */
   private getParameterLists(signature: ts.Signature): Elements[] {
-    const elements: string[] = []
+    const first: string[] = []
     for (const parameter of signature.getParameters()) {
       const type = this.checker.getTypeOfSymbol(parameter)
       if (isRestParameter(parameter)) {
-        return this.getLists(type).map((rest) => ({ ...rest, elements: [...elements, ...rest.elements] }))
+        return this.getLists(type).map((list) => ({ ...list, first: [...first, ...list.first] }))
       }
-      elements.push(this.writeParameter(parameter, type))
+      first.push(this.writeParameter(parameter, type))
     }
-    return [{ elements, others: null }]
+    return [{ first, rest: null, last: [] }]
   }
 
   /** Several for a union, or a generic type that extends one: `T extends [string] | [number, number]`. */
@@ -100,7 +100,7 @@ class ShieldWriter {
     const type = getConstraint(list, this.checker)
     if (type.isUnion()) return type.types.flatMap((member) => this.getLists(member))
     if (isTuple(type, this.checker)) return [this.getElements(type)]
-    return [{ elements: [], others: this.write(this.getElement(type)) }]
+    return [{ first: [], rest: this.write(this.getElement(type)), last: [] }]
   }
 
   private writeParameter({ valueDeclaration }: ts.Symbol, type: ts.Type): string {
@@ -190,15 +190,17 @@ class ShieldWriter {
   private getElements(tuple: ts.TupleTypeReference): Elements {
     const types = this.checker.getTypeArguments(tuple)
     const { fixedLength, elementFlags } = tuple.target
-    const elements = types.slice(0, fixedLength).map((type) => this.write(type))
-    if (types.length === fixedLength) return { elements, others: null }
-    const others = types.slice(fixedLength).map((type, i) => {
+    const first = types.slice(0, fixedLength).map((type) => this.write(type))
+    if (types.length === fixedLength) return { first, rest: null, last: [] }
+    const lastStart = elementFlags.findLastIndex((flag) => flag & ts.ElementFlags.NonRequired) + 1
+    const last = types.slice(lastStart).map((type) => this.write(type))
+    const rest = types.slice(fixedLength, lastStart).map((type, i) => {
       // `...T` has the type of the array, `...string[]` that of its elements
       const flag = elementFlags[fixedLength + i] ?? 0
       if (flag & ts.ElementFlags.Variadic) return this.getElement(type)
       return type
     })
-    return { elements, others: this.writeUnion(others) }
+    return { first, rest: this.writeUnion(rest), last }
   }
 
   private getElement(array: ts.Type): ts.Type {
@@ -259,10 +261,9 @@ function writeOr(validators: string[]): string {
   return `__telefunc_t.or(${list})`
 }
 
-function writeTuple({ elements, others }: Elements): string {
-  const list = elements.join(', ')
-  if (others === null) return `__telefunc_t.tuple(${list})`
-  return `__telefunc_t.openTuple([${list}], ${others})`
+function writeTuple({ first, rest, last }: Elements): string {
+  if (rest === null) return `__telefunc_t.tuple(${first.join(', ')})`
+  return `__telefunc_t.openTuple([${first.join(', ')}], ${rest}, [${last.join(', ')}])`
 }
 
 function isTemplateLiteral(type: ts.Type): type is ts.TemplateLiteralType {
@@ -271,7 +272,8 @@ function isTemplateLiteral(type: ts.Type): type is ts.TemplateLiteralType {
 
 function writeTemplate({ texts, types }: ts.TemplateLiteralType): string {
   const placeholders = types.map((type) => {
-    if (type.flags & (TypeFlags.NumberLike | TypeFlags.BigIntLike)) return 'number'
+    if (type.flags & TypeFlags.NumberLike) return 'number'
+    if (type.flags & TypeFlags.BigIntLike) return 'bigint'
     return 'string'
   })
   // Between two placeholders without a text between them, any string is accepted

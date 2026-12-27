@@ -605,6 +605,21 @@ export function onCall(a: Node) {}`,
       refused: [[[1], true], [['a', 'b'], true], [['a']], [['a'], true, 1]],
     },
     {
+      name: 'elements after a rest element',
+      code: `export function onCall(a: [...number[], string], ...b: [string, ...number[], boolean, 'end']) {}`,
+      accepted: [
+        [['kg'], 'a', true, 'end'],
+        [[1, 2, 'kg'], 'a', 1, 2, true, 'end'],
+      ],
+      refused: [
+        [[1, 2], 'a', true, 'end'],
+        [['kg', 1], 'a', true, 'end'],
+        [['kg'], 'a', 1, 'end'],
+        [['kg'], 'a', true, 1, 'end'],
+        [['kg'], 'a'],
+      ],
+    },
+    {
       name: 'generic and alternative rest parameters',
       code: `export function onCall<T extends string[]>(...args: [1, ...T] | [2]) {}`,
       accepted: [[1, 'a', 'b'], [2]],
@@ -660,6 +675,12 @@ export function onCall(a: string & { __brand: 'UserId' }, b: \`tool-\${string}\`
         ['a', 'tool-x', 'apx'],
         ['a', 'tool-x', '1px', 'a.b@c'],
       ],
+    },
+    {
+      name: 'a bigint in a template literal type',
+      code: 'export function onCall(a: `id-${bigint}`) {}',
+      accepted: [['id-0'], ['id--12'], ['id-0x1f'], [`id-${'9'.repeat(310)}`]],
+      refused: [['id-'], ['id-1.5'], ['id-1e3'], ['id-007'], ['id-+1'], ['id-1n']],
     },
     {
       name: 'strings and keys with special characters',
