@@ -24,11 +24,14 @@ function watcherFor(client: QueryClient): Watcher {
     watched.get(event.query)?.onCacheEvent(event)
     if (event.type === 'removed') watched.delete(event.query)
   })
+  client.getMutationCache().subscribe(() => {
+    for (const query of watched.values()) query.onMutationEvent()
+  })
   return {
     start(query, signal) {
       let own = watched.get(query)
       if (!own) {
-        own = new WatchedQuery(query)
+        own = new WatchedQuery(query, client)
         watched.set(query, own)
       }
       return own.start(signal)

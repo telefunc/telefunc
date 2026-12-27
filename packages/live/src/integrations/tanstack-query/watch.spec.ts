@@ -4,6 +4,7 @@
 import assert from 'node:assert'
 import {
   InfiniteQueryObserver,
+  MutationObserver,
   onlineManager,
   type Query,
   QueryClient,
@@ -12,7 +13,7 @@ import {
   QueryObserver,
   skipToken,
 } from '@tanstack/query-core'
-import { Abort } from 'telefunc/client'
+import { Abort, ConnectionError } from 'telefunc/client'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { Live, LiveCloseCallback } from '../../live/live.js'
 import { REFETCH_WINDOW } from '../../live/refetcher.js'
@@ -815,56 +816,78 @@ describe('watch()', () => {
     stopRemounted()
   })
 
-  it('keeps the data an app sets after cancelling a refetch its value going stale started, until TanStack Query fetches it again', async () => {
-    for (const cancelled of ['while calling', 'while persisting', 'while offline'] as const) {
+  it('keeps the data of an optimistic update that cancelled its refetch until the mutation ends, then fetches it again', async () => {
+    for (const cancelled of ['while calling', 'while persisting'] as const) {
       client = new QueryClient()
-      client.mount()
       const { call, values, returns, hold } = telefunction()
-      const saved = Promise.withResolvers<void>()
+      const persisted = Promise.withResolvers<void>()
       const observer = new QueryObserver(client, {
         queryKey: ['todos'],
         queryFn: watch(call),
         staleTime: Infinity,
         retry: false,
-        // A persister makes it `offlineFirst` otherwise.
-        networkMode: 'online',
         persister: async <T, C>(queryFn: (context: C) => T | Promise<T>, context: C) => {
           const data = await queryFn(context)
-          if (values.length === 2 && cancelled === 'while persisting') await saved.promise
+          if (values.length === 2 && cancelled === 'while persisting') await persisted.promise
           return data
         },
       })
       const stop = observer.subscribe(() => {})
       await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(1))
-      try {
-        if (cancelled === 'while calling') hold()
-        if (cancelled === 'while offline') onlineManager.setOnline(false)
-        at(values, 0).goStale()
-        if (cancelled === 'while calling') await vi.waitFor(() => expect(values).toHaveLength(2))
-        if (cancelled === 'while persisting') {
-          await vi.waitFor(() => expect(values).toHaveLength(2))
-          await nextTask()
-        }
-        if (cancelled === 'while offline')
-          await vi.waitFor(() => expect(observer.getCurrentResult().fetchStatus).toBe('paused'))
-        // TanStack's optimistic update.
-        await client.cancelQueries({ queryKey: ['todos'] })
-        expect(at(values, 0).isClosed).toBe(true)
-        client.setQueryData(['todos'], 999)
-      } finally {
-        onlineManager.setOnline(true)
-      }
+      if (cancelled === 'while calling') hold()
+      at(values, 0).goStale()
+      await vi.waitFor(() => expect(values).toHaveLength(2))
+      await nextTask()
+      const saved = Promise.withResolvers<void>()
+      const mutation = new MutationObserver(client, {
+        mutationFn: () => saved.promise,
+        onMutate: async () => {
+          await client.cancelQueries({ queryKey: ['todos'] })
+          client.setQueryData(['todos'], 999)
+        },
+      })
+      void mutation.mutate()
+      await vi.waitFor(() => expect(client.getQueryData(['todos'])).toBe(999))
       if (cancelled === 'while calling') at(returns, 1)()
-      saved.resolve()
+      persisted.resolve()
       await afterRefetchWindow()
-      // It fetches a stale query again on reconnect.
-      const isRefetched = cancelled === 'while offline'
-      expect(client.getQueryData(['todos'])).toBe(isRefetched ? 2 : 999)
-      expect(values.map((value) => value.isClosed)).toEqual([true, !isRefetched])
+      expect(client.getQueryData(['todos'])).toBe(999)
+      expect(values).toHaveLength(2)
+      saved.resolve()
+      await vi.waitFor(() => expect(values).toHaveLength(3))
+      if (cancelled === 'while calling') at(returns, 2)()
+      await vi.waitFor(() => expect(client.getQueryData(['todos'])).toBe(3))
+      expect(values.map((value) => value.isClosed)).toEqual([true, true, false])
       stop()
-      client.unmount()
       client.clear()
     }
+  })
+
+  it("fetches it again once the server can be reached, after a refetch and its retries couldn't", async () => {
+    const { call, values } = telefunction()
+    let away = 0
+    const observer = new QueryObserver(client, {
+      queryKey: ['todos'],
+      queryFn: watch(async () => {
+        if (away > 0) {
+          away--
+          throw new ConnectionError()
+        }
+        return call()
+      }),
+      staleTime: Infinity,
+      retry: 1,
+      retryDelay: 0,
+    })
+    const stop = observer.subscribe(() => {})
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(1))
+    away = 2
+    at(values, 0).goStale()
+    await vi.waitFor(() => expect(observer.getCurrentResult().status).toBe('error'))
+    expect(at(values, 0).isClosed).toBe(false)
+    await vi.waitFor(() => expect(observer.getCurrentResult()).toMatchObject({ status: 'success', data: 2 }))
+    expect(at(values, 0).isClosed).toBe(true)
+    stop()
   })
 
   it('lets go of its value, and fetches no more, when a persister answers its refetch from its cache', async () => {

@@ -1,4 +1,4 @@
-export { Refetcher, REFETCH_WINDOW, RETRY_MAX_MS }
+export { Refetcher, REFETCH_WINDOW, RETRY_MAX_MS, retryDelayAfter }
 
 /** The least time between the starts of two refetches of one value, in ms, when it keeps going stale. */
 const REFETCH_WINDOW = 100
@@ -6,6 +6,10 @@ const REFETCH_WINDOW = 100
  *  up to `RETRY_MAX_MS`. */
 const RETRY_MIN_MS = 500
 const RETRY_MAX_MS = 10_000
+
+function retryDelayAfter(delay: number | undefined): number {
+  return delay ? Math.min(delay * 2, RETRY_MAX_MS) : RETRY_MIN_MS
+}
 
 /** Runs `refetch` for the stale signals of one value: one at a time, `window` ms apart or more, and once more for those
  *  that arrive while one runs. */
@@ -46,7 +50,7 @@ class Refetcher {
 
   /** The running refetch couldn't reach the server: it runs again after a wait. */
   unreachable(): void {
-    const delay = this.retry ? Math.min(this.retry.delay * 2, RETRY_MAX_MS) : RETRY_MIN_MS
+    const delay = retryDelayAfter(this.retry?.delay)
     this.retry = { at: performance.now() + delay, delay }
     this.pending = true
   }
