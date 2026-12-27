@@ -4,7 +4,6 @@ export type { ServeContext }
 import { createHttpResponse, runTelefunc, type HttpResponse } from './runTelefunc.js'
 import { Telefunc, composeContext } from './context/getContext.js'
 import { assertUsage, assertWarning } from '../../utils/assert.js'
-import { STATUS_CODE_TOO_LARGE } from '../../shared/constants.js'
 import { hasProp } from '../../utils/hasProp.js'
 import { isObject } from '../../utils/isObject.js'
 import { createNodeHttpRequest, normalizeHeaders } from '../../utils/createNodeHttpRequest.js'
@@ -109,8 +108,6 @@ async function runRequest(
     if (httpResponse.statusCode === 400 && readable && isHttp1Request(readable) && !readable.readableEnded) {
       httpResponse.headers.push(['Connection', 'close'])
     }
-    // A client still uploading misses the answer if the socket closes: the rest of a too large call is read off.
-    if (httpResponse.statusCode === STATUS_CODE_TOO_LARGE) readable?.resume()
     return httpResponse
   } finally {
     // Past this, `httpResponse.pipe(res)` ends a streaming response's body once the client is gone.

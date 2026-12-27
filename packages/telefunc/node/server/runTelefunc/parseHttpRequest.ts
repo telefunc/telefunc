@@ -34,7 +34,7 @@ import { buildShieldValidators, getArgumentShields, type ShieldLogConfig } from 
 import { toPathKey } from '../../../utils/pathKey.js'
 import type { Telefunction } from '../types.js'
 import { getServerExtensionTypes } from '../serverConfig.js'
-import { callTooLarge, refuseByContentLength, type CallTooLarge } from './callTooLarge.js'
+import { callTooLarge, type CallTooLarge } from './callTooLarge.js'
 
 type RunContext = {
   request: Request
@@ -214,8 +214,7 @@ async function readBody(
       logParseError('The binary request ends before its envelope is complete.', runContext)
       return { isMalformedRequest: true }
     }
-    const reader = new UploadBodyReader(source, runContext.clientGone)
-    runContext.requestContext.onClose(() => reader.discardRest())
+    const reader = readUpload(source, runContext)
     try {
       const envelope = await reader.readFrame(maxPayloadSize)
       if (envelope !== null) {
@@ -237,18 +236,14 @@ async function readBody(
     logParseError('The binary request ends before its envelope is complete.', runContext)
     return { isMalformedRequest: true }
   }
-  const refusal = refuseByContentLength(request, maxPayloadSize)
-  if (refusal) return { isMalformedRequest: true, refusal }
-  let text: string | null
+  let text: string | CallTooLarge
   try {
-    text = await readText(request, readable, maxPayloadSize)
+    text = await readText(request, readable, runContext)
   } catch (err) {
     if (runContext.clientGone.aborted) throw new StreamTruncatedError('client', { cause: err })
     throw err
   }
-  if (text === null) {
-    return { isMalformedRequest: true, refusal: callTooLarge(`over ${maxPayloadSize}`, maxPayloadSize) }
-  }
+  if (typeof text !== 'string') return { isMalformedRequest: true, refusal: text }
   return {
     isMalformedRequest: false,
     text,
@@ -258,14 +253,40 @@ async function readBody(
   }
 }
 
-/** Null past `maxBytes`. */
-async function readText(request: Request, readable: Readable | undefined, maxBytes: number): Promise<string | null> {
-  // Use the Node body where the adapter has one. Destroying it would close the socket before the answer.
-  if (readable) return await decodeTextChunks(readable.iterator({ destroyOnReturn: false }), maxBytes)
-  // `refuseByContentLength()` checked it, the server holds the body to it, and `text()` is faster than counting.
-  if (request.headers.has('content-length')) return await request.text()
-  if (!request.body) return ''
-  return await decodeTextChunks(request.body, maxBytes)
+/** What the call leaves of its upload is read off once the request closes: a page still uploading can miss its answer. */
+function readUpload(
+  source: Readable | ReadableStream<Uint8Array<ArrayBuffer>>,
+  { requestContext, clientGone }: RunContext,
+): UploadBodyReader {
+  const reader = new UploadBodyReader(source, clientGone)
+  requestContext.onClose(() => (requestContext.uploadOver = reader.discardRest()))
+  return reader
+}
+
+async function readText(
+  request: Request,
+  readable: Readable | undefined,
+  runContext: RunContext,
+): Promise<string | CallTooLarge> {
+  const { maxPayloadSize } = runContext.serverConfig
+  // Use the Node body where the adapter has one.
+  const source = readable ?? request.body
+  if (!source) return ''
+  const refuse = (size: string) => {
+    readUpload(source, runContext)
+    return callTooLarge(size, maxPayloadSize)
+  }
+  const contentLength = request.headers.get('content-length')
+  if (Number(contentLength) > maxPayloadSize) return refuse(`${contentLength}`)
+  // The server holds the body to its length, and `text()` is faster than counting.
+  if (!readable && contentLength !== null) return await request.text()
+  // Past the limit the rest is still read off, so neither body may end with the loop that counts it.
+  let chunks: AsyncIterable<unknown>
+  if (source instanceof ReadableStream) chunks = source.values({ preventCancel: true })
+  else chunks = source.iterator({ destroyOnReturn: false })
+  const text = await decodeTextChunks(chunks, maxPayloadSize)
+  if (text === null) return refuse(`over ${maxPayloadSize}`)
+  return text
 }
 
 type Envelope =

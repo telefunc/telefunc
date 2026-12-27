@@ -379,9 +379,10 @@ function testFileUpload(lane: LaneView) {
       expect(greeted!.socket).toBe(ignored!.socket)
     })
 
-  const tooLargeCalls = [{ button: '#test-too-large', name: 'onGreet()' }]
-  // Cloudflare's local tools can lose an answer given before the end of an upload.
-  if (lane.runtime !== 'cloudflare') tooLargeCalls.push({ button: '#test-too-large-file', name: 'onUploadFile()' })
+  const tooLargeCalls = [
+    { button: '#test-too-large', name: 'onGreet()' },
+    { button: '#test-too-large-file', name: 'onUploadFile()' },
+  ]
   for (const { button, name } of tooLargeCalls)
     test(`file upload: ${name} over \`config.maxPayloadSize\` gets an error that names the limit, and the next call runs`, async () => {
       await navigate(`${getServerUrl()}/file-upload`)

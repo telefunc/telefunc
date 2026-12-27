@@ -87,16 +87,16 @@ type HttpResponseParts = {
   contentType: ContentType
   headers: [string, string][]
   body: ResponseBody
+  /** Settles once the rest of the upload is read off, where the request closed with the answer. */
+  uploadOver?: Promise<void>
   err?: unknown
 }
 
-function createHttpResponse({
-  statusCode,
-  contentType,
-  headers,
-  body: responseBody,
-  err,
-}: HttpResponseParts): HttpResponse {
+/** `endAfter`: the response's web stream ends once it settles. */
+function createHttpResponse(
+  { statusCode, contentType, headers, body: responseBody, err }: HttpResponseParts,
+  endAfter?: Promise<void>,
+): HttpResponse {
   return {
     statusCode,
     headers: [...headers, ['Content-Type', contentType]],
@@ -132,7 +132,9 @@ function createHttpResponse({
       )
     },
     getReadableWebStream() {
-      return getStreamReadableWeb(responseBody)
+      const stream = getStreamReadableWeb(responseBody)
+      if (!endAfter) return stream
+      return stream.pipeThrough(new TransformStream({ flush: () => endAfter }))
     },
     getReadableNodeStream() {
       return getStreamReadableNode(responseBody)
@@ -284,7 +286,7 @@ async function runTelefunc(httpRequestResolved: Parameters<typeof runTelefunc_>[
     // However the call ended: what its response still sends, a stream or a channel, holds the request from here on.
     requestContext.markComplete()
   }
-  return response
+  return { ...response, uploadOver: requestContext.uploadOver }
 }
 
 async function runTelefunc_(

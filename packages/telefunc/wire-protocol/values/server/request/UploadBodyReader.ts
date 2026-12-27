@@ -43,7 +43,7 @@ class UploadBodyReader {
     return this.frames.truncation()
   }
 
-  /** Reads off what's left once its request closes, so the host can reuse the connection. */
+  /** Reads off what's left, so the host can reuse the connection. */
   async discardRest(): Promise<void> {
     try {
       const draining = this.frames.discardRest(this.clientGone.aborted ? 'client' : 'server')

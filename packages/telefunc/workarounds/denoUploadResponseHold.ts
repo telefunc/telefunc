@@ -6,6 +6,7 @@ import type { createHttpResponse, HttpResponse, runTelefunc } from '../node/serv
 import { assert } from '../utils/assert.js'
 import { createDeferred } from '../utils/createDeferred.js'
 import { hasProp } from '../utils/hasProp.js'
+import { STATUS_CODE_TOO_LARGE } from '../shared/constants.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../wire-protocol/wire/requestKind.js'
 
 type RequestInput = Parameters<typeof runTelefunc>[0]
@@ -25,7 +26,11 @@ async function holdUploadResponse(
     const source = request.body
     if (source && !source.locked) return runWithUploadHold(input, source, run, buildResponse)
   }
-  return buildResponse(await run(input))
+  const response = await run(input)
+  // Cloudflare's local tools can lose the answer to a call refused before its upload is over.
+  // TODO: remove once https://github.com/cloudflare/workerd/issues/7634 is fixed
+  if (response.statusCode === STATUS_CODE_TOO_LARGE) return buildResponse(response, response.uploadOver)
+  return buildResponse(response)
 }
 
 async function runWithUploadHold(
@@ -63,15 +68,13 @@ async function runWithUploadHold(
     // Made with a stream body, which its getter returns from then on, read or not.
     assert(requestBody !== null)
     if (!requestBody.locked) upload.release()
-    // Deno can stop reading the upload once a streamed response ends, and the browser then waits forever.
-    const endAfterUpload = (body: ReadableStream<Bytes>) =>
-      body.pipeThrough(new TransformStream<Bytes, Bytes>({ flush: () => over.promise }))
     if (response.body instanceof ReadableStream) {
-      return buildResponse({ ...response, body: endAfterUpload(response.body) })
+      // Closing the response before the upload ends can stall further reads on Deno.
+      const body = response.body.pipeThrough(new TransformStream({ flush: () => over.promise }))
+      return buildResponse({ ...response, body })
     }
-    const httpResponse = buildResponse(response)
-    const { getReadableWebStream } = httpResponse
-    httpResponse.getReadableWebStream = () => endAfterUpload(getReadableWebStream())
+    // Deno can also stop reading the upload once a text answer ends, and the browser then waits forever.
+    const httpResponse = buildResponse(response, response.uploadOver)
     if (typeof response.body === 'string' && watching) return watchUntilTextBodyAccess(httpResponse, unwatch)
     unwatch()
     return httpResponse

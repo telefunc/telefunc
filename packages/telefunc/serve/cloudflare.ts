@@ -7,8 +7,7 @@ import { DurableObject, env as workerEnv } from 'cloudflare:workers'
 import crossws from 'crossws/adapters/cloudflare'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import type { ChannelMux } from '../wire-protocol/channel/server/ChannelMux.js'
-import { getServerConfig, setAdapterLimits } from '../node/server/serverConfig.js'
-import { refuseByContentLength } from '../node/server/runTelefunc/callTooLarge.js'
+import { setAdapterLimits } from '../node/server/serverConfig.js'
 import { serveDurableObject } from '../node/server/telefunc.js'
 import { bindTelefunctions, type Telefunctions } from '../node/server/runTelefunc/telefunctions.js'
 import type { Client } from '../client/createClient.js'
@@ -46,7 +45,7 @@ import {
   isChannelRequestKind,
   namesWireVersion,
 } from '../wire-protocol/wire/requestKind.js'
-import { STATUS_CODE_MALFORMED_REQUEST, STATUS_CODE_TOO_LARGE } from '../shared/constants.js'
+import { STATUS_CODE_MALFORMED_REQUEST } from '../shared/constants.js'
 import { REQUEST_KIND_REFUSAL, WIRE_VERSION_REFUSAL, refusalContentType } from '../wire-protocol/refusal.js'
 import { closeOnDurableError, echoClientClose } from '../workarounds/crosswsCloudflare.js'
 
@@ -291,14 +290,6 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
           status: STATUS_CODE_MALFORMED_REQUEST,
           headers: { 'Content-Type': refusalContentType(REQUEST_KIND_REFUSAL) },
         })
-      }
-      if (requestKind === REQUEST_KIND.TEXT) {
-        const refusal = refuseByContentLength(request, getServerConfig().maxPayloadSize)
-        if (refusal) {
-          // Local Cloudflare tools answer 500 when a Worker leaves an upload unread.
-          await request.body?.pipeTo(new WritableStream()).catch(() => {})
-          return new Response(refusal.body, { status: STATUS_CODE_TOO_LARGE })
-        }
       }
       if (requestKind !== null && isChannelRequestKind(requestKind) && !namesWireVersion(request)) {
         return new Response(WIRE_VERSION_REFUSAL.reason, {
