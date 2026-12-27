@@ -63,6 +63,18 @@ describe('PGlite capture', () => {
     await pglite.close()
   })
 
+  it('refetches the pages of the rows a transaction writes with its `sql`', async () => {
+    const pglite = await emptyPGlite()
+    await pglite.exec('create table items (id int primary key, value int); insert into items values (1, 0), (2, 0)')
+    livePostgresOf(pglite, {})
+    const first = await watched(pglite, 'select * from items where id = 1')
+    const second = await watched(pglite, 'select * from items where id = 2')
+    await pglite.transaction((tx) => tx.sql`update items set value = ${1} where id = ${1}`)
+    await settled()
+    expect([first.stale(), second.stale()]).toEqual([1, 0])
+    await pglite.close()
+  })
+
   it('refetches a page a row enters as its row-level security policy lets it in', async () => {
     const pglite = await emptyPGlite()
     await pglite.exec(`create table items (id int primary key, team int);

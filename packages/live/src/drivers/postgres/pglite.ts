@@ -18,6 +18,7 @@ type QueryOptions = { rowMode?: 'array' | 'object'; [key: string]: unknown }
 type Executor = {
   query(text: string, params?: unknown[], options?: QueryOptions): Promise<Results>
   exec(text: string, options?: unknown): Promise<Results[]>
+  sql(strings: TemplateStringsArray, ...params: unknown[]): Promise<Results>
 }
 type Transaction = Executor & { rollback(): Promise<void> }
 type TransactionOf = <T>(callback: (tx: Transaction) => Promise<T>) => Promise<T>
@@ -101,6 +102,8 @@ class CapturedDatabase {
           let rolledBack = false
           session.begin()
           const { query } = this.capture(tx, () => false)
+          // PGlite's own runs through `query()`, a transaction's past it.
+          tx.sql = this.pglite.sql.bind(tx)
           tx.rollback = async () => {
             await rollback()
             rolledBack = true
