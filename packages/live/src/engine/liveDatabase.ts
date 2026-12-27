@@ -10,7 +10,7 @@ import type { Engine, SyncConnection } from './engine.js'
 import { Hosts } from './hosts.js'
 import { currentQuery, withoutCurrentQuery, type LiveQuery } from './liveQuery.js'
 import { LiveReads, type Reservation, type Sharing } from './liveReads.js'
-import { plansOf, type Plan } from './plan.js'
+import { plansOf, type Plan, type WritePlan } from './plan.js'
 import { changesPath, holdsTransitions, readsOrWritesRows, withSessionSet, writesRows } from './planEffects.js'
 import { Recorder } from './recorder.js'
 import { Schema } from './schema.js'
@@ -267,6 +267,8 @@ class LiveDatabase {
     // Planned on its connection, it reads no more as the read reserved before it had one.
     if (decision.kind !== 'read') sharing?.reservation?.failed()
     const statement = this.decided(decision, session, sql, { live, sharing })
+    // Added outside the app: every read is told once this write commits, and made again with the schema as it is now.
+    if (plan.kind === 'write' && assignsUnknownColumn(plan)) this.schema.outdated(this.schema.generation)
     if (this.engine.session && statement.text !== sql.text) {
       const { generation } = this.schema
       const sendsAgain = !session.isOpen()
@@ -303,6 +305,11 @@ class LiveDatabase {
         return this.writes.asWritten(session, sql.text, decision)
     }
   }
+}
+
+/** Whether a write assigns a column its table doesn't have in the catalog. */
+function assignsUnknownColumn({ table, assigned }: WritePlan): boolean {
+  return assigned.some((name) => !table.column.has(name))
 }
 
 /** Whether a text planned as `plan` holds writes among transaction statements (`LiveDatabase.split()`). */
