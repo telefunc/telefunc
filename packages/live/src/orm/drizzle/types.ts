@@ -94,13 +94,10 @@ type SqliteDrizzle<Kind extends 'sync' | 'async' = any, RunResult = any> = {
   $client: unknown
 }
 
-/** A database, a transaction or a `with(…)`: with `.live()` at the end of every read it starts, its transactions' and
- *  its `with(…)`'s included. */
-type WithLiveReads<T> = Omit<
-  T,
-  'select' | 'selectDistinct' | 'selectDistinctOn' | 'with' | 'transaction' | 'query' | '$count' | 'execute'
-> &
-  LiveSelectStarts &
+/** A database, a transaction or a `with(…)`: Drizzle's own `T`, which Drizzle's functions take, with `.live()` at the end
+ *  of every read it starts, its transactions' and its `with(…)`'s included. `T` comes last: the first overload that
+ *  matches is used. */
+type WithLiveReads<T> = LiveSelectStarts &
   LiveCount<T> &
   (T extends { query: infer Queries } ? { query: LiveRelations<Queries> } : {}) &
   (T extends { insert(table: any): PgInsertBuilder<any, infer Result, any> } ? LiveExecute<Result> : {}) &
@@ -109,7 +106,8 @@ type WithLiveReads<T> = Omit<
     : {}) &
   (T extends { transaction(run: (tx: infer Tx) => Promise<any>, ...rest: infer Rest): Promise<any> }
     ? { transaction<R>(run: (tx: WithLiveReads<Tx>) => Promise<R>, ...rest: Rest): Promise<R> }
-    : {})
+    : {}) &
+  T
 
 type LiveExecute<Result extends PgQueryResultHKT> = {
   execute<TRow extends Record<string, unknown> = Record<string, unknown>>(
@@ -219,10 +217,7 @@ interface LiveSelect<
 /** What a SQLite driver's calls return: at once (better-sqlite3, bun:sqlite) or a promise (D1). */
 type Result<Kind extends 'sync' | 'async', T> = Kind extends 'sync' ? T : Promise<T>
 
-type WithLiveSqliteReads<T, Kind extends 'sync' | 'async', RunResult> = Omit<
-  T,
-  'select' | 'selectDistinct' | 'with' | 'transaction' | 'query' | '$count' | LiveSqliteRaw<Kind>
-> & {
+type WithLiveSqliteReads<T, Kind extends 'sync' | 'async', RunResult> = {
   select(): LiveSqliteSelectBuilder<undefined, Kind, RunResult>
   select<TSelection extends SqliteSelectedFields>(
     fields: TSelection,
@@ -244,7 +239,8 @@ type WithLiveSqliteReads<T, Kind extends 'sync' | 'async', RunResult> = Omit<
           ...rest: Rest
         ): Result<Kind, R>
       }
-    : {})
+    : {}) &
+  T
 
 /** The reads of raw SQL: on a sync driver, each returns its rows at once, which nothing can follow. */
 type LiveSqliteRaw<Kind extends 'sync' | 'async'> = Kind extends 'sync' ? never : keyof LiveSqliteRaws

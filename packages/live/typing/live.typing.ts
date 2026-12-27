@@ -14,7 +14,8 @@ import { eq, relations } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { drizzle as drizzleD1 } from 'drizzle-orm/d1'
 import { drizzle } from 'drizzle-orm/node-postgres'
-import { boolean, integer, pgTable, serial, text } from 'drizzle-orm/pg-core'
+import { migrate } from 'drizzle-orm/node-postgres/migrator'
+import { boolean, integer, type PgDatabase, pgTable, serial, text } from 'drizzle-orm/pg-core'
 import { drizzle as drizzlePostgresJs, type PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import * as sqliteCore from 'drizzle-orm/sqlite-core'
 import { Kysely, PostgresDialect, sql } from 'kysely'
@@ -33,6 +34,8 @@ import { watch } from '../src/integrations/tanstack-query/watch.js'
 type Todo = { id: number; userId: number; text: string; done: boolean }
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
 const same = <A, B>(_: Same<A, B>) => {}
+/** A wrapped database goes wherever its ORM's own does. */
+const takes = <Database>(_: Database) => {}
 
 const pool = new pg.Pool()
 const todos = pgTable('todos', {
@@ -83,6 +86,7 @@ async function drizzleReads() {
   const plain = await db.select().from(todos).where(eq(todos.done, false))
   same<typeof plain, Todo[]>(true)
   await db.insert(todos).values({ userId: 1, text: 'a', done: false })
+  await migrate(db, { migrationsFolder: 'drizzle' })
 }
 
 // `db.query`, with the rows and relations each read asks for.
@@ -92,6 +96,7 @@ const todosRelations = relations(todos, ({ one }) => ({
 }))
 const rawRelational = drizzle({ client: pool, schema: { users, todos, usersRelations, todosRelations } })
 const relational = liveDrizzle(rawRelational)
+takes<typeof rawRelational>(relational)
 async function drizzleRelations() {
   const [rawUsers, rawTodo, liveUsers, liveTodo, prepared, inTransaction] = await Promise.all([
     rawRelational.query.users.findMany({ columns: { name: true }, with: { todos: { limit: 5 } } }),
@@ -109,6 +114,7 @@ async function drizzleRelations() {
   same<typeof liveTodo, Live<typeof rawTodo>>(true)
   same<typeof prepared, Live<typeof rawTodo>>(true)
   same<typeof inTransaction, Live<typeof rawTodo>>(true)
+  await relational.transaction(async (tx) => takes<PgDatabase<any, any, any>>(tx))
   // @ts-expect-error A relation the schema doesn't have.
   relational.query.todos.findFirst({ with: { owner: true } })
   // @ts-expect-error Without a schema, `db.query` has no tables.
@@ -132,6 +138,7 @@ const syncSqlite = drizzleOnSqlite.liveDrizzle(rawSyncSqlite)
 declare const d1: D1Database
 const rawAsyncSqlite = drizzleD1(d1)
 const asyncSqlite = drizzleOnSqlite.liveDrizzle(rawAsyncSqlite)
+takes<typeof rawAsyncSqlite>(asyncSqlite)
 // @ts-expect-error On SQLite, `liveDrizzle()` comes from `@telefunc/live/drizzle/sqlite`.
 liveDrizzle(rawSyncSqlite)
 // @ts-expect-error On Postgres, `liveDrizzle()` comes from `@telefunc/live/drizzle/postgres`.
@@ -146,6 +153,7 @@ const sqliteSchema = {
 }
 declare const rawSyncRelational: BetterSQLite3Database<typeof sqliteSchema> & { $client: unknown }
 const syncRelational = drizzleOnSqlite.liveDrizzle(rawSyncRelational)
+takes<typeof rawSyncRelational>(syncRelational)
 const asyncRelational = drizzleOnSqlite.liveDrizzle(drizzleD1(d1, { schema: sqliteSchema }))
 async function drizzleSqliteReads() {
   const all = await syncSqlite.select().from(sqliteTodos).live()
@@ -186,6 +194,7 @@ async function drizzleSqliteReads() {
   const asyncTransaction = asyncSqlite.transaction(async (tx) => tx.select().from(sqliteTodos))
   const rawAsyncTransaction = rawAsyncSqlite.transaction(async (tx) => tx.select().from(sqliteTodos))
   same<typeof asyncTransaction, typeof rawAsyncTransaction>(true)
+  syncSqlite.transaction((tx) => takes<sqliteCore.BaseSQLiteDatabase<any, any>>(tx))
   const inTransaction = await asyncSqlite.transaction(async (tx) => tx.select().from(sqliteTodos).live())
   same<typeof inTransaction, Live<SqliteTodo[]>>(true)
 }
@@ -194,6 +203,7 @@ async function drizzleSqliteReads() {
 type DB = { todos: Todo }
 const unwrappedKdb = new Kysely<DB>({ dialect: new PostgresDialect({ pool }) })
 const kdb = liveKysely(unwrappedKdb, pool)
+takes<typeof unwrappedKdb>(kdb)
 liveKysely(unwrappedKdb, postgresJs('postgres://localhost/app'))
 liveKysely(unwrappedKdb, postgresJs3('postgres://localhost/app'))
 kyselyOnSqlite.liveKysely(unwrappedKdb, d1)
@@ -284,6 +294,7 @@ const notesContract = defineContract(
 )
 const rawNotes = postgres({ contract: notesContract, pg: pool })
 const liveNotes = livePrisma(rawNotes, pool)
+takes<typeof rawNotes>(liveNotes)
 async function prismaSelectKeepsSteps() {
   const raw = await rawNotes.orm.public.Todo.include('notes').select('id').all()
   type Row = (typeof raw)[number]
@@ -368,6 +379,7 @@ const sqliteNotes = defineSqliteContract(
 )
 const rawSqlite = sqlite({ contract: sqliteNotes, path: 'app.db' })
 const liveSqlite = onSqlite.livePrisma(rawSqlite, 'app.db')
+takes<typeof rawSqlite>(liveSqlite)
 // @ts-expect-error On SQLite, `livePrisma()` comes from `@telefunc/live/prisma/sqlite`.
 livePrisma(rawSqlite, 'app.db')
 async function prismaOnSqlite() {

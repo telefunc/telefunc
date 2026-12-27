@@ -61,18 +61,19 @@ type PrismaClient = Queries & {
 /** What a client and its transactions run queries with. */
 type Queries = Record<'query' | 'prepare' | 'transaction', Method>
 
-/** `T`, a client of `Contract` or a transaction of it, with `.live()` at the end of its reads. */
-type WithLiveReads<T, Contract, Target> = LiveQueries<T, Contract, Target> &
-  Omit<T, 'orm' | 'transaction' | 'prepare'> & {
-    readonly orm: LiveOrm<T extends { orm: infer Orm } ? Orm : never, Target>
-  } & (T extends { transaction(run: (tx: infer Tx) => PromiseLike<any>, ...options: infer Options): Promise<any> }
+/** `T`, a client of `Contract` or a transaction of it, with `.live()` at the end of its reads. `T` comes last: the first
+ *  overload that matches is used. */
+type WithLiveReads<T, Contract, Target> = LiveQueries<T, Contract, Target> & {
+  readonly orm: LiveOrm<T extends { orm: infer Orm } ? Orm : never, Target>
+} & (T extends { transaction(run: (tx: infer Tx) => PromiseLike<any>, ...options: infer Options): Promise<any> }
     ? {
         transaction<R>(
           run: (tx: WithLiveReads<Tx, Contract, Target>) => PromiseLike<R>,
           ...options: Options
         ): Promise<R>
       }
-    : {})
+    : {}) &
+  T
 /** What runs a query built with `db.sql` or `db.raw`. */
 type LiveQueries<T, Contract, Target> = {
   query<Row>(
