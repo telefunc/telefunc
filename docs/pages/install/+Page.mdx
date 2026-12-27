@@ -129,6 +129,42 @@ export default [
 ```
 :::
 
+:::Choice{id="TanStack Start"}
+Add Telefunc's plugin after TanStack Start's, and a route that runs your functions:
+
+```ts
+// vite.config.ts
+
+import { tanstackStart } from '@tanstack/react-start/plugin/vite'
+import react from '@vitejs/plugin-react'
+import { telefunc } from 'telefunc/vite'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [tanstackStart(), react(), telefunc()],
+})
+```
+
+```ts
+// src/routes/[_]telefunc.ts
+// Environment: server
+
+import { createFileRoute } from '@tanstack/react-router'
+import { Telefunc } from 'telefunc/node'
+
+const telefunc = new Telefunc()
+
+async function handler({ request }: { request: Request }) {
+  const response = await telefunc.serve({ request })
+  return response ?? new Response('Not found', { status: 404 })
+}
+
+export const Route = createFileRoute('/_telefunc')({
+  server: { handlers: { GET: handler, POST: handler } },
+})
+```
+:::
+
 :::Choice{id="Vike"}
 For a new app, [vike.dev/new](https://vike.dev/new) sets up Vike and Telefunc for you. In an app you already have, add Telefunc's plugin, and a route to your [`+server.ts`](https://vike.dev/server):
 

@@ -68,7 +68,7 @@ const config: Config = {
 
   choices: {
     apps: {
-      choices: ['Vite', 'SvelteKit', 'React Router', 'Vike'],
+      choices: ['Vite', 'SvelteKit', 'React Router', 'TanStack Start', 'Vike'],
       default: 'Vite',
     },
     runtime: {
