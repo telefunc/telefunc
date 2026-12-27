@@ -1,9 +1,41 @@
-export { compareValues, valueKey, keyOf, tupleKey, hasCanonicalText, likeable, compareAlike, paramText, foldAscii }
-export { isJson, memberText, MEMBER_TEXT }
-export type { HiddenValue }
+export {
+  compareValues,
+  sameValue,
+  valueKey,
+  keyOf,
+  tupleKey,
+  hasCanonicalText,
+  likeable,
+  compareAlike,
+  commonType,
+  isOneFamily,
+}
+export { isJson, isText, isInteger, numberKey, paramText }
+export type { ValueType, HiddenValue }
 
 import { assert } from '../util/assert.js'
-import type { Column } from './catalog.js'
+import { collationOf, foldAscii, sameEquality, type Collation } from './collation.js'
+
+/** A type, as the matcher compares its values. */
+type ValueType = {
+  /** `pg_type.typcategory`: N numeric, S string, B boolean, D date/time, U user-defined, E enum, A array, ... */
+  category: string
+  type: string
+  /** Its name as SQL, schema-qualified, without modifiers (`pg_catalog.bpchar`): what an untyped value compared with it
+   *  is read as. */
+  sqlType: string
+  /** The type after domains, through domains over domains, `[schema, name]` (`['pg_catalog', 'numeric']`): a typed
+   *  operand, a cast or a number, is compared with it only when it has this type after domains too. */
+  base: readonly [schema: string, name: string]
+  /** An array's elements' type. */
+  element?: ValueType
+  /** An enum's values, in their order. */
+  labels?: readonly string[]
+  /** A `char(n)`'s `n`. Postgres pads its values with spaces to that length, and their text form drops the padding. */
+  charLength?: number
+  /** Of no use for a type whose values aren't texts. */
+  collation: Collation
+}
 
 /** A value of a read's hidden column: its text, `null`, or `undefined` when unknown. */
 type HiddenValue = string | null | undefined
@@ -14,16 +46,16 @@ type DateTime = Record<'year' | 'month' | 'day' | 'hour' | 'minute' | 'second', 
  *  from their text form. Where it can't reproduce it exactly, a comparison or a key is `undefined`: the caller then
  *  takes it as possibly true either way. */
 type TypeSemantics = {
-  compare(a: string, b: string, column: Column): -1 | 0 | 1 | undefined
+  compare(a: string, b: string, column: ValueType): -1 | 0 | 1 | undefined
   /** A string equal for two values exactly when the database calls them equal (an index key). */
-  key(text: string, column: Column): string | undefined
+  key(text: string, column: ValueType): string | undefined
   /** Equal values always have the same text (`1.0` and `1.00` are equal `numeric`s). */
-  canonical(column: Column): boolean
+  canonical(column: ValueType): boolean
   /** `LIKE` matches the values as their text. */
-  likeable(column: Column): boolean
+  likeable(column: ValueType): boolean
 }
 
-const INTEGER_TYPES = new Set(['int2', 'int4', 'int8'])
+const INTEGER_TYPES = new Set(['int2', 'int4', 'int8', 'integer'])
 const DATE_TIME_TYPES = new Set(['timestamptz', 'timestamp', 'date'])
 
 /** The string types whose values compare as their text under their collation, after domains: an extension's own
@@ -59,13 +91,13 @@ const SEMANTICS: Record<string, TypeSemantics> = {
   },
   S: {
     compare(a, b, column) {
-      if (!asText(column)) return undefined
-      const [x, y] = column.fold ? [foldAscii(a), foldAscii(b)] : [a, b]
+      const [x, y] = [textKey(a, column), textKey(b, column)]
+      if (x === undefined || y === undefined) return undefined
       if (x === y) return 0
-      return column.orderableText ? compareCodePoints(x, y) : equalityOnly(x, y)
+      return column.collation.orderable ? compareCodePoints(x, y) : equalityOnly(x, y)
     },
-    key: (text, column) => (!asText(column) ? undefined : column.fold ? foldAscii(text) : text),
-    canonical: (column) => asText(column) && !column.fold,
+    key: textKey,
+    canonical: (column) => asText(column) && !column.collation.foldsAscii,
     likeable: asText,
   },
   U: {
@@ -75,7 +107,7 @@ const SEMANTICS: Record<string, TypeSemantics> = {
     likeable: () => false,
   },
   E: {
-    compare: equalityOnly,
+    compare: (a, b, { labels }) => (a === b ? 0 : compareOrdered(positionIn(labels, a), positionIn(labels, b))),
     key: (text) => text,
     canonical: () => true,
     likeable: () => false,
@@ -91,38 +123,51 @@ const UNKNOWN: TypeSemantics = {
 }
 
 /** Compares two values in Postgres's text form the way Postgres compares them. */
-function compareValues(a: string, b: string, column: Column): -1 | 0 | 1 | undefined {
+function compareValues(a: string, b: string, column: ValueType): -1 | 0 | 1 | undefined {
   return semanticsOf(column).compare(a, b, column)
 }
 
-function valueKey(text: string, column: Column): string | undefined {
+/** Whether two values are equal; `undefined` when that can't be told. */
+function sameValue(a: string, b: string, column: ValueType): boolean | undefined {
+  const order = compareValues(a, b, column)
+  if (order !== undefined) return order === 0
+  // Values of a type whose text is canonical differ when their texts do, in whatever order they sort.
+  return a !== b && hasCanonicalText(column) ? false : undefined
+}
+
+function valueKey(text: string, column: ValueType): string | undefined {
   return semanticsOf(column).key(text, column)
 }
 
 /** `valueKey()` of a value that may be `NULL`, its own key, or unknown. */
-function keyOf(text: HiddenValue, column: Column): HiddenValue {
+function keyOf(text: HiddenValue, column: ValueType): HiddenValue {
   return typeof text === 'string' ? valueKey(text, column) : text
 }
 
-function hasCanonicalText(column: Column): boolean {
+function hasCanonicalText(column: ValueType): boolean {
   return semanticsOf(column).canonical(column)
 }
 
-function likeable(column: Column): boolean {
+function likeable(column: ValueType): boolean {
   return semanticsOf(column).likeable(column)
 }
 
-function semanticsOf(column: Column): TypeSemantics {
+function semanticsOf(column: ValueType): TypeSemantics {
   return SEMANTICS[column.category] ?? UNKNOWN
 }
 
-/** Whether a string `column`'s values compare as their text does, ASCII letters folded for `Column.fold`. */
-function asText(column: Column): boolean {
-  return column.deterministic && TEXT_TYPES.has(column.base.join('.'))
+/** Whether a string `column`'s values compare as their text does, ASCII letters folded where its collation does. */
+function asText(column: ValueType): boolean {
+  return column.collation.deterministic && isText(column)
+}
+
+function textKey(text: string, column: ValueType): string | undefined {
+  if (!asText(column)) return undefined
+  return column.collation.foldsAscii ? foldAscii(text) : text
 }
 
 /** A key equal for two rows exactly when Postgres calls their values equal; `undefined` when it can't be told. */
-function tupleKey(columns: readonly Column[], texts: readonly HiddenValue[]): string | undefined {
+function tupleKey(columns: readonly ValueType[], texts: readonly HiddenValue[]): string | undefined {
   const keys: (string | null)[] = []
   for (const [i, column] of columns.entries()) {
     const key = keyOf(texts[i], column)
@@ -134,52 +179,49 @@ function tupleKey(columns: readonly Column[], texts: readonly HiddenValue[]): st
 
 /** Whether `a = b` compares the values as each column compares its own: then a value of one is a value of the other
  *  (`numeric` and `float8` compare as `float8`; SQLite compares with the left column's collation). */
-function compareAlike(a: Column, b: Column): boolean {
-  return family(a.base) === family(b.base) && a.fold === b.fold && a.deterministic === b.deterministic
+function compareAlike(a: ValueType, b: ValueType): boolean {
+  return isOneFamily(a.base, b.base) && sameEquality(a.collation, b.collation)
 }
 
-/** Postgres types whose values compare across each other as within each: integers of any width, text of either kind
- *  (not `bpchar`, which ignores trailing spaces). */
+/** Whether values of two types, after domains, compare across each other as within each. */
+function isOneFamily(a: ValueType['base'], b: ValueType['base']): boolean {
+  return family(a) === family(b)
+}
+
+/** Types whose values compare across each other as within each: Postgres's exact numbers, its text of either kind (not
+ *  `bpchar`, which ignores trailing spaces), SQLite's numbers. */
 const FAMILIES = new Map([
-  ['int2', 'int8'],
-  ['int4', 'int8'],
-  ['varchar', 'text'],
+  ['pg_catalog.int2', 'pg_catalog.numeric'],
+  ['pg_catalog.int4', 'pg_catalog.numeric'],
+  ['pg_catalog.int8', 'pg_catalog.numeric'],
+  ['pg_catalog.varchar', 'pg_catalog.text'],
+  ['main.integer', 'main.numeric'],
+  ['main.real', 'main.numeric'],
 ])
 
-function family([schema, name]: readonly [string, string]): string {
-  return `${schema}.${schema === 'pg_catalog' ? (FAMILIES.get(name) ?? name) : name}`
+function family(base: ValueType['base']): string {
+  const name = base.join('.')
+  return FAMILIES.get(name) ?? name
 }
 
-/** Whether `column` holds Postgres's `json` or `jsonb`, after domains. */
-function isJson({ base: [schema, name] }: Column): boolean {
+/** The type two values compare as, `a` the left one's: `undefined` when it isn't known. */
+function commonType(a: ValueType, b: ValueType): ValueType | undefined {
+  if (!isOneFamily(a.base, b.base)) return undefined
+  return { ...a, collation: collationOf(a.collation, b.collation) }
+}
+
+/** Whether `type` is Postgres's `json` or `jsonb`, after domains. */
+function isJson({ base: [schema, name] }: ValueType): boolean {
   return schema === 'pg_catalog' && (name === 'json' || name === 'jsonb')
 }
 
-/** What `->> key` gives of a `json` or `jsonb` value in its text form: a string member's value, `null` for a missing or
- *  `null` member; `undefined` for another member, whose text Postgres prints its own way, or a value not an object.
- *  Like Postgres, it takes the last of duplicate keys. */
-function memberText(text: string, key: string): string | null | undefined {
-  let value: unknown
-  try {
-    value = JSON.parse(text)
-  } catch {
-    return undefined
-  }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
-  const member = Object.hasOwn(value, key) ? (value as Record<string, unknown>)[key] : null
-  return member === null || typeof member === 'string' ? member : undefined
+/** Whether `type` is one of `TEXT_TYPES`. */
+function isText({ base }: ValueType): boolean {
+  return TEXT_TYPES.has(base.join('.'))
 }
 
-/** The `text` `->>` gives, of the database's collation: equal values are the same text, and their order isn't known. */
-const MEMBER_TEXT: Column = {
-  name: '->>',
-  category: 'S',
-  type: 'text',
-  sqlType: 'pg_catalog.text',
-  base: ['pg_catalog', 'text'],
-  orderableText: false,
-  deterministic: true,
-  generated: false,
+function isInteger({ base: [, name] }: ValueType): boolean {
+  return INTEGER_TYPES.has(name)
 }
 
 /** The text Postgres receives for a bound parameter, or `undefined` when it isn't a plain scalar. */
@@ -190,11 +232,6 @@ function paramText(value: unknown): string | null | undefined {
   if (typeof value === 'boolean') return value ? 'true' : 'false'
   if (value instanceof Date) return Number.isNaN(value.getTime()) ? undefined : value.toISOString()
   return undefined
-}
-
-/** `text` with its ASCII letters in lower case, as SQLite compares names and `NOCASE` values. */
-function foldAscii(text: string): string {
-  return text.replace(/[A-Z]/g, (c) => c.toLowerCase())
 }
 
 // Different text means different values only for types whose text form is canonical.
@@ -208,6 +245,12 @@ function compareOrdered<T extends string | number | bigint>(
 ): -1 | 0 | 1 | undefined {
   if (a === undefined || b === undefined) return undefined
   return a < b ? -1 : a > b ? 1 : 0
+}
+
+/** `undefined` for a value the enum got since. */
+function positionIn(labels: readonly string[] | undefined, label: string): number | undefined {
+  const position = labels?.indexOf(label)
+  return position === -1 ? undefined : position
 }
 
 function compareCodePoints(a: string, b: string): -1 | 1 {
@@ -243,7 +286,9 @@ function numberKey(text: string): string | undefined {
   const m = DECIMAL.exec(text)
   if (m) return isZero(m) ? '0' : `${m[1] === '-' ? '-' : ''}${m[2] || '0'}${m[3] ? `.${m[3]}` : ''}`
   const n = finiteNumber(text)
-  return n === undefined ? undefined : String(n)
+  if (n === undefined) return undefined
+  // Every digit of a whole number, as a type of exact numbers writes it.
+  return Number.isInteger(n) ? String(BigInt(n)) : String(n)
 }
 
 function compareNumbers(a: string, b: string): -1 | 0 | 1 | undefined {

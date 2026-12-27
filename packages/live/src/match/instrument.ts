@@ -6,7 +6,7 @@ export { instrument, SEED_LIMIT }
 import type { Column, Table } from '../core/catalog.js'
 import { quote, type Node } from '../core/tree.js'
 import { assert } from '../util/assert.js'
-import type { ValueSource } from './condition.js'
+import type { Value } from './values.js'
 import type {
   Alias,
   Correlation,
@@ -19,6 +19,7 @@ import type {
   ScopedJoin,
   ScopedRead,
 } from './readShape.js'
+import { sqlOf } from './filters.js'
 import { analyzeTally } from './tallyShape.js'
 
 const SEED_LIMIT = 100
@@ -41,8 +42,7 @@ function resultKeys(read: ScopedRead, rows: NonNullable<ScopedRead['rows']>): Re
     if (known !== -1) return known
     return hiddenColumns.push({ expression, column }) - 1
   }
-  const hidden = (alias: Scoped, column: Column) =>
-    add(dialect.text(`${quote(alias.name)}.${quote(column.name)}`, column), column)
+  const hidden = (alias: Scoped, column: Column) => add(dialect.text(sqlOf(alias, column), column), column)
   const correlation = ({ column, parent, parentColumn }: ScopedCorrelation): Correlation => ({
     column,
     parentColumn,
@@ -52,7 +52,7 @@ function resultKeys(read: ScopedRead, rows: NonNullable<ScopedRead['rows']>): Re
   const join = ({ column, partner, partnerColumn }: ScopedJoin): { partner: Scoped; join: Join } => {
     if (partner.role !== 'top') return { partner, join: { column, partnerColumn, hidden: undefined, seed: undefined } }
     const joinHidden = hidden(partner, partnerColumn)
-    const routes = partner.routes.filter((r) => !r.derived)
+    const routes = partner.isView ? [] : partner.routes.filter((r) => !r.derived)
     const seed = routes.length > 0 ? add(seedOf(partner, partnerColumn, routes, read)) : undefined
     if (seed !== undefined) seeds.add(seed)
     return { partner, join: { column, partnerColumn, hidden: joinHidden, seed } }
@@ -63,7 +63,7 @@ function resultKeys(read: ScopedRead, rows: NonNullable<ScopedRead['rows']>): Re
     // A function of the distinct columns: it leaves which rows are distinct as it was.
     const [alias] = read.aliases
     assert(alias)
-    const partition = rows.distinct.map((c) => `${quote(alias.name)}.${quote(c.name)}`).join(', ')
+    const partition = rows.distinct.map((column) => sqlOf(alias, column)).join(', ')
     distinct = {
       columns: rows.distinct.map((column) => ({ column, hidden: hidden(alias, column) })),
       countHidden: add(dialect.text(`count(*) OVER (PARTITION BY ${partition})`)),
@@ -110,10 +110,10 @@ function resultKeys(read: ScopedRead, rows: NonNullable<ScopedRead['rows']>): Re
       aliases.set(alias, { ...of, role: 'anti', correlation })
     } else aliases.set(alias, { ...of, role: 'other' })
   }
-  const sort = rows.sort?.map(({ alias, column, descending, nullsFirst }) => {
-    const sorted = aliases.get(alias)
-    assert(sorted)
-    return { alias: sorted, column, descending, nullsFirst, hidden: hidden(alias, column) }
+  const sort = rows.sort?.map((key) => {
+    const alias = aliases.get(key.alias)
+    assert(alias)
+    return { ...key, alias, reads: key.reads.map((column) => ({ column, hidden: hidden(key.alias, column) })) }
   })
   const shape: ReadShape = {
     aliases: [...aliases.values()],
@@ -176,7 +176,7 @@ function seedOf(alias: Scoped, column: Column, routes: Route[], read: ScopedRead
     assert(operand)
     return operand.expression
   }
-  const value = (source: ValueSource) => (source.kind === 'operand' ? expressionOf(source.index) : 'NULL')
+  const value = (source: Value) => (source.kind === 'operand' ? expressionOf(source.index) : 'NULL')
   const where = routes.map((route) =>
     route.kind === 'anyOf'
       ? `${name}.${quote(route.column.name)} = ANY(${expressionOf(route.anyOf)})`

@@ -58,12 +58,12 @@ function parseWith(parser: Parser, text: string): Ast[] | null {
 // ── SQL of SQLite's that sqlparser-rs doesn't read ──
 
 /** Words (`*`: any token), how the parser reads what they mean to the matcher, and the words after them that make them
- *  mean something else. A `GLOB`, a window's frame and an index hint change nothing the matcher tells. */
+ *  mean something else. A window's frame and an index hint change nothing the matcher tells. SQLite has no `RLIKE`. */
 const SPELLINGS: { words: string[]; as: string; unlessNext?: string[] }[] = [
   { words: ['is', 'not'], as: 'IS DISTINCT FROM', unlessNext: ['null', 'true', 'false', 'distinct'] },
   { words: ['is'], as: 'IS NOT DISTINCT FROM', unlessNext: ['null', 'true', 'false', 'distinct', 'not'] },
   { words: ['isnull'], as: 'IS NULL' },
-  { words: ['not', 'glob'], as: 'GLOB' },
+  { words: ['not', 'glob'], as: 'NOT RLIKE' },
   { words: ['not', 'regexp'], as: 'REGEXP' },
   { words: ['not', 'match'], as: 'MATCH' },
   { words: ['as', 'materialized'], as: 'AS' },

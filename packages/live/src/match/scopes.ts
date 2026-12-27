@@ -13,6 +13,7 @@ import {
   referencesAll,
   resolveColumn,
   sortExpressions,
+  sqlOf,
   usingEquality,
   type Filter,
 } from './filters.js'
@@ -37,16 +38,8 @@ type FromItems = {
 
 /** Returns the scope of a plain `SELECT … FROM`, `undefined` for a set operation or `VALUES`. */
 function analyzeSelect(stmt: Node, parent: Scope | undefined, analysis: Analysis, flags: Flags): Scope | undefined {
-  const scope: Scope = {
-    parent,
-    aliases: new Map(),
-    opaque: new Set(),
-    lineages: new Map(),
-    ctes: new Set(),
-    outputOnly: flags.outputOnly,
-    edges: [],
-  }
-  analyzeCtes(stmt, scope, analysis)
+  const { outputOnly } = flags
+  const scope = scopeIn(analyzeCtes(stmt, parent, analysis, { outputOnly }), { outputOnly })
   if (stmt.op && stmt.op !== 'SETOP_NONE') {
     // spellcheck-ignore: `larg` and `rarg` are the parse tree's names
     analyzeSelect(stmt.larg, scope, analysis, { top: false, outputOnly: flags.outputOnly })
@@ -80,16 +73,32 @@ function analyzeSelect(stmt: Node, parent: Scope | undefined, analysis: Analysis
   return scope
 }
 
-/** Analyzes the `WITH` queries in the scope's parent, and names them in the scope. A set operation's `WITH` is its
- *  sides' too. */
-function analyzeCtes(stmt: Node, scope: Scope, analysis: Analysis): void {
-  for (const cte of (stmt.withClause?.ctes ?? []) as Node[]) {
-    const query = cte.CommonTableExpr.ctequery
-    if (query.SelectStmt)
-      analyzeSelect(query.SelectStmt, scope.parent, analysis, { top: false, outputOnly: scope.outputOnly })
-    else readsEverything(analysis)
-    scope.ctes.add(cte.CommonTableExpr.ctename)
+function scopeIn(parent: Scope | undefined, { outputOnly }: { outputOnly: boolean }): Scope {
+  return { parent, aliases: new Map(), opaque: new Set(), lineages: new Map(), outputOnly, edges: [] }
+}
+
+/** The scope around `stmt` with its `WITH` queries in it, each in a scope of its own inside the one before, whose name
+ *  it can use. One that only filters a table is read where it's named (`addTable()`), any other is analyzed here. */
+function analyzeCtes(
+  stmt: Node,
+  parent: Scope | undefined,
+  analysis: Analysis,
+  flags: { outputOnly: boolean },
+): Scope | undefined {
+  const { ctes = [], recursive = false } = stmt.withClause ?? {}
+  let around = parent
+  const queries = (ctes as Node[]).map((cte) => cte.CommonTableExpr as Node)
+  // Each of a `WITH RECURSIVE` can use the name of any, its own too.
+  if (recursive) for (const { ctename } of queries) around = { ...scopeIn(around, flags), cte: { name: ctename } }
+  for (const { ctename, ctequery, aliascolnames } of queries) {
+    const select = ctequery.SelectStmt as Node | undefined
+    const filtersOne = select && !recursive && !aliascolnames?.length && filtersOneTable(select)
+    if (!select) readsEverything(analysis)
+    else if (!filtersOne) analyzeSelect(select, around, analysis, { top: false, ...flags })
+    if (!recursive)
+      around = { ...scopeIn(around, flags), cte: { name: ctename, select: filtersOne ? select : undefined } }
   }
+  return around
 }
 
 /** Adds the tables the functions `stmt` calls read. */
@@ -122,13 +131,32 @@ function analyzeFilter(filter: Filter, scope: Scope, analysis: Analysis, flags: 
 
 /** A null-extended side tested past its join's `ON` (in the `WHERE`, an inner join's `ON`, or the order of a page) may
  *  take the outer rows it attaches to out of the result, or bring them in: its rows are judged by its condition alone,
- *  not by those rows. */
+ *  not by those rows, but for an anti join's (`antiJoin()`). */
 function unpairFilteredSides(from: FromItems): void {
   const tests = pastJoins(from)
   for (const [name, alias] of from.scope.aliases) {
     const has = (column: string) => column === name || alias.table.column.has(column)
-    if (alias.nullable && alias.role === 'top' && mayUse(tests, name, has)) alias.role = 'other'
+    if (!alias.nullable || alias.role !== 'top') continue
+    const testing = tests.filter((test) => mayUse([test], name, has))
+    if (testing.length === 0) continue
+    alias.role = 'other'
+    const edge = antiJoin(alias, testing, from)
+    if (edge) filters(edge, 'anti', from.scope)
   }
+}
+
+/** `a LEFT JOIN b ON b.x = a.y AND … WHERE b.z IS NULL`, `z` a column no row of `b` has a `NULL` in, or `x`: as
+ *  `NOT EXISTS (SELECT … FROM b WHERE b.x = a.y AND …)`. Returns `b.x = a.y`. */
+function antiJoin(alias: Scoped, tests: (Node | undefined)[], { scope, filters }: FromItems): Edge | undefined {
+  const [edge, ...others] = scope.edges.filter((e) => e.alias === alias)
+  const on = filters.filter((filter) => filter.nullableOnly?.includes(alias)).map((filter) => filter.conjunct)
+  if (!edge || others.length > 0 || outerReferences(on, scope, [alias]) !== 1) return undefined
+  const isNull = tests.every((test) => {
+    if (test?.NullTest?.nulltesttype !== 'IS_NULL' || !test.NullTest.arg.ColumnRef) return false
+    const found = resolveColumn(test.NullTest.arg, scope)
+    return found?.alias === alias && (found.column === edge.column || found.column.notNull)
+  })
+  return isNull ? edge : undefined
 }
 
 /** What tests the rows past their joins' `ON`: the `WHERE`, an inner join's `ON`, and the order of a page. */
@@ -216,9 +244,13 @@ function addFromItem(item: Node, nullable: boolean, from: FromItems): Scoped[] {
 }
 
 /** A table, a view read as its table, or a CTE (whose columns are unknown here). */
-function addTable(rv: RangeVar, nullable: boolean, { scope, analysis, flags }: FromItems): Scoped[] {
+function addTable(rv: RangeVar, nullable: boolean, from: FromItems): Scoped[] {
+  const { scope, analysis, flags } = from
   const name = rv.alias?.aliasname ?? rv.relname
-  if (!rv.schemaname && isCte(rv.relname, scope)) {
+  const cte = rv.schemaname ? undefined : cteNamed(rv.relname, scope)
+  if (cte) {
+    const lineage = cte.select && pullUp(cte.select, cte.around, analysis, { top: false, outputOnly: flags.outputOnly })
+    if (lineage && !rv.alias?.colnames) return addLineage(name, lineage, nullable, from)
     scope.opaque.add(name)
     return []
   }
@@ -238,7 +270,10 @@ function addTable(rv: RangeVar, nullable: boolean, { scope, analysis, flags }: F
     return []
   }
   const view = viewLineage(table, analysis, flags)
-  if (view) return addLineage(name, view, nullable, scope)
+  if (view) {
+    view.alias.isView = true
+    return addLineage(name, view, nullable, from)
+  }
   addAlsoReads(table, analysis)
   const alias: Scoped = {
     name,
@@ -266,11 +301,16 @@ function viewLineage(table: Table, analysis: Analysis, flags: Flags): Lineage | 
   return lineage
 }
 
-/** A view or a subquery read as its table, named `name` in `scope`. */
-function addLineage(name: string, lineage: Lineage, nullable: boolean, scope: Scope): Scoped[] {
-  lineage.alias.nullable = nullable
+/** A view, a `WITH` query or a subquery read as its table, named `name`: its rows are the outer rows' as the table's
+ *  would be, when it lists what tells them apart. */
+function addLineage(name: string, lineage: Lineage, nullable: boolean, { scope, flags }: FromItems): Scoped[] {
+  const { alias, columns } = lineage
   scope.lineages.set(name, lineage)
-  return [lineage.alias]
+  alias.nullable = nullable
+  alias.name = name
+  alias.listedAs = new Map([...columns].map(([listed, column]) => [column.name, listed]))
+  if (flags.top && !nullable && alias.table.primaryKey.every((key) => alias.listedAs?.has(key))) alias.role = 'top'
+  return [alias]
 }
 
 /** A join's sides; its `ON` and `USING` conditions filter both sides' rows, or the null-extended side's alone. */
@@ -347,7 +387,7 @@ function addSubselect(sub: Node, nullable: boolean, from: FromItems): Scoped[] {
       top: false,
       outputOnly: flags.outputOnly,
     })
-    if (lineage) return addLineage(sub.alias.aliasname, lineage, nullable, scope)
+    if (lineage) return addLineage(sub.alias.aliasname, lineage, nullable, from)
     scope.opaque.add(sub.alias.aliasname)
     return []
   }
@@ -414,9 +454,11 @@ function pullUp(select: Node, parent: Scope | undefined, analysis: Analysis, fla
   return { alias, columns }
 }
 
-function isCte(name: string, scope: Scope): boolean {
-  for (let s: Scope | undefined = scope; s; s = s.parent) if (s.ctes.has(name)) return true
-  return false
+/** The `WITH` query `name` means in `scope`, and the scope around it. */
+function cteNamed(name: string, scope: Scope): { select?: Node | undefined; around: Scope | undefined } | undefined {
+  for (let s: Scope | undefined = scope; s; s = s.parent)
+    if (s.cte?.name === name) return { select: s.cte.select, around: s.parent }
+  return undefined
 }
 
 // ── Subqueries filtering the outer rows ──
@@ -457,7 +499,7 @@ function analyzeIn(sublink: Node, scope: Scope, analysis: Analysis, flags: Flags
   if (!text) return
   // The subquery's column is named as Postgres and SQLite name a column reference's.
   const name = quote(target.ResTarget.name ?? listed.column.name)
-  const value = `${quote(outer.alias.name)}.${quote(outer.column.name)}`
+  const value = sqlOf(outer.alias, outer.column)
   const edge = { alias: child.alias, column: listed.column, other: outer.alias, otherColumn: outer.column }
   const countQuery = `(SELECT CAST(count(*) AS TEXT) FROM ${text} AS "__live_e" WHERE ${value} = "__live_e".${name})`
   if (counted(edge, countQuery, scope)) deriveRoutes([edge])
@@ -492,7 +534,7 @@ function counted(edge: Edge, countQuery: string, scope: Scope): boolean {
  *  read's result. */
 function filters(edge: Edge, role: 'exists' | 'anti', scope: Scope): boolean {
   const { alias: child, column, other, otherColumn } = edge
-  if (scope.aliases.get(other.name) !== other || other.role !== 'top' || other.nullable) return false
+  if (!ownAliases(scope).includes(other) || other.role !== 'top' || other.nullable) return false
   child.role = role
   child.correlations.push({ column, parent: other, parentColumn: otherColumn })
   return true
@@ -505,15 +547,15 @@ function isInSubquery(sublink: Node | undefined): boolean {
   return operator.length === 0 || (operator.length === 1 && operator[0] === '=')
 }
 
-/** How many column references in `node` don't belong to `scope`'s own tables; `Infinity` when one can't be told. */
-function outerReferences(node: unknown, scope: Scope): number {
+/** How many column references in `node` don't belong to `own`, tables of `scope`; `Infinity` when one can't be told. */
+function outerReferences(node: unknown, scope: Scope, own = [...scope.aliases.values()]): number {
   let count = 0
   walk(node, (key, value) => {
     if (key === 'SubLink') count = Infinity
     if (key !== 'ColumnRef') return
     const found = resolveColumn({ ColumnRef: value }, scope)
     if (!found) count = Infinity
-    else if (scope.aliases.get(found.alias.name) !== found.alias) count++
+    else if (!own.includes(found.alias)) count++
   })
   return count
 }

@@ -1,7 +1,7 @@
 export { Lowering, identifier, objectName, lastName, variant, writeTarget, CannotLower, AGGREGATES }
 
-import { comparison, type Node } from '../../core/tree.js'
-import { foldAscii } from '../../core/types.js'
+import { comparison, walk, type Node } from '../../core/tree.js'
+import { foldAscii } from '../../core/collation.js'
 import { assert } from '../../util/assert.js'
 import type { Ast, Parsed, Span } from './parser.js'
 
@@ -13,9 +13,9 @@ class CannotLower extends Error {}
 
 /**
  * Lowers a SQLite query, as sqlparser-rs reads it, into the Postgres parse tree the matcher reads (`SelectStmt`). A
- * construct maps to the Postgres node that means the same, and one whose meaning differs (`GLOB`, a cast, scalar
- * `max(a, b)`, …) to a call of a function the catalog doesn't know, which the matcher can't evaluate: its column
- * references still count as read. Any other construct throws `CannotLower`.
+ * construct maps to the Postgres node that means the same, and one whose meaning differs (a cast, scalar `max(a, b)`,
+ * …) to a call of a function the catalog doesn't know, which the matcher can't evaluate: its column references still
+ * count as read. Any other construct throws `CannotLower`.
  *
  * | SQLite | Postgres node | Why it means the same |
  * |---|---|---|
@@ -232,7 +232,8 @@ class Lowering {
         return comparison(kindOf, '=', this.expression(value[0]), this.expression(value[1]))
       }
       case 'InList': {
-        const items = (value.list as Ast[]).map((e) => this.expression(e))
+        // SQLite compares each as `+item`: a column's value without its affinity or collation.
+        const items = (value.list as Ast[]).map((e) => withoutAffinity(this.expression(e)))
         return comparison('AEXPR_IN', value.negated ? '<>' : '=', this.expression(value.expr), { List: { items } })
       }
       case 'InSubquery': {
@@ -257,30 +258,52 @@ class Lowering {
       case 'Cast':
         return this.unknown('cast', [value.expr])
       case 'Collate':
-        return this.unknown('collate', [value.expr])
+        return {
+          CollateClause: {
+            arg: this.expression(value.expr),
+            collname: [{ String: { sval: lastName(value.collation) } }],
+          },
+        }
       case 'Case':
-        return this.unknown('case', casePartsOf(value))
+        return this.case(value)
       case 'Tuple':
         return { RowExpr: { args: (value as Ast[]).map((e) => this.expression(e)) } }
+      // `NOT GLOB`, as the parser reads it.
       case 'RLike':
-        return this.unknown('regexp', [value.expr, value.pattern])
+        return not(callOf('glob', [this.expression(value.expr), this.expression(value.pattern)]))
+      case 'Trim':
+        return callOf('trim', this.expressions([value.expr, ...(value.trim_characters ?? [])]))
+      case 'Substring':
+        return callOf('substr', this.expressions([value.expr, value.substring_from, value.substring_for]))
+      case 'Ceil':
+      case 'Floor':
+        return callOf(kind.toLowerCase(), [this.expression(value.expr)])
       default:
         throw new CannotLower(kind)
     }
+  }
+
+  /** Those of `list` the statement has. */
+  private expressions(list: (Ast | null | undefined)[]): Node[] {
+    return list.flatMap((expr) => (expr ? this.expression(expr) : []))
   }
 
   private unary(value: Ast): Node {
     if (value.op === 'Not') return not(this.expression(value.expr))
     const number = value.expr.Value?.value?.Number
     if (value.op === 'Minus' && number) return this.number(`-${number[0]}`)
+    if (value.op === 'Minus') return comparison('AEXPR_OP', '-', undefined, this.expression(value.expr))
     return this.unknown(value.op, [value.expr])
   }
 
   private like(value: Ast): Node {
     if (value.any) throw new CannotLower('like any')
-    // `LIKE p ESCAPE e`: the pattern is a call the matcher doesn't evaluate.
+    // As Postgres's parser reads `LIKE p ESCAPE e`.
     const pattern = value.escape_char
-      ? this.unknown('like_escape', [value.pattern, value.escape_char])
+      ? callOf(
+          'like_escape',
+          [value.pattern, value.escape_char].map((e) => this.expression(e)),
+        )
       : this.expression(value.pattern)
     return comparison('AEXPR_ILIKE', value.negated ? '!~~*' : '~~*', this.expression(value.expr), pattern)
   }
@@ -314,9 +337,21 @@ class Lowering {
   private binary({ left, op, right }: Ast): Node {
     if (op === 'And' || op === 'Or')
       return { BoolExpr: { boolop: `${op.toUpperCase()}_EXPR`, args: [this.expression(left), this.expression(right)] } }
-    const operator = COMPARISONS[op]
+    const operator = OPERATORS[op]
     if (operator) return comparison('AEXPR_OP', operator, this.expression(left), this.expression(right))
+    if (op === 'Glob') return callOf('glob', [this.expression(left), this.expression(right)])
     return this.unknown(op, [left, right])
+  }
+
+  private case({ operand, conditions, else_result }: Ast): Node {
+    const whens = (conditions as Ast[]).map(({ condition, result }) => ({
+      CaseWhen: { expr: this.expression(condition), result: this.expression(result) },
+    }))
+    return caseOf({
+      ...(operand && { arg: this.expression(operand) }),
+      args: whens,
+      ...(else_result && { defresult: this.expression(else_result) }),
+    })
   }
 
   private function(call: Ast): Node {
@@ -366,22 +401,20 @@ class Lowering {
           return arg.Unnamed.Expr as Ast
         })
     const scalar = (fn === 'max' || fn === 'min') && values.length > 1
-    const call: Node = {
-      funcname: [{ String: { sval: scalar ? `sqlite:${fn}` : (AGGREGATES[fn] ?? fn) } }],
-      args: values.map((v) => this.expression(v)),
-    }
-    if (star) call.agg_star = true
-    return { FuncCall: call }
+    const lowered = values.map((v) => this.expression(v))
+    const expression = EXPRESSIONS.get(fn)?.(lowered)
+    if (expression) return expression
+    const call = callOf(scalar ? `sqlite:${fn}` : (AGGREGATES[fn] ?? fn), lowered)
+    if (star) call.FuncCall.agg_star = true
+    return call
   }
 
   /** A call of a function the catalog doesn't know: the matcher can't evaluate it. */
   private unknown(name: string, args: Ast[]): Node {
-    return {
-      FuncCall: {
-        funcname: [{ String: { sval: `sqlite:${name.toLowerCase()}` } }],
-        args: args.map((a) => this.expression(a)),
-      },
-    }
+    return callOf(
+      `sqlite:${name.toLowerCase()}`,
+      args.map((a) => this.expression(a)),
+    )
   }
 
   private sublink(subLinkType: string, query: Ast, testexpr?: Node): Node {
@@ -422,7 +455,34 @@ const JOINS: Record<string, string> = {
 
 const BOOLEAN_TESTS = { IsTrue: 'IS_TRUE', IsNotTrue: 'IS_NOT_TRUE', IsFalse: 'IS_FALSE', IsNotFalse: 'IS_NOT_FALSE' }
 
-const COMPARISONS: Record<string, string> = { Eq: '=', NotEq: '<>', Lt: '<', LtEq: '<=', Gt: '>', GtEq: '>=' }
+const OPERATORS: Record<string, string> = {
+  Eq: '=',
+  NotEq: '<>',
+  Lt: '<',
+  LtEq: '<=',
+  Gt: '>',
+  GtEq: '>=',
+  Plus: '+',
+  Minus: '-',
+  Multiply: '*',
+  Divide: '/',
+  Modulo: '%',
+  StringConcat: '||',
+  Arrow: '->',
+  LongArrow: '->>',
+}
+
+/** The functions Postgres has expressions of their own for. */
+const EXPRESSIONS = new Map<string, (args: Node[]) => Node>([
+  ['coalesce', (args) => ({ CoalesceExpr: { args } })],
+  ['ifnull', (args) => ({ CoalesceExpr: { args } })],
+  // `nullif(a, b)` compares both without a column's affinity.
+  [
+    'nullif',
+    ([a = NULL, b = NULL]) => caseWhen(comparison('AEXPR_OP', '=', withoutAffinity(a), withoutAffinity(b)), NULL, a),
+  ],
+  ['iif', ([condition, a, b]) => caseWhen(condition, a, b)],
+])
 
 /** SQLite's aggregates the lowering calls by the name of the Postgres aggregate meaning the same. */
 const AGGREGATES: Record<string, string> = {
@@ -434,17 +494,33 @@ const AGGREGATES: Record<string, string> = {
   jsonb_group_object: 'jsonb_object_agg',
 }
 
-function not(node: Node): Node {
-  return { BoolExpr: { boolop: 'NOT_EXPR', args: [node] } }
+function callOf(name: string, args: Node[]): Node {
+  return { FuncCall: { funcname: [{ String: { sval: name } }], args } }
 }
 
-/** A `CASE`'s operand, conditions with their results, and `ELSE`, in order. */
-function casePartsOf(value: Ast): Ast[] {
-  return [
-    ...(value.operand ? [value.operand] : []),
-    ...(value.conditions as Ast[]).flatMap((c) => [c.condition, c.result]),
-    ...(value.else_result ? [value.else_result] : []),
-  ]
+const NULL: Node = { A_Const: { isnull: true } }
+
+function caseWhen(expr: Node | undefined, result: Node | undefined, defresult: Node | undefined): Node {
+  return caseOf({ args: [{ CaseWhen: { expr, result } }], defresult })
+}
+
+/** A `CaseExpr`, unless one of its conditions has a `COLLATE`: SQLite then compares the result under it too. */
+function caseOf(node: Node): Node {
+  let collates = false
+  walk([node.arg, node.args.map((when: Node) => when.CaseWhen.expr)], (key) => {
+    if (key === 'CollateClause') collates = true
+  })
+  return collates ? callOf('sqlite:case', [node.arg, ...node.args, node.defresult].filter(Boolean)) : { CaseExpr: node }
+}
+
+/** `node`'s value alone, compared without the affinity and the collation of a column it names. */
+function withoutAffinity(node: Node): Node {
+  if (node.RowExpr) return { RowExpr: { args: node.RowExpr.args.map(withoutAffinity) } }
+  return node.A_Const || node.ParamRef ? node : callOf('sqlite:value', [node])
+}
+
+function not(node: Node): Node {
+  return { BoolExpr: { boolop: 'NOT_EXPR', args: [node] } }
 }
 
 /** Whether serde wrote a field the statement has: an absent one is `null`, `false` or empty. */

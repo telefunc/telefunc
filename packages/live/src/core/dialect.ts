@@ -2,7 +2,10 @@ export { topLevel, topLevelFromIn, fromClauseIn, parenthesizedIn }
 export type { Dialect, Comparison, Token }
 
 import type { Catalog, Column } from './catalog.js'
+import type { Collation } from './collation.js'
+import type { ScalarFunction } from './functions.js'
 import type { Node } from './tree.js'
+import type { ValueType } from './types.js'
 
 /**
  * What the matcher needs to know of the database's SQL: where to find the parts of a statement's text, and how to
@@ -30,6 +33,12 @@ type Dialect = {
   /** Whether `LIKE` may match differently on each connection: a pattern's value then isn't reused by a read on another
    *  connection. */
   likeVariesByConnection: boolean
+  /** The functions, operators (`||`) and casts (`::date`) the matcher computes itself, by name. */
+  functions: ReadonlyMap<string, ScalarFunction>
+  /** The items of an array from its text form, on a database that has arrays. */
+  itemsOf?(array: string): (string | null)[]
+  /** `COLLATE name`; `undefined` when the matcher doesn't reproduce how it compares. */
+  collate(name: string): Collation | undefined
   /** The text form of `expression`'s value, which the matcher compares (`compareValues()`). A value of `column` the
    *  matcher can't compare as the column's other values comes as another value than text, which it takes as unknown. */
   text(expression: string, column?: Column): string
@@ -53,7 +62,7 @@ type Dialect = {
  *  type. A typed one, a cast or a number, is compared with it only when it has that type: otherwise Postgres compares
  *  both as some other type (a `numeric` column with a `float8` as `float8`), which the matcher doesn't reproduce. */
 type Comparison = {
-  as?: Pick<Column, 'sqlType' | 'base' | 'category'>
+  as?: Pick<ValueType, 'sqlType' | 'base' | 'category'>
   form?: 'pattern' | 'list' | 'nullness' | 'computed'
 }
 

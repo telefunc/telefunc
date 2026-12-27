@@ -1,10 +1,10 @@
-export { resolveColumn, sortExpressions, markReferenced, referencesAll, ownAliases, usingEquality }
+export { resolveColumn, aliasesOf, sqlOf, sortExpressions, markReferenced, referencesAll, ownAliases, usingEquality }
 export { applyFilters, deriveRoutes }
 export type { Filter }
 
 import { getOrCreate } from 'telefunc/__internal'
-import type { Column, Table } from '../core/catalog.js'
-import { comparison, names, unqualifiedName, walk, type Node } from '../core/tree.js'
+import type { Column } from '../core/catalog.js'
+import { comparison, names, quote, unqualifiedName, walk, type Node } from '../core/tree.js'
 import { compareAlike } from '../core/types.js'
 import { allOf, arrayItems, compileCondition, inListCondition } from './condition.js'
 import { isOperand, type Operands } from './operands.js'
@@ -168,6 +168,11 @@ function ownAliases(scope: Scope): Scoped[] {
   return [...scope.aliases.values(), ...[...scope.lineages.values()].map((lineage) => lineage.alias)]
 }
 
+/** `column` of `alias` as the statement can name it. */
+function sqlOf({ name, listedAs }: Scoped, column: Column): string {
+  return `${quote(name)}.${quote(listedAs?.get(column.name) ?? column.name)}`
+}
+
 // ── Joins ──
 
 /** `a.x = b.y` as an edge from each side to the other. */
@@ -209,8 +214,9 @@ function applyFilters(filters: Filter[], scope: Scope, operands: Operands): Edge
     // An equality of two tables' columns is their join. Any other conjunct tests each of its tables' rows as true for
     // some values of the other tables' columns: `(a.x = 1 AND b.y = 2) OR a.x = 3` holds only for `a.x` 1 or 3.
     if (equalities.length > 0) continue
-    for (const alias of aliasesOf(conjunct, scope))
-      if (own(alias)) getOrCreate(ownFilters, alias, () => []).push(conjunct)
+    // One without columns (`WHERE false`) holds for every row, or for none.
+    const tested = hasColumn(conjunct) ? aliasesOf(conjunct, scope) : ownAliases(scope)
+    for (const alias of tested) if (own(alias)) getOrCreate(ownFilters, alias, () => []).push(conjunct)
   }
   for (const alias of ownAliases(scope)) {
     const conjuncts = ownFilters.get(alias) ?? []
@@ -228,9 +234,18 @@ function applyFilters(filters: Filter[], scope: Scope, operands: Operands): Edge
 }
 
 function hasSublink(node: Node): boolean {
+  return holds(node, 'SubLink')
+}
+
+function hasColumn(node: Node): boolean {
+  return holds(node, 'ColumnRef')
+}
+
+/** Whether `node` is of `kind`, or holds one. */
+function holds(node: Node, kind: string): boolean {
   let found = false
   walk(node, (key) => {
-    if (key === 'SubLink') found = true
+    if (key === kind) found = true
   })
   return found
 }

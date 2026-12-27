@@ -2,7 +2,9 @@ export { accessAnswered, accessOf, callsVolatile, isRowsRead, readsOfCalls, writ
 export type { Access, AccessRow, Catalog, RoleAccess, Column, Table, ForeignKey, Write, Written }
 
 import type { Dialect } from './dialect.js'
+import type { Constants } from './functions.js'
 import { isAggregateCall, names, walk, type Node, type RangeVar } from './tree.js'
+import type { ValueType } from './types.js'
 import type { TableSet } from './vocabulary.js'
 
 /** The kinds of write that fire a table's triggers and rules. */
@@ -20,29 +22,12 @@ type Access = { readable: 'table' | 'columns' | undefined; rowSecurity: boolean 
  *  tables from. */
 type RoleAccess = { tables: ReadonlyMap<string, Access>; schemas: ReadonlySet<string> }
 
-type Column = {
+type Column = ValueType & {
   name: string
-  /** `pg_type.typcategory`: N numeric, S string, B boolean, D date/time, U user-defined, E enum, ... */
-  category: string
-  type: string
-  /** Its type as SQL, schema-qualified, without modifiers (`pg_catalog.bpchar`): what an untyped value compared
-   *  with it is read as. */
-  sqlType: string
-  /** Its type after domains, through domains over domains, `[schema, name]` (`['pg_catalog', 'numeric']`): a typed
-   *  operand, a cast or a number, is compared with it only when it has this type after domains too. */
-  base: readonly [schema: string, name: string]
-  /** A `char(n)`'s `n`. Postgres pads its values with spaces to that length, and their text form drops the padding. */
-  charLength?: number
-  /** Text order is reproducible in JavaScript only under the `C` (or `POSIX`) collation. */
-  orderableText: boolean
-  /** A nondeterministic collation can call different strings equal. */
-  deterministic: boolean
-  /** Text compares as if its ASCII letters were lower case (SQLite's `NOCASE`). */
-  fold?: 'ascii'
   /** Its collation, as SQL names it: every text column has one. */
-  collation?: string
-  /** Postgres: the lower case of `I` is `ı` in its locale (a Turkish one), so `ILIKE` tells `I` from `i`. */
-  dotlessI?: true
+  collationName?: string
+  /** No row has a `NULL` there. */
+  notNull: boolean
   /** Computed from the row's other columns (`GENERATED ALWAYS AS`): an `UPDATE` changes it without assigning it. */
   generated: boolean
 }
@@ -115,6 +100,7 @@ type Catalog = {
   access: Map<string, Access>
   schemas: ReadonlySet<string>
   serverVersion: number
+  constants: Constants
   tables: Map<string, Table>
   /** User-defined functions: a statement calling one may read any table (but those `functionReads` names), and write
    *  any table when it's one of `writingFunctions`. */

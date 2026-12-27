@@ -5,6 +5,7 @@ export type { Cascade }
 
 import { union, type Column, type ForeignKey, type Table, type Write, type Written, type Catalog } from './catalog.js'
 import { assert } from '../util/assert.js'
+import { sameEquality } from './collation.js'
 import { quote } from './tree.js'
 import { HIDDEN_PREFIX, type TableSet } from './vocabulary.js'
 
@@ -134,10 +135,10 @@ const CASCADE_DEPTH = 4
  *  compare two columns of different collations without one. */
 function collationOfKey(key: ForeignKey, child: Table, parent: Table): string {
   const [column, parentColumn] = columnsOfKey(key, child, parent)
-  if (column.collation === parentColumn.collation) return ''
-  const own = column.deterministic && parentColumn.deterministic && column.fold === parentColumn.fold
-  const collation = own ? column.collation : parentColumn.collation
-  return collation === undefined ? '' : ` COLLATE ${collation}`
+  if (column.collationName === parentColumn.collationName) return ''
+  const isOwn = parentColumn.collation.deterministic && sameEquality(column.collation, parentColumn.collation)
+  const { collationName } = isOwn ? column : parentColumn
+  return collationName === undefined ? '' : ` COLLATE ${collationName}`
 }
 
 /** The column of a key of one column, and the one it references. */

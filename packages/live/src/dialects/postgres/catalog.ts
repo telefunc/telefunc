@@ -17,10 +17,12 @@ import {
 } from '../../core/catalog.js'
 import { tablesChangedBy, WRITES_OF_ANY_KIND } from '../../core/effects.js'
 import { assert } from '../../util/assert.js'
+import type { Collation } from '../../core/collation.js'
 import { names, quote, tablesIn, walk, type Node, type RangeVar } from '../../core/tree.js'
 import type { TableSet } from '../../core/vocabulary.js'
 import { ACCESS_ROWS, USABLE_SCHEMAS } from './access.js'
 import { POSTGRES } from './dialect.js'
+import { postgresConstants } from './functions.js'
 import { loadParser, parseStatements } from './sql.js'
 
 type CatalogRow = {
@@ -30,8 +32,12 @@ type CatalogRow = {
   schemas: string[]
   searchPath: string[]
   serverVersion: number
-  cOrdering: boolean
-  dotlessI: boolean
+  encoding: string
+  /** Where its own collation comes from: `c` (libc), `i` (ICU) or `b` (built in). */
+  provider: string
+  collate: string
+  locale: string
+  lowerI: string
   functions: FunctionRow[]
   volatileFunctions: string[]
   setReturningFunctions: string[]
@@ -50,12 +56,19 @@ type CatalogRow = {
       sqlType: string,
       collation: string,
       deterministic: boolean,
+      notNull: boolean,
       generated: boolean,
       baseSchema: string,
       baseName: string,
       typmod: number,
       collationSchema: string | null,
+      /** As the database's (`CatalogRow.provider`), or `d` for its own collation. */
+      provider: string | null,
       locale: string | null,
+      /** The type of an array's elements. */
+      element: [category: string, type: string, sqlType: string, schema: string] | null,
+      /** An enum's values, in their order. */
+      labels: string[] | null,
     ][]
     primaryKey: string[] | null
     policies: string[] | null
@@ -116,9 +129,11 @@ select json_build_object(
   'schemas', (${USABLE_SCHEMAS}),
   'searchPath', current_schemas(false),
   'serverVersion', current_setting('server_version_num')::int,
-  'cOrdering', (select coalesce(to_jsonb(d) ->> 'datlocprovider', 'c') in ('c', 'b') and datcollate in ('C', 'POSIX')
-    from pg_database d where datname = current_database()),
-  'dotlessI', lower('I') <> 'i',
+  'encoding', pg_encoding_to_char(d.encoding),
+  'provider', coalesce(to_jsonb(d) ->> 'datlocprovider', 'c'),
+  'collate', d.datcollate,
+  'locale', coalesce(to_jsonb(d) ->> 'datlocale', to_jsonb(d) ->> 'daticulocale', d.datctype),
+  'lowerI', lower('I'),
   'functions', (select coalesce(json_agg(json_build_object('name', p.proname, 'writing', ${WRITING},
       'defaults', pg_get_expr(p.proargdefaults, 0), 'argumentNames', p.proargnames, 'argumentModes', p.proargmodes,
       'inputCount', p.pronargs, 'variadic', p.provariadic <> 0, 'language', l.lanname,
@@ -148,9 +163,13 @@ select json_build_object(
     'rls', c.relrowsecurity,
     'columns', (select coalesce(json_agg(json_build_array(a.attname, t.typcategory, t.typname,
         quote_ident(tn.nspname) || '.' || quote_ident(t.typname), coalesce(co.collname, ''),
-        coalesce(co.collisdeterministic, true), a.attgenerated <> '', bn.nspname, bt.typname,
-        case when t.typtype = 'd' then db.typmod else a.atttypmod end, cn.nspname,
-        coalesce(to_jsonb(co) ->> 'colllocale', to_jsonb(co) ->> 'colliculocale', co.collctype)) order by a.attnum), '[]')
+        coalesce(co.collisdeterministic, true), a.attnotnull, a.attgenerated <> '', bn.nspname, bt.typname,
+        case when t.typtype = 'd' then db.typmod else a.atttypmod end, cn.nspname, co.collprovider,
+        coalesce(to_jsonb(co) ->> 'colllocale', to_jsonb(co) ->> 'colliculocale', co.collctype),
+        (select json_build_array(e.typcategory, e.typname, quote_ident(en.nspname) || '.' || quote_ident(e.typname), en.nspname)
+          from pg_type e join pg_namespace en on en.oid = e.typnamespace where bt.typcategory = 'A' and e.oid = bt.typelem),
+        (select json_agg(e.enumlabel order by e.enumsortorder) from pg_enum e where e.enumtypid = bt.oid)
+        ) order by a.attnum), '[]')
       from pg_attribute a join pg_type t on t.oid = a.atttypid join pg_namespace tn on tn.oid = t.typnamespace
       left join domain_bases db on db.oid = t.oid join pg_type bt on bt.oid = coalesce(db.base, t.oid)
       join pg_namespace bn on bn.oid = bt.typnamespace
@@ -187,7 +206,7 @@ select json_build_object(
         and d.refclassid = 'pg_class'::regclass and d.refobjid = c.oid and d.refobjsubid = 0)
   )), '[]') from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where c.relkind in ('r', 'p', 'v', 'm', 'f') and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname !~ '^pg_toast')
-)::text as catalog`
+)::text as catalog from pg_database d where d.datname = current_database()`
 
 // `pg_trigger.tgtype` bits
 const TRIGGER_ROW = 1
@@ -302,6 +321,7 @@ async function loadCatalog(query: (text: string) => Promise<string>): Promise<Ca
     access: accessOf(row.access),
     schemas: new Set(row.schemas),
     serverVersion: row.serverVersion,
+    constants: postgresConstants(ownCollation(row)),
     tables,
     functions: new Set(row.functions.map((f) => f.name)),
     writingFunctions,
@@ -407,29 +427,60 @@ function overloadsOf(functions: FunctionRow[]): {
 }
 
 function columnOf(row: CatalogRow['tables'][number]['columns'][number], database: CatalogRow): Column {
-  const [name, category, type, sqlType, collation, deterministic, generated, baseSchema, baseName, ...rest] = row
-  const [typmod, collationSchema, locale] = rest
+  const [name, category, type, sqlType, collation, deterministic, notNull, generated, ...rest] = row
+  const [baseSchema, baseName, typmod, collationSchema, provider, locale, element, labels] = rest
+  const isDefault = collationSchema === null || provider === 'd'
   const column: Column = {
     name,
     category,
     type,
     sqlType,
     base: [baseSchema, baseName],
-    deterministic,
-    orderableText: ['C', 'POSIX', 'ucs_basic'].includes(collation) || (collation === 'default' && database.cOrdering),
+    collation: isDefault
+      ? { ...ownCollation(database), deterministic }
+      : {
+          source: 'implicit',
+          orderable: provider === 'b' || C_LOCALES.has(locale ?? ''),
+          deterministic,
+          casing: casingOf(locale ?? '', provider, database),
+        },
+    notNull,
     generated,
   }
   // A `char(n)`'s modifier is `n` plus a 4-byte header.
   if (baseName === 'bpchar' && typmod >= 4) column.charLength = typmod - 4
-  if (collationSchema !== null) column.collation = `${quote(collationSchema)}.${quote(collation)}`
-  // The database's own collation has no locale of its own; nor has a `json` column, whose members are of that collation.
-  if (locale === null ? database.dotlessI : DOTLESS_I_LOCALES.test(locale)) column.dotlessI = true
+  if (collationSchema !== null) column.collationName = `${quote(collationSchema)}.${quote(collation)}`
+  if (labels) column.labels = labels
+  if (element) {
+    const [category, type, sqlType, schema] = element
+    column.element = { ...column, category, type, sqlType, base: [schema, type] }
+  }
   return column
 }
 
-/** The locales in which the lower case of `I` is `ı`: Turkish and Azerbaijani, and those glibc and Windows derive from
- *  them. */
-const DOTLESS_I_LOCALES = /^(az|crh|ku|tr|tt|turkish)/i
+/** The database's own collation. */
+function ownCollation(database: CatalogRow): Collation {
+  const { provider, collate, locale, lowerI } = database
+  const orderable = provider === 'b' || (provider === 'c' && C_LOCALES.has(collate))
+  const casing = lowerI === 'ı' ? 'tr' : casingOf(locale, provider, database)
+  return { source: 'default', orderable, deterministic: true, casing }
+}
+
+/** The locales that order texts by their bytes, and change the case of ASCII letters only. */
+const C_LOCALES = new Set(['C', 'POSIX'])
+/** Those in which the lower case of `I` is `ı`: Turkish and Azerbaijani, and those glibc and Windows derive from them. */
+const TURKISH = /^(az|crh|ku|tr|tt|turkish)/i
+const LITHUANIAN = /^lt/i
+
+/** `Collation.casing` of a locale. */
+function casingOf(locale: string, provider: string | null, { encoding }: CatalogRow): Collation['casing'] {
+  if (C_LOCALES.has(locale)) return 'ascii'
+  // Other encodings change each byte's case.
+  if (encoding !== 'UTF8') return undefined
+  // Not every C library has them.
+  if (TURKISH.test(locale)) return provider === 'i' ? 'tr' : undefined
+  return provider === 'i' && LITHUANIAN.test(locale) ? 'lt' : 'en'
+}
 
 /** A table or view as the catalog query tells it, before what names other tables (`loadCatalog()`'s second pass). */
 function tableOf(t: CatalogRow['tables'][number], database: CatalogRow): Table {

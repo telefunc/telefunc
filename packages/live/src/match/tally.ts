@@ -5,10 +5,11 @@ import type { Column } from '../core/catalog.js'
 import { compareValues, keyOf, tupleKey, valueKey, type HiddenValue } from '../core/types.js'
 import { PRECISION_BUDGET, type Row, type Rows } from '../core/vocabulary.js'
 import { assert } from '../util/assert.js'
-import { and, FALSE, isTrue, mayBeTrue, not, NULL, or, satisfies, TRUE, type Truth } from './condition.js'
+import { satisfies } from './condition.js'
 import type { OperandValue } from './operands.js'
 import type { Alias } from './readShape.js'
 import type { ColumnAggregate, Comparison, SetTree, TallyShape } from './tallyShape.js'
+import { and, FALSE, isTrue, mayBeTrue, not, NULL, or, TRUE, UNKNOWN, type Truth } from './truth.js'
 
 /** How many matching rows of `source` have some values (`texts`, the source's columns): at least `lo`, at most `hi`.
  *  A change may be counted already, by the counts query that ran after the read, or not: an insert raises `hi`, a
@@ -25,8 +26,6 @@ type ValueCount = { text: string; isVaried: boolean; lo: number; hi: number }
 
 /** Where a row is counted. */
 type Place = { group: string; entry: string; source: number; texts: (string | null)[] }
-
-const UNKNOWN = TRUE | FALSE | NULL
 
 const INTEGER = /^-?\d+$/
 /** A whole number's text: an integer's, or a REAL's as SQLite prints a bound number (`9.0`), equal to that integer. */

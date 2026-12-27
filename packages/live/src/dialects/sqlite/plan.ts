@@ -4,7 +4,7 @@ import type { Catalog, Table, Written } from '../../core/catalog.js'
 import { alsoWrites, cascadesOf, tablesChangedBy } from '../../core/effects.js'
 import { topLevel, type Token } from '../../core/dialect.js'
 import { quote, sqlString } from '../../core/tree.js'
-import { foldAscii } from '../../core/types.js'
+import { foldAscii } from '../../core/collation.js'
 import { HIDDEN_PREFIX, type TableSet } from '../../core/vocabulary.js'
 import { assert } from '../../util/assert.js'
 import {

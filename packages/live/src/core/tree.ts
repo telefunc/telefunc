@@ -111,7 +111,7 @@ function joined(boolop: 'AND_EXPR' | 'OR_EXPR', args: Node[]): Node {
   return { BoolExpr: { boolop, args } }
 }
 
-function comparison(kind: string, operator: string, lexpr: Node, rexpr: Node): Node {
+function comparison(kind: string, operator: string, lexpr: Node | undefined, rexpr: Node | undefined): Node {
   return { A_Expr: { kind, name: [{ String: { sval: operator } }], lexpr, rexpr } }
 }
 

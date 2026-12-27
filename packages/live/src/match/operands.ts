@@ -1,4 +1,4 @@
-export { Operands, operandValues, isOperand }
+export { Operands, operandValues, isOperand, isConstant }
 export type { Operand, OperandValue }
 
 import type { Catalog } from '../core/catalog.js'
@@ -23,14 +23,16 @@ type Operand = {
  *  array); `undefined` while unknown. */
 type OperandValue = string | null | readonly (string | null)[] | undefined
 
+type OperandCatalog = Pick<Catalog, 'domainBases' | 'dialect' | 'functions' | 'constants'>
+
 /** The operands of one statement, each once. */
 class Operands {
   readonly list: Operand[] = []
   /** Whether a value may differ on another connection: a `LIKE` pattern's (`Dialect.likeVariesByConnection`). */
   private perConnection = false
-  private readonly catalog: Pick<Catalog, 'domainBases' | 'dialect'>
+  readonly catalog: OperandCatalog
 
-  constructor(catalog: Pick<Catalog, 'domainBases' | 'dialect'>) {
+  constructor(catalog: OperandCatalog) {
     this.catalog = catalog
   }
 
@@ -80,12 +82,22 @@ function isOperand(node: Node): boolean {
   return Boolean(node.ParamRef ?? node.A_Const)
 }
 
-/** `node` as SQL, when it's a parameter, a constant or a cast of one; `param` names a parameter. Printed here for both
+/** An operand, or an `ARRAY[…]` of them, cast or not: its value is the same for every row. */
+function isConstant(node: Node): boolean {
+  if (node.TypeCast) return isConstant(node.TypeCast.arg)
+  return isOperand(node) || Boolean(node.A_ArrayExpr?.elements?.every(isOperand))
+}
+
+/** `node` as SQL, when it's a parameter, a constant, an `ARRAY[…]` or a cast of one; `param` names a parameter. Printed here for both
  *  dialects, not by a Postgres deparser (pgsql-deparser): a SQLite statement's tree is lowered into Postgres's nodes,
  *  which a deparser prints as Postgres's SQL (`$1`, `::type`), not SQLite's (`?1`). */
 function sqlOf(node: Node, param: (number: number) => string): string | undefined {
   if (node.ParamRef) return param(node.ParamRef.number)
   if (node.A_Const) return constantSql(node.A_Const)
+  if (node.A_ArrayExpr) {
+    const elements = (node.A_ArrayExpr.elements as Node[]).map((element) => sqlOf(element, param))
+    return elements.includes(undefined) ? undefined : `ARRAY[${elements.join(', ')}]`
+  }
   if (!node.TypeCast) return undefined
   const value = sqlOf(node.TypeCast.arg, param)
   const type = typeSql(node.TypeCast.typeName)

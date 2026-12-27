@@ -3,7 +3,10 @@ export { POSTGRES }
 import type { Catalog, Column } from '../../core/catalog.js'
 import type { Comparison, Dialect } from '../../core/dialect.js'
 import { names, type Node } from '../../core/tree.js'
+import { isOneFamily } from '../../core/types.js'
 import { assert } from '../../util/assert.js'
+import { itemsOf } from './arrays.js'
+import { POSTGRES_FUNCTIONS, postgresCollate } from './functions.js'
 import { fromClauseAt, parenthesizedAt, renumberParams, spliceBytes, statementEnd, topLevelFrom } from './sql.js'
 
 /** Postgres's SQL, read with libpg-query's scanner: offsets are UTF-8 byte offsets. */
@@ -17,6 +20,9 @@ const POSTGRES: Dialect = {
   param: (number) => `$${number}`,
   likeEscape: '\\',
   likeVariesByConnection: false,
+  functions: POSTGRES_FUNCTIONS,
+  itemsOf,
+  collate: postgresCollate,
   text: (expression) => `${expression}::text`,
   jsonArray: (expressions) => `to_json(ARRAY[${expressions.join(', ')}])::text`,
   jsonAgg: (expression) => `coalesce(to_json(array_agg(${expression})), '[]')::text`,
@@ -34,8 +40,8 @@ function postgresOperand(
   if (form === 'nullness') return `CASE WHEN (${expression}) IS NULL THEN NULL ELSE '' END`
   if (form === 'pattern') return `(${expression})::text`
   const type = typeOf(node)
-  if (type && as && !isTypeOf(type, as, form === 'list' ? 1 : 0, catalog)) return undefined
   if (form === 'list') {
+    if (type && as && !isTypeOf(type, as, 1, catalog)) return undefined
     let array: string
     if (type) array = `(${expression})`
     else if (as) array = `(${expression})::${as.sqlType}[]`
@@ -43,9 +49,23 @@ function postgresOperand(
     // Each element's text form, cast or not; a `NULL` array gives no row: `NULL`.
     return `(SELECT to_json(array(SELECT "v"::text FROM unnest("a") AS "v"))::text FROM (SELECT ${array} AS "a") AS "l" WHERE "a" IS NOT NULL)`
   }
-  if (type) return `(${expression})::text`
-  if (!as) return undefined
+  if (type && (!as || isTypeOf(type, as, 0, catalog))) return `(${expression})::text`
+  if (!as || (type && !convertsTo(type, as))) return undefined
   return `((${expression})::${as.sqlType})::text`
+}
+
+/** The types Postgres converts to one of a column's type to compare them, by that type. */
+const CONVERTED: Record<string, ReadonlySet<string>> = {
+  float8: new Set(['int2', 'int4', 'int8', 'numeric', 'float4']),
+  timestamp: new Set(['date']),
+  timestamptz: new Set(['date', 'timestamp']),
+}
+
+function convertsTo({ names, dimensions }: OperandType, { base: [schema, name] }: Pick<Column, 'base'>): boolean {
+  const own = names.at(-1)
+  const isBuiltIn = names.length === 1 || names[0] === 'pg_catalog'
+  if (own === undefined || !isBuiltIn || dimensions > 0 || schema !== 'pg_catalog') return false
+  return CONVERTED[name]?.has(own) ?? false
 }
 
 type OperandType = { names: string[]; dimensions: number }
@@ -57,6 +77,7 @@ function typeOf(node: Node): OperandType | undefined {
     const { names: typeNames, arrayBounds } = node.TypeCast.typeName
     return { names: names(typeNames), dimensions: (arrayBounds ?? []).length }
   }
+  // Its elements are read as those of what it's compared with.
   const constant = node.A_Const
   if (constant?.ival) return { names: ['int4'], dimensions: 0 }
   if (constant?.boolval) return { names: ['bool'], dimensions: 0 }
@@ -80,16 +101,7 @@ function isTypeOf(
   if (type.names.length > 2 || (type.names.length === 2 && type.names[0] !== schema)) return false
   const own = type.names.at(-1)
   assert(own !== undefined)
-  return own === name || (schema === 'pg_catalog' && widens(own, name))
-}
-
-/** Postgres's integer types, narrowest first: each holds every value of the ones before it. */
-const INTEGERS = ['int2', 'int4', 'int8']
-
-/** Whether an integer of type `type` is compared with one of the wider type `as` by value: `int8 = int4` is `int84eq`. */
-function widens(type: string, as: string): boolean {
-  const [from, to] = [INTEGERS.indexOf(type), INTEGERS.indexOf(as)]
-  return from !== -1 && from <= to
+  return isOneFamily([schema, own], as.base)
 }
 
 const BIGINT_MAX = BigInt('9223372036854775807')

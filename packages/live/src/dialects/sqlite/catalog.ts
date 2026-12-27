@@ -4,10 +4,11 @@ import type { Access, Catalog, Table, Column } from '../../core/catalog.js'
 import { callsVolatile, union } from '../../core/catalog.js'
 import { tablesChangedBy } from '../../core/effects.js'
 import { names, quote, sqlString, tablesIn, walk, type Node } from '../../core/tree.js'
-import { foldAscii } from '../../core/types.js'
+import { foldAscii } from '../../core/collation.js'
 import { rowOf, type Change, type Rows, type TableSet } from '../../core/vocabulary.js'
 import { assert } from '../../util/assert.js'
 import { SQLITE, tokensOf } from './dialect.js'
+import { SQLITE_CONSTANTS } from './functions.js'
 import { AGGREGATES, CannotLower, identifier, Lowering, objectName, variant, writeTarget } from './lower.js'
 import { parseSqlite, type Ast } from './parser.js'
 
@@ -19,7 +20,7 @@ type CatalogRow = {
     type: 'table' | 'view'
     sql: string | null
     /** `hidden`: `pragma_table_xinfo`'s, 2 or 3 for a generated column. */
-    columns: [name: string, type: string, primaryKey: number, hidden: number][]
+    columns: [name: string, type: string, primaryKey: number, hidden: number, notNull: number][]
     keys: [
       id: number,
       parent: string,
@@ -32,10 +33,12 @@ type CatalogRow = {
   triggers: [table: string, sql: string][]
   /** Aggregate and window functions: a window-only one (`row_number()`) is never called without `OVER`. `null` on D1. */
   aggregates: string[] | null
+  /** The app's own functions, but `like()`, which `PRAGMA case_sensitive_like` replaces. `null` on D1, which has none. */
+  functions: string[] | null
 }
 
 const TABLES = `json((select json_group_array(json_object('name', m.name, 'type', m.type, 'sql', m.sql,
-    'columns', json((select json_group_array(json_array(c.name, c.type, c.pk, c.hidden)) from pragma_table_xinfo(m.name) c where c.hidden <> 1)),
+    'columns', json((select json_group_array(json_array(c.name, c.type, c.pk, c.hidden, c."notnull")) from pragma_table_xinfo(m.name) c where c.hidden <> 1)),
     'keys', json((select json_group_array(json_array(f.id, f."table", f."from", f."to", f.on_update, f.on_delete)) from pragma_foreign_key_list(m.name) f))))
   from sqlite_schema m where m.type in ('table', 'view') and m.name not like 'sqlite\\_%' escape '\\' and m.name not like '\\_cf\\_%' escape '\\'))`
 
@@ -47,7 +50,8 @@ const catalogQuery = (introspects: boolean) => `select json_object(
   'foreignKeys', (select foreign_keys from pragma_foreign_keys),
   'tables', ${TABLES},
   'triggers', json((select json_group_array(json_array(tbl_name, sql)) from sqlite_schema where type = 'trigger')),
-  'aggregates', ${introspects ? `json((select json_group_array(distinct name) from pragma_function_list where type in ('a', 'w')))` : 'null'}
+  'aggregates', ${introspects ? `json((select json_group_array(distinct name) from pragma_function_list where type in ('a', 'w')))` : 'null'},
+  'functions', ${introspects ? `json((select json_group_array(distinct name) from pragma_function_list where not builtin and name <> 'like'))` : 'null'}
 ) as catalog`
 
 /** SQLite's own aggregates, for D1, which doesn't tell its functions and runs none of the app's. */
@@ -111,25 +115,28 @@ function columnOf(
   name: string,
   type: string,
   collation: string | undefined,
-  { strict, generated }: { strict: boolean; generated: boolean },
+  { strict, ...column }: { strict: boolean } & Pick<Column, 'generated' | 'notNull'>,
 ): Column {
   const affinity = affinityOf(type, strict)
-  const nocase = collation === 'nocase'
-  const text = affinity === 'text'
+  const isNocase = collation === 'nocase'
+  const isText = affinity === 'text'
   return {
     name,
-    ...(collation && { collation: quote(collation) }),
+    ...(collation && { collationName: quote(collation) }),
     // A column without affinity holds values of any storage class, which compare by class first.
-    category: text ? 'S' : affinity === 'blob' ? 'X' : 'N',
-    // Two columns compare as one type only with the same affinity and collation.
-    type: `${affinity}${collation && text ? ` collate ${collation}` : ''}`,
+    category: isText ? 'S' : affinity === 'blob' ? 'X' : 'N',
+    type: affinity,
     sqlType: affinity,
     base: ['main', affinity],
-    orderableText: true,
-    // `RTRIM` and collations of the app's call different strings equal in ways the matcher doesn't reproduce.
-    deterministic: !text || collation === 'binary' || nocase,
-    ...(nocase && text ? { fold: 'ascii' as const } : {}),
-    generated,
+    collation: {
+      source: 'column',
+      orderable: true,
+      // `RTRIM` and collations of the app's call different strings equal in ways the matcher doesn't reproduce.
+      deterministic: !isText || collation === 'binary' || isNocase,
+      ...(isText && isNocase && { foldsAscii: true }),
+      casing: 'ascii',
+    },
+    ...column,
   }
 }
 
@@ -145,8 +152,11 @@ function catalogOf(answer: string, changeLog: boolean): Catalog {
     access: new Map(),
     schemas: new Set(['main']),
     serverVersion: 0,
+    constants: SQLITE_CONSTANTS,
     tables,
-    functions: new Set(),
+    functions: new Set(row.functions),
+    // They compute a value: none reads a table.
+    functionReads: new Map((row.functions ?? []).map((name) => [name, new Set()])),
     writingFunctions: new Set(),
     functionsSettingSession: new Set(),
     calls: calledFunctions,
@@ -214,7 +224,7 @@ function addForeignKeys(table: Table, keys: Key[], tables: Map<string, Table>): 
     if (!parent) continue
     const parentColumn = key.column && (key.parentColumn ?? parent.primaryKey[0])
     // A table whose definition can't be read doesn't tell how its keys compare.
-    const compares = [table, parent].every((t) => t.columns.every((c) => c.collation))
+    const compares = [table, parent].every((t) => t.columns.every((c) => c.collationName))
     const columns = key.column && parentColumn && compares ? { column: key.column, parentColumn } : {}
     parent.referencedBy.push({ table: table.id, ...columns, onDelete: key.onDelete, onUpdate: key.onUpdate })
   }
@@ -223,11 +233,12 @@ function addForeignKeys(table: Table, keys: Key[], tables: Map<string, Table>): 
 /** A table or view as `pragma_table_xinfo` and its `CREATE TABLE` (`definition`, when read) tell. */
 function tableOf(t: CatalogRow['tables'][number], definition: Definition | undefined): Table {
   const name = foldAscii(t.name)
-  const columns = t.columns.map(([column, type, , hidden]) =>
+  const columns = t.columns.map(([column, type, , hidden, notNull]) =>
     columnOf(foldAscii(column), type, collationOf(definition, foldAscii(column)), {
       // A table whose definition can't be read may be `STRICT`.
       strict: definition?.kind !== 'ordinary' || definition.strict,
       generated: hidden === 2 || hidden === 3,
+      notNull: notNull === 1,
     }),
   )
   return {

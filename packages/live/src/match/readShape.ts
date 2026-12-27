@@ -4,13 +4,14 @@ export type { HiddenColumn, ScopedRead, Scoped, ScopedJoin, ScopedCorrelation, S
 
 import { isRowsRead, type Catalog, type Column, type Table } from '../core/catalog.js'
 import type { Node } from '../core/tree.js'
-import { hasCanonicalText } from '../core/types.js'
+import { hasCanonicalText, type ValueType } from '../core/types.js'
 import type { TableSet } from '../core/vocabulary.js'
-import type { Condition, ValueSource } from './condition.js'
-import { resolveColumn, sortExpressions } from './filters.js'
+import { rowScope, type Condition } from './condition.js'
+import { aliasesOf, ownAliases, resolveColumn, sortExpressions } from './filters.js'
 import { Operands, type Operand } from './operands.js'
 import { analyzeSelect } from './scopes.js'
 import type { TallyShape } from './tallyShape.js'
+import { typeOf, valueOf, type Value } from './values.js'
 
 /** What a `SELECT` reads, from its text alone: one entry per table occurrence, and how to bound it by its result
  *  (`instrument()`). */
@@ -32,8 +33,7 @@ type ReadShape = {
    *  their values, with the read's parameters at `params`, and whether another connection may give others. */
   operands: Operand[]
   operandQuery?: { text: string; params: number[]; perConnection: boolean }
-  /** `undefined`: the order is unknown (no `ORDER BY`), or can't be evaluated on a row (an expression, or columns of
-   *  several tables). */
+  /** `undefined`: the order is unknown: no `ORDER BY`, or one by what the matcher doesn't compute. */
   sort?: SortKey[]
   /** A `SELECT DISTINCT` of one table's columns: each result row carries those columns and how many rows have them. */
   distinct?: { columns: { column: Column; hidden: number }[]; countHidden: number }
@@ -98,13 +98,14 @@ type Correlation = { column: Column; parentColumn: Column; hidden: number }
 /** `column = value` or `column IN (values)`, or `column = ANY(operand)`: a row whose value isn't listed can't be part of
  *  the result. `derived`: from another table's route, through a join. */
 type Route =
-  | { kind: 'values'; column: Column; values: ValueSource[]; derived: boolean }
+  | { kind: 'values'; column: Column; values: Value[]; derived: boolean }
   | { kind: 'anyOf'; column: Column; anyOf: number; derived: boolean }
 
 /** A `LIMIT` or `OFFSET`: a parameter, a constant, or an expression. */
 type Bound = { kind: 'param'; index: number } | { kind: 'const'; text: string } | { kind: 'unknown' }
 
-type SortKey = { column: Column; alias: Alias; descending: boolean; nullsFirst: boolean; hidden: number }
+/** `value`, of `type`, of a row of `alias`; `reads`: the columns it's computed from, and the hidden columns holding them. */
+type SortKey = Omit<ScopedSortKey, 'alias' | 'reads'> & { alias: Alias; reads: { column: Column; hidden: number }[] }
 
 /** What the scopes of a `SELECT` tell, before `instrument()` bounds it by its result. */
 type ScopedRead = {
@@ -131,10 +132,21 @@ type ScopedRead = {
   columnOf: (select: Node, ref: Node) => Column | undefined
 }
 
-type ScopedSortKey = { column: Column; alias: Scoped; descending: boolean; nullsFirst: boolean }
+type ScopedSortKey = {
+  value: Value
+  type: ValueType
+  alias: Scoped
+  reads: Column[]
+  descending: boolean
+  nullsFirst: boolean
+}
 
 /** A table occurrence as the scopes find it: its role may change until the whole statement is analyzed. */
 type Scoped = Omit<AliasOf, 'referenced'> & {
+  /** Of a table read through a subquery (`Lineage`): the names it lists the columns by. */
+  listedAs?: ReadonlyMap<string, string>
+  /** That subquery is a view, whose table the app itself may not be allowed to read. */
+  isView?: boolean
   referenced: Set<string>
   role: Alias['role']
   /** For `child` and `exists` (one): the outer rows it is tied to. */
@@ -157,7 +169,8 @@ type Scope = {
   opaque: Set<string>
   /** Subqueries in `FROM` listing columns of one table they filter (`pullUp()`), by name. */
   lineages: Map<string, Lineage>
-  ctes: Set<string>
+  /** The `WITH` query this scope names to those in it; `select`: one that only filters a table. */
+  cte?: { name: string; select?: Node | undefined }
   outputOnly: boolean
   /** Equalities tying an alias of this scope to another, of this scope or an outer one. */
   edges: Edge[]
@@ -212,7 +225,7 @@ function analyzeRead(
     alsoReads: analysis.alsoReads,
     operands: analysis.operands,
     rows: rows && {
-      sort: sortKeys(select, rows),
+      sort: sortKeys(select, rows, analysis.operands),
       distinct,
       limit: limitValue(select.limitCount),
       offset: limitValue(select.limitOffset),
@@ -256,8 +269,10 @@ function distinctColumns(select: Node, top: Scope, analysis: Analysis): Column[]
     columns.push(found.column)
   }
   // An order by another column would be a hidden column too: part of each output row, telling apart equal rows.
-  const sorted = sortExpressions(select, top).map((expression) => sortColumn(expression, top))
-  if (sorted.some((found) => found?.alias !== alias || !columns.includes(found.column))) return undefined
+  for (const expression of sortExpressions(select, top)) {
+    const found = expression?.ColumnRef && resolveColumn(expression, top)
+    if (found?.alias !== alias || !columns.includes(found.column)) return undefined
+  }
   return columns.every(hasCanonicalText) ? columns : undefined
 }
 
@@ -270,25 +285,38 @@ function limitValue(node: Node | undefined): Bound | undefined {
   return { kind: 'unknown' }
 }
 
-function sortKeys(select: Node, scope: Scope): ScopedSortKey[] | undefined {
+function sortKeys(select: Node, scope: Scope, operands: Operands): ScopedSortKey[] | undefined {
   // Without `ORDER BY` the database returns the rows in any order.
   if (!select.sortClause) return undefined
   const keys: ScopedSortKey[] = []
   const expressions = sortExpressions(select, scope)
   for (const [i, item] of (select.sortClause as Node[]).entries()) {
     const sortBy = item.SortBy
-    const found = sortColumn(expressions[i], scope)
-    // A pulled up subquery's table can't be named in the select list.
-    if (!found || sortBy.useOp || scope.aliases.get(found.alias.name) !== found.alias) return undefined
+    const sorted = !sortBy.useOp && sortValue(expressions[i], scope, operands)
+    if (!sorted) return undefined
     const descending = sortBy.sortby_dir === 'SORTBY_DESC'
     const nullsFirst =
       sortBy.sortby_nulls === 'SORTBY_NULLS_DEFAULT' ? descending : sortBy.sortby_nulls === 'SORTBY_NULLS_FIRST'
-    keys.push({ ...found, descending, nullsFirst })
+    keys.push({ ...sorted, descending, nullsFirst })
   }
   return keys
 }
 
-/** The column an `ORDER BY` item sorts by (`sortExpressions()`), when it is one. */
-function sortColumn(expression: Node | undefined, scope: Scope): { alias: Scoped; column: Column } | undefined {
-  return expression?.ColumnRef ? resolveColumn(expression, scope) : undefined
+/** What an `ORDER BY` item sorts by (`sortExpressions()`), when the matcher computes it from a row of one table. */
+function sortValue(
+  expression: Node | undefined,
+  scope: Scope,
+  operands: Operands,
+): Pick<ScopedSortKey, 'value' | 'type' | 'alias' | 'reads'> | undefined {
+  const [alias, ...others] = expression ? aliasesOf(expression, scope) : []
+  if (!expression || !alias || others.length > 0 || !ownAliases(scope).includes(alias)) return undefined
+  const reads = new Set<Column>()
+  const resolve = (ref: Node) => {
+    const column = resolveColumn(ref, scope)?.column
+    if (column) reads.add(column)
+    return column
+  }
+  const value = valueOf(expression, rowScope(resolve, operands))
+  const type = typeOf(value)
+  return type && { value, type, alias, reads: [...reads] }
 }

@@ -2,6 +2,7 @@ export { SQLITE, numberParams, paramValues, tokensOf }
 
 import { fromClauseIn, parenthesizedIn, topLevelFromIn, type Dialect } from '../../core/dialect.js'
 import { assert } from '../../util/assert.js'
+import { SQLITE_FUNCTIONS, sqliteCollate } from './functions.js'
 
 /**
  * SQLite's SQL. Offsets are JavaScript string offsets into the text with its parameters numbered (`numberParams()`),
@@ -44,6 +45,8 @@ const SQLITE: Dialect = {
   likeEscape: undefined,
   // `PRAGMA case_sensitive_like`, set on one connection.
   likeVariesByConnection: true,
+  functions: SQLITE_FUNCTIONS,
+  collate: sqliteCollate,
   // A value SQLite stores as another class than its column's affinity gives (a BLOB in a `TEXT` column, text that isn't
   // a number in an `INTEGER` one) compares with the column's other values by its class first: it comes as `0`.
   text: (expression, column) => {
@@ -60,13 +63,16 @@ const SQLITE: Dialect = {
   operand: (expression, _node, { as, form }) => {
     if (form === 'list') return undefined
     if (form === 'nullness') return `CASE WHEN (${expression}) IS NULL THEN NULL ELSE '' END`
-    // `LIKE` ignores ASCII case, unless the connection turned `PRAGMA case_sensitive_like` on, which can't be read:
-    // there, the pattern comes as `0`, which the matcher takes as unknown.
-    if (form === 'pattern') return `CASE WHEN 'a' LIKE 'A' THEN ${castText(`(${expression})`)} ELSE 0 END`
-    // An aggregate's value has no affinity: SQLite compares it with an operand of another class by class (every number
-    // sorts before every text), not by value. A number compares as one: another operand comes as `0`, which the
-    // matcher takes as unknown.
+    // `LIKE` ignores ASCII case, unless the connection turned `PRAGMA case_sensitive_like` on, which can't be read, or
+    // loaded the ICU extension, whose `LIKE` ignores every letter's: there, the pattern comes as `0`, which the matcher
+    // takes as unknown.
+    if (form === 'pattern')
+      return `CASE WHEN 'a' LIKE 'A' AND 'é' NOT LIKE 'É' THEN ${castText(`(${expression})`)} ELSE 0 END`
+    // A computed value has no affinity: SQLite compares it with an operand of another class by class (every number sorts
+    // before every text), not by value. Such an operand comes as `0`, which the matcher takes as unknown.
     if (form === 'computed') {
+      if (as?.category === 'S')
+        return `CASE WHEN typeof(${expression}) IN ('null', 'text') THEN ${expression} ELSE 0 END`
       if (as?.category !== 'N') return undefined
       return `CASE WHEN typeof(${expression}) IN ('null', 'integer', 'real') THEN ${numberText(`(${expression})`)} ELSE 0 END`
     }

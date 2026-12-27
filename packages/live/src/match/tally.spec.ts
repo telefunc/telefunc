@@ -11,8 +11,8 @@ const userId: Column = {
   type: 'int4',
   sqlType: 'pg_catalog.int4',
   base: ['pg_catalog', 'int4'],
-  orderableText: true,
-  deterministic: true,
+  collation: { source: 'default', orderable: false, deterministic: true },
+  notNull: false,
   generated: false,
 }
 const priority: Column = { ...userId, name: 'priority' }

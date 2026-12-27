@@ -5,9 +5,10 @@ import type { Column } from '../core/catalog.js'
 import { compareValues, keyOf, paramText, tupleKey, valueKey, type HiddenValue } from '../core/types.js'
 import { PRECISION_BUDGET, type Change, type Row, type Rows } from '../core/vocabulary.js'
 import { assert } from '../util/assert.js'
-import { isTrue, mayBeTrue } from './condition.js'
+import { isTrue, mayBeTrue } from './truth.js'
 import { SEED_LIMIT } from './instrument.js'
 import type { OperandValue } from './operands.js'
+import { readValue } from './values.js'
 import type {
   Alias,
   AntiAlias,
@@ -195,7 +196,10 @@ class LiveRead {
     if (!old || !now || !(oldSurely && newSurely)) return false
     const { aliases, sort } = this.shape
     if (aliases.length !== 1 || !sort || wasInResult(result, alias, old)) return false
-    return sort.every((key) => old[key.column.name] !== undefined && old[key.column.name] === now[key.column.name])
+    return sort.every((key) => {
+      const [before, after] = [this.sortText(key, old), this.sortText(key, now)]
+      return before !== undefined && before === after
+    })
   }
 
   private mayEnter(result: Result, alias: TopAlias, row: Row): boolean {
@@ -264,16 +268,23 @@ class LiveRead {
     return old !== undefined && before !== null && !(newSurely && before === after)
   }
 
-  /** Whether `row` may sort before the boundary row, as one that ties with it or whose order is unknown may. */
+  /** Whether `row` may sort before the boundary row, as one that ties with it or whose order is unknown may: past the
+   *  first keys, its own, the order of the rows it joins is unknown. */
   private maySortBefore(alias: Alias, row: Row, boundary: HiddenValue[] | undefined): boolean {
     const keys = this.shape.sort
-    if (!keys || !boundary || keys.some((k) => k.alias !== alias)) return true
+    if (!keys || !boundary) return true
     for (const [i, key] of keys.entries()) {
-      const order = orderOf(key, row[key.column.name], boundary[i])
+      if (key.alias !== alias) return true
+      const order = orderOf(key, this.sortText(key, row), boundary[i])
       if (order === undefined) return true
       if (order !== 0) return order < 0
     }
     return true
+  }
+
+  /** The value `key` sorts `row` by. */
+  private sortText(key: SortKey, row: Row): HiddenValue {
+    return readValue(key.value, row, this.operands ?? [])
   }
 
   /** `seedRow`: the seeds, when no row carries them. */
@@ -282,7 +293,8 @@ class LiveRead {
     const keyed = new Map<number, Set<string | null | undefined>>()
     const values = (hidden: number) =>
       getOrCreate(keyed, hidden, () => keysOf(rows, hidden, hiddenColumns[hidden]?.column))
-    const sortTexts = (row: HiddenValue[] | undefined) => (row && sort ? sort.map((k) => row[k.hidden]) : undefined)
+    const sortTexts = (row: HiddenValue[] | undefined) =>
+      row && sort?.map((key) => this.sortText(key, sortedRow(key, row)))
     return {
       ...this.pageOf(rows.length),
       values,
@@ -319,9 +331,19 @@ class LiveRead {
 function orderOf(key: SortKey, a: HiddenValue, b: HiddenValue): number | undefined {
   if (a === undefined || b === undefined) return undefined
   if (a === null || b === null) return a === b ? 0 : (a === null) === key.nullsFirst ? -1 : 1
-  const compared = compareValues(a, b, key.column)
+  const compared = compareValues(a, b, key.type)
   if (compared === undefined) return undefined
   return key.descending ? -compared : compared
+}
+
+/** The columns `key` reads of a row of the result, from its hidden columns. */
+function sortedRow({ reads }: SortKey, hiddenRow: HiddenValue[]): Row {
+  const row: Record<string, string | null> = {}
+  for (const { column, hidden } of reads) {
+    const text = hiddenRow[hidden]
+    if (text !== undefined) row[column.name] = text
+  }
+  return row
 }
 
 /** Each join seed's keys, from the row carrying them. */
