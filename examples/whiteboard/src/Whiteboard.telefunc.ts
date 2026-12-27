@@ -24,17 +24,14 @@ const onOpenBoard = shield({ boardId: z.uuid().optional(), name: Name.optional()
   if (!success) throw Abort('You opened many boards in a short time. This one opens by itself in a moment.')
 
   const boardId = input.boardId ?? crypto.randomUUID()
-  const room = await Room.getOrCreate<{}, Person, never, Presence>(boardId)
+  const [room, board] = await Promise.all([Room.getOrCreate<{}, Person, never, Presence>(boardId), Board.open(boardId)])
   if (room.count >= LIMITS.people) throw Abort(TOO_MANY_PEOPLE)
   Room.allow(room, {
     presence: true,
     meta: (_from, person) => PersonSchema.safeParse(person).success,
   })
 
-  const [me, board] = await Promise.all([
-    room.join({ meta: { name: input.name ?? unusedName(room) } }),
-    Board.open(boardId),
-  ])
+  const me = await room.join({ meta: { name: input.name ?? unusedName(room) } })
   // People who come at the same moment all pass the check above
   const position = room.getParticipants().findIndex((person) => person.id === me.id)
   if (position >= LIMITS.people) {
