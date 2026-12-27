@@ -11,7 +11,7 @@ import { Hosts } from './hosts.js'
 import { currentQuery, withoutCurrentQuery, type LiveQuery } from './liveQuery.js'
 import { LiveReads, type Reservation, type Sharing } from './liveReads.js'
 import { plansOf, type Plan } from './plan.js'
-import { changesPath, readsOrWritesRows, withSessionSet } from './planEffects.js'
+import { changesPath, holdsTransitions, readsOrWritesRows, withSessionSet, writesRows } from './planEffects.js'
 import { Recorder } from './recorder.js'
 import { Schema } from './schema.js'
 import type { Joined } from './sharedReads.js'
@@ -132,18 +132,31 @@ class LiveDatabase {
 
   /** The statements of `text`, once `isReady()`, when running them one by one does what `text` does: `independent`,
    *  each on any connection (they read or write rows only, and leave the role and `search_path`); `transaction`, writes
-   *  among transaction statements, each write's changes going to the savepoint it was made in; `oneTransaction`, writes
-   *  Postgres runs as one transaction (none begins or ends one, or changes the schema). */
-  split(text: string, as: 'independent' | 'transaction' | 'oneTransaction'): string[] | undefined {
-    const plan = (statement: string) => this.schema.planOf(statement, this.schema.defaultSearchPath)
-    if (as !== 'independent') return splits(plan(text), as) ? this.engine.split?.(text) : undefined
+   *  among transaction statements, each write's changes going to the savepoint it was made in. */
+  split(text: string, as: 'independent' | 'transaction'): string[] | undefined {
+    if (as === 'transaction') return this.splitWhen(splitsTransaction, text)
     // Each planned alone, as it is then sent.
     const statements = this.engine.split?.(text)
     const independent = statements?.every((statement) => {
-      const alone = plan(statement)
+      const alone = this.planOf(statement)
       return readsOrWritesRows(alone) && !changesPath(withSessionSet(alone, []))
     })
     return independent ? statements : undefined
+  }
+
+  /** The statements of `text`, once `isReady()`, when running them one by one in one transaction on `connection` does
+   *  what `text` does: writes Postgres runs as one (none begins or ends one, or changes the schema). As written in a
+   *  transaction that failed, which may be over. */
+  stepsOn(connection: object, text: string): string[] | undefined {
+    return this.session(connection).hasFailed() ? undefined : this.splitWhen(runsAsOne, text)
+  }
+
+  private splitWhen(splits: (plan: Plan) => boolean, text: string): string[] | undefined {
+    return splits(this.planOf(text)) ? this.engine.split?.(text) : undefined
+  }
+
+  private planOf(text: string): Plan {
+    return this.schema.planOf(text, this.schema.defaultSearchPath)
   }
 
   /** `connection`'s session, as its statements told: its transaction, and the transaction statements a driver runs
@@ -206,7 +219,7 @@ class LiveDatabase {
     const live = currentQuery()
     const { diverged, always } = this.poolOf(pool)
     if (!live || !this.isReady() || diverged > 0 || always) return undefined
-    const plan = this.schema.planOf(text, this.schema.defaultSearchPath)
+    const plan = this.planOf(text)
     return plan.kind === 'read' ? this.reads.reserve(plan, { text, values }, live, rowForm) : undefined
   }
 
@@ -267,11 +280,13 @@ class LiveDatabase {
   }
 }
 
-/** Whether a text planned as `plan` runs as its statements one by one in a transaction (`LiveDatabase.split()`). */
-function splits(plan: Plan, as: 'transaction' | 'oneTransaction'): boolean {
-  if (plan.kind !== 'several') return false
-  const plans = plansOf(plan)
-  const writes = plans.some((p) => p.kind === 'logged' || p.kind === 'write' || p.kind === 'unknownWrite')
-  if (as === 'transaction') return writes && plans.some((p) => p.kind === 'transaction')
-  return writes && plans.every((p) => readsOrWritesRows(p) || p.kind === 'session' || p.kind === 'none')
+/** Whether a text planned as `plan` holds writes among transaction statements (`LiveDatabase.split()`). */
+function splitsTransaction(plan: Plan): boolean {
+  return holdsTransitions(plan) && plansOf(plan).some(writesRows)
+}
+
+/** Whether a text planned as `plan` holds writes Postgres runs as one transaction (`LiveDatabase.stepsOn()`). */
+function runsAsOne(plan: Plan): boolean {
+  if (plan.kind !== 'several' || !plan.plans.some(writesRows)) return false
+  return plan.plans.every((p) => readsOrWritesRows(p) || p.kind === 'session' || p.kind === 'none')
 }

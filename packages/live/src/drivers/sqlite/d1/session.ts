@@ -7,6 +7,7 @@ import type { AppStatement, FollowUp, Positional } from '../../../engine/stateme
 import { assert, assertUsage } from '../../../util/assert.js'
 import { hiddenNames, takeHiddenValues } from '../../hiddenColumns.js'
 import { batchCommitted, batched, batchFailed } from '../batch.js'
+import { failureOf } from '../errors.js'
 import type { D1, D1Result, D1Session, D1Statement } from './api.js'
 
 /** A D1 database, or a session of it: what sends statements to it. */
@@ -40,7 +41,7 @@ class CapturedSession {
   async all(text: string, values: unknown[]): Promise<D1Result> {
     await this.ready()
     const planned = this.live.statementFor(this.db, text, values)
-    const result = await sendOrFail(planned, () => this.sendAll(planned, values))
+    const result = await sendOrFail(planned, () => this.sendAll(planned, values), failureOf)
     const hiddenRows = takeHiddenValues(result.results, hiddenNames(planned), false)
     await runFollowUps(planned.succeeded(hiddenRows), this.arrays)
     return planned.returnsRows ? result : { ...result, results: [] }
@@ -50,7 +51,7 @@ class CapturedSession {
   async raw(text: string, values: unknown[], columnNames: boolean): Promise<unknown[][]> {
     await this.ready()
     const planned = this.live.statementFor(this.db, text, values)
-    const { answer, names: named } = await sendOrFail(planned, () => this.sendRaw(planned, values))
+    const { answer, names: named } = await sendOrFail(planned, () => this.sendRaw(planned, values), failureOf)
     const [returned = [], ...rows] = answer
     const hiddenRows = takeHiddenValues(rows, hiddenNames(planned), true)
     await runFollowUps(planned.succeeded(hiddenRows), this.arrays)
@@ -82,7 +83,7 @@ class CapturedSession {
     try {
       results = await this.batch(batch.sent)
     } catch (err) {
-      batchFailed(database, planned)
+      batchFailed(database, planned, err)
       throw err
     }
     return await batchCommitted(database, {

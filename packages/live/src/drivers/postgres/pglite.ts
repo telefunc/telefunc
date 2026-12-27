@@ -9,6 +9,7 @@ import type { AppStatement } from '../../engine/statement.js'
 import { takeHiddenFields, takeHiddenValues } from '../hiddenColumns.js'
 import { Turns } from '../turns.js'
 import { inOneTransaction, runInOrder, sendWithBeforeCommit } from './beforeCommit.js'
+import { failureOf } from './errors.js'
 import { answered, plannedToSend } from './pgAsync.js'
 
 // The parts of PGlite used here, so that `@electric-sql/pglite` stays the app's dependency.
@@ -113,7 +114,7 @@ class CapturedDatabase {
           return result
         })
       } catch (err) {
-        if (commit) settleUnavailable(commit.failed())
+        if (commit) settleUnavailable(commit.failed(failureOf(err)))
         else session.rollback()
         throw err
       }
@@ -168,7 +169,11 @@ class CapturedExecutor {
     const toSend = await plannedToSend(plan, this.arrays, this.ready)
     if (toSend.kind === 'joined') return toSend.result as Results
     const sent = toSend.statement
-    const result = await sendOrFail(sent, () => this.send(sent, (query) => query(sent.text, params, options)))
+    const result = await sendOrFail(
+      sent,
+      () => this.send(sent, (query) => query(sent.text, params, options)),
+      failureOf,
+    )
     const hidden = takeHiddenFields(result.fields, sent)
     void runFollowUps(sent.succeeded(takeHiddenValues(result.rows, hidden, options?.rowMode === 'array')), this.arrays)
     if (!sent.returnsRows) result.rows.length = 0
@@ -182,12 +187,12 @@ class CapturedExecutor {
   async runExec(text: string, options: unknown): Promise<Results[]> {
     await this.ready()
     const { pglite, live } = this.database
-    const steps = live.split(text, 'oneTransaction')
+    const steps = live.stepsOn(pglite, text)
     if (steps)
       return inOneTransaction(live, pglite, steps, (step) => this.runQuery(step, [], options as QueryOptions, () => {}))
     // Several statements, possibly: run as written, and count every write as a change to its whole table.
     const statement = live.statementFor(pglite, text, [], { rewrite: false })
-    const results = await sendOrFail(statement, () => this.exec(text, options))
+    const results = await sendOrFail(statement, () => this.exec(text, options), failureOf)
     settleUnavailable(statement.succeeded([]))
     return results
   }

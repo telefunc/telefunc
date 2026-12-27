@@ -25,6 +25,8 @@ const KNOWN_STATEMENTS = new Set([
   'MergeStmt',
   'NotifyStmt',
   'ReturnStmt',
+  // What its procedure writes: `writesOfCalls()`.
+  'CallStmt',
 ])
 
 /** The PL/pgSQL statements whose reads are all in the SQL of their expressions (`PLpgSQL_expr`), which `statementsOf()`

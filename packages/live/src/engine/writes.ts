@@ -8,7 +8,7 @@ import type { Decision } from './decide.js'
 import type { Engine } from './engine.js'
 import type { Hosts } from './hosts.js'
 import type { Plan, PositionalWrite, UnknownWritePlan, WritePlan } from './plan.js'
-import { applyPlan, changesOf, keptPlans, unloggedChanges } from './planEffects.js'
+import { applyPlan, changesOf, unloggedChanges } from './planEffects.js'
 import { AS_SENT, type Recorder } from './recorder.js'
 import type { Loaded, Schema } from './schema.js'
 import type { AppStatement, FollowUp, Positional, Statement } from './statement.js'
@@ -46,8 +46,8 @@ class Writes {
         if (plan.kind === 'transaction') return logRead()
         return [...logRead(), ...this.schema.accessToLearn(session)]
       },
-      failed: () => {
-        this.recorder.failed(session, keptPlans(plan), loaded)
+      failed: (how) => {
+        this.recorder.failed(session, plan, loaded, how)
         return logRead()
       },
       ...(readsLog && { effect: { kind: 'loggedWrite' } }),
@@ -78,6 +78,10 @@ class Writes {
   commit(session: ConnectionSession, text: string, chain: boolean): AppStatement {
     let locked: string[] | undefined
     const namesTables = this.engine.session !== undefined && session.hasUnnamed()
+    const committed = () => {
+      if (locked) session.name(locked)
+      session.commit(chain)
+    }
     return {
       text,
       ...AS_SENT,
@@ -85,14 +89,14 @@ class Writes {
         beforeCommit: { queries: this.namingQueries((tables) => (locked = tables)), ownTransaction: false },
       }),
       succeeded: (_, command) => {
-        if (locked) session.name(locked)
         if (command === 'ROLLBACK') session.rollback(chain)
-        else session.commit(chain, command === 'COMMIT')
+        else committed()
         return []
       },
       // On Postgres, the transaction is over: rolled back. SQLite keeps it open (a deferred foreign key failed).
-      failed: () => {
-        if (this.engine.failureAbortsTransaction) session.rollback()
+      failed: (how) => {
+        if (how === 'unanswered') committed()
+        else if (this.engine.failureAbortsTransaction) session.rollback()
         return []
       },
     }
@@ -109,7 +113,7 @@ class Writes {
       this.recorder.changed(session, locked ? named(changes, locked) : changes, loaded)
     }
     return {
-      ...this.recorder.sent(session, text, { done }),
+      ...this.recorder.sent(session, text, { plan, done }),
       beforeCommit: { queries: this.namingQueries((tables) => (locked = tables)), ownTransaction: true },
     }
   }
@@ -140,7 +144,7 @@ class Writes {
       this.recorder.changed(session, changesOfWrite(plan, loaded.catalog, rows, read), loaded)
     }
     const sent = {
-      ...this.recorder.sent(session, withColumns(plan, inReturning), { done, kept: keptPlans(plan) }),
+      ...this.recorder.sent(session, withColumns(plan, inReturning), { plan, done }),
       hiddenColumns: plan.images.length + inReturning.length,
       ...(plan.params && { values: plan.params.map((i) => values[i]) }),
       returnsRows: plan.hadReturning,

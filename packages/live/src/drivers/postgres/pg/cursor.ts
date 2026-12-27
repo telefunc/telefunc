@@ -5,6 +5,7 @@ import { settleUnavailable } from '../../../engine/followUps.js'
 import type { AppStatement, FollowUp } from '../../../engine/statement.js'
 import { assert } from '../../../util/assert.js'
 import { hiddenNames, keepHiddenValues } from '../../hiddenColumns.js'
+import { failureOf } from '../errors.js'
 import type { Observer } from './observer.js'
 import type { Cursor, PgResult } from './pg.js'
 
@@ -91,7 +92,7 @@ class CapturedCursor {
     if (!this.isSent) return
     // Sent once planned.
     assert(this.statement)
-    if (err) return settleUnavailable(this.statement.failed())
+    if (err) return settleUnavailable(this.statement.failed(failureOf(err)))
     this.queueFollowUps(this.statement.succeeded(this.rowsRead === 'some' ? undefined : this.hiddenRows))
   }
 

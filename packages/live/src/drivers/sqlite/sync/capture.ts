@@ -73,7 +73,7 @@ class SyncCapture {
       return whenDone(rows, {
         row: (row) => call.keepHidden(row),
         succeeded: () => this.settle(planned.succeeded(call.keptRows), 'commit'),
-        failed: () => this.settle(planned.failed(), 'rollback'),
+        failed: () => this.settle(planned.failed('refused'), 'rollback'),
       })
     }
   }
@@ -152,7 +152,7 @@ class SyncCapture {
       },
       failed: () => {
         this.openWrites--
-        this.settle(planned.failed(), 'rollback')
+        this.settle(planned.failed('refused'), 'rollback')
       },
     })
     return onFirstStep(watched, close, () => this.openWrites++)
@@ -170,7 +170,7 @@ class SyncCapture {
     try {
       return send()
     } catch (err) {
-      this.settle(statement.failed(), 'rollback')
+      this.settle(statement.failed('refused'), 'rollback')
       throw err
     }
   }

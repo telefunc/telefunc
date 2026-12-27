@@ -363,3 +363,27 @@ it.runIf('batch' in postgres())(
     await stop()
   },
 )
+
+it("tells what a transaction keeps after a value that can't be sent, which postgres.js 4 aborts it for", async () => {
+  const { url, stop } = await servedPGlite(
+    'create table t (id int primary key, x int); insert into t values (1, 0), (2, 0)',
+  )
+  const sql = postgres(url, { max: 1, onnotice: () => {} })
+  livePostgresOf(sql, {})
+  const first = await liveRead(() => sql`select x from t where id = 1`)
+  const second = await liveRead(() => sql`select x from t where id = 2`)
+  const tx = await sql.reserve()
+  await tx`begin`
+  await tx`update t set x = 1 where id = 1`
+  await expect(tx`update t set x = ${undefined as never}`).rejects.toThrow('Undefined')
+  await tx`update t set x = 1 where id = 2`.catch(() => {})
+  await settled()
+  expect([first.stale(), second.stale()]).toEqual([0, 0])
+  await tx`commit`
+  tx.release()
+  await settled()
+  const kept = await sql`select x from t order by id`
+  expect([first.stale(), second.stale()]).toEqual(kept.map(({ x }) => x))
+  await sql.end()
+  await stop()
+})

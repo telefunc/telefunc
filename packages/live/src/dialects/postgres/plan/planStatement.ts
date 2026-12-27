@@ -1,7 +1,7 @@
 export { planStatement }
 
 import { writesOfCalls, type Catalog } from '../../../core/catalog.js'
-import type { Node } from '../../../core/tree.js'
+import { names as namesOf, type Node } from '../../../core/tree.js'
 import { assert } from '../../../util/assert.js'
 import type { TableSet } from '../../../core/vocabulary.js'
 import { ofRows, type Plan, type UnknownWritePlan } from '../../../engine/plan.js'
@@ -14,6 +14,9 @@ import { writtenTables, type Names } from './writtenTables.js'
 
 /** Statements that change rows only, and can run in a transaction of ours. */
 const DATA_STATEMENTS = new Set(['SelectStmt', 'InsertStmt', 'UpdateStmt', 'DeleteStmt', 'MergeStmt'])
+
+/** What the text of a `DO` that commits on its way holds: a `COMMIT`, or a `CALL` of a procedure that does. */
+const MAY_COMMIT = /commit|call/i
 
 /** What a statement whose changes can't be told may have changed. */
 const ANYTHING: Plan = {
@@ -51,6 +54,7 @@ function planOne(statement: Node, text: string | undefined, names: Names): Plan 
   // cost a round trip before every write after a write to a table with an `updated_at` trigger.
   const setsSession = functions.some((name) => catalog.functionsSettingSession.has(name))
   const ofCalls = setsSession ? { role: UNKNOWN_ROLE, settings: ANY_SETTINGS } : {}
+  if (kind === 'CallStmt') return planCall(node, ofCalls, catalog)
   const writeOfCalls = writeThroughCalls(kind, node, functions, names)
   if (writeOfCalls) return { ...writeOfCalls, ...ofCalls }
   switch (kind) {
@@ -92,10 +96,31 @@ function planOne(statement: Node, text: string | undefined, names: Names): Plan 
       return { kind: 'none' }
     case 'ExplainStmt':
       return planExplain(node, names)
+    case 'DoStmt':
+      return { ...anyChange(kind), commits: MAY_COMMIT.test(JSON.stringify(node)) }
     default:
-      // Schema changes, `CALL`, `DO`, `EXECUTE`, `REFRESH MATERIALIZED VIEW`, ...: anything may have changed.
-      return { kind: 'unknownWrite', tables: 'all', schemaChange: true, ...sessionSetBy(kind) }
+      // Schema changes, `EXECUTE`, `REFRESH MATERIALIZED VIEW`, ...
+      return anyChange(kind)
   }
+}
+
+/** A statement of `kind` that may have changed anything. */
+function anyChange(kind: string): UnknownWritePlan {
+  return { kind: 'unknownWrite', tables: 'all', schemaChange: true, ...sessionSetBy(kind) }
+}
+
+/** A `CALL`: it writes what its procedure does, or anything when that can't be told. */
+function planCall(
+  node: Node,
+  ofCalls: Pick<UnknownWritePlan, 'role' | 'settings'>,
+  catalog: Catalog,
+): UnknownWritePlan {
+  const procedure = namesOf(node.funccall.funcname).at(-1)
+  // Created since the catalog was loaded.
+  if (procedure === undefined || !catalog.functions.has(procedure)) return { ...anyChange('CallStmt'), commits: true }
+  const tables = writesOfCalls(node, catalog)
+  const commits = catalog.committingProcedures?.has(procedure) ?? false
+  return { kind: 'unknownWrite', tables, schemaChange: tables === 'all', commits, ...ofCalls }
 }
 
 /** A statement writing through what it calls: a function of the app's that writes, a writing CTE, or `set_config()`,

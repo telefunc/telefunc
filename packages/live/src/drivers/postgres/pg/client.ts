@@ -8,6 +8,7 @@ import type { AppStatement, FollowUp } from '../../../engine/statement.js'
 import { takeHiddenFields, takeHiddenValues } from '../../hiddenColumns.js'
 import { Turns } from '../../turns.js'
 import { inOneTransaction, sendWithBeforeCommit } from '../beforeCommit.js'
+import { failureOf } from '../errors.js'
 import { answered, plannedToSend } from '../pgAsync.js'
 import { answer } from './answer.js'
 import { CapturedCursor } from './cursor.js'
@@ -71,7 +72,7 @@ class CapturedClient {
   ): Promise<PgResult | PgResult[]> {
     await this.free()
     // Its steps run on this client, in this turn: nothing the caller sends next comes between them.
-    const steps = !queryConfig.values?.length && this.live.split(queryConfig.text, 'oneTransaction')
+    const steps = !queryConfig.values?.length && this.live.stepsOn(this.client, queryConfig.text)
     if (steps)
       return inOneTransaction(
         this.live,
@@ -106,8 +107,10 @@ class CapturedClient {
       planned(statement)
       return sending
     }
-    const result: PgResult | PgResult[] = await sendOrFail(statement, () =>
-      sendWithBeforeCommit(statement, send, this.rowsOf),
+    const result: PgResult | PgResult[] = await sendOrFail(
+      statement,
+      () => sendWithBeforeCommit(statement, send, this.rowsOf),
+      failureOf,
     )
     // Several statements in one text: nothing was rewritten.
     if (Array.isArray(result)) {
@@ -198,9 +201,9 @@ class CapturedClient {
     const { text, values = [] } = submittable
     const statement = this.live.statementFor(this.client, text, values, { rewrite: false })
     let failed = false
-    observer.failed = () => {
+    observer.failed = (err) => {
       failed = true
-      settleUnavailable(statement.failed())
+      settleUnavailable(statement.failed(failureOf(err)))
     }
     observer.ready = () => {
       if (!failed) this.queueFollowUps(statement.succeeded([]))

@@ -71,6 +71,7 @@ type CatalogRow = {
 type FunctionRow = {
   name: string
   writing: boolean
+  committing: boolean
   defaults: string | null
   argumentNames: string[] | null
   argumentModes: string[] | null
@@ -86,7 +87,10 @@ type FunctionRow = {
 type SupportFunction = { name: string; ownC: boolean; volatile: boolean }
 
 /** Whether the function `p`, in language `l`, is one of `Catalog.writingFunctions`. */
-const WRITING = `l.lanname not in ('c', 'internal')`
+const WRITING = `(l.lanname not in ('c', 'internal') or p.prokind = 'p')`
+
+/** Whether the procedure `p`, in language `l`, is one of `Catalog.committingProcedures`. */
+const COMMITTING = `p.prokind = 'p' and (l.lanname in ('c', 'internal') or p.prosrc ~* 'commit|call')`
 
 // One round trip: everything the matcher needs to know about the database's tables. `domain_bases`: each domain, the
 // type it is over through domains over domains, and the innermost modifier on the way (`char(4)` under two domains).
@@ -110,10 +114,10 @@ select json_build_object(
   'collate', d.datcollate,
   'locale', coalesce(to_jsonb(d) ->> 'datlocale', to_jsonb(d) ->> 'daticulocale', d.datctype),
   'lowerI', lower('I'),
-  'functions', (select coalesce(json_agg(json_build_object('name', p.proname, 'writing', ${WRITING},
+  'functions', (select coalesce(json_agg(json_build_object('name', p.proname, 'writing', ${WRITING}, 'committing', ${COMMITTING},
       'defaults', pg_get_expr(p.proargdefaults, 0), 'argumentNames', p.proargnames, 'argumentModes', p.proargmodes,
       'inputCount', p.pronargs, 'variadic', p.provariadic <> 0, 'language', l.lanname,
-      'definition', case when l.lanname = 'plpgsql' or l.lanname = 'sql' and p.prokind = 'f'
+      'definition', case when l.lanname = 'plpgsql' or l.lanname = 'sql' and p.prokind in ('f', 'p')
         then pg_get_functiondef(p.oid) end,
       'support', (select json_agg(json_build_object('name', s.proname,
           'ownC', sn.nspname = 'pg_catalog' and sl.lanname in ('internal', 'c'), 'volatile', s.provolatile = 'v'))

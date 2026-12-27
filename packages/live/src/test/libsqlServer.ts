@@ -22,7 +22,7 @@ type StreamRequest =
 type Stream = { db: DatabaseSync; texts: Map<number, string> }
 
 /** A libSQL server holding what `setup` creates, as a `createClient()` config: `requests()` tells how many it got since
- *  the last call. */
+ *  the last call, and `loseAnswers()` keeps its answers from the client from now on. */
 export function libsqlServer(setup: string) {
   const folder = mkdtempSync(join(tmpdir(), 'live-libsql-server-'))
   const connect = (): Stream => ({ db: new DatabaseSync(join(folder, 'db')), texts: new Map() })
@@ -30,6 +30,7 @@ export function libsqlServer(setup: string) {
   const first = connect()
   first.db.exec(`pragma journal_mode = wal; ${setup}`)
   let count = 0
+  let isLosing = false
 
   const answer = async (request: Request): Promise<Response> => {
     count++
@@ -42,10 +43,12 @@ export function libsqlServer(setup: string) {
     })
     if (requests.some(({ type }) => type === 'close')) {
       stream.db.close()
+      if (isLosing) throw new TypeError('fetch failed')
       return Response.json({ baton: null, base_url: null, results })
     }
     const next = crypto.randomUUID()
     streams.set(next, stream)
+    if (isLosing) throw new TypeError('fetch failed')
     return Response.json({ baton: next, base_url: null, results })
   }
   return {
@@ -54,6 +57,9 @@ export function libsqlServer(setup: string) {
       const got = count
       count = 0
       return got
+    },
+    loseAnswers() {
+      isLosing = true
     },
     stop() {
       for (const { db } of [first, ...streams.values()]) db.close()

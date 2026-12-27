@@ -8,6 +8,7 @@ import { copyRows } from '../../../engine/sharedReads.js'
 import { assert } from '../../../util/assert.js'
 import type { AppStatement } from '../../../engine/statement.js'
 import { takeHiddenFields, takeHiddenValues } from '../../hiddenColumns.js'
+import { closedConnection } from '../errors.js'
 import { asText, oursOn } from './ours.js'
 import type { Query, Result } from './postgresJs.js'
 
@@ -40,12 +41,14 @@ function isCopyIn(result: Result | Writable): result is Result & Writable {
   return 'writableFinished' in result
 }
 
-/** Tells `statement` how its copy ended: its rows are written once `stream` finishes. */
+/** Tells `statement` how its copy ended: its rows are written once `stream` finishes, and none when the app ends it
+ *  before. */
 function copyEnd(stream: Writable, statement: AppStatement, rows: ReturnType<typeof oursOn>): Promise<void> {
   return new Promise((ended) => {
     stream.once('finish', () => ended(runFollowUps(statement.succeeded(undefined), rows)))
     stream.once('close', () => {
-      if (!stream.writableFinished) settleUnavailable(statement.failed())
+      if (!stream.writableFinished)
+        settleUnavailable(statement.failed(closedConnection(stream.errored) ? 'unanswered' : 'refused'))
       ended()
     })
   })

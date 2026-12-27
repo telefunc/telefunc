@@ -5,8 +5,11 @@ export {
   unloggedChanges,
   unknownChanges,
   changesPath,
+  changesSession,
   withSessionSet,
   readsOrWritesRows,
+  writesRows,
+  holdsTransitions,
   sessionChangeOf,
 }
 
@@ -113,6 +116,12 @@ function sessionChangeOf(plan: Plan): { role?: RoleChange; settings?: SettingsCh
   }
 }
 
+/** Whether `plan`, one statement, may change its session's role or settings. */
+function changesSession(plan: Plan): boolean {
+  const { role, settings } = sessionChangeOf(plan)
+  return role !== undefined || settings !== undefined
+}
+
 /** Whether `plan` may change how its session's `search_path` resolves names, if only until its transaction ends: it
  *  sets it, or the role, which may use other schemas. */
 function changesPath(plan: Plan): boolean {
@@ -132,6 +141,11 @@ function withSessionSet(plan: Plan, values: readonly unknown[]): Plan {
   if (plan.kind !== 'unknownWrite' || !plan.setConfigs) return plan
   const { role, settings } = setConfigsChange(plan.setConfigs, values)
   return { ...(role && { role }), ...plan, settings: plan.settings ?? settings }
+}
+
+/** Whether `plan` is a text of several statements, some of them a transaction's own (`BEGIN`, `SAVEPOINT`, …). */
+function holdsTransitions(plan: Plan): boolean {
+  return plan.kind === 'several' && plan.plans.some((each) => each.kind === 'transaction')
 }
 
 function readsOrWritesRows(plan: Plan): boolean {

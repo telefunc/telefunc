@@ -6,6 +6,7 @@ import type { ConnectionSession } from '../../engine/connection.js'
 import { readsFirst, runFollowUps, settleUnavailable } from '../../engine/followUps.js'
 import { assert } from '../../util/assert.js'
 import type { AppStatement, FollowUp } from '../../engine/statement.js'
+import { failureOf } from './errors.js'
 
 /** The app's statements of a native batch (D1's and libSQL's `batch()`, one transaction), as sent: `sent`, each
  *  statement's query of ours right before it, and `appIndex`, the index of the app's statement each sent one is for. */
@@ -31,19 +32,21 @@ function batched<P extends { statement: AppStatement }, S>(
   return { sent, appIndex }
 }
 
-/** The batch failed: it rolled back whole. */
-function batchFailed(session: ConnectionSession, planned: readonly { statement: AppStatement }[]): void {
+/** The batch failed with `err`: it rolled back whole, unless no answer came. */
+function batchFailed(session: ConnectionSession, planned: readonly { statement: AppStatement }[], err: unknown): void {
+  const failure = failureOf(err)
   session.begin()
-  for (const { statement } of planned) settleUnavailable(statement.failed())
-  session.rollback()
+  for (const { statement } of planned) settleUnavailable(statement.failed(failure))
+  if (failure === 'unanswered') session.commit()
+  else session.rollback()
 }
 
-/** A batch in a transaction of the app's stopped at its statement `failed` (its first when unknown): the ones before it
- *  ran, whose rows its error took along. */
-function batchStopped(planned: readonly { statement: AppStatement }[], failed = 0): void {
+/** A batch in a transaction of the app's stopped with `err` at its statement `failed` (its first when unknown): the
+ *  ones before it ran, whose rows its error took along. */
+function batchStopped(planned: readonly { statement: AppStatement }[], err: unknown, failed = 0): void {
   for (const [index, { statement }] of planned.entries()) {
     if (index < failed) settleUnavailable(statement.succeeded(undefined))
-    else settleUnavailable(statement.failed())
+    else settleUnavailable(statement.failed(failureOf(err)))
   }
 }
 

@@ -4,7 +4,8 @@ import type { Rows } from '../../../core/vocabulary.js'
 import { runFollowUps, settleUnavailable } from '../../../engine/followUps.js'
 import type { AppStatement } from '../../../engine/statement.js'
 import { assert } from '../../../util/assert.js'
-import { closedConnection, sendWithBeforeCommit } from '../beforeCommit.js'
+import { sendWithBeforeCommit } from '../beforeCommit.js'
+import { closedConnection, failureOf } from '../errors.js'
 import { answered, plannedToSend } from '../pgAsync.js'
 import { batchOf, type Batch } from './batch.js'
 import { oursOn, withoutHoles } from './ours.js'
@@ -54,7 +55,7 @@ class RunningQuery {
     const batch = batchOf(query, live)
     if (batch) return this.sendBatch(batch)
     const known = query.parts ? undefined : textOf(query)
-    const steps = known && query.options.simple && live.split(known.text, 'oneTransaction')
+    const steps = known && query.options.simple && live.stepsOn(connection, known.text)
     if (steps) return runSteps(query, steps, target)
     try {
       if (known) await this.sendKnown(known)
@@ -125,7 +126,7 @@ class RunningQuery {
       }
       result = await sendWithBeforeCommit(statement ?? {}, send, this.ours())
     } catch (err) {
-      settleUnavailable(sent().failed())
+      settleUnavailable(sent().failed(failureOf(err)))
       return this.failed(err)
     }
     const done = sent()
@@ -160,7 +161,7 @@ class RunningQuery {
         })
       })
     } catch (err) {
-      for (const statement of statements) settleUnavailable(statement.failed())
+      for (const statement of statements) settleUnavailable(statement.failed(failureOf(err)))
       return this.app.reject(err)
     }
     const next = statements.flatMap((statement, i) => statement.succeeded(hidden[i], results[i]?.command))

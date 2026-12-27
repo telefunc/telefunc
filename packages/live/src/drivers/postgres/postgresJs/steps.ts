@@ -1,7 +1,8 @@
 export { runSteps, STEP }
 
 import { assert } from '../../../util/assert.js'
-import { closedConnection, inOneTransaction } from '../beforeCommit.js'
+import { inOneTransaction } from '../beforeCommit.js'
+import { closedConnection } from '../errors.js'
 import type { Query, Reserved, Result } from './postgresJs.js'
 import { throwIfCancelled } from './query.js'
 import type { Target } from './target.js'

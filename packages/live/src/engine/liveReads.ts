@@ -113,9 +113,9 @@ class LiveReads {
         const rows = liveText && hiddenRows && hiddenRows.length <= PRECISION_BUDGET ? hiddenRows : undefined
         return this.resolve(running, rows, sql, session)
       },
-      failed: () => {
+      failed: (how) => {
         running.failed()
-        this.recorder.failed(session, [], this.schema.loaded())
+        this.recorder.readFailed(session, how)
         return []
       },
       ...(lead && { sharing: { kind: 'leads', answered: (result, copy) => lead.answered(result, copy) } }),
@@ -136,9 +136,9 @@ class LiveReads {
         read.resolve(undefined)
         return []
       },
-      failed: () => {
+      failed: (how) => {
         read.drop()
-        this.recorder.failed(session, [], this.schema.loaded())
+        this.recorder.readFailed(session, how)
         return []
       },
     }

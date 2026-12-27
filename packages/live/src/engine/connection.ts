@@ -29,6 +29,9 @@ type Settings = {
 /** The settings a session starts with. */
 const START: Settings = { role: LOGIN, searchPath: 'default', diverged: false }
 
+/** Settings a text that failed may have changed. */
+const UNTOLD: Settings = { role: null, searchPath: 'unknown', diverged: true }
+
 /** The connections of a pool: how many of them have settings that differ for good from how sessions start, and
  *  whether they all may (`always`): a statement changed how sessions start, or one changed the settings of a connection
  *  the capture can't tell apart from the others. */
@@ -42,9 +45,13 @@ type Part = { changes: Change[]; generation: number; undone: (() => void)[] }
  *  SAVEPOINT` restores. A `RELEASE` keeps both the changes and the settings. */
 type Savepoint = Part & { name: string; settings: Settings; local: Partial<Settings> }
 
+/** What a text that failed may have done (`ConnectionSession.failedMidway()`). */
+type FailedText = { changes: Change[]; generation: number; committed: boolean; setsSession: boolean }
+
 type OpenTransaction = Part & {
   savepoints: Savepoint[]
-  /** A statement failed: `COMMIT` will roll back, unless a `ROLLBACK TO SAVEPOINT` recovers it. */
+  /** A statement failed (Postgres): `COMMIT` will roll back, unless a `ROLLBACK TO SAVEPOINT` recovers it. Or it's
+   *  over, ended inside the text that failed (`failedMidway()`). */
   failed: boolean
   /** A `SAVEPOINT` outside a transaction began it (SQLite): releasing that savepoint commits it. */
   savepointBegan: boolean
@@ -152,7 +159,7 @@ class ConnectionSession {
   /** `generation`: of the schema the statement was planned with. */
   record(changes: Change[], generation: number): void {
     if (changes.length === 0) return
-    const transaction = this.transaction
+    const transaction = this.running()
     if (!transaction) {
       this.owner.announce(changes.length > PRECISION_BUDGET ? coarsen(changes) : changes, generation)
       return
@@ -169,6 +176,32 @@ class ConnectionSession {
   /** A statement failed in the transaction (Postgres): its `COMMIT` then rolls back. */
   failed(): void {
     if (this.transaction) this.transaction.failed = true
+  }
+
+  hasFailed(): boolean {
+    return this.transaction?.failed ?? false
+  }
+
+  /** A text failed after doing some of what it does, which isn't told (Postgres). It may have `committed` its `changes`
+   *  and those the transaction made before, or set the savepoint a later `ROLLBACK TO` goes back to, which keeps
+   *  them. */
+  failedMidway({ changes, generation, committed, setsSession }: FailedText): void {
+    const transaction = (this.transaction ??= this.opened(undefined))
+    for (const savepoint of transaction.savepoints.splice(0)) join(transaction, savepoint)
+    join(transaction, { changes, generation, undone: [] })
+    if (committed) this.owner.announce(transaction.changes, transaction.generation)
+    if (setsSession) {
+      this.commitSettings(UNTOLD)
+      transaction.settings = UNTOLD
+      transaction.local = {}
+    }
+    transaction.failed = true
+  }
+
+  /** The transaction a statement that succeeded ran in: Postgres runs none in one that failed, which was over. */
+  private running(): OpenTransaction | undefined {
+    if (this.hasFailed()) this.end('rollback', false)
+    return this.transaction
   }
 
   /** Whether the transaction, about to commit, holds changes to tables the catalog can't name. */
@@ -198,13 +231,11 @@ class ConnectionSession {
 
   /** A `BEGIN` in a transaction does nothing. */
   begin(): void {
-    this.transaction ??= this.opened(undefined)
+    this.transaction = this.running() ?? this.opened(undefined)
   }
 
-  /** `chain`: the next transaction begins at once. A transaction a statement failed in rolls back, unless the database
-   *  answered that it committed (`answered`): the statement failed before it was sent. */
-  commit(chain = false, answered = false): void {
-    if (answered && this.transaction) this.transaction.failed = false
+  /** `chain`: the next transaction begins at once. A transaction a statement failed in rolls back. */
+  commit(chain = false): void {
     this.end('commit', chain)
   }
 
@@ -233,18 +264,17 @@ class ConnectionSession {
     }
     const released = transaction.savepoints.splice(index)
     const before = transaction.savepoints[index - 1] ?? transaction
-    for (const part of released) {
-      before.changes = before.changes.concat(part.changes)
-      before.generation = Math.min(before.generation, part.generation)
-      for (const undone of part.undone) before.undone.push(undone)
-    }
+    for (const part of released) join(before, part)
   }
 
-  /** Undoes what was done since the savepoint, which stays. */
+  /** Undoes what was done since the savepoint, which stays. One a text that failed set isn't known: what was done
+   *  since isn't told apart, and stays (`failedMidway()`). */
   rollbackTo(name: string): void {
-    const transaction = this.transaction
-    const index = transaction?.savepoints.findLastIndex((s) => s.name === name) ?? -1
-    if (!transaction || index === -1) return
+    const { transaction } = this
+    if (!transaction) return
+    transaction.failed = false
+    const index = transaction.savepoints.findLastIndex((s) => s.name === name)
+    if (index === -1) return
     for (const part of transaction.savepoints.splice(index + 1)) undo(part)
     const savepoint = transaction.savepoints[index]
     assert(savepoint)
@@ -252,7 +282,6 @@ class ConnectionSession {
     Object.assign(savepoint, emptyPart())
     transaction.settings = savepoint.settings
     transaction.local = savepoint.local
-    transaction.failed = false
     // The schema may be as before the savepoint again; the transaction rolled back would undo it all the same.
     if (transaction.changedSchema) this.owner.forgetSchema()
   }
@@ -276,7 +305,7 @@ class ConnectionSession {
   /** What `SELECT current_user` answered: the role the connection runs as until a statement changes it, or its
    *  transaction ends. */
   roleAnswered(role: string): void {
-    const transaction = this.transaction
+    const transaction = this.running()
     if (transaction) transaction.local = { ...transaction.local, role }
     else this.commitSettings({ ...this.committed.settings, role })
   }
@@ -303,12 +332,13 @@ class ConnectionSession {
 
   /** `SET LOCAL` outside a transaction does nothing. */
   private setLocal(set: Partial<Settings>): void {
-    if (this.transaction) this.transaction.local = { ...this.transaction.local, ...set }
+    const transaction = this.running()
+    if (transaction) transaction.local = { ...transaction.local, ...set }
   }
 
   /** A setting set for good replaces its value set `LOCAL`. */
   private setForGood(set: Partial<Settings>): void {
-    const transaction = this.transaction
+    const transaction = this.running()
     if (!transaction) {
       this.commitSettings({ ...this.committed.settings, ...set })
       return
@@ -371,6 +401,13 @@ class ConnectionSession {
 
 function emptyPart(): Part {
   return { changes: [], generation: Number.POSITIVE_INFINITY, undone: [] }
+}
+
+/** `part`, right after `before`, is no longer told apart from it. */
+function join(before: Part, part: Part): void {
+  before.changes = before.changes.concat(part.changes)
+  before.generation = Math.min(before.generation, part.generation)
+  for (const undone of part.undone) before.undone.push(undone)
 }
 
 /** What `part` did is undone: the reads made in it are told (`ConnectionSession.readMade()`). */

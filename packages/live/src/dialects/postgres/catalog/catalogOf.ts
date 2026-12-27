@@ -63,6 +63,7 @@ function catalogOf(row: CatalogRow): CatalogStart {
     functionReads: functions.reads,
     functionWrites: functions.writes,
     functionsSettingSession: new Set(),
+    committingProcedures: new Set(row.functions.filter((f) => f.committing).map((f) => f.name)),
     calls: functions.calledIn,
     volatileFunctions: functions.volatile,
     setReturningFunctions: new Set(row.setReturningFunctions),

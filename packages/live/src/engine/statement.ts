@@ -1,4 +1,4 @@
-export type { AppStatement, FollowUp, Positional, Sql, Statement }
+export type { AppStatement, Failure, FollowUp, Positional, Sql, Statement }
 
 import type { Rows } from '../core/vocabulary.js'
 import type { Joined } from './sharedReads.js'
@@ -17,7 +17,7 @@ type AppStatement = {
    *  changed. `command`: the command tag Postgres answered, when the driver tells (a
    *  `COMMIT` that rolled back answers `ROLLBACK`). */
   succeeded(hiddenRows: Rows | undefined, command?: string): FollowUp[]
-  failed(): FollowUp[]
+  failed(how: Failure): FollowUp[]
   /** A query of ours to send on the connection first.
    *  - `reads`: right before `text`, in the same transaction with nothing between: its rows go to `done` before
    *    `succeeded` (a write's rows before it). A driver that doesn't send it makes the write count less precisely.
@@ -49,6 +49,11 @@ type AppStatement = {
    *  changes counting for every table. */
   beforeCommit?: { queries: FollowUp[]; ownTransaction: boolean }
 }
+
+/** How a statement failed: the database `refused` it, or it was `unsent`, its values or its connection wrong.
+ *  `unanswered`: no answer came (its connection closed, the app stopped waiting for it), or the driver couldn't read
+ *  it; it may have run, and counts as done. */
+type Failure = 'refused' | 'unsent' | 'unanswered'
 
 /** The statement as a driver whose rows come as objects sends it with a query read first (D1's `batch()`): each column
  *  the caller gets aliased by its position, `keys`, which rebuild its arrays, then the hidden ones; `names`: a query of

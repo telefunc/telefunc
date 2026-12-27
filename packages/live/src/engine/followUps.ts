@@ -1,19 +1,24 @@
 export { readsFirst, sendOrFail, runFollowUps, settleUnavailable }
 
 import type { Rows } from '../core/vocabulary.js'
-import type { AppStatement, FollowUp } from './statement.js'
+import type { AppStatement, Failure, FollowUp } from './statement.js'
 
 /** The query of ours to send right before `statement`, reading what it will write (`AppStatement.first`). */
 function readsFirst(statement: AppStatement): FollowUp | undefined {
   return statement.first?.kind === 'reads' ? statement.first.query : undefined
 }
 
-/** Sends `statement` through `send` and gives its answer; when it failed, records that and throws its error. */
-async function sendOrFail<T>(statement: AppStatement, send: () => Promise<T>): Promise<T> {
+/** Sends `statement` through `send` and gives its answer; when it failed, records that and throws its error, which
+ *  tells `failureOf()` how it failed. */
+async function sendOrFail<T>(
+  statement: AppStatement,
+  send: () => Promise<T>,
+  failureOf: (err: unknown) => Failure,
+): Promise<T> {
   try {
     return await send()
   } catch (err) {
-    settleUnavailable(statement.failed())
+    settleUnavailable(statement.failed(failureOf(err)))
     throw err
   }
 }

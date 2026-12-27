@@ -6,6 +6,7 @@ import type { AppStatement } from '../../../engine/statement.js'
 import { assert } from '../../../util/assert.js'
 import { Turns } from '../../turns.js'
 import { batchCommitted, batched, batchFailed } from '../batch.js'
+import { failureOf } from '../errors.js'
 import { isRemote, type InStatement, type Libsql, type ResultSet, type Transaction } from './api.js'
 import { inStatement, LibsqlConnection, ours, ownOf, sent, type App, type Planned } from './connection.js'
 import { throwUnbatched, withAppIndex } from './errors.js'
@@ -94,7 +95,7 @@ class CapturedClient {
   private async runInTransaction(planned: Planned): Promise<ResultSet> {
     const { statement } = planned
     const first = readsFirst(statement)
-    const { answer, hiddenRows } = await sendOrFail(statement, async () => {
+    const run = async () => {
       const tx = await this.own.transaction('write')
       const execute = tx.execute.bind(tx)
       try {
@@ -110,7 +111,8 @@ class CapturedClient {
       } finally {
         tx.close()
       }
-    })
+    }
+    const { answer, hiddenRows } = await sendOrFail(statement, run, failureOf)
     await runFollowUps(statement.succeeded(hiddenRows), this.connection.rows)
     return answer
   }
@@ -132,7 +134,7 @@ class CapturedClient {
     try {
       results = await this.own.batch(batch.sent, mode)
     } catch (err) {
-      batchFailed(session, planned)
+      batchFailed(session, planned, err)
       throw withAppIndex(err, (sent) => batch.appIndex[sent])
     }
     const { rows } = this.connection

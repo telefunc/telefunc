@@ -138,6 +138,20 @@ describe('a write the database refused', () => {
   })
 })
 
+it('stales the reads of its table when a write never gets its answer', async () => {
+  const d1 = d1Database()
+  const { batch } = d1
+  d1.batch = async (statements) => {
+    await batch(statements)
+    throw new Error('D1_ERROR: Network connection lost.')
+  }
+  liveSqliteOf(d1, { name: 'lost' })
+  const stale = await staleSignals(() => d1.prepare('select x from t where id = 1').all())
+  await expect(d1.prepare("update t set x = 'b' where id = 1").run()).rejects.toThrow('lost')
+  await settled()
+  expect(stale()).toBe(1)
+})
+
 describe('a write that changed no row', () => {
   const schema = `
     create table users (id integer primary key);

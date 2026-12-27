@@ -6,6 +6,7 @@ import { readsFirst, runFollowUps, sendOrFail, settleUnavailable } from '../../.
 import type { LiveDatabase } from '../../../engine/liveDatabase.js'
 import type { AppStatement, FollowUp } from '../../../engine/statement.js'
 import { assert } from '../../../util/assert.js'
+import { failureOf } from '../errors.js'
 import type { Args, BatchStatement, InStatement, ResultSet } from './api.js'
 import { answerOf, arraysThrough, type Answer } from './results.js'
 
@@ -61,7 +62,7 @@ class LibsqlConnection {
     const { statement } = planned
     const first = readsFirst(statement)
     if (first) await runFollowUps([first], this.rows)
-    const { answer, hiddenRows } = await sendOrFail(statement, () => sent(planned, send, this.execute))
+    const { answer, hiddenRows } = await sendOrFail(statement, () => sent(planned, send, this.execute), failureOf)
     await runFollowUps(statement.succeeded(hiddenRows), this.rows)
     return answer
   }
@@ -69,7 +70,7 @@ class LibsqlConnection {
   /** Runs a text of the app's as written, through `send`: a write in it counts as a change to its whole table. */
   async runAsWritten<T>(sql: string, send: () => Promise<T>): Promise<T> {
     const statement = this.planAsWritten(sql)
-    const result = await sendOrFail(statement, send)
+    const result = await sendOrFail(statement, send, failureOf)
     settleUnavailable(statement.succeeded([]))
     return result
   }

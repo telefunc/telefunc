@@ -25,6 +25,8 @@ type UnknownWritePlan = {
   role?: RoleChange
   setConfigs?: SetConfig[]
   unread?: true
+  /** Outside a transaction, it may commit on its way (`CALL`, `DO`): what it did until then stays when it fails. */
+  commits?: boolean
   /** As `WritePlan.undoneByFailure`. */
   undoneByFailure?: true
 }

@@ -84,6 +84,31 @@ describe('a write to a libSQL server', () => {
   })
 })
 
+describe('a write whose answer a libSQL server never gave', () => {
+  it.each([
+    { label: 'alone', run: (client: Client) => client.execute(UPDATE) },
+    { label: 'in a batch', run: (client: Client) => client.batch([UPDATE], 'write') },
+  ])('stales the reads of its table: $label', async ({ run }) => {
+    const { client, server } = await served()
+    const write = async () => {
+      server.loseAnswers()
+      await expect(run(client)).rejects.toThrow()
+    }
+    expect(await signals(client, write)).toEqual({ bob: 1, eve: 1 })
+  })
+
+  it('stales them when its commit got none', async () => {
+    const { client, server } = await served()
+    const write = async () => {
+      const tx = await client.transaction('write')
+      await tx.execute(UPDATE)
+      server.loseAnswers()
+      await expect(tx.commit()).rejects.toThrow()
+    }
+    expect(await signals(client, write)).toEqual({ bob: 1, eve: 0 })
+  })
+})
+
 describe('a transaction on a libSQL server', () => {
   it('stales the reads of its rows once it commits', async () => {
     const { client } = await served()

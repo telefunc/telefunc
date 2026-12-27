@@ -4,6 +4,7 @@ import { sendOrFail, settleUnavailable } from '../../../engine/followUps.js'
 import type { LiveDatabase } from '../../../engine/liveDatabase.js'
 import { currentQuery } from '../../../engine/liveQuery.js'
 import { assertUsage } from '../../../util/assert.js'
+import { failureOf } from '../errors.js'
 import type { D1 } from './api.js'
 import { arraysThrough, CapturedSession } from './session.js'
 
@@ -20,7 +21,7 @@ function captureD1(db: D1, live: LiveDatabase): void {
     await ready()
     // Several statements, possibly: run as written, and count every write as a change to its whole table.
     const statement = live.statementFor(db, text, [], { rewrite: false })
-    const result = await sendOrFail(statement, () => exec(text))
+    const result = await sendOrFail(statement, () => exec(text), failureOf)
     settleUnavailable(statement.succeeded([]))
     return result
   }

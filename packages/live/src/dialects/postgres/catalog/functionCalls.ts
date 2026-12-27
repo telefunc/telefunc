@@ -45,7 +45,8 @@ function overloadsOf(functions: FunctionRow[]): {
 function callsIn(node: unknown, overloads: Map<string, Overload[]>, walked = new Set<Node>()): string[] {
   const called: string[] = []
   walk(node, (key, call) => {
-    if (key !== 'FuncCall') return
+    // A `CALL`'s has a key of its own.
+    if (key !== 'FuncCall' && key !== 'funccall') return
     const name = names(call.funcname).at(-1)
     assert(name !== undefined)
     called.push(name)

@@ -89,7 +89,7 @@ class CapturedTransaction {
       results = await this.own.batch(batch.sent)
     } catch (err) {
       const told = withAppIndex(err, (sent) => batch.appIndex[sent])
-      batchStopped(planned, isBatchError(told) ? told.statementIndex : undefined)
+      batchStopped(planned, err, isBatchError(told) ? told.statementIndex : undefined)
       throw told
     }
     return await batchRan({ planned, batch, results, rowsOf, decode: answerOf, rows: this.connection.rows })

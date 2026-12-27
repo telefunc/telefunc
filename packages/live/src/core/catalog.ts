@@ -113,11 +113,14 @@ type Catalog = {
   functionReads?: Map<string, TableSet>
   /** The functions in SQL or a procedural language: a write calling one, or firing a trigger, rule or default that
    *  calls one, may write any table, whatever the function's volatility (a `STABLE` function's body may call a
-   *  volatile one). A function in C (`internal` included: `uuid_generate_v4()`) is taken to compute a value. */
+   *  volatile one). A function in C (`internal` included: `uuid_generate_v4()`) is taken to compute a value; a
+   *  procedure isn't. */
   writingFunctions: Set<string>
   /** The functions of `writingFunctions` a call of which may change its session's settings (`SET`, `set_config()`):
    *  their body, or that of a function they call, does, or can't be read. */
   functionsSettingSession: Set<string>
+  /** Postgres: the procedures that may commit on their way, or call one that does. */
+  committingProcedures?: Set<string>
   /** The tables a call of a function of `writingFunctions` changes, when its body tells: those it writes, and those
    *  writing them changes (`tablesChangedBy()`). Postgres: every function of that name is in SQL or PL/pgSQL, building
    *  no SQL at run time. */
