@@ -13,8 +13,14 @@ import { backoff } from '../util/backoff.js'
 
 type Message = { origin: string; changes: Change[] }
 
-/** A table's subscription, how many `Watching` hold it, and what stops following its state. */
-type Listening = { subscription: BackendSubscription; holders: number; stopFollowing: () => void }
+type Listening = {
+  readonly subscription: BackendSubscription
+  /** How many `Watching` hold it. */
+  holders: number
+  /** When it started, or last stopped being ready. */
+  unconfirmedSince: number
+  stopFollowing(): void
+}
 
 /** A message not through by then counts as lost: it's sent again (a duplicate only refetches twice). */
 const PUBLISH_DEADLINE_MS = 10_000
@@ -44,7 +50,7 @@ class ChangeFeed {
   /** Listens to `tables`' changes, a table until no `Watching` holds it. The schema's (`*`) stay listened to: the
    *  catalog kept here needs another host's schema change. */
   watch(tables: Iterable<string>): Watching {
-    const subscriptions = new Set<BackendSubscription>()
+    const listenings = new Set<Listening>()
     const held: [string, Listening][] = []
     for (const table of tables) {
       const listening = this.listening.get(table) ?? this.subscribe(table)
@@ -52,9 +58,9 @@ class ChangeFeed {
         listening.holders++
         held.push([table, listening])
       }
-      subscriptions.add(listening.subscription)
+      listenings.add(listening)
     }
-    return new Watching(subscriptions, () => {
+    return new Watching(listenings, () => {
       for (const [table, listening] of held) if (--listening.holders === 0) this.stop(table, listening)
     })
   }
@@ -109,13 +115,16 @@ class ChangeFeed {
         if (message.origin !== this.origin) this.onRemote(message.changes)
       },
     })
+    const unconfirmedSince = performance.now()
     // Closed at once, it failed: the next read subscribes again.
-    if (subscription.state() === 'closed') return { subscription, holders: 0, stopFollowing: () => {} }
+    if (subscription.state() === 'closed') return { subscription, holders: 0, unconfirmedSince, stopFollowing() {} }
     const listening: Listening = {
       subscription,
       holders: 0,
+      unconfirmedSince,
       stopFollowing: subscription.onStateChange((state) => {
         if (state === 'ready') return
+        listening.unconfirmedSince = performance.now()
         // It may have missed messages: any row of the table may have changed.
         this.onRemote([lost(table)])
         if (state === 'closed' && this.listening.get(table) === listening) this.listening.delete(table)
@@ -140,19 +149,26 @@ class ChangeFeed {
 
 /** Tables listened to until `release()`. */
 class Watching {
-  private readonly subscriptions: Set<BackendSubscription>
+  private readonly listenings: Set<Listening>
   private readonly letGo: () => void
   private isReleased = false
 
-  constructor(subscriptions: Set<BackendSubscription>, letGo: () => void) {
-    this.subscriptions = subscriptions
+  constructor(listenings: Set<Listening>, letGo: () => void) {
+    this.listenings = listenings
     this.letGo = letGo
   }
 
   /** Whether another host's change to its tables reaches this one now. */
   get isConfirmed(): boolean {
-    for (const subscription of this.subscriptions) if (subscription.state() !== 'ready') return false
-    return true
+    return this.unconfirmedSince === Infinity
+  }
+
+  /** Since when another host's change to one of its tables may not reach this one; `Infinity` once each does. */
+  get unconfirmedSince(): number {
+    let since = Infinity
+    for (const listening of this.listenings)
+      if (listening.subscription.state() !== 'ready') since = Math.min(since, listening.unconfirmedSince)
+    return since
   }
 
   /** Calls `onReady` once each subscription of `watchings`' tables finished the start it's making now (a change to its
@@ -160,7 +176,8 @@ class Watching {
    *  no promise, so a caller that stops is let go of. */
   static confirmAll(watchings: Iterable<Watching>, onReady: () => void, onError: (err: unknown) => void): () => void {
     const subscriptions = new Set<BackendSubscription>()
-    for (const watching of watchings) for (const subscription of watching.subscriptions) subscriptions.add(subscription)
+    for (const watching of watchings)
+      for (const listening of watching.listenings) subscriptions.add(listening.subscription)
     const stops: (() => void)[] = []
     const stop = () => {
       for (const stopFollowing of stops) stopFollowing()

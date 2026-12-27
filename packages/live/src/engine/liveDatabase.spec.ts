@@ -265,6 +265,27 @@ describe('a `.live()` query waiting for its listener to be confirmed', () => {
   })
 })
 
+describe('a `.live()` query while the broker is away', () => {
+  it('answers with its rows, and goes stale once the broker is back', async () => {
+    const { transport, gate } = gatedTransport()
+    const db = open('broker-away', { transport })
+    const call = { [REQUEST_CONTEXT]: { onClose() {} } }
+    const read = () => requestStore.run(call, () => readT(db))
+    const rows = await read()
+    expect(rows.data).toEqual([{ id: 1, x: 'a' }])
+    let stale = 0
+    rows.onStale(() => stale++)
+    rows.send()
+    // Known to be away, the broker is waited for no more.
+    const start = performance.now()
+    await read()
+    expect(performance.now() - start).toBeLessThan(500)
+    gate.open()
+    await settled()
+    expect(stale).toBe(1)
+  })
+})
+
 describe('a `.live()` query whose client leaves while the broker opens its listeners', () => {
   it("lets go of the client's request, while the schema's listener never opens and another call still waits", async () => {
     let seq = 0

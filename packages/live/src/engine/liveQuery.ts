@@ -14,6 +14,13 @@ import type { WatchedRead } from './sharedReads.js'
 import { staleSignals } from '../live/staleSignals.js'
 
 type RequestContext = { onClose(callback: () => void): void; readonly abortSignal?: AbortSignal }
+/** How a call's wait for the other servers' changes to reach this one ended: they do, they still don't
+ *  (`CONFIRM_WITHIN_MS`), or its client left. */
+type Confirmation = 'confirmed' | 'late' | 'aborted'
+
+/** How long this server may take to hear the other servers' changes to a table, in ms, before its reads answer without
+ *  waiting: a subscription starts, and one that dropped returns, well within it unless the connection is away. */
+const CONFIRM_WITHIN_MS = 1_000
 
 /** The `.live()` query running now: the statements it sends record their reads on it, whichever copy of this package
  *  captures them. */
@@ -57,16 +64,18 @@ async function readLiveWith<T>(
       live.watch.holdListening(live.takeListening())
       return new LiveCell(value, [live])
     }
-    if (!request) {
-      // On Deno, maybe SSR or a script, which must not wait for other servers' changes: a client that got the `Live`
-      // fetches again once none can be missed.
+    // A read may have missed another server's change. Without `request` (on Deno), it may be SSR or a script, which must
+    // not wait until none can be missed.
+    let confirmation: Confirmation = 'late'
+    if (request) confirmation = await confirmed(live.unconfirmed(), request.abortSignal)
+    if (confirmation === 'late') {
+      // A client that got the `Live` fetches again once no change can be missed.
       live.watch.confirmLater(live.takeListening())
       return new LiveCell(value, [live])
     }
-    // A read may have missed another server's change: the query runs again once none can be missed.
     live.release()
     // A client that left gets no answer.
-    if (!(await confirmedUnlessAborted(live.unconfirmed(), request.abortSignal))) return new LiveCell(value, [live])
+    if (confirmation === 'aborted') return new LiveCell(value, [live])
     return await readLiveWith(request, query, wrapper)
   } finally {
     // Its tables were listened to until another run's reads listen to them, or no read can.
@@ -74,17 +83,23 @@ async function readLiveWith<T>(
   }
 }
 
-/** Whether `watchings` were confirmed before `signal` aborted; throws once one of them can't be. */
-async function confirmedUnlessAborted(watchings: Watching[], signal: AbortSignal | undefined): Promise<boolean> {
-  if (signal?.aborted) return false
-  const { promise, resolve, reject } = Promise.withResolvers<boolean>()
-  const onAbort = () => resolve(false)
+/** Waits until `watchings` are confirmed; throws once one of them can't be. */
+async function confirmed(watchings: Watching[], signal: AbortSignal | undefined): Promise<Confirmation> {
+  if (watchings.length === 0) return 'confirmed'
+  // Counted from when the first of them started waiting: while the connection is away, only its first reads wait.
+  const since = Math.min(...watchings.map((watching) => watching.unconfirmedSince))
+  const remaining = since + CONFIRM_WITHIN_MS - performance.now()
+  if (remaining <= 0) return 'late'
+  const { promise, resolve, reject } = Promise.withResolvers<Confirmation>()
+  const onAbort = () => resolve('aborted')
   signal?.addEventListener('abort', onAbort, { once: true })
-  const stop = Watching.confirmAll(watchings, () => resolve(true), reject)
+  const timer = setTimeout(() => resolve('late'), remaining)
+  const stop = Watching.confirmAll(watchings, () => resolve('confirmed'), reject)
   try {
     return await promise
   } finally {
     stop()
+    clearTimeout(timer)
     signal?.removeEventListener('abort', onAbort)
   }
 }
@@ -246,7 +261,7 @@ class QueryWatch {
     this.handoff = watchings
   }
 
-  /** On Deno, its reads' tables may not be listened to yet: a client that gets its `Live` fetches again once they are.
+  /** Its reads' tables aren't listened to yet: a client that gets its `Live` fetches again once they are.
    *  `watchings` keep them listened to until released (`holdListening()`). */
   confirmLater(watchings: Watching[]): void {
     // Its snapshot may lack a change made meanwhile.
