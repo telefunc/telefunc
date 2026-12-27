@@ -5,7 +5,7 @@ import type { Awareness } from 'y-protocols/awareness'
 import * as Y from 'yjs'
 import { close } from 'telefunc/client'
 import '@telefunc/yjs/awareness'
-import { onOpenDoc, onOpenReadOnly } from './Yjs.telefunc'
+import { onOpenDoc, onOpenReadOnly, onOpenChecked } from './Yjs.telefunc'
 
 type OpenedSession = Awaited<ReturnType<typeof openDoc>>
 
@@ -42,6 +42,10 @@ function waitFor(predicate: () => boolean, timeoutMs = 10_000): Promise<void> {
       }
     }, 25)
   })
+}
+
+async function waitForAsync(predicate: () => Promise<boolean>): Promise<void> {
+  while (!(await predicate())) await new Promise((resolve) => setTimeout(resolve, 25))
 }
 
 function YjsDemo() {
@@ -107,6 +111,34 @@ function YjsDemo() {
     }
   }
 
+  /** Loses the right to edit in one doc, and to read in another. */
+  async function runRevoke() {
+    setResult('')
+    const editor = await onOpenChecked(`yjs-revoke-edit-${crypto.randomUUID()}`)
+    const reader = await onOpenChecked(`yjs-revoke-read-${crypto.randomUUID()}`)
+    try {
+      const closed = { editor: false, reader: false }
+      editor.doc.on('destroy', () => (closed.editor = true))
+      reader.doc.on('destroy', () => (closed.reader = true))
+
+      const text = editor.doc.getText('content')
+      text.insert(0, 'allowed')
+      await waitForAsync(async () => (await editor.readServerText()) === 'allowed')
+      await editor.revoke('edit')
+      text.insert(0, 'refused ')
+      await waitFor(() => closed.editor)
+      const serverText = await editor.readServerText()
+
+      await reader.revoke('read')
+      await reader.pushFromServer()
+      await waitFor(() => closed.reader)
+      setResult(JSON.stringify({ serverText, readerText: reader.doc.getText('content').toString(), done: true }))
+    } finally {
+      await close(editor)
+      await close(reader)
+    }
+  }
+
   async function runFlushClose() {
     setResult('')
     const guid = `yjs-flush-${crypto.randomUUID()}`
@@ -152,6 +184,10 @@ function YjsDemo() {
 
       <button id="test-yjs-readonly" onClick={() => void runReadOnly()}>
         Read-only doc
+      </button>
+
+      <button id="test-yjs-revoke" onClick={() => void runRevoke()}>
+        Revoke access
       </button>
 
       <button id="test-yjs-flush-close" onClick={() => void runFlushClose()}>

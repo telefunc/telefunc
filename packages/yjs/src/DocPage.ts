@@ -1,0 +1,99 @@
+export { DocPage }
+export type { Channel }
+
+import { Abort } from 'telefunc'
+import type { ServerReplacerContext } from 'telefunc'
+import { handleCallbackBug, invokeChannelListener } from 'telefunc/__internal'
+import type { DocPermissions, Rule } from './allow.js'
+
+type Channel = ReturnType<ServerReplacerContext['createChannel']>
+
+/** A page that has a doc open, held to what `allow()` lets it do. */
+class DocPage {
+  private readonly permissions: DocPermissions
+  private isRefused = false
+  /** The messages that wait for the `read` rule. */
+  private unsent: Uint8Array[] = []
+  private isAskingToRead = false
+  /** Resolves once the `edit` rule decided on every edit that arrived. */
+  decided: Promise<void> = Promise.resolve()
+
+  constructor(
+    readonly channel: Channel,
+    permissions: DocPermissions,
+  ) {
+    this.permissions = permissions
+  }
+
+  /** Calls `apply` with each edit the page may make, in the order they arrive. */
+  onEdit(apply: (message: Uint8Array) => void): void {
+    const { edit } = this.permissions
+    if (!edit) return
+    if (edit === true) {
+      this.channel.listenBinary(apply)
+      return
+    }
+    this.channel.listenBinary((message) => {
+      const applied = this.decided.then(async () => {
+        if (await this.isAllowed(edit)) apply(message)
+      })
+      this.decided = applied.catch(() => {})
+      return applied
+    })
+  }
+
+  send(message: Uint8Array): void {
+    const { read } = this.permissions
+    if (read === true) {
+      void this.deliver(message)
+      return
+    }
+    this.unsent.push(message)
+    if (!this.isAskingToRead) void this.sendAllowed(read)
+  }
+
+  private async sendAllowed(read: Rule): Promise<void> {
+    this.isAskingToRead = true
+    while (this.unsent.length > 0 && (await this.isAllowed(read))) {
+      const messages = this.unsent
+      this.unsent = []
+      for (const message of messages) void this.deliver(message)
+    }
+    this.isAskingToRead = false
+  }
+
+  /** A page that can't be sent an edit would miss it for good, so it is told that the doc ended. */
+  private async deliver(message: Uint8Array): Promise<void> {
+    try {
+      await this.channel.sendBinary(message)
+    } catch {
+      this.channel.abort()
+    }
+  }
+
+  /** Closes the doc on the page where `rule` refuses: it may hold edits that no one else has. */
+  private async isAllowed(rule: Rule): Promise<boolean> {
+    if (this.isRefused) return false
+    try {
+      if ((await askWithoutContext(rule)) === true) return !this.isRefused
+      this.channel.abort()
+    } catch (err) {
+      if (err instanceof Abort) {
+        this.channel.abort(err.abortValue)
+      } else {
+        handleCallbackBug(err)
+        this.channel.abort()
+      }
+    }
+    this.isRefused = true
+    this.unsent = []
+    return false
+  }
+}
+
+/** An edit of one user makes the rules of the others run, which must not see that user's `getContext()`. */
+function askWithoutContext(rule: Rule): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    invokeChannelListener(async () => resolve(await rule()), [], reject)
+  })
+}

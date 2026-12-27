@@ -1,1 +1,2 @@
-export { readOnly } from './readOnly.js'
+export { allow } from './allow.js'
+export type { DocPermissions } from './allow.js'

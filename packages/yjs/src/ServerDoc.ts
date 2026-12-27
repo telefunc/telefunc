@@ -1,15 +1,15 @@
 export { ServerDoc }
 
 import { Broadcast } from 'telefunc'
-import type { ServerReplacerContext } from 'telefunc'
 import { hostLocal, Tick } from 'telefunc/__internal'
 import { createDecoder } from 'lib0/decoding'
 import * as Y from 'yjs'
+import type { DocPermissions } from './allow.js'
+import { DocPage, type Channel } from './DocPage.js'
 import { OtherServers } from './OtherServers.js'
 import { readMessage, updateMessage } from './syncMessages.js'
 
-type Channel = ReturnType<ServerReplacerContext['createChannel']>
-/** An edit, and where it came from: the page's channel, `Broadcast`, or the app's own code. */
+/** An edit, and where it came from: the page, `Broadcast`, or the app's own code. */
 type Edit = { update: Uint8Array; origin: unknown }
 
 const SERVER_DOCS = Symbol.for('telefunc.yjs.serverDocs')
@@ -17,7 +17,7 @@ const SERVER_DOCS = Symbol.for('telefunc.yjs.serverDocs')
 /** A server's one doc of a `guid`, while a page here has it open: the first one a telefunction returned. It sends its
  *  edits to the pages and to the other servers, once per tick. */
 class ServerDoc {
-  private readonly pages = new Set<Channel>()
+  private readonly pages = new Set<DocPage>()
   private edits: Edit[] = []
   private readonly tick = new Tick(() => this.flush())
   private readonly otherServers: OtherServers
@@ -43,7 +43,7 @@ class ServerDoc {
     doc.on('update', this.onUpdate)
     this.otherServers = new OtherServers(doc, {
       onUnreachable: () => {
-        for (const page of this.pages) page.abort()
+        for (const page of this.pages) page.channel.abort()
       },
     })
   }
@@ -60,8 +60,8 @@ class ServerDoc {
     const senders = new Set(edits.map(({ origin }) => origin))
     const everyEdit = mergedMessage(edits)
     for (const page of this.pages) {
-      if (!senders.has(page)) void send(page, everyEdit)
-      else if (senders.size > 1) void send(page, mergedMessage(edits.filter(({ origin }) => origin !== page)))
+      if (!senders.has(page)) page.send(everyEdit)
+      else if (senders.size > 1) page.send(mergedMessage(edits.filter(({ origin }) => origin !== page)))
     }
     const local = edits.filter(({ origin }) => origin !== Broadcast)
     if (local.length > 0) this.otherServers.publish(mergedMessage(local))
@@ -73,13 +73,15 @@ class ServerDoc {
     forwardWeakly(this.doc, new WeakRef(returned))
   }
 
-  /** Keeps the page at `channel` in step. What a `readOnly` one sends is ignored. */
-  connect(channel: Channel, { readOnly }: { readOnly: boolean }): void {
-    this.pages.add(channel)
-    if (!readOnly)
-      channel.listenBinary((message) => void readMessage(this.doc, createDecoder(message), { origin: channel }))
-    channel.onClose(() => {
-      this.pages.delete(channel)
+  /** Keeps the page at `channel` in step, as far as `permissions` let it. */
+  connect(channel: Channel, permissions: DocPermissions): void {
+    const page = new DocPage(channel, permissions)
+    this.pages.add(page)
+    page.onEdit((message) => void readMessage(this.doc, createDecoder(message), { origin: page }))
+    channel.onClose(async () => {
+      // The last edits of a page that closed may still wait for their rule
+      await page.decided
+      this.pages.delete(page)
       if (this.pages.size === 0) this.end()
     })
   }
@@ -113,13 +115,4 @@ function forwardWeakly(from: Y.Doc, to: WeakRef<Y.Doc>): void {
 
 function mergedMessage(edits: Edit[]): Uint8Array {
   return updateMessage(Y.mergeUpdates(edits.map(({ update }) => update)))
-}
-
-/** A page that can't be sent an edit would miss it for good, so it is told that the doc ended. */
-async function send(page: Channel, message: Uint8Array): Promise<void> {
-  try {
-    await page.sendBinary(message)
-  } catch {
-    page.abort()
-  }
 }

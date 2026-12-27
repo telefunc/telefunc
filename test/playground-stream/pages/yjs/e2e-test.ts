@@ -58,7 +58,7 @@ function testYjs() {
     }
   })
 
-  test('yjs: readOnly(doc) streams server updates and ignores client writes', async () => {
+  test('yjs: allow(doc, { read: true }) streams server updates and ignores client writes', async () => {
     await navigate(`${getServerUrl()}/yjs`)
     await page.click('#test-yjs-readonly')
     await autoRetry(async () => {
@@ -67,6 +67,17 @@ function testYjs() {
       expect(result.initialText).toBe('initial')
       expect(result.serverText).toBe('initial server')
       expect(result.clientReceivedServerUpdate).toBe(true)
+    })
+  })
+
+  test('yjs: a page that lost a right in allow() gets no change, changes nothing, and its doc closes', async () => {
+    await navigate(`${getServerUrl()}/yjs`)
+    await page.click('#test-yjs-revoke')
+    await autoRetry(async () => {
+      const result = await getResult('#yjs-result')
+      expect(result.done).toBe(true)
+      expect(result.serverText).toBe('allowed')
+      expect(result.readerText).toBe('')
     })
   })
 
