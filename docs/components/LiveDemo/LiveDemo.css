@@ -24,6 +24,45 @@
   color: var(--dp-color-heading);
   border-bottom: 1px solid var(--line);
 }
+.live-demo-tabs {
+  display: flex;
+  gap: 24px;
+  height: 100%;
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: none;
+}
+.doc-page .page-content .live-demo-bar .live-demo-tabs a[href] {
+  display: flex;
+  align-items: center;
+  text-decoration: none;
+  color: var(--dp-color-muted);
+  transition: color 0.15s ease;
+}
+.doc-page
+  .page-content
+  .live-demo-bar
+  .live-demo-tabs
+  a[href]:is(:hover, [aria-current='page']) {
+  color: var(--dp-color-heading);
+}
+.doc-page
+  .page-content
+  .live-demo-bar
+  .live-demo-tabs
+  a[href][aria-current='page'] {
+  box-shadow: inset 0 -2px var(--brand);
+}
+.live-demo-open {
+  flex-shrink: 0;
+  margin-left: 24px;
+}
+/* The tabs above the page and the ones in the window lead everywhere the "Docs" menu does */
+@container container-viewport (width >= 1016px) {
+  .has-category-tabs:has(.live-demo) .nav-head-menu-toggle {
+    display: none;
+  }
+}
 .live-demo-screen {
   position: relative;
   flex: 1;
@@ -70,6 +109,15 @@
 @container container-viewport (max-width: 600px) {
   .live-demo {
     --width: calc(100cqw - 16px);
+  }
+  .live-demo-open span {
+    display: none;
+  }
+  .live-demo-tabs {
+    mask-image: linear-gradient(to left, transparent, #000 32px);
+  }
+  .live-demo-tabs [aria-current='page'] {
+    order: -1;
   }
 }
 

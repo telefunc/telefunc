@@ -19,9 +19,10 @@ function LiveDemo({ demo: key, action }: Props) {
     <figure className="live-demo">
       <div className="live-demo-window">
         <div className="live-demo-bar">
-          <span>{demo.name}</span>
-          <a href={demo.url} target="_blank" rel="noopener">
-            Open in a new tab
+          {action && <span>{demo.name}</span>}
+          {!action && <DemoTabs current={demo.href} />}
+          <a className="live-demo-open" href={demo.url} target="_blank" rel="noopener">
+            Open<span> in a new tab</span>
           </a>
         </div>
         <div className="live-demo-screen">
@@ -39,6 +40,19 @@ function LiveDemo({ demo: key, action }: Props) {
   )
 }
 
+/** The demos' pages have no left navigation */
+function DemoTabs({ current }: { current: string }) {
+  return (
+    <nav className="live-demo-tabs" aria-label="Demos">
+      {Object.values(demos).map(({ name, href }) => (
+        <a key={href} href={href} aria-current={href === current && 'page'}>
+          {name}
+        </a>
+      ))}
+    </nav>
+  )
+}
+
 function Screen({ name, url }: { name: string; url: string }) {
   const src = useThemedUrl(url)
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null)
@@ -47,7 +61,7 @@ function Screen({ name, url }: { name: string; url: string }) {
     <div className="live-demo-app" data-loaded={isLoaded}>
       {src && <iframe src={src} title={name} allow="clipboard-write" onLoad={() => setLoadedSrc(src)} />}
       <span className="live-demo-loading" aria-hidden="true">
-        Opening the {name.toLowerCase()}…
+        Opening {name}…
       </span>
     </div>
   )
