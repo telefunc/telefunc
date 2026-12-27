@@ -1,0 +1,301 @@
+export { ShieldWriter }
+export { getAwaitedReturnType, isRestParameter, isTuple }
+export type { ShieldTypes }
+
+import { ts } from 'ts-morph'
+import { assert } from '../../../../utils/assert.js'
+import { unique } from '../../../../utils/unique.js'
+
+const { TypeFlags } = ts
+
+/** In the code of a validator, `\uE000<index>\uE000` is a reference to another one: a character that no type contains. */
+const MARK = '\uE000'
+const REFERENCES = new RegExp(`${MARK}(\\d+)${MARK}`, 'g')
+/** A generic type can contain larger and larger instances of itself: beyond this number of types, any value is accepted. */
+const MAX_TYPES = 5000
+/** Deeper validators go into variables. */
+const MAX_DEPTH = 20
+/** The validator of a type that's used several times goes into a variable, unless it's this short. */
+const MAX_REPEATED_LENGTH = 80
+
+type ShieldTypes = {
+  /** The types that have a validator, by the name of the validator in `shield.type` */
+  named: NamedType[]
+  /** The name of the `[TELEFUNC_SHIELDS]` key */
+  markerName: ts.__String
+}
+type NamedType = { name: string; type: ts.Type }
+/** The validators of a tuple's elements; from the first `...` element on, `others` checks them all. */
+type Elements = { elements: string[]; others: string | null }
+type Validator = { type: ts.Type; code: string; uses: number; variable: string | null }
+
+/** Writes the JavaScript code of validators that check values against TypeScript types.
+ *
+ *  A type can contain itself, and types can refer to each other over thousands of levels. Thus the code written for a
+ *  type only has references to the types inside it: `finish()` replaces them with their code, or with a variable. */
+class ShieldWriter {
+  isIncomplete = false
+
+  private readonly validators: Validator[] = []
+  private readonly indexes = new Map<ts.Type, number>()
+  private readonly variables: Validator[] = []
+
+  constructor(
+    readonly checker: ts.TypeChecker,
+    readonly shieldTypes: ShieldTypes,
+    private readonly variablePrefix: string,
+  ) {}
+
+  /** The statements, after the declarations of the variables that they use. */
+  finish(statements: string[]): string[] {
+    // These loops also go over what they add to `validators` and `variables`
+    for (const [index, validator] of this.validators.entries()) {
+      this.isIncomplete = index === MAX_TYPES
+      if (this.isIncomplete) break
+      validator.code = this.writeStructure(validator.type)
+    }
+    const resolved = statements.map((statement) => this.resolve(statement, 0))
+    const declarations: string[] = []
+    for (const { variable, code } of this.variables) {
+      declarations.push(`const ${variable} = __telefunc_t.lazy(() => (${this.resolve(code, 0)}));`)
+    }
+    return [...declarations, ...resolved]
+  }
+
+  private resolve(code: string, depth: number): string {
+    return code.replace(REFERENCES, (_, index) => {
+      const validator = this.validators[index]
+      assert(validator)
+      if (validator.variable !== null) return validator.variable
+      if (isInline(validator) && depth < MAX_DEPTH) return this.resolve(validator.code, depth + 1)
+      validator.variable = `${this.variablePrefix}${this.variables.length}`
+      this.variables.push(validator)
+      return validator.variable
+    })
+  }
+
+  /** The shield of a function's arguments, given all its overloads. */
+  writeParameters(overloads: readonly ts.Signature[]): string {
+    const lists = overloads.map((overload) => this.getParameters(overload))
+    const [parameters] = lists
+    if (lists.length === 1 && parameters && parameters.others === null) return `[${parameters.elements.join(', ')}]`
+    return writeOr(lists.map(writeTuple))
+  }
+
+  private getParameters(signature: ts.Signature): Elements {
+    const elements: string[] = []
+    for (const parameter of signature.getParameters()) {
+      const type = this.checker.getTypeOfSymbol(parameter)
+      if (isRestParameter(parameter)) {
+        const rest = this.getRestParameters(type)
+        return { elements: [...elements, ...rest.elements], others: rest.others }
+      }
+      elements.push(this.writeParameter(parameter, type))
+    }
+    return { elements, others: null }
+  }
+
+  private getRestParameters(type: ts.Type): Elements {
+    if (isTuple(type, this.checker)) return this.getElements(type)
+    return { elements: [], others: this.writeElement(type) }
+  }
+
+  private writeParameter({ valueDeclaration }: ts.Symbol, type: ts.Type): string {
+    const code = this.write(type)
+    if (valueDeclaration && ts.isParameter(valueDeclaration) && valueDeclaration.initializer) {
+      return `__telefunc_t.optional(${code})`
+    }
+    return code
+  }
+
+  /** The validator of what a function returns, once awaited. */
+  writeReturn(overloads: readonly ts.Signature[]): string {
+    return this.writeUnion(overloads.map((overload) => getAwaitedReturnType(overload, this.checker)))
+  }
+
+  write(type: ts.Type): string {
+    const { flags } = type
+    // `object` accepts any object
+    if (flags & (TypeFlags.Any | TypeFlags.Unknown | TypeFlags.NonPrimitive)) return '__telefunc_t.any'
+    if (flags & (TypeFlags.Undefined | TypeFlags.Void)) return '__telefunc_t.const(undefined)'
+    if (flags & TypeFlags.Null) return '__telefunc_t.const(null)'
+    if (type.isStringLiteral()) return `__telefunc_t.const(${JSON.stringify(type.value)})`
+    if (type.isNumberLiteral()) return `__telefunc_t.const(${type.value})`
+    if (flags & (TypeFlags.BooleanLiteral | TypeFlags.BigIntLiteral)) {
+      return `__telefunc_t.const(${this.checker.typeToString(type)})`
+    }
+    if (flags & TypeFlags.Boolean) return '__telefunc_t.boolean'
+    if (type.isUnion()) return this.writeNullable(type)
+    if (isTemplateLiteral(type)) return writeTemplate(type)
+    if (flags & TypeFlags.StringLike) return '__telefunc_t.string'
+    if (flags & TypeFlags.NumberLike) return '__telefunc_t.number'
+    if (flags & TypeFlags.BigInt) return '__telefunc_t.bigint'
+    if (flags & TypeFlags.Instantiable) return this.writeConstraint(type)
+    if (flags & (TypeFlags.Object | TypeFlags.Intersection)) return this.refer(type)
+    // `never`, or a symbol, which can't be sent
+    return '__telefunc_t.never'
+  }
+
+  private writeNullable(type: ts.UnionType): string {
+    const nonNullable = this.checker.getNonNullableType(type)
+    if (nonNullable === type) return this.refer(type)
+    let code = this.write(nonNullable)
+    if (type.types.some((member) => member.flags & TypeFlags.Null)) code = `__telefunc_t.nullable(${code})`
+    if (type.types.some((member) => member.flags & (TypeFlags.Undefined | TypeFlags.Void))) {
+      code = `__telefunc_t.optional(${code})`
+    }
+    return code
+  }
+
+  /** The caller of a generic function chooses its types, within their constraints. */
+  private writeConstraint(type: ts.Type): string {
+    const constraint = this.checker.getBaseConstraintOfType(type)
+    if (!constraint) return '__telefunc_t.any'
+    return this.write(constraint)
+  }
+
+  private refer(type: ts.Type): string {
+    const index = this.indexes.get(type) ?? this.validators.length
+    const validator = this.validators[index] ?? { type, code: '__telefunc_t.any', uses: 0, variable: null }
+    validator.uses++
+    this.validators[index] = validator
+    this.indexes.set(type, index)
+    return `${MARK}${index}${MARK}`
+  }
+
+  private writeStructure(type: ts.Type): string {
+    if (type.isUnion()) return this.writeUnion(type.types)
+    if (isTuple(type, this.checker)) return writeTuple(this.getElements(type))
+    const name = this.findName(type)
+    if (name === 'array') return `__telefunc_t.array(${this.writeElement(type)})`
+    if (name === 'map' || name === 'set') return `__telefunc_t.${name}(${this.writeEntries(type)})`
+    if (name) return `__telefunc_t.${name}`
+    if (type.isIntersection()) return this.writeIntersection(type)
+    return this.writeObject(type)
+  }
+
+  private writeUnion(types: readonly ts.Type[]): string {
+    return writeOr(types.map((type) => this.write(type)))
+  }
+
+  /** The most specific one: a `File` is also a `Blob`. */
+  private findName(type: ts.Type): string | null {
+    let found: NamedType | null = null
+    for (const namedType of this.shieldTypes.named) {
+      if (!this.checker.isTypeAssignableTo(type, namedType.type)) continue
+      if (found === null || this.checker.isTypeAssignableTo(namedType.type, found.type)) found = namedType
+    }
+    if (found === null) return null
+    return found.name
+  }
+
+  private getElements(tuple: ts.TupleTypeReference): Elements {
+    const types = this.checker.getTypeArguments(tuple)
+    const { fixedLength } = tuple.target
+    const elements = types.slice(0, fixedLength).map((type) => this.write(type))
+    if (types.length === fixedLength) return { elements, others: null }
+    return { elements, others: this.writeUnion(types.slice(fixedLength)) }
+  }
+
+  private writeElement(array: ts.Type): string {
+    const element = this.checker.getIndexTypeOfType(array, ts.IndexKind.Number)
+    if (!element) return '__telefunc_t.any'
+    return this.write(element)
+  }
+
+  private writeEntries(collection: ts.Type): string {
+    // A type that extends `Map` or `Set`
+    if (!isMapOrSet(collection)) return '__telefunc_t.any, __telefunc_t.any'
+    const types = this.checker.getTypeArguments(collection)
+    return types.map((type) => this.write(type)).join(', ')
+  }
+
+  private writeIntersection(type: ts.IntersectionType): string {
+    const constraint = this.checker.getBaseConstraintOfType(type)
+    if (constraint !== type) return this.writeConstraint(type)
+    // `string & { __brand: 'UserId' }` is a string
+    const primitive = type.types.find((member) => !(member.flags & (TypeFlags.Object | TypeFlags.NonPrimitive)))
+    if (primitive) return this.write(primitive)
+    return this.writeObject(type)
+  }
+
+  private writeObject(type: ts.Type): string {
+    const fields = this.checker
+      .getPropertiesOfType(type)
+      .filter(isPublicField)
+      .map((property) => `${writeKey(property.name)}: ${this.write(this.checker.getTypeOfSymbol(property))}`)
+    const object = `{ ${fields.join(', ')} }`
+    const indexTypes = this.checker.getIndexInfosOfType(type).map((index) => index.type)
+    if (indexTypes.length === 0 && fields.length > 0) return object
+    // `{}` accepts any value
+    if (indexTypes.length === 0) return '__telefunc_t.any'
+    const others = this.writeUnion(indexTypes)
+    if (fields.length === 0) return `__telefunc_t.object(${others})`
+    return `__telefunc_t.openObject(${object}, ${others})`
+  }
+}
+
+function isInline({ code, uses }: Validator): boolean {
+  if (uses === 1) return true
+  return code.length <= MAX_REPEATED_LENGTH && !code.includes(MARK)
+}
+
+function writeOr(validators: string[]): string {
+  const different = unique(validators)
+  const list = different.join(', ')
+  if (different.length === 1) return list
+  return `__telefunc_t.or(${list})`
+}
+
+function writeTuple({ elements, others }: Elements): string {
+  const list = elements.join(', ')
+  if (others === null) return `__telefunc_t.tuple(${list})`
+  return `__telefunc_t.openTuple([${list}], ${others})`
+}
+
+function isTemplateLiteral(type: ts.Type): type is ts.TemplateLiteralType {
+  return (type.flags & TypeFlags.TemplateLiteral) !== 0
+}
+
+function writeTemplate({ texts, types }: ts.TemplateLiteralType): string {
+  // Where a placeholder directly follows another one, any string is accepted
+  if (texts.slice(1, -1).includes('')) return '__telefunc_t.string'
+  const placeholders = types.map((type) => {
+    if (type.flags & TypeFlags.NumberLike) return 'number'
+    return 'string'
+  })
+  return `__telefunc_t.template(${JSON.stringify(texts)}, ${JSON.stringify(placeholders)})`
+}
+
+function isTuple(type: ts.Type, checker: ts.TypeChecker): type is ts.TupleTypeReference {
+  return checker.isTupleType(type)
+}
+
+function isRestParameter({ valueDeclaration }: ts.Symbol): boolean {
+  return valueDeclaration !== undefined && ts.isParameter(valueDeclaration) && !!valueDeclaration.dotDotDotToken
+}
+
+function getAwaitedReturnType(signature: ts.Signature, checker: ts.TypeChecker): ts.Type {
+  const type = signature.getReturnType()
+  return checker.getAwaitedType(type) ?? type
+}
+
+function isMapOrSet(type: ts.Type): type is ts.TypeReference {
+  const symbol = type.getSymbol()
+  return symbol !== undefined && ['Map', 'ReadonlyMap', 'Set', 'ReadonlySet'].includes(symbol.name)
+}
+
+function isPublicField({ escapedName, declarations = [] }: ts.Symbol): boolean {
+  // The names of symbol keys start with `__@`, and those of `#private` fields with `__#`
+  if (/^__[@#]/.test(escapedName.toString())) return false
+  return !declarations.some(
+    (declaration) => ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.NonPublicAccessibilityModifier,
+  )
+}
+
+function writeKey(name: string): string {
+  // `{ __proto__: value }` sets the prototype
+  if (name === '__proto__') return '["__proto__"]'
+  if (/^[a-z_$][\w$]*$/i.test(name)) return name
+  return JSON.stringify(name)
+}
