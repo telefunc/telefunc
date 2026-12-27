@@ -163,8 +163,8 @@ function addJoin(join: Node, nullable: boolean, from: FromItems): Scoped[] {
   return [...left, ...right]
 }
 
-/** The tables whose rows a join's `ON` filters: those of the null-extended side, as the other side's rows appear anyway.
- *  `undefined`: every one, as a `WHERE` does. */
+/** The tables whose rows a join's `ON` filters: those of the null-extended side, as the other side's rows appear
+ *  anyway. `undefined`: every one, as a `WHERE` does. */
 function filteredByOn(type: string, nullable: boolean, left: Scoped[], right: Scoped[]): Scoped[] | undefined {
   if (type === 'JOIN_LEFT') return right
   if (type === 'JOIN_RIGHT') return left

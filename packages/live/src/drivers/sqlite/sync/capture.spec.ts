@@ -621,7 +621,7 @@ describe('SQLite capture', () => {
     expect(sent).toEqual(db.prepare(text).all())
   })
 
-  it('writes row by row to a table as it is again once ROLLBACK TO, then ROLLBACK, undid a change of its columns', async () => {
+  it('writes row by row to a table once ROLLBACK TO, then ROLLBACK, undid a change of its columns', async () => {
     const { db } = open(TWO_ROWS)
     const first = await watch(db, 'select * from t where id = 1')
     const second = await watch(db, 'select * from t where id = 2')
