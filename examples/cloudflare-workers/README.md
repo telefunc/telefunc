@@ -4,13 +4,15 @@ To run it:
 
 ```bash
 git clone git@github.com:telefunc/telefunc
-cd telefunc/examples/cloudflare-workers/
-npm install
-npm run dev
+cd telefunc/
+pnpm install
+pnpm run build
+cd examples/cloudflare-workers/
+pnpm run dev
 ```
 
 To put it online:
 
 ```bash
-npm run deploy
+pnpm run deploy
 ```
