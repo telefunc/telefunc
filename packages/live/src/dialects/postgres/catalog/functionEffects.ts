@@ -26,10 +26,9 @@ function effectsOfFunctions(
   known: Known,
 ): { settingSession: Set<string>; ofSession: SessionFunctions } {
   // Parsed once: each pass walks them again.
-  const bodies = functions.map(({ name, writing, language, definition, returns, support }): Parsed => {
-    let body: FunctionBody | null = null
-    if (definition !== null) body = language === 'sql' ? bodyOf(definition) : statementsOfBody('plpgsql', definition)
-    return { name, writing, body, returns, support }
+  const bodies = functions.map((row): Parsed => {
+    const { name, writing, returns, support } = row
+    return { name, writing, body: parsedBody(row), returns, support }
   })
   for (const { name } of bodies) {
     known.reads.set(name, new Set())
@@ -51,6 +50,13 @@ function effectsOfFunctions(
   }
 }
 
+/** The body of a function of the app's; `null` when it can't be read. */
+function parsedBody({ language, definition }: FunctionRow): FunctionBody | null {
+  if (definition === null) return null
+  if (language === 'sql') return bodyOf(definition)
+  return statementsOfBody('plpgsql', definition)
+}
+
 /** What the functions of the app's read and write so far, by name (`Catalog.functionReads`, `functionWrites`); `named`,
  *  the tables a name in their bodies may mean; `unreadDefaults`, those whose defaults don't parse. */
 type Known = {
@@ -63,7 +69,8 @@ type Known = {
 
 /** What a call of a function reads, given what the functions it calls read so far. */
 function readByCall({ body, support }: Parsed, { reads, named, catalog }: Known): TableSet {
-  return support ? readBySupport(support, reads) : tablesReadByBody(body, named, catalog)
+  if (support) return readBySupport(support, reads)
+  return tablesReadByBody(body, named, catalog)
 }
 
 /** What a call of a function writes, given what the functions it calls write so far. */
@@ -71,7 +78,8 @@ function writtenByCall({ name, writing, body, support }: Parsed, known: Known): 
   const { writes, named, catalog } = known
   if (known.unreadDefaults.has(name)) return 'all'
   if (support) return writtenBySupport(support, catalog, writes)
-  return writing ? tablesWrittenBy(body?.statements ?? null, named, catalog) : new Set()
+  if (!writing) return new Set()
+  return tablesWrittenBy(body?.statements ?? null, named, catalog)
 }
 
 /** A function of the app's, its body parsed (`effectsOfFunctions()`). */
@@ -175,7 +183,8 @@ function grown(sets: Map<string, TableSet>, name: string, tables: TableSet): boo
 
 /** What an aggregate's support functions of the app's read: Postgres's own C functions read nothing. */
 function readBySupport(support: SupportFunction[], reads: Map<string, TableSet>): TableSet {
-  return union(support.map((s) => (s.ownC ? new Set<string>() : (reads.get(s.name) ?? 'all'))))
+  const readers = support.filter((s) => !s.ownC)
+  return union(readers.map((s) => reads.get(s.name) ?? 'all'))
 }
 
 /** What an aggregate's support functions of the app's write. */

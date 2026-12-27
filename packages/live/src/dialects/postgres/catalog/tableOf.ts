@@ -15,16 +15,16 @@ function columnOf(row: CatalogRow['tables'][number]['columns'][number], database
     type,
     sqlType,
     base: [baseSchema, baseName],
-    collation:
-      collationSchema === null
-        ? ownCollation(database)
-        : columnCollation({ provider, locale, deterministic }, database),
+    collation: ownCollation(database),
     notNull,
     generated,
   }
   // A `char(n)`'s modifier is `n` plus a 4-byte header.
   if (baseName === 'bpchar' && typmod >= 4) column.charLength = typmod - 4
-  if (collationSchema !== null) column.collationName = `${quote(collationSchema)}.${quote(collation)}`
+  if (collationSchema !== null) {
+    column.collation = columnCollation({ provider, locale, deterministic }, database)
+    column.collationName = `${quote(collationSchema)}.${quote(collation)}`
+  }
   if (labels) column.labels = labels
   if (element) {
     const [category, type, sqlType, schema] = element
@@ -47,7 +47,7 @@ function tableOf(t: CatalogRow['tables'][number], database: CatalogRow): Table {
     alsoWrites: { insert: new Set(), update: new Set(), delete: new Set(), truncate: new Set() },
     referencedBy: (t.referencedBy ?? []).map(([table, columns, parentColumns, onDelete, onUpdate]) => ({
       table,
-      ...(columns.length === 1 ? { column: columns[0], parentColumn: parentColumns[0] } : {}),
+      ...(columns.length === 1 && { column: columns[0], parentColumn: parentColumns[0] }),
       onDelete,
       onUpdate,
     })),

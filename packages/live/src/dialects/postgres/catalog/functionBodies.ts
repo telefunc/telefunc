@@ -84,16 +84,18 @@ function bodyOf(definition: string): FunctionBody | null {
   const create = parseStatements(definition)?.[0]?.CreateFunctionStmt
   if (!create) return null
   const body = create.sql_body
-  // `BEGIN ATOMIC`'s statements are in a list in a list.
-  if (body)
-    return {
-      statements: body.List ? (body.List.items as Node[]).flatMap((list) => list.List.items ?? []) : [body],
-      readsNamed: true,
-    }
+  if (body) return { statements: statementsOfStandardBody(body), readsNamed: true }
   const as = ((create.options ?? []) as Node[]).find((option) => option.DefElem.defname === 'as')
   const source = as?.DefElem.arg.List.items[0]?.String?.sval
-  const statements = typeof source === 'string' ? parseStatements(source) : null
+  if (typeof source !== 'string') return null
+  const statements = parseStatements(source)
   return statements && { statements, readsNamed: true }
+}
+
+function statementsOfStandardBody(body: Node): Node[] {
+  if (!body.List) return [body]
+  // `BEGIN ATOMIC`'s statements are in a list in a list.
+  return (body.List.items as Node[]).flatMap((list) => list.List.items ?? [])
 }
 
 /** The tables `statements` read: those they name, each name resolved by `named`, and those the app's functions they
@@ -117,10 +119,16 @@ function tablesReadByBody(body: FunctionBody | null, named: (table: RangeVar) =>
  * at run time, isn't written in PL/pgSQL, or one of its statements doesn't parse.
  */
 function statementsOfBody(language: string, definition: string): FunctionBody | null {
-  const shown = language === 'plpgsql' ? statementsOf(definition) : null
+  if (language !== 'plpgsql') return null
+  const shown = statementsOf(definition)
   if (!shown) return null
-  const parsed = shown.sql.map((sql) => parseStatements(sql))
-  return parsed.includes(null) ? null : { statements: (parsed as Node[][]).flat(), readsNamed: shown.readsNamed }
+  const statements: Node[] = []
+  for (const sql of shown.sql) {
+    const parsed = parseStatements(sql)
+    if (!parsed) return null
+    statements.push(...parsed)
+  }
+  return { statements, readsNamed: shown.readsNamed }
 }
 
 /** The target of a PL/pgSQL assignment, `name :=` or `name =`. */
@@ -145,9 +153,11 @@ function statementsOf(definition: string): { sql: string[]; readsNamed: boolean 
     if (key !== 'PLpgSQL_expr') return
     const { query, parseMode } = value as { query: string; parseMode: number }
     if (parseMode === PARSE_STATEMENT) statements.push(query)
-    else statements.push(`SELECT ${parseMode === PARSE_EXPRESSION ? query : query.replace(ASSIGNED, '')}`)
+    else if (parseMode === PARSE_EXPRESSION) statements.push(`SELECT ${query}`)
+    else statements.push(`SELECT ${query.replace(ASSIGNED, '')}`)
   })
-  return dynamic ? null : { sql: statements, readsNamed }
+  if (dynamic) return null
+  return { sql: statements, readsNamed }
 }
 
 /** Whether `tablesWrittenBy()` knows what a statement of this kind writes. */

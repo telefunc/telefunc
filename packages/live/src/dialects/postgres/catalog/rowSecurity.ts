@@ -16,7 +16,8 @@ function rowSecurityOf({ policies }: CatalogRow['tables'][number], { sqlName }: 
   for (const [command, permissive, roles, using] of policies ?? []) {
     if (!READ_COMMANDS.has(command) || using === null) continue
     const forRoles = roles.map((role) => `pg_has_role(${role}::oid, 'USAGE')`)
-    const applies = forRoles.length === 0 ? active : `(${active} AND (${forRoles.join(' OR ')}))`
+    let applies = active
+    if (forRoles.length > 0) applies = `(${active} AND (${forRoles.join(' OR ')}))`
     read.push({ permissive, applies, using: conditionOf(using) })
   }
   return { active, policies: read }

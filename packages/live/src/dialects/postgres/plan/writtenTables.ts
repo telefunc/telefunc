@@ -77,13 +77,18 @@ const MERGE_WRITES: Record<string, Write[]> = {
 
 /** The writes of each statement writing the rows of its `relation`: any kind (`undefined`) when unknown. */
 const TARGET_WRITES = new Map<string, (node: Node) => (Write | undefined)[]>([
-  ['InsertStmt', (node) => (node.onConflictClause?.action === 'ONCONFLICT_UPDATE' ? ['insert', 'update'] : ['insert'])],
+  ['InsertStmt', insertWrites],
   ['UpdateStmt', () => ['update']],
   ['DeleteStmt', () => ['delete']],
   ['MergeStmt', mergeWrites],
   ['CopyStmt', () => ['insert']],
   ['RefreshMatViewStmt', () => ['update']],
 ])
+
+function insertWrites(node: Node): Write[] {
+  if (node.onConflictClause?.action === 'ONCONFLICT_UPDATE') return ['insert', 'update']
+  return ['insert']
+}
 
 function mergeWrites(node: Node): (Write | undefined)[] {
   const clauses = (node.mergeWhenClauses ?? []) as Node[]

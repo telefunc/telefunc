@@ -32,6 +32,9 @@ const ANYTHING: Plan = {
   unread: true,
 }
 
+/** How what a statement calls may change its session. */
+type SessionChange = { role?: RoleChange; settings?: SettingsChange }
+
 function planStatement(text: string, catalog: Catalog, searchPath: readonly string[] | undefined): Plan {
   const names = { catalog, searchPath }
   const statements = parseStatements(text)
@@ -57,7 +60,8 @@ function planOne(statement: Node, text: string | undefined, names: Names): Plan 
   // row level security policy that switched the session's role would be a bug of the app, and counting them would
   // cost a round trip before every write after a write to a table with an `updated_at` trigger.
   const setsSession = functions.some((name) => catalog.functionsSettingSession.has(name))
-  const ofCalls = setsSession ? { role: UNKNOWN_ROLE, settings: ANY_SETTINGS } : {}
+  let ofCalls: SessionChange = {}
+  if (setsSession) ofCalls = { role: UNKNOWN_ROLE, settings: ANY_SETTINGS }
   if (kind === 'CallStmt') return planCall(node, ofCalls, catalog)
   const writeOfCalls = writeThroughCalls(kind, node, functions, names)
   if (writeOfCalls) return { ...writeOfCalls, ...ofCalls }
@@ -81,7 +85,8 @@ function planOne(statement: Node, text: string | undefined, names: Names): Plan 
       return { kind: 'session', settings: settingsChangeOf(node), ...(role && { role }) }
     }
     case 'DiscardStmt': {
-      const settings: SettingsChange = node.target === 'DISCARD_ALL' ? { scope: 'reset' } : ANY_SETTINGS
+      let settings = ANY_SETTINGS
+      if (node.target === 'DISCARD_ALL') settings = { scope: 'reset' }
       return { kind: 'unknownWrite', tables: 'all', schemaChange: true, settings, role: UNKNOWN_ROLE }
     }
     case 'VariableShowStmt':
@@ -109,7 +114,8 @@ function planOne(statement: Node, text: string | undefined, names: Names): Plan 
     case 'IndexStmt':
     case 'AlterTableStmt':
     case 'DropStmt':
-      return isOfTemporary(node, catalog) ? { kind: 'none' } : anyChange(kind)
+      if (isOfTemporary(node, catalog)) return { kind: 'none' }
+      return anyChange(kind)
     default:
       // Schema changes, `EXECUTE`, ...
       return anyChange(kind)
@@ -122,11 +128,7 @@ function anyChange(kind: string): UnknownWritePlan {
 }
 
 /** A `CALL`: it writes what its procedure does, or anything when that can't be told. */
-function planCall(
-  node: Node,
-  ofCalls: Pick<UnknownWritePlan, 'role' | 'settings'>,
-  catalog: Catalog,
-): UnknownWritePlan {
+function planCall(node: Node, ofCalls: SessionChange, catalog: Catalog): UnknownWritePlan {
   const procedure = namesOf(node.funccall.funcname).at(-1)
   // Created since the catalog was loaded.
   if (procedure === undefined || !catalog.functions.has(procedure)) return { ...anyChange('CallStmt'), commits: true }
@@ -150,23 +152,17 @@ function writeThroughCalls(kind: string, node: Node, functions: string[], names:
   const writing = written === 'all' || written.size > 0
   const setConfigs = setConfigsOf(node)
   if (!writing && !writingCte && setConfigs.length === 0) return undefined
-  const tables = writing ? written : writtenTables({ [kind]: node }, names)
-  return {
-    kind: 'unknownWrite',
-    tables: DATA_STATEMENTS.has(kind) ? ofRows(tables) : 'all',
-    // A policy, a view, an index, … naming a function of the app's.
-    schemaChange: !QUERY_STATEMENTS.has(kind),
-    ...(setConfigs.length > 0 ? { setConfigs } : {}),
-  }
+  if (!writing) written = writtenTables({ [kind]: node }, names)
+  // A policy, a view, an index, … naming a function of the app's.
+  const schemaChange = !QUERY_STATEMENTS.has(kind)
+  const plan: UnknownWritePlan = { kind: 'unknownWrite', tables: 'all', schemaChange }
+  if (DATA_STATEMENTS.has(kind)) plan.tables = ofRows(written)
+  if (setConfigs.length > 0) plan.setConfigs = setConfigs
+  return plan
 }
 
 /** A `SELECT`, which writes with `INTO`, or through a function a view or a policy it reads calls. */
-function planSelect(
-  node: Node,
-  text: string | undefined,
-  names: Names,
-  ofCalls: { role?: RoleChange; settings?: SettingsChange },
-): Plan {
+function planSelect(node: Node, text: string | undefined, names: Names, ofCalls: SessionChange): Plan {
   if (node.intoClause) return createdTemporary('SelectStmt', node, names) ?? anyChange('SelectStmt')
   const read = planRead(node, text, names.catalog, names.searchPath)
   // A view or a policy it reads may call a function that writes: the read writes what that writes, as a call of
@@ -179,7 +175,8 @@ function planSelect(
 /** An `EXPLAIN`, which runs its statement with `ANALYZE` only. */
 function planExplain(node: Node, names: Names): Plan {
   const analyze = ((node.options ?? []) as Node[]).findLast((o) => o.DefElem?.defname === 'analyze')
-  return analyze && !isOff(analyze.DefElem.arg) ? planOne(node.query, undefined, names) : { kind: 'none' }
+  if (!analyze || isOff(analyze.DefElem.arg)) return { kind: 'none' }
+  return planOne(node.query, undefined, names)
 }
 
 /** Whether an option's value is false, as Postgres reads a Boolean option (`false`, `off`, `0`); none is true. */

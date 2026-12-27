@@ -37,7 +37,8 @@ function sessionSetBy(kind: string): { settings?: SettingsChange; role?: RoleCha
 function roleChangeOf(node: Node): RoleChange | undefined {
   if (node.kind === 'VAR_RESET_ALL') return UNKNOWN_ROLE
   if (!ROLE_SETTINGS.has(node.name)) return undefined
-  const named = node.name === 'role' && node.kind === 'VAR_SET_VALUE' ? node.args?.[0]?.A_Const?.sval?.sval : undefined
+  if (node.name !== 'role' || node.kind !== 'VAR_SET_VALUE') return UNKNOWN_ROLE
+  const named: unknown = node.args?.[0]?.A_Const?.sval?.sval
   if (typeof named !== 'string' || named === 'none') return UNKNOWN_ROLE
   return { kind: 'set', role: named, local: node.is_local === true }
 }
@@ -45,10 +46,11 @@ function roleChangeOf(node: Node): RoleChange | undefined {
 /** How `SET` or `RESET` changes its session's settings. `SET TRANSACTION` lasts until its transaction ends. */
 function settingsChangeOf(node: Node): SettingsChange {
   if (node.kind === 'VAR_RESET_ALL') return { scope: 'reset' }
-  const scope = node.is_local || node.name === 'TRANSACTION' ? 'local' : 'session'
+  let scope: SettingsChange['scope'] = 'session'
+  if (node.is_local || node.name === 'TRANSACTION') scope = 'local'
   if (node.name === 'search_path') return { scope, searchPath: searchPathOf(node) }
   const snapshotPer = snapshotPerOf(node)
-  return snapshotPer ? { scope, snapshotPer } : { scope }
+  return { scope, ...(snapshotPer && { snapshotPer }) }
 }
 
 /** What `SET TRANSACTION`, `SET SESSION CHARACTERISTICS` or `SET default_transaction_isolation` makes snapshots be taken
@@ -57,19 +59,22 @@ function snapshotPerOf(node: Node): SnapshotPer | 'default' | undefined {
   if (node.kind === 'VAR_SET_MULTI') return snapshotPerIn(node.args)
   if (node.name !== 'default_transaction_isolation' || node.is_local) return undefined
   const level: unknown = node.args?.[0]?.A_Const?.sval?.sval
-  return typeof level === 'string' ? snapshotPerAt(level) : 'default'
+  if (typeof level !== 'string') return 'default'
+  return snapshotPerAt(level)
 }
 
 /** What a transaction whose modes are `options` takes its snapshots for, when they name its isolation level. */
 function snapshotPerIn(options: Node[] = []): SnapshotPer | undefined {
   const isolation = options.findLast((option) => option.DefElem?.defname === 'transaction_isolation')
   const level: unknown = isolation?.DefElem.arg.A_Const.sval.sval
-  return typeof level === 'string' ? snapshotPerAt(level) : undefined
+  if (typeof level !== 'string') return undefined
+  return snapshotPerAt(level)
 }
 
 /** What a transaction takes its snapshots for at isolation `level`. */
 function snapshotPerAt(level: string): SnapshotPer {
-  return ['read committed', 'read uncommitted'].includes(level.toLowerCase()) ? 'statement' : 'transaction'
+  if (['read committed', 'read uncommitted'].includes(level.toLowerCase())) return 'statement'
+  return 'transaction'
 }
 
 /** The `search_path` `SET search_path` sets: `$user` names the session's user, which the text doesn't tell. */
@@ -77,8 +82,12 @@ function searchPathOf(node: Node): SearchPath {
   if (node.kind === 'VAR_SET_DEFAULT' || node.kind === 'VAR_RESET') return 'default'
   if (node.kind !== 'VAR_SET_VALUE') return 'unknown'
   const schemas = ((node.args ?? []) as Node[]).map((arg) => arg.A_Const?.sval?.sval as unknown)
-  const named = schemas.every((schema): schema is string => typeof schema === 'string' && schema !== '$user')
-  return named ? schemas : 'unknown'
+  if (!schemas.every(isSchemaName)) return 'unknown'
+  return schemas
+}
+
+function isSchemaName(schema: unknown): schema is string {
+  return typeof schema === 'string' && schema !== '$user'
 }
 
 /** `node`'s `set_config()` calls, as far as the text tells. */

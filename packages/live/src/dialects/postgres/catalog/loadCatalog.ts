@@ -75,7 +75,11 @@ function addViewAndPolicyReads(
   const named = (t: RangeVar) => catalog.named(t, catalog.defaultSearchPath)
   table.alsoReads = union(parsed.map((statements) => tablesReadBy(statements, named, catalog)))
   table.volatile = parsed.some((statements) => !statements || callsVolatile(statements, catalog))
-  const writes = union(parsed.map((statements) => (statements ? writesOfCalls(statements, catalog) : 'all')))
+  const writesOf = (statements: Node[] | null) => {
+    if (!statements) return 'all'
+    return writesOfCalls(statements, catalog)
+  }
+  const writes = union(parsed.map(writesOf))
   if (writes === 'all' || writes.size > 0) table.writes = writes
   const [view] = parsed
   if (t.rls) {
@@ -93,8 +97,8 @@ function qualified(
   tables: Map<string, Table>,
 ): Node | undefined {
   const [statement, ...more] = statements ?? []
-  const select = more.length === 0 ? statement?.SelectStmt : undefined
-  if (!select) return undefined
+  const select = statement?.SelectStmt
+  if (!select || more.length > 0) return undefined
   // Printed for the loading session: its `search_path` finds the tables it doesn't qualify.
   for (const table of tablesIn(select)) {
     table.schemaname ??= searchPath.find((schema) => tables.has(`${schema}.${table.relname}`))

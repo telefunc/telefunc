@@ -13,7 +13,8 @@ function createdTemporary(kind: string, node: Node, names: Names): Plan | undefi
   const { rel, onCommit } = (node.into ?? node.intoClause ?? { rel: node.relation, onCommit: node.oncommit }) as Node
   if (rel.relpersistence !== 't' && rel.schemaname !== 'pg_temp') return undefined
   if (kind === 'CreateTableAsStmt' && !node.query.SelectStmt) return undefined
-  const query = kind === 'SelectStmt' ? { ...node, intoClause: undefined } : node.query
+  let { query } = node
+  if (kind === 'SelectStmt') query = { ...node, intoClause: undefined }
   const written = writtenTables(query, names)
   if (written === 'all' || written.size > 0) return undefined
   return { kind: 'temporaryTable', name: rel.relname, untilCommit: onCommit === 'ONCOMMIT_DROP' }

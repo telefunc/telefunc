@@ -90,10 +90,11 @@ function splitPostgres(text: string): string[] | undefined {
     return undefined
   }
   const bytes = ENCODER.encode(text)
-  // A statement's length is 0 when it runs to the end of the text.
-  return statements.map(({ stmt_location: at = 0, stmt_len: length }) =>
-    DECODER.decode(bytes.subarray(at, length ? at + length : undefined)).trim(),
-  )
+  return statements.map(({ stmt_location: at = 0, stmt_len: length }) => {
+    // A statement's length is 0 when it runs to the end of the text.
+    if (!length) return DECODER.decode(bytes.subarray(at)).trim()
+    return DECODER.decode(bytes.subarray(at, at + length)).trim()
+  })
 }
 
 function spliceBytes(text: string, at: number, insert: string): string {
@@ -124,10 +125,8 @@ function renumberParams(text: string): { text: string; params: number[] } {
 
 /** The scanner's tokens, with a `word` for a keyword only. */
 function tokensOf(text: string): Token[] {
-  return scanSync(text).tokens.map((t) => ({
-    text: t.text,
-    start: t.start,
-    end: t.end,
-    word: t.keywordKind !== 0 ? t.text.toLowerCase() : undefined,
-  }))
+  return scanSync(text).tokens.map(({ text, start, end, keywordKind }) => {
+    if (keywordKind === 0) return { text, start, end }
+    return { text, start, end, word: text.toLowerCase() }
+  })
 }

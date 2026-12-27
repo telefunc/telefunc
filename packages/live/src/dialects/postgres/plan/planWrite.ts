@@ -3,7 +3,7 @@ export { planWrite }
 import type { Catalog, Column, Table } from '../../../core/catalog.js'
 import { alsoWrites, cascadesOf } from '../../../core/effects.js'
 import { quote, walk, type Node } from '../../../core/tree.js'
-import { HIDDEN_PREFIX, WIDE } from '../../../core/vocabulary.js'
+import { HIDDEN_PREFIX, WIDE, type TableSet } from '../../../core/vocabulary.js'
 import { ofRows, type Plan, type WritePlan } from '../../../engine/plan.js'
 import { namesHiddenColumns } from '../../../engine/planRead.js'
 import { characterAt, spliceBytes, statementEnd } from '../sql.js'
@@ -18,7 +18,10 @@ function planWrite(write: WritePlan['statement'], statement: Node, text: string 
   if (write === 'update') assignments = node.targetList
   else if (upsert) assignments = node.onConflictClause.targetList
   const assigned = (assignments ?? []).map((t) => t.ResTarget.name as string)
-  const also = table ? alsoWrites(table, upsert ? ['insert', 'update'] : [write], assigned, catalog) : 'all'
+  const writes = [write]
+  if (upsert) writes.push('update')
+  let also: TableSet = 'all'
+  if (table) also = alsoWrites(table, writes, assigned, catalog)
   const oldName = oldNameOf(node)
   const hasOld = catalog.serverVersion >= 180000 && !namesTable(node, oldName)
   // Without its old row, `xmax` tells whether an upsert inserted, which it can't return for a row it routes to a partition.
@@ -29,15 +32,18 @@ function planWrite(write: WritePlan['statement'], statement: Node, text: string 
   const target = quote(node.relation.alias?.aliasname ?? node.relation.relname)
   const images = imagesOf(write, upsert, hasOld)
   // A delete's `RETURNING` names the rows it deleted by the table's own name.
-  const old = write === 'delete' ? target : quote(oldName)
+  let old = quote(oldName)
+  if (write === 'delete') old = target
   const hidden = images.map(
     (image, i) => `${imageSql(image, { table, target, old, upsert })} AS "${HIDDEN_PREFIX}${i}"`,
   )
   const returning = node.returningClause?.exprs ?? node.returningList
   const hadReturning = Array.isArray(returning) && returning.length > 0
   const end = statementEnd(text)
-  const appended = `${hadReturning ? ',' : ' RETURNING'} ${hidden.join(', ')}`
-  const cascades = write === 'delete' ? cascadesRead(table, target, catalog) : undefined
+  let appended = ` RETURNING ${hidden.join(', ')}`
+  if (hadReturning) appended = `, ${hidden.join(', ')}`
+  let cascades: WritePlan['cascades']
+  if (write === 'delete') cascades = cascadesRead(table, target, catalog)
   return {
     kind: 'write',
     table,
@@ -61,7 +67,8 @@ function cascadesRead(table: Table, target: string, catalog: Catalog): WritePlan
       return { text: `(SELECT json_agg(${rowValues(child, alias)}) ${from})::text`, params: [] }
     },
   })
-  return cascades?.of.length ? cascades : undefined
+  if (!cascades?.of.length) return undefined
+  return cascades
 }
 
 /** One of `imagesOf()` as SQL: `target` and `old` name the row the write returns and the one it had. */
@@ -71,10 +78,11 @@ function imageSql(
 ): string {
   // A row an upsert inserted has no deleting transaction yet.
   if (image === 'inserted') return `(${target}.xmax::text = '0')::text`
-  const source = image === 'old' ? old : target
-  const row = `to_json(${rowValues(table, source)})::text`
+  if (image === 'new') return `to_json(${rowValues(table, target)})::text`
+  const row = `to_json(${rowValues(table, old)})::text`
+  if (!upsert) return row
   // `NULL` for a row an upsert inserted: no row, which `IS NULL` can't tell from a row of `NULL`s.
-  return image === 'old' && upsert ? `CASE WHEN ${old}.* IS DISTINCT FROM NULL THEN ${row} END` : row
+  return `CASE WHEN ${old}.* IS DISTINCT FROM NULL THEN ${row} END`
 }
 
 /** The categories of types whose values are never wide (`Column.category`): numbers, booleans, dates, intervals, network
@@ -91,9 +99,8 @@ function rowValues(table: Table, source: string): string {
     return `ARRAY[${table.columns.map((c) => `${valueOf(c)}::text`).join(', ')}]::text[]`
   const values = table.columns.map((column) => {
     const value = `to_json(${valueOf(column)}::text)`
-    return mayBeWide(column)
-      ? `CASE WHEN pg_column_size(${valueOf(column)}) > ${WIDE} THEN 'false' ELSE ${value} END`
-      : value
+    if (!mayBeWide(column)) return value
+    return `CASE WHEN pg_column_size(${valueOf(column)}) > ${WIDE} THEN 'false' ELSE ${value} END`
   })
   return `ARRAY[${values.join(', ')}]::json[]`
 }
@@ -120,7 +127,8 @@ function namesTable({ relation, fromClause }: Node, name: string): boolean {
 /** The images of its rows a write returns: a delete's old row, the new row of others, and an update's old row too where
  *  the write can name it (`hasOld`), or else whether an upsert inserted. */
 function imagesOf(write: WritePlan['statement'], upsert: boolean, hasOld: boolean): WritePlan['images'] {
-  const images: WritePlan['images'] = write === 'delete' ? ['old'] : ['new']
+  if (write === 'delete') return ['old']
+  const images: WritePlan['images'] = ['new']
   if (hasOld && (write === 'update' || upsert)) images.push('old')
   if (!hasOld && upsert) images.push('inserted')
   return images
