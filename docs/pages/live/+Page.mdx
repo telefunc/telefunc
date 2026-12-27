@@ -130,9 +130,14 @@ liveKysely(new Kysely<Database>({ dialect: new SqliteDialect({ database }) }), d
 
 Follow <Link href="/stream/cloudflare">Cloudflare Workers setup</Link>, which exports `TelefuncDurableObject`.
 
-For Postgres, connect through [Hyperdrive](https://developers.cloudflare.com/hyperdrive/examples/connect-to-postgres/):
+For Postgres, connect through [Hyperdrive](https://developers.cloudflare.com/hyperdrive/examples/connect-to-postgres/) with its query cache turned off, as the cache returns rows up to 75 seconds old:
 
 {/* spellcheck-ignore:on */}
+```bash
+npx wrangler hyperdrive create app-db --connection-string="<your database's URL>" --caching-disabled
+# Or, if you already have a configuration
+npx wrangler hyperdrive update <your hyperdrive config id> --caching-disabled
+```
 ```jsonc
 // wrangler.jsonc
 {
