@@ -259,7 +259,9 @@ function readUpload(
   { requestContext, clientGone }: RunContext,
 ): UploadBodyReader {
   const reader = new UploadBodyReader(source, clientGone)
-  requestContext.onClose(() => (requestContext.uploadOver = reader.discardRest()))
+  requestContext.onClose(() => {
+    requestContext.uploadOver = reader.discardRest()
+  })
   return reader
 }
 
@@ -276,10 +278,11 @@ async function readText(
     readUpload(source, runContext)
     return callTooLarge(size, maxPayloadSize)
   }
-  const contentLength = request.headers.get('content-length') ?? ''
-  if (Number(contentLength) > maxPayloadSize) return refuse(contentLength)
-  // `text()` is faster than counting. The server holds the body to its one length, if no host decompressed it since.
-  const isWithinLimit = /^\d+$/.test(contentLength) && !request.headers.has('content-encoding')
+  // Not a number where it is missing or was sent twice.
+  const contentLength = Number(request.headers.get('content-length') || Number.NaN)
+  if (contentLength > maxPayloadSize) return refuse(`${contentLength}`)
+  // `text()` is faster than counting. The server holds the body to its length, if no host decompressed it since.
+  const isWithinLimit = contentLength <= maxPayloadSize && !request.headers.has('content-encoding')
   if (!readable && isWithinLimit) return await request.text()
   // Past the limit the rest is still read off, so neither body may end with the loop that counts it.
   let chunks: AsyncIterable<unknown>
