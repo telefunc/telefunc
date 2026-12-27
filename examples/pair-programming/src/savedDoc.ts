@@ -27,7 +27,8 @@ class SavedDoc extends DurableObject<Env> {
     const doc = new Y.Doc()
     for (const { id, starter } of PROBLEMS) codeOf(doc, id).insert(0, starter)
     const state = Y.encodeStateAsUpdate(doc)
-    this.save(state)
+    this.merge(state)
+    this.write()
     return state
   }
 
@@ -52,6 +53,8 @@ class SavedDoc extends DurableObject<Env> {
   }
 
   async alarm(): Promise<void> {
+    // Someone just edited: the write sets the next alarm
+    if (this.isWriteDue) return
     this.doc = undefined
     await this.ctx.storage.deleteAll()
   }
