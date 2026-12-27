@@ -392,8 +392,8 @@ importers:
   packages/telefunc:
     dependencies:
       '@brillout/import':
-        specifier: ^0.2.6
-        version: 0.2.6
+        specifier: ^0.2.7
+        version: 0.2.7
       '@brillout/json-serializer':
         specifier: ^0.5.27
         version: 0.5.27
@@ -401,8 +401,8 @@ importers:
         specifier: ^1.0.28
         version: 1.0.28
       '@brillout/vite-plugin-server-entry':
-        specifier: ^0.7.24
-        version: 0.7.24
+        specifier: ^0.7.25
+        version: 0.7.25
       crossws:
         specifier: ^0.4.17
         version: 0.4.17(srvx@1.0.10)
@@ -1484,6 +1484,9 @@ packages:
   '@brillout/import@0.2.6':
     resolution: {integrity: sha512-1GUTmADc8trUC1YSW2lp9r6PmwluMoEyHajnE1kxVdbKGD0wJOlq/DvTWMUqLtBDCnQR+n//qgMtz6HwA/lotA==}
 
+  '@brillout/import@0.2.7':
+    resolution: {integrity: sha512-+7vSZCAKO1GJXPjK0P+QKICCF05Qgyu0fiHUGH1oL6pop8KexYw3EtAyJJojifpXIpNcOuxBcoYJwzPc5vOCwQ==}
+
   '@brillout/json-serializer@0.5.22':
     resolution: {integrity: sha512-jzcOqcbysKICCeZNlwa755tffF+HfMj8G+ZSuvHe06aCpp4xQiU2D91RHFUeJpF0/RNyfa5uWZ0pRuvFoeoqow==}
 
@@ -1529,6 +1532,9 @@ packages:
 
   '@brillout/vite-plugin-server-entry@0.7.24':
     resolution: {integrity: sha512-n2kylnpZ8xPUS4OwWes1B5lk6XxeUKYg/ZC2rGMkUT/1WHrRuVKSWzxhOT3+wYWPxofttt65yn/p8wmRLi8N+Q==}
+
+  '@brillout/vite-plugin-server-entry@0.7.25':
+    resolution: {integrity: sha512-2CpSxcrl4ovYqAGgNWWGOcGr18i0KVgZJGXrLy61jfNGLr0a8oQ2i6cudor/YpjuDFKrX8bZQBya/QPGLp+NpQ==}
 
   '@cloudflare/kv-asset-handler@0.4.0':
     resolution: {integrity: sha512-+tv3z+SPp+gqTIcImN9o0hqE9xyfQjI1XD9pL6NuKjua9B1y7mNYv0S9cP+QEbA4ppVgGZEmKOvHX5G5Ei1CVA==}
@@ -8646,6 +8652,8 @@ snapshots:
 
   '@brillout/import@0.2.6': {}
 
+  '@brillout/import@0.2.7': {}
+
   '@brillout/json-serializer@0.5.22': {}
 
   '@brillout/json-serializer@0.5.27': {}
@@ -8705,7 +8713,12 @@ snapshots:
 
   '@brillout/vite-plugin-server-entry@0.7.24':
     dependencies:
-      '@brillout/import': 0.2.6
+      '@brillout/import': 0.2.7
+      '@brillout/picocolors': 1.0.31
+
+  '@brillout/vite-plugin-server-entry@0.7.25':
+    dependencies:
+      '@brillout/import': 0.2.7
       '@brillout/picocolors': 1.0.31
 
   '@cloudflare/kv-asset-handler@0.4.0':
