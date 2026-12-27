@@ -44,7 +44,6 @@ type GeneratedShield = {
 
 assertModuleScope('generateShield/generateShield.ts')
 const generatedShields: GeneratedShield[] = []
-let resultAlreadyLogged = false
 const projects: Record<string, Project> = {}
 
 function generateShield(
@@ -408,14 +407,9 @@ function toImport(importPath: string) {
 function logResult(appRootDir: string, logSuccessPrefix: string, logIntro: null | string) {
   // `generatedShields` is empty for JavaScript users
   if (generatedShields.length === 0) return
-  if (resultAlreadyLogged) {
-    assert(generatedShields.length === 0)
-    return
-  }
   if (logIntro) console.log(logIntro)
   printSuccesses(appRootDir, logSuccessPrefix)
   logShieldFailures(appRootDir)
-  resultAlreadyLogged = true
 }
 
 /** Turbopack calls it for each file: it runs loaders in several processes, and has no hook for the build's end. */
