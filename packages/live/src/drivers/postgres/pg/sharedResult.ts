@@ -2,7 +2,7 @@ export { isShareable, parsedFor, rowFormOf }
 export type { SharedPgResult }
 
 import { processWide } from '../../../util/processWide.js'
-import type { PgClient, PgPool, PgQueryConfig, PgResult, PgResultClass } from './pg.js'
+import { isPgPool, type PgClient, type PgPool, type PgQueryConfig, type PgResult, type PgResultClass } from './pg.js'
 
 /** A read's result for the identical reads that joined it: its values as text, and the type parsers of the client it
  *  ran on, for the callers that don't bring their own. */
@@ -13,8 +13,11 @@ const owners = processWide('pgOwners', () => ({ numbers: new WeakMap<object, num
 
 /** How the reads of a pool, or of a client of no pool, return rows. Each parses values its own way (`types`,
  *  `setTypeParser()` on its clients): a read shares the text values of its result only with reads of the same one,
- *  which each parse them with the leading client's parsers (`parsedFor()`). */
-function rowFormOf(owner: PgPool | PgClient): string {
+ *  which each parse them with the leading client's parsers (`parsedFor()`). `undefined` for those of `pg.native`: libpq
+ *  gives values parsed already. */
+function rowFormOf(owner: PgPool | PgClient): string | undefined {
+  const client = isPgPool(owner) ? owner.Client?.prototype : owner
+  if (client && !client.getStartupConf) return undefined
   let number = owners.numbers.get(owner)
   if (number === undefined) owners.numbers.set(owner, (number = owners.count++))
   return `pg:${number}`

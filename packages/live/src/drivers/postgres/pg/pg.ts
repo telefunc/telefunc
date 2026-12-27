@@ -51,7 +51,8 @@ type PgClient = {
   /** Where it connects, as `pg` resolved its configuration: the connection string, else its options, `PG*` variables,
    *  defaults. */
   connectionParameters?: { host: string; port: number }
-  /** What it starts its session with: user, database, `options` (`-c role=…`), application name, timeouts. */
+  /** What it starts its session with: user, database, `options` (`-c role=…`), application name, timeouts. A client of
+   *  `pg.native` leaves it to libpq. */
   getStartupConf?: () => Record<string, string>
 }
 /** A client checked out of a `pg.Pool`, until it calls `release()`. */
@@ -65,9 +66,7 @@ type PgPool = {
   totalCount: number
   idleCount: number
   /** The class of the clients it opens, given `options`. */
-  Client?: new (
-    options: unknown,
-  ) => PgClient
+  Client?: { new (options: unknown): PgClient; prototype: PgClient }
   /** `onConnect`: the app's setup of each client it opens, before the `connect` event. */
   options?: { onConnect?(client: PgClient): unknown }
 }

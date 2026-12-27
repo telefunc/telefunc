@@ -41,10 +41,10 @@ class CapturedClient {
   /** `pg`'s own `query()`. */
   private readonly send: PgClient['query']
   private readonly live: LiveDatabase
-  private readonly rowForm: string
+  private readonly rowForm: string | undefined
   private readonly turns = new Turns()
 
-  constructor(client: PgClient, live: LiveDatabase, rowForm: string) {
+  constructor(client: PgClient, live: LiveDatabase, rowForm: string | undefined) {
     this.client = client
     this.send = client.query.bind(client)
     this.live = live
@@ -84,9 +84,10 @@ class CapturedClient {
       )
     // A read reserved before it had a connection is planned once: kept or failed then, not planned again.
     let reserved = reservation
+    const { rowForm } = this
     const plan = () => {
       const statement = this.live.statementFor(this.client, queryConfig.text, queryConfig.values ?? [], {
-        sharing: isShareable(queryConfig) ? { rowForm: this.rowForm, reservation: reserved } : undefined,
+        sharing: rowForm && isShareable(queryConfig) ? { rowForm, reservation: reserved } : undefined,
       })
       reserved = undefined
       return statement

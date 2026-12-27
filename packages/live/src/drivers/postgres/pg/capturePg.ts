@@ -36,10 +36,10 @@ function capturePg(database: PgPool | PgClient, live: LiveDatabase): void {
       return onConnect.call(options, client)
     }
   checkOutForCaller(database)
-  shareReadsBeforeConnecting(database, live, rowForm)
+  if (rowForm) shareReadsBeforeConnecting(database, live, rowForm)
 }
 
-function captureClient(client: PgClient, live: LiveDatabase, rowForm: string): void {
+function captureClient(client: PgClient, live: LiveDatabase, rowForm: string | undefined): void {
   if (CAPTURED in client) return
   Object.defineProperty(client, CAPTURED, { value: true, configurable: true })
   const captured = new CapturedClient(client, live, rowForm)
