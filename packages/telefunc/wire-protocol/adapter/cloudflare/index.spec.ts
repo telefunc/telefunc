@@ -166,10 +166,7 @@ describe('cloudflare adapter entrypoint', () => {
       headers: { 'x-telefunc-request': 'txt' },
     })
 
-    await tf.serve({
-      request,
-      env: {},
-    })
+    await tf.serve({ request })
 
     expect(mocks.transportInstances).toHaveLength(1)
     expect(get).toHaveBeenCalledWith(expect.objectContaining({ name: 'telefunc-shard-oc-0' }), { locationHint: 'oc' })
@@ -190,7 +187,7 @@ describe('cloudflare adapter entrypoint', () => {
       new Request('https://telefunc.test/_telefunc', { method: 'POST' }),
       new Request('https://telefunc.test/_telefunc?_telefunc=txt', { headers: { upgrade: 'websocket' } }),
     ]) {
-      await expect(tf.serve({ request, env: {} })).resolves.toBeUndefined()
+      await expect(tf.serve({ request })).resolves.toBeUndefined()
     }
   })
 
@@ -200,7 +197,6 @@ describe('cloudflare adapter entrypoint', () => {
     await expect(
       tf.serve({
         request: new Request('https://telefunc.test/_telefunc', { headers: { 'x-telefunc-request': 'txt' } }),
-        env: {},
       }),
     ).rejects.toThrow('Cloudflare doesn\'t know the Durable Object "TelefuncDurableObject"')
   })
@@ -211,10 +207,7 @@ describe('cloudflare adapter entrypoint', () => {
     const tf = new Telefunc()
     const request = new Request('https://telefunc.test/_telefunc?_telefunc=ws', { headers: { upgrade: 'websocket' } })
 
-    const response = await tf.serve({
-      request,
-      env: {},
-    })
+    const response = await tf.serve({ request })
 
     expect(response?.status).toBe(400)
   })
@@ -225,7 +218,6 @@ describe('cloudflare adapter entrypoint', () => {
 
     await tf.serve({
       request: new Request('https://telefunc.test/_telefunc', { headers: { 'x-telefunc-request': 'txt' } }),
-      env: {},
     })
 
     expect(jurisdiction).toHaveBeenCalledWith('eu')

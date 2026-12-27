@@ -303,7 +303,7 @@ app.all('/__room-calls', (c) => {
 })
 // Telefunc answers its requests and WebSocket upgrades; Vike renders the rest.
 app.use(async (c, next) => {
-  const response = await tf.serve({ request: withTestRouting(c.req.raw), env: c.env })
+  const response = await tf.serve({ request: withTestRouting(c.req.raw) })
   if (response) return response
   await next()
 })

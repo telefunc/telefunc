@@ -6,8 +6,8 @@ const telefunc = new Telefunc()
 export const TelefuncDurableObject = telefunc.TelefuncDurableObject
 
 export default {
-  async fetch(request: Request, env: Cloudflare.Env) {
-    const response = await telefunc.serve({ request, env })
+  async fetch(request: Request) {
+    const response = await telefunc.serve({ request })
     return response ?? new Response('Not found', { status: 404 })
   },
 }

@@ -28,8 +28,8 @@ const telefunc = new Telefunc()
 export const TelefuncDurableObject = telefunc.TelefuncDurableObject
 
 export default {
-  async fetch(request: Request, env: Env) {
-    const response = await telefunc.serve({ request, env })
+  async fetch(request: Request) {
+    const response = await telefunc.serve({ request })
     if (response) return response
 
     // Your app's other routes
@@ -55,8 +55,6 @@ Declare its Durable Object in Wrangler:
 ```
 
 If your Worker already has a KV-backed `TelefuncDurableObject`, export the class under a new name, or deploy a fresh Worker. For a new name, declare it under `new_sqlite_classes` and set <Link href="#configuration">`className`</Link>. Either option ends existing live sessions.
-
-> Run `npx wrangler types` to generate `Env`.
 
 Build the Worker with <Link href="/vite-plugin">Telefunc's Vite plugin</Link> and Cloudflare's [Vite plugin](https://developers.cloudflare.com/workers/vite-plugin/):
 
@@ -100,6 +98,8 @@ const telefunc = new Telefunc({
   })
 })
 ```
+
+> Run `npx wrangler types` to generate `Env`.
 
 See: <Link href="/Telefunc" />.
 
