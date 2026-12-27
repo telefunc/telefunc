@@ -75,6 +75,10 @@ class WatchedRead {
     this.watching.release()
   }
 
+  isWatched(): boolean {
+    return this.watchers.size > 0
+  }
+
   /** Listens to its tables until the returned `Watching` is released, watched or not. */
   keepListening(): Watching {
     return this.listen()
@@ -97,10 +101,10 @@ type InFlight = {
 class SharedReads {
   private readonly inFlight = new Map<string, InFlight>()
 
-  /** The read running now with `key`, which `query` joins. */
+  /** The read running now with `key`, which `query` joins. One that every query left hears of no change any more. */
   join(key: string, query: LiveQuery): Joined | undefined {
     const running = this.inFlight.get(key)
-    if (!running) return undefined
+    if (!running?.read.isWatched()) return undefined
     running.read.watch(query)
     return new Promise((resolve) => running.joiners.push(resolve))
   }
