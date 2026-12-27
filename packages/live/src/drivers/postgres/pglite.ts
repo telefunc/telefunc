@@ -10,7 +10,7 @@ import { takeHiddenFields, takeHiddenValues } from '../hiddenColumns.js'
 import { Turns } from '../turns.js'
 import { inOneTransaction, runInOrder, sendWithBeforeCommit } from './beforeCommit.js'
 import { failureOf } from './errors.js'
-import { answered, plannedToSend } from './pgAsync.js'
+import { answered, plannedToSend, sendUpToDate } from './pgAsync.js'
 
 // The parts of PGlite used here, so that `@electric-sql/pglite` stays the app's dependency.
 type Results = { rows: unknown[]; fields: { name: string }[]; [key: string]: unknown }
@@ -166,9 +166,15 @@ class CapturedExecutor {
       planned(statement)
       return statement
     }
-    const toSend = await plannedToSend(plan, this.arrays, this.ready)
-    if (toSend.kind === 'joined') return toSend.result as Results
-    const sent = toSend.statement
+    return sendUpToDate(async (sending) => {
+      const toSend = await plannedToSend(plan, this.arrays, this.ready)
+      if (toSend.kind === 'joined') return toSend.result as Results
+      sending(toSend.statement)
+      return this.runPlanned(toSend.statement, params, options)
+    })
+  }
+
+  private async runPlanned(sent: AppStatement, params: unknown[], options: QueryOptions | undefined): Promise<Results> {
     const result = await sendOrFail(
       sent,
       () => this.send(sent, (query) => query(sent.text, params, options)),

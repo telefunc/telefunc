@@ -1634,6 +1634,19 @@ describe('a live read of a table and a child table of it', () => {
     await pglite.close()
   })
 
+  it('writes a table once a column of it was dropped outside the app, and stales the reads of its rows only', async () => {
+    const pglite = await emptyPGlite()
+    const outside = pglite.query.bind(pglite)
+    await outside('create table t (id int primary key, x int, legacy int)')
+    livePostgresOf(pglite, {})
+    await pglite.query('insert into t values (1, 0), (2, 0)')
+    const reads = await Promise.all([1, 2].map((id) => watched(pglite, `select x from t where id = ${id}`)))
+    await outside('alter table t drop column legacy')
+    await written(pglite, 'update t set x = 1 where id = 1')
+    expect(reads.map((read) => read.stale())).toEqual([1, 0])
+    await pglite.close()
+  })
+
   it('reads and writes a table as it is again once ROLLBACK TO undid a change of its columns', async () => {
     const pglite = await emptyPGlite()
     await pglite.exec(SCHEMA)

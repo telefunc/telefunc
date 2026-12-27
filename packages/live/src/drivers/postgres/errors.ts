@@ -1,9 +1,26 @@
-export { closedConnection, failureOf }
+export { closedConnection, failureOf, failedOutdated }
 
-import type { Failure } from '../../engine/statement.js'
+import type { AppStatement, Failure } from '../../engine/statement.js'
 
 /** postgres.js's own errors of a statement it didn't send. */
 const UNSENT = new Set(['CONNECT_TIMEOUT', 'UNDEFINED_VALUE', 'MAX_PARAMETERS_EXCEEDED'])
+
+/** Postgres's errors about a column, a table, a type, or a function or operator it doesn't know. */
+const UNKNOWN_NAME = new Set(['42703', '42P01', '42704', '42883'])
+
+/** Tells `statement`, which gave `err`, when that is about a name it added to the app's text (`AppStatement.adds`):
+ *  whether to send the app's statement once more. */
+function failedOutdated(err: unknown, { text, adds }: AppStatement): boolean {
+  const { code, position } = fieldsOf(err)
+  if (!adds || position === undefined || !UNKNOWN_NAME.has(code)) return false
+  const { own, unknownName } = adds
+  // The name's place in the text, in characters from 1.
+  const characters = [...text]
+  const upToName = characters.slice(0, Number(position)).join('')
+  const fromName = characters.slice(Number(position) - 1).join('')
+  if (own.startsWith(upToName) || own.endsWith(fromName)) return false
+  return unknownName()
+}
 
 /** Whether a statement failed as its connection closed, which ended the transaction: postgres.js 3 crashes on one sent
  *  after. */
@@ -20,8 +37,8 @@ function failureOf(err: unknown): Failure {
   return severity !== undefined && !code.startsWith('57P') ? 'refused' : 'unanswered'
 }
 
-function fieldsOf(err: unknown): { severity?: unknown; syscall?: unknown; code: string } {
+function fieldsOf(err: unknown): { severity?: unknown; syscall?: unknown; position?: unknown; code: string } {
   if (typeof err !== 'object' || err === null) return { code: '' }
-  const { severity, syscall, code } = err as { severity?: unknown; syscall?: unknown; code?: unknown }
-  return { severity, syscall, code: typeof code === 'string' ? code : '' }
+  const { severity, syscall, position, code } = err as Record<string, unknown>
+  return { severity, syscall, position, code: typeof code === 'string' ? code : '' }
 }

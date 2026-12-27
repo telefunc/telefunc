@@ -5,8 +5,8 @@ import { runFollowUps, settleUnavailable } from '../../../engine/followUps.js'
 import type { AppStatement } from '../../../engine/statement.js'
 import { assert } from '../../../util/assert.js'
 import { sendWithBeforeCommit } from '../beforeCommit.js'
-import { closedConnection, failureOf } from '../errors.js'
-import { answered, plannedToSend } from '../pgAsync.js'
+import { closedConnection, failedOutdated, failureOf } from '../errors.js'
+import { answered, plannedToSend, sendUpToDate } from '../pgAsync.js'
 import { batchOf, type Batch } from './batch.js'
 import { oursOn, withoutHoles } from './ours.js'
 import { handlerOf, type Query, type Reserved, type Result } from './postgresJs.js'
@@ -96,11 +96,19 @@ class RunningQuery {
   }
 
   private async sendKnown(known: Known): Promise<void> {
-    const plan = () => rewritten(this.query, known, { ...this.target, connection: this.connection })
-    const toSend = await plannedToSend(plan, this.ask, this.ready)
-    if (toSend.kind === 'joined') return this.app.resolve(toSend.result as Result)
-    const { statement } = toSend
-    await this.send(statement, () => statement)
+    // As the app made it: the plan before may have rewritten it, and postgres.js 4 have built its text.
+    const { strings, args, tagged, built } = this.query
+    const plan = () => {
+      Object.assign(this.query, { strings, args, tagged, built })
+      return rewritten(this.query, known, { ...this.target, connection: this.connection })
+    }
+    await sendUpToDate(async (sending) => {
+      const toSend = await plannedToSend(plan, this.ask, this.ready)
+      if (toSend.kind === 'joined') return this.app.resolve(toSend.result as Result)
+      const { statement } = toSend
+      sending(statement)
+      await this.send(statement, () => statement)
+    })
   }
 
   /** A template with helpers, or a file: its text is known once it was sent. */
@@ -127,7 +135,7 @@ class RunningQuery {
       result = await sendWithBeforeCommit(statement ?? {}, send, this.ours())
     } catch (err) {
       settleUnavailable(sent().failed(failureOf(err)))
-      return this.failed(err)
+      throw err
     }
     const done = sent()
     if (isCopyIn(result)) {
@@ -161,7 +169,10 @@ class RunningQuery {
         })
       })
     } catch (err) {
-      for (const statement of statements) settleUnavailable(statement.failed(failureOf(err)))
+      for (const statement of statements) {
+        settleUnavailable(statement.failed(failureOf(err)))
+        failedOutdated(err, statement)
+      }
       return this.app.reject(err)
     }
     const next = statements.flatMap((statement, i) => statement.succeeded(hidden[i], results[i]?.command))

@@ -9,7 +9,7 @@ import { takeHiddenFields, takeHiddenValues } from '../../hiddenColumns.js'
 import { Turns } from '../../turns.js'
 import { inOneTransaction, sendWithBeforeCommit } from '../beforeCommit.js'
 import { failureOf } from '../errors.js'
-import { answered, plannedToSend } from '../pgAsync.js'
+import { answered, plannedToSend, sendUpToDate } from '../pgAsync.js'
 import { answer } from './answer.js'
 import { CapturedCursor } from './cursor.js'
 import { observe, type Observer } from './observer.js'
@@ -89,9 +89,12 @@ class CapturedClient {
       reserved = undefined
       return statement
     }
-    const toSend = await plannedToSend(plan, this.rowsOf, this.ready)
-    if (toSend.kind === 'joined') return parsedFor(toSend.result as SharedPgResult, queryConfig)
-    return this.runPlanned(toSend.statement, queryConfig, planned)
+    return sendUpToDate(async (sending) => {
+      const toSend = await plannedToSend(plan, this.rowsOf, this.ready)
+      if (toSend.kind === 'joined') return parsedFor(toSend.result as SharedPgResult, queryConfig)
+      sending(toSend.statement)
+      return this.runPlanned(toSend.statement, queryConfig, planned)
+    })
   }
 
   private async runPlanned(

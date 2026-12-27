@@ -267,6 +267,15 @@ class LiveDatabase {
     // Planned on its connection, it reads no more as the read reserved before it had one.
     if (decision.kind !== 'read') sharing?.reservation?.failed()
     const statement = this.decided(decision, session, sql, { live, sharing })
+    if (this.engine.session && statement.text !== sql.text) {
+      const { generation } = this.schema
+      const sendsAgain = !session.isOpen()
+      const unknownName = () => {
+        this.schema.outdated(generation)
+        return sendsAgain
+      }
+      statement.adds = { own: sql.text, unknownName }
+    }
     // `BEGIN`, `SET` and the like take none.
     if (plan.kind !== 'transaction' && plan.kind !== 'session') session.usesSnapshot()
     return statement

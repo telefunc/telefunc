@@ -8,6 +8,10 @@ import type { Joined } from './sharedReads.js'
  *  either returns next, in order, on the same connection, before the caller can send anything else. */
 type AppStatement = {
   text: string
+  /** On Postgres, when `text` adds to the app's `own`: `unknownName()` is called once it failed because the database
+   *  doesn't know a name it added, as a migration outside the app dropped it. The schema is then loaded again before the
+   *  next statement; returns whether the app's can be planned and sent once more, as it ran in no transaction. */
+  adds?: { own: string; unknownName(): boolean }
   /** The values to send with `text`, when they aren't the caller's. */
   values?: unknown[]
   hiddenColumns: number

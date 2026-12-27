@@ -68,6 +68,11 @@ class Schema {
     this.access = new Map()
   }
 
+  /** The schema isn't the one of `generation`, without a statement telling so: forgotten once, however many find out. */
+  outdated(generation: number): void {
+    if (generation === this.generation) this.forget()
+  }
+
   /** `text`'s plan for a session with `searchPath`. */
   planOf(text: string, searchPath: readonly string[] | undefined): Plan {
     const key = `${searchPath === undefined ? '?' : JSON.stringify(searchPath)}\0${text}`
