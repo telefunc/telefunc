@@ -21,14 +21,14 @@ import { Writes } from './writes.js'
 type LiveOptions = {
   /** Carries changes to the other servers.
    *  @default the installed Broadcast backend: Redis once installed, Cloudflare's on Workers, else this process
-   *  @see https://telefunc.com/live#multiple-servers */
+   *  @see https://telefunc.com/live */
   transport?: BroadcastTransport
   /** The name the database's changes go to the other servers under. Set it when several databases with the same
    *  tables share one transport, for example a D1 database per tenant, and give it the same on every server that writes
    *  the database.
    *  @default the database's own: its name on Postgres, its file's path on SQLite, `main` on D1; a database in memory
    *  has one of its own
-   *  @see https://telefunc.com/live#multiple-servers */
+   *  @see https://telefunc.com/live */
   name?: string
 }
 

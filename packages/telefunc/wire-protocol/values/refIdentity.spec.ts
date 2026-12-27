@@ -67,6 +67,11 @@ function createServerHarness(extensionTypes: ReplacerType<TypeContract, ServerRe
       return { metadata: { __index: index }, close() {}, abort() {} }
     },
     validators: new Map(),
+    shieldCtx: {
+      telefunctionName: 'onLoad',
+      telefuncFilePath: '/load.telefunc.ts',
+      shieldErrors: { dev: false, prod: false },
+    },
     responseState: (_key, init) => init(),
     page: 'page',
     maxFrameBytes: undefined,

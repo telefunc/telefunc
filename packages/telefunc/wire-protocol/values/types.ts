@@ -46,7 +46,7 @@ import type { ServerBroadcastEnd } from '../channel/server/ServerBroadcastEnd.js
 import type { ClientChannel } from '../channel/client/ClientChannel.js'
 import type { ClientBroadcast } from '../channel/client/ClientBroadcast.js'
 import type { AbortError } from '../../shared/Abort.js'
-import type { ShieldValidators } from '../../node/server/shield.js'
+import type { ShieldValidatorCtx, ShieldValidators } from '../../node/server/shield.js'
 import type { FileDownload, BlobDownload } from './client/response/DownloadClasses.js'
 import type { PendingValue } from './client/response/PendingValue.js'
 
@@ -212,6 +212,8 @@ type ServerReplacerContext = {
    *  Replacers pick the names relevant to their data flow. Each returns `true` on success or an error
    *  string — call sites decide the action (throw, drop, ...). */
   validators: ShieldValidators
+  /** What the log says of data that `validators` or a user's `shield()` refuses. */
+  shieldCtx: ShieldValidatorCtx
   /** One store per response, shared by every replacer in it; `init` runs
    *  on the first call for `key`. */
   responseState<T>(key: symbol, init: () => T): T

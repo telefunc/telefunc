@@ -15,6 +15,11 @@ export function refusingContext(isRoot: boolean) {
     createBroadcastChannel: unused,
     sendStream: unused,
     validators: new Map(),
+    shieldCtx: {
+      telefunctionName: 'onLoad',
+      telefuncFilePath: '/Page.telefunc.ts',
+      shieldErrors: { dev: false, prod: false },
+    },
     responseState: unused,
     page: 'the page',
     maxFrameBytes: undefined,

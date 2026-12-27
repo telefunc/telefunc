@@ -3,7 +3,7 @@
 export { mountBackendControl }
 
 import type { Hono } from 'hono'
-import IORedis, { type Redis } from 'ioredis'
+import IORedis, { type ChainableCommander, type Redis } from 'ioredis'
 import { installRedis } from '@telefunc/redis'
 import { Broadcast, BroadcastChannel } from 'telefunc'
 import { Room, type LocalParticipant } from '@telefunc/room'
@@ -128,15 +128,21 @@ function mountBackendControl(
   })
 
   // A snapshot of every key; restoring it rewinds Redis as a failover onto a replica that missed the writes since does.
+  // Keys with one hash tag are read and written in one transaction, as Telefunc's scripts write them: the server still
+  // runs, and what one of its scripts wrote is there as a whole or not at all.
   app.get('/api/redis/snapshot', async (c) => {
     const snapshot: RedisSnapshot = []
     for (const [node, client] of redisNodes().entries()) {
-      for await (const batch of client.scanStream({ count: 1000 })) {
-        for (const key of textListOf(batch)) {
-          const value = await client.dumpBuffer(key)
-          if (value)
-            snapshot.push({ node, key, ttl: Math.max(0, await client.pttl(key)), value: value.toString('base64') })
-        }
+      for (const keys of byHashTag(await allKeys(client))) {
+        const read = client.multi()
+        for (const key of keys) read.dumpBuffer(key).pttl(key)
+        const replies = await runTransaction(read)
+        keys.forEach((key, i) => {
+          const value = replies[2 * i]
+          if (Buffer.isBuffer(value)) {
+            snapshot.push({ node, key, ttl: Math.max(0, Number(replies[2 * i + 1])), value: value.toString('base64') })
+          }
+        })
       }
     }
     return c.json({ snapshot })
@@ -149,12 +155,15 @@ function mountBackendControl(
       value: textAt(entry, 'value'),
     }))
     for (const [node, client] of redisNodes().entries()) {
-      const kept = snapshot.filter((entry) => entry.node === node)
-      const keys = new Set(kept.map((entry) => entry.key))
-      for await (const batch of client.scanStream({ count: 1000 })) {
-        for (const key of textListOf(batch)) if (!keys.has(key)) await client.del(key)
+      const kept = new Map(snapshot.filter((entry) => entry.node === node).map((entry) => [entry.key, entry]))
+      for (const keys of byHashTag([...new Set([...(await allKeys(client)), ...kept.keys()])])) {
+        const write = client.multi().del(...keys)
+        for (const key of keys) {
+          const entry = kept.get(key)
+          if (entry) write.restore(key, entry.ttl, Buffer.from(entry.value, 'base64'))
+        }
+        await runTransaction(write)
       }
-      for (const { key, ttl, value } of kept) await client.restore(key, ttl, Buffer.from(value, 'base64'), 'REPLACE')
     }
     return c.json({ ok: true })
   })
@@ -440,5 +449,24 @@ function mountBackendControl(
   app.post('/api/backend/fault', async (c) => {
     addBackendFault(await c.req.json())
     return c.json({ ok: true })
+  })
+}
+
+async function allKeys(client: Redis): Promise<string[]> {
+  const keys = new Set<string>()
+  for await (const batch of client.scanStream({ count: 1000 })) for (const key of textListOf(batch)) keys.add(key)
+  return [...keys]
+}
+
+/** Redis Cluster runs a transaction on keys of one slot only, such as those with one hash tag. */
+function byHashTag(keys: string[]): string[][] {
+  return Object.values(Object.groupBy(keys, (key) => /\{(.+?)\}/.exec(key)?.[1] ?? key)).map((group) => group ?? [])
+}
+
+async function runTransaction(transaction: ChainableCommander): Promise<unknown[]> {
+  const replies = present(await transaction.exec(), "a transaction's replies")
+  return replies.map(([error, reply]) => {
+    if (error) throw error
+    return reply
   })
 }
