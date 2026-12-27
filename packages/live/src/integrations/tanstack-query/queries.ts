@@ -1,6 +1,7 @@
 export {
   addsPage,
   isRejected,
+  isSetByApp,
   isStatic,
   isStored,
   isWatched,
@@ -80,6 +81,11 @@ async function refetch(query: Query): Promise<void> {
 /** A fetch stored its data. `setQueryData()` is `manual`. */
 function isStored(event: QueryCacheNotifyEvent & { type: 'updated' }): boolean {
   return event.action.type === 'success' && !event.action.manual
+}
+
+/** The app called `setQueryData()`. */
+function isSetByApp(event: QueryCacheNotifyEvent & { type: 'updated' }): boolean {
+  return event.action.type === 'success' && event.action.manual === true
 }
 
 /** Whether the last fetch of `query` was an infinite query's `fetchNextPage()` or `fetchPreviousPage()`. */

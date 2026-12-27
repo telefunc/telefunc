@@ -816,7 +816,7 @@ describe('watch()', () => {
     stopRemounted()
   })
 
-  it('keeps the data of an optimistic update that cancelled its refetch until the mutation ends, then fetches it again', async () => {
+  it('keeps the data of optimistic updates that cancelled its refetch until their mutations end, then fetches it again', async () => {
     for (const cancelled of ['while calling', 'while persisting'] as const) {
       client = new QueryClient()
       const { call, values, returns, hold } = telefunction()
@@ -838,22 +838,30 @@ describe('watch()', () => {
       at(values, 0).goStale()
       await vi.waitFor(() => expect(values).toHaveLength(2))
       await nextTask()
-      const saved = Promise.withResolvers<void>()
-      const mutation = new MutationObserver(client, {
-        mutationFn: () => saved.promise,
-        onMutate: async () => {
-          await client.cancelQueries({ queryKey: ['todos'] })
-          client.setQueryData(['todos'], 999)
-        },
-      })
-      void mutation.mutate()
-      await vi.waitFor(() => expect(client.getQueryData(['todos'])).toBe(999))
+      // An upload elsewhere on the page, which nothing here waits for.
+      void new MutationObserver(client, { mutationFn: () => new Promise(() => {}) }).mutate()
+      const save = async (data: number) => {
+        const saved = Promise.withResolvers<void>()
+        const mutation = new MutationObserver(client, {
+          mutationFn: () => saved.promise,
+          onMutate: async () => {
+            await client.cancelQueries({ queryKey: ['todos'] })
+            client.setQueryData(['todos'], data)
+          },
+        })
+        void mutation.mutate()
+        await vi.waitFor(() => expect(client.getQueryData(['todos'])).toBe(data))
+        return saved
+      }
+      const first = await save(998)
+      const second = await save(999)
       if (cancelled === 'while calling') at(returns, 1)()
       persisted.resolve()
+      first.resolve()
       await afterRefetchWindow()
       expect(client.getQueryData(['todos'])).toBe(999)
       expect(values).toHaveLength(2)
-      saved.resolve()
+      second.resolve()
       await vi.waitFor(() => expect(values).toHaveLength(3))
       if (cancelled === 'while calling') at(returns, 2)()
       await vi.waitFor(() => expect(client.getQueryData(['todos'])).toBe(3))

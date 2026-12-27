@@ -1,12 +1,12 @@
 export { WatchedQuery }
 export type { Fetching }
 
-import type { Query, QueryCacheNotifyEvent, QueryClient } from '@tanstack/query-core'
+import type { Mutation, Query, QueryCacheNotifyEvent, QueryClient } from '@tanstack/query-core'
 import { NetworkError } from 'telefunc/client'
 import type { Live } from '../../live/live.js'
 import { onReconnect } from '../../live/firstAnswer.js'
 import { REFETCH_WINDOW, retryDelayAfter } from '../../live/refetcher.js'
-import { addsPage, isRejected, isStored, ONLY_PAGE, refetch, storedPages, type Page } from './queries.js'
+import { addsPage, isRejected, isSetByApp, isStored, ONLY_PAGE, refetch, storedPages, type Page } from './queries.js'
 
 /** The `Live` of each page: holding one keeps the server listening to its rows. */
 type Lives = Map<Page, Live<unknown>>
@@ -44,6 +44,8 @@ class WatchedQuery {
   private owner: Owner | undefined
   private candidate: Candidate | undefined
   private fetch: Fetch | undefined
+  /** The mutations whose optimistic updates the data may hold since one `cancelled` the refetch. */
+  private readonly optimistic = new Set<Mutation<any, any, any, any>>()
   /** When the next refetch may start. */
   private nextFetchAt = 0
   /** How long the last refetch waited, while they can't reach the server. */
@@ -105,13 +107,22 @@ class WatchedQuery {
       else if (isRejected(event)) this.rejected(event.action)
       // A cancelled fetch gives the query the state it had, before its signal aborts.
       else if (this.fetch && this.query.state.fetchStatus === 'idle') this.cancelled()
+      else if (isSetByApp(event) && this.owner?.refetch === 'cancelled') this.addOptimisticUpdate()
     }
     // Its last observer may have left while a refetch waited.
     if (event.type === 'updated' || event.type === 'observerRemoved') this.settle()
   }
 
   private cancelled(): void {
-    if (this.owner?.refetch === 'dispatched') this.owner.refetch = 'cancelled'
+    if (this.owner?.refetch !== 'dispatched') return
+    this.owner.refetch = 'cancelled'
+    this.addOptimisticUpdate()
+  }
+
+  /** The newest running mutation is the one whose `onMutate()` cancelled the refetch or set the data. */
+  private addOptimisticUpdate(): void {
+    const mutation = this.client.getMutationCache().findAll({ status: 'pending' }).at(-1)
+    if (mutation) this.optimistic.add(mutation)
   }
 
   onMutationEvent(): void {
@@ -215,8 +226,9 @@ class WatchedQuery {
   }
 
   private refetchInTime(owner: Owner): void {
-    // The data an optimistic update set after it cancelled the refetch stays until its mutation ends.
-    if (owner.refetch === 'cancelled' && this.client.isMutating() > 0) return
+    // An optimistic update stays until its mutation ends.
+    const isSaving = [...this.optimistic].some((mutation) => mutation.state.status === 'pending')
+    if (owner.refetch === 'cancelled' && isSaving) return
     const wait = this.nextFetchAt - performance.now()
     if (wait > 0) {
       this.timer ??= setTimeout(() => {
@@ -226,6 +238,7 @@ class WatchedQuery {
       return
     }
     this.clearTimer()
+    this.optimistic.clear()
     owner.refetch = 'dispatched'
     // The owner stays open until the refetch is stored, so that the server keeps listening to its rows meanwhile.
     void refetch(this.query)
