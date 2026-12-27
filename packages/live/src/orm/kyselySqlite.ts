@@ -7,7 +7,7 @@ import type { Kysely } from 'kysely'
 import { assertUsage } from '../util/assert.js'
 import { isSqliteClient, liveSqliteOf, type SqliteClient } from '../drivers/sqlite.js'
 import type { LiveOptions } from '../engine/liveDatabase.js'
-import { withLiveSelects, type LiveTables } from './kyselyLive.js'
+import { withLiveReads, type LiveTables } from './kyselyLive.js'
 
 /**
  * Lets a read of `db` end with `.live()`: the client fetches it again when a committed write changes what it read.
@@ -26,5 +26,5 @@ function liveKysely<DB>(db: Kysely<DB>, database: SqliteClient, options: LiveOpt
     "liveKysely(db, database) takes the database its dialect uses: a better-sqlite3, bun:sqlite or D1 database, or a local libSQL client. On Postgres, import liveKysely from '@telefunc/live/kysely/postgres'.",
   )
   liveSqliteOf(database, options)
-  return withLiveSelects(db)
+  return withLiveReads(db)
 }

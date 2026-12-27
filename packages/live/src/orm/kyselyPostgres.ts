@@ -7,7 +7,7 @@ import type { Kysely } from 'kysely'
 import { assertUsage } from '../util/assert.js'
 import { isPostgresClient, livePostgresOf, type PostgresClient } from '../drivers/postgres.js'
 import type { LiveOptions } from '../engine/liveDatabase.js'
-import { withLiveSelects, type LiveTables } from './kyselyLive.js'
+import { withLiveReads, type LiveTables } from './kyselyLive.js'
 
 /**
  * Lets a read of `db` end with `.live()`: the client fetches it again when a committed write changes what it read.
@@ -25,5 +25,5 @@ function liveKysely<DB>(db: Kysely<DB>, pool: PostgresClient, options: LiveOptio
     "liveKysely(db, pool) takes the pool its dialect uses: a pg.Pool, a postgres.js `sql` or a PGlite instance. On SQLite, import liveKysely from '@telefunc/live/kysely/sqlite'.",
   )
   livePostgresOf(pool, options)
-  return withLiveSelects(db)
+  return withLiveReads(db)
 }

@@ -16,7 +16,7 @@ import { drizzle } from 'drizzle-orm/node-postgres'
 import { boolean, integer, pgTable, serial, text } from 'drizzle-orm/pg-core'
 import { drizzle as drizzlePostgresJs, type PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import * as sqliteCore from 'drizzle-orm/sqlite-core'
-import { Kysely, PostgresDialect } from 'kysely'
+import { Kysely, PostgresDialect, sql } from 'kysely'
 import pg from 'pg'
 import postgresJs from 'postgres'
 import postgresJs3 from 'postgres3'
@@ -199,13 +199,30 @@ kyselyOnSqlite.liveKysely(unwrappedKdb, d1)
 async function kyselyReads() {
   const rows = await kdb.selectFrom('todos').select(['id', 'text']).where('userId', '=', 1).orderBy('id').live()
   same<typeof rows, Live<{ id: number; text: string }[]>>(true)
+  const query = kdb.selectFrom('todos').selectAll().where('id', '=', 1)
+  const first = await query.live.executeTakeFirst()
+  same<typeof first, Live<Todo | undefined>>(true)
+  const found = await query.live.executeTakeFirstOrThrow(() => new Error('No such to-do'))
+  same<typeof found, Live<Todo>>(true)
+  const union = await query.select('id').union(kdb.selectFrom('todos').selectAll()).live()
+  same<typeof union, Live<Todo[]>>(true)
+  const raw = await sql<{ id: number }>`select id from todos`.live(kdb)
+  same<typeof raw, Live<{ id: number }[]>>(true)
+  const inTransaction = await kdb.transaction().execute((tx) => sql<{ id: number }>`select id from todos`.live(tx))
+  same<typeof inTransaction, Live<{ id: number }[]>>(true)
   // @ts-expect-error `.live()` on a Kysely that `liveKysely()` didn't wrap.
   await unwrappedKdb.selectFrom('todos').selectAll().live()
+  // @ts-expect-error
+  await unwrappedKdb.selectFrom('todos').selectAll().live.executeTakeFirst()
+  // @ts-expect-error
+  await sql<{ id: number }>`select id from todos`.live(unwrappedKdb)
 }
 
 // ── Prisma 8 ──
 type PrismaModels = { orm: { public: { Todo: Collection<any, 'Todo', Todo> } } }
 declare const prisma: PrismaModels & {
+  query(plan: object): PromiseLike<unknown[]>
+  prepare(declaration: object, callback: () => object): Promise<object>
   transaction<R>(run: (tx: PrismaModels) => PromiseLike<R>): Promise<R>
   contract: { target: 'postgres'; roots: Record<string, { model: string; namespace: string }> }
 }
@@ -287,6 +304,36 @@ async function prismaSelectKeepsSteps() {
     .cursor({ id: 1 })
     .live()
   same<typeof after, Live<{ id: number }[]>>(true)
+}
+// The reads other methods run, typed as those type them.
+async function prismaOtherReads() {
+  const [raw, live] = [rawNotes.orm.public, liveNotes.orm.public]
+  const rawFirst = await raw.Todo.include('notes').first({ id: 1 })
+  const first = await live.Todo.include('notes').live.first({ id: 1 })
+  same<typeof first, Live<typeof rawFirst>>(true)
+  const firstOrThrow = await live.Note.where({ todoId: 1 })
+    .select('id')
+    .live.firstOrThrow((note) => note.id.gt(1))
+  same<typeof firstOrThrow, Live<{ id: number }>>(true)
+  const counted = await live.Note.where({ todoId: 1 }).live.aggregate((notes) => ({ count: notes.count() }))
+  same<typeof counted, Live<{ count: number }>>(true)
+  const grouped = await live.Note.groupBy('todoId')
+    .orderBy((note) => note.todoId.asc())
+    .limit(3)
+    .live.aggregate((notes) => ({ count: notes.count() }))
+  same<typeof grouped, Live<{ todoId: number; count: number }[]>>(true)
+  const query = liveNotes.sql.public.notes.select('id', 'text').build()
+  const queried = await liveNotes.query(query).live()
+  same<typeof queried, Live<{ id: number; text: string }[]>>(true)
+  const statement = await liveNotes.prepare({ id: 'pg/int4@1' }, ({ id }) =>
+    live.Note.where((note) => note.id.eq(id)).prepared.first(),
+  )
+  const prepared = await liveNotes.transaction((tx) => statement.live(tx, { id: 1 }))
+  same<typeof prepared, Live<{ id: number; todoId: number; text: string } | null>>(true)
+  // @ts-expect-error A field the model doesn't have.
+  live.Todo.live.first({ title: 'a' })
+  // @ts-expect-error
+  live.Note.groupBy('todoId').orderBy((note) => note.text.asc())
 }
 const unwrappedPrisma = postgres({ contract: contractFromJson({}), pg: pool })
 const wrappedPrisma = livePrisma(unwrappedPrisma, pool)
