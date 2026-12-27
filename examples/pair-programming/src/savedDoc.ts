@@ -7,32 +7,40 @@ import { newMember, type Member } from './member'
 import { PROBLEMS } from './problems'
 import { codeOf } from './shared'
 
+const WRITE_EVERY_MS = 1000
 const DAY = 24 * 60 * 60 * 1000
 
 /** Keeps the document of one room while nobody is in it, and forgets it some days after its last edit. */
 class SavedDoc extends DurableObject<Env> {
+  private doc: Y.Doc | undefined
+  private isWriteDue = false
   private arriving: Member[] = []
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env)
+    const state = ctx.storage.kv.get<Uint8Array>('doc')
+    if (state) this.merge(state)
+  }
 
   /** Starts a room with the code of each problem. */
   create(): Uint8Array {
     const doc = new Y.Doc()
     for (const { id, starter } of PROBLEMS) codeOf(doc, id).insert(0, starter)
     const state = Y.encodeStateAsUpdate(doc)
-    this.store(state)
+    this.save(state)
     return state
   }
 
   /** `undefined` if there is no such room. */
   load(): Uint8Array | undefined {
-    return this.ctx.storage.kv.get<Uint8Array>('doc')
+    if (this.doc) return Y.encodeStateAsUpdate(this.doc)
   }
 
   /** Takes a whole document, so that what an earlier call lacked is saved with the next. */
   save(state: Uint8Array): void {
-    const doc = new Y.Doc()
-    Y.applyUpdate(doc, this.load() ?? state)
-    Y.applyUpdate(doc, state)
-    this.store(Y.encodeStateAsUpdate(doc))
+    this.merge(state)
+    if (!this.isWriteDue) setTimeout(() => this.write(), WRITE_EVERY_MS)
+    this.isWriteDue = true
   }
 
   /** Who someone is in the room. Those who come at the same moment don't see each other in it yet. */
@@ -44,11 +52,18 @@ class SavedDoc extends DurableObject<Env> {
   }
 
   async alarm(): Promise<void> {
+    this.doc = undefined
     await this.ctx.storage.deleteAll()
   }
 
-  private store(state: Uint8Array): void {
-    this.ctx.storage.kv.put('doc', state)
+  private merge(state: Uint8Array): void {
+    this.doc ??= new Y.Doc()
+    Y.applyUpdate(this.doc, state)
+  }
+
+  private write(): void {
+    this.isWriteDue = false
+    this.ctx.storage.kv.put('doc', this.load())
     void this.ctx.storage.setAlarm(Date.now() + LIMITS.savedDays * DAY)
   }
 }

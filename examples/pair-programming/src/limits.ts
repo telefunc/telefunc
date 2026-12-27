@@ -1,5 +1,5 @@
 // What keeps a public demo usable. How often an address may ask is in `cloudflare.config.ts`.
-export { LIMITS, perSecond, everySecond }
+export { LIMITS, perSecond, oneAtATime }
 
 const LIMITS = {
   people: 8,
@@ -35,15 +35,22 @@ function perSecond(max: number): () => boolean {
   }
 }
 
-/** Returns a function that calls `act` a second later, once for all the calls until then. */
-function everySecond(act: () => Promise<void>): () => void {
+/** Returns a function that calls `act` at once, and then once for all the calls that came meanwhile. */
+function oneAtATime(act: () => Promise<void>): () => void {
+  let isRunning = false
   let isDue = false
-  return () => {
-    if (isDue) return
+  return async () => {
     isDue = true
-    setTimeout(() => {
+    if (isRunning) return
+    isRunning = true
+    while (isDue) {
       isDue = false
-      void act()
-    }, 1000)
+      await Promise.all([act(), sleep(100)]).catch(console.error)
+    }
+    isRunning = false
   }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
 }

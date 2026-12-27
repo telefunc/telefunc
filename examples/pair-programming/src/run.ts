@@ -33,7 +33,9 @@ async function runInSandbox(session: Session, { problem, code, startedAt }: Star
   const runs = runsOf(session.doc)
   let report: Report = { status: 'running', note: '', results: [], logs: [] }
   let reporting: ReturnType<typeof setTimeout> | undefined
+  let timeLimit: ReturnType<typeof setTimeout> | undefined
   let stopSandbox = () => {}
+  let isOver = false
 
   function send() {
     reporting = undefined
@@ -63,18 +65,21 @@ async function runInSandbox(session: Session, { problem, code, startedAt }: Star
     if (shared?.status !== 'running' || shared.startedAt !== startedAt) cleanUp()
   }
   function cleanUp() {
+    isOver = true
     clearTimeout(timeLimit)
     clearTimeout(reporting)
     runs.unobserve(onShared)
     stopSandbox()
   }
 
-  const { runCode } = await import('./sandbox/runCode')
-  const timeLimit = setTimeout(() => {
-    end('stopped', `It took over ${LIMITS.runSeconds} seconds. Is there an endless loop?`)
-  }, LIMITS.runSeconds * 1000)
   runs.observe(onShared)
   try {
+    const { runCode } = await import('./sandbox/runCode')
+    // Someone stopped it while the sandbox loaded
+    if (isOver) return
+    timeLimit = setTimeout(() => {
+      end('stopped', `It took over ${LIMITS.runSeconds} seconds. Is there an endless loop?`)
+    }, LIMITS.runSeconds * 1000)
     stopSandbox = runCode(code, problem.tests, onEvent)
   } catch (error) {
     end('failed', String(error))

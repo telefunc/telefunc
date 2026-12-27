@@ -13,7 +13,7 @@ import * as Y from 'yjs'
 import { z } from 'zod'
 import { Code, isOwnCaret, mayBecome, ProblemId, Report, RoomToOpen } from './checks'
 import { authorOf, Draft } from './draft'
-import { everySecond, LIMITS, perSecond } from './limits'
+import { LIMITS, oneAtATime, perSecond } from './limits'
 import type { Member } from './member'
 import { SavedDoc } from './savedDoc'
 import { openedOf, runsOf } from './shared'
@@ -45,7 +45,7 @@ const telefunctions = {
     const doc = new Y.Doc({ guid: id })
     Y.applyUpdate(doc, state)
     const draft = new Draft(doc, author)
-    const save = everySecond(() => saved.save(Y.encodeStateAsUpdate(doc)))
+    const save = oneAtATime(() => saved.save(Y.encodeStateAsUpdate(doc)))
 
     const mayMove = perSecond(LIMITS.presencePerSecond)
     Room.allow(room, {
