@@ -256,6 +256,15 @@ describe('SQLite capture', () => {
     expect(await stale()).toBe(1)
   })
 
+  it('stales a join when the parent of a row written with foreign keys off is inserted', async () => {
+    const { db } = open(`pragma foreign_keys = off; create table p (id integer primary key);
+      create table c (id integer primary key, p int references p); insert into c values (1, 5);
+      pragma foreign_keys = on`)
+    const stale = await watch(db, 'select c.id from c join p on p.id = c.p')
+    db.prepare('insert into p values (5)').run()
+    expect(await stale()).toBe(1)
+  })
+
   it("follows the transaction state SQLite tells after a text the parser can't read", async () => {
     const { db } = open(TWO_ROWS)
     db.exec('begin; reindex')

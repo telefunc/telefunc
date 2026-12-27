@@ -1066,6 +1066,17 @@ describe('a write with a table it calls `old`, as `RETURNING` calls the row befo
   })
 })
 
+it('stales a join when the parent of a row its unvalidated foreign key let in is inserted', async () => {
+  const pglite = await emptyPGlite()
+  await pglite.exec(`create table p (id int primary key); create table c (id int primary key, pid int);
+    insert into c values (1, 5); alter table c add foreign key (pid) references p not valid`)
+  livePostgresOf(pglite, {})
+  const read = await watched(pglite, 'select c.id from c join p on p.id = c.pid')
+  await written(pglite, 'insert into p values (5)')
+  expect(read.stale()).toBe(1)
+  await pglite.close()
+})
+
 describe('a live read of a UNION', () => {
   it.each([
     ['of a CTE named like a table', 'with b as (select id from a) select id from b union all select id from b'],

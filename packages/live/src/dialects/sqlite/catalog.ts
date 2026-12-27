@@ -135,10 +135,12 @@ function columnOf(
 /** `changeLog`: the connections log the rows their statements change. */
 function catalogOf(answer: string, changeLog: boolean): Catalog {
   const row = JSON.parse(answer) as CatalogRow
+  // The others tell their database's file.
+  const onD1 = row.file === null
   const tables = new Map<string, Table>()
   const catalog: Catalog = {
     dialect: SQLITE,
-    // `file` is '' for a database in memory or in a temporary file, and `null` on D1, which doesn't tell.
+    // `file` is '' for a database in memory or in a temporary file.
     database: row.file === '' ? undefined : (row.file ?? 'main'),
     role: '',
     access: new Map(),
@@ -184,10 +186,11 @@ function catalogOf(answer: string, changeLog: boolean): Catalog {
       for (const write of ['insert', 'update', 'delete'] as const) table.alsoWrites[write] = 'all'
     }
     // Foreign keys act only while `PRAGMA foreign_keys` is on. A connection without a change log may turn them on after
-    // the catalog loaded: their actions count, but no row is taken to have a parent before they're on.
+    // the catalog loaded: their actions count.
     const keys = row.foreignKeys || !changeLog ? keysOf(t.keys) : []
-    // A deferred key is checked when its transaction commits: until then a row may reference one not inserted yet.
-    addForeignKeys(table, keys, { tables, checked: Boolean(row.foreignKeys) && !deferring.has(table.id) })
+    // Only D1 always has foreign keys on: elsewhere, a row written while they were off may have no parent. A deferred key
+    // is checked when its transaction commits: until then a row may reference one not inserted yet.
+    addForeignKeys(table, keys, { tables, checked: onD1 && !deferring.has(table.id) })
   }
   for (const [tableName, sql] of row.triggers) {
     const table = tables.get(`main.${foldAscii(tableName)}`)

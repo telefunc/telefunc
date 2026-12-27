@@ -178,7 +178,7 @@ select json_build_object(
       from pg_constraint f join pg_class p on p.oid = f.confrelid join pg_namespace ps on ps.oid = p.relnamespace
       join pg_attribute a on a.attrelid = f.conrelid and a.attnum = f.conkey[1]
       join pg_attribute pa on pa.attrelid = f.confrelid and pa.attnum = f.confkey[1]
-      where f.conrelid = c.oid and f.contype = 'f' and not f.condeferrable and cardinality(f.conkey) = 1),
+      where f.conrelid = c.oid and f.contype = 'f' and f.convalidated and not f.condeferrable and cardinality(f.conkey) = 1),
     'parents', (select json_agg(ps.nspname || '.' || p.relname) from pg_inherits i
       join pg_class p on p.oid = i.inhparent join pg_namespace ps on ps.oid = p.relnamespace where i.inhrelid = c.oid),
     'partitionKey', (select json_agg(distinct a.attname) from pg_depend d

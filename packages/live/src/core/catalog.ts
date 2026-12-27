@@ -77,8 +77,8 @@ type Table = {
   /** Postgres: the columns choosing a row's partition, those of its partitions' own partitions too: an `UPDATE` changing
    *  one may move the row to another partition. */
   partitionKey: Set<string>
-  /** Single-column foreign keys checked at the end of each statement: every non-`NULL` `column` value is the
-   *  `parentColumn` of a row of `parent`. */
+  /** Single-column foreign keys which every row is known to satisfy after each statement: a non-`NULL` `column` value is
+   *  the `parentColumn` of a row of `parent`. */
   references: { column: string; parent: string; parentColumn: string }[]
   /** An `UPDATE` can change any column, its `SET` list names it or not: a `BEFORE` row trigger may. Generated columns
    *  (`Column.generated`) change with those they're computed from. */
