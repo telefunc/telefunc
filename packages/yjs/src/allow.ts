@@ -3,7 +3,7 @@ export type { DocPermissions, Rule }
 
 import type * as Y from 'yjs'
 
-/** Runs on the server: return `true` to allow it, or throw `Abort()`. */
+/** Runs on the server: return `true` to allow it. */
 type Rule = () => boolean | Promise<boolean>
 
 /** What a page may do with the doc it is returned. A refusal closes the doc on that page. */

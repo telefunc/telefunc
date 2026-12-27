@@ -10,7 +10,6 @@ type Channel = ReturnType<ServerReplacerContext['createChannel']>
 
 /** A page that has a doc open, held to what `allow()` lets it do. */
 class DocPage {
-  private readonly permissions: DocPermissions
   private isRefused = false
   /** The messages that wait for the `read` rule. */
   private unsent: Uint8Array[] = []
@@ -20,10 +19,8 @@ class DocPage {
 
   constructor(
     readonly channel: Channel,
-    permissions: DocPermissions,
-  ) {
-    this.permissions = permissions
-  }
+    private readonly permissions: DocPermissions,
+  ) {}
 
   /** Calls `apply` with each edit the page may make, in the order they arrive. */
   onEdit(apply: (message: Uint8Array) => void): void {
@@ -35,7 +32,7 @@ class DocPage {
     }
     this.channel.listenBinary((message) => {
       const applied = this.decided.then(async () => {
-        if (await this.isAllowed(edit)) apply(message)
+        if (await this.ask(edit)) apply(message)
       })
       this.decided = applied.catch(() => {})
       return applied
@@ -59,7 +56,7 @@ class DocPage {
       // What arrives while the rule runs waits for its next run
       const messages = this.unsent
       this.unsent = []
-      if (await this.isAllowed(read)) {
+      if (await this.ask(read)) {
         for (const message of messages) void this.deliver(message)
       }
     }
@@ -76,33 +73,19 @@ class DocPage {
     }
   }
 
-  /** Closes the doc on the page where `rule` refuses: it may hold edits that no one else has. */
-  private async isAllowed(rule: Rule): Promise<boolean> {
+  /** Asks `rule`. Where it refuses, the doc closes on the page, which may hold edits that no one else has. */
+  private async ask(rule: Rule): Promise<boolean> {
     if (this.isRefused) return false
     try {
       const answer = await askWithoutContext(rule)
       assertUsage(typeof answer === 'boolean', 'a function should return true or false')
       if (answer) return !this.isRefused
-      this.refuse()
     } catch (err) {
-      if (err instanceof Abort) {
-        this.refuse(err.abortValue)
-      } else {
-        handleCallbackBug(err)
-        this.refuse()
-      }
+      if (!(err instanceof Abort)) handleCallbackBug(err)
     }
-    return false
-  }
-
-  /** Closes the doc on the page. A value that JSON can't hold is reported, and the doc closes without it. */
-  private refuse(abortValue?: unknown): void {
     this.isRefused = true
-    try {
-      this.channel.abort(abortValue)
-    } catch (err) {
-      handleCallbackBug(err)
-    }
+    this.channel.abort()
+    return false
   }
 }
 
