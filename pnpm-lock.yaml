@@ -468,8 +468,8 @@ importers:
   packages/telefunc:
     dependencies:
       '@brillout/import':
-        specifier: ^0.2.6
-        version: 0.2.6
+        specifier: ^0.2.7
+        version: 0.2.7
       '@brillout/json-serializer':
         specifier: ^0.5.27
         version: 0.5.27
@@ -477,8 +477,8 @@ importers:
         specifier: ^1.0.28
         version: 1.0.28
       '@brillout/vite-plugin-server-entry':
-        specifier: ^0.7.24
-        version: 0.7.24
+        specifier: ^0.7.25
+        version: 0.7.25
       crossws:
         specifier: ^0.4.17
         version: 0.4.17(srvx@1.0.10)
@@ -671,6 +671,23 @@ importers:
       wrangler:
         specifier: ^4.157.0
         version: 4.176.0(@types/node@26.1.2)(encoding@0.1.13)(vitest@3.2.4(@types/debug@4.1.12)(@types/node@26.1.2)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1))
+
+  test/j-app: {}
+
+  test/j-cf:
+    dependencies:
+      '@telefunc/live':
+        specifier: workspace:*
+        version: link:../../packages/live
+      drizzle-orm:
+        specifier: 0.45.4
+        version: 0.45.4(@cloudflare/workers-types@5.20261216.1)(@electric-sql/pglite@0.5.16)(@types/better-sqlite3@9.6.0)(@types/pg@8.20.4)(better-sqlite3@13.0.3)(kysely@0.29.8)(pg@8.23.1)(postgres@4.3.0)
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
+      telefunc:
+        specifier: link:../../packages/telefunc
+        version: link:../../packages/telefunc
 
   test/live-oracle:
     dependencies:
@@ -1749,6 +1766,9 @@ packages:
   '@brillout/import@0.2.6':
     resolution: {integrity: sha512-1GUTmADc8trUC1YSW2lp9r6PmwluMoEyHajnE1kxVdbKGD0wJOlq/DvTWMUqLtBDCnQR+n//qgMtz6HwA/lotA==}
 
+  '@brillout/import@0.2.7':
+    resolution: {integrity: sha512-+7vSZCAKO1GJXPjK0P+QKICCF05Qgyu0fiHUGH1oL6pop8KexYw3EtAyJJojifpXIpNcOuxBcoYJwzPc5vOCwQ==}
+
   '@brillout/json-serializer@0.5.22':
     resolution: {integrity: sha512-jzcOqcbysKICCeZNlwa755tffF+HfMj8G+ZSuvHe06aCpp4xQiU2D91RHFUeJpF0/RNyfa5uWZ0pRuvFoeoqow==}
 
@@ -1794,6 +1814,9 @@ packages:
 
   '@brillout/vite-plugin-server-entry@0.7.24':
     resolution: {integrity: sha512-n2kylnpZ8xPUS4OwWes1B5lk6XxeUKYg/ZC2rGMkUT/1WHrRuVKSWzxhOT3+wYWPxofttt65yn/p8wmRLi8N+Q==}
+
+  '@brillout/vite-plugin-server-entry@0.7.25':
+    resolution: {integrity: sha512-2CpSxcrl4ovYqAGgNWWGOcGr18i0KVgZJGXrLy61jfNGLr0a8oQ2i6cudor/YpjuDFKrX8bZQBya/QPGLp+NpQ==}
 
   '@clack/core@1.4.0':
     resolution: {integrity: sha512-7Wctjq6f7c1CPz8sPpkwUnz8yRgVANkpNupb81q432FjcJg4l+Sw7XANdNSdWfAKq0IHI0JTcUeK5dxs/HrGPw==}
@@ -9661,6 +9684,8 @@ snapshots:
 
   '@brillout/import@0.2.6': {}
 
+  '@brillout/import@0.2.7': {}
+
   '@brillout/json-serializer@0.5.22': {}
 
   '@brillout/json-serializer@0.5.27': {}
@@ -9720,7 +9745,12 @@ snapshots:
 
   '@brillout/vite-plugin-server-entry@0.7.24':
     dependencies:
-      '@brillout/import': 0.2.6
+      '@brillout/import': 0.2.7
+      '@brillout/picocolors': 1.0.31
+
+  '@brillout/vite-plugin-server-entry@0.7.25':
+    dependencies:
+      '@brillout/import': 0.2.7
       '@brillout/picocolors': 1.0.31
 
   '@clack/core@1.4.0':
@@ -9900,7 +9930,7 @@ snapshots:
     dependencies:
       '@simple-libs/child-process-utils': 1.0.1
       '@simple-libs/stream-utils': 1.1.0
-      semver: 7.8.6
+      semver: 7.7.4
     optionalDependencies:
       conventional-commits-filter: 5.0.0
       conventional-commits-parser: 6.2.0
@@ -10874,7 +10904,7 @@ snapshots:
       https-proxy-agent: 7.0.6
       node-fetch: 2.6.7(encoding@0.1.13)
       nopt: 8.1.0
-      semver: 7.8.6
+      semver: 7.7.4
       tar: 7.5.22
     transitivePeerDependencies:
       - encoding
@@ -11910,7 +11940,7 @@ snapshots:
       fast-glob: 3.3.3
       is-glob: 4.0.3
       minimatch: 9.0.5
-      semver: 7.8.6
+      semver: 7.7.4
       ts-api-utils: 2.0.1(typescript@6.0.3)
       typescript: 6.0.3
     transitivePeerDependencies:
@@ -12912,7 +12942,7 @@ snapshots:
       conventional-commits-filter: 5.0.0
       handlebars: 4.7.7
       meow: 13.2.0
-      semver: 7.8.6
+      semver: 7.7.4
 
   conventional-changelog@7.0.2(conventional-commits-filter@5.0.0):
     dependencies:
@@ -13408,7 +13438,7 @@ snapshots:
       get-tsconfig: 4.10.0
       is-bun-module: 1.3.0
       stable-hash: 0.0.4
-      tinyglobby: 0.2.17
+      tinyglobby: 0.2.14
     optionalDependencies:
       eslint-plugin-import: 2.31.0(@typescript-eslint/parser@8.26.1(eslint@9.28.0(jiti@2.7.0))(typescript@6.0.3))(eslint-import-resolver-typescript@3.8.7)(eslint@9.28.0(jiti@2.7.0))
     transitivePeerDependencies:
@@ -14162,7 +14192,7 @@ snapshots:
 
   is-bun-module@1.3.0:
     dependencies:
-      semver: 7.8.6
+      semver: 7.7.4
 
   is-callable@1.2.7: {}
 
@@ -15171,7 +15201,7 @@ snapshots:
   normalize-package-data@7.0.0:
     dependencies:
       hosted-git-info: 8.1.0
-      semver: 7.8.6
+      semver: 7.7.4
       validate-npm-package-license: 3.0.4
 
   normalize-path@3.0.0: {}
