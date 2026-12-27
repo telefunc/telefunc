@@ -1,6 +1,10 @@
 import { defineConfig } from 'vite'
+import { config } from 'telefunc'
 import { telefunc } from 'telefunc/vite'
 import standaloner from 'standaloner/vite'
+
+// `vite dev` doesn't load `server.ts`
+config.disableNamingConvention = true
 
 export default defineConfig({
   plugins: [telefunc(), standaloner()],

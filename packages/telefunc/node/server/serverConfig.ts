@@ -396,13 +396,13 @@ function getAllowedOrigins(): readonly AllowedOrigin[] {
   return globalObject.allowedOrigins
 }
 
-/** The names of the settings this process has set that only a server reads. The build reads `shield`; `extensions`,
- *  `broadcast`, `root` and `telefuncFiles` hold objects and paths of the process that sets them. */
+/** The names of the settings this process has set that a production server reads. The build reads `shield`, only a dev
+ *  server reads `disableNamingConvention`, and an extension adds itself to `extensions`. */
 function getServerOnlySettings(): string[] {
-  const { shield, extensions, broadcast, root, telefuncFiles, ...settings } = configState
+  const { shield, disableNamingConvention, extensions, ...settings } = configState
   const names: string[] = []
   for (const [name, value] of Object.entries(settings)) {
-    // `stream` and `channel` are empty until the user sets them.
+    // `stream`, `channel` and `broadcast` are empty until the user sets them.
     if (isObject(value) && Object.keys(value).length === 0) continue
     names.push(`config.${name}`)
   }
