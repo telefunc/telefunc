@@ -344,6 +344,28 @@ async function prismaOtherReads() {
   same<typeof prepared, Live<{ id: number; todoId: number; text: string } | null>>(true)
   // @ts-expect-error A field the model doesn't have.
   void live.Todo.live.first({ title: 'a' })
+  // What Prisma's own methods refuse.
+  const [id, one] = [{ id: undefined }, live.Note.whereUnique({ id: 1 })]
+  const uniqueNote = await one.live.first()
+  same<typeof uniqueNote, Live<{ id: number; todoId: number; text: string } | null>>(true)
+  // @ts-expect-error A value that may be undefined.
+  void live.Todo.live.first(id)
+  // @ts-expect-error The same.
+  void live.Todo.live.firstOrThrow(id)
+  // @ts-expect-error A filter that may be undefined.
+  void live.Todo.live.first([{ id: 1 }][0])
+  // @ts-expect-error An aggregate that isn't one.
+  void live.Todo.live.aggregate(() => ({ count: 1 }))
+  // @ts-expect-error The same, of groups.
+  void live.Note.groupBy('todoId').live.aggregate(() => ({ count: 1 }))
+  // @ts-expect-error A list of the one row `whereUnique()` finds.
+  void one.live()
+  // @ts-expect-error The same, after a selection.
+  void one.select('id').live()
+  // @ts-expect-error Aggregates of it.
+  void one.live.aggregate((notes) => ({ count: notes.count() }))
+  // @ts-expect-error Groups of it.
+  void one.groupBy('todoId')
   // @ts-expect-error Groups are ordered by what they group by.
   live.Note.groupBy('todoId').orderBy((note) => note.text.asc())
 }

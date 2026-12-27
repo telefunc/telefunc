@@ -25,12 +25,14 @@ declare module './live.js' {
     postgres: {
       hasRow: Prisma.HasRow
       whole: Prisma.HasNoVariant
+      many: Prisma.HasRow & Prisma.HasTypeState<{ readonly hasWhere: boolean; readonly uniqueFilter?: never }>
       row: C extends Prisma.HasRow ? Prisma.CollectionRowOf<C> : never
       where: C extends CollectionOf<infer Contract, infer Model>
         ?
             | Prisma.ShorthandWhereFilter<Contract, NamespaceOf<C, Contract>, Model, StateOf<C>['variantValue']>
             | ((...args: ConditionArgs<C>) => Prisma.WhereCallbackResult<Contract>)
         : never
+      aggregates: Prisma.AggregateSpec
       aggregated: Arg extends Prisma.AggregateSpec ? Prisma.AggregateResult<Arg> : never
       // Spelled out because a generic method's result can't be read off its type for given arguments.
       select: C extends CollectionOf<infer Contract, infer Model>

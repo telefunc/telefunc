@@ -10,14 +10,17 @@ const WRAPPER = 'livePrisma()'
 
 /** Prisma's types, by target: the entry of each target (`prismaPostgres.ts`, `prismaSqlite.ts`) adds its own, from the Prisma
  *  package of that target, the only one its app installs. Each installed copy of Prisma has symbols of its own. For a
- *  collection `C`: `hasRow`, what every collection is, and `whole`, one that isn't narrowed to a variant; `row`, its
- *  rows; `where`, what filters them; `select`, what `C.select(...Arg)` returns, `variant`, `C.variant(Arg)`, and
- *  `groupBy`, `C.groupBy(...Arg)`; `aggregated`, the result of the aggregates `Arg`. `rows` is what a query of rows
+ *  collection `C`: `hasRow`, what every collection is, `whole`, one that isn't narrowed to a variant, and `many`, one
+ *  that isn't narrowed to a row by `whereUnique()`; `row`, its rows; `where`, what filters them; `select`, what
+ *  `C.select(...Arg)` returns, `variant`, `C.variant(Arg)`, and `groupBy`, `C.groupBy(...Arg)`; `aggregates`, what
+ *  `aggregate()` computes, and `aggregated`, the result of the aggregates `Arg`. `rows` is what a query of rows
  *  `Arg` returns, and `prepare`, for a contract `C`, the client's `prepare()` whose statements have `live()`. */
 interface PrismaTypes<C, Arg> {}
 type Types<C, Arg, Target> = Target extends keyof PrismaTypes<C, Arg> ? PrismaTypes<C, Arg>[Target] : never
 type HasRow<Target> = Types<unknown, unknown, Target>['hasRow']
 type Whole<Target> = Types<unknown, unknown, Target>['whole']
+type AggregateSpec<Target> = Types<unknown, unknown, Target>['aggregates']
+type Many<Target> = Types<unknown, unknown, Target>['many']
 type RowOf<C, Target> = Types<C, unknown, Target>['row']
 
 type ArgsOf<C, Name extends string> = C extends { [K in Name]: (...args: infer Args) => unknown } ? Args : never
@@ -30,23 +33,38 @@ type AggregateArgs<C, Spec> = ArgsOf<C, 'aggregate'> extends [
   ? [fn: (...args: Parameters<Choose>) => Spec, ...options: Options]
   : never
 
+/** What reads the one row `whereUnique()` finds, with `live` in front: `todo.live.first()`. */
+interface LiveFirst<C, Target> {
+  /** The first row, as `first()` gives it, live. */
+  first<Given extends object>(...args: FirstArgs<C, Given, Target>): Promise<Live<RowOf<C, Target> | null>>
+  /** The first row, as `firstOrThrow()` gives it, live. */
+  firstOrThrow<Given extends object>(...args: FirstArgs<C, Given, Target>): Promise<Live<RowOf<C, Target>>>
+}
 /** `todos.live()`, and the other methods running a read with `live` in front: `todos.live.first()`. */
-interface LiveRead<C, Target> {
+interface LiveRead<C, Target> extends LiveFirst<C, Target> {
   /** Runs the query like `all()` does, and also makes its result live: the client fetches it again when a committed
    *  write changes what it read. */
   (...options: ArgsOf<C, 'all'>): Promise<Live<RowOf<C, Target>[]>>
-  /** The first row, as `first()` gives it, live. */
-  first(...args: FirstArgs<C, Target>): Promise<Live<RowOf<C, Target> | null>>
-  /** The first row, as `firstOrThrow()` gives it, live. */
-  firstOrThrow(...args: FirstArgs<C, Target>): Promise<Live<RowOf<C, Target>>>
   /** The aggregates, as `aggregate()` gives them, live. */
-  aggregate<Spec extends Record<string, unknown>>(
+  aggregate<Spec extends AggregateSpec<Target>>(
     ...args: AggregateArgs<C, Spec>
   ): Promise<Live<Types<C, Spec, Target>['aggregated']>>
 }
-type FirstArgs<C, Target> = [filter?: Types<C, unknown, Target>['where'], ...options: ArgsOf<C, 'all'>]
+type FirstArgs<C, Given, Target> =
+  | []
+  | [filter: CheckedFilter<Given, Types<C, unknown, Target>['where']>, ...options: ArgsOf<C, 'all'>]
+  | [filter: undefined, ...options: Required<ArgsOf<C, 'all'>>]
+/** `Filter`, unless a field of the one given may be `undefined`, as `first()` refuses it. The last branch, never taken, is
+ *  what infers `Given`. */
+type CheckedFilter<Given, Filter> = [Given] extends [object]
+  ? undefined extends ValueOf<Given>
+    ? 'a value of this filter may be undefined: check it before the query'
+    : Filter
+  : Given
+/** An optional field may be left out: it counts without its `undefined`. */
+type ValueOf<T> = T extends unknown ? Required<T>[keyof T] : never
 interface HasLiveRead<Target> {
-  readonly live: LiveRead<this, Target>
+  readonly live: this extends Many<Target> ? LiveRead<this, Target> : LiveFirst<this, Target>
 }
 
 // Prisma exports its collection class's type as an alias, so it can't take a member, and an interface the class
@@ -117,7 +135,7 @@ type LiveCollection<C, Target> = {
     this: Self,
     value: Value,
   ): LiveCollection<Types<Self, Value, Target>['variant'], Target>
-  groupBy<Self extends HasRow<Target>, Fields extends ArgsOf<C, 'groupBy'>>(
+  groupBy<Self extends Many<Target>, Fields extends ArgsOf<C, 'groupBy'>>(
     this: Self,
     ...fields: Fields
   ): LiveGroups<Types<Self, Fields, Target>['groupBy'], Fields[number] & string, Target>
@@ -132,7 +150,7 @@ type LiveGroups<C, Field extends string, Target> = {
 } & C & {
     readonly live: {
       /** A row of aggregates for each group, as `aggregate()` gives them, live. */
-      aggregate<Spec extends Record<string, unknown>>(
+      aggregate<Spec extends AggregateSpec<Target>>(
         ...args: AggregateArgs<C, Spec>
       ): Promise<Live<SimplifyDeep<GroupKeys<C, Field> & Types<C, Spec, Target>['aggregated']>[]>>
     }
