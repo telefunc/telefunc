@@ -27,6 +27,7 @@ type CatalogRow = {
   tables: {
     schema: string
     name: string
+    /** A view's query; a materialized view is a table that `REFRESH` alone writes. */
     view: string | null
     barrier: boolean
     rls: boolean
@@ -148,7 +149,7 @@ select json_build_object(
   'tables', (select coalesce(json_agg(json_build_object(
     'schema', n.nspname,
     'name', c.relname,
-    'view', case when c.relkind in ('v', 'm') then pg_get_viewdef(c.oid) end,
+    'view', case when c.relkind = 'v' then pg_get_viewdef(c.oid) end,
     'barrier', coalesce(array_to_string(c.reloptions, ',') like '%security_barrier%', false),
     'rls', c.relrowsecurity,
     'columns', (select coalesce(json_agg(json_build_array(a.attname, t.typcategory, t.typname,

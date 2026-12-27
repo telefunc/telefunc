@@ -72,6 +72,7 @@ function planOne(statement: Node, text: string | undefined, names: Names): Plan 
     case 'MergeStmt':
     case 'CopyStmt':
     case 'TruncateStmt':
+    case 'RefreshMatViewStmt':
       if (kind === 'CopyStmt' && !node.is_from) return { kind: 'none' }
       return { kind: 'unknownWrite', tables: ofRows(writtenTables(statement, names)), schemaChange: false }
     case 'VariableSetStmt': {
@@ -102,7 +103,7 @@ function planOne(statement: Node, text: string | undefined, names: Names): Plan 
     case 'DoStmt':
       return { ...anyChange(kind), commits: MAY_COMMIT.test(JSON.stringify(node)) }
     default:
-      // Schema changes, `EXECUTE`, `REFRESH MATERIALIZED VIEW`, ...
+      // Schema changes, `EXECUTE`, ...
       return anyChange(kind)
   }
 }

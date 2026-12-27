@@ -10,8 +10,8 @@ import type { TableSet } from '../../../core/vocabulary.js'
  *  sending it (`undefined` when unknown). */
 type Names = { catalog: Catalog; searchPath: readonly string[] | undefined }
 
-/** The tables a statement may write: those its `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY` and `TRUNCATE` write, with
- *  what their writes reach, and what reading the tables it names writes (`Table.writes`). */
+/** The tables a statement may write: those its `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY`, `TRUNCATE` and `REFRESH`
+ *  write, with what their writes reach, and what reading the tables it names writes (`Table.writes`). */
 function writtenTables(statement: Node, { catalog, searchPath }: Names): TableSet {
   const written: Written[] = []
   const read: Table[] = []
@@ -80,6 +80,7 @@ const TARGET_WRITES = new Map<string, (node: Node) => (Write | undefined)[]>([
   ['DeleteStmt', () => ['delete']],
   ['MergeStmt', mergeWrites],
   ['CopyStmt', () => ['insert']],
+  ['RefreshMatViewStmt', () => ['update']],
 ])
 
 function mergeWrites(node: Node): (Write | undefined)[] {

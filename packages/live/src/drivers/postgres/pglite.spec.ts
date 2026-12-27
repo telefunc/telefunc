@@ -1223,6 +1223,27 @@ it('watches a read of the schema tables for a schema change, not for a row', asy
   await pglite.close()
 })
 
+describe('a live read of a materialized view', () => {
+  it('goes stale once the view is refreshed, with the reads of the views over it alone', async () => {
+    const pglite = await emptyPGlite()
+    await pglite.exec(`create table todos (id int primary key, list int);
+      create materialized view counts as select list, count(*) as n from todos group by list;
+      create view busy as select list from counts where n > 0;`)
+    livePostgresOf(pglite, {})
+    const [counts, busy, todos] = [
+      await watched(pglite, 'select * from counts'),
+      await watched(pglite, 'select * from busy'),
+      await watched(pglite, 'select * from todos where list = 2'),
+    ]
+    const signals = () => [counts, busy, todos].map(({ stale }) => stale())
+    await written(pglite, 'insert into todos values (1, 1)')
+    expect(signals()).toEqual([0, 0, 0])
+    await written(pglite, 'refresh materialized view counts')
+    expect(signals()).toEqual([1, 1, 0])
+    await pglite.close()
+  })
+})
+
 describe('a live read of a UNION', () => {
   it.each([
     ['of a CTE named like a table', 'with b as (select id from a) select id from b union all select id from b'],
