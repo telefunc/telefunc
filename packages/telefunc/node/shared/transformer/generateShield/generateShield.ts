@@ -10,6 +10,7 @@ import { assertModuleScope } from '../../../../utils/assertModuleScope.js'
 import { genRandomId } from '../../../../utils/genRandomId.js'
 import { type ExportList, getExportList } from '../getExportList.js'
 import { findTsConfig } from './findTsConfig.js'
+import { getMember } from './getMember.js'
 import { ShieldWriter, type ShieldTypes } from './ShieldWriter.js'
 import { writeArgumentShields, writeReturnShields } from './writeNestedShields.js'
 import fs from 'node:fs'
@@ -21,12 +22,15 @@ const __dirname_ = path.dirname(fileURLToPath(import.meta.url))
 type GeneratedShield = {
   telefuncFilePath: string
   telefunctionName: string
+  /** A telefunction of type `any` has no shield */
+  isMissing: boolean
   isIncomplete: boolean
 }
 
 assertModuleScope('generateShield/generateShield.ts')
+/** The shields that aren't logged yet */
 const generatedShields: GeneratedShield[] = []
-let resultAlreadyLogged = false
+const knownShields = new Map<string, GeneratedShield>()
 const projects: Record<string, Project> = {}
 
 function generateShield(
@@ -100,9 +104,13 @@ function getProject(telefuncFilePath: string, telefuncFileCode: string, appRootD
 }
 
 function generateShieldCode(project: Project, telefuncFilePath: string, exportList: ExportList): string {
+  const telefuncFile = project.getSourceFileOrThrow(telefuncFilePath)
+  const getAliasName = (index: number) => `__telefunc_type${index}`
+  telefuncFile.addStatements(
+    exportList.map(({ localName }, i) => `type ${getAliasName(i)} = __telefunc_Type<typeof ${localName}>;`),
+  )
   const checker = project.getTypeChecker().compilerObject
   const shieldTypes = getShieldTypes(project, checker)
-  const exportTypes = getExportTypes(project, telefuncFilePath, checker)
   const code = [
     'import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";',
     'const __telefunc_t = __telefunc_shield.type;',
@@ -110,20 +118,34 @@ function generateShieldCode(project: Project, telefuncFilePath: string, exportLi
   // All exports of `.telefunc.js` files must be functions, thus we generate a shield() for each export.
   // If an export isn't a function then the error message is a bit ugly: https://github.com/telefunc/telefunc/issues/142
   for (const [i, { exportName, localName }] of exportList.entries()) {
-    const type = exportTypes.get(exportName)
-    assert(type)
-    const telefunction = checker.getSignaturesOfType(type, ts.SignatureKind.Call).at(-1)
-    if (!telefunction) continue
-    const writer = new ShieldWriter(checker, shieldTypes, `__telefunc_type${i}_`)
+    const telefunction = telefuncFile.getTypeAliasOrThrow(getAliasName(i)).getType().compilerType
+    const type = getMember(telefunction, 'type', checker)
+    if (type.flags & ts.TypeFlags.Any) {
+      addGeneratedShield({ telefuncFilePath, telefunctionName: exportName, isMissing: true, isIncomplete: false })
+      continue
+    }
+    if (checker.getSignaturesOfType(type, ts.SignatureKind.Call).length === 0) continue
+    const writer = new ShieldWriter(checker, shieldTypes, `${getAliasName(i)}_`)
     const statements = [`__applyShield(${localName}, ${writer.writeParameters(telefunction)});`]
     const returnShields = writeReturnShields(telefunction, writer)
     if (returnShields) statements.push(`__applyReturnShields(${localName}, { ${returnShields} });`)
     const argumentShields = writeArgumentShields(telefunction, writer)
     if (argumentShields) statements.push(`__applyArgumentShields(${localName}, { ${argumentShields} });`)
     code.push(...writer.finish(statements))
-    generatedShields.push({ telefuncFilePath, telefunctionName: exportName, isIncomplete: writer.isIncomplete })
+    const { isIncomplete } = writer
+    addGeneratedShield({ telefuncFilePath, telefunctionName: exportName, isMissing: false, isIncomplete })
   }
   return `${code.join('\n')}\n`
+}
+
+/** Each telefunction is logged once per result: a build with several server environments generates its shield for each of
+ *  them, and a watching build generates it again. */
+function addGeneratedShield(shield: GeneratedShield): void {
+  const id = `${shield.telefuncFilePath} ${shield.telefunctionName}`
+  const known = knownShields.get(id)
+  if (known?.isMissing === shield.isMissing && known.isIncomplete === shield.isIncomplete) return
+  knownShields.set(id, shield)
+  generatedShields.push(shield)
 }
 
 /** What `./shieldTypes.ts` declares, in the user's project. */
@@ -140,16 +162,6 @@ function getShieldTypes(project: Project, checker: ts.TypeChecker): ShieldTypes 
   return { named, markerName: marker.escapedName }
 }
 
-function getExportTypes(project: Project, filePath: string, checker: ts.TypeChecker): Map<string, ts.Type> {
-  const symbols = project.getSourceFileOrThrow(filePath).getExportSymbols()
-  return new Map(
-    symbols.map((symbol) => {
-      const { compilerSymbol } = symbol.getAliasedSymbol() ?? symbol
-      return [symbol.getName(), checker.getTypeOfSymbol(compilerSymbol)]
-    }),
-  )
-}
-
 async function testGenerateShield(telefuncFileCode: string): Promise<string> {
   const telefuncFilePath = path.join(__dirname_, `virtual-${genRandomId()}.telefunc.ts`)
   const project = getProject(telefuncFilePath, telefuncFileCode, '/fake-user-root-dir/', true)
@@ -160,25 +172,29 @@ async function testGenerateShield(telefuncFileCode: string): Promise<string> {
 function logResult(appRootDir: string, logSuccessPrefix: string, logIntro: null | string) {
   // `generatedShields` is empty for JavaScript users
   if (generatedShields.length === 0) return
-  if (resultAlreadyLogged) {
-    assert(generatedShields.length === 0)
-    return
-  }
   if (logIntro) console.log(logIntro)
-  console.log(
-    [
-      logSuccessPrefix,
-      `shield() generated for the telefunction${generatedShields.length === 1 ? '' : 's'}`,
-      formatGeneratedShields(generatedShields, appRootDir),
-    ].join(' '),
-  )
+  const missing = generatedShields.filter((shield) => shield.isMissing)
   const incomplete = generatedShields.filter((shield) => shield.isIncomplete)
+  const generated = generatedShields.filter((shield) => !shield.isMissing)
+  if (generated.length > 0) {
+    console.log(
+      [
+        logSuccessPrefix,
+        `shield() generated for the telefunction${generated.length === 1 ? '' : 's'}`,
+        formatGeneratedShields(generated, appRootDir),
+      ].join(' '),
+    )
+  }
+  assertWarning(
+    missing.length === 0,
+    `Failed to generate shield() for ${formatGeneratedShields(missing, appRootDir)}, because its type is ${pc.cyan('any')}: give it a function type. See https://telefunc.com/shield#typescript-automatic for more information.`,
+    { onlyOnce: false },
+  )
   assertWarning(
     incomplete.length === 0,
     `The types of ${formatGeneratedShields(incomplete, appRootDir)} are too large to check all of them: the generated shield() accepts any value for the rest. See https://telefunc.com/shield#typescript-automatic for more information.`,
-    { onlyOnce: true },
+    { onlyOnce: false },
   )
-  resultAlreadyLogged = true
   generatedShields.length = 0
 }
 
@@ -221,18 +237,17 @@ function assertTelefuncFilesSource(
     return
   }
 
-  const sourceFiles: string[] = project.getSourceFiles().map(
-    (sourceFile) =>
-      // @ts-expect-error
-      sourceFile._compilerNode.fileName,
-  )
+  const shieldTypesFile = project.getSourceFileOrThrow(getShieldTypesPath())
+  const sourceFiles = project
+    .getSourceFiles()
+    .filter((sourceFile) => sourceFile !== shieldTypesFile)
+    .map((sourceFile) => sourceFile.getFilePath())
   if (tsConfigFilePath) {
-    const userTsFiles = sourceFiles.filter((filePath) => !filePath.includes('__telefunc_'))
     const msg1 = `The TypeScript configuration ${tsConfigFilePath} doesn't seem to include`
     const msg2 = `Make sure to configure the ${pc.cyan('include')} and ${pc.cyan('exclude')} (or ${pc.cyan(
       'files',
     )}) options of that tsconfig.json` as const
-    if (userTsFiles.length === 0) {
+    if (sourceFiles.length === 0) {
       assertUsage(
         false,
         [`${msg1} any file (i.e. it includes 0 files).`, `${msg2} to match at least one file.`].join(' '),
@@ -243,7 +258,7 @@ function assertTelefuncFilesSource(
         [
           `${msg1} the ${telefuncFilePath} file.`,
           `${msg2} to match the ${telefuncFilePath} file.`,
-          `It currently matches the following files:\n${userTsFiles.map((f) => `  ${f}`).join('\n')}`,
+          `It currently matches the following files:\n${sourceFiles.map((f) => `  ${f}`).join('\n')}`,
         ].join(' '),
       )
     }

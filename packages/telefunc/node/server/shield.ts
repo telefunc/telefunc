@@ -336,17 +336,15 @@ function verifyObject(
     return errorMessage(breadcrumbs, getTypeName(arg), 'object')
   }
   for (const key of unique([...Object.keys(obj), ...Object.keys(arg)])) {
+    let verifier = obj[key]
     let keyBreadcrumbs = `${breadcrumbs} > [object: value of key \`${key}\`]`
-    const isDeclared = Object.hasOwn(obj, key)
-    if (!isDeclared) keyBreadcrumbs = sentKeyBreadcrumbs(breadcrumbs, key)
-    // A key that the verifier doesn't declare is refused, also if its value is `undefined`
-    if (!isDeclared && !others && arg[key] === undefined)
-      return `${keyBreadcrumbs} is \`undefined\` but should be missing.`
-    const res = verifyRecursive(
-      isDeclared ? obj[key] : others,
-      Object.hasOwn(arg, key) ? arg[key] : undefined,
-      keyBreadcrumbs,
-    )
+    if (!Object.hasOwn(obj, key)) {
+      verifier = others
+      keyBreadcrumbs = sentKeyBreadcrumbs(breadcrumbs, key)
+      // A key that the verifier doesn't declare is refused, also if its value is `undefined`
+      if (!others && arg[key] === undefined) return `${keyBreadcrumbs} is \`undefined\` but should be missing.`
+    }
+    const res = verifyRecursive(verifier, Object.hasOwn(arg, key) ? arg[key] : undefined, keyBreadcrumbs)
     if (res !== true) {
       return res
     }
@@ -387,20 +385,22 @@ function parseItems(items: unknown[], length: number, parseItem: (item: unknown,
   return copy === null && exact ? true : { value: copy ?? items, exact }
 }
 
-/** The `others` verifier checks the elements after `elements`. */
-function tupleVerifier<T = unknown>(elements: unknown[], others?: unknown): BuiltinShield<T> & Verifier {
+/** The `rest` verifier checks each element between those of `first` and `last`. */
+function tupleVerifier<T = unknown>(
+  first: unknown[],
+  rest?: unknown,
+  last: unknown[] = [],
+): BuiltinShield<T> & Verifier {
+  const getVerifiers = (input: unknown[]): unknown[] => {
+    const restLength = Math.max(input.length - first.length - last.length, 0)
+    return [...first, ...Array(restLength).fill(rest), ...last]
+  }
   const verifier: Verifier = (input: unknown, breadcrumbs: string) => {
     if (!Array.isArray(input)) {
       return errorMessage(breadcrumbs, getTypeName(input), 'tuple')
     }
-    const errorMessages = [...Array(Math.max(input.length, elements.length)).keys()]
-      .map((i) =>
-        verifyRecursive(
-          i > elements.length - 1 ? others : elements[i],
-          input[i],
-          `${breadcrumbs} > [tuple: element ${i}]`,
-        ),
-      )
+    const errorMessages = getVerifiers(input)
+      .map((element, i) => verifyRecursive(element, input[i], `${breadcrumbs} > [tuple: element ${i}]`))
       .filter((res) => res !== true)
     if (errorMessages.length === 0) {
       return true
@@ -409,11 +409,12 @@ function tupleVerifier<T = unknown>(elements: unknown[], others?: unknown): Buil
   }
   verifier.parse = (input, breadcrumbs) => {
     if (!Array.isArray(input)) return verifier(input, breadcrumbs)
-    return parseItems(input, Math.max(input.length, elements.length), (item, i) =>
-      parseRecursive(elements[i], item, `${breadcrumbs} > [tuple: element ${i}]`),
+    const verifiers = getVerifiers(input)
+    return parseItems(input, verifiers.length, (item, i) =>
+      parseRecursive(verifiers[i], item, `${breadcrumbs} > [tuple: element ${i}]`),
     )
   }
-  verifier.toString = () => StringBetter(elements)
+  verifier.toString = () => StringBetter([...first, ...last])
   return markVerifier<T>(verifier)
 }
 
@@ -639,7 +640,7 @@ Object.assign(shieldType, {
     })
     return markVerifier(verifier)
   },
-  openTuple: (elements: unknown[], others: unknown) => tupleVerifier(elements, others),
+  openTuple: tupleVerifier,
   openObject: (fields: Record<string, unknown>, others: unknown) =>
     markVerifier((input, breadcrumbs) => verifyObject(fields, input, breadcrumbs, others)),
 })
@@ -747,13 +748,13 @@ function getTypeName(thing: unknown): string {
 // === Return & argument shields ===
 
 /** Called by generated code at module load — stores return shield metadata on the telefunction.
- *  `shields` maps each shielded path in the return value to a named map of verifier tuples. */
+ *  `shields` maps each shielded path in the return value to a named map of shields. */
 function __applyReturnShields(fn: Function, shields: Record<string, ShieldMap>) {
   ;(fn as ShieldedFunction)[returnShieldsKey] = shields
 }
 
 /** Called by generated code at module load — stores argument shield metadata on the telefunction.
- *  `shields` maps each shielded path in the arguments (rooted at arg index) to a named map of verifier tuples. */
+ *  `shields` maps each shielded path in the arguments (rooted at arg index) to a named map of shields. */
 function __applyArgumentShields(fn: Function, shields: Record<string, ShieldMap>) {
   ;(fn as ShieldedFunction)[argumentShieldsKey] = shields
 }

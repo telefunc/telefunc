@@ -1,10 +1,11 @@
 export { ShieldWriter }
-export { getAwaitedReturnType, getConstraint, isRestParameter, isTuple }
+export { isTuple }
 export type { ShieldTypes }
 
 import { ts } from 'ts-morph'
 import { assert } from '../../../../utils/assert.js'
 import { unique } from '../../../../utils/unique.js'
+import { getMember } from './getMember.js'
 
 const { TypeFlags } = ts
 
@@ -25,9 +26,9 @@ type ShieldTypes = {
   markerName: ts.__String
 }
 type NamedType = { name: string; type: ts.Type }
-/** The validators of a tuple's elements; from the first `...` element on, `others` checks them all. */
-type Elements = { elements: string[]; others: string | null }
-type Validator = { type: ts.Type; code: string; uses: number; variable: string | null }
+/** The validators of a tuple's elements: `rest` checks each of those between `first` and `last`. */
+type Elements = { first: string[]; rest: string | null; last: string[] }
+type Validator = { type: ts.Type; index: number; code: string; uses: number; variable: string | null }
 
 /** Writes the JavaScript code of validators that check values against TypeScript types.
  *
@@ -37,7 +38,7 @@ class ShieldWriter {
   isIncomplete = false
 
   private readonly validators: Validator[] = []
-  private readonly indexes = new Map<ts.Type, number>()
+  private readonly byType = new Map<ts.Type, Validator>()
   private readonly variables: Validator[] = []
 
   constructor(
@@ -50,8 +51,10 @@ class ShieldWriter {
   finish(statements: string[]): string[] {
     // These loops also go over what they add to `validators` and `variables`
     for (const [index, validator] of this.validators.entries()) {
-      this.isIncomplete = index === MAX_TYPES
-      if (this.isIncomplete) break
+      if (index === MAX_TYPES) {
+        this.isIncomplete = true
+        break
+      }
       validator.code = this.writeStructure(validator.type)
     }
     const resolved = statements.map((statement) => this.resolve(statement, 0))
@@ -74,41 +77,20 @@ class ShieldWriter {
     })
   }
 
-  /** The shield of a function's arguments. */
-  writeParameters(signature: ts.Signature): string {
-    const lists = this.getParameterLists(signature)
+  /** The shield of the arguments of a function, given as its `__telefunc_Type`. */
+  writeParameters(callable: ts.Type): string {
+    const parameters = getMember(callable, 'parameters', this.checker)
+    const lists = this.getLists(getMember(parameters, 'type', this.checker))
     const [list] = lists
-    if (lists.length === 1 && list && list.others === null) return `[${list.elements.join(', ')}]`
+    if (lists.length === 1 && list && list.rest === null) return `[${list.first.join(', ')}]`
     return writeOr(lists.map(writeTuple))
   }
 
-  /** Several for a `...args: [string] | [number, number]` parameter. */
-  private getParameterLists(signature: ts.Signature): Elements[] {
-    const elements: string[] = []
-    for (const parameter of signature.getParameters()) {
-      const type = this.checker.getTypeOfSymbol(parameter)
-      if (isRestParameter(parameter)) {
-        return this.getLists(type).map((rest) => ({ ...rest, elements: [...elements, ...rest.elements] }))
-      }
-      elements.push(this.writeParameter(parameter, type))
-    }
-    return [{ elements, others: null }]
-  }
-
-  /** Several for a union, or a generic type that extends one: `T extends [string] | [number, number]`. */
-  private getLists(list: ts.Type): Elements[] {
-    const type = getConstraint(list, this.checker)
+  /** Several for a union, as in `...args: [string] | [number, number]`. */
+  private getLists(type: ts.Type): Elements[] {
     if (type.isUnion()) return type.types.flatMap((member) => this.getLists(member))
     if (isTuple(type, this.checker)) return [this.getElements(type)]
-    return [{ elements: [], others: this.write(this.getElement(type)) }]
-  }
-
-  private writeParameter({ valueDeclaration }: ts.Symbol, type: ts.Type): string {
-    const code = this.write(type)
-    if (valueDeclaration && ts.isParameter(valueDeclaration) && valueDeclaration.initializer) {
-      return `__telefunc_t.optional(${code})`
-    }
-    return code
+    return [{ first: [], rest: this.write(this.getElement(type)), last: [] }]
   }
 
   write(type: ts.Type): string {
@@ -145,7 +127,7 @@ class ShieldWriter {
     return code
   }
 
-  /** The caller of a generic function chooses its types, within their constraints. */
+  /** Type parameters are already replaced: what's left is, for example, `NoInfer<User>`. */
   private writeConstraint(type: ts.Type): string {
     const constraint = this.checker.getBaseConstraintOfType(type)
     if (!constraint) return '__telefunc_t.any'
@@ -153,12 +135,14 @@ class ShieldWriter {
   }
 
   private refer(type: ts.Type): string {
-    const index = this.indexes.get(type) ?? this.validators.length
-    const validator = this.validators[index] ?? { type, code: '__telefunc_t.any', uses: 0, variable: null }
+    let validator = this.byType.get(type)
+    if (!validator) {
+      validator = { type, index: this.validators.length, code: '__telefunc_t.any', uses: 0, variable: null }
+      this.byType.set(type, validator)
+      this.validators.push(validator)
+    }
     validator.uses++
-    this.validators[index] = validator
-    this.indexes.set(type, index)
-    return `${MARK}${index}${MARK}`
+    return `${MARK}${validator.index}${MARK}`
   }
 
   private writeStructure(type: ts.Type): string {
@@ -190,15 +174,11 @@ class ShieldWriter {
   private getElements(tuple: ts.TupleTypeReference): Elements {
     const types = this.checker.getTypeArguments(tuple)
     const { fixedLength, elementFlags } = tuple.target
-    const elements = types.slice(0, fixedLength).map((type) => this.write(type))
-    if (types.length === fixedLength) return { elements, others: null }
-    const others = types.slice(fixedLength).map((type, i) => {
-      // `...T` has the type of the array, `...string[]` that of its elements
-      const flag = elementFlags[fixedLength + i] ?? 0
-      if (flag & ts.ElementFlags.Variadic) return this.getElement(type)
-      return type
-    })
-    return { elements, others: this.writeUnion(others) }
+    const first = types.slice(0, fixedLength).map((type) => this.write(type))
+    if (types.length === fixedLength) return { first, rest: null, last: [] }
+    const lastStart = elementFlags.findLastIndex((flag) => flag & ts.ElementFlags.NonRequired) + 1
+    const last = types.slice(lastStart).map((type) => this.write(type))
+    return { first, rest: this.writeUnion(types.slice(fixedLength, lastStart)), last }
   }
 
   private getElement(array: ts.Type): ts.Type {
@@ -259,10 +239,9 @@ function writeOr(validators: string[]): string {
   return `__telefunc_t.or(${list})`
 }
 
-function writeTuple({ elements, others }: Elements): string {
-  const list = elements.join(', ')
-  if (others === null) return `__telefunc_t.tuple(${list})`
-  return `__telefunc_t.openTuple([${list}], ${others})`
+function writeTuple({ first, rest, last }: Elements): string {
+  if (rest === null) return `__telefunc_t.tuple(${first.join(', ')})`
+  return `__telefunc_t.openTuple([${first.join(', ')}], ${rest}, [${last.join(', ')}])`
 }
 
 function isTemplateLiteral(type: ts.Type): type is ts.TemplateLiteralType {
@@ -271,7 +250,8 @@ function isTemplateLiteral(type: ts.Type): type is ts.TemplateLiteralType {
 
 function writeTemplate({ texts, types }: ts.TemplateLiteralType): string {
   const placeholders = types.map((type) => {
-    if (type.flags & (TypeFlags.NumberLike | TypeFlags.BigIntLike)) return 'number'
+    if (type.flags & TypeFlags.NumberLike) return 'number'
+    if (type.flags & TypeFlags.BigIntLike) return 'bigint'
     return 'string'
   })
   // Between two placeholders without a text between them, any string is accepted
@@ -283,20 +263,6 @@ function writeTemplate({ texts, types }: ts.TemplateLiteralType): string {
 
 function isTuple(type: ts.Type, checker: ts.TypeChecker): type is ts.TupleTypeReference {
   return checker.isTupleType(type)
-}
-
-/** The type a generic one extends, `[string, number]` for `T extends [string, number]`: any other is its own. */
-function getConstraint(type: ts.Type, checker: ts.TypeChecker): ts.Type {
-  return checker.getBaseConstraintOfType(type) ?? type
-}
-
-function isRestParameter({ valueDeclaration }: ts.Symbol): boolean {
-  return valueDeclaration !== undefined && ts.isParameter(valueDeclaration) && !!valueDeclaration.dotDotDotToken
-}
-
-function getAwaitedReturnType(signature: ts.Signature, checker: ts.TypeChecker): ts.Type {
-  const type = signature.getReturnType()
-  return checker.getAwaitedType(type) ?? type
 }
 
 function isPublicField({ escapedName, declarations = [] }: ts.Symbol): boolean {
