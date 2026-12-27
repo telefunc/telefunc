@@ -13,7 +13,7 @@ export {
 
 import { wasm } from '#libpg-query-wasm'
 import { loadModule, parseSync, scanSync } from 'libpg-query'
-import { fromClauseIn, parenthesizedIn, topLevelFromIn, type Token } from '../../core/dialect.js'
+import { fromClauseIn, parenthesizedIn, topLevelFromIn, type StatementToken } from '../../core/dialect.js'
 import type { Node } from '../../core/tree.js'
 import { assert } from '../../util/assert.js'
 import { processWide } from '../../util/processWide.js'
@@ -123,7 +123,7 @@ function renumberParams(text: string): { text: string; params: number[] } {
 }
 
 /** The scanner's tokens, with a `word` for a keyword only. */
-function tokensOf(text: string): Token[] {
+function tokensOf(text: string): StatementToken[] {
   return scanSync(text).tokens.map((t) => ({
     text: t.text,
     start: t.start,

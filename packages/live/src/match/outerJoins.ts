@@ -3,13 +3,13 @@ export type { OuterJoin, ExtendedSide, JoinSide }
 
 // What tests the null-extended side of an outer join decides what its rows do to the result.
 
-import { names, unqualifiedName, walk, type Node } from '../core/tree.js'
+import { namesOf, unqualifiedName, walk, type Node } from '../core/tree.js'
 import { resolveColumn, sortExpressions } from './columns.js'
 import { compileCondition } from './condition.js'
 import type { Filter } from './filters.js'
 import type { Operands } from './operands.js'
 import type { Edge, Scope, Scoped } from './readShape.js'
-import { filters as filtersOuter, outerReferences } from './subqueryFilters.js'
+import { filtersOuter, outerReferences } from './subqueryFilters.js'
 import { mayBeTrue } from './truth.js'
 
 /** An outer join of the outer `FROM` whose null-extended side is one table, and its conditions. */
@@ -141,7 +141,7 @@ function mayUse(nodes: (Node | undefined)[], name: string | undefined, scope: Sc
   let uses = false
   walk(nodes, (key, value) => {
     if (key !== 'ColumnRef') return
-    const qualifier = names(value.fields).at(-2)
+    const qualifier = namesOf(value.fields).at(-2)
     if (qualifier === undefined ? has(unqualifiedName(value.fields)) : qualifier === name) uses = true
   })
   return uses

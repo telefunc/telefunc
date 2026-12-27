@@ -6,7 +6,7 @@ import type { Column } from '../core/catalog.js'
 import { collationOf, lowerCase } from '../core/collation.js'
 import type { Comparison } from '../core/dialect.js'
 import type { Node } from '../core/tree.js'
-import { byColumn, names } from '../core/tree.js'
+import { byColumn, namesOf } from '../core/tree.js'
 import { commonType, compareValues, likeable, sameValue, type HiddenValue, type ValueType } from '../core/types.js'
 import type { Row } from '../core/vocabulary.js'
 import { assert } from '../util/assert.js'
@@ -88,7 +88,7 @@ function truthOfValue(node: Node, scope: RowScope): Condition {
 
 /** An operator on values; `undefined` when it's none of these: it may be a call of `Dialect.functions`. */
 function compileExpression({ kind, name, lexpr, rexpr }: Node, scope: RowScope): Condition | undefined {
-  const [operator] = names(name)
+  const [operator] = namesOf(name)
   assert(operator !== undefined)
   const compared = (operator: string, other: Node) => comparison(operator, lexpr, other, scope)
   switch (kind) {
@@ -159,7 +159,7 @@ function arrayItems(node: Node, operands: Operands): Node[] | undefined {
 /** A typed operand's type as written, or `untyped` for a parameter or a quoted constant; a value of the session's has a
  *  kind of its own. */
 function operandKind(node: Node): string {
-  if (node.TypeCast) return JSON.stringify([names(node.TypeCast.typeName.names), node.TypeCast.typeName.arrayBounds])
+  if (node.TypeCast) return JSON.stringify([namesOf(node.TypeCast.typeName.names), node.TypeCast.typeName.arrayBounds])
   if (!node.ParamRef && !node.A_Const) return JSON.stringify(node)
   if (node.ParamRef || node.A_Const.sval) return 'untyped'
   const kind = Object.keys(node.A_Const).find((key) => key !== 'location')

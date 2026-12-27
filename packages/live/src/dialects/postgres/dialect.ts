@@ -2,7 +2,7 @@ export { POSTGRES }
 
 import type { Catalog, Column } from '../../core/catalog.js'
 import type { Comparison, Dialect } from '../../core/dialect.js'
-import { names, type Node } from '../../core/tree.js'
+import { namesOf, type Node } from '../../core/tree.js'
 import { isOneFamily } from '../../core/types.js'
 import { assert } from '../../util/assert.js'
 import { itemsOf } from './arrays.js'
@@ -82,14 +82,14 @@ function isPostgresText(node: Node, catalog: Pick<Catalog, 'sessionFunctions'>):
 function typeOf(node: Node, catalog: Pick<Catalog, 'sessionFunctions'>): OperandType | undefined {
   if (node.TypeCast) {
     const { names: typeNames, arrayBounds } = node.TypeCast.typeName
-    return { names: names(typeNames), dimensions: (arrayBounds ?? []).length }
+    return { names: namesOf(typeNames), dimensions: (arrayBounds ?? []).length }
   }
   if (node.SQLValueFunction) return { names: ['name'], dimensions: 0 }
   if (node.FuncCall) {
-    const name = names(node.FuncCall.funcname).at(-1) ?? ''
+    const name = namesOf(node.FuncCall.funcname).at(-1) ?? ''
     return { names: [...(catalog.sessionFunctions?.get(name) ?? ['text'])], dimensions: 0 }
   }
-  if (node.A_Expr && names(node.A_Expr.name)[0] === '->>') return { names: ['text'], dimensions: 0 }
+  if (node.A_Expr && namesOf(node.A_Expr.name)[0] === '->>') return { names: ['text'], dimensions: 0 }
   // `COALESCE`, `NULLIF` and `->` give the type of their first typed value.
   const parts = (node.CoalesceExpr?.args ?? [node.A_Expr?.lexpr].filter(Boolean)) as Node[]
   for (const part of parts) {

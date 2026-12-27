@@ -4,7 +4,7 @@ export type { Known }
 import { getOrCreate } from 'telefunc/__internal'
 import { union, type Catalog, type Table } from '../../../core/catalog.js'
 import { assert } from '../../../util/assert.js'
-import { names, walk, type Node, type RangeVar } from '../../../core/tree.js'
+import { namesOf, walk, type Node, type RangeVar } from '../../../core/tree.js'
 import type { TableSet } from '../../../core/vocabulary.js'
 import type { FunctionRow, SupportFunction } from './query.js'
 import {
@@ -157,7 +157,7 @@ function readsClock(statements: Node[]): boolean {
   let reads = false
   walk(statements, (key, value) => {
     if (key === 'SQLValueFunction' && !String(value.op).endsWith('USER')) reads = true
-    if (key === 'TypeCast' && TIME_TYPES.has(names(value.typeName.names).at(-1) ?? '')) reads = true
+    if (key === 'TypeCast' && TIME_TYPES.has(namesOf(value.typeName.names).at(-1) ?? '')) reads = true
   })
   return reads
 }

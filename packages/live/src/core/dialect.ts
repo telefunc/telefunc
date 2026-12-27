@@ -1,5 +1,5 @@
 export { topLevel, topLevelFromIn, fromClauseIn, parenthesizedIn }
-export type { Dialect, Comparison, Token }
+export type { Dialect, Comparison, StatementToken }
 
 import type { Catalog, Column } from './catalog.js'
 import type { Collation } from './collation.js'
@@ -69,10 +69,10 @@ type Comparison = {
 }
 
 /** A token of a statement's text, at offsets in the dialect's own form; `word`: a keyword or a name, in lower case. */
-type Token = { text: string; start: number; end: number; word?: string | undefined }
+type StatementToken = { text: string; start: number; end: number; word?: string | undefined }
 
 /** Each token outside parentheses, with its index: the parentheses and what they hold are skipped. */
-function* topLevel<T extends Token>(tokens: readonly T[]): Generator<[index: number, token: T]> {
+function* topLevel<T extends StatementToken>(tokens: readonly T[]): Generator<[index: number, token: T]> {
   let depth = 0
   for (const [i, token] of tokens.entries()) {
     if (token.text === '(') depth++
@@ -82,7 +82,7 @@ function* topLevel<T extends Token>(tokens: readonly T[]): Generator<[index: num
 }
 
 /** `Dialect.topLevelFrom()` over the statement's tokens. */
-function topLevelFromIn(tokens: readonly Token[]): number | undefined {
+function topLevelFromIn(tokens: readonly StatementToken[]): number | undefined {
   let seenSelect = false
   let previous: string | undefined
   let penultimate: string | undefined
@@ -100,7 +100,7 @@ function topLevelFromIn(tokens: readonly Token[]): number | undefined {
 /** `Dialect.fromClauseAt()` over the statement's tokens: where the clause starts, and where it ends (`undefined`: with
  *  the text), before a `;`, a `)` closing a parenthesis around it, or a keyword of `after` at its own depth. */
 function fromClauseIn(
-  tokens: readonly Token[],
+  tokens: readonly StatementToken[],
   location: number,
   after: ReadonlySet<string>,
 ): { start: number; end: number | undefined } | undefined {
@@ -119,7 +119,10 @@ function fromClauseIn(
 }
 
 /** `Dialect.parenthesizedAt()` over the statement's tokens: where the parenthesis opens, and where it closes. */
-function parenthesizedIn(tokens: readonly Token[], location: number): { start: number; end: number } | undefined {
+function parenthesizedIn(
+  tokens: readonly StatementToken[],
+  location: number,
+): { start: number; end: number } | undefined {
   const open = tokens.findIndex((t) => t.start >= location && t.text === '(')
   const opening = tokens[open]
   if (!opening) return undefined

@@ -1,7 +1,7 @@
 export { analyzeSelect }
 
 import { readsOfCalls } from '../core/catalog.js'
-import { names, splitAnd, walk, type Node } from '../core/tree.js'
+import { namesOf, splitAnd, walk, type Node } from '../core/tree.js'
 import { assert } from '../util/assert.js'
 import { addAlsoReads, readsEverything, readsTable } from './alsoReads.js'
 import { markReferenced, referencesAll } from './columns.js'
@@ -101,7 +101,7 @@ function analyzeCtes(
 function addComputedFields(stmt: Node, scope: Scope, analysis: Analysis): void {
   walk(stmt, (key, value) => {
     if (key === 'ColumnRef') {
-      const [name = '', qualifier] = names(value.fields).reverse()
+      const [name = '', qualifier] = namesOf(value.fields).reverse()
       const alias = qualifier === undefined ? undefined : aliasNamed(qualifier, scope)
       if (alias && !alias.columns.has(name) && analysis.catalog.functions.has(name)) {
         referencesAll(alias)

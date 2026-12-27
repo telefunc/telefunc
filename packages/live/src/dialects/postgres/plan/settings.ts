@@ -1,7 +1,7 @@
 export { ANY_SETTINGS, roleChangeOf, sessionSetBy, setConfigsOf, settingsChangeOf, snapshotPerAt, snapshotPerIn }
 
 import type { SnapshotPer } from '../../../core/catalog.js'
-import { names, walk, type Node } from '../../../core/tree.js'
+import { namesOf, walk, type Node } from '../../../core/tree.js'
 import {
   ROLE_SETTINGS,
   UNKNOWN_ROLE,
@@ -85,7 +85,7 @@ function searchPathOf(node: Node): SearchPath {
 function setConfigsOf(node: Node): SetConfig[] {
   const calls: SetConfig[] = []
   walk(node, (key, value) => {
-    if (key !== 'FuncCall' || names(value.funcname).at(-1) !== 'set_config') return
+    if (key !== 'FuncCall' || namesOf(value.funcname).at(-1) !== 'set_config') return
     calls.push({ name: argumentOf(value.args?.[0]), local: argumentOf(value.args?.[2]) })
   })
   return calls

@@ -15,7 +15,7 @@ export type {
 
 import type { Dialect } from './dialect.js'
 import type { Constants } from './functions.js'
-import { isAggregateCall, names, walk, type Node, type RangeVar } from './tree.js'
+import { isAggregateCall, namesOf, walk, type Node, type RangeVar } from './tree.js'
 import type { ValueType } from './types.js'
 import type { TableSet } from './vocabulary.js'
 
@@ -219,7 +219,7 @@ function isRowsRead(select: Node, catalog: Catalog): boolean {
   let rows = true
   walk([select.targetList, select.sortClause], (key, value) => {
     if (key === 'FuncCall') {
-      const name = names(value.funcname).at(-1) ?? ''
+      const name = namesOf(value.funcname).at(-1) ?? ''
       if (value.over || isAggregateCall(value, catalog.aggregates) || catalog.setReturningFunctions.has(name))
         rows = false
     }

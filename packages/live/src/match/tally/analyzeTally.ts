@@ -2,9 +2,9 @@ export { analyzeTally }
 
 import type { Column } from '../../core/catalog.js'
 import type { Dialect } from '../../core/dialect.js'
-import { isAggregateCall, names, splitAnd, walk, type Node } from '../../core/tree.js'
+import { isAggregateCall, namesOf, splitAnd, walk, type Node } from '../../core/tree.js'
 import { compareAlike, extremeType, hasCanonicalText } from '../../core/types.js'
-import { sqlOf } from '../columns.js'
+import { columnSql } from '../columns.js'
 import { COMPARISONS } from '../condition.js'
 import type { Operands } from '../operands.js'
 import type { Alias } from '../readShape.js'
@@ -103,7 +103,7 @@ function outputsOf(
   { dialect, aggregates }: TallyContext,
 ): (Pick<GroupsShape, 'outputs' | 'otherAggregates' | 'otherColumns'> & { hiddenColumns: string[] }) | undefined {
   const { alias, groupBy, columnOf, measures } = read
-  const hiddenColumns = groupBy.map((c) => dialect.text(sqlOf(alias, c), c))
+  const hiddenColumns = groupBy.map((c) => dialect.text(columnSql(alias, c), c))
   const outputs: GroupsShape['outputs'] = []
   let otherAggregates = false
   let otherColumns = false
@@ -118,7 +118,7 @@ function outputsOf(
       const aggregate = aggregateOf({ FuncCall: node }, read)
       if (aggregate && aggregate.kind !== 'rows' && aggregate.kind !== 'sum') {
         const { kind, column } = aggregate
-        const c = sqlOf(alias, column)
+        const c = columnSql(alias, column)
         const call = kind === 'distinct' ? `count(DISTINCT ${c})` : `${kind}(${c})`
         const hidden = hiddenColumns.push(dialect.text(call)) - 1
         outputs.push({ measure: indexIn(measures, { kind, column }), hidden })
@@ -149,7 +149,7 @@ type Aggregate = { kind: 'rows' } | ColumnAggregate
 function aggregateOf({ FuncCall: call }: Node, { columnOf }: GroupedRead): Aggregate | undefined {
   // Neither windowed, filtered nor ordered.
   if (!call || call.over || call.agg_filter || call.agg_order) return undefined
-  const name = names(call.funcname).at(-1)
+  const name = namesOf(call.funcname).at(-1)
   if (name === 'count' && call.agg_star) return { kind: 'rows' }
   const [arg, ...more] = (call.args ?? []) as Node[]
   const column = more.length === 0 ? columnOf(arg) : undefined
@@ -169,7 +169,7 @@ function indexIn(measures: Measure[], aggregate: ColumnAggregate): number {
 
 /** The name `node` is, when it's an unqualified one. */
 function onlyName(node: Node): string | undefined {
-  const [name, ...more] = names(node.ColumnRef?.fields ?? [])
+  const [name, ...more] = namesOf(node.ColumnRef?.fields ?? [])
   if (more.length > 0) return undefined
   return name
 }
@@ -179,7 +179,7 @@ function havingOf(select: Node, read: GroupedRead, operands: Operands): Test[] |
   const having: Test[] = []
   for (const conjunct of splitAnd(select.havingClause)) {
     const expr = conjunct.A_Expr
-    const operator = expr?.kind === 'AEXPR_OP' ? names(expr.name)[0] : undefined
+    const operator = expr?.kind === 'AEXPR_OP' ? namesOf(expr.name)[0] : undefined
     const aggregate = expr && aggregateOf(expr.lexpr, read)
     if (!aggregate || operator === undefined || !COMPARISONS.has(operator) || !operands.isOperand(expr.rexpr))
       return undefined
@@ -289,6 +289,6 @@ function setBranchOf(select: Node, context: TallyContext): SetBranch | undefined
   }
   const from = context.dialect.fromClauseAt(context.text, select.fromClause[0].RangeVar.location)
   if (!from) return undefined
-  const hidden = columns.map((c) => context.dialect.text(sqlOf(alias, c), c))
+  const hidden = columns.map((c) => context.dialect.text(columnSql(alias, c), c))
   return { source: { alias, columns }, from, hidden }
 }

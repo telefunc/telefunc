@@ -3,7 +3,7 @@ export type { Operand, OperandValue }
 
 import type { Catalog } from '../core/catalog.js'
 import type { Comparison, Dialect } from '../core/dialect.js'
-import { names, quote, sqlString, type Node } from '../core/tree.js'
+import { namesOf, quote, sqlString, type Node } from '../core/tree.js'
 
 /**
  * A parameter, a constant or a value of the session's a predicate compares a column with, casts included. Its value is
@@ -102,7 +102,7 @@ class Operands {
     if (node.SQLValueFunction) return ROLE_NAMES.has(node.SQLValueFunction.op)
     if (node.FuncCall) {
       const { funcname, args = [], over, func_variadic } = node.FuncCall
-      const name = names(funcname).at(-1) ?? ''
+      const name = namesOf(funcname).at(-1) ?? ''
       const reads = name === 'current_setting' || this.catalog.sessionFunctions?.has(name)
       return Boolean(reads && !over && !func_variadic) && args.every((arg: Node) => this.isOperand(arg))
     }
@@ -146,7 +146,7 @@ const JSON_MEMBERS = new Set(['->', '->>'])
 function partsOf(node: Node): Node[] {
   if (node.CoalesceExpr) return node.CoalesceExpr.args
   const { kind, name, lexpr, rexpr } = node.A_Expr ?? {}
-  const isMember = kind === 'AEXPR_OP' && JSON_MEMBERS.has(names(name)[0] ?? '')
+  const isMember = kind === 'AEXPR_OP' && JSON_MEMBERS.has(namesOf(name)[0] ?? '')
   return kind === 'AEXPR_NULLIF' || isMember ? [lexpr, rexpr] : []
 }
 
@@ -160,14 +160,14 @@ function sqlOf(node: Node, param: (number: number) => string): string | undefine
   if (node.A_ArrayExpr) return listSql(node.A_ArrayExpr.elements, param, (list) => `ARRAY[${list}]`)
   if (node.FuncCall) {
     const { funcname, args } = node.FuncCall
-    return listSql(args, param, (list) => `${names(funcname).map(quote).join('.')}(${list})`)
+    return listSql(args, param, (list) => `${namesOf(funcname).map(quote).join('.')}(${list})`)
   }
   if (node.CoalesceExpr) return listSql(node.CoalesceExpr.args, param, (list) => `COALESCE(${list})`)
   if (node.A_Expr?.kind === 'AEXPR_NULLIF') return listSql(partsOf(node), param, (list) => `NULLIF(${list})`)
   if (node.A_Expr) {
     const [value, member] = partsOf(node).map((part) => sqlOf(part, param))
     if (value === undefined || member === undefined) return undefined
-    return `(${value} ${names(node.A_Expr.name)[0]} ${member})`
+    return `(${value} ${namesOf(node.A_Expr.name)[0]} ${member})`
   }
   if (!node.TypeCast) return undefined
   const value = sqlOf(node.TypeCast.arg, param)
@@ -196,7 +196,7 @@ function constantSql(constant: Node): string | undefined {
 
 function typeSql(type: Node): string | undefined {
   if (type.setof || type.pct_type) return undefined
-  const name = names(type.names)
+  const name = namesOf(type.names)
   const modifiers = (type.typmods ?? []) as Node[]
   // An interval's modifiers name its fields, which a type name can't spell back.
   if (modifiers.length > 0 && name.at(-1) === 'interval') return undefined

@@ -1,12 +1,12 @@
-export { filterBySubquery, filters, filteringSublink, outerReferences }
+export { filterBySubquery, filtersOuter, filteringSublink, outerReferences }
 
 // `EXISTS`, `IN` and their opposites in the outer `WHERE`: a table of its own filters the rows of the result.
 
 import { isRowsRead, type Catalog } from '../core/catalog.js'
-import { names, quote, walk, type Node } from '../core/tree.js'
+import { namesOf, quote, walk, type Node } from '../core/tree.js'
 import { compareAlike } from '../core/types.js'
 import { assert } from '../util/assert.js'
-import { resolveColumn, sqlOf } from './columns.js'
+import { resolveColumn, columnSql } from './columns.js'
 import { allOf, inListCondition } from './condition.js'
 import { deriveRoutes } from './filters.js'
 import type { Analysis, Edge, Scope, Scoped } from './readShape.js'
@@ -19,7 +19,7 @@ type Child = { alias: Scoped; scope: Scope }
 function filteringSublink(conjunct: Node): { sublink: Node; negated: boolean } | undefined {
   const negated = conjunct.BoolExpr?.boolop === 'NOT_EXPR'
   const sublink = negated ? conjunct.BoolExpr.args[0].SubLink : conjunct.SubLink
-  const operator = names(sublink?.operName)
+  const operator = namesOf(sublink?.operName)
   const isIn = sublink?.subLinkType === 'ANY_SUBLINK' && (operator.length === 0 || operator.join() === '=')
   return isIn || sublink?.subLinkType === 'EXISTS_SUBLINK' ? { sublink, negated } : undefined
 }
@@ -42,14 +42,14 @@ function filterBySubquery(
   if (!edge) return
   if (negated) {
     // `NOT IN` of a list holding a `NULL`, or of one, isn't true, where `NOT EXISTS` is.
-    if (isExists || (edge.column.notNull && edge.otherColumn.notNull)) filters(edge, 'anti', scope)
+    if (isExists || (edge.column.notNull && edge.otherColumn.notNull)) filtersOuter(edge, 'anti', scope)
   } else {
     const found = text && catalog.dialect.parenthesizedAt(text, sublink.location)
-    if (!found || !filters(edge, 'exists', scope)) return
+    if (!found || !filtersOuter(edge, 'exists', scope)) return
     const { alias, column, other, otherColumn } = edge
     // The subquery's column is named as Postgres and SQLite name a column reference's.
     const name = isExists ? undefined : quote(subquery.targetList[0].ResTarget.name ?? column.name)
-    const where = name ? ` WHERE ${sqlOf(other, otherColumn)} = "__live_e".${name}` : ''
+    const where = name ? ` WHERE ${columnSql(other, otherColumn)} = "__live_e".${name}` : ''
     alias.countQuery = `(SELECT CAST(count(*) AS TEXT) FROM ${found} AS "__live_e"${where})`
     other.joins.push({ column: otherColumn, partner: alias, partnerColumn: column })
   }
@@ -108,7 +108,7 @@ function oneTableOf(subquery: Node, scope: Scope | undefined, catalog: Catalog):
 
 /** The subquery's table `edge.alias` filters the outer rows of `edge.other` as `role` says, when they are rows of the
  *  read's result. */
-function filters(edge: Edge, role: 'exists' | 'anti', scope: Scope): boolean {
+function filtersOuter(edge: Edge, role: 'exists' | 'anti', scope: Scope): boolean {
   const { alias: child, column, other, otherColumn } = edge
   if (scope.aliases.get(other.name) !== other || other.role !== 'top' || other.nullable) return false
   child.role = role

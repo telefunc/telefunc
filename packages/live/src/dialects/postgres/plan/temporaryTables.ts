@@ -1,7 +1,7 @@
 export { createdTemporary, isOfTemporary }
 
 import type { Catalog } from '../../../core/catalog.js'
-import { isTemporary, names as namesOf, type Node, type RangeVar } from '../../../core/tree.js'
+import { isTemporary, namesOf, type Node, type RangeVar } from '../../../core/tree.js'
 import type { Plan } from '../../../engine/plan.js'
 import { writtenTables, type Names } from './writtenTables.js'
 

@@ -4,7 +4,7 @@ export type { FromItems, Flags, SelectFlags }
 // The tables a `FROM` adds to its scope, and what its joins and subqueries add besides.
 
 import type { Column, Table } from '../core/catalog.js'
-import { names, splitAnd, unqualifiedName, type Node, type RangeVar } from '../core/tree.js'
+import { namesOf, splitAnd, unqualifiedName, type Node, type RangeVar } from '../core/tree.js'
 import { assert } from '../util/assert.js'
 import { addAlsoReads, readsAny, readsEverything, readsTable } from './alsoReads.js'
 import { referencesAll, resolveColumn } from './columns.js'
@@ -208,7 +208,7 @@ function joinConditions(join: Node, left: Scoped[], right: Scoped[], known: bool
 /** The columns a join's `USING` names, or those both sides of a `NATURAL` join have. A side whose columns aren't all
  *  `known` may have any column in common with the other: every column of both sides counts as used. */
 function joinedColumns(join: Node, left: Scoped[], right: Scoped[], known: boolean): string[] {
-  if (!join.isNatural) return names(join.usingClause)
+  if (!join.isNatural) return namesOf(join.usingClause)
   if (known) return commonColumns(left, right)
   for (const alias of [...left, ...right]) referencesAll(alias)
   return []

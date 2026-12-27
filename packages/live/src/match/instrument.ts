@@ -19,7 +19,7 @@ import type {
   ScopedJoin,
   ScopedRead,
 } from './readShape.js'
-import { sqlOf } from './columns.js'
+import { columnSql } from './columns.js'
 import { analyzeTally } from './tally/analyzeTally.js'
 
 const SEED_LIMIT = 100
@@ -79,7 +79,7 @@ function distinctOf(read: ScopedRead, columns: Column[], hidden: HiddenColumns):
   const [alias] = read.aliases
   assert(alias)
   // A function of the distinct columns: it leaves which rows are distinct as it was.
-  const partition = columns.map((column) => sqlOf(alias, column)).join(', ')
+  const partition = columns.map((column) => columnSql(alias, column)).join(', ')
   return {
     columns: columns.map((column) => ({ column, hidden: hidden.of(alias, column) })),
     countHidden: hidden.add(read.catalog.dialect.text(`count(*) OVER (PARTITION BY ${partition})`)),
@@ -137,7 +137,7 @@ class HiddenColumns {
 
   /** The `column` of `alias`'s row. */
   of(alias: Scoped, column: Column): number {
-    return this.add(this.read.catalog.dialect.text(sqlOf(alias, column), column), column)
+    return this.add(this.read.catalog.dialect.text(columnSql(alias, column), column), column)
   }
 
   primaryKeyOf(alias: Scoped): { column: Column; hidden: number }[] {

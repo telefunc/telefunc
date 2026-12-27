@@ -1,9 +1,9 @@
-export { resolveColumn, aliasesOf, sqlOf, sortExpressions, markReferenced, referencesAll }
+export { resolveColumn, aliasesOf, columnSql, sortExpressions, markReferenced, referencesAll }
 
 // The columns a statement's expressions name, and those its `ORDER BY` sorts by.
 
 import type { Column } from '../core/catalog.js'
-import { names, quote, unqualifiedName, walk, type Node } from '../core/tree.js'
+import { namesOf, quote, unqualifiedName, walk, type Node } from '../core/tree.js'
 import { assert } from '../util/assert.js'
 import type { Scope, Scoped } from './readShape.js'
 
@@ -16,7 +16,7 @@ const SYSTEM_COLUMNS = new Set(['tableoid', 'xmin', 'cmin', 'xmax', 'cmax', 'cti
 function resolveColumn(ref: Node, scope: Scope): { alias: Scoped; column: Column } | undefined {
   const name = unqualifiedName(ref.ColumnRef.fields)
   if (name === '*') return undefined
-  const qualifier = names(ref.ColumnRef.fields).at(-2)
+  const qualifier = namesOf(ref.ColumnRef.fields).at(-2)
   return qualifier === undefined ? unqualifiedColumn(name, scope) : qualifiedColumn(qualifier, name, scope)
 }
 
@@ -58,7 +58,7 @@ function sortExpressions(select: Node, scope: Scope): (Node | undefined)[] {
       if (listed.some((t) => t.ResTarget.val.ColumnRef?.fields.at(-1).A_Star)) return undefined
       return listed.at(-1)?.ResTarget.val
     }
-    const [name, ...more] = node.ColumnRef ? names(node.ColumnRef.fields) : []
+    const [name, ...more] = node.ColumnRef ? namesOf(node.ColumnRef.fields) : []
     // A qualified name is a column of the input; an unqualified one names an item of the select list first.
     return name !== undefined && more.length === 0 ? sortedByName(targets, name, node, scope) : node
   })
@@ -84,7 +84,7 @@ function sortedByName(targets: Node[], name: string, node: Node, scope: Scope): 
 /** Whether the item `val` of the select list of `scope` is a `*` or a `t.*` that may list a column named `name`: one of
  *  its tables has one, or a subquery or function in its `FROM` may. */
 function wildcardMayList(val: Node, name: string, scope: Scope): boolean {
-  const fields = val.ColumnRef ? names(val.ColumnRef.fields) : []
+  const fields = val.ColumnRef ? namesOf(val.ColumnRef.fields) : []
   if (fields.at(-1) !== '*') return false
   const qualifier = fields.at(-2)
   const listed = (each: string) => qualifier === undefined || each === qualifier
@@ -95,8 +95,8 @@ function wildcardMayList(val: Node, name: string, scope: Scope): boolean {
 /** The name Postgres gives an item of the select list without `AS`, when it's that of its column or function:
  *  `undefined` for the other forms, whose names it takes from what they hold (`min` for `(select min(v) …)`). */
 function implicitName(node: Node): string | undefined {
-  if (node.ColumnRef) return names(node.ColumnRef.fields).at(-1)
-  if (node.FuncCall) return names(node.FuncCall.funcname).at(-1)
+  if (node.ColumnRef) return namesOf(node.ColumnRef.fields).at(-1)
+  if (node.FuncCall) return namesOf(node.FuncCall.funcname).at(-1)
   return undefined
 }
 
@@ -117,7 +117,7 @@ function markColumnRef(columnRef: Node, scope: Scope): void {
     found.alias.referenced.add(found.column.name)
     return
   }
-  const fields = names(columnRef.fields)
+  const fields = namesOf(columnRef.fields)
   const name = unqualifiedName(columnRef.fields)
   for (let s: Scope | undefined = scope; s; s = s.parent) {
     for (const alias of s.aliases.values()) {
@@ -147,7 +147,7 @@ function aliasesOf(node: Node, scope: Scope): Set<Scoped> {
 }
 
 /** `column` of an alias, one it lists, as the statement can name it. */
-function sqlOf({ name, columns }: Pick<Scoped, 'name' | 'columns'>, column: Column): string {
+function columnSql({ name, columns }: Pick<Scoped, 'name' | 'columns'>, column: Column): string {
   const listed = [...columns].find(([, each]) => each === column)
   assert(listed)
   return `${quote(name)}.${quote(listed[0])}`

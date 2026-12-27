@@ -1,7 +1,7 @@
 export { planStatement }
 
 import type { Catalog } from '../../../core/catalog.js'
-import type { Token } from '../../../core/dialect.js'
+import type { StatementToken } from '../../../core/dialect.js'
 import { assert } from '../../../util/assert.js'
 import type { Plan } from '../../../engine/plan.js'
 import { planRead } from '../../../engine/planRead.js'
@@ -86,7 +86,7 @@ function planSelect(query: Ast, text: string | undefined, lowering: Lowering, ca
 }
 
 /** Whether a statement only reads: one `SELECT` or `VALUES`, under a `WITH` or not. */
-function isRead(tokens: Token[]): boolean {
+function isRead(tokens: StatementToken[]): boolean {
   const words = new Set(tokens.map((token) => token.word))
   const reads = ['select', 'values', 'with'].includes(tokens[0]?.word ?? '')
   return reads && !WRITING_WORDS.some((word) => words.has(word)) && tokens.slice(0, -1).every((t) => t.text !== ';')

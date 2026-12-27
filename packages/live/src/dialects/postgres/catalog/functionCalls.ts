@@ -3,7 +3,7 @@ export type { Overload }
 
 import { getOrCreate } from 'telefunc/__internal'
 import { assert } from '../../../util/assert.js'
-import { names, walk, type Node } from '../../../core/tree.js'
+import { namesOf, walk, type Node } from '../../../core/tree.js'
 import { parseStatements } from '../sql.js'
 import type { FunctionRow } from './query.js'
 
@@ -47,7 +47,7 @@ function callsIn(node: unknown, overloads: Map<string, Overload[]>, walked = new
   walk(node, (key, call) => {
     // A `CALL`'s has a key of its own.
     if (key !== 'FuncCall' && key !== 'funccall') return
-    const name = names(call.funcname).at(-1)
+    const name = namesOf(call.funcname).at(-1)
     assert(name !== undefined)
     called.push(name)
     for (const fallback of defaultsEvaluated(call, overloads.get(name) ?? [])) {

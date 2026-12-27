@@ -3,7 +3,7 @@ export type { Filter }
 
 import { getOrCreate } from 'telefunc/__internal'
 import type { Column } from '../core/catalog.js'
-import { comparison, names, walk, type Node } from '../core/tree.js'
+import { comparison, namesOf, walk, type Node } from '../core/tree.js'
 import { compareAlike } from '../core/types.js'
 import { aliasesOf, markReferenced, resolveColumn } from './columns.js'
 import { allOf, arrayItems, compileCondition, inListCondition } from './condition.js'
@@ -18,7 +18,7 @@ type Filter = { conjunct: Node; nullableOnly?: Scoped[] | undefined }
 /** `a.x = b.y` as an edge from each side to the other. */
 function equalityEdges(conjunct: Node, scope: Scope): Edge[] {
   const expr = conjunct.A_Expr
-  if (expr?.kind !== 'AEXPR_OP' || names(expr.name)[0] !== '=') return []
+  if (expr?.kind !== 'AEXPR_OP' || namesOf(expr.name)[0] !== '=') return []
   if (!expr.lexpr.ColumnRef || !expr.rexpr.ColumnRef) return []
   const left = resolveColumn(expr.lexpr, scope)
   const right = resolveColumn(expr.rexpr, scope)
@@ -91,7 +91,7 @@ function appliesTo(alias: Scoped, nullableOnly: Scoped[] | undefined): boolean {
 
 function routeOf(conjunct: Node, resolve: (ref: Node) => Column | undefined, operands: Operands): Route | undefined {
   const expr = conjunct.A_Expr
-  if (!expr || names(expr.name)[0] !== '=' || !expr.lexpr.ColumnRef) return undefined
+  if (!expr || namesOf(expr.name)[0] !== '=' || !expr.lexpr.ColumnRef) return undefined
   const column = resolve(expr.lexpr)
   if (!column) return undefined
   // The operands the condition compares with: routes key the values Postgres gave them.

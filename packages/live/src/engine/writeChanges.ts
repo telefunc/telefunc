@@ -175,21 +175,21 @@ function cascadeChanges(cascades: NonNullable<WritePlan['cascades']>, read: Read
   }
   walk(cascades.of)
   for (const { table, old, keys } of orphans.values())
-    changes.push(updated(table, namesOf(keys), { old, new: orphaned(table, old, keys) }))
+    changes.push(updated(table, columnNames(keys), { old, new: orphaned(table, old, keys) }))
   return [...changes, ...unknownChanges(also)]
 }
 
 /** `old`, once the parents `keys` reference were deleted, as far as the keys tell: each is `NULL`, or its default, which
  *  the catalog doesn't tell. */
 function orphaned(table: Table, old: Row, keys: ForeignKey[]): Row {
-  const kept = columnsKept(table, namesOf(keys))
+  const kept = columnsKept(table, columnNames(keys))
   if (!kept) return {}
-  const nulls = namesOf(keys.filter((key) => key.onDelete === 'n')).map((name): [string, null] => [name, null])
+  const nulls = columnNames(keys.filter((key) => key.onDelete === 'n')).map((name): [string, null] => [name, null])
   return rowOf([...kept.map((c): [string, unknown] => [c.name, old[c.name]]), ...nulls])
 }
 
 /** The columns of `keys`, each a key of one. */
-function namesOf(keys: ForeignKey[]): string[] {
+function columnNames(keys: ForeignKey[]): string[] {
   return keys.flatMap((key) => key.column ?? [])
 }
 

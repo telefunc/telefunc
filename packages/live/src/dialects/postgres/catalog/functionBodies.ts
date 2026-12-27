@@ -3,7 +3,7 @@ export type { FunctionBody }
 
 import { parsePlPgSQLSync } from 'libpg-query'
 import { readsOfCalls, writesOfCalls, union, type Catalog, type Table } from '../../../core/catalog.js'
-import { names, tablesIn, walk, type Node, type RangeVar } from '../../../core/tree.js'
+import { namesOf, tablesIn, walk, type Node, type RangeVar } from '../../../core/tree.js'
 import type { TableSet } from '../../../core/vocabulary.js'
 import { parseStatements } from '../sql.js'
 
@@ -72,7 +72,7 @@ const SETTING_STATEMENTS = new Set(['VariableSetStmt', 'DiscardStmt', 'DoStmt'])
 function setsSettings(statements: Node[]): boolean {
   let sets = false
   walk(statements, (key, value) => {
-    if (SETTING_STATEMENTS.has(key) || (key === 'FuncCall' && names(value.funcname).at(-1) === 'set_config'))
+    if (SETTING_STATEMENTS.has(key) || (key === 'FuncCall' && namesOf(value.funcname).at(-1) === 'set_config'))
       sets = true
   })
   return sets

@@ -2,7 +2,7 @@ export { catalogOf }
 
 import { callsVolatile, union, type Access, type Catalog, type Column, type Table } from '../../../core/catalog.js'
 import { tablesChangedBy } from '../../../core/effects.js'
-import { names, quote, tablesIn, walk, type Node } from '../../../core/tree.js'
+import { namesOf, quote, tablesIn, walk, type Node } from '../../../core/tree.js'
 import { foldAscii } from '../../../core/collation.js'
 import type { TableSet } from '../../../core/vocabulary.js'
 import { assert } from '../../../util/assert.js'
@@ -169,7 +169,7 @@ function calledFunctions(node: unknown): string[] {
   const called: string[] = []
   walk(node, (key, call) => {
     if (key !== 'FuncCall') return
-    const name = names(call.funcname).at(-1)
+    const name = namesOf(call.funcname).at(-1)
     assert(name !== undefined)
     called.push(name)
   })

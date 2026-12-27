@@ -1,5 +1,5 @@
 export {
-  names,
+  namesOf,
   unqualifiedName,
   walk,
   tablesIn,
@@ -23,13 +23,13 @@ type Node = Record<string, any>
 type RangeVar = { schemaname?: string; relname: string; alias?: { aliasname: string; colnames?: Node[] } }
 
 /** `[{ String: { sval: 'public' } }, { String: { sval: 'todos' } }]` → `['public', 'todos']`; `*` for `A_Star`. */
-function names(list: Node[] | undefined): string[] {
+function namesOf(list: Node[] | undefined): string[] {
   return (list ?? []).map((n) => (n.String ? (n.String.sval as string) : '*'))
 }
 
-/** The last of `names(list)`, of a list that has one: `todos` of `public.todos`, `*` of `t.*`. */
+/** The last of `namesOf(list)`, of a list that has one: `todos` of `public.todos`, `*` of `t.*`. */
 function unqualifiedName(list: Node[] | undefined): string {
-  const name = names(list).at(-1)
+  const name = namesOf(list).at(-1)
   assert(name !== undefined)
   return name
 }
@@ -66,7 +66,7 @@ function isTemporary({ schemaname, relname }: RangeVar, temporary: ReadonlySet<s
 /** Whether a `FuncCall` node calls an aggregate: one of `aggregates` (`Catalog.aggregates`). */
 function isAggregateCall(call: Node, aggregates: ReadonlySet<string>): boolean {
   if (call.agg_star) return true
-  const name = names(call.funcname).at(-1)
+  const name = namesOf(call.funcname).at(-1)
   return name !== undefined && aggregates.has(name)
 }
 
@@ -89,7 +89,7 @@ function byColumn(node: Node): Node {
   const { kind, name, lexpr, rexpr } = node.A_Expr ?? {}
   const left = lexpr?.RowExpr?.args as Node[] | undefined
   if (!left) return node
-  const operator = names(name)[0] ?? ''
+  const operator = namesOf(name)[0] ?? ''
   if (kind === 'AEXPR_IN') {
     const any = joined(
       'OR_EXPR',
@@ -119,7 +119,7 @@ function byColumn(node: Node): Node {
 /** The values of `testexpr IN (VALUES …)`, each a row or its one column. */
 function valuesListed({ subLinkType, testexpr, subselect, operName }: Node): Node[] | undefined {
   const { valuesLists, sortClause, limitCount, limitOffset, withClause } = subselect.SelectStmt
-  if (subLinkType !== 'ANY_SUBLINK' || !testexpr || (operName && names(operName)[0] !== '=')) return undefined
+  if (subLinkType !== 'ANY_SUBLINK' || !testexpr || (operName && namesOf(operName)[0] !== '=')) return undefined
   if (!valuesLists || sortClause || limitCount || limitOffset || withClause) return undefined
   return (valuesLists as Node[]).map(({ List: { items } }) =>
     items.length === 1 ? items[0] : { RowExpr: { args: items } },

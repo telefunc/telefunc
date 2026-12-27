@@ -5,7 +5,7 @@ import type { Dialect } from '../../core/dialect.js'
 import { unionAll } from '../../core/tree.js'
 import { hasCanonicalText } from '../../core/types.js'
 import { PRECISION_BUDGET } from '../../core/vocabulary.js'
-import { sqlOf } from '../columns.js'
+import { columnSql } from '../columns.js'
 import type { Alias } from '../readShape.js'
 import type { GroupsShape, Measure, TallyShape } from './shape.js'
 
@@ -22,7 +22,7 @@ function partsOf(shape: TallyShape, froms: string[], dialect: Dialect): string[]
 /** Part `i`: the rows of source `i`, by their output. */
 function setParts(sources: { alias: Alias; columns: Column[] }[], froms: string[], dialect: Dialect): string[] {
   return sources.map(({ alias, columns }, i) => {
-    const texts = columns.map((column) => dialect.text(sqlOf(alias, column), column))
+    const texts = columns.map((column) => dialect.text(columnSql(alias, column), column))
     return counted([`'${i}'`, ...texts], froms[i], dialect)
   })
 }
@@ -30,7 +30,7 @@ function setParts(sources: { alias: Alias; columns: Column[] }[], froms: string[
 /** Part 0: the rows of each group; part `i + 1`: the values measure `i` reads, by group. */
 function groupParts(shape: GroupsShape, [from]: string[], dialect: Dialect): string[] {
   const { alias, groupBy, measures, countsRows } = shape
-  const textOf = (column: Column) => dialect.text(sqlOf(alias, column), column)
+  const textOf = (column: Column) => dialect.text(columnSql(alias, column), column)
   const groups = groupBy.map(textOf)
   const parts = countsRows ? [counted([`'0'`, ...groups], from, dialect)] : []
   for (const [i, measure] of measures.entries()) {
@@ -54,13 +54,13 @@ function extremePart(
   from: string | undefined,
   dialect: Dialect,
 ): string {
-  const value = sqlOf(alias, column)
+  const value = columnSql(alias, column)
   const text = dialect.text('value', column)
   if (groupBy.length === 0) {
     const rows = `FROM (SELECT ${value} AS value ${from}) AS counted WHERE value = (SELECT ${kind}(${value}) ${from})`
     return counted([part, text], rows, dialect)
   }
-  const groups = groupBy.map((column, i) => ({ column, sql: sqlOf(alias, column), name: `group${i}` }))
+  const groups = groupBy.map((column, i) => ({ column, sql: columnSql(alias, column), name: `group${i}` }))
   const by = groups.map(({ column, sql }) => {
     // Rows of one group whose texts differ (`1.0` and `1.00`) each tell theirs.
     if (!hasCanonicalText(column)) return dialect.text(sql, column)

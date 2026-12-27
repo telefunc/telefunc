@@ -1,7 +1,7 @@
 export { planStatement }
 
 import { writesOfCalls, type Catalog } from '../../../core/catalog.js'
-import { names as namesOf, type Node } from '../../../core/tree.js'
+import { namesOf, type Node } from '../../../core/tree.js'
 import { assert } from '../../../util/assert.js'
 import type { TableSet } from '../../../core/vocabulary.js'
 import { ofRows, type Plan, type UnknownWritePlan } from '../../../engine/plan.js'

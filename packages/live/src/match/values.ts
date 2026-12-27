@@ -4,7 +4,7 @@ export type { Value, RowScope }
 import type { Column } from '../core/catalog.js'
 import type { Comparison } from '../core/dialect.js'
 import { typeOfText } from '../core/functions.js'
-import { comparison, names, type Node } from '../core/tree.js'
+import { comparison, namesOf, type Node } from '../core/tree.js'
 import { isOneFamily, isText, type HiddenValue, type ValueType } from '../core/types.js'
 import type { Row } from '../core/vocabulary.js'
 import type { Condition } from './condition.js'
@@ -91,7 +91,7 @@ function constantType(nodes: Node[], { operands }: RowScope): ValueType | undefi
 function collated({ arg, collname }: Node, scope: RowScope): Value | undefined {
   const value = valueOf(arg, scope)
   const type = typeOf(value)
-  const collation = scope.operands.dialect.collate(names(collname).at(-1) ?? '')
+  const collation = scope.operands.dialect.collate(namesOf(collname).at(-1) ?? '')
   if (!type || !isText(type) || !collation) return undefined
   // SQLite still converts what it's compared with to the column's affinity.
   if (value.kind === 'column') return { kind: 'column', column: { ...value.column, collation } }
@@ -196,7 +196,7 @@ function callOf(node: Node): { name: string; args: Node[] } | undefined {
 
 /** The name of one of the database's own functions, operators or types; `undefined` in a schema of the app's. */
 function ownName(qualified: Node[]): string | undefined {
-  const [first, second, ...more] = names(qualified)
+  const [first, second, ...more] = namesOf(qualified)
   if (second === undefined) return first
   return first === 'pg_catalog' && more.length === 0 ? second : undefined
 }
