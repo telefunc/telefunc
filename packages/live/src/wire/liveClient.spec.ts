@@ -345,6 +345,22 @@ describe('a Live in the browser', () => {
     expect(gap(calledAt, 5)).toBeLessThan(2_000)
   })
 
+  it('a refetch that never gets an answer keeps no later change from the page', async () => {
+    const { state, call } = app()
+    const live = call()
+    live.onChange(() => {})
+    const { callAgain } = state
+    state.callAgain = () => new Promise(() => {})
+    state.write()
+    await vi.waitFor(() => expect(state.signals.length).toBe(1))
+    state.callAgain = callAgain
+    for (const channel of state.channels.values()) channel.reconnect()
+    state.write()
+    await vi.waitFor(() => expect(live.data).toBe(2), { timeout: 4000 })
+    // The call that got no answer was ended.
+    expect(at(state.signals, 0).aborted).toBe(true)
+  })
+
   it('waits 500 ms again after a failure that follows a call made again that succeeded, without a reconnect', async () => {
     const { state, call } = app()
     const live = call()
@@ -607,6 +623,31 @@ describe('a Live watch() gives TanStack Query', () => {
     // Its `Live`s called the telefunction again none of the times.
     expect([state.calls, state.signals.length]).toEqual([2, 0])
     expect([...state.channels.values()].map((channel) => channel.isClosed)).toEqual([true, false])
+    stop()
+    client.clear()
+    vi.unstubAllGlobals()
+  })
+
+  it('is fetched by a second call, in the same fetch, when its channel reconnects before the first is answered', async () => {
+    vi.stubGlobal('window', globalThis)
+    const { state, call } = app()
+    let isAnswered = true
+    const telefunction = async () => {
+      if (!isAnswered) await new Promise(() => {})
+      return call()
+    }
+    const client = new QueryClient()
+    const queryFn = watch(telefunction)
+    const observer = new QueryObserver(client, { queryKey: ['version'], queryFn, staleTime: Infinity })
+    const stop = observer.subscribe(() => {})
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(0))
+    isAnswered = false
+    state.write()
+    await vi.waitFor(() => expect(observer.getCurrentResult().isFetching).toBe(true))
+    isAnswered = true
+    firstChannel(state.channels).reconnect()
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(1))
+    expect(state.calls).toBe(2)
     stop()
     client.clear()
     vi.unstubAllGlobals()

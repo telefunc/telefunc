@@ -7,6 +7,7 @@ import { Abort, NetworkError, config } from 'telefunc/client'
 import type { ClientReviverContext, ReviverType, TypeContract } from 'telefunc/client'
 import { isObject, Listeners } from 'telefunc/__internal'
 import { assertUsage, usageError } from '../util/assert.js'
+import { firstAnswer, ON_RECONNECT } from '../live/firstAnswer.js'
 import { callOnce, Closing, runCallback, type Live, type LiveCloseCallback } from '../live/live.js'
 import { Refetcher, RETRY_MAX_MS } from '../live/refetcher.js'
 import { EXTENSION_NAME, LIVE_PREFIX } from './shared.js'
@@ -47,7 +48,7 @@ class ClientLive<T> implements Live<T> {
   private readonly callAgain: CallAgain
   /** Its first refetch window starts as the client creates this `Live`. */
   private readonly refetcher = new Refetcher(() => this.refetch())
-  /** Aborts the running call. */
+  /** Aborts the running refetch. */
   private refetching: AbortController | undefined
   /** Whether the server said the value went stale: the `Live` taking this one over, or its first `onChange()`
    *  callback, fetches it again then. */
@@ -123,6 +124,10 @@ class ClientLive<T> implements Live<T> {
     return { data: this.value, channel: this.channel, hadStale: this.hadStale }
   }
 
+  [ON_RECONNECT](callback: () => void, opts: { signal: AbortSignal }): void {
+    this.channel.onReconnect(callback, opts)
+  }
+
   private end(err: Error | null, endChannel: (channel: StaleChannel) => unknown): Promise<Error | null> {
     if (this.isClosed) return this.closed
     this.stop()
@@ -182,7 +187,8 @@ class ClientLive<T> implements Live<T> {
     this.refetching = refetching
     let returned: unknown
     try {
-      returned = await this.callAgain({ signal: refetching.signal })
+      const call = (signal: AbortSignal) => this.callAgain({ signal })
+      returned = await firstAnswer(call, { live: this, signal: refetching.signal })
     } catch (err) {
       // Aborted by `close()`.
       if (this.isClosed) return

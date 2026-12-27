@@ -6,6 +6,7 @@ import '../../wire/client.js'
 import type { QueryFunctionContext, QueryKey } from '@tanstack/query-core'
 import { isObject } from 'telefunc/__internal'
 import { withContext } from 'telefunc/client'
+import { firstAnswer } from '../../live/firstAnswer.js'
 import type { Live } from '../../live/live.js'
 import { assertUsage } from '../../util/assert.js'
 import { isStatic, isWatched, pageOf, queryOf, refetchAfterHydration, WATCH_FN, type WatchFn } from './queries.js'
@@ -63,7 +64,8 @@ function watch<T>(telefunction: (...args: any[]) => Promise<Live<T>>, ...args: u
     const unchanged = fetching?.unchanged(page) as Live<T> | undefined
     if (unchanged) return unchanged.data
     // Lets an aborted fetch cancel the telefunction's request.
-    const value = await withContext(telefunction, { signal: context.signal })(...args, ...param)
+    const call = (signal: AbortSignal) => withContext(telefunction, { signal })(...args, ...param)
+    const value = await firstAnswer(call, { live: fetching?.replaced(page), signal: context.signal })
     assertUsage(
       isObject(value) && typeof value.onStale === 'function',
       'watch() takes a telefunction returning a `Live`, e.g. a query ending with `.live()`.',

@@ -29,6 +29,8 @@ type Fetching = {
   offer(page: Page, live: Live<unknown>): void
   /** The `Live` of `page` when it needs no fetch: another page's change started the refetch. */
   unchanged(page: Page): Live<unknown> | undefined
+  /** The `Live` of `page` that the one it fetches replaces. */
+  replaced(page: Page): Live<unknown> | undefined
 }
 
 /** A query `watch()` fetches, as long as it's in the cache: refetched once the `Live`s of its data go stale. They stay
@@ -59,6 +61,7 @@ class WatchedQuery {
         if (live) this.offer(signal, page, live)
         return live
       },
+      replaced: (page) => this.owner?.lives.get(page),
     }
   }
 
