@@ -38,6 +38,6 @@ export default async function (this: Loader, input: string, inputMap?: SourceMap
   logShieldFailures(root)
   if (!isServerSide) return this.callback(null, code, map)
   // Turbopack's root can be a parent directory, e.g. in a monorepo
-  const base = `./${toPosixPath(path.relative(path.dirname(this.resource), root))}`
+  const base = toPosixPath(`./${path.relative(path.dirname(this.resource), root)}`)
   this.callback(null, addTelefuncFiles(code, `import.meta.glob(${patterns}, ${JSON.stringify({ base })})`), map)
 }
