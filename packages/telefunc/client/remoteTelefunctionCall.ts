@@ -16,9 +16,9 @@ import { addAsyncGeneratorInterface } from './remoteTelefunctionCall/asyncGenera
 import { formatTelefuncId, type TelefuncId } from '../shared/TelefuncId.js'
 import type { ClientReviverContext } from '../wire-protocol/values/types.js'
 
-type Call = {
+type Call<Args = unknown[]> = {
   id: TelefuncId
-  args: unknown[]
+  args: Args
   abort: CallAbort
   /** What `withContext()` gave the call. */
   options: ClientCallContext | null
@@ -58,20 +58,15 @@ function callTelefunction(id: TelefuncId, args: unknown[] | string, client: Clie
     // Aborted before it's made, the call reads none of its arguments.
     result = abort.rejectCall()
   } else {
-    result = startCall(id, args, abort, options, client)
+    result = startCall({ id, args, abort, options }, client)
   }
   setAbortController(result, abort.controller)
   addAsyncGeneratorInterface(result, abort.controller)
   return result
 }
 
-function startCall(
-  id: TelefuncId,
-  args: unknown[] | string,
-  abort: CallAbort,
-  options: ClientCallContext | null,
-  client: ClientState | null,
-): Promise<unknown> {
+function startCall(call: Call<unknown[] | string>, client: ClientState | null): Promise<unknown> {
+  const { id, args, abort, options } = call
   if (client?.invoke && options?.telefuncUrl === undefined && typeof args !== 'string') {
     assertUsage(
       !options?.headers,
