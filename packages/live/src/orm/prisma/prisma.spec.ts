@@ -4,7 +4,7 @@
 import { defineContract, postgres17, postgresDriver } from '@prisma/orm-postgres/contract-builder'
 import postgres from '@prisma/orm-postgres/runtime'
 import pg from 'pg'
-import { onTestFinished, test } from 'vitest'
+import { expect, onTestFinished, test } from 'vitest'
 import { checkReads } from '../../test/checkReads.js'
 import { servedPGlite } from '../../test/pglite.js'
 import { livePrisma } from './postgres.js'
@@ -50,6 +50,7 @@ test('on Postgres', async () => {
   const count = await db.prepare({ listId: 'pg/int4@1' }, ({ listId }) =>
     Todo.where((todo) => todo.listId.eq(listId)).prepared.aggregate((todos) => ({ count: todos.count() })),
   )
+  expect(await { ...count }.query(db.runtime(), { listId: 1 })).toEqual({ count: 1 })
   const dishes = { id: 1, listId: 1, text: 'dishes' }
   await checkReads(
     {

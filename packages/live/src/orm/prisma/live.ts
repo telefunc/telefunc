@@ -207,9 +207,10 @@ function addLiveQueries(db: Queries): void {
       const statement = await prepare.apply(db, args)
       // A write's has `execute()` alone.
       if (!statement.query) return statement
-      const live = (...args: unknown[]) => readLive(async () => await statement.query(...args), WRAPPER)
-      // It's frozen.
-      return Object.create(statement, { live: { value: live } })
+      // Bound: it may be a method of the statement's class, which spreading leaves out.
+      const query = (...args: unknown[]) => statement.query(...args)
+      const live = (...args: unknown[]) => readLive(async () => await query(...args), WRAPPER)
+      return Object.freeze({ ...statement, query, live })
     },
     transaction(run: Method, ...options) {
       const runLive = (tx: Queries) => {
