@@ -519,3 +519,15 @@ it('runs a named prepared delete again once a list it cascades to is watched, an
   await pool.end()
   await stop()
 })
+
+it('gives a named write the binary results its pool asks for', async () => {
+  const { url, stop } = await servedPGlite('create table t (id serial primary key, total numeric default 42.25)')
+  // `@types/pg` lacks `binary`.
+  const config = { connectionString: url, max: 1, binary: true }
+  const pool = new pg.Pool(config)
+  livePostgresOf(pool, {})
+  const { rows } = await pool.query({ name: 'add', text: 'insert into t default values returning total' })
+  expect(rows).toEqual([{ total: 42.25 }])
+  await pool.end()
+  await stop()
+})

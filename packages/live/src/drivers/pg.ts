@@ -571,8 +571,10 @@ function observe(submittable: Submittable): Observer {
 
 function sent(config: PgQueryConfig, statement: AppStatement): PgQueryConfig {
   if (statement.text === config.text) return config
-  // Unnamed: a connection ties a prepared statement's name to one text, and ours changes with what live reads watch.
-  return { ...config, text: statement.text, name: undefined }
+  const rewritten = { ...config, text: statement.text }
+  // Unnamed: a connection ties a prepared statement's name to one text, and ours changes with what live reads watch. A
+  // name also asks for the extended protocol, which binary results need.
+  return config.name ? { ...rewritten, name: undefined, queryMode: 'extended' } : rewritten
 }
 
 type Cursor = Submittable & Required<Pick<Submittable, 'read' | 'close' | 'emit' | 'handleCommandComplete'>>
