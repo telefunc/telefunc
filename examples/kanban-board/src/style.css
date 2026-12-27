@@ -258,14 +258,6 @@ button {
   color: var(--border-strong);
 }
 
-.board-name {
-  margin-right: 4px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--muted);
-  white-space: nowrap;
-}
-
 .presence {
   display: flex;
   flex-wrap: wrap;

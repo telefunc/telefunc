@@ -21,12 +21,12 @@ function Board({
   boardId,
   theme,
   onToggleTheme,
-  onOpenBoard,
+  onNewBoard,
 }: {
   boardId: string
   theme: 'light' | 'dark'
   onToggleTheme: () => void
-  onOpenBoard: (boardId: string) => void
+  onNewBoard: () => void
 }) {
   const board = useBoard(boardId)
   const room = useRoom(boardId)
@@ -74,7 +74,6 @@ function Board({
   return (
     <div className="app">
       <Header
-        boardId={boardId}
         joined={joined}
         roomStatus={room.status}
         onRetryRoom={room.retry}
@@ -83,7 +82,7 @@ function Board({
         onRetryBoard={board.retryLoad}
         theme={theme}
         onToggleTheme={onToggleTheme}
-        onOpenBoard={onOpenBoard}
+        onNewBoard={onNewBoard}
         onOpenCode={() => setIsCodeOpen(true)}
         onReset={() => void runAction(board.resetBoard, 'Demo tasks restored.')}
       />
@@ -297,7 +296,6 @@ function SortableCard({
 }
 
 function Header({
-  boardId,
   joined,
   roomStatus,
   onRetryRoom,
@@ -306,11 +304,10 @@ function Header({
   onRetryBoard,
   theme,
   onToggleTheme,
-  onOpenBoard,
+  onNewBoard,
   onOpenCode,
   onReset,
 }: {
-  boardId: string
   joined: Joined | undefined
   roomStatus: RoomStatus
   onRetryRoom: () => void
@@ -319,7 +316,7 @@ function Header({
   onRetryBoard: () => void
   theme: 'light' | 'dark'
   onToggleTheme: () => void
-  onOpenBoard: (boardId: string) => void
+  onNewBoard: () => void
   onOpenCode: () => void
   onReset: () => void
 }) {
@@ -341,34 +338,12 @@ function Header({
         <span className="separator" aria-hidden>
           /
         </span>
-        {boardId === 'public' ? (
-          <>
-            <span className="board-name">Public board</span>
-            <button
-              type="button"
-              className="button button--subtle"
-              title="Create a private board with its own link"
-              onClick={() => onOpenBoard(crypto.randomUUID())}
-            >
-              <svg width="11" height="11" viewBox="0 0 16 16" aria-hidden>
-                <path d="M8 2.5v11M2.5 8h11" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-              </svg>
-              Private
-            </button>
-          </>
-        ) : (
-          <>
-            <span className="board-name" title={boardId}>
-              {boardId.slice(0, 8)}
-            </span>
-            <button type="button" className="button button--subtle" onClick={copyLink}>
-              {copied ? 'Copied' : 'Share link'}
-            </button>
-            <button type="button" className="button button--ghost" onClick={() => onOpenBoard('public')}>
-              Public
-            </button>
-          </>
-        )}
+        <button type="button" className="button button--subtle" onClick={copyLink}>
+          {copied ? 'Copied' : 'Share link'}
+        </button>
+        <button type="button" className="button button--ghost" onClick={onNewBoard}>
+          New board
+        </button>
       </div>
       <div className="header__group header__group--end">
         <div className="presence">

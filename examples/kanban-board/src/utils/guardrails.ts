@@ -1,4 +1,4 @@
-// What keeps a public board usable, next to the bounds in the `shield()` schemas and the 40-task cap.
+// What keeps the boards usable, next to the bounds in the `shield()` schemas and the 40-task cap.
 export { assertCanWrite, assertClean }
 
 import { Abort, getContext } from 'telefunc'
@@ -119,7 +119,7 @@ function assertClean({
       for (let i = 0; i < parts.length; i++) {
         for (let j = i + 1; j <= Math.min(parts.length, i + 4); j++) {
           if (isBlocked(parts.slice(i, j).join('i')))
-            throw Abort("Please keep the public board clean — that text isn't allowed.")
+            throw Abort("Please keep the board clean: that text isn't allowed.")
         }
       }
     }

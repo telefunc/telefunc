@@ -6,6 +6,8 @@ A collaborative Kanban board on [Cloudflare Workers](https://workers.cloudflare.
 - **Explicit typed RPC with [`createClient()`](https://telefunc.com/createClient) and `new Telefunc({ telefunctions })`:** Call server functions defined in `src/worker.ts` directly with full TypeScript inference and no codegen or REST routes.
 - **Runtime input validation with [`shield()`](https://telefunc.com/shield) and Zod:** RPC arguments are validated at the server boundary before any telefunction runs, and collaborative `Y.Doc` saves are merged and re-validated from their canonical plain projection before writing to D1.
 
+Everyone who opens the app gets a board of their own, and shares it with its link. A cron trigger deletes a board a day after its last new task.
+
 ## How the code is organized
 
 | File | Role |
@@ -28,7 +30,7 @@ cd examples/kanban-board/
 pnpm run dev
 ```
 
-Then open http://localhost:3000 in two tabs. `pnpm run dev` applies the local D1 migration and seeds the demo tasks automatically.
+Then open http://localhost:3000 in two tabs. `pnpm run dev` applies the local D1 migrations.
 
 To run the production build in Wrangler's local runtime (no Cloudflare account needed):
 
@@ -49,7 +51,7 @@ Open the local URL Wrangler prints in two tabs. It uses the same local D1 setup.
    pnpm exec wrangler d1 create kanban-board
    ```
 3. Replace `d1_databases[0].database_id` in `wrangler.jsonc` with the `database_id` it prints.
-4. Create the tables and the demo tasks:
+4. Create the tables:
    ```bash
    pnpm run db:migrate:remote
    ```

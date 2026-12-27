@@ -7,11 +7,11 @@ import { Telefunc } from 'telefunc/cloudflare'
 import { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
 import { Room } from '@telefunc/room'
 import '@telefunc/yjs/server'
-import { eq, getTableColumns } from 'drizzle-orm'
+import { eq, getTableColumns, inArray, lt, max } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/d1'
 import * as Y from 'yjs'
 import { z } from 'zod'
-import { ANIMALS, HTTP_URL, LIMITS, MAX_TAGS, PRIORITIES, STATUSES, type BoardPresence } from './board'
+import { ANIMALS, BOARD_KEPT_MS, HTTP_URL, LIMITS, MAX_TAGS, PRIORITIES, STATUSES, type BoardPresence } from './board'
 import { assertCanWrite, assertClean } from './utils/guardrails'
 import { starterTasks, tasks } from './schema'
 import { applyTaskDoc, encodeTaskDoc, readTaskText, seedTaskDoc } from './utils/taskDoc'
@@ -20,6 +20,9 @@ import { insertTask, saveTaskEdit } from './utils/taskStore'
 type Telefunctions = typeof telefunctions
 
 const db = () => liveDrizzle(drizzle(env.DB))
+
+// Whoever knows it can open the board, so it can't be guessed.
+const boardId = z.string().uuid()
 
 const task = z.object({
   title: z.string().trim().min(1).max(LIMITS.title),
@@ -42,8 +45,18 @@ const taskEdit = task.partial().required({ title: true, description: true })
 const { yjsState: _yjsState, ...boardColumns } = getTableColumns(tasks)
 
 const telefunctions = {
+  // Everyone gets a board of their own, and shares it with its link.
+  openBoard: shield(boardId.optional(), async (id) => {
+    if (id && (await isKept(id))) return id
+    assertCanWrite()
+    const newId = crypto.randomUUID()
+    const [first, ...others] = insertStarterTasks(newId)
+    await db().batch([first, ...others])
+    return newId
+  }),
+
   // Live SQL read: tabs viewing this board refetch automatically when a write changes its rows.
-  getTasks: shield(z.string().min(1).max(40), (boardId) =>
+  getTasks: shield(boardId, (boardId) =>
     db()
       .select(boardColumns)
       .from(tasks)
@@ -53,7 +66,7 @@ const telefunctions = {
   ),
 
   // Realtime room on Durable Objects: powers avatars, cursors, drag previews, and card editing badges.
-  joinBoard: shield(z.string().min(1).max(40), async (boardId) => {
+  joinBoard: shield(boardId, async (boardId) => {
     const room = await Room.getOrCreate<{}, {}, never, BoardPresence>(`kanban:${boardId}`)
     Room.allow(room, { presence: true })
     const me = await room.join({ identity: randomAnimal() })
@@ -69,14 +82,11 @@ const telefunctions = {
     return doc
   }),
 
-  createTask: shield(
-    { boardId: z.string().min(1).max(40), id: z.string().uuid(), task },
-    async ({ boardId, id, task: input }) => {
-      assertCanWrite()
-      assertClean(input)
-      await insertTask(db(), boardId, id, input)
-    },
-  ),
+  createTask: shield({ boardId, id: z.string().uuid(), task }, async ({ boardId, id, task: input }) => {
+    assertCanWrite()
+    assertClean(input)
+    await insertTask(db(), boardId, id, input)
+  }),
 
   editTask: shield({ id: z.string().max(64), task: taskEdit }, async ({ id, task: input }) => {
     assertCanWrite()
@@ -100,15 +110,39 @@ const telefunctions = {
     await db().delete(tasks).where(eq(tasks.id, id))
   }),
 
-  resetBoard: shield(z.string().min(1).max(40), async (boardId) => {
+  resetBoard: shield(boardId, async (boardId) => {
     assertCanWrite()
-    const database = db()
-    const rows = starterTasks(boardId)
-    // Cloudflare D1 caps one SQL statement at 100 bound parameters; batch 5 rows per INSERT.
-    const inserts = []
-    for (let i = 0; i < rows.length; i += 5) inserts.push(database.insert(tasks).values(rows.slice(i, i + 5)))
-    await database.batch([database.delete(tasks).where(eq(tasks.boardId, boardId)), ...inserts])
+    await db().batch([db().delete(tasks).where(eq(tasks.boardId, boardId)), ...insertStarterTasks(boardId)])
   }),
+}
+
+async function isKept(boardId: string): Promise<boolean> {
+  const rows = await db().select({ id: tasks.id }).from(tasks).where(eq(tasks.boardId, boardId)).limit(1)
+  return rows.length > 0
+}
+
+function insertStarterTasks(boardId: string) {
+  const rows = starterTasks(boardId)
+  // Cloudflare D1 caps one SQL statement at 100 bound parameters; batch 5 rows per INSERT.
+  const inserts = []
+  for (let i = 0; i < rows.length; i += 5)
+    inserts.push(
+      db()
+        .insert(tasks)
+        .values(rows.slice(i, i + 5)),
+    )
+  return inserts
+}
+
+/** Deletes the boards that got no new task for a day. */
+async function deleteOldBoards(): Promise<void> {
+  const database = drizzle(env.DB)
+  const old = database
+    .select({ boardId: tasks.boardId })
+    .from(tasks)
+    .groupBy(tasks.boardId)
+    .having(lt(max(tasks.createdAt), Date.now() - BOARD_KEPT_MS))
+  await database.delete(tasks).where(inArray(tasks.boardId, old))
 }
 
 function randomAnimal(): string {
@@ -142,4 +176,6 @@ const worker = {
   async fetch(request: Request, env: Env) {
     return (await telefunc.serve({ request, env })) ?? env.ASSETS.fetch(request)
   },
+  // The cron trigger in `wrangler.jsonc`
+  scheduled: deleteOldBoards,
 }

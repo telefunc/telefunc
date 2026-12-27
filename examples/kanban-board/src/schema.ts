@@ -32,7 +32,7 @@ type Starter = [
 
 const REPO = 'https://github.com/telefunc/telefunc'
 
-/** Current Telefunc roadmap and Prisma ORM 8 / Postgres milestones; also seeded by `migrations/0005_prisma_roadmap.sql`. */
+/** Current Telefunc roadmap and Prisma ORM 8 / Postgres milestones */
 function starterTasks(boardId: string): Task[] {
   const starters: Starter[] = [
     // Done — shipped on main
@@ -244,6 +244,7 @@ function starterTasks(boardId: string): Task[] {
     ],
   ]
 
+  const now = Date.now()
   return starters.map(([code, title, description, status, priority, assignee, tags, url], i) => ({
     id: crypto.randomUUID(),
     boardId,
@@ -256,6 +257,6 @@ function starterTasks(boardId: string): Task[] {
     tags,
     url,
     position: (i + 1) * 1000,
-    createdAt: i + 1,
+    createdAt: now + i,
   }))
 }

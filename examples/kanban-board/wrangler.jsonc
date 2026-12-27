@@ -19,6 +19,8 @@
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["TelefuncDurableObject"] }
   ],
+  // Deletes old boards every hour
+  "triggers": { "crons": ["0 * * * *"] },
   "d1_databases": [
     {
       "binding": "DB",

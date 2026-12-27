@@ -5,6 +5,7 @@ export {
   PRIORITIES,
   PRIORITY_LABELS,
   MAX_TASKS,
+  BOARD_KEPT_MS,
   MAX_TAGS,
   LIMITS,
   COLLAPSE_WHITESPACE,
@@ -21,6 +22,8 @@ import type { AwarenessPresence } from '@telefunc/yjs/awareness'
 const STATUSES = ['backlog', 'in_progress', 'in_review', 'done'] as const
 const PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const
 const MAX_TASKS = 40
+/** Counted from the last task that someone added */
+const BOARD_KEPT_MS = 24 * 60 * 60 * 1000
 const MAX_TAGS = 5
 const LIMITS = { title: 80, description: 500, assignee: 40, url: 200, tag: 20 } as const
 const COLLAPSE_WHITESPACE = /\s+/g
