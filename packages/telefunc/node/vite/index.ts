@@ -11,6 +11,7 @@ import { pluginPreview } from './plugins/pluginPreview.js'
 import { pluginPrintShieldResult } from './plugins/pluginPrintShieldResult.js'
 import { pluginVirtualFileEntry } from './plugins/pluginVirtualFileEntry.js'
 import { pluginBundledEntry } from './plugins/pluginBundledEntry.js'
+import { pluginServerSettings } from './plugins/pluginServerSettings.js'
 import { assertUsage } from '../../utils/assert.js'
 import type { Plugin } from 'vite'
 import { pluginReplaceConstantsNonRunnableDev } from './plugins/non-runnable-dev/pluginReplaceConstantsNonRunnableDev.js'
@@ -33,6 +34,7 @@ function plugin(): any {
     ...pluginRetrieveDevServer(),
     ...pluginDistPackageJsonFile(),
     ...pluginBuildEntry(),
+    ...pluginServerSettings(),
     ...pluginPreview(),
     ...pluginPrintShieldResult(),
     ...pluginReplaceConstantsNonRunnableDev(),

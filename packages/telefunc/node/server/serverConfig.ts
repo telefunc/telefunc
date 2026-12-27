@@ -1,5 +1,6 @@
 export { configUser as config }
 export { getServerConfig }
+export { getServerOnlySettings }
 export { getManifestConfig }
 export { applyManifestConfig }
 export { getServerExtensionTypes }
@@ -400,6 +401,19 @@ function isWebSocketEnabled(): boolean {
 /** Reads the parsed origin rules without locking channel settings on a refused WebSocket upgrade. */
 function getAllowedOrigins(): readonly AllowedOrigin[] {
   return globalObject.allowedOrigins
+}
+
+/** The names of the settings this process has set that only a server reads. The build reads `shield`; `extensions`,
+ *  `broadcast`, `root` and `telefuncFiles` hold objects and paths of the process that sets them. */
+function getServerOnlySettings(): string[] {
+  const { shield, extensions, broadcast, root, telefuncFiles, ...settings } = configState
+  const names: string[] = []
+  for (const [name, value] of Object.entries(settings)) {
+    // `stream` and `channel` are empty until the user sets them.
+    if (isObject(value) && Object.keys(value).length === 0) continue
+    names.push(`config.${name}`)
+  }
+  return names
 }
 
 /** The user's settings as plain data, for the production manifest. (`extensions` and `broadcast` are runtime objects; `root` and `telefuncFiles` are paths on the build machine.) */
