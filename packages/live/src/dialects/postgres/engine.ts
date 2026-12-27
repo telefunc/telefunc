@@ -1,9 +1,9 @@
 export { POSTGRES_ENGINE, PGLITE_ENGINE }
 
-import type { Engine } from '../../engine/liveDatabase.js'
+import type { Engine } from '../../engine/engine.js'
 import { ACCESS_QUERY, LOCKED_TABLES, ROLE_QUERY } from './access.js'
 import { loadCatalog } from './catalog/loadCatalog.js'
-import { planStatement } from './plan.js'
+import { planStatement } from './plan/planStatement.js'
 import { splitPostgres } from './sql.js'
 
 const POSTGRES_ENGINE: Engine = {

@@ -4,9 +4,11 @@ export type { PostgresClient }
 import { PGLITE_ENGINE, POSTGRES_ENGINE } from '../../dialects/postgres/engine.js'
 import type { LiveDatabase, LiveOptions } from '../../engine/liveDatabase.js'
 import { driver, isClientOf, liveDatabaseOf } from '../database.js'
-import { capturePg, pgConnectionTarget, type PgClient, type PgPool } from './pg.js'
+import { capturePg, pgConnectionTarget } from './pg/capturePg.js'
+import type { PgClient, PgPool } from './pg/pg.js'
 import { capturePglite, isPglite, type Pglite } from './pglite.js'
-import { capturePostgresJs, isPostgresJs, postgresJsConnectionTarget, type PostgresJsClient } from './postgresJs.js'
+import { capturePostgresJs, postgresJsConnectionTarget } from './postgresJs/capturePostgresJs.js'
+import { isPostgresJs, type PostgresJsClient } from './postgresJs/postgresJs.js'
 
 /** What an ORM sends its SQL through on Postgres: a `pg.Pool` or `pg.Client`, a postgres.js `sql`, a PGlite instance. */
 type PostgresClient = PgPool | PgClient | Pglite | PostgresJsClient

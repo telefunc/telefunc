@@ -1,0 +1,42 @@
+export { rewritten }
+export type { Target }
+
+import type { LiveDatabase } from '../../../engine/liveDatabase.js'
+import type { PostgresJs, Query } from './postgresJs.js'
+import type { Known } from './query.js'
+
+/** How the queries of one handler are captured: the database, the client (`clients`) and its pool (`pool`), and the
+ *  connection they run on (`undefined`: any connection of the pool, a new one for each statement). `shared`: other
+ *  callers' statements may run on it between ours (a pool's connections): a transaction of ours reserves a connection
+ *  first. */
+type Target = {
+  live: LiveDatabase
+  sql: PostgresJs
+  pool: PostgresJs
+  client: number
+  connection: object | undefined
+  shared: boolean
+  /** The statements of the client still running, with our queries after them. */
+  running: Set<Promise<void>>
+}
+
+function rewritten(
+  query: Query,
+  known: Known,
+  { live, connection, client }: { live: LiveDatabase; connection: object; client?: number },
+) {
+  // Rows reach the caller other than as the result, or parsed its own way: can't strip what the statement would add.
+  const asWritten = Boolean(
+    query.cursorFn || query.forEachFn || query.onlyDescribe || query.streaming || query.ownParsers,
+  )
+  // A client's rows come as its `transform` and `types` make them.
+  const form = `${query.isRaw || 'object'}${query.untransformed ? ':untransformed' : ''}`
+  const sharing = asWritten || client === undefined ? undefined : { rowForm: `postgres.js:${client}:${form}` }
+  const statement = live.statementFor(connection, known.text, known.args, { rewrite: !asWritten, sharing })
+  if (statement.text !== known.text) {
+    query.strings = [statement.text]
+    query.args = known.args
+    query.tagged = false
+  }
+  return statement
+}

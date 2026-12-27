@@ -4,7 +4,7 @@ export type { Ast, Span, Parsed }
 import { loadParser } from '#sqlparser'
 import { assert } from '../../util/assert.js'
 import { processWide } from '../../util/processWide.js'
-import { tokensOf } from './dialect.js'
+import { tokensOf } from './tokens.js'
 
 /** A node of sqlparser-rs's SQLite tree, as `@guanmingchiu/sqlparser-ts` gives it (serde's JSON of the Rust AST). */
 type Ast = Record<string, any>

@@ -2,12 +2,13 @@ export { WatchedRead, SharedReads, copyRows }
 export type { Joined }
 
 import type { Rows } from '../core/vocabulary.js'
-import type { LiveQuery, QueryWatch } from './liveQuery.js'
 import type { Watching } from '../feed/changeFeed.js'
 import { LiveRead } from '../match/liveRead.js'
 import type { OperandValue } from '../match/operands.js'
 import type { ReadShape } from '../match/readShape.js'
 import type { Router } from '../match/router.js'
+import type { ConnectionSession } from './connection.js'
+import type { LiveQuery, QueryWatch } from './liveQuery.js'
 
 /** A read that joined an identical one in flight: a copy of that read's result for the caller, or `undefined` when
  *  it failed or its result can't be copied (the caller then runs its own). */
@@ -75,10 +76,10 @@ class WatchedRead {
   }
 }
 
-/** `connection`: the one it runs on, once it has one. */
+/** `session`: of the connection it runs on, once it has one. */
 type InFlight = {
   read: WatchedRead
-  connection: object | undefined
+  session: ConnectionSession | undefined
   joiners: ((answer: { result: unknown } | undefined) => void)[]
 }
 
@@ -94,14 +95,14 @@ class SharedReads {
     return new Promise((resolve) => running.joiners.push(resolve))
   }
 
-  /** `read` runs now with `key`, on `connection`: reads arriving until `answered()`, `failed()` or `stopJoining()` join
+  /** `read` runs now with `key`, on `session`: reads arriving until `answered()`, `failed()` or `stopJoining()` join
    *  it. */
   lead(
     key: string,
     read: WatchedRead,
-    connection?: object,
+    session: ConnectionSession | undefined,
   ): { answered<R>(result: R, copy: (result: R) => R | undefined): void; failed(): void } {
-    const running: InFlight = { read, connection, joiners: [] }
+    const running: InFlight = { read, session, joiners: [] }
     this.inFlight.set(key, running)
     const settle = () => {
       if (this.inFlight.get(key) === running) this.inFlight.delete(key)
@@ -122,9 +123,9 @@ class SharedReads {
     }
   }
 
-  /** A statement that may change what reads see was planned on `connection`: the reads running there take no more. */
-  stopJoining(connection: object): void {
-    for (const [key, running] of this.inFlight) if (running.connection === connection) this.inFlight.delete(key)
+  /** A statement that may change what reads see was planned on `session`: the reads running there take no more. */
+  stopJoining(session: ConnectionSession): void {
+    for (const [key, running] of this.inFlight) if (running.session === session) this.inFlight.delete(key)
   }
 }
 

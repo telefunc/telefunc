@@ -1,0 +1,169 @@
+export { planStatement }
+
+import { writesOfCalls, type Catalog } from '../../../core/catalog.js'
+import type { Node } from '../../../core/tree.js'
+import { assert } from '../../../util/assert.js'
+import type { TableSet } from '../../../core/vocabulary.js'
+import { ofRows, type Plan, type UnknownWritePlan } from '../../../engine/plan.js'
+import { planRead, writesReached } from '../../../engine/planRead.js'
+import { UNKNOWN_ROLE, type RoleChange, type SettingsChange } from '../../../engine/sessionSettings.js'
+import { parseStatements } from '../sql.js'
+import { planWrite } from './planWrite.js'
+import { ANY_SETTINGS, roleChangeOf, sessionSetBy, setConfigsOf, settingsChangeOf } from './settings.js'
+import { writtenTables, type Names } from './writtenTables.js'
+
+/** Statements that change rows only, and can run in a transaction of ours. */
+const DATA_STATEMENTS = new Set(['SelectStmt', 'InsertStmt', 'UpdateStmt', 'DeleteStmt', 'MergeStmt'])
+
+/** What a statement whose changes can't be told may have changed. */
+const ANYTHING: Plan = {
+  kind: 'unknownWrite',
+  tables: 'all',
+  schemaChange: true,
+  settings: ANY_SETTINGS,
+  role: UNKNOWN_ROLE,
+  unread: true,
+}
+
+function planStatement(text: string, catalog: Catalog, searchPath: readonly string[] | undefined): Plan {
+  const names = { catalog, searchPath }
+  const statements = parseStatements(text)
+  // A statement the parser can't read may still run: the parser and the database can be of different versions. It may
+  // have changed anything, a table, the schema or its session.
+  if (!statements) return ANYTHING
+  if (statements.length !== 1) return { kind: 'several', plans: statements.map((s) => planOne(s, undefined, names)) }
+  const [statement] = statements
+  assert(statement)
+  return planOne(statement, text, names)
+}
+
+/** `text` is set when the statement is the whole text, so that it can be rewritten. */
+function planOne(statement: Node, text: string | undefined, names: Names): Plan {
+  const { catalog } = names
+  // A statement's node has one key: its kind.
+  const [[kind, node]] = Object.entries(statement) as [[string, Node]]
+  // Without the catalog, which a schema change just before may have dropped: a driver's own `COMMIT` doesn't load it.
+  if (kind === 'TransactionStmt') return planTransaction(node)
+  const functions = catalog.calls(node)
+  // A function of the app's whose body may set its session's settings (`Catalog.functionsSettingSession`), its role
+  // among them, whatever it is declared to do. Only those the statement calls count: a trigger, a column default or a
+  // row level security policy that switched the session's role would be a bug of the app, and counting them would
+  // cost a round trip before every write after a write to a table with an `updated_at` trigger.
+  const setsSession = functions.some((name) => catalog.functionsSettingSession.has(name))
+  const ofCalls = setsSession ? { role: UNKNOWN_ROLE, settings: ANY_SETTINGS } : {}
+  const writeOfCalls = writeThroughCalls(kind, node, functions, names)
+  if (writeOfCalls) return { ...writeOfCalls, ...ofCalls }
+  switch (kind) {
+    case 'SelectStmt':
+      return planSelect(node, text, names, ofCalls)
+    case 'InsertStmt':
+      return planWrite('insert', statement, text, names)
+    case 'UpdateStmt':
+      return planWrite('update', statement, text, names)
+    case 'DeleteStmt':
+      return planWrite('delete', statement, text, names)
+    case 'MergeStmt':
+    case 'CopyStmt':
+    case 'TruncateStmt':
+      if (kind === 'CopyStmt' && !node.is_from) return { kind: 'none' }
+      return { kind: 'unknownWrite', tables: ofRows(writtenTables(statement, names)), schemaChange: false }
+    case 'VariableSetStmt': {
+      const role = roleChangeOf(node)
+      return { kind: 'session', settings: settingsChangeOf(node), ...(role && { role }) }
+    }
+    case 'DiscardStmt': {
+      const settings: SettingsChange = node.target === 'DISCARD_ALL' ? { scope: 'reset' } : ANY_SETTINGS
+      return { kind: 'unknownWrite', tables: 'all', schemaChange: true, settings, role: UNKNOWN_ROLE }
+    }
+    case 'VariableShowStmt':
+    case 'ListenStmt':
+    case 'UnlistenStmt':
+    case 'NotifyStmt':
+    case 'DeallocateStmt':
+    case 'DeclareCursorStmt':
+    case 'FetchStmt':
+    case 'ClosePortalStmt':
+    case 'LockStmt':
+      return { kind: 'none' }
+    case 'ExplainStmt':
+      return planExplain(node, names)
+    default:
+      // Schema changes, `CALL`, `DO`, `EXECUTE`, `REFRESH MATERIALIZED VIEW`, ...: anything may have changed.
+      return { kind: 'unknownWrite', tables: 'all', schemaChange: true, ...sessionSetBy(kind) }
+  }
+}
+
+/** A statement writing through what it calls: a function of the app's that writes, a writing CTE, or `set_config()`,
+ *  which may set settings; `undefined` for any other. */
+function writeThroughCalls(kind: string, node: Node, functions: string[], names: Names): UnknownWritePlan | undefined {
+  const { catalog } = names
+  const writingCte = ((node.withClause?.ctes ?? []) as Node[]).some((c) => !c.CommonTableExpr.ctequery.SelectStmt)
+  // A read writes what the functions of the app's it calls write (`writesOfCalls()`). Any other statement
+  // calling a writing function may write any table.
+  const read = kind === 'SelectStmt' && !node.intoClause && !writingCte
+  const anyWriter = functions.some((name) => catalog.writingFunctions.has(name))
+  let written: TableSet = new Set()
+  if (read) written = writesOfCalls(node, catalog)
+  else if (anyWriter) written = 'all'
+  const writing = written === 'all' || written.size > 0
+  const setConfigs = setConfigsOf(node)
+  if (!writing && !writingCte && setConfigs.length === 0) return undefined
+  const tables = writing ? written : writtenTables({ [kind]: node }, names)
+  return {
+    kind: 'unknownWrite',
+    tables: DATA_STATEMENTS.has(kind) ? ofRows(tables) : 'all',
+    schemaChange: false,
+    ...(setConfigs.length > 0 ? { setConfigs } : {}),
+  }
+}
+
+/** A `SELECT`, which writes with `INTO`, or through a function a view or a policy it reads calls. */
+function planSelect(
+  node: Node,
+  text: string | undefined,
+  names: Names,
+  ofCalls: { role?: RoleChange; settings?: SettingsChange },
+): Plan {
+  if (node.intoClause) return { kind: 'unknownWrite', tables: 'all', schemaChange: true }
+  const read = planRead(node, text, names.catalog, names.searchPath)
+  // A view or a policy it reads may call a function that writes: the read writes what that writes, as a call of
+  // it in the statement does. Like a trigger's, such a function's role or settings don't count.
+  const writes = writesReached(read.shape, names.catalog)
+  if (writes) return { kind: 'unknownWrite', tables: ofRows(writes), schemaChange: false, ...ofCalls }
+  return { ...read, ...ofCalls }
+}
+
+/** An `EXPLAIN`, which runs its statement with `ANALYZE` only. */
+function planExplain(node: Node, names: Names): Plan {
+  const analyze = ((node.options ?? []) as Node[]).findLast((o) => o.DefElem?.defname === 'analyze')
+  return analyze && !isOff(analyze.DefElem.arg) ? planOne(node.query, undefined, names) : { kind: 'none' }
+}
+
+/** Whether an option's value is false, as Postgres reads a Boolean option (`false`, `off`, `0`); none is true. */
+function isOff(value: Node | undefined): boolean {
+  if (value?.Integer) return !value.Integer.ival
+  const text = value?.String?.sval?.toLowerCase()
+  return text === 'false' || text === 'off'
+}
+
+function planTransaction(node: Node): Plan {
+  const savepoint = node.savepoint_name as string
+  switch (node.kind) {
+    case 'TRANS_STMT_BEGIN':
+    case 'TRANS_STMT_START':
+      return { kind: 'transaction', action: 'begin' }
+    case 'TRANS_STMT_COMMIT':
+      return { kind: 'transaction', action: 'commit', chain: node.chain === true }
+    case 'TRANS_STMT_ROLLBACK':
+      return { kind: 'transaction', action: 'rollback', chain: node.chain === true }
+    case 'TRANS_STMT_SAVEPOINT':
+      return { kind: 'transaction', action: 'savepoint', savepoint }
+    case 'TRANS_STMT_RELEASE':
+      return { kind: 'transaction', action: 'release', savepoint }
+    case 'TRANS_STMT_ROLLBACK_TO':
+      return { kind: 'transaction', action: 'rollbackTo', savepoint }
+    default:
+      // Two-phase commit: the transaction may commit from another session, later.
+      return { kind: 'unknownWrite', tables: 'all', schemaChange: false }
+  }
+}

@@ -4,10 +4,11 @@ export type { D1 }
 import type { Rows } from '../../core/vocabulary.js'
 import { assert, assertUsage } from '../../util/assert.js'
 import { readsFirst, runFollowUps, sendOrFail, settleUnavailable } from '../../engine/followUps.js'
-import type { FollowUp, LiveDatabase, AppStatement, Positional } from '../../engine/liveDatabase.js'
+import type { LiveDatabase } from '../../engine/liveDatabase.js'
 import { currentQuery } from '../../engine/liveQuery.js'
-import { batchCommitted, batched, batchFailed } from './batch.js'
+import type { AppStatement, FollowUp, Positional } from '../../engine/statement.js'
 import { hiddenNames, takeHiddenValues } from '../hiddenColumns.js'
+import { batchCommitted, batched, batchFailed } from './batch.js'
 
 // The parts of a D1 binding used here, so that `@cloudflare/workers-types` stays the app's dependency.
 type D1Result = { results: unknown[] }

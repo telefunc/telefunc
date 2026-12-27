@@ -1,8 +1,9 @@
 export { readyThrough, runOn, sendAsWritten, sent }
 
 import { readsFirst, runFollowUps, sendOrFail, settleUnavailable } from '../../../engine/followUps.js'
-import type { AppStatement, LiveDatabase } from '../../../engine/liveDatabase.js'
+import type { LiveDatabase } from '../../../engine/liveDatabase.js'
 import { assert } from '../../../util/assert.js'
+import type { AppStatement } from '../../../engine/statement.js'
 import type { InStatement, ResultSet } from './api.js'
 import { answerOf, arraysThrough, type Answer } from './results.js'
 import { ownOf, type Planned } from './statement.js'

@@ -8,8 +8,9 @@ import type { TableSet } from '../../../core/vocabulary.js'
 import { assert } from '../../../util/assert.js'
 import { SQLITE } from '../dialect.js'
 import { SQLITE_CONSTANTS } from '../functions.js'
-import { AGGREGATES, CannotLower, Lowering, variant, writeTarget } from '../lower.js'
+import { AGGREGATES, Lowering } from '../lower.js'
 import { parseSqlite, type Ast } from '../parser.js'
+import { CannotLower, variant, writeTarget } from '../ast.js'
 import type { CatalogRow } from './query.js'
 import {
   definitionOf,
@@ -113,7 +114,9 @@ function catalogOf(answer: string, changeLog: boolean): Catalog {
     // A table-valued function is called in a FROM only.
     setReturningFunctions: new Set(),
     // By the names the lowering calls them, too.
-    aggregates: new Set((row.aggregates ?? BUILT_IN_AGGREGATES).flatMap((name) => [name, AGGREGATES[name] ?? name])),
+    aggregates: new Set(
+      (row.aggregates ?? BUILT_IN_AGGREGATES).flatMap((name) => [name, AGGREGATES.get(name) ?? name]),
+    ),
     defaultSearchPath: ['main'],
     domainBases: () => [],
     find(table, searchPath) {

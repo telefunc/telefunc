@@ -2,13 +2,14 @@ export { capturePglite, isPglite }
 export type { Pglite }
 
 import type { Rows } from '../../core/vocabulary.js'
-import type { LiveDatabase, AppStatement } from '../../engine/liveDatabase.js'
+import type { LiveDatabase } from '../../engine/liveDatabase.js'
 import { runFollowUps, sendOrFail, settleUnavailable } from '../../engine/followUps.js'
 import { copyRows } from '../../engine/sharedReads.js'
-import { inOneTransaction, runInOrder, sendWithBeforeCommit } from './beforeCommit.js'
+import type { AppStatement } from '../../engine/statement.js'
 import { takeHiddenFields, takeHiddenValues } from '../hiddenColumns.js'
-import { answered, plannedToSend } from './pgAsync.js'
 import { Turns } from '../turns.js'
+import { inOneTransaction, runInOrder, sendWithBeforeCommit } from './beforeCommit.js'
+import { answered, plannedToSend } from './pgAsync.js'
 
 // The parts of PGlite used here, so that `@electric-sql/pglite` stays the app's dependency.
 type Results = { rows: unknown[]; fields: { name: string }[]; [key: string]: unknown }
@@ -25,10 +26,6 @@ type Pglite = Executor & {
   /** Its database runs: from then on, until `waitReady` resolves, it runs statements of its own. */
   ready: boolean
 }
-/** A captured database. `transaction`: PGlite's own, which holds the database while a statement and ours run in a
- *  transaction of ours. `turns`: a call through one of its executors starts once the one before it ended. */
-type Captured = { connection: Pglite; live: LiveDatabase; transaction: TransactionOf; turns: Turns }
-
 /** `waitReady` tells it apart from the SQLite clients, which have `transaction` and `exec` too. */
 function isPglite(client: object): client is Pglite {
   return 'waitReady' in client && 'transaction' in client && 'exec' in client
@@ -36,46 +33,9 @@ function isPglite(client: object): client is Pglite {
 
 /** Captures every statement of a PGlite database. It has one session, so it is the connection. */
 function capturePglite(pglite: Pglite, live: LiveDatabase): void {
-  const transaction: TransactionOf = pglite.transaction.bind(pglite)
-  // A transaction holds the database: `pglite.query()` waits for it, its own statements don't.
-  const turns = new Turns()
-  const captured: Captured = { connection: pglite, live, transaction, turns }
-  const ready = captureExecutor(pglite, startingStatements(pglite), captured)
-  // PGlite sends its own `BEGIN` and `COMMIT`, past `query()`.
-  const session = live.session(pglite)
-  pglite.transaction = <T>(callback: (tx: Transaction) => Promise<T>): Promise<T> =>
-    turns.take(pglite, () => runTransaction(callback))
-  async function runTransaction<T>(callback: (tx: Transaction) => Promise<T>): Promise<T> {
-    await ready()
-    let commit: AppStatement | undefined
-    let result: T
-    try {
-      result = await transaction(async (tx) => {
-        const query = tx.query.bind(tx)
-        let rolledBack = false
-        session.begin()
-        captureExecutor(tx, () => false, captured)
-        const rollback = tx.rollback.bind(tx)
-        tx.rollback = async () => {
-          await rollback()
-          rolledBack = true
-          session.rollback()
-        }
-        const result = await callback(tx)
-        if (rolledBack) return result
-        // PGlite commits once this returns.
-        commit = live.statementFor(pglite, 'COMMIT', [])
-        await runInOrder(commit.beforeCommit?.queries ?? [], oursThrough(query))
-        return result
-      })
-    } catch (err) {
-      if (commit) settleUnavailable(commit.failed())
-      else session.rollback()
-      throw err
-    }
-    if (commit) settleUnavailable(commit.succeeded([]))
-    return result
-  }
+  const captured = new CapturedDatabase(pglite, live)
+  const own = captured.capture(pglite, startingStatements(pglite))
+  pglite.transaction = (callback) => captured.runTransaction(callback, own)
 }
 
 const ARRAYS: QueryOptions = { rowMode: 'array' }
@@ -97,45 +57,120 @@ function startingStatements(pglite: Pglite): () => boolean {
   return () => starting && pglite.ready
 }
 
-/** Returns how to load what capturing needs, through `executor`'s own `query()`. `isStarting`: the statement is one
- *  PGlite runs while it starts, sent as it is (ours wait for it to have started). */
-function captureExecutor(executor: Executor, isStarting: () => boolean, captured: Captured): () => Promise<void> {
-  const { connection, live, transaction, turns } = captured
-  const query = executor.query.bind(executor)
-  const exec = executor.exec.bind(executor)
-  const ready = async () => {
+class CapturedDatabase {
+  readonly pglite: Pglite
+  readonly live: LiveDatabase
+  /** PGlite's own, which holds the database while a statement and ours run in a transaction of ours: `pglite.query()`
+   *  waits for it, its own statements don't. */
+  readonly transaction: TransactionOf
+  /** A call through one of its executors starts once the one before it ended. */
+  readonly turns = new Turns()
+
+  constructor(pglite: Pglite, live: LiveDatabase) {
+    this.pglite = pglite
+    this.live = live
+    this.transaction = pglite.transaction.bind(pglite)
+  }
+
+  /** Captures the statements sent through `executor`: the database, or a transaction. */
+  capture(executor: Executor, isStarting: () => boolean): CapturedExecutor {
+    const own = new CapturedExecutor(executor, this)
+    const { query, exec } = own
+    executor.query = (text, params = [], options) => {
+      if (isStarting()) return query(text, params, options)
+      return this.turns.take(executor, (planned) => own.runQuery(text, params, options, planned))
+    }
+    executor.exec = (text, options) => {
+      if (isStarting()) return exec(text, options)
+      return this.turns.take(executor, () => own.runExec(text, options))
+    }
+    return own
+  }
+
+  /** `pglite.transaction()`: PGlite sends its own `BEGIN` and `COMMIT`, past `query()`. */
+  runTransaction<T>(callback: (tx: Transaction) => Promise<T>, own: CapturedExecutor): Promise<T> {
+    return this.turns.take(this.pglite, async () => {
+      await own.ready()
+      const session = this.live.session(this.pglite)
+      let commit: AppStatement | undefined
+      let result: T
+      try {
+        result = await this.transaction(async (tx) => {
+          const rollback = tx.rollback.bind(tx)
+          let rolledBack = false
+          session.begin()
+          const { query } = this.capture(tx, () => false)
+          tx.rollback = async () => {
+            await rollback()
+            rolledBack = true
+            session.rollback()
+          }
+          const result = await callback(tx)
+          if (rolledBack) return result
+          // PGlite commits once this returns.
+          commit = this.live.statementFor(this.pglite, 'COMMIT', [])
+          await runInOrder(commit.beforeCommit?.queries ?? [], oursThrough(query))
+          return result
+        })
+      } catch (err) {
+        if (commit) settleUnavailable(commit.failed())
+        else session.rollback()
+        throw err
+      }
+      if (commit) settleUnavailable(commit.succeeded([]))
+      return result
+    })
+  }
+}
+
+/** What sends statements to a captured database: itself, or a transaction. */
+class CapturedExecutor {
+  /** Its own methods, as PGlite made them. */
+  readonly query: Executor['query']
+  readonly exec: Executor['exec']
+  private readonly database: CapturedDatabase
+
+  constructor(executor: Executor, database: CapturedDatabase) {
+    this.query = executor.query.bind(executor)
+    this.exec = executor.exec.bind(executor)
+    this.database = database
+  }
+
+  /** Loads what capturing needs, unless loaded. */
+  readonly ready = async (): Promise<void> => {
+    const { pglite, live } = this.database
     if (live.isReady()) return
     // A database just created starts first; once its database runs, its `query()` doesn't wait for the rest.
-    if (!connection.ready) await connection.waitReady
-    await live.ready(connection, arrays)
+    if (!pglite.ready) await pglite.waitReady
+    await live.ready(pglite, this.arrays)
   }
+
   /** Queued on the database now: it runs before anything the caller sends next. */
-  const arrays = async (text: string, values: unknown[]) => (await query(text, values, ARRAYS)).rows as Rows
-  executor.query = (text, params = [], options) => {
-    if (isStarting()) return query(text, params, options)
-    return turns.take(executor, (planned) => runQuery(text, params, options, planned))
-  }
-  async function runQuery(
+  private readonly arrays = async (text: string, values: unknown[]) =>
+    (await this.query(text, values, ARRAYS)).rows as Rows
+
+  async runQuery(
     text: string,
     params: unknown[],
     options: QueryOptions | undefined,
     planned: (statement: AppStatement) => void,
   ): Promise<Results> {
-    await ready()
+    await this.ready()
+    const { pglite, live } = this.database
     // Other options (parsers, serializers) make rows only this caller can be given.
-    const rowForm =
-      Object.keys(options ?? {}).every((key) => key === 'rowMode') && `pglite:${options?.rowMode ?? 'object'}`
+    const isShareable = Object.keys(options ?? {}).every((key) => key === 'rowMode')
+    const sharing = isShareable ? { rowForm: `pglite:${options?.rowMode ?? 'object'}` } : undefined
     const plan = () => {
-      const statement = live.statementFor(connection, text, params, { sharing: rowForm ? { rowForm } : undefined })
+      const statement = live.statementFor(pglite, text, params, { sharing })
       planned(statement)
       return statement
     }
-    const toSend = await plannedToSend(plan, arrays, ready)
+    const toSend = await plannedToSend(plan, this.arrays, this.ready)
     if (toSend.kind === 'joined') return toSend.result as Results
     const sent = toSend.statement
-    const result = await sendOrFail(sent, () => withBeforeCommit(sent, (send) => send(sent.text, params, options)))
+    const result = await sendOrFail(sent, () => this.send(sent, (query) => query(sent.text, params, options)))
     const hidden = takeHiddenFields(result.fields, sent)
-    void runFollowUps(sent.succeeded(takeHiddenValues(result.rows, hidden, options?.rowMode === 'array')), arrays)
+    void runFollowUps(sent.succeeded(takeHiddenValues(result.rows, hidden, options?.rowMode === 'array')), this.arrays)
     if (!sent.returnsRows) result.rows.length = 0
     answered(sent, result, (r) => {
       const rows = copyRows(r.rows)
@@ -143,38 +178,32 @@ function captureExecutor(executor: Executor, isStarting: () => boolean, captured
     })
     return result
   }
-  executor.exec = (text, options) => {
-    if (isStarting()) return exec(text, options)
-    return turns.take(executor, () => runExec(text, options))
-  }
-  async function runExec(text: string, options: unknown): Promise<Results[]> {
-    await ready()
+
+  async runExec(text: string, options: unknown): Promise<Results[]> {
+    await this.ready()
+    const { pglite, live } = this.database
     const steps = live.split(text, 'oneTransaction')
     if (steps)
-      return inOneTransaction(live, connection, steps, (step) => runQuery(step, [], options as QueryOptions, () => {}))
+      return inOneTransaction(live, pglite, steps, (step) => this.runQuery(step, [], options as QueryOptions, () => {}))
     // Several statements, possibly: run as written, and count every write as a change to its whole table.
-    const statement = live.statementFor(connection, text, [], { rewrite: false })
-    const results = await sendOrFail(statement, () => exec(text, options))
+    const statement = live.statementFor(pglite, text, [], { rewrite: false })
+    const results = await sendOrFail(statement, () => this.exec(text, options))
     settleUnavailable(statement.succeeded([]))
     return results
   }
+
   /** Sends `statement` through `send` with the queries of ours its commit needs (`AppStatement.beforeCommit`). */
-  function withBeforeCommit(
-    statement: AppStatement,
-    send: (query: Executor['query']) => Promise<Results>,
-  ): Promise<Results> {
+  private send(statement: AppStatement, send: (query: Executor['query']) => Promise<Results>): Promise<Results> {
     if (!statement.beforeCommit?.ownTransaction)
-      return sendWithBeforeCommit(statement, () => send(query), oursThrough(query))
+      return sendWithBeforeCommit(statement, () => send(this.query), oursThrough(this.query))
     const { queries } = statement.beforeCommit
-    return transaction(async (tx) => {
-      const txQuery = tx.query.bind(tx)
-      const result = await send(txQuery)
-      await runInOrder(queries, oursThrough(txQuery))
+    return this.database.transaction(async (tx) => {
+      const query = tx.query.bind(tx)
+      const result = await send(query)
+      await runInOrder(queries, oursThrough(query))
       return result
     })
   }
-
-  return ready
 }
 
 /** Sends a query of ours through `query`: its rows, as arrays of text. */

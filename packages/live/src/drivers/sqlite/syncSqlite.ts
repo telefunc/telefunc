@@ -3,8 +3,9 @@ export type { RowsKind, TransactionFunction }
 
 import type { Rows } from '../../core/vocabulary.js'
 import { assert, assertUsage } from '../../util/assert.js'
-import type { FollowUp, LiveDatabase, AppStatement } from '../../engine/liveDatabase.js'
-import { paramValues } from '../../dialects/sqlite/dialect.js'
+import type { LiveDatabase } from '../../engine/liveDatabase.js'
+import { paramValues } from '../../dialects/sqlite/tokens.js'
+import type { AppStatement, FollowUp } from '../../engine/statement.js'
 import { hiddenNames, keepHiddenValues, takeHiddenValues } from '../hiddenColumns.js'
 
 /** A SQLite driver that answers at once on its one connection (better-sqlite3, bun:sqlite), as its capture sees it. */

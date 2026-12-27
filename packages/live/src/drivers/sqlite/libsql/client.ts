@@ -1,8 +1,9 @@
 export { captureLibsql }
 
 import { readsFirst, runFollowUps, sendOrFail, settleUnavailable } from '../../../engine/followUps.js'
-import type { AppStatement, LiveDatabase } from '../../../engine/liveDatabase.js'
+import type { LiveDatabase } from '../../../engine/liveDatabase.js'
 import { assert } from '../../../util/assert.js'
+import type { AppStatement } from '../../../engine/statement.js'
 import { Turns } from '../../turns.js'
 import { batchCommitted, batched, batchFailed } from '../batch.js'
 import { isRemote, type BatchStatement, type InStatement, type Libsql, type ResultSet } from './api.js'

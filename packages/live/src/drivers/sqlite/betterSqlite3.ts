@@ -2,7 +2,7 @@ export { captureBetterSqlite3, isBetterSqlite3 }
 export type { BetterSqlite3 }
 
 import type { Rows } from '../../core/vocabulary.js'
-import { planPragma } from '../../dialects/sqlite/plan.js'
+import { planPragma } from '../../dialects/sqlite/plan/planPragma.js'
 import type { LiveDatabase } from '../../engine/liveDatabase.js'
 import { captureSyncSqlite, type RowsKind, type TransactionFunction } from './syncSqlite.js'
 

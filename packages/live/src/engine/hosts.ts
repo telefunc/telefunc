@@ -1,0 +1,96 @@
+export { Hosts }
+
+import type { BroadcastTransport } from 'telefunc'
+import { hostLocal } from 'telefunc/__internal'
+import type { Catalog } from '../core/catalog.js'
+import type { Change } from '../core/vocabulary.js'
+import { ChangeFeed, type Watching } from '../feed/changeFeed.js'
+import type { ReadShape } from '../match/readShape.js'
+import { Router } from '../match/router.js'
+import { withoutCurrentQuery } from './liveQuery.js'
+import type { Schema } from './schema.js'
+import { SharedReads } from './sharedReads.js'
+
+/** A host's part of a database: one per process, one per session Durable Object on Cloudflare. What a host does on
+ *  I/O, it does itself: workerd lets no Durable Object use the I/O of another (the WebSocket a stale signal goes out
+ *  on), and a load another one started never settles once that one is reset. */
+type Host = {
+  /** Its live reads. */
+  router: Router
+  /** The reads running that others join. */
+  shared: SharedReads
+  feed: ChangeFeed | undefined
+  /** The catalog it loads, the generation it started in, and whether the connection loading it had the settings
+   *  sessions start with. */
+  loadingCatalog:
+    | { generation: number; catalog: Promise<Catalog>; asSessionsStart: boolean; awaitsPool: boolean }
+    | undefined
+}
+
+/** Tells the live reads of a database of its changes: those of this host, and through its feed those of the others. */
+class Hosts {
+  /** Brings a copy of the database here to what the other hosts committed so far (`LiveDatabase.readsCopy()`). */
+  catchUp: (() => Promise<void>) | undefined
+  private readonly schema: Schema
+  private readonly transport: BroadcastTransport | undefined
+  private readonly channel: () => string
+  private readonly key = Symbol('@telefunc/live host')
+
+  /** `channel`: the name the database's changes go to the other hosts under, once the catalog loaded. */
+  constructor(schema: Schema, transport: BroadcastTransport | undefined, channel: () => string) {
+    this.schema = schema
+    this.transport = transport
+    this.channel = channel
+  }
+
+  current(): Host {
+    return hostLocal(this.key, () => ({
+      router: new Router(),
+      shared: new SharedReads(),
+      feed: undefined,
+      loadingCatalog: undefined,
+    }))
+  }
+
+  /** `committed`: changes a connection of this host committed; `generation`: of the oldest schema one was planned
+   *  with. */
+  announce(committed: Change[], generation: number): void {
+    if (committed.length === 0) return
+    let changes = committed
+    // The schema changed before they committed: their tables may be others now, which the reads made since watch.
+    if (generation !== this.schema.generation)
+      changes = [{ table: '*', kind: 'unknown' }, ...committed.filter((change) => change.kind === 'schema')]
+    const host = this.current()
+    this.changed(host, changes)
+    this.feedOf(host).publish(changes)
+  }
+
+  /** What listens to the other hosts' changes to the tables `shape` reads, on each call (`ChangeFeed.watch()`): a
+   *  row's change goes to its table only, a change to any row of any table to `*`. */
+  listenerOf({ aliases, alsoReads }: ReadShape): () => Watching {
+    const tables =
+      alsoReads === 'all'
+        ? this.schema.loaded().catalog.tables.keys()
+        : [...aliases.map((alias) => alias.table.id), ...alsoReads]
+    const channels = new Set(['*', ...tables])
+    const feed = this.feedOf(this.current())
+    return () => withoutCurrentQuery(() => feed.watch(channels))
+  }
+
+  private feedOf(host: Host): ChangeFeed {
+    host.feed ??= new ChangeFeed(this.transport, this.channel(), (changes) => void this.changedRemotely(host, changes))
+    return host.feed
+  }
+
+  /** Changes another host committed, told once a read here gets them. */
+  private async changedRemotely(host: Host, changes: Change[]): Promise<void> {
+    if (this.catchUp) await this.catchUp()
+    this.changed(host, changes)
+  }
+
+  /** A schema change, whoever made it, makes this host load the catalog again. */
+  private changed(host: Host, changes: Change[]): void {
+    if (changes.some((change) => change.kind === 'schema')) this.schema.forget()
+    for (const change of changes) host.router.route(change)
+  }
+}

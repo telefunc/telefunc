@@ -1,9 +1,10 @@
 export { liveDatabaseOf, sameDatabase, isClientOf, driver, targets }
 export type { Driver }
 
-import { LiveDatabase, type Engine, type LiveOptions } from '../engine/liveDatabase.js'
+import { LiveDatabase, type LiveOptions } from '../engine/liveDatabase.js'
 import { assertUsage } from '../util/assert.js'
 import { processWide } from '../util/processWide.js'
+import type { Engine } from '../engine/engine.js'
 
 type Known = { live: LiveDatabase; options: LiveOptions }
 

@@ -2,9 +2,9 @@ export { definitionOf, declaredCollation, keysOf, wordsOf, wordsAfter }
 export type { Definition, Key }
 
 import { foldAscii } from '../../../core/collation.js'
-import { tokensOf } from '../dialect.js'
-import { identifier, objectName } from '../lower.js'
 import { parseSqlite, type Ast } from '../parser.js'
+import { identifier, objectName } from '../ast.js'
+import { tokensOf } from '../tokens.js'
 import type { CatalogRow } from './query.js'
 
 /** The collation of `column`; `undefined` when the definition can't be read. */

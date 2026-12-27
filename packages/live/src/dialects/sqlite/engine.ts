@@ -1,17 +1,17 @@
 export { LOGGED_SQLITE_ENGINE, RETURNING_SQLITE_ENGINE, LIBSQL_SERVER_ENGINE, D1_ENGINE }
 
-import type { Engine } from '../../engine/liveDatabase.js'
+import type { Engine } from '../../engine/engine.js'
 import { catalogOf } from './catalog/catalogOf.js'
 import { catalogQuery } from './catalog/query.js'
 import { CHANGE_COUNT, CHANGE_LOG_TRIGGERS, changeLogSetup, changesOfLog, READ_CHANGES } from './changeLog.js'
 import { splitSqlite } from './parser.js'
-import { planSqlite } from './plan.js'
+import { planStatement } from './plan/planStatement.js'
 
 /** SQLite whose writes give their rows through a `RETURNING` of ours: its statements run on connections the capture
  *  can't hold (a libSQL client's pool). */
 const RETURNING_SQLITE_ENGINE: Engine = {
   loadCatalog: async (query) => catalogOf(await query(catalogQuery(true)), false),
-  plan: planSqlite,
+  plan: planStatement,
   split: splitSqlite,
   failureAbortsTransaction: false,
 }
@@ -43,7 +43,7 @@ const LOGGED_SQLITE_ENGINE: Engine = {
     read: READ_CHANGES,
     changesOf: changesOfLog,
   },
-  plan: planSqlite,
+  plan: planStatement,
   split: splitSqlite,
   failureAbortsTransaction: false,
 }

@@ -2,7 +2,7 @@ export { answered, plannedToSend }
 
 import type { Rows } from '../../core/vocabulary.js'
 import { runFollowUps } from '../../engine/followUps.js'
-import type { AppStatement } from '../../engine/liveDatabase.js'
+import type { AppStatement } from '../../engine/statement.js'
 
 /** A statement of the app's on an async Postgres driver (pg, postgres.js, PGlite), planned by `plan()` until it is one
  *  to send: `joined` when an identical read running gave its result instead. A statement asking its connection's role

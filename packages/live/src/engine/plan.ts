@@ -1,35 +1,11 @@
-export {
-  planRead,
-  plansOf,
-  writesReached,
-  ofRows,
-  setConfigsChange,
-  namesHiddenColumns,
-  READS_EVERYTHING,
-  ROLE_SETTINGS,
-  UNKNOWN_ROLE,
-}
-export type {
-  Plan,
-  ReadPlan,
-  WritePlan,
-  PositionalWrite,
-  TransactionPlan,
-  UnknownWritePlan,
-  ChangedTables,
-  RoleChange,
-  SearchPath,
-  SettingsChange,
-  SetConfig,
-  Argument,
-}
+export { plansOf, ofRows, READS_EVERYTHING }
+export type { Plan, ReadPlan, WritePlan, PositionalWrite, TransactionPlan, UnknownWritePlan, ChangedTables }
 
-import { callsVolatile, union, type Catalog, type Table } from '../core/catalog.js'
+import type { Table } from '../core/catalog.js'
 import type { Cascade } from '../core/effects.js'
-import { walk, type Node } from '../core/tree.js'
-import { HIDDEN_PREFIX, type TableSet } from '../core/vocabulary.js'
-import { instrument } from '../match/instrument.js'
-import { analyzeRead, type ReadShape } from '../match/readShape.js'
+import type { TableSet } from '../core/vocabulary.js'
+import type { ReadShape } from '../match/readShape.js'
+import type { RoleChange, SetConfig, SettingsChange } from './sessionSettings.js'
 
 /** `chain`: a `COMMIT` or `ROLLBACK` `AND CHAIN`, which starts the next transaction at once. */
 type TransactionPlan =
@@ -132,105 +108,8 @@ type Plan =
    *  change besides. */
   | { kind: 'logged'; tables: ChangedTables; also: ChangedTables }
 
-/**
- * How a statement changes its session's role (`Plan.role`):
- * - `set`: to the role `SET [LOCAL] ROLE` names.
- * - `unknown`: to a role it doesn't name: a function of the app's, `DO`, `CALL`, `set_config()` of the role,
- *   `RESET ROLE`, `SET ROLE NONE`, `SESSION AUTHORIZATION`, `RESET ALL`, `DISCARD`.
- */
-type RoleChange = { kind: 'set'; role: string; local: boolean } | { kind: 'unknown' }
-
-/** A `search_path` as a session's statements set it: as sessions start (`default`), the schemas it names, or one the
- *  text doesn't tell (`unknown`). */
-type SearchPath = 'default' | 'unknown' | readonly string[]
-
-/** How a statement changes its session's settings: until its transaction ends (`local`), for good (`session`), back to
- *  how sessions start (`reset`: `RESET ALL`, `DISCARD ALL`), or how sessions start from now on (`start`: `ALTER ROLE …
- *  SET`), which makes the database's sessions differ for good. `searchPath`: the `search_path` it sets, if it does. */
-type SettingsChange = { scope: 'local' | 'session' | 'reset' | 'start'; searchPath?: SearchPath }
-
-/** An argument of a call: written out, a parameter (its index in the values), or an expression the text doesn't tell
- *  the value of. */
-type Argument =
-  | { kind: 'constant'; value: string | boolean | null }
-  | { kind: 'param'; index: number }
-  | { kind: 'expression' }
-
-/** A `set_config(name, value, local)` call. */
-type SetConfig = { name: Argument; local: Argument }
-
-const UNKNOWN_ROLE: RoleChange = { kind: 'unknown' }
-/** The settings naming a session's role. */
-const ROLE_SETTINGS = new Set(['role', 'session_authorization'])
-
 /** A read of every table, whose result can't be bounded. */
 const READS_EVERYTHING: ReadShape = { aliases: [], alsoReads: 'all', hiddenColumns: [], operands: [] }
-
-function planRead(
-  select: Node,
-  text: string | undefined,
-  catalog: Catalog,
-  searchPath: readonly string[] | undefined,
-): ReadPlan {
-  const shape = instrument(analyzeRead(select, { catalog, searchPath, text }))
-  const shareable = !callsVolatile(select, catalog) && !reachesVolatile(shape, catalog) && !samplesAnew(select)
-  const tables = shape.aliases.map((alias) => alias.table)
-  if (shape.hiddenColumns.length === 0 || !text || namesHiddenColumns(text, tables))
-    return { kind: 'read', shape, liveText: undefined, shareable }
-  const { dialect } = catalog
-  const splices = shape.hiddenAt ?? [
-    // `SELECT FROM t` has no list to append to.
-    { from: select.targetList && dialect.topLevelFrom(text), columns: shape.hiddenColumns.map((c) => c.expression) },
-  ]
-  const placed: { from: number; columns: string[] }[] = []
-  for (const { from, columns } of splices) {
-    if (from === undefined) return { kind: 'read', shape, liveText: undefined, shareable }
-    placed.push({ from, columns })
-  }
-  let liveText = text
-  // From the last: a splice leaves the byte offsets before it as they were.
-  for (const { from, columns } of placed.toSorted((a, b) => b.from - a.from)) {
-    const hidden = columns.map((expression, i) => `${expression} AS "${HIDDEN_PREFIX}${i}"`)
-    liveText = dialect.insertAt(liveText, from, `, ${hidden.join(', ')} `)
-  }
-  return { kind: 'read', shape, liveText, shareable }
-}
-
-/** Whether a statement's own columns may have the names of the hidden columns it would be sent with: its text names
- *  one (`v AS "__live_0"`), or a table it reads has one (`*`). A row holds one value per name: ours would take theirs. */
-function namesHiddenColumns(text: string, tables: readonly Table[]): boolean {
-  if (text.toLowerCase().includes(HIDDEN_PREFIX)) return true
-  return tables.some((table) => table.columns.some((column) => column.name.startsWith(HIDDEN_PREFIX)))
-}
-
-/** The tables a read reaches: its own and those its views and policies read, or every table when what it reads isn't
- *  known. */
-function tablesReached(shape: ReadShape, catalog: Catalog): Table[] {
-  if (shape.alsoReads === 'all') return [...catalog.tables.values()]
-  const reached = [...shape.aliases.map((alias) => alias.table.id), ...shape.alsoReads]
-  return reached.flatMap((id) => catalog.tables.get(id) ?? [])
-}
-
-/** Whether a read samples a table without `REPEATABLE`: two runs may keep different rows. */
-function samplesAnew(select: Node): boolean {
-  let anew = false
-  walk(select, (key, value) => {
-    if (key === 'RangeTableSample' && !value.repeatable) anew = true
-  })
-  return anew
-}
-
-/** Whether a read may call a volatile function through what it reads: a view or a policy calling one (`Table.volatile`). */
-function reachesVolatile(shape: ReadShape, catalog: Catalog): boolean {
-  return tablesReached(shape, catalog).some((table) => table.volatile)
-}
-
-/** What a read writes through what it reads: a view or a policy calling a volatile function that writes
- *  (`Table.writes`). */
-function writesReached(shape: ReadShape, catalog: Catalog): TableSet | undefined {
-  const writes = tablesReached(shape, catalog).flatMap((table) => table.writes ?? [])
-  return writes.length > 0 ? union(writes) : undefined
-}
 
 /** The statements of `plan`: those of a text of several, or itself. */
 function plansOf(plan: Plan): Plan[] {
@@ -240,31 +119,4 @@ function plansOf(plan: Plan): Plan[] {
 /** What a statement that changes rows only may change: `'unnamed'` for every table. */
 function ofRows(tables: TableSet): ChangedTables {
   return tables === 'all' ? 'unnamed' : tables
-}
-
-/** How a statement's `set_config()` calls, given `values`, change its session: its role to one they don't name when
- *  one may set it, and its settings, the `search_path` among them when one may set it. */
-function setConfigsChange(
-  setConfigs: SetConfig[],
-  values: readonly unknown[],
-): { role?: RoleChange; settings: SettingsChange } {
-  const names = setConfigs.map((call) => valueOf(call.name, values))
-  const setsRole = names.some((name) => typeof name !== 'string' || ROLE_SETTINGS.has(name.toLowerCase()))
-  const setsPath = names.some((name) => typeof name !== 'string' || name.toLowerCase() === 'search_path')
-  // `set_config(…, true)` lasts until the transaction ends; any other, for good.
-  const local = setConfigs.every((call) => valueOf(call.local, values) === true)
-  const settings: SettingsChange = { scope: local ? 'local' : 'session', ...(setsPath && { searchPath: 'unknown' }) }
-  return { ...(setsRole && { role: UNKNOWN_ROLE }), settings }
-}
-
-/** What `argument` is bound to; `undefined` when the text doesn't tell. */
-function valueOf(argument: Argument, values: readonly unknown[]): unknown {
-  switch (argument.kind) {
-    case 'constant':
-      return argument.value
-    case 'param':
-      return values[argument.index]
-    case 'expression':
-      return undefined
-  }
 }

@@ -1,0 +1,78 @@
+export { ANY_SETTINGS, roleChangeOf, sessionSetBy, setConfigsOf, settingsChangeOf }
+
+import { names, walk, type Node } from '../../../core/tree.js'
+import {
+  ROLE_SETTINGS,
+  UNKNOWN_ROLE,
+  type Argument,
+  type RoleChange,
+  type SearchPath,
+  type SetConfig,
+  type SettingsChange,
+} from '../../../engine/sessionSettings.js'
+
+/** A change to the session's settings the text doesn't tell. */
+const ANY_SETTINGS: SettingsChange = { scope: 'session', searchPath: 'unknown' }
+
+/** The settings new sessions start with change: the database's sessions differ for good. */
+const SESSION_STARTS: SettingsChange = { scope: 'start' }
+
+/** Statements that may set a session's settings (they run any code). */
+const SETS_SESSIONS = new Set(['DoStmt', 'CallStmt', 'ExecuteStmt'])
+
+/** Statements that set the settings new sessions start with. */
+const SETS_SESSION_STARTS = new Set(['AlterRoleSetStmt', 'AlterDatabaseSetStmt'])
+
+/** What a statement of `kind` the planner doesn't follow may set of its session: anything (`SETS_SESSIONS`), or what
+ *  sessions start with (`SETS_SESSION_STARTS`). */
+function sessionSetBy(kind: string): { settings?: SettingsChange; role?: RoleChange } {
+  if (SETS_SESSIONS.has(kind)) return { settings: ANY_SETTINGS, role: UNKNOWN_ROLE }
+  if (SETS_SESSION_STARTS.has(kind)) return { settings: SESSION_STARTS, role: UNKNOWN_ROLE }
+  return {}
+}
+
+/** How `SET` or `RESET` changes its session's role: `SET [LOCAL] ROLE` names it. What `RESET ROLE`, `SET ROLE NONE`,
+ *  `SESSION AUTHORIZATION` and `RESET ALL` go back to depends on how the session started and what it ran since. */
+function roleChangeOf(node: Node): RoleChange | undefined {
+  if (node.kind === 'VAR_RESET_ALL') return UNKNOWN_ROLE
+  if (!ROLE_SETTINGS.has(node.name)) return undefined
+  const named = node.name === 'role' && node.kind === 'VAR_SET_VALUE' ? node.args?.[0]?.A_Const?.sval?.sval : undefined
+  if (typeof named !== 'string' || named === 'none') return UNKNOWN_ROLE
+  return { kind: 'set', role: named, local: node.is_local === true }
+}
+
+/** How `SET` or `RESET` changes its session's settings. `SET TRANSACTION` lasts until its transaction ends. */
+function settingsChangeOf(node: Node): SettingsChange {
+  if (node.kind === 'VAR_RESET_ALL') return { scope: 'reset' }
+  const scope = node.is_local || node.name === 'TRANSACTION' ? 'local' : 'session'
+  return node.name === 'search_path' ? { scope, searchPath: searchPathOf(node) } : { scope }
+}
+
+/** The `search_path` `SET search_path` sets: `$user` names the session's user, which the text doesn't tell. */
+function searchPathOf(node: Node): SearchPath {
+  if (node.kind === 'VAR_SET_DEFAULT' || node.kind === 'VAR_RESET') return 'default'
+  if (node.kind !== 'VAR_SET_VALUE') return 'unknown'
+  const schemas = ((node.args ?? []) as Node[]).map((arg) => arg.A_Const?.sval?.sval as unknown)
+  const named = schemas.every((schema): schema is string => typeof schema === 'string' && schema !== '$user')
+  return named ? schemas : 'unknown'
+}
+
+/** `node`'s `set_config()` calls, as far as the text tells. */
+function setConfigsOf(node: Node): SetConfig[] {
+  const calls: SetConfig[] = []
+  walk(node, (key, value) => {
+    if (key !== 'FuncCall' || names(value.funcname).at(-1) !== 'set_config') return
+    calls.push({ name: argumentOf(value.args?.[0]), local: argumentOf(value.args?.[2]) })
+  })
+  return calls
+}
+
+function argumentOf(node: Node | undefined): Argument {
+  const argument = node?.TypeCast?.arg ?? node
+  if (argument?.ParamRef) return { kind: 'param', index: argument.ParamRef.number - 1 }
+  const constant = argument?.A_Const
+  if (!constant) return { kind: 'expression' }
+  if (constant.isnull) return { kind: 'constant', value: null }
+  if (constant.boolval) return { kind: 'constant', value: constant.boolval.boolval === true }
+  return { kind: 'constant', value: constant.sval?.sval ?? null }
+}

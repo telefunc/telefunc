@@ -1,16 +1,42 @@
-export { returnedChanges, pairedChanges, cascadedDeletes, cascadeChanges, withColumns, cascadesFirst }
+export { changesOfWrite, withColumns, cascadesFirst }
+export type { ReadCascades }
 
 // What a write changed: the queries of ours that read it, and the changes their rows tell.
 
 import { getOrCreate } from 'telefunc/__internal'
 import type { Catalog, Column, ForeignKey, Table } from '../core/catalog.js'
-import { columnsOfKey, type Cascade } from '../core/effects.js'
+import { columnsOfKey, type Cascade, tablesChangedBy } from '../core/effects.js'
 import { compareAlike } from '../core/types.js'
-import { HIDDEN_PREFIX, rowOf, type Change, type Row, type Rows } from '../core/vocabulary.js'
+import { HIDDEN_PREFIX, rowOf, type Change, type Row, type Rows, PRECISION_BUDGET } from '../core/vocabulary.js'
 import { assert } from '../util/assert.js'
-import { unknownChanges } from './decide.js'
-import type { FollowUp } from './liveDatabase.js'
-import type { WritePlan } from './plan.js'
+import { type WritePlan, ofRows } from './plan.js'
+import { unknownChanges } from './planEffects.js'
+import type { FollowUp } from './statement.js'
+
+/** The images of the rows of the cascades `of` a delete, once read. */
+type ReadCascades = { of: Cascade[]; rows: unknown[][][] }
+
+/** What a write changed, from the `rows` its `RETURNING` gave; `before`: what `WritePlan.readsFirst` read, when the
+ *  driver sent it. */
+function changesOfWrite(
+  plan: WritePlan,
+  catalog: Catalog,
+  rows: Rows | undefined,
+  { before, cascaded }: { before: Rows | undefined; cascaded: ReadCascades | undefined },
+): Change[] {
+  const whole = () => unknownChanges(ofRows(tablesChangedBy([[plan.table.id, undefined]], catalog)))
+  if (!rows || rows.length > PRECISION_BUDGET || (before?.length ?? 0) > PRECISION_BUDGET) return whole()
+  // An upsert's `RETURNING` doesn't tell an inserted row from an updated one: the rows it conflicted with do.
+  if (plan.readsFirst && plan.statement === 'insert' && !before) return whole()
+  const changes = before ? pairedChanges(plan, rows, before) : returnedChanges(plan, rows)
+  // A write that changed no row fired no row trigger and no foreign key action.
+  if (plan.alsoWritesPerRow && rows.length === 0) return changes
+  const read = cascaded && cascaded.rows.flat().length <= PRECISION_BUDGET ? cascaded : undefined
+  if (!read) return [...changes, ...cascadedDeletes(plan, changes, catalog), ...unknownChanges(plan.alsoWrites)]
+  // Only a plan with cascades reads them.
+  assert(plan.cascades)
+  return [...changes, ...cascadeChanges(plan.cascades, read), ...cascadedDeletes(plan, changes, catalog, read.of)]
+}
 
 /** The changes of a write whose `RETURNING` gives all it knows of its rows. */
 function returnedChanges(plan: WritePlan, rows: Rows): Change[] {
@@ -106,10 +132,7 @@ function cascadedDeletes(plan: WritePlan, changes: Change[], catalog: Catalog, r
 /** The changes of the cascades `read`, from the images of their rows: each deleted, or its key set to `NULL` or to its
  *  default (unknown); and what the delete changes besides, as a whole: what their rows' triggers write, and the
  *  cascades not read. */
-function cascadeChanges(
-  cascades: NonNullable<WritePlan['cascades']>,
-  read: { of: Cascade[]; rows: unknown[][][] },
-): Change[] {
+function cascadeChanges(cascades: NonNullable<WritePlan['cascades']>, read: ReadCascades): Change[] {
   const changes: Change[] = []
   /** The rows left without a parent, each once: several of its keys may lose theirs. */
   const orphans = new Map<string, { table: Table; old: Row; keys: ForeignKey[] }>()

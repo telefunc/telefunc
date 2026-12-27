@@ -3,7 +3,7 @@ export type { SessionOwner, Pool }
 
 import { coarsen, PRECISION_BUDGET, UNNAMED, type Change } from '../core/vocabulary.js'
 import { assert } from '../util/assert.js'
-import type { RoleChange, SearchPath, SettingsChange } from './plan.js'
+import type { RoleChange, SearchPath, SettingsChange } from './sessionSettings.js'
 
 /** What a session tells the database it belongs to. */
 type SessionOwner = {
@@ -190,8 +190,9 @@ class ConnectionSession {
     return this.transaction?.changedSchema ?? false
   }
 
-  /** A statement in the transaction changed the schema. */
+  /** A statement changed the schema. */
   schemaChanged(): void {
+    this.owner.forgetSchema()
     if (this.transaction) this.transaction.changedSchema = true
   }
 

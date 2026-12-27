@@ -1,7 +1,7 @@
 export { hiddenNames, takeHiddenFields, takeHiddenValues, keepHiddenValues }
 
 import { HIDDEN_PREFIX, PRECISION_BUDGET, type Rows } from '../core/vocabulary.js'
-import type { AppStatement } from '../engine/liveDatabase.js'
+import type { AppStatement } from '../engine/statement.js'
 
 /** The names of the statement's hidden columns, in order. */
 function hiddenNames(statement: AppStatement): string[] {

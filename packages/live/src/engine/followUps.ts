@@ -1,7 +1,7 @@
 export { readsFirst, sendOrFail, runFollowUps, settleUnavailable }
 
 import type { Rows } from '../core/vocabulary.js'
-import type { FollowUp, AppStatement } from './liveDatabase.js'
+import type { AppStatement, FollowUp } from './statement.js'
 
 /** The query of ours to send right before `statement`, reading what it will write (`AppStatement.first`). */
 function readsFirst(statement: AppStatement): FollowUp | undefined {

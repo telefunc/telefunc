@@ -1,7 +1,8 @@
 export { sendWithBeforeCommit, runInOrder, inOneTransaction, closedConnection }
 
 import type { Rows } from '../../core/vocabulary.js'
-import type { FollowUp, LiveDatabase, AppStatement } from '../../engine/liveDatabase.js'
+import type { LiveDatabase } from '../../engine/liveDatabase.js'
+import type { AppStatement, FollowUp } from '../../engine/statement.js'
 
 /**
  * Sends `statement` with the queries of ours its commit needs (`AppStatement.beforeCommit`), one after the other on its
