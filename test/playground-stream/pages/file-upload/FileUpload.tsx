@@ -32,15 +32,6 @@ import {
 /** The channel `#test-channel-unread-file` got: held, so that it isn't collected while the row reads it. */
 let heldChannel: Awaited<ReturnType<typeof onReturnChannelIgnoringFile>> | undefined
 
-async function errorOf(call: Promise<unknown>): Promise<string | null> {
-  try {
-    await call
-    return null
-  } catch (err) {
-    return String(err)
-  }
-}
-
 function FileUpload() {
   const [result, setResult] = useState<string>('')
   const [hydrated, setHydrated] = useState(false)
@@ -49,7 +40,12 @@ function FileUpload() {
   const file = (name: string, content: string) => new File([content], name, { type: 'text/plain' })
 
   async function tooLargeThenSmall(call: (text: string) => Promise<unknown>) {
-    const error = await errorOf(call('x'.repeat(5 * 1024 * 1024)))
+    let error: string | null = null
+    try {
+      await call('x'.repeat(5 * 1024 * 1024))
+    } catch (err) {
+      error = String(err)
+    }
     setResult(JSON.stringify({ error, next: await onGreet() }))
   }
 
