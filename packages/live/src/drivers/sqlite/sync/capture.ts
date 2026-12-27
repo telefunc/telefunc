@@ -5,6 +5,7 @@ import type { Rows } from '../../../core/vocabulary.js'
 import type { ConnectionSession } from '../../../engine/connection.js'
 import type { SyncConnection } from '../../../engine/engine.js'
 import type { LiveDatabase } from '../../../engine/liveDatabase.js'
+import { currentQuery } from '../../../engine/liveQuery.js'
 import type { AppStatement, FollowUp } from '../../../engine/statement.js'
 import { assert, assertUsage } from '../../../util/assert.js'
 import { SyncCall, valuesOf, type RowsKind, type SyncStatement } from './call.js'
@@ -147,6 +148,8 @@ class SyncCapture {
 
   private call(statement: SyncStatement, params: unknown[], rows: RowsKind): SyncCall {
     this.ready()
+    // A live read listens to the tables it names: another connection may have made them since.
+    if (currentQuery()) this.live.schemaChangedElsewhere(this.driver.db, this.ours)
     return new SyncCall(this.live, this.driver.db, statement, params, rows)
   }
 
