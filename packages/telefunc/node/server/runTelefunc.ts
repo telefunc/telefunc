@@ -341,8 +341,8 @@ async function runTelefunc_(
       if (refusal?.kind === 'tooLarge') {
         return { statusCode: STATUS_CODE_TOO_LARGE, body: refusal.body, contentType: 'text/plain', headers: [] }
       }
-      const contentType = refusal ? refusalContentType(refusal) : malformedRequest.contentType
-      return { ...malformedRequest, contentType }
+      if (refusal) return { ...malformedRequest, contentType: refusalContentType(refusal) }
+      return { ...malformedRequest }
     }
     if (parsed.isChannelRequest) {
       return parsed.channelResponse
