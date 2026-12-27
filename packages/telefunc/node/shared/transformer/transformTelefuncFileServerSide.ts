@@ -9,6 +9,8 @@ import { getMagicString } from '../../shared/getMagicString.js'
 import { toFileKey } from '../../../utils/toFileKey.js'
 import { getExtensions } from '../extensionImports.js'
 
+const TYPESCRIPT_FILE_RE = /\.[cm]?tsx?$/
+
 async function transformTelefuncFileServerSide(src: string, id: string, appRootDir: string, isDev: boolean) {
   assertPosixPath(id)
   assertPosixPath(appRootDir)
@@ -19,7 +21,7 @@ async function transformTelefuncFileServerSide(src: string, id: string, appRootD
   let codeShield: string | undefined
   const config = getServerConfig()
   const isShieldEnabled = isDev ? config.shield.dev : config.shield.prod
-  if (id.endsWith('.ts') && isShieldEnabled) {
+  if (TYPESCRIPT_FILE_RE.test(id) && isShieldEnabled) {
     // Prepend the extension imports so that ts-morph follows them to load global namespace augmentations
     const extensionImports = getExtensions(appRootDir).server.map((specifier) => `import '${specifier}';`)
     const srcWithImports = [...extensionImports, src].join('\n')
