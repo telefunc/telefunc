@@ -4,6 +4,7 @@ export type { AdmissionsOwner }
 import { markHandled } from 'telefunc/__internal'
 import { getRoomPlane } from '../backend/plane.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
+import { senderSnapshot } from '../shared/arguments.js'
 import { participantLeftError, roomClosedError } from '../shared/errors.js'
 import type { RoomCtrlEnvelope } from '../shared/protocol.js'
 import type { RoomModel } from '../shared/RoomModel.js'
@@ -109,16 +110,17 @@ class Admissions {
     for (const admission of this.underWay.values()) admission.abandon()
   }
 
-  /** Both join paths, as steps of the call `store` is of: a page's passes its rule, and that
-   *  of the meta it chose, the holder takes the member, then the member commits. Its after-join hook runs once
-   *  that call answered (`afterJoin()`). */
+  /** Both join paths, as steps of the call `store` is of: a page's passes its rule, then that
+   *  of the meta it chose, the holder takes the member, then the member commits. Its after-join
+   *  hook runs once that call answered (`afterJoin()`). */
   async admit(store: RoomStore, admission: Admission, hold: () => void): Promise<void> {
     const { actor, id, meta, identity } = admission
     const joinRule = pageRule(this.owner, 'join', actor)
-    let metaRule: ReturnType<typeof pageRule<'meta'>> = null
-    if (Object.keys(meta).length > 0) metaRule = pageRule(this.owner, 'meta', actor)
     if (joinRule !== null) await joinRule({ id, meta, identity })
-    if (metaRule !== null) await metaRule({ id, meta: {}, identity }, meta)
+    if (Object.keys(meta).length > 0) {
+      const metaRule = pageRule(this.owner, 'meta', actor)
+      if (metaRule !== null) await metaRule(senderSnapshot(id, {}, identity), meta)
+    }
     hold()
     await this.commitAdmission(store, admission)
   }

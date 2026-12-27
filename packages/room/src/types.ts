@@ -101,7 +101,7 @@ type SendRule<P extends ParticipantMeta = ParticipantMeta> = (
 /** Decides the meta a page gives `room.join()`, `me.setMeta()` or `me.updateMeta()`: return `true` to allow it. `meta`
  *  is the whole meta they would have, and `from.meta` the one they have: `{}` as they join. */
 type MetaRule<P extends ParticipantMeta = ParticipantMeta> = (
-  from: Sender<P>,
+  from: Sender<Partial<P>>,
   meta: ReadonlyMeta<P>,
 ) => boolean | Promise<boolean>
 
