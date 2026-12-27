@@ -12,7 +12,7 @@ function asText(rows: unknown[][]): Rows {
 }
 
 /** Sends a query of ours on `sql`: its rows, as arrays of text. */
-function oursOn(sql: PostgresJs): (text: string, values?: unknown[]) => Promise<Rows> {
+function oursOn(sql: Pick<PostgresJs, 'unsafe'>): (text: string, values?: unknown[]) => Promise<Rows> {
   return async (text, values) => asText(withoutHoles(await ours(sql, text, values)) as unknown[][])
 }
 
@@ -27,7 +27,7 @@ function withoutHoles(result: Result): Result {
   return result
 }
 
-function ours(sql: PostgresJs, text: string, values: unknown[] = []): Query {
+function ours(sql: Pick<PostgresJs, 'unsafe'>, text: string, values: unknown[] = []): Query {
   // The client's `types` and `transform.value` don't apply to raw rows.
   const query = sql.unsafe(text, values).raw()
   Object.defineProperty(query, OURS, { value: true })

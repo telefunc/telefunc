@@ -198,7 +198,7 @@ function transactionTarget({ handler }: Query): Target | undefined {
   if (!transaction || handler.options !== transaction.pool.options) return undefined
   const { pool } = transaction
   const unsafe: PostgresJs['unsafe'] = (text, args) => Object.assign(pool.unsafe(text, args), { handler })
-  return { ...transaction, sql: { ...pool, unsafe } }
+  return { ...transaction, sql: { unsafe, reserve: pool.reserve } }
 }
 
 function tracked({ running }: Target, statement: Promise<void>): Promise<void> {

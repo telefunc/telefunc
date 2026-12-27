@@ -387,3 +387,21 @@ it("tells what a transaction keeps after a value that can't be sent, which postg
   await sql.end()
   await stop()
 })
+
+it('refetches only the reads of the rows a write with helpers wrote', async () => {
+  const { url, stop } = await servedPGlite('create table t (id int primary key, x int); insert into t values (1, 0)')
+  const sql = postgres(url, { max: 1, onnotice: () => {} })
+  livePostgresOf(sql, {})
+  const reads = await Promise.all(
+    [1, 2, 3].map((id) => liveRead(() => sql`select ${sql('x')} from t where id = ${id}`)),
+  )
+  const inserted = await sql`insert into t ${sql([{ id: 2, x: 0 }])} returning ${sql(['id', 'x'])}`
+  expect([...inserted]).toEqual([{ id: 2, x: 0 }])
+  await settled()
+  expect(reads.map((read) => read.stale())).toEqual([0, 1, 0])
+  await sql`update t set ${sql({ x: 1 })} where ${sql`id = ${1}`}`
+  await settled()
+  expect(reads.map((read) => read.stale())).toEqual([1, 1, 0])
+  await sql.end()
+  await stop()
+})

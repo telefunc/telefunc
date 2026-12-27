@@ -11,7 +11,7 @@ import type { Known } from './query.js'
  *  first. */
 type Target = {
   live: LiveDatabase
-  sql: PostgresJs
+  sql: Pick<PostgresJs, 'unsafe' | 'reserve'>
   pool: PostgresJs
   client: number
   connection: object | undefined
@@ -32,11 +32,12 @@ function rewritten(
   // A client's rows come as its `transform` and `types` make them.
   const form = `${query.isRaw || 'object'}${query.untransformed ? ':untransformed' : ''}`
   const sharing = asWritten || client === undefined ? undefined : { rowForm: `postgres.js:${client}:${form}` }
-  const statement = live.statementFor(connection, known.text, known.args, { rewrite: !asWritten, sharing })
+  const statement = live.statementFor(connection, known.text, known.values, { rewrite: !asWritten, sharing })
   if (statement.text !== known.text) {
     query.strings = [statement.text]
     query.args = known.args
     query.tagged = false
+    if (query.built) query.built = null
   }
   return statement
 }

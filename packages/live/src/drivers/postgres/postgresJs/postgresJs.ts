@@ -1,8 +1,12 @@
 export { isPostgresJs, handlerOf }
-export type { PostgresJs, PostgresJsClient, Reserved, Scope, ScopeCallback, Result, Query }
+export type { Built, PostgresJs, PostgresJsClient, Reserved, Scope, ScopeCallback, Result, Query }
 
 // The parts of postgres.js used here, so that `postgres` stays the app's dependency.
 type PostgresJs = {
+  /** A helper: on postgres.js 3, it builds its part of a text, which comes after `before`. */
+  (rows: unknown[]): { build(before: string, values: unknown[], oids: number[], options: object): string }
+  /** A value sent as one of type `oid`. */
+  typed(value: unknown, oid: number | undefined): unknown
   unsafe(text: string, args?: unknown[]): Query
   file(...args: unknown[]): Query
   begin(...args: unknown[]): Promise<unknown>
@@ -18,6 +22,9 @@ type PostgresJs = {
     database: string | null
     connection: Record<string, unknown>
     transform: { column: { from?: (name: string) => string }; value: { from?: FromValue } }
+    /** postgres.js 3: whether its first connection fetches the types of arrays, into `typeArrayMap`. */
+    fetch_types?: boolean
+    shared?: { typeArrayMap: object }
     /** Called when one of its connections closed, before another one opens in its place. */
     onclose?: (connection: number, error: Error) => void
   }
@@ -42,6 +49,9 @@ type Scope = PostgresJs & Record<'savepoint' | 'begin', (...args: unknown[]) => 
 
 type Result = unknown[] & { columns?: { name: string }[] | null; command?: string; count?: number | null }
 
+/** The text of a query, the values of its parameters, and their types. */
+type Built = { text: string; values: unknown[]; oids: number[] }
+
 /** postgres.js runs a query when it is first awaited: `handle()` sends it through `handler`, its connection's queue. */
 type Query = Promise<Result> & {
   handler: ((query: Query) => void) & { options?: PostgresJs['options'] }
@@ -51,7 +61,9 @@ type Query = Promise<Result> & {
   /** The text sent and its parameters, once built: on postgres.js 3, then on 4 (`null` before). */
   string?: string
   parameters?: unknown[]
-  built?: { text: string; values: unknown[] } | null
+  built?: Built | null
+  /** postgres.js 4: `built`, which it sets first. */
+  build?(): Built
   executed: boolean
   cancelled?: unknown
   isRaw?: boolean | 'values'

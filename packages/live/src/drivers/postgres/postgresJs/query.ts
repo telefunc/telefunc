@@ -10,7 +10,7 @@ import type { AppStatement } from '../../../engine/statement.js'
 import { takeHiddenFields, takeHiddenValues } from '../../hiddenColumns.js'
 import { closedConnection } from '../errors.js'
 import { asText, oursOn } from './ours.js'
-import type { Query, Result } from './postgresJs.js'
+import type { Built, PostgresJs, Query, Result } from './postgresJs.js'
 
 /** The app's `query`, from when it ran until it is given to postgres.js by `send()`: the answer comes to us, as `taken`
  *  makes it, and `resolve()` and `reject()` give the app its own. */
@@ -59,19 +59,44 @@ function throwIfCancelled({ cancelled }: Query): void {
   if (cancelled) throw Object.assign(new Error('canceling statement due to user request'), { code: '57014' })
 }
 
-/** The text of a query, and its parameters. */
-type Known = { text: string; args: unknown[] }
+/** The text of a query, the values of its parameters, and the `args` that send them: a value, or one with its type. */
+type Known = { text: string; values: unknown[]; args: unknown[] }
 
-/** The text of a query and its parameters, unless a template's helpers build part of it, or a file has it. */
-function textOf(query: Query): Known | undefined {
-  if (query.strings.length === 0) return undefined
+/** The text of a query of the client `sql` and its parameters, unless a file has it, or its helpers can't build it. */
+function textOf(query: Query, sql: PostgresJs): Known | undefined {
+  const { strings, args } = query
+  if (strings.length === 0) return undefined
   if (!query.tagged) {
-    const [text] = query.strings
+    const [text] = strings
     assert(text !== undefined)
-    return { text, args: query.args }
+    return { text, values: args, args }
   }
-  if (query.args.some(isFragment)) return undefined
-  return { text: query.strings.reduce((text, part, i) => `${text}$${i}${part}`), args: query.args }
+  if (args.some(isFragment)) return textWithHelpers(query, sql)
+  return { text: strings.reduce((text, part, i) => `${text}$${i}${part}`), values: args, args }
+}
+
+/** The text postgres.js builds of a template with helpers. */
+function textWithHelpers(query: Query, sql: PostgresJs): Known | undefined {
+  try {
+    const built = query.build ? query.build() : builtOn3(query, sql)
+    if (!built) return undefined
+    const { text, values, oids } = built
+    return { text, values, args: values.map((value, i) => sql.typed(value, oids[i])) }
+  } catch {
+    // It fails the same way once sent, which rejects the query.
+    return undefined
+  }
+}
+
+/** postgres.js 3 builds a query on the connection it's sent on, and one nested in the `values` of another with it. */
+function builtOn3(query: Query, sql: PostgresJs): Built | undefined {
+  const { fetch_types: fetchesTypes, shared } = sql.options
+  // `sql.array()` needs the types the client's first connection fetches.
+  if (fetchesTypes && Object.keys(shared?.typeArrayMap ?? {}).length === 0) return undefined
+  const values: unknown[] = []
+  const oids: number[] = []
+  const inParentheses = sql([query]).build(' values ', values, oids, sql.options)
+  return { text: inParentheses.slice(1, -1), values, oids }
 }
 
 /** The text sent and its parameters; none when it couldn't be built. A batch's is that of its queries. */

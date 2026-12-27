@@ -55,9 +55,9 @@ class RunningQuery {
     } catch (err) {
       return this.app.reject(err)
     }
-    const batch = batchOf(query, live)
+    const batch = batchOf(query, pool, live)
     if (batch) return this.sendBatch(batch)
-    const known = query.parts ? undefined : textOf(query)
+    const known = query.parts ? undefined : textOf(query, pool)
     const steps = known && query.options.simple && live.stepsOn(connection, known.text)
     if (steps) return runSteps(query, steps, target)
     try {
@@ -125,7 +125,7 @@ class RunningQuery {
     }
   }
 
-  /** A template with helpers, or a file: its text is known once it was sent. */
+  /** A query `textOf()` doesn't know: its text is known once it was sent. */
   private async sendTextLater(): Promise<void> {
     const later = this.target.live.statementWithTextLater(this.connection)
     await this.send(undefined, () => {
