@@ -1,7 +1,7 @@
 export { SseTransport }
 
-import { isBrowser } from '../../../utils/isBrowser.js'
 import { assert } from '../../../utils/assert.js'
+import { getHttpBaseUrl } from '../../../utils/getHttpBaseUrl.js'
 import { ProtocolViolationError, assertProtocol } from '../../wire/protocolViolation.js'
 import {
   CHANNEL_PING_INTERVAL_MS,
@@ -478,11 +478,14 @@ class SseTransport implements UpgradeSource {
     return response.body
   }
 
-  /** Browsers stream an upload over HTTP/2 only, which they speak over TLS only: without it, trying prints an error in the
-   *  console. */
+  /** Chrome refuses to stream an upload over HTTP/1, with an error in the console, and browsers speak HTTP/2 over TLS
+   *  only. */
   private canStreamUpload(): boolean {
-    if (!isBrowser()) return true
-    return new URL(this.session.requestUrl(REQUEST_KIND.SSE), location.href).protocol === 'https:'
+    const isPageOrWebWorker = globalThis.location !== undefined
+    if (!isPageOrWebWorker) return true
+    const url = this.session.requestUrl(REQUEST_KIND.SSE)
+    if (url.startsWith('/')) return !getHttpBaseUrl()?.startsWith('http:')
+    return !url.startsWith('http:')
   }
 
   /** The streaming upload POST, its metadata alone, aborted with the wire's `abortController` or alone: the probe. */
