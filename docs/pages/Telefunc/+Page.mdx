@@ -169,7 +169,7 @@ export default {
 
 > On Cloudflare the `context` is set in a separate function from the request handler. (Because the `context` function runs in a Durable Object, whereas the request handler doesn't.)
 
-In `wrangler.jsonc`, set `compatibility_date` to `2026-11-17` or later and add the compatibility flags and the Durable Object binding. See <Link href="/stream/cloudflare" /> for the setup and `new Telefunc` options.
+In `wrangler.jsonc`, set `compatibility_date` to `2026-11-17` or later, add the compatibility flags and declare the Durable Object. See <Link href="/stream/cloudflare" /> for the setup and `new Telefunc` options.
 
 
 :::

@@ -10,10 +10,6 @@
       {
         "name": "TO_DO_LIST_DURABLE_OBJECTS",
         "class_name": "TodoListDurableObject"
-      },
-      {
-        "name": "TelefuncDurableObject",
-        "class_name": "TelefuncDurableObject"
       }
     ]
   },

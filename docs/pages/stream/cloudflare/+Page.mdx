@@ -38,7 +38,7 @@ export default {
 }
 ```
 
-Bind its Durable Object in Wrangler:
+Declare its Durable Object in Wrangler:
 
 ```jsonc
 // wrangler.jsonc
@@ -48,18 +48,13 @@ Bind its Durable Object in Wrangler:
   "compatibility_date": "2026-11-17",
   // Required on compatibility_date before 2026-08-04
   "compatibility_flags": ["nodejs_als"],
-  "durable_objects": {
-    "bindings": [
-      { "name": "TelefuncDurableObject", "class_name": "TelefuncDurableObject" }
-    ]
-  },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["TelefuncDurableObject"] }
   ]
 }
 ```
 
-If your Worker already uses a KV-backed `TelefuncDurableObject`, bind a new class name on the same Worker or deploy a fresh Worker. Declare the class under `new_sqlite_classes`. Either option ends existing live sessions.
+If your Worker already has a KV-backed `TelefuncDurableObject`, export the class under a new name, or deploy a fresh Worker. For a new name, declare it under `new_sqlite_classes` and set <Link href="#configuration">`className`</Link>. Either option ends existing live sessions.
 
 > Run `npx wrangler types` to generate `Env`.
 
@@ -156,7 +151,7 @@ For broadcasts, await `subscription.opened` before relying on delivery. A reliab
 
 ```js
 const telefunc = new Telefunc({
-  bindingName: 'TelefuncDurableObject',  // The binding's `name` in Wrangler (default)
+  className: 'TelefuncDurableObject',    // The name your Worker exports the class under (default)
   instanceName: 'telefunc',              // Base name for DO instances (default)
   scale: 1,                              // Session DOs per region (default)
   locationFallback: 'weur',              // Fallback region (default)

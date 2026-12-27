@@ -4,8 +4,9 @@ export { TelefuncDurableObject }
 // A Hono app is a module Worker: its `fetch` answers each request.
 export { worker as default }
 
-import type { DurableObjectId, DurableObjectState } from '@cloudflare/workers-types/experimental'
+import type { DurableObjectState } from '@cloudflare/workers-types/experimental'
 import vike from '@vikejs/hono'
+import { exports } from 'cloudflare:workers'
 import { Hono } from 'hono'
 import { config, onBug } from 'telefunc'
 import { Telefunc } from 'telefunc/cloudflare'
@@ -13,14 +14,6 @@ import { cleanupState } from './cleanup-state'
 import { PING_INTERVAL_MS } from './laneEnv'
 import { mountTestControl, onTelefuncRequest } from './testControl'
 import { telefunctions } from './pages/rxjs/client/telefunctions'
-
-type Env = { TelefuncDurableObject: ObjectNamespace }
-/** Of `DurableObjectNamespace`, what the test routes call, with the DOM's `Request` and `Response`, which the Workers
- *  types' own are at runtime. */
-type ObjectNamespace = {
-  idFromName(name: string): DurableObjectId
-  get(id: DurableObjectId): { fetch(request: Request): Promise<Response> }
-}
 
 config.channel.pingInterval = PING_INTERVAL_MS
 config.shield = true
@@ -57,7 +50,7 @@ class TelefuncDurableObject extends tf.TelefuncDurableObject {
   /** What this object's GcRegistry waits on, and what forgets it. */
   private held: { value: object; forget: () => void } | null = null
 
-  constructor(ctx: DurableObjectState, env: Env) {
+  constructor(ctx: DurableObjectState, env: object) {
     super(ctx, env)
     mountTestControl(this.app, this)
     // While it holds a value, this object's GcRegistry scans on a timer of this object's.
@@ -87,10 +80,10 @@ class TelefuncDurableObject extends tf.TelefuncDurableObject {
 }
 
 function workerApp() {
-  const app = new Hono<{ Bindings: Env }>()
+  const app = new Hono()
   app.all('/api/*', async (c) => {
     const name = c.req.path.startsWith('/api/other-object/') ? OTHER_OBJECT : SESSIONS_OBJECT
-    const objects = c.env.TelefuncDurableObject
+    const objects = exports.TelefuncDurableObject
     return await objects.get(objects.idFromName(name)).fetch(c.req.raw)
   })
   // Telefunc answers its requests and WebSocket upgrades; Vike renders the rest.
