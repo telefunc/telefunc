@@ -30,7 +30,7 @@ type GeneratedShield = {
 assertModuleScope('generateShield/generateShield.ts')
 /** The shields that aren't logged yet */
 const generatedShields: GeneratedShield[] = []
-const knownShields = new Set<string>()
+const knownShields = new Map<string, GeneratedShield>()
 const projects: Record<string, Project> = {}
 
 function generateShield(
@@ -138,11 +138,13 @@ function generateShieldCode(project: Project, telefuncFilePath: string, exportLi
   return `${code.join('\n')}\n`
 }
 
-/** Each telefunction is logged once: a build with several server environments generates its shield for each of them. */
+/** Each telefunction is logged once per result: a build with several server environments generates its shield for each of
+ *  them, and a watching build generates it again. */
 function addGeneratedShield(shield: GeneratedShield): void {
   const id = `${shield.telefuncFilePath} ${shield.telefunctionName}`
-  if (knownShields.has(id)) return
-  knownShields.add(id)
+  const known = knownShields.get(id)
+  if (known?.isMissing === shield.isMissing && known.isIncomplete === shield.isIncomplete) return
+  knownShields.set(id, shield)
   generatedShields.push(shield)
 }
 
@@ -185,13 +187,13 @@ function logResult(appRootDir: string, logSuccessPrefix: string, logIntro: null 
   }
   assertWarning(
     missing.length === 0,
-    `Failed to generate shield() for ${formatGeneratedShields(missing, appRootDir)}: the arguments aren't checked, because the type of the telefunction is ${pc.cyan('any')}. See https://telefunc.com/shield#typescript-automatic for more information.`,
-    { onlyOnce: true },
+    `Failed to generate shield() for ${formatGeneratedShields(missing, appRootDir)}, because its type is ${pc.cyan('any')}: give it a function type. See https://telefunc.com/shield#typescript-automatic for more information.`,
+    { onlyOnce: false },
   )
   assertWarning(
     incomplete.length === 0,
     `The types of ${formatGeneratedShields(incomplete, appRootDir)} are too large to check all of them: the generated shield() accepts any value for the rest. See https://telefunc.com/shield#typescript-automatic for more information.`,
-    { onlyOnce: true },
+    { onlyOnce: false },
   )
   generatedShields.length = 0
 }
