@@ -25,8 +25,9 @@ type GeneratedShield = {
 }
 
 assertModuleScope('generateShield/generateShield.ts')
+/** The shields that aren't logged yet */
 const generatedShields: GeneratedShield[] = []
-let resultAlreadyLogged = false
+const knownShields = new Set<string>()
 const projects: Record<string, Project> = {}
 
 function generateShield(
@@ -121,9 +122,17 @@ function generateShieldCode(project: Project, telefuncFilePath: string, exportLi
     const argumentShields = writeArgumentShields(telefunction, writer)
     if (argumentShields) statements.push(`__applyArgumentShields(${localName}, { ${argumentShields} });`)
     code.push(...writer.finish(statements))
-    generatedShields.push({ telefuncFilePath, telefunctionName: exportName, isIncomplete: writer.isIncomplete })
+    addGeneratedShield({ telefuncFilePath, telefunctionName: exportName, isIncomplete: writer.isIncomplete })
   }
   return `${code.join('\n')}\n`
+}
+
+/** Each telefunction is logged once: a build with several server environments generates its shield for each of them. */
+function addGeneratedShield(shield: GeneratedShield): void {
+  const id = `${shield.telefuncFilePath} ${shield.telefunctionName}`
+  if (knownShields.has(id)) return
+  knownShields.add(id)
+  generatedShields.push(shield)
 }
 
 /** What `./shieldTypes.ts` declares, in the user's project. */
@@ -160,10 +169,6 @@ async function testGenerateShield(telefuncFileCode: string): Promise<string> {
 function logResult(appRootDir: string, logSuccessPrefix: string, logIntro: null | string) {
   // `generatedShields` is empty for JavaScript users
   if (generatedShields.length === 0) return
-  if (resultAlreadyLogged) {
-    assert(generatedShields.length === 0)
-    return
-  }
   if (logIntro) console.log(logIntro)
   console.log(
     [
@@ -178,7 +183,6 @@ function logResult(appRootDir: string, logSuccessPrefix: string, logIntro: null 
     `The types of ${formatGeneratedShields(incomplete, appRootDir)} are too large to check all of them: the generated shield() accepts any value for the rest. See https://telefunc.com/shield#typescript-automatic for more information.`,
     { onlyOnce: true },
   )
-  resultAlreadyLogged = true
   generatedShields.length = 0
 }
 
