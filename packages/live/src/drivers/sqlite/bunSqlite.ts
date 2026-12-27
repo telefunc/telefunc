@@ -41,8 +41,11 @@ function captureBunSqlite(db: BunSqlite, live: LiveDatabase): void {
   const query = db.query.bind(db)
   const run = db.run.bind(db)
   const inTransaction = () => db.inTransaction
-  const rows = (text: string, values: unknown[]) => prepare(text).values(...values) as Rows
-  const capture = new SyncCapture({ db, inTransaction, rows, exec: (text) => run(text) }, live)
+  const prepareOurs = (text: string) => {
+    const ours = prepare(text)
+    return (values: unknown[]) => ours.values(...values) as Rows
+  }
+  const capture = new SyncCapture({ db, inTransaction, prepare: prepareOurs, exec: (text) => run(text) }, live)
 
   // The mode a statement gets as it's prepared: `new Database(path, { safeIntegers })` set it.
   const [one] = prepare('SELECT 1').values()

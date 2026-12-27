@@ -39,8 +39,9 @@ type AppStatement = {
    *  - `read`: `keepsSession`, outside a transaction, setting no role, and no query of ours after it: what is planned
    *    after it on its connection may be planned before it ran; `unwatched`, outside `.live()`: sent as written, and
    *    `succeeded()` may come before its rows (as an iterator gives them).
-   *  - `loggedWrite`: it may change rows, on a connection with a change log (SQLite). */
-  effect?: { kind: 'read'; keepsSession: boolean; unwatched: boolean } | { kind: 'loggedWrite' }
+   *  - `loggedWrite`: it may change rows, on a connection with a change log (SQLite), which the driver has read
+   *    (`readLog()`) once it ran or failed, and the session is in the transaction it left the connection in. */
+  effect?: { kind: 'read'; keepsSession: boolean; unwatched: boolean } | { kind: 'loggedWrite'; readLog(): void }
   /** Queries of ours naming the tables a transaction changed without the catalog naming them, sent on the same
    *  connection right before it commits, with nothing else between: when one fails, the transaction rolls back and the
    *  caller gets its error. `ownTransaction`: the statement runs in a transaction of ours (`BEGIN`, the statement, the

@@ -46,11 +46,11 @@ function captureBetterSqlite3(db: BetterSqlite3, live: LiveDatabase): void {
   const pragma = db.pragma.bind(db)
   const defaultSafeIntegers = db.defaultSafeIntegers.bind(db)
   const inTransaction = () => db.inTransaction
-  const rows = (text: string, values: unknown[]) =>
-    prepare(text)
-      .raw()
-      .all(...values) as Rows
-  const capture = new SyncCapture({ db, inTransaction, rows, exec }, live)
+  const prepareOurs = (text: string) => {
+    const ours = prepare(text).raw()
+    return (values: unknown[]) => ours.all(...values) as Rows
+  }
+  const capture = new SyncCapture({ db, inTransaction, prepare: prepareOurs, exec }, live)
 
   // The mode a statement gets as it's prepared: `new Database()` or `defaultSafeIntegers()` set it.
   let safeIntegers = typeof prepare('SELECT 1').pluck().get() === 'bigint'

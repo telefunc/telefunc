@@ -6,7 +6,7 @@ import type { Rows } from '../core/vocabulary.js'
 import { assert } from '../util/assert.js'
 import { ConnectionSession, type Pool, type SessionOwner } from './connection.js'
 import { decide, type Decision } from './decide.js'
-import type { Engine } from './engine.js'
+import type { Engine, SyncConnection } from './engine.js'
 import { Hosts } from './hosts.js'
 import { currentQuery, withoutCurrentQuery, type LiveQuery } from './liveQuery.js'
 import { LiveReads, type Reservation, type Sharing } from './liveReads.js'
@@ -110,24 +110,19 @@ class LiveDatabase {
     }
   }
 
-  /** `ready()` on a driver that answers at once, before each statement on `connection`: sets up its change log for the
-   *  loaded catalog through `exec`, once per connection and catalog, again after a setup that failed. */
-  readySync(
-    connection: object,
-    { query, exec }: { query: (text: string) => string; exec: (text: string) => void },
-  ): void {
+  /** `ready()` on a driver that answers at once, before each statement on `connection`: opens its change log for the
+   *  loaded catalog, once per connection and catalog, again after an opening that failed. `ours` runs our statements. */
+  readySync(connection: object, ours: SyncConnection): void {
     if (!this.isReady()) {
       // An engine answering at once loads its catalog at once.
       assert(this.engine.loadCatalogSync)
-      this.schema.load(this.engine.loadCatalogSync(query), true)
+      this.schema.load(this.engine.loadCatalogSync(ours.value), true)
     }
-    const log = this.engine.changeLog
+    if (!this.engine.openChangeLog) return
     const session = this.session(connection)
     const { catalog, generation } = this.schema.loaded()
-    if (!log || session.changeLog?.generation === generation) return
-    const count = Number(query(log.count))
-    for (const statement of log.setup(catalog, JSON.parse(query(log.triggers)))) exec(statement)
-    session.changeLog = { generation, upTo: count }
+    if (session.changeLog?.generation === generation) return
+    session.changeLog = { generation, log: this.engine.openChangeLog(ours, catalog) }
   }
 
   /** The statements of `text`, once `isReady()`, when running them one by one does what `text` does: `independent`,
@@ -243,7 +238,7 @@ class LiveDatabase {
       rewrite,
       live,
       asksSession: this.engine.session !== undefined,
-      logged: this.engine.changeLog !== undefined,
+      logged: this.engine.openChangeLog !== undefined,
       access: this.schema.accessOf(session),
     })
     // Planned on its connection, it reads no more as the read reserved before it had one.

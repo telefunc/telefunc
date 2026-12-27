@@ -344,6 +344,19 @@ describe('SQLite capture', () => {
     expect(await first()).toBe(1)
   })
 
+  it('announces a write row by row in a table of 2,000 columns, the most SQLite allows', async () => {
+    const columns = Array.from({ length: 1_999 }, (_, i) => `c${i} int`)
+    const { db } = open(
+      `create table t (id integer primary key, ${columns.join(', ')}); insert into t (id) values (1), (2)`,
+    )
+    const [first, second] = [
+      await watch(db, 'select c1998 from t where id = 1'),
+      await watch(db, 'select c1998 from t where id = 2'),
+    ]
+    db.prepare('update t set c1998 = 5 where id = 1').run()
+    expect([await first(), await second()]).toEqual([1, 0])
+  })
+
   it('announces nothing a ROLLBACK TO undid, and the writes after it', async () => {
     const { db } = open(TWO_ROWS)
     const first = await watch(db, 'select * from t where id = 1')

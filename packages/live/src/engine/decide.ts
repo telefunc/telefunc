@@ -15,7 +15,7 @@ type Facts = {
   live: LiveQuery | undefined
   /** Postgres: a connection's role, and the tables its transaction locked, can be asked (`Engine.session`). */
   asksSession: boolean
-  /** SQLite: each connection logs the rows its statements change (`Engine.changeLog`). */
+  /** SQLite: each connection logs the rows its statements change (`Engine.openChangeLog()`). */
   logged: boolean
   /** What the connection's role sees of the tables; `undefined` when that, or its role, isn't known. */
   access: RoleAccess | undefined

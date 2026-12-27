@@ -1,8 +1,23 @@
-export type { Engine }
+export type { ChangeLog, Engine, SyncConnection }
 
 import type { Catalog } from '../core/catalog.js'
 import type { Change, Rows } from '../core/vocabulary.js'
 import type { Plan } from './plan.js'
+
+/** A connection of a driver that answers at once, for statements of ours. */
+type SyncConnection = {
+  /** Prepares `text`, a query: each call runs it and returns its rows as arrays of text. */
+  prepare(text: string): (values: unknown[]) => Rows
+  /** The one value the query `text` returns (a count, or JSON), as text. */
+  value(text: string): string
+  exec(text: string): void
+}
+
+/** The rows a connection's statements changed, as the connection logs them. */
+type ChangeLog = {
+  /** Those logged since the last call; `undefined` when there are too many, or some may be missing. */
+  read(): Change[] | undefined
+}
 
 /** One kind of database: where its catalog comes from, and how its statements are planned. */
 type Engine = {
@@ -10,17 +25,8 @@ type Engine = {
   loadCatalog(query: (text: string) => Promise<string>): Promise<Catalog>
   /** The same, on a driver that answers at once. */
   loadCatalogSync?(query: (text: string) => string): Catalog
-  /** Each connection logs the rows its statements change (SQLite), once `setup` ran on it for the loaded catalog:
-   *  `triggers` answers what a previous `setup` left there, `count` the connection's count of changes, which keys the
-   *  log's rows, `read` the rows after a count, whose changes `changesOf` tells (`undefined` when the log may no longer
-   *  hold some of them). */
-  changeLog?: {
-    triggers: string
-    setup(catalog: Catalog, ours: string[]): string[]
-    count: string
-    read: string
-    changesOf(rows: Rows, after: number, catalog: Catalog): Change[] | undefined
-  }
+  /** Makes `connection` log the rows its statements change (SQLite), for the tables of `catalog`. */
+  openChangeLog?(connection: SyncConnection, catalog: Catalog): ChangeLog
   /** `searchPath`: the `search_path` of the session sending `text`; `undefined` when unknown. */
   plan(text: string, catalog: Catalog, searchPath: readonly string[] | undefined): Plan
   /** The statements of text that may hold several, each its own text; `undefined` when the parser can't read it. */

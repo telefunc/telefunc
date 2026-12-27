@@ -121,12 +121,13 @@ class CapturedConnection {
     this.native = { prepare: (text) => prepare.call(db, text), exec: (text) => exec.call(db, text) }
     const sample = this.native.prepare('SELECT 1 AS "x"').get() as Record<string, unknown> | unknown[]
     this.defaults = { arrays: Array.isArray(sample), bigInts: typeof Object.values(sample)[0] === 'bigint' }
-    const rows = (text: string, values: unknown[]) => {
-      const prepared = this.native.prepare(text)
-      prepared.setReturnArrays(true)
-      return prepared.all(...values) as Rows
+    const prepareOurs = (text: string) => {
+      const ours = this.native.prepare(text)
+      ours.setReturnArrays(true)
+      return (values: unknown[]) => ours.all(...values) as Rows
     }
-    this.capture = new SyncCapture({ db, inTransaction: () => db.isTransaction, rows, exec: this.native.exec }, live)
+    const inTransaction = () => db.isTransaction
+    this.capture = new SyncCapture({ db, inTransaction, prepare: prepareOurs, exec: this.native.exec }, live)
   }
 
   exec(text: string): void {

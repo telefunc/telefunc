@@ -1,7 +1,7 @@
 export { Writes }
 
 import type { Cascade } from '../core/effects.js'
-import type { Rows } from '../core/vocabulary.js'
+import type { Change, Rows } from '../core/vocabulary.js'
 import { assert } from '../util/assert.js'
 import { named, type ConnectionSession } from './connection.js'
 import type { Decision } from './decide.js'
@@ -28,49 +28,42 @@ class Writes {
     this.recorder = recorder
   }
 
-  /** A statement sent as written, with the queries of ours it needs after it: the change log's rows, and what its
-   *  connection's role sees unless known. */
+  /** A statement sent as written, with the query of ours it needs after it: what its connection's role sees unless
+   *  known. */
   asWritten(
     session: ConnectionSession,
     text: string,
     { plan, readsLog, asksRole }: Decision & { kind: 'asWritten' },
   ): AppStatement {
     const loaded = this.schema.loaded()
-    const logRead = (): FollowUp[] => (readsLog ? [this.logRead(session, plan, loaded)] : [])
     return {
       text,
       ...AS_SENT,
       succeeded: () => {
         this.recorder.succeeded(session, plan, loaded)
         // Once a transaction ended, its connection may be another caller's.
-        if (plan.kind === 'transaction') return logRead()
-        return [...logRead(), ...this.schema.accessToLearn(session)]
+        return plan.kind === 'transaction' ? [] : this.schema.accessToLearn(session)
       },
       failed: (how) => {
         this.recorder.failed(session, plan, loaded, how)
-        return logRead()
+        return []
       },
-      ...(readsLog && { effect: { kind: 'loggedWrite' } }),
+      ...(readsLog && { effect: { kind: 'loggedWrite', readLog: () => this.readLog(session, plan, loaded) } }),
       ...(asksRole && { first: { kind: 'asks', query: this.schema.roleQuery(session) } }),
     }
   }
 
-  /** A query of ours reading the rows the connection's change log holds since the last ones read (SQLite). */
-  private logRead(session: ConnectionSession, plan: Plan, loaded: Loaded): FollowUp {
-    const log = this.engine.changeLog
-    assert(log)
-    const after = session.changeLog?.upTo ?? 0
-    return {
-      text: log.read,
-      values: [after],
-      done: (rows) => {
-        const logged = rows && log.changesOf(rows, after, loaded.catalog)
-        this.recorder.changed(session, logged ?? unloggedChanges(plan), loaded)
-        // Unless the write changed the schema: the log is set up again, from the count then.
-        const last = rows?.at(-1)
-        if (last && session.changeLog?.generation === this.schema.generation) session.changeLog.upTo = Number(last[5])
-      },
+  /** Records the rows the connection's change log holds of a write planned as `plan` with `loaded`: any row of the
+   *  tables it may change when the log can't tell, or was opened again for another catalog while the write ran. */
+  private readLog(session: ConnectionSession, plan: Plan, loaded: Loaded): void {
+    const { changeLog } = session
+    let logged: Change[] | undefined
+    try {
+      if (changeLog?.generation === loaded.generation) logged = changeLog.log.read()
+    } catch {
+      logged = undefined
     }
+    this.recorder.changed(session, logged ?? unloggedChanges(plan), loaded)
   }
 
   /** A `COMMIT`: when its transaction changed tables the catalog can't name, queries of ours name them first. `chain`:

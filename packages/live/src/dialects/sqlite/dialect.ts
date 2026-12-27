@@ -52,10 +52,12 @@ const SQLITE: Dialect = {
   // a number in an `INTEGER` one) compares with the column's other values by its class first: it comes as `0`.
   text: (expression, column) => {
     if (column?.sqlType === 'blob') return blobText(expression)
-    const classes = column && STORAGE_CLASSES[column.sqlType]
-    if (!classes) return castText(expression)
-    const text = NUMBER_TYPES.has(column.sqlType) ? numberText(expression) : `CAST(${expression} AS TEXT)`
-    return `CASE WHEN typeof(${expression}) IN ('null', ${classes}) THEN ${text} ELSE 0 END`
+    // Not `typeof(…) IN (…)`: SQLite makes an index of a list of three on each run.
+    const ofClass = `CASE typeof(${expression}) WHEN 'null' THEN NULL`
+    const cast = `CAST(${expression} AS TEXT)`
+    if (column?.sqlType === 'text') return `${ofClass} WHEN 'text' THEN ${cast} ELSE 0 END`
+    if (!column || !NUMBER_TYPES.has(column.sqlType)) return castText(expression)
+    return `${ofClass} WHEN 'integer' THEN ${cast} WHEN 'real' THEN ${realText(expression)} ELSE 0 END`
   },
   jsonArray: (expressions) => `json_array(${expressions.join(', ')})`,
   jsonAgg: (expression) => `coalesce(json_group_array(${expression}), '[]')`,
@@ -90,14 +92,19 @@ const SQLITE: Dialect = {
 /** The types of the columns with a number affinity. */
 const NUMBER_TYPES = new Set(['integer', 'real', 'numeric'])
 
-/**
- * The text of a number that tells every REAL apart: `CAST(… AS TEXT)` rounds a REAL to 15 digits on older SQLite
- * (D1), so `0.1 + 0.2` and `0.3` both come as `'0.3'`. A REAL its 17 digits don't give back (`Inf`) comes as
- * `0`, which the matcher takes as unknown.
- */
+/** The text of a number. */
 function numberText(expression: string): string {
+  return `CASE typeof(${expression}) WHEN 'real' THEN ${realText(expression)} ELSE CAST(${expression} AS TEXT) END`
+}
+
+/**
+ * The text of a REAL that tells every REAL apart: `CAST(… AS TEXT)` rounds it to 15 digits on older SQLite (D1), so
+ * `0.1 + 0.2` and `0.3` both come as `'0.3'`. A REAL its 17 digits don't give back (`Inf`) comes as `0`, which the
+ * matcher takes as unknown.
+ */
+function realText(expression: string): string {
   const digits = `printf('%!.17g', ${expression})`
-  return `CASE typeof(${expression}) WHEN 'real' THEN CASE WHEN CAST(${digits} AS REAL) = ${expression} THEN ${digits} ELSE 0 END ELSE CAST(${expression} AS TEXT) END`
+  return `CASE WHEN CAST(${digits} AS REAL) = ${expression} THEN ${digits} ELSE 0 END`
 }
 
 /** The text of a value of a column without affinity: a BLOB's bytes in hex, since its bytes may not be text, and
@@ -110,14 +117,6 @@ function blobText(expression: string): string {
  *  UTF-8. A BLOB comes as `0`, which the matcher takes as unknown. */
 function castText(expression: string): string {
   return `CASE WHEN typeof(${expression}) = 'blob' THEN 0 ELSE CAST(${expression} AS TEXT) END`
-}
-
-/** The storage classes of the values a column's affinity gives; `blob` gives any. */
-const STORAGE_CLASSES: Record<string, string> = {
-  text: `'text'`,
-  integer: `'integer', 'real'`,
-  real: `'integer', 'real'`,
-  numeric: `'integer', 'real'`,
 }
 
 /** Keywords ending a `FROM … WHERE …` at its own depth. */

@@ -3,6 +3,7 @@ export type { SessionOwner, Pool }
 
 import { coarsen, PRECISION_BUDGET, UNNAMED, type Change } from '../core/vocabulary.js'
 import { assert } from '../util/assert.js'
+import type { ChangeLog } from './engine.js'
 import type { RoleChange, SearchPath, SettingsChange } from './sessionSettings.js'
 
 /** What a session tells the database it belongs to. */
@@ -64,7 +65,7 @@ type OpenTransaction = Part & {
 
 /**
  * One connection's session, as its statements told: its open transaction, whose changes it holds until it commits and
- * drops when it rolls back, the role its statements run as, and how far its change log was read (SQLite). A statement
+ * drops when it rolls back, the role its statements run as, and its change log (SQLite). A statement
  * naming a role sets it once Postgres confirmed it: the statement succeeded, and its transaction committed. `SET LOCAL`
  * lasts until the transaction ends, and a transaction rolled back undoes the `SET`s it ran.
  *
@@ -73,9 +74,8 @@ type OpenTransaction = Part & {
  * while it's the latest, so a transaction holds the rows of at most that many changes.
  */
 class ConnectionSession {
-  /** How far the connection's change log was read (`Engine.changeLog`): the count its rows were read up to, once set
-   *  up for the catalog of `generation`. */
-  changeLog: { generation: number; upTo: number } | undefined
+  /** The connection's change log (`Engine.openChangeLog()`), once opened for the catalog of `generation`. */
+  changeLog: { generation: number; log: ChangeLog } | undefined
   /** The settings committed on the connection. */
   private committed: { settings: Settings } = { settings: START }
   private transaction: OpenTransaction | undefined

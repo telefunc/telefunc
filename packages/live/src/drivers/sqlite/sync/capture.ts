@@ -3,6 +3,7 @@ export type { TransactionFunction }
 
 import type { Rows } from '../../../core/vocabulary.js'
 import type { ConnectionSession } from '../../../engine/connection.js'
+import type { SyncConnection } from '../../../engine/engine.js'
 import type { LiveDatabase } from '../../../engine/liveDatabase.js'
 import type { AppStatement, FollowUp } from '../../../engine/statement.js'
 import { assert, assertUsage } from '../../../util/assert.js'
@@ -14,8 +15,8 @@ import { onFirstStep, whenDone } from './iterators.js'
 type SyncSqlite = {
   readonly db: object
   readonly inTransaction: () => boolean
-  /** Runs our statement and returns its rows as arrays of text. */
-  readonly rows: (text: string, values: unknown[]) => Rows
+  /** Prepares a query of ours, whose rows come as arrays of text. */
+  readonly prepare: SyncConnection['prepare']
   readonly exec: (text: string) => void
 }
 
@@ -35,6 +36,7 @@ class SyncCapture {
   private readonly driver: SyncSqlite
   private readonly live: LiveDatabase
   private readonly session: ConnectionSession
+  private readonly ours: SyncConnection
   /** The writes read through `iterate()` that ran and haven't ended: outside a transaction, SQLite commits the
    *  statements of the connection once they all ended. */
   private openWrites = 0
@@ -44,6 +46,7 @@ class SyncCapture {
     this.driver = driver
     this.live = live
     this.session = live.session(driver.db)
+    this.ours = { prepare: driver.prepare, value: (text) => this.valueOf(text), exec: driver.exec }
     this.ready()
   }
 
@@ -72,8 +75,8 @@ class SyncCapture {
       // Done once its iterator ran out, was closed or failed.
       return whenDone(rows, {
         row: (row) => call.keepHidden(row),
-        succeeded: () => this.settle(planned.succeeded(call.keptRows), 'commit'),
-        failed: () => this.settle(planned.failed('refused'), 'rollback'),
+        succeeded: () => this.settle(planned, planned.succeeded(call.keptRows), 'commit'),
+        failed: () => this.settle(planned, planned.failed('refused'), 'rollback'),
       })
     }
   }
@@ -147,12 +150,12 @@ class SyncCapture {
       succeeded: () => {
         this.openWrites--
         // Its changes join the transaction, which ends with the connection's last statement.
-        for (const followUp of planned.succeeded(call.keptRows)) this.runFollowUp(followUp)
-        this.settle([], 'commit')
+        this.runNext(planned, planned.succeeded(call.keptRows))
+        this.reconcile('commit')
       },
       failed: () => {
         this.openWrites--
-        this.settle(planned.failed('refused'), 'rollback')
+        this.settle(planned, planned.failed('refused'), 'rollback')
       },
     })
     return onFirstStep(watched, close, () => this.openWrites++)
@@ -161,7 +164,7 @@ class SyncCapture {
   /** Runs a statement of the app's through `send`, then what it needs next. */
   private run<T>(statement: AppStatement, send: () => T, hiddenRows: (result: T) => Rows = () => []): T {
     const result = this.sent(statement, send)
-    this.settle(statement.succeeded(hiddenRows(result)), 'commit')
+    this.settle(statement, statement.succeeded(hiddenRows(result)), 'commit')
     return result
   }
 
@@ -170,21 +173,31 @@ class SyncCapture {
     try {
       return send()
     } catch (err) {
-      this.settle(statement.failed('refused'), 'rollback')
+      this.settle(statement, statement.failed('refused'), 'rollback')
       throw err
     }
   }
 
-  /** After a statement of the app's: the transaction the driver is in, then the queries of ours the statement needs. */
-  private settle(followUps: FollowUp[], ended: 'commit' | 'rollback'): void {
+  /** After a statement of the app's: the transaction the driver is in, then what the statement needs next. */
+  private settle(statement: AppStatement, followUps: FollowUp[], ended: 'commit' | 'rollback'): void {
+    this.reconcile(ended)
+    this.runNext(statement, followUps)
+  }
+
+  private reconcile(ended: 'commit' | 'rollback'): void {
     this.session.reconcile(this.driver.inTransaction() || this.openWrites > 0, ended)
+  }
+
+  /** What `statement` needs after it: its change log read, then its queries of ours. */
+  private runNext(statement: AppStatement, followUps: FollowUp[]): void {
+    if (statement.effect?.kind === 'loggedWrite') statement.effect.readLog()
     for (const followUp of followUps) this.runFollowUp(followUp)
   }
 
   private runFollowUp({ text, values, done }: FollowUp): void {
     let rows: Rows | undefined
     try {
-      rows = this.driver.rows(text, values)
+      rows = this.driver.prepare(text)(values)
     } catch {
       rows = undefined
     }
@@ -192,13 +205,11 @@ class SyncCapture {
   }
 
   private ready(): void {
-    const { db, exec } = this.driver
-    this.live.readySync(db, { query: (text) => this.valueOf(text), exec })
+    this.live.readySync(this.driver.db, this.ours)
   }
 
-  /** The one value our query `text` returns (a count, or JSON), as text. */
   private valueOf(text: string): string {
-    const [row] = this.driver.rows(text, [])
+    const [row] = this.driver.prepare(text)([])
     assert(row)
     const [value] = row
     assert(value !== undefined)

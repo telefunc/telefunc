@@ -219,7 +219,7 @@ describe('a D1 delete cascading two levels', () => {
     sent.length = 0
     await d1.prepare('delete from users where id = ?').bind(1).run()
     expect(sent).toEqual([
-      'delete from users where id = ? RETURNING json_array(CASE WHEN typeof("id") IN (\'null\', \'integer\', \'real\') THEN CASE typeof("id") WHEN \'real\' THEN CASE WHEN CAST(printf(\'%!.17g\', "id") AS REAL) = "id" THEN printf(\'%!.17g\', "id") ELSE 0 END ELSE CAST("id" AS TEXT) END ELSE 0 END) AS "__live_0"',
+      `delete from users where id = ? RETURNING json_array(CASE typeof("id") WHEN 'null' THEN NULL WHEN 'integer' THEN CAST("id" AS TEXT) WHEN 'real' THEN CASE WHEN CAST(printf('%!.17g', "id") AS REAL) = "id" THEN printf('%!.17g', "id") ELSE 0 END ELSE 0 END) AS "__live_0"`,
     ])
   })
 
