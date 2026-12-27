@@ -2,7 +2,7 @@ export { writeReturnShields, writeArgumentShields }
 
 import { ts } from 'ts-morph'
 import { toPathKey } from '../../../../utils/pathKey.js'
-import { getAwaitedReturnType, isRestParameter, isTuple, type ShieldWriter } from './ShieldWriter.js'
+import { getAwaitedReturnType, getConstraint, isRestParameter, isTuple, type ShieldWriter } from './ShieldWriter.js'
 
 /** A value that passes data later on: a function, or an object whose type has a `[TELEFUNC_SHIELDS]` property. */
 type Site = { path: string; signature?: ts.Signature; shields: ts.Symbol[] }
@@ -28,7 +28,9 @@ function writeArgumentShields(telefunction: ts.Signature, writer: ShieldWriter):
 function getArgumentTypes(signature: ts.Signature, checker: ts.TypeChecker): readonly ts.Type[] {
   return signature.getParameters().flatMap((parameter) => {
     const type = checker.getTypeOfSymbol(parameter)
-    if (isRestParameter(parameter) && isTuple(type, checker)) return checker.getTypeArguments(type)
+    if (!isRestParameter(parameter)) return type
+    const list = getConstraint(type, checker)
+    if (isTuple(list, checker)) return checker.getTypeArguments(list)
     return type
   })
 }

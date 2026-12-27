@@ -611,6 +611,20 @@ export function onCall(a: Node) {}`,
       refused: [[], [1, 2], [2, 'a']],
     },
     {
+      name: 'generic tuples',
+      code: `export function onCall<T extends [string, number?]>(a: [1, ...T], ...b: [boolean, ...T]) {}`,
+      accepted: [
+        [[1, 'a'], true, 'b'],
+        [[1, 'a', 1], true, 'b', 2],
+      ],
+      refused: [
+        [[1, 'a'], true],
+        [[1], true, 'b'],
+        [[1, 2, 'a'], true, 'b'],
+        [[1, 'a'], true, 'b', 2, 3],
+      ],
+    },
+    {
       name: 'types that extend Map and Set',
       code: `interface Scores extends Map<string, number> {}
 interface Ids extends ReadonlySet<number> {}

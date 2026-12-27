@@ -1,5 +1,5 @@
 export { ShieldWriter }
-export { getAwaitedReturnType, isRestParameter, isTuple }
+export { getAwaitedReturnType, getConstraint, isRestParameter, isTuple }
 export type { ShieldTypes }
 
 import { ts } from 'ts-morph'
@@ -88,15 +88,17 @@ class ShieldWriter {
     for (const parameter of signature.getParameters()) {
       const type = this.checker.getTypeOfSymbol(parameter)
       if (isRestParameter(parameter)) {
-        return this.getRestLists(type).map((rest) => ({ ...rest, elements: [...elements, ...rest.elements] }))
+        return this.getLists(type).map((rest) => ({ ...rest, elements: [...elements, ...rest.elements] }))
       }
       elements.push(this.writeParameter(parameter, type))
     }
     return [{ elements, others: null }]
   }
 
-  private getRestLists(type: ts.Type): Elements[] {
-    if (type.isUnion()) return type.types.flatMap((member) => this.getRestLists(member))
+  /** Several for a union, or a generic type that extends one: `T extends [string] | [number, number]`. */
+  private getLists(list: ts.Type): Elements[] {
+    const type = getConstraint(list, this.checker)
+    if (type.isUnion()) return type.types.flatMap((member) => this.getLists(member))
     if (isTuple(type, this.checker)) return [this.getElements(type)]
     return [{ elements: [], others: this.write(this.getElement(type)) }]
   }
@@ -161,7 +163,7 @@ class ShieldWriter {
 
   private writeStructure(type: ts.Type): string {
     if (type.isUnion()) return this.writeUnion(type.types)
-    if (isTuple(type, this.checker)) return writeTuple(this.getElements(type))
+    if (isTuple(type, this.checker)) return writeOr(this.getLists(type).map(writeTuple))
     const name = this.findName(type)
     if (name === 'array') return `__telefunc_t.array(${this.write(this.getElement(type))})`
     if (name === 'map' || name === 'set') return this.writeEntries(type, name)
@@ -281,6 +283,11 @@ function writeTemplate({ texts, types }: ts.TemplateLiteralType): string {
 
 function isTuple(type: ts.Type, checker: ts.TypeChecker): type is ts.TupleTypeReference {
   return checker.isTupleType(type)
+}
+
+/** The type a generic one extends, `[string, number]` for `T extends [string, number]`: any other is its own. */
+function getConstraint(type: ts.Type, checker: ts.TypeChecker): ts.Type {
+  return checker.getBaseConstraintOfType(type) ?? type
 }
 
 function isRestParameter({ valueDeclaration }: ts.Symbol): boolean {
