@@ -83,14 +83,18 @@
       "default": "./dist/node/server/runTelefunc/loadTelefuncFilesUsingVite/loadBuildEntry.js"
     },
     "./node": {
+      "worker": "./dist/serve/node.js",
+      "browser": "./dist/client/poisen-pills/node.js",
       "types": "./dist/serve/node.d.ts",
       "default": "./dist/serve/node.js"
     },
     "./bun": {
+      "browser": "./dist/client/poisen-pills/bun.js",
       "types": "./dist/serve/bun.d.ts",
       "default": "./dist/serve/bun.js"
     },
     "./deno": {
+      "browser": "./dist/client/poisen-pills/deno.js",
       "types": "./dist/serve/deno.d.ts",
       "default": "./dist/serve/deno.js"
     },
