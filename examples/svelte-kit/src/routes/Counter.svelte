@@ -1,12 +1,12 @@
 <script lang="ts">
 import { onCounterIncrement } from './Counter.telefunc'
-export let count: number
+let { count }: { count: number } = $props()
 </script>
 
 <div class="counter">
 	<span>Counter: {count}</span>
-	<button on:click={async () => {count = await onCounterIncrement(-1)}}>-1</button>
-	<button on:click={async () => {count = await onCounterIncrement(+1)}}>+1</button>
-	<button on:click={async () => {count = await onCounterIncrement(-10)}}>-10</button>
-	<button on:click={async () => {count = await onCounterIncrement(+10)}}>+10</button>
+	<button onclick={async () => {count = await onCounterIncrement(-1)}}>-1</button>
+	<button onclick={async () => {count = await onCounterIncrement(+1)}}>+1</button>
+	<button onclick={async () => {count = await onCounterIncrement(-10)}}>-10</button>
+	<button onclick={async () => {count = await onCounterIncrement(+10)}}>+10</button>
 </div>
