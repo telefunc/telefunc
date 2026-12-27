@@ -1,6 +1,6 @@
 ```ts ts-only hide-menu
 export async function onGetTodos() {
-  return await db.orm.public.Todo.live()
+  return await db.orm.public.Todo.all().live()
 }
 
 export async function onAdd(text: string) {

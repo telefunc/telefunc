@@ -68,7 +68,7 @@ import { db } from './prisma/db'
 export async function onGetTodos() {
   const { user } = getContext()
   if (!user) throw Abort()
-  return await db.orm.public.Todo.where({ userId: user.id }).live() // [!code highlight]
+  return await db.orm.public.Todo.where({ userId: user.id }).all().live() // [!code highlight]
 }
 
 export async function onAddTodo(text: string) {
@@ -82,30 +82,30 @@ export async function onAddTodo(text: string) {
 
 A live telefunction runs again whenever its data changes, so keep it read-only. Use separate telefunctions to write data or create <Link href="/channel">channels</Link> and <Link href="/room">rooms</Link>.
 
-Write `.live()` where you would write `.all()`. It also works after `.include()`, `.orderBy()` and `.limit()`. With Drizzle and Kysely, it goes at the end too:
+`.live()` always goes at the end, with every library:
 
 ```ts
 // Prisma 8 on SQLite
-await db.orm.Todo.where({ userId: user.id }).live()
+await db.orm.Todo.where({ userId: user.id }).all().live()
 // Drizzle
 await db.select().from(todos).where(eq(todos.userId, user.id)).live()
 // Kysely
-await db.selectFrom('todos').selectAll().where('userId', '=', user.id).live()
+await db.selectFrom('todos').selectAll().where('userId', '=', user.id).execute().live()
 ```
 
 One row, a count and raw SQL can be live too:
 
 ```ts
 // Prisma 8
-await db.orm.public.Todo.live.first({ id })
-await db.orm.public.Todo.where({ done: false }).live.aggregate((todo) => ({ open: todo.count() }))
+await db.orm.public.Todo.first({ id }).live()
+await db.orm.public.Todo.where({ done: false }).aggregate((todo) => ({ open: todo.count() })).live()
 // Drizzle
 await db.query.todos.findFirst({ where: eq(todos.id, id), with: { tags: true } }).live()
 await db.$count(todos, eq(todos.done, false)).live()
 await db.execute(sql`select * from todos`).live()
 // Kysely
-await db.selectFrom('todos').selectAll().where('id', '=', id).live.executeTakeFirst()
-await sql`select * from todos`.live(db)
+await db.selectFrom('todos').selectAll().where('id', '=', id).executeTakeFirst().live()
+await sql`select * from todos`.execute(db).live()
 ```
 
 ## 4. Show it
@@ -164,8 +164,8 @@ export async function onGetTodoList() {
   const { user } = getContext()
   if (!user) throw Abort()
   const [todoRows, userRows] = await Promise.all([
-    db.orm.public.Todo.where({ userId: user.id }).live(),
-    db.orm.public.User.where({ id: user.id }).live(),
+    db.orm.public.Todo.where({ userId: user.id }).all().live(),
+    db.orm.public.User.where({ id: user.id }).all().live(),
   ])
   return derived(() => ({ todos: todoRows.data, user: userRows.data[0] }))
 }
