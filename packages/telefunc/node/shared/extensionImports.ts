@@ -6,9 +6,9 @@ export type { Extensions }
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { createRequire } from 'node:module'
-import { init, parse } from 'es-module-lexer'
 import { getMagicString } from './getMagicString.js'
 import { toPosixPath } from '../../utils/path.js'
+import { parseModule } from './parseModule.js'
 
 type PackageJson = {
   dependencies?: Record<string, string>
@@ -66,28 +66,14 @@ async function addExtensionImports(code: string, id: string, extensions: Extensi
   if ((extensions.client.length === 0 && extensions.server.length === 0) || !code.includes('telefunc')) {
     return undefined
   }
-  const imported = await getImported(code, id)
+  const { imports } = await parseModule(code, id)
+  const imported = imports.map((i) => i.n)
   const missing = getMissingExtensionImports(id, imported, extensions, isServerCompile)
   if (missing.length === 0) return undefined
   const { magicString, getMagicStringResult } = getMagicString(code, id)
   const prologue = code.match(PROLOGUE_RE)![0]
   magicString.appendLeft(prologue.length, missing.map((specifier) => `import '${specifier}';`).join(''))
   return getMagicStringResult()
-}
-
-async function getImported(code: string, id: string): Promise<(string | undefined)[]> {
-  await init
-  try {
-    return parse(code)[0].map((i) => i.n)
-  } catch {
-    // Turbopack passes TSX, which es-module-lexer can't always read
-    const { ts } = await import('ts-morph')
-    const { statements } = ts.createSourceFile(id, code, ts.ScriptTarget.Latest)
-    return statements.flatMap((statement) => {
-      if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) return []
-      return [statement.moduleSpecifier.text]
-    })
-  }
 }
 
 /**

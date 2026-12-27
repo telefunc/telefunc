@@ -1,16 +1,15 @@
 export { getExportList }
 export type { ExportList }
 
-import { init, parse, type ImportSpecifier } from 'es-module-lexer'
+import type { ImportSpecifier } from 'es-module-lexer'
 import { assertUsage } from '../../../utils/assert.js'
+import { parseModule } from '../parseModule.js'
 
 type ExportList = { exportName: string; localName: string | null }[]
 
 async function getExportList(src: string, filePath: string): Promise<ExportList> {
-  await init
-  const parseResult = parse(src)
-  assertNoReExport(src, parseResult[0], filePath)
-  const exports = parseResult[1]
+  const { code, imports, exports } = await parseModule(src, filePath)
+  assertNoReExport(code, imports, filePath)
   const exportList = exports.map((e) => {
     const exportName = e.n
     const localName = e.ln ?? null

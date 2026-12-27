@@ -41,4 +41,9 @@ describe('getExportList()', () => {
     const src = ["export type { SomeType } from './x.js'", 'export function onFoo() {}'].join('\n')
     expect(await getExportList(src, filePath)).toEqual([{ exportName: 'onFoo', localName: 'onFoo' }])
   })
+  it('a file with JSX', async () => {
+    const src = "export async function onInvite() { return send(<p>You're <b>invited</b></p>) }"
+    const exports = [{ exportName: 'onInvite', localName: 'onInvite' }]
+    expect(await getExportList(src, '/root/server/foo.telefunc.tsx')).toEqual(exports)
+  })
 })
