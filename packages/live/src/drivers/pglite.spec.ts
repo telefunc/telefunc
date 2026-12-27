@@ -1051,6 +1051,21 @@ describe('an upsert into a table without a primary key', () => {
   })
 })
 
+describe('a write with a table it calls `old`, as `RETURNING` calls the row before it', () => {
+  it.each([
+    ['the one an upsert writes', 'insert into t as old values (1) on conflict (id) do update set n = old.n + 1'],
+    ['one an update joins', 'update t set n = old.k from (values (1)) as old(k) where t.id = old.k'],
+  ])('%s', async (_, write) => {
+    const pglite = await emptyPGlite()
+    await pglite.exec('create table t (id int primary key, n int default 0); insert into t values (1, 0)')
+    livePostgresOf(pglite, {})
+    const read = await watched(pglite, 'select id from t where n = 0')
+    await written(pglite, write)
+    expect(read.stale()).toBe(1)
+    await pglite.close()
+  })
+})
+
 describe('a live read of a UNION', () => {
   it.each([
     ['of a CTE named like a table', 'with b as (select id from a) select id from b union all select id from b'],
