@@ -1,4 +1,4 @@
-export { batched, batchFailed, batchCommitted }
+export { batched, batchFailed, batchCommitted, batchRan, batchStopped }
 export type { Batch }
 
 import type { Rows } from '../core/vocabulary.js'
@@ -38,32 +38,58 @@ function batchFailed(session: ConnectionSession, planned: readonly { statement: 
   session.rollback()
 }
 
-/** The batch committed, its results in the order it sent them (`batch.appIndex`): tells each statement its rows, by
- *  `rowsOf` (a query of ours) and `decode` (the app's statement, from its results without the query of ours), then runs
- *  the queries of ours they need next through `rows`. */
-async function batchCommitted<R, A>(
+/** A batch in a transaction of the app's stopped at its statement `failed` (its first when unknown): the ones before it
+ *  ran, whose rows its error took along. */
+function batchStopped(planned: readonly { statement: AppStatement }[], failed = 0): void {
+  for (const [index, { statement }] of planned.entries()) {
+    if (index < failed) settleUnavailable(statement.succeeded(undefined))
+    else settleUnavailable(statement.failed())
+  }
+}
+
+/** A batch that ran: its results in the order it sent them (`batch.appIndex`), and how to read them: `rowsOf` those of
+ *  a query of ours, `decode` an app's statement's (without the query of ours). `rows` runs the queries of ours they need
+ *  next. */
+type Ran<P, R, A> = {
+  planned: readonly P[]
+  batch: Batch<unknown>
+  results: R[]
+  rowsOf: (result: R) => Rows
+  decode: (planned: P, own: R[]) => { answer: A; hiddenRows: Rows }
+  rows: (text: string, values: unknown[]) => Promise<Rows>
+}
+
+/** The batch committed: tells each statement its rows, together. */
+async function batchCommitted<P extends { statement: AppStatement }, R, A>(
   session: ConnectionSession,
-  {
-    planned,
-    batch,
-    results,
-    rowsOf,
-    decode,
-    rows,
-  }: {
-    planned: readonly { statement: AppStatement }[]
-    batch: Batch<unknown>
-    results: R[]
-    rowsOf: (result: R) => Rows
-    decode: (statement: AppStatement, own: R[]) => { answer: A; hiddenRows: Rows }
-    rows: (text: string, values: unknown[]) => Promise<Rows>
-  },
+  ran: Ran<P, R, A>,
 ): Promise<A[]> {
+  session.begin()
+  const { answers, followUps } = tellRows(ran)
+  session.commit()
+  await runFollowUps(followUps, ran.rows)
+  return answers
+}
+
+/** The batch ran in a transaction of the app's: tells each statement its rows. */
+async function batchRan<P extends { statement: AppStatement }, R, A>(ran: Ran<P, R, A>): Promise<A[]> {
+  const { answers, followUps } = tellRows(ran)
+  await runFollowUps(followUps, ran.rows)
+  return answers
+}
+
+function tellRows<P extends { statement: AppStatement }, R, A>({
+  planned,
+  batch,
+  results,
+  rowsOf,
+  decode,
+}: Ran<P, R, A>) {
   const answers: A[] = []
   const followUps: FollowUp[] = []
   let at = 0
-  session.begin()
-  for (const [index, { statement }] of planned.entries()) {
+  for (const [index, each] of planned.entries()) {
+    const { statement } = each
     const own: R[] = []
     while (batch.appIndex[at] === index) {
       const result = results[at++]
@@ -77,12 +103,10 @@ async function batchCommitted<R, A>(
       assert(result !== undefined)
       firstRows = rowsOf(result)
     }
-    const { answer, hiddenRows } = decode(statement, own)
+    const { answer, hiddenRows } = decode(each, own)
     first?.done(firstRows)
     answers.push(answer)
     followUps.push(...statement.succeeded(hiddenRows))
   }
-  session.commit()
-  await runFollowUps(followUps, rows)
-  return answers
+  return { answers, followUps }
 }

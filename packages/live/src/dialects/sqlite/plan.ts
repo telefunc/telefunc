@@ -348,7 +348,8 @@ function conflictingRows(write: Ast, table: Table): string | undefined {
   const target = conflictTargetOf(write)
   const rows = write.source?.body?.Values?.rows as Ast[] | undefined
   if (!target || !rows || write.source.order_by || write.source.limit_clause) return undefined
-  const columns = (write.columns as Ast[][]).map(lastName)
+  const listed = (write.columns as Ast[][]).map(lastName)
+  const columns = listed.length > 0 ? listed : table.columns.filter((c) => !c.generated).map((c) => c.name)
   const at = target.map((column) => columns.indexOf(column))
   if (at.includes(-1)) return undefined
   const values = rows.map((row) =>

@@ -2,11 +2,11 @@ export { captureLibsql, isLibsql }
 export type { Libsql }
 
 import type { Rows } from '../core/vocabulary.js'
-import { assert, assertUsage } from '../util/assert.js'
+import { assert } from '../util/assert.js'
 import { readsFirst, runFollowUps, sendOrFail, settleUnavailable } from '../engine/followUps.js'
 import type { FollowUp, LiveDatabase, AppStatement } from '../engine/liveDatabase.js'
 import { paramValues } from '../dialects/sqlite/dialect.js'
-import { batchCommitted, batched, batchFailed } from './batch.js'
+import { batchCommitted, batched, batchFailed, batchRan, batchStopped } from './batch.js'
 import { Turns } from './turns.js'
 
 // The parts of `@libsql/client` used here, so that it stays the app's dependency.
@@ -28,6 +28,7 @@ type Transaction = {
   commit(): Promise<void>
   rollback(): Promise<void>
   close(): void
+  readonly closed: boolean
 }
 type Libsql = {
   execute(statement: InStatement, args?: Args): Promise<ResultSet>
@@ -38,56 +39,71 @@ type Libsql = {
   readonly protocol: string
 }
 
-/** What a write that returns no rows of its own answers: SQLite's, not the `RETURNING` of ours it was sent with. As
- *  text, so that no `intMode` turns them into what the caller's result doesn't hold. */
+/** Asks SQLite what a write that returns no rows of its own answers, which a file's client doesn't tell of one sent with
+ *  a `RETURNING` of ours (a server does). As text, so that no `intMode` turns them into what the caller's result doesn't
+ *  hold. */
 const WRITE_INFO = 'SELECT CAST(changes() AS TEXT), CAST(last_insert_rowid() AS TEXT)'
 
 function isLibsql(client: object): client is Libsql {
   return 'execute' in client && 'executeMultiple' in client && 'migrate' in client && 'protocol' in client
 }
 
-/** A statement of the app's, as planned. */
-type Planned = { app: { sql: string; args: Args }; statement: AppStatement }
+/** Whether a server runs its statements, not this process on a file (an embedded replica included). */
+function isRemote(client: Libsql): boolean {
+  return client.protocol !== 'file'
+}
+
+type App = { sql: string; args: Args }
+
+/** A statement of the app's, as planned; `asksInfo`: `WRITE_INFO` follows it. */
+type Planned = { app: App; statement: AppStatement; asksInfo: boolean }
 
 /**
- * Captures a local libSQL client (`@libsql/client` on a `file:` URL). It runs each statement on any connection of its
- * pool, so a connection's own change log can't follow them: a write gives its rows through a `RETURNING` of ours, as
- * on D1, and a query of ours reads its old rows first, in one transaction with it. The client is the connection of
+ * Captures a libSQL client (`@libsql/client`), on a `file:` URL or a server's. It runs each statement on any connection
+ * of its pool, so a connection's own change log can't follow them: a write gives its rows through a `RETURNING` of ours,
+ * as on D1, and a query of ours reads its old rows first, in one transaction with it. The client is the connection of
  * statements sent alone and of a `batch()`, which is one transaction; each `transaction()` is one of its own.
  *
- * The client runs each call at once, on one connection: two never overlap. A write of ours holds its transaction across
- * the queries around it, in which another call's write would find the database locked (`SQLITE_BUSY`): the client's
- * calls take turns, a read letting the next start once it's planned.
+ * On a file, the client runs each call at once, on one connection: two never overlap. A write of ours holds its
+ * transaction across the queries around it, in which another call's write would find the database locked
+ * (`SQLITE_BUSY`): the client's calls take turns, a read letting the next start once it's planned. A server runs each
+ * call on a connection of its own: they overlap, and a write goes in one request with the query of ours before it.
  */
 function captureLibsql(client: Libsql, live: LiveDatabase): void {
-  assertUsage(
-    client.protocol === 'file',
-    `live…() follows a local libSQL database (a file: URL) only, not one at a ${client.protocol}: URL.`,
-  )
+  const remote = isRemote(client)
   const execute = client.execute.bind(client)
   const batch = client.batch.bind(client)
   const migrate = client.migrate.bind(client)
   const transaction = client.transaction.bind(client)
   const executeMultiple = client.executeMultiple.bind(client)
   const ready = readyThrough(live, client, execute)
-  const plan = planOn(live, client)
+  const plan = planOn(live, client, remote)
   const session = live.session(client)
   const turns = new Turns()
 
+  type Call<T> = (taken: (statement: AppStatement) => void) => Promise<T>
+  const inTurn = <T>(call: Call<T>): Promise<T> => {
+    if (remote) return call(() => {})
+    return turns.take(client, call)
+  }
+
   client.execute = (statement, args) =>
-    turns.take(client, (taken) => executeInTurn(inStatement(statement, args), taken))
-  const executeInTurn = async (app: Planned['app'], taken: (statement: AppStatement) => void) => {
+    inTurn((taken) => executeInTurn(inStatement(statement, args), taken)).catch(throwUnbatched)
+  const executeInTurn = async (app: App, taken: (statement: AppStatement) => void) => {
     await ready()
     const planned = plan(app)
-    taken(planned)
+    const { statement, asksInfo } = planned
+    taken(statement)
+    const { first } = statement
+    if (first?.kind !== 'reads' && !asksInfo) return await runOn(planned, execute, execute)
+    if (remote && first?.kind === 'reads' && first.undoneByFailure) return await runAlone(planned)
     // A write whose old rows, or whose answer, take a query of ours runs with them in a transaction of ours.
-    const first = readsFirst(planned)
-    if (!first && planned.returnsRows) return await runOn(planned, app, execute, execute)
-    const result = await sendOrFail(planned, async () => {
+    const result = await sendOrFail(statement, async () => {
       const tx = await transaction('write')
+      const txExecute = tx.execute.bind(tx)
       try {
-        if (first) await runFollowUps([first], arraysThrough(tx.execute.bind(tx)))
-        const result = await sent(planned, app, tx.execute.bind(tx)).catch(async (err) => {
+        if (first?.kind === 'reads') await runFollowUps([first.query], arraysThrough(txExecute))
+        const result = await sent(planned, txExecute).catch(async (err) => {
           // What SQLite kept of a statement that failed (`OR FAIL`) commits, as without a transaction of ours; one
           // that rolled the transaction back (`OR ROLLBACK`) left nothing to commit.
           await tx.commit().catch(() => {})
@@ -99,42 +115,37 @@ function captureLibsql(client: Libsql, live: LiveDatabase): void {
         tx.close()
       }
     })
-    await runFollowUps(planned.succeeded(result.hiddenRows), arraysThrough(execute))
+    await runFollowUps(statement.succeeded(result.hiddenRows), arraysThrough(execute))
     return result.answer
+  }
+  /** Runs `planned` with the query of ours it reads first as one batch: one request. */
+  const runAlone = async (planned: Planned) => {
+    const [answer] = await runBatch([planned], 'write')
+    assert(answer)
+    return answer
   }
 
   // A batch is one transaction: told whole once it committed, so that no other statement of the client lands inside it.
-  client.batch = (statements, mode) => turns.take(client, () => batchInTurn(statements, mode))
+  client.batch = (statements, mode) => inTurn(() => batchInTurn(statements, mode))
   const batchInTurn = async (statements: BatchStatement[], mode?: string) => {
     const apps = statements.map((statement) => inStatement(statement))
     await ready()
-    const planned = apps.map((app) => ({ app, statement: plan(app) }))
-    const sending = batched(planned, ours, ({ app, statement }) => {
-      const own: InStatement[] = [{ sql: statement.text, args: statement.values ?? app.args }]
-      return statement.returnsRows ? own : [...own, WRITE_INFO]
-    })
+    return await runBatch(apps.map(plan), mode)
+  }
+  const runBatch = async (planned: Planned[], mode?: string) => {
+    const sending = batched(planned, ours, ownOf)
     let results: ResultSet[]
     try {
       results = await batch(sending.sent, mode)
     } catch (err) {
       batchFailed(session, planned)
-      throw withAppIndex(err, sending.appIndex)
+      throw withAppIndex(err, (sent) => sending.appIndex[sent])
     }
-    return await batchCommitted(session, {
-      planned,
-      batch: sending,
-      results,
-      rowsOf,
-      decode: (statement, [result, info]) => {
-        assert(result)
-        return answerOf(result, statement, info)
-      },
-      rows: arraysThrough(execute),
-    })
+    return await batchCommitted(session, { ...reading(execute), planned, batch: sending, results })
   }
 
   // Schema changes, as written: their writes count their whole tables.
-  client.migrate = (statements) => turns.take(client, () => migrateInTurn(statements))
+  client.migrate = (statements) => inTurn(() => migrateInTurn(statements))
   const migrateInTurn = async (statements: InStatement[]) => {
     await ready()
     const planned = statements.map((statement) => {
@@ -158,7 +169,7 @@ function captureLibsql(client: Libsql, live: LiveDatabase): void {
     await ready()
     const statements = live.split(text, 'independent')
     if (!statements) {
-      await turns.take(client, () =>
+      await inTurn(() =>
         sendAsWritten(live.statementFor(client, text, [], { rewrite: false }), () => executeMultiple(text)),
       )
       return
@@ -168,51 +179,75 @@ function captureLibsql(client: Libsql, live: LiveDatabase): void {
 
   // The app's transaction runs as without us once it began.
   client.transaction = (mode) =>
-    turns.take(client, async () => {
+    inTurn(async () => {
       await ready()
       const tx = await transaction(mode)
-      captureTransaction(tx, live)
+      captureTransaction(tx, live, remote)
       return tx
     })
 }
 
-/** Captures one `transaction()`, from the `BEGIN` it ran on its connection. */
-function captureTransaction(tx: Transaction, live: LiveDatabase): void {
+/** Captures one `transaction()`, from the `BEGIN` it ran on its connection; `remote`: a server's, which each call is a
+ *  request to. */
+function captureTransaction(tx: Transaction, live: LiveDatabase, remote: boolean): void {
   const execute = tx.execute.bind(tx)
   const batch = tx.batch.bind(tx)
+  /** Through `batch()`, as a server's `execute()` goes, which `tx.batch` below replaces. */
+  const executeOne = async (statement: InStatement) => {
+    const [result] = await batch([statement])
+    assert(result)
+    return result
+  }
   const executeMultiple = tx.executeMultiple.bind(tx)
   const commit = tx.commit.bind(tx)
   const rollback = tx.rollback.bind(tx)
   const close = tx.close.bind(tx)
   // A statement of the transaction may have changed the schema, which `live` then loads again.
-  const ready = readyThrough(live, tx, execute)
-  const plan = planOn(live, tx)
+  const ready = readyThrough(live, tx, executeOne)
+  const plan = planOn(live, tx, remote)
   const session = live.session(tx)
   session.begin()
 
   /** Runs `app` on the transaction's connection; `send` sends the app's statement itself. */
-  const run = async (app: Planned['app'], send: (statement: InStatement) => Promise<ResultSet>) => {
+  const run = async (app: App, send: (statement: InStatement) => Promise<ResultSet>) => {
     await ready()
-    return await runOn(plan(app), app, send, execute)
+    return await runOn(plan(app), send, executeOne)
   }
-
-  tx.execute = (statement, args) => run(inStatement(statement, args), execute)
-  // One statement at a time, each through the transaction's own `batch()`, which tells its error by its index there.
-  tx.batch = async (statements) => {
+  const runInTurn = async (statements: BatchStatement[]) => {
     const results: ResultSet[] = []
     for (const [index, statement] of statements.entries()) {
-      const sendOne = async (one: InStatement) => {
-        try {
-          const [result] = await batch([one])
-          assert(result)
-          return result
-        } catch (err) {
-          throw withAppIndex(err, [index])
-        }
+      try {
+        results.push(await run(inStatement(statement), executeOne))
+      } catch (err) {
+        throw withAppIndex(err, () => index)
       }
-      results.push(await run(inStatement(statement), sendOne))
     }
     return results
+  }
+  /** Runs `statements` in one request. */
+  const runAtOnce = async (statements: BatchStatement[]) => {
+    const apps = statements.map((statement) => inStatement(statement))
+    await ready()
+    const planned = apps.map(plan)
+    const sending = batched(planned, ours, ownOf)
+    let results: ResultSet[]
+    try {
+      results = await batch(sending.sent)
+    } catch (err) {
+      const told = withAppIndex(err, (sent) => sending.appIndex[sent])
+      batchStopped(planned, isBatchError(told) ? told.statementIndex : undefined)
+      throw told
+    }
+    return await batchRan({ ...reading(executeOne), planned, batch: sending, results })
+  }
+
+  tx.batch = remote ? runAtOnce : runInTurn
+  tx.execute = async (statement, args) => {
+    const app = inStatement(statement, args)
+    if (!remote) return await run(app, execute)
+    const [result] = await runAtOnce([app])
+    assert(result)
+    return result
   }
   tx.executeMultiple = async (text) => {
     await ready()
@@ -223,9 +258,17 @@ function captureTransaction(tx: Transaction, live: LiveDatabase): void {
     }
     for (const statement of statements) await tx.execute(statement)
   }
+  // A server's transaction closes itself as it commits, before what it changed is told.
+  let committing = false
   tx.commit = async () => {
     const statement = live.statementFor(tx, 'COMMIT', [])
-    await sendAsWritten(statement, commit)
+    committing = true
+    try {
+      await sendAsWritten(statement, commit)
+    } finally {
+      committing = false
+      if (tx.closed) session.rollback()
+    }
   }
   tx.rollback = async () => {
     try {
@@ -238,7 +281,7 @@ function captureTransaction(tx: Transaction, live: LiveDatabase): void {
     try {
       close()
     } finally {
-      session.rollback()
+      if (!committing) session.rollback()
     }
   }
 }
@@ -249,12 +292,14 @@ function readyThrough(live: LiveDatabase, connection: object, execute: (statemen
 }
 
 /** Plans the app's statements on `connection`; named parameters (an object) by the number SQLite gives each. */
-function planOn(live: LiveDatabase, connection: object) {
-  return ({ sql, args }: Planned['app']) => {
+function planOn(live: LiveDatabase, connection: object, remote: boolean) {
+  return (app: App): Planned => {
+    const { sql, args } = app
     const values = Array.isArray(args) ? args : paramValues(sql, [], unprefixed(args))
-    return values
+    const statement = values
       ? live.statementFor(connection, sql, values)
       : live.statementFor(connection, sql, [], { rewrite: false })
+    return { app, statement, asksInfo: !remote && !statement.returnsRows }
   }
 }
 
@@ -268,27 +313,36 @@ function unprefixed(named: Record<string, unknown>): Record<string, unknown> {
 /** Runs `planned` on one connection, with the queries of ours it needs on either side: `send` sends the app's
  *  statement, `execute` ours. */
 async function runOn(
-  planned: AppStatement,
-  app: Planned['app'],
+  planned: Planned,
   send: (statement: InStatement) => Promise<ResultSet>,
   execute: (statement: InStatement) => Promise<ResultSet>,
 ): Promise<ResultSet> {
-  const first = readsFirst(planned)
+  const { statement } = planned
+  const first = readsFirst(statement)
   if (first) await runFollowUps([first], arraysThrough(execute))
-  const result = await sendOrFail(planned, () => sent(planned, app, send, execute))
-  await runFollowUps(planned.succeeded(result.hiddenRows), arraysThrough(execute))
+  const result = await sendOrFail(statement, () => sent(planned, send, execute))
+  await runFollowUps(statement.succeeded(result.hiddenRows), arraysThrough(execute))
   return result.answer
 }
 
-/** Sends `planned` through `send`, then, for a write that returns no rows of its own, asks SQLite what it answers. */
+/** Sends `planned` through `send`, then asks what it answers through `execute`. */
 async function sent(
-  planned: AppStatement,
-  app: Planned['app'],
+  planned: Planned,
   send: (statement: InStatement) => Promise<ResultSet>,
   execute: (statement: InStatement) => Promise<ResultSet> = send,
 ): Promise<Answer> {
-  const result = await send({ sql: planned.text, args: planned.values ?? app.args })
-  return answerOf(result, planned, planned.returnsRows ? undefined : await execute(WRITE_INFO))
+  const [own, ...infos] = ownOf(planned)
+  assert(own)
+  const results = [await send(own)]
+  for (const info of infos) results.push(await execute(info))
+  return answerOf(planned, results)
+}
+
+/** What `planned` sends of its own: the app's statement, then what asks SQLite what it answers. */
+function ownOf({ app, statement, asksInfo }: Planned): InStatement[] {
+  const own: InStatement[] = [{ sql: statement.text, args: statement.values ?? app.args }]
+  if (asksInfo) own.push(WRITE_INFO)
+  return own
 }
 
 async function sendAsWritten(statement: AppStatement, send: () => Promise<void>): Promise<void> {
@@ -302,27 +356,40 @@ function ours({ text, values }: FollowUp): InStatement {
 }
 
 /** A `LibsqlBatchError` tells the index of the statement that failed: the app's, not among the queries of ours. */
-function withAppIndex(err: unknown, appIndex: number[]): unknown {
-  const failed = err as { statementIndex?: unknown }
-  if (typeof failed?.statementIndex === 'number') failed.statementIndex = appIndex[failed.statementIndex]
+function withAppIndex(err: unknown, appIndexOf: (sent: number) => number | undefined): unknown {
+  if (isBatchError(err)) err.statementIndex = appIndexOf(err.statementIndex)
   return err
+}
+
+type BatchError = Error & Record<'statementIndex' | 'code' | 'extendedCode' | 'rawCode', any>
+function isBatchError(err: unknown): err is BatchError {
+  return err instanceof Error && 'statementIndex' in err && typeof err.statementIndex === 'number'
+}
+
+/** Throws the error of a statement of the app's that a batch of ours sent, as `execute()` throws it: a `LibsqlError`,
+ *  whose message a `LibsqlBatchError` starts with the code once more. */
+function throwUnbatched(err: unknown): never {
+  if (!isBatchError(err)) throw err
+  const { message, code, extendedCode, rawCode, cause } = err
+  const LibsqlError = Object.getPrototypeOf(err.constructor) as new (...fields: unknown[]) => Error
+  throw new LibsqlError(message.replaceAll(`${code}: `, ''), code, extendedCode, rawCode, cause)
 }
 
 /** What the app gets, and the values of our hidden columns in each row. */
 type Answer = { answer: ResultSet; hiddenRows: Rows }
 
-/** `result` as the app's statement answers it: without our hidden columns, and for a write that returns no rows of
- *  its own, the rows it changed and its last inserted row id as `info` (`WRITE_INFO`'s answer) tells them. */
-function answerOf(result: ResultSet, planned: AppStatement, info?: ResultSet): Answer {
-  const hidden = planned.hiddenColumns
-  if (hidden === 0 && !info) return { answer: result, hiddenRows: [] }
-  const kept = result.columns.length - hidden
+/** The result of `planned` as the app's statement answers it: without our hidden columns, and without rows for a write
+ *  that returns none of its own; `info` is `WRITE_INFO`'s answer. */
+function answerOf({ statement }: Planned, [result, info]: ResultSet[]): Answer {
+  assert(result)
+  const { hiddenColumns, returnsRows } = statement
+  if (hiddenColumns === 0 && returnsRows) return { answer: result, hiddenRows: [] }
+  const kept = result.columns.length - hiddenColumns
   const hiddenRows = result.rows.map((row) => Array.prototype.slice.call(row, kept) as (string | null)[])
   const ResultSetOf = result.constructor as new (...fields: unknown[]) => ResultSet
-  if (info) {
-    const [counts] = info.rows
-    assert(counts)
-    return { answer: new ResultSetOf([], [], [], Number(counts[0]), BigInt(counts[1] as string)), hiddenRows }
+  if (!returnsRows) {
+    const { rowsAffected, lastInsertRowid } = info ? infoOf(info) : result
+    return { answer: new ResultSetOf([], [], [], rowsAffected, lastInsertRowid), hiddenRows }
   }
   const answer = new ResultSetOf(
     result.columns.slice(0, kept),
@@ -332,6 +399,11 @@ function answerOf(result: ResultSet, planned: AppStatement, info?: ResultSet): A
     result.lastInsertRowid,
   )
   return { answer, hiddenRows }
+}
+
+function infoOf({ rows: [counts] }: ResultSet): Pick<ResultSet, 'rowsAffected' | 'lastInsertRowid'> {
+  assert(counts)
+  return { rowsAffected: Number(counts[0]), lastInsertRowid: BigInt(counts[1] as string) }
 }
 
 /** `row`'s first `length` values, as libSQL makes a row: by index, and by column name for the first of each name. */
@@ -346,6 +418,11 @@ function rowOf(row: Row, columns: string[], length: number): Row {
       Object.defineProperty(kept, column, { value: row[i], enumerable: true, configurable: true, writable: true })
   }
   return kept
+}
+
+/** How a batch's results are read (`Ran`), sending the queries of ours they need next through `execute`. */
+function reading(execute: (statement: InStatement) => Promise<ResultSet>) {
+  return { rowsOf, decode: answerOf, rows: arraysThrough(execute) }
 }
 
 /** Sends queries of ours through `execute`: their rows, as arrays. */

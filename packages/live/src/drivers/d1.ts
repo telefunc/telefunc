@@ -165,7 +165,7 @@ function captureSession(session: D1Session, db: D1, live: LiveDatabase): () => P
       batch: sending,
       results,
       rowsOf,
-      decode: (statement, [result]) => {
+      decode: ({ statement }, [result]) => {
         assert(result)
         const hiddenRows = takeHiddenValues(result.results, hiddenNames(statement), false)
         return { answer: statement.returnsRows ? result : { ...result, results: [] }, hiddenRows }
