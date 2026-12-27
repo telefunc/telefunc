@@ -63,12 +63,15 @@ async function runWithUploadHold(
     // Made with a stream body, which its getter returns from then on, read or not.
     assert(requestBody !== null)
     if (!requestBody.locked) upload.release()
+    // Deno can stop reading the upload once a streamed response ends, and the browser then waits forever.
+    const endAfterUpload = (body: ReadableStream<Bytes>) =>
+      body.pipeThrough(new TransformStream<Bytes, Bytes>({ flush: () => over.promise }))
     if (response.body instanceof ReadableStream) {
-      // Closing the response before the upload ends can stall further reads on Deno.
-      const body = response.body.pipeThrough(new TransformStream({ flush: () => over.promise }))
-      return buildResponse({ ...response, body })
+      return buildResponse({ ...response, body: endAfterUpload(response.body) })
     }
     const httpResponse = buildResponse(response)
+    const { getReadableWebStream } = httpResponse
+    httpResponse.getReadableWebStream = () => endAfterUpload(getReadableWebStream())
     if (typeof response.body === 'string' && watching) return watchUntilTextBodyAccess(httpResponse, unwatch)
     unwatch()
     return httpResponse
