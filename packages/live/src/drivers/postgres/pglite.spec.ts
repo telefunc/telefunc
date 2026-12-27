@@ -1279,7 +1279,8 @@ describe('a live read of a table and a child table of it', () => {
   const SCHEMA = `create table p (id int primary key, v int);
     create table c (id int primary key, pid int, v int, w int);
     insert into p values (1, 2), (2, 3), (3, 4), (4, 1);
-    insert into c values (10, 1, 1, 0), (11, 2, 2, 0);`
+    insert into c values (10, 1, 1, 0), (11, 2, 2, 0);
+    create function doubled(p) returns int language sql stable as 'select $1.v * 2'`
 
   it.each([
     [
@@ -1522,6 +1523,24 @@ describe('a live read of a table and a child table of it', () => {
       'update c set w = 1 where id = 99',
       'update c set w = 1',
     ],
+    [
+      'the column a join with a subquery compares by USING',
+      'select p.id from p join (select distinct v from c) s using (v) order by p.id',
+      'update c set w = 1',
+      'update p set v = 2 where id = 2',
+    ],
+    [
+      'the row a function computes a field of',
+      'select p.id, p.doubled from p order by p.id',
+      'update c set w = 1',
+      'update p set v = 9 where id = 1',
+    ],
+    [
+      'a row whose unlisted primary key changed before',
+      'select w from c order by pid',
+      'update c set id = 99 where id = 10',
+      'update c set w = 5 where id = 99',
+    ],
     ['its groups, listing no column', 'select from p group by id', 'update c set w = 1', 'insert into p values (5, 0)'],
     [
       'the version of its row',
@@ -1549,6 +1568,23 @@ describe('a live read of a table and a child table of it', () => {
     await written(pglite, write)
     expect((await pglite.query(text)).rows).not.toEqual(before)
     expect(read.stale()).toBe(1)
+    await pglite.close()
+  })
+
+  it('hears of the last row of a long write, and not of a write before it started', async () => {
+    const pglite = await emptyPGlite()
+    await pglite.exec(SCHEMA)
+    livePostgresOf(pglite, {})
+    const before = await watched(pglite, 'select * from p where v + 0 > 4')
+    // Each row takes longer than a write may block the server for.
+    let now = performance.now()
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 25))
+    await pglite.query('update p set v = v + 1')
+    const after = await watched(pglite, 'select * from p where v + 0 > 3')
+    clock.mockRestore()
+    await vi.waitUntil(() => performance.now() > now)
+    await settled()
+    expect([before.stale(), after.stale()]).toEqual([1, 0])
     await pglite.close()
   })
 

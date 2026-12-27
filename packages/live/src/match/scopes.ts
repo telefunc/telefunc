@@ -74,6 +74,7 @@ function analyzeSelect(
     flags,
   }
   for (const item of (stmt.fromClause ?? []) as Node[]) addFromItem(item, false, from)
+  addComputedFields(stmt, scope, analysis)
   for (const conjunct of splitAnd(stmt.whereClause)) from.filters.push({ conjunct })
   asInnerJoins(from.outerJoins, from.filters, scope, analysis.operands)
   const edges = applyFilters(from.filters, scope, analysis.operands)
@@ -122,6 +123,31 @@ function analyzeCtes(
       around = { ...scopeIn(around, flags), cte: { name: ctename, select: filtersOne ? select : undefined } }
   }
   return around
+}
+
+/** Postgres reads `t.f`, `t` without a column `f`, as the call `f(t)`. */
+function addComputedFields(stmt: Node, scope: Scope, analysis: Analysis): void {
+  walk(stmt, (key, value) => {
+    if (key === 'ColumnRef') {
+      const [name = '', qualifier] = names(value.fields).reverse()
+      const alias = qualifier === undefined ? undefined : aliasNamed(qualifier, scope)
+      if (alias && !alias.columns.has(name) && analysis.catalog.functions.has(name)) {
+        referencesAll(alias)
+        addCalledReads({ FuncCall: { funcname: value.fields } }, analysis)
+      }
+    }
+    // Analyzed on its own.
+    return key !== 'SelectStmt'
+  })
+}
+
+function aliasNamed(name: string, scope: Scope): Scoped | undefined {
+  for (let s: Scope | undefined = scope; s; s = s.parent) {
+    if (s.opaque.has(name)) return undefined
+    const alias = s.aliases.get(name)
+    if (alias) return alias
+  }
+  return undefined
 }
 
 /** Adds the tables the functions `stmt` calls read. */
@@ -330,7 +356,11 @@ function addNamedJoin(join: Node, nullable: boolean, from: FromItems): Scoped[] 
 /** The conjuncts of a join's `ON`, and the equalities of its `USING` or `NATURAL`: `undefined` for one that can't be
  *  told. `known`: as for `joinedColumns()`. */
 function joinConditions(join: Node, left: Scoped[], right: Scoped[], known: boolean): (Node | undefined)[] {
-  const equalities = joinedColumns(join, left, right, known).map((column) => usingEquality(column, left, right))
+  const columns = joinedColumns(join, left, right, known)
+  // Also those of a side joined to one whose columns aren't known here, which gives no equality.
+  for (const { columns: listed, referenced } of [...left, ...right])
+    for (const name of columns) if (listed.has(name)) referenced.add(listed.get(name)?.name ?? name)
+  const equalities = columns.map((column) => usingEquality(column, left, right))
   if (join.isNatural && !known) return [undefined]
   return [...splitAnd(join.quals), ...equalities]
 }

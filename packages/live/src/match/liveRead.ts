@@ -157,7 +157,10 @@ class LiveRead {
     const oldMatches = oldTruth !== undefined && mayBeTrue(oldTruth)
     const newMatches = newTruth !== undefined && mayBeTrue(newTruth)
     if (!oldMatches && !newMatches) return undefined
-    if (old && now && unchanged(alias, old, now)) return undefined
+    if (old && now && unchanged(alias, old, now)) {
+      this.followKey(alias, old, now)
+      return undefined
+    }
     return {
       old: oldMatches ? old : undefined,
       now: newMatches ? now : undefined,
@@ -165,6 +168,13 @@ class LiveRead {
       newSurely: newTruth !== undefined && isTrue(newTruth),
       several: change.kind === 'delete' && change.several === true,
     }
+  }
+
+  /** A row of the result stays in it under a new primary key, which the statement doesn't use. */
+  private followKey(alias: Alias, old: Row, now: Row): void {
+    const { result } = this
+    if (alias.role !== 'top' || !result || !wasInResult(result, alias, old)) return
+    for (const { column, hidden } of alias.primaryKey) result.values(hidden).add(keyOf(now[column.name], column))
   }
 
   /** A row of a table in the outer `FROM`: it changes the result when it was in it, may enter it, or leaves from before
