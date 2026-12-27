@@ -396,8 +396,8 @@ function getAllowedOrigins(): readonly AllowedOrigin[] {
   return globalObject.allowedOrigins
 }
 
-/** The names of the settings this process has set that a production server reads. The build reads `shield`, only a dev
- *  server reads `disableNamingConvention`, and an extension adds itself to `extensions`. */
+/** The names of the settings this process has set that a production server needs. The build reads `shield`,
+ *  `disableNamingConvention` is about warnings in development, and an extension adds itself to `extensions`. */
 function getServerOnlySettings(): string[] {
   const { shield, disableNamingConvention, extensions, ...settings } = configState
   const names: string[] = []

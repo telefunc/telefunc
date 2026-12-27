@@ -22,7 +22,7 @@ onLoad()
 function plugin(): any {
   assertUsage(
     arguments.length === 0,
-    "`telefunc()` takes no settings: set `config` (`import { config } from 'telefunc'`) in your server file",
+    "`telefunc()` takes no settings: set `config` (`import { config } from 'telefunc'`) in your server file, and `config.shield` in your Vite config",
   )
 
   const plugins: Plugin[] = [
