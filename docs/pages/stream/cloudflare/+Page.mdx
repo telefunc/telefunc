@@ -92,7 +92,7 @@ Add your page as `index.html`, next to `vite.config.ts`:
 
 Add the <Link href="/channel#new-channel">clock example</Link> with the browser code in `main.ts` and the telefunction in `Clock.telefunc.ts`. Run `npx vite dev` and open the page: the browser console shows the time every second. Run `npx cf deploy` to deploy.
 
-> [Vike](https://vike.dev/cloudflare) apps use `@cloudflare/vite-plugin@1`. In `+server.ts`, export `TelefuncDurableObject` and call `telefunc.serve()` before Vike's middleware. Declare the Durable Object in your `wrangler.jsonc`: `"migrations": [{ "tag": "v1", "new_sqlite_classes": ["TelefuncDurableObject"] }]`.
+> [Vike](https://vike.dev/cloudflare) apps use `@cloudflare/vite-plugin@1`. In `+server.ts`, export `TelefuncDurableObject` and call `telefunc.serve()` before Vike's middleware. Declare the Durable Object in your `wrangler.jsonc`: add `{ "tag": "v1", "new_sqlite_classes": ["TelefuncDurableObject"] }` to `migrations`, with a tag you haven't used yet.
 
 If your Worker already has a KV-backed `TelefuncDurableObject`, export the class under a new name, or deploy a fresh Worker. For a new name, declare it as above and set <Link href="#configuration">`className`</Link>. Either option ends existing live sessions.
 
@@ -110,7 +110,7 @@ const telefunc = new Telefunc({
 })
 ```
 
-> Vite generates `Env`: set `"include": ["**/*", ".cloudflare/types"]` in your `tsconfig.json`.
+> Vite generates `Env`: set `"include": ["**/*", ".cloudflare/types"]` in your `tsconfig.json`. With Vike, run `npx wrangler types`.
 
 See: <Link href="/Telefunc" />.
 
