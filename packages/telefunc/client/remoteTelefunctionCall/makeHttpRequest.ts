@@ -25,6 +25,7 @@ import {
   STATUS_CODE_INTERNAL_SERVER_ERROR,
   STATUS_CODE_SHIELD_VALIDATION_ERROR,
   STATUS_BODY_MALFORMED_REQUEST,
+  STATUS_BODY_TOO_LARGE,
   STATUS_BODY_INTERNAL_SERVER_ERROR,
   STATUS_BODY_SHIELD_VALIDATION_ERROR,
 } from '../../shared/constants.js'
@@ -113,10 +114,18 @@ async function makeHttpRequest(callContext: {
     */
     assertUsage(false, 'Try again. You may need to reload the page. (The client and server are out of sync.)')
   } else if (statusCode === STATUS_CODE_TOO_LARGE) {
+    // The body may be cut where the server answers before the upload's end.
+    const responseBody = await response.text().catch(() => STATUS_BODY_TOO_LARGE)
+    // The server never runs the call, so nothing would read the streams it was passed.
+    callContext.abort.controller.abort()
     const call = formatTelefuncId(callContext)
     assertUsage(
+      responseBody.startsWith(STATUS_BODY_TOO_LARGE),
+      `Send less data to ${call}, or raise the limit of what is in front of Telefunc: it answered 413`,
+    )
+    assertUsage(
       false,
-      `${call} was called with more data than the server accepts, see https://telefunc.com/maxPayloadSize`,
+      `Send less data to ${call}, or raise config.maxPayloadSize (${responseBody}), see https://telefunc.com/maxPayloadSize`,
     )
   } else {
     assertUsage(

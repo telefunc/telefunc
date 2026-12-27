@@ -43,11 +43,6 @@ class UploadBodyReader {
     return this.frames.truncation()
   }
 
-  letGo(): void {
-    this.frames.letGo()
-    this.failOpenFiles()
-  }
-
   /** Reads off what's left once its request closes, so the host can reuse the connection. */
   async discardRest(): Promise<void> {
     try {

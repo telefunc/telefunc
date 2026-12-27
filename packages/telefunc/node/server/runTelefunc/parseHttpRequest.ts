@@ -34,12 +34,7 @@ import { buildShieldValidators, getArgumentShields, type ShieldLogConfig } from 
 import { toPathKey } from '../../../utils/pathKey.js'
 import type { Telefunction } from '../types.js'
 import { getServerExtensionTypes } from '../serverConfig.js'
-
-/** Largest metadata of a binary call the server will read: the most a V8 server can decode into one string, which holds
- *  at most 536,870,888 UTF-16 code units, each at most 3 bytes of UTF-8. A V8 client (Chrome, Node, Deno) can't encode
- *  more either; a JSC one (Safari, Bun), whose strings hold 2,147,483,647, can, but no real call carries that much
- *  metadata: its files go in the body's binary frames. */
-const CALL_METADATA_MAX_BYTES = 536_870_888 * 3
+import { callTooLarge, refuseByContentLength, type CallTooLarge } from './callTooLarge.js'
 
 type RunContext = {
   request: Request
@@ -52,7 +47,7 @@ type RunContext = {
   requestContext: RequestContext
   logMalformedRequests: boolean
   serverConfig: {
-    maxPayloadSize: number | null
+    maxPayloadSize: number
     stream: { transport: StreamTransport }
     log: { shieldErrors: ShieldLogConfig }
   }
@@ -78,8 +73,8 @@ type ParseResult =
       isMalformedRequest: false
     }
   | { isMalformedRequest: false; isChannelRequest: true; channelResponse: ChannelHttpResponse }
-  /** `refusal`: Telefunc's own, which the answer marks. `isTooLarge`: past `config.maxPayloadSize`. */
-  | { isMalformedRequest: true; refusal?: Refusal; isTooLarge?: true }
+  /** `refusal`: Telefunc's own, which the answer says. */
+  | { isMalformedRequest: true; refusal?: Refusal | CallTooLarge }
 
 async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
   if (isWrongMethod(runContext)) return { isMalformedRequest: true }
@@ -196,11 +191,8 @@ async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
   }
 }
 
-/** Reads the HTTP body and returns the metadata text plus the file handlers appropriate for the
- *  request kind. Binary requests frame files after the JSON envelope; text requests carry no files. A request whose
- *  metadata is over `config.maxPayloadSize` is too large, and a binary one whose body ends before its envelope is
- *  complete is malformed. When the request closes, the rest of the binary body is drained so the connection can be
- *  reused. */
+/** Reads a call's metadata. Binary calls put it before their files, so only that first frame counts toward
+ *  `config.maxPayloadSize`. */
 async function readBody(
   request: Request,
   readable: Readable | undefined,
@@ -212,9 +204,9 @@ async function readBody(
       text: string
       registerFile: ServerReviverContext['registerFile']
     }
-  | { isMalformedRequest: true; isTooLarge?: true }
+  | { isMalformedRequest: true; refusal?: CallTooLarge }
 > {
-  const maxBytes = runContext.serverConfig.maxPayloadSize ?? CALL_METADATA_MAX_BYTES
+  const { maxPayloadSize } = runContext.serverConfig
   if (requestKind === REQUEST_KIND.BINARY) {
     const source = readable ?? request.body
     // No Telefunc client sends a binary request without a body.
@@ -225,7 +217,7 @@ async function readBody(
     const reader = new UploadBodyReader(source, runContext.clientGone)
     runContext.requestContext.onClose(() => reader.discardRest())
     try {
-      const envelope = await reader.readFrame(maxBytes)
+      const envelope = await reader.readFrame(maxPayloadSize)
       if (envelope !== null) {
         return {
           isMalformedRequest: false,
@@ -235,8 +227,7 @@ async function readBody(
       }
     } catch (err) {
       if (err instanceof OversizeFrameError) {
-        reader.letGo()
-        return { isMalformedRequest: true, isTooLarge: true }
+        return { isMalformedRequest: true, refusal: callTooLarge(`${err.bytes}`, maxPayloadSize) }
       }
       if (!(err instanceof StreamTruncatedError)) throw err
     }
@@ -246,14 +237,18 @@ async function readBody(
     logParseError('The binary request ends before its envelope is complete.', runContext)
     return { isMalformedRequest: true }
   }
+  const refusal = refuseByContentLength(request, maxPayloadSize)
+  if (refusal) return { isMalformedRequest: true, refusal }
   let text: string | null
   try {
-    text = await readText(request, readable, maxBytes)
+    text = await readText(request, readable, maxPayloadSize)
   } catch (err) {
     if (runContext.clientGone.aborted) throw new StreamTruncatedError('client', { cause: err })
     throw err
   }
-  if (text === null) return { isMalformedRequest: true, isTooLarge: true }
+  if (text === null) {
+    return { isMalformedRequest: true, refusal: callTooLarge(`over ${maxPayloadSize}`, maxPayloadSize) }
+  }
   return {
     isMalformedRequest: false,
     text,
@@ -263,13 +258,14 @@ async function readBody(
   }
 }
 
-/** Null past `maxBytes`, where possible before any of the body is read. */
+/** Null past `maxBytes`. */
 async function readText(request: Request, readable: Readable | undefined, maxBytes: number): Promise<string | null> {
-  if (Number(request.headers.get('content-length')) > maxBytes) return null
-  // Use the Node body where the adapter has one.
-  const chunks = readable ?? request.body
-  if (!chunks) return ''
-  return await decodeTextChunks(chunks, maxBytes)
+  // Use the Node body where the adapter has one. Destroying it would close the socket before the answer.
+  if (readable) return await decodeTextChunks(readable.iterator({ destroyOnReturn: false }), maxBytes)
+  // `refuseByContentLength()` checked it, the server holds the body to it, and `text()` is faster than counting.
+  if (request.headers.has('content-length')) return await request.text()
+  if (!request.body) return ''
+  return await decodeTextChunks(request.body, maxBytes)
 }
 
 type Envelope =

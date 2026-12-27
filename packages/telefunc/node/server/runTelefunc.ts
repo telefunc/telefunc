@@ -32,7 +32,6 @@ import {
   STATUS_CODE_INTERNAL_SERVER_ERROR,
   STATUS_BODY_INTERNAL_SERVER_ERROR,
   STATUS_CODE_MALFORMED_REQUEST,
-  STATUS_BODY_TOO_LARGE,
   STATUS_CODE_TOO_LARGE,
   STATUS_BODY_MALFORMED_REQUEST,
   STATUS_CODE_SUCCESS,
@@ -266,14 +265,6 @@ const malformedRequest = {
   headers: [] as [string, string][],
 } as const
 
-// HTTP Response for a call over `config.maxPayloadSize`.
-const callTooLarge = {
-  statusCode: STATUS_CODE_TOO_LARGE,
-  body: STATUS_BODY_TOO_LARGE,
-  contentType: 'text/plain' as const,
-  headers: [] as [string, string][],
-} as const
-
 async function runTelefunc(httpRequestResolved: Parameters<typeof runTelefunc_>[0]): Promise<HttpResponseParts> {
   // Eagerly load `node:stream` so all downstream code (`createPushReadable`,
   // pipe/get helpers, `getStreamReadableNode`) can read it synchronously.
@@ -344,8 +335,11 @@ async function runTelefunc_(
   {
     const parsed = await parseHttpRequest(runContext)
     if (parsed.isMalformedRequest) {
-      if (parsed.isTooLarge) return { ...callTooLarge }
-      const contentType = parsed.refusal ? refusalContentType(parsed.refusal) : malformedRequest.contentType
+      const { refusal } = parsed
+      if (refusal?.kind === 'tooLarge') {
+        return { statusCode: STATUS_CODE_TOO_LARGE, body: refusal.body, contentType: 'text/plain', headers: [] }
+      }
+      const contentType = refusal ? refusalContentType(refusal) : malformedRequest.contentType
       return { ...malformedRequest, contentType }
     }
     if (parsed.isChannelRequest) {
