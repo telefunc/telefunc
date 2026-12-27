@@ -10,6 +10,15 @@ declare global {
   namespace Telefunc {
     interface ShieldTypeMap {}
   }
+
+  /** What the shield generator reads of a type. TypeScript resolves each member only when it's read. */
+  type __telefunc_Type<T> = {
+    type: T
+    // Inferring the parameters and the result replaces the function's type parameters with their constraints
+    parameters: [T] extends [(...args: infer Parameters) => unknown] ? __telefunc_Type<Parameters> : never
+    result: [T] extends [(...args: infer _) => infer Result] ? __telefunc_Type<Awaited<Result>> : never
+    inside: { [Key in keyof T]-?: __telefunc_Type<T[Key]> }
+  }
 }
 
 /** The types that have a validator, `shield.type.<name>`. All other types are validated by their structure. */

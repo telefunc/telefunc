@@ -10,6 +10,7 @@ import { assertModuleScope } from '../../../../utils/assertModuleScope.js'
 import { genRandomId } from '../../../../utils/genRandomId.js'
 import { type ExportList, getExportList } from '../getExportList.js'
 import { findTsConfig } from './findTsConfig.js'
+import { getMember } from './getMember.js'
 import { ShieldWriter, type ShieldTypes } from './ShieldWriter.js'
 import { writeArgumentShields, writeReturnShields } from './writeNestedShields.js'
 import fs from 'node:fs'
@@ -101,9 +102,13 @@ function getProject(telefuncFilePath: string, telefuncFileCode: string, appRootD
 }
 
 function generateShieldCode(project: Project, telefuncFilePath: string, exportList: ExportList): string {
+  const telefuncFile = project.getSourceFileOrThrow(telefuncFilePath)
+  const getAliasName = (index: number) => `__telefunc_type${index}`
+  telefuncFile.addStatements(
+    exportList.map(({ localName }, i) => `type ${getAliasName(i)} = __telefunc_Type<typeof ${localName}>;`),
+  )
   const checker = project.getTypeChecker().compilerObject
   const shieldTypes = getShieldTypes(project, checker)
-  const exportTypes = getExportTypes(project, telefuncFilePath, checker)
   const code = [
     'import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";',
     'const __telefunc_t = __telefunc_shield.type;',
@@ -111,11 +116,10 @@ function generateShieldCode(project: Project, telefuncFilePath: string, exportLi
   // All exports of `.telefunc.js` files must be functions, thus we generate a shield() for each export.
   // If an export isn't a function then the error message is a bit ugly: https://github.com/telefunc/telefunc/issues/142
   for (const [i, { exportName, localName }] of exportList.entries()) {
-    const type = exportTypes.get(exportName)
-    assert(type)
-    const telefunction = checker.getSignaturesOfType(type, ts.SignatureKind.Call).at(-1)
-    if (!telefunction) continue
-    const writer = new ShieldWriter(checker, shieldTypes, `__telefunc_type${i}_`)
+    const telefunction = telefuncFile.getTypeAliasOrThrow(getAliasName(i)).getType().compilerType
+    const type = getMember(telefunction, 'type', checker)
+    if (checker.getSignaturesOfType(type, ts.SignatureKind.Call).length === 0) continue
+    const writer = new ShieldWriter(checker, shieldTypes, `${getAliasName(i)}_`)
     const statements = [`__applyShield(${localName}, ${writer.writeParameters(telefunction)});`]
     const returnShields = writeReturnShields(telefunction, writer)
     if (returnShields) statements.push(`__applyReturnShields(${localName}, { ${returnShields} });`)
@@ -147,16 +151,6 @@ function getShieldTypes(project: Project, checker: ts.TypeChecker): ShieldTypes 
   const [marker] = getProperties('ShieldsMarker')
   assert(marker)
   return { named, markerName: marker.escapedName }
-}
-
-function getExportTypes(project: Project, filePath: string, checker: ts.TypeChecker): Map<string, ts.Type> {
-  const symbols = project.getSourceFileOrThrow(filePath).getExportSymbols()
-  return new Map(
-    symbols.map((symbol) => {
-      const { compilerSymbol } = symbol.getAliasedSymbol() ?? symbol
-      return [symbol.getName(), checker.getTypeOfSymbol(compilerSymbol)]
-    }),
-  )
 }
 
 async function testGenerateShield(telefuncFileCode: string): Promise<string> {

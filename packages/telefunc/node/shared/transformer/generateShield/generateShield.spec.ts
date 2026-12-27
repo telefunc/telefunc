@@ -179,7 +179,7 @@ describe('main shield — scalar & leaf types', () => {
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
-      __applyShield(onCollections, [__telefunc_t.map(__telefunc_t.string, { id: __telefunc_t.number }), __telefunc_t.map(__telefunc_t.const("x"), __telefunc_t.nullable(__telefunc_t.number)), __telefunc_t.set(__telefunc_t.string), __telefunc_t.set(__telefunc_t.bigint), __telefunc_t.array(__telefunc_t.string), __telefunc_t.tuple(__telefunc_t.string, __telefunc_t.number), __telefunc_t.or(__telefunc_t.set(__telefunc_t.string), __telefunc_t.map(__telefunc_t.string, __telefunc_t.number))]);
+      __applyShield(onCollections, [__telefunc_t.map(__telefunc_t.string, { id: __telefunc_t.number }), __telefunc_t.map(__telefunc_t.const("x"), __telefunc_t.nullable(__telefunc_t.number)), __telefunc_t.set(__telefunc_t.string), __telefunc_t.set(__telefunc_t.bigint), __telefunc_t.array(__telefunc_t.string), __telefunc_t.tuple(__telefunc_t.string, __telefunc_t.number), __telefunc_t.or(__telefunc_t.map(__telefunc_t.string, __telefunc_t.number), __telefunc_t.set(__telefunc_t.string))]);
       "
     `)
   })
@@ -224,12 +224,12 @@ describe('main shield — scalar & leaf types', () => {
     `)
   })
 
-  it('void top-level arg → const(undefined)', async () => {
+  it('void top-level arg → accepts only `undefined`', async () => {
     const code = `export function onVoidArg(a: void) {}`
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
-      __applyShield(onVoidArg, [__telefunc_t.const(undefined)]);
+      __applyShield(onVoidArg, [__telefunc_t.optional(__telefunc_t.never)]);
       "
     `)
   })
@@ -346,6 +346,21 @@ describe('return sub-shields — values flowing out of a telefunction', () => {
       const __telefunc_t = __telefunc_shield.type;
       __applyShield(onReturnsCb, []);
       __applyReturnShields(onReturnsCb, { "": { args: [__telefunc_t.string, __telefunc_t.number] } });
+      "
+    `)
+  })
+
+  it('type parameters of returned and passed functions → their constraints', async () => {
+    const code = `interface Row { id: number }
+export function onGeneric(cb: <K extends keyof Row>(key: K) => Pick<Row, K>) {
+  return { onPatch: <K extends keyof Row>(patch: Pick<Row, K>, by: K) => {} }
+}`
+    expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
+      "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
+      const __telefunc_t = __telefunc_shield.type;
+      __applyShield(onGeneric, [__telefunc_t.function]);
+      __applyReturnShields(onGeneric, { "onPatch": { args: [{ id: __telefunc_t.number }, __telefunc_t.const("id")] } });
+      __applyArgumentShields(onGeneric, { "0": { return: [{ id: __telefunc_t.number }] } });
       "
     `)
   })
@@ -605,6 +620,12 @@ export function onCall(a: Node) {}`,
       refused: [[[1], true], [['a', 'b'], true], [['a']], [['a'], true, 1]],
     },
     {
+      name: 'optional and default parameters',
+      code: `export function onCall(a: string, b?: string, c: number = 1) {}`,
+      accepted: [['a'], ['a', undefined, 2], ['a', 'b', undefined]],
+      refused: [[], ['a', 1], ['a', 'b', 'c'], ['a', 'b', null]],
+    },
+    {
       name: 'elements after a rest element',
       code: `export function onCall(a: [...number[], string], ...b: [string, ...number[], boolean, 'end']) {}`,
       accepted: [
@@ -637,6 +658,22 @@ export function onCall(a: Node) {}`,
         [[1], true, 'b'],
         [[1, 2, 'a'], true, 'b'],
         [[1, 'a'], true, 'b', 2, 3],
+      ],
+    },
+    {
+      name: 'type parameters, as their constraints',
+      code: `interface Row { id: number; name: string }
+export function onCall<K extends keyof Row, C extends string, T extends Row>(
+  a: Pick<Row, K>, b: Record<C, number>, c: T[], d: keyof T,
+) {}`,
+      accepted: [[{ id: 1, name: 'a' }, { x: 1 }, [{ id: 1, name: 'a' }], 'name']],
+      refused: [
+        [{ id: 1, name: { $ne: 1 } }, {}, [], 'name'],
+        [{ admin: true }, {}, [], 'name'],
+        ['a', {}, [], 'name'],
+        [{ id: 1, name: 'a' }, { x: 'a' }, [], 'name'],
+        [{ id: 1, name: 'a' }, 'a', [], 'name'],
+        [{ id: 1, name: 'a' }, {}, [], 'name; DROP TABLE'],
       ],
     },
     {
