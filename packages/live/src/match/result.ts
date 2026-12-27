@@ -1,12 +1,15 @@
-export { seedsOf, existsCounts, distinctCounts, keysOf, rowKey, growSeeds }
+export { resultOf, growSeeds, rowKey }
 export { wasInResult, mayHavePartner, inResult, surelyInResult }
 export type { Result }
 
+import { getOrCreate } from 'telefunc/__internal'
 import type { Column } from '../core/catalog.js'
-import { keyOf, tupleKey, valueKey, type HiddenValue } from '../core/types.js'
+import { keyOf, paramText, tupleKey, valueKey, type HiddenValue } from '../core/types.js'
 import type { Row } from '../core/vocabulary.js'
 import { SEED_LIMIT } from './instrument.js'
-import type { Alias, Join, TopAlias } from './readShape.js'
+import type { OperandValue } from './operands.js'
+import type { Alias, Bound, Join, ReadShape, SortKey, TopAlias } from './readShape.js'
+import { readValue } from './values.js'
 
 /** What the read returned, as far as the matcher needs it. */
 type Result = {
@@ -28,6 +31,72 @@ type Result = {
   counts: Map<number, Map<string | undefined, number>>
   /** For a `SELECT DISTINCT`: how many rows have each result row's values, by `rowKey()`; it only goes down. */
   tuples: Map<string, number>
+}
+
+/** A read as its result needs it (`LiveRead`). */
+type ReadOf = {
+  shape: ReadShape
+  params: readonly unknown[]
+  operands: readonly OperandValue[] | undefined
+}
+
+/** What `read` returned, from its rows' hidden columns; `seedRow`: the seeds, when no row carries them. */
+function resultOf(
+  rows: HiddenValue[][],
+  { read, seedRow }: { read: ReadOf; seedRow: (string | null)[] | undefined },
+): Result {
+  const { sort, aliases, hiddenColumns, distinct } = read.shape
+  const operands = read.operands ?? []
+  const keyed = new Map<number, Set<string | null | undefined>>()
+  const values = (hidden: number) =>
+    getOrCreate(keyed, hidden, () => keysOf(rows, hidden, hiddenColumns[hidden]?.column))
+  const sortTexts = (row: HiddenValue[] | undefined) =>
+    row && sort?.map((key) => readValue(key.value, sortedRow(key, row), operands))
+  return {
+    ...pageOf(read, rows.length),
+    values,
+    first: sortTexts(rows[0]),
+    last: sortTexts(rows.at(-1)),
+    seeds: seedsOf(aliases, rows[0] ?? seedRow),
+    counts: existsCounts(aliases, rows),
+    tuples: distinctCounts(distinct, rows),
+  }
+}
+
+/** Whether the page of `returned` rows is full, whether its limit may have left rows out, and whether its offset
+ *  may have skipped some. */
+function pageOf({ shape, params }: ReadOf, returned: number): { full: boolean; cut: boolean; skipped: boolean } {
+  const { limit, offset } = shape
+  const count = limit && limitOf(boundText(limit, params))
+  const known = count !== undefined && !Number.isNaN(count)
+  const full = known && count >= 0 && returned >= count
+  // `OFFSET NULL` skips none, and so does a negative one on SQLite.
+  const offsetText = offset && boundText(offset, params)
+  const skipped = offset !== undefined && offsetText !== null && !(Number(offsetText) <= 0)
+  return { full, cut: full || (limit !== undefined && !known), skipped }
+}
+
+/** How many rows a `LIMIT` of `text` allows; `NaN` when that isn't known. */
+function limitOf(text: string | null | undefined): number {
+  // `LIMIT NULL` is no limit, and so is a negative one on SQLite.
+  if (text === null) return -1
+  return Number(text)
+}
+
+function boundText(bound: Bound, params: readonly unknown[]): string | null | undefined {
+  if (bound.kind === 'param') return paramText(params[bound.index])
+  if (bound.kind === 'const') return bound.text
+  return undefined
+}
+
+/** The columns `key` reads of a row of the result, from its hidden columns. */
+function sortedRow({ reads }: SortKey, hiddenRow: HiddenValue[]): Row {
+  const row: Record<string, string | null> = {}
+  for (const { column, hidden } of reads) {
+    const text = hiddenRow[hidden]
+    if (text !== undefined) row[column.name] = text
+  }
+  return row
 }
 
 /** Each join seed's keys, from the row carrying them. */
@@ -58,13 +127,11 @@ function existsCounts(aliases: Alias[], rows: HiddenValue[][]): Result['counts']
   return counts
 }
 
-/** For a `SELECT DISTINCT` of `columns`: how many rows have each result row's values (`countHidden`). */
-function distinctCounts(
-  columns: { column: Column; hidden: number }[],
-  countHidden: number,
-  rows: HiddenValue[][],
-): Map<string, number> {
-  const tuples = new Map<string, number>()
+/** For a `SELECT DISTINCT`: how many rows have each result row's values (`countHidden`). */
+function distinctCounts(distinct: ReadShape['distinct'], rows: HiddenValue[][]): Result['tuples'] {
+  const tuples: Result['tuples'] = new Map()
+  if (!distinct) return tuples
+  const { columns, countHidden } = distinct
   for (const row of rows) {
     const key = tupleKey(
       columns.map((c) => c.column),
@@ -100,7 +167,8 @@ function seedKeys(text: string | null | undefined, column: Column): Set<string |
     // `NULL` joins nothing.
     if (value === null) continue
     // A number is a value of another class than the column's (`Dialect.text()`): no value known as text equals it.
-    keys.add(typeof value === 'number' ? undefined : valueKey(value, column))
+    if (typeof value === 'number') keys.add(undefined)
+    else keys.add(valueKey(value, column))
   }
   return keys
 }

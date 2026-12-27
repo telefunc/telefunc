@@ -1,23 +1,19 @@
 export { LiveRead }
 
-import { getOrCreate } from 'telefunc/__internal'
 import type { Column } from '../core/catalog.js'
-import { compareValues, keyOf, paramText, valueKey, type HiddenValue } from '../core/types.js'
+import { compareValues, keyOf, valueKey, type HiddenValue } from '../core/types.js'
 import { PRECISION_BUDGET, type Change, type Row, type Rows } from '../core/vocabulary.js'
 import { assert } from '../util/assert.js'
 import { isTrue, mayBeTrue } from './truth.js'
 import type { OperandValue } from './operands.js'
 import { readValue } from './values.js'
-import type { Alias, AntiAlias, Bound, ChildAlias, ExistsAlias, ReadShape, SortKey, TopAlias } from './readShape.js'
+import type { Alias, AntiAlias, ChildAlias, ExistsAlias, ReadShape, SortKey, TopAlias } from './readShape.js'
 import {
-  distinctCounts,
-  existsCounts,
   growSeeds,
   inResult,
-  keysOf,
   mayHavePartner,
+  resultOf,
   rowKey,
-  seedsOf,
   surelyInResult,
   wasInResult,
   type Result,
@@ -71,7 +67,7 @@ class LiveRead {
     const { tally } = this.shape
     const rows = hiddenRows?.map((row) => row.map(textOf))
     if (rows && tally) this.tally = state && tallyOf(tally, this.operands ?? [], rows, state)
-    else if (rows) this.result = this.resultOf(rows, state?.[0])
+    else if (rows) this.result = resultOf(rows, { read: this, seedRow: state?.[0] })
     const { pending } = this
     assert(pending)
     this.pending = undefined
@@ -280,45 +276,6 @@ class LiveRead {
   private sortText(key: SortKey, row: Row): HiddenValue {
     return readValue(key.value, row, this.operands ?? [])
   }
-
-  /** `seedRow`: the seeds, when no row carries them. */
-  private resultOf(rows: HiddenValue[][], seedRow: (string | null)[] | undefined): Result {
-    const { sort, aliases, hiddenColumns, distinct } = this.shape
-    const keyed = new Map<number, Set<string | null | undefined>>()
-    const values = (hidden: number) =>
-      getOrCreate(keyed, hidden, () => keysOf(rows, hidden, hiddenColumns[hidden]?.column))
-    const sortTexts = (row: HiddenValue[] | undefined) =>
-      row && sort?.map((key) => this.sortText(key, sortedRow(key, row)))
-    return {
-      ...this.pageOf(rows.length),
-      values,
-      first: sortTexts(rows[0]),
-      last: sortTexts(rows.at(-1)),
-      seeds: seedsOf(aliases, rows[0] ?? seedRow),
-      counts: existsCounts(aliases, rows),
-      tuples: distinct ? distinctCounts(distinct.columns, distinct.countHidden, rows) : new Map(),
-    }
-  }
-
-  /** Whether the page of `returned` rows is full, whether its limit may have left rows out, and whether its offset
-   *  may have skipped some. */
-  private pageOf(returned: number): { full: boolean; cut: boolean; skipped: boolean } {
-    const { limit, offset } = this.shape
-    const limitText = limit && this.boundText(limit)
-    // `LIMIT NULL` is no limit, and so is a negative one on SQLite.
-    const count = limitText === null ? -1 : Number(limitText)
-    const known = limit !== undefined && !Number.isNaN(count)
-    const full = known && count >= 0 && returned >= count
-    // `OFFSET NULL` skips none, and so does a negative one on SQLite.
-    const offsetText = offset && this.boundText(offset)
-    const skipped = offset !== undefined && offsetText !== null && !(Number(offsetText) <= 0)
-    return { full, cut: full || (limit !== undefined && !known), skipped }
-  }
-
-  private boundText(bound: Bound): string | null | undefined {
-    if (bound.kind === 'param') return paramText(this.params[bound.index])
-    return bound.kind === 'const' ? bound.text : undefined
-  }
 }
 
 /** How a row's value `a` sorts against `b` by `key`: below 0 before it, above 0 after it; `undefined` when unknown. */
@@ -329,16 +286,6 @@ function orderOf(key: SortKey, a: HiddenValue, b: HiddenValue): number | undefin
   const compared = compareValues(a, b, key.type)
   if (compared === undefined) return undefined
   return key.descending ? -compared : compared
-}
-
-/** The columns `key` reads of a row of the result, from its hidden columns. */
-function sortedRow({ reads }: SortKey, hiddenRow: HiddenValue[]): Row {
-  const row: Record<string, string | null> = {}
-  for (const { column, hidden } of reads) {
-    const text = hiddenRow[hidden]
-    if (text !== undefined) row[column.name] = text
-  }
-  return row
 }
 
 function textOf(value: unknown): HiddenValue {
