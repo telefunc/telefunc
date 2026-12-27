@@ -87,6 +87,28 @@ async function parseResponse(
   return { ret }
 }
 
+/** Outside of `revive()`, whose scope keeps the arguments of the call: a page holds what it returns as long as the
+ *  function whose answers it revives. */
+function answerReviver(
+  { telefunctionName, telefuncFilePath, abort, extensionResponseTypes, extensionLazyResponseTypes }: CallContext,
+  connection: ClientConnectionOptions,
+): ClientReviverContext['reviveAnswer'] {
+  const { id } = abort
+  return (answer, { callAgain, signal }) => {
+    const abort = new CallAbort(id, signal)
+    const callContext = {
+      telefunctionName,
+      telefuncFilePath,
+      abort,
+      requestCloseHandlers: [],
+      extensionResponseTypes,
+      extensionLazyResponseTypes,
+      callAgain,
+    }
+    return abort.race(parseAnswer(answer, callContext, connection))
+  }
+}
+
 /** What a function of a response answers. An answer that comes after its call aborted ends as it is revived. */
 async function parseAnswer(
   answer: Promise<string>,
@@ -163,10 +185,7 @@ async function revive(
       return demuxer.create(metadata.__index)
     },
     callAgain: callContext.callAgain,
-    reviveAnswer(answer, { callAgain, signal }) {
-      const abort = new CallAbort(callContext.abort.id, signal)
-      return abort.race(parseAnswer(answer, { ...callContext, abort, requestCloseHandlers: [], callAgain }, connection))
-    },
+    reviveAnswer: answerReviver(callContext, connection),
   }
 
   const allCloseHandlers = [...callContext.requestCloseHandlers]

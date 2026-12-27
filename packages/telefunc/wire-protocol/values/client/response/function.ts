@@ -26,7 +26,7 @@ const functionReviver: ReviverType<FunctionContract, ClientReviverContext> = {
       parseAnswer: (text) => text,
     })
     return {
-      value: createCall(channel, context),
+      value: createCall(channel, context.reviveAnswer),
       unwrapped: true,
       async close() {
         await channel.close()
@@ -42,10 +42,10 @@ const functionReviver: ReviverType<FunctionContract, ClientReviverContext> = {
 type ServerFunction = (args: unknown[]) => string
 
 /** Outside of `revive()`, whose `close` would otherwise keep the function, as both would share a scope. */
-function createCall(channel: ClientChannel<ServerFunction>, context: ClientReviverContext) {
+function createCall(channel: ClientChannel<ServerFunction>, reviveAnswer: ClientReviverContext['reviveAnswer']) {
   const call = async (...args: unknown[]): Promise<unknown> => {
     const signal = getPendingContext()?.signal
-    const res = await context.reviveAnswer(channel.send(args, { ack: true }), {
+    const res = await reviveAnswer(channel.send(args, { ack: true }), {
       signal,
       // Holds `call`: the channel closes once the page dropped it.
       callAgain: (opts) => withContext(call, { signal: opts?.signal })(...args),

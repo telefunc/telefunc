@@ -243,18 +243,17 @@ class ResponseValues {
 }
 
 /** Makes the calls of a function that `run`'s response holds. Each has a request context of its own, which ends with what
- *  its answer carries: a page may call the function for as long as it has it. */
-function answerCallOf(
-  { telefunctionReturn: _, valueShields: _shields, ...run }: ResponseValuesRun,
-  maxFrameBytes: number | undefined,
-): ServerReplacerContext['answerCall'] {
+ *  its answer carries. A page may have the function for long: what its call was passed and returned isn't kept. */
+function answerCallOf(run: ResponseValuesRun, maxFrameBytes: number | undefined): ServerReplacerContext['answerCall'] {
+  const { telefunctionName, telefuncFilePath, context: ofTelefunction, requestContext: ofRequest } = run
+  const { streamTransport, useNodeStream, serverConfig } = run
+  const kept = { telefunctionName, telefuncFilePath, streamTransport, useNodeStream, serverConfig }
   return async (call) => {
-    const { request, signal } = run.requestContext
-    const requestContext = createRequestContext(request, signal)
-    const context = { ...run.context, [REQUEST_CONTEXT]: requestContext }
+    const requestContext = createRequestContext(ofRequest.request, ofRequest.signal)
+    const context = { ...ofTelefunction, [REQUEST_CONTEXT]: requestContext }
     try {
       const answer = await restoreContext(context, call)
-      const values = new ResponseValues({ ...run, telefunctionReturn: answer, context, requestContext }, maxFrameBytes)
+      const values = new ResponseValues({ ...kept, telefunctionReturn: answer, context, requestContext }, maxFrameBytes)
       const replacer = createReplacer(
         (value) => values.contextFor(value),
         (replaced) => values.onReplaced(replaced),
