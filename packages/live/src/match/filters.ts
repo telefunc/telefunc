@@ -1,4 +1,4 @@
-export { resolveColumn, sortExpressions, markReferenced, referencesAll, ownAliases, joinOf, usingEquality }
+export { resolveColumn, sortExpressions, markReferenced, referencesAll, ownAliases, usingEquality }
 export { applyFilters, deriveRoutes }
 export type { Filter }
 
@@ -8,7 +8,7 @@ import { names, unqualifiedName, walk, type Node } from '../core/tree.js'
 import { compareAlike } from '../core/types.js'
 import { allOf, arrayItems, compileCondition, inListCondition } from './condition.js'
 import { isOperand, type Operands } from './operands.js'
-import type { Edge, Route, Scope, Scoped, ScopedJoin } from './readShape.js'
+import type { Edge, Route, Scope, Scoped } from './readShape.js'
 
 /** A conjunct of a scope's `WHERE`, or of a join's `ON` or `USING`, which filters only `nullableOnly`'s rows. */
 type Filter = { conjunct: Node; nullableOnly?: Scoped[] }
@@ -192,14 +192,6 @@ function usingEquality(column: string, left: Scoped[], right: Scoped[]): Node | 
     ColumnRef: { fields: [{ String: { sval: alias } }, { String: { sval: column } }] },
   })
   return { A_Expr: { kind: 'AEXPR_OP', name: [{ String: { sval: '=' } }], lexpr: ref(l.name), rexpr: ref(r.name) } }
-}
-
-/** `table`'s `column` joined to `partnerColumn` of `partner`. */
-function joinOf(table: Table, column: Column, partner: Scoped, partnerColumn: Column): ScopedJoin {
-  const referenced = partner.table.references.some(
-    (key) => key.parent === table.id && key.column === partnerColumn.name && key.parentColumn === column.name,
-  )
-  return { column, partner, partnerColumn, referenced }
 }
 
 // ── Filters ──

@@ -65,7 +65,6 @@ type CatalogRow = {
     referencedBy:
       | [table: string, columns: string[], parentColumns: string[], onDelete: string, onUpdate: string][]
       | null
-    references: [column: string, parent: string, parentColumn: string][] | null
     /** The tables it inherits from (`pg_inherits`). */
     parents: string[] | null
     /** The columns its partition key names, in expressions too. */
@@ -174,11 +173,6 @@ select json_build_object(
         f.confdeltype, f.confupdtype))
       from pg_constraint f join pg_class rc on rc.oid = f.conrelid join pg_namespace rn on rn.oid = rc.relnamespace
       where f.confrelid = c.oid and f.contype = 'f'),
-    'references', (select json_agg(json_build_array(a.attname, ps.nspname || '.' || p.relname, pa.attname))
-      from pg_constraint f join pg_class p on p.oid = f.confrelid join pg_namespace ps on ps.oid = p.relnamespace
-      join pg_attribute a on a.attrelid = f.conrelid and a.attnum = f.conkey[1]
-      join pg_attribute pa on pa.attrelid = f.confrelid and pa.attnum = f.confkey[1]
-      where f.conrelid = c.oid and f.contype = 'f' and f.convalidated and not f.condeferrable and cardinality(f.conkey) = 1),
     'parents', (select json_agg(ps.nspname || '.' || p.relname) from pg_inherits i
       join pg_class p on p.oid = i.inhparent join pg_namespace ps on ps.oid = p.relnamespace where i.inhrelid = c.oid),
     'partitionKey', (select json_agg(distinct a.attname) from pg_depend d
@@ -426,7 +420,6 @@ function tableOf(t: CatalogRow['tables'][number], cOrdering: boolean): Table {
       onDelete,
       onUpdate,
     })),
-    references: (t.references ?? []).map(([column, parent, parentColumn]) => ({ column, parent, parentColumn })),
     ancestors: [],
     descendants: [],
     partitionKey: new Set(t.partitionKey ?? []),

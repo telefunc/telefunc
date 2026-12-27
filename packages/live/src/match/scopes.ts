@@ -8,7 +8,6 @@ import { ALWAYS } from './condition.js'
 import {
   applyFilters,
   deriveRoutes,
-  joinOf,
   markReferenced,
   ownAliases,
   referencesAll,
@@ -168,7 +167,7 @@ function tieAliases(edges: Edge[], { outputOnly }: Flags): void {
     if (alias.role === 'top' && alias.nullable && other.role === 'top' && !other.nullable)
       alias.partners.push(correlation)
     if (alias.role === 'top' && !alias.nullable && other.role === 'top' && !other.nullable)
-      alias.joins.push(joinOf(alias.table, column, other, otherColumn))
+      alias.joins.push({ column, partner: other, partnerColumn: otherColumn })
   }
 }
 
@@ -482,7 +481,7 @@ function oneTableOf(
 function counted(edge: Edge, countQuery: string, scope: Scope): boolean {
   if (!filters(edge, 'exists', scope)) return false
   edge.alias.countQuery = countQuery
-  edge.other.joins.push(joinOf(edge.other.table, edge.otherColumn, edge.alias, edge.column))
+  edge.other.joins.push({ column: edge.otherColumn, partner: edge.alias, partnerColumn: edge.column })
   return true
 }
 

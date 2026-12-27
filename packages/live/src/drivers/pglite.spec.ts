@@ -1066,7 +1066,7 @@ describe('a write with a table it calls `old`, as `RETURNING` calls the row befo
   })
 })
 
-it('stales a join when the parent of a row its unvalidated foreign key let in is inserted', async () => {
+it("stales a join when the missing parent of a row is inserted, which a foreign key added later didn't check", async () => {
   const pglite = await emptyPGlite()
   await pglite.exec(`create table p (id int primary key); create table c (id int primary key, pid int);
     insert into c values (1, 5); alter table c add foreign key (pid) references p not valid`)
@@ -1381,13 +1381,11 @@ describe('a live read of a table and a child table of it', () => {
       'update c set w = 1',
       'delete from c where id = 10',
     ],
-    // A row of `c` can't reference a row of `p` inserted after it: the new parent has no child.
     ...['count(*)', '1 + count(*)'].map((target) => [
       `an EXISTS listing an aggregate (${target}), which returns a row for a parent without children`,
       `select id from p where exists (select ${target} from c where c.pid = p.id) order by id`,
       'update c set w = 1',
       'insert into p values (5, 0)',
-      'alter table c add foreign key (pid) references p',
     ]),
     [
       'the subquery a page is ordered by the name Postgres gives it',

@@ -135,12 +135,10 @@ function columnOf(
 /** `changeLog`: the connections log the rows their statements change. */
 function catalogOf(answer: string, changeLog: boolean): Catalog {
   const row = JSON.parse(answer) as CatalogRow
-  // The others tell their database's file.
-  const onD1 = row.file === null
   const tables = new Map<string, Table>()
   const catalog: Catalog = {
     dialect: SQLITE,
-    // `file` is '' for a database in memory or in a temporary file.
+    // `file` is '' for a database in memory or in a temporary file, and `null` on D1, which doesn't tell.
     database: row.file === '' ? undefined : (row.file ?? 'main'),
     role: '',
     access: new Map(),
@@ -168,12 +166,9 @@ function catalogOf(answer: string, changeLog: boolean): Catalog {
     },
     changeLog,
   }
-  /** The tables whose foreign keys may be deferred, as one whose definition can't be read may. */
-  const deferring = new Set<string>()
   for (const t of row.tables) {
     const definition = t.type === 'table' ? definitionOf(t.sql) : undefined
     const table = tableOf(t, definition)
-    if (!definition || definition.deferred) deferring.add(table.id)
     tables.set(table.id, table)
     catalog.access.set(table.id, READABLE)
   }
@@ -188,9 +183,7 @@ function catalogOf(answer: string, changeLog: boolean): Catalog {
     // Foreign keys act only while `PRAGMA foreign_keys` is on. A connection without a change log may turn them on after
     // the catalog loaded: their actions count.
     const keys = row.foreignKeys || !changeLog ? keysOf(t.keys) : []
-    // Only D1 always has foreign keys on: elsewhere, a row written while they were off may have no parent. A deferred key
-    // is checked when its transaction commits: until then a row may reference one not inserted yet.
-    addForeignKeys(table, keys, { tables, checked: onD1 && !deferring.has(table.id) })
+    addForeignKeys(table, keys, tables)
   }
   for (const [tableName, sql] of row.triggers) {
     const table = tables.get(`main.${foldAscii(tableName)}`)
@@ -211,20 +204,14 @@ function calledFunctions(node: unknown): string[] {
   return called
 }
 
-/** Ties `table` to the parent tables its foreign `keys` name. `checked`: a row of it always has its parent row. */
-function addForeignKeys(
-  table: Table,
-  keys: Key[],
-  { tables, checked }: { tables: Map<string, Table>; checked: boolean },
-): void {
+/** Ties `table` to the parent tables its foreign `keys` name. */
+function addForeignKeys(table: Table, keys: Key[], tables: Map<string, Table>): void {
   for (const key of keys) {
     const parent = tables.get(`main.${foldAscii(key.parent)}`)
     if (!parent) continue
     const parentColumn = key.column && (key.parentColumn ?? parent.primaryKey[0])
     const columns = key.column && parentColumn ? { column: key.column, parentColumn } : {}
     parent.referencedBy.push({ table: table.id, ...columns, onDelete: key.onDelete, onUpdate: key.onUpdate })
-    if (checked && columns.column)
-      table.references.push({ column: columns.column, parent: parent.id, parentColumn: columns.parentColumn })
   }
 }
 
@@ -254,7 +241,6 @@ function tableOf(t: CatalogRow['tables'][number], definition: Definition | undef
     ancestors: [],
     descendants: [],
     partitionKey: new Set(),
-    references: [],
     updateChangesOtherColumns: false,
     insertChangesOtherColumns: false,
     conflictReplace: definition?.conflictReplace !== false,
@@ -286,8 +272,6 @@ type Definition = {
   conflictReplace: boolean
   /** A constraint's conflict clause is `FAIL`: a write that fails keeps the rows it changed before. */
   conflictFail: boolean
-  /** A foreign key may be `DEFERRABLE INITIALLY DEFERRED`. */
-  deferred: boolean
 } & ({ kind: 'virtual' } | { kind: 'ordinary'; collations: Map<string, string>; strict: boolean })
 
 /** What a table's `CREATE TABLE` tells beyond the pragmas; `undefined` when it can't be read. */
@@ -297,8 +281,7 @@ function definitionOf(sql: string | null): Definition | undefined {
   const conflicts = wordsAfter(words, 'conflict')
   const conflictReplace = conflicts.includes('replace')
   const conflictFail = conflicts.includes('fail')
-  const deferred = words.includes('deferred')
-  if (words[1] === 'virtual') return { kind: 'virtual', conflictReplace, conflictFail, deferred }
+  if (words[1] === 'virtual') return { kind: 'virtual', conflictReplace, conflictFail }
   const table = parseSqlite(sql)?.[0]?.CreateTable
   if (!table) return undefined
   const collations = new Map<string, string>()
@@ -307,7 +290,7 @@ function definitionOf(sql: string | null): Definition | undefined {
       if (option.Collation) collations.set(identifier(column.name), objectName(option.Collation).join('.'))
     }
   }
-  return { kind: 'ordinary', collations, conflictReplace, conflictFail, deferred, strict: table.strict === true }
+  return { kind: 'ordinary', collations, conflictReplace, conflictFail, strict: table.strict === true }
 }
 
 /** The words of `sql`, in lower case. */

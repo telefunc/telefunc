@@ -85,8 +85,6 @@ type AntiAlias = AliasOf & { role: 'anti'; correlation: Correlation }
 type Join = {
   column: Column
   partnerColumn: Column
-  /** A foreign key of the partner table references `column`: a row just inserted has no partner yet. */
-  referenced: boolean
   /** For a `top` partner: the hidden column holding `partnerColumn`. */
   hidden: number | undefined
   /** For a `top` partner its routes filter: the hidden column listing, as a JSON array, the `partnerColumn` values of
@@ -148,7 +146,7 @@ type Scoped = Omit<AliasOf, 'referenced'> & {
   countQuery?: string
 }
 
-type ScopedJoin = { column: Column; partner: Scoped; partnerColumn: Column; referenced: boolean }
+type ScopedJoin = { column: Column; partner: Scoped; partnerColumn: Column }
 
 type ScopedCorrelation = { column: Column; parent: Scoped; parentColumn: Column }
 

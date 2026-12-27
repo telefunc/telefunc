@@ -198,19 +198,6 @@ const probes: Record<string, () => void> = {
       for (const table of catalog.tables.values()) for (const column of table.columns) delete column.charLength
     })
   },
-  /** A foreign key is taken to reference its parent column's name in every table, not only in its parent. */
-  'fk-target'() {
-    loadedCatalog((catalog) => {
-      const tables = [...catalog.tables.values()]
-      // Each key once, whatever table it names: each database of a host gets its one catalog, this gave it the keys.
-      for (const table of tables) {
-        const keys = new Map(table.references.map((key: any) => [`${key.column}\0${key.parentColumn}`, key]))
-        table.references = [...keys.values()].flatMap((key: any) =>
-          tables.map((parent) => ({ ...key, parent: parent.id })),
-        )
-      }
-    })
-  },
   /** Foreign key cascades change nothing in the child tables. */
   cascade() {
     const changesOfWrite = database.changesOfWrite

@@ -45,14 +45,13 @@ type Result = {
 
 /** A change's rows as an alias of the read sees them: `old` and `now` when they may match its condition, whether each
  *  surely does were it not for the other tables, the limit and the offset, whether `several` rows had the old one's
- *  values (a delete of several), and whether the change `inserted` the row. */
+ *  values (a delete of several). */
 type Matching = {
   old: Row | undefined
   now: Row | undefined
   oldSurely: boolean
   newSurely: boolean
   several: boolean
-  inserted: boolean
 }
 
 /** One `SELECT` a telefunction ran, while a client watches its result: decides which changes can alter it. */
@@ -164,7 +163,6 @@ class LiveRead {
       oldSurely: oldTruth !== undefined && isTrue(oldTruth),
       newSurely: newTruth !== undefined && isTrue(newTruth),
       several: change.kind === 'delete' && change.several === true,
-      inserted: change.kind === 'insert',
     }
   }
 
@@ -177,7 +175,7 @@ class LiveRead {
     if (distinct) return this.distinctChanged(result, alias, distinct.columns, matching)
     if (this.staysOutside(result, alias, matching)) return false
     if (old && wasInResult(result, alias, old)) return true
-    if (now && this.mayEnter(result, alias, now, matching.inserted)) return true
+    if (now && this.mayEnter(result, alias, now)) return true
     // A row leaving from before the page moves the page.
     return old !== undefined && result.skipped && this.maySortBefore(alias, old, result.first)
   }
@@ -200,14 +198,14 @@ class LiveRead {
     return sort.every((key) => old[key.column.name] !== undefined && old[key.column.name] === now[key.column.name])
   }
 
-  private mayEnter(result: Result, alias: TopAlias, row: Row, inserted: boolean): boolean {
+  private mayEnter(result: Result, alias: TopAlias, row: Row): boolean {
     if (alias.nullable) {
       // A row of the null-extended side only joins outer rows, which only the limit and the offset may leave out of the
       // result: a side tested past its join's `ON` isn't `top` (`unpairFilteredSides()`).
       if (alias.partners.length === 0 || result.cut || result.skipped) return true
       return alias.partners.every(({ column, hidden }) => inResult(result, row[column.name], column, hidden))
     }
-    if (!alias.joins.every((join) => mayHavePartner(result, join, row, inserted))) return false
+    if (!alias.joins.every((join) => mayHavePartner(result, join, row))) return false
     if (!result.full) return true
     return this.maySortBefore(alias, row, result.last)
   }
@@ -223,7 +221,7 @@ class LiveRead {
     const { tuples, first, skipped } = result
     const before = old && rowKey(columns, old)
     const after = now && rowKey(columns, now)
-    if (now && (after === undefined || !tuples.has(after)) && this.mayEnter(result, alias, now, false)) return true
+    if (now && (after === undefined || !tuples.has(after)) && this.mayEnter(result, alias, now)) return true
     if (!old) return false
     if (before === undefined) return true
     if (newSurely && before === after) return false
@@ -423,10 +421,10 @@ function wasInResult(result: Result, alias: TopAlias, row: Row): boolean {
   return alias.primaryKey.every(({ column, hidden }) => keyInResult(result, row[column.name], column, hidden))
 }
 
-function mayHavePartner(result: Result, join: Join, row: Row, inserted: boolean): boolean {
+function mayHavePartner(result: Result, join: Join, row: Row): boolean {
   const value = row[join.column.name]
-  // `NULL` equals nothing; nothing referenced a row before it existed.
-  if (value === null || (inserted && join.referenced)) return false
+  // `NULL` equals nothing.
+  if (value === null) return false
   if (value === undefined || join.seed === undefined) return true
   const seed = result.seeds.get(join.seed)
   return !seed || seed.has(valueKey(value, join.partnerColumn))

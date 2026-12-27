@@ -49,14 +49,13 @@ function resultKeys(read: ScopedRead, rows: NonNullable<ScopedRead['rows']>): Re
     hidden: hidden(parent, parentColumn),
   })
   const seeds = new Set<number>()
-  const join = ({ column, partner, partnerColumn, referenced }: ScopedJoin): { partner: Scoped; join: Join } => {
-    if (partner.role !== 'top')
-      return { partner, join: { column, partnerColumn, referenced, hidden: undefined, seed: undefined } }
+  const join = ({ column, partner, partnerColumn }: ScopedJoin): { partner: Scoped; join: Join } => {
+    if (partner.role !== 'top') return { partner, join: { column, partnerColumn, hidden: undefined, seed: undefined } }
     const joinHidden = hidden(partner, partnerColumn)
     const routes = partner.routes.filter((r) => !r.derived)
     const seed = routes.length > 0 ? add(seedOf(partner, partnerColumn, routes, read)) : undefined
     if (seed !== undefined) seeds.add(seed)
-    return { partner, join: { column, partnerColumn, referenced, hidden: joinHidden, seed } }
+    return { partner, join: { column, partnerColumn, hidden: joinHidden, seed } }
   }
 
   let distinct: ReadShape['distinct']
