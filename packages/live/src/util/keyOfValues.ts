@@ -11,8 +11,8 @@ function keyOfValues(values: readonly unknown[]): string | undefined {
       if (typeof original === 'bigint') return `\0bigint:${original}`
       if (original instanceof Uint8Array) return `\0bytes:${original.join()}`
       // JSON writes `NaN` and the infinities as `null`, and `-0` as `0`.
-      if (typeof original === 'number' && (!Number.isFinite(original) || Object.is(original, -0)))
-        return `\0number:${Object.is(original, -0) ? '-0' : original}`
+      if (Object.is(original, -0)) return '\0number:-0'
+      if (typeof original === 'number' && !Number.isFinite(original)) return `\0number:${original}`
       if (original === null || ['string', 'number', 'boolean', 'undefined'].includes(typeof original)) return value
       if (Array.isArray(original) || Object.getPrototypeOf(original) === Object.prototype) return value
       throw new Error('Not comparable')

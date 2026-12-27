@@ -34,11 +34,13 @@ function closedConnection(err: unknown): boolean {
 function failureOf(err: unknown): Failure {
   const { severity, code, syscall } = fieldsOf(err)
   if (UNSENT.has(code) || syscall === 'connect') return 'unsent'
-  return severity !== undefined && !code.startsWith('57P') ? 'refused' : 'unanswered'
+  if (severity !== undefined && !code.startsWith('57P')) return 'refused'
+  return 'unanswered'
 }
 
 function fieldsOf(err: unknown): { severity?: unknown; syscall?: unknown; position?: unknown; code: string } {
   if (typeof err !== 'object' || err === null) return { code: '' }
   const { severity, syscall, position, code } = err as Record<string, unknown>
-  return { severity, syscall, position, code: typeof code === 'string' ? code : '' }
+  if (typeof code !== 'string') return { severity, syscall, position, code: '' }
+  return { severity, syscall, position, code }
 }

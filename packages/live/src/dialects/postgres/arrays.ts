@@ -28,7 +28,8 @@ function itemsOf(array: string): Items {
   const items = array.slice(array.indexOf('{'))
   return [...items.matchAll(ITEM)].map(([, quoted, bare = null]) => {
     if (quoted !== undefined) return quoted.replace(/\\([^])/g, '$1')
-    return bare === 'NULL' ? null : bare
+    if (bare === 'NULL') return null
+    return bare
   })
 }
 
@@ -36,18 +37,21 @@ function itemsOf(array: string): Items {
 function hasAll(items: Items, values: Items, type: ValueType): boolean | undefined {
   const found = values.map((value) => has(items, value, type))
   if (found.includes(false)) return false
-  return found.includes(undefined) ? undefined : true
+  if (found.includes(undefined)) return undefined
+  return true
 }
 
 /** Whether one of `values` is one of `items` (`&&`). */
 function hasAny(items: Items, values: Items, type: ValueType): boolean | undefined {
   const found = values.map((value) => has(items, value, type))
   if (found.includes(true)) return true
-  return found.includes(undefined) ? undefined : false
+  if (found.includes(undefined)) return undefined
+  return false
 }
 
 function has(items: Items, value: string | null, type: ValueType): boolean | undefined {
   const same = items.map((item) => item !== null && value !== null && sameValue(item, value, type))
   if (same.includes(true)) return true
-  return same.includes(undefined) ? undefined : false
+  if (same.includes(undefined)) return undefined
+  return false
 }

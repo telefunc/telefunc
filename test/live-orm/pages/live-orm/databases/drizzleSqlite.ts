@@ -1,13 +1,14 @@
 export { createDrizzleSqliteDatabase }
 
 import type BetterSqlite3 from 'better-sqlite3'
-import { derived, type Live } from '@telefunc/live'
+import { derived } from '@telefunc/live'
 import { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
 import { eq, TransactionRollbackError } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 import type { Database } from '.'
 import { rolledBack } from './rollBack'
+import { texts } from './texts'
 
 const todos = sqliteTable('todos', { id: integer().primaryKey(), text: text().notNull() })
 const notes = sqliteTable('notes', { id: integer().primaryKey(), text: text().notNull(), todoId: integer('todo_id') })
@@ -56,8 +57,4 @@ function createDrizzleSqliteDatabase(client: BetterSqlite3.Database): Database {
       }
     },
   }
-}
-
-function texts(rows: Live<{ text: string }[]>): Live<string[]> {
-  return derived(() => rows.data.map((row) => row.text))
 }

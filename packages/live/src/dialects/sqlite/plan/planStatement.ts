@@ -23,7 +23,8 @@ function planStatement(text: string, catalog: Catalog): Plan {
   const numbered = numberParams(text)
   const parsed = parseSqlite(numbered)
   // A statement the parser can't read may still run: any but a read may have changed anything.
-  if (!parsed) return isRead(tokensOf(text)) ? readOfNamed(text, catalog) : ANYTHING
+  if (!parsed && isRead(tokensOf(text))) return readOfNamed(text, catalog)
+  if (!parsed) return ANYTHING
   const { statements } = parsed
   const lowering = new Lowering(numbered, parsed)
   if (statements.length !== 1)
@@ -98,14 +99,14 @@ const WRITING_WORDS = ['insert', 'update', 'delete', 'replace']
  *  catalog doesn't know. */
 function readOfNamed(text: string, catalog: Catalog): Plan {
   const tokens = tokensOf(text)
-  const nameAt = (i: number) => nameOf(tokens[i]?.text ?? '')
-  const isQuery = (i: number) => tokens[i + 1]?.word === 'as' && tokens[i + 2]?.text === '('
-  const queries = new Set(tokens.map((_, i) => (isQuery(i) ? nameAt(i) : undefined)))
-  const read = tokens.flatMap((token, i) => {
-    const relname = nameAt(i)
+  const queries = new Set<string>()
+  const read: string[] = []
+  for (const [i, token] of tokens.entries()) {
+    const relname = nameOf(token.text)
+    if (tokens[i + 1]?.word === 'as' && tokens[i + 2]?.text === '(') queries.add(relname)
     const isSource = ['from', 'join'].includes(tokens[i - 1]?.word ?? '') && token.text !== '('
-    return isSource || catalog.tables.has(`main.${relname}`) ? [relname] : []
-  })
+    if (isSource || catalog.tables.has(`main.${relname}`)) read.push(relname)
+  }
   // A table whose columns are named anew counts whole.
   const fromClause = read
     .filter((relname) => !queries.has(relname))

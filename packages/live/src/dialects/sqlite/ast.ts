@@ -26,7 +26,8 @@ function writeTarget(statement: Ast): { schemaname?: string; relname: string } |
   const single = (tables: Ast[] | undefined) => {
     const [only, ...more] = tables ?? []
     const table = only?.relation?.Table
-    return only && more.length === 0 && !only.joins?.length && table && !table.args ? (table.name as Ast[]) : undefined
+    if (!table || table.args || more.length > 0 || only.joins?.length) return undefined
+    return table.name as Ast[]
   }
   let name: Ast[] | undefined
   if (kind === 'Insert') name = write.table?.TableName as Ast[] | undefined

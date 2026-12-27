@@ -5,8 +5,16 @@ import { AsyncResource } from 'node:async_hooks'
 import type { LiveDatabase } from '../../../engine/liveDatabase.js'
 import { answer } from './answer.js'
 import { followUpsOf } from './client.js'
-import { isSubmittable, RESERVATION, type CheckedOut, type PgCallback, type PgPool, type PgQueryConfig } from './pg.js'
-import type { PgResult } from './pg.js'
+import {
+  isSubmittable,
+  queryConfigOf,
+  RESERVATION,
+  type CheckedOut,
+  type PgCallback,
+  type PgPool,
+  type PgQueryConfig,
+  type PgResult,
+} from './pg.js'
 import { isShareable, parsedFor, type SharedPgResult } from './sharedResult.js'
 
 /** A live read sent with `pool.query()` joins an identical one before waiting for a connection: N clients refetching
@@ -15,14 +23,14 @@ function shareReadsBeforeConnecting(pool: PgPool, live: LiveDatabase, rowForm: s
   const query = pool.query.bind(pool)
   pool.query = (...args: unknown[]) => {
     const [config, values, callback] = args
-    const queryConfig = typeof config === 'string' ? { text: config } : (config as PgQueryConfig)
-    const shared =
-      !isSubmittable(config) &&
-      isShareable(queryConfig) &&
-      live.reserveRead(pool, queryConfig.text, Array.isArray(values) ? values : (queryConfig.values ?? []), rowForm)
+    const queryConfig = queryConfigOf(config)
+    if (isSubmittable(config) || !isShareable(queryConfig)) return query(...args)
+    const own = { ...queryConfig }
+    if (Array.isArray(values)) own.values = values
+    const shared = live.reserveRead(pool, queryConfig.text, own.values ?? [], rowForm)
     if (!shared) return query(...args)
-    const done = typeof values === 'function' ? (values as PgCallback) : (callback as PgCallback | undefined)
-    const own = { ...queryConfig, ...(Array.isArray(values) ? { values } : {}) }
+    let done = callback as PgCallback | undefined
+    if (typeof values === 'function') done = values as PgCallback
     if (shared.kind === 'joined')
       return answer(
         joinedResult(shared.joined, own, () => query(own)),
@@ -42,7 +50,8 @@ async function joinedResult(
   own: () => Promise<PgResult>,
 ): Promise<PgResult> {
   const leader = await joined
-  return leader ? parsedFor(leader.result as SharedPgResult, config) : await own()
+  if (!leader) return await own()
+  return parsedFor(leader.result as SharedPgResult, config)
 }
 
 /**

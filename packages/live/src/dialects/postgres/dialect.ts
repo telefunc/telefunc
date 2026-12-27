@@ -99,9 +99,10 @@ function typeOf(node: Node, catalog: Pick<Catalog, 'sessionFunctions'>): Operand
   const constant = node.A_Const
   if (constant?.ival) return { names: ['int4'], dimensions: 0 }
   if (constant?.boolval) return { names: ['bool'], dimensions: 0 }
+  if (!constant?.fval) return undefined
   // A whole number too large for an `integer` is a `bigint` while it fits one.
-  if (constant?.fval) return { names: [isBigint(constant.fval.fval) ? 'int8' : 'numeric'], dimensions: 0 }
-  return undefined
+  if (isBigint(constant.fval.fval)) return { names: ['int8'], dimensions: 0 }
+  return { names: ['numeric'], dimensions: 0 }
 }
 
 /** Whether `type` is `as`'s type (an array of it, for `dimensions` 1), both after domains. An unqualified name is taken

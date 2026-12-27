@@ -16,11 +16,17 @@ const owners = processWide('pgOwners', () => ({ numbers: new WeakMap<object, num
  *  which each parse them with the leading client's parsers (`parsedFor()`). `undefined` for those of `pg.native`: libpq
  *  gives values parsed already. */
 function rowFormOf(owner: PgPool | PgClient): string | undefined {
-  const client = isPgPool(owner) ? owner.Client?.prototype : owner
+  const client = clientOf(owner)
   if (client && !client.getStartupConf) return undefined
   let number = owners.numbers.get(owner)
   if (number === undefined) owners.numbers.set(owner, (number = owners.count++))
   return `pg:${number}`
+}
+
+/** What a client of `owner` has: a pool's, its class's methods. */
+function clientOf(owner: PgPool | PgClient): PgClient | undefined {
+  if (isPgPool(owner)) return owner.Client?.prototype
+  return owner
 }
 
 /** Whether a query asks for nothing but its rows, in a form `parsedFor()` reproduces: not binary values, say. */

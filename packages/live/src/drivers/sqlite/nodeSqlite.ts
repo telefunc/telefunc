@@ -41,7 +41,8 @@ function isNodeSqlite(client: object): client is NodeSqlite {
 /** The file of `db`, whose live database is the one of every connection on it; `undefined` in memory. */
 function nodeSqliteTarget(db: NodeSqlite): string | undefined {
   const location = db.location()
-  return location === null ? undefined : fileTarget(location)
+  if (location === null) return undefined
+  return fileTarget(location)
 }
 
 /** Captures the statements of `db`, and of every other connection on its file. */
@@ -73,7 +74,8 @@ function captureConnections(): void {
 /** The live database that follows `db`: its own in memory, else its file's, by the path `location()` gives. */
 function liveOf(db: NodeSqlite): LiveDatabase | undefined {
   const target = nodeSqliteTarget(db)
-  return target === undefined ? inMemory.databases.get(db) : liveDatabaseAt(target)
+  if (target === undefined) return inMemory.databases.get(db)
+  return liveDatabaseAt(target)
 }
 
 function hookDatabaseSync(): true {
@@ -99,7 +101,8 @@ function hookDatabaseSync(): true {
   proto.prepare = function (this: NodeSqlite, text: string, ...options: unknown[]) {
     const connection = capturedOf(this)
     const native = () => prepare.call(this, text, ...options)
-    return connection ? connection.prepare(native, text) : native()
+    if (!connection) return native()
+    return connection.prepare(native, text)
   }
   proto.exec = function (this: NodeSqlite, text: string) {
     const connection = capturedOf(this)
@@ -158,7 +161,10 @@ class CapturedConnection {
         return sent
       },
     }
-    const rows = (): RowsKind => (modes.arrays ? 'arrays' : 'objects')
+    const rows = (): RowsKind => {
+      if (modes.arrays) return 'arrays'
+      return 'objects'
+    }
     prepared.all = capture.method(statement, prepared.all.bind(prepared), 'all', rows) as Prepared['all']
     prepared.get = capture.method(statement, prepared.get.bind(prepared), 'get', rows)
     prepared.run = capture.method(statement, prepared.run.bind(prepared), 'run', () => 'other')

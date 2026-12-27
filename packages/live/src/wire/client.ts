@@ -22,7 +22,6 @@ const ABSORB = Symbol.for('@telefunc/live/absorb')
 const liveReviver: ReviverType<LiveContract, ClientReviverContext> = {
   prefix: LIVE_PREFIX,
   revive({ data, channelId }, context) {
-    assertUsage(context.callAgain, 'Update `telefunc`: this version of `@telefunc/live` needs a newer one.')
     const live = new ClientLive(data, context.createChannel<never, undefined>({ channelId }), context.callAgain)
     return {
       value: live,
@@ -194,7 +193,7 @@ class ClientLive<T> implements Live<T> {
       if (this.isClosed) return
       // Another copy of telefunc's error too.
       if (err instanceof NetworkError) return this.refetcher.unreachable()
-      void this.end(err instanceof Error ? err : new Error(String(err)), (channel) => channel.close())
+      void this.end(errorOf(err), (channel) => channel.close())
       return
     } finally {
       this.refetching = undefined
@@ -217,6 +216,11 @@ class ClientLive<T> implements Live<T> {
     if (hadStale) this.refetcher.stale()
     for (const { listener } of this.changeCallbacks.list()) if (listener) void runCallback(listener)
   }
+}
+
+function errorOf(thrown: unknown): Error {
+  if (thrown instanceof Error) return thrown
+  return new Error(String(thrown))
 }
 
 function isClientLive(value: unknown): value is ClientLive<unknown> {

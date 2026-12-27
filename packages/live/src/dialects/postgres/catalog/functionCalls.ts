@@ -29,16 +29,28 @@ function overloadsOf(functions: FunctionRow[]): {
 } {
   const unreadDefaults = new Set<string>()
   const overloads = new Map<string, Overload[]>()
-  for (const { name, argumentNames, argumentModes, inputCount, variadic, ...row } of functions) {
-    const parsed = row.defaults === null ? [] : parseStatements(`SELECT ${row.defaults}`)
-    if (!parsed) unreadDefaults.add(name)
-    const defaults = ((parsed?.[0]?.SelectStmt.targetList ?? []) as Node[]).map((target) => target.ResTarget.val)
-    const inputs = argumentNames
-      ? argumentNames.filter((_, i) => !argumentModes || INPUT_MODES.has(modeAt(argumentModes, i)))
-      : Array<string>(inputCount).fill('')
-    getOrCreate(overloads, name, () => []).push({ inputs, defaults, variadic })
+  for (const row of functions) {
+    const { name, variadic } = row
+    const defaults = defaultsOf(row)
+    if (!defaults) unreadDefaults.add(name)
+    getOrCreate(overloads, name, () => []).push({ inputs: inputsOf(row), defaults: defaults ?? [], variadic })
   }
   return { overloads, unreadDefaults }
+}
+
+/** The expressions of a function's defaults; `null` when they don't parse. */
+function defaultsOf({ defaults }: FunctionRow): Node[] | null {
+  if (defaults === null) return []
+  const parsed = parseStatements(`SELECT ${defaults}`)
+  if (!parsed) return null
+  return ((parsed[0]?.SelectStmt.targetList ?? []) as Node[]).map((target) => target.ResTarget.val)
+}
+
+/** The names of a function's input arguments. */
+function inputsOf({ argumentNames, argumentModes, inputCount }: FunctionRow): string[] {
+  if (!argumentNames) return Array<string>(inputCount).fill('')
+  if (!argumentModes) return argumentNames
+  return argumentNames.filter((_, i) => INPUT_MODES.has(modeAt(argumentModes, i)))
 }
 
 /** The functions called below `node`, with those the defaults of the arguments they leave out call, theirs too. */
@@ -63,7 +75,7 @@ function callsIn(node: unknown, overloads: Map<string, Overload[]>, walked = new
  *  arguments and none is variadic; otherwise those of every overload, as the one it calls isn't known. */
 function defaultsEvaluated(call: Node, overloads: Overload[]): Node[] {
   const args = (call.args ?? []) as Node[]
-  const named = args.flatMap((arg) => (arg.NamedArgExpr ? [arg.NamedArgExpr.name as string] : []))
+  const named = args.filter((arg) => arg.NamedArgExpr).map((arg) => arg.NamedArgExpr.name as string)
   const positional = args.length - named.length
   const taking = overloads.filter((overload) => takes(overload, positional, named))
   if (call.func_variadic || overloads.some((overload) => overload.variadic) || taking.length !== 1)

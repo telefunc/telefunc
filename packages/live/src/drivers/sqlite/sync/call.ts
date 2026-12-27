@@ -50,8 +50,8 @@ class SyncCall {
   takeHidden(name: string, result: unknown): Rows {
     // `get()` returns one row, which may be an array itself.
     if (name !== 'get' && Array.isArray(result)) return takeHiddenValues(result, this.hidden, this.arrayRows)
-    const rows = result === undefined || result === null ? [] : [result]
-    return takeHiddenValues(rows, this.hidden, this.arrayRows)
+    if (result === undefined || result === null) return []
+    return takeHiddenValues([result], this.hidden, this.arrayRows)
   }
 
   /** Takes the hidden columns off `row`, one of the rows read one at a time. */
@@ -78,5 +78,6 @@ function valuesOf(text: string, params: unknown[]): unknown[] | undefined {
       named = param as Record<string, unknown>
     else anonymous.push(param)
   }
-  return named ? paramValues(text, anonymous, named) : anonymous
+  if (!named) return anonymous
+  return paramValues(text, anonymous, named)
 }

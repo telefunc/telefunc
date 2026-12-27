@@ -3,7 +3,7 @@ export { CapturedClient, followUpsOf }
 import type { Rows } from '../../../core/vocabulary.js'
 import { runFollowUps, sendOrFail, settleUnavailable } from '../../../engine/followUps.js'
 import type { LiveDatabase } from '../../../engine/liveDatabase.js'
-import type { Reservation } from '../../../engine/liveReads.js'
+import type { Reservation, Sharing } from '../../../engine/liveReads.js'
 import type { AppStatement, FollowUp } from '../../../engine/statement.js'
 import { takeHiddenFields, takeHiddenValues } from '../../hiddenColumns.js'
 import { Turns } from '../../turns.js'
@@ -17,6 +17,7 @@ import {
   AS_TEXT,
   isCursor,
   isSubmittable,
+  queryConfigOf,
   RESERVATION,
   type PgCallback,
   type PgClient,
@@ -58,8 +59,7 @@ class CapturedClient {
       callback = values as PgCallback
       values = undefined
     }
-    const { [RESERVATION]: reservation, ...queryConfig }: PgQueryConfig =
-      typeof config === 'string' ? { text: config } : { ...(config as PgQueryConfig) }
+    const { [RESERVATION]: reservation, ...queryConfig }: PgQueryConfig = { ...queryConfigOf(config) }
     if (Array.isArray(values)) queryConfig.values = values
     return answer(
       this.turns.take(this.client, (planned) => this.run(queryConfig, reservation, planned)),
@@ -86,9 +86,10 @@ class CapturedClient {
     let reserved = reservation
     const { rowForm } = this
     const plan = () => {
-      const statement = this.live.statementFor(this.client, queryConfig.text, queryConfig.values ?? [], {
-        sharing: rowForm && isShareable(queryConfig) ? { rowForm, reservation: reserved } : undefined,
-      })
+      let sharing: Sharing | undefined
+      if (rowForm && isShareable(queryConfig)) sharing = { rowForm, reservation: reserved }
+      const values = queryConfig.values ?? []
+      const statement = this.live.statementFor(this.client, queryConfig.text, values, { sharing })
       reserved = undefined
       return statement
     }
@@ -106,7 +107,8 @@ class CapturedClient {
     planned: (statement: AppStatement) => void,
   ): Promise<PgResult | PgResult[]> {
     const leads = statement.sharing?.kind === 'leads'
-    const config = leads ? { ...queryConfig, rowMode: 'array' as const, types: AS_TEXT } : queryConfig
+    let config = queryConfig
+    if (leads) config = { ...queryConfig, rowMode: 'array', types: AS_TEXT }
     const { Query } = this.client.constructor
     if (!statement.returnsRows && Query && !this.client.native)
       return this.runWrite(statement, sent(config, statement), Query)
@@ -182,10 +184,15 @@ class CapturedClient {
 
   private submit(submittable: Submittable): Submittable {
     const observer = observe(submittable)
-    // Wrapped now: the caller may read before the statement is planned, and rows only come after.
-    const cursor = isCursor(submittable) ? new CapturedCursor(submittable, observer, this.queueFollowUps) : undefined
-    const send = () => (cursor ? this.sendCursor(submittable, cursor) : this.sendAsWritten(submittable, observer))
-    void this.turns.take(this.client, () => this.sendInTurn(submittable, send, cursor?.settled ?? observer.done))
+    let send = () => this.sendAsWritten(submittable, observer)
+    let settled = observer.done
+    if (isCursor(submittable)) {
+      // Wrapped now: the caller may read before the statement is planned, and rows only come after.
+      const cursor = new CapturedCursor(submittable, observer, this.queueFollowUps)
+      send = () => this.sendCursor(submittable, cursor)
+      settled = cursor.settled
+    }
+    void this.turns.take(this.client, () => this.sendInTurn(submittable, send, settled))
     return submittable
   }
 
@@ -234,7 +241,8 @@ class CapturedClient {
 function sent(config: PgQueryConfig, statement: AppStatement): PgQueryConfig {
   if (statement.text === config.text) return config
   const rewritten = { ...config, text: statement.text }
+  if (!config.name) return rewritten
   // Unnamed: a connection ties a prepared statement's name to one text, and ours changes with what live reads watch. A
   // name also asks for the extended protocol, which binary results need.
-  return config.name ? { ...rewritten, name: undefined, queryMode: 'extended' } : rewritten
+  return { ...rewritten, name: undefined, queryMode: 'extended' }
 }

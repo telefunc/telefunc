@@ -47,7 +47,9 @@ class RunningQuery {
     const { live, pool } = target
     // Which connection of a larger pool a statement runs on isn't told: the same one after a transaction or a reserved
     // connection ends, or another one.
-    live.pooled(connection, pool, pool.options.max === 1 ? 'own' : 'any')
+    let identity: 'own' | 'any' = 'any'
+    if (pool.options.max === 1) identity = 'own'
+    live.pooled(connection, pool, identity)
     // As postgres.js does: `.values()` and the like are called before it runs.
     await Promise.resolve()
     try {
@@ -57,7 +59,7 @@ class RunningQuery {
     }
     const batch = batchOf(query, pool, live)
     if (batch) return this.sendBatch(batch)
-    const known = query.parts ? undefined : textOf(query, pool)
+    const known = textOf(query, pool)
     const steps = known && query.options.simple && live.stepsOn(connection, known.text)
     if (steps) return runSteps(query, steps, target)
     try {

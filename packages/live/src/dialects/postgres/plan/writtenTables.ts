@@ -11,7 +11,8 @@ import type { TableSet } from '../../../core/vocabulary.js'
 type Names = { catalog: Catalog; searchPath: readonly string[] | undefined }
 
 /** The tables a statement may write: those its `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY`, `TRUNCATE` and `REFRESH`
- *  write, but for the temporary ones of their session, with what their writes reach, and what reading the tables it names writes (`Table.writes`). */
+ *  write, but for the temporary ones of their session, with what their writes reach, and what reading the tables it
+ *  names writes (`Table.writes`). */
 function writtenTables(statement: Node, { catalog, searchPath }: Names): TableSet {
   const written: Written[] = []
   const read: Table[] = []
@@ -76,13 +77,18 @@ const MERGE_WRITES: Record<string, Write[]> = {
 
 /** The writes of each statement writing the rows of its `relation`: any kind (`undefined`) when unknown. */
 const TARGET_WRITES = new Map<string, (node: Node) => (Write | undefined)[]>([
-  ['InsertStmt', (node) => (node.onConflictClause?.action === 'ONCONFLICT_UPDATE' ? ['insert', 'update'] : ['insert'])],
+  ['InsertStmt', insertWrites],
   ['UpdateStmt', () => ['update']],
   ['DeleteStmt', () => ['delete']],
   ['MergeStmt', mergeWrites],
   ['CopyStmt', () => ['insert']],
   ['RefreshMatViewStmt', () => ['update']],
 ])
+
+function insertWrites(node: Node): Write[] {
+  if (node.onConflictClause?.action === 'ONCONFLICT_UPDATE') return ['insert', 'update']
+  return ['insert']
+}
 
 function mergeWrites(node: Node): (Write | undefined)[] {
   const clauses = (node.mergeWhenClauses ?? []) as Node[]

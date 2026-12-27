@@ -11,6 +11,7 @@ import pg from 'pg'
 import contractJson from './prisma-contract.json'
 import type { Database } from '.'
 import { ROLL_BACK, rolledBack } from './rollBack'
+import { texts } from './texts'
 
 // `prisma contract emit` also writes the contract's types, which aren't checked in: the rows are typed here.
 type Todo = { id: number; text: string; notes: Note[] }
@@ -93,8 +94,4 @@ async function createPrismaDatabase(pglite: PGlite): Promise<Database> {
         .catch((err: unknown) => rolledBack(err))
     },
   }
-}
-
-function texts(rows: Live<{ text: string }[]>): Live<string[]> {
-  return derived(() => rows.data.map((row) => row.text))
 }

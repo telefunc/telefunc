@@ -2,11 +2,9 @@ export { catalogOf }
 export type { CatalogStart }
 
 import { getOrCreate } from 'telefunc/__internal'
-import type { TableSet } from '../../../core/vocabulary.js'
-import type { Node } from '../../../core/tree.js'
-
 import { accessOf, type Catalog, type Table } from '../../../core/catalog.js'
-import type { RangeVar } from '../../../core/tree.js'
+import type { Node, RangeVar } from '../../../core/tree.js'
+import type { TableSet } from '../../../core/vocabulary.js'
 import { assert } from '../../../util/assert.js'
 import { POSTGRES } from '../dialect.js'
 import { postgresConstants } from '../functions.js'
@@ -47,7 +45,8 @@ function catalogOf(row: CatalogRow): CatalogStart {
   const anySchema = (table: RangeVar): Table[] => {
     if (!table.schemaname) return byName.get(table.relname) ?? []
     const found = tables.get(`${table.schemaname}.${table.relname}`)
-    return found ? [found] : []
+    if (!found) return []
+    return [found]
   }
   const functions = functionsOf(row)
   const catalog: Catalog = {
@@ -73,12 +72,14 @@ function catalogOf(row: CatalogRow): CatalogStart {
     snapshotPer: snapshotPerAt(row.isolation),
     domainBases: domainBasesOf(row),
     find(table, searchPath) {
-      const named = this.named(table, searchPath)
-      return named.length === 1 ? named[0] : undefined
+      const [named, ...more] = this.named(table, searchPath)
+      if (more.length > 0) return undefined
+      return named
     },
     named(table, searchPath) {
       const inPath = searchPath?.map((schema) => tables.get(`${schema}.${table.relname}`)).find(Boolean)
-      return table.schemaname || !inPath ? anySchema(table) : [inPath]
+      if (table.schemaname || !inPath) return anySchema(table)
+      return [inPath]
     },
     describesSchema({ schemaname = 'pg_catalog', relname }) {
       if (schemaname === 'information_schema') return true
@@ -120,9 +121,10 @@ function domainBasesOf(row: CatalogRow): Catalog['domainBases'] {
   for (const [schema, name, baseSchema, baseName] of row.domains)
     getOrCreate(domains, name, () => []).push({ schema, base: [baseSchema, baseName] })
   return ([first, second]) => {
-    const schema = second === undefined ? undefined : first
     const name = second ?? first
     assert(name !== undefined)
-    return (domains.get(name) ?? []).filter((d) => schema === undefined || d.schema === schema).map((d) => d.base)
+    let named = domains.get(name) ?? []
+    if (second !== undefined) named = named.filter((d) => d.schema === first)
+    return named.map((d) => d.base)
   }
 }

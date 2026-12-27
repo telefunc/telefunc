@@ -7,7 +7,8 @@ import type { CatalogRow } from './query.js'
 function ownCollation(database: CatalogRow): Collation {
   const { provider, collate, locale, lowerI } = database
   const orderable = provider === 'b' || (provider === 'c' && C_LOCALES.has(collate))
-  const casing = lowerI === 'ı' ? 'tr' : casingOf(locale, provider, database)
+  let casing = casingOf(locale, provider, database)
+  if (lowerI === 'ı') casing = 'tr'
   return { source: 'default', orderable, deterministic: true, casing }
 }
 
@@ -34,7 +35,10 @@ function casingOf(locale: string, provider: string | null, { encoding }: Catalog
   if (C_LOCALES.has(locale)) return 'ascii'
   // Other encodings change each byte's case.
   if (encoding !== 'UTF8') return undefined
+  const isIcu = provider === 'i'
   // Not every C library has them.
-  if (TURKISH.test(locale)) return provider === 'i' ? 'tr' : undefined
-  return provider === 'i' && LITHUANIAN.test(locale) ? 'lt' : 'en'
+  if (TURKISH.test(locale) && !isIcu) return undefined
+  if (TURKISH.test(locale)) return 'tr'
+  if (LITHUANIAN.test(locale) && isIcu) return 'lt'
+  return 'en'
 }

@@ -1,6 +1,7 @@
 export { changesNewRow, triggerAndRuleWrites }
 
 import type { Catalog, Table, Write } from '../../../core/catalog.js'
+import { WRITES_OF_ANY_KIND } from '../../../core/effects.js'
 import type { Node, RangeVar } from '../../../core/tree.js'
 import type { TableSet } from '../../../core/vocabulary.js'
 import { assert } from '../../../util/assert.js'
@@ -11,20 +12,13 @@ import type { CatalogRow } from './query.js'
 // `pg_trigger.tgtype` bits
 const TRIGGER_ROW = 1
 const TRIGGER_BEFORE = 2
-const TRIGGER_INSERT = 4
-const TRIGGER_UPDATE = 16
-const TRIGGER_EVENTS: [bit: number, write: Write][] = [
-  [TRIGGER_INSERT, 'insert'],
-  [8, 'delete'],
-  [TRIGGER_UPDATE, 'update'],
-  [32, 'truncate'],
-]
+const TRIGGER_EVENTS: Record<Write, number> = { insert: 4, delete: 8, update: 16, truncate: 32 }
 /** `pg_rewrite.ev_type` */
 const RULE_EVENTS: Record<string, Write> = { '2': 'update', '3': 'insert', '4': 'delete' }
 
 /** Whether a `BEFORE` row trigger of `t` on `write` may change the row written. */
 function changesNewRow(t: CatalogRow['tables'][number], write: 'insert' | 'update'): boolean {
-  const bits = TRIGGER_ROW | TRIGGER_BEFORE | (write === 'insert' ? TRIGGER_INSERT : TRIGGER_UPDATE)
+  const bits = TRIGGER_ROW | TRIGGER_BEFORE | TRIGGER_EVENTS[write]
   return (t.triggers ?? []).some(([type]) => (type & bits) === bits)
 }
 
@@ -39,7 +33,7 @@ function triggerAndRuleWrites(
     // A trigger resolves names with the `search_path` of the session that fires it: any schema's table may be meant.
     const statements = statementsOfBody(language, definition)?.statements ?? null
     const written = tablesWrittenBy(statements, anySchema, catalog)
-    for (const [bit, write] of TRIGGER_EVENTS) if (type & bit) writes.push([write, written])
+    for (const write of WRITES_OF_ANY_KIND) if (type & TRIGGER_EVENTS[write]) writes.push([write, written])
   }
   for (const [event, definition] of t.rules ?? []) {
     // The query leaves out `SELECT` rules, a view's.

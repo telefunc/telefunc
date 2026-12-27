@@ -4,6 +4,7 @@ export type { Pglite }
 import type { Rows } from '../../core/vocabulary.js'
 import type { LiveDatabase } from '../../engine/liveDatabase.js'
 import { runFollowUps, sendOrFail, settleUnavailable } from '../../engine/followUps.js'
+import type { Sharing } from '../../engine/liveReads.js'
 import { copyRows } from '../../engine/sharedReads.js'
 import type { AppStatement } from '../../engine/statement.js'
 import { takeHiddenFields, takeHiddenValues } from '../hiddenColumns.js'
@@ -163,7 +164,8 @@ class CapturedExecutor {
     const { pglite, live } = this.database
     // Other options (parsers, serializers) make rows only this caller can be given.
     const isShareable = Object.keys(options ?? {}).every((key) => key === 'rowMode')
-    const sharing = isShareable ? { rowForm: `pglite:${options?.rowMode ?? 'object'}` } : undefined
+    let sharing: Sharing | undefined
+    if (isShareable) sharing = { rowForm: `pglite:${options?.rowMode ?? 'object'}` }
     const plan = () => {
       const statement = live.statementFor(pglite, text, params, { sharing })
       planned(statement)

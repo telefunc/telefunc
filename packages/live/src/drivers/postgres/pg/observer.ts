@@ -1,6 +1,7 @@
 export { observe }
 export type { Observer }
 
+import { createDeferred } from 'telefunc/__internal'
 import type { Submittable } from './pg.js'
 
 /** How the client is done with a submittable, as its handlers tell: `failed` when it failed, `ready` once the client
@@ -10,7 +11,7 @@ type Observer = { done: Promise<void>; failed?: (err: Error) => void; ready?: ()
 /** Observes `submittable`, through its handlers, wrapped once. */
 function observe(submittable: Submittable): Observer {
   const { handleReadyForQuery, handleError } = submittable
-  const { promise: done, resolve: settle } = Promise.withResolvers<void>()
+  const { promise: done, resolve: settle } = createDeferred()
   const observer: Observer = { done }
   submittable.handleError = (err, connection) => {
     observer.failed?.(err)

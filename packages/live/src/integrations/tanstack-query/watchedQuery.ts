@@ -216,11 +216,11 @@ class WatchedQuery {
     this.stopFetch()
     if (owner?.error) return this.fail(owner.error)
     // A `resetQueries()` leaves no data.
-    const live = owner && query.state.data !== undefined && isOpen(owner) ? owner : undefined
-    if (live?.changed.size === 0) return
+    const isLive = owner && query.state.data !== undefined && isOpen(owner)
+    if (isLive && owner.changed.size === 0) return
     // A refetch that ended leaves its owner when no `Live` takes over: it failed on the server, or was answered without
     // calling the telefunction (a persister's cache).
-    if (live && live.refetch !== 'dispatched' && query.isActive()) return this.refetchInTime(live)
+    if (isLive && owner.refetch !== 'dispatched' && query.isActive()) return this.refetchInTime(owner)
     this.releaseOwner()
     query.invalidate()
   }

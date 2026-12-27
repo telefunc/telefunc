@@ -38,29 +38,50 @@ const INTEGER = /^\s*[+-]?\d+\s*$/
 /** `->` or `->>`: what `print` gives of the member of a `json` or `jsonb` value a key names, or an index. */
 function jsonMember(returns: 'json' | 'text', print: (json: Json) => HiddenValue): ScalarFunction {
   return ([json, key], constants) => {
-    const byIndex = key !== undefined && isInteger(key)
-    if (!json || !isJson(json) || (key && !byIndex && !isText(key))) return undefined
+    const keyType = keyTypeOf(key, constants)
+    if (!json || !isJson(json) || !keyType) return undefined
     const isJsonb = json.base[1] === 'jsonb'
+    const memberAt = (holder: Json, at: string) => {
+      if (keyType !== INT4) return memberOf(holder, at)
+      // A `jsonb` that is no object and no array is stored as an array of one.
+      if (isJsonb && isScalar(holder)) return memberOf([holder], Number(at))
+      return memberOf(holder, Number(at))
+    }
+    let type = json
+    if (returns === 'text') type = textFrom(key, constants)
     return {
-      takes: [json, byIndex ? INT4 : constants.text],
-      returns: returns === 'json' ? json : typeOfText(key && !byIndex ? [key] : [], constants),
+      takes: [json, keyType],
+      returns: type,
       of: (value, at) => {
         const parsed = parseJson(value)
         if (parsed === undefined) return undefined
-        // A `jsonb` that is no object and no array is stored as an array of one.
-        const holder = byIndex && isJsonb && isScalar(parsed) ? [parsed] : parsed
-        const member = memberOf(holder, byIndex ? Number(at) : at)
-        return member === undefined ? null : print(member)
+        const member = memberAt(parsed, at)
+        if (member === undefined) return null
+        return print(member)
       },
     }
   }
+}
+
+/** What a key of the type `key` is read as: an index, or a text, as one without a type is. */
+function keyTypeOf(key: ValueType | undefined, { text }: Constants): ValueType | undefined {
+  if (!key || isText(key)) return text
+  if (isInteger(key)) return INT4
+  return undefined
+}
+
+/** The type of a text computed from a value of `type`, whose collation it has when that is a text too. */
+function textFrom(type: ValueType | undefined, constants: Constants): ValueType {
+  if (type && isText(type)) return typeOfText([type], constants)
+  return typeOfText([], constants)
 }
 
 /** A JSON value as text: `undefined` for an object or an array, which Postgres prints its own way. */
 function textOfJson(json: Json): HiddenValue {
   if (json instanceof JsonNumber) return json.text
   if (typeof json === 'boolean') return String(json)
-  return json === null || typeof json === 'string' ? json : undefined
+  if (json === null || typeof json === 'string') return json
+  return undefined
 }
 
 /** `@>`, of `jsonb` values or of arrays. */
@@ -71,7 +92,8 @@ const containing: ScalarFunction = (types, constants) => {
     returns: constants.boolean,
     of: (a, b) => {
       const [value, part] = [parseJson(a), parseJson(b)]
-      return value === undefined || part === undefined ? undefined : String(contains(value, part))
+      if (value === undefined || part === undefined) return undefined
+      return String(contains(value, part))
     },
   }
 }
@@ -84,10 +106,23 @@ function swapped(other: ScalarFunction): ScalarFunction {
   }
 }
 
+/** `replace()`, which finds an empty text nowhere. */
+function replace(text: string, from: string, to: string): string {
+  if (from === '') return text
+  return text.replaceAll(from, () => to)
+}
+
+/** `text::int4`; `undefined` when it fails. */
+function integerOf(text: string): string | undefined {
+  const number = Number(text)
+  if (!INTEGER.test(text) || number < -(2 ** 31) || number >= 2 ** 31) return undefined
+  return String(number)
+}
+
 /** What the matcher computes of Postgres's functions, operators and casts (`::type`). */
 const POSTGRES_FUNCTIONS = scalarFunctions({
   btrim: ofTexts(1, 'text', () => (text) => text.replace(/^ +| +$/g, '')),
-  replace: ofTexts(3, 'text', () => (text, from, to) => (from === '' ? text : text.replaceAll(from, () => to))),
+  replace: ofTexts(3, 'text', () => replace),
   '->': jsonMember('json', printJson),
   '->>': jsonMember('text', textOfJson),
   '@>': containing,
@@ -102,19 +137,17 @@ const POSTGRES_FUNCTIONS = scalarFunctions({
       returns: boolean,
       of: (value, key) => {
         const parsed = parseJson(value)
-        return parsed === undefined ? undefined : String(hasKey(parsed, key))
+        if (parsed === undefined) return undefined
+        return String(hasKey(parsed, key))
       },
     }
   },
   // Types whose text form is their text.
   '::text': ([from], constants) => {
     if (!from || !(isText(from) || isInteger(from) || from.category === 'E' || from.type === 'uuid')) return undefined
-    return { takes: [from], returns: typeOfText(isText(from) ? [from] : [], constants), of: (value) => value }
+    return { takes: [from], returns: textFrom(from, constants), of: (value) => value }
   },
-  '::int4': ofTexts(1, 'integer', () => (text) => {
-    const number = INTEGER.test(text) ? Number(text) : Number.NaN
-    return -(2 ** 31) <= number && number < 2 ** 31 ? String(number) : undefined
-  }),
+  '::int4': ofTexts(1, 'integer', () => integerOf),
   // Not of a `timestamptz`: its day depends on the session's time zone.
   '::date': ([from]) => {
     if (from?.type !== 'timestamp') return undefined

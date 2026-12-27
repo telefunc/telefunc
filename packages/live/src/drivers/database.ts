@@ -2,7 +2,7 @@ export { liveDatabaseOf, databaseAt, liveDatabaseAt, isClientOf, driver }
 export type { Driver }
 
 import { LiveDatabase, type LiveOptions } from '../engine/liveDatabase.js'
-import { assertUsage } from '../util/assert.js'
+import { assert, assertUsage } from '../util/assert.js'
 import { processWide } from '../util/processWide.js'
 import type { Engine } from '../engine/engine.js'
 
@@ -26,8 +26,10 @@ function driver<C extends object>({
   engine: Engine
   target?: (client: C) => string | undefined
 }): Driver {
-  return (client) =>
-    is(client) ? { engine, capture: (live) => capture(client, live), target: () => target?.(client) } : undefined
+  return (client) => {
+    if (!is(client)) return undefined
+    return { engine, capture: (live) => capture(client, live), target: () => target?.(client) }
+  }
 }
 
 /** By client: a client one copy of this package wraps is captured once, whichever copies wrap it. */
@@ -43,7 +45,7 @@ function liveDatabaseOf(client: object, drivers: Driver[], options: LiveOptions)
   const wrapped = databases.get(client)
   if (wrapped) return sameDatabase(wrapped, options)
   const driven = drivenOf(client, drivers)
-  assertUsage(driven, 'Pass a pg, postgres.js, PGlite, better-sqlite3, bun:sqlite, node:sqlite or D1 client.')
+  assert(driven)
   const database = databaseAt(driven.target(), driven.engine, options)
   driven.capture(database.live)
   databases.set(client, database)
@@ -52,7 +54,7 @@ function liveDatabaseOf(client: object, drivers: Driver[], options: LiveOptions)
 
 /** The database at `target` (`Driver`), made unless known; one of its own without a target. */
 function databaseAt(target: string | undefined, engine: Engine, options: LiveOptions): Known {
-  const known = target === undefined ? undefined : targets.get(target)
+  const known = target !== undefined && targets.get(target)
   if (known) {
     sameDatabase(known, options)
     return known

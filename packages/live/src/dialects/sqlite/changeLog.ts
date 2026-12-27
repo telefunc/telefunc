@@ -203,7 +203,8 @@ function mayBeWide({ sqlType }: Column): boolean {
 
 /** `mark` as a value of another class than those `column` holds. */
 function markOf(mark: string, column: Column): string {
-  return column.sqlType === 'blob' ? mark : `CAST(${mark} AS BLOB)`
+  if (column.sqlType === 'blob') return mark
+  return `CAST(${mark} AS BLOB)`
 }
 
 /** The log's first `count` columns of `side`. */

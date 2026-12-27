@@ -51,7 +51,8 @@ function watch<T>(telefunction: (...args: any[]) => Promise<Live<T>>, ...args: u
       "watch() can't keep a query with `staleTime: 'static'` up to date: TanStack Query never refetches it. Give the query a `staleTime` in milliseconds, e.g. `staleTime: Infinity`.",
     )
     const isBrowser = typeof window !== 'undefined'
-    const watcher = isBrowser ? watcherOf(context.client) : undefined
+    let watcher: ReturnType<typeof watcherOf> | undefined
+    if (isBrowser) watcher = watcherOf(context.client)
     // TanStack Query refetches the query with its own `queryFn`, which must be a `watch()`.
     assertUsage(
       !query || isWatched(query),
@@ -59,7 +60,7 @@ function watch<T>(telefunction: (...args: any[]) => Promise<Live<T>>, ...args: u
     )
     // A persister may call the queryFn of a fetch cancelled since.
     context.signal.throwIfAborted()
-    const fetching = watcher && query ? watcher.start(query, context.signal) : undefined
+    const fetching = query && watcher?.start(query, context.signal)
     const { page, param } = pageOf(context)
     const unchanged = fetching?.unchanged(page) as Live<T> | undefined
     if (unchanged) return unchanged.data
