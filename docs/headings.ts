@@ -199,8 +199,26 @@ const headings = [
   },
   {
     level: 2,
+    title: 'Whiteboard',
+    url: '/demos/whiteboard',
+    pageDesign: { hideMenuLeft: true, contentMaxWidth: 800 },
+  },
+  {
+    level: 2,
     title: 'Kanban board',
     url: '/demos/kanban',
+    pageDesign: { hideMenuLeft: true, contentMaxWidth: 800 },
+  },
+  {
+    level: 2,
+    title: 'Drawing game',
+    url: '/demos/drawing-game',
+    pageDesign: { hideMenuLeft: true, contentMaxWidth: 800 },
+  },
+  {
+    level: 2,
+    title: 'Pair programming',
+    url: '/demos/pair-programming',
     pageDesign: { hideMenuLeft: true, contentMaxWidth: 800 },
   },
   // #endregion

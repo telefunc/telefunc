@@ -1,0 +1,75 @@
+import { Link, RepoLink } from '@brillout/docpress'
+import { LiveDemo } from '../../../components/LiveDemo/LiveDemo'
+
+One of you draws a word, and the others guess it. While you're alone, you play with the computer.
+
+<LiveDemo demo="drawingGame" />
+
+## How it's made
+
+A game is one <Link href="/room">room</Link>. Your server joins it as a player nobody sees, and runs the rules:
+
+| What you see | What it is in the room |
+|---|---|
+| Lines that appear while they're drawn | Messages from the artist |
+| The word, which only the artist sees | A private message |
+| Players, scores and the clock | The room's data, `room.meta` |
+| The pen that moves over the drawing | The artist's presence |
+
+### Join a game
+
+```ts ts-only
+// src/Game.telefunc.ts
+// Environment: server
+
+export const onJoinGame = shield(GameId, VisitorKey, async (gameId, visitorKey) => {
+  const { room, hostId } = await openGame(gameId)
+  const isArtist = (id) => room.meta.phase === 'drawing' && room.meta.artist === id
+  Room.allow(room, {
+    publish: (from, message) => isArtist(from.identity) && Drawing.safeParse(message).success, // [!code highlight]
+    presence: (from, pen) => isArtist(from.identity) && PenPosition.safeParse(pen).success,
+    send: (from, to) => to.id === hostId,
+  })
+  const me = await room.join({ identity: await playerId(visitorKey) })
+  return { room, me, hostId }
+})
+```
+
+Only the artist can draw. A guess goes to the host in private, so nobody can read the word from the page.
+
+### Run the rules
+
+```ts ts-only
+// src/server/game.ts
+// Environment: server
+
+const host = await room.join({ identity: 'host', hidden: true })
+
+host.listen((guess, { from }) => {
+  if (guess === word) return addPoints(from)
+  host.publish({ line: guess })
+})
+
+await Room.updateMeta(room.id, { phase: 'drawing', artist: artist.id, endsAt })
+await Room.send(room.id, { identity: artist.id }, { word })
+```
+
+The snippets are shortened. The full code is in <RepoLink path="/examples/drawing-game" />.
+
+## Run it yourself
+
+```shellscript
+git clone https://github.com/telefunc/telefunc
+cd telefunc/
+pnpm install
+pnpm run build
+cd examples/drawing-game/
+pnpm run dev
+```
+
+Open `http://localhost:3000`, press **Invite friends**, and open the link in a second tab. You don't need a Cloudflare account.
+
+## See also
+
+- <Link href="/room" />
+- <Link href="/permissions" />

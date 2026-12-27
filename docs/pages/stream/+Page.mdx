@@ -6,6 +6,7 @@ Some answers aren't ready all at once: an AI writes word by word, a report takes
 |---|---|
 | Values one after the other, until they're all there | <Link href="#async-generator">`async function*`</Link> |
 | Updates while a call runs, or after it | <Link href="#callback">A callback</Link> |
+| A function that the page calls | <Link href="#returned-functions">Return it</Link> |
 | The fast part of an answer first, and the slow part later | <Link href="#multiple-promise">Promises</Link> |
 | Bytes | <Link href="#readable-stream">`ReadableStream`</Link>, or <Link href="/file-upload">a file</Link> |
 | Messages both ways, at any time | <Link href="/channel">`Channel`</Link> |
@@ -76,7 +77,39 @@ import { onImport } from './Import.telefunc'
 await onImport(file, (rowCount) => setStatus(`${rowCount} customers imported`))
 ```
 
-It works the other way too: return a function, and the browser can call it.
+## Functions for the page {#returned-functions}
+
+Return a function, and the browser can call it. Each call runs on your server, where the function still knows what you loaded for it:
+
+```ts
+// Quiz.telefunc.ts
+// Environment: server
+
+import { Abort, getContext } from 'telefunc'
+
+export async function onOpenQuiz(quizId: string) {
+  const { user } = getContext()
+  const quiz = await getQuiz(quizId)
+  if (!quiz.players.includes(user.id)) throw Abort()
+
+  return {
+    title: quiz.title,
+    answer: async (text: string) => quiz.solution === text, // [!code highlight]
+  }
+}
+```
+
+```tsx
+// Quiz.tsx
+// Environment: client
+
+import { onOpenQuiz } from './Quiz.telefunc'
+
+const { title, answer } = await onOpenQuiz(quizId)
+const isRight = await answer('Lisbon')
+```
+
+You check the permission and load the quiz once, and the solution never reaches the page. Like any telefunction, `answer()` is <Link href="/shield">refused</Link> if the browser sends something other than a string.
 
 ## The fast part first {#multiple-promise}
 

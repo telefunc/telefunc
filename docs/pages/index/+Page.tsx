@@ -1,6 +1,7 @@
 export { Page }
 
 import React from 'react'
+import { Apps } from './apps/Apps'
 import { CodeDemo } from './code/CodeDemo'
 import { Points } from './code/Points'
 import { Stage } from './demo/Stage'
@@ -26,6 +27,12 @@ function Page() {
         </div>
       </header>
       <Stage />
+      <section className="section">
+        <h2>
+          Try a real app. <span>Each of these is made with Telefunc.</span>
+        </h2>
+        <Apps />
+      </section>
       <section className="section">
         <h2>
           Everything realtime, in one library. <span>Use what your app needs.</span>

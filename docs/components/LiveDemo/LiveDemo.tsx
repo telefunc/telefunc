@@ -1,31 +1,55 @@
 export { LiveDemo }
 
 import React, { useEffect, useState } from 'react'
+import { DemoPicture } from './DemoPicture'
+import { demos } from './demos'
 import './LiveDemo.css'
 
-/** A deployed demo, in a window as wide as the page allows. Its `url` must allow framing, and take a `theme`. */
-function LiveDemo({ url, name }: { url: string; name: string }) {
-  const src = useThemedUrl(url)
-  const [loadedSrc, setLoadedSrc] = useState<string | null>(null)
-  const isLoaded = src !== null && src === loadedSrc
+type Props = {
+  demo: keyof typeof demos
+  /** What the visitor does first, such as "Draw on it". With it, the demo starts on a click. */
+  action?: string
+}
+
+/** A deployed demo in a window */
+function LiveDemo({ demo: key, action }: Props) {
+  const demo = demos[key]
+  const [isStarted, setIsStarted] = useState(!action)
   return (
     <figure className="live-demo">
       <div className="live-demo-window">
         <div className="live-demo-bar">
-          <span>{name}</span>
-          <a href={url} target="_blank" rel="noopener">
-            Join from a second tab
+          <span>{demo.name}</span>
+          <a href={demo.url} target="_blank" rel="noopener">
+            Open in a new tab
           </a>
         </div>
-        <div className="live-demo-screen" data-loaded={isLoaded}>
-          {src && <iframe src={src} title={name} onLoad={() => setLoadedSrc(src)} />}
-          <span className="live-demo-loading" aria-hidden="true">
-            Opening the {name.toLowerCase()}…
-          </span>
+        <div className="live-demo-screen">
+          {action && <DemoPicture demo={demo} />}
+          {isStarted && <Screen name={demo.name} url={demo.url} />}
+          {!isStarted && (
+            <button type="button" className="live-demo-start" onClick={() => setIsStarted(true)}>
+              <span>{action}</span>
+            </button>
+          )}
         </div>
       </div>
-      <figcaption>Anyone can join, so you may meet other people here.</figcaption>
+      <figcaption>{demo.hint}</figcaption>
     </figure>
+  )
+}
+
+function Screen({ name, url }: { name: string; url: string }) {
+  const src = useThemedUrl(url)
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null)
+  const isLoaded = src !== null && src === loadedSrc
+  return (
+    <div className="live-demo-app" data-loaded={isLoaded}>
+      {src && <iframe src={src} title={name} allow="clipboard-write" onLoad={() => setLoadedSrc(src)} />}
+      <span className="live-demo-loading" aria-hidden="true">
+        Opening the {name.toLowerCase()}…
+      </span>
+    </div>
   )
 }
 

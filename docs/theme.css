@@ -126,3 +126,8 @@ html:root.dark {
 .doc-page .page-pagination-link:hover {
   box-shadow: inset 0 0 0 1.5px var(--brand);
 }
+
+/* A linked name, such as a package's, stays whole on a phone */
+.doc-page td a code {
+  word-break: normal;
+}

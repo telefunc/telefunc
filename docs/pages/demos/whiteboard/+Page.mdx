@@ -1,0 +1,84 @@
+import { Link, RepoLink } from '@brillout/docpress'
+import { LiveDemo } from '../../../components/LiveDemo/LiveDemo'
+
+Draw something, and everyone on your board sees each stroke while you draw it. This is a real app, and the board is yours: only people with its link can open it.
+
+<LiveDemo demo="whiteboard" />
+
+## How it's made
+
+The editor is [Excalidraw](https://github.com/excalidraw/excalidraw), an open-source whiteboard for one person. One function on the server makes it live for everyone:
+
+| What you see | What the function returns | Package |
+|---|---|---|
+| Shapes that appear on every screen | A Yjs document that pages can only read | <Link href="/yjs">`@telefunc/yjs`</Link> |
+| Your own strokes | A function, `draw()` | <Link href="/stream#returned-functions">`telefunc`</Link> |
+| Names, cursors and selections | A room | <Link href="/room">`@telefunc/room`</Link> |
+
+### Open a board
+
+```ts ts-only
+// src/Whiteboard.telefunc.ts
+// Environment: server
+
+export const onOpenBoard = shield({ boardId: z.uuid() }, async ({ boardId }) => {
+  const [room, board] = await Promise.all([Room.getOrCreate(boardId), Board.open(boardId)])
+  Room.allow(room, { presence: true })
+  const me = await room.join({ meta: { name: unusedName(room) } })
+  return {
+    room,
+    me,
+    doc: readOnly(board.doc),
+    draw: (elements) => board.draw(elements), // [!code highlight]
+  }
+})
+```
+
+`draw()` checks each shape on the server and adds it to the document. Every page that has the board open gets the change through `doc`.
+
+### Connect the editor
+
+Send what you draw, and show what arrives:
+
+```ts ts-only
+// src/client/collaborate.ts
+// Environment: client
+
+const { room, me, doc, draw } = await onOpenBoard({ boardId })
+const elements = doc.getMap('elements')
+
+editor.onChange((scene) => draw(changedElements(scene)))
+elements.observe(({ keysChanged }) => showElements(keysChanged))
+```
+
+Excalidraw draws the other people's cursors itself, once it knows where they are:
+
+```tsx ts-only
+// src/client/Editor.tsx
+// Environment: client
+
+room.onPresence((people) => editor.updateScene({ collaborators: cursorsOf(people) }))
+
+<Excalidraw onPointerUpdate={({ pointer }) => me.updatePresence({ pointer })} />
+```
+
+The snippets are shortened. The full code is in <RepoLink path="/examples/whiteboard" />.
+
+## Run it yourself
+
+```shellscript
+git clone https://github.com/telefunc/telefunc
+cd telefunc/
+pnpm install
+pnpm run build
+cd examples/whiteboard/
+pnpm run dev
+```
+
+Open `http://localhost:3000`, press **Share**, and open the link in a second tab. You don't need a Cloudflare account.
+
+## See also
+
+- <Link href="/yjs" />
+- <Link href="/room" />
+- <Link href="/stream#returned-functions" />

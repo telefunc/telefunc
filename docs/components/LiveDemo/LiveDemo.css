@@ -13,36 +13,6 @@
   background: var(--panel);
   box-shadow: var(--panel-shadow);
 }
-.live-demo-screen {
-  position: relative;
-  flex: 1;
-}
-/* Browsers paint a frame white until its page has loaded */
-.live-demo iframe {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  border: 0;
-  opacity: 0;
-}
-.live-demo-screen[data-loaded='true'] iframe {
-  opacity: 1;
-  transition: opacity 0.35s ease;
-}
-.live-demo-loading {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  font-size: 14px;
-  color: var(--dp-color-muted);
-  pointer-events: none;
-  transition: opacity 0.2s ease;
-}
-.live-demo-screen[data-loaded='true'] .live-demo-loading {
-  opacity: 0;
-}
 .live-demo-bar {
   display: flex;
   align-items: center;
@@ -54,6 +24,43 @@
   color: var(--dp-color-heading);
   border-bottom: 1px solid var(--line);
 }
+.live-demo-screen {
+  position: relative;
+  flex: 1;
+}
+.live-demo-app,
+.live-demo iframe,
+.live-demo .demo-picture {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.live-demo-app {
+  display: grid;
+  place-items: center;
+}
+/* Browsers paint a frame white until its page has loaded */
+.live-demo iframe {
+  border: 0;
+  opacity: 0;
+}
+.live-demo-app[data-loaded='true'] iframe {
+  opacity: 1;
+  transition: opacity 0.35s ease;
+}
+.live-demo-loading {
+  padding: 8px 16px;
+  border-radius: 99px;
+  font-size: 14px;
+  color: var(--dp-color-muted);
+  background: var(--panel);
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+.live-demo-app[data-loaded='true'] .live-demo-loading {
+  opacity: 0;
+}
 .live-demo figcaption {
   margin-top: 16px;
   font-size: 14px;
@@ -63,5 +70,51 @@
 @container container-viewport (max-width: 600px) {
   .live-demo {
     --width: calc(100cqw - 16px);
+  }
+}
+
+img.demo-picture {
+  display: block;
+  object-fit: cover;
+}
+:root.dark .demo-picture-light,
+:root:not(.dark) .demo-picture-dark {
+  display: none;
+}
+
+/* The whole picture is the button */
+.live-demo-start {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  border: 0;
+  font: inherit;
+  background: rgb(255 255 255 / 30%);
+  cursor: pointer;
+  transition: background-color 240ms;
+}
+:root.dark .live-demo-start {
+  background: rgb(0 0 0 / 30%);
+}
+.live-demo-start span {
+  padding: 14px 26px;
+  border-radius: 12px;
+  font-weight: 600;
+  color: #17160c;
+  background: var(--brand);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 10%), 0 8px 24px -8px rgb(0 0 0 / 45%);
+  transition: transform 240ms var(--dp-ease-out);
+}
+.live-demo-start:active span {
+  transform: scale(0.97);
+}
+@media (hover: hover) {
+  .live-demo-start:hover {
+    background: transparent;
+  }
+  .live-demo-start:hover span {
+    transform: translateY(-2px);
   }
 }

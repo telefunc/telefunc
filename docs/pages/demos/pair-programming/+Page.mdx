@@ -1,0 +1,78 @@
+import { Link, RepoLink } from '@brillout/docpress'
+import { LiveDemo } from '../../../components/LiveDemo/LiveDemo'
+
+Five small programs, each with a mistake. Fix one, alone or together: everyone in the room types in the same code and sees the tests run.
+
+<LiveDemo demo="pairProgramming" />
+
+## How it's made
+
+One function on the server returns everything the page needs:
+
+| What you see | What the function returns | Package |
+|---|---|---|
+| Code that several people write | A Yjs document | <Link href="/yjs">`@telefunc/yjs`</Link> |
+| Names and cursors | A room | <Link href="/room">`@telefunc/room`</Link> |
+| Run and Stop, which work for everyone | Functions | <Link href="/stream#returned-functions">`telefunc`</Link> |
+
+### Open a room
+
+```ts ts-only
+// src/worker.ts
+// Environment: server
+
+openRoom: shield(RoomToOpen, async ({ roomId, name }) => {
+  const room = await Room.getOrCreate(roomId)
+  Room.allow(room, { presence: true })
+  const me = await room.join({ meta: { name } })
+  const doc = await loadCode(roomId)
+
+  return {
+    room,
+    me,
+    doc, // [!code highlight]
+    startRun: shield(ProblemId, async (problemId) => {
+      doc.getMap('runs').set(problemId, { status: 'running', by: me.meta.name })
+    }),
+  }
+}),
+```
+
+A run is written into the document too, so everyone sees who started it and how it went.
+
+### Connect the editor
+
+The editor is [CodeMirror](https://codemirror.net). Its Yjs plugin takes the document and the cursors as they are:
+
+```ts ts-only
+// src/Editor.tsx
+// Environment: client
+
+const { me, doc } = await api.openRoom({ roomId, name })
+const extension = yCollab(doc.getText(problemId), me.awareness(doc))
+```
+
+The snippets are shortened. The full code is in <RepoLink path="/examples/pair-programming" />. Anyone can open this demo, so its server also checks each edit before it applies it.
+
+### Where the code runs
+
+It runs in the browser of the person who presses **Run**, and never on the server. Other people may have written it, so it runs in a frame of its own, without a network and without access to the page.
+
+## Run it yourself
+
+```shellscript
+git clone https://github.com/telefunc/telefunc
+cd telefunc/
+pnpm install
+pnpm run build
+cd examples/pair-programming/
+pnpm run dev
+```
+
+Open `http://localhost:3000` in two tabs. You don't need a Cloudflare account.
+
+## See also
+
+- <Link href="/yjs" />
+- <Link href="/room" />
+- <Link href="/stream#returned-functions" />
