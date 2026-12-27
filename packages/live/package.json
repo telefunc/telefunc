@@ -75,8 +75,8 @@
       "default": "./dist/orm/prisma/sqlite.js"
     },
     "./tanstack-query": {
-      "types": "./dist/integrations/tanstack-query.d.ts",
-      "default": "./dist/integrations/tanstack-query.js"
+      "types": "./dist/integrations/tanstack-query/watch.d.ts",
+      "default": "./dist/integrations/tanstack-query/watch.js"
     },
     "./wire": {
       "default": "./dist/wire/client.js"

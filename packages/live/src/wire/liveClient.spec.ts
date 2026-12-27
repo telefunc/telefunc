@@ -30,7 +30,7 @@ vi.mock('telefunc/client', async (importOriginal) => ({
 }))
 await import('./server.js')
 await import('./client.js')
-const { watch } = await import('../integrations/tanstack-query.js')
+const { watch } = await import('../integrations/tanstack-query/watch.js')
 const liveReplacer = onlyResponseType(extensionOf(serverConfig.extensions))
 const liveReviver = onlyResponseType(extensionOf(clientConfig.extensions))
 

@@ -3,6 +3,7 @@
 
 import assert from 'node:assert'
 import {
+  InfiniteQueryObserver,
   onlineManager,
   type Query,
   QueryClient,
@@ -12,20 +13,20 @@ import {
   skipToken,
 } from '@tanstack/query-core'
 import { Abort } from 'telefunc/client'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Live, LiveCloseCallback } from '../live/live.js'
-import { REFETCH_WINDOW } from '../live/refetcher.js'
-import { watch } from './tanstack-query.js'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import type { Live, LiveCloseCallback } from '../../live/live.js'
+import { REFETCH_WINDOW } from '../../live/refetcher.js'
+import { watch } from './watch.js'
 
-class StandInLive implements Live<number> {
-  readonly data: number
+class StandInLive<T = number> implements Live<T> {
+  readonly data: T
   private readonly closing = Promise.withResolvers<Error | null>()
   readonly closed = this.closing.promise
   readonly staleCallbacks = new Set<() => void>()
   readonly closeCallbacks = new Set<LiveCloseCallback>()
   private ended: { err: Error | null } | undefined
   private isStale = false
-  constructor(data: number) {
+  constructor(data: T) {
     this.data = data
   }
   get isClosed() {
@@ -93,7 +94,7 @@ function telefunction() {
 /** A persister that saves each fetch's data once the test settles `saves[n]`. */
 function persisted() {
   const saves: PromiseWithResolvers<void>[] = []
-  const persister = async <C>(queryFn: (context: C) => unknown, context: C) => {
+  const persister = async <T, C>(queryFn: (context: C) => T | Promise<T>, context: C) => {
     const data = await queryFn(context)
     const save = Promise.withResolvers<void>()
     saves.push(save)
@@ -277,7 +278,7 @@ describe('watch()', () => {
     client = new QueryClient()
     const { call, values } = telefunction()
     const { promise: restored, resolve: restore } = Promise.withResolvers<void>()
-    const persister = async <C>(queryFn: (context: C) => unknown, context: C) => {
+    const persister = async <T, C>(queryFn: (context: C) => T | Promise<T>, context: C) => {
       await restored
       return queryFn(context)
     }
@@ -295,7 +296,7 @@ describe('watch()', () => {
   it('closes the previous value of a query that another copy of the package fetched', async () => {
     client = new QueryClient()
     vi.resetModules()
-    const { watch: watchOfCopy } = await import('./tanstack-query.js')
+    const { watch: watchOfCopy } = await import('./watch.js')
     const { call, values } = telefunction()
     const subscribe = vi.spyOn(client.getQueryCache(), 'subscribe')
     await client.fetchQuery({ queryKey: ['todos'], queryFn: watch(call) })
@@ -537,7 +538,7 @@ describe('watch()', () => {
     const observer = new QueryObserver(client, {
       queryKey: ['todos'],
       queryFn: watch(call),
-      persister: async <C>(queryFn: (context: C) => unknown, context: C) => {
+      persister: async <T, C>(queryFn: (context: C) => T | Promise<T>, context: C) => {
         await restored
         return queryFn(context)
       },
@@ -660,7 +661,7 @@ describe('watch()', () => {
       staleTime: Infinity,
       retry: 1,
       retryDelay: 0,
-      persister: async <C>(queryFn: (context: C) => unknown, context: C) => {
+      persister: async <T, C>(queryFn: (context: C) => T | Promise<T>, context: C) => {
         const data = await queryFn(context)
         if (values.length === 1) {
           hold()
@@ -827,7 +828,7 @@ describe('watch()', () => {
         retry: false,
         // A persister makes it `offlineFirst` otherwise.
         networkMode: 'online',
-        persister: async <C>(queryFn: (context: C) => unknown, context: C) => {
+        persister: async <T, C>(queryFn: (context: C) => T | Promise<T>, context: C) => {
           const data = await queryFn(context)
           if (values.length === 2 && cancelled === 'while persisting') await saved.promise
           return data
@@ -840,7 +841,10 @@ describe('watch()', () => {
         if (cancelled === 'while offline') onlineManager.setOnline(false)
         at(values, 0).goStale()
         if (cancelled === 'while calling') await vi.waitFor(() => expect(values).toHaveLength(2))
-        if (cancelled === 'while persisting') await vi.waitFor(() => expect(at(values, 1).staleCallbacks.size).toBe(1))
+        if (cancelled === 'while persisting') {
+          await vi.waitFor(() => expect(values).toHaveLength(2))
+          await nextTask()
+        }
         if (cancelled === 'while offline')
           await vi.waitFor(() => expect(observer.getCurrentResult().fetchStatus).toBe('paused'))
         // TanStack's optimistic update.
@@ -872,10 +876,10 @@ describe('watch()', () => {
       staleTime: Infinity,
       networkMode: 'offlineFirst',
       // Offline, it answers with the data the query holds.
-      persister: async <C>(queryFn: (context: C) => unknown, context: C, query: Query) => {
+      persister: async <T, C>(queryFn: (context: C) => T | Promise<T>, context: C, query: Query) => {
         if (onlineManager.isOnline()) return queryFn(context)
         if (++hits > 1) throw new Error('Second cache hit')
-        return query.state.data
+        return query.state.data as T
       },
     })
     const stop = observer.subscribe(() => {})
@@ -927,7 +931,7 @@ describe('watch()', () => {
           queryFn: watch(call),
           staleTime: Infinity,
           retry: false,
-          persister: async <C>(queryFn: (context: C) => unknown, context: C) => {
+          persister: async <T, C>(queryFn: (context: C) => T | Promise<T>, context: C) => {
             await restored.promise
             return queryFn(context)
           },
@@ -950,4 +954,104 @@ describe('watch()', () => {
       }
     },
   )
+})
+
+describe('watch() in an infinite query', () => {
+  /** A list of the numbers `from` holds, two a page, each page's parameter the last number of the page before: the
+   *  `Live`s `onGetNumbers()` returned by parameter, the parameters it was called with since the last `calls()`, and the
+   *  observer showing its pages. */
+  function numbers(from: number[], options: { maxPages?: number } = {}) {
+    client = new QueryClient()
+    const lives = new Map<number, StandInLive<number[]>>()
+    const params: number[] = []
+    const onGetNumbers = async (list: string, after: number): Promise<Live<number[]>> => {
+      expect(list).toBe('numbers')
+      params.push(after)
+      const live = new StandInLive(from.filter((n) => n > after).slice(0, 2))
+      lives.set(after, live)
+      return live
+    }
+    const observer = new InfiniteQueryObserver(client, {
+      queryKey: ['numbers'],
+      queryFn: watch(onGetNumbers, 'numbers'),
+      initialPageParam: 0,
+      getNextPageParam: (page: number[]) => page.at(-1),
+      staleTime: Infinity,
+      ...options,
+    })
+    const stop = observer.subscribe(() => {})
+    onTestFinished(stop)
+    const pages = () => observer.getCurrentResult().data?.pages
+    const liveOf = (after: number) => {
+      const live = lives.get(after)
+      assert(live)
+      return live
+    }
+    /** Shows three pages. */
+    const showThree = async () => {
+      await vi.waitFor(() => expect(pages()).toHaveLength(1))
+      await observer.fetchNextPage()
+      await observer.fetchNextPage()
+    }
+    return { from, observer, pages, liveOf, showThree, calls: () => params.splice(0) }
+  }
+
+  it('fetches again only the page whose Live went stale', async () => {
+    const { from, pages, liveOf, showThree, calls } = numbers([1, 2, 3, 5, 6, 7])
+    await showThree()
+    expect(pages()).toEqual([
+      [1, 2],
+      [3, 5],
+      [6, 7],
+    ])
+    expect(calls()).toEqual([0, 2, 5])
+    const [first, second, third] = [liveOf(0), liveOf(2), liveOf(5)]
+    from.splice(2, 1, 4)
+    second.goStale()
+    await vi.waitFor(() =>
+      expect(pages()).toEqual([
+        [1, 2],
+        [4, 5],
+        [6, 7],
+      ]),
+    )
+    expect(calls()).toEqual([2])
+    expect([first, second, third].map((live) => live.isClosed)).toEqual([false, true, false])
+  })
+
+  it('fetches the pages after it again too once their parameters changed', async () => {
+    const { from, pages, liveOf, showThree, calls } = numbers([1, 2, 3, 5, 6, 7])
+    await showThree()
+    calls()
+    const [second, third] = [liveOf(2), liveOf(5)]
+    from.splice(3, 0, 4)
+    second.goStale()
+    await vi.waitFor(() =>
+      expect(pages()).toEqual([
+        [1, 2],
+        [3, 4],
+        [5, 6],
+      ]),
+    )
+    expect(calls()).toEqual([2, 4])
+    expect(third.isClosed).toBe(true)
+  })
+
+  it('fetches every page again when the app asks to', async () => {
+    const { observer, showThree, calls } = numbers([1, 2, 3, 4, 5, 6])
+    await showThree()
+    calls()
+    await observer.refetch()
+    expect(calls()).toEqual([0, 2, 4])
+  })
+
+  it('closes the Live of a page that left for maxPages', async () => {
+    const { pages, liveOf, showThree } = numbers([1, 2, 3, 4, 5, 6], { maxPages: 2 })
+    await showThree()
+    expect(pages()).toEqual([
+      [3, 4],
+      [5, 6],
+    ])
+    expect([0, 2, 4].map((after) => liveOf(after).isClosed)).toEqual([true, false, false])
+  })
 })

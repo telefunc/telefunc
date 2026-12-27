@@ -35,7 +35,8 @@ import {
   type UnknownWritePlan,
   type WritePlan,
 } from './plan.js'
-import { keyOfValues, SharedReads, WatchedRead, type Joined } from './sharedReads.js'
+import { keyOfValues } from '../util/keyOfValues.js'
+import { SharedReads, WatchedRead, type Joined } from './sharedReads.js'
 import {
   cascadeChanges,
   cascadedDeletes,

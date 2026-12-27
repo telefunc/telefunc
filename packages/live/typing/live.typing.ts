@@ -9,6 +9,7 @@ import postgres from '@prisma/orm-postgres/runtime'
 import { contractFromJson } from '@prisma/orm-postgres/static'
 import { defineContract as defineSqliteContract, sqlite3_39, sqliteDriver } from '@prisma/orm-sqlite/contract-builder'
 import sqlite from '@prisma/orm-sqlite/runtime'
+import { InfiniteQueryObserver, type QueryClient, QueryObserver } from '@tanstack/query-core'
 import { eq, relations } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import * as libsql from 'drizzle-orm/libsql'
@@ -27,7 +28,7 @@ import { liveKysely } from '../src/orm/kysely/postgres.js'
 import * as kyselyOnSqlite from '../src/orm/kysely/sqlite.js'
 import { livePrisma } from '../src/orm/prisma/postgres.js'
 import * as onSqlite from '../src/orm/prisma/sqlite.js'
-import { watch } from '../src/integrations/tanstack-query.js'
+import { watch } from '../src/integrations/tanstack-query/watch.js'
 
 type Todo = { id: number; userId: number; text: string; done: boolean }
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
@@ -422,3 +423,29 @@ same<Awaited<ReturnType<typeof summaryFn>>, { open: number }>(true)
 watch(onGetTodosPlain, 1)
 // @ts-expect-error The arguments are the telefunction's.
 watch(onGetTodos, 'one')
+declare const queryClient: QueryClient
+const queryKey = ['todos']
+new QueryObserver(queryClient, {
+  queryKey,
+  queryFn: watch(onGetTodos, 1),
+  select: (rows) => rows.map((row) => row.text),
+})
+// @ts-expect-error An argument is missing.
+new QueryObserver(queryClient, { queryKey, queryFn: watch(onGetTodos) })
+async function onGetTodosPage(userId: number, after: number) {
+  return await db.select().from(todos).where(eq(todos.userId, userId)).orderBy(todos.id).offset(after).limit(10).live()
+}
+const infinite = new InfiniteQueryObserver(queryClient, {
+  queryKey,
+  queryFn: watch(onGetTodosPage, 1),
+  initialPageParam: 0,
+  getNextPageParam: (page) => page.at(-1)?.id,
+})
+same<NonNullable<ReturnType<typeof infinite.getCurrentResult>['data']>['pages'], Todo[][]>(true)
+new InfiniteQueryObserver(queryClient, {
+  queryKey,
+  // @ts-expect-error The page parameter is the telefunction's.
+  queryFn: watch(onGetTodosPage, 1),
+  initialPageParam: 'first',
+  getNextPageParam: () => 'next',
+})
