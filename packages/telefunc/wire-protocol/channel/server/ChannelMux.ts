@@ -25,6 +25,7 @@ import {
   channelOf,
   decodeClientFrame,
   encode,
+  PIECE_KIND,
   isOneFrame,
   messageFrames,
   type Demand,
@@ -525,8 +526,9 @@ class ChannelMux implements UpgradeStagesOwner {
     state.lastReceivedAt = performance.now()
     const piece = decodeClientFrame(rawFrame)
     assert(piece.tag === TAG.PIECE)
-    // Pieces let a frame exceed the runtime's limit on one message, so its total is checked against that limit here.
-    assertProtocol(piece.total <= this.maxFrameBytes, 'PIECE of a frame over the cap')
+    // Checked before any of the frame is held; `Fragments` checks a control frame's.
+    const fits = piece.kind === PIECE_KIND.CONTROL || piece.total <= this.maxMessageFrameBytes
+    assertProtocol(fits, 'PIECE of a frame over the cap')
     const { fragments } = state
     const heldBefore = fragments.held
     const assembled = fragments.add(piece, piece.piece)
