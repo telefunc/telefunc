@@ -1,4 +1,4 @@
-export { allow, permissionsOf }
+export { allow, permissionsOf, assertUsage }
 export type { DocPermissions, Rule }
 
 import type * as Y from 'yjs'

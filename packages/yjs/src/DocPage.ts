@@ -4,7 +4,7 @@ export type { Channel }
 import { Abort } from 'telefunc'
 import type { ServerReplacerContext } from 'telefunc'
 import { handleCallbackBug, invokeChannelListener } from 'telefunc/__internal'
-import type { DocPermissions, Rule } from './allow.js'
+import { assertUsage, type DocPermissions, type Rule } from './allow.js'
 
 type Channel = ReturnType<ServerReplacerContext['createChannel']>
 
@@ -43,6 +43,7 @@ class DocPage {
   }
 
   send(message: Uint8Array): void {
+    if (this.channel.isClosed) return
     const { read } = this.permissions
     if (read === true) {
       void this.deliver(message)
@@ -54,7 +55,7 @@ class DocPage {
 
   private async sendAllowed(read: Rule): Promise<void> {
     this.isAskingToRead = true
-    while (this.unsent.length > 0) {
+    while (this.unsent.length > 0 && !this.channel.isClosed) {
       // What arrives while the rule runs waits for its next run
       const messages = this.unsent
       this.unsent = []
@@ -65,12 +66,13 @@ class DocPage {
     this.isAskingToRead = false
   }
 
-  /** A page that can't be sent an edit would miss it for good, so it is told that the doc ended. */
+  /** A page that can't be sent an edit would miss it for good, so it is told that the doc ended. One that closed the
+   *  doc needs no more edits, and an abort would cut off its own last ones. */
   private async deliver(message: Uint8Array): Promise<void> {
     try {
       await this.channel.sendBinary(message)
     } catch {
-      this.channel.abort()
+      if (!this.channel.isClosed) this.channel.abort()
     }
   }
 
@@ -78,7 +80,9 @@ class DocPage {
   private async isAllowed(rule: Rule): Promise<boolean> {
     if (this.isRefused) return false
     try {
-      if ((await askWithoutContext(rule)) === true) return !this.isRefused
+      const answer = await askWithoutContext(rule)
+      assertUsage(typeof answer === 'boolean', 'a function should return true or false')
+      if (answer) return !this.isRefused
       this.channel.abort()
     } catch (err) {
       if (err instanceof Abort) {
