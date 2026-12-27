@@ -3,8 +3,7 @@ export { addAlsoReads, readsAny, readsTable, readsEverything }
 import type { Table } from '../core/catalog.js'
 import type { Analysis } from './readShape.js'
 
-// ── Tables read besides ──
-
+/** Adds the tables a read of `table` reads besides: a view's, its policies'. */
 function addAlsoReads(table: Table, analysis: Analysis, seen = new Set<string>()): void {
   if (analysis.alsoReads === 'all' || seen.has(table.id)) return
   seen.add(table.id)

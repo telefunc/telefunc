@@ -6,7 +6,7 @@ export { instrument, SEED_LIMIT }
 import type { Column, Table } from '../core/catalog.js'
 import { quote, type Node } from '../core/tree.js'
 import { assert } from '../util/assert.js'
-import type { Value } from './values.js'
+import type { Operand } from './operands.js'
 import type {
   Alias,
   Correlation,
@@ -207,21 +207,29 @@ function commonOf({ name, table, columns, nullable, condition, routes, reference
 /** The distinct `column` values of `alias`'s rows its `routes` allow, as a JSON array; up to `SEED_LIMIT + 1`. */
 function seedOf(alias: Scoped, column: Column, routes: Route[], read: ScopedRead): string {
   const { dialect } = read.catalog
-  const operands = read.operands.list
   const name = quote(alias.name)
-  const expressionOf = (index: number) => {
-    const operand = operands[index]
-    assert(operand)
-    return operand.expression
-  }
-  const value = (source: Value) => (source.kind === 'operand' ? expressionOf(source.index) : 'NULL')
-  const where = routes.map((route) =>
-    route.kind === 'anyOf'
-      ? `${name}.${quote(route.column.name)} = ANY(${expressionOf(route.anyOf)})`
-      : `${name}.${quote(route.column.name)} IN (${route.values.map(value).join(', ')})`,
-  )
-  const values = `SELECT DISTINCT ${dialect.text(`${name}.${quote(column.name)}`, column)} AS "v" FROM ${alias.table.sqlName} AS ${name} WHERE ${where.join(' AND ')} LIMIT ${SEED_LIMIT + 1}`
+  const value = dialect.text(`${name}.${quote(column.name)}`, column)
+  const allowed = routes.map((route) => routeSql(route, name, read.operands.list))
+  const from = `${alias.table.sqlName} AS ${name} WHERE ${allowed.join(' AND ')}`
+  const values = `SELECT DISTINCT ${value} AS "v" FROM ${from} LIMIT ${SEED_LIMIT + 1}`
   return `(SELECT ${dialect.jsonAgg('"v"')} FROM (${values}) AS "__live_seed")`
+}
+
+/** `route` as a condition on the rows of the table called `name`, a quoted name. */
+function routeSql(route: Route, name: string, operands: Operand[]): string {
+  const column = `${name}.${quote(route.column.name)}`
+  if (route.kind === 'anyOf') return `${column} = ANY(${expressionOf(operands, route.anyOf)})`
+  const values = route.values.map((value) => {
+    if (value.kind !== 'operand') return 'NULL'
+    return expressionOf(operands, value.index)
+  })
+  return `${column} IN (${values.join(', ')})`
+}
+
+function expressionOf(operands: Operand[], index: number): string {
+  const operand = operands[index]
+  assert(operand)
+  return operand.expression
 }
 
 /** The column `name` of `table`, one its catalog lists. */

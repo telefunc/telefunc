@@ -1,7 +1,6 @@
 export { GroupsTally }
 
 import { getOrCreate } from 'telefunc/__internal'
-import type { Column } from '../../core/catalog.js'
 import { keyOf, tupleKey, type HiddenValue } from '../../core/types.js'
 import type { Row } from '../../core/vocabulary.js'
 import { assert } from '../../util/assert.js'

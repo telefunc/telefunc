@@ -92,7 +92,10 @@ function analyzeGroups(select: Node, context: TallyContext): TallyAnalysis | und
 }
 
 /** A grouped read as it's analyzed; `columnOf`: the column a node names. What its aggregates read joins `measures`. */
-type GroupedRead = Pick<GroupsShape, 'alias' | 'groupBy' | 'measures'> & {
+type GroupedRead = {
+  alias: Alias
+  groupBy: Column[]
+  measures: Measure[]
   columnOf: (node: Node | undefined) => Column | undefined
 }
 

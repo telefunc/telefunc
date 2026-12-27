@@ -24,18 +24,16 @@ type Operand = {
  *  array); `undefined` while unknown. */
 type OperandValue = string | null | readonly (string | null)[] | undefined
 
-type OperandCatalog = Pick<Catalog, 'domainBases' | 'dialect' | 'functions' | 'constants' | 'sessionFunctions'>
-
 /** The operands of one statement, each once. */
 class Operands {
   readonly list: Operand[]
   /** Whether a value may differ on another connection: a `LIKE` pattern's (`Dialect.likeVariesByConnection`). */
   private perConnection = false
-  readonly catalog: OperandCatalog
+  readonly catalog: Catalog
   /** SQL that must hold for these to be evaluated. */
   private readonly condition: string | undefined
 
-  constructor(catalog: OperandCatalog, list: Operand[] = [], condition?: string) {
+  constructor(catalog: Catalog, list: Operand[] = [], condition?: string) {
     this.catalog = catalog
     this.list = list
     this.condition = condition

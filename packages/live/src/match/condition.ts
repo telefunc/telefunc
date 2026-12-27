@@ -347,8 +347,10 @@ function likeToRegExp(
   let [start, end] = [0, parts.length]
   while (parts[start] === ANY_TEXT) start++
   while (end > start && parts[end - 1] === ANY_TEXT) end--
-  const source = parts.slice(start, end).join('')
-  return new RegExp(`${start === 0 ? '^' : ''}${source}${end === parts.length ? '$' : ''}`, 'u')
+  const source = parts.slice(start, end)
+  if (start === 0) source.unshift('^')
+  if (end === parts.length) source.push('$')
+  return new RegExp(source.join(''), 'u')
 }
 
 function escapeRegExp(c: string): string {
