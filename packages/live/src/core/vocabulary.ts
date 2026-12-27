@@ -1,4 +1,4 @@
-export { rowOf, coarsen, enqueue, HIDDEN_PREFIX, PRECISION_BUDGET, SCHEMA_CHANGE, UNNAMED, WIDE }
+export { rowOf, coarsen, enqueue, HIDDEN_PREFIX, PRECISION_BUDGET, SCHEMA_CHANGE, ANY_TABLE, UNNAMED, WIDE }
 export type { Change, Row, Rows, TableSet }
 
 // The words every layer exchanges: rows, the changes a write makes to them, and sets of tables.
@@ -42,8 +42,11 @@ const PRECISION_BUDGET = 10_000
  *  hold it: a wider one is unknown. */
 const WIDE = 16_384
 
+/** A change to any row of any table. */
+const ANY_TABLE: Change = { table: '*', kind: 'unknown' }
+
 /** A change to rows of tables the catalog can't name (what a rule or a function of the app's wrote). Before the
- *  transaction commits, the tables it locked name them; otherwise it counts as a change to any table. */
+ *  transaction commits, the tables it locked name them, so it's told from `ANY_TABLE`, which it otherwise counts as. */
 const UNNAMED: Change = { table: '*', kind: 'unknown' }
 
 const SCHEMA_CHANGE: Change = { table: '*', kind: 'schema' }

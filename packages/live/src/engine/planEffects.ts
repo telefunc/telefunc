@@ -4,6 +4,7 @@ export {
   keptPlans,
   unloggedChanges,
   unknownChanges,
+  anyRowOf,
   changesPath,
   changesSession,
   changesSchema,
@@ -16,9 +17,9 @@ export {
 
 // What a statement did, as its plan tells: to its connection's session, and to the rows of tables.
 
-import type { Catalog } from '../core/catalog.js'
+import type { Catalog, Table } from '../core/catalog.js'
 import { tablesChangedBy } from '../core/effects.js'
-import { SCHEMA_CHANGE, UNNAMED, type Change } from '../core/vocabulary.js'
+import { ANY_TABLE, SCHEMA_CHANGE, UNNAMED, type Change } from '../core/vocabulary.js'
 import type { ConnectionSession } from './connection.js'
 import { ofRows, plansOf, type ChangedTables, type Plan, type TransactionPlan } from './plan.js'
 import { setConfigsChange, type RoleChange, type SettingsChange } from './sessionSettings.js'
@@ -58,7 +59,7 @@ function changesOf(plan: Plan, catalog: Catalog): Change[] {
     case 'unknownWrite':
       return plan.schemaChange ? [SCHEMA_CHANGE] : unknownChanges(plan.tables)
     case 'write':
-      return unknownChanges(ofRows(tablesChangedBy([[plan.table.id, undefined]], catalog)))
+      return anyRowOf(plan.table, catalog)
     case 'logged':
       return unknownChanges(plan.also)
     case 'read':
@@ -102,8 +103,13 @@ function changesSchema(plan: Plan): boolean {
 /** Changes to any row of each of `tables`: of the tables the transaction locked, once known, for `'unnamed'`. */
 function unknownChanges(tables: ChangedTables): Change[] {
   if (tables === 'unnamed') return [UNNAMED]
-  if (tables === 'all') return [{ table: '*', kind: 'unknown' }]
+  if (tables === 'all') return [ANY_TABLE]
   return [...tables].map((table) => ({ table, kind: 'unknown' }))
+}
+
+/** Changes to any row of `table`, and of the tables a write to it changes in turn. */
+function anyRowOf(table: Table, catalog: Catalog): Change[] {
+  return unknownChanges(ofRows(tablesChangedBy([[table.id, undefined]], catalog)))
 }
 
 /** How a statement changes its session's role and settings. */

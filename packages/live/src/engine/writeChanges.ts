@@ -5,13 +5,13 @@ export type { ReadCascades }
 
 import { getOrCreate } from 'telefunc/__internal'
 import type { Catalog, Column, ForeignKey, Table } from '../core/catalog.js'
-import { columnsOfKey, type Cascade, tablesChangedBy } from '../core/effects.js'
+import { columnsOfKey, type Cascade } from '../core/effects.js'
 import { unionAll } from '../core/tree.js'
 import { compareAlike } from '../core/types.js'
 import { HIDDEN_PREFIX, rowOf, type Change, type Row, type Rows, PRECISION_BUDGET } from '../core/vocabulary.js'
 import { assert } from '../util/assert.js'
-import { type WritePlan, ofRows } from './plan.js'
-import { unknownChanges } from './planEffects.js'
+import type { WritePlan } from './plan.js'
+import { anyRowOf, unknownChanges } from './planEffects.js'
 import type { FollowUp } from './statement.js'
 
 /** The images of the rows of the cascades `of` a delete, once read. `since`: when the delete was sent, if another
@@ -26,10 +26,10 @@ function changesOfWrite(
   rows: Rows | undefined,
   { before, cascaded }: { before: Rows | undefined; cascaded: ReadCascades | undefined },
 ): Change[] {
-  const whole = () => unknownChanges(ofRows(tablesChangedBy([[plan.table.id, undefined]], catalog)))
-  if (!rows || rows.length > PRECISION_BUDGET || (before?.length ?? 0) > PRECISION_BUDGET) return whole()
+  const isTooMany = (read: Rows | undefined) => read !== undefined && read.length > PRECISION_BUDGET
+  if (!rows || isTooMany(rows) || isTooMany(before)) return anyRowOf(plan.table, catalog)
   // An upsert's `RETURNING` doesn't tell an inserted row from an updated one: the rows it conflicted with do.
-  if (plan.readsFirst && plan.statement === 'insert' && !before) return whole()
+  if (plan.readsFirst && plan.statement === 'insert' && !before) return anyRowOf(plan.table, catalog)
   const changes = before ? pairedChanges(plan, rows, before) : returnedChanges(plan, rows)
   // A write that changed no row fired no row trigger and no foreign key action.
   if (plan.alsoWritesPerRow && rows.length === 0) return changes
@@ -50,8 +50,8 @@ function returnedChanges(plan: WritePlan, rows: Rows): Change[] {
   const changes: Change[] = []
   for (const row of rows) {
     const image = (which: WritePlan['images'][number]) => row[plan.images.indexOf(which)]
-    const now = imageOf(image('new'), plan.table)
-    const old = imageOf(image('old'), plan.table)
+    const now = rowOfText(image('new'), plan.table)
+    const old = rowOfText(image('old'), plan.table)
     // An upsert's `old` is `NULL` where it inserted, not a row of `NULL`s.
     const inserted =
       plan.statement === 'insert' &&
@@ -78,12 +78,12 @@ function pairedChanges(plan: WritePlan, rows: Rows, before: Rows): Change[] {
   const keyOf = (row: Row) => JSON.stringify(key.map((c) => row[c]))
   const olds = new Map<string, Row[]>()
   for (const [image] of before) {
-    const old = imageOf(image, table)
+    const old = rowOfText(image, table)
     assert(old)
     getOrCreate(olds, keyOf(old), () => []).push(old)
   }
   const changes: Change[] = rows.map((row): Change => {
-    const now = imageOf(row[plan.images.indexOf('new')], table)
+    const now = rowOfText(row[plan.images.indexOf('new')], table)
     assert(now)
     const old = key.length > 0 ? olds.get(keyOf(now))?.pop() : undefined
     return old ? { table: table.id, kind: 'update', old, new: now } : { table: table.id, kind: 'insert', new: now }
@@ -115,9 +115,13 @@ function columnsKept(table: Table, assigned: string[]): Column[] | undefined {
   return table.columns.filter((c) => !c.generated && !assigned.includes(c.name))
 }
 
-function imageOf(text: string | null | undefined, table: Table): Row | undefined {
+/** The row of an image as `RETURNING` gives it, the text of a JSON array of its values. */
+function rowOfText(text: string | null | undefined, table: Table): Row | undefined {
   if (typeof text !== 'string') return undefined
-  const values = JSON.parse(text) as unknown[]
+  return rowOfImage(JSON.parse(text) as unknown[], table)
+}
+
+function rowOfImage(values: unknown[], table: Table): Row {
   return rowOf(table.columns.map((c, i) => [c.name, values[i] ?? null]))
 }
 
@@ -167,7 +171,7 @@ function cascadeChanges(cascades: NonNullable<WritePlan['cascades']>, read: Read
       const images = read.rows[at]
       assert(images)
       for (const image of images) {
-        const old = rowOf(table.columns.map((c, i) => [c.name, image[i] ?? null]))
+        const old = rowOfImage(image, table)
         if (write === 'delete') changes.push({ table: table.id, kind: 'delete', old })
         else getOrCreate(orphans, JSON.stringify([table.id, image]), () => ({ table, old, keys: [] })).keys.push(key)
       }

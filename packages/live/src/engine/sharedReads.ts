@@ -1,7 +1,7 @@
 export { WatchedRead, SharedReads, copyRows }
 export type { Joined }
 
-import type { Rows } from '../core/vocabulary.js'
+import { ANY_TABLE, type Rows } from '../core/vocabulary.js'
 import type { Watching } from '../feed/changeFeed.js'
 import { LiveRead } from '../match/liveRead.js'
 import type { OperandValue } from '../match/operands.js'
@@ -62,7 +62,7 @@ class WatchedRead {
   /** It sees `snapshot`, which its transaction took before it started: what changed since counts as changed while it
    *  runs, any row of its tables when a change of another host may not have reached this one. */
   sees({ takenAt, missed }: Snapshot): void {
-    if (!this.watching.heardSince(takenAt)) this.read.consider({ table: '*', kind: 'unknown' })
+    if (!this.watching.heardSince(takenAt)) this.read.consider(ANY_TABLE)
     for (const change of missed) this.read.consider(change)
     // Never released, as the schema's: the next such transaction finds its tables listened to.
     this.listen()

@@ -3,7 +3,7 @@ export { Hosts }
 import type { BroadcastTransport } from 'telefunc'
 import { hostLocal } from 'telefunc/__internal'
 import type { Catalog } from '../core/catalog.js'
-import type { Change } from '../core/vocabulary.js'
+import { ANY_TABLE, type Change } from '../core/vocabulary.js'
 import { ChangeFeed, type Watching } from '../feed/changeFeed.js'
 import type { ReadShape } from '../match/readShape.js'
 import { Router } from '../match/router.js'
@@ -70,7 +70,7 @@ class Hosts {
     let changes = committed
     // The schema changed before they committed: their tables may be others now, which the reads made since watch.
     if (generation !== this.schema.generation)
-      changes = [{ table: '*', kind: 'unknown' }, ...committed.filter((change) => change.kind === 'schema')]
+      changes = [ANY_TABLE, ...committed.filter((change) => change.kind === 'schema')]
     const host = this.current()
     this.changed(host, changes)
     this.feedOf(host).publish(changes)

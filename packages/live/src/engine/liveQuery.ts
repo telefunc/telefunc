@@ -6,6 +6,7 @@ import '../wire/server.js'
 // slopzero-ignore edge-top-level-node-import: Workers have it, and Telefunc core imports it too
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { getRawContext, REQUEST_CONTEXT } from 'telefunc'
+import { createDeferred } from 'telefunc/__internal'
 import { assertUsage } from '../util/assert.js'
 import { LiveCell, type Live, type LiveSource } from '../live/live.js'
 import { processWide } from '../util/processWide.js'
@@ -123,7 +124,7 @@ async function confirmed(watchings: Watching[], signal: AbortSignal | undefined)
   const since = Math.min(...watchings.map((watching) => watching.unconfirmedSince))
   const remaining = since + CONFIRM_WITHIN_MS - performance.now()
   if (remaining <= 0) return 'late'
-  const { promise, resolve, reject } = Promise.withResolvers<Confirmation>()
+  const { promise, resolve, reject } = createDeferred<Confirmation>()
   const onAbort = () => resolve('aborted')
   signal?.addEventListener('abort', onAbort, { once: true })
   const timer = setTimeout(() => resolve('late'), remaining)
