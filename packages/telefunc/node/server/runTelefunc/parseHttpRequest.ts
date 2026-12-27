@@ -278,8 +278,9 @@ async function readText(
   }
   const contentLength = request.headers.get('content-length')
   if (Number(contentLength) > maxPayloadSize) return refuse(`${contentLength}`)
-  // The server holds the body to its length, and `text()` is faster than counting.
-  if (!readable && contentLength !== null) return await request.text()
+  // The server holds the body to its length, and `text()` is faster than counting. A host may have decompressed it since.
+  const isAsSent = contentLength !== null && !request.headers.has('content-encoding')
+  if (!readable && isAsSent) return await request.text()
   // Past the limit the rest is still read off, so neither body may end with the loop that counts it.
   let chunks: AsyncIterable<unknown>
   if (source instanceof ReadableStream) chunks = source.values({ preventCancel: true })
