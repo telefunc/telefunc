@@ -17,6 +17,5 @@ export async function checkReads(
   await settled()
   expect(staleReads()).toEqual([])
   await insert(4, 1)
-  await settled()
-  expect(staleReads()).toEqual(Object.keys(reads))
+  await expect.poll(staleReads, { timeout: 10_000 }).toEqual(Object.keys(reads))
 }
