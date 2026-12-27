@@ -11,6 +11,8 @@ import type { Session } from './useSession'
 import { useTheme } from './useTheme'
 
 const TOOLBAR_HEIGHT = 60
+/** From the title of the starter board to its middle, with some space above it */
+const TITLE_HEIGHT = 240
 const OFFLINE = 'You’re offline. What you draw is sent when you’re back.'
 
 const plusIcon = (
@@ -79,7 +81,8 @@ function firstView({ boardId, doc }: Session): ExcalidrawInitialDataState {
   const elements = [...doc.getMap<never>('elements').values()]
   const saved = recall(`view:${boardId}`)
   if (saved) return { elements, appState: JSON.parse(saved) }
-  const scrollY = (innerHeight + TOOLBAR_HEIGHT) / 2
+  // In a low window, the title stays below the toolbar
+  const scrollY = Math.max((innerHeight + TOOLBAR_HEIGHT) / 2, TOOLBAR_HEIGHT + TITLE_HEIGHT)
   return { elements, appState: { scrollX: innerWidth / 2, scrollY, currentItemStrokeColor: '#e03131' } }
 }
 
