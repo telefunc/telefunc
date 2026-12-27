@@ -30,7 +30,8 @@ const WIRE_END_PARAMETERS = /^(?:; channel=(\d{1,5}))?; cause=(\d+)$/
  *    end carries it (`wireEnd`), never a request's answer.
  *  - `route`: the server doesn't serve or can't read the page's channel request; on SSE, the page leaves SSE for this
  *    connection.
- *  - `reload`: the server runs another wire version. */
+ *  - `reload`: the server runs another wire version.
+ *  A refused streaming upload that carries no frames yet ends nothing: the page goes on in batch POSTs. */
 type RefusalKind = 'retry' | 'frames' | 'route' | 'reload'
 
 /** `cause`: the code of the channel's end (`END_CAUSE`), where the refusal ends one. `reason`: a sentence for the

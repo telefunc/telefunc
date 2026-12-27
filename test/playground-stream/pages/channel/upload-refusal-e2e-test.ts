@@ -6,6 +6,7 @@ import { navigate } from '../../e2e-utils'
 import { serverState } from '../../control'
 import { WIRE_MAX_RAW_FRAME_BYTES } from '../../../../packages/telefunc/wire-protocol/constants'
 import { TAG } from '../../../../packages/telefunc/wire-protocol/wire/tags'
+import type { NumberedRun } from './wire-messages'
 
 type UploadRefused = {
   refused: { channelId: string; close: string }
@@ -78,6 +79,17 @@ function injectOverLimitFrame(wire: typeof WIRE) {
   }
 }
 
+/** For `addInitScript`: each streaming upload goes as its body's text, `[object ReadableStream]`, as a browser that
+ *  streams no upload sends it, such as Firefox 161. */
+function sendUploadsAsText() {
+  const fetchPage = window.fetch
+  window.fetch = (input, init) => {
+    const body = init?.body
+    if (!(body instanceof ReadableStream)) return fetchPage(input, init)
+    return fetchPage(input, { ...init, body: String(body) })
+  }
+}
+
 /** Docker lanes only: there the browser reaches the server over HTTP/2, the only way Chromium streams an upload. */
 function testUploadRefusal() {
   test("channel: over HTTP/2, a frame of one channel's over the server's limit on the page's streaming upload ends that channel with the server's reason, and the other channel's messages each arrive once", async () => {
@@ -118,6 +130,37 @@ function testUploadRefusal() {
       // The frame went on a streaming upload, which the page took: not on a batch POST.
       const injection = await own.evaluate(() => window.uploadInjection)
       expect(injection?.injected).toBe(true)
+    } finally {
+      await context.close()
+    }
+  })
+
+  test('channel: over HTTPS, a page whose browser streams no upload keeps its connection as the server refuses the upload, and a channel delivers both ways', async () => {
+    const browser = page.context().browser()
+    if (browser === null) throw new Error('no browser')
+    const context = await browser.newContext({ ignoreHTTPSErrors: true })
+    try {
+      const own = await context.newPage()
+      await own.addInitScript(sendUploadsAsText)
+      const answers: string[] = []
+      own.on('response', (response) => {
+        const request = response.request()
+        if (request.headers().accept === 'text/event-stream') answers.push(`open ${response.status()}`)
+        if (request.postData() === '[object ReadableStream]') answers.push(`upload ${response.status()}`)
+      })
+      await navigate(`${getServerUrl()}/channel`, undefined, own)
+      await own.click('#wire-upload-refused-open')
+      await autoRetry(() => expect(answers).toContain('upload 400'))
+      await autoRetry(async () => {
+        const uploadRefused = await cardOf(own)
+        expect(uploadRefused?.kept.close).toBe('open')
+      })
+      // The server answers the page's messages with what arrived.
+      const run: NumberedRun = { from: 'page', count: 100, bytes: 16, every: 5 }
+      const arrived = await own.evaluate((run) => window.wirePosts?.(run, 0), run)
+      expect(arrived).deep.equal({ text: 0, binary: 100, inOrder: true, bytes: 1_600 })
+      // One open: the page never reconnected.
+      expect(answers.sort()).deep.equal(['open 200', 'upload 400'])
     } finally {
       await context.close()
     }

@@ -396,8 +396,8 @@ importers:
   packages/telefunc:
     dependencies:
       '@brillout/import':
-        specifier: ^0.2.6
-        version: 0.2.6
+        specifier: ^0.2.7
+        version: 0.2.7
       '@brillout/json-serializer':
         specifier: ^0.5.27
         version: 0.5.27
@@ -405,8 +405,8 @@ importers:
         specifier: ^1.0.31
         version: 1.0.31
       '@brillout/vite-plugin-server-entry':
-        specifier: ^0.7.24
-        version: 0.7.24
+        specifier: ^0.7.25
+        version: 0.7.25
       crossws:
         specifier: ^0.4.17
         version: 0.4.17(srvx@1.0.10)
@@ -1548,6 +1548,9 @@ packages:
   '@brillout/import@0.2.6':
     resolution: {integrity: sha512-1GUTmADc8trUC1YSW2lp9r6PmwluMoEyHajnE1kxVdbKGD0wJOlq/DvTWMUqLtBDCnQR+n//qgMtz6HwA/lotA==}
 
+  '@brillout/import@0.2.7':
+    resolution: {integrity: sha512-+7vSZCAKO1GJXPjK0P+QKICCF05Qgyu0fiHUGH1oL6pop8KexYw3EtAyJJojifpXIpNcOuxBcoYJwzPc5vOCwQ==}
+
   '@brillout/json-serializer@0.5.27':
     resolution: {integrity: sha512-D+Pc40tS6mme3dtlQzOD+nqP+yAWHQ+KX7gcJJ3DRs02pbqBh/6FBk/OWkLuNyaI0rgedh4KYla/xCSg0jArEw==}
 
@@ -1584,6 +1587,9 @@ packages:
 
   '@brillout/vite-plugin-server-entry@0.7.24':
     resolution: {integrity: sha512-n2kylnpZ8xPUS4OwWes1B5lk6XxeUKYg/ZC2rGMkUT/1WHrRuVKSWzxhOT3+wYWPxofttt65yn/p8wmRLi8N+Q==}
+
+  '@brillout/vite-plugin-server-entry@0.7.25':
+    resolution: {integrity: sha512-2CpSxcrl4ovYqAGgNWWGOcGr18i0KVgZJGXrLy61jfNGLr0a8oQ2i6cudor/YpjuDFKrX8bZQBya/QPGLp+NpQ==}
 
   '@cfworker/json-schema@4.2.0':
     resolution: {integrity: sha512-k6JlpjyFdPKZt9C1FjL2DXIh8ntcPIaPOjlhjv/XvqF5usnJAFaHw3yXB8WOTO9OIjaw40S6Uzfhx7E0ILHzsw==}
@@ -7606,6 +7612,8 @@ snapshots:
 
   '@brillout/import@0.2.6': {}
 
+  '@brillout/import@0.2.7': {}
+
   '@brillout/json-serializer@0.5.27': {}
 
   '@brillout/part-regex@0.1.4': {}
@@ -7659,7 +7667,12 @@ snapshots:
 
   '@brillout/vite-plugin-server-entry@0.7.24':
     dependencies:
-      '@brillout/import': 0.2.6
+      '@brillout/import': 0.2.7
+      '@brillout/picocolors': 1.0.31
+
+  '@brillout/vite-plugin-server-entry@0.7.25':
+    dependencies:
+      '@brillout/import': 0.2.7
       '@brillout/picocolors': 1.0.31
 
   '@cfworker/json-schema@4.2.0': {}
