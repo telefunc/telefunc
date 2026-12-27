@@ -97,7 +97,6 @@ vi.mock('../../../node/server/telefunc.js', () => ({
 }))
 
 vi.mock('../../../node/server/runTelefunc/loadTelefuncFilesUsingVite.js', () => ({
-  applyViteBuildConfig: vi.fn(async () => {}),
   preloadBundledEntry: vi.fn(async () => {}),
 }))
 

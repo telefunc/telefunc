@@ -1,8 +1,6 @@
 export { configUser as config }
 export { getServerConfig }
 export { getServerOnlySettings }
-export { getManifestConfig }
-export { applyManifestConfig }
 export { getServerExtensionTypes }
 export { setAdapterLimits }
 export { getAdapterMaxFrameBytes }
@@ -17,7 +15,6 @@ import { assertDuration } from '../../utils/assertDuration.js'
 import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import { hasProp } from '../../utils/hasProp.js'
 import { isObject } from '../../utils/isObject.js'
-import { isPlainObject } from '../../utils/isPlainObject.js'
 import type { TelefuncServerExtension } from './extensions.js'
 import { registerShieldType } from './shield.js'
 import { isTelefuncFilePath } from '../../utils/isTelefuncFilePath.js'
@@ -203,7 +200,6 @@ type ConfigResolved = {
 
 type ServerConfigState = {
   config: ConfigUser
-  manifestConfig: Record<string, unknown>
   adapterMaxFrameBytes: number | undefined
   adapterMaxMemory: number | undefined
   defaultMaxMemory: number | undefined
@@ -216,8 +212,6 @@ type ServerConfigState = {
 
 const globalObject = getGlobalObject<ServerConfigState>('node/server/serverConfig.ts', {
   config: { stream: {}, channel: {}, broadcast: {}, extensions: [] } as ConfigUser,
-  /** Production manifest settings supply defaults for the app's server config. */
-  manifestConfig: {} as Record<string, unknown>,
   /** The largest frame the adapter's runtime takes, where that is less than the server reads. */
   adapterMaxFrameBytes: undefined as number | undefined,
   /** The default of `maxMemory` where the adapter's runtime can't tell what the process may use. */
@@ -300,7 +294,6 @@ const configUser: ConfigUser = new Proxy({} as ConfigUser, {
   },
   set(_target, prop, val) {
     applyUserConfig(prop, val)
-    fillFromManifest()
     return true
   },
 })
@@ -414,32 +407,6 @@ function getServerOnlySettings(): string[] {
     names.push(`config.${name}`)
   }
   return names
-}
-
-/** The user's settings as plain data, for the production manifest. (`extensions` and `broadcast` are runtime objects; `root` and `telefuncFiles` are paths on the build machine.) */
-function getManifestConfig(): Record<string, unknown> {
-  const { extensions, broadcast, root, telefuncFiles, ...manifestConfig } = configState
-  return manifestConfig
-}
-
-/** The app's server code wins: the manifest fills only the settings it leaves unset, whichever of the two runs first. */
-function applyManifestConfig(manifestConfig: Record<string, unknown>): void {
-  globalObject.manifestConfig = manifestConfig
-  fillFromManifest()
-}
-
-function fillFromManifest(): void {
-  for (const [prop, val] of Object.entries(globalObject.manifestConfig)) {
-    applyUserConfig(prop, fillUnset(configState[prop as keyof ConfigUser], val))
-  }
-}
-
-function fillUnset(current: unknown, val: unknown): unknown {
-  if (current === undefined) return val
-  if (!isPlainObject(val) || !isPlainObject(current)) return current
-  const filled = { ...current }
-  for (const [key, valNested] of Object.entries(val)) filled[key] = fillUnset(current[key], valNested)
-  return filled
 }
 
 /** How long a gone client is still held: until its drop is noticed at the ping deadline, then for `reconnectTimeout`.
