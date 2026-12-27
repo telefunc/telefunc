@@ -526,9 +526,11 @@ class ChannelMux implements UpgradeStagesOwner {
     state.lastReceivedAt = performance.now()
     const piece = decodeClientFrame(rawFrame)
     assert(piece.tag === TAG.PIECE)
-    // Checked before any of the frame is held; `Fragments` checks a control frame's.
-    const fits = piece.kind === PIECE_KIND.CONTROL || piece.total <= this.maxMessageFrameBytes
-    assertProtocol(fits, 'PIECE of a frame over the cap')
+    // Refused before any of the frame is held; `Fragments` checks a control frame's size.
+    if (piece.kind !== PIECE_KIND.CONTROL && piece.total > this.maxMessageFrameBytes) {
+      this.endFault(entry.wire, { scope: 'channel', ix: piece.route, cause: 'frameOverLimit', wire: 'loss' })
+      return Promise.resolve(null)
+    }
     const { fragments } = state
     const heldBefore = fragments.held
     const assembled = fragments.add(piece, piece.piece)
