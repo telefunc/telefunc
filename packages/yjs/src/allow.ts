@@ -1,4 +1,4 @@
-export { allow, permissionsOf, assertUsage }
+export { allow, settlePermissions, assertUsage }
 export type { DocPermissions, Rule }
 
 import type * as Y from 'yjs'
@@ -21,7 +21,8 @@ type AllowedDoc = Y.Doc & { [PERMISSIONS]?: DocPermissions }
 
 const FULL_ACCESS: DocPermissions = { read: true, edit: true }
 
-/** Says what the page you return `doc` to may do. Without it, the page may read and edit. */
+/** Says what the page you return `doc` to may do: call it before you return `doc`. Without it, the page may read and
+ *  edit. */
 function allow(doc: Y.Doc, permissions: DocPermissions): void {
   const allowed: AllowedDoc = doc
   const { read, edit } = permissions
@@ -32,13 +33,15 @@ function allow(doc: Y.Doc, permissions: DocPermissions): void {
   )
   assertUsage(
     !allowed[PERMISSIONS],
-    'it was already called for this doc: give each call of your telefunction a `new Y.Doc({ guid })` of its own',
+    'call it once, before you return the doc: give each call of your telefunction a `new Y.Doc({ guid })` of its own',
   )
   allowed[PERMISSIONS] = { read, edit }
 }
 
-function permissionsOf(doc: AllowedDoc): DocPermissions {
-  return doc[PERMISSIONS] ?? FULL_ACCESS
+/** What the page that is returned `doc` may do, which a later `allow()` can't change. */
+function settlePermissions(doc: AllowedDoc): DocPermissions {
+  doc[PERMISSIONS] ??= FULL_ACCESS
+  return doc[PERMISSIONS]
 }
 
 function assertUsage(condition: boolean, message: string): void {

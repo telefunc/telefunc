@@ -1,7 +1,7 @@
 import { config } from 'telefunc'
 import type { ReplacerType, ServerReplacerContext, TelefuncServerExtension } from 'telefunc'
 import * as Y from 'yjs'
-import { permissionsOf } from './allow.js'
+import { settlePermissions } from './allow.js'
 import { DOC_PREFIX } from './contracts.js'
 import type { DocContract } from './contracts.js'
 import { ServerDoc } from './ServerDoc.js'
@@ -13,7 +13,7 @@ const docReplacer: ReplacerType<DocContract, ServerReplacerContext> = {
   replace(doc, context) {
     const channel = context.createChannel()
     const serverDoc = ServerDoc.of(doc)
-    serverDoc.connect(channel, permissionsOf(doc))
+    serverDoc.connect(channel, settlePermissions(doc))
     const metadata: DocContract['metadata'] = {
       channelId: channel.id,
       guid: doc.guid,
