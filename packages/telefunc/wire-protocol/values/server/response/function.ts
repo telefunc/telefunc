@@ -28,10 +28,8 @@ const functionReplacer: ReplacerType<FunctionContract, ServerReplacerContext> = 
         return REFUSED
       })
     })
-    const metadata: FunctionContract['metadata'] = { channelId: channel.id }
-    if (maxFrameBytes) metadata.maxFrameBytes = maxFrameBytes
     return {
-      metadata,
+      metadata: { channelId: channel.id, maxFrameBytes },
       async close() {
         await channel.close()
       },

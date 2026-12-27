@@ -31,7 +31,7 @@ function responseHidden(context: ServerReplacerContext, roomId: string): Set<str
 }
 
 /** A stub's value as its response carries it: the metadata of the stub `open` opens, with
- *  the frame limit where there is one, and its channel, which ends with the response's
+ *  the frame limit, and its channel, which ends with the response's
  *  use of it. */
 function stubReplacement<M extends RoomSnapshotMetadata | ParticipantStubMetadata>(
   context: ServerReplacerContext,
@@ -42,7 +42,7 @@ function stubReplacement<M extends RoomSnapshotMetadata | ParticipantStubMetadat
   const publishShield = validators.get('data')
   const presenceShield = validators.get('presence')
   const metadata = open({ end, publishShield, presenceShield, page })
-  if (maxFrameBytes) metadata.maxFrameBytes = maxFrameBytes
+  metadata.maxFrameBytes = maxFrameBytes
   return {
     metadata,
     async close() {

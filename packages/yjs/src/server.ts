@@ -18,8 +18,8 @@ const docReplacer: ReplacerType<DocContract, ServerReplacerContext> = {
       channelId: channel.id,
       guid: doc.guid,
       update: Y.encodeStateAsUpdate(serverDoc.doc),
+      maxFrameBytes: context.maxFrameBytes,
     }
-    if (context.maxFrameBytes) metadata.maxFrameBytes = context.maxFrameBytes
     return {
       metadata,
       async close() {

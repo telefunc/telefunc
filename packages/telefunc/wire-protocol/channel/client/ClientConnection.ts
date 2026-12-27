@@ -31,7 +31,7 @@ import { HEADER } from '../../wire/header.js'
 import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
 import { ChannelTable } from './ChannelTable.js'
 import { ReplayBuffer } from './ReplayBuffer.js'
-import { SendQueue, type FrameAt } from './SendQueue.js'
+import { SendQueue, overLimit, type FrameAt } from './SendQueue.js'
 import type { ChannelAttach } from './ChannelAttach.js'
 import type { WireLink } from './WireLink.js'
 import type { LossyPath } from '../LossyStream.js'
@@ -337,7 +337,7 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
       const maxFrameBytes = this.sendQueue.maxFrameBytesOf(channel)
       if (frame.byteLength <= maxFrameBytes) return frame
       // The server ends any wire a larger frame arrives on, so the awaiting send gets an error answer instead.
-      const error = `Channel ack answer too large: ${frame.byteLength} bytes encoded, the server accepts ${maxFrameBytes} at most`
+      const error = `Channel ack answer too large: ${overLimit(frame.byteLength, maxFrameBytes)}`
       return encode.ackRes(ix, seq, ackedSeq, error, ACK_STATUS.ERROR)
     })
     if (sent !== null && ackedSeq === lastSeq) channel._attach.receiveCredit.answered()
@@ -347,7 +347,7 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
     return {
       max: this.sendQueue.maxFrameBytesOf(channel),
       bytesOf: (serialized) => HEADER + utf8ByteLength(serialized),
-      what: 'the server accepts in one frame',
+      what: 'config.maxPayloadSize lets a page send',
     }
   }
 

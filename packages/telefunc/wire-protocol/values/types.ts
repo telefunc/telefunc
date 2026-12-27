@@ -205,9 +205,9 @@ type ServerReplacerContext = {
    *  tab and `telefuncUrl`. A request that names no session is a page of its own.
    *  Opaque: compare it, and nothing else. */
   readonly page: string
-  /** The largest WebSocket message the runtime accepts, where it caps them (Cloudflare);
-   *  a channel's metadata tells the page. */
-  maxFrameBytes: number | undefined
+  /** The largest message frame the server accepts from the page: `config.maxPayloadSize`, or the runtime's limit where
+   *  it is less. A channel's metadata tells the page. */
+  maxFrameBytes: number
 }
 
 /** Context for all client-side request replacers (File/Blob + Function + ReadableStream). */

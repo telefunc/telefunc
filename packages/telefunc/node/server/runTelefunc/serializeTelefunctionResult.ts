@@ -5,7 +5,7 @@ import { assert, assertUsage } from '../../../utils/assert.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { lowercaseFirstLetter } from '../../../utils/lowercaseFirstLetter.js'
 import { createStreamingReplacer } from '../../../wire-protocol/values/server/response/registry.js'
-import { getMaxFrameBytes, getServerExtensionTypes } from '../serverConfig.js'
+import { getMaxMessageFrameBytes, getServerExtensionTypes } from '../serverConfig.js'
 import { isObjectOrFunction } from '../../../utils/isObjectOrFunction.js'
 import { ServerChannel } from '../../../wire-protocol/channel/server/ServerChannel.js'
 import { ServerBroadcast } from '../../../wire-protocol/channel/server/ServerBroadcast.js'
@@ -41,7 +41,7 @@ function serializeTelefunctionResult(
   const bodyValue = runContext.telefunctionAborted
     ? { ret: runContext.telefunctionReturn, abort: true }
     : { ret: runContext.telefunctionReturn }
-  const values = new ResponseValues(runContext, getMaxFrameBytes())
+  const values = new ResponseValues(runContext, getMaxMessageFrameBytes())
   const replacer = createStreamingReplacer(
     (value) => values.contextFor(value),
     (replaced) => values.onReplaced(replaced),
@@ -103,7 +103,7 @@ class ResponseValues {
 
   constructor(
     run: ResponseValuesRun,
-    private readonly maxFrameBytes: number | undefined,
+    private readonly maxFrameBytes: number,
   ) {
     this.run = run
     const { telefunctionName, telefuncFilePath, serverConfig } = run
