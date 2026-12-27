@@ -9,7 +9,7 @@ type Drizzle = {
   query: Record<string, { findMany(): object }>
 }
 type Preparable = { prepare(...args: unknown[]): Prepared }
-type Prepared = { execute(placeholderValues?: Record<string, unknown>): PromiseLike<unknown> }
+type Prepared = { execute(placeholderValues?: Record<string, unknown>): Promise<unknown> }
 
 const WRAPPER = 'liveDrizzle()'
 
@@ -23,14 +23,16 @@ function withLiveReads(db: Drizzle): void {
   if (relations) addLiveToPrepared(relations.findMany())
 }
 
+// `then()` starts a query at once. `await` would start it a microtask later: after the synchronous transaction it's in.
+
 /** Adds `.live()` to the class of `query`, one that is never run: from the app's own copy of Drizzle (a package manager
  *  may install several). `resultOf` gives its result from what awaiting it gives. */
 function addLive(query: object, resultOf = (answer: unknown) => answer): void {
   const kind = Object.getPrototypeOf(query)
   if ('live' in kind) return
   Object.defineProperty(kind, 'live', {
-    value: function live(this: PromiseLike<unknown>) {
-      return readLive(async () => resultOf(await this), WRAPPER)
+    value: function live(this: Promise<unknown>) {
+      return readLive(() => this.then(resultOf), WRAPPER)
     },
   })
 }
@@ -45,7 +47,7 @@ function addLiveToPrepared(query: Preparable): void {
     value: function (this: Preparable, ...args: unknown[]) {
       const prepared = prepare.apply(this, args)
       const live = (placeholderValues?: Record<string, unknown>) =>
-        readLive(async () => await prepared.execute(placeholderValues), WRAPPER)
+        readLive(() => prepared.execute(placeholderValues).then(), WRAPPER)
       return Object.assign(prepared, { live })
     },
   })

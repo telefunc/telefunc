@@ -8,9 +8,10 @@ import { drizzle as drizzleD1 } from 'drizzle-orm/d1'
 import * as pg from 'drizzle-orm/pg-core'
 import { drizzle } from 'drizzle-orm/pglite'
 import * as sqlite from 'drizzle-orm/sqlite-core'
-import { test } from 'vitest'
+import { expect, test } from 'vitest'
 import { checkReads } from '../../test/checkReads.js'
 import { d1Database } from '../../test/d1Database.js'
+import { sendLive, settled } from '../../test/liveRead.js'
 import { emptyPGlite } from '../../test/pglite.js'
 import { liveDrizzle } from './postgres.js'
 import { liveDrizzle as liveDrizzleSqlite } from './sqlite.js'
@@ -95,6 +96,20 @@ test('on SQLite, on a driver that answers at once', async () => {
     },
     async (id, listId) => db.insert(todos).values({ id, listId, text: 'new' }),
   )
+})
+
+test('in a synchronous transaction, a read runs before what comes after it', async () => {
+  const client = new Database(':memory:')
+  client.exec(LISTS)
+  const db = liveDrizzleSqlite(drizzleBetterSqlite3({ client, schema }))
+  const { sent, stale } = await sendLive(() => {
+    const { list } = db.transaction((tx) => ({ list: tx.select().from(todos).where(eq(todos.listId, 1)).live() }))
+    db.update(todos).set({ text: 'floors' }).where(eq(todos.id, 1)).run()
+    return list
+  })
+  expect(sent).toEqual([DISHES])
+  await settled()
+  expect(stale()).toBe(1)
 })
 
 test('on SQLite, on a driver that returns promises', async () => {
