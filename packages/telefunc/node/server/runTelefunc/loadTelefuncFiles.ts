@@ -37,7 +37,7 @@ async function getFileCatalog(serverConfig: {
 /** Throws the setup usage error when no `.telefunc.js` catalog was found or it contains no files. */
 async function assertFileCatalog(catalog: Catalog | null): Promise<void> {
   if (!catalog) {
-    const isBundledByVite = import.meta.env && import.meta.env.SSR
+    const isBundledByVite = import.meta.env && import.meta.env.SSR === true
     if (!isBundledByVite && (isVikeApp() || !isWebpack())) {
       const { importServerProductionEntry } = await import('@brillout/vite-plugin-server-entry/runtime')
       // Show `@brillout/vite-plugin-server-entry`'s manual-import usage error with the build's path.

@@ -98,8 +98,8 @@ async function importProductionEntry(): Promise<void> {
     assert(existing)
     return
   }
-  // Where Vite bundles Telefunc, the import below would bundle and run the entry of the monorepo's last build: another app's.
-  if (import.meta.env && import.meta.env.SSR) return
+  // Where Vite bundles Telefunc, this would import another app's entry, the monorepo's last build. Bun's `SSR` is a string.
+  if (import.meta.env && import.meta.env.SSR === true) return
   const { importServerProductionEntrySafely } = await import('../../../workarounds/denoServerEntryReadPermission.js')
   // Another framework (e.g. Vike without Telefunc's Vite plugin) may own `dist/server/entry.*`: it registers nothing.
   const success = await importServerProductionEntrySafely()
