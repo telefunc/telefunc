@@ -29,13 +29,13 @@ describe('two D1 databases with the same tables', () => {
 })
 
 describe('a D1 session', () => {
-  it('refuses a live read, unless it starts on the primary: a copy may lack a write already told', async () => {
-    const db = { ...d1Database(), withSession: (_constraint?: string) => d1Database() }
+  it('refuses a live read: a copy may lack a write already told', async () => {
+    const db = { ...d1Database(), withSession: (_constraint: string) => d1Database() }
     liveSqliteOf(db, {})
-    const read = (constraint?: string) => () => db.withSession(constraint).prepare('select * from t').all()
-    await expect(liveRead(read())).rejects.toThrow('env.DB')
-    expect((await read()()).results).toEqual([{ id: 1, x: 'a' }])
-    expect((await liveRead(read('first-primary'))).sent.results).toEqual([{ id: 1, x: 'a' }])
+    const session = db.withSession('first-primary')
+    const read = () => session.prepare('select * from t').all()
+    expect((await read()).results).toEqual([{ id: 1, x: 'a' }])
+    await expect(liveRead(read)).rejects.toThrow('env.DB')
   })
 })
 

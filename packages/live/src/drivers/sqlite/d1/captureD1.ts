@@ -30,8 +30,8 @@ function captureD1(db: D1, live: LiveDatabase): void {
     const session = withSession(...args)
     const readySession = async () => {
       assertUsage(
-        args[0] === 'first-primary' || !currentQuery(),
-        "`.live()` can't read through this D1 session: it may read a copy of the database that doesn't have the latest write yet. Read live data through env.DB, or env.DB.withSession('first-primary').",
+        !currentQuery(),
+        "`.live()` can't read through a D1 session: it may read a copy of the database that doesn't have the latest write yet. Read live data through env.DB.",
       )
       await ready()
     }
