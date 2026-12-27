@@ -1,6 +1,5 @@
 export { ShieldWriter }
 export { isTuple }
-export { MAX_TYPES }
 export type { ShieldTypes }
 
 import { ts } from 'ts-morph'
