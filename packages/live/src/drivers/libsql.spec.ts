@@ -233,3 +233,36 @@ describe('a libSQL delete cascading once foreign keys were turned off and on aga
     client.close()
   })
 })
+
+describe('a libSQL delete changing rows through foreign keys', () => {
+  it.each([
+    {
+      label: 'a key found ignoring case',
+      schema: `create table people (id text collate nocase primary key);
+        create table tickets (id integer primary key, owner text references people on delete cascade);
+        insert into people values ('Alice'), ('Bob'); insert into tickets values (1, 'alice'), (2, 'Bob')`,
+      reads: { 'select * from tickets where id = 1': 1, 'select * from tickets where id = 2': 0 },
+    },
+    {
+      label: 'a row that loses two parents at once',
+      schema: `create table people (id text primary key);
+        create table tickets (id integer primary key, owner text references people on delete set null,
+          reviewer text references people on delete set null);
+        insert into people values ('Alice'); insert into tickets values (1, 'Alice', 'Alice')`,
+      reads: {
+        'select * from tickets where owner is null and reviewer is null': 1,
+        'select * from tickets where id = 2': 0,
+      },
+    },
+  ])('stales the reads of $label', async ({ schema, reads }) => {
+    const client = fileClient()
+    await client.executeMultiple(schema)
+    liveSqliteOf(client, {})
+    const watches = Object.keys(reads).map((read) => staleSignals(async () => (await client.execute(read)).rows))
+    const stale = await Promise.all(watches)
+    await client.execute("delete from people where id = 'Alice'")
+    await settled()
+    expect(stale.map((signals) => signals())).toEqual(Object.values(reads))
+    client.close()
+  })
+})

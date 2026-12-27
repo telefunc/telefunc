@@ -406,6 +406,54 @@ describe('a delete cascading two levels on PGlite', () => {
   })
 })
 
+describe('a delete leaving rows without a parent on PGlite', () => {
+  it.each([
+    {
+      label: 'a row that loses two parents at once',
+      schema: `create table people (id int primary key);
+        create table tickets (id int primary key, owner int references people on delete set null,
+          reviewer int references people on delete set null);
+        insert into people values (1); insert into tickets values (1, 1, 1)`,
+      reads: {
+        'select * from tickets where owner is null and reviewer is null': 1,
+        'select * from tickets where id = 2': 0,
+      },
+    },
+    {
+      label: 'a column generated from the key',
+      schema: `create table people (id int primary key);
+        create table tickets (id int primary key, owner int references people on delete set null,
+          open boolean generated always as (owner is null) stored);
+        insert into people values (1); insert into tickets values (1, 1)`,
+      reads: { 'select * from tickets where open': 1, 'select * from tickets where id = 2': 0 },
+    },
+    {
+      label: 'a column a trigger sets',
+      schema: `create table people (id int primary key);
+        create table tickets (id int primary key, owner int references people on delete set null, open boolean);
+        create function opens() returns trigger language plpgsql as 'begin new.open := new.owner is null; return new; end';
+        create trigger opens before update on tickets for each row execute function opens();
+        insert into people values (1); insert into tickets values (1, 1, false)`,
+      reads: { 'select * from tickets where open': 1 },
+    },
+    {
+      label: 'a key of another collation than the one it references',
+      schema: `create table people (id text collate "C" primary key);
+        create table tickets (id int primary key, owner text collate "POSIX" references people on delete set null);
+        insert into people values ('1'), ('2'); insert into tickets values (1, '1')`,
+      reads: { 'select * from tickets where owner is null': 1, 'select * from tickets where id = 2': 0 },
+    },
+  ])('stales the reads of $label', async ({ schema, reads }) => {
+    const pglite = await emptyPGlite()
+    await pglite.exec(schema)
+    livePostgresOf(pglite, {})
+    const watches = await Promise.all(Object.keys(reads).map((read) => watched(pglite, read)))
+    await written(pglite, "delete from people where id = '1'")
+    expect(watches.map((watch) => watch.stale())).toEqual(Object.values(reads))
+    await pglite.close()
+  })
+})
+
 describe('a live read calling a SQL function of the app', () => {
   it.each([
     ['its AS text', (table: string) => `as 'select count(*)::int from ${table}'`],

@@ -3,8 +3,9 @@ export { returnedChanges, pairedChanges, cascadedDeletes, cascadeChanges, withCo
 // What a write changed: the queries of ours that read it, and the changes their rows tell.
 
 import { getOrCreate } from 'telefunc/__internal'
-import type { Table } from '../core/catalog.js'
-import type { Cascade } from '../core/effects.js'
+import type { Catalog, Column, ForeignKey, Table } from '../core/catalog.js'
+import { columnsOfKey, type Cascade } from '../core/effects.js'
+import { compareAlike } from '../core/types.js'
 import { HIDDEN_PREFIX, rowOf, type Change, type Row, type Rows } from '../core/vocabulary.js'
 import { assert } from '../util/assert.js'
 import { unknownChanges } from './decide.js'
@@ -59,13 +60,17 @@ function pairedChanges(plan: WritePlan, rows: Rows, before: Rows): Change[] {
   return changes
 }
 
-/** The row before an `UPDATE`, as far as Postgres < 18 tells: the columns it didn't assign kept their value, but for
- *  generated ones; none did when a trigger may change any. */
+/** The row before an `UPDATE`, as far as Postgres < 18 tells: the columns it kept as they were. */
 function assumedOld(now: Row, { table, assigned }: WritePlan): Row {
+  return rowOf((columnsKept(table, assigned) ?? []).map((c) => [c.name, now[c.name]]))
+}
+
+/** The columns an update assigning `assigned` keeps as they are: the others but for generated ones; `undefined` when a
+ *  trigger may change any. */
+function columnsKept(table: Table, assigned: string[]): Column[] | undefined {
   const moved = assigned.some((column) => table.partitionKey.has(column))
-  if (table.updateChangesOtherColumns || (moved && table.insertChangesOtherColumns)) return {}
-  const kept = table.columns.filter((c) => !c.generated && !assigned.includes(c.name))
-  return rowOf(kept.map((c) => [c.name, now[c.name]]))
+  if (table.updateChangesOtherColumns || (moved && table.insertChangesOtherColumns)) return undefined
+  return table.columns.filter((c) => !c.generated && !assigned.includes(c.name))
 }
 
 function imageOf(text: string | null | undefined, table: Table): Row | undefined {
@@ -76,20 +81,23 @@ function imageOf(text: string | null | undefined, table: Table): Row | undefined
 
 /** The rows a foreign key's `ON DELETE CASCADE` deletes, found by the key of each deleted parent (what deleting them
  *  changes in turn is in `WritePlan.alsoWrites`), but those of the cascades `read`. */
-function cascadedDeletes(plan: WritePlan, changes: Change[], read: Cascade[] = []): Change[] {
-  const keys =
-    plan.statement === 'delete'
-      ? plan.table.referencedBy.filter((k) => k.onDelete === 'c' && k.column && !read.some((c) => c.key === k))
-      : []
+function cascadedDeletes(plan: WritePlan, changes: Change[], catalog: Catalog, read: Cascade[] = []): Change[] {
+  if (plan.statement !== 'delete') return []
   const deletes: Change[] = []
-  for (const { table, column, parentColumn } of keys) {
-    // A key of one column names both.
-    assert(column !== undefined)
-    assert(parentColumn !== undefined)
+  for (const key of plan.table.referencedBy) {
+    if (key.onDelete !== 'c' || !key.column || read.some((cascade) => cascade.key === key)) continue
+    const child = catalog.tables.get(key.table)
+    assert(child)
+    const [column, parentColumn] = columnsOfKey(key, child, plan.table)
+    // The key finds rows its column's own comparison tells apart (a `NOCASE` parent's).
+    if (!compareAlike(column, parentColumn)) {
+      deletes.push({ table: child.id, kind: 'unknown' })
+      continue
+    }
     for (const change of changes) {
       if (change.kind !== 'delete') continue
-      const old = { [column]: change.old[parentColumn] ?? null }
-      deletes.push({ table, kind: 'delete', old, several: true })
+      const old = { [column.name]: change.old[parentColumn.name] ?? null }
+      deletes.push({ table: child.id, kind: 'delete', old, several: true })
     }
   }
   return deletes
@@ -103,6 +111,8 @@ function cascadeChanges(
   read: { of: Cascade[]; rows: unknown[][][] },
 ): Change[] {
   const changes: Change[] = []
+  /** The rows left without a parent, each once: several of its keys may lose theirs. */
+  const orphans = new Map<string, { table: Table; old: Row; keys: ForeignKey[] }>()
   const also = new Set(cascades.alsoWrites)
   const add = (tables: ReadonlySet<string>) => tables.forEach((table) => also.add(table))
   const walk = (of: Cascade[]) => {
@@ -117,26 +127,31 @@ function cascadeChanges(
       const { table, key, write } = cascade
       const images = read.rows[at]
       assert(images)
-      // A cascade read is found by its key's one column.
-      const { column } = key
-      assert(column !== undefined)
       for (const image of images) {
         const old = rowOf(table.columns.map((c, i) => [c.name, image[i] ?? null]))
         if (write === 'delete') changes.push({ table: table.id, kind: 'delete', old })
-        else {
-          const { [column]: _, ...kept } = old
-          changes.push({
-            table: table.id,
-            kind: 'update',
-            old,
-            new: key.onDelete === 'n' ? { ...kept, [column]: null } : kept,
-          })
-        }
+        else getOrCreate(orphans, JSON.stringify([table.id, image]), () => ({ table, old, keys: [] })).keys.push(key)
       }
     }
   }
   walk(cascades.of)
+  for (const { table, old, keys } of orphans.values())
+    changes.push({ table: table.id, kind: 'update', old, new: orphaned(table, old, keys) })
   return [...changes, ...unknownChanges(also)]
+}
+
+/** `old`, once the parents `keys` reference were deleted, as far as the keys tell: each is `NULL`, or its default, which
+ *  the catalog doesn't tell. */
+function orphaned(table: Table, old: Row, keys: ForeignKey[]): Row {
+  const kept = columnsKept(table, namesOf(keys))
+  if (!kept) return {}
+  const nulls = namesOf(keys.filter((key) => key.onDelete === 'n')).map((name): [string, null] => [name, null])
+  return rowOf([...kept.map((c): [string, unknown] => [c.name, old[c.name]]), ...nulls])
+}
+
+/** The columns of `keys`, each a key of one. */
+function namesOf(keys: ForeignKey[]): string[] {
+  return keys.flatMap((key) => key.column ?? [])
 }
 
 /** `plan`'s text with a column of each of `cascades` after its images (Postgres: `WritePlan.cascades`). */

@@ -1,9 +1,9 @@
-export { tablesChangedBy, alsoWrites, cascadesOf, WRITES_OF_ANY_KIND }
+export { tablesChangedBy, alsoWrites, cascadesOf, columnsOfKey, WRITES_OF_ANY_KIND }
 export type { Cascade }
 
 // What a write changes besides its own rows: what its table's triggers, rules and foreign key actions change, in turn.
 
-import { union, type ForeignKey, type Table, type Write, type Written, type Catalog } from './catalog.js'
+import { union, type Column, type ForeignKey, type Table, type Write, type Written, type Catalog } from './catalog.js'
 import { assert } from '../util/assert.js'
 import { quote } from './tree.js'
 import { HIDDEN_PREFIX, type TableSet } from './vocabulary.js'
@@ -129,6 +129,25 @@ function keyActions(table: Table, write: Write, assigned: string[] | undefined, 
 /** How many levels of cascades a delete reads: past them, a cycle of keys (a tree's) counts whole. */
 const CASCADE_DEPTH = 4
 
+/** The `COLLATE` a foreign key's column needs to compare with the one it references as the key does: under the parent's
+ *  collation, or under its own, which keeps its index of use, when both call the same strings equal. Postgres refuses to
+ *  compare two columns of different collations without one. */
+function collationOfKey(key: ForeignKey, child: Table, parent: Table): string {
+  const [column, parentColumn] = columnsOfKey(key, child, parent)
+  if (column.collation === parentColumn.collation) return ''
+  const own = column.deterministic && parentColumn.deterministic && column.fold === parentColumn.fold
+  const collation = own ? column.collation : parentColumn.collation
+  return collation === undefined ? '' : ` COLLATE ${collation}`
+}
+
+/** The column of a key of one column, and the one it references. */
+function columnsOfKey(key: ForeignKey, child: Table, parent: Table): [Column, Column] {
+  const column = key.column !== undefined && child.column.get(key.column)
+  const parentColumn = key.parentColumn !== undefined && parent.column.get(key.parentColumn)
+  assert(column && parentColumn)
+  return [column, parentColumn]
+}
+
 /** How a dialect writes the SQL of cascades: `rows`, the rows a key references among the deleted ones, `IN (…)` or
  *  `= …`, from their `column`; `read`, reading the images of a table's rows, named `alias`, `from` its rows. */
 type CascadeSql = {
@@ -161,7 +180,8 @@ function cascadesOf(
       continue
     }
     const alias = `"${HIDDEN_PREFIX}c${depth}"`
-    const from = `FROM ${child.sqlName} AS ${alias} WHERE ${alias}.${quote(key.column)} ${sql.rows(key.parentColumn)}`
+    const column = `${alias}.${quote(key.column)}${collationOfKey(key, child, table)}`
+    const from = `FROM ${child.sqlName} AS ${alias} WHERE ${column} ${sql.rows(key.parentColumn)}`
     const rows = (column: string) => `IN (SELECT ${alias}.${quote(column)} ${from})`
     const next =
       write === 'delete'

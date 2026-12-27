@@ -31,6 +31,7 @@ type CatalogRow = {
   searchPath: string[]
   serverVersion: number
   cOrdering: boolean
+  dotlessI: boolean
   functions: FunctionRow[]
   volatileFunctions: string[]
   setReturningFunctions: string[]
@@ -53,6 +54,8 @@ type CatalogRow = {
       baseSchema: string,
       baseName: string,
       typmod: number,
+      collationSchema: string | null,
+      locale: string | null,
     ][]
     primaryKey: string[] | null
     policies: string[] | null
@@ -113,7 +116,9 @@ select json_build_object(
   'schemas', (${USABLE_SCHEMAS}),
   'searchPath', current_schemas(false),
   'serverVersion', current_setting('server_version_num')::int,
-  'cOrdering', (select datlocprovider in ('c', 'b') and datcollate in ('C', 'POSIX') from pg_database where datname = current_database()),
+  'cOrdering', (select coalesce(to_jsonb(d) ->> 'datlocprovider', 'c') in ('c', 'b') and datcollate in ('C', 'POSIX')
+    from pg_database d where datname = current_database()),
+  'dotlessI', lower('I') <> 'i',
   'functions', (select coalesce(json_agg(json_build_object('name', p.proname, 'writing', ${WRITING},
       'defaults', pg_get_expr(p.proargdefaults, 0), 'argumentNames', p.proargnames, 'argumentModes', p.proargmodes,
       'inputCount', p.pronargs, 'variadic', p.provariadic <> 0, 'language', l.lanname,
@@ -144,11 +149,12 @@ select json_build_object(
     'columns', (select coalesce(json_agg(json_build_array(a.attname, t.typcategory, t.typname,
         quote_ident(tn.nspname) || '.' || quote_ident(t.typname), coalesce(co.collname, ''),
         coalesce(co.collisdeterministic, true), a.attgenerated <> '', bn.nspname, bt.typname,
-        case when t.typtype = 'd' then db.typmod else a.atttypmod end) order by a.attnum), '[]')
+        case when t.typtype = 'd' then db.typmod else a.atttypmod end, cn.nspname,
+        coalesce(to_jsonb(co) ->> 'colllocale', to_jsonb(co) ->> 'colliculocale', co.collctype)) order by a.attnum), '[]')
       from pg_attribute a join pg_type t on t.oid = a.atttypid join pg_namespace tn on tn.oid = t.typnamespace
       left join domain_bases db on db.oid = t.oid join pg_type bt on bt.oid = coalesce(db.base, t.oid)
       join pg_namespace bn on bn.oid = bt.typnamespace
-      left join pg_collation co on co.oid = a.attcollation
+      left join pg_collation co on co.oid = a.attcollation left join pg_namespace cn on cn.oid = co.collnamespace
       where a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped),
     'primaryKey', (select json_agg(a.attname order by k.ord) from pg_index i
       cross join unnest(i.indkey) with ordinality k(attnum, ord)
@@ -319,7 +325,7 @@ async function loadCatalog(query: (text: string) => Promise<string>): Promise<Ca
     },
   }
   for (const t of row.tables) {
-    const table = tableOf(t, row.cOrdering)
+    const table = tableOf(t, row)
     tables.set(table.id, table)
     getOrCreate(byName, t.name, () => []).push(table)
   }
@@ -384,22 +390,34 @@ function overloadsOf(functions: FunctionRow[]): {
   return { overloads, unreadDefaults }
 }
 
+function columnOf(row: CatalogRow['tables'][number]['columns'][number], database: CatalogRow): Column {
+  const [name, category, type, sqlType, collation, deterministic, generated, baseSchema, baseName, ...rest] = row
+  const [typmod, collationSchema, locale] = rest
+  const column: Column = {
+    name,
+    category,
+    type,
+    sqlType,
+    base: [baseSchema, baseName],
+    deterministic,
+    orderableText: ['C', 'POSIX', 'ucs_basic'].includes(collation) || (collation === 'default' && database.cOrdering),
+    generated,
+  }
+  // A `char(n)`'s modifier is `n` plus a 4-byte header.
+  if (baseName === 'bpchar' && typmod >= 4) column.charLength = typmod - 4
+  if (collationSchema !== null) column.collation = `${quote(collationSchema)}.${quote(collation)}`
+  // The database's own collation has no locale of its own; nor has a `json` column, whose members are of that collation.
+  if (locale === null ? database.dotlessI : DOTLESS_I_LOCALES.test(locale)) column.dotlessI = true
+  return column
+}
+
+/** The locales in which the lower case of `I` is `ı`: Turkish and Azerbaijani, and those glibc and Windows derive from
+ *  them. */
+const DOTLESS_I_LOCALES = /^(az|crh|ku|tr|tt|turkish)/i
+
 /** A table or view as the catalog query tells it, before what names other tables (`loadCatalog()`'s second pass). */
-function tableOf(t: CatalogRow['tables'][number], cOrdering: boolean): Table {
-  const columns = t.columns.map(
-    ([name, category, type, sqlType, collation, deterministic, generated, baseSchema, baseName, typmod]): Column => ({
-      name,
-      category,
-      type,
-      sqlType,
-      base: [baseSchema, baseName],
-      // A `char(n)`'s modifier is `n` plus a 4-byte header.
-      ...(baseName === 'bpchar' && typmod >= 4 ? { charLength: typmod - 4 } : {}),
-      deterministic,
-      orderableText: ['C', 'POSIX', 'ucs_basic'].includes(collation) || (collation === 'default' && cOrdering),
-      generated,
-    }),
-  )
+function tableOf(t: CatalogRow['tables'][number], database: CatalogRow): Table {
+  const columns = t.columns.map((column) => columnOf(column, database))
   /** Whether a `BEFORE` row trigger on `event` may change the row. */
   const changesRow = (event: number) =>
     (t.triggers ?? []).some(

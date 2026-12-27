@@ -855,10 +855,10 @@ class LiveDatabase {
     // A write that changed no row fired no row trigger and no foreign key action.
     if (plan.alsoWritesPerRow && rows.length === 0) return changes
     const read = cascaded && cascaded.rows.flat().length <= PRECISION_BUDGET ? cascaded : undefined
-    if (!read) return [...changes, ...cascadedDeletes(plan, changes), ...unknownChanges(plan.alsoWrites)]
+    if (!read) return [...changes, ...cascadedDeletes(plan, changes, catalog), ...unknownChanges(plan.alsoWrites)]
     // Only a plan with cascades reads them.
     assert(plan.cascades)
-    return [...changes, ...cascadeChanges(plan.cascades, read), ...cascadedDeletes(plan, changes, read.of)]
+    return [...changes, ...cascadeChanges(plan.cascades, read), ...cascadedDeletes(plan, changes, catalog, read.of)]
   }
 
   private announce(committed: Change[], generation: number): void {
