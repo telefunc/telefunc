@@ -161,8 +161,8 @@ class LiveRead {
     const oldMatches = oldTruth !== undefined && mayBeTrue(oldTruth)
     const newMatches = newTruth !== undefined && mayBeTrue(newTruth)
     if (!oldMatches && !newMatches) return undefined
-    if (old && now && unchanged(alias, old, now)) {
-      this.followKey(alias, old, now)
+    if (change.kind === 'update' && unchanged(alias, change)) {
+      this.followKey(alias, change)
       return undefined
     }
     return {
@@ -175,7 +175,7 @@ class LiveRead {
   }
 
   /** A row of the result stays in it under a new primary key, which the statement doesn't use. */
-  private followKey(alias: Alias, old: Row, now: Row): void {
+  private followKey(alias: Alias, { old, new: now }: Change & { kind: 'update' }): void {
     const { result } = this
     if (alias.role !== 'top' || !result || !wasInResult(result, alias, old)) return
     for (const { column, hidden } of alias.primaryKey) result.values(hidden).add(keyOf(now[column.name], column))
@@ -441,8 +441,9 @@ function seedKeys(text: string | null | undefined, column: Column): Set<string |
 }
 
 /** Nothing the statement uses changed. */
-function unchanged(alias: Alias, old: Row, now: Row): boolean {
+function unchanged(alias: Alias, { old, new: now, kept }: Change & { kind: 'update' }): boolean {
   for (const name of alias.referenced) {
+    if (kept?.includes(name)) continue
     const before = old[name]
     if (before === undefined || before !== now[name]) return false
   }

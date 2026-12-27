@@ -1,5 +1,16 @@
 export { isPgPool, isCursor, isSubmittable, AS_TEXT, RESERVATION }
-export type { PgClient, PgPool, PgQueryConfig, PgResult, PgResultClass, PgCallback, CheckedOut, Submittable, Cursor }
+export type {
+  PgClient,
+  PgPool,
+  PgQueryConfig,
+  PgResult,
+  PgResultClass,
+  PgQueryClass,
+  PgCallback,
+  CheckedOut,
+  Submittable,
+  Cursor,
+}
 
 // The parts of `pg` (node-postgres) used here, so that `pg` stays the app's dependency.
 
@@ -24,8 +35,16 @@ type PgResultClass = new (
   rowMode: 'array' | undefined,
   types: unknown,
 ) => PgResult & { addFields(fields: unknown[]): void; parseRow(row: unknown[]): unknown; addRow(row: unknown): void }
+/** `pg`'s class of the queries a client submits: a `row` event for each row, and `callback` once it ended. */
+type PgQueryClass = new (
+  config: PgQueryConfig,
+  callback: (err: Error | null, result: PgResult) => void,
+) => { on(event: 'row', listener: (row: unknown, result: PgResult) => void): unknown }
 type PgCallback = (err: Error | null, result?: PgResult | PgResult[]) => void
 type PgClient = {
+  constructor: Function & { Query?: PgQueryClass }
+  /** `pg.native`'s connection, which has every row of a result before it gives any. */
+  native?: unknown
   query: (...args: any[]) => any
   /** `end`: its connection closed. */
   on?(event: 'end', listener: () => void): unknown

@@ -4,11 +4,12 @@ import type { Rows } from '../../../core/vocabulary.js'
 import { runFollowUps, settleUnavailable } from '../../../engine/followUps.js'
 import type { AppStatement } from '../../../engine/statement.js'
 import { assert } from '../../../util/assert.js'
+import { hiddenNames, keepHiddenValues } from '../../hiddenColumns.js'
 import { sendWithBeforeCommit } from '../beforeCommit.js'
 import { closedConnection, failedOutdated, failureOf } from '../errors.js'
 import { answered, plannedToSend, sendUpToDate } from '../pgAsync.js'
 import { batchOf, type Batch } from './batch.js'
-import { oursOn, withoutHoles } from './ours.js'
+import { asText, oursOn, withoutHoles } from './ours.js'
 import { handlerOf, type Query, type Reserved, type Result } from './postgresJs.js'
 import { builtOf, copyEnd, copyResult, held, isCopyIn, takeHidden, textOf, type Known } from './query.js'
 import { runSteps } from './steps.js'
@@ -30,6 +31,8 @@ class RunningQuery {
    *  its transaction of ours. It goes back to the pool once our queries after the statement ended, unless it closed:
    *  postgres.js 3 would take it for an open one. */
   private reserved: Reserved | undefined
+  /** The values of the rows of a write that returns none to the app, up to `PRECISION_BUDGET` rows. */
+  private written: Rows | undefined
 
   constructor(query: Query, target: Target, planned: (statement: AppStatement) => void) {
     this.query = query
@@ -97,9 +100,9 @@ class RunningQuery {
 
   private async sendKnown(known: Known): Promise<void> {
     // As the app made it: the plan before may have rewritten it, and postgres.js 4 have built its text.
-    const { strings, args, tagged, built } = this.query
+    const { strings, args, tagged, built, forEachFn } = this.query
     const plan = () => {
-      Object.assign(this.query, { strings, args, tagged, built })
+      Object.assign(this.query, { strings, args, tagged, built, forEachFn })
       return rewritten(this.query, known, { ...this.target, connection: this.connection })
     }
     await sendUpToDate(async (sending) => {
@@ -107,8 +110,19 @@ class RunningQuery {
       if (toSend.kind === 'joined') return this.app.resolve(toSend.result as Result)
       const { statement } = toSend
       sending(statement)
+      if (!statement.returnsRows) this.takeEachRow(statement)
       await this.send(statement, () => statement)
     })
+  }
+
+  /** Takes each row of a write returning none to the app as it comes: postgres.js holds every row of a result. */
+  private takeEachRow(statement: AppStatement): void {
+    const { query } = this
+    const names = hiddenNames(statement)
+    this.written = []
+    query.forEachFn = (row: unknown) => {
+      this.written = keepHiddenValues([row], names, Boolean(query.isRaw), this.written)
+    }
   }
 
   /** A template with helpers, or a file: its text is known once it was sent. */
@@ -144,7 +158,9 @@ class RunningQuery {
       if (this.reserved) await copied
       return
     }
-    const followUps = runFollowUps(done.succeeded(takeHidden(this.query, result, done), result.command), this.ours())
+    let hidden: Rows | undefined = takeHidden(this.query, result, done)
+    if (!done.returnsRows) hidden = this.written && asText(this.written)
+    const followUps = runFollowUps(done.succeeded(hidden, result.command), this.ours())
     // A connection someone holds is released once they ended: the caller's may be as soon as it has the result.
     if (!shared) await followUps
     answered(done, result, copyResult)

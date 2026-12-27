@@ -1,6 +1,6 @@
 export { planWrite }
 
-import type { Catalog, Table } from '../../../core/catalog.js'
+import type { Catalog, Column, Table } from '../../../core/catalog.js'
 import { alsoWrites, cascadesOf } from '../../../core/effects.js'
 import { quote, walk, type Node } from '../../../core/tree.js'
 import { HIDDEN_PREFIX } from '../../../core/vocabulary.js'
@@ -58,8 +58,7 @@ function cascadesRead(table: Table, target: string, catalog: Catalog): WritePlan
   const cascades = cascadesOf(table, catalog, {
     rows: (column) => `= ${target}.${quote(column)}`,
     read: (child, alias, from) => {
-      const columns = child.columns.map((c) => `${alias}.${quote(c.name)}::text`)
-      return { text: `(SELECT json_agg(ARRAY[${columns.join(', ')}]) ${from})::text`, params: [] }
+      return { text: `(SELECT json_agg(${rowValues(child, alias)}) ${from})::text`, params: [] }
     },
   })
   return cascades?.of.length ? cascades : undefined
@@ -73,11 +72,33 @@ function imageSql(
   // A row an upsert inserted has no deleting transaction yet.
   if (image === 'inserted') return `(${target}.xmax::text = '0')::text`
   const source = image === 'old' ? old : target
-  const values = table.columns.map((column) => `${source}.${quote(column.name)}::text`)
-  // Typed: a table without columns gives an empty array.
-  const row = `to_json(ARRAY[${values.join(', ')}]::text[])::text`
+  const row = `to_json(${rowValues(table, source)})::text`
   // `NULL` for a row an upsert inserted: no row, which `IS NULL` can't tell from a row of `NULL`s.
   return image === 'old' && upsert ? `CASE WHEN ${old}.* IS DISTINCT FROM NULL THEN ${row} END` : row
+}
+
+/** The most bytes a value may take in its table, compressed, for an image to hold it. */
+const WIDE = 16_384
+
+/** The categories of types whose values are never wide (`Column.category`): numbers, booleans, dates, intervals, network
+ *  addresses, enums. */
+const NARROW = 'NBDTIE'
+
+/** An array of the values of `source`, a row of `table`, each as text: `false` for one past `WIDE`, unknown then
+ *  (`rowOf()`). Its size is known without reading it, while sending it back would take longer than the write. */
+function rowValues(table: Table, source: string): string {
+  const mayBeWide = (column: Column) => !NARROW.includes(column.category) && column.type !== 'uuid'
+  const valueOf = (column: Column) => `${source}.${quote(column.name)}`
+  // Typed: a table without columns gives an empty array.
+  if (!table.columns.some(mayBeWide))
+    return `ARRAY[${table.columns.map((c) => `${valueOf(c)}::text`).join(', ')}]::text[]`
+  const values = table.columns.map((column) => {
+    const value = `to_json(${valueOf(column)}::text)`
+    return mayBeWide(column)
+      ? `CASE WHEN pg_column_size(${valueOf(column)}) > ${WIDE} THEN 'false' ELSE ${value} END`
+      : value
+  })
+  return `ARRAY[${values.join(', ')}]::json[]`
 }
 
 /** The name of the old row in a write's `RETURNING`: `old`, unless `RETURNING WITH (OLD AS o)` names it `o`. */

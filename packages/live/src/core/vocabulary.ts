@@ -15,7 +15,8 @@ type Rows = (string | null)[][]
  *  (`performance.now()`) hold none it is about. */
 type Change = { since?: number } & (
   | { table: string; kind: 'insert'; new: Row }
-  | { table: string; kind: 'update'; old: Row; new: Row }
+  /** `kept`: the columns it left as they were whose values are unknown. */
+  | { table: string; kind: 'update'; old: Row; new: Row; kept?: string[] }
   /** `several`: every row matching `old` (the columns it has) may have been deleted, by a foreign key's cascade. */
   | { table: string; kind: 'delete'; old: Row; several?: true }
   /** Any row of `table` may have changed in any way; `*`: any table. */

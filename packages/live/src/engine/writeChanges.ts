@@ -63,7 +63,7 @@ function returnedChanges(plan: WritePlan, rows: Rows): Change[] {
     }
     assert(now)
     if (inserted) changes.push({ table: plan.table.id, kind: 'insert', new: now })
-    else changes.push({ table: plan.table.id, kind: 'update', old: old ?? assumedOld(now, plan), new: now })
+    else changes.push(updated(plan.table, plan.assigned, { old: old ?? assumedOld(now, plan), new: now }))
   }
   return changes
 }
@@ -90,6 +90,15 @@ function pairedChanges(plan: WritePlan, rows: Rows, before: Rows): Change[] {
   for (const remaining of olds.values())
     for (const old of remaining) changes.push({ table: table.id, kind: 'delete', old })
   return changes
+}
+
+/** An update assigning `assigned`, which left `rows` as they are. */
+function updated(table: Table, assigned: string[], rows: { old: Row; new: Row }): Change {
+  const update: Change = { table: table.id, kind: 'update', ...rows }
+  const isUnknown = (column: Column) => rows.new[column.name] === undefined
+  if (!table.columns.some(isUnknown)) return update
+  const kept = columnsKept(table, assigned)?.filter(isUnknown) ?? []
+  return { ...update, kept: kept.map((column) => column.name) }
 }
 
 /** The row before an `UPDATE`, as far as Postgres < 18 tells: the columns it kept as they were. */
@@ -165,7 +174,7 @@ function cascadeChanges(cascades: NonNullable<WritePlan['cascades']>, read: Read
   }
   walk(cascades.of)
   for (const { table, old, keys } of orphans.values())
-    changes.push({ table: table.id, kind: 'update', old, new: orphaned(table, old, keys) })
+    changes.push(updated(table, namesOf(keys), { old, new: orphaned(table, old, keys) }))
   return [...changes, ...unknownChanges(also)]
 }
 

@@ -20,11 +20,13 @@ import {
   RESERVATION,
   type PgCallback,
   type PgClient,
+  type PgQueryClass,
   type PgQueryConfig,
   type PgResult,
   type Submittable,
 } from './pg.js'
 import { isShareable, parsedFor, type SharedPgResult } from './sharedResult.js'
+import { sendWrite } from './writtenRows.js'
 
 /** The follow-up queries of ours a client still runs, one after the other; settles once they all ended. */
 const followingUp = new WeakMap<PgClient, Promise<void>>()
@@ -104,6 +106,9 @@ class CapturedClient {
   ): Promise<PgResult | PgResult[]> {
     const leads = statement.sharing?.kind === 'leads'
     const config = leads ? { ...queryConfig, rowMode: 'array' as const, types: AS_TEXT } : queryConfig
+    const { Query } = this.client.constructor
+    if (!statement.returnsRows && Query && !this.client.native)
+      return this.runWrite(statement, sent(config, statement), Query)
     const send = () => {
       const sending = this.send(sent(config, statement))
       // Queued on the client: what the caller sends next may be queued after it.
@@ -130,6 +135,16 @@ class CapturedClient {
     const shared: SharedPgResult = { result, types: this.client }
     answered(statement, shared, () => shared)
     return parsedFor(shared, queryConfig)
+  }
+
+  /** A write that returns no row to the app. */
+  private async runWrite(statement: AppStatement, config: PgQueryConfig, Query: PgQueryClass): Promise<PgResult> {
+    const send = () => sendWrite(statement, config, Query, this.send)
+    const { result, written } = await sendOrFail(statement, send, failureOf)
+    result.rows.length = 0
+    takeHiddenFields(result.fields, statement)
+    this.queueFollowUps(statement.succeeded(written, result.command))
+    return result
   }
 
   /** Loads the schema unless known, through this client. */

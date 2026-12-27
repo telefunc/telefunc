@@ -1647,6 +1647,28 @@ describe('a live read of a table and a child table of it', () => {
     await pglite.close()
   })
 
+  it('changes a column of a row with a wide document without sending the document back, whose reads stay fresh', async () => {
+    const pglite = await emptyPGlite()
+    // Random, so that Postgres can't compress it.
+    await pglite.exec(`create table t (id int primary key, flag boolean, doc text);
+      insert into t select 1, false, string_agg(md5(random()::text), '') from generate_series(1, 1000)`)
+    const query = pglite.query.bind(pglite)
+    let answer = 0
+    pglite.query = (async (text: string, ...rest: []) => {
+      const result = await query(text, ...rest)
+      if (text.startsWith('update')) answer = JSON.stringify(result.rows).length
+      return result
+    }) as typeof query
+    livePostgresOf(pglite, {})
+    const reads = await Promise.all(['doc', 'flag'].map((c) => watched(pglite, `select ${c} from t where id = 1`)))
+    await written(pglite, 'update t set flag = true where id = 1')
+    expect(reads.map((read) => read.stale())).toEqual([0, 1])
+    expect(answer).toBeLessThan(200)
+    await written(pglite, "update t set doc = doc || 'x' where id = 1")
+    expect(reads.map((read) => read.stale())).toEqual([1, 1])
+    await pglite.close()
+  })
+
   it('reads and writes a table as it is again once ROLLBACK TO undid a change of its columns', async () => {
     const pglite = await emptyPGlite()
     await pglite.exec(SCHEMA)
