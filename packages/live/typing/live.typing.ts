@@ -9,7 +9,7 @@ import postgres from '@prisma/orm-postgres/runtime'
 import { contractFromJson } from '@prisma/orm-postgres/static'
 import { defineContract as defineSqliteContract, sqlite3_39, sqliteDriver } from '@prisma/orm-sqlite/contract-builder'
 import sqlite from '@prisma/orm-sqlite/runtime'
-import { eq } from 'drizzle-orm'
+import { eq, relations } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import * as libsql from 'drizzle-orm/libsql'
 import { drizzle } from 'drizzle-orm/node-postgres'
@@ -73,9 +73,45 @@ async function drizzleReads() {
   same<typeof inTransaction, Live<{ id: number }[]>>(true)
   const inSavepoint = await db.transaction((tx) => tx.transaction((sp) => sp.selectDistinct().from(todos).live()))
   same<typeof inSavepoint, Live<Todo[]>>(true)
+  const prepared = await db.select({ id: todos.id }).from(todos).prepare('ids').live()
+  same<typeof prepared, Live<{ id: number }[]>>(true)
+  const count = await db.$count(todos, eq(todos.done, false)).live()
+  same<typeof count, Live<number>>(true)
+  const raw = await db.execute<{ id: number }>('SELECT id FROM todos').live()
+  same<typeof raw, Live<{ id: number }[]>>(true)
   const plain = await db.select().from(todos).where(eq(todos.done, false))
   same<typeof plain, Todo[]>(true)
   await db.insert(todos).values({ userId: 1, text: 'a', done: false })
+}
+
+// `db.query`, with the rows and relations each read asks for.
+const usersRelations = relations(users, ({ many }) => ({ todos: many(todos) }))
+const todosRelations = relations(todos, ({ one }) => ({
+  user: one(users, { fields: [todos.userId], references: [users.id] }),
+}))
+const rawRelational = drizzle({ client: pool, schema: { users, todos, usersRelations, todosRelations } })
+const relational = liveDrizzle(rawRelational)
+async function drizzleRelations() {
+  const [rawUsers, rawTodo, liveUsers, liveTodo, prepared, inTransaction] = await Promise.all([
+    rawRelational.query.users.findMany({ columns: { name: true }, with: { todos: { limit: 5 } } }),
+    rawRelational.query.todos.findFirst({ with: { user: true } }),
+    relational.query.users.findMany({ columns: { name: true }, with: { todos: { limit: 5 } } }).live(),
+    relational.query.todos.findFirst({ with: { user: true } }).live(),
+    relational.query.todos
+      .findFirst({ with: { user: true } })
+      .prepare('first')
+      .live(),
+    relational.transaction((tx) => tx.query.todos.findFirst({ with: { user: true } }).live()),
+  ])
+  same<typeof liveUsers, Live<typeof rawUsers>>(true)
+  same<(typeof liveUsers.data)[number]['todos'][number]['text'], string>(true)
+  same<typeof liveTodo, Live<typeof rawTodo>>(true)
+  same<typeof prepared, Live<typeof rawTodo>>(true)
+  same<typeof inTransaction, Live<typeof rawTodo>>(true)
+  // @ts-expect-error A relation the schema doesn't have.
+  relational.query.todos.findFirst({ with: { owner: true } })
+  // @ts-expect-error Without a schema, `db.query` has no tables.
+  db.query.todos
 }
 
 // ── Drizzle on SQLite: the same, with the driver's own result kind ──
@@ -98,6 +134,17 @@ const asyncSqlite = drizzleOnSqlite.liveDrizzle(rawAsyncSqlite)
 liveDrizzle(rawSyncSqlite)
 // @ts-expect-error On Postgres, `liveDrizzle()` comes from `@telefunc/live/drizzle/postgres`.
 drizzleOnSqlite.liveDrizzle(drizzle({ client: pool }))
+const sqliteSchema = {
+  sqliteUsers,
+  sqliteTodos,
+  sqliteUsersRelations: relations(sqliteUsers, ({ many }) => ({ todos: many(sqliteTodos) })),
+  sqliteTodosRelations: relations(sqliteTodos, ({ one }) => ({
+    user: one(sqliteUsers, { fields: [sqliteTodos.userId], references: [sqliteUsers.id] }),
+  })),
+}
+declare const rawSyncRelational: BetterSQLite3Database<typeof sqliteSchema> & { $client: unknown }
+const syncRelational = drizzleOnSqlite.liveDrizzle(rawSyncRelational)
+const asyncRelational = drizzleOnSqlite.liveDrizzle(libsql.drizzle('file:app.db', { schema: sqliteSchema }))
 async function drizzleSqliteReads() {
   const all = await syncSqlite.select().from(sqliteTodos).live()
   same<typeof all, Live<SqliteTodo[]>>(true)
@@ -114,6 +161,21 @@ async function drizzleSqliteReads() {
   const open = asyncSqlite.$with('open').as(asyncSqlite.select().from(sqliteTodos))
   const fromCte = await asyncSqlite.with(open).select({ id: open.id }).from(open).live()
   same<typeof fromCte, Live<{ id: number }[]>>(true)
+  const prepared = await syncSqlite.select({ id: sqliteTodos.id }).from(sqliteTodos).prepare().live()
+  same<typeof prepared, Live<{ id: number }[]>>(true)
+  const count = await syncSqlite.$count(sqliteTodos).live()
+  same<typeof count, Live<number>>(true)
+  const raw = await asyncSqlite.all<{ id: number }>('SELECT id FROM todos').live()
+  same<typeof raw, Live<{ id: number }[]>>(true)
+  // @ts-expect-error A sync driver returns the rows themselves.
+  syncSqlite.all<{ id: number }>('SELECT id FROM todos').live()
+  const [rawUsers, syncUsers, asyncUser] = await Promise.all([
+    rawSyncRelational.query.sqliteUsers.findMany({ with: { todos: true } }),
+    syncRelational.query.sqliteUsers.findMany({ with: { todos: true } }).live(),
+    asyncRelational.query.sqliteUsers.findFirst({ with: { todos: true } }).live(),
+  ])
+  same<typeof syncUsers, Live<typeof rawUsers>>(true)
+  same<typeof asyncUser, Live<(typeof rawUsers)[number] | undefined>>(true)
   // A transaction returns what the unwrapped database's does: its callback's result, at once on a sync driver.
   const syncTransaction = syncSqlite.transaction((tx) => tx.select().from(sqliteTodos).all())
   same<typeof syncTransaction, SqliteTodo[]>(true)

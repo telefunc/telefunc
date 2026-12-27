@@ -6,11 +6,11 @@ export type { Live } from '../live/live.js'
 import { assertUsage } from '../util/assert.js'
 import { isSqliteClient, liveSqliteOf } from '../drivers/sqlite.js'
 import type { LiveOptions } from '../engine/liveDatabase.js'
-import type { SqliteDrizzle, WithLiveSqliteSelects } from './drizzle.types.js'
-import { withLiveSelects } from './drizzleLive.js'
+import type { SqliteDrizzle, WithLiveSqliteReads } from './drizzle.types.js'
+import { addLive, withLiveReads } from './drizzleLive.js'
 
-/** The database `liveDrizzle()` returns: the same, with `.live()` at the end of its select chains. */
-type LiveDrizzle<TDb extends SqliteDrizzle> = WithLiveSqliteSelects<
+/** The database `liveDrizzle()` returns: the same, with `.live()` at the end of its reads. */
+type LiveDrizzle<TDb extends SqliteDrizzle> = WithLiveSqliteReads<
   TDb,
   TDb extends SqliteDrizzle<infer Kind> ? Kind : never,
   TDb extends SqliteDrizzle<any, infer RunResult> ? RunResult : never
@@ -33,6 +33,9 @@ function liveDrizzle(db: SqliteDrizzle, options: LiveOptions = {}): object {
     "liveDrizzle() takes a Drizzle database on better-sqlite3, bun:sqlite, local libSQL or D1, e.g. liveDrizzle(drizzle({ client: new Database('app.db') })). On Postgres, import liveDrizzle from '@telefunc/live/drizzle/postgres'.",
   )
   liveSqliteOf(db.$client, options)
-  withLiveSelects(db)
+  withLiveReads(db)
+  // A sync driver returns the rows themselves.
+  const raw = db.all('SELECT 1')
+  if (!Array.isArray(raw)) addLive(raw)
   return db
 }

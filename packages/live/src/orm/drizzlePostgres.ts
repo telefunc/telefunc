@@ -6,11 +6,11 @@ export type { Live } from '../live/live.js'
 import { assertUsage } from '../util/assert.js'
 import { isPostgresClient, livePostgresOf } from '../drivers/postgres.js'
 import type { LiveOptions } from '../engine/liveDatabase.js'
-import type { PostgresDrizzle, WithLiveSelects } from './drizzle.types.js'
-import { withLiveSelects } from './drizzleLive.js'
+import type { PostgresDrizzle, WithLiveReads } from './drizzle.types.js'
+import { addLive, withLiveReads } from './drizzleLive.js'
 
-/** The database `liveDrizzle()` returns: the same, with `.live()` at the end of its select chains. */
-type LiveDrizzle<TDb extends PostgresDrizzle> = WithLiveSelects<TDb>
+/** The database `liveDrizzle()` returns: the same, with `.live()` at the end of its reads. */
+type LiveDrizzle<TDb extends PostgresDrizzle> = WithLiveReads<TDb>
 
 /**
  * Lets a read of `db` end with `.live()`: the client fetches it again when a committed write changes what it read.
@@ -29,6 +29,12 @@ function liveDrizzle(db: PostgresDrizzle, options: LiveOptions = {}): object {
     "liveDrizzle() takes a Drizzle database on node-postgres, postgres.js or PGlite, e.g. liveDrizzle(drizzle({ client: pool })). On SQLite, import liveDrizzle from '@telefunc/live/drizzle/sqlite'.",
   )
   livePostgresOf(db.$client, options)
-  withLiveSelects(db)
+  withLiveReads(db)
+  addLive(db.execute('SELECT 1'), rowsOf)
   return db
+}
+
+/** The rows `execute()` gives: postgres.js's own array, or the `rows` of a node-postgres or PGlite result. */
+function rowsOf(result: unknown): unknown {
+  return Array.isArray(result) ? result : (result as { rows: unknown[] }).rows
 }
