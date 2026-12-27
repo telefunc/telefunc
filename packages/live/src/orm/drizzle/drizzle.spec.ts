@@ -80,7 +80,10 @@ const schema = {
 test('on SQLite, on a driver that answers at once', async () => {
   const client = new Database(':memory:')
   client.exec(LISTS)
-  const db = liveDrizzleSqlite(drizzleBetterSqlite3({ client, schema }))
+  const sent: string[] = []
+  const logger = { logQuery: (text: string) => sent.push(text) }
+  const db = liveDrizzleSqlite(drizzleBetterSqlite3({ client, schema, logger }))
+  expect(sent).toEqual([])
   const ofList = db
     .select()
     .from(todos)

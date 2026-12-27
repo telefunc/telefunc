@@ -5,6 +5,7 @@ export type { Live } from '../../live/live.js'
 export type { LiveSqliteSelect } from './types.js'
 
 import { assertUsage } from '../../util/assert.js'
+import { isD1 } from '../../drivers/sqlite/d1/api.js'
 import { isSqliteClient, liveSqliteOf } from '../../drivers/sqlite/liveSqlite.js'
 import type { LiveOptions } from '../../engine/liveDatabase.js'
 import type { SqliteDrizzle, WithLiveSqliteReads } from './types.js'
@@ -35,8 +36,7 @@ function liveDrizzle(db: SqliteDrizzle, options: LiveOptions = {}): object {
   )
   liveSqliteOf(db.$client, options)
   withLiveReads(db)
-  // A sync driver returns the rows themselves.
-  const raw = db.all('SELECT 1')
-  if (!Array.isArray(raw)) addLive(raw)
+  // A sync driver runs raw SQL at once and returns the rows themselves.
+  if (isD1(db.$client)) addLive(db.all('SELECT 1'))
   return db
 }
