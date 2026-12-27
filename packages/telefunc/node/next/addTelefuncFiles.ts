@@ -14,9 +14,9 @@ setTelefuncFiles(${telefuncFiles});
 }
 
 const SERVERS = ['telefunc/node', 'telefunc/bun', 'telefunc/deno', 'telefunc/cloudflare']
-const SERVE_IMPORT_RE = /\bserve\b|\*\s*as\b/
+const SERVE_IMPORT_RE = /\bserve\b|\*\s*(as|from)\b/
 
-/** Whether the module imports `Telefunc` (`telefunc/node`, ...) or `serve` (`telefunc`). */
+/** Whether the module imports, or re-exports, `Telefunc` (`telefunc/node`, ...) or `serve` (`telefunc`). */
 async function servesTelefunctions(code: string, id: string): Promise<boolean> {
   if (!code.includes('telefunc')) return false
   const module = await parseModule(code, id)
