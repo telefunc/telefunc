@@ -211,7 +211,7 @@ export async function onOpenDoc(docId: string) {
 }
 ```
 
-Your server runs `read` before it sends changes to the page, and `edit` before it applies a change the page made. So it also stops someone who loses access while they have the document open.
+Your telefunction checks who may open the document. From then on, your server runs `read` before it sends changes to the page, and `edit` before it applies a change the page made. So it also stops someone who loses access while they have the document open.
 
 When a function returns `false`, the change is dropped and the document closes on that page: it emits `destroy`. Call your telefunction again to open it with the current permissions.
 

@@ -54,10 +54,13 @@ class DocPage {
 
   private async sendAllowed(read: Rule): Promise<void> {
     this.isAskingToRead = true
-    while (this.unsent.length > 0 && (await this.isAllowed(read))) {
+    while (this.unsent.length > 0) {
+      // What arrives while the rule runs waits for its next run
       const messages = this.unsent
       this.unsent = []
-      for (const message of messages) void this.deliver(message)
+      if (await this.isAllowed(read)) {
+        for (const message of messages) void this.deliver(message)
+      }
     }
     this.isAskingToRead = false
   }
@@ -86,7 +89,6 @@ class DocPage {
       }
     }
     this.isRefused = true
-    this.unsent = []
     return false
   }
 }
