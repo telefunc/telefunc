@@ -101,7 +101,7 @@ class LiveReads {
     const running =
       (reserved && !asksRole && this.kept(reserved, session)) || this.started(plan.shape, sql, live, { key, session })
     const { read, lead } = running
-    const { liveText, liveValues, shape } = plan
+    const { liveText, liveValues } = plan
     let asked: FollowUp | undefined
     if (asksRole) asked = this.schema.roleQuery(session)
     // The read planned again once it answered replaces this one.
@@ -109,18 +109,14 @@ class LiveReads {
       running.failed()
       asked?.done(rows)
     }
-    let hiddenColumns = 0
-    if (liveText) hiddenColumns = shape.hiddenColumns.length
     return {
       text: liveText ?? sql.text,
       ...(liveText && liveValues && { values: liveValues.map((i) => sql.values[i]) }),
-      hiddenColumns,
+      hiddenColumns: hiddenColumnsOf(plan),
       returnsRows: true,
       succeeded: (hiddenRows) => {
         applyPlan(plan, session)
-        const isBounded = liveText && hiddenRows && hiddenRows.length <= PRECISION_BUDGET
-        if (!isBounded) return this.resolve(running, undefined, sql, session)
-        return this.resolve(running, hiddenRows, sql, session)
+        return this.resolve(running, rowsKept(plan, hiddenRows), sql, session)
       },
       failed: (how) => {
         running.failed()
@@ -300,4 +296,16 @@ function keepsSession(plan: ReadPlan, session: ConnectionSession): boolean {
 function followsUp({ read }: WatchedRead): boolean {
   const { state, operandQuery } = read.shape
   return state !== undefined || (operandQuery !== undefined && read.operands === undefined)
+}
+
+/** How many hidden columns `plan`'s rows carry: none when it's sent as written. */
+function hiddenColumnsOf({ liveText, shape }: ReadPlan): number {
+  if (!liveText) return 0
+  return shape.hiddenColumns.length
+}
+
+/** The hidden columns' `rows`, as far as a read keeps them: unknown when it's sent as written, or past the budget. */
+function rowsKept({ liveText }: ReadPlan, rows: Rows | undefined): Rows | undefined {
+  if (!liveText || !rows || rows.length > PRECISION_BUDGET) return undefined
+  return rows
 }

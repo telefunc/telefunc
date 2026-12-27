@@ -167,8 +167,8 @@ class HiddenColumns {
   join({ column, partner, partnerColumn }: ScopedJoin): Join {
     if (partner.role !== 'top') return { column, partnerColumn, hidden: undefined, seed: undefined }
     const hidden = this.of(partner, partnerColumn)
-    const routes = partner.routes.filter((route) => !route.derived && !partner.isView)
-    if (routes.length === 0) return { column, partnerColumn, hidden, seed: undefined }
+    const routes = partner.routes.filter((route) => !route.derived)
+    if (partner.isView || routes.length === 0) return { column, partnerColumn, hidden, seed: undefined }
     const seed = this.add(seedOf(partner, partnerColumn, routes, this.read))
     this.seeds.add(seed)
     return { column, partnerColumn, hidden, seed }

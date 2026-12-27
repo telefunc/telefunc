@@ -32,10 +32,15 @@ type CatalogRow = {
  *  `pragma_table_list` gives such a view no columns (`ncol`), nor a virtual table whose module isn't loaded. */
 const TABLES = `json((with listed as materialized (select name, type, ncol from pragma_table_list where schema = 'main')
   select json_group_array(json_object('name', m.name, 'type', l.type, 'sql', m.sql,
-    'columns', json(case when l.ncol = 0 then '[]' else (select json_group_array(json_array(c.name, c.type, c.pk, c.hidden, c."notnull")) from pragma_table_xinfo(m.name) c where c.hidden <> 1) end),
-    'keys', json((select json_group_array(json_array(f.id, f."table", f."from", f."to", f.on_update, f.on_delete)) from pragma_foreign_key_list(m.name) f))))
+    'columns', json(case when l.ncol = 0 then '[]' else (
+      select json_group_array(json_array(c.name, c.type, c.pk, c.hidden, c."notnull"))
+      from pragma_table_xinfo(m.name) c where c.hidden <> 1) end),
+    'keys', json((
+      select json_group_array(json_array(f.id, f."table", f."from", f."to", f.on_update, f.on_delete))
+      from pragma_foreign_key_list(m.name) f))))
   from sqlite_schema m join listed l on l.name = m.name
-  where m.type in ('table', 'view') and m.name not like 'sqlite\\_%' escape '\\' and m.name not like '\\_cf\\_%' escape '\\'))`
+  where m.type in ('table', 'view')
+    and m.name not like 'sqlite\\_%' escape '\\' and m.name not like '\\_cf\\_%' escape '\\'))`
 
 /** What `pragma_database_list` and `pragma_function_list` tell. */
 const INTROSPECTED = {

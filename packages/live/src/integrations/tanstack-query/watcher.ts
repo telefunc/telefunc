@@ -1,4 +1,5 @@
 export { watcherOf }
+export type { Watcher }
 
 import type { Query, QueryClient } from '@tanstack/query-core'
 import { processWide } from '../../util/processWide.js'

@@ -203,10 +203,10 @@ function cascadesOf(
     const from = `FROM ${child.sqlName} AS ${alias} WHERE ${column} ${sql.rows(key.parentColumn)}`
     const rows = (column: string) => `IN (SELECT ${alias}.${quote(column)} ${from})`
     const next = cascadesPast(child, write, rows)
-    let unread: Written[] | 'all' = [[child.id, write]]
+    let toldWhole: Written[] | 'all' = [[child.id, write]]
     // The rows a first-level `CASCADE` deletes are found by key, unread (`cascadedDeletes()`).
-    if (depth === 1 && write === 'delete') unread = sideEffects(child, 'delete')
-    const whole = named(unread)
+    if (depth === 1 && write === 'delete') toldWhole = sideEffects(child, 'delete')
+    const whole = named(toldWhole)
     if (!next?.alsoWrites || !whole) return undefined
     const reach = [child.id, ...next.of.flatMap((c) => c.reach)]
     of.push({

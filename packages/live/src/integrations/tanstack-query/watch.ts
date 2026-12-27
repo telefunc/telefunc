@@ -10,7 +10,7 @@ import { firstAnswer } from '../../live/firstAnswer.js'
 import type { Live } from '../../live/live.js'
 import { assertUsage } from '../../util/assert.js'
 import { isStatic, isWatched, pageOf, queryOf, refetchAfterHydration, WATCH_FN, type WatchFn } from './queries.js'
-import { watcherOf } from './watcher.js'
+import { watcherOf, type Watcher } from './watcher.js'
 
 /**
  * Makes a TanStack Query `queryFn` of a telefunction returning a `Live`: TanStack Query fetches the query again each
@@ -51,7 +51,7 @@ function watch<T>(telefunction: (...args: any[]) => Promise<Live<T>>, ...args: u
       "watch() can't keep a query with `staleTime: 'static'` up to date: TanStack Query never refetches it. Give the query a `staleTime` in milliseconds, e.g. `staleTime: Infinity`.",
     )
     const isBrowser = typeof window !== 'undefined'
-    let watcher: ReturnType<typeof watcherOf> | undefined
+    let watcher: Watcher | undefined
     if (isBrowser) watcher = watcherOf(context.client)
     // TanStack Query refetches the query with its own `queryFn`, which must be a `watch()`.
     assertUsage(

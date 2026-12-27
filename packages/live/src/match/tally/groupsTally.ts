@@ -113,8 +113,8 @@ class GroupsTally implements Tally {
     const { shown } = group
     const { groupBy, having, outputs, otherAggregates, otherColumns } = this.shape
     const isThere = groupBy.length === 0 || group.kept.some((kept) => kept.hasRow())
-    let present = presenceOf(group.rows)
-    if (isThere) present = TRUE
+    let present = TRUE
+    if (!isThere) present = presenceOf(group.rows)
     for (const test of having) present = and(present, this.holds(test, group))
     if (!shown) return mayBeTrue(present)
     if (!isTrue(present) || group.isVaried || otherColumns || (moved && otherAggregates)) return true

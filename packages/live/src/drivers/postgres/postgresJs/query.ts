@@ -47,12 +47,15 @@ function copyEnd(stream: Writable, statement: AppStatement, rows: ReturnType<typ
   return new Promise((ended) => {
     stream.once('finish', () => ended(runFollowUps(statement.succeeded(undefined), rows)))
     stream.once('close', () => {
-      let failure: Failure = 'refused'
-      if (closedConnection(stream.errored)) failure = 'unanswered'
-      if (!stream.writableFinished) settleUnavailable(statement.failed(failure))
+      if (!stream.writableFinished) settleUnavailable(statement.failed(copyFailure(stream)))
       ended()
     })
   })
+}
+
+function copyFailure({ errored }: Writable): Failure {
+  if (closedConnection(errored)) return 'unanswered'
+  return 'refused'
 }
 
 /** postgres.js looks for a cancel once a statement reaches it. */

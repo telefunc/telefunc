@@ -36,9 +36,11 @@ function casingOf(locale: string, provider: string | null, { encoding }: Catalog
   // Other encodings change each byte's case.
   if (encoding !== 'UTF8') return undefined
   const isIcu = provider === 'i'
-  // Not every C library has them.
-  if (TURKISH.test(locale) && !isIcu) return undefined
-  if (TURKISH.test(locale)) return 'tr'
+  if (TURKISH.test(locale)) {
+    // Not every C library has its letters.
+    if (!isIcu) return undefined
+    return 'tr'
+  }
   if (LITHUANIAN.test(locale) && isIcu) return 'lt'
   return 'en'
 }

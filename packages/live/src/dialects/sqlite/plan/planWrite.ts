@@ -88,8 +88,6 @@ function widenedWrite(statement: Ast, text: string, table: Table, catalog: Catal
   let appended = ` RETURNING ${image}`
   if (hadReturning) appended = `, ${image}`
   const sent = SQLITE.bindParams(SQLITE.insertAt(text, SQLITE.statementEnd(text), appended))
-  let row: 'new' | 'old' = 'new'
-  if (written === 'delete') row = 'old'
   let cut: PositionalWrite | undefined
   return {
     kind: 'write',
@@ -98,7 +96,7 @@ function widenedWrite(statement: Ast, text: string, table: Table, catalog: Catal
     text: sent.text,
     params: sent.params,
     hadReturning,
-    images: [row],
+    images: imagesOf(written),
     assigned,
     alsoWrites: also,
     alsoWritesPerRow: true,
@@ -108,6 +106,12 @@ function widenedWrite(statement: Ast, text: string, table: Table, catalog: Catal
     ...(update && { conflictTarget: conflictTargetOf(write) }),
     ...(cascades && cascades.of.length > 0 && { cascades }),
   }
+}
+
+/** The image of its rows a write returns: a delete's old row, the new row of others. */
+function imagesOf(write: WritePlan['statement']): WritePlan['images'] {
+  if (write === 'delete') return ['old']
+  return ['new']
 }
 
 /** The columns an `UPDATE`'s `SET`, or an upsert's, assigns; `undefined` when one isn't named. */
