@@ -122,15 +122,16 @@ async function preloadBundledEntry(): Promise<void> {
   }
 }
 
-/** Vite has two module runners, each with its own copy of the app's modules: the environment's, and `ssrLoadModule()`'s,
- *  which Vite creates once it's called. Telefunctions run in the framework's: SvelteKit 3 and React Router 8 never call
- *  `ssrLoadModule()`, while Vike does. */
+/** Vite has two module runners, each with its own copy of the app's modules: the environment's, which SvelteKit 3 and
+ *  React Router 8 use, and `ssrLoadModule()`'s, which Vite creates once it's called, as Vike does. Telefunctions run in
+ *  the framework's. */
 async function loadDevEntry(viteDevServer: ViteDevServer & { _ssrCompatModuleRunner?: object }): Promise<unknown> {
   const { ssr } = viteDevServer.environments
-  if (viteDevServer._ssrCompatModuleRunner || !isRunnableDevEnvironment(ssr)) {
-    return await viteDevServer.ssrLoadModule(VIRTUAL_FILE_ENTRY_ID, { fixStacktrace: true })
+  const isEnvironmentRunnerUsed = isRunnableDevEnvironment(ssr) && ssr.runner.evaluatedModules.idToModuleMap.size > 0
+  if (isEnvironmentRunnerUsed && !viteDevServer._ssrCompatModuleRunner) {
+    return await ssr.runner.import(VIRTUAL_FILE_ENTRY_ID)
   }
-  return await ssr.runner.import(VIRTUAL_FILE_ENTRY_ID)
+  return await viteDevServer.ssrLoadModule(VIRTUAL_FILE_ENTRY_ID, { fixStacktrace: true })
 }
 
 function assertViteEntry(moduleExports: unknown, viteProvider: string): ViteEntry {
