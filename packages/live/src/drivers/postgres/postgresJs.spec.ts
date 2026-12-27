@@ -408,7 +408,7 @@ it('refetches only the reads of the rows a write with helpers wrote', async () =
 
 it("gives a client's `transform.row` the app's rows, as written, and tells its writes", async () => {
   const { url, stop } = await servedPGlite('create table t (id int primary key, x int); insert into t values (1, 0)')
-  const from = (row: { id: number; x: number }) => Object.freeze([row.id.toFixed(), row.x])
+  const from = (row: Record<string, number>) => Object.freeze([String(row.id), row.x])
   const sql = postgres(url, { max: 1, onnotice: () => {}, fetch_types: false, transform: { row: { from } } })
   livePostgresOf(sql, {})
   const { sent, stale } = await liveRead(() => sql`select id, x from t where id = 1`)
