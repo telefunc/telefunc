@@ -3,7 +3,7 @@ import { ConfigWhereServer } from '../../components'
 
 **Environment**: server.
 
-The most a browser may send at once: the arguments of one call, or one message on a <Link href="/channel">channel</Link> or in a <Link href="/room">room</Link>. Telefunc refuses anything larger before it reads it.
+The most a browser may send at once: the arguments of one call, or one message on a <Link href="/channel">channel</Link> or in a <Link href="/room">room</Link>. Telefunc refuses anything larger before it parses it.
 
 ```ts
 // Environment: server
@@ -13,7 +13,7 @@ import { config } from 'telefunc'
 config.maxPayloadSize = '1m'
 ```
 
-Set it on public apps, because reading a very large message keeps your server busy for everyone else. The size is a number of bytes, or a text such as `'64k'` or `'1m'`.
+Set it on public apps, because parsing a very large message keeps your server busy for everyone else. The size is a number of bytes, or a text such as `'64k'` or `'1m'`.
 
 <Link href="/file-upload">Files</Link> and streams don't count: they arrive in small parts while your function reads them.
 
