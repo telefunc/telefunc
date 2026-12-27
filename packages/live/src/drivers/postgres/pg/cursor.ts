@@ -36,11 +36,11 @@ class CapturedCursor {
   /** The rows Postgres returned: when the app's statement returns none (`readsOurs`), one for each row it wrote. */
   private returned = 0
   /** The reads asked before the statement was planned: asked of `pg` once it tells how many rows each gets at once. */
-  private unplanned: (() => void)[] = []
+  private readonly unplanned: (() => void)[] = []
   /** The reads asked whose rows haven't come, and the closes asked after them before the cursor was sent or while they
    *  read a write to its end: one close is sent once their rows came. */
   private reading = 0
-  private closesAfterReads: ((err?: Error) => void)[] = []
+  private readonly closesAfterReads: ((err?: Error) => void)[] = []
 
   constructor(cursor: Cursor, observer: Observer, queueFollowUps: (followUps: FollowUp[]) => void) {
     const { promise, resolve } = Promise.withResolvers<void>()

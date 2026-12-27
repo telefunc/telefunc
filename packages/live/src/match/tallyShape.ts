@@ -238,7 +238,7 @@ function havingOf(select: Node, counted: Counted, operands: Operands): Compariso
     const expr = conjunct.A_Expr
     const operator = expr?.kind === 'AEXPR_OP' ? names(expr.name)[0] : undefined
     const aggregate = expr && (aggregateOf(expr.lexpr, counted) ?? sumOf(expr.lexpr, counted))
-    if (!aggregate || operator === undefined || !(operator in COMPARISONS) || !isOperand(expr.rexpr)) return undefined
+    if (!aggregate || operator === undefined || !COMPARISONS.has(operator) || !isOperand(expr.rexpr)) return undefined
     const as = typeOf(aggregate, counted.columns)
     const operand = operands.of(expr.rexpr, { as, form: 'computed' })
     if (operand === undefined) return undefined

@@ -40,5 +40,5 @@ const liveReplacer: ReplacerType<LiveContract, ServerReplacerContext> = {
 if (!config.extensions.some((extension) => extension.name === EXTENSION_NAME))
   config.extensions.push({
     name: EXTENSION_NAME,
-    responseTypes: [liveReplacer as ReplacerType<TypeContract, ServerReplacerContext>],
+    responseTypes: [liveReplacer],
   })

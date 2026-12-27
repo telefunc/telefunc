@@ -134,7 +134,7 @@ function queryOf(client: QueryClient, queryKey: QueryKey, queryFn: unknown): Que
 /** The page a `queryFn` was called for, and the argument that asks for it, if any. */
 function pageOf(context: QueryFunctionContext<QueryKey, any>): { page: Page; param: [] | [unknown] } {
   // Set for an infinite query only.
-  if (context.direction === undefined) return { page: ONLY_PAGE, param: [] }
+  if (!('pageParam' in context)) return { page: ONLY_PAGE, param: [] }
   const { pageParam } = context
   return { page: pageWith(pageParam), param: [pageParam] }
 }

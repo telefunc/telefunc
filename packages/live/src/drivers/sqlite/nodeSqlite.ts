@@ -172,7 +172,9 @@ function locationOf(path: string): string {
   const absolute = resolve(path)
   try {
     return realpathSync(absolute)
-  } catch {}
+  } catch {
+    // Not created yet.
+  }
   try {
     return join(realpathSync(dirname(absolute)), basename(absolute))
   } catch {

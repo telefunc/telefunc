@@ -213,9 +213,9 @@ async function kyselyReads() {
   same<typeof inTransaction, Live<{ id: number }[]>>(true)
   // @ts-expect-error `.live()` on a Kysely that `liveKysely()` didn't wrap.
   await unwrappedKdb.selectFrom('todos').selectAll().live()
-  // @ts-expect-error
+  // @ts-expect-error Nor its `executeTakeFirst()`.
   await unwrappedKdb.selectFrom('todos').selectAll().live.executeTakeFirst()
-  // @ts-expect-error
+  // @ts-expect-error Nor raw SQL.
   await sql<{ id: number }>`select id from todos`.live(unwrappedKdb)
 }
 
@@ -332,8 +332,8 @@ async function prismaOtherReads() {
   const prepared = await liveNotes.transaction((tx) => statement.live(tx, { id: 1 }))
   same<typeof prepared, Live<{ id: number; todoId: number; text: string } | null>>(true)
   // @ts-expect-error A field the model doesn't have.
-  live.Todo.live.first({ title: 'a' })
-  // @ts-expect-error
+  void live.Todo.live.first({ title: 'a' })
+  // @ts-expect-error Groups are ordered by what they group by.
   live.Note.groupBy('todoId').orderBy((note) => note.text.asc())
 }
 const unwrappedPrisma = postgres({ contract: contractFromJson({}), pg: pool })

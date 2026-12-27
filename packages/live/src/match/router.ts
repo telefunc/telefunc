@@ -88,18 +88,8 @@ class Router {
 
   private readsReachedBy(change: Change): Set<LiveRead> {
     const reached = new Set(this.everyTable)
-    const add = (set: Set<LiveRead> | undefined) => set?.forEach((read) => reached.add(read))
     const indexes = change.table === '*' ? [...this.tables.values()] : [this.tables.get(change.table)]
-    for (const index of indexes) {
-      if (!index) continue
-      add(index.unrouted)
-      for (const [column, byValue] of index.byColumn) {
-        const keys = rowsOf(change).map((row) => keyOf(row[column.name], column))
-        // An unknown value may be any of them; a `NULL` is none of them.
-        if (keys.length === 0 || keys.includes(undefined)) byValue.forEach(add)
-        else for (const key of keys) if (typeof key === 'string') add(byValue.get(key))
-      }
-    }
+    for (const index of indexes) if (index) addReached(index, change, reached)
     return reached
   }
 
@@ -145,6 +135,20 @@ class Router {
     for (const [column, byValue] of index.byColumn) if (byValue.size === 0) index.byColumn.delete(column)
     if (index.unrouted.size === 0 && index.byColumn.size === 0) this.tables.delete(table)
   }
+}
+
+function addReached({ unrouted, byColumn }: TableIndex, change: Change, reached: Set<LiveRead>): void {
+  for (const read of unrouted) reached.add(read)
+  for (const [column, byValue] of byColumn)
+    for (const reads of readsOfValues(change, column, byValue)) for (const read of reads) reached.add(read)
+}
+
+/** The reads of `byValue` that require a value of `column` the changed row had or has. */
+function readsOfValues(change: Change, column: Column, byValue: Map<string, Set<LiveRead>>): Iterable<Set<LiveRead>> {
+  const keys = rowsOf(change).map((row) => keyOf(row[column.name], column))
+  // An unknown value may be any of them; a `NULL` is none of them.
+  if (keys.length === 0 || keys.includes(undefined)) return byValue.values()
+  return keys.filter((key) => typeof key === 'string').flatMap((key) => byValue.get(key) ?? [])
 }
 
 function rowsOf(change: Change): Row[] {

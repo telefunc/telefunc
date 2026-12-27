@@ -25,7 +25,7 @@ function writtenTables(statement: Node, { catalog, searchPath }: Names): TableSe
       cascade = value.behavior === 'DROP_CASCADE'
       for (const name of value.relations as Node[]) named.push({ name: name.RangeVar, writes: ['truncate'] })
     } else if (value.relation) {
-      const writesOf = TARGET_WRITES[key]
+      const writesOf = TARGET_WRITES.get(key)
       if (writesOf) named.push({ name: value.relation, writes: writesOf(value) })
     }
   })
@@ -74,13 +74,15 @@ const MERGE_WRITES: Record<string, Write[]> = {
 }
 
 /** The writes of each statement writing the rows of its `relation`: any kind (`undefined`) when unknown. */
-const TARGET_WRITES: Record<string, (node: Node) => (Write | undefined)[]> = {
-  InsertStmt: (node) => (node.onConflictClause?.action === 'ONCONFLICT_UPDATE' ? ['insert', 'update'] : ['insert']),
-  UpdateStmt: () => ['update'],
-  DeleteStmt: () => ['delete'],
-  MergeStmt: (node) =>
-    ((node.mergeWhenClauses ?? []) as Node[]).flatMap(
-      ({ MergeWhenClause: clause }) => MERGE_WRITES[clause.commandType] ?? [undefined],
-    ),
-  CopyStmt: () => ['insert'],
+const TARGET_WRITES = new Map<string, (node: Node) => (Write | undefined)[]>([
+  ['InsertStmt', (node) => (node.onConflictClause?.action === 'ONCONFLICT_UPDATE' ? ['insert', 'update'] : ['insert'])],
+  ['UpdateStmt', () => ['update']],
+  ['DeleteStmt', () => ['delete']],
+  ['MergeStmt', mergeWrites],
+  ['CopyStmt', () => ['insert']],
+])
+
+function mergeWrites(node: Node): (Write | undefined)[] {
+  const clauses = (node.mergeWhenClauses ?? []) as Node[]
+  return clauses.flatMap(({ MergeWhenClause: clause }) => MERGE_WRITES[clause.commandType] ?? [undefined])
 }

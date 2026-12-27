@@ -108,7 +108,6 @@ class WatchedQuery {
 
   private removed(): void {
     this.forget()
-    this.clearTimer()
     this.stopFetch()
     this.releaseOwner()
     this.releaseCandidate()
@@ -177,7 +176,6 @@ class WatchedQuery {
     if (owner.error) return this.fail(owner.error)
     if (owner.dispatched || owner.changed.size === 0) return
     if (!query.isActive()) {
-      this.clearTimer()
       this.releaseOwner()
       query.invalidate()
       this.forgetIfEmpty()
@@ -201,7 +199,6 @@ class WatchedQuery {
 
   private fail(error: Error): void {
     const { query } = this
-    this.clearTimer()
     this.releaseOwner()
     query.setState({ ...query.state, status: 'error', error, errorUpdatedAt: Date.now(), isInvalidated: true })
     this.forgetIfEmpty()
@@ -211,7 +208,6 @@ class WatchedQuery {
    *  the telefunction (a persister's cache). The query stays invalidated for its next fetch, which makes it live again. */
   private releaseIfSpent(): void {
     if (this.query.state.fetchStatus !== 'idle' || this.candidate || !this.owner?.dispatched) return
-    this.clearTimer()
     this.releaseOwner()
     this.query.invalidate()
   }
@@ -236,6 +232,7 @@ class WatchedQuery {
   }
 
   private releaseOwner(): void {
+    this.clearTimer()
     const { owner, candidate } = this
     this.owner = undefined
     if (owner) release(owner, candidate?.lives)

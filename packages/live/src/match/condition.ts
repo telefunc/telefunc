@@ -93,7 +93,7 @@ function compileExpression({ kind, name, lexpr, rexpr }: Node, scope: RowScope):
   const compared = (operator: string, other: Node) => comparison(operator, lexpr, other, scope)
   switch (kind) {
     case 'AEXPR_OP':
-      return COMPARISONS[operator] && compared(operator, rexpr)
+      return COMPARISONS.has(operator) ? compared(operator, rexpr) : undefined
     case 'AEXPR_DISTINCT':
       return isDistinct(lexpr, rexpr, scope)
     case 'AEXPR_NOT_DISTINCT':
@@ -104,7 +104,7 @@ function compileExpression({ kind, name, lexpr, rexpr }: Node, scope: RowScope):
     }
     case 'AEXPR_OP_ANY':
     case 'AEXPR_OP_ALL': {
-      if (!COMPARISONS[operator]) return ANY_ROW
+      if (!COMPARISONS.has(operator)) return ANY_ROW
       const isAny = kind === 'AEXPR_OP_ANY'
       const items = arrayItems(rexpr)?.map((item) => compared(operator, item))
       if (!items) return comparisonWithList(lexpr, rexpr, { operator, isAny, scope })
@@ -187,20 +187,20 @@ function anyOf(conditions: Condition[]): Condition {
 
 /** Whether `order`, of a value compared with another, satisfies `operator`, one of `COMPARISONS`. */
 function satisfies(operator: string, order: -1 | 0 | 1): boolean {
-  const comparison = COMPARISONS[operator]
+  const comparison = COMPARISONS.get(operator)
   assert(comparison)
   return comparison(order)
 }
 
-const COMPARISONS: Record<string, (c: -1 | 0 | 1) => boolean> = {
-  '=': (c) => c === 0,
-  '<>': (c) => c !== 0,
-  '!=': (c) => c !== 0,
-  '<': (c) => c < 0,
-  '<=': (c) => c <= 0,
-  '>': (c) => c > 0,
-  '>=': (c) => c >= 0,
-}
+const COMPARISONS = new Map<string, (c: -1 | 0 | 1) => boolean>([
+  ['=', (c) => c === 0],
+  ['<>', (c) => c !== 0],
+  ['!=', (c) => c !== 0],
+  ['<', (c) => c < 0],
+  ['<=', (c) => c <= 0],
+  ['>', (c) => c > 0],
+  ['>=', (c) => c >= 0],
+])
 
 /** `lexpr operator rexpr`, a parameter or a constant read as the other side's type. */
 function comparison(operator: string, lexpr: Node, rexpr: Node, scope: RowScope): Condition {
