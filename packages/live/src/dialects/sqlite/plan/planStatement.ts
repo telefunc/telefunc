@@ -58,6 +58,7 @@ function planOne(statement: Ast, text: string | undefined, lowering: Lowering, c
       return { kind: 'transaction', action: 'savepoint', savepoint: identifier(node.name) }
     case 'ReleaseSavepoint':
       return { kind: 'transaction', action: 'release', savepoint: identifier(node.name) }
+    case 'Analyze':
     case 'Explain':
     case 'ExplainTable':
       return { kind: 'none' }

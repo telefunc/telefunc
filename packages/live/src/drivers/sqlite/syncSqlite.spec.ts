@@ -13,8 +13,8 @@ import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 import type { BroadcastTransport } from 'telefunc'
 import { afterAll, describe, expect, it } from 'vitest'
 import { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
-import { liveDatabaseOfFile } from './nodeSqlite.js'
 import { liveRead, sendLive, settled } from '../../test/liveRead.js'
+import { liveDatabaseOfFile } from './nodeSqlite.js'
 
 /** The texts node:sqlite prepared, and those it refused, ours among them: the capture prepares through
  *  `DatabaseSync.prototype`, as it was before the first file was wrapped. */
@@ -855,7 +855,7 @@ describe('SQLite capture', () => {
 })
 
 describe('a better-sqlite3 database', () => {
-  it('announces nothing when pragma() reads a setting, and a write row by row after it set temp_store, however spelled', async () => {
+  it('announces nothing when pragma() reads a setting or tidies the file, and a write row by row after it set temp_store, however spelled', async () => {
     const sqlite = new Database(':memory:')
     sqlite.exec("create table t (id integer primary key, x text); insert into t values (1, 'a'), (2, 'b')")
     let published = 0
@@ -876,6 +876,7 @@ describe('a better-sqlite3 database', () => {
     const unchanged = await watched()
     expect(sqlite.pragma('user_version', { simple: true })).toBe(0)
     expect(sqlite.pragma('data_version', { simple: true })).toBe(1)
+    sqlite.pragma('wal_checkpoint(TRUNCATE)')
     await settled()
     expect([published, unchanged()]).toEqual([0, [0, 0]])
     // Each changes the setting: SQLite deletes the TEMP schema only then.

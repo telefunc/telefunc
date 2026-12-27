@@ -27,6 +27,8 @@ function loadParser(): Promise<void> {
 
 /** The statements of `text`, or `null` when Postgres's own parser rejects it (the database will report why). */
 function parseStatements(text: string): Node[] | null {
+  // The parser refuses it, but Postgres runs it: Prisma checks an idle connection with it.
+  if (text === '') return []
   try {
     return parseSync(text).stmts?.map((s) => s.stmt as Node) ?? []
   } catch {

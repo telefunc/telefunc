@@ -18,7 +18,20 @@ const READING_PRAGMAS = new Set([
 /** Pragmas that set how a connection runs or tidy its file, changing no row and no statement's meaning; `foreign_keys`
  *  too, turned on: every row a key's action changes is in the change log, and without one the catalog knows every key's
  *  actions. */
-const HARMLESS_PRAGMAS = new Set(['busy_timeout', 'cache_size', 'journal_mode', 'synchronous', 'mmap_size'])
+const HARMLESS_PRAGMAS = new Set([
+  'analysis_limit',
+  'auto_vacuum',
+  'busy_timeout',
+  'cache_size',
+  'incremental_vacuum',
+  'journal_mode',
+  'journal_size_limit',
+  'mmap_size',
+  'optimize',
+  'synchronous',
+  'wal_autocheckpoint',
+  'wal_checkpoint',
+])
 
 const ON = new Set(['on', 'true', 'yes', '1'])
 

@@ -84,6 +84,11 @@ function planOne(statement: Node, text: string | undefined, names: Names): Plan 
     case 'FetchStmt':
     case 'ClosePortalStmt':
     case 'LockStmt':
+    case 'PrepareStmt':
+    case 'VacuumStmt':
+    case 'CheckPointStmt':
+    // What a deferred trigger writes counts with the write that queued it.
+    case 'ConstraintsSetStmt':
       return { kind: 'none' }
     case 'ExplainStmt':
       return planExplain(node, names)

@@ -4,9 +4,9 @@
 import pg from 'pg'
 import Cursor from 'pg-cursor'
 import { expect, it } from 'vitest'
-import { livePostgresOf } from './livePostgres.js'
 import { liveRead, settled } from '../../test/liveRead.js'
 import { servedPGlite } from '../../test/pglite.js'
+import { livePostgresOf } from './livePostgres.js'
 
 /** The `amount` that the live read of each of `pools`, made for one database, gets when they run at once. */
 async function amountsOf(pools: (url: string) => pg.Pool[]): Promise<unknown[]> {
@@ -45,6 +45,18 @@ it("gives identical live reads of two pg pools each the values its clients' setT
     return [numbers, new pg.Pool({ connectionString: url, max: 1 })]
   })
   expect(amounts).toStrictEqual([12.5, '12.5'])
+})
+
+it('announces nothing when a connection is checked with an empty query', async () => {
+  const { url, stop } = await servedPGlite('create table t (id int primary key); insert into t values (1)')
+  const pool = new pg.Pool({ connectionString: url, max: 1 })
+  livePostgresOf(pool, {})
+  const { stale } = await liveRead(() => pool.query('select id from t'))
+  await pool.query('')
+  await settled()
+  expect(stale()).toBe(0)
+  await pool.end()
+  await stop()
 })
 
 it('announces every row of a write through a cursor closed before its last rows', async () => {
