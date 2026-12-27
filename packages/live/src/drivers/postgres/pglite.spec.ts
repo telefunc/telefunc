@@ -1223,6 +1223,27 @@ it('watches a read of the schema tables for a schema change, not for a row', asy
   await pglite.close()
 })
 
+describe('a temporary table with the name of a table', () => {
+  it('stales no read, and no write to it counts as one to that table', async () => {
+    const pglite = await emptyPGlite()
+    await pglite.exec('create table todos (id int primary key, done bool); insert into todos values (1, false)')
+    livePostgresOf(pglite, {})
+    const { stale } = await watched(pglite, 'select * from todos')
+    const staging = [
+      'begin',
+      'create temp table todos (line text) on commit drop',
+      "insert into todos values ('milk')",
+      'commit',
+    ]
+    for (const text of staging) await pglite.query(text)
+    await settled()
+    expect(stale()).toBe(0)
+    await written(pglite, 'update todos set done = true')
+    expect(stale()).toBe(1)
+    await pglite.close()
+  })
+})
+
 describe('a live read of a materialized view', () => {
   it('goes stale once the view is refreshed, with the reads of the views over it alone', async () => {
     const pglite = await emptyPGlite()

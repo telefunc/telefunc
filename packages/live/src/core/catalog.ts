@@ -1,4 +1,4 @@
-export { accessAnswered, accessOf, callsVolatile, isRowsRead, readsOfCalls, writesOfCalls, union }
+export { accessAnswered, accessOf, callsVolatile, isRowsRead, readsOfCalls, withTemporary, writesOfCalls, union }
 export type {
   Access,
   AccessRow,
@@ -177,6 +177,9 @@ type Catalog = {
   /** Whether a name that means no table of the app's is one of the database's own describing its schema (`pg_class`,
    *  `sqlite_schema`): only a schema change alters what it holds. */
   describesSchema(table: RangeVar): boolean
+  /** Postgres: the temporary tables of the session a statement is planned for (`withTemporary()`), but for those with the
+   *  name of a table of `tables`. */
+  temporary?: ReadonlySet<string>
   /** SQLite: each connection logs the rows its statements change (`LOGGED_SQLITE_ENGINE`). */
   changeLog?: boolean
 }
@@ -190,6 +193,18 @@ type AccessRow = [table: string, readable: 'table' | 'columns' | null, rowSecuri
 function union(sets: TableSet[]): TableSet {
   if (sets.includes('all')) return 'all'
   return new Set(sets.flatMap((s) => [...s]))
+}
+
+/** `catalog` for a statement of a session with temporary tables named `temporary`: each hides the table of its name, which
+ *  the statement names no more. */
+function withTemporary(catalog: Catalog, temporary: readonly string[]): Catalog {
+  const hiding = temporary.filter((relname) => catalog.named({ relname }, undefined).length > 0)
+  return {
+    ...catalog,
+    temporary: new Set(temporary.filter((relname) => !hiding.includes(relname))),
+    named: (table, searchPath) =>
+      !table.schemaname && temporary.includes(table.relname) ? [] : catalog.named(table, searchPath),
+  }
 }
 
 /** Whether `node` calls one of `Catalog.volatileFunctions`. */

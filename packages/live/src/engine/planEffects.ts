@@ -30,6 +30,7 @@ function applyPlan(plan: Plan, session: ConnectionSession): void {
   if (settings) session.settingsChanged(settings)
   if (plan.kind === 'transaction') transition(session, plan)
   if (plan.kind === 'unknownWrite' && plan.schemaChange) session.schemaChanged()
+  if (plan.kind === 'temporaryTable') session.temporaryCreated(plan.name, plan.untilCommit)
   // Set up again before the connection's next statement.
   if (plan.kind === 'tempDropped') session.changeLog = undefined
 }
@@ -64,6 +65,7 @@ function changesOf(plan: Plan, catalog: Catalog): Change[] {
     case 'transaction':
     case 'session':
     case 'none':
+    case 'temporaryTable':
     case 'tempDropped':
     case 'several':
       return []
@@ -114,6 +116,7 @@ function sessionChangeOf(plan: Plan): { role?: RoleChange; settings?: SettingsCh
     case 'write':
     case 'transaction':
     case 'none':
+    case 'temporaryTable':
     case 'tempDropped':
     case 'several':
     case 'logged':

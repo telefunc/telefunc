@@ -1,7 +1,7 @@
 export { Schema }
 export type { Loaded }
 
-import { accessAnswered, type Catalog, type RoleAccess } from '../core/catalog.js'
+import { accessAnswered, withTemporary, type Catalog, type RoleAccess } from '../core/catalog.js'
 import type { Rows } from '../core/vocabulary.js'
 import { assert } from '../util/assert.js'
 import type { ConnectionSession } from './connection.js'
@@ -73,24 +73,35 @@ class Schema {
     if (generation === this.generation) this.forget()
   }
 
-  /** `text`'s plan for a session with `searchPath`. */
-  planOf(text: string, searchPath: readonly string[] | undefined): Plan {
-    const key = `${searchPath === undefined ? '?' : JSON.stringify(searchPath)}\0${text}`
+  /** `text`'s plan for a session with `searchPath`, and the temporary tables `temporary` it may name. */
+  planOf(text: string, searchPath: readonly string[] | undefined, temporary: readonly string[] = []): Plan {
+    let key = `${searchPath === undefined ? '?' : JSON.stringify(searchPath)}\0${text}`
+    if (temporary.length > 0) key += `\0${JSON.stringify(temporary)}`
     let plan = this.plans.get(key)
     if (!plan) {
       if (this.plans.size >= MAX_PLANS) this.plans.clear()
-      plan = this.engine.plan(text, this.loaded().catalog, searchPath)
+      plan = this.planned(text, searchPath, temporary)
       this.plans.set(key, plan)
     }
     return plan
   }
 
+  private planned(text: string, searchPath: readonly string[] | undefined, temporary: readonly string[]): Plan {
+    const { catalog } = this.loaded()
+    if (temporary.length === 0) return this.engine.plan(text, catalog, searchPath)
+    const plan = this.engine.plan(text, withTemporary(catalog, temporary), searchPath)
+    // Another session's temporary table of that name has other rows.
+    return plan.kind === 'read' ? { ...plan, shareable: false } : plan
+  }
+
   /** The plan of a statement `session` runs. */
   planFor(session: ConnectionSession, { text, values }: Sql): Plan {
     const searchPath = this.searchPathOf(session)
-    let plan = withSessionSet(this.planOf(text, searchPath), values)
+    const temporary = [...session.temporary()].filter((name) => text.toLowerCase().includes(name.toLowerCase()))
+    let plan = withSessionSet(this.planOf(text, searchPath, temporary), values)
     // The text's other statements may name tables by a `search_path` it changes.
-    if (searchPath !== undefined && changesPath(plan)) plan = withSessionSet(this.planOf(text, undefined), values)
+    if (searchPath !== undefined && changesPath(plan))
+      plan = withSessionSet(this.planOf(text, undefined, temporary), values)
     return this.differsFor(session) ? ofUnknownSchema(plan) : plan
   }
 

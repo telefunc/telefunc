@@ -26,20 +26,27 @@ type SessionOwner = {
 const LOGIN = Symbol('login')
 
 /** What a session's statements set, as far as they tell: `role`, the role they run as (`null`: unknown), its
- *  `searchPath`, what the snapshots of its next transactions are taken for, and whether any other setting may differ from
- *  how sessions start (`diverged`). */
+ *  `searchPath`, what the snapshots of its next transactions are taken for, whether any other setting may differ from
+ *  how sessions start (`diverged`), and the names of the `temporary` tables they created, those dropped since included. */
 type Settings = {
   readonly role: string | null | typeof LOGIN
   readonly searchPath: SearchPath
   readonly snapshotPer: SnapshotPer | 'default'
   readonly diverged: boolean
+  readonly temporary: ReadonlySet<string>
 }
 
 /** The settings a session starts with. */
-const START: Settings = { role: LOGIN, searchPath: 'default', snapshotPer: 'default', diverged: false }
+const START: Settings = {
+  role: LOGIN,
+  searchPath: 'default',
+  snapshotPer: 'default',
+  diverged: false,
+  temporary: new Set(),
+}
 
 /** Settings a text that failed may have changed. */
-const UNTOLD: Settings = { role: null, searchPath: 'unknown', snapshotPer: 'default', diverged: true }
+const UNTOLD = { role: null, searchPath: 'unknown', snapshotPer: 'default', diverged: true } as const
 
 /** The connections of a pool: how many of them have settings that differ for good from how sessions start, and
  *  whether they all may (`always`): a statement changed how sessions start, or one changed the settings of a connection
@@ -163,6 +170,11 @@ class ConnectionSession {
     return asStarted ? 'default' : 'unknown'
   }
 
+  /** The temporary tables the connection created: their names mean them alone. */
+  temporary(): ReadonlySet<string> {
+    return this.current().temporary
+  }
+
   /** Whether the connection's settings may differ from how sessions start: until its transaction ends, or for good. */
   diverged(): 'no' | 'transaction' | 'persistent' {
     if (this.committed.settings.diverged) return 'persistent'
@@ -216,8 +228,9 @@ class ConnectionSession {
     join(transaction, { changes, generation, undone: [] })
     if (committed) this.owner.announce(transaction.changes, transaction.generation)
     if (setsSession) {
-      this.commitSettings(UNTOLD)
-      transaction.settings = UNTOLD
+      const settings = { ...UNTOLD, temporary: this.temporary() }
+      this.commitSettings(settings)
+      transaction.settings = settings
       transaction.local = {}
     }
     transaction.failed = true
@@ -333,6 +346,13 @@ class ConnectionSession {
     const transaction = this.running()
     if (transaction) transaction.local = { ...transaction.local, role }
     else this.commitSettings({ ...this.committed.settings, role })
+  }
+
+  /** After a statement creating a temporary table succeeded; `untilCommit`: it's dropped when its transaction ends. */
+  temporaryCreated(name: string, untilCommit: boolean): void {
+    const temporary = new Set([...this.temporary(), name])
+    if (untilCommit) this.setLocal({ temporary })
+    else this.setForGood({ temporary })
   }
 
   /** After a statement changing other settings succeeded. */

@@ -197,5 +197,6 @@ select json_build_object(
       where c.relkind = 'p' and d.classid = 'pg_class'::regclass and d.objid = c.oid and d.objsubid > 0
         and d.refclassid = 'pg_class'::regclass and d.refobjid = c.oid and d.refobjsubid = 0)
   )), '[]') from pg_class c join pg_namespace n on n.oid = c.relnamespace
-    where c.relkind in ('r', 'p', 'v', 'm', 'f') and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname !~ '^pg_toast')
+    where c.relkind in ('r', 'p', 'v', 'm', 'f') and c.relpersistence <> 't'
+      and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname !~ '^pg_toast')
 )::text as catalog from pg_database d where d.datname = current_database()`

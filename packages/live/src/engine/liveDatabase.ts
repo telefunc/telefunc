@@ -310,8 +310,11 @@ function splitsTransaction(plan: Plan): boolean {
   return holdsTransitions(plan) && plansOf(plan).some(writesRows)
 }
 
+/** The kinds of statements that may be among writes run as one, besides reads and writes. */
+const RUN_AS_ONE = new Set<Plan['kind']>(['session', 'none', 'temporaryTable'])
+
 /** Whether a text planned as `plan` holds writes Postgres runs as one transaction (`LiveDatabase.stepsOn()`). */
 function runsAsOne(plan: Plan): boolean {
   if (plan.kind !== 'several' || !plan.plans.some(writesRows)) return false
-  return plan.plans.every((p) => readsOrWritesRows(p) || p.kind === 'session' || p.kind === 'none')
+  return plan.plans.every((p) => readsOrWritesRows(p) || RUN_AS_ONE.has(p.kind))
 }

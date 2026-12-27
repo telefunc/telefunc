@@ -103,6 +103,9 @@ type Plan =
    *  security policy reads). `role`: how its role changes. */
   | { kind: 'session'; settings: SettingsChange; role?: RoleChange }
   | { kind: 'none' }
+  /** A temporary table created (Postgres), which no other session sees: from then on its name means it in its session, or
+   *  until its transaction ends (`untilCommit`). */
+  | { kind: 'temporaryTable'; name: string; untilCommit: boolean }
   /** `PRAGMA temp_store = …` (SQLite): the connection's TEMP objects, its change log among them, are deleted. */
   | { kind: 'tempDropped' }
   | { kind: 'several'; plans: Plan[] }

@@ -1,4 +1,16 @@
-export { names, unqualifiedName, walk, tablesIn, isAggregateCall, splitAnd, byColumn, comparison, quote, sqlString }
+export {
+  names,
+  unqualifiedName,
+  walk,
+  tablesIn,
+  isTemporary,
+  isAggregateCall,
+  splitAnd,
+  byColumn,
+  comparison,
+  quote,
+  sqlString,
+}
 export type { Node, RangeVar }
 
 import { assert } from '../util/assert.js'
@@ -42,6 +54,12 @@ function tablesIn(node: unknown): RangeVar[] {
     if (key === 'RangeVar' || key === 'relation') tables.push(value as RangeVar)
   })
   return tables
+}
+
+/** Whether a name means a temporary table of its session, those `temporary` names or one of `pg_temp`. */
+function isTemporary({ schemaname, relname }: RangeVar, temporary: ReadonlySet<string> | undefined): boolean {
+  if (schemaname) return schemaname === 'pg_temp'
+  return temporary?.has(relname) ?? false
 }
 
 /** Whether a `FuncCall` node calls an aggregate: one of `aggregates` (`Catalog.aggregates`). */

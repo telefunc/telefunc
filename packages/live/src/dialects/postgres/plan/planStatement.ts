@@ -10,6 +10,7 @@ import { UNKNOWN_ROLE, type RoleChange, type SettingsChange } from '../../../eng
 import { parseStatements } from '../sql.js'
 import { planWrite } from './planWrite.js'
 import { ANY_SETTINGS, roleChangeOf, sessionSetBy, setConfigsOf, settingsChangeOf, snapshotPerIn } from './settings.js'
+import { createdTemporary, isOfTemporary } from './temporaryTables.js'
 import { writtenTables, type Names } from './writtenTables.js'
 
 /** Statements that change rows only, and can run in a transaction of ours. */
@@ -102,6 +103,13 @@ function planOne(statement: Node, text: string | undefined, names: Names): Plan 
       return planExplain(node, names)
     case 'DoStmt':
       return { ...anyChange(kind), commits: MAY_COMMIT.test(JSON.stringify(node)) }
+    case 'CreateStmt':
+    case 'CreateTableAsStmt':
+      return createdTemporary(kind, node, names) ?? anyChange(kind)
+    case 'IndexStmt':
+    case 'AlterTableStmt':
+    case 'DropStmt':
+      return isOfTemporary(node, catalog) ? { kind: 'none' } : anyChange(kind)
     default:
       // Schema changes, `EXECUTE`, ...
       return anyChange(kind)
@@ -159,7 +167,7 @@ function planSelect(
   names: Names,
   ofCalls: { role?: RoleChange; settings?: SettingsChange },
 ): Plan {
-  if (node.intoClause) return { kind: 'unknownWrite', tables: 'all', schemaChange: true }
+  if (node.intoClause) return createdTemporary('SelectStmt', node, names) ?? anyChange('SelectStmt')
   const read = planRead(node, text, names.catalog, names.searchPath)
   // A view or a policy it reads may call a function that writes: the read writes what that writes, as a call of
   // it in the statement does. Like a trigger's, such a function's role or settings don't count.

@@ -58,6 +58,7 @@ function decide(plan: Plan, session: ConnectionSession, facts: Facts): Decision 
       return asWritten(plan, session, facts)
     case 'session':
     case 'none':
+    case 'temporaryTable':
     case 'tempDropped':
     case 'several':
     case 'logged':
@@ -80,6 +81,7 @@ function ofUnknownSchema(plan: Plan): Plan {
     case 'transaction':
     case 'session':
     case 'none':
+    case 'temporaryTable':
     case 'tempDropped':
     case 'logged':
       return plan

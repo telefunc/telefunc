@@ -3,7 +3,7 @@ export type { Names }
 
 import { union, type Catalog, type Table, type Write, type Written } from '../../../core/catalog.js'
 import { tablesChangedBy } from '../../../core/effects.js'
-import { walk, type Node, type RangeVar } from '../../../core/tree.js'
+import { isTemporary, walk, type Node, type RangeVar } from '../../../core/tree.js'
 import type { TableSet } from '../../../core/vocabulary.js'
 
 /** What a statement's names name: tables of `catalog`, unqualified ones by `searchPath`, the `search_path` of the session
@@ -11,7 +11,7 @@ import type { TableSet } from '../../../core/vocabulary.js'
 type Names = { catalog: Catalog; searchPath: readonly string[] | undefined }
 
 /** The tables a statement may write: those its `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY`, `TRUNCATE` and `REFRESH`
- *  write, with what their writes reach, and what reading the tables it names writes (`Table.writes`). */
+ *  write, but for the temporary ones of their session, with what their writes reach, and what reading the tables it names writes (`Table.writes`). */
 function writtenTables(statement: Node, { catalog, searchPath }: Names): TableSet {
   const written: Written[] = []
   const read: Table[] = []
@@ -31,6 +31,7 @@ function writtenTables(statement: Node, { catalog, searchPath }: Names): TableSe
   })
   for (const { name, writes } of named) {
     const tables = catalog.named(name, searchPath)
+    if (isTemporary(name, catalog.temporary)) continue
     // A name the catalog doesn't know may be a `WITH` query's, which writes nothing.
     if (tables.length === 0 && !writes && !name.schemaname && queries.has(name.relname)) continue
     if (tables.length === 0) return 'all'
