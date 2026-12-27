@@ -219,8 +219,6 @@ For a document that someone can only read, leave `edit` out: `allow(doc, { read:
 
 > Both run often while people type, so keep them fast.
 
-> Give each call a `new Y.Doc()` with the same `guid`, as above: permissions belong to the `Y.Doc` you return, and you can set them once.
-
 
 ## Run on multiple servers
 
@@ -231,7 +229,7 @@ On a single server, documents with the same `guid` synchronize automatically acr
 
 Call <Link href="/close">`close()`</Link> on the returned value when leaving a document to flush pending edits and take the user offline.
 
-The document emits `destroy` once it no longer syncs: after `close()`, or after the user was offline for longer than <Link href="/channel-config">`reconnectTimeout`</Link>. Call the telefunction again to reopen it.
+The document emits `destroy` once it no longer syncs: after `close()`, after `allow()` refused a change, or after the user was offline for longer than <Link href="/channel-config">`reconnectTimeout`</Link>. Call the telefunction again to reopen it.
 
 
 ## See also
