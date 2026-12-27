@@ -19,10 +19,13 @@ declare global {
       ? __telefunc_Type<Parameters>
       : never
     result: T extends (...args: infer _ extends readonly unknown[]) => infer Result
-      ? __telefunc_Type<Awaited<Result>>
+      ? __telefunc_Type<__telefunc_Result<Result>>
       : never
     inside: { [Key in keyof T]-?: __telefunc_Type<T[Key]> }
   }
+
+  /** `unknown` for `void`: TypeScript lets a function that returns a value be passed as `() => void`. */
+  type __telefunc_Result<Result> = [Result, void] extends [void, Result] ? unknown : Awaited<Result>
 }
 
 /** The types that have a validator, `shield.type.<name>`. All other types are validated by their structure. */

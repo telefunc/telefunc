@@ -71,10 +71,10 @@ const someFunc = async ({ name }: { name: string }) => {
     `)
   })
 
-  it('callable arg whose return is void/Promise<void> asserts `undefined` at runtime', async () => {
+  it('callable arg whose return is Promise<void> asserts `undefined` at runtime', async () => {
     // A callback typed `() => Promise<void>` must actually return `undefined` at runtime —
     // otherwise `if (await cb()) …` branches unpredictably on client-returned garbage. The
-    // sub-shield therefore emits `[const(undefined)]` for void returns, not nothing.
+    // sub-shield therefore emits `[const(undefined)]`, not nothing.
     const code = `
 export function onWithVoidCallback(cb: (percent: number) => Promise<void>) {}
 export function onWithTypedCallback(cb: (n: number) => Promise<number>) {}
@@ -299,7 +299,7 @@ export function onAsyncCb(cb: () => Promise<number>) {}`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
       __applyShield(onMultiCb, [__telefunc_t.function, __telefunc_t.function]);
-      __applyArgumentShields(onMultiCb, { "0": { return: [__telefunc_t.const(undefined)] }, "1": { return: [__telefunc_t.number] } });
+      __applyArgumentShields(onMultiCb, { "0": { return: [__telefunc_t.any] }, "1": { return: [__telefunc_t.number] } });
       "
     `)
   })
@@ -332,7 +332,7 @@ export function onAsyncCb(cb: () => Promise<number>) {}`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
       __applyShield(onTupleArg, [__telefunc_t.tuple(__telefunc_t.function, __telefunc_t.string)]);
-      __applyArgumentShields(onTupleArg, { "0.0": { return: [__telefunc_t.const(undefined)] } });
+      __applyArgumentShields(onTupleArg, { "0.0": { return: [__telefunc_t.any] } });
       "
     `)
   })
@@ -547,7 +547,7 @@ describe('combinations & module-level output', () => {
       const __telefunc_t = __telefunc_shield.type;
       __applyShield(onBoth, [__telefunc_t.function]);
       __applyReturnShields(onBoth, { "": { args: [] } });
-      __applyArgumentShields(onBoth, { "0": { return: [__telefunc_t.const(undefined)] } });
+      __applyArgumentShields(onBoth, { "0": { return: [__telefunc_t.any] } });
       "
     `)
   })
@@ -561,7 +561,7 @@ export function onWithCb(cb: () => void) {}`
       const __telefunc_t = __telefunc_shield.type;
       __applyShield(onPlain, [__telefunc_t.string]);
       __applyShield(onWithCb, [__telefunc_t.function]);
-      __applyArgumentShields(onWithCb, { "0": { return: [__telefunc_t.const(undefined)] } });
+      __applyArgumentShields(onWithCb, { "0": { return: [__telefunc_t.any] } });
       "
     `)
   })
