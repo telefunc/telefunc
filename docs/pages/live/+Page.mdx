@@ -280,6 +280,8 @@ On <Link href="/stream/cloudflare">Cloudflare Workers</Link>, cross-instance upd
 
 Only writes through your wrapped database refetch: a write from another app, a migration or `psql` isn't seen.
 
+On Postgres and D1, restart your servers after a migration that adds a trigger, a function or an `on delete` action: a running server doesn't know what they write.
+
 ## See also
 
 - <Link href="/tanstack-query" />
