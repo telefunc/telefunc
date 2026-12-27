@@ -1374,6 +1374,7 @@ async function onRoomForDeferredJoin(id: string) {
   const action = `finishJoin_${id}`
   Room.allow(room, {
     publish: true,
+    meta: true,
     async join() {
       const joining = createDeferred<void>()
       onServerAction(action, async () => joining.resolve())
@@ -1748,6 +1749,7 @@ async function onJoinClosed(roomId: string) {
 async function onOpenRoomClosedByJoin(roomId: string) {
   const room = await Room.create(roomId)
   Room.allow(room, {
+    meta: true,
     join: async () => {
       await Room.close(roomId)
       return true
