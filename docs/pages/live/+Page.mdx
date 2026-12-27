@@ -183,7 +183,13 @@ With several servers, add <Link href="/redis">Redis</Link> and <Link href="/stre
 
 Follow <Link href="/stream/cloudflare">Cloudflare Workers setup</Link> first, which exports `TelefuncDurableObject`.
 
-For Postgres, connect through [Hyperdrive](https://developers.cloudflare.com/hyperdrive/). Add it and two flags to `cloudflare.config.ts`:
+For Postgres, connect through [Hyperdrive](https://developers.cloudflare.com/hyperdrive/). Turn off its [query cache](https://developers.cloudflare.com/hyperdrive/concepts/query-caching/), which can return rows from before a write:
+
+```bash
+npx cf hyperdrive edit <your hyperdrive config id> --caching-disabled
+```
+
+Add Hyperdrive and two flags to `cloudflare.config.ts`:
 
 ```ts ts-only
 // cloudflare.config.ts
