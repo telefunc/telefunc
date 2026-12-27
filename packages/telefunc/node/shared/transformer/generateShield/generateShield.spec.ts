@@ -647,6 +647,21 @@ export function onCall(a: Node) {}`,
       refused: [[], [1, 2], [2, 'a']],
     },
     {
+      name: 'readonly rest parameters',
+      code: `export function onCall<T extends readonly string[]>(...a: T) {}`,
+      accepted: [[], ['a', 'b']],
+      refused: [[1], ['a', 1]],
+    },
+    {
+      name: 'one of two functions',
+      code: `declare const isTest: boolean
+const send = async (to: string, text?: string) => ({ id: 1 })
+const sendFake = async (to: string) => ({ ok: true })
+export const onCall = isTest ? sendFake : send`,
+      accepted: [['a'], ['a', 'b']],
+      refused: [[], [1], ['a', 1]],
+    },
+    {
       name: 'generic tuples',
       code: `export function onCall<T extends [string, number?]>(a: [1, ...T], ...b: [boolean, ...T]) {}`,
       accepted: [
