@@ -23,6 +23,8 @@ import { isProduction } from '../../utils/isProduction.js'
 import { isPromise } from '../../utils/isPromise.js'
 import { unique } from '../../utils/unique.js'
 import { get } from '../../utils/get.js'
+import { oncePerObject } from '../../utils/oncePerObject.js'
+import { isOfTemplate } from '../../utils/isOfTemplate.js'
 import { fromPathKey } from '../../utils/pathKey.js'
 import { isLazyFile, isLazyBlob } from '../../wire-protocol/values/LazyFile.js'
 import { getGlobalObject } from '../../utils/getGlobalObject.js'
@@ -78,7 +80,7 @@ function logShieldError(detail: ShieldErrorDetail, shieldErrors: ShieldLogConfig
 /** Turn `{ name: shieldExpr }` entries into a `ShieldValidators` map where each validator
  *  runs `verifyOuter` and auto-logs on failure. Single source for per-call validator building
  *  — used by both the request-side reviver path and the response-side replacer path. */
-function buildShieldValidators(entries: Record<string, unknown[]>, ctx: ShieldValidatorCtx): ShieldValidators {
+function buildShieldValidators(entries: ShieldMap, ctx: ShieldValidatorCtx): ShieldValidators {
   const validators: ShieldValidators = new Map()
   for (const [name, shield] of Object.entries(entries)) {
     validators.set(name, (...values) => {
@@ -106,8 +108,8 @@ type ShieldValidator = (...values: unknown[]) => true | string
 type ShieldValidators = Map<string, ShieldValidator>
 /** Request-local binding: per-value shield maps. Built once per request by walking the return value. */
 type ValueShields = WeakMap<object, ShieldMap>
-/** Raw shield metadata: one verifier tuple per named entry. */
-type ShieldMap = Record<string, unknown[]>
+/** Raw shield metadata, per named entry. */
+type ShieldMap = Record<string, TelefunctionShield>
 
 const shieldKey = '__telefunc_shield'
 const isVerifierKey = '__telefunc_isVerifier'
@@ -232,7 +234,7 @@ const { shieldWrappers } = getGlobalObject('shield.ts', {
 })
 
 /** Called by generated code at module load: installs the shield generated from the telefunction's TypeScript types. */
-function __applyShield(telefunction: Telefunction, telefunctionShield: unknown[]) {
+function __applyShield(telefunction: Telefunction, telefunctionShield: TelefunctionShield) {
   // The user's shield() validates the arguments
   if (shieldWrappers.has(telefunction)) return
   ;(telefunction as ShieldedFunction)[shieldKey] = telefunctionShield
@@ -256,7 +258,8 @@ function shieldApply(telefunction: Telefunction, args: unknown[]): true | string
   return verifyOuter(telefunctionShield, args)
 }
 
-type TelefunctionShield = unknown[]
+/** Checks a list of arguments: one verifier per argument, or one for the whole list */
+type TelefunctionShield = unknown[] | BuiltinShield<unknown>
 function getTelefunctionShield(telefunction: Telefunction): TelefunctionShield | null {
   return (telefunction as any)[shieldKey] || null
 }
@@ -285,8 +288,10 @@ function StringBetter(thing: unknown): string {
   return String(thing)
 }
 
-function verifyOuter(verifier: unknown[], args: unknown[]): true | string {
-  return verifyRecursive(tupleVerifier(verifier), args, '[root]')
+function verifyOuter(shield: TelefunctionShield, args: unknown[]): true | string {
+  let verifier: unknown = shield
+  if (Array.isArray(shield)) verifier = tupleVerifier(shield)
+  return verifyRecursive(verifier, args, '[root]')
 }
 function verifyRecursive(verifier: unknown, arg: unknown, breadcrumbs: string): true | string {
   assert(breadcrumbs.startsWith('[root]'))
@@ -320,7 +325,13 @@ function verifyRecursive(verifier: unknown, arg: unknown, breadcrumbs: string): 
   )
 }
 
-function verifyObject(obj: Record<string, unknown>, arg: unknown, breadcrumbs: string): true | string {
+/** The `others` verifier checks the fields that `obj` doesn't declare. */
+function verifyObject(
+  obj: Record<string, unknown>,
+  arg: unknown,
+  breadcrumbs: string,
+  others?: unknown,
+): true | string {
   if (!isPlainObject(arg)) {
     return errorMessage(breadcrumbs, getTypeName(arg), 'object')
   }
@@ -329,9 +340,10 @@ function verifyObject(obj: Record<string, unknown>, arg: unknown, breadcrumbs: s
     const isDeclared = Object.hasOwn(obj, key)
     if (!isDeclared) keyBreadcrumbs = sentKeyBreadcrumbs(breadcrumbs, key)
     // A key that the verifier doesn't declare is refused, also if its value is `undefined`
-    if (!isDeclared && arg[key] === undefined) return `${keyBreadcrumbs} is \`undefined\` but should be missing.`
+    if (!isDeclared && !others && arg[key] === undefined)
+      return `${keyBreadcrumbs} is \`undefined\` but should be missing.`
     const res = verifyRecursive(
-      isDeclared ? obj[key] : undefined,
+      isDeclared ? obj[key] : others,
       Object.hasOwn(arg, key) ? arg[key] : undefined,
       keyBreadcrumbs,
     )
@@ -375,7 +387,8 @@ function parseItems(items: unknown[], length: number, parseItem: (item: unknown,
   return copy === null && exact ? true : { value: copy ?? items, exact }
 }
 
-function tupleVerifier<T = unknown>(elements: unknown[]): BuiltinShield<T> & Verifier {
+/** The `others` verifier checks the elements after `elements`. */
+function tupleVerifier<T = unknown>(elements: unknown[], others?: unknown): BuiltinShield<T> & Verifier {
   const verifier: Verifier = (input: unknown, breadcrumbs: string) => {
     if (!Array.isArray(input)) {
       return errorMessage(breadcrumbs, getTypeName(input), 'tuple')
@@ -383,7 +396,7 @@ function tupleVerifier<T = unknown>(elements: unknown[]): BuiltinShield<T> & Ver
     const errorMessages = [...Array(Math.max(input.length, elements.length)).keys()]
       .map((i) =>
         verifyRecursive(
-          i > elements.length - 1 ? shieldType.const(undefined) : elements[i],
+          i > elements.length - 1 ? others : elements[i],
           input[i],
           `${breadcrumbs} > [tuple: element ${i}]`,
         ),
@@ -604,6 +617,30 @@ const shieldType = (() => {
   }
 })()
 shield.type = shieldType
+
+// Only generated code uses these: they aren't part of the TypeScript type of `shield.type`
+Object.assign(shieldType, {
+  template(texts: string[], placeholders: string[]) {
+    const verifier: Verifier = (input, breadcrumbs) => {
+      if (typeof input === 'string' && isOfTemplate(input, texts, placeholders)) return true
+      return errorMessage(breadcrumbs, getTypeName(input), texts.join('…'))
+    }
+    return markVerifier(verifier)
+  },
+  /** `define()` runs at the first check: until then, a type that contains itself isn't defined yet. */
+  lazy(define: () => unknown) {
+    let type: unknown
+    // Each branch of a union checks the same objects again: without `oncePerObject()`, the checks double with each level
+    const verifier = oncePerObject((input, breadcrumbs: string) => {
+      type ??= define()
+      return verifyRecursive(type, input, breadcrumbs)
+    })
+    return markVerifier(verifier)
+  },
+  openTuple: (elements: unknown[], others: unknown) => tupleVerifier(elements, others),
+  openObject: (fields: Record<string, unknown>, others: unknown) =>
+    markVerifier((input, breadcrumbs) => verifyObject(fields, input, breadcrumbs, others)),
+})
 
 function registerShieldType(name: string, verify: (input: unknown) => boolean) {
   const verifier = (input: unknown, breadcrumbs: string) =>
