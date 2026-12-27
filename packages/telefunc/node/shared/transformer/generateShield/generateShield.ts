@@ -71,6 +71,7 @@ function getProject(telefuncFilePath: string, telefuncFileCode: string, appRootD
     skipLibCheck: true,
     // Avoid `TS2589: Type instantiation is excessively deep and possibly infinite.`
     strict: true,
+    strictNullChecks: true,
   }
 
   if (!projects[key]) {
