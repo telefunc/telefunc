@@ -624,14 +624,23 @@ describe('SQLite capture', () => {
     expect(sent).toEqual(db.prepare(text).all())
   })
 
-  it('reads and writes a table as it is again once ROLLBACK TO undid a change of its columns', async () => {
+  it('writes row by row to a table as it is again once ROLLBACK TO, then ROLLBACK, undid a change of its columns', async () => {
     const { db } = open(TWO_ROWS)
+    const first = await watch(db, 'select * from t where id = 1')
+    const second = await watch(db, 'select * from t where id = 2')
+    const update = () => db.exec("update t set x = x || 'c' where id = 1")
     db.exec('begin; savepoint s; alter table t add column y text')
-    db.prepare('select * from t').all()
-    db.exec('rollback to s; release s; commit')
-    const stale = await watch(db, 'select * from t where id = 1')
-    db.prepare("update t set x = 'c' where id = 1").run()
-    expect(await stale()).toBe(1)
+    update()
+    db.exec('rollback to s')
+    update()
+    db.exec('commit')
+    expect([await first(), await second()]).toEqual([1, 0])
+    const third = await watch(db, 'select * from t where id = 1')
+    db.exec('begin; alter table t add column y text')
+    update()
+    db.exec('rollback')
+    update()
+    expect([await third(), await second()]).toEqual([1, 0])
   })
 
   it('announces no change twice once a transaction rolled back', async () => {
