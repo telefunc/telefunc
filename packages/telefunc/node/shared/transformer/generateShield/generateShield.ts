@@ -235,18 +235,17 @@ function assertTelefuncFilesSource(
     return
   }
 
-  const sourceFiles: string[] = project.getSourceFiles().map(
-    (sourceFile) =>
-      // @ts-expect-error
-      sourceFile._compilerNode.fileName,
-  )
+  const shieldTypesFile = project.getSourceFileOrThrow(getShieldTypesPath())
+  const sourceFiles = project
+    .getSourceFiles()
+    .filter((sourceFile) => sourceFile !== shieldTypesFile)
+    .map((sourceFile) => sourceFile.getFilePath())
   if (tsConfigFilePath) {
-    const userTsFiles = sourceFiles.filter((filePath) => !filePath.includes('__telefunc_'))
     const msg1 = `The TypeScript configuration ${tsConfigFilePath} doesn't seem to include`
     const msg2 = `Make sure to configure the ${pc.cyan('include')} and ${pc.cyan('exclude')} (or ${pc.cyan(
       'files',
     )}) options of that tsconfig.json` as const
-    if (userTsFiles.length === 0) {
+    if (sourceFiles.length === 0) {
       assertUsage(
         false,
         [`${msg1} any file (i.e. it includes 0 files).`, `${msg2} to match at least one file.`].join(' '),
@@ -257,7 +256,7 @@ function assertTelefuncFilesSource(
         [
           `${msg1} the ${telefuncFilePath} file.`,
           `${msg2} to match the ${telefuncFilePath} file.`,
-          `It currently matches the following files:\n${userTsFiles.map((f) => `  ${f}`).join('\n')}`,
+          `It currently matches the following files:\n${sourceFiles.map((f) => `  ${f}`).join('\n')}`,
         ].join(' '),
       )
     }
