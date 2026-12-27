@@ -5,7 +5,7 @@ import type { Dialect } from '../../core/dialect.js'
 import { unionAll } from '../../core/tree.js'
 import { hasCanonicalText } from '../../core/types.js'
 import { PRECISION_BUDGET } from '../../core/vocabulary.js'
-import { sqlOf } from '../filters.js'
+import { sqlOf } from '../columns.js'
 import type { Alias } from '../readShape.js'
 import type { GroupsShape, Measure, TallyShape } from './shape.js'
 

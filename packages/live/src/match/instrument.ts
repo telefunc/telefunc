@@ -19,7 +19,7 @@ import type {
   ScopedJoin,
   ScopedRead,
 } from './readShape.js'
-import { sqlOf } from './filters.js'
+import { sqlOf } from './columns.js'
 import { analyzeTally } from './tally/analyzeTally.js'
 
 const SEED_LIMIT = 100

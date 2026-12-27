@@ -4,8 +4,9 @@ export type { OuterJoin, ExtendedSide, JoinSide }
 // What tests the null-extended side of an outer join decides what its rows do to the result.
 
 import { names, unqualifiedName, walk, type Node } from '../core/tree.js'
+import { resolveColumn, sortExpressions } from './columns.js'
 import { compileCondition } from './condition.js'
-import { resolveColumn, sortExpressions, type Filter } from './filters.js'
+import type { Filter } from './filters.js'
 import type { Operands } from './operands.js'
 import type { Edge, Scope, Scoped } from './readShape.js'
 import { filters as filtersOuter, outerReferences } from './subqueryFilters.js'

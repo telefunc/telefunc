@@ -7,8 +7,9 @@ import type { Column, Table } from '../core/catalog.js'
 import { names, splitAnd, unqualifiedName, type Node, type RangeVar } from '../core/tree.js'
 import { assert } from '../util/assert.js'
 import { addAlsoReads, readsAny, readsEverything, readsTable } from './alsoReads.js'
+import { referencesAll, resolveColumn } from './columns.js'
 import { ANY_ROW, EVERY_ROW, type Condition } from './condition.js'
-import { referencesAll, resolveColumn, usingEquality, type Filter } from './filters.js'
+import { usingEquality, type Filter } from './filters.js'
 import {
   extendedSides,
   mayUse,
