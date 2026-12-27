@@ -17,7 +17,7 @@ function postLeave({ url, fetchImpl, headers, leave }: PostLeaveOptions): void {
   void fetchImpl(url, {
     method: 'POST',
     headers: { ...headers, 'Content-Type': 'application/octet-stream', [REQUEST_KIND_HEADER]: REQUEST_KIND.LEAVE },
-    // Not a Blob: the browser reads its bytes from the page after the request starts, when the page may be gone.
+    // Not a Blob: Chrome doesn't always send one once the page is gone.
     body: encodeLengthPrefixedText(JSON.stringify(leave)),
     keepalive: true,
   }).catch(() => {})
