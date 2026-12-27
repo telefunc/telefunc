@@ -192,6 +192,8 @@ class LiveReads {
     session: ConnectionSession,
   ): FollowUp[] {
     const { shape } = watched.read
+    // Before the queries of ours it may wait for.
+    watched.read.rowsAt = performance.now()
     session.readMade(() => watched.read.undone())
     const followUps: FollowUp[] = []
     const ask = (query: { text: string; params: number[] }) =>

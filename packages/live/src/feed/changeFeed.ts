@@ -11,6 +11,7 @@ import {
 import { coarsen, PRECISION_BUDGET, SCHEMA_CHANGE, type Change } from '../core/vocabulary.js'
 import { backoff } from '../util/backoff.js'
 
+/** `Change.since` counts from when the message was sent: servers share no clock. */
 type Message = { origin: string; changes: Change[] }
 
 type Listening = {
@@ -110,7 +111,7 @@ class ChangeFeed {
 
   /** Whether the message of `changes` got through by `PUBLISH_DEADLINE_MS`. */
   private async sent(table: string, changes: Change[]): Promise<boolean> {
-    const message: Message = { origin: this.origin, changes }
+    const message: Message = { origin: this.origin, changes: shifted(changes, -performance.now()) }
     try {
       const published = this.plane().publish(this.route(table), JSON.stringify(message))
       await raceTimeout(Promise.resolve(published), PUBLISH_DEADLINE_MS, () => {
@@ -129,7 +130,9 @@ class ChangeFeed {
       route: this.route(table),
       listener: (payload) => {
         const message = JSON.parse(payload) as Message
-        if (message.origin !== this.origin) this.onRemote(message.changes)
+        if (message.origin === this.origin) return
+        // It took up to the deadline to arrive.
+        this.onRemote(shifted(message.changes, performance.now() - PUBLISH_DEADLINE_MS))
       },
     })
     const unconfirmedSince = performance.now()
@@ -239,6 +242,11 @@ class Watching {
 function enqueue(waiting: Change[], changes: Change[]): void {
   for (const change of changes) waiting.push(change)
   if (waiting.length > PRECISION_BUDGET) waiting.splice(0, waiting.length, ...coarsen(waiting))
+}
+
+/** `changes`, with `by` added to each `Change.since`. */
+function shifted(changes: Change[], by: number): Change[] {
+  return changes.map((change) => (change.since === undefined ? change : { ...change, since: change.since + by }))
 }
 
 /** What a message of `table` that may have been lost held: any change to its rows; on `*`, a schema change too. */

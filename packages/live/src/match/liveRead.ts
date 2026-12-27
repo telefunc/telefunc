@@ -61,6 +61,8 @@ class LiveRead {
   readonly params: readonly unknown[]
   /** The values of the shape's operands as Postgres gave them; `undefined` until known. */
   operands: readonly OperandValue[] | undefined
+  /** When its rows came (`performance.now()`). */
+  rowsAt: number | undefined
   private result: Result | undefined
   private tally: Tally | undefined
   /** Changes that arrived while the statement ran: they are judged once its result is known. */
@@ -84,6 +86,7 @@ class LiveRead {
    *  `Dialect.text()`); the rows of the shape's `state` query, when it ran; and its operands' values, when they weren't
    *  known. */
   resolve(hiddenRows: unknown[][] | undefined, state?: Rows, operands?: readonly OperandValue[]): void {
+    this.rowsAt ??= performance.now()
     this.operands ??= operands
     const { tally } = this.shape
     const rows = hiddenRows?.map((row) => row.map(textOf))
@@ -127,6 +130,7 @@ class LiveRead {
   /** Whether `change` can alter this read's result; `true` whenever that can't be ruled out. */
   affects(change: Change): boolean {
     const { alsoReads, aliases } = this.shape
+    if (change.since !== undefined && this.rowsAt !== undefined && this.rowsAt < change.since) return false
     if (change.table === '*' || alsoReads === 'all' || alsoReads.has(change.table)) return true
     const through = aliases.filter((alias) => alias.table.id === change.table)
     if (change.kind === 'unknown' || change.kind === 'schema') return through.length > 0

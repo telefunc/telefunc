@@ -13,8 +13,9 @@ import { type WritePlan, ofRows } from './plan.js'
 import { unknownChanges } from './planEffects.js'
 import type { FollowUp } from './statement.js'
 
-/** The images of the rows of the cascades `of` a delete, once read. */
-type ReadCascades = { of: Cascade[]; rows: unknown[][][] }
+/** The images of the rows of the cascades `of` a delete, once read. `since`: when the delete was sent, if another
+ *  connection may have written rows it deletes after they were read. */
+type ReadCascades = { of: Cascade[]; rows: unknown[][][]; since: number | undefined }
 
 /** What a write changed, from the `rows` its `RETURNING` gave; `before`: what `WritePlan.readsFirst` read, when the
  *  driver sent it. */
@@ -32,10 +33,15 @@ function changesOfWrite(
   // A write that changed no row fired no row trigger and no foreign key action.
   if (plan.alsoWritesPerRow && rows.length === 0) return changes
   const read = cascaded && cascaded.rows.flat().length <= PRECISION_BUDGET ? cascaded : undefined
-  if (!read) return [...changes, ...cascadedDeletes(plan, changes, catalog), ...unknownChanges(plan.alsoWrites)]
+  const unread = [...cascadedDeletes(plan, changes, catalog), ...unknownChanges(plan.alsoWrites)]
+  if (!read) return [...changes, ...unread]
   // Only a plan with cascades reads them.
   assert(plan.cascades)
-  return [...changes, ...cascadeChanges(plan.cascades, read), ...cascadedDeletes(plan, changes, catalog, read.of)]
+  const { of, since } = read
+  const told = [...changes, ...cascadeChanges(plan.cascades, read), ...cascadedDeletes(plan, changes, catalog, of)]
+  if (since === undefined) return told
+  // Only a live read that had its rows after the delete was sent can hold one `read` misses.
+  return [...told, ...unread.map((change) => ({ ...change, since }))]
 }
 
 /** The changes of a write whose `RETURNING` gives all it knows of its rows. */

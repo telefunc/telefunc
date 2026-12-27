@@ -11,8 +11,9 @@ type Row = Readonly<Record<string, string | null>>
 type Rows = (string | null)[][]
 
 /** A committed change to a table, with the images of the rows it wrote. `old` may lack columns: an `UPDATE` on
- *  Postgres < 18 only tells which columns it assigned. */
-type Change =
+ *  Postgres < 18 only tells which columns it assigned. `since`: the reads that had their rows before then
+ *  (`performance.now()`) hold none it is about. */
+type Change = { since?: number } & (
   | { table: string; kind: 'insert'; new: Row }
   | { table: string; kind: 'update'; old: Row; new: Row }
   /** `several`: every row matching `old` (the columns it has) may have been deleted, by a foreign key's cascade. */
@@ -22,6 +23,7 @@ type Change =
   /** The schema changed (`table` is `*`): any row of any table may have changed, and what each host knows of the
    *  schema is wrong. */
   | { table: string; kind: 'schema' }
+)
 
 /** Tables by id (`schema.name`), or every table. */
 type TableSet = ReadonlySet<string> | 'all'

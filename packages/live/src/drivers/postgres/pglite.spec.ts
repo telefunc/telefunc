@@ -401,9 +401,9 @@ describe('a delete cascading two levels on PGlite', () => {
       sent.push(text)
       return query(text, ...rest)
     }) as typeof query
-    livePostgresOf(pglite, {})
+    const live = livePostgresOf(pglite, {})
     const watches = await Promise.all(reads.map((read) => watched(pglite, read)))
-    return { pglite, sent, stale: () => watches.map((watch) => watch.stale()) }
+    return { pglite, live, sent, stale: () => watches.map((watch) => watch.stale()) }
   }
 
   it('stales only the reads of the rows it deletes', async () => {
@@ -414,6 +414,18 @@ describe('a delete cascading two levels on PGlite', () => {
     await pglite.query('delete from users where id = $1', [1])
     await settled()
     expect(stale()).toEqual([1, 0])
+    await pglite.close()
+  })
+
+  it('stales the read, fetched while it ran, of a row it deletes that was inserted meanwhile', async () => {
+    const { pglite, live } = await cascading(['select * from tags where id = 100'])
+    // Sent on a connection of its own: it reads its cascades, then waits for the insert's transaction.
+    const deleting = live.statementFor({}, 'delete from users where id = 1', [])
+    await pglite.query('insert into tags values (102, 10)')
+    const { stale } = await watched(pglite, 'select * from tags where id = 102')
+    deleting.succeeded([['["1"]', '[["10","1"],["11","1"]]', '[["100","10"],["101","11"]]']])
+    await settled()
+    expect(stale()).toBe(1)
     await pglite.close()
   })
 

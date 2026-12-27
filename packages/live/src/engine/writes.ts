@@ -141,11 +141,13 @@ class Writes {
     const inReturning = plan.cascades?.at === undefined ? [] : cascades
     let before: Rows | undefined
     let cascaded: unknown[][][] | undefined
+    // Postgres deletes the cascades' rows as they are by then, which its `RETURNING` read as they were before.
+    const since = inReturning.length > 0 ? performance.now() : undefined
     const done = (rows: Rows | undefined) => {
       // An array of images for each row deleted, in the columns past the write's own images.
       if (rows && inReturning.length > 0)
         cascaded = inReturning.map((_, i) => rows.flatMap((row) => JSON.parse(row[plan.images.length + i] ?? '[]')))
-      const read = { before, cascaded: cascaded && { of: cascades, rows: cascaded } }
+      const read = { before, cascaded: cascaded && { of: cascades, rows: cascaded, since } }
       this.recorder.changed(session, changesOfWrite(plan, loaded.catalog, rows, read), loaded)
     }
     const sent = {
