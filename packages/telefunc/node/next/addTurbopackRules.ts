@@ -4,6 +4,9 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { NextConfig } from 'next'
+import pc from '@brillout/picocolors'
+import { assert, assertUsage } from '../../utils/assert.js'
+import { isVersionMatch } from '../../utils/assertVersion.js'
 import { projectInfo } from '../../utils/projectInfo.js'
 import { getManifestConfig } from '../server/serverConfig.js'
 import { SCRIPT_FILE_RE, TELEFUNC_FILE_RE } from '../webpack/install.js'
@@ -14,7 +17,9 @@ const loader = path.join(path.dirname(fileURLToPath(import.meta.url)), 'turbopac
 const TELEFUNC_RE = /telefunc/
 
 function addTurbopackRules(turbopack: Turbopack): Turbopack {
-  if (!hasRuleConditions()) return turbopack
+  // Next.js sets it when it runs Turbopack, and not when it runs webpack
+  if (!process.env.TURBOPACK) return turbopack
+  assertNextVersion()
   const appModules = [
     { not: 'foreign' as const },
     { path: SCRIPT_FILE_RE },
@@ -42,15 +47,18 @@ function addTurbopackRules(turbopack: Turbopack): Turbopack {
   }
 }
 
-// Next.js 15 has another form of rules, and builds with webpack by default
-function hasRuleConditions(): boolean {
-  const require = createRequire(path.join(process.cwd(), 'package.json'))
-  let version: string
-  try {
-    version = require('next/package.json').version
-  } catch {
-    // `next dev <directory>`
-    return true
-  }
-  return Number(version.split('.')[0]) >= 16
+/** `import.meta.glob()` gives each file's path from the app's root since Next.js 16.4. */
+function assertNextVersion(): void {
+  const script = process.argv[1]
+  assert(script)
+  // From the running script: `next dev <directory>` can run another Next.js than the current directory's
+  const { version } = createRequire(script)('next/package.json')
+  assertUsage(
+    isVersionMatch(version, ['16.4.0']),
+    [
+      `Telefunc needs Next.js 16.4 or above to work with Turbopack, but you're using Next.js ${version}.`,
+      `Update Next.js, or run webpack instead: ${pc.cyan('next dev --webpack')} and ${pc.cyan('next build --webpack')}.`,
+      'See https://telefunc.com/next',
+    ].join(' '),
+  )
 }
