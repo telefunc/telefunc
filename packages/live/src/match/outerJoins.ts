@@ -1,5 +1,5 @@
-export { asInnerJoins, unpairFilteredSides, mayUse, pastJoins, pageOrder }
-export type { OuterJoin }
+export { asInnerJoins, extendedSides, testedItems, unpairFilteredSides, mayUse, pastJoins, pageOrder }
+export type { OuterJoin, ExtendedSide, JoinSide }
 
 // What tests the null-extended side of an outer join decides what its rows do to the result.
 
@@ -13,6 +13,12 @@ import { mayBeTrue } from './truth.js'
 
 /** An outer join of the outer `FROM` whose null-extended side is one table, and its conditions. */
 type OuterJoin = { side: Scoped; on: Filter[] }
+
+/** A null-extended side, by the `names` of its items: it's there only with a row of each of the items `needed`. */
+type ExtendedSide = { names: string[]; needed: string[] }
+
+/** A side of a join: its `FROM` item, and the names it adds to the scope. */
+type JoinSide = { item: Node; names: string[] }
 
 /** `a LEFT JOIN b … WHERE b.x = 1` refuses an `a` row without a match in `b`, as an inner join does: read as one. Its
  *  `ON` then refuses the rows without a match in the joins before it. */
@@ -35,20 +41,71 @@ function refusesNulls(conjunct: Node, alias: Scoped, scope: Scope, operands: Ope
   return !mayBeTrue(compileCondition(conjunct, resolve, operands)(nulls, []))
 }
 
+/** The null-extended sides of a join of `type`, itself on one when `nullable`; `on`: its conditions, `undefined` for one
+ *  that can't be told. */
+function extendedSides(
+  { type, nullable, on }: { type: string; nullable: boolean; on: (Node | undefined)[] },
+  left: JoinSide,
+  right: JoinSide,
+  scope: Scope,
+): ExtendedSide[] {
+  const both = [...left.names, ...right.names]
+  const extended = ({ item, names }: JoinSide, among: string[]): ExtendedSide => {
+    const uses = [...on, ...lateralItems(item)]
+    return { names, needed: among.filter((name) => mayUse(uses, name, scope)) }
+  }
+  if (type === 'JOIN_LEFT') return [extended(right, both)]
+  if (type === 'JOIN_RIGHT') return [extended(left, both)]
+  // A row of either side is there without the other.
+  if (type === 'JOIN_FULL') return [extended(left, left.names), extended(right, right.names)]
+  if (nullable) return [{ names: both, needed: both }]
+  return []
+}
+
+/** The subqueries and functions in `item` that may use the columns of the items before it. */
+function lateralItems(item: Node): Node[] {
+  const items: Node[] = []
+  walk(item, (key, value) => {
+    if (key === 'RangeFunction' || (key === 'RangeSubselect' && value.lateral)) items.push(value)
+  })
+  return items
+}
+
 /** A null-extended side tested past its join's `ON` (in the `WHERE`, an inner join's `ON`, or the order of a page) may
- *  take the outer rows it attaches to out of the result, or bring them in: its rows are judged by its condition alone,
- *  not by those rows, but for an anti join's (`antiJoin()`). `order`: `pageOrder()`. */
-function unpairFilteredSides(filters: Filter[], order: (Node | undefined)[], scope: Scope): void {
+ *  take the outer rows it attaches to out of the result, or bring them in, and so may the rows it needs: they are
+ *  judged by their condition alone, not by those rows, but for an anti join's (`antiJoin()`). `order`: `pageOrder()`. */
+function unpairFilteredSides(
+  filters: Filter[],
+  order: (Node | undefined)[],
+  sides: ExtendedSide[],
+  scope: Scope,
+): void {
   const tests = [...pastJoins(filters), ...order]
   for (const [name, alias] of scope.aliases) {
-    const has = (column: string) => column === name || alias.columns.has(column)
     if (!alias.nullable || alias.role !== 'top') continue
-    const testing = tests.filter((test) => mayUse([test], name, has))
+    const testing = tests.filter((test) => mayUse([test], name, scope))
     if (testing.length === 0) continue
     alias.role = 'other'
     const edge = antiJoin(alias, testing, filters, scope)
     if (edge) filtersOuter(edge, 'anti', scope)
   }
+  for (const name of testedItems(tests, sides, scope)) {
+    const alias = scope.aliases.get(name)
+    if (alias?.nullable && alias.role === 'top') alias.role = 'other'
+  }
+}
+
+/** The items of null-extended sides `tests` may use, and those they need, which these need in turn. */
+function testedItems(tests: (Node | undefined)[], sides: ExtendedSide[], scope: Scope): Set<string> {
+  const extended = sides.flatMap(({ names }) => names)
+  const tested = new Set(extended.filter((name) => mayUse(tests, name, scope)))
+  // A `Set` gives the names added while it's iterated too.
+  for (const name of tested) {
+    for (const { names, needed } of sides) {
+      if (names.includes(name)) for (const each of needed) tested.add(each)
+    }
+  }
+  return tested
 }
 
 /** `a LEFT JOIN b ON b.x = a.y AND … WHERE b.z IS NULL`, `z` a column no row of `b` has a `NULL` in, or `x`: as
@@ -75,10 +132,11 @@ function pageOrder(select: Node, scope: Scope): (Node | undefined)[] {
   return select.limitCount || select.limitOffset ? sortExpressions(select, scope) : []
 }
 
-/** Whether `nodes` may use a column of the alias `name`, in their subqueries too: a column it `has`, unqualified. An
- *  `undefined` node may use any. */
-function mayUse(nodes: (Node | undefined)[], name: string | undefined, has: (column: string) => boolean): boolean {
+/** Whether `nodes` may use a column of the item `name` of the scope's `FROM`, in their subqueries too. An `undefined`
+ *  node may use any. */
+function mayUse(nodes: (Node | undefined)[], name: string | undefined, scope: Scope): boolean {
   if (nodes.includes(undefined)) return true
+  const has = (column: string) => column === name || mayHave(name, column, scope)
   let uses = false
   walk(nodes, (key, value) => {
     if (key !== 'ColumnRef') return
@@ -86,4 +144,11 @@ function mayUse(nodes: (Node | undefined)[], name: string | undefined, has: (col
     if (qualifier === undefined ? has(unqualifiedName(value.fields)) : qualifier === name) uses = true
   })
   return uses
+}
+
+/** Whether the item `name` may have `column`: one no table of the scope has is a subquery's. */
+function mayHave(name: string | undefined, column: string, scope: Scope): boolean {
+  const alias = name !== undefined && scope.aliases.get(name)
+  if (alias) return alias.columns.has(column)
+  return ![...scope.aliases.values()].some((each) => each.columns.has(column))
 }

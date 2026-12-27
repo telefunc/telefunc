@@ -1319,6 +1319,18 @@ describe('a live read of a table and a child table of it', () => {
       'delete from c where id = 10',
     ],
     [
+      'the table through which a left join its WHERE tests attaches',
+      'select p.id from p left join c on p.id = c.pid left join p q on q.id = c.v where q.id is null order by p.id',
+      'update c set w = 1',
+      'delete from c where id = 10',
+    ],
+    [
+      'the table an inner join on the side of a right join needs',
+      'select p.id from p q join c on q.id = c.v right join p on p.id = c.pid where q.id is null order by p.id',
+      'update c set w = 1',
+      'delete from c where id = 10',
+    ],
+    [
       'the side of a left join a page is ordered by',
       'select p.id from p left join c on p.id = c.pid order by c.v nulls first, p.id limit 1',
       'update c set w = 1',

@@ -6,7 +6,18 @@ import { assert } from '../util/assert.js'
 import { addAlsoReads, readsAny, readsEverything, readsTable } from './alsoReads.js'
 import { ANY_ROW, EVERY_ROW } from './condition.js'
 import { applyFilters, markReferenced, referencesAll, resolveColumn, usingEquality, type Filter } from './filters.js'
-import { asInnerJoins, mayUse, pageOrder, pastJoins, unpairFilteredSides, type OuterJoin } from './outerJoins.js'
+import {
+  asInnerJoins,
+  extendedSides,
+  mayUse,
+  pageOrder,
+  pastJoins,
+  testedItems,
+  unpairFilteredSides,
+  type ExtendedSide,
+  type JoinSide,
+  type OuterJoin,
+} from './outerJoins.js'
 import type { Analysis, Edge, Scope, Scoped } from './readShape.js'
 import { filterBySubquery, filteringSublink } from './subqueryFilters.js'
 
@@ -25,6 +36,7 @@ type FromItems = {
   analysis: Analysis
   filters: Filter[]
   outerJoins: OuterJoin[]
+  extendedSides: ExtendedSide[]
   subqueries: (() => void)[]
   flags: Flags
 }
@@ -51,7 +63,16 @@ function analyzeSelect(
   addCalledReads(stmt, analysis)
 
   // This scope's own tables first: subqueries below derive their routes from them.
-  const from: FromItems = { select: stmt, scope, analysis, filters: [], outerJoins: [], subqueries: [], flags }
+  const from: FromItems = {
+    select: stmt,
+    scope,
+    analysis,
+    filters: [],
+    outerJoins: [],
+    extendedSides: [],
+    subqueries: [],
+    flags,
+  }
   for (const item of (stmt.fromClause ?? []) as Node[]) addFromItem(item, false, from)
   for (const conjunct of splitAnd(stmt.whereClause)) from.filters.push({ conjunct })
   asInnerJoins(from.outerJoins, from.filters, scope, analysis.operands)
@@ -70,7 +91,7 @@ function analyzeSelect(
   for (const clause of [stmt.groupClause, stmt.havingClause, stmt.distinctClause, stmt.windowClause, stmt.valuesLists])
     analyzeExpression(clause, scope, analysis, { outputOnly: flags.outputOnly })
   analyzeOrdering(stmt, scope, analysis)
-  if (flags.top) unpairFilteredSides(from.filters, ordered, scope)
+  if (flags.top) unpairFilteredSides(from.filters, ordered, from.extendedSides, scope)
   tieAliases(edges, flags)
   return scope
 }
@@ -261,20 +282,17 @@ function addJoin(join: Node, nullable: boolean, from: FromItems): Scoped[] {
   const unlisted = scope.opaque.size
   const leftNullable = nullable || type === 'JOIN_RIGHT' || type === 'JOIN_FULL'
   // spellcheck-ignore: `larg` is the parse tree's name
-  const left = addFromItem(join.larg, leftNullable, from)
+  const [left, leftSide] = addSide(join.larg, leftNullable, from)
   const rightNullable = nullable || type === 'JOIN_LEFT' || type === 'JOIN_FULL'
-  const right = addFromItem(join.rarg, rightNullable, from)
+  const [right, rightSide] = addSide(join.rarg, rightNullable, from)
   // An `ON` condition decides which rows of the null-extended side join; the other side's rows appear anyway.
   let filtered: Scoped[] | undefined = []
   if (type === 'JOIN_INNER') filtered = nullable ? [...left, ...right] : undefined
   else if (type === 'JOIN_LEFT') filtered = right
   else if (type === 'JOIN_RIGHT') filtered = left
-  const conjuncts = splitAnd(join.quals)
-  const known = scope.opaque.size === unlisted
-  for (const column of joinedColumns(join, left, right, known)) {
-    const conjunct = usingEquality(column, left, right)
-    if (conjunct) conjuncts.push(conjunct)
-  }
+  const conditions = joinConditions(join, left, right, scope.opaque.size === unlisted)
+  from.extendedSides.push(...extendedSides({ type, nullable, on: conditions }, leftSide, rightSide, scope))
+  const conjuncts = conditions.filter((conjunct) => conjunct !== undefined)
   const on = conjuncts.map((conjunct): Filter => ({ conjunct, nullableOnly: filtered }))
   from.filters.push(...on)
   const [side, ...more] = filtered ?? []
@@ -282,10 +300,21 @@ function addJoin(join: Node, nullable: boolean, from: FromItems): Scoped[] {
   return [...left, ...right]
 }
 
+/** Adds a side of a join to the scope: its tables, and the names it adds. */
+function addSide(item: Node, nullable: boolean, from: FromItems): [Scoped[], JoinSide] {
+  const before = new Set(namesIn(from.scope))
+  const aliases = addFromItem(item, nullable, from)
+  return [aliases, { item, names: namesIn(from.scope).filter((name) => !before.has(name)) }]
+}
+
+function namesIn({ aliases, opaque }: Scope): string[] {
+  return [...aliases.keys(), ...opaque]
+}
+
 /** `(a JOIN b …) AS j` hides `a` and `b`: their rows are read whole, as `j`'s, whose columns are unknown here. */
 function addNamedJoin(join: Node, nullable: boolean, from: FromItems): Scoped[] {
   const { scope } = from
-  const before = new Set([...scope.aliases.keys(), ...scope.opaque])
+  const before = new Set(namesIn(scope))
   addJoin({ ...join, alias: undefined }, nullable, from)
   for (const [name, alias] of scope.aliases) {
     if (before.has(name)) continue
@@ -296,6 +325,14 @@ function addNamedJoin(join: Node, nullable: boolean, from: FromItems): Scoped[] 
   for (const name of scope.opaque) if (!before.has(name)) scope.opaque.delete(name)
   scope.opaque.add(join.alias.aliasname)
   return []
+}
+
+/** The conjuncts of a join's `ON`, and the equalities of its `USING` or `NATURAL`: `undefined` for one that can't be
+ *  told. `known`: as for `joinedColumns()`. */
+function joinConditions(join: Node, left: Scoped[], right: Scoped[], known: boolean): (Node | undefined)[] {
+  const equalities = joinedColumns(join, left, right, known).map((column) => usingEquality(column, left, right))
+  if (join.isNatural && !known) return [undefined]
+  return [...splitAnd(join.quals), ...equalities]
 }
 
 /** The columns a join's `USING` names, or those both sides of a `NATURAL` join have. A side whose columns aren't all
@@ -330,11 +367,10 @@ function addSubselect(sub: Node, nullable: boolean, from: FromItems): Scoped[] {
 /** Whether a null-extended `LATERAL` subquery of the outer `FROM` only fills columns of the outer rows: nothing past
  *  the joins tests its columns, and before an `OFFSET` it joins each outer row to one row at most. */
 function onlyFills(sub: Node, from: FromItems): boolean {
-  const { select, scope } = from
+  const { select, scope, filters, extendedSides } = from
   const name = sub.alias?.aliasname
-  // An unqualified column no table of the scope has is the subquery's.
-  const has = (column: string) => column === name || ![...scope.aliases.values()].some((a) => a.columns.has(column))
-  if (mayUse([...pastJoins(from.filters), ...pageOrder(select, scope)], name, has)) return false
+  const tests = [...pastJoins(filters), ...pageOrder(select, scope)]
+  if (mayUse(tests, name, scope) || testedItems(tests, extendedSides, scope).has(name)) return false
   // An outer row skipped as several rows moves the page.
   return !select.limitOffset || atMostOneRow(sub.subquery.SelectStmt)
 }
