@@ -20,7 +20,7 @@ import type {
   ScopedRead,
 } from './readShape.js'
 import { sqlOf } from './filters.js'
-import { analyzeTally } from './tallyShape.js'
+import { analyzeTally } from './tally/analyzeTally.js'
 
 const SEED_LIMIT = 100
 

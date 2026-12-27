@@ -20,7 +20,7 @@ import type {
   SortKey,
   TopAlias,
 } from './readShape.js'
-import { Tally } from './tally.js'
+import { tallyOf, type Tally } from './tally/tally.js'
 
 /** What the read returned, as far as the matcher needs it. */
 type Result = {
@@ -87,7 +87,7 @@ class LiveRead {
     this.operands ??= operands
     const { tally } = this.shape
     const rows = hiddenRows?.map((row) => row.map(textOf))
-    if (rows && tally) this.tally = state && Tally.of(tally, this.operands ?? [], rows, state)
+    if (rows && tally) this.tally = state && tallyOf(tally, this.operands ?? [], rows, state)
     else if (rows) this.result = this.resultOf(rows, state?.[0])
     const { pending } = this
     assert(pending)

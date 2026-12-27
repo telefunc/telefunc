@@ -10,7 +10,7 @@ import { rowScope, type Condition } from './condition.js'
 import { aliasesOf, resolveColumn, sortExpressions } from './filters.js'
 import { Operands, type Operand } from './operands.js'
 import { analyzeSelect } from './scopes.js'
-import type { TallyShape } from './tallyShape.js'
+import type { TallyShape } from './tally/shape.js'
 import { typeOf, valueOf, type Value } from './values.js'
 
 /** What a `SELECT` reads, from its text alone: one entry per table occurrence, and how to bound it by its result

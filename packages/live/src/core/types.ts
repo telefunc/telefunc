@@ -7,6 +7,7 @@ export {
   hasCanonicalText,
   likeable,
   compareAlike,
+  extremeType,
   commonType,
   isOneFamily,
 }
@@ -200,6 +201,13 @@ const FAMILIES = new Map([
 function family(base: ValueType['base']): string {
   const name = base.join('.')
   return FAMILIES.get(name) ?? name
+}
+
+/** The type of `min()` or `max()` of `column`: without its `NOCASE`, which SQLite's functions drop. */
+function extremeType(column: ValueType): ValueType {
+  const { collation } = column
+  if (collation.source !== 'column' || !collation.foldsAscii) return column
+  return { ...column, collation: { ...collation, source: 'default', foldsAscii: false } }
 }
 
 /** The type two values compare as, `a` the left one's: `undefined` when it isn't known. */

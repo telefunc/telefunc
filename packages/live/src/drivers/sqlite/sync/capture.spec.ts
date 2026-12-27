@@ -553,6 +553,18 @@ describe('SQLite capture', () => {
     expect(await after()).toBe(1)
   })
 
+  // `min()` drops the column's `NOCASE`: 'Bb' sorts before 'bb'.
+  it('announces a write that takes a group out of a HAVING by the case of its min()', async () => {
+    const { db } = open(
+      "create table t (id integer primary key, v text collate nocase); insert into t (v) values ('bb')",
+    )
+    const read = "select id from t group by id having min(v) >= 'bb'"
+    const stale = await watch(db, read)
+    db.exec("update t set v = 'Bb'")
+    expect(db.prepare(read).all()).toEqual([])
+    expect(await stale()).toBe(1)
+  })
+
   it('reads the rows of a SELECT DISTINCT of a NOCASE column as an ordinary read does', async () => {
     const { db } = open(
       "create table t (id integer primary key, v text collate nocase); insert into t (v) values ('bb'), ('BB')",
