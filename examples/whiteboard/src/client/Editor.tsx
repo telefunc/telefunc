@@ -5,6 +5,7 @@ import { Excalidraw, MainMenu } from '@excalidraw/excalidraw'
 import type { ExcalidrawImperativeAPI, ExcalidrawInitialDataState } from '@excalidraw/excalidraw/types'
 import { useEffect, useState } from 'react'
 import { collaborate } from './collaborate'
+import { dragToDrawLines } from './dragToDrawLines'
 import { Invite } from './Invite'
 import { recall, remember } from './memory'
 import type { Session } from './useSession'
@@ -28,6 +29,9 @@ function Editor({ session }: { session: Session }) {
   useEffect(() => {
     if (editor) return collaborate(editor, session)
   }, [editor, session])
+  useEffect(() => {
+    if (editor) return dragToDrawLines(editor)
+  }, [editor])
   useOfflineToast(editor, session)
   useRememberView(editor, session)
 

@@ -27,6 +27,11 @@ body {
   text-align: center;
 }
 
+/* "Click to start multiple points", see dragToDrawLines.ts */
+#root:has([data-testid='toolbar-arrow']:checked, [data-testid='toolbar-line']:checked) .HintViewer {
+  display: none;
+}
+
 /* The invitation, in the colors and sizes of Excalidraw */
 
 .primary {
