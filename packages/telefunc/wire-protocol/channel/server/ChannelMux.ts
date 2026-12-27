@@ -566,17 +566,19 @@ class ChannelMux implements UpgradeStagesOwner {
     if (entry.holds !== null) entry.sender.uploadArrived()
   }
 
+  private frameCap(tag: number): number {
+    if (tag === TAG.PREPARE) return PREPARE_MAX_FRAME_BYTES
+    // The frame its pieces complete has its own tag's cap.
+    if (tag === TAG.PIECE) return this.maxFrameBytes
+    if (isWireCtrlTag(tag)) return WIRE_MAX_CTRL_FRAME_BYTES
+    return this.maxMessageFrameBytes
+  }
+
   /** Checks the frame's size and the receive backlog before anything reads the frame. Each tag has its own cap, so a
    *  frame padded past its tag's is refused unread. Past the backlog, the one channel past a channel's window ends, else
    *  the session. */
   private overBudget(entry: WireEntry, rawFrame: Uint8Array<ArrayBuffer>): Fault | null {
-    const tag = readTag(rawFrame)
-    const cap =
-      tag === TAG.PREPARE
-        ? PREPARE_MAX_FRAME_BYTES
-        : isWireCtrlTag(tag) && tag !== TAG.PIECE
-          ? WIRE_MAX_CTRL_FRAME_BYTES
-          : this.maxMessageFrameBytes
+    const cap = this.frameCap(readTag(rawFrame))
     const byteLength = rawFrame.byteLength
     if (byteLength > cap) {
       return { scope: 'channel', ix: channelOf(rawFrame), cause: 'frameOverLimit', wire: 'loss' }
