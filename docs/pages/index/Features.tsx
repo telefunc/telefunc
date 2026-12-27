@@ -10,7 +10,7 @@ const features = [
   },
   {
     name: 'Rooms',
-    text: 'Chat, live cursors, voice and games, with everyone in one place.',
+    text: 'Chat, live cursors and games, with everyone in one place.',
     href: '/room',
   },
   {
@@ -41,6 +41,11 @@ function Features() {
       {features.map((feature) => (
         <Feature key={feature.name} {...feature} />
       ))}
+      <li className="feature-soon">
+        <strong>Media</strong>
+        <span className="feature-text">Audio and video calls, and screen sharing.</span>
+        <span className="feature-badge">Coming soon</span>
+      </li>
     </ul>
   )
 }

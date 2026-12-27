@@ -34,7 +34,7 @@ const demos = {
     name: 'Kanban board',
     href: '/demos/kanban',
     url: 'https://telefunc-kanban-board.nitedani.workers.dev/',
-    hint: 'Everyone shares this board, so you may meet other people here.',
+    hint: 'Press Share link, and open the link in a second tab or on your phone.',
     picture: { light: kanbanLight, dark: kanbanDark },
   },
   drawingGame: {
