@@ -2,7 +2,9 @@ import { Link } from '@brillout/docpress'
 
 End a database query with `.live()`, and every screen that shows it stays up to date. When something writes to your database, Telefunc finds the screens whose rows changed, and they load again.
 
-It works with [Prisma 8](https://www.prisma.io/docs/orm), [Drizzle](https://orm.drizzle.team) and [Kysely](https://kysely.dev). Your database can be Postgres 17 or later (`pg`, `postgres.js`, PGlite), or SQLite (`node:sqlite` with Prisma; `better-sqlite3`, `bun:sqlite`, a local `@libsql/client` or Cloudflare D1 with the others).
+It's your own database, with the library you already use for it. There's no service to sign up for and no paid version, and without `.live()` the same query is a normal one again.
+
+It works with [Prisma 8](https://www.prisma.io/docs/orm), [Drizzle](https://orm.drizzle.team) and [Kysely](https://kysely.dev). Your database can be Postgres 14 or later (`pg`, `postgres.js`, PGlite), or SQLite (`better-sqlite3`, `bun:sqlite`, `node:sqlite`, Cloudflare D1).
 
 With another database, tell the open pages yourself: return a <Link href="/channel#new-broadcastchannel">`BroadcastChannel`</Link>, publish to it after each write, and load the list again when a message arrives.
 
@@ -91,7 +93,20 @@ await db.select().from(todos).where(eq(todos.userId, user.id)).live()
 await db.selectFrom('todos').selectAll().where('userId', '=', user.id).live()
 ```
 
-With Drizzle, use `db.select()`. `db.query` has no `.live()`.
+One row, a count and raw SQL can be live too:
+
+```ts
+// Prisma 8
+await db.orm.public.Todo.live.first({ id })
+await db.orm.public.Todo.where({ done: false }).live.aggregate((todo) => ({ open: todo.count() }))
+// Drizzle
+await db.query.todos.findFirst({ where: eq(todos.id, id), with: { tags: true } }).live()
+await db.$count(todos, eq(todos.done, false)).live()
+await db.execute(sql`select * from todos`).live()
+// Kysely
+await db.selectFrom('todos').selectAll().where('id', '=', id).live.executeTakeFirst()
+await sql`select * from todos`.live(db)
+```
 
 ## 4. Show it
 

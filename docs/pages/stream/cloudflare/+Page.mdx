@@ -24,8 +24,8 @@ const telefunc = new Telefunc()
 export const TelefuncDurableObject = telefunc.TelefuncDurableObject
 
 export default {
-  async fetch(request: Request, env: Env) {
-    const response = await telefunc.serve({ request, env })
+  async fetch(request: Request) {
+    const response = await telefunc.serve({ request })
     if (response) return response
 
     // Your app's other routes
@@ -54,7 +54,7 @@ export default defineConfig({
 })
 ```
 
-If your app has a `wrangler.jsonc`, `npx cf migrate` turns it into this file. With Vike, keep it for now, together with `@cloudflare/vite-plugin@1`: Vike [doesn't work with version 2 yet](https://github.com/vikejs/vike/issues/3902).
+If your app has a `wrangler.jsonc`, `npx cf migrate` turns it into this file. With Vike, keep it for now, together with `@cloudflare/vite-plugin@1`: Vike [doesn't work with version 2 yet](https://github.com/vikejs/vike/issues/3902). There you declare the Durable Object with `{ "tag": "v1", "new_sqlite_classes": ["TelefuncDurableObject"] }` in `migrations`, under a tag you haven't used yet.
 
 Build the Worker with Telefunc's Vite plugin and Cloudflare's [Vite plugin](https://developers.cloudflare.com/workers/vite-plugin/):
 
@@ -126,7 +126,7 @@ You can also choose the number for each region, with `scale: { weur: 5, enam: 3 
 | `scale` | `1` | The number of Durable Objects for each region |
 | `locationFallback` | `'weur'` | The [region](https://developers.cloudflare.com/durable-objects/reference/data-location/) for people from a region you left out |
 | `jurisdiction` | | Keeps the Durable Objects in a jurisdiction, such as `'eu'` |
-| `bindingName` | `'TelefuncDurableObject'` | The name under which your Worker exports the Durable Object |
+| `className` | `'TelefuncDurableObject'` | The name under which your Worker exports the Durable Object |
 | `instanceName` | `'telefunc'` | The start of the Durable Objects' names |
 
 ## Good to know

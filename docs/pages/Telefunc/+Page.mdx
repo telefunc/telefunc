@@ -29,7 +29,7 @@ For the complete code of a server, see <Link href="/install" />.
 | Node.js | `telefunc/node` | `{ request }`, or `{ req, res }` | `telefunc.installWebSocket(server)` |
 | Bun | `telefunc/bun` | `{ request, server }` | `Bun.serve({ websocket: telefunc.websocket })` |
 | Deno | `telefunc/deno` | `{ request, info }` | Nothing to do |
-| Cloudflare | `telefunc/cloudflare` | `{ request, env }` | Export `telefunc.TelefuncDurableObject` |
+| Cloudflare | `telefunc/cloudflare` | `{ request }` | Export `telefunc.TelefuncDurableObject` |
 
 All of them take `context`, too. On Cloudflare, you pass it to `new Telefunc()` instead, as a function: see <Link href="/stream/cloudflare#context" />.
 

@@ -183,16 +183,16 @@ function Editor({ doc, me }: Opened) {
 }
 ```
 
-## Let someone read, but not write
+## Decide who may read and edit
 
-Wrap the document with `readOnly()`. That person sees every change as it happens, and your server ignores what they send:
+Everyone you return a document to can read and edit it. To limit that, call `allow()` before you return it:
 
 ```ts
 // Editor.telefunc.ts
 // Environment: server
 
 import * as Y from 'yjs'
-import { readOnly } from '@telefunc/yjs'
+import { allow } from '@telefunc/yjs'
 import { Abort, getContext } from 'telefunc'
 
 export async function onOpenDoc(docId: string) {
@@ -200,16 +200,23 @@ export async function onOpenDoc(docId: string) {
   if (!user || !(await canOpen(user, docId))) throw Abort()
 
   const doc = new Y.Doc({ guid: `doc:${docId}` })
-  if (!user.canEdit) return { doc: readOnly(doc), canEdit: false }
-  return { doc, canEdit: true }
+  allow(doc, { // [!code highlight]
+    read: () => canOpen(user, docId),
+    edit: () => canEdit(user, docId),
+  })
+  return doc
 }
 ```
+
+Your server asks `read` before it sends a change to the page, and `edit` before it applies a change from the page. So if you take someone's access away while they have the document open, it closes on their page at the next change. Both run often while people type, so keep them fast.
+
+If someone may only read, use `allow(doc, { read: true })`. They see every change as it happens, and your server ignores what they send.
 
 ## Close a document
 
 Call <Link href="/close">`close()`</Link> with what your function returned, as in the first example. It sends the last edits, and the others see that the person left.
 
-The document emits `destroy` when it's no longer in sync: after `close()`, or after more than a minute without a connection. Call your function again to open it.
+The document emits `destroy` when it's no longer in sync: after `close()`, when `allow()` closes it, or after more than a minute without a connection. Make the editor read-only then, and call your function again to open the document.
 
 ## Put it online
 
