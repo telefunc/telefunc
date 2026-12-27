@@ -336,17 +336,15 @@ function verifyObject(
     return errorMessage(breadcrumbs, getTypeName(arg), 'object')
   }
   for (const key of unique([...Object.keys(obj), ...Object.keys(arg)])) {
+    let verifier = obj[key]
     let keyBreadcrumbs = `${breadcrumbs} > [object: value of key \`${key}\`]`
-    const isDeclared = Object.hasOwn(obj, key)
-    if (!isDeclared) keyBreadcrumbs = sentKeyBreadcrumbs(breadcrumbs, key)
-    // A key that the verifier doesn't declare is refused, also if its value is `undefined`
-    if (!isDeclared && !others && arg[key] === undefined)
-      return `${keyBreadcrumbs} is \`undefined\` but should be missing.`
-    const res = verifyRecursive(
-      isDeclared ? obj[key] : others,
-      Object.hasOwn(arg, key) ? arg[key] : undefined,
-      keyBreadcrumbs,
-    )
+    if (!Object.hasOwn(obj, key)) {
+      verifier = others
+      keyBreadcrumbs = sentKeyBreadcrumbs(breadcrumbs, key)
+      // A key that the verifier doesn't declare is refused, also if its value is `undefined`
+      if (!others && arg[key] === undefined) return `${keyBreadcrumbs} is \`undefined\` but should be missing.`
+    }
+    const res = verifyRecursive(verifier, Object.hasOwn(arg, key) ? arg[key] : undefined, keyBreadcrumbs)
     if (res !== true) {
       return res
     }
@@ -642,7 +640,7 @@ Object.assign(shieldType, {
     })
     return markVerifier(verifier)
   },
-  openTuple: (first: unknown[], rest: unknown, last: unknown[]) => tupleVerifier(first, rest, last),
+  openTuple: tupleVerifier,
   openObject: (fields: Record<string, unknown>, others: unknown) =>
     markVerifier((input, breadcrumbs) => verifyObject(fields, input, breadcrumbs, others)),
 })
@@ -750,13 +748,13 @@ function getTypeName(thing: unknown): string {
 // === Return & argument shields ===
 
 /** Called by generated code at module load — stores return shield metadata on the telefunction.
- *  `shields` maps each shielded path in the return value to a named map of verifier tuples. */
+ *  `shields` maps each shielded path in the return value to a named map of shields. */
 function __applyReturnShields(fn: Function, shields: Record<string, ShieldMap>) {
   ;(fn as ShieldedFunction)[returnShieldsKey] = shields
 }
 
 /** Called by generated code at module load — stores argument shield metadata on the telefunction.
- *  `shields` maps each shielded path in the arguments (rooted at arg index) to a named map of verifier tuples. */
+ *  `shields` maps each shielded path in the arguments (rooted at arg index) to a named map of shields. */
 function __applyArgumentShields(fn: Function, shields: Record<string, ShieldMap>) {
   ;(fn as ShieldedFunction)[argumentShieldsKey] = shields
 }

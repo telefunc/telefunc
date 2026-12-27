@@ -28,7 +28,7 @@ type ShieldTypes = {
 type NamedType = { name: string; type: ts.Type }
 /** The validators of a tuple's elements: `rest` checks each of those between `first` and `last`. */
 type Elements = { first: string[]; rest: string | null; last: string[] }
-type Validator = { type: ts.Type; code: string; uses: number; variable: string | null }
+type Validator = { type: ts.Type; index: number; code: string; uses: number; variable: string | null }
 
 /** Writes the JavaScript code of validators that check values against TypeScript types.
  *
@@ -38,7 +38,7 @@ class ShieldWriter {
   isIncomplete = false
 
   private readonly validators: Validator[] = []
-  private readonly indexes = new Map<ts.Type, number>()
+  private readonly byType = new Map<ts.Type, Validator>()
   private readonly variables: Validator[] = []
 
   constructor(
@@ -51,8 +51,10 @@ class ShieldWriter {
   finish(statements: string[]): string[] {
     // These loops also go over what they add to `validators` and `variables`
     for (const [index, validator] of this.validators.entries()) {
-      this.isIncomplete = index === MAX_TYPES
-      if (this.isIncomplete) break
+      if (index === MAX_TYPES) {
+        this.isIncomplete = true
+        break
+      }
       validator.code = this.writeStructure(validator.type)
     }
     const resolved = statements.map((statement) => this.resolve(statement, 0))
@@ -133,12 +135,14 @@ class ShieldWriter {
   }
 
   private refer(type: ts.Type): string {
-    const index = this.indexes.get(type) ?? this.validators.length
-    const validator = this.validators[index] ?? { type, code: '__telefunc_t.any', uses: 0, variable: null }
+    let validator = this.byType.get(type)
+    if (!validator) {
+      validator = { type, index: this.validators.length, code: '__telefunc_t.any', uses: 0, variable: null }
+      this.byType.set(type, validator)
+      this.validators.push(validator)
+    }
     validator.uses++
-    this.validators[index] = validator
-    this.indexes.set(type, index)
-    return `${MARK}${index}${MARK}`
+    return `${MARK}${validator.index}${MARK}`
   }
 
   private writeStructure(type: ts.Type): string {
