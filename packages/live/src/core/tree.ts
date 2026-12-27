@@ -10,6 +10,7 @@ export {
   comparison,
   quote,
   sqlString,
+  unionAll,
 }
 export type { Node, RangeVar }
 
@@ -141,4 +142,15 @@ function quote(identifier: string): string {
 /** `text` as a string in a statement. */
 function sqlString(text: string): string {
   return `'${text.replace(/'/g, "''")}'`
+}
+
+/** The most `SELECT`s D1 takes in a `UNION ALL`: more go in subqueries. */
+const MAX_UNION = 5
+
+function unionAll(selects: string[]): string {
+  if (selects.length <= MAX_UNION) return selects.join(' UNION ALL ')
+  const unions: string[] = []
+  for (let at = 0; at < selects.length; at += MAX_UNION)
+    unions.push(`SELECT * FROM (${unionAll(selects.slice(at, at + MAX_UNION))}) AS part`)
+  return unionAll(unions)
 }

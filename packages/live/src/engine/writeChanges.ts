@@ -6,6 +6,7 @@ export type { ReadCascades }
 import { getOrCreate } from 'telefunc/__internal'
 import type { Catalog, Column, ForeignKey, Table } from '../core/catalog.js'
 import { columnsOfKey, type Cascade, tablesChangedBy } from '../core/effects.js'
+import { unionAll } from '../core/tree.js'
 import { compareAlike } from '../core/types.js'
 import { HIDDEN_PREFIX, rowOf, type Change, type Row, type Rows, PRECISION_BUDGET } from '../core/vocabulary.js'
 import { assert } from '../util/assert.js'
@@ -211,7 +212,7 @@ function cascadesFirst(
   // Each cascade names the statement's parameters by number: D1 takes at most 100 in a query.
   const last = Math.max(-1, ...cascades.flatMap((c) => c.read.params))
   return {
-    text: cascades.map((c, i) => `SELECT ${i} AS "${HIDDEN_PREFIX}c", ${c.read.text}`).join(' UNION ALL '),
+    text: unionAll(cascades.map((c, i) => `SELECT ${i} AS "${HIDDEN_PREFIX}c", ${c.read.text}`)),
     values: values.slice(0, last + 1),
     done: (rows) =>
       done(rows && cascades.map((_, i) => rows.filter((r) => Number(r[0]) === i).map((r) => JSON.parse(String(r[1]))))),

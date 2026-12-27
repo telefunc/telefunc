@@ -2,6 +2,7 @@ export { countsQuery }
 
 import type { Column } from '../../core/catalog.js'
 import type { Dialect } from '../../core/dialect.js'
+import { unionAll } from '../../core/tree.js'
 import { hasCanonicalText } from '../../core/types.js'
 import { PRECISION_BUDGET } from '../../core/vocabulary.js'
 import { sqlOf } from '../filters.js'
@@ -10,7 +11,7 @@ import type { GroupsShape, Measure, TallyShape } from './shape.js'
 
 /** The query counting the rows of `shape`: `[part, ...texts]` as JSON, and a count; `froms`: each `FROM … WHERE …`. */
 function countsQuery(shape: TallyShape, froms: string[], dialect: Dialect): string {
-  return `${partsOf(shape, froms, dialect).join(' UNION ALL ')} LIMIT ${PRECISION_BUDGET + 1}`
+  return `${unionAll(partsOf(shape, froms, dialect))} LIMIT ${PRECISION_BUDGET + 1}`
 }
 
 function partsOf(shape: TallyShape, froms: string[], dialect: Dialect): string[] {
