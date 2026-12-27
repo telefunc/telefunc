@@ -48,6 +48,11 @@ function FileUpload() {
 
   const file = (name: string, content: string) => new File([content], name, { type: 'text/plain' })
 
+  async function tooLargeThenSmall(call: (text: string) => Promise<unknown>) {
+    const error = await errorOf(call('x'.repeat(5 * 1024 * 1024)))
+    setResult(JSON.stringify({ error, next: await onGreet() }))
+  }
+
   return (
     <div>
       <h2>File Upload Tests</h2>
@@ -346,15 +351,14 @@ function FileUpload() {
         First file's chunks transferred
       </button>
 
-      <button
-        id="test-too-large"
-        onClick={async () => {
-          const text = 'x'.repeat(5 * 1024 * 1024)
-          const errors = [await errorOf(onUploadFile(file('large.txt', text), text)), await errorOf(onGreet(text))]
-          setResult(JSON.stringify({ errors, next: await onGreet() }))
-        }}
-      >
+      <button id="test-too-large" onClick={() => tooLargeThenSmall((text) => onGreet(text))}>
         Too large, then small
+      </button>
+      <button
+        id="test-too-large-file"
+        onClick={() => tooLargeThenSmall((text) => onUploadFile(file('large.txt', text), text))}
+      >
+        Too large beside a file, then small
       </button>
 
       <pre id="upload-result">{result}</pre>

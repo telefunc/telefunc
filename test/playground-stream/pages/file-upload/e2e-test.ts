@@ -379,19 +379,20 @@ function testFileUpload(lane: LaneView) {
       expect(greeted!.socket).toBe(ignored!.socket)
     })
 
-  test('file upload: calls over `config.maxPayloadSize` name the limit, and the next call runs', async () => {
-    await navigate(`${getServerUrl()}/file-upload`)
-    await page.click('#test-too-large')
-    await autoRetry(async () => {
-      const { errors, next } = await getResult('#upload-result')
-      const limit = `the server accepts ${lane.maxPayloadSize ?? 1024 * 1024} at most`
-      expect(errors[0]).toContain('onUploadFile()')
-      expect(errors[0]).toContain(limit)
-      expect(errors[1]).toContain('onGreet()')
-      expect(errors[1]).toContain(limit)
-      expect(next).toContain('hello')
+  const tooLargeCalls = [{ button: '#test-too-large', name: 'onGreet()' }]
+  // Cloudflare's local tools can lose an answer given before the end of an upload.
+  if (lane.runtime !== 'cloudflare') tooLargeCalls.push({ button: '#test-too-large-file', name: 'onUploadFile()' })
+  for (const { button, name } of tooLargeCalls)
+    test(`file upload: ${name} over \`config.maxPayloadSize\` gets an error that names the limit, and the next call runs`, async () => {
+      await navigate(`${getServerUrl()}/file-upload`)
+      await page.click(button)
+      await autoRetry(async () => {
+        const { error, next } = await getResult('#upload-result')
+        expect(error).toContain(name)
+        expect(error).toContain(`the server accepts ${lane.maxPayloadSize ?? 1024 * 1024} at most`)
+        expect(next).toContain('hello')
+      })
     })
-  })
 
   // Caddy in Docker holds a half-open 4-byte upload stream until its read timeout; direct server lanes cover this.
   if (!inDocker)
