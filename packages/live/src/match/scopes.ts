@@ -41,6 +41,10 @@ type FromItems = {
   extendedSides: ExtendedSide[]
   subqueries: (() => void)[]
   flags: Flags
+  /** Analyzes a subquery of an item, in the scope around it. */
+  analyzeSelect(select: Node, parent: Scope | undefined, analysis: Analysis, flags: SelectFlags): Scope | undefined
+  /** Analyzes an item's arguments. */
+  analyzeExpression(node: unknown, scope: Scope, analysis: Analysis, flags: { outputOnly: boolean }): void
 }
 
 // ── Scopes ──
@@ -75,6 +79,8 @@ function analyzeSelect(
     extendedSides: [],
     subqueries: [],
     flags,
+    analyzeSelect,
+    analyzeExpression,
   }
   for (const item of (stmt.fromClause ?? []) as Node[]) addFromItem(item, false, from)
   addComputedFields(stmt, scope, analysis)
@@ -221,7 +227,7 @@ function analyzeSublinks(node: unknown, scope: Scope, analysis: Analysis, { outp
 // ── FROM items ──
 
 function addFromItem(item: Node, nullable: boolean, from: FromItems): Scoped[] {
-  const { scope, analysis, subqueries, flags } = from
+  const { scope, analysis, subqueries, flags, analyzeExpression } = from
   if (item.RangeVar) return addTable(item.RangeVar as RangeVar, nullable, from)
   if (item.JoinExpr) return addJoin(item.JoinExpr, nullable, from)
   if (item.RangeSubselect) return addSubselect(item.RangeSubselect, nullable, from)
@@ -395,7 +401,7 @@ function commonColumns(left: Scoped[], right: Scoped[]): string[] {
 /** A subquery in `FROM`: read as its table when it only filters one, else analyzed once the scope's own tables are
  *  known, its columns unknown here. */
 function addSubselect(sub: Node, nullable: boolean, from: FromItems): Scoped[] {
-  const { scope, analysis, subqueries, flags } = from
+  const { scope, analysis, subqueries, flags, analyzeSelect } = from
   if (!sub.lateral && sub.alias && filtersOneTable(sub.subquery.SelectStmt))
     return addPulledUp(sub.subquery.SelectStmt, scope.parent, sub.alias, nullable, from)
   subqueries.push(() => {
@@ -458,7 +464,7 @@ function addPulledUp(
 function pullUp(
   select: Node,
   parent: Scope | undefined,
-  { analysis, flags }: FromItems,
+  { analysis, flags, analyzeSelect }: FromItems,
   { ofView = false } = {},
 ): Scoped | undefined {
   if (!filtersOneTable(select)) return undefined
