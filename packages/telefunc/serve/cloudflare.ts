@@ -123,7 +123,8 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
     // An exported class that the Worker's settings don't declare is there too, without a namespace's methods.
     assertUsage(
       namespace?.idFromName,
-      `Cloudflare doesn't know the Durable Object "${className}": export it from your Worker, and declare it in your Worker's settings. See https://telefunc.com/stream/cloudflare`,
+      `Cloudflare doesn't know the Durable Object "${className}": export it from your Worker, ` +
+        `and declare it in your Worker's settings. See https://telefunc.com/stream/cloudflare`,
     )
     if (!jurisdiction) return namespace
     return namespace.jurisdiction(jurisdiction)
