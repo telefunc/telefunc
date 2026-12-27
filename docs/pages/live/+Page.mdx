@@ -5,7 +5,7 @@ import { TelefuncStreamBeta, PoweredByTelefuncStream } from '../../components'
 
 <TelefuncStreamBeta />
 
-Make your database queries live: end a Drizzle, Kysely or Prisma 8 read with `.live()`, and every client showing its rows refetches them automatically when a write changes them.
+Make your database queries live: end a Prisma 8, Drizzle or Kysely read with `.live()`, and every client showing its rows refetches them automatically when a write changes them.
 
 <PoweredByTelefuncStream pkg="live" />
 
@@ -18,20 +18,18 @@ A to-do list that stays up to date across all the user's tabs and devices:
 // Environment: server
 
 import { Abort, getContext } from 'telefunc'
-import { eq } from 'drizzle-orm'
-import { db } from './database'
-import { todos } from './schema'
+import { db } from './prisma/db'
 
 export async function onGetTodos() {
   const { user } = getContext()
   if (!user) throw Abort()
-  return await db.select().from(todos).where(eq(todos.userId, user.id)).live() // [!code highlight]
+  return await db.orm.public.Todo.where({ userId: user.id }).live() // [!code highlight]
 }
 
 export async function onAddTodo(text: string) {
   const { user } = getContext()
   if (!user) throw Abort()
-  await db.insert(todos).values({ userId: user.id, text })
+  await db.orm.public.Todo.create({ userId: user.id, text })
 }
 ```
 
@@ -56,15 +54,15 @@ That's it: each `onAddTodo(text)` call refetches this user's list on every clien
 
 > A live telefunction runs again whenever its data changes, so keep it read-only. Use separate telefunctions to write data or create <Link href="/channel">channels</Link> and <Link href="/room">rooms</Link>.
 
-The same read with Kysely and Prisma 8:
+The same read on SQLite, and with Drizzle and Kysely:
 
 ```ts
-// Kysely
-await db.selectFrom('todos').selectAll().where('userId', '=', user.id).live()
-// Prisma 8 on Postgres
-await db.orm.public.Todo.where({ userId: user.id }).live()
 // Prisma 8 on SQLite
 await db.orm.Todo.where({ userId: user.id }).live()
+// Drizzle
+await db.select().from(todos).where(eq(todos.userId, user.id)).live()
+// Kysely
+await db.selectFrom('todos').selectAll().where('userId', '=', user.id).live()
 ```
 
 ## Install
@@ -77,39 +75,74 @@ Wrap your database where your app creates it, with the entry for your ORM and da
 
 | ORM | Postgres 17+: `pg`, `postgres.js`, PGlite | SQLite: `better-sqlite3`, `bun:sqlite`, local `@libsql/client`, D1 |
 |---|---|---|
+| Prisma 8 | `@telefunc/live/prisma/postgres` | `@telefunc/live/prisma/sqlite`, on a database file |
 | Drizzle | `@telefunc/live/drizzle/postgres` | `@telefunc/live/drizzle/sqlite` |
 | Kysely | `@telefunc/live/kysely/postgres` | `@telefunc/live/kysely/sqlite` |
-| Prisma 8 | `@telefunc/live/prisma/postgres` | `@telefunc/live/prisma/sqlite`, on a database file |
 
-```ts
-// database.ts
+```ts ts-only
+// prisma/db.ts
 // Environment: server
 
-import { drizzle } from 'drizzle-orm/node-postgres'
-import { liveDrizzle } from '@telefunc/live/drizzle/postgres'
+import postgres from '@prisma/orm-postgres/runtime'
+import { contractFromJson } from '@prisma/orm-postgres/static'
+import { livePrisma } from '@telefunc/live/prisma/postgres'
 import pg from 'pg'
+import type { Contract } from './contract.d.js'
+import contractJson from './contract.json' with { type: 'json' }
 
-export const db = liveDrizzle(drizzle({ client: new pg.Pool({ connectionString }) }))
+const contract = contractFromJson<Contract>(contractJson)
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
+
+export const db = livePrisma(postgres({ contract, pg: pool }), pool) // [!code highlight]
 ```
 
-Kysely and Prisma 8 also take the database client they use (a file path for Prisma on SQLite):
+Prisma 8 and Kysely also take the database client they use (a file path for Prisma on SQLite):
 
 ```ts
-// Drizzle on SQLite
+// Prisma 8 on SQLite
+livePrisma(sqlite({ contract, path: 'app.db' }), 'app.db')
+// Drizzle
+liveDrizzle(drizzle({ client: pool }))
 liveDrizzle(drizzle({ client: new SQLite('app.db') }))
 // Kysely
 liveKysely(new Kysely<Database>({ dialect: new PostgresDialect({ pool }) }), pool)
 liveKysely(new Kysely<Database>({ dialect: new SqliteDialect({ database }) }), database)
-// Prisma 8
-livePrisma(postgres({ contract, pg: pool }), pool)
-livePrisma(sqlite({ contract, path: 'app.db' }), 'app.db')
 ```
 
 > Without a bundler plugin (<Link href="/createClient" />) or `watch()`, add `import '@telefunc/live/wire'` to your client entry.
 
 ### Cloudflare Workers
 
-Follow <Link href="/stream/cloudflare">Cloudflare Workers setup</Link> (which exports `TelefuncDurableObject`), then add your D1 binding and `enable_request_signal` to `wrangler.jsonc` and wrap `env.DB`:
+Follow <Link href="/stream/cloudflare">Cloudflare Workers setup</Link>, which exports `TelefuncDurableObject`.
+
+For Postgres, connect through [Hyperdrive](https://developers.cloudflare.com/hyperdrive/):
+
+{/* spellcheck-ignore:on */}
+```jsonc
+// wrangler.jsonc
+{
+  "compatibility_flags": ["nodejs_compat", "enable_request_signal"],
+  "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<your hyperdrive config id>" }]
+}
+```
+{/* spellcheck-ignore:off */}
+
+A Worker can't keep a database connection between requests, so export a function that connects, and call it in each telefunction:
+
+```ts ts-only
+// prisma/db.ts
+// Environment: server
+
+import { env } from 'cloudflare:workers'
+// ...the other imports stay
+
+export function connect() {
+  const pool = new pg.Pool({ connectionString: env.HYPERDRIVE.connectionString })
+  return livePrisma(postgres({ contract, pg: pool }), pool)
+}
+```
+
+For D1, use Drizzle or Kysely, and wrap `env.DB` once:
 
 {/* spellcheck-ignore:on */}
 ```jsonc
@@ -133,33 +166,6 @@ export const db = liveDrizzle(drizzle(env.DB))
 ```
 
 > With Kysely, pass the D1 binding: `liveKysely(db, env.DB)`. Give each D1 database with the same tables a name of its own: `liveDrizzle(drizzle(env.TENANT_A), { name: 'tenant-a' })`.
-
-For Postgres through [Hyperdrive](https://developers.cloudflare.com/hyperdrive/), add [`nodejs_compat`](https://developers.cloudflare.com/hyperdrive/examples/connect-to-postgres/) and your `hyperdrive` binding in place of `d1_databases`, then create the pool inside each telefunction call:
-
-{/* spellcheck-ignore:on */}
-```jsonc
-// wrangler.jsonc
-{
-  "compatibility_flags": ["nodejs_compat", "enable_request_signal"],
-  "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<your hyperdrive config id>" }]
-}
-```
-{/* spellcheck-ignore:off */}
-
-```ts
-// TodoList.telefunc.ts
-// Environment: server
-
-import { env } from 'cloudflare:workers'
-import { drizzle } from 'drizzle-orm/node-postgres'
-import { liveDrizzle } from '@telefunc/live/drizzle/postgres'
-import pg from 'pg'
-
-export async function onGetTodos() {
-  const db = liveDrizzle(drizzle({ client: new pg.Pool({ connectionString: env.HYPERDRIVE.connectionString }) }))
-  // ...
-}
-```
 
 ## Usage
 
@@ -206,13 +212,14 @@ Combine several live reads into one value with `derived()`, and return it from y
 
 import { Abort, getContext } from 'telefunc'
 import { derived } from '@telefunc/live'
+import { db } from './prisma/db'
 
 export async function onGetTodoList() {
   const { user } = getContext()
   if (!user) throw Abort()
   const [todoRows, userRows] = await Promise.all([
-    db.select().from(todos).where(eq(todos.userId, user.id)).live(),
-    db.select().from(users).where(eq(users.id, user.id)).live(),
+    db.orm.public.Todo.where({ userId: user.id }).live(),
+    db.orm.public.User.where({ id: user.id }).live(),
   ])
   return derived(() => ({ todos: todoRows.data, user: userRows.data[0] }))
 }
@@ -236,7 +243,7 @@ installRedis(new IORedis('redis://localhost:6379'))
 
 On <Link href="/stream/cloudflare">Cloudflare Workers</Link>, cross-instance updates work out of the box without Redis or sticky sessions.
 
-> To use another transport, pass a <Link href="/broadcast-config">`BroadcastTransport`</Link>: `liveDrizzle(db, { transport })`. It can carry entire rows, so keep it between your servers.
+> To use another transport, pass a <Link href="/broadcast-config">`BroadcastTransport`</Link>: `livePrisma(prisma, pool, { transport })`. It can carry entire rows, so keep it between your servers.
 
 ## Limitations
 

@@ -1,6 +1,6 @@
 # `@telefunc/live`
 
-Live database queries for Telefunc — end a Drizzle, Kysely or Prisma 8 read with `.live()`, and every client showing its rows refetches them when a write changes them.
+Live database queries for Telefunc — end a Prisma 8, Drizzle or Kysely read with `.live()`, and every client showing its rows refetches them when a write changes them.
 
 ## Install
 
@@ -11,17 +11,23 @@ npm install @telefunc/live
 Wrap your database where your app creates it:
 
 ```ts
-// database.ts
+// prisma/db.ts
 // Environment: server
 
-import { drizzle } from 'drizzle-orm/node-postgres'
-import { liveDrizzle } from '@telefunc/live/drizzle/postgres'
+import postgres from '@prisma/orm-postgres/runtime'
+import { contractFromJson } from '@prisma/orm-postgres/static'
+import { livePrisma } from '@telefunc/live/prisma/postgres'
 import pg from 'pg'
+import type { Contract } from './contract.d.js'
+import contractJson from './contract.json' with { type: 'json' }
 
-export const db = liveDrizzle(drizzle({ client: new pg.Pool({ connectionString }) }))
+const contract = contractFromJson<Contract>(contractJson)
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
+
+export const db = livePrisma(postgres({ contract, pg: pool }), pool)
 ```
 
-It works with Postgres, SQLite and Cloudflare D1.
+It works with Prisma 8, Drizzle and Kysely, on Postgres and SQLite, and with Drizzle and Kysely on Cloudflare D1.
 
 ## Usage
 
@@ -32,14 +38,12 @@ End a read with `.live()` in a telefunction, and pass the telefunction to `watch
 // Environment: server
 
 import { Abort, getContext } from 'telefunc'
-import { eq } from 'drizzle-orm'
-import { db } from './database'
-import { todos } from './schema'
+import { db } from './prisma/db'
 
 export async function onGetTodos() {
   const { user } = getContext()
   if (!user) throw Abort()
-  return await db.select().from(todos).where(eq(todos.userId, user.id)).live()
+  return await db.orm.public.Todo.where({ userId: user.id }).live()
 }
 ```
 

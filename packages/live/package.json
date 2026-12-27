@@ -1,7 +1,7 @@
 {
   "name": "@telefunc/live",
   "version": "0.1.0",
-  "description": "Live database queries for Telefunc: end a Drizzle, Kysely or Prisma 8 read with `.live()`, and the client fetches it again when a write changes what it read.",
+  "description": "Live database queries for Telefunc: end a Prisma 8, Drizzle or Kysely read with `.live()`, and the client fetches it again when a write changes what it read.",
   "homepage": "https://github.com/telefunc/telefunc/tree/main/packages/live#readme",
   "repository": {
     "type": "git",
