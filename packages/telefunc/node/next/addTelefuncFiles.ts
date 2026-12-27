@@ -14,6 +14,7 @@ async function addTelefuncFiles(code: string, id: string, telefuncFiles: string)
 }
 
 const SERVERS = ['telefunc/node', 'telefunc/bun', 'telefunc/deno', 'telefunc/cloudflare']
+const SERVE_IMPORT_RE = /\bserve\b|\*\s*as\b/
 
 /** Whether the module imports `Telefunc` (`telefunc/node`, ...) or `serve` (`telefunc`). */
 async function servesTelefunctions(code: string, id: string): Promise<boolean> {
@@ -25,6 +26,6 @@ async function servesTelefunctions(code: string, id: string): Promise<boolean> {
     if (imported.n !== 'telefunc') return false
     const isDynamic = imported.d > -1
     const statement = module.code.slice(imported.ss, imported.se)
-    return isDynamic || statement.includes('serve') || statement.includes('*')
+    return isDynamic || SERVE_IMPORT_RE.test(statement)
   })
 }
