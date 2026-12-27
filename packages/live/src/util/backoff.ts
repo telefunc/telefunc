@@ -3,7 +3,7 @@ export { backoff }
 import { unrefTimer } from 'telefunc/__internal'
 
 const FIRST_MS = 100
-const LAST_MS = 10_000
+const LAST_MS = 1_000
 
 /** The pause before trying again after `failures` failures in a row, one at least: it doubles on each. */
 function backoff(failures: number): Promise<void> {

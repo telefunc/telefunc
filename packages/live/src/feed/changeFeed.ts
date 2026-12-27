@@ -38,6 +38,8 @@ class ChangeFeed {
   /** Per table, while a message is on the way: the changes committed since, sent together once it's through, or
    *  with its own if it was lost. */
   private readonly waiting = new Map<string, Change[]>()
+  /** The tables whose last message was lost. */
+  private readonly failing = new Set<string>()
 
   constructor(transport: BroadcastTransport | undefined, database: string, onRemote: (changes: Change[]) => void) {
     const own = transport && transportBroadcastPlane(transport)
@@ -90,19 +92,34 @@ class ChangeFeed {
     this.waiting.delete(table)
   }
 
+  /** Logs that messages are lost, and that they get through again, once each: an outage loses one per table and try. */
+  private failed(table: string, err: unknown): void {
+    if (this.failing.size === 0)
+      console.error(
+        new Error("@telefunc/live: changes don't reach the other servers. They're sent again until they do.", {
+          cause: err,
+        }),
+      )
+    this.failing.add(table)
+  }
+
+  private succeeded(table: string): void {
+    if (this.failing.delete(table) && this.failing.size === 0)
+      console.log('@telefunc/live: changes reach the other servers again.')
+  }
+
   /** Whether the message of `changes` got through by `PUBLISH_DEADLINE_MS`. */
   private async sent(table: string, changes: Change[]): Promise<boolean> {
     const message: Message = { origin: this.origin, changes }
     try {
       const published = this.plane().publish(this.route(table), JSON.stringify(message))
       await raceTimeout(Promise.resolve(published), PUBLISH_DEADLINE_MS, () => {
-        throw new Error(
-          `@telefunc/live: ${table}'s changes weren't published within ${PUBLISH_DEADLINE_MS / 1000} s: sending them again.`,
-        )
+        throw new Error(`${table}'s changes weren't published within ${PUBLISH_DEADLINE_MS / 1000} s.`)
       })
+      this.succeeded(table)
       return true
     } catch (err) {
-      console.error(err)
+      this.failed(table, err)
       return false
     }
   }
