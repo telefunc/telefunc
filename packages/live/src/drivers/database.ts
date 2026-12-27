@@ -1,8 +1,8 @@
-export { liveDatabaseOf, joinDatabaseOf, sameDatabase, isClientOf, driver, targets }
+export { liveDatabaseOf, sameDatabase, isClientOf, driver, targets }
 export type { Driver }
 
 import { LiveDatabase, type Engine, type LiveOptions } from '../engine/liveDatabase.js'
-import { assert, assertUsage } from '../util/assert.js'
+import { assertUsage } from '../util/assert.js'
 import { processWide } from '../util/processWide.js'
 
 type Known = { live: LiveDatabase; options: LiveOptions }
@@ -55,13 +55,6 @@ function liveDatabaseOf(client: object, drivers: Driver[], options: LiveOptions)
   return database.live
 }
 
-/** The live database of `client`, which `owner`'s driver captured, is `owner`'s. */
-function joinDatabaseOf(client: object, owner: object): void {
-  const known = databases.get(owner)
-  assert(known)
-  databases.set(client, known)
-}
-
 function sameDatabase(known: Known, options: LiveOptions): LiveDatabase {
   assertUsage(
     options.transport === undefined || options.transport === known.options.transport,
@@ -82,8 +75,7 @@ function drivenOf(client: object, drivers: Driver[]): Driven | undefined {
   return undefined
 }
 
-/** Whether one of `drivers` takes `value`, or its live database is known already. */
+/** Whether one of `drivers` takes `value`. */
 function isClientOf(value: unknown, drivers: Driver[]): value is object {
-  if ((typeof value !== 'object' && typeof value !== 'function') || value === null) return false
-  return databases.has(value) || !!drivenOf(value, drivers)
+  return (typeof value === 'object' || typeof value === 'function') && value !== null && !!drivenOf(value, drivers)
 }

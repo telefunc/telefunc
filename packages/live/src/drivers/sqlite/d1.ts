@@ -5,7 +5,7 @@ import type { Rows } from '../../core/vocabulary.js'
 import { assert, assertUsage } from '../../util/assert.js'
 import { readsFirst, runFollowUps, sendOrFail, settleUnavailable } from '../../engine/followUps.js'
 import type { FollowUp, LiveDatabase, AppStatement, Positional } from '../../engine/liveDatabase.js'
-import { joinDatabaseOf } from '../database.js'
+import { currentQuery } from '../../engine/liveQuery.js'
 import { batchCommitted, batched, batchFailed } from './batch.js'
 import { hiddenNames, takeHiddenValues } from '../hiddenColumns.js'
 
@@ -18,9 +18,8 @@ type D1Statement = {
   run(): Promise<D1Result>
   raw(options?: { columnNames?: boolean }): Promise<unknown[][]>
 }
-type Prepare = (text: string) => D1Statement
 type D1Session = {
-  prepare: Prepare
+  prepare(text: string): D1Statement
   batch(statements: D1Statement[]): Promise<D1Result[]>
 }
 type D1 = D1Session & {
@@ -33,13 +32,12 @@ function isD1(client: object): client is D1 {
 }
 
 /** Captures every statement of a D1 database. D1 runs each statement, and each `batch()`, as a transaction of its
- *  own, whichever request sends it: the database is the connection. Sent without a session, it runs on the primary; a
- *  session's reads may run on a replica, which may lack a change already told: a live read through one goes to the
- *  primary. */
+ *  own, whichever request sends it: the database is the connection. */
 function captureD1(db: D1, live: LiveDatabase): void {
   const exec = db.exec.bind(db)
-  const primary = db.prepare.bind(db)
-  const ready = captureSession(db, db, live, primary)
+  const arrays = arraysThrough(db.prepare.bind(db))
+  const ready = () => live.ready(db, arrays)
+  captureSession(db, db, live, ready)
   db.exec = async (text) => {
     await ready()
     // Several statements, possibly: run as written, and count every write as a change to its whole table.
@@ -52,8 +50,13 @@ function captureD1(db: D1, live: LiveDatabase): void {
   if (withSession)
     db.withSession = (...args) => {
       const session = withSession(...args)
-      captureSession(session, db, live, primary)
-      joinDatabaseOf(session, db)
+      captureSession(session, db, live, async () => {
+        assertUsage(
+          args[0] === 'first-primary' || !currentQuery(),
+          "`.live()` can't read through this D1 session: it may read a copy of the database that doesn't have the latest write yet. Read live data through env.DB, or env.DB.withSession('first-primary').",
+        )
+        await ready()
+      })
       return session
     }
 }
@@ -61,25 +64,16 @@ function captureD1(db: D1, live: LiveDatabase): void {
 /** What a statement of ours was prepared with: the app's text and values. */
 type Prepared = { text: string; values: unknown[] }
 
-/** Captures `session`'s `prepare()` and `batch()`; returns how to load what capturing needs. `primary`: `db`'s own
- *  `prepare()`. */
-function captureSession(session: D1Session, db: D1, live: LiveDatabase, primary: Prepare): () => Promise<void> {
+/** Captures `session`'s `prepare()` and `batch()`; `ready` loads what capturing needs before each statement. */
+function captureSession(session: D1Session, db: D1, live: LiveDatabase, ready: () => Promise<void>): void {
   const prepare = session.prepare.bind(session)
   const batch = session.batch.bind(session)
   const prepared = new WeakMap<D1Statement, Prepared>()
   const database = live.session(db)
-  const ready = () => live.ready(db, arraysThrough(primary))
+  const arrays = arraysThrough(prepare)
   const ours = ({ text, values }: FollowUp) => prepare(text).bind(...values)
-  /** What prepares `planned`, and the queries of ours that follow it. */
-  const preparing = ({ effect }: AppStatement) => {
-    if (effect?.kind === 'read' && !effect.unwatched) return primary
-    return prepare
-  }
   /** The statement `planned` as sent: our text, with the values it takes. */
-  const sent = (planned: AppStatement, values: unknown[]) =>
-    preparing(planned)(planned.text).bind(...(planned.values ?? values))
-  const followUp = (planned: AppStatement, queries: FollowUp[]) =>
-    runFollowUps(queries, arraysThrough(preparing(planned)))
+  const sent = (planned: AppStatement, values: unknown[]) => prepare(planned.text).bind(...(planned.values ?? values))
   /** Runs `planned` through `raw()`: its column names, then its rows as arrays. A query of ours it reads first goes in
    *  one `batch()` with it, whose rows come as objects: a statement returning rows of its own is then sent with its
    *  columns aliased by position, which rebuild the arrays, and comes back without names (`names` reads them). */
@@ -117,7 +111,7 @@ function captureSession(session: D1Session, db: D1, live: LiveDatabase, primary:
     })
     const hidden = hiddenNames(planned)
     const hiddenRows = takeHiddenValues(result.results, hidden, false)
-    await followUp(planned, planned.succeeded(hiddenRows))
+    await runFollowUps(planned.succeeded(hiddenRows), arrays)
     return planned.returnsRows ? result : { ...result, results: [] }
   }
   const statementOf = (text: string, values: unknown[]): D1Statement => {
@@ -138,7 +132,7 @@ function captureSession(session: D1Session, db: D1, live: LiveDatabase, primary:
         const { rows: answer, names: named } = await sendOrFail(planned, () => rawRows(planned, values))
         const [returned = [], ...rows] = answer
         const hiddenRows = takeHiddenValues(rows, hiddenNames(planned), true)
-        await followUp(planned, planned.succeeded(hiddenRows))
+        await runFollowUps(planned.succeeded(hiddenRows), arrays)
         const kept = planned.returnsRows ? rows : []
         if (!options?.columnNames) return kept
         // Rows that came as objects came without names: SQLite's, from a query of ours reading no rows.
@@ -180,14 +174,13 @@ function captureSession(session: D1Session, db: D1, live: LiveDatabase, primary:
         const hiddenRows = takeHiddenValues(result.results, hiddenNames(statement), false)
         return { answer: statement.returnsRows ? result : { ...result, results: [] }, hiddenRows }
       },
-      rows: arraysThrough(prepare),
+      rows: arrays,
     })
   }
-  return ready
 }
 
 /** Sends queries of ours prepared through `prepare`: their rows, as arrays. */
-function arraysThrough(prepare: Prepare): (text: string, values: unknown[]) => Promise<Rows> {
+function arraysThrough(prepare: D1Session['prepare']): (text: string, values: unknown[]) => Promise<Rows> {
   return async (text, values) =>
     (await prepare(text)
       .bind(...values)
