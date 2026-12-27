@@ -12,7 +12,6 @@ import { getViteDevServer } from '../globalContext.js'
 import { config } from '../serverConfig.js'
 import { handleError } from './handleError.js'
 import { VIRTUAL_FILE_ENTRY_ID } from '../../vite/plugins/pluginVirtualFileEntry/VIRTUAL_FILE_ENTRY_ID.js'
-import { importServerProductionEntrySafely } from '../../../workarounds/denoServerEntryReadPermission.js'
 
 const globalObject = getGlobalObject<{ productionEntry?: Promise<void> }>('loadTelefuncFilesUsingVite.ts', {})
 
@@ -99,6 +98,9 @@ async function importProductionEntry(): Promise<void> {
     assert(existing)
     return
   }
+  // Where Vite bundles Telefunc, the import below would bundle and run the entry of the monorepo's last build: another app's.
+  if (import.meta.env && import.meta.env.SSR) return
+  const { importServerProductionEntrySafely } = await import('../../../workarounds/denoServerEntryReadPermission.js')
   // Another framework (e.g. Vike without Telefunc's Vite plugin) may own `dist/server/entry.*`: it registers nothing.
   const success = await importServerProductionEntrySafely()
   if (success === false) assert(!(await loadTelefuncFilesWithImportBuild()))

@@ -21,6 +21,9 @@ vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({
   },
 }))
 
+// As on Node, where Vite doesn't bundle Telefunc
+vi.stubEnv('SSR', false)
+
 it('takes WebSocket upgrades and calls of explicit telefunctions when it may not read the build or another framework owns it', async () => {
   const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
   onTestFinished(() => consoleError.mockRestore())
