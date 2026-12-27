@@ -1,5 +1,6 @@
 export { transformModule }
 
+import path from 'node:path'
 import { assert } from '../../utils/assert.js'
 import { toPosixPath } from '../../utils/path.js'
 import { transformTelefuncFileClientSide } from '../shared/transformer/transformTelefuncFileClientSide.js'
@@ -13,17 +14,22 @@ type ModuleInfo = {
   isServerSide: boolean
   isDev: boolean
   extensions: Extensions
+  /** The bundler keeps the result between builds, until one of the files it came from changes. */
+  addDependency: (file: string) => void
 }
 
 /** What webpack and Turbopack do to a module of the app. */
 async function transformModule(code: string, map: SourceMap | undefined, module: ModuleInfo) {
   const id = toPosixPath(module.id)
   const root = toPosixPath(module.root)
-  const { isServerSide, isDev, extensions } = module
+  const { isServerSide, isDev, extensions, addDependency } = module
+  const addDependencies = (files: string[]) => files.forEach((file) => addDependency(path.normalize(file)))
+  // The extensions are the app's `@telefunc/*` dependencies
+  addDependencies([path.join(root, 'package.json')])
 
   let res: { code: string; map?: SourceMap } | undefined = { code, map }
   if (id.includes('.telefunc.')) {
-    if (isServerSide) res = await transformTelefuncFileServerSide(code, id, root, isDev)
+    if (isServerSide) res = await transformTelefuncFileServerSide(code, id, root, isDev, addDependencies)
     else res = await transformTelefuncFileClientSide(code, id, root)
     assert(res)
   }

@@ -19,5 +19,6 @@ async function load(loader: Loader, input: string, inputMap: SourceMap | undefin
   // Refuse an unknown compiler name rather than risk emitting server code into a browser bundle
   if (id.includes('.telefunc.')) assert(isClientSide || isServerSide)
   const extensions = getOrCreate(extensionsByRoot, root, () => getExtensions(toPosixPath(root)))
-  return transformModule(input, inputMap, { id, root, isServerSide, isDev, extensions })
+  const { addDependency } = loader
+  return transformModule(input, inputMap, { id, root, isServerSide, isDev, extensions, addDependency })
 }

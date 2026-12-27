@@ -29,8 +29,6 @@ async function load(loader: Loader, input: string, inputMap: SourceMap | undefin
 
   const root = loader.rootContext
   const isDev = loader.mode === 'development'
-  // The extensions are the app's `@telefunc/*` dependencies
-  loader.addDependency(path.join(root, 'package.json'))
   const extensions = getExtensions(toPosixPath(root))
   const transformed = await transformModule(input, inputMap, {
     id: loader.resource,
@@ -38,6 +36,7 @@ async function load(loader: Loader, input: string, inputMap: SourceMap | undefin
     isServerSide,
     isDev,
     extensions,
+    addDependency: loader.addDependency,
   })
   logShieldFailures(root)
   if (!isServerSide) return transformed

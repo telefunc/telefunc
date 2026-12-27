@@ -14,6 +14,7 @@ import { objectAssign } from '../../../../utils/objectAssign.js'
 import { unique } from '../../../../utils/unique.js'
 import { type ExportList, getExportList } from '../getExportList.js'
 import { findTsConfig } from './findTsConfig.js'
+import { getTsConfigFiles, getTypeFiles } from './getShieldFiles.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import pc from '@brillout/picocolors'
@@ -51,7 +52,10 @@ function generateShield(
   telefuncFilePath: string,
   appRootDir: string,
   exportList: ExportList,
+  addDependencies: (files: string[]) => void,
 ): string {
+  const tsConfigFilePath = findTsConfig(telefuncFilePath, appRootDir)
+  if (tsConfigFilePath) addDependencies(getTsConfigFiles(tsConfigFilePath))
   const { project, shieldGenSource, shieldsEscapedName } = getProject(telefuncFilePath, telefuncFileCode, appRootDir)
   const shieldCode = generateShieldCode({
     project,
@@ -60,6 +64,7 @@ function generateShield(
     exportList,
     shieldsEscapedName,
   })
+  addDependencies(getTypeFiles(project.getSourceFileOrThrow(telefuncFilePath), project))
   return shieldCode
 }
 
