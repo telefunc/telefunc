@@ -422,9 +422,9 @@ function getAllowedOrigins(): readonly AllowedOrigin[] {
   return globalObject.allowedOrigins
 }
 
-/** The user's settings as plain data, for the production manifest. (`extensions` and `broadcast` are runtime objects; `root` and `telefuncFiles` are paths on the build machine; `maxPayloadSize` is set in the server file.) */
+/** The user's settings as plain data, for the production manifest. (`extensions` and `broadcast` are runtime objects; `root` and `telefuncFiles` are paths on the build machine.) */
 function getManifestConfig(): Record<string, unknown> {
-  const { extensions, broadcast, root, telefuncFiles, maxPayloadSize, ...manifestConfig } = configState
+  const { extensions, broadcast, root, telefuncFiles, ...manifestConfig } = configState
   return manifestConfig
 }
 

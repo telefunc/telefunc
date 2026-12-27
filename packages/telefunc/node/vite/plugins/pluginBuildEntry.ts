@@ -22,11 +22,6 @@ function pluginBuildEntry(): Plugin[] {
 }
 
 function getServerProductionEntryCode() {
-  // The server gets the build's settings with its first call, and Bun takes this one as it starts.
-  assertUsage(
-    config.maxPayloadSize === undefined,
-    'Set config.maxPayloadSize in your server file instead of your Vite config, see https://telefunc.com/maxPayloadSize',
-  )
   const telefuncManifest = getTelefuncManifest()
 
   const importerCode = [
@@ -42,6 +37,11 @@ function getServerProductionEntryCode() {
 }
 
 function getTelefuncManifest(): Manifest {
+  // The server gets Vite's settings with its first call, and Bun takes this one as it starts.
+  assertUsage(
+    config.maxPayloadSize === undefined,
+    'Set config.maxPayloadSize in your server file instead of your Vite config, see https://telefunc.com/maxPayloadSize',
+  )
   const manifest = {
     version: projectInfo.projectVersion,
     config: getManifestConfig(),
