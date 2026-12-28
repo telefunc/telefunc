@@ -24,7 +24,7 @@ import { isProduction } from '../../utils/isProduction.js'
 import { isPromise } from '../../utils/isPromise.js'
 import { unique } from '../../utils/unique.js'
 import { get } from '../../utils/get.js'
-import { oncePerObject } from '../../utils/oncePerObject.js'
+import { getOrCreate } from '../../utils/getOrCreate.js'
 import { isOfTemplate } from '../../utils/isOfTemplate.js'
 import { fromPathKey } from '../../utils/pathKey.js'
 import { isLazyFile, isLazyBlob } from '../../wire-protocol/values/LazyFile.js'
@@ -418,14 +418,25 @@ function tupleVerifier<T = unknown>(
   return markVerifier<T>(verifier)
 }
 
+/** What the `lazy` verifiers returned, per verifier and object, while a union checks its members */
+let results: Map<Verifier, Map<object, true | string>> | null = null
+/** Each member of a union checks the same objects again: without the shared results, the checks double with each level. */
+function shareResults(input: unknown, verifyMembers: () => boolean): boolean {
+  if (results !== null || !isObject(input)) return verifyMembers()
+  results = new Map()
+  try {
+    return verifyMembers()
+  } finally {
+    results = null
+  }
+}
+
 const shieldType = (() => {
   const or = <T extends BuiltinArg[]>(...elements: T): BuiltinShield<UnwrapBuiltin<T[number]>> => {
     elements.forEach((el, i) => assertBuiltinArg(el, 'or', `argument ${i}`))
     const verifier: Verifier = (input: unknown, breadcrumbs: string) => {
-      const typeTargets = elements.map((el) => verifyRecursive(el, input, `${breadcrumbs}`))
-      if (typeTargets.includes(true)) {
-        return true
-      }
+      const verifyMembers = () => elements.some((el) => verifyRecursive(el, input, breadcrumbs) === true)
+      if (shareResults(input, verifyMembers)) return true
       return `${breadcrumbs} is of wrong type`
     }
     // The first branch that keeps every field of the input, else the first that accepts it
@@ -633,11 +644,13 @@ Object.assign(shieldType, {
   /** `define()` runs at the first check: until then, a type that contains itself isn't defined yet. */
   lazy(define: () => unknown) {
     let type: unknown
-    // Each branch of a union checks the same objects again: without `oncePerObject()`, the checks double with each level
-    const verifier = oncePerObject((input, breadcrumbs: string) => {
+    const verifier: Verifier = (input, breadcrumbs) => {
       type ??= define()
-      return verifyRecursive(type, input, breadcrumbs)
-    })
+      const verify = () => verifyRecursive(type, input, breadcrumbs)
+      if (results === null || !isObject(input)) return verify()
+      const resultsOfType = getOrCreate(results, verifier, () => new Map())
+      return getOrCreate(resultsOfType, input, verify)
+    }
     return markVerifier(verifier)
   },
   openTuple: tupleVerifier,

@@ -600,6 +600,10 @@ export type Y = string`
 describe('generated checks', () => {
   const nest = (innermost: string, levels: number) =>
     `${'{ child: '.repeat(levels)}${innermost}${", type: 'a' }".repeat(levels)}`
+  const writeLink = (i: number) => `
+interface A${i} { child: Link${i + 1}; type: 'a' }
+interface B${i} { child: Link${i + 1}; type: 'b' }
+type Link${i} = A${i} | B${i}`
   // Each entry of `accepted` and `refused` is the TypeScript code of a list of arguments
   const checks: Check[] = [
     {
@@ -619,6 +623,14 @@ export function onCall(a: Json, b: Comment) {}`,
 export function onCall(a: Node) {}`,
       accepted: [nest("{ type: 'b' }", 50)],
       refused: [nest("{ type: 'c' }", 50)],
+    },
+    {
+      name: 'a chain of 20 types, each a union that contains the next one',
+      code: `${Array.from({ length: 20 }, (_, i) => writeLink(i)).join('')}
+type Link20 = { type: 'a' } | { type: 'b' }
+export function onCall(a: Link0) {}`,
+      accepted: [nest("{ type: 'b' }", 20)],
+      refused: [nest("{ type: 'c' }", 20)],
     },
     {
       name: 'rest parameters and tuples',
