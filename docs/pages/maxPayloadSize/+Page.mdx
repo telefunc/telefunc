@@ -5,7 +5,7 @@ import { ConfigWhereServer } from '../../components'
 
 **Default**: `'1m'{:ts}`
 
-The most a browser may send at once: the arguments of one call, one message on a <Link href="/channel">channel</Link> or in a <Link href="/room">room</Link>, or one edit of a <Link href="/yjs">Yjs document</Link>. Telefunc refuses anything larger before it parses it.
+The most a browser may send at once: the arguments of one call, one message on a <Link href="/channel">channel</Link> or in a <Link href="/room">room</Link>, or one edit of a <Link href="/yjs">Yjs document</Link>, where all that a user wrote offline counts as one. Telefunc refuses anything larger before it parses it.
 
 ```ts
 import { config } from 'telefunc'

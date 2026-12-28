@@ -6,7 +6,7 @@ import type * as Y from 'yjs'
 
 const DOC_PREFIX = '!TelefuncYDoc:'
 
-/** The server's abort value where it can't keep a page in step, which may still open the doc again. */
+/** The abort value where a page and its server can't be kept in step. The page may still open the doc again. */
 const SERVER_FELL_BEHIND = '@telefunc/yjs: the server fell behind'
 
 /** What becomes of the page's edits: the server applies them, asks the `edit` rule about each, or takes none. */

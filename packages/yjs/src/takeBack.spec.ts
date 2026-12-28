@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { Doc } from './Doc.js'
 import { DocPage } from './DocPage.js'
@@ -230,7 +230,8 @@ test('a page keeps its doc where a server that lost it accepts no message as lar
   for (const photo of ['a', 'b']) photos.push([photo.repeat(0.6 * MAX_BYTES)])
   await exchange(page)
   await page.loseConnection()
-  expect(() => page.reconnect('asked', new Doc('doc'))).toThrow('Too large')
+  vi.spyOn(console, 'error').mockImplementationOnce(() => {})
+  expect(page.reconnect('asked', new Doc('doc'))).toBe(false)
   expect(photos.length).toBe(2)
   photos.push(['c'])
   page.reconnect('asked', server)
@@ -313,8 +314,9 @@ function openPage(server: Doc, edits: Edits = 'asked') {
       const update = Y.encodeStateAsUpdate(server)
       this.connection = openConnection(server, edits, may)
       this.connection.toPage.listen((message) => pageEdits.receive(message))
-      pageEdits.reconnect(this.connection.channel, edits, update)
-      Y.applyUpdate(doc, update, this.connection.channel)
+      const isSynced = pageEdits.reconnect(this.connection.channel, edits, update)
+      if (isSynced) Y.applyUpdate(doc, update, this.connection.channel)
+      return isSynced
     },
   }
 }

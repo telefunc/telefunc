@@ -3,12 +3,10 @@ import type { ClientReviverContext, ReviverType, TelefuncClientExtension } from 
 import * as Y from 'yjs'
 import { Doc } from './Doc.js'
 import { DOC_PREFIX, SERVER_FELL_BEHIND } from './contracts.js'
-import type { DocContract, Edits } from './contracts.js'
+import type { DocContract } from './contracts.js'
 import { keepLost, takeLost } from './lostDocs.js'
 import { PageEdits } from './PageEdits.js'
 import { whileHeld } from './whileHeld.js'
-
-type Channel = ReturnType<ClientReviverContext['createChannel']>
 
 const docReviver: ReviverType<DocContract, ClientReviverContext> = {
   prefix: DOC_PREFIX,
@@ -17,11 +15,12 @@ const docReviver: ReviverType<DocContract, ClientReviverContext> = {
     const lost = takeLost(guid, edits)
     const pageEdits = lost ?? new PageEdits(new Doc(guid), channel, edits)
     const { doc } = pageEdits
-    let isSynced = true
-    if (lost) isSynced = reconnect(lost, channel, edits, update)
+    const isSynced = !lost || lost.reconnect(channel, edits, update)
     if (isSynced) {
       Y.applyUpdate(doc, update, channel)
       doc.emit('sync', [true, doc])
+    } else {
+      channel.abort(SERVER_FELL_BEHIND)
     }
 
     channel.listenBinary(whileHeld(pageEdits, (pageEdits, message) => pageEdits.receive(message)))
@@ -54,19 +53,6 @@ const docReviver: ReviverType<DocContract, ClientReviverContext> = {
       onEnd: (callback) => channel.onClose(callback),
     }
   },
-}
-
-/** False where the server lacks more of the page's doc than one message can hold. The doc stays as it is, and the next
- *  call tries again. */
-function reconnect(pageEdits: PageEdits, channel: Channel, edits: Edits, update: Uint8Array): boolean {
-  try {
-    pageEdits.reconnect(channel, edits, update)
-    return true
-  } catch (error) {
-    console.error(error)
-    channel.abort(SERVER_FELL_BEHIND)
-    return false
-  }
 }
 
 config.extensions.push({
