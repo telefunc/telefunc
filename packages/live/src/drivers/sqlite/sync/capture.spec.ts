@@ -624,6 +624,17 @@ describe('SQLite capture', () => {
     expect(db.prepare('select x from t').all()).toEqual([{ x: 'c' }, { x: 'b' }])
   })
 
+  it('writes on a connection opened after another program changed the schema', () => {
+    const { db, path } = open(`${TWO_ROWS}; create table dropped (id integer primary key)`)
+    db.exec('insert into dropped values (1)')
+    const other = new Database(path)
+    other.exec('drop table dropped; alter table t rename column x to y')
+    other.close()
+    const opened = connect(path)
+    opened.exec("update t set y = 'c' where id = 1")
+    expect(opened.prepare('select y from t').all()).toEqual([{ y: 'c' }, { y: 'b' }])
+  })
+
   it('announces a write to a table whose trigger fills a full-text index, to the reads of the index', async () => {
     const { db } = open(`create table t (id integer primary key, x text); create virtual table search using fts5(x);
       create trigger filled after insert on t begin insert into search (rowid, x) values (new.id, new.x); end`)
