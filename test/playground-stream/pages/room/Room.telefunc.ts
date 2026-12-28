@@ -280,11 +280,13 @@ async function onGetOrCreateRoomTail(roomId: string) {
 type ChatMsg = { kind: 'chat'; text: string }
 
 async function onCreateTypedRoom(roomId: string) {
-  return allowAll(
-    await Room.create<{ topic: string }, { name: string }, ChatMsg, { x: number }>(roomId, {
-      meta: { topic: 'typed' },
-    }),
-  )
+  const room = await Room.create<{ topic: string }, { name: string }, ChatMsg, { x: number }>(roomId, {
+    meta: { topic: 'typed' },
+  })
+  allowAll(room)
+  // As TypeScript allows, it has a field that the type doesn't declare
+  const user = { name: 'Guest', id: 'u1' }
+  return { room, guest: await room.join({ meta: user }) }
 }
 
 /** Each rule refuses with an `Abort()` what is forbidden, and `publish` answers `false` for what is off topic. */

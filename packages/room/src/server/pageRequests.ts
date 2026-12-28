@@ -1,4 +1,12 @@
-export { PendingDmReplies, roomResult, receiveFromPage, assertShield, admitsPresence, closeAfterReconnectWindow }
+export {
+  PendingDmReplies,
+  roomResult,
+  receiveFromPage,
+  assertShield,
+  assertChange,
+  admitsPresence,
+  closeAfterReconnectWindow,
+}
 export type { StubEndpoint }
 
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
@@ -94,9 +102,16 @@ function closeAfterReconnectWindow(end: ServerBroadcastEnd): void {
 
 /** Refuses a value of a page that doesn't fit the room's type. */
 function assertShield(validate: ShieldValidator | undefined, value: unknown): void {
-  if (!validate) return
-  const result = validate(value)
-  if (result !== true) throw new ShieldValidationError(result)
+  assertValid(validate?.(value))
+}
+
+/** The same for a value that replaces `previous`. */
+function assertChange(validate: ShieldValidator | undefined, value: unknown, previous: unknown): void {
+  assertValid(validate?.change(value, previous))
+}
+
+function assertValid(result: true | string | undefined): void {
+  if (typeof result === 'string') throw new ShieldValidationError(result)
 }
 
 /** The presence a page sent for its member `id`, `null` for none. */

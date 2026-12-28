@@ -30,7 +30,7 @@ import {
 import { senderSnapshot } from '../shared/arguments.js'
 import { freezeMeta } from '../shared/freezeMeta.js'
 import { hasKey } from '../shared/hasKey.js'
-import { changedFields, mergeAttributes } from '../shared/MemberMeta.js'
+import { mergeAttributes } from '../shared/MemberMeta.js'
 import type {
   MemberMetaUpdate,
   WholeMemberUpdate,
@@ -60,7 +60,7 @@ import { dropDmReply, readDmReply, storeDmReply, type DmReplyKey } from './store
 import { setMemberConnection, setMemberMeta, type MemberMetaWrite } from './store/meta.js'
 import type { RoomReplica } from './RoomReplica.js'
 import type { PendingDmAcks } from './PendingDmAcks.js'
-import { assertShield } from './pageRequests.js'
+import { assertChange } from './pageRequests.js'
 import { assertAllowed, pageRule, warnPresenceNotDeclared, type Actor, type PermissionsOwner } from './PageRules.js'
 import { assert, assertUsage } from '../utils/assert.js'
 assertIsNotBrowser()
@@ -205,7 +205,8 @@ class RoomWrites {
     let meta: ParticipantMeta
     if (hasKey(write, 'replace')) meta = freezeMeta(write.replace)
     else meta = mergeAttributes(sender.meta, write.merge)
-    assertShield(metaShield, { changed: changedFields(sender.meta, meta), whole: meta })
+    // Server code may have given the member more than its type declares
+    assertChange(metaShield, meta, sender.meta)
     if (rule !== null) await rule(sender, meta)
   }
 

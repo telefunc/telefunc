@@ -32,6 +32,7 @@ import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
 import { getRawContext, restoreContext, type Context } from './context/context.js'
 import pc from '@brillout/picocolors'
+import { isKept, verifyChange } from './shield/keptFields.js'
 import {
   assertShieldArg,
   isStandardSchema,
@@ -93,17 +94,23 @@ function logInvalidData(name: string, wrongType: string, ctx: ShieldValidatorCtx
 function buildShieldValidators(entries: ShieldMap, ctx: ShieldValidatorCtx): ShieldValidators {
   const validators: ShieldValidators = new Map()
   for (const [name, shield] of Object.entries(entries)) {
-    validators.set(name, (...values) => {
+    const validate = (...values: unknown[]) => {
       const res = verifyOuter(shield, values)
       if (res !== true) logInvalidData(name, res, ctx)
       return res
-    })
+    }
+    const change = (value: unknown, previous: unknown) => verifyChange(value, previous, () => validate(value))
+    validators.set(name, Object.assign(validate, { change }))
   }
   return validators
 }
 
 /** A shield validator — returns `true` on success, or a formatted error string on failure. */
-type ShieldValidator = (...values: unknown[]) => true | string
+type ShieldValidator = {
+  (...values: unknown[]): true | string
+  /** Also accepts a field that the type doesn't declare, if `previous` has it too with the same value. */
+  change(value: unknown, previous: unknown): true | string
+}
 /** Map of named shield validators for a single value (e.g. a channel's 'data' and 'ack' validators). */
 type ShieldValidators = Map<string, ShieldValidator>
 /** Request-local binding: per-value shield maps. Built once per request by walking the return value. */
@@ -337,6 +344,7 @@ function verifyObject(
     let verifier = obj[key]
     let keyBreadcrumbs = `${breadcrumbs} > [object: value of key \`${key}\`]`
     if (!Object.hasOwn(obj, key)) {
+      if (!others && isKept(arg, key)) continue
       verifier = others
       keyBreadcrumbs = sentKeyBreadcrumbs(breadcrumbs, key)
       // A key that the verifier doesn't declare is refused, also if its value is `undefined`

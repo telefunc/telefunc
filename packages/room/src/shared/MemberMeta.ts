@@ -1,4 +1,4 @@
-export { MemberMeta, changedFields, mergeAttributes, sameValue, wholeUpdate }
+export { MemberMeta, mergeAttributes, sameValue, wholeUpdate }
 export type { MetaRewinds, MetaWrite }
 
 import { stringify } from '@brillout/json-serializer/stringify'
@@ -138,11 +138,6 @@ class MemberMeta {
  *  keys in another order are two. */
 function sameValue(a: unknown, b: unknown): boolean {
   return stringify(a) === stringify(b)
-}
-
-/** The fields of `next` that `meta` has no or another value for. */
-function changedFields(meta: ParticipantMeta, next: ParticipantMeta): ParticipantMeta {
-  return Object.fromEntries(Object.entries(next).filter(([key, value]) => !sameValue(value, meta[key])))
 }
 
 /** `meta` with `attrs` merged in per key, as a new object (the `updateMeta()` semantics). A
