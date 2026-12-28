@@ -25,9 +25,11 @@ describe('addExtensionImports()', () => {
     expect(add("import { Config } from 'telefunc/client'\nexport const config: Config = {}", false, tsx)).toBe(
       undefined,
     )
-    expect(add("import { config } from 'telefunc/client'\nconfig.headers = {}", false, tsx)).toContain(
-      '@telefunc/a/client',
-    )
+    for (const moduleId of [tsx, '/root/pages/index.cts']) {
+      expect(add("import { config } from 'telefunc/client'\nconfig.headers = {}", false, moduleId)).toContain(
+        '@telefunc/a/client',
+      )
+    }
   })
 
   it('adds the server side to server modules only', () => {

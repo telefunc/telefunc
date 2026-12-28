@@ -31,7 +31,8 @@ function getImports(code: string, id: string): string[] {
     return file
   }
   ts.transpileModule(code, {
-    fileName: id,
+    // TypeScript would turn the imports of a `.cts` file into `require()`
+    fileName: id.replace(/\.cts$/, '.ts'),
     compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.Preserve },
     transformers: { after: [() => readImports] },
   })
