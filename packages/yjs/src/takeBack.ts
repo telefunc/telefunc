@@ -1,9 +1,8 @@
-export { takeBack, isOfTakenBack, holdsMore, onlyOnPage, blankUpdate, skipTakenBack }
-export type { Ranges }
+export { takeBack, isOfTakenBack, blankUpdate, skipTakenBack }
 
 import * as Y from 'yjs'
+import type { Ranges } from './compare.js'
 
-type Ranges = ReturnType<typeof Y.createDeleteSet>
 type NestedType = Y.ContentType['type']
 /** By the content of the deleted ones. */
 type ShownTypes = Map<Y.ContentType, NestedType>
@@ -160,31 +159,6 @@ function addLength(item: Y.Item, length: number): void {
 function parentOf({ parent }: Y.Item): Y.AbstractType<unknown> {
   if (!(parent instanceof Y.AbstractType)) throw new Error('A piece of a doc has a parent once it is in the doc')
   return parent
-}
-
-/** Whether `doc` holds a piece or a deletion that a doc at `snapshot` lacks. The blank of a take-back is neither. */
-function holdsMore(doc: Y.Doc, { sv, ds }: Y.Snapshot): boolean {
-  if (onlyOnPage(doc, ds).clients.size > 0) return true
-  return [...doc.store.clients.values()].flat().some((item) => {
-    const { client, clock } = item.id
-    return item instanceof Y.Item && clock + item.length > (sv.get(client) ?? 0)
-  })
-}
-
-/** What is deleted in `doc` and not in `deletions`. */
-function onlyOnPage(doc: Y.Doc, deletions: Ranges): Ranges {
-  const only = Y.createDeleteSet()
-  doc.transact((transaction) => {
-    // Splits what is deleted here as one piece, and there only in part
-    Y.iterateDeletedStructs(transaction, deletions, () => {})
-    for (const [client, structs] of doc.store.clients) {
-      const ranges = structs
-        .filter((item) => item instanceof Y.Item && item.deleted && !Y.isDeleted(deletions, item.id))
-        .map(({ id, length }) => ({ clock: id.clock, len: length }))
-      if (ranges.length > 0) only.clients.set(client, ranges)
-    }
-  })
-  return only
 }
 
 /** An update that inserts nothing in the place of what this page inserted between two clocks. */

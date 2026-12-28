@@ -6,7 +6,8 @@ import * as Y from 'yjs'
 import type { Edits } from './contracts.js'
 import type { PageDoc } from './PageDoc.js'
 import { readMessage, readRefusal, takenBackMessage, updateMessage } from './syncMessages.js'
-import { blankUpdate, holdsMore, isOfTakenBack, onlyOnPage, skipTakenBack, takeBack, type Ranges } from './takeBack.js'
+import { deletedOnlyIn, holdsMore, snapshotOf, type Ranges } from './compare.js'
+import { blankUpdate, isOfTakenBack, skipTakenBack, takeBack } from './takeBack.js'
 
 type Channel = Pick<ReturnType<ClientReviverContext['createChannel']>, 'isClosed' | 'isConnected' | 'sendBinary'>
 
@@ -113,7 +114,7 @@ class PageEdits {
   /** Takes back all that the server's doc doesn't hold. */
   private returnTo({ sv, ds }: Y.Snapshot): void {
     this.sentClock = sv.get(this.doc.clientID) ?? 0
-    this.takeBack(sv, onlyOnPage(this.doc, ds))
+    this.takeBack(sv, deletedOnlyIn(this.doc, ds))
   }
 
   private takeBack(before: Map<number, number>, deletions: Ranges): void {
@@ -130,12 +131,6 @@ class PageEdits {
     const { doc, channel, edits } = this
     if (doc.gc && channel.isConnected && edits !== 'asked') Y.tryGc(deleteSet, doc.store, () => true)
   }
-}
-
-function snapshotOf(update: Uint8Array): Y.Snapshot {
-  const doc = new Y.Doc()
-  Y.applyUpdate(doc, update)
-  return Y.snapshot(doc)
 }
 
 function refusedError(): Error {
