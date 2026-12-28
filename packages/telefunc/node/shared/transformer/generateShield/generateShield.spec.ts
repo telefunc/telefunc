@@ -1,4 +1,7 @@
 import { testGenerateShield } from './generateShield.js'
+import * as telefunc from '../../../server/index.js'
+import { shieldApply } from '../../../server/shield.js'
+import { Project, ts } from 'ts-morph'
 import { expect, describe, it } from 'vitest'
 
 describe('generateShield', () => {
@@ -27,8 +30,9 @@ export function doSomethingElse(arg: string | number, arg2: { val?: number }) {
     expect(shieldedSrc).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
+      const __telefunc_type0 = __telefunc_t.lazy(() => ({ "val": __telefunc_t.optional(__telefunc_t.number) }));
       __applyShield(doSomething, [__telefunc_t.string]);
-      __applyShield(doSomethingElse, [__telefunc_t.or(__telefunc_t.number, __telefunc_t.string), { val: __telefunc_t.optional(__telefunc_t.number) }]);
+      __applyShield(doSomethingElse, [__telefunc_t.or(__telefunc_t.string, __telefunc_t.number), __telefunc_type0]);
       "
     `)
   })
@@ -48,7 +52,8 @@ export enum Attending {
     expect(shieldedSrc).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
-      __applyShield(onFoo, [__telefunc_t.string, __telefunc_t.or(__telefunc_t.const('UNKNOWN'), __telefunc_t.const('NOT_ATTENDING'), __telefunc_t.const('ATTENDING'), __telefunc_t.const('MAYBE'))]);
+      const __telefunc_type0 = __telefunc_t.lazy(() => (__telefunc_t.or(__telefunc_t.const("MAYBE"), __telefunc_t.const("ATTENDING"), __telefunc_t.const("NOT_ATTENDING"), __telefunc_t.const("UNKNOWN"))));
+      __applyShield(onFoo, [__telefunc_t.string, __telefunc_type0]);
       "
     `)
   })
@@ -64,15 +69,16 @@ const someFunc = async ({ name }: { name: string }) => {
     expect(codeShield).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
-      __applyShield(someFunc, [{ name: __telefunc_t.string }]);
+      const __telefunc_type0 = __telefunc_t.lazy(() => ({ "name": __telefunc_t.string }));
+      __applyShield(someFunc, [__telefunc_type0]);
       "
     `)
   })
 
-  it('callable arg whose return is void/Promise<void> asserts `undefined` at runtime', async () => {
+  it('callable arg whose return is Promise<void> asserts `undefined` at runtime', async () => {
     // A callback typed `() => Promise<void>` must actually return `undefined` at runtime —
     // otherwise `if (await cb()) …` branches unpredictably on client-returned garbage. The
-    // sub-shield therefore emits `[const(undefined)]` for void returns, not nothing.
+    // sub-shield therefore emits `[const(undefined)]`, not nothing.
     const code = `
 export function onWithVoidCallback(cb: (percent: number) => Promise<void>) {}
 export function onWithTypedCallback(cb: (n: number) => Promise<number>) {}
@@ -114,7 +120,8 @@ export function onMixed(arg: Payload<string, void>) {}
     expect(codeShield).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
-      __applyShield(onMixed, [{  }]);
+      const __telefunc_type0 = __telefunc_t.lazy(() => (__telefunc_t.nonNullish));
+      __applyShield(onMixed, [__telefunc_type0]);
       __applyArgumentShields(onMixed, { "0": { data: [__telefunc_t.string], ack: [__telefunc_t.const(undefined)], empty: [__telefunc_t.never] } });
       "
     `)
@@ -177,7 +184,15 @@ describe('main shield — scalar & leaf types', () => {
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
-      __applyShield(onCollections, [__telefunc_t.map(__telefunc_t.string, { id: __telefunc_t.number }), __telefunc_t.map(__telefunc_t.const('x'), __telefunc_t.nullable(__telefunc_t.number)), __telefunc_t.set(__telefunc_t.string), __telefunc_t.set(__telefunc_t.bigint), __telefunc_t.array(__telefunc_t.string), __telefunc_t.tuple(__telefunc_t.string, __telefunc_t.number), __telefunc_t.or(__telefunc_t.set(__telefunc_t.string), __telefunc_t.map(__telefunc_t.string, __telefunc_t.number))]);
+      const __telefunc_type0 = __telefunc_t.lazy(() => (__telefunc_t.map(__telefunc_t.string, __telefunc_type7)));
+      const __telefunc_type1 = __telefunc_t.lazy(() => (__telefunc_t.map(__telefunc_t.const("x"), __telefunc_t.nullable(__telefunc_t.number))));
+      const __telefunc_type2 = __telefunc_t.lazy(() => (__telefunc_t.set(__telefunc_t.string)));
+      const __telefunc_type3 = __telefunc_t.lazy(() => (__telefunc_t.set(__telefunc_t.bigint)));
+      const __telefunc_type4 = __telefunc_t.lazy(() => (__telefunc_t.array(__telefunc_t.string)));
+      const __telefunc_type5 = __telefunc_t.lazy(() => (__telefunc_t.tuple(__telefunc_t.string, __telefunc_t.number)));
+      const __telefunc_type6 = __telefunc_t.lazy(() => (__telefunc_t.map(__telefunc_t.string, __telefunc_t.number)));
+      const __telefunc_type7 = __telefunc_t.lazy(() => ({ "id": __telefunc_t.number }));
+      __applyShield(onCollections, [__telefunc_type0, __telefunc_type1, __telefunc_type2, __telefunc_type3, __telefunc_type4, __telefunc_type5, __telefunc_t.or(__telefunc_type6, __telefunc_type2)]);
       "
     `)
   })
@@ -187,7 +202,7 @@ describe('main shield — scalar & leaf types', () => {
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
-      __applyShield(onUnion, [__telefunc_t.or(__telefunc_t.number, __telefunc_t.string)]);
+      __applyShield(onUnion, [__telefunc_t.or(__telefunc_t.string, __telefunc_t.number)]);
       "
     `)
   })
@@ -217,17 +232,17 @@ describe('main shield — scalar & leaf types', () => {
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
-      __applyShield(onLiteral, [__telefunc_t.or(__telefunc_t.const('y'), __telefunc_t.const('x')), __telefunc_t.const(42), __telefunc_t.const(true)]);
+      __applyShield(onLiteral, [__telefunc_t.or(__telefunc_t.const("x"), __telefunc_t.const("y")), __telefunc_t.const(42), __telefunc_t.const(true)]);
       "
     `)
   })
 
-  it('void top-level arg → optional(const(undefined))', async () => {
+  it('void top-level arg → accepts only `undefined`', async () => {
     const code = `export function onVoidArg(a: void) {}`
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
-      __applyShield(onVoidArg, [__telefunc_t.optional(__telefunc_t.const(undefined))]);
+      __applyShield(onVoidArg, [__telefunc_t.optional(__telefunc_t.never)]);
       "
     `)
   })
@@ -237,7 +252,8 @@ describe('main shield — scalar & leaf types', () => {
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
-      __applyShield(onArray, [__telefunc_t.array(__telefunc_t.function)]);
+      const __telefunc_type0 = __telefunc_t.lazy(() => (__telefunc_t.array(__telefunc_t.function)));
+      __applyShield(onArray, [__telefunc_type0]);
       "
     `)
   })
@@ -248,31 +264,8 @@ export function onClassArg(foo: Foo) {}`
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
-      __applyShield(onClassArg, [{ x: __telefunc_t.number }]);
-      "
-    `)
-  })
-})
-
-describe('main shield — failure cases (no shield line emitted)', () => {
-  // When the type doesn't resolve to a string literal, `mainShield === undefined`:
-  // the record is marked `failed` and NO `__applyShield(...)` line is emitted.
-  // (The failure is otherwise surfaced via logResult() warnings, which the test
-  // harness doesn't invoke — so here we observe it as the absence of a shield line.)
-  it('`never` top-level arg fails (only the header is emitted)', async () => {
-    const code = `export function onNeverArg(a: never) {}`
-    expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
-      "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
-      const __telefunc_t = __telefunc_shield.type;
-      "
-    `)
-  })
-
-  it('`undefined` top-level arg fails (only the header is emitted)', async () => {
-    const code = `export function onUndefinedArg(a: undefined) {}`
-    expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
-      "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
-      const __telefunc_t = __telefunc_shield.type;
+      const __telefunc_type0 = __telefunc_t.lazy(() => ({ "x": __telefunc_t.number }));
+      __applyShield(onClassArg, [__telefunc_type0]);
       "
     `)
   })
@@ -309,8 +302,9 @@ export function onAsyncCb(cb: () => Promise<number>) {}`
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
+      const __telefunc_type0 = __telefunc_t.lazy(() => ({ "inner": __telefunc_t.function }));
       __applyShield(onCbNestedReturn, [__telefunc_t.function]);
-      __applyArgumentShields(onCbNestedReturn, { "0": { return: [{ inner: __telefunc_t.function }] } });
+      __applyArgumentShields(onCbNestedReturn, { "0": { return: [__telefunc_type0] } });
       "
     `)
   })
@@ -321,7 +315,7 @@ export function onAsyncCb(cb: () => Promise<number>) {}`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
       __applyShield(onMultiCb, [__telefunc_t.function, __telefunc_t.function]);
-      __applyArgumentShields(onMultiCb, { "0": { return: [__telefunc_t.const(undefined)] }, "1": { return: [__telefunc_t.number] } });
+      __applyArgumentShields(onMultiCb, { "0": { return: [__telefunc_t.any] }, "1": { return: [__telefunc_t.number] } });
       "
     `)
   })
@@ -331,8 +325,21 @@ export function onAsyncCb(cb: () => Promise<number>) {}`
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
-      __applyShield(onAnonOpts, [{ onProgress: __telefunc_t.function }]);
+      const __telefunc_type0 = __telefunc_t.lazy(() => ({ "onProgress": __telefunc_t.function }));
+      __applyShield(onAnonOpts, [__telefunc_type0]);
       __applyArgumentShields(onAnonOpts, { "0.onProgress": { return: [__telefunc_t.const(undefined)] } });
+      "
+    `)
+  })
+
+  it('optional callback, in an optional object → return shielded', async () => {
+    const code = `export function onOptional(cb: (() => number) | null, opts?: { onProgress?: (n: number) => string }) {}`
+    expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
+      "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
+      const __telefunc_t = __telefunc_shield.type;
+      const __telefunc_type0 = __telefunc_t.lazy(() => ({ "onProgress": __telefunc_t.optional(__telefunc_t.function) }));
+      __applyShield(onOptional, [__telefunc_t.nullable(__telefunc_t.function), __telefunc_t.optional(__telefunc_type0)]);
+      __applyArgumentShields(onOptional, { "0": { return: [__telefunc_t.number] }, "1.onProgress": { return: [__telefunc_t.string] } });
       "
     `)
   })
@@ -342,10 +349,25 @@ export function onAsyncCb(cb: () => Promise<number>) {}`
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
-      __applyShield(onTupleArg, [__telefunc_t.tuple(__telefunc_t.function, __telefunc_t.string)]);
-      __applyArgumentShields(onTupleArg, { "0.0": { return: [__telefunc_t.const(undefined)] } });
+      const __telefunc_type0 = __telefunc_t.lazy(() => (__telefunc_t.tuple(__telefunc_t.function, __telefunc_t.string)));
+      __applyShield(onTupleArg, [__telefunc_type0]);
+      __applyArgumentShields(onTupleArg, { "0.0": { return: [__telefunc_t.any] } });
       "
     `)
+  })
+
+  it('callback beside types that contain each other over countless paths', async () => {
+    const filters = Array.from(
+      { length: 27 },
+      (_, i) => `type Filter${i} = { id?: number; next?: Filter${i + 1}; far?: Filter${i + 2} }`,
+    )
+    const code = `${filters.join('\n')}
+type Filter27 = { id?: number }
+type Filter28 = { id?: number }
+export function onWide(a: { filter: Filter0; onProgress: () => Promise<string> }) {}`
+    expect(await testGenerateShield(code)).toContain(
+      '__applyArgumentShields(onWide, { "0.onProgress": { return: [__telefunc_t.string] } });',
+    )
   })
 
   it('callback inside a NAMED interface is NOT recursed → no sub-shield (only anonymous and mapped objects descend)', async () => {
@@ -354,7 +376,8 @@ export function onNamedOpts(opts: NamedOpts) {}`
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
-      __applyShield(onNamedOpts, [{ onProgress: __telefunc_t.function }]);
+      const __telefunc_type0 = __telefunc_t.lazy(() => ({ "onProgress": __telefunc_t.function }));
+      __applyShield(onNamedOpts, [__telefunc_type0]);
       "
     `)
   })
@@ -368,6 +391,22 @@ describe('return sub-shields — values flowing out of a telefunction', () => {
       const __telefunc_t = __telefunc_shield.type;
       __applyShield(onReturnsCb, []);
       __applyReturnShields(onReturnsCb, { "": { args: [__telefunc_t.string, __telefunc_t.number] } });
+      "
+    `)
+  })
+
+  it('type parameters of returned and passed functions → their constraints', async () => {
+    const code = `interface Row { id: number }
+export function onGeneric(cb: <K extends keyof Row>(key: K) => Pick<Row, K>) {
+  return { onPatch: <K extends keyof Row>(patch: Pick<Row, K>, by: K) => {} }
+}`
+    expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
+      "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
+      const __telefunc_t = __telefunc_shield.type;
+      const __telefunc_type0 = __telefunc_t.lazy(() => ({ "id": __telefunc_t.number }));
+      __applyShield(onGeneric, [__telefunc_t.function]);
+      __applyReturnShields(onGeneric, { "onPatch": { args: [__telefunc_type0, __telefunc_t.const("id")] } });
+      __applyArgumentShields(onGeneric, { "0": { return: [__telefunc_type0] } });
       "
     `)
   })
@@ -434,34 +473,16 @@ export function onShared(): { a: Opts; b: Opts } { throw new Error('unavailable'
     `)
   })
 
-  it('emits object keys that are not identifiers as valid JavaScript', async () => {
-    const code = String.raw`export function onKeys(value: { 'full-name': string; 'a"b\\c': number; 'line\nbreak': boolean; __proto__: string; plain: string }) {}
-export async function onMapped(): Promise<Record<'cb', (value: { 'full-name': string }) => Promise<number>>> { throw new Error('unavailable') }`
-    const generated = await testGenerateShield(code)
-    const calls: Record<string, unknown[]> = {}
-    const record = (name: string) => (fn: string, shields: unknown) => void (calls[`${name}(${fn})`] = [shields])
-    new Function(
-      '__applyShield',
-      '__applyReturnShields',
-      '__applyArgumentShields',
-      '__telefunc_shield',
-      'onKeys',
-      'onMapped',
-      generated.replace(/^import .*$/m, ''),
-    )(
-      record('__applyShield'),
-      record('__applyReturnShields'),
-      record('__applyArgumentShields'),
-      { type: new Proxy({}, { get: (_, type) => type }) },
-      'onKeys',
-      'onMapped',
-    )
-    const [[onKeysArg]] = calls['__applyShield(onKeys)'] as [[object]]
-    expect(Object.getOwnPropertyNames(onKeysArg).sort()).toEqual(
-      ['full-name', 'a"b\\c', 'line\nbreak', '__proto__', 'plain'].sort(),
-    )
-    expect(Object.getPrototypeOf(onKeysArg)).toBe(Object.prototype)
-    expect(calls['__applyReturnShields(onMapped)']).toEqual([{ cb: { args: [{ 'full-name': 'string' }] } }])
+  it('a callback in a mapped type is shielded', async () => {
+    const code = `export async function onMapped(): Promise<Record<'cb', (value: { 'full-name': string }) => Promise<number>>> { throw new Error('unavailable') }`
+    expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
+      "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
+      const __telefunc_t = __telefunc_shield.type;
+      const __telefunc_type0 = __telefunc_t.lazy(() => ({ "full-name": __telefunc_t.string }));
+      __applyShield(onMapped, []);
+      __applyReturnShields(onMapped, { "cb": { args: [__telefunc_type0] } });
+      "
+    `)
   })
 })
 
@@ -486,7 +507,8 @@ export function onMultiMarker(arg: Multi) {}`
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
-      __applyShield(onMultiMarker, [{  }]);
+      const __telefunc_type0 = __telefunc_t.lazy(() => (__telefunc_t.nonNullish));
+      __applyShield(onMultiMarker, [__telefunc_type0]);
       __applyArgumentShields(onMultiMarker, { "0": { a: [__telefunc_t.string], b: [__telefunc_t.number], c: [__telefunc_t.boolean] } });
       "
     `)
@@ -543,7 +565,7 @@ describe('combinations & module-level output', () => {
       const __telefunc_t = __telefunc_shield.type;
       __applyShield(onBoth, [__telefunc_t.function]);
       __applyReturnShields(onBoth, { "": { args: [] } });
-      __applyArgumentShields(onBoth, { "0": { return: [__telefunc_t.const(undefined)] } });
+      __applyArgumentShields(onBoth, { "0": { return: [__telefunc_t.any] } });
       "
     `)
   })
@@ -557,7 +579,7 @@ export function onWithCb(cb: () => void) {}`
       const __telefunc_t = __telefunc_shield.type;
       __applyShield(onPlain, [__telefunc_t.string]);
       __applyShield(onWithCb, [__telefunc_t.function]);
-      __applyArgumentShields(onWithCb, { "0": { return: [__telefunc_t.const(undefined)] } });
+      __applyArgumentShields(onWithCb, { "0": { return: [__telefunc_t.any] } });
       "
     `)
   })
@@ -572,22 +594,203 @@ export function onWithCb(cb: () => void) {}`
     `)
   })
 
-  it('module with no function exports → only the header is emitted', async () => {
+  it('module with no function exports → no code', async () => {
     const code = `export const x = 1
 export type Y = string`
-    expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
-      "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
-      const __telefunc_t = __telefunc_shield.type;
-      "
-    `)
-  })
-
-  it('empty module → only the header is emitted', async () => {
-    const code = `const x = 1`
-    expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
-      "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
-      const __telefunc_t = __telefunc_shield.type;
-      "
-    `)
+    expect(await testGenerateShield(code)).toBe('')
   })
 })
+
+describe('generated checks', () => {
+  const nest = (innermost: string, levels: number) =>
+    `${'{ child: '.repeat(levels)}${innermost}${", type: 'a' }".repeat(levels)}`
+  const writeLink = (i: number) => `
+interface A${i} { child: Link${i + 1}; type: 'a' }
+interface B${i} { child: Link${i + 1}; type: 'b' }
+type Link${i} = A${i} | B${i}`
+  // Each entry of `accepted` and `refused` is the TypeScript code of a list of arguments
+  const checks: Check[] = [
+    {
+      name: 'recursive types',
+      code: `type Json = string | number | boolean | null | Json[] | { [key: string]: Json }
+interface Comment { text: string; replyTo?: Comment; replies: Comment[] }
+export function onCall(a: Json, b: Comment) {}`,
+      accepted: ["{ a: [1, { b: null }] }, { text: 'a', replies: [{ text: 'b', replies: [] }] }"],
+      refused: [
+        "{ a: [1, { b: undefined }] }, { text: 'a', replies: [] }",
+        "null, { text: 'a', replies: [{ text: 1, replies: [] }] }",
+      ],
+    },
+    {
+      name: 'a union nested 50 levels deep, once per level',
+      code: `type Node = { child?: Node; type: 'a' } | { child?: Node; type: 'b' }
+export function onCall(a: Node) {}`,
+      accepted: [nest("{ type: 'b' }", 50)],
+      refused: [nest("{ type: 'c' }", 50)],
+    },
+    {
+      name: 'a chain of 20 types, each a union that contains the next one',
+      code: `${Array.from({ length: 20 }, (_, i) => writeLink(i)).join('')}
+type Link20 = { type: 'a' } | { type: 'b' }
+export function onCall(a: Link0) {}`,
+      accepted: [nest("{ type: 'b' }", 20)],
+      refused: [nest("{ type: 'c' }", 20)],
+    },
+    {
+      name: 'rest parameters and tuples',
+      code: `export function onCall(a: [string, ...number[]], ...b: [boolean, ...string[]]) {}`,
+      accepted: ["['a'], true", "['a', 1, 2], true, 'b', 'c'"],
+      refused: ['[1], true', "['a', 'b'], true", "['a']", "['a'], true, 1"],
+    },
+    {
+      name: 'optional and default parameters',
+      code: `export function onCall(a: string, b?: string, c: number = 1) {}`,
+      accepted: ["'a'", "'a', undefined, 2", "'a', 'b', undefined"],
+      refused: ['', "'a', 1", "'a', 'b', 'c'", "'a', 'b', null"],
+    },
+    {
+      name: 'elements after a rest element',
+      code: `export function onCall(a: [...number[], string], ...b: [string, ...number[], boolean, 'end']) {}`,
+      accepted: ["['kg'], 'a', true, 'end'", "[1, 2, 'kg'], 'a', 1, 2, true, 'end'"],
+      refused: [
+        "[1, 2], 'a', true, 'end'",
+        "['kg', 1], 'a', true, 'end'",
+        "['kg'], 'a', 1, 'end'",
+        "['kg'], 'a', true, 1, 'end'",
+        "['kg'], 'a'",
+      ],
+    },
+    {
+      name: 'generic and alternative rest parameters',
+      code: `export function onCall<T extends string[]>(...args: [1, ...T] | [2]) {}`,
+      typeArguments: '<string[]>',
+      accepted: ["1, 'a', 'b'", '2'],
+      refused: ['', '1, 2', "2, 'a'"],
+    },
+    {
+      name: 'readonly rest parameters',
+      code: `export function onCall<T extends readonly string[]>(...a: T) {}`,
+      accepted: ['', "'a', 'b'"],
+      refused: ['1', "'a', 1"],
+    },
+    {
+      name: 'one of two functions',
+      code: `declare const isTest: boolean
+const send = async (to: string, text?: string) => ({ id: 1 })
+const sendFake = async (to: string) => ({ ok: true })
+export const onCall = isTest ? sendFake : send`,
+      accepted: ["'a'", "'a', 'b'"],
+      refused: ['', '1', "'a', 1"],
+    },
+    {
+      name: 'generic tuples',
+      code: `export function onCall<T extends [string, number?]>(a: [1, ...T], ...b: [boolean, ...T]) {}`,
+      typeArguments: '<[string, number?]>',
+      accepted: ["[1, 'a'], true, 'b'", "[1, 'a', 1], true, 'b', 2"],
+      refused: ["[1, 'a'], true", "[1], true, 'b'", "[1, 2, 'a'], true, 'b'", "[1, 'a'], true, 'b', 2, 3"],
+    },
+    {
+      name: 'type parameters, as their constraints',
+      code: `interface Row { id: number; name: string }
+export function onCall<K extends keyof Row, C extends string, T extends Row>(
+  a: Pick<Row, K>, b: Record<C, number>, c: T[], d: keyof T,
+) {}`,
+      typeArguments: '<keyof Row, string, Row>',
+      accepted: ["{ id: 1, name: 'a' }, { x: 1 }, [{ id: 1, name: 'a' }], 'name'"],
+      refused: [
+        "{ id: 1, name: { $ne: 1 } }, {}, [], 'name'",
+        "{ admin: true }, {}, [], 'name'",
+        "'a', {}, [], 'name'",
+        "{ id: 1, name: 'a' }, { x: 'a' }, [], 'name'",
+        "{ id: 1, name: 'a' }, 'a', [], 'name'",
+        "{ id: 1, name: 'a' }, {}, [], 'name; DROP TABLE'",
+      ],
+    },
+    {
+      name: 'types that extend Map and Set',
+      code: `interface Scores extends Map<string, number> {}
+interface Ids extends ReadonlySet<number> {}
+export function onCall(a: Scores, b: Ids) {}`,
+      accepted: ["new Map([['a', 1]]), new Set([1])"],
+      refused: ["new Map([['a', 'b']]), new Set([1])", "new Map(), new Set(['a'])"],
+    },
+    {
+      name: 'an index signature, alone and with fields',
+      code: `export function onCall(a: Record<string, number>, b: { id: string; [key: string]: unknown }) {}`,
+      accepted: ["{ x: 1 }, { id: 'a', y: [1] }"],
+      refused: ["{ x: 'a' }, { id: 'a' }", '{}, { id: 1 }', '{}, { y: 1 }'],
+    },
+    {
+      name: 'branded and template literal types',
+      code: `type UserId = string & { __brand: 'UserId' }
+type Email = \`\${string}@\${string}.\${string}\`
+export function onCall(a: UserId, b: \`tool-\${string}\`, c: \`\${number}px\`, d?: Email) {}`,
+      accepted: ["'a' as UserId, 'tool-', '1.5px'", "'a' as UserId, 'tool-x', '-1px', 'a@b.c.d'"],
+      refused: [
+        "1, 'tool-x', '1px'",
+        "'a' as UserId, 'tool', '1px'",
+        "'a' as UserId, 'tool-x', 'px'",
+        "'a' as UserId, 'tool-x', 'apx'",
+        "'a' as UserId, 'tool-x', '1px', 'a.b@c'",
+      ],
+    },
+    {
+      name: 'placeholders side by side in a template literal type',
+      code: 'export function onCall(a: `id-${number}${number}-end`, b: `${string}${number}`) {}',
+      accepted: ["'id-12-end', 'a1'"],
+      refused: ["'id-xx-end', 'a1'", "'id-1-end', 'a1'", "'id-12-end', 'ab'"],
+    },
+    {
+      name: 'a bigint in a template literal type',
+      code: 'export function onCall(a: `id-${bigint}`) {}',
+      accepted: ["'id-0'", "'id--12'", "'id-0x1f'", `'id-${'9'.repeat(310)}'`],
+      refused: ["'id-'", "'id-1.5'", "'id-1n'"],
+    },
+    {
+      name: 'strings and keys with special characters',
+      code: String.raw`export function onCall(a: "it's" | 'back\\slash' | 'line\nbreak', b: { 5: 1; 'x-"y"': 1; __proto__: 1 }) {}`,
+      accepted: [
+        `"it's", { 5: 1, 'x-"y"': 1, ['__proto__']: 1 }`,
+        String.raw`'back\\slash', { 5: 1, 'x-"y"': 1, ['__proto__']: 1 }`,
+        String.raw`'line\nbreak', { 5: 1, 'x-"y"': 1, ['__proto__']: 1 }`,
+      ],
+      refused: [`"it's", { 5: 1, 'x-"y"': 1, ['__proto__']: 2 }`],
+    },
+    {
+      name: '{}, object, type parameters and never',
+      code: `export function onCall<T>(a: {}, b: object, c: T, d?: never) {}`,
+      accepted: ["{ x: 1 }, [1], 'a'", "'a', {}, null"],
+      refused: ['null, {}, 1', "{}, 'a', 1", '{}, {}, 1, 1'],
+    },
+  ]
+
+  it('TypeScript accepts and refuses the same arguments', () => {
+    const project = new Project({
+      compilerOptions: { strict: true, skipLibCheck: true, target: ts.ScriptTarget.ESNext },
+      useInMemoryFileSystem: true,
+    })
+    for (const check of checks) project.createSourceFile(`${check.name}.ts`, writeCalls(check))
+    expect(project.formatDiagnosticsWithColorAndContext(project.getPreEmitDiagnostics())).toBe('')
+  }, 30_000)
+
+  it.each(checks)('$name', async ({ code, accepted, refused }) => {
+    const onCall = () => {}
+    const shieldCode = (await testGenerateShield(code)).replace(/^import .*$/m, '')
+    const { __applyShield, shield } = telefunc
+    new Function('__applyShield', '__telefunc_shield', 'onCall', shieldCode)(__applyShield, shield, onCall)
+    for (const args of accepted) expect(shieldApply(onCall, evaluate(args)), args).toBe(true)
+    for (const args of refused) expect(shieldApply(onCall, evaluate(args)), args).toBeTypeOf('string')
+  })
+})
+
+type Check = { name: string; code: string; typeArguments?: string; accepted: string[]; refused: string[] }
+
+function writeCalls({ code, typeArguments = '', accepted, refused }: Check): string {
+  const writeCall = (args: string) => `onCall${typeArguments}(${args})`
+  const refusedCalls = refused.map((args) => `// @ts-expect-error\n${writeCall(args)}`)
+  return [code, ...accepted.map(writeCall), ...refusedCalls].join('\n')
+}
+
+function evaluate(args: string): unknown[] {
+  return new Function(ts.transpile(`return [${args}]`, { target: ts.ScriptTarget.ESNext }))()
+}

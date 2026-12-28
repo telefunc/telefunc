@@ -8,6 +8,9 @@ import { getServerConfig } from '../../server/serverConfig.js'
 import { getMagicString } from '../../shared/getMagicString.js'
 import { toFileKey } from '../../../utils/toFileKey.js'
 import { getExtensions } from '../extensionImports.js'
+import path from 'node:path'
+
+const TYPESCRIPT_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts']
 
 /** `addDependencies()` gets the other files that decide the result, for a bundler that keeps it between builds. */
 async function transformTelefuncFileServerSide(
@@ -26,7 +29,7 @@ async function transformTelefuncFileServerSide(
   let codeShield: string | undefined
   const config = getServerConfig()
   const isShieldEnabled = isDev ? config.shield.dev : config.shield.prod
-  if (id.endsWith('.ts') && isShieldEnabled) {
+  if (TYPESCRIPT_EXTENSIONS.includes(path.extname(id)) && isShieldEnabled) {
     // Prepend the extension imports so that ts-morph follows them to load global namespace augmentations
     const extensionImports = getExtensions(appRootDir).server.map((specifier) => `import '${specifier}';`)
     const srcWithImports = [...extensionImports, src].join('\n')
