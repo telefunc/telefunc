@@ -1,5 +1,5 @@
 export { getExtensions }
-export { getMissingExtensionImports }
+export { getExtensionImports }
 export type { Extensions }
 
 import { readFileSync } from 'node:fs'
@@ -55,8 +55,9 @@ function getExtensions(root: string): Extensions {
 /**
  * A module importing `telefunc/client` gets the extensions' client side, also on the server (`createClient()` runs during SSR).
  * In a server compile, a module importing Telefunc's server runtime (`telefunc`, `telefunc/node`, ...) gets their server side.
+ * A module that imports an extension itself gets it again: TypeScript removes an import of which only types are used.
  */
-function getMissingExtensionImports(
+function getExtensionImports(
   id: string,
   imported: (string | undefined)[],
   extensions: Extensions,
@@ -64,10 +65,10 @@ function getMissingExtensionImports(
 ): string[] {
   // The extensions' own modules import Telefunc too, and importing the extensions there would be circular
   if (extensions.packageDirs.some((packageDir) => id.startsWith(`${packageDir}/`))) return []
-  const missing: string[] = []
-  if (imported.includes('telefunc/client')) missing.push(...extensions.client)
-  if (isServerCompile && imported.some(isServerRuntime)) missing.push(...extensions.server)
-  return missing.filter((specifier) => !imported.includes(specifier))
+  const imports: string[] = []
+  if (imported.includes('telefunc/client')) imports.push(...extensions.client)
+  if (isServerCompile && imported.some(isServerRuntime)) imports.push(...extensions.server)
+  return imports
 }
 
 function isServerRuntime(specifier: string | undefined): boolean {

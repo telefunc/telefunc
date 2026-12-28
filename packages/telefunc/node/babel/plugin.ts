@@ -2,7 +2,7 @@ export default BabelPluginTelefunc
 
 import { parse } from '@babel/parser'
 import { transformTelefuncFileClientSideSync } from '../shared/transformer/transformTelefuncFileClientSideSync.js'
-import { getExtensions, getMissingExtensionImports, type Extensions } from '../shared/extensionImports.js'
+import { getExtensions, getExtensionImports, type Extensions } from '../shared/extensionImports.js'
 import { toPosixPath } from '../../utils/path.js'
 import { assertWarning } from '../../utils/assert.js'
 import type { PluginObj, NodePath } from '@babel/core'
@@ -111,11 +111,11 @@ function addExtensionImports(
       ? node.source?.value
       : undefined,
   )
-  const missing = getMissingExtensionImports(id, imported, extensions, false)
-  if (missing.length === 0) return
+  const extensionImports = getExtensionImports(id, imported, extensions, false)
+  if (extensionImports.length === 0) return
   path.unshiftContainer(
     'body',
-    missing.map((specifier) => types.importDeclaration([], types.stringLiteral(specifier))),
+    extensionImports.map((specifier) => types.importDeclaration([], types.stringLiteral(specifier))),
   )
 }
 

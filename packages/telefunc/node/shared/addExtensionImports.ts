@@ -1,12 +1,12 @@
 export { addExtensionImports }
 
 import { ts } from 'ts-morph'
-import { getMissingExtensionImports, type Extensions } from './extensionImports.js'
+import { getExtensionImports, type Extensions } from './extensionImports.js'
 import { getMagicString } from './getMagicString.js'
 import { parseModule } from './parseModule.js'
 
 /**
- * Prepend the extension imports that the module's imports of Telefunc call for, see `getMissingExtensionImports()`.
+ * Prepend the extension imports that the module's imports of Telefunc call for, see `getExtensionImports()`.
  * They are added to the first line of code, so that the module's lines don't move.
  */
 function addExtensionImports(code: string, id: string, extensions: Extensions, isServerCompile: boolean) {
@@ -14,10 +14,10 @@ function addExtensionImports(code: string, id: string, extensions: Extensions, i
     return undefined
   }
   const file = parseModule(code, id)
-  const missing = getMissingExtensionImports(id, getImports(file), extensions, isServerCompile)
-  if (missing.length === 0) return undefined
+  const extensionImports = getExtensionImports(id, getImports(file), extensions, isServerCompile)
+  if (extensionImports.length === 0) return undefined
   const { magicString, getMagicStringResult } = getMagicString(code, id)
-  const imports = missing.map((specifier) => `import '${specifier}';`).join('')
+  const imports = extensionImports.map((specifier) => `import '${specifier}';`).join('')
   magicString.appendLeft(getCodeStart(file), imports)
   return getMagicStringResult()
 }
@@ -25,12 +25,15 @@ function addExtensionImports(code: string, id: string, extensions: Extensions, i
 /** What the module imports, also with `export … from` and `import()`. */
 function getImports(file: ts.SourceFile): string[] {
   const imports: string[] = []
-  const visit = (node: ts.Node) => {
+  // Not recursive: minified code can nest thousands of expressions
+  const nodes: ts.Node[] = [file]
+  for (const node of nodes) {
     const specifier = getSpecifier(node)
     if (specifier && ts.isStringLiteralLike(specifier)) imports.push(specifier.text)
-    ts.forEachChild(node, visit)
+    ts.forEachChild(node, (child) => {
+      nodes.push(child)
+    })
   }
-  visit(file)
   return imports
 }
 
