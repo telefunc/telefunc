@@ -64,6 +64,7 @@ import { assert } from './assert.js'
 import type { RedisConnection } from './RedisConnection.js'
 import { neverReachedSubscription, type DeliveryFence, type Ordering } from './RedisSubscriptions.js'
 import { RAW_COMMANDS } from './rawCommands.js'
+import { RedisServerSigns } from './ServerSigns.js'
 import type { WaitRule } from './NewSubscriptionWait.js'
 
 /** A member an operation drops, with the lanes its order hash had and the
@@ -83,6 +84,7 @@ type RedisRoomDriverOptions = { connection: RedisConnection; kit: RoomPlaneKit }
 /** Room's driver on a Redis backend: its store and lanes on `connection`,
  *  keyed and paged by Room's `kit`. */
 class RedisRoomDriver implements RoomDriver {
+  readonly signs: RedisServerSigns
   private readonly connection: RedisConnection
   private readonly kit: RoomPlaneKit
   /** A Cluster's last commit per lane, by the lane's channel. */
@@ -90,6 +92,7 @@ class RedisRoomDriver implements RoomDriver {
 
   constructor({ connection, kit }: RedisRoomDriverOptions) {
     this.connection = connection
+    this.signs = new RedisServerSigns(connection)
     this.kit = kit
   }
 
@@ -430,6 +433,8 @@ class RedisRoomDriver implements RoomDriver {
       fence?.cancel()
       throw error
     }
+    // A Cluster's nodes each count only their own subscribers.
+    if (reply.kind === 'accepted' && isCluster(this.connection.client)) delete reply.unheard
     if (reply.kind === 'accepted') return fencedCommit(reply, fence)
     fence?.cancel()
     return reply

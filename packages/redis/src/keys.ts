@@ -26,6 +26,7 @@ export {
   directoryTagsKey,
   expiringCellKey,
   directoryChecksKey,
+  serverSignsKey,
 }
 export type { CommitChannels, CommitRoute }
 
@@ -61,6 +62,10 @@ function hashTag(text: string): string {
 function broadcastTag(key: string): string {
   if (key === '') return '{_}:empty'
   return hashTag(key)
+}
+/** The servers' signs of life (`ServerSigns.ts`). */
+function serverSignsKey(prefix: string): string {
+  return `${prefix}servers`
 }
 function broadcastSequenceKey(prefix: string, key: string): string {
   return sequenceKeyOf(prefix, broadcastTag(key))

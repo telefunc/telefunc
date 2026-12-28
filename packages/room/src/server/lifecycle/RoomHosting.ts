@@ -54,8 +54,8 @@ class RoomHosting {
   }
 
   /** Checks in with the room, which renews the lease. */
-  async checkIn(): Promise<RoomCheck | null> {
-    const check = await checkIn(getRoomPlane().direct, this.incarnation, this.lease)
+  async checkIn(asksHost: boolean): Promise<RoomCheck | null> {
+    const check = await checkIn(getRoomPlane().direct, this.incarnation, this.lease, asksHost)
     if (check?.leaseLost) this.viewsLost = true
     return check
   }

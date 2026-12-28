@@ -4,8 +4,16 @@ export type { RoomCheck }
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import type { CheckIn, CheckedIn } from '../../backend/contract.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
+import type { HostRecord } from '../../shared/protocol.js'
 import type { RoomIncarnationId } from '../common/protocol.js'
-import { HOLD_CELL_KEYS, LEASE_CELL_PREFIX, META_DROP_PENDING_CELL_KEY, META_SEQ_CELL_KEY } from './cells.js'
+import {
+  HOLD_CELL_KEYS,
+  HOST_CELL_KEY,
+  LEASE_CELL_PREFIX,
+  META_DROP_PENDING_CELL_KEY,
+  META_SEQ_CELL_KEY,
+} from './cells.js'
+import { hostRecordIn } from './host.js'
 import { roomMetaSeqOf } from './meta.js'
 import { leaseMutation, type RoomLease } from './RoomLease.js'
 assertIsNotBrowser()
@@ -21,17 +29,26 @@ type RoomCheck = Pick<
   metaSeq: number
   /** A replace left a generation of the room's meta to drop. */
   metaDropPending: boolean
+  /** Who runs the room's host, as far as it was asked. */
+  host: HostRecord | null
 }
 
 /** Tells the room that this server is still there, which renews its lease once a write
- *  created it, and asks what it may have missed, in one call. Null once the room closed. */
-async function checkIn(store: RoomStore, room: RoomIncarnationId, lease: RoomLease): Promise<RoomCheck | null> {
+ *  created it, and asks what it may have missed, with `asksHost` who runs the room's host
+ *  too, in one call. Null once the room closed. */
+async function checkIn(
+  store: RoomStore,
+  room: RoomIncarnationId,
+  lease: RoomLease,
+  asksHost: boolean,
+): Promise<RoomCheck | null> {
   const { id, created } = lease
   const request: CheckIn = {
     keys: [...HOLD_CELL_KEYS, META_SEQ_CELL_KEY, META_DROP_PENDING_CELL_KEY],
     lapsing: LEASE_CELL_PREFIX,
   }
   if (created) request.keep = leaseMutation(id)
+  if (asksHost) request.keys.push(HOST_CELL_KEY)
   const checked = await store.checkIn(room.id, room.inc, request)
   if (checked.kind === 'stale-incarnation') return null
   const leaseLost = created && !checked.kept
@@ -46,5 +63,6 @@ async function checkIn(store: RoomStore, room: RoomIncarnationId, lease: RoomLea
     leaseLost,
     metaSeq: roomMetaSeqOf(cells),
     metaDropPending: cells.has(META_DROP_PENDING_CELL_KEY),
+    host: hostRecordIn(cells.get(HOST_CELL_KEY)),
   }
 }

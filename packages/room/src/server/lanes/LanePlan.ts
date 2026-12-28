@@ -248,10 +248,12 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     this.updateLanes()
   }
 
-  /** A member this instance admits gets its inbox, which the member's join registers;
-   *  returns its readiness, none where the room closed. */
+  /** A member this instance admits gets its inbox, which the member's join registers, or
+   *  its own subscription for the room's host, which no join brings here; returns its
+   *  readiness, none where the room closed. */
   memberOwned(member: string): Promise<void> | undefined {
-    this.openInbox(member, 'operation')
+    if (member === this.incarnation.inc) this.openInbox(member)
+    else this.openInbox(member, 'operation')
     this.syncLanes()
     return this.inbox.get(member)?.ready
   }

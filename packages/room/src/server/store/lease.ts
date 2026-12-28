@@ -13,8 +13,16 @@ import type { RoomStore } from '../../backend/RoomStore.js'
 import { afterHoldChange, holdDelta } from '../lifecycle/hold.js'
 import { ROOM_HEARTBEAT_INTERVAL_MS, ROOM_OUT_OF_TOUCH_MS } from '../common/constants.js'
 import type { HoldConfig, RoomIncarnation } from '../common/protocol.js'
-import { leaseCellKey, lastIdOfCellKey, leaseMemberCellPrefix, leaseViewCellPrefix, viewCellKey } from './cells.js'
+import {
+  HOST_CELL_KEY,
+  leaseCellKey,
+  lastIdOfCellKey,
+  leaseMemberCellPrefix,
+  leaseViewCellPrefix,
+  viewCellKey,
+} from './cells.js'
 import { readPrefix } from './cellStore.js'
+import { endHolder, hostRecordIn } from './host.js'
 import { eachInFlight, failingAfter } from './inFlight.js'
 import { evictMember } from './members.js'
 import { runOperation } from './operations.js'
@@ -65,15 +73,18 @@ const REMOVE_VIEW: RoomOperation<
   },
 }
 
-/** Ends a lapsed lease: its server can't renew it, and hosts nothing more under it. False
- *  where it was renewed or removed. */
-const END_LEASE: RoomOperation<'endLease', { id: string }, boolean> = {
+/** Ends a lapsed lease: its server can't renew it, and hosts nothing more under it, the
+ *  room's host (`host`, its member id) included. False where it was renewed or removed. */
+const END_LEASE: RoomOperation<'endLease', { id: string; host: string }, boolean> = {
   name: 'endLease',
-  plan(tx, { id }) {
+  plan(tx, { id, host }) {
     const key = leaseCellKey(id)
     const raw = tx.cell(key)
+    const record = hostRecordIn(tx.cell(HOST_CELL_KEY))
     if (raw === undefined || !tx.lapsed(key)) return false
-    if (!isEndedLease(raw)) tx.write(endedLeaseMutation(id))
+    if (isEndedLease(raw)) return true
+    tx.write(endedLeaseMutation(id))
+    if (record?.holder?.lease === id) endHolder(tx, host, record)
     return true
   },
 }
@@ -149,7 +160,7 @@ async function reapOnce(store: RoomStore, room: RoomIncarnation, id: string): Pr
 
 /** The lease goes last: while it is there, a check-in finds what a reap that failed left. */
 async function reapLease(store: RoomStore, room: RoomIncarnation, id: string): Promise<void> {
-  const { value: ended } = await runOperation(store, room, END_LEASE, { id })
+  const { value: ended } = await runOperation(store, room, END_LEASE, { id, host: room.inc })
   if (!ended) return
   // A failed eviction is told at once, and the store refuses the removals the
   // views would still hand over; a failed removal is told once the evictions,

@@ -5,7 +5,7 @@ import { type ChannelPublishAck, handleCallbackBug, MemoryAccount, type Ordering
 import { assert, assertUsage } from '../utils/assert.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { decodeBinaryFrame, decodeFrameMessage, type BinaryWantChange } from '../shared/binary.js'
-import { roomClosedError } from '../shared/errors.js'
+import { participantLeftError, roomClosedError } from '../shared/errors.js'
 import { normalizeJoinOptions, ownMetadata, type NormalizedJoinOptions } from '../shared/arguments.js'
 import {
   inboxMessageFromWire,
@@ -61,6 +61,8 @@ type RoomHandleOptions = {
   acks: PendingDmAcks
   /** Hosts the members the handle admits, and evicts again one whose eviction failed. */
   hosting: RoomHosting
+  /** Of the run of the room's host this handle is for, null for any other. */
+  claim: string | null
 }
 
 /** One `Room.get()`'s handle on a room: its permissions, its tail, the stubs it opened, its
@@ -91,12 +93,16 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
   private readonly lanePlan: LanePlan
   private readonly roster: RosterStream
   private readonly incomingDemand: RoomDemand
+  private readonly claim: string | null
+  /** Its run of the room's host ended: it takes no participant more. */
+  private ended = false
 
-  constructor({ replica, lanePlan, roster, incomingDemand, acks, hosting }: RoomHandleOptions) {
+  constructor({ replica, lanePlan, roster, incomingDemand, acks, hosting, claim }: RoomHandleOptions) {
     this.replica = replica
     this.lanePlan = lanePlan
     this.roster = roster
     this.incomingDemand = incomingDemand
+    this.claim = claim
     this.state = new RoomState({ model: replica.model, owner: this })
     this.remotes = new RoomRemotes({ state: this.state, adder: 'app' })
     this.local = new LocalHolder({ state: this.state, participants: this.localParticipants })
@@ -106,6 +112,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
       replica,
       acks,
       localParticipants: this.localParticipants,
+      claim,
     })
   }
 
@@ -173,6 +180,39 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     return participant
   }
 
+  /** The room's host as its run holds it: its messages come here from now on. */
+  holdHost(): ServerLocalParticipant {
+    const id = this.replica.incarnation.inc
+    const host = new ServerLocalParticipant({
+      room: this,
+      participant: { id, meta: {}, selfDelivery: true, identity: null },
+      incomingDemand: this.incomingDemand,
+    })
+    this.localParticipants.set(id, host)
+    this.replica.own(id, this)
+    return host
+  }
+
+  /** Its run of the room's host is over: nobody joins through it any more. */
+  endJoins(): void {
+    this.ended = true
+    this.admissions.abandonAll()
+  }
+
+  /** Lets go of what the run held: its listeners, its host, and whoever it joined, who leave. */
+  release(): void {
+    this.state.dropListeners()
+    for (const [id, local] of [...this.localParticipants]) {
+      if (id !== this.replica.incarnation.inc) {
+        void this.removeDepartedMember(id)
+        continue
+      }
+      this.localParticipants.delete(id)
+      local._onLeft({ type: 'left' })
+      this.replica.release(id, this)
+    }
+  }
+
   /** A request of a participant here, which server code made. */
   async request(id: string, req: MemberRequest): Promise<unknown> {
     return await this.perform({ actor: 'server', id, req })
@@ -211,6 +251,8 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
 
   async removeMember(id: string, cause: LeaveCause): Promise<void> {
     if (this.model.closed) return // close() already removed everyone
+    // The host stays in the room: leaving it is handing it over.
+    if (id === this.replica.incarnation.inc) return await this.replica.host.handOver(this.claim)
     await getRoomPlane().call((store) => evictMember(store, this.replica.incarnation, id, cause))
     this.model.applyLeave(id, cause)
   }
@@ -228,6 +270,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
    *  operation, with the same error. */
   private assertNotKnownClosed(): void {
     if (this.model.closed) throw roomClosedError(this.roomId)
+    if (this.ended) throw participantLeftError()
   }
 
   /** What the lane carried for this handle's own listeners, or for its
@@ -274,6 +317,8 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
   /** A DM for a member this handle owns, routed to its holder: a server
    *  participant or its client stub. */
   onDm(envelope: RoomDmEnvelope, serialized: string, info: OrderingInfo): void {
+    // One for another run of the room's host, whose sender is told when that run ends.
+    if (envelope.claim !== undefined && envelope.claim !== this.claim) return
     const holder = this.holderOf(envelope.to)
     // A client that joined through a stub gets the DM relayed (its `ackId`
     // rides along) and answers with `dm-reply`.
@@ -362,6 +407,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     if (!this.stubs.delete(stub)) return
     stub.endTail()
     stub.replay.dropHolds()
+    if (this.stubs.size === 0) this.replica.host.withdraw(this)
     this.replica.detachStub(this, stub)
     for (const id of stub.heldMembers()) {
       this.stubOf.delete(id)
@@ -438,10 +484,11 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     return holder === this.local || (holder instanceof RoomStub && this.stubs.has(holder))
   }
 
-  /** Whether this handle observes the room: a client stub, a participant, or a
-   *  listener besides the package fields'. */
+  /** Whether this handle observes the room: a client stub, a participant, a listener
+   *  besides the package fields', or its standing by to run the room's host. */
   isObserved(): boolean {
-    return this.stubs.size > 0 || this.localParticipants.size > 0 || this.state.ownListenerCount > 0
+    if (this.stubs.size > 0 || this.localParticipants.size > 0) return true
+    return this.state.ownListenerCount > 0 || this.replica.host.standsBy(this)
   }
 
   /** Runs the package fields on the handle's view while it is observed,
@@ -461,7 +508,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
 
   /** A holder that detached during the rule took nothing. */
   holds(id: string): boolean {
-    return this.holderOf(id) !== undefined
+    return !this.ended && this.holderOf(id) !== undefined
   }
 
   /** A drop of the page's wire during the admission skipped this member: it starts disconnected. */

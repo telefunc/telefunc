@@ -8,6 +8,7 @@ import type {
   ParticipantMeta,
   ParticipantRef,
   PresenceState,
+  RemoteParticipant,
   Room as RoomInstance,
   RoomGetOptions,
   RoomInfo,
@@ -16,6 +17,7 @@ import type {
   RoomPermissions,
   RoomSendReceipt,
 } from '../types.js'
+import type { StopHost } from './lifecycle/HostRun.js'
 import type { ParticipantInfo } from './roomStatics.js'
 import { loadRoomServer, loadedRoomServer, type RoomServer } from './load.js'
 import { assertUsage } from '../utils/assert.js'
@@ -46,6 +48,7 @@ type RoomStatic = {
   get: typeof get
   getOrCreate: typeof getOrCreate
   allow: typeof allow
+  host: typeof host
   join: typeof join
   list: typeof list
   setMeta(id: string, meta: RoomMeta): Promise<void>
@@ -189,6 +192,27 @@ function allow(room: Room, permissions: RoomPermissions): void {
   server.roomStatics.allow(room, permissions)
 }
 
+/** Runs `run` on one server at a time: the first that calls this for a room, and another
+ *  one with the room open once that server is gone. `run` gets the room and its host, and
+ *  returns what stops it; the next run finds what this one saved with `host.setMeta()` in
+ *  `host.meta`. Resolves to the host, who stays the same whichever server runs it. */
+function host<
+  M extends RoomMeta,
+  P extends ParticipantMeta,
+  Pub = unknown,
+  Pres extends PresenceState = PresenceState,
+  H extends ParticipantMeta = ParticipantMeta,
+>(
+  room: Room<M, P, Pub, Pres>,
+  run: (room: Room<M, P, Pub, Pres>, host: LocalParticipant<H, Pub, Pres>) => StopHost | Promise<StopHost>,
+): Promise<RemoteParticipant<H, Pub, Pres>>
+async function host(
+  room: Room,
+  run: (room: Room, host: LocalParticipant) => StopHost | Promise<StopHost>,
+): Promise<RemoteParticipant> {
+  return await withStatics((statics) => statics.host(room, run))
+}
+
 type NormalizedRoomOptions = { meta: RoomMeta; emptyTimeout: number; departureTimeout: number }
 function normalizeRoomOptions(options: RoomOptions | undefined): NormalizedRoomOptions {
   assertUsage(options === undefined || isObject(options), 'Room options should be an object')
@@ -225,4 +249,5 @@ const Room: RoomStatic = {
   send,
   getParticipants,
   allow,
+  host,
 }

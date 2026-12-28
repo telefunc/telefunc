@@ -32,6 +32,7 @@ import {
 } from './lanes/lanes.js'
 import { eachInFlight } from './store/inFlight.js'
 import { dropDmReply, takeDmReplies } from './store/dmReplies.js'
+import { RoomHost } from './lifecycle/RoomHost.js'
 import { RoomHosting } from './lifecycle/RoomHosting.js'
 import type { StoredRoomMeta } from './store/meta.js'
 import type { LaneHolder, ReplayHold, TextWantsChange } from './lifecycle/replay.js'
@@ -120,6 +121,8 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   private readonly roster: RosterStream
   /** Hosts the members the handles join and the pages' views. */
   private readonly hosting: RoomHosting
+  /** This server's part in running the room's host (`Room.host()`). */
+  readonly host: RoomHost
   /** In-flight `send(…, { ack: true })`s; a leave of either end, or a
    *  close, fails the ones it strands. */
   private readonly acks = new PendingDmAcks()
@@ -152,6 +155,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   private constructor({ incarnation, stored, seed }: RoomReplicaOptions) {
     this.incarnation = incarnation
     this.hosting = new RoomHosting({ incarnation })
+    this.host = new RoomHost({ replica: this, lease: this.hosting.lease })
     this.model = new RoomModel({
       roomId: incarnation.id,
       meta: stored.entries,
@@ -191,6 +195,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     })
     this.heartbeat = new RoomHeartbeat({
       hosting: this.hosting,
+      host: this.host,
       incarnation,
       model,
       lanePlan,
@@ -201,8 +206,9 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   }
 
   /** A new handle on this view, given the parts of it a handle and its
-   *  stubs, participants and writes use. */
-  handle(): ServerRoom {
+   *  stubs, participants and writes use; a run of the room's host has one of its own,
+   *  with its claim. */
+  handle(claim: string | null = null): ServerRoom {
     return new ServerRoom({
       replica: this,
       lanePlan: this.lanePlan,
@@ -210,6 +216,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
       incomingDemand: this.incomingDemand,
       acks: this.acks,
       hosting: this.hosting,
+      claim,
     })
   }
 
@@ -413,6 +420,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
       this.model.forgetMetaSeqs()
       for (const [id, owner] of this.owners) owner.metaRewound(id)
       for (const stub of this.stubs) stub.relayEvent({ __r: 'rewound' })
+      this.host.rewound()
       return
     }
     const relay = () => this.relayControl(event, carried ?? (() => unorderedEventBody(event)))
@@ -574,6 +582,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     const ctrl = decodeCtrlEnvelope(serialized)
     if (ctrl.__r === 'demand-ask') return this.demandExchange.onAsk(ctrl)
     if (ctrl.__r === 'presence-ask') return this.presenceExchange.onAsk(ctrl)
+    if (ctrl.__r === 'host') return this.host.told(ctrl)
     this.applyControl(ctrl, () => orderedBody(serialized, info))
   }
 
@@ -632,6 +641,16 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     void dropDmReply(getRoomPlane().direct, this.incarnation, key).catch(reportRoomError)
   }
 
+  /** The room has a host, a member as any other. */
+  hostJoined(joinedAt: number): void {
+    this.applyControl({ __r: 'join', id: this.incarnation.inc, meta: {}, joinedAt, hidden: true })
+  }
+
+  /** The run of the host that held `claim` ended: it answers nothing more. */
+  hostRunEnded(claim: string): void {
+    this.acks.settleMember(claim, DM_FAILURE.left)
+  }
+
   private relayControl(event: RoomChangeEvent, carried: () => PublishBody): void {
     if (this.rosterClients.size === 0) return
     const body = carried()
@@ -688,6 +707,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   /** The room closed. Runs once, after the `closed` event has been applied and relayed. */
   private teardown(): void {
     this.acks.settleAll(DM_FAILURE.roomClosed) // no recipient will reply now
+    this.host.close()
     this.roster.clear()
     this.incomingDemand.close()
     this.publishedTracks.clear()
