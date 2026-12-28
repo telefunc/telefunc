@@ -1,5 +1,5 @@
-export { allow, settlePermissions, assertUsage, PERMISSIONS }
-export type { AllowedDoc, DocPermissions, Rule }
+export { settlePermissions, assertUsage, PERMISSIONS }
+export type { DocPermissions, Rule }
 
 import type * as Y from 'yjs'
 
@@ -20,19 +20,6 @@ type DocPermissions = {
 const PERMISSIONS = Symbol.for('telefunc.yjs.permissions')
 /** `null` until `Doc.allow()` is called. */
 type AllowedDoc = Y.Doc & { [PERMISSIONS]?: DocPermissions | null }
-
-function allow(doc: AllowedDoc, { edit, read }: DocPermissions): void {
-  assertUsage(
-    edit === undefined || typeof edit === 'boolean' || typeof edit === 'function',
-    'Doc.allow() edit should be a boolean or a function',
-  )
-  assertUsage(read === undefined || typeof read === 'function', 'Doc.allow() read should be a function')
-  assertUsage(
-    !doc[PERMISSIONS],
-    'Call Doc.allow() once, before you return the doc: make a `new Doc(id)` in each call of your telefunction',
-  )
-  doc[PERMISSIONS] = { edit, read }
-}
 
 /** What the page that is returned `doc` may do, which a later `Doc.allow()` can't change. */
 function settlePermissions(doc: AllowedDoc): DocPermissions {

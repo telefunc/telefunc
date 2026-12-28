@@ -1,2 +1,2 @@
 export { Doc } from './Doc.js'
-export type { DocPermissions } from './allow.js'
+export type { DocPermissions } from './permissions.js'

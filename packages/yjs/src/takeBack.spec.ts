@@ -17,6 +17,8 @@ test.each(SEEDS)('edits that fail leave no trace: %i', async (seed) => {
   const random = randomOf(seed)
   const server = new Doc('doc')
   const pages = PAGES.map((edits) => openPage(server, edits))
+  // Of edits made at once, the ID decides which comes first
+  for (const doc of [server, ...pages.map((page) => page.doc)]) doc.clientID = Math.floor(random() * 2 ** 32)
   server.on('update', (update: Uint8Array, origin: unknown) => {
     for (const { serverEnd } of pages) if (serverEnd !== origin) serverEnd.send(updateMessage(update))
   })
@@ -26,8 +28,9 @@ test.each(SEEDS)('edits that fail leave no trace: %i', async (seed) => {
     const page = pick(pages, random)
     const step = random()
     if (step < 0.38) {
-      const isTooLarge = random() < 0.1
-      edit(page, `${made++} `.repeat(isTooLarge ? MAX_BYTES : 1), random)
+      let value = `${made++} `
+      if (random() < 0.1) value = value.repeat(MAX_BYTES)
+      edit(page, value, random)
     } else if (step < 0.4) {
       server.getArray('cards').insert(0, [new Y.Text(`${made++} `)])
     } else if (step < 0.65) {
@@ -65,17 +68,63 @@ test('undo passes over an edit that was taken back', async () => {
   expect(text.toString()).toBe('')
 })
 
-test('a list can be edited by position after a take-back', async () => {
-  const page = openPage(new Doc('doc'))
-  const cards = page.doc.getArray<Y.Text>('cards')
-  cards.insert(0, [new Y.Text('milk'), new Y.Text('eggs')])
+test('a card that comes back is the one that the app got in its observer', async () => {
+  const server = new Doc('doc')
+  const page = openPage(server)
+  const board = page.doc.getArray<Y.Map<unknown>>('board')
+  let shown: Y.Map<unknown>[] = []
+  board.observe(() => {
+    shown = board.toArray()
+    for (const card of shown) tagsOf(card).get(1)
+  })
+  board.push([new Y.Map<unknown>(Object.entries({ title: 'milk', tags: Y.Array.from(['a', 'b', 'c']) }))])
   await exchange(page)
 
+  const [deleted] = shown
   page.may.edit = false
-  cards.delete(1)
+  board.delete(0)
   await exchange(page)
-  cards.get(1).insert(0, 'six ')
-  expect(cards.toJSON()).toEqual(['milk', 'six eggs'])
+  page.may.edit = true
+  const [card] = shown
+  if (!card || !deleted) throw new Error('No card')
+  deleted.set('title', 'eggs')
+  let changes = 0
+  card.observe(() => changes++)
+  card.delete('title')
+  tagsOf(card).delete(1)
+  await exchange(page)
+  expect(changes).toBe(1)
+  expect(tagsOf(card).length).toBe(2)
+  for (const doc of [page.doc, server]) expect(doc.getArray('board').toJSON()).toEqual([{ tags: ['a', 'c'] }])
+})
+
+test('what a page that may only read loads and edits leaves no trace in a copy', async () => {
+  const page = openPage(new Doc('doc'), 'refused')
+  page.doc.getText('text').insert(0, 'milk')
+  await exchange(page)
+  Y.applyUpdate(page.doc, savedCopy(1, 1))
+  page.doc.getArray<Y.Text>('cards').get(0).insert(0, 'eggs')
+  await exchange(page)
+
+  const copy = new Doc('copy')
+  Y.applyUpdate(copy, Y.encodeStateAsUpdate(page.doc))
+  expect(contentOf(copy)).toEqual({ text: [], map: {}, cards: [] })
+  expect(copy.store.pendingStructs).toBe(null)
+})
+
+test('an app that saves each update has the later edits in full', async () => {
+  const page = openPage(new Doc('doc'))
+  const saved = new Y.Doc()
+  page.doc.on('update', (update: Uint8Array) => Y.applyUpdate(saved, update))
+  const text = page.doc.getText('text')
+
+  page.may.edit = false
+  text.insert(0, 'refused')
+  await exchange(page)
+  page.may.edit = true
+  text.insert(0, 'milk and eggs')
+  await exchange(page)
+  expect(saved.getText('text').toString()).toBe('milk and eggs')
 })
 
 test('a value that is too large leaves the one before it', async () => {
@@ -121,6 +170,34 @@ test('what an app deletes in answer to a take-back comes back', async () => {
   expect(cards.toJSON()).toEqual(['a', 'b', 'c', 'd'])
 })
 
+test('typing into a text whose file was refused holds back no later edit', async () => {
+  const server = new Doc('doc')
+  const page = openPage(server)
+  page.may.edit = false
+  Y.applyUpdate(page.doc, savedCopy(1, 1))
+  const refused = page.doc.getArray<Y.Text>('cards').get(0)
+  await exchange(page)
+
+  page.may.edit = true
+  refused.insert(0, 'a')
+  await exchange(page)
+  page.doc.getText('text').insert(0, 'later')
+  await exchange(page)
+  expect(server.getText('text').toString()).toBe('later')
+})
+
+test('a page that keeps old versions still has what it deleted', async () => {
+  const page = openPage(new Doc('doc'), 'applied')
+  page.undoManager.destroy()
+  page.doc.gc = false
+  const text = page.doc.getText('text')
+  text.insert(0, 'version one')
+  const snapshot = Y.snapshot(page.doc)
+  text.delete(0, 8)
+  await exchange(page)
+  expect(Y.createDocFromSnapshot(page.doc, snapshot).getText('text').toString()).toBe('version one')
+})
+
 type Page = ReturnType<typeof openPage>
 
 /** A page that has the doc open, and what is on its way in each direction. */
@@ -152,18 +229,21 @@ function openPage(server: Doc, edits: Edits = 'asked') {
   return { doc, may, serverEnd, toServer, toPage, ...useDoc(doc) }
 }
 
-/** What an app does with a doc: an editor that follows its text, an undo button, and a rule of its own. */
+/** What an app does with a doc: an editor that follows its text, cards that it shows, a rule of its own, and an undo
+ *  button. */
 function useDoc(doc: Doc) {
   const text = doc.getText('text')
   const cards = doc.getArray<Y.Text>('cards')
   const editor = new Y.Doc().getText()
+  const shown: { cards: Y.Text[]; earlier: Y.Text[] } = { cards: [], earlier: [] }
   text.observe(({ delta }) => editor.applyDelta(delta, { sanitize: false }))
   cards.observe(() => {
     if (cards.length > MAX_CARDS) cards.delete(MAX_CARDS, cards.length - MAX_CARDS)
-    for (let i = 0; i < cards.length; i++) cards.get(i)
+    shown.earlier.push(...shown.cards)
+    shown.cards = Array.from({ length: cards.length }, (_, i) => cards.get(i))
   })
   const undoManager = new Y.UndoManager([text, doc.getMap('map'), cards], { captureTimeout: 0 })
-  return { editor, undoManager }
+  return { editor, shown, undoManager }
 }
 
 /** Delivers the page's edits, and then the server's answers. */
@@ -194,7 +274,7 @@ class Direction {
   }
 }
 
-function edit({ doc, undoManager }: Page, value: string, random: () => number): void {
+function edit({ doc, shown, undoManager }: Page, value: string, random: () => number): void {
   const text = doc.getText('text')
   const map = doc.getMap<string>('map')
   const cards = doc.getArray<Y.Text>('cards')
@@ -209,11 +289,27 @@ function edit({ doc, undoManager }: Page, value: string, random: () => number): 
     () => map.delete(key),
     () => cards.insert(0, [new Y.Text(value)]),
     () => cards.length > 0 && cards.delete(card),
-    () => cards.length > 0 && cards.get(card).insert(0, value),
+    () => shown.cards[card]?.insert(0, value),
+    () => shown.earlier.length > 0 && pick(shown.earlier, random).insert(0, value),
+    () => Y.applyUpdate(doc, savedCopy(pick([1, 2, 3], random), pick([1, 2, 3], random))),
     () => undoManager.undo(),
     () => undoManager.redo(),
   ]
   pick(edits, random)()
+}
+
+/** What a page may load into the doc, for example from a file that an earlier page saved after each of its edits. */
+function savedCopy(id: number, edits: number): Uint8Array {
+  const doc = new Y.Doc()
+  doc.clientID = id
+  doc.getArray('cards').push([new Y.Text(`copy ${id} `)])
+  const text = doc.getText('text')
+  for (let i = 0; i < edits; i++) text.insert(text.length, `copy ${id} `)
+  return Y.encodeStateAsUpdate(doc)
+}
+
+function tagsOf(card: Y.Map<unknown>): Y.Array<string> {
+  return card.get('tags') as Y.Array<string>
 }
 
 function contentOf(doc: Doc): unknown {

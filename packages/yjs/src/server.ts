@@ -1,7 +1,7 @@
 import { config } from 'telefunc'
 import type { ReplacerType, ServerReplacerContext, TelefuncServerExtension } from 'telefunc'
 import * as Y from 'yjs'
-import { settlePermissions, type DocPermissions } from './allow.js'
+import { settlePermissions, type DocPermissions } from './permissions.js'
 import { DOC_PREFIX } from './contracts.js'
 import type { DocContract, Edits } from './contracts.js'
 import { ServerDoc } from './ServerDoc.js'
