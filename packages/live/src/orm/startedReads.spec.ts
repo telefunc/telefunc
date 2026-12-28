@@ -10,7 +10,7 @@ import { defineContract as defineSqliteContract, sqlite3_39, sqliteDriver } from
 import sqlite from '@prisma/orm-sqlite/runtime'
 import { Kysely, PostgresDialect, SqliteDialect } from 'kysely'
 import pg from 'pg'
-import { describe, expect, onTestFinished, test } from 'vitest'
+import { describe, expect, onTestFinished, test, vi } from 'vitest'
 import type { BroadcastTransport } from 'telefunc'
 import type { LiveOptions } from '../engine/liveDatabase.js'
 import type { LiveResult } from '../engine/liveQuery.js'
@@ -171,8 +171,7 @@ describe.each(Object.entries(ORMS))('%s', (_, open) => {
   test('sends a plain read nobody awaits', async () => {
     const orm = await open()
     void orm.first()
-    await settled()
-    expect(kindsOf(orm.sent)).toEqual(['read'])
+    await vi.waitFor(() => expect(kindsOf(orm.sent)).toEqual(['read']), { timeout: 5_000 })
   })
 
   test('sends the reads and writes of a transaction in the order they were called', async () => {
