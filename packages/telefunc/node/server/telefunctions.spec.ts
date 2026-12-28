@@ -8,6 +8,7 @@ import { Telefunc } from '../../serve/node.js'
 import { getContext, provideTelefuncContext } from './context/getContext.js'
 import { createClient } from '../../client/createClient.js'
 import { config as clientConfig } from '../../client/clientConfig.js'
+import { ConnectionError } from '../../client/ConnectionError.js'
 import { withContext } from '../../client/withContext.js'
 import { close } from '../../client/close.js'
 import { abort } from '../../client/abort.js'
@@ -101,6 +102,30 @@ describe('createClient()', () => {
     await anonymous.greet('b')
     await withContext(alice.greet, { headers: { AUTHORIZATION: 'admin' } })('c')
     expect(requests.map((request) => request.headers.get('authorization'))).toEqual(['alice', null, 'admin'])
+  })
+
+  it('rejects a call as one that lost its connection when a proxy answers 502, 503 or 504', async () => {
+    for (const status of [502, 503, 504]) {
+      const fetch = async () => new Response('Bad Gateway', { status })
+      const client = createClient<{ load: () => Promise<unknown> }>({ fetch })
+      await expect(client.load()).rejects.toBeInstanceOf(ConnectionError)
+    }
+  })
+
+  it('runs a function that a telefunction returned in the context of its request', async () => {
+    const open = async () => async () => getContext<{ user: string }>().user
+    const server = new Telefunc({ telefunctions: { open } })
+    const client = createClient<{ open: () => Promise<() => Promise<string>> }>({
+      fetch: async (input, init) => {
+        const request = new Request(new URL(String(input), 'http://a'), init)
+        const response = await server.serve({ request, context: { user: 'jon' } })
+        assert(response)
+        return response
+      },
+    })
+    const getUser = await client.open()
+    expect(await getUser()).toBe('jon')
+    await close(getUser)
   })
 
   it('calls a telefunction again with its arguments as the call sent them, which the caller changed since', async () => {
