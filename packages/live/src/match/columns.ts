@@ -10,7 +10,7 @@ export {
   referencesAll,
 }
 
-// The columns a statement's expressions name, and those its `ORDER BY` sorts by.
+// The columns a statement's expressions name, those its `ORDER BY` sorts by, and those a query may list.
 
 import type { Column } from '../core/catalog.js'
 import { namesOf, quote, unqualifiedName, walk, type Node } from '../core/tree.js'
@@ -125,7 +125,7 @@ function implicitName(node: Node): string | undefined {
 
 /** Whether the rows of `select`, analyzed in `scope` if it already is, may have a column named `name`. */
 function mayList(select: Node, name: string, scope: Scope | undefined): boolean {
-  // The first `SELECT` of a `UNION` names its columns.
+  // The first `SELECT` of a `UNION` names its columns. Its scope isn't kept: a `*` of it may list any.
   if (select.larg) return mayList(select.larg, name, undefined)
   if (!select.targetList) return true
   return (select.targetList as Node[]).some(({ ResTarget: { name: label, val } }) => {

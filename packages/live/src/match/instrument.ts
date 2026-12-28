@@ -112,7 +112,7 @@ function aliasOf({ alias, primaryKey, correlations, partners, joins, seeds, coun
       return { ...of, role: 'top', primaryKey, partners, joins: joins.map(({ join }) => join), seeds }
     case 'child':
       return { ...of, role: 'child', correlations }
-    // An `EXISTS` table has its one correlation, and its subquery (`analyzeExists()`).
+    // An `EXISTS` table has its one correlation, and its subquery (`filterBySubquery()`).
     case 'exists':
       assert(correlation)
       assert(countHidden !== undefined)

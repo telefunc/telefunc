@@ -5,7 +5,7 @@ import type { RoleAccess } from '../core/catalog.js'
 import type { ConnectionSession } from './connection.js'
 import type { LiveQuery } from './liveQuery.js'
 import type { ChangedTables, Plan, ReadPlan, UnknownWritePlan, WritePlan } from './plan.js'
-import { changesSchema, sessionChangeOf, unloggedChanges } from './planEffects.js'
+import { sessionChangeOf, unloggedChanges } from './planEffects.js'
 
 /** What `decide()` knows besides the statement's plan and its connection's session. */
 type Facts = {
@@ -109,7 +109,7 @@ function decideRead(plan: ReadPlan, facts: Facts): Decision {
 function asWritten(plan: Plan, session: ConnectionSession, facts: Facts): Decision {
   // On a connection with a change log, a write reads the rows logged since the last ones read, whether it succeeded
   // or failed. Not read, it changed what it may have changed.
-  const readsLog = facts.logged && (unloggedChanges(plan).length > 0 || changesSchema(plan))
+  const readsLog = facts.logged && unloggedChanges(plan).length > 0
   // The role, and what it sees unless known: one round trip.
   const asksRole = facts.asksSession && facts.rewrite && plan.kind === 'write' && session.role() === null
   return { kind: 'asWritten', plan, readsLog, asksRole }

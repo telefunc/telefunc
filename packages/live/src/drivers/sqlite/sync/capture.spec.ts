@@ -649,6 +649,7 @@ describe('SQLite capture', () => {
     const { db, path } = open(`pragma journal_mode = wal; ${TWO_ROWS}`)
     const other = connect(path)
     db.exec('begin')
+    // One row less than the change log keeps before it's cleared.
     for (let i = 0; i < 19; i++) db.exec('insert into t default values')
     other.exec('create temp table added (id integer)')
     db.exec('insert into t default values')
