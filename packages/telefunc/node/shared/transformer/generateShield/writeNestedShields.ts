@@ -3,6 +3,7 @@ export { writeReturnShields, writeArgumentShields }
 import { ts } from 'ts-morph'
 import { toPathKey } from '../../../../utils/pathKey.js'
 import { getMember } from './getMember.js'
+import { isObjectType } from './isObjectType.js'
 import { isTuple, type ShieldWriter } from './ShieldWriter.js'
 
 /** A generic type can contain larger and larger instances of itself: at most this many are searched inside each other. */
@@ -60,10 +61,6 @@ function findSites(value: ts.Type, segments: string[], writer: ShieldWriter, par
 function isAnonymousOrMapped(type: ts.Type): boolean {
   if (!isObjectType(type)) return false
   return (type.objectFlags & (ts.ObjectFlags.Anonymous | ts.ObjectFlags.Mapped)) !== 0
-}
-
-function isObjectType(type: ts.Type): type is ts.ObjectType {
-  return (type.flags & ts.TypeFlags.Object) !== 0
 }
 
 function writeSites(sites: Site[], writer: ShieldWriter, writeCallable: (callable: ts.Type) => string): string {

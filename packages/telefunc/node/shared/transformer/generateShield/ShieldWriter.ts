@@ -6,11 +6,10 @@ import { ts } from 'ts-morph'
 import { assert } from '../../../../utils/assert.js'
 import { unique } from '../../../../utils/unique.js'
 import { getMember } from './getMember.js'
+import { isTooLarge } from './isTooLarge.js'
 
 const { TypeFlags } = ts
 
-/** A generic type can contain larger and larger instances of itself: beyond this number of types, any value is accepted. */
-const MAX_TYPES = 5000
 /** A longer union, for example of 100 icon names, is only written once. */
 const MAX_INLINE_LENGTH = 80
 /** The named types that have other types inside. */
@@ -137,7 +136,7 @@ class ShieldWriter {
   }
 
   private addVariable(type: ts.Type): string {
-    if (this.variables.size === MAX_TYPES) {
+    if (isTooLarge(type, this.variables.size, this.checker)) {
       this.isIncomplete = true
       return '__telefunc_t.any'
     }
