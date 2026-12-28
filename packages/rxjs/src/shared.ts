@@ -106,7 +106,7 @@ function wireSourceSubject(subject: Subject<unknown>, channel: SubjectChannel, v
   const receive = receiveInto(subject, channel, wire, validators)
   /** What came from the remote side, until the Subject emits it: that isn't sent back, but what the app answers is. */
   let received: SubjectMessage | null = null
-  const isEcho = (msg: SubjectMessage) => {
+  const takeEcho = (msg: SubjectMessage) => {
     if (!received || !isSame(received, msg)) return false
     received = null
     return true
@@ -116,7 +116,7 @@ function wireSourceSubject(subject: Subject<unknown>, channel: SubjectChannel, v
     switch (msg.t) {
       case MSG.SUBSCRIBE:
         if (wire.closing || wire.remoteSub) break
-        wire.remoteSub = subject.subscribe(sendTo(channel, isEcho))
+        wire.remoteSub = subject.subscribe(sendTo(channel, takeEcho))
         break
       case MSG.UNSUBSCRIBE:
         stopForwarding(wire)
@@ -183,6 +183,11 @@ class ProxySubject extends Subject<unknown> {
     super.complete()
   }
 
+  override unsubscribe() {
+    this.outgoing.unsubscribe()
+    super.unsubscribe()
+  }
+
   // `pipe()` and `asObservable()` subscribe through it too
   override subscribe(
     observerOrNext?: Partial<Observer<unknown>> | ((value: unknown) => void) | null,
@@ -210,15 +215,15 @@ class ProxySubject extends Subject<unknown> {
   }
 }
 
-/** Sends the other end what a Subject emits, except for an `isEcho()` of what came from there. */
-function sendTo(channel: SubjectChannel, isEcho = (_: SubjectMessage) => false): Observer<unknown> {
+/** Sends the other end what a Subject emits. `takeEcho`: whether it came from there, which holds once per message. */
+function sendTo(channel: SubjectChannel, takeEcho = (_: SubjectMessage) => false): Observer<unknown> {
   return {
     next(v) {
-      if (channel.isClosed || isEcho({ t: MSG.NEXT, v })) return
+      if (channel.isClosed || takeEcho({ t: MSG.NEXT, v })) return
       channel.send({ t: MSG.NEXT, v })
     },
     error(err) {
-      if (channel.isClosed || isEcho({ t: MSG.ERROR })) return
+      if (channel.isClosed || takeEcho({ t: MSG.ERROR })) return
       if (err instanceof Abort) {
         channel.abort(err.abortValue, err.message)
         return
@@ -228,7 +233,7 @@ function sendTo(channel: SubjectChannel, isEcho = (_: SubjectMessage) => false):
       void channel.close()
     },
     complete() {
-      if (channel.isClosed || isEcho({ t: MSG.COMPLETE })) return
+      if (channel.isClosed || takeEcho({ t: MSG.COMPLETE })) return
       channel.send({ t: MSG.COMPLETE })
       void channel.close()
     },
