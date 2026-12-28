@@ -114,6 +114,11 @@
     }
   },
   "type": "module",
+  "sideEffects": [
+    "./dist/node/server/index.js",
+    "./dist/client/server.js",
+    "./dist/client/poisen-pills/**"
+  ],
   "devDependencies": {
     "@babel/core": "7.29.0",
     "@babel/parser": "7.29.0",
