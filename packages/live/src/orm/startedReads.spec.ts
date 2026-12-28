@@ -167,15 +167,7 @@ const ADD = /^insert/i
 const kindsOf = (texts: string[]) =>
   texts.flatMap((text) => (READ.test(text) ? ['read'] : ADD.test(text) ? ['add'] : []))
 
-describe.each(Object.keys(ORMS))('%s', (name) => {
-  const open = async () => {
-    const orm = await ORMS[name]!()
-    // The schema is loaded, and Prisma connected.
-    await orm.first()
-    orm.sent.length = 0
-    return orm
-  }
-
+describe.each(Object.entries(ORMS))('%s', (_, open) => {
   test('sends a plain read nobody awaits', async () => {
     const orm = await open()
     void orm.first()

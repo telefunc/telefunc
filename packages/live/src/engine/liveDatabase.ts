@@ -8,7 +8,7 @@ import { ConnectionSession, type Pool, type SessionOwner } from './connection.js
 import { decide, type Decision } from './decide.js'
 import type { Engine, SyncConnection } from './engine.js'
 import { Hosts } from './hosts.js'
-import { currentQuery, withoutCurrentQuery, type LiveQuery } from './liveQuery.js'
+import { currentQuery, rowsAreRead, withoutCurrentQuery, type LiveQuery } from './liveQuery.js'
 import { LiveReads, type Reservation, type Sharing } from './liveReads.js'
 import { plansOf, type Plan, type WritePlan } from './plan.js'
 import { changesPath, holdsTransitions, readsOrWritesRows, withSessionSet, writesRows } from './planEffects.js'
@@ -245,6 +245,7 @@ class LiveDatabase {
     const session = this.session(connection)
     const anything = live && this.reads.anyRead(live, session)
     session.usesSnapshot()
+    rowsAreRead()
     return {
       sent: (text, values) => {
         const statement = this.planned(connection, { text, values }, { rewrite: false, live, sharing: undefined })
@@ -284,6 +285,7 @@ class LiveDatabase {
     }
     // `BEGIN`, `SET` and the like take none.
     if (plan.kind !== 'transaction' && plan.kind !== 'session') session.usesSnapshot()
+    if (readsOrWritesRows(plan)) rowsAreRead()
     return statement
   }
 

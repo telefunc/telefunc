@@ -1,4 +1,4 @@
-export { readLive, startRead, currentQuery, isReadRunning, withoutCurrentQuery }
+export { readLive, startRead, currentQuery, rowsAreRead, isReadRunning, withoutCurrentQuery }
 export type { LiveQuery, QueryWatch, LiveResult }
 
 // The `Live` it resolves to can be sent.
@@ -27,8 +27,8 @@ const CONFIRM_WITHIN_MS = 1_000
 type RunningRead = {
   /** The `.live()` query its statements record their reads on: none for a plain read. */
   live: LiveQuery | undefined
-  /** One of its statements was planned: a plain read can't become live any more. */
-  isPlanned: boolean
+  /** One of its statements read rows: a plain read can't become live any more. */
+  hasReadRows: boolean
 }
 
 /** What a read returns, `Result`, with `live()`: `T`, live. */
@@ -49,13 +49,13 @@ const queryFinalizer = processWide(
 /** Runs `query` (the ORM's own execution of a read) and records what it reads: the `Live` it resolves to goes stale
  *  when a committed write changes that. `wrapper` names the function that makes a database's reads recordable. */
 function readLive<T>(query: () => PromiseLike<T>, wrapper: string): Promise<Live<T>> {
-  return makeLive({ read: { live: undefined, isPlanned: false }, result: query, query, wrapper })
+  return makeLive({ read: { live: undefined, hasReadRows: false }, result: query, query, wrapper })
 }
 
 /** Starts `query` now, as the app would without this package. `live()` right behind it makes that same run live: its
  *  statements ask whether it is (`currentQuery()`) only once the code calling it ended. */
 function startRead<T>(query: () => PromiseLike<T>, wrapper: string): LiveResult<PromiseLike<T>, T> {
-  const read: RunningRead = { live: undefined, isPlanned: false }
+  const read: RunningRead = { live: undefined, hasReadRows: false }
   const started = running.run(read, query)
   return Object.assign(started, { live: () => makeLive({ read, result: () => started, query, wrapper }) })
 }
@@ -65,7 +65,7 @@ type LiveRun<T> = { read: RunningRead; result: () => PromiseLike<T>; query: () =
 
 async function makeLive<T>(run: LiveRun<T>): Promise<Live<T>> {
   assertUsage(
-    !run.read.isPlanned && !run.read.live,
+    !run.read.hasReadRows && !run.read.live,
     'Call .live() once, right behind the read, e.g. `first().live()`: this read was sent already.',
   )
   const request = getRawContext()?.[REQUEST_CONTEXT] as RequestContext | undefined
@@ -110,7 +110,7 @@ async function readLiveWith<T>(request: RequestContext | undefined, run: LiveRun
     live.release()
     // A client that left gets no answer.
     if (confirmation === 'aborted') return new LiveCell(value, [live])
-    return await readLiveWith(request, { ...run, read: { live: undefined, isPlanned: false }, result: query })
+    return await readLiveWith(request, { ...run, read: { live: undefined, hasReadRows: false }, result: query })
   } finally {
     // Its tables were listened to until another run's reads listen to them, or no read can.
     live.stopListening()
@@ -140,10 +140,13 @@ async function confirmed(watchings: Watching[], signal: AbortSignal | undefined)
 
 /** The `.live()` query the statement planned now belongs to. */
 function currentQuery(): LiveQuery | undefined {
+  return running.getStore()?.live
+}
+
+/** The statement planned now reads rows for the read running, if any. */
+function rowsAreRead(): void {
   const read = running.getStore()
-  if (!read) return undefined
-  read.isPlanned = true
-  return read.live
+  if (read) read.hasReadRows = true
 }
 
 function isReadRunning(): boolean {
