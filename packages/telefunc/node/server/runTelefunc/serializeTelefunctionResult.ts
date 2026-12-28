@@ -116,17 +116,17 @@ class ResponseValues {
   contextFor(value: unknown): ServerReplacerContext {
     const values = this
     return {
-      createChannel: this.createChannel,
-      registerChannel: this.registerChannel,
+      createChannel: (opts) => this.createChannel(opts),
+      registerChannel: (channel) => this.stage({ channel }),
       get answerCall() {
         return answerCallOf(values.run, values.maxFrameBytes)
       },
-      createBroadcastChannel: this.createBroadcastChannel,
-      responseState: this.responseState,
+      createBroadcastChannel: () => this.createBroadcastChannel(),
+      responseState: (key, init) => this.responseState(key, init),
       get page() {
         return (values.page ??= getSessionToken(values.run.requestContext.request) ?? crypto.randomUUID())
       },
-      sendStream: this.sendStream,
+      sendStream: (createProducer, options) => this.sendStream(createProducer, options),
       validators: this.validatorsOf(value),
       shieldCtx: this.shieldCtx,
       maxFrameBytes: this.maxFrameBytes,
@@ -195,25 +195,23 @@ class ResponseValues {
     this.staged.push(staged)
   }
 
-  private readonly createChannel = <ClientToServer, ServerToClient>(opts?: { ack?: boolean }) => {
+  private createChannel<ClientToServer, ServerToClient>(opts?: { ack?: boolean }) {
     const channel = new ServerChannel<ClientToServer, ServerToClient>(opts)
     this.stage({ channel })
     return channel
   }
 
-  private readonly registerChannel = (channel: ServerChannel<any, any>): void => {
-    this.stage({ channel })
-  }
-
-  private readonly createBroadcastChannel = (): ServerBroadcastEnd => {
+  private createBroadcastChannel(): ServerBroadcastEnd {
     const channel = new ServerBroadcastEnd()
     this.stage({ channel })
     return channel
   }
 
-  private readonly responseState = <T>(key: symbol, init: () => T): T => getOrCreate(this.states, key, init) as T
+  private responseState<T>(key: symbol, init: () => T): T {
+    return getOrCreate(this.states, key, init) as T
+  }
 
-  private readonly sendStream: ServerReplacerContext['sendStream'] = (createProducer, options) => {
+  private sendStream(createProducer: () => StreamingProducer, options?: { eager: true }) {
     // Taken as it's serialized: a stream that can't be read fails the serialization, which ends what the response carries.
     const producer = producerInContext(createProducer(), this.run.context)
     const stream = {
@@ -248,6 +246,7 @@ function answerCallOf(run: ResponseValuesRun, maxFrameBytes: number | undefined)
   const { telefunctionName, telefuncFilePath, context: ofTelefunction, requestContext: ofRequest } = run
   const { streamTransport, useNodeStream, serverConfig } = run
   const kept = { telefunctionName, telefuncFilePath, streamTransport, useNodeStream, serverConfig }
+  const types = getServerExtensionTypes().responseTypes.filter(({ inAnswers }) => inAnswers)
   return async (call) => {
     const requestContext = new RequestContext(ofRequest.request, ofRequest.signal)
     const context = { ...ofTelefunction, [REQUEST_CONTEXT]: requestContext }
@@ -257,7 +256,7 @@ function answerCallOf(run: ResponseValuesRun, maxFrameBytes: number | undefined)
       const replacer = createReplacer(
         (value) => values.contextFor(value),
         (replaced) => values.onReplaced(replaced),
-        getServerExtensionTypes().responseTypes.filter(({ inAnswers }) => inAnswers),
+        types,
       )
       const text = stringifyValue(answer, 'answer', answer, replacer)
       values.finish(text)
