@@ -14,6 +14,22 @@ function pluginTransformTelefuncFiles(): Plugin[] {
     {
       name: 'telefunc:pluginTransformTelefuncFiles',
       enforce: 'pre',
+      config: () => ({
+        optimizeDeps: {
+          rolldownOptions: {
+            plugins: [
+              {
+                // Vite reads the page's modules before any transform, to find the packages they import
+                name: 'telefunc:scanTelefuncFiles',
+                transform: {
+                  filter: { id: '**/*.telefunc.*' },
+                  handler: (code, id) => transformTelefuncFileClientSide(code, id, root),
+                },
+              },
+            ],
+          },
+        },
+      }),
       configResolved: {
         order: 'pre',
         handler(config) {
