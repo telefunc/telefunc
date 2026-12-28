@@ -11,7 +11,7 @@ The `@telefunc/yjs` integration lets you return a [Yjs](https://yjs.dev) documen
 ## Install
 
 ```bash
-npm install @telefunc/yjs yjs y-protocols
+npm install @telefunc/yjs @telefunc/room yjs y-protocols
 ```
 
 That's it.
@@ -65,7 +65,7 @@ Create a new `Doc` in each call.
 
 ## Show carets and pointers
 
-To show who has the document open, install <Link href="/room">`@telefunc/room`</Link>, join a room and return `me` with the document:
+To show who has the document open, join a <Link href="/room">room</Link> and return `me` with the document:
 
 ```ts
 // Editor.telefunc.ts
@@ -107,15 +107,14 @@ One room can serve many documents: on a board, join the board's room once and ca
 > If you <Link href="/room#create-and-join-a-room">type the room's presence</Link>, add `awareness?: AwarenessPresence` to it, imported from `@telefunc/yjs/awareness`, and make its other fields optional. What a user shows in all their open documents counts toward the 4 KiB of their presence.
 
 
-## Load and save documents
+## Save a document
 
-Load what you saved before returning the document, and save each update:
+Open the document with `Doc.open()`, and say how your app loads and saves it:
 
 ```ts
 // Editor.telefunc.ts
 // Environment: server
 
-import * as Y from 'yjs'
 import { Doc } from '@telefunc/yjs'
 import { Abort, getContext } from 'telefunc'
 
@@ -123,15 +122,31 @@ export async function onOpenDoc(docId: string) {
   const { user } = getContext()
   if (!user || !(await canOpen(user, docId))) throw Abort()
 
-  const doc = new Doc(`doc:${docId}`)
+  const doc = await Doc.open(`doc:${docId}`, {
+    load: () => db.docs.getBytes(docId), // Returns null for a new document
+    save: (bytes) => db.docs.setBytes(docId, bytes),
+  })
   Doc.allow(doc, { edit: true })
-  for (const update of await db.docUpdates.list(docId)) Y.applyUpdate(doc, update)
-  doc.on('update', (update) => db.docUpdates.add(docId, update))
   return doc
 }
 ```
 
-> The same edit may be saved more than once. Yjs ignores the copies when you load them.
+Your server runs `load` when it opens the document, and `save` about two seconds after an edit and when the last user leaves. The bytes are the whole document, so you need one row or file per document.
+
+Close a document before you delete it. It then closes for everyone, and `save` doesn't run again:
+
+```ts
+// Editor.telefunc.ts
+// Environment: server
+
+export async function onDeleteDoc(docId: string) {
+  const { user } = getContext()
+  if (!user || !(await canDelete(user, docId))) throw Abort()
+
+  await Doc.close(`doc:${docId}`)
+  await db.docs.delete(docId)
+}
+```
 
 
 ## Example: TipTap
@@ -228,7 +243,7 @@ Call <Link href="/close">`close()`</Link> on the returned value when leaving a d
 
 When your server restarts, or the user is offline for longer than <Link href="/channel-config">`reconnectTimeout`</Link>, the document loses its connection and emits `sync` with `false`. The user can go on writing. Call the telefunction again: it returns the same document, so your editor stays as it is, and sends what the user wrote meanwhile. If you show carets, call `me.awareness(doc)` again with the new `me`.
 
-It emits `destroy` after `close()`, and once `read` returned `false`.
+It emits `destroy` after `close()`, once `read` returned `false`, and after `Doc.close()`.
 
 
 ## See also

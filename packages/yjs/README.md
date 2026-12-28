@@ -5,7 +5,7 @@ Yjs support for Telefunc — return a Yjs document from a telefunction and sync 
 ## Install
 
 ```sh
-npm install @telefunc/yjs yjs y-protocols
+npm install @telefunc/yjs @telefunc/room yjs y-protocols
 ```
 
 The Telefunc bundler plugin (Vite, webpack, Next.js; client-only for Babel) detects `@telefunc/yjs` in your dependencies and registers it automatically. On each side the plugin doesn't compile (for example a NestJS server), add the corresponding import: `import '@telefunc/yjs/server'` in your server entry and `import '@telefunc/yjs/client'` in your client entry.
@@ -51,7 +51,7 @@ export async function mountEditor(docId: string) {
 }
 ```
 
-To show carets, join a [room](https://telefunc.com/room) (`@telefunc/room`) that allows the page's presence (`Room.allow(room, { presence: true })`), return `me` with the document, and give your editor `me.awareness(doc)`:
+To show carets, join a [room](https://telefunc.com/room) that allows the page's presence (`Room.allow(room, { presence: true })`), return `me` with the document, and give your editor `me.awareness(doc)`:
 
 ```ts
 import '@telefunc/yjs/awareness'
@@ -71,5 +71,7 @@ Doc.allow(doc, {
 ```
 
 A change that the `edit` function refuses, or that is too large to send, is undone on the page, and `doc.onError(callback)` tells you there. Once `read` returns `false`, the document closes on that page.
+
+To save documents, open them with `Doc.open(id, { load, save })`, and call `Doc.close(id)` before you delete one.
 
 See [telefunc.com/yjs](https://telefunc.com/yjs) for the full documentation.
