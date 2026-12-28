@@ -2,6 +2,7 @@ import { expect, test } from 'vitest'
 import * as Y from 'yjs'
 import { Doc } from './Doc.js'
 import { DocPage } from './DocPage.js'
+import { OtherServers } from './OtherServers.js'
 import { PageEdits } from './PageEdits.js'
 import type { Edits } from './contracts.js'
 import { updateMessage } from './syncMessages.js'
@@ -262,18 +263,33 @@ test('a page that keeps old versions still has what it deleted', async () => {
   expect(Y.createDocFromSnapshot(page.doc, snapshot).getText('text').toString()).toBe('version one')
 })
 
-test('an edit that builds on one the server lacks is dropped', async () => {
+test('an edit of a page that builds on one the server lacks is dropped', async () => {
   const server = new Doc('doc')
   const page = openPage(server)
   const other = new Y.Doc()
-  const text = other.getText('text')
-  text.insert(0, 'milk')
-  const missing = Y.encodeStateVector(other)
-  text.insert(4, ' and eggs')
-  void page.connection.channel.sendBinary(updateMessage(Y.encodeStateAsUpdate(other, missing)))
+  append(other, 'milk')
+  void page.connection.channel.sendBinary(updateMessage(append(other, ' and eggs')))
   await exchange(page)
   expect([...Y.encodeStateAsUpdate(server)]).toEqual([0, 0])
 })
+
+test('an edit of another server waits for the one of a page that it builds on', async () => {
+  const server = new Doc('doc')
+  const page = openPage(server)
+  const other = new Y.Doc()
+  Y.applyUpdate(other, append(page.doc, 'milk'))
+  Y.applyUpdate(server, append(other, ' and eggs'), OtherServers)
+  await exchange(page)
+  expect(server.getText('text').toString()).toBe('milk and eggs')
+})
+
+/** Returns the edit. */
+function append(doc: Y.Doc, value: string): Uint8Array {
+  const before = Y.encodeStateVector(doc)
+  const text = doc.getText('text')
+  text.insert(text.length, value)
+  return Y.encodeStateAsUpdate(doc, before)
+}
 
 type Page = ReturnType<typeof openPage>
 

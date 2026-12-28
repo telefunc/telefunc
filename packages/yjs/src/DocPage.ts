@@ -4,8 +4,9 @@ import { Abort } from 'telefunc'
 import type { ServerReplacerContext } from 'telefunc'
 import { handleCallbackBug } from 'telefunc/__internal'
 import { createDecoder } from 'lib0/decoding'
-import type * as Y from 'yjs'
+import * as Y from 'yjs'
 import { SERVER_FELL_BEHIND } from './contracts.js'
+import { OtherServers } from './OtherServers.js'
 import { assertUsage, type DocPermissions, type Rule } from './permissions.js'
 import { isTakenBack, readMessage, refusalMessage } from './syncMessages.js'
 import { withoutContext } from './withoutContext.js'
@@ -62,14 +63,13 @@ class DocPage {
 
   /** An edit that builds on one the doc lacks is dropped: no event tells of it, and everyone would load it. */
   private apply(message: Uint8Array): void {
-    const { store } = this.doc
-    // Those of other servers, whose missing edits are on their way
-    const { pendingStructs, pendingDs } = store
-    store.pendingStructs = null
-    store.pendingDs = null
-    readMessage(this.doc, createDecoder(message), { origin: this })
-    store.pendingStructs = pendingStructs
-    store.pendingDs = pendingDs
+    const ofOtherServers = takeWaiting(this.doc)
+    try {
+      readMessage(this.doc, createDecoder(message), { origin: this })
+    } finally {
+      takeWaiting(this.doc)
+      for (const edit of ofOtherServers) Y.applyUpdateV2(this.doc, edit, OtherServers)
+    }
   }
 
   send(message: Uint8Array): void {
@@ -107,6 +107,14 @@ class DocPage {
       if (!this.channel.isClosed) this.channel.abort(SERVER_FELL_BEHIND)
     }
   }
+}
+
+/** Removes and returns the edits that Yjs holds back because one they build on hasn't arrived. */
+function takeWaiting({ store }: Y.Doc): Uint8Array[] {
+  const { pendingStructs, pendingDs } = store
+  store.pendingStructs = null
+  store.pendingDs = null
+  return [pendingStructs?.update, pendingDs].filter((edit) => edit != null)
 }
 
 /** A rule that throws allows nothing. */
