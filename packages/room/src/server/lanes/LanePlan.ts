@@ -38,7 +38,7 @@ type LaneDelivery =
  *  authority once a lane dropped deliveries (a closed room's lanes too), a
  *  look at the heartbeat, as the lanes changed, or the mark a control
  *  subscription, new or recovered, starts at. */
-type LaneEvent = 'roster-needed' | 'deliveries-lost' | 'lanes-changed' | 'control-subscribed'
+type LaneEvent = 'roster-needed' | 'deliveries-lost' | 'gapped' | 'lanes-changed' | 'control-subscribed'
 
 /** The replica the subscriptions serve: it aggregates every handle's holders, applies
  *  what the lanes carry, and answers what they ask. */
@@ -711,6 +711,10 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
    *  again: the catch-up finds a dropped incarnation's close. */
   onDeliveriesLost(): void {
     this.owner.laneEvent('deliveries-lost')
+  }
+
+  onGap(): void {
+    this.owner.laneEvent('gapped')
   }
 
   /** When the demand or presence lane delivers, the plan asks for demand or presence.

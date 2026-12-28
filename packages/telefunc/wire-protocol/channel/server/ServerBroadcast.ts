@@ -223,6 +223,7 @@ class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
       route: { key: this.key, kind },
       listener,
       onReady: () => settleAll(this.waiting[kind], true),
+      onGap: () => this._end.endGapped(),
       // It ends once the page's want that may have refused it is applied: whether that want
       // took effect decides what the page reads.
       onFailed: (err) => queueMicrotask(() => this._end.endSubscriptionFailed(err)),
@@ -549,6 +550,8 @@ type RouteSubscriptionOptions<Kind extends BroadcastKind> = {
   onReady: () => void
   /** The first time, and after messages are or may be missing. */
   onOpen?: () => void
+  /** Messages it missed are gone. */
+  onGap?: () => void
   /** A subscription it opened ended for good with `err`, told as it closes: its owner closes it. */
   onFailed: (err: Error) => void
 }
@@ -627,7 +630,7 @@ class RouteSubscription<Kind extends BroadcastKind> {
   /** On the plane in effect now, which it follows once subscribed there; the
    *  subscription keeps its own handle. */
   private subscribe(): void {
-    const { route, listener, onReady, onOpen, onFailed } = this.options
+    const { route, listener, onReady, onOpen, onGap, onFailed } = this.options
     const plane = getBroadcastPlane()
     const starting: RouteStarting = { tag: 'starting', wanted: true }
     this.state = starting
@@ -652,8 +655,11 @@ class RouteSubscription<Kind extends BroadcastKind> {
         onReady()
         if (opens) onOpen?.()
         opens = false
-      } else if (state === 'lost' || state === 'gapped') {
+      } else if (state === 'lost') {
         opens = true
+      } else if (state === 'gapped') {
+        opens = true
+        onGap?.()
       } else if (state === 'closed' && subscription.failure !== undefined) {
         // A backend renews a subscription it lost, so one it closed with a failure is
         // over: one its plane or its own close stopped has none.

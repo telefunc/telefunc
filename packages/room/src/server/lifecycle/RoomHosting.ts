@@ -77,9 +77,18 @@ class RoomHosting {
     }
   }
 
+  /** Where it fails, the lease that hosts them lapses, as nothing renews it any more. */
+  async evictDisconnected(ids: readonly string[]): Promise<void> {
+    await eachInFlight(ids, (id) => this.evict(id))
+  }
+
   private async evictAgain(id: string): Promise<void> {
-    await getRoomPlane().call((store) => evictMember(store, this.incarnation, id, { type: 'disconnected' }))
+    await this.evict(id)
     this.unevicted.delete(id)
+  }
+
+  private async evict(id: string): Promise<void> {
+    await getRoomPlane().call((store) => evictMember(store, this.incarnation, id, { type: 'disconnected' }))
   }
 
   /** The stub ends' views' keys, in order; none and the views lost if the write failed. */

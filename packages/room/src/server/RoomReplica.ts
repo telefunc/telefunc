@@ -553,14 +553,16 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   }
 
   /** `LanePlanOwner`: the roster read again, a catch-up with the authority, which finds a
-   *  close the lanes missed, the heartbeat, which runs while the lanes need it, or the
-   *  mark a control subscription starts at. */
+   *  close the lanes missed, the end of a view that missed messages, the heartbeat, which runs
+   *  while the lanes need it, or the mark a control subscription starts at. */
   laneEvent(event: LaneEvent): void {
     switch (event) {
       case 'roster-needed':
         return void this.authority.refreshMembers().catch(reportRoomError)
       case 'deliveries-lost':
         return void this.authority.reconcileAuthority().catch(reportRoomError)
+      case 'gapped':
+        return this.disconnect()
       case 'lanes-changed':
         this.staleReads.lanesChanged()
         return this.heartbeat.update()
@@ -683,6 +685,19 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     }
     this.lanePlan.memberReleased(id)
     this.pages.closeRemoved(removedFrom, cause)
+  }
+
+  /** Messages this view missed are gone, so everyone it serves leaves, as after a drop of
+   *  their own that lasted too long. The room goes on, and the next `Room.get()` here gets a
+   *  view of its own. */
+  private disconnect(): void {
+    if (this.model.closed) return
+    replicasHere().delete(this.incarnation.inc)
+    for (const stub of [...this.stubs]) stub.end.endGapped()
+    const members = [...this.owners.keys()]
+    this.model.applyClosed({ type: 'disconnected' })
+    this.teardown()
+    void this.hosting.evictDisconnected(members).catch(reportRoomError)
   }
 
   /** The room closed. Runs once, after the `closed` event has been applied and relayed. */

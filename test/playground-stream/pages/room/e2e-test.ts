@@ -573,7 +573,7 @@ function testRoom(lane: LaneView) {
     'two-routes',
     "room: a handle that hears a member's track through her every track and every member's track gets each of her frames once on each listener",
     (r) => {
-      expect(r).deep.equal(twoRoutesHeard(0))
+      expect(r).deep.equal({ recordsLost: 0, closed: null, ...twoRoutesHeard(80) })
     },
   )
   testRoomScenario<{ onServer: string | null; duringRule: string | null }>(
@@ -2498,15 +2498,11 @@ function testRoomPresence(lane: LaneView) {
 
 /** Tests that wait out Room's fixed timeouts, run in one lane. */
 function testRoomRedisSubscriberDropped() {
-  testRoomScenario<{ published: number; publishedWhileDown: number; received: number; reported: number }>(
+  testRoomScenario<{ received: number; inOrder: boolean }>(
     'subscriber-dropped',
-    "room: Redis drops a server's subscriber connection during publishes: what didn't arrive is reported, count for count",
+    "room: Redis drops a server's subscriber connection during publishes: each message arrives, once and in order",
     (r) => {
-      expect(r.published).toBe(600)
-      expect(r.publishedWhileDown).toBe(200)
-      // What was published while the connection was down can't have arrived: the row can't pass with nothing lost.
-      expect(r.reported >= r.publishedWhileDown).toBe(true)
-      expect(r.received + r.reported).toBe(600)
+      expect(r).deep.equal({ received: 600, inOrder: true })
       expectLog('Redis subscriber connection closed')
     },
   )
@@ -2522,32 +2518,29 @@ function testRoomRedisSubscriberDropped() {
   )
   testRoomScenario<{ reported: string[]; arrivedAfter: number }>(
     'rewound',
-    "room and broadcast: a failover rewinds Redis across a server's dropped subscriber connection: each lane that delivered past it reports a loss it can't count once a commit of the new history reaches it",
+    "room and broadcast: a failover rewinds Redis across a server's dropped subscriber connection: each lane that delivered past it goes on with the new history, and none reports a loss",
     (r) => {
-      const commits = "An unknown number of commits never reached this server's Redis subscription"
-      const messages = "An unknown number of text messages never reached this server's Redis subscription"
-      expect(r.reported.sort()).deep.equal([commits, commits, messages, messages])
+      expect(r.reported).deep.equal([])
       expect(r.arrivedAfter).toBe(3)
       expectLog('Redis subscriber connection closed')
     },
   )
 }
 
-type TwoRoutes = { recordsLost: number; everyTrack: string[]; everyMember: string[] }
+type TwoRoutes = { recordsLost: number; closed: string | null; everyTrack: string[]; everyMember: string[] }
 
-const twoRoutesHeard = (recordsLost: number): TwoRoutes => {
-  const each = Array.from({ length: 80 }, (_, n) => `m${n + 1}`)
-  return { recordsLost, everyTrack: each, everyMember: each }
+const twoRoutesHeard = (count: number) => {
+  const each = Array.from({ length: count }, (_, n) => `m${n + 1}`)
+  return { everyTrack: each, everyMember: each }
 }
 
 function testRoomRedisOrderStartsOver() {
   testRoomScenario<TwoRoutes>(
     'two-routes-start-over',
-    "room: a handle that hears a member's track through two subscriptions gets each of her frames once on each listener, also once Redis lost her order record and her frames start over",
+    "room: a server that can't tell what it missed, as Redis lost a member's order record, closes its room as disconnected",
     (r) => {
-      expect(r).deep.equal(twoRoutesHeard(1))
-      // Her lost record replaced the order the room followed.
-      expectLog("An unknown number of commits never reached this server's Redis subscription")
+      expect(r).deep.equal({ recordsLost: 1, closed: 'disconnected', ...twoRoutesHeard(40) })
+      expectLog('Room delivery handoff')
     },
   )
 }

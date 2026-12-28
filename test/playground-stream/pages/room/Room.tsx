@@ -1453,7 +1453,7 @@ function Room() {
         setResult(JSON.stringify(await onLanesAfterDrop(roomId)))
       })}
 
-      {scenario('rewound', 'A failover across a dropped subscriber', 'Reports what it cannot count', async () => {
+      {scenario('rewound', 'A failover across a dropped subscriber', 'Reports nothing', async () => {
         const roomId = await createRoomId('rewound')
         await onLanesBeforeRewind(roomId)
         const { snapshot } = await (await fetch('/api/redis/snapshot')).json()
@@ -1481,7 +1481,7 @@ function Room() {
         setResult(JSON.stringify(await onTwoRoutes(await createRoomId('two-routes'), false)))
       })}
 
-      {scenario('two-routes-start-over', null, 'Each frame once, after her order starts over', async () => {
+      {scenario('two-routes-start-over', null, 'The room closes once her order starts over', async () => {
         setResult(JSON.stringify(await onTwoRoutes(await createRoomId('two-routes-start-over'), true)))
       })}
 

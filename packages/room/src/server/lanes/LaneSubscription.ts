@@ -23,6 +23,8 @@ interface LaneSubscriptionOwner {
   /** The lane is ready again after a loss, or ended for good: its incarnation was
    *  dropped, or it failed. */
   onDeliveriesLost(): void
+  /** Messages the lane missed are gone. */
+  onGap(): void
   onLanePending(lane: LaneSubscription, pending: boolean): void
 }
 
@@ -85,6 +87,8 @@ class LaneSubscription {
     this.unobserve = subscription.onStateChange((state) => {
       if (state === 'away' || state === 'lost') {
         this.ensurePendingReady()
+      } else if (state === 'gapped') {
+        this.owner.onGap()
       } else if (state === 'ready') {
         // Delivering already, it was lost since.
         if (this._delivering) this.owner.onDeliveriesLost()

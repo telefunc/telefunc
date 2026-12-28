@@ -1484,35 +1484,24 @@ async function onJoinAnswering(roomId: string) {
 }
 
 /** Publishes while this server's subscriber connection is up, then while it is dropped and kept down, then once it may
- *  come back: each arrives or is reported, and each one made while the connection was down is reported. */
+ *  come back. */
 async function onSubscriberDropped(roomId: string) {
   const room = allowAll(await Room.get(roomId))
-  let received = 0
-  room.subscribe(() => received++)
+  const received: unknown[] = []
+  room.subscribe((data) => received.push(data))
   const me = await room.join({ meta: { name: 'Publisher' } })
-  let reported = 0
-  const stopReporting = reportOf(roomId, (reason) => (reported += Number.parseInt(reason)))
   let published = 0
-  let publishedWhileDown = 0
-  const publish = async (count: number, whileDown: boolean) => {
+  const publish = async (count: number) => {
     const sent: Promise<unknown>[] = []
     for (let i = 0; i < count; i++) sent.push(me.publish(published + i))
     published += count
-    if (whileDown) publishedWhileDown += count
     await Promise.all(sent)
   }
-  try {
-    await publish(200, false)
-    await whileRedisSubscribersDown(() => publish(200, true))
-    await publish(200, false)
-    // Until each publish arrived or was reported: the subscription is back and has read each lane's start.
-    for (let tries = 1; received + reported < published && tries <= 200; tries++) await sleep(50)
-  } finally {
-    stopReporting()
-  }
-  if (reported === 0)
-    console.log(`subscriber-dropped: the room reported nothing lost: ${JSON.stringify({ published, received })}`)
-  return { published, publishedWhileDown, received, reported }
+  await publish(200)
+  await whileRedisSubscribersDown(() => publish(200))
+  await publish(200)
+  for (let tries = 1; received.length < published && tries <= 200; tries++) await sleep(50)
+  return { received: received.length, inOrder: received.every((data, i) => data === i) }
 }
 
 /** The largest message Telefunc's Redis backend takes from a member, binary and text, and a binary one past it by a
@@ -1671,7 +1660,7 @@ async function onLanesPastRewind(roomId: string) {
     Broadcast.subscribe(onlyHere, () => {}, { signal: entry.signal })
     await Broadcast.publish(onlyHere, 'not on the replica')
     await entry.send()
-    // The rewind takes its record: what it delivered is lost only once a publish of the new history reaches it.
+    // The rewind takes its record.
     atRest.set(roomId, {
       ...entry,
       send: async () => {
@@ -1716,8 +1705,8 @@ async function onThrowingListener(roomId: string) {
 }
 
 /** What each of two listeners of one handle got of Alice's frames m1…m80 on track 't': one listens to her every track,
- *  the other to every member's 't'. `startOver`: Redis loses her member order record after m40, so her frames start at
- *  place 1 again. */
+ *  the other to every member's 't'. `startOver`: Redis loses her member order record after m40, so what follows can't be
+ *  told from a history this server missed. */
 async function onTwoRoutes(roomId: string, startOver: boolean) {
   const room = allowAll(await Room.get(roomId))
   const alice = await room.join({ meta: { name: 'Alice' } })
@@ -1747,13 +1736,18 @@ async function onTwoRoutes(roomId: string, startOver: boolean) {
     if (redis === undefined) throw new Error('onTwoRoutes(): startOver needs REDIS_URL')
     const pattern = `*room:{${encodeURIComponent(roomId)}}:g:*:om:${encodeURIComponent(alice.id)}`
     for (const key of await redis.keys(pattern)) recordsLost += await redis.del(key)
+    let closed: string | null = null
+    view.onClose(({ type }) => void (closed = type))
+    await alice.publishBinary(frame(41), { track: 't' })
+    await until(() => closed !== null)
+    return { recordsLost, closed, ...heard }
   }
   for (let n = 41; n <= 80; n++) await alice.publishBinary(frame(n), { track: 't' })
   await until(() => lists.every((list) => list.includes('m80')))
   // Long enough for a second copy to arrive.
   await sleep(200)
   await alice.leave()
-  return { recordsLost, ...heard }
+  return { recordsLost, closed: null, ...heard }
 }
 
 /** A server's join on a closed room, through a handle with no listeners, so it doesn't hear of the close. */

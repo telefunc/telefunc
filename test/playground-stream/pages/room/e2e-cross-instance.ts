@@ -142,9 +142,8 @@ function testRedisOutages() {
           expect(present(members.Bob, 'Bob').score).toBe(2)
         }
       })
-      // Each server reports the outage of its subscriber connection, and b that it can't count what 'lost' took with it.
+      // Each server reports the outage of its subscriber connection.
       expectServerLog('Redis subscriber connection closed')
-      expectServerLog('An unknown number of commits')
     } finally {
       await leaveRoom(['a', 'b', 'c', 'd'], roomId)
     }
