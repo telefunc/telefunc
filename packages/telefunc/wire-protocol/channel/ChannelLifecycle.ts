@@ -8,6 +8,7 @@ import { assertProtocol } from '../wire/protocolViolation.js'
 import { assert } from '../../utils/assert.js'
 import { Abort, type AbortError } from '../../shared/Abort.js'
 import { Listeners } from '../../utils/Listeners.js'
+import { untether } from '../../utils/wrapProxy.js'
 import { isPromise } from '../../utils/isPromise.js'
 import { createDeferred, type Deferred } from '../../utils/createDeferred.js'
 import { DeadlineTimer } from './DeadlineTimer.js'
@@ -241,7 +242,11 @@ class ChannelLifecycle {
     if (this.cleanup === 'idle') {
       const remove = this.closeListeners.add(callback, options)
       // A function of its own: unlike a message listener, a close listener doesn't hold the channel open.
-      return () => void remove()
+      const unlisten = () => {
+        untether(unlisten)
+        remove()
+      }
+      return unlisten
     }
     if (!options?.signal?.aborted) void this.invokeCloseCallback(callback, this.outcome)
     return () => {}

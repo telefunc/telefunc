@@ -160,12 +160,24 @@ const cases: Record<string, (fired: (event: string) => void) => Promise<object[]
   },
 }
 
-/** Listens to what the call returned and keeps nothing of it: not even what removes the listeners, but weakly. */
-async function listen(onTick: (value: keyof GcTicks) => void): Promise<(() => void)[]> {
+/** Listens to what the call returned and keeps nothing of it: not even what removes the listeners, but weakly. Returns
+ *  what removes each, and gives back its handle: used, it holds nothing open. */
+async function listen(onTick: (value: keyof GcTicks) => void): Promise<(() => unknown)[]> {
   const { channel, observable } = await onGcListened(interval(100))
   const unlisten = new WeakRef(channel.listen(() => onTick('channel')))
   const subscription = new WeakRef(observable.pipe(filter(() => true)).subscribe(() => onTick('observable')))
-  return [() => unlisten.deref()?.(), () => subscription.deref()?.unsubscribe()]
+  return [
+    () => {
+      const handle = unlisten.deref()
+      handle?.()
+      return handle
+    },
+    () => {
+      const handle = subscription.deref()
+      handle?.unsubscribe()
+      return handle
+    },
+  ]
 }
 
 function Gc() {
@@ -179,7 +191,8 @@ function Gc() {
   const pageEvents = useRef<string[]>([])
 
   const [ticks, setTicks] = useState<GcTicks>({ channel: 0, observable: 0 })
-  const stopListening = useRef<(() => void)[]>([])
+  const stopListening = useRef<(() => unknown)[]>([])
+  const usedHandles = useRef<unknown[]>([])
 
   const check = () =>
     setResult({
@@ -220,7 +233,12 @@ function Gc() {
       >
         Listen
       </button>
-      <button id="gc-stop-listening" onClick={() => stopListening.current.forEach((stop) => stop())}>
+      <button
+        id="gc-stop-listening"
+        onClick={() => {
+          usedHandles.current = stopListening.current.map((stop) => stop())
+        }}
+      >
         Stop listening
       </button>
     </div>

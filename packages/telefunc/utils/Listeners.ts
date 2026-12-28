@@ -2,6 +2,7 @@ export { Listeners }
 export type { Registration }
 
 import { assert } from './assert.js'
+import { untether } from './wrapProxy.js'
 
 /** One `add()`: its `listener` is null once it is removed. */
 type Registration<T> = { readonly listener: T | null }
@@ -37,6 +38,7 @@ class Listeners<T> {
       registration.listener = null
       this.snapshot = undefined
       signal?.removeEventListener('abort', remove)
+      untether(remove) // the app may keep it
       onRemove?.()
       return true
     }
