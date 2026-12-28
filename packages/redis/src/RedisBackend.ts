@@ -12,7 +12,7 @@ import { isLossy, planeKey, reportBroadcastDeliveryLost, servePlane } from 'tele
 import type { RoomPlaneKey } from '@telefunc/room/backend'
 import { REDIS_COMMANDS } from './commands.js'
 import type { Keep } from './KeepBudget.js'
-import { broadcastChannel, broadcastKeptKeys } from './keys.js'
+import { broadcastChannel, broadcastKeptKeys, broadcastSequenceKey } from './keys.js'
 import type { RedisConnection } from './RedisConnection.js'
 import { NO_LONGER_KEPT } from './RedisSubscriptions.js'
 import { RedisRoomDriver } from './RedisRoomDriver.js'
@@ -44,7 +44,15 @@ class RedisBackend implements BroadcastDriver {
     if (!lossy) keep = connection.kept.keep(Buffer.byteLength(owned))
     let kept: KeptMessage<PublishResult> | null = null
     if (keep !== null && keep.listBytes > 0) {
-      kept = { id, placed: true, keys: () => broadcastKeptKeys(prefix, route), answer: (ordering) => ordering }
+      kept = {
+        id,
+        lane: () => ({
+          kind: route.kind,
+          order: { key: broadcastSequenceKey(prefix, route.key), field: null },
+          kept: broadcastKeptKeys(prefix, route),
+        }),
+        answer: (ordering) => ordering,
+      }
     }
     return connection.sends.send({
       place: () => broadcastSendPlace(prefix, route),

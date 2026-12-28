@@ -1,7 +1,7 @@
 // What a call and a subscription are told when the store holds its reply, on Redis and Valkey, through an app client
 // whose `commandTimeout` is 400 ms. The store holds every write and script (`CLIENT PAUSE ... WRITE`), or every command
 // (`... ALL`), for 2 s. - A publish is answered once the store is, and went out once; so is one whose answer was lost
-// with its connection after it ran. - A read fails at the deadline and changed nothing. - A
+// with its connection after it ran, and one the store no longer keeps is told it may have run. - A read fails at the deadline and changed nothing. - A
 // subscription whose start read the store holds reads it again, and is ready once the store answers. - A binary
 // publish made with the key's first binary subscription, while a publish of the key waits for its reply, reaches it.
 import type { Redis } from 'ioredis'
@@ -53,7 +53,7 @@ describe.runIf(runs)('a call or a subscription whose reply the store holds', () 
       expect([held.seq, after.seq]).toEqual([seq + 1, seq + 2])
     }, 60_000)
 
-    it(`${store.name}: a publish whose answer is lost after it ran is answered with its place, and went out once`, async () => {
+    it(`${store.name}: a publish whose answer is lost after it ran went out once, and is answered with its place while the store keeps it`, async () => {
       const { command, admin, host } = await rows.reached(store)
       const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
       const key = `lost-answer-${i}`
@@ -67,15 +67,28 @@ describe.runIf(runs)('a call or a subscription whose reply the store holds', () 
       command.flow('toClient')
       const lost = await publish
       const after = await Broadcast.publish(key, 'after')
-      await vi.waitFor(() => expect(received).toHaveLength(2), { timeout: 10_000 })
+      command.hold('toClient')
+      // One too large to be kept takes the kept ones with it.
+      const large = 'x'.repeat(3_000_000)
+      const unanswered = ['forgotten', large].map(async (message) => Broadcast.publish(key, message))
+      await vi.waitFor(() => expect(received).toHaveLength(4), { timeout: 10_000 })
+      command.to(host)
+      command.flow('toClient')
+      const outcomes = await Promise.all(unanswered.map((publish) => publish.catch(told)))
+      const { seq } = await Broadcast.publish(key, 'last')
+      await vi.waitFor(() => expect(received.at(-1)).toEqual({ message: 'last', seq }), { timeout: 10_000 })
       subscription()
       logged.mockRestore()
       admin.disconnect()
 
-      expect(after.seq).toBe(lost.seq + 1)
+      const mayHaveRun = { name: 'BackendError', code: 'unreachable', outcome: 'may-have-run', held: false }
+      expect(outcomes).toEqual([mayHaveRun, mayHaveRun])
       expect(received).toEqual([
         { message: 'lost', seq: lost.seq },
         { message: 'after', seq: after.seq },
+        { message: 'forgotten', seq: lost.seq + 2 },
+        { message: large, seq: lost.seq + 3 },
+        { message: 'last', seq: lost.seq + 4 },
       ])
     }, 60_000)
 

@@ -13,6 +13,7 @@ export {
   cellLapsesKey,
   orderKey,
   memberOrderKey,
+  laneOrder,
   trackLanesKey,
   retainedKey,
   retainedLanesKey,
@@ -29,12 +30,12 @@ export {
   expiringCellKey,
   directoryChecksKey,
 }
-export type { CommitChannels, CommitRoute, KeptKeys }
+export type { CommitChannels, CommitRoute, KeptKeys, LaneOrder }
 
 // Redis keys. Every per-room key shares `{rid}`, so a room is one Cluster slot.
 
 import type { BroadcastRoute } from 'telefunc/__internal'
-import type { CommitTarget, RoomPlaneKit } from '@telefunc/room/backend'
+import type { CommitTarget, RoomPlaneKit, RoomSubscriptionSource } from '@telefunc/room/backend'
 
 /** The channels a commit is published on: its lane's, and for a binary commit also the
  *  every-track channel of its member and the every-member channel of its track. */
@@ -45,6 +46,9 @@ type CommitRoute = { laneKey: string; channels: CommitChannels }
 /** The two lists of a lane's kept messages (`KEEP_LUA`). They aren't in an incarnation's
  *  manifest: they expire by themselves. */
 type KeptKeys = [recent: string, older: string]
+
+/** Where a lane's order record is: `key`, or its `field` where that is a member's hash. */
+type LaneOrder = { key: string; field: string | null }
 
 const DEFAULT_PREFIX = 'tf:'
 
@@ -138,6 +142,12 @@ function orderKey(prefix: string, roomId: string, inc: string, laneKey: string):
 /** The order of one member's inbox and binary lanes, by lane key. */
 function memberOrderKey(prefix: string, roomId: string, inc: string, member: string): string {
   return `${incarnationPrefix(prefix, roomId, inc)}:om:${encodeURIComponent(member)}`
+}
+function laneOrder(prefix: string, { roomId, inc, lane }: RoomSubscriptionSource, laneKey: string): LaneOrder {
+  if (lane.kind !== 'inbox' && lane.kind !== 'binary') {
+    return { key: orderKey(prefix, roomId, inc, laneKey), field: null }
+  }
+  return { key: memberOrderKey(prefix, roomId, inc, lane.member), field: laneKey }
 }
 /** The keys of one track's binary lanes that have a commit. */
 function trackLanesKey(prefix: string, roomId: string, inc: string, track: string): string {

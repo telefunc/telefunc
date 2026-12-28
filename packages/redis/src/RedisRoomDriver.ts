@@ -50,8 +50,8 @@ import {
   incarnationInvalidationChannel,
   incarnationKeysKey,
   keptKeys,
+  laneOrder,
   memberOrderKey,
-  orderKey,
   retainedKey,
   retainedLanesKey,
   retainedOfKey,
@@ -325,8 +325,11 @@ class RedisRoomDriver implements RoomDriver {
     if (keep !== null && keep.listBytes > 0) {
       kept = {
         id,
-        placed: false,
-        keys: () => keptKeys(connection.prefix, target.roomId, target.inc, laneKey),
+        lane: () => ({
+          kind: 'room',
+          order: laneOrder(connection.prefix, target, laneKey),
+          kept: keptKeys(connection.prefix, target.roomId, target.inc, laneKey),
+        }),
         answer: ({ seq, timestamp }) => ({ kind: 'accepted', seq, timestamp }),
       }
     }
@@ -485,13 +488,10 @@ class RedisRoomDriver implements RoomDriver {
   async readLaneOrder(roomId: string, inc: string, lane: LaneId): Promise<{ seq: number } | null> {
     const laneKey = this.kit.encodeLaneKey(lane)
     const { prefix } = this.connection
+    const { key, field } = laneOrder(prefix, { roomId, inc, lane }, laneKey)
     let record: Buffer | null
-    if (lane.kind === 'inbox' || lane.kind === 'binary') {
-      const memberKey = memberOrderKey(prefix, roomId, inc, lane.member)
-      record = await this.connection.send(RAW_COMMANDS.hgetBytes, memberKey, laneKey)
-    } else {
-      record = await this.connection.send(RAW_COMMANDS.getBytes, orderKey(prefix, roomId, inc, laneKey))
-    }
+    if (field === null) record = await this.connection.send(RAW_COMMANDS.getBytes, key)
+    else record = await this.connection.send(RAW_COMMANDS.hgetBytes, key, field)
     if (record === null) return null
     return { seq: decodeLaneOrder(record, laneWhere(roomId, laneKey)).place }
   }

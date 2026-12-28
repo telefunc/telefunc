@@ -13,7 +13,7 @@ import {
   type OrderingInfo,
 } from 'telefunc/__internal'
 import { assert } from './assert.js'
-import { REDIS_COMMANDS } from './commands.js'
+import { REDIS_COMMANDS, type KeptLane } from './commands.js'
 import { decodeKeptOrdering } from './orderingFrame.js'
 import type { RedisConnection } from './RedisConnection.js'
 import { isAway } from './redisFailure.js'
@@ -22,12 +22,10 @@ import { isAway } from './redisFailure.js'
  *  one of our subscriptions on `channels` is new. It fails where Redis refuses one on `failsOn`. */
 type SendPlace = { queue: string; channels: readonly string[]; failsOn: readonly string[] }
 
-/** Where Redis keeps a message for the servers that miss it, and the id it has there. `placed`: its
- *  frame leads with its place among its kind's publishes. */
+/** Where Redis keeps a message for the servers that miss it, and the id it has there. */
 type KeptMessage<Result> = {
   id: Buffer
-  placed: boolean
-  keys: () => readonly string[]
+  lane: () => KeptLane
   /** What its send answers. */
   answer: (ordering: OrderingInfo) => Result
 }
@@ -52,13 +50,17 @@ interface Waiting {
   readonly bytes: number
   readonly outlastsOutage: boolean
   readonly kept: KeptMessage<unknown> | null
-  /** Why its last try got nowhere. */
+  /** When its last try began. */
+  readonly triedAt: number
+  /** Why that got nowhere. */
   failure: BackendError | null
   /** Tries it: null once it is settled, else why Redis is away. */
   go(): Promise<BackendError | null>
   ran(ordering: OrderingInfo): void
   reject(error: unknown): void
 }
+
+type SendTry = Pick<Waiting, 'number' | 'deadline' | 'triedAt' | 'failure'>
 
 /** The waiting sends of one queue, in the order they were made. */
 type Line = {
@@ -79,7 +81,7 @@ const RETRY_DELAY_MAX_MS = 2_000
 /**
  * Where a send waits for its turn, in its queue's order, for one of two reasons:
  * - Redis is away: it goes once Redis is back. One that got no answer may have run, so its id is
- *   first looked for among the messages Redis keeps.
+ *   first looked for among the messages Redis keeps. Where they don't reach back to its try, it rejects.
  * - Our subscription on its channel is new. The SUBSCRIBE goes out on another connection, so the
  *   send could reach Redis before it, and our subscription would miss the message.
  *
@@ -101,7 +103,8 @@ class WaitingSends {
   /** What `send` answers, once it had its turn. */
   async send<Result>(send: Send<Result>): Promise<Result> {
     const number = ++this.sendsMade
-    const deadline = performance.now() + getBroadcastConfig().reconnectTimeout
+    const triedAt = performance.now()
+    const deadline = triedAt + getBroadcastConfig().reconnectTimeout
     let failure: BackendError | null = null
     if (this.goesAtOnce(send)) {
       try {
@@ -111,7 +114,7 @@ class WaitingSends {
         failure = error
       }
     }
-    const waiting = new WaitingSend(send, { number, deadline, failure })
+    const waiting = new WaitingSend(send, { number, deadline, triedAt, failure })
     this.join(waiting)
     return waiting.answer
   }
@@ -247,52 +250,47 @@ class WaitingSends {
     if ((await waiting.go()) !== null) this.join(waiting)
   }
 
-  /** Settles those of the sends without an answer that ran; the others can go. False where Redis is away again. */
+  /** Settles the sends without an answer, but those that surely didn't run, which can go. False where Redis
+   *  is away again. */
   private async settleUnanswered(line: Line): Promise<boolean> {
     for (;;) {
-      const sends = line.sends.filter((waiting) => unanswered(waiting) !== null)
-      if (sends.length === 0) return true
-      let ran: Map<Waiting, OrderingInfo>
+      const lane = line.sends.find((waiting) => unanswered(waiting) !== null)?.kept?.lane()
+      if (lane === undefined) return true
       try {
-        ran = await this.orderingsOf(sends)
+        await this.lookUp(line, lane)
       } catch (error) {
         if (!isAway(error)) throw error
         this.foundAway(line, error)
         return false
       }
-      for (const waiting of sends) {
-        waiting.failure = null
-        const ordering = ran.get(waiting)
-        if (ordering === undefined) continue
-        this.leave(line, waiting)
-        waiting.ran(ordering)
-      }
     }
   }
 
-  /** The ordering of each of `sends` that Redis keeps, which are of one line. */
-  private async orderingsOf(sends: readonly Waiting[]): Promise<Map<Waiting, OrderingInfo>> {
-    const byId = new Map<bigint, Waiting>()
+  /** Looks for the line's sends without an answer among the messages `lane` keeps. */
+  private async lookUp(line: Line, lane: KeptLane): Promise<void> {
+    const sends = new Map<bigint, Waiting>()
     const ids: Buffer[] = []
-    const keys = new Set<string>()
-    let placed = false
-    for (const waiting of sends) {
-      const { kept } = waiting
-      assert(kept !== null)
-      byId.set(kept.id.readBigUInt64BE(), waiting)
-      ids.push(kept.id)
-      for (const key of kept.keys()) keys.add(key)
-      placed = kept.placed
+    for (const waiting of line.sends) {
+      if (unanswered(waiting) === null || waiting.kept?.lane().kind !== lane.kind) continue
+      sends.set(waiting.kept.id.readBigUInt64BE(), waiting)
+      ids.push(waiting.kept.id)
     }
     await this.connection.endLostConnections()
-    const orderings = new Map<Waiting, OrderingInfo>()
-    for (const message of await this.connection.run(REDIS_COMMANDS.keptOrderings, { keys: [...keys], ids, placed })) {
+    const keepMs = getBroadcastConfig().reconnectTimeout
+    const kept = await this.connection.run(REDIS_COMMANDS.keptOrderings, { lane, ids, keepMs })
+    const completeSince = performance.now() - kept.completeForMs
+    for (const message of kept.orderings) {
       const { id, info } = decodeKeptOrdering(message)
-      const waiting = byId.get(id)
+      const waiting = sends.get(id)
       assert(waiting !== undefined)
-      orderings.set(waiting, info)
+      sends.delete(id)
+      this.leave(line, waiting)
+      waiting.ran(info)
     }
-    return orderings
+    for (const waiting of sends.values()) {
+      if (waiting.triedAt > completeSince) waiting.failure = null
+      else this.giveUp(line, waiting, waiting.failure)
+    }
   }
 
   private foundAway(line: Line, failure: BackendError): void {
@@ -331,15 +329,17 @@ class WaitingSend<Result> implements Waiting {
   readonly bytes: number
   readonly outlastsOutage: boolean
   readonly kept: KeptMessage<unknown> | null
+  triedAt: number
   failure: BackendError | null
   readonly answer: Promise<Result>
   private readonly send: Send<Result>
   private readonly settled = createDeferred<Result>()
 
-  constructor(send: Send<Result>, { number, deadline, failure }: Pick<Waiting, 'number' | 'deadline' | 'failure'>) {
+  constructor(send: Send<Result>, { number, deadline, triedAt, failure }: SendTry) {
     this.send = send
     this.number = number
     this.deadline = deadline
+    this.triedAt = triedAt
     this.failure = failure
     this.place = send.place()
     this.bytes = send.bytes() + WAITING_SEND_OVERHEAD_BYTES
@@ -349,6 +349,7 @@ class WaitingSend<Result> implements Waiting {
   }
 
   async go(): Promise<BackendError | null> {
+    this.triedAt = performance.now()
     this.failure = null
     try {
       this.settled.resolve(await this.send.run())
