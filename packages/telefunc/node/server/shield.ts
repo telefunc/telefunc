@@ -294,8 +294,6 @@ function verifyOuter(shield: TelefunctionShield, args: unknown[]): true | string
   return verifyRecursive(verifier, args, '[root]')
 }
 function verifyRecursive(verifier: unknown, arg: unknown, breadcrumbs: string): true | string {
-  assert(breadcrumbs.startsWith('[root]'))
-
   if (isVerifier(verifier)) {
     return verifier(arg, breadcrumbs)
   }
@@ -646,10 +644,9 @@ Object.assign(shieldType, {
     let type: unknown
     const verifier: Verifier = (input, breadcrumbs) => {
       type ??= define()
-      const verify = () => verifyRecursive(type, input, breadcrumbs)
-      if (results === null || !isObject(input)) return verify()
+      if (results === null || !isObject(input)) return verifyRecursive(type, input, breadcrumbs)
       const resultsOfType = getOrCreate(results, verifier, () => new Map())
-      return getOrCreate(resultsOfType, input, verify)
+      return getOrCreate(resultsOfType, input, () => verifyRecursive(type, input, breadcrumbs))
     }
     return markVerifier(verifier)
   },
@@ -688,6 +685,7 @@ function sentKeyBreadcrumbs(breadcrumbs: string, key: string): string {
 }
 
 function errorMessage(breadcrumbs: string, is: string, should: string) {
+  assert(breadcrumbs.startsWith('[root]'))
   return `${breadcrumbs} is \`${is}\` but should be \`${should}\`.`
 }
 
