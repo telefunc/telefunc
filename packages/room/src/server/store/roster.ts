@@ -28,8 +28,7 @@ import { reapLeases } from './lease.js'
 // read beside its record in the same turn, is there and not lapsed, as the store
 // gives it beside the record.
 
-/** The members that host, and the ids of those a read left out as their lease
- *  can't: their removal is under way. */
+/** The members that host, and the ids of those a read left out as their lease can't. */
 type Roster = { members: MemberSnapshot[]; leaving: ReadonlySet<string> }
 
 /** Whether the member whose record is `key` in `read` hosts: the read gives its lease

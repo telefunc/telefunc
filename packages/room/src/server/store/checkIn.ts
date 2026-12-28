@@ -12,10 +12,7 @@ assertIsNotBrowser()
 
 /** What a server found as it checked in with a room: `cells` holds the room's hold
  *  counters (`hold.ts`), and `lapsed` names the cells of the leases that did. */
-type RoomCheck = Pick<
-  Extract<CheckedIn, { kind: 'checked-in' }>,
-  'head' | 'cells' | 'lapsed' | 'controlSeq' | 'now'
-> & {
+type RoomCheck = Extract<CheckedIn, { kind: 'checked-in' }> & {
   /** What this server hosted under its lease is no longer its own. */
   leaseLost: boolean
   metaSeq: number
@@ -36,15 +33,7 @@ async function checkIn(store: RoomStore, room: RoomIncarnationId, lease: RoomLea
   if (checked.kind === 'stale-incarnation') return null
   const leaseLost = created && !checked.kept
   if (leaseLost) lease.lost(id)
-  const { head, cells, lapsed, controlSeq, now } = checked
-  return {
-    head,
-    cells,
-    lapsed,
-    controlSeq,
-    now,
-    leaseLost,
-    metaSeq: roomMetaSeqOf(cells),
-    metaDropPending: cells.has(META_DROP_PENDING_CELL_KEY),
-  }
+  const metaSeq = roomMetaSeqOf(checked.cells)
+  const metaDropPending = checked.cells.has(META_DROP_PENDING_CELL_KEY)
+  return { ...checked, leaseLost, metaSeq, metaDropPending }
 }
