@@ -75,7 +75,6 @@ import {
 import {
   PendingDmReplies,
   admitsPresence,
-  assertMetaShields,
   assertShield,
   closeAfterReconnectWindow,
   receiveFromPage,
@@ -207,12 +206,12 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   }
 
   private async handleRequest(req: RoomRequest): Promise<unknown> {
-    const { validators } = this
+    const metaShield = this.validators.get('meta')
     if (req.__r === 'req-join') {
-      assertMetaShields({ validators, sent: req.meta, meta: req.meta })
+      assertShield(metaShield, { changed: req.meta, whole: req.meta })
       return await this.room.joinStubMember(this, req)
     }
-    return await this.room.perform({ actor: 'page', id: this.requireMember(req.id), req, validators })
+    return await this.room.perform({ actor: 'page', id: this.requireMember(req.id), req, metaShield })
   }
 
   /** The client library names at most `ROOM_TRACK_WANTS_MAX` tracks, so

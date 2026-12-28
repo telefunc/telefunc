@@ -1,12 +1,4 @@
-export {
-  PendingDmReplies,
-  roomResult,
-  receiveFromPage,
-  assertShield,
-  assertMetaShields,
-  admitsPresence,
-  closeAfterReconnectWindow,
-}
+export { PendingDmReplies, roomResult, receiveFromPage, assertShield, admitsPresence, closeAfterReconnectWindow }
 export type { StubEndpoint }
 
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
@@ -16,7 +8,6 @@ import { ShieldValidationError, type ShieldValidator, type ShieldValidators } fr
 import { reportRoomError } from './common/reportRoomError.js'
 import { isRecord } from '../shared/arguments.js'
 import { DM_FAILURE, ROOM_BUG_MESSAGE, toRoomFailure } from '../shared/errors.js'
-import type { ParticipantMeta } from '../types.js'
 import type { RoomFailure, RoomResult, RoomStubRequest } from '../shared/protocol.js'
 import type { RoomWrites } from './RoomWrites.js'
 assertIsNotBrowser()
@@ -106,14 +97,6 @@ function assertShield(validate: ShieldValidator | undefined, value: unknown): vo
   if (!validate) return
   const result = validate(value)
   if (result !== true) throw new ShieldValidationError(result)
-}
-
-type PageMeta = { validators: ShieldValidators | undefined; sent: ParticipantMeta; meta: ParticipantMeta }
-
-/** Refuses what a page sent of its meta, or the `meta` it would then have, where it doesn't fit the room's type. */
-function assertMetaShields({ validators, sent, meta }: PageMeta): void {
-  assertShield(validators?.get('sentMeta'), sent)
-  assertShield(validators?.get('meta'), meta)
 }
 
 /** The presence a page sent for its member `id`, `null` for none. */

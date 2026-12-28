@@ -39,14 +39,16 @@ import type { ChannelPublishAck, ChannelPublishInfo, TELEFUNC_SHIELDS } from 'te
 /** Type-only shields, generated from `P`, `Pub` and `Pres` and enforced at server ingress. */
 type RoomShield<P, Pub, Pres> = {
   readonly [TELEFUNC_SHIELDS]: {
-    /** The meta of a member, to which server code may have given more keys than `P` declares. */
-    meta: P & { [key: string]: unknown }
-    /** What a page sends of it. */
-    sentMeta: Partial<P>
+    /** What a page changes, and the whole meta that it then has. */
+    meta: { changed: Partial<P>; whole: WholeMeta<P> }
     data: Pub
     presence: Pres
   }
 }
+
+/** Server code may have given it, and the objects in it, more keys than `P` declares: TypeScript allows that. */
+type WholeMeta<P> = { [K in keyof P]: LooseValue<P[K]> } & { [key: string]: unknown }
+type LooseValue<T> = T extends string | number | boolean | bigint ? T : T extends object ? {} : T
 
 /** Room metadata (e.g. topic). Must be serializable. Read-only as Room hands it to you:
  *  build a new value to change any of it. */
