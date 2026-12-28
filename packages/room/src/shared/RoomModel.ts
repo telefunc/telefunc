@@ -502,16 +502,7 @@ class RoomModel {
     // The first roster narrates nothing, and `count` stays the seed until its members are in.
     const narrate = this._rosterKnown
     let narratedDrift = false
-    // A live iteration: a member the replay removes is skipped, one it adds is merged.
-    for (const member of listed.values()) {
-      narratedDrift = this.mergeRosterMember(member, narrate) || narratedDrift
-      yield
-      replay()
-    }
-    if (!narrate) {
-      this._rosterKnown = true
-      this.bumpState()
-    }
+    // Who left first: a member that another replaced leaves before that one joins.
     for (const id of [...this.members.keys()]) {
       if (this.members.has(id) && !listed.has(id)) {
         // No leave event reached this model: its departing record says why it left.
@@ -527,6 +518,16 @@ class RoomModel {
       }
       yield
       replay()
+    }
+    // A live iteration: a member the replay removes is skipped, one it adds is merged.
+    for (const member of listed.values()) {
+      narratedDrift = this.mergeRosterMember(member, narrate) || narratedDrift
+      yield
+      replay()
+    }
+    if (!narrate) {
+      this._rosterKnown = true
+      this.bumpState()
     }
     return narrate && narratedDrift
   }
